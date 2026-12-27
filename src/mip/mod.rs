@@ -1289,6 +1289,8 @@ pub fn solve_mip(
     if acct {
         crate::simplex::mip_lp::lpacct_reset();
     }
+    // 求解の番号: 求解ごとの控え ([`crate::solve_id::PerSolve`]) を、次の求解・同時に走る別の求解と分ける (サブ MIP はここを通らない)
+    let _id = crate::solve_id::enter();
     let _careful_own = domain::Careful::enter_solve();
     overrun::clear();
     let r = solve_mip_inner(variables, objective, constraints, root_solver, opts, settings);
@@ -1398,7 +1400,7 @@ fn solve_mip_inner(
     let prev_seq = crate::simplex::mip_lp::set_seq_ipm(race_threads < 2 && !params.submip && crate::simplex::mip_lp::g5seq_on());
     // 根のサブ MIP・Feasibility Jump を別スレッドで回すかなどの判定 ([`solver::mip_threads`]) も、`ENOMOTO_MIP_THREADS` が
     // なければこのスレッド数にする
-    let prev_mt = solver::MIP_THREADS_DEFAULT.swap(params.threads, std::sync::atomic::Ordering::Relaxed);
+    solver::MIP_THREADS_DEFAULT.update(|_| params.threads);
     let prev_mts = solver::MIP_THREADS_SOLVE.with(|c| c.replace(params.threads));
     let t_solve = std::time::Instant::now();
     // 診断 ([`overrun`]): 外側の求解で上限を越えて返ったときに出す段の印を始める
@@ -1688,7 +1690,6 @@ fn solve_mip_inner(
     }
     crate::simplex::mip_lp::set_cold_race_threads(prev_race);
     crate::simplex::mip_lp::set_seq_ipm(prev_seq);
-    solver::MIP_THREADS_DEFAULT.store(prev_mt, std::sync::atomic::Ordering::Relaxed);
     solver::MIP_THREADS_SOLVE.with(|c| c.set(prev_mts));
     // (サブ MIP の終わりでは出さない: 同じスレッドの外側の計時の途中の値になる。analysis/proofprop_20261123)
     if env_str!("ENOMOTO_MIP_XPROF").is_some() && (!params.submip || env_str!("ENOMOTO_MIP_DEBUG_AS_SUBMIP").is_some()) {
@@ -2761,6 +2762,9 @@ pub(super) static WARM_LEAK: std::sync::atomic::AtomicU64 = std::sync::atomic::A
 /// そのとき研磨で確かめた解に戻した回数、期限なしで研磨の LP を解いた回数、その時間 (ナノ秒) (analysis/nattai_20261125 の 10 節)
 pub(super) static WARM_POLISH: [std::sync::atomic::AtomicU64; 11] = [const { std::sync::atomic::AtomicU64::new(0) }; 11];
 
+/// 研磨の LP の (回数, ナノ秒の和) (求解ごと、[`crate::solve_id`])。期限を過ぎた後の研磨の LP の上限 (平均の秒) に使う
+pub(super) static POLISH_AVG: crate::solve_id::PerSolve<(u64, u64)> = crate::solve_id::PerSolve::new();
+
 /// `ENOMOTO_MIP_POLISH_WARM` の研磨の結果
 pub(super) enum WarmPolish {
     /// 解き直した解に取り替えた (新しい目的値)
@@ -3047,6 +3051,7 @@ pub(super) fn polish_in_problem_warm_ext(p: &MipProblem, x: &mut Vec<f64>, z: f6
         );
     }
     WARM_POLISH[0].fetch_add(1, Ordering::Relaxed);
+    POLISH_AVG.update(|v| v.map_or((1, 0), |(n, s)| (n + 1, s)));
     WARM_POLISH[5].fetch_add(lp.total_iterations(), Ordering::Relaxed);
     // 診断 `ENOMOTO_MIP_POLISH_STATS` の `r` (`ENOMOTO_MIP_XOLAZY_LOG` と組): 同時実行の記録 (勝った側と時刻)。1 反復あたりの秒も出す
     if env_str!("ENOMOTO_MIP_POLISH_STATS").is_some_and(|v| v.contains('r')) {
@@ -3099,6 +3104,8 @@ pub(super) fn polish_in_problem_warm_ext(p: &MipProblem, x: &mut Vec<f64>, z: f6
         }
     }
     WARM_POLISH[4].fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    let ns = t.elapsed().as_nanos() as u64;
+    POLISH_AVG.update(|v| v.map_or((0, ns), |(n, s)| (n, s + ns)));
     out
 }
 
@@ -11901,7 +11908,7 @@ pub(crate) struct BigmEff {
     pub clauses: u64,
 }
 
-pub(crate) static BIGMCYC_EFF: std::sync::Mutex<Option<BigmEff>> = std::sync::Mutex::new(None);
+pub(crate) static BIGMCYC_EFF: crate::solve_id::Slots<Option<BigmEff>> = crate::solve_id::Slots::new(|| None);
 
 /// [`bigmcyc_eff`]: 外側の求解の入口で勘定を始める
 pub(crate) fn bigmcyc_eff_reset() {
