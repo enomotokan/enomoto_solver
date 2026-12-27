@@ -568,13 +568,11 @@ impl Domain {
         r
     }
 
-    /// 試作 `ENOMOTO_MIP_LCGCREEP` の `m` ([`super::lcg::lcg_creep`]): [`Self::creeping`] の「幅が無限」の代わりに、終わりまで続けたときの記録の
-    /// 大きさで決める。手間の上限で打ち切られ、`from` より後に動いた列が全部まだ固定されていない整数列で、どの列も固定までに要る記録
-    /// (この周の変更の数 × 残りの幅 ÷ この周に縮んだ幅) がメモリの上限 ([`crate::memguard::limit`]) を超えるなら真。
-    /// `n`: 台によらない形。固定までに要る周の数が、どの列も行と列の数の和を超えるなら真 (行から列へ 1 度ずつ伝わる連鎖の長さの程度を超える)
+    /// `ENOMOTO_MIP_LCGCREEP` の `n` ([`super::lcg::lcg_creep_far`]、既定): [`Self::creeping`] の「幅が無限」の代わりに、終わりまでに要る周の数で決める。
+    /// 手間の上限で打ち切られ、`from` より後に動いた列が全部まだ固定されていない整数列で、固定までに要る周の数 (残りの幅 ÷ この周に縮んだ幅) が、
+    /// どの列も行と列の数の和を超えるなら真 (行から列へ 1 度ずつ伝わる連鎖の長さの程度を超える)。台のメモリの量によらない
     pub fn creeping_far(&self, p: &MipProblem, from: usize, cuts0: u64) -> bool {
-        let (by_mem, by_size) = super::lcg::lcg_creep_far();
-        if !(by_mem || by_size) || work_cuts() == cuts0 || self.stack.len() <= from {
+        if !super::lcg::lcg_creep_far() || work_cuts() == cuts0 || self.stack.len() <= from {
             return false;
         }
         let ch = &self.stack[from..];
@@ -587,11 +585,9 @@ impl Domain {
             *mv.entry(c.col).or_default() += (c.new - c.old).abs();
         }
         let rounds = mv.iter().map(|(&j, &m)| if m.is_finite() { (self.up[j] - self.lo[j]) / m } else { 0.0 }).fold(f64::INFINITY, f64::min);
-        let bytes = rounds * ch.len() as f64 * std::mem::size_of::<Change>() as f64;
-        let (hm, hn) = (by_mem && crate::memguard::limit().is_some_and(|l| bytes > l as f64), by_size && rounds > (p.n + p.m) as f64);
-        let r = hm || hn;
+        let r = rounds > (p.n + p.m) as f64;
         if r && env_str!("ENOMOTO_MIP_LOG").is_some() {
-            eprintln!("MIP: LCGCREEP (search, far{}{}): {} integer columns need {rounds:.3e} more rounds of {} changes ({} rows + columns)", if hm { " m" } else { "" }, if hn { " n" } else { "" }, mv.len(), ch.len(), p.n + p.m);
+            eprintln!("MIP: LCGCREEP (search, far): {} integer columns need {rounds:.3e} more rounds of {} changes ({} rows + columns)", mv.len(), ch.len(), p.n + p.m);
         }
         r
     }
@@ -2467,7 +2463,13 @@ impl Domain {
                 }
             }
         };
+        // 試作 `ENOMOTO_MIP_OBJUB` の `b`・`d`・`w`: 説明に使った目的の列の境界が打ち切り値から出たものなら印を立てる (数えるだけ、説明は変えない)。
+        // 変更なら目的の伝播 (`set_external_tag(6)` = -8、[`OBJ_REASON`]) によるもの、大域の境界なら打ち切り値なしで出る境界よりきついもの
+        let cut_side = super::objub::CUT_SIDE.with(|c| c.get());
+        let cut_change = |k: usize| cut_side.is_some_and(|(z, up, _)| self.stack[k].col == z && self.stack[k].upper == up && matches!(self.stack[k].reason, -8 | OBJ_REASON));
+        let cut_global = |j: usize, upper: bool| cut_side.is_some_and(|(z, up, b)| j == z && upper == up && if up { gup(j) < b } else { glo(j) > b });
         let explain = |terms: &mut dyn Iterator<Item = (usize, f64)>, m_req: f64, before: usize, skip: usize, tol_cap: f64, err: f64| -> Option<Vec<usize>> {
+            let glob_used = std::cell::Cell::new(false);
             // 診断用 (デバッグ解): 項を写しておき、説明の後でデバッグ解で確かめる ([`Self::dbg_check_explain`])
             let dbg_terms: Option<Vec<(usize, f64)>> = self.dbg_sol.as_ref().map(|_| (&mut *terms).collect());
             let mut dbg_it = dbg_terms.iter().flatten().copied();
@@ -2505,6 +2507,9 @@ impl Domain {
                 }
                 let upper = a < 0.0;
                 let g = if upper { gup(j) } else { glo(j) };
+                if cut_side.is_some() && cut_global(j, upper) {
+                    glob_used.set(true);
+                }
                 match latest_before(j, upper, before) {
                     Some(k) => {
                         let l = self.stack[k].new;
@@ -2570,6 +2575,9 @@ impl Domain {
                 Some(all)
             }
             })();
+            if cut_side.is_some() && res.as_ref().is_some_and(|r| glob_used.get() || r.iter().any(|&k| cut_change(k))) {
+                super::objub::CUT_USED.with(|c| c.set(true));
+            }
             // 足りないときの「関わる変更を全部」は必要量を示さない (伝播したときの組そのもの) ので確かめない
             if let (Some(t), Some(r), true) = (&dbg_terms, &res, proved.get()) {
                 self.dbg_check_explain(p, t, m_req, before, skip, r, &glo, &gup);
@@ -2687,7 +2695,13 @@ impl Domain {
                     None => return Vec::new(),
                 }
             }
-            ConflictStart::Src(ConflictSrc::Col(j)) => latest_before(j, false, end).into_iter().chain(latest_before(j, true, end)).collect(),
+            ConflictStart::Src(ConflictSrc::Col(j)) => {
+                let v: Vec<usize> = latest_before(j, false, end).into_iter().chain(latest_before(j, true, end)).collect();
+                if cut_side.is_some_and(|(z, up, _)| z == j && (cut_global(j, up) || v.iter().any(|&k| cut_change(k)))) {
+                    super::objub::CUT_USED.with(|c| c.set(true));
+                }
+                v
+            }
             // 学んだ節: どの文字も大域的な境界では成り立たないはずなので、成り立たせた最後の変更を集める (大域的に成り立つ文字は説明が要らない)
             ConflictStart::Lits(lits) => {
                 let mut v = Vec::with_capacity(lits.len());
