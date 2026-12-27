@@ -587,7 +587,7 @@ pub(crate) fn report() -> String {
 
 thread_local! {
     /// [`order_changed`] の前の回の控え: 列の境界と、行 (両辺・係数) の指紋の集まり
-    static NBR_LAST: std::cell::RefCell<Option<(Vec<f64>, Vec<f64>, std::collections::HashSet<u64>)>> = const { std::cell::RefCell::new(None) };
+    static NBR_LAST: std::cell::RefCell<Option<(Vec<f64>, Vec<f64>, crate::fixhash::HashSet<u64>)>> = const { std::cell::RefCell::new(None) };
 }
 
 /// 診断 `ENOMOTO_MIP_DEBUG_PRBNBR` (既定は切、analysis/probeorder_20261227/perm.md): 主の求解の前処理の P の 2 回目以降で、前の回の後に変わった列
