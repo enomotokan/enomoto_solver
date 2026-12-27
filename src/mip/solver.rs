@@ -151,6 +151,8 @@ pub struct MipParams {
     /// 試作 `ENOMOTO_MIP_FINALDROP` ([`super::finaldrop`]) がここまでに落とした固定列の数。列の数で決める線 ([`Solver::n_line`]) だけが足して使う。
     /// サブ MIP は 0 (入口の [`super::subcompact`] が、この試作によらず固定列を詰める)
     pub lost_cols: usize,
+    /// 同じく、落とした固定列が行に持っていた非零の数。LP の大きさの線 ([`crate::simplex::mip_lp::TwoStageLp::set_lost`]) だけが足して使う
+    pub lost_nnz: usize,
 }
 
 /// 種の既定値: 環境変数 `ENOMOTO_T_MIP_SEED` (計測の台本用) の値、なければ 0
@@ -187,6 +189,7 @@ impl MipParams {
             sub_outer: false,
             wall_end: None,
             lost_cols: 0,
+            lost_nnz: 0,
         }
     }
 
@@ -530,7 +533,7 @@ fn light_root_heur(name: &str) -> bool {
 
 impl Default for MipParams {
     fn default() -> Self {
-        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0, sub_outer: false, wall_end: None, lost_cols: 0 }
+        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0, sub_outer: false, wall_end: None, lost_cols: 0, lost_nnz: 0 }
     }
 }
 
@@ -10347,6 +10350,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         None => L::new(&dom.lo, &dom.up, &p.cost, &p.rows, &p.row_lo, &p.row_up),
     };
     let mut lp = lp;
+    // 試作 `ENOMOTO_MIP_FINALDROP`: LP の中の列の数・大きさで決まる線を、固定列を落とす前に合わせる
+    lp.set_lost(params.lost_cols, params.lost_nnz);
     // 試作 `ENOMOTO_MIP_OBJUB` ([`super::objub`]): 目的の列の境界に入れた解の値を LP から外す
     let objub_hide = if params.submip || !super::objub::on() { None } else { super::objub::lp_hide(p, params.cutoff) };
     if let Some(h) = objub_hide {
@@ -12329,6 +12334,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (rlo, rup): (Vec<f64>, Vec<f64>) = (0..m).map(|i| self.lp.row_bounds(i)).unzip();
         let (clo, cup): (Vec<f64>, Vec<f64>) = (0..n).map(|j| self.lp.col_bounds(j)).unzip();
         let mut fresh = L::new(&clo, &cup, &self.lp.costs(), &rows, &rlo, &rup);
+        fresh.set_lost(self.params.lost_cols, self.params.lost_nnz);
         let it0 = fresh.total_iterations();
         let st = fresh.solve(&SolveLimits { iteration_limit: lim.iteration_limit, deadline: lim.deadline, ..Default::default() });
         let mut untrusted = false;
@@ -12379,6 +12385,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let rows: Vec<Vec<(usize, f64)>> = (0..m).map(|i| self.lp.row_ref(i).to_vec()).collect();
         let (rlo, rup): (Vec<f64>, Vec<f64>) = (0..m).map(|i| self.lp.row_bounds(i)).unzip();
         let mut fresh = L::new(&self.dom.lo, &self.dom.up, &self.lp.costs(), &rows, &rlo, &rup);
+        fresh.set_lost(self.params.lost_cols, self.params.lost_nnz);
         let it0 = fresh.total_iterations();
         let st = fresh.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
         self.node_iters += fresh.total_iterations() - it0;
@@ -12451,13 +12458,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 整数列を今の定義域の値 (`x`) に固定した葉を [`super::refine_fixed`] で解き直して、開いたままか (真: 良い解がありうるのに受け取れない・
     /// どちらとも言えない) を返す。良い点があれば受け取りを試す
     fn leaf_still_open(&mut self, x: &[f64]) -> bool {
-        match super::refine_fixed(self.p, x) {
+        // 解き直しの LP は求解の期限までにする。間に合わなければ「どちらとも言えない」(葉は開いたまま)
+        match crate::cancel::with_deadline(self.deadline, || super::refine_fixed(self.p, x)) {
             super::Refined::Infeasible => false,
             // 木の問題で良い点があっても、元の問題へ写して解き直すと実行不能・良くないなら閉じてよい
             super::Refined::Feas(y) => {
                 let better = |z: f64| z < self.prune_limit() && self.incumbent.as_ref().is_none_or(|(zi, _)| better_obj(z, *zi, *zi));
                 let z = self.p.objective(&y);
-                let o = if better(z) { super::origchk::leaf_refine(self.params.chain_id, &y) } else { None };
+                let o = if better(z) { crate::cancel::with_deadline(self.deadline, || super::origchk::leaf_refine(self.params.chain_id, &y)) } else { None };
                 if env_str!("ENOMOTO_DEBUG_FEASABS").is_some() {
                     let t = match &o { None => "unmapped", Some((super::Refined::Feas(_), _)) => "feasible", Some((super::Refined::Infeasible, _)) => "infeasible", _ => "unknown" };
                     eprintln!("FEASABS: leaf refined: tree {z:.14e} better {} orig {t} {:.14e} incumbent {:?}", better(z), o.as_ref().map_or(f64::NAN, |t| t.1), self.incumbent.as_ref().map(|t| t.0));
@@ -14332,7 +14340,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut orig_only = false;
         // `ENOMOTO_T_MIP_FEASABS`: 整数の組は同じまま、連続列を解き直して絶対値の確かめを通る点にする
         if self.p.is_int.iter().any(|&b| !b) && self.p.only_big_rows_violated(&x, FEASTOL) {
-            if let super::Refined::Feas(y) = super::refine_fixed(self.p, &x) {
+            if let super::Refined::Feas(y) = crate::cancel::with_deadline(self.deadline, || super::refine_fixed(self.p, &x)) {
                 x = y;
             }
         }
@@ -16529,7 +16537,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.lp.set_row_bounds_many(&ch);
         }
         // `j` もあれば反復の上限 [`super::polish_iter_cap`] を付け、上限に当たれば研磨の所で基底のない求解の入口に回す (`rph_inlp` に印を置く)
-        let cap = if polish_final('j') { super::polish_iter_cap(p.m, p.n) } else { u64::MAX };
+        let cap = if polish_final('j') { super::polish_iter_cap(p.m, p.n + self.params.lost_cols) } else { u64::MAX };
         let st = crate::ticks::without_budget(|| self.lp.solve_primal(&SolveLimits { deadline, iteration_limit: cap, ..Default::default() }));
         let stats = env_str!("ENOMOTO_MIP_POLISH_STATS").is_some_and(|v| v.contains('v')) && self.params.verbose;
         let r = if st == LpStatus::Optimal {
@@ -17548,7 +17556,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 2 つ目の目的は端数の距離の和 (線形) なので、端数の列の数は増えることもある。減る間は、着いた点の端数から目的を作り直して
         // 続ける (反復の合計は上限 `cap` まで)。いちばん少なかった点の基底を残す
-        let cap = super::polish_iter_cap(m, n);
+        let cap = super::polish_iter_cap(m, n + self.params.lost_cols);
         let mut frac = frac0.clone();
         let mut best: Option<(usize, super::lp::Basis)> = None;
         let mut st2 = LpStatus::Optimal;
@@ -44695,7 +44703,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let r = {
                     let _oc = if params.submip { super::origchk::Guard::none() } else { super::origchk::push_expand(params.chain_id, &df.base, df.keep()) };
                     let _rowerr = crate::presolve::rowerr::Carried::enter(df.rowerr.take());
-                    super::solve_problem(&df.q, params, true)
+                    // 試作 `ENOMOTO_MIP_FINALDROP`: 札がなければここで前処理の固定列もまとめて落ちるので、落とした数は持ち越さない
+                    super::solve_problem(&df.q, MipParams { lost_cols: 0, lost_nnz: 0, ..params }, true)
                 };
                 df.expand(r)
             }
