@@ -4734,6 +4734,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 round_ctr += nr;
             }
+            // 試作 `ENOMOTO_MIP_CENTRALLS` の `e` ([`Self::centralls_early`]): HiGHS と同じく 5 ラウンド目の後に内点からの丸めを回す
+            // (使った分はカットの時間の上限に数えない)
+            if round >= 5 && job.is_none() && !self.cls_done && super::heur_ipm::centralls('e') {
+                let c0 = cap_clock_sep();
+                self.centralls_early();
+                cap_base += cap_clock_sep() - c0;
+            }
             let now = cap_clock_sep();
             let now = if env_str!("ENOMOTO_MIP_SEP_COUNT_CPU").is_some() { now + self.sstat.sep_par_cpu } else { now };
             // `ENOMOTO_MIP_CUT_AGG` の `e` (単独の試作 `ENOMOTO_MIP_CUT_EXTEND` は 2026-11-18 に削除): 根のカットの時間の上限に来ても、直近 3 ラウンドの目的値の伸びが

@@ -98,10 +98,32 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
     }
 
+    /// 試作 `ENOMOTO_MIP_CENTRALLS` の `e`: 内点からの丸めを根のカットの途中 (HiGHS 1.16.1 の `evaluateRootNode` と同じ 5 ラウンド目の後) に
+    /// 回す。枠は根の解探しの枠 ([`Self::rootcap_begin`]) と同じ決め方で、使った手間は後の根の解探しの枠から引く。5 ラウンドに届かない
+    /// 問題では今までどおり根の解探しの段で回る (HiGHS も同じ)
+    pub(super) fn centralls_early(&mut self) {
+        if self.params.submip || self.snap.is_some() || self.pool_tid != 0 || self.params.restarts > 0 {
+            return;
+        }
+        let tk0 = crate::ticks::total();
+        self.rootcap_begin();
+        let x = self.lp.col_values();
+        let label = std::mem::replace(&mut self.heur_label, "interior rounding");
+        self.interior_rounding(&x);
+        self.heur_label = label;
+        self.cls_done = true;
+        self.rootcap_until = None;
+        self.rootcap_tk = None;
+        self.cls_used = (crate::ticks::total() - tk0) * 1e-9;
+        if self.params.verbose {
+            eprintln!("MIP:   interior rounding: CENTRALLS e: ran after 5 cut rounds, work {:.2} ({:.2}s)", self.cls_used, self.start.elapsed().as_secs_f64());
+        }
+    }
+
     /// 内点法の解からの丸め。`xlp` は根の LP の (単体法の) 解。
     pub(super) fn interior_rounding(&mut self, xlp: &[f64]) -> bool {
         let p = self.p;
-        if self.params.submip || !p.is_int.iter().any(|&b| b) {
+        if self.params.submip || !p.is_int.iter().any(|&b| b) || self.cls_done {
             return false;
         }
         // 時間の上限: 全体の 5% (時間制限がなければ 10 秒)、残り時間の半分まで
@@ -208,7 +230,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // satellites2-60-fs では HiGHS が根で 11955 列をこれで固定し (40.3%)、再スタートで 12852 x 31721 -> 6047 x 12408 になる
         let acfix = !self.params.submip && self.snap.is_none() && env_str!("ENOMOTO_MIP_HO4_ACFIX").is_some();
         if (mode != 0 || cls_c || (acfix && !acfix_d())) && !past() {
-            if let Some(ip) = lp0.as_ref().filter(|_| cls_c).unwrap_or(&self.lp).interior_point(true, false, deadline) {
+            let lp_c = lp0.as_ref().filter(|_| cls_c).unwrap_or(&self.lp);
+            let (ip, cst) = crate::interior_point::boxed::with_centring(centralls('r'), || lp_c.interior_point(true, false, deadline));
+            if centralls('r') && self.params.verbose {
+                eprintln!("MIP:   interior rounding: CENTRALLS r: {} centring steps, max/min of the products {:.2e} -> {:.2e}, {} outside [0.1, 10] mu", cst.0, cst.1, cst.2, cst.3);
+            }
+            if let Some(ip) = ip {
                 if acfix && acfix_d() {
                     // 前で済ませた ([`Self::acfix_dual`])
                 } else if acfix {
@@ -388,6 +415,34 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
         }
+        // 試作 `ENOMOTO_MIP_CENTRALLS` の `n` ([`Self::linesearch_breaks`]): HiGHS の 1e-2 の間引きで飛ばした α も、丸めの変わり目の間を全部、
+        // 粗い方から細かい方の順 (ビット反転の順) に、手間の期限まで試す (同じ丸めの点は `seen` が省く)
+        for (_, xc) in centers.iter().filter(|_| centralls('n')) {
+            if found || self.time_up() || past() {
+                break;
+            }
+            let br = self.linesearch_breaks(xs, xc, cls_d);
+            let (bits, t0n) = (br.len().next_power_of_two().trailing_zeros(), tried);
+            for k in 0..1usize << bits {
+                if found || self.time_up() || past() {
+                    break;
+                }
+                let i = if bits == 0 { 0 } else { k.reverse_bits() >> (usize::BITS - bits) };
+                if i + 1 >= br.len() {
+                    continue;
+                }
+                let alpha = 0.5 * (br[i] + br[i + 1]);
+                let (rnd, _, _) = self.linesearch_point(xs, xc, alpha, cls_d);
+                let x: Vec<f64> = (0..p.n).map(|j| xs[j] + alpha * (xc[j] - xs[j])).collect();
+                found |= try_point(self, &x, Some(&rnd), None, &mut seen, &mut tried);
+                if found && self.params.verbose {
+                    eprintln!("MIP:   interior rounding: CENTRALLS n: found at alpha {alpha:.4}");
+                }
+            }
+            if self.params.verbose {
+                eprintln!("MIP:   interior rounding: CENTRALLS n: {} of {} intervals tried ({:.2}s)", tried - t0n, br.len() - 1, self.start.elapsed().as_secs_f64());
+            }
+        }
         for (_, xc) in centers.iter().filter(|_| !cls_a && !cls_d) {
             for &a in alphas {
                 if found || self.time_up() || past() {
@@ -446,6 +501,33 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         (r, next, reached)
+    }
+
+    /// 試作 `ENOMOTO_MIP_CENTRALLS` の `n`: [`Self::linesearch_point`] の丸めが変わる `alpha` (0 と 1 を含む、昇順)。HiGHS の式と違い、値が
+    /// 減る列でも本当の変わり目を使う
+    fn linesearch_breaks(&self, p1: &[f64], p2: &[f64], locks: bool) -> Vec<f64> {
+        let mut br = vec![0.0, 1.0];
+        for j in (0..self.p.n).filter(|&j| self.p.is_int[j]) {
+            let ((dl, ul), d) = (self.locks[j], p2[j] - p1[j]);
+            if d == 0.0 || (locks && (dl == 0 || ul == 0)) {
+                continue;
+            }
+            // 丸めの境 (整数 + 0.5) を p1 から p2 へ順にまたぐ
+            let (r1, r2) = ((p1[j] + 0.5).floor(), (p2[j] + 0.5).floor());
+            let step = d.signum();
+            let mut b = r1 + 0.5 * step;
+            // 幅の大きい整数列で変わり目が列の数を越えるなら、α を等分に刻む (試し切れない数なので、細かさは手間の期限で決まる)
+            if br.len() as f64 + (r2 - r1).abs() > (self.p.n + 2) as f64 * 2.0 {
+                return (0..=self.p.n).map(|k| k as f64 / self.p.n as f64).collect();
+            }
+            for _ in 0..(r2 - r1).abs() as usize {
+                br.push(((b - p1[j]) / d).clamp(0.0, 1.0));
+                b += step;
+            }
+        }
+        br.sort_by(f64::total_cmp);
+        br.dedup();
+        br
     }
 
     /// 試作 `ENOMOTO_MIP_CENTRALLS` の `t`: HiGHS 1.16.1 の `tryRoundedPoint` (HighsPrimalHeuristics.cpp 963-1050)。整数列を番号の順に `r` の値
@@ -509,12 +591,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
 }
 
 /// 試作 `ENOMOTO_MIP_CENTRALLS` (既定は空 = 前の形、analysis/centralls_20261227): 内点からの丸め ([`Solver::interior_rounding`]) を HiGHS 1.16.1 の
-/// centralRounding → linesearchRounding → tryRoundedPoint の写しにする。値の文字 (`sadcbt` で全部):
+/// centralRounding → linesearchRounding → tryRoundedPoint の写しにする。値の文字 (`sadcbtr` で全部):
 /// - `s`: 始点をカットの前の根の LP 解にする (なければカットの後の解)
 /// - `a`: α を 0 から、整数列の丸めが変わる次の点へ順に進める ([`Solver::linesearch_point`])。点の数の上限はなく、手間の期限で止める
 /// - `d`: 丸めの向きを locks で決める (同)
 /// - `c`: 内点を、カットのない前処理後の LP の費用 0 の解析的中心にする (費用つきの内点とクロスオーバーの頂点は使わない)
 /// - `b`: 内点法と丸めの枠を分け、どちらも根の解探しの枠 ([`Solver::rootcap_left`]、手間) から取る。根の LP の重さの門もその枠と比べる
+/// - `r`: 費用 0 の内点法を HiGHS の IPX に寄せる: 初期点、停止 (相補積の和で見て、達したらすぐ)、centring ([`crate::interior_point::boxed::with_centring`])
+/// - `n`: (HiGHS の写しではない) `a` の点で見つからなければ、1e-2 の間引きで飛ばした α も手間の期限まで全部試す
+/// - `e`: 時機を HiGHS と同じカットの 5 ラウンド目の後にする ([`Solver::centralls_early`])
 /// - `t`: 丸めた点の試し方を tryRoundedPoint の写しにする ([`Solver::try_rounded_point`])
 pub(super) fn centralls(c: char) -> bool {
     centralls_val().contains(c)
