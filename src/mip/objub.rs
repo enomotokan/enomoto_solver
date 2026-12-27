@@ -78,6 +78,11 @@ thread_local! {
 }
 
 thread_local! {
+    /// `3`: 求解の始めの手間 ([`begin`])
+    static TK0: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+}
+
+thread_local! {
     /// `p`: 見積もりで求めた境界 (問題の列・行・非零の数, 下限, 上限)。再スタートがそのまま使う。小さい解の値で求め直すまで正しい
     /// (U より良い解だけを残す境界は、より小さい U に対しても正しい)
     static FOUND: std::cell::RefCell<Option<([usize; 3], Vec<f64>, Vec<f64>)>> = const { std::cell::RefCell::new(None) };
@@ -115,6 +120,23 @@ pub(crate) fn ask_again() {
 /// 印を読んで下ろす
 pub(crate) fn take_again() -> bool {
     FROM_ORIG.with(|f| f.replace(false))
+}
+
+/// `3`: 一番外の求解の始め (`f` の解探しの前) の手間を記す
+pub(crate) fn begin() {
+    TK0.with(|c| c.set(crate::ticks::total()));
+}
+
+/// 前処理をもう 1 周かけ直すのが見合うか。縮みは `f`、直前の 1 周の手間は `work` (ns)。後に続く手間を今までと同じ w と見て、減る分 f w が、次の周の手間
+/// (縮んだ問題なので `work` × (1 − f)) 以上のとき。`3` では w を求解の始めからの手間の全部にする (2 周目からは 1 周が軽いので、直前の周だけを w と見ると、
+/// 縮みが半分ないと止まる: waihi の `f` の後は縮み 0.29〜0.34 で止まり、自由な列が 8 千まで減るところを 1.3〜1.5 万のまま解いていた)。
+/// `3` がなければ 1 周目だけなので w = `work`
+pub(crate) fn lap_pays(f: f64, work: f64) -> bool {
+    if !has('3') {
+        return f >= 1.0 - f;
+    }
+    let w = (crate::ticks::total() - TK0.with(|c| c.get())).max(work);
+    f > 0.0 && f * w >= (1.0 - f) * work
 }
 
 /// 一番外の求解の始めに呼ぶ
