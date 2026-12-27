@@ -107,6 +107,7 @@ mod alns_cp;
 pub(crate) mod poolback;
 pub(crate) mod dyncount;
 pub(crate) mod dyncount_branch;
+pub(crate) mod rankdiag;
 pub(crate) mod rmb5;
 pub(crate) mod dyncount_cuts;
 pub(crate) mod dyncount_lp;
@@ -4660,23 +4661,22 @@ pub(crate) fn restart_drop_fixed(p: &MipProblem, verbose: bool) -> Option<DropFi
     drop_fixed(p, verbose, false)
 }
 
-/// [`restart_drop_fixed`] の本体。`carry` なら [`dropmap`] の文字によらず、写せるものは全部写す ([`finaldrop`])
+/// [`restart_drop_fixed`] の本体。`carry` なら擬似費用・含意・対称性の表も [`dropmap`] で写し、見送らない ([`finaldrop`])
 pub(crate) fn drop_fixed(p: &MipProblem, verbose: bool, carry: bool) -> Option<DropFixed> {
-    let has = |c: char| carry || dropmap::has(c);
     let tag = if carry { "FINALDROP" } else { "RESTART_DROP_FIXED" };
-    // 次の求解へ渡すもの。詰めた番号に写せる ([`dropmap`] の文字がある) もの以外が 1 つでもあれば見送る (理由は全部出す)
+    // 次の求解へ渡すもの。詰めた番号に写すもの (`carry`) 以外が 1 つでもあれば見送る (理由は全部出す)
     let mut tables = dropmap::Tables::load();
     let has_pc = RESTART_PC.with(|s| s.borrow().is_some());
     let has_imp = !p.conflict_edges.is_empty() || !p.implied_bounds.is_empty();
     let has_sym = !tables.is_empty();
     let mut why: Vec<&str> = Vec::new();
-    if has_pc && !(has('p') && RESTART_PC.with(|s| s.borrow().as_ref().is_some_and(|c| c.len() == p.n))) {
+    if has_pc && !(carry && RESTART_PC.with(|s| s.borrow().as_ref().is_some_and(|c| c.len() == p.n))) {
         why.push("pseudocosts carried");
     }
-    if has_imp && !has('i') {
+    if has_imp && !carry {
         why.push("implications carried");
     }
-    if has_sym && !(has('s') && tables.fits(p.n)) || !SYM_ORIG.with(|t| t.borrow().as_ref().is_none_or(|o| o.n == p.n)) {
+    if has_sym && !(carry && tables.fits(p.n)) || !SYM_ORIG.with(|t| t.borrow().as_ref().is_none_or(|o| o.n == p.n)) {
         why.push("symmetry tables");
     }
     let bounds = if has_imp && why.is_empty() { dropmap::implied(p) } else { Some((p.col_lo.clone(), p.col_up.clone())) };
@@ -4798,7 +4798,7 @@ pub(crate) fn drop_fixed(p: &MipProblem, verbose: bool, carry: bool) -> Option<D
         if has_pc || has_imp || has_sym {
             let nfix = |l: &[f64], u: &[f64]| (0..p.n).filter(|&j| l[j] == u[j]).count();
             eprintln!(
-                "MIP: DROPFIXED_CARRY: pseudocosts {}, implications {} -> {} (fixed {} more columns), symmetry {}: held {} fixed columns, dropped {} of {} broken generators",
+                "MIP: {tag}: pseudocosts {}, implications {} -> {} (fixed {} more columns), symmetry {}: held {} fixed columns, dropped {} of {} broken generators",
                 has_pc,
                 p.conflict_edges.len() + p.implied_bounds.len(),
                 q.conflict_edges.len() + q.implied_bounds.len(),
@@ -4876,15 +4876,21 @@ fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolve
             _ => p,
         };
         let z0 = best.as_ref().map(|(u, _)| *u);
+        let (clk, mut kept) = (objub::clock(), false);
         if let Some(y) = objub::improve(q, z0, params, work, left) {
             let gains = |z: f64, u: Option<f64>| u.is_none_or(|u| z < u - domain::FEASTOL * u.abs().max(1.0));
             if let Some((z, x)) = back(y.clone()).filter(|(z, _)| gains(*z, z0) && *z <= params.cutoff) {
                 solver::START_SOL.with(|s| *s.borrow_mut() = Some(y));
+                kept = true;
                 // 2 周目からは、前の周の解 (打ち切り値) より良くなったときだけ続ける。同じ値の解をまた見つけただけで続けると終わらない
                 // (decomp2 の目的の行の形では、最適解を見つけ直して 100 周していた)
                 let prev = Some(params.cutoff).filter(|u| u.is_finite() && objub::AGAIN.with(|f| f.get()));
                 better = gains(z, prev).then_some((z, x));
             }
+        }
+        // 解が良くならなかった解探しは、なかったことにする
+        if !kept {
+            objub::unuse(clk);
         }
     }
     // (`3` では手持ちの解を上でもう見た。2 周目からも、解が良くなったときだけ)
@@ -4905,6 +4911,7 @@ fn objub_again(p: &MipProblem, params: &MipParams, presolved: &Option<Presolved>
     }
     // 縮みの見積もり: かけ直すのと同じ、元の問題で測る。waihi では、前処理の後の問題からでは大 M の行をまとめ直せず、縮みが見えない
     // (元の問題からなら 84204 行 → 7455 行、前処理の後の問題からでは非零の 2% だけ)
+    let clk = objub::clock();
     let (te, ke) = (std::time::Instant::now(), crate::ticks::total_with_wait());
     let est = match presolved {
         Some(Presolved::Reduced { prob, .. }) => Some(objub::estimate(prob, p.clone(), Some(u))),
@@ -4924,8 +4931,14 @@ fn objub_again(p: &MipProblem, params: &MipParams, presolved: &Option<Presolved>
     if go && objub::has('p') {
         moved |= objub::tighten(&mut q, u, params.verbose);
         if !moved {
+            objub::unuse(clk);
             return None;
         }
+    }
+    if go {
+        objub::worked();
+    } else {
+        objub::unuse(clk);
     }
     go.then_some((q, u, x))
 }
@@ -5538,6 +5551,19 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         (Some(Presolved::Reduced { prob, scaling, .. }), Some(x)) if x.len() == prob.n => {
             let mut xr: Vec<f64> = x.iter().zip(&scaling.d).map(|(v, d)| v / d).collect();
             hnfsubst::forward(&hnf_subst_map, &mut xr);
+            // 試作 `ENOMOTO_MIP_STARTMAP` ([`start_reduced`]): 前処理で消した列に元の値が残っていて外れただけの解を捨てない
+            if env_str!("ENOMOTO_MIP_STARTMAP").is_some_and(|v| v != "0" && v != "off") && !prob.is_feasible(&xr, 1e-6) {
+                if let Some(Presolved::Reduced { postsolve, .. }) = &presolved {
+                    let y = start_reduced(&xr, postsolve);
+                    let ok = prob.is_feasible(&y, 1e-6);
+                    if params.verbose {
+                        eprintln!("MIP: STARTMAP: the start solution with the eliminated columns at zero is {}", if ok { "feasible; kept" } else { "still not feasible" });
+                    }
+                    if ok {
+                        xr = y;
+                    }
+                }
+            }
             if params.restarts > 0 && restart_ref_for(p) {
                 ref_shift = Some(p.objective(&x) - prob.objective(&xr));
             }
@@ -7805,6 +7831,27 @@ fn postsolve_diag(p: &MipProblem, prob: &MipProblem, xr: &[f64], x: &[f64], post
         let cols: Vec<String> = p.rows[i].iter().map(|&(j, a)| format!("{j}{}:{a:.4}*{:.6}[{:.4},{:.4}]{}", if p.is_int[j] { "i" } else { "" }, x[j], p.col_lo[j], p.col_up[j], kind[j])).collect();
         eprintln!("POSTSOLVE_DIAG   row {i} act {act:.9e} [{:.9e}, {:.9e}] viol {viol:.3e} len {}: {}", p.row_lo[i], p.row_up[i], p.rows[i].len(), cols.iter().take(12).cloned().collect::<Vec<_>>().join(" "));
     }
+}
+
+/// 試作 `ENOMOTO_MIP_STARTMAP`: 前処理の前の点 (尺度は前処理の後のもの) を、前処理の後の問題の列の意味に直す。消した列は前処理の後の問題では
+/// 0 に固定してあり、平行列の併合で残した列は 2 列の和を表す。値を写すだけで、実行可能かは呼び出し側が確かめる
+fn start_reduced(x: &[f64], postsolve: &[crate::presolve::PostsolveStep]) -> Vec<f64> {
+    use crate::presolve::PostsolveStep;
+    let mut y = x.to_vec();
+    for step in postsolve {
+        match step {
+            // 自己参照の代入 (合同式の置き換え、[`hnfsubst`]) は列を消していない
+            PostsolveStep::Sub(s) if s.terms.iter().any(|t| t.0 == s.var) => {}
+            PostsolveStep::Sub(s) => y[s.var] = 0.0,
+            PostsolveStep::ParallelCol(s) => {
+                y[s.kept] += s.s * y[s.var];
+                y[s.var] = 0.0;
+            }
+            PostsolveStep::Forcing(f) => y[f.var] = 0.0,
+            PostsolveStep::Slack(s) => y[s.var] = 0.0,
+        }
+    }
+    y
 }
 
 /// `ENOMOTO_MIP_SYM_TWINS`: 対称性の検出の前に同じ列 (双子、[`symmetry::twin_classes`]) を列のハッシュで見つけ、
