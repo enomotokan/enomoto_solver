@@ -568,13 +568,11 @@ impl Domain {
         r
     }
 
-    /// 試作 `ENOMOTO_MIP_LCGCREEP` の `m` ([`super::lcg::lcg_creep`]): [`Self::creeping`] の「幅が無限」の代わりに、終わりまで続けたときの記録の
-    /// 大きさで決める。手間の上限で打ち切られ、`from` より後に動いた列が全部まだ固定されていない整数列で、どの列も固定までに要る記録
-    /// (この周の変更の数 × 残りの幅 ÷ この周に縮んだ幅) がメモリの上限 ([`crate::memguard::limit`]) を超えるなら真。
-    /// `n`: 台によらない形。固定までに要る周の数が、どの列も行と列の数の和を超えるなら真 (行から列へ 1 度ずつ伝わる連鎖の長さの程度を超える)
+    /// `ENOMOTO_MIP_LCGCREEP` の `n` ([`super::lcg::lcg_creep_far`]、既定): [`Self::creeping`] の「幅が無限」の代わりに、終わりまでに要る周の数で決める。
+    /// 手間の上限で打ち切られ、`from` より後に動いた列が全部まだ固定されていない整数列で、固定までに要る周の数 (残りの幅 ÷ この周に縮んだ幅) が、
+    /// どの列も行と列の数の和を超えるなら真 (行から列へ 1 度ずつ伝わる連鎖の長さの程度を超える)。台のメモリの量によらない
     pub fn creeping_far(&self, p: &MipProblem, from: usize, cuts0: u64) -> bool {
-        let (by_mem, by_size) = super::lcg::lcg_creep_far();
-        if !(by_mem || by_size) || work_cuts() == cuts0 || self.stack.len() <= from {
+        if !super::lcg::lcg_creep_far() || work_cuts() == cuts0 || self.stack.len() <= from {
             return false;
         }
         let ch = &self.stack[from..];
@@ -587,11 +585,9 @@ impl Domain {
             *mv.entry(c.col).or_default() += (c.new - c.old).abs();
         }
         let rounds = mv.iter().map(|(&j, &m)| if m.is_finite() { (self.up[j] - self.lo[j]) / m } else { 0.0 }).fold(f64::INFINITY, f64::min);
-        let bytes = rounds * ch.len() as f64 * std::mem::size_of::<Change>() as f64;
-        let (hm, hn) = (by_mem && crate::memguard::limit().is_some_and(|l| bytes > l as f64), by_size && rounds > (p.n + p.m) as f64);
-        let r = hm || hn;
+        let r = rounds > (p.n + p.m) as f64;
         if r && env_str!("ENOMOTO_MIP_LOG").is_some() {
-            eprintln!("MIP: LCGCREEP (search, far{}{}): {} integer columns need {rounds:.3e} more rounds of {} changes ({} rows + columns)", if hm { " m" } else { "" }, if hn { " n" } else { "" }, mv.len(), ch.len(), p.n + p.m);
+            eprintln!("MIP: LCGCREEP (search, far): {} integer columns need {rounds:.3e} more rounds of {} changes ({} rows + columns)", mv.len(), ch.len(), p.n + p.m);
         }
         r
     }
@@ -2261,6 +2257,14 @@ impl Domain {
             prev[k] = *l;
             *l = k;
         }
+        // `ENOMOTO_MIP_LCGTKX` (既定は入): 鎖を遡った歩数 (数の種類 13 walk)。1 回ごとに足すと重いので、この関数を抜けるときにまとめて足す
+        struct Walk(std::cell::Cell<u64>);
+        impl Drop for Walk {
+            fn drop(&mut self) {
+                crate::ticks::lcg_count_tkx(13, self.0.get());
+            }
+        }
+        let walk = Walk(std::cell::Cell::new(0));
         let latest_before = |j: usize, upper: bool, before: usize| -> Option<usize> {
             let mut k = if upper { last_up[j] } else { last_lo[j] };
             let mut steps = 1u64;
@@ -2268,8 +2272,7 @@ impl Domain {
                 k = prev[k];
                 steps += 1;
             }
-            // `ENOMOTO_MIP_LCGTKX` (既定は入): 鎖を遡った歩数 (数の種類 13 walk)
-            crate::ticks::lcg_count_tkx(13, steps);
+            walk.0.set(walk.0.get() + steps);
             if k == NONE { None } else { Some(k) }
         };
         // 試作 `ENOMOTO_MIP_LCG1` の `i`: 含意表の伝播による変更 `k` の説明。締めた 0-1 列 j の文字 (上限 0 なら x_j = 1 (文字 2j)、
@@ -3171,13 +3174,14 @@ impl Domain {
             return None;
         };
         // (列, 側) ごとの記録の位置 (昇順)
-        let mut hist: crate::fixhash::HashMap<(usize, bool), Vec<usize>> = crate::fixhash::HashMap::default();
+        // 鍵は 2 列 + 上限か。引くだけで回さないので軽いハッシュ (analysis/waste2_20261226 の 10 節)
+        let mut hist: crate::fixhash::U64Map<Vec<usize>> = crate::fixhash::U64Map::default();
         for (k, c) in self.stack.iter().enumerate() {
-            hist.entry((c.col, c.upper)).or_default().push(k);
+            hist.entry(2 * c.col as u64 + u64::from(c.upper)).or_default().push(k);
         }
         // 位置 `before` より前で (列, 側) を最後に変えた記録
         let latest_before = |j: usize, upper: bool, before: usize| -> Option<usize> {
-            let v = hist.get(&(j, upper))?;
+            let v = hist.get(&(2 * j as u64 + u64::from(upper)))?;
             let idx = v.partition_point(|&k| k < before);
             if idx == 0 { None } else { Some(v[idx - 1]) }
         };
