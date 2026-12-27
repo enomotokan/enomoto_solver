@@ -24133,7 +24133,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let q = &self.queue;
                 let pd = self.pd.as_mut().unwrap();
                 pd.close(|id, g| q.lb_of(id, g), inf, obj, cutoff, glb);
-                if pd.active() { (Some(pd.decide(sib_ok, pn, hn)), sib_ok && pd.mode != 'l') } else { (None, false) }
+                if pd.active(!cutoff.is_finite()) { (Some(pd.decide(sib_ok, pn, hn)), false) } else { (None, false) }
             } else {
                 (None, false)
             };
@@ -27701,7 +27701,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // (兄弟へ戻っても戻らない) ので、通算で上限を越えると潜らなくなり、子は 2 つとも待ち行列に積まれる (treeclose 9.3 節)
             // 試作 `ENOMOTO_MIP_PLUNGEDEEP` ([`super::plunge`]): 潜りの途中ではノード数・深さで止めない (1 回の上限は HiGHS の 1 スレッドの
             // nodeLim と同じ `ENOMOTO_T_MIP_HGS_DIVE_NODES` (10000) だけ)
-            let pd_deep = self.pd.as_ref().is_some_and(|p| p.active());
+            let no_inc = !self.prune_limit().is_finite();
+            let pd_deep = self.pd.as_ref().is_some_and(|p| p.active(no_inc));
             let dfsbb_ok = if pd_deep {
                 self.pd.as_ref().unwrap().dive_nodes(self.nodes) < tunable!("ENOMOTO_T_MIP_HGS_DIVE_NODES", 10000u64, u64)
             } else {
