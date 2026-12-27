@@ -16,7 +16,7 @@ index e9e8d88cdf..a917b632e2 100644
  }
  
 diff --git a/src/mip/mod.rs b/src/mip/mod.rs
-index 3ff873c714..c3f31609b3 100644
+index a4dcf342e6..df9789dfe5 100644
 --- a/src/mip/mod.rs
 +++ b/src/mip/mod.rs
 @@ -44,6 +44,8 @@ pub(crate) mod rowfold;
@@ -39,7 +39,7 @@ index 3ff873c714..c3f31609b3 100644
  }
  
  pub(crate) static INC_TRACE: std::sync::Mutex<IncTrace> = std::sync::Mutex::new(IncTrace { best: f64::INFINITY, comp: None });
-@@ -4956,6 +4958,9 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
+@@ -4976,6 +4978,9 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
      FEAS_FJ_EARLY.with(|c| {
          c.set((feas_fj_early_on() && lp_probe_secs.is_some() && !UNB_CHECK.with(|f| f.get())).then(|| {
              let cap = if params.time_limit.is_finite() { tunable!("ENOMOTO_T_MIP_FEAS_FJ_EARLY_FRAC", 0.1, f64) * params.time_limit } else { 10.0 };
@@ -49,7 +49,7 @@ index 3ff873c714..c3f31609b3 100644
              (params.threads.max(1), cap)
          }))
      });
-@@ -6900,12 +6905,18 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
+@@ -6925,12 +6930,18 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
          }
          stop.store(true, Ordering::Relaxed);
      };
@@ -69,7 +69,7 @@ index 3ff873c714..c3f31609b3 100644
                  let tk_all0 = crate::ticks::total_quiet();
                  fj::SKIP_REPAIR_ON_STOP.with(|c| c.set(true));
                  let fj_seed = |k: u64| base.wrapping_add((t as u64 + k * n_fj as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-@@ -7029,6 +7040,9 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
+@@ -7054,6 +7065,9 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
                  }
                  fj::SKIP_REPAIR_ON_STOP.with(|c| c.set(false));
                  most.fetch_max((crate::ticks::total_quiet() - tk_all0) as u64, Ordering::Relaxed);
@@ -79,7 +79,7 @@ index 3ff873c714..c3f31609b3 100644
              })));
          }
          // 根のヒューリスティクスの中なら、待つ間に LCG の専用スレッドが閉じたら止める
-@@ -7042,6 +7056,9 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
+@@ -7067,6 +7081,9 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
              }
          }
      });
@@ -116,10 +116,10 @@ index f009c2a7d4..02ce0e0882 100644
      if cap <= 0.0 {
          return;
 diff --git a/src/mip/separation.rs b/src/mip/separation.rs
-index 15249f2401..c845d04757 100644
+index ec2b4fc900..0ca0c580f4 100644
 --- a/src/mip/separation.rs
 +++ b/src/mip/separation.rs
-@@ -9767,6 +9767,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -9879,6 +9879,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
          }
      }
  
@@ -131,7 +131,7 @@ index 15249f2401..c845d04757 100644
      /// 経路集約: 元の行を 1 本選び、集約行に残った連続変数のうち LP 値が境界 (変数上下限を含む) から
      /// 最も離れたものを、それを含む別の元の行で打ち消す、を最大 `PATH_MAX_LEN` 段繰り返し、各段で CMIR を試す
      /// (Marchand & Wolsey の集約ヒューリスティクス)。行 i の活動量を変数 `n + i` として
-@@ -9893,6 +9898,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -10005,6 +10010,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                      None => (offset + sidx / if both_signs { 2 } else { 1 }) % m_start,
                  };
                  let sign = if both_signs && sidx % 2 == 1 { -1.0 } else { 1.0 };
@@ -144,10 +144,10 @@ index 15249f2401..c845d04757 100644
                      if fs_init.is_some() && !self.time_up() {
                          continue;
 diff --git a/src/mip/solver.rs b/src/mip/solver.rs
-index 5dab9f1240..c003a361db 100644
+index 528fcc93f6..de73b31745 100644
 --- a/src/mip/solver.rs
 +++ b/src/mip/solver.rs
-@@ -13343,6 +13343,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -13400,6 +13400,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
              || (self.iter_cap > 0 && self.lp.total_iterations() >= self.iter_cap)
              || crate::ticks::over()
              || self.heur_stop.is_some_and(|d| Instant::now() >= d)
@@ -156,7 +156,7 @@ index 5dab9f1240..c003a361db 100644
              || ((self.bg_watch.is_some() || self.root_submip.is_some()) && self.bg_proved())
              || super::lcgthread::watch_closed()
              || (self.incumbent.is_none() && self.root_submip.as_ref().is_some_and(|c| c.nosol_deadline.is_some_and(|d| Instant::now() >= d)))
-@@ -13833,6 +13835,36 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -13890,6 +13892,36 @@ impl<'a, L: MipLp> Solver<'a, L> {
          true
      }
  
@@ -193,7 +193,7 @@ index 5dab9f1240..c003a361db 100644
      /// 試作 `ENOMOTO_MIP_SUMCUT` ([`super::sumcut`]): 今の下界を折れ線に足す。子なら本体に渡す (暫定解の値で抑える)
      pub(super) fn sumcut_note(&mut self, lb: f64) {
          if self.params.submip || self.snap.is_some() || self.watch.is_some() {
-@@ -20329,6 +20361,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -20391,6 +20423,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
          if self.snap.is_none() && !self.params.submip {
              super::phase_inc("presolve_end", None);
          }
@@ -202,7 +202,7 @@ index 5dab9f1240..c003a361db 100644
          if self.params.verbose && self.snap.is_none() && !self.params.submip {
              eprintln!("MIP: solving the root LP ({:.2}s)", self.start.elapsed().as_secs_f64());
          }
-@@ -22566,6 +22600,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -22628,6 +22662,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
          self.bg_watch = None;
          self.bg_proved_seen.set(false);
          self.join_submips(0);
@@ -213,7 +213,7 @@ index 5dab9f1240..c003a361db 100644
          drop(lcg_watch);
          if lcg_closed.as_ref().is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire)) && self.root_lcg_tick("in the root heuristics") {
              // 裏のカットは LP の途中でも止める (結果は使わない)
-@@ -24041,6 +24079,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -24103,6 +24141,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
              if self.board.is_some() {
                  self.lbboard_poll();
              }
@@ -221,7 +221,7 @@ index 5dab9f1240..c003a361db 100644
              // 試作 `ENOMOTO_MIP_SUMCUT` の子: 木の下界を渡す
              if super::sumcut::lossless() {
                  self.sumcut_note(self.global_lower_bound().min(plunge.as_ref().map_or(f64::INFINITY, |n| n.lower_bound)));
-@@ -35637,6 +35676,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -35701,6 +35740,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
      }
  
      fn finish_limit(&mut self, status: MipStatus, current: Option<&OpenNode>) -> MipResult {
@@ -230,7 +230,7 @@ index 5dab9f1240..c003a361db 100644
          // 木を分け合う従: 残ったノードを共有の待ち行列に返す (主がそれも含めて下界を出す)
          if let (Some(pool), true) = (self.pool.clone(), self.snap.is_some()) {
              // `ENOMOTO_MIP_G5FIN` (既定で使う。`=0` で従来の展開。analysis/vsscip_slow_20261118/g5/README.md): 時間切れで終わるときは、返すノードを主が下界を
-@@ -45725,6 +45766,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -45791,6 +45832,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
  
      /// FJ のスレッドの Local-MIP の受け渡し箱の解を受け取る (待たない。別スレッドで回す試作 `ENOMOTO_MIP_LOCALMIP` は 2026-11-18 に削除)。
      pub(super) fn poll_lmip_thread(&mut self) {
@@ -238,7 +238,7 @@ index 5dab9f1240..c003a361db 100644
          self.rowfold_poll(false);
          // 試作 `ENOMOTO_MIP_TPRE` (p・pl、待たない形): 前処理の間に始めた PDLP の点からの FJ・Local-MIP の解が出来上がっていれば受け取る
          // (最初の回の外側の求解だけ。前処理後の問題で実行不能なら、その点から FJ を 1 回 (手間 2e8) 回して直す)
-@@ -49617,6 +49659,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -49685,6 +49727,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
      }
  
      fn finish(&mut self, status: MipStatus, best_bound: f64) -> MipResult {
