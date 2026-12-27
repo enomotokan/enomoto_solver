@@ -6,10 +6,15 @@ W="import resource,subprocess,sys;r=subprocess.run(sys.argv[1:],capture_output=T
 for k,s in enumerate(seeds.split(',')):
   for i,p in enumerate(sys.argv[6:]):
     f=next(x for x in (f'/home/user/enomoto_solver/.miplib_cache/{p}.mps',f'/home/user/miplib_dl/{p}.mps') if os.path.exists(x))
+    if s[0]=='v':  # v1・v2 = 行と列を並べ替えた問題 (種は 1)
+        g=f'/home/user/miplib_perm/{p}__v{s[1:]}.mps'
+        if not os.path.exists(g):
+            os.makedirs(os.path.dirname(g),exist_ok=True); subprocess.run([sys.executable,'-I','/home/user/enomoto_solver/analysis/frac_20261226/permute_mps.py',f,g,s[1:]],check=True)
+        f=g
     for a,kv in A[::1 if (i+k)%2==0 else -1]:
         if (p,s,a) in done: continue
         env={k:v for k,v in os.environ.items() if not k.startswith('ENOMOTO_')}
-        env.update(OPENBLAS_NUM_THREADS='1',PYTHONHASHSEED='0',PYTHONPATH='/home/user/es_ab/st4/python',ENOMOTO_T_MIP_SEED=s,ENOMOTO_MIP_LOG='1')
+        env.update(OPENBLAS_NUM_THREADS='1',PYTHONHASHSEED='0',PYTHONPATH='/home/user/es_ab/'+os.environ.get('VER','st4')+'/python',ENOMOTO_T_MIP_SEED='1' if s[0]=='v' else s,ENOMOTO_MIP_LOG='1')
         for q in filter(None,kv.split('+')): x,y=q.split('=',1); env[x]=y
         r=subprocess.run([sys.executable,'-c',W,sys.executable,'/home/user/enomoto_solver/scripts/run_miplib_benchmark.py','--worker-ours',f,'--time-limit',tl,'--threads',th],env=env,capture_output=True,text=True,cwd='/'); t=r.stderr; o=r.stdout
         j=next((json.loads(l) for l in reversed(o.splitlines()) if l.startswith('{')),{})

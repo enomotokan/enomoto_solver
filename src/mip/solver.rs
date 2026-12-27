@@ -1137,6 +1137,8 @@ struct LcgHost<'s, 'a, L: MipLp> {
     s: &'s mut Solver<'a, L>,
     /// 連続列の値の初め (葉の LP の始点)
     x0: Vec<f64>,
+    /// 直前の解を [`Solver::try_incumbent`] が断った
+    dropped: bool,
 }
 
 impl<L: MipLp> super::lcg::Host for LcgHost<'_, '_, L> {
@@ -1153,8 +1155,11 @@ impl<L: MipLp> super::lcg::Host for LcgHost<'_, '_, L> {
         if lab.is_empty() {
             INCSRC_TAG.with(|t| t.set("LCG"));
         }
-        let _ = self.s.try_incumbent(x.to_vec());
+        self.dropped = !self.s.try_incumbent(x.to_vec());
         INCSRC_TAG.with(|t| t.set(lab));
+    }
+    fn dropped(&self) -> bool {
+        self.dropped
     }
     /// 整数列を固めた LP で連続列を決める ([`Solver::resolve_continuous`])。実行可能になれば解、そうでなければ確かめられない。
     /// `ENOMOTO_MIP_LCGF` (既定で入、[`lcgf_on`]) なら、まず葉の LP を解き、実行不能なら Farkas の射線から、打ち切り値以上なら双対値から証明の行を作って
@@ -1268,7 +1273,23 @@ impl<L: MipLp> LcgHost<'_, '_, L> {
         let mut x: Vec<f64> = (0..p.n).map(|j| if p.is_int[j] { d.lo[j] } else { self.x0.get(j).copied().unwrap_or(d.lo[j]).clamp(d.lo[j], d.up[j]) }).collect();
         let mut z = p.objective(&x);
         self.s.resolve_continuous(&mut x, &mut z);
-        if p.is_feasible(&x, FEASTOL) {
+        let feas = p.is_feasible(&x, FEASTOL);
+        // ここへ来るのは葉の LP の答えを使えなかったとき (最適点が行の絶対値の確かめに通らない・実行不能の証明が際どい・LP が止まった)。
+        // `resolve_continuous` は良くできなければ渡した点のまま返すので、打ち切り値に届かない点は葉の最良とは限らない。
+        // 連続列をずれの LP で解き直し、良い点が出れば解、出なければ確かめられない葉とする ([`super::lcg::leaf_open`])。
+        // 解き直しの「実行不能」は、値が 1e14 ほどの行では始めの点しだいで誤るので (fuzz_smallcoef 種 1742)、葉を閉じる根拠にしない
+        if super::lcg::leaf_open() && !(feas && p.objective(&x) < self.s.prune_limit()) {
+            let r = if self.s.time_up() { super::Refined::Unknown } else { crate::cancel::with_deadline(self.s.deadline, || super::refine_fixed(p, &x)) };
+            let better = match r {
+                super::Refined::Feas(y) => (p.objective(&y) < self.s.prune_limit()).then_some(y),
+                _ => None,
+            };
+            if env_str!("ENOMOTO_DEBUG_FEASABS").is_some() {
+                eprintln!("FEASABS: LCG leaf without a usable LP answer: point feasible {feas}, refined to a better point {}", better.is_some());
+            }
+            return better.map_or(super::lcg::Leaf::Unknown, super::lcg::Leaf::Feasible);
+        }
+        if feas {
             super::lcg::Leaf::Feasible(x)
         } else {
             super::lcg::Leaf::Unknown
@@ -1292,7 +1313,10 @@ impl<L: MipLp> super::lcg::Host for CoreHost<'_, '_, L> {
             return;
         }
         let n = self.n0.min(x.len());
-        let _ = self.h.s.try_incumbent(x[..n].to_vec());
+        self.h.dropped = !self.h.s.try_incumbent(x[..n].to_vec());
+    }
+    fn dropped(&self) -> bool {
+        self.h.dropped
     }
     fn leaf(&mut self, d: &super::domain::Domain) -> super::lcg::Leaf {
         match self.h.leaf(d) {
@@ -1573,6 +1597,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) pc: Pseudocost,
     /// 試作 `ENOMOTO_MIP_DUALSTACK` ([`super::dualstack`]): 列ごとの、いちばん強い双対の根拠
     pub(super) ds: super::dualstack::Store,
+    /// 試作 `ENOMOTO_MIP_RRPERM` ([`super::rrperm`])
+    pub(super) rrperm: super::rrperm::Stat,
     pub(super) incumbent: Option<(f64, Vec<f64>)>,
     pub(super) obj_step: Option<f64>,
     /// 試作 `ENOMOTO_MIP_OBJINT` の `c` ([`ObjLat`]): 目的値の取りうる範囲 `base + k s + [m, M]` と、整数部の列の印 (計算し直しに使う)
@@ -2044,7 +2070,7 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 試作 `ENOMOTO_MIP_ROOTCAP` の `h` ([`rootcap`]): 根のヒューリスティクス全体の期限と 1 本の上限の秒 (外側の根のヒューリスティクスの間だけ)
     pub(super) rootcap_until: Option<Instant>,
     /// [`det1t_rootcap`]: 全体の期限 (このスレッドの手間 [`crate::ticks::total`])。このときの `rootcap_until` は 10 倍の安全網
-    rootcap_tk: Option<f64>,
+    pub(super) rootcap_tk: Option<f64>,
     pub(super) rootcap_each: f64,
     /// 試作 `ENOMOTO_MIP_STAGEEFF` の `h` ([`stageeff`]): 外側の根のヒューリスティクスの段の状態 (段の間だけ) と、そのときの根の下界
     pub(super) stage_h: Option<(StageEff, f64)>,
@@ -2072,6 +2098,10 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) rr_lp_iter_min: u64,
     /// 試作 `ENOMOTO_MIP_CENTRALLS` ([`super::heur_ipm::centralls`]): カットの前の根の LP の解と最適基底 (既定では `None`)
     pub(super) cls_root: Option<(Vec<f64>, Option<Vec<usize>>)>,
+    /// 試作 `ENOMOTO_MIP_CENTRALLS` の `e` ([`Self::centralls_early`]): カットの途中で使った手間の秒 (後の根の解探しの枠から引く、既定では 0)
+    pub(super) cls_used: f64,
+    /// 同: カットの途中でもう回した (根の解探しの段では回さない)
+    pub(super) cls_done: bool,
     /// 試作 `ENOMOTO_MIP_ROOTSB` の `f` で木の予算に数えなかった強分岐の反復
     pub(super) rootsb_iters: u64,
     /// 試作 `ENOMOTO_MIP_RELPS` の数え (analysis/relps_20261127): [強分枝をした選び, そのうち強分枝していない信頼できない列を選んだ数,
@@ -10533,6 +10563,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
             |sn| sn.pc.clone(),
         ),
         ds: Default::default(),
+        rrperm: Default::default(),
         incumbent: None,
         obj_step,
         obj_lat,
@@ -10795,6 +10826,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         root_lp_iters: 0,
         rr_lp_iter_min: 0,
         cls_root: None,
+        cls_used: 0.0,
+        cls_done: false,
         rootsb_iters: 0,
         relps_stats: [0; 4],
         rootsb_used: 0,
@@ -13172,6 +13205,46 @@ impl<'a, L: MipLp> Solver<'a, L> {
         heavy
     }
 
+    /// 根の解探しの枠 (`ENOMOTO_MIP_ROOTCAP` の `h`・`k`: 1 本の上限と全体の期限) を今から始める
+    pub(super) fn rootcap_begin(&mut self) {
+        // `k` だけ (`h` を書かない) なら、T の項 (`ENOMOTO_T_MIP_ROOTCAP_EACH` x T) が時間の上限の項 (`ENOMOTO_T_MIP_ROOTCAP_EACH_TL` x 時間の上限)
+        // を上回る (根の LP が重い) 問題だけ上限をかける。根の LP の軽い問題では時間の上限の床で根のサブ MIP を切らない (既定と同じ動き。
+        // 10teams: 床の 1 本 1.2 秒で LP face のサブ MIP が 0 ノードで止まり、既定なら見つかる最適値を逃していた。analysis/biglp_20261121 7.6・7.7 節)
+        // `ENOMOTO_MIP_ROOTCAP_SMOOTH` ([`rootcap_smooth`]、既定): 根の LP の重さを手間 (`root_lp_ticks`、決定的) で数え、`k` の 0/1 の判定を
+        // 連続の重みにする (下で上限を重みで割る)
+        let smooth = rootcap_smooth() && rootcap('k');
+        let rc_t_lp = if smooth { self.root_lp_ticks.max(0.0) * 1e-9 } else { self.root_lp_secs.max(f64::from_bits(ROOTCAP_PROBE_SECS.load(std::sync::atomic::Ordering::Relaxed))) };
+        let rc_tl = if self.params.frac_tl().is_finite() { self.params.frac_tl() } else { 0.0 };
+        let (rc_a, rc_b) = (tunable!("ENOMOTO_T_MIP_ROOTCAP_EACH", 1.0, f64) * rc_t_lp, tunable!("ENOMOTO_T_MIP_ROOTCAP_EACH_TL", 0.02, f64) * rc_tl);
+        let rc_heavy = rc_a > rc_b;
+        let rc_k_only = rootcap('k') && env_def!("ENOMOTO_MIP_ROOTCAP", "k").is_some_and(|v| !v.contains('h'));
+        // 重み w = a / (a + b) (a: 根の LP の重さの項、b: 時間の上限の項。`k` の判定 a > b は w > 1/2 と同じ)。上限は w で割る
+        // (w → 1 で今の上限、w → 0 で上限なし)。w = 0 (根の LP の手間 0 など) なら上限をかけない
+        let rc_w = if smooth { if rc_a + rc_b > 0.0 { rc_a / (rc_a + rc_b) } else { 0.0 } } else { 1.0 };
+        if rootcap('h') && !self.params.submip && self.snap.is_none() && (if smooth { rc_w > 0.0 } else { !(rc_k_only && !rc_heavy) }) {
+            let t_lp = rc_t_lp;
+            let tl = rc_tl;
+            let each = tunable!("ENOMOTO_T_MIP_ROOTCAP_EACH_MIN", 1.0, f64)
+                .max(tunable!("ENOMOTO_T_MIP_ROOTCAP_EACH_TL", 0.02, f64) * tl)
+                .max(tunable!("ENOMOTO_T_MIP_ROOTCAP_EACH", if rootcap('k') { 1.0 } else { 5.0 }, f64) * t_lp);
+            let det = det1t_rootcap();
+            let rem = if det { det1t_left().unwrap_or(f64::INFINITY) } else { self.secs_left() };
+            let f_rem = if self.incumbent.is_some() { tunable!("ENOMOTO_T_MIP_ROOTCAP_REM", 0.15, f64) } else { tunable!("ENOMOTO_T_MIP_ROOTCAP_REM_NOINC", 0.25, f64) };
+            let tot = (tunable!("ENOMOTO_T_MIP_ROOTCAP_TOT_TL", 0.05, f64) * tl).max(tunable!("ENOMOTO_T_MIP_ROOTCAP_TOT", if rootcap('k') { 2.0 } else { 20.0 }, f64) * t_lp).min(f_rem * rem);
+            let (each, tot) = (each / rc_w, tot / rc_w);
+            let each = each.min(tot);
+            self.rootcap_late = (tunable!("ENOMOTO_T_MIP_ROOTCAP_LATE", 1.0, f64) * t_lp / rc_w).clamp(tunable!("ENOMOTO_T_MIP_ROOTCAP_EACH_MIN", 1.0, f64), each.max(1.0));
+            // 試作 `ENOMOTO_MIP_CENTRALLS` の `e`: カットの途中で使った分を引く (既定では 0)
+            let tot = (tot - std::mem::take(&mut self.cls_used)).max(0.0);
+            self.rootcap_each = each;
+            self.rootcap_until = Some(Instant::now() + std::time::Duration::from_secs_f64((if det { 10.0 * tot } else { tot }).min(1e6)));
+            self.rootcap_tk = det.then(|| crate::ticks::total() + tot.min(1e6) * 1e9);
+            if self.params.verbose {
+                eprintln!("MIP: ROOTCAP h: root heuristics budget {tot:.2}s, {each:.2}s each (root LP {t_lp:.2}s{}, remaining {rem:.2}s, {:.2}s)", if smooth { format!(" in ticks, weight {rc_w:.3}") } else { String::new() }, self.start.elapsed().as_secs_f64());
+            }
+        }
+    }
+
     /// 試作 `ENOMOTO_MIP_ROOTCAP` の `h` ([`rootcap`]): 外側の根のヒューリスティクスの間なら、今から始める 1 本に使える秒
     /// (1 本の上限と全体の期限までの残りの小さい方)。それ以外は `None`
     pub(super) fn rootcap_left(&self) -> Option<f64> {
@@ -14950,7 +15023,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let dl = Instant::now() + Duration::from_secs_f64(secs.clamp(0.0, 1e9));
         let deadline = Some(self.deadline.map_or(dl, |d| d.min(dl)));
         let (under, out) = {
-            let mut h = LcgHost { s: self, x0: phase.clone() };
+            let mut h = LcgHost { s: self, x0: phase.clone(), dropped: false };
             eng.solve_under(p, logic.as_mut(), &super::lcg::Params { budget_ticks, deadline, max_len, obj: &obj, phase: Vec::new(), stop: None, max_restarts }, &mut h, assum)
         };
         // 診断 `ENOMOTO_MIP_LCGWASTE`: 学んだ節の履歴
@@ -15781,7 +15854,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let x0 = self.lcg_phase();
         let n0 = r.n0();
         let out = {
-            let mut h = CoreHost { h: LcgHost { s: self, x0 }, n0 };
+            let mut h = CoreHost { h: LcgHost { s: self, x0, dropped: false }, n0 };
             r.pull(&mut h, deadline, max_len, &obj)
         };
         let b = r.bound();
@@ -21789,40 +21862,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 試作 `ENOMOTO_MIP_ROOTCAP` の `h` ([`rootcap`]): 根のヒューリスティクスの期限と 1 本の上限を根の LP の重さから決める
                 self.rootcap_until = None;
                 self.rootcap_tk = None;
-                // `k` だけ (`h` を書かない) なら、T の項 (`ENOMOTO_T_MIP_ROOTCAP_EACH` x T) が時間の上限の項 (`ENOMOTO_T_MIP_ROOTCAP_EACH_TL` x 時間の上限)
-                // を上回る (根の LP が重い) 問題だけ上限をかける。根の LP の軽い問題では時間の上限の床で根のサブ MIP を切らない (既定と同じ動き。
-                // 10teams: 床の 1 本 1.2 秒で LP face のサブ MIP が 0 ノードで止まり、既定なら見つかる最適値を逃していた。analysis/biglp_20261121 7.6・7.7 節)
-                // `ENOMOTO_MIP_ROOTCAP_SMOOTH` ([`rootcap_smooth`]、既定): 根の LP の重さを手間 (`root_lp_ticks`、決定的) で数え、`k` の 0/1 の判定を
-                // 連続の重みにする (下で上限を重みで割る)
-                let smooth = rootcap_smooth() && rootcap('k');
-                let rc_t_lp = if smooth { self.root_lp_ticks.max(0.0) * 1e-9 } else { self.root_lp_secs.max(f64::from_bits(ROOTCAP_PROBE_SECS.load(std::sync::atomic::Ordering::Relaxed))) };
-                let rc_tl = if self.params.frac_tl().is_finite() { self.params.frac_tl() } else { 0.0 };
-                let (rc_a, rc_b) = (tunable!("ENOMOTO_T_MIP_ROOTCAP_EACH", 1.0, f64) * rc_t_lp, tunable!("ENOMOTO_T_MIP_ROOTCAP_EACH_TL", 0.02, f64) * rc_tl);
-                let rc_heavy = rc_a > rc_b;
-                let rc_k_only = rootcap('k') && env_def!("ENOMOTO_MIP_ROOTCAP", "k").is_some_and(|v| !v.contains('h'));
-                // 重み w = a / (a + b) (a: 根の LP の重さの項、b: 時間の上限の項。`k` の判定 a > b は w > 1/2 と同じ)。上限は w で割る
-                // (w → 1 で今の上限、w → 0 で上限なし)。w = 0 (根の LP の手間 0 など) なら上限をかけない
-                let rc_w = if smooth { if rc_a + rc_b > 0.0 { rc_a / (rc_a + rc_b) } else { 0.0 } } else { 1.0 };
-                if rootcap('h') && !self.params.submip && self.snap.is_none() && (if smooth { rc_w > 0.0 } else { !(rc_k_only && !rc_heavy) }) {
-                    let t_lp = rc_t_lp;
-                    let tl = rc_tl;
-                    let each = tunable!("ENOMOTO_T_MIP_ROOTCAP_EACH_MIN", 1.0, f64)
-                        .max(tunable!("ENOMOTO_T_MIP_ROOTCAP_EACH_TL", 0.02, f64) * tl)
-                        .max(tunable!("ENOMOTO_T_MIP_ROOTCAP_EACH", if rootcap('k') { 1.0 } else { 5.0 }, f64) * t_lp);
-                    let det = det1t_rootcap();
-                    let rem = if det { det1t_left().unwrap_or(f64::INFINITY) } else { self.secs_left() };
-                    let f_rem = if self.incumbent.is_some() { tunable!("ENOMOTO_T_MIP_ROOTCAP_REM", 0.15, f64) } else { tunable!("ENOMOTO_T_MIP_ROOTCAP_REM_NOINC", 0.25, f64) };
-                    let tot = (tunable!("ENOMOTO_T_MIP_ROOTCAP_TOT_TL", 0.05, f64) * tl).max(tunable!("ENOMOTO_T_MIP_ROOTCAP_TOT", if rootcap('k') { 2.0 } else { 20.0 }, f64) * t_lp).min(f_rem * rem);
-                    let (each, tot) = (each / rc_w, tot / rc_w);
-                    let each = each.min(tot);
-                    self.rootcap_late = (tunable!("ENOMOTO_T_MIP_ROOTCAP_LATE", 1.0, f64) * t_lp / rc_w).clamp(tunable!("ENOMOTO_T_MIP_ROOTCAP_EACH_MIN", 1.0, f64), each.max(1.0));
-                    self.rootcap_each = each;
-                    self.rootcap_until = Some(Instant::now() + std::time::Duration::from_secs_f64((if det { 10.0 * tot } else { tot }).min(1e6)));
-                    self.rootcap_tk = det.then(|| crate::ticks::total() + tot.min(1e6) * 1e9);
-                    if self.params.verbose {
-                        eprintln!("MIP: ROOTCAP h: root heuristics budget {tot:.2}s, {each:.2}s each (root LP {t_lp:.2}s{}, remaining {rem:.2}s, {:.2}s)", if smooth { format!(" in ticks, weight {rc_w:.3}") } else { String::new() }, self.start.elapsed().as_secs_f64());
-                    }
-                }
+                self.rootcap_begin();
                 // 試作 `ENOMOTO_MIP_STAGEEFF` の `h` ([`stageeff`]): 根のヒューリスティクスの段 (並列のサブ MIP の待ちを含む) を成果で止める
                 self.stage_h = if stageeff('h') && !proof_only() {
                     let lb = self.root_bound_now(root_obj);
@@ -33561,7 +33601,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 診断 `ENOMOTO_MIP_DEGEN_BRANCH=m`: 測るだけで重みは使わない (測ることによる道筋の違いの切り分け)
             if !degen_branch_measure_only() {
                 let mid = tunable!("ENOMOTO_T_MIP_DEGEN_MID", 0.8, f64);
-                self.pc.degen_w = if super::rmb5::on('t') { r } else if super::rmb5::on('d') { (r >= mid) as u8 as f64 } else { 1.0 / (1.0 + 10f64.powf(-10.0 * (r - mid))) };
+                self.pc.degen_w = if super::rmb5::on('p') { tunable!("ENOMOTO_T_MIP_HY_INF_W", 1e-4, f64).max(0.0).powf(1.0 - r) } else if super::rmb5::on('t') { r } else if super::rmb5::on('d') { (r >= mid) as u8 as f64 } else { 1.0 / (1.0 + 10f64.powf(-10.0 * (r - mid))) };
                 // `=l` (利用者の案、線形に混ぜる形、[`super::pseudocost::Pseudocost::degen_lin`])
                 self.pc.degen_lin = degen_branch_lin();
             }
@@ -38016,7 +38056,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let deadline = Some(Instant::now() + Duration::from_secs_f64(per));
                 let mut sols = 0u64;
                 let (u, out) = {
-                    let mut h = CubeDiagHost { h: LcgHost { s: self, x0: phase }, sols: &mut sols };
+                    let mut h = CubeDiagHost { h: LcgHost { s: self, x0: phase, dropped: false }, sols: &mut sols };
                     e.solve_under(p, logic.as_mut(), &super::lcg::Params { budget_ticks: f64::INFINITY, deadline, max_len, obj: &obj, phase: Vec::new(), stop: None, max_restarts: u64::MAX }, &mut h, assum)
                 };
                 let secs = t0.elapsed().as_secs_f64();
@@ -39816,6 +39856,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             (cut_z - lp_z).max(0.0) / cut_z.abs().max(lp_z.abs()).max(1.0)
         };
+        // 診断 `ENOMOTO_MIP_RRPERM_DIAG` ([`super::rrperm`])
+        self.rrperm_diag(round);
         // `h`: 軽いヒューリスティクスの束 (乱択丸めを含む、`r` の一般化)
         if v.contains('h') {
             self.objprobe_heur_bundle(round, tl);
@@ -39853,6 +39895,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         {
             self.objprobe_rr(round);
         }
+        // 試作 `ENOMOTO_MIP_RRPERM` ([`super::rrperm`]): 並びに頼らない順の乱択丸めを、見合う間だけ
+        self.rrperm_round(round);
         // C1: 被約費用による大域的な固定
         let every = tunable!("ENOMOTO_T_MIP_OBJPROBE_EVERY", 1usize, usize).max(1);
         let budget = tunable!("ENOMOTO_T_MIP_OBJPROBE_TIME_FRAC", 0.1, f64) * tl;
@@ -44248,19 +44292,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let gens = super::SYM_OF_GENS.with(|t| t.borrow().as_ref().map(|g| (**g).clone())).unwrap_or_default();
             super::symbrk::passed(p, &newp, &gens);
         }
-        if !self.params.submip {
-            super::symcut::dump(p, &newp, self.params.restarts as usize + 1, self.nodes as u64, self.prune_limit().min(self.params.cutoff));
-        }
-        // 試作 `ENOMOTO_MIP_SYMFIXW` ([`super::symcut::widen`]): 木に入る前なら、根の締めを対称性の軌道で広げて渡す
-        if super::symcut::widen_on() && !self.params.submip {
-            let w = super::symcut::widen(p, &mut newp, self.nodes == 0 && self.pool_tid == 0);
-            if self.params.verbose {
-                eprintln!(
-                    "MIP: SYMFIXW: restart {}: {} bounds copied along the orbits ({} integer columns fixed, {} generators, {} crossed)",
-                    self.params.restarts + 1, w.0, w.1, w.2, w.3
-                );
-            }
-        }
         // 試作 `ENOMOTO_MIP_RSTLOOSE` の `i` ([`rstloose`]): プロービングを回すときも含意を渡す (プロービングはそこから足していく)
         if rstloose('i') && !self.params.submip {
             newp.conflict_edges = p.conflict_edges.clone();
@@ -44543,7 +44574,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let _oc = if params.submip { super::origchk::Guard::none() } else { super::origchk::push_expand(params.chain_id, &df.base, df.keep()) };
                     let _rowerr = crate::presolve::rowerr::Carried::enter(df.rowerr.take());
                     // 試作 `ENOMOTO_MIP_FINALDROP`: 札がなければここで前処理の固定列もまとめて落ちるので、落とした数は持ち越さない
-                    super::solve_problem(&df.q, MipParams { lost_cols: 0, lost_nnz: 0, ..params }, true)
+                    // 試作 `ENOMOTO_MIP_DROPFIXED_CARRY` の `n`: 落とした数を足して、列の数で決まる線 ([`Self::n_line`]) を落とす前と同じにする
+                    let lost = if super::dropmap::keep_lines() { (params.lost_cols + (q.n - df.q.n), params.lost_nnz + q.nnz.saturating_sub(df.q.nnz)) } else { (0, 0) };
+                    super::solve_problem(&df.q, MipParams { lost_cols: lost.0, lost_nnz: lost.1, ..params }, true)
                 };
                 df.expand(r)
             }
@@ -44554,10 +44587,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if let Some((_, x)) = self.incumbent.as_ref().filter(|(_, x)| x.len() == newp.n) {
                 super::rstinc_diag(&newp, x, params.cutoff, "restart problem");
             }
-        }
-        // 試作 `ENOMOTO_MIP_SYMCUT` ([`super::symcut`]): 木に入る前なら、渡すカットに関係なく生成元を確かめられるようにする
-        if !self.params.submip {
-            super::symcut::arm(p, self.nodes == 0 && self.pool_tid == 0);
         }
         let mut r = solve_child(&newp, params);
         // `ENOMOTO_MIP_RESTART_LPFAIL_NOCUTS` (既定): 再スタートの後の根の LP が解けずに諦めたら、持ち込んだカットの行を除いて解き直す

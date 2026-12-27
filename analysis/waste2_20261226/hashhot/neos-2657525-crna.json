@@ -1,0 +1,107 @@
+{
+"problem": "neos-2657525-crna",
+"cpu": 59.78557114228457,
+"hash": 1.9639278557114228,
+"at": [
+[
+"src/simplex/lu.rs:5485 add_tick",
+0.52
+],
+[
+"src/mip/domain.rs:884 update_activity_mark",
+0.41
+],
+[
+"src/mip/conflict_pool.rs:1568 propagate_inner",
+0.13
+],
+[
+"src/mip/solver.rs:41707 proof_absorb",
+0.1
+],
+[
+"src/simplex/lu.rs:5516 add_tick_m",
+0.08
+],
+[
+"src/mip/separation.rs:14851 add_col_mag",
+0.05
+],
+[
+"src/simplex.rs:199 iter",
+0.04
+],
+[
+"src/mip/conflict_pool.rs:1372 propagate_watch",
+0.04
+],
+[
+"src/mip/separation.rs:8397 TwoStageLp>",
+0.04
+],
+[
+"src/mip/domain.rs:1620 propagate_impl (.llvm.18080654971596144606)",
+0.03
+],
+[
+"src/mip/solver.rs:27046 {closure#431}",
+0.03
+],
+[
+"src/mip/localmip.rs:1374 {closure#29}",
+0.03
+],
+[
+"src/mip/conflict_pool.rs:991 add",
+0.02
+],
+[
+"src/simplex/slope_intercept_dual.rs:6373 solve_slope_intercept_dual_impl::<false>",
+0.02
+],
+[
+"src/mip/rowkeep.rs:400 TwoStageLp>",
+0.02
+],
+[
+"src/mip/conflict_pool.rs:1702 propagate_inner",
+0.02
+],
+[
+"src/mip/localmip.rs:795 {closure#0}",
+0.02
+],
+[
+"src/mip/solver.rs:27046 TwoStageLp>",
+0.02
+],
+[
+"src/simplex/slope_intercept_dual.rs:6373 :solve_slope_intercept_dual_impl::<true>",
+0.02
+],
+[
+"src/mip/cuts.rs:4045 generate_cuts_impl (.llvm.615503956628658631)",
+0.01
+],
+[
+"src/mip/lcg.rs:3140 run_under_inner",
+0.01
+],
+[
+"src/simplex/basis_kernel.rs:447 btran_row_steps",
+0.01
+],
+[
+"src/mip/domain.rs:878 update_activity",
+0.01
+],
+[
+"src/mip/rowkeep.rs:398 TwoStageLp>",
+0.01
+],
+[
+"src/mip/rowkeep.rs:496 rk_check",
+0.01
+]
+]
+}

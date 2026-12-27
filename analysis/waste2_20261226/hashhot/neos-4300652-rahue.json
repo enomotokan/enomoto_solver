@@ -1,0 +1,107 @@
+{
+"problem": "neos-4300652-rahue",
+"cpu": 59.89178356713427,
+"hash": 2.849699398797595,
+"at": [
+[
+"src/mip/domain.rs:2281 {closure#4} (.llvm.18080654971596144606)",
+0.65
+],
+[
+"src/mip/lcg.rs:2285 probe_sweep",
+0.5
+],
+[
+"src/mip/domain.rs:884 update_activity_mark",
+0.37
+],
+[
+"src/mip/lcg.rs:2300 probe_sweep",
+0.21
+],
+[
+"src/mip/prelcg.rs:2542 {closure#2}",
+0.15
+],
+[
+"src/mip/conflict_pool.rs:1372 propagate_watch",
+0.11
+],
+[
+"src/mip/mod.rs:15770 merge_parallel_rows",
+0.1
+],
+[
+"src/simplex/lu.rs:5485 add_tick",
+0.1
+],
+[
+"src/mip/mod.rs:15768 merge_parallel_rows",
+0.06
+],
+[
+"src/mip/mod.rs:13966 rec",
+0.05
+],
+[
+"src/mip/cuts.rs:1784 cmir_terms_hnfcut",
+0.04
+],
+[
+"src/mip/mod.rs:15501 {closure#1}",
+0.03
+],
+[
+"src/mip/cuts.rs:4045 generate_cuts_impl (.llvm.615503956628658631)",
+0.03
+],
+[
+"src/mip/cuts.rs:1829 cmir_terms (.llvm.615503956628658631)",
+0.02
+],
+[
+"src/simplex/lu.rs:5516 add_tick_m",
+0.02
+],
+[
+"src/mip/cuts.rs:2441 snf_relaxation_with",
+0.02
+],
+[
+"src/mip/domain.rs:2517 {closure#1}",
+0.02
+],
+[
+"src/mip/proprow.rs:158 combine",
+0.02
+],
+[
+"src/presolve/redundancy.rs:1056 find_opposite_equality_pairs",
+0.02
+],
+[
+"src/mip/mod.rs:9355 extend_clique_rows",
+0.02
+],
+[
+"src/presolve/redundancy.rs:795 reduce_inequalities",
+0.01
+],
+[
+"src/mip/mod.rs:9148 {closure#0}",
+0.01
+],
+[
+"src/simplex.rs:199 iter",
+0.01
+],
+[
+"src/mip/conflict_pool.rs:991 add",
+0.01
+],
+[
+"src/mps.rs:235 parse_mps_with (.llvm.3126878263892877636)",
+0.01
+]
+]
+}
