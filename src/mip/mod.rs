@@ -72,7 +72,6 @@ pub(crate) mod proprepair;
 pub(crate) mod clauselen;
 pub(crate) mod lcgwaste;
 pub(crate) mod submipbank;
-pub(crate) mod subretry;
 pub(crate) mod rowdeg;
 // 知識の有効の範囲の印と数え (段 0・段 0b、analysis/knowstore_20261208)
 pub(crate) mod knowscope;
@@ -4788,12 +4787,12 @@ fn outer_first(params: &MipParams) -> bool {
 }
 
 /// 試作 `ENOMOTO_MIP_OBJUB`: 前処理の終わりに知っている一番良い解 (開始解と `kept` の良い方) の値を、元の問題 `p` の目的の列の境界に
-/// 入れた問題と、その値・解 (元の空間)。対象でない・見合わないなら `None`
-fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolved>, kept: Option<&(f64, Vec<f64>)>, plain: bool, secs: f64) -> Option<(MipProblem, f64, Vec<f64>)> {
+/// 入れた問題と、その値・解 (元の空間)。対象でない・見合わないなら `None`。`secs`・`work` はこの周の前処理の秒と手間 (ns)、`left` は残りの秒
+fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolved>, kept: Option<&(f64, Vec<f64>)>, plain: bool, (secs, left): (f64, f64), work: f64) -> Option<(MipProblem, f64, Vec<f64>)> {
     if objub::sole(p).is_none() && !objub::any_objective() {
         return None;
     }
-    let start = solver::START_SOL.with(|s| s.borrow().clone()).filter(|_| plain).and_then(|x| {
+    let back = |x: Vec<f64>| {
         let x = match presolved {
             Some(Presolved::Reduced { prob, postsolve, scaling }) if x.len() == prob.n => {
                 let mut y = x;
@@ -4804,8 +4803,38 @@ fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolve
             _ => return None,
         };
         (x.len() == p.n && p.is_feasible(&x, 1e-6)).then(|| (p.objective(&x), x))
-    });
-    let (u, x) = [start.as_ref(), kept].into_iter().flatten().min_by(|a, b| a.0.total_cmp(&b.0))?.clone();
+    };
+    let start = solver::START_SOL.with(|s| s.borrow().clone()).filter(|_| plain).and_then(back);
+    let best = [start.as_ref(), kept].into_iter().flatten().min_by(|a, b| a.0.total_cmp(&b.0)).cloned();
+    // `3`: 前処理の後の問題で Local-MIP を回して解を良くする。良くなった解は、かけ直さないときのために開始解にも置く。
+    // 手持ちの解だけで縮みが見合うなら、縮んでいない問題では探さずにすぐかけ直す
+    let mut better = None;
+    if objub::has('3') && plain {
+        if let Some((u, x)) = best.clone().filter(|_| !objub::AGAIN.with(|f| f.get())) {
+            let r = objub_again(p, params, presolved, u, x, secs);
+            if r.is_some() {
+                return r;
+            }
+        }
+        let q = match presolved {
+            Some(Presolved::Reduced { prob, .. }) => prob,
+            _ => p,
+        };
+        let z0 = best.as_ref().map(|(u, _)| *u);
+        if let Some(y) = objub::improve(q, z0, params, work, left) {
+            if let Some((z, x)) = back(y.clone()).filter(|(z, _)| z0.is_none_or(|u| *z < u - domain::FEASTOL * u.abs().max(1.0)) && *z <= params.cutoff) {
+                solver::START_SOL.with(|s| *s.borrow_mut() = Some(y));
+                better = Some((z, x));
+            }
+        }
+    }
+    // (`3` では手持ちの解を上でもう見た。2 周目からも、解が良くなったときだけ)
+    let (u, x) = if objub::has('3') && plain { better? } else { better.or(best)? };
+    objub_again(p, params, presolved, u, x, secs)
+}
+
+/// [`objub_problem`] の判定: 元の問題 `p` の目的の列に解 `x` の値 `u` を入れた問題を、かけ直すのが見合うなら返す
+fn objub_again(p: &MipProblem, params: &MipParams, presolved: &Option<Presolved>, u: f64, x: Vec<f64>, secs: f64) -> Option<(MipProblem, f64, Vec<f64>)> {
     if u > params.cutoff {
         return None;
     }
@@ -5670,8 +5699,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         r
     };
     // 試作 `ENOMOTO_MIP_OBJUB` の `a`・`k` ([`objub`]): 知っている一番良い解の値を目的の列の境界に入れて、前処理からやり直す
-    if objub::pre_on() && use_presolve && outer_first(&params) && !objub::AGAIN.with(|f| f.get()) && !UNB_CHECK.with(|f| f.get()) {
-        if let Some((q, u, x)) = objub_problem(p, &params, &presolved, tpre_orig.as_ref(), hnf_subst_map.is_empty(), t_pre.elapsed().as_secs_f64()) {
+    if objub::pre_on() && use_presolve && outer_first(&params) && (!objub::AGAIN.with(|f| f.get()) || (objub::has('3') && hnf_subst_map.is_empty())) && !UNB_CHECK.with(|f| f.get()) {
+        if let Some((q, u, x)) = objub_problem(p, &params, &presolved, tpre_orig.as_ref(), hnf_subst_map.is_empty(), (t_pre.elapsed().as_secs_f64(), remaining(params).time_limit), crate::ticks::total() - tk_pre) {
             drop(presolved);
             drop(_prechain);
             solver::START_SOL.with(|s| *s.borrow_mut() = None);
