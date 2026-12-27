@@ -1,33 +1,176 @@
 {
  "_": "docs/improvement_history.md の 12-24 以後 (1cab956e30 より後) の既定化を、記録の「前の形」に戻す札。名前は戻す組。札のない変更 (値の削除・誤答の直し) は戻せない。",
- "g01_dualtol": {"ENOMOTO_T_DUAL_TOL_NOISE": "0"},
- "g02_rr2fix": {"ENOMOTO_MIP_RR2FIX": "WS"},
- "g03_faceeff_sepclk": {"ENOMOTO_MIP_FACEEFF2": "0", "ENOMOTO_MIP_SEPCLK": "0"},
- "g04_treerr_scipgate": {"ENOMOTO_MIP_TREERR": "0", "ENOMOTO_MIP_SCIPGATE": "0"},
- "g05_rmb5": {"ENOMOTO_MIP_RMB5": "0"},
- "g06_subcompact": {"ENOMOTO_MIP_SUBCOMPACT": "0"},
- "g07_pricedrop": {"ENOMOTO_T_PRICE_DROP": "0"},
- "g08_rmcut": {"ENOMOTO_MIP_RMCUT": "0"},
- "g09_noconst": {"ENOMOTO_MIP_NOCONST": "0"},
- "g10_pairrow": {"ENOMOTO_MIP_PAIRROW": "0"},
- "g11_clqext": {"ENOMOTO_MIP_CLQEXT_COVERED": "0"},
- "g12_basisback": {"ENOMOTO_MIP_BASIS_BACK": "0"},
- "g13_pentier": {"ENOMOTO_MIP_PENTIER": "0"},
- "g14_careful1t": {"ENOMOTO_T_MIP_CAREFUL_1T": "0"},
- "g15_cutinf": {"ENOMOTO_MIP_CUTINF": "0", "ENOMOTO_MIP_INFCHK_NOHEUR": "0", "ENOMOTO_T_MIP_INFCHK_PRE": "0"},
- "g16_rootlp3": {"ENOMOTO_MIP_ROOTLP_CRASH": "0", "ENOMOTO_MIP_POLISH_ROOT": "0", "ENOMOTO_MIP_LCGOBJSTEP": "o"},
- "g17_strict3": {"ENOMOTO_T_MIP_FEASABS": "0", "ENOMOTO_T_ROWERR_FOLD": "0", "ENOMOTO_T_MIP_ROWERR_LP": "0"},
- "g18_samec": {"ENOMOTO_MIP_SUBFIX_SAMEC": "0"},
- "g19_actexact": {"ENOMOTO_MIP_ACTEXACT": "0"},
- "g20_taintana": {"ENOMOTO_MIP_TAINTANA": "0"},
- "g21_polishkeep": {"ENOMOTO_MIP_POLISH_KEEP": "0"},
- "g22_introwerr": {"ENOMOTO_T_MIP_INT_ROWERR": "1"},
- "g23_waste": {"ENOMOTO_MIP_LCGSEEN": "0", "ENOMOTO_MIP_LBSCAN_SKIP": "0"},
- "g24_chain_cost": {"ENOMOTO_T_ROWERR_CHAIN": "0", "ENOMOTO_T_LPCHECK_COST": "0"},
- "g25_chkdl": {"ENOMOTO_T_MIP_CHK_DL": "0"},
- "g26_probesep1": {"ENOMOTO_MIP_CUTSEL_PROBE_SEP1": "0"},
- "g27_lcgcreep": {"ENOMOTO_MIP_LCGCREEP": "0"},
- "g28_tickpar": {"ENOMOTO_MIP_TICKPAR": "0"},
- "g29_nodeinf": {"ENOMOTO_T_MIP_NODEINF": "1"},
- "g30_rowerrlogic": {"ENOMOTO_T_ROWERR_LOGIC": "0"}
+ "g01_dualtol": {
+  "ENOMOTO_T_DUAL_TOL_NOISE": "0"
+ },
+ "g02_rr2fix": {
+  "ENOMOTO_MIP_RR2FIX": "WS"
+ },
+ "g03_faceeff_sepclk": {
+  "ENOMOTO_MIP_FACEEFF2": "0",
+  "ENOMOTO_MIP_SEPCLK": "0"
+ },
+ "g04_treerr_scipgate": {
+  "ENOMOTO_MIP_TREERR": "0",
+  "ENOMOTO_MIP_SCIPGATE": "0"
+ },
+ "g05_rmb5": {
+  "ENOMOTO_MIP_RMB5": "0"
+ },
+ "g06_subcompact": {
+  "ENOMOTO_MIP_SUBCOMPACT": "0"
+ },
+ "g07_pricedrop": {
+  "ENOMOTO_T_PRICE_DROP": "0"
+ },
+ "g08_rmcut": {
+  "ENOMOTO_MIP_RMCUT": "0"
+ },
+ "g09_noconst": {
+  "ENOMOTO_MIP_NOCONST": "0"
+ },
+ "g10_pairrow": {
+  "ENOMOTO_MIP_PAIRROW": "0"
+ },
+ "g11_clqext": {
+  "ENOMOTO_MIP_CLQEXT_COVERED": "0"
+ },
+ "g12_basisback": {
+  "ENOMOTO_MIP_BASIS_BACK": "0"
+ },
+ "g13_pentier": {
+  "ENOMOTO_MIP_PENTIER": "0"
+ },
+ "g14_careful1t": {
+  "ENOMOTO_T_MIP_CAREFUL_1T": "0"
+ },
+ "g15_cutinf": {
+  "ENOMOTO_MIP_CUTINF": "0",
+  "ENOMOTO_MIP_INFCHK_NOHEUR": "0",
+  "ENOMOTO_T_MIP_INFCHK_PRE": "0"
+ },
+ "g16_rootlp3": {
+  "ENOMOTO_MIP_ROOTLP_CRASH": "0",
+  "ENOMOTO_MIP_POLISH_ROOT": "0",
+  "ENOMOTO_MIP_LCGOBJSTEP": "o"
+ },
+ "g17_strict3": {
+  "ENOMOTO_T_MIP_FEASABS": "0",
+  "ENOMOTO_T_ROWERR_FOLD": "0",
+  "ENOMOTO_T_MIP_ROWERR_LP": "0"
+ },
+ "g18_samec": {
+  "ENOMOTO_MIP_SUBFIX_SAMEC": "0"
+ },
+ "g19_actexact": {
+  "ENOMOTO_MIP_ACTEXACT": "0"
+ },
+ "g20_taintana": {
+  "ENOMOTO_MIP_TAINTANA": "0"
+ },
+ "g21_polishkeep": {
+  "ENOMOTO_MIP_POLISH_KEEP": "0"
+ },
+ "g22_introwerr": {
+  "ENOMOTO_T_MIP_INT_ROWERR": "1"
+ },
+ "g23_waste": {
+  "ENOMOTO_MIP_LCGSEEN": "0",
+  "ENOMOTO_MIP_LBSCAN_SKIP": "0"
+ },
+ "g24_chain_cost": {
+  "ENOMOTO_T_ROWERR_CHAIN": "0",
+  "ENOMOTO_T_LPCHECK_COST": "0"
+ },
+ "g25_chkdl": {
+  "ENOMOTO_T_MIP_CHK_DL": "0"
+ },
+ "g26_probesep1": {
+  "ENOMOTO_MIP_CUTSEL_PROBE_SEP1": "0"
+ },
+ "g27_lcgcreep": {
+  "ENOMOTO_MIP_LCGCREEP": "0"
+ },
+ "g28_tickpar": {
+  "ENOMOTO_MIP_TICKPAR": "0"
+ },
+ "g29_nodeinf": {
+  "ENOMOTO_T_MIP_NODEINF": "1"
+ },
+ "g30_rowerrlogic": {
+  "ENOMOTO_T_ROWERR_LOGIC": "0"
+ },
+ "_z": "z で始まる組は「戻した後に 1 つだけ今の既定に戻す」ための札 (名の順で g の後に当たるので上書きする)。z5_ は RMB5 の文字、z8_ は RMCUT の値 (ENOMOTO_T_*)、z9_ は NOCONST の束。",
+ "z5_w": {
+  "ENOMOTO_MIP_RMB5": "w"
+ },
+ "z5_t": {
+  "ENOMOTO_MIP_RMB5": "t"
+ },
+ "z5_b": {
+  "ENOMOTO_MIP_RMB5": "b"
+ },
+ "z5_s": {
+  "ENOMOTO_MIP_RMB5": "s"
+ },
+ "z5_g": {
+  "ENOMOTO_MIP_RMB5": "g"
+ },
+ "z5_c": {
+  "ENOMOTO_MIP_RMB5": "c"
+ },
+ "z5_q": {
+  "ENOMOTO_MIP_RMB5": "q"
+ },
+ "z5_e": {
+  "ENOMOTO_MIP_RMB5": "e"
+ },
+ "z8_node_max_cuts": {
+  "ENOMOTO_T_MIP_NODE_MAX_CUTS": "1000000000"
+ },
+ "z8_cut_min_rounds": {
+  "ENOMOTO_T_MIP_CUT_MIN_ROUNDS": "0"
+ },
+ "z8_root_cut_highs_max_cuts": {
+  "ENOMOTO_T_MIP_ROOT_CUT_HIGHS_MAX_CUTS": "1000000000"
+ },
+ "z8_nodecnt_root_path": {
+  "ENOMOTO_T_MIP_NODECNT_ROOT_PATH": "1"
+ },
+ "z8_node_fc_path_starts": {
+  "ENOMOTO_T_MIP_NODE_FC_PATH_STARTS": "1000000000"
+ },
+ "z8_mcf_max_aggs": {
+  "ENOMOTO_T_MIP_MCF_MAX_AGGS": "1000000000"
+ },
+ "z8_node_tab_rows": {
+  "ENOMOTO_T_MIP_NODE_TAB_ROWS": "1000000000"
+ },
+ "z8_node_cut_adapt_density": {
+  "ENOMOTO_T_MIP_NODE_CUT_ADAPT_DENSITY": "0.0"
+ },
+ "z8_fc_row_frac": {
+  "ENOMOTO_T_FC_ROW_FRAC": "0.5"
+ },
+ "z9_b1": {
+  "ENOMOTO_MIP_NOCONST": "0,b1"
+ },
+ "z9_b2": {
+  "ENOMOTO_MIP_NOCONST": "0,b2"
+ },
+ "z9_b3": {
+  "ENOMOTO_MIP_NOCONST": "0,b3"
+ },
+ "z9_b4": {
+  "ENOMOTO_MIP_NOCONST": "0,b4"
+ },
+ "z9_b6": {
+  "ENOMOTO_MIP_NOCONST": "0,b6"
+ },
+ "z9_b7": {
+  "ENOMOTO_MIP_NOCONST": "0,b7"
+ },
+ "z9_b9": {
+  "ENOMOTO_MIP_NOCONST": "0,b9"
+ }
 }
