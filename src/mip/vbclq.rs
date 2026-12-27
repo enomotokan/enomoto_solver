@@ -21,26 +21,9 @@ pub(crate) struct PseudoObjOut {
     pub slack0: f64,
 }
 
-/// 目的の上限 `u` (`cost · x <= u`、定数項を除く) とクリーク表 `g` で 0-1 列を大域的に固定する。伝播はせず、手間は辺の数に比例する。
-/// - 目的の最小値 (各列を今の境界の目的に良い側に置いた値) と `u` の差を余裕とする。
-/// - 自由な 0-1 列の文字 l (x_j = 1 または 0) を真にしたときの目的の損 = 自分の損 + 衝突グラフで l と衝突する文字 m が偽になる
-///   列の損 (列ごとに 1 回)。偽にできない (固定された列の値と食い違う、または同じ列の両方の文字と衝突) なら無限大。
-/// - 損が余裕を超える文字は偽にできるので、その列を反対の値に大域的に固定する (目的に悪い側への固定なら余裕を減らす)。
-/// - 固定が出なくなるまで回す (間に行の伝播を挟む)。回数は `ENOMOTO_T_MIP_VBCLQ_PASSES` (既定 10) まで。
-///
-/// 損が余裕をちょうど超えるときだけ固定するので、目的値が `u` 以下の解は全て残る (`u` を暫定解の値にすれば暫定解も残る)。
-/// 目的の配り直し (前処理は変えず、ここでの数え方だけ): 目的を持つ列 j が 1 本の等式 `a x_j + sum a_k x_k = b` にしか
-/// 出なければ、目的 c_j x_j = c_j (b - sum a_k x_k) / a なので、目的を他の列に配る (j 自身の目的は 0、定数 c_j b / a)。
-/// 列 j の境界は使わないだけ (弱くなるだけで正しい)。同じ行を 2 回使わず、配り先に配り直す列を含む行は使わない
-pub(crate) fn pseudoobj(p: &MipProblem, dom: &mut Domain, g: &CliqueGraph, u: f64) -> PseudoObjOut {
-    let mut out = PseudoObjOut { slack0: f64::NAN, ..Default::default() };
-    if !u.is_finite() || dom.infeasible {
-        return out;
-    }
-    let tol = 1e-9 * u.abs().max(1.0);
-    let bin = |d: &Domain, j: usize| p.is_int[j] && d.lo[j] == 0.0 && d.up[j] == 1.0;
-    let max_passes = tunable!("ENOMOTO_T_MIP_VBCLQ_PASSES", 10usize, usize);
-    let mut mark: Vec<u32> = vec![u32::MAX; p.n];
+/// [`pseudoobj`] の目的の配り直し (列 j の目的を、j が出る唯一の等式の他の列に配る)。(配った後の費用, 定数, 配り直した列の数)
+pub(crate) fn spread_cost(p: &MipProblem) -> (Vec<f64>, f64, usize) {
+    let mut nsub = 0usize;
     let mut cnt = vec![0u32; p.n];
     let mut where_: Vec<usize> = vec![usize::MAX; p.n];
     for (i, r) in p.rows.iter().enumerate() {
@@ -77,8 +60,33 @@ pub(crate) fn pseudoobj(p: &MipProblem, dom: &mut Domain, g: &CliqueGraph, u: f6
         cost[j] = 0.0;
         cconst += f * p.row_lo[i];
         row_used[i] = true;
-        out.nsub += 1;
+        nsub += 1;
     }
+    (cost, cconst, nsub)
+}
+
+/// 目的の上限 `u` (`cost · x <= u`、定数項を除く) とクリーク表 `g` で 0-1 列を大域的に固定する。伝播はせず、手間は辺の数に比例する。
+/// - 目的の最小値 (各列を今の境界の目的に良い側に置いた値) と `u` の差を余裕とする。
+/// - 自由な 0-1 列の文字 l (x_j = 1 または 0) を真にしたときの目的の損 = 自分の損 + 衝突グラフで l と衝突する文字 m が偽になる
+///   列の損 (列ごとに 1 回)。偽にできない (固定された列の値と食い違う、または同じ列の両方の文字と衝突) なら無限大。
+/// - 損が余裕を超える文字は偽にできるので、その列を反対の値に大域的に固定する (目的に悪い側への固定なら余裕を減らす)。
+/// - 固定が出なくなるまで回す (間に行の伝播を挟む)。回数は `ENOMOTO_T_MIP_VBCLQ_PASSES` (既定 10) まで。
+///
+/// 損が余裕をちょうど超えるときだけ固定するので、目的値が `u` 以下の解は全て残る (`u` を暫定解の値にすれば暫定解も残る)。
+/// 目的の配り直し (前処理は変えず、ここでの数え方だけ): 目的を持つ列 j が 1 本の等式 `a x_j + sum a_k x_k = b` にしか
+/// 出なければ、目的 c_j x_j = c_j (b - sum a_k x_k) / a なので、目的を他の列に配る (j 自身の目的は 0、定数 c_j b / a)。
+/// 列 j の境界は使わないだけ (弱くなるだけで正しい)。同じ行を 2 回使わず、配り先に配り直す列を含む行は使わない
+pub(crate) fn pseudoobj(p: &MipProblem, dom: &mut Domain, g: &CliqueGraph, u: f64) -> PseudoObjOut {
+    let mut out = PseudoObjOut { slack0: f64::NAN, ..Default::default() };
+    if !u.is_finite() || dom.infeasible {
+        return out;
+    }
+    let tol = 1e-9 * u.abs().max(1.0);
+    let bin = |d: &Domain, j: usize| p.is_int[j] && d.lo[j] == 0.0 && d.up[j] == 1.0;
+    let max_passes = tunable!("ENOMOTO_T_MIP_VBCLQ_PASSES", 10usize, usize);
+    let mut mark: Vec<u32> = vec![u32::MAX; p.n];
+    let (cost, cconst, nsub) = spread_cost(p);
+    out.nsub = nsub;
     while out.passes < max_passes && !out.infeas {
         out.passes += 1;
         // 目的の最小値 (無限なら何もしない)
