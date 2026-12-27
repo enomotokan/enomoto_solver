@@ -148,6 +148,7 @@ pub(crate) mod hnfsubst;
 pub(crate) mod implint_tu;
 pub(crate) mod implint_scale;
 pub(crate) mod cmirdelta;
+pub(crate) mod genmemo;
 pub(crate) mod linlearn;
 pub(crate) mod listmap;
 pub(crate) mod linpre;

@@ -1,0 +1,5 @@
+cd /
+# run 問題 値 止めるラウンド (- = 最後まで)
+run(){ f=/tmp/claude-0/s/787853446234/scratchpad/cg3/$1_$2; NL="ENOMOTO_MIP_NODE_LIMIT=1"; env OPENBLAS_NUM_THREADS=1 PYTHONHASHSEED=0 ENOMOTO_MIP_THREADS=1 ENOMOTO_T_MIP_SEED=1 $NL ENOMOTO_MIP_LOG=1 ENOMOTO_MIP_GENMEMO=$2 PYTHONPATH=/tmp/claude-0/s/787853446234/scratchpad/gm/python PYTHONDONTWRITEBYTECODE=1 PYTHONMALLOC=malloc valgrind --tool=callgrind --callgrind-out-file=$f.out python3 /tmp/claude-0/s/787853446234/scratchpad/gm/scripts/run_miplib_benchmark.py --worker-ours /home/user/enomoto_solver/.miplib_cache/$1.mps --time-limit 100000 --threads 1 > $f.log 2>&1 & pid=$!
+if [ $3 != - ]; then while kill -0 $pid 2>/dev/null && ! grep -q "cut round $3: [0-9]* cuts" $f.log; do sleep 1; done; kill -TERM $pid; fi; wait $pid; echo "$1 $2 end $(date -u +%H:%M)"; }
+for p in "exp-1-500-5-5 -" "nexp-150-20-8-5 10" "cbs-cta -" "10teams -" "p0201 -" "neos-848589 2" "ns1208400 -" "tbfp-network 1"; do set -- $p; for v in 0 1; do run $1 $v $2 & sleep 1; while [ $(jobs -r | wc -l) -ge 4 ]; do sleep 1; done; done; done; wait; echo done
