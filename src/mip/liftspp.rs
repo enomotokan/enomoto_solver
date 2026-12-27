@@ -152,11 +152,11 @@ fn compute(p: &MipProblem, verbose: bool) -> (Vec<(usize, Vec<(usize, f64)>)>, V
     let stopped = |what: &str| {
         crate::mip::overrun::guard();
         if verbose {
-            eprintln!("MIP: LIFTSPP: stopped {what} (past the time limit, {:.2}s); nothing lifted", t0.elapsed().as_secs_f64());
+            eprintln!("MIP: LIFTSPP: stopped {what} (past the time limit or the stop signal, {:.2}s); nothing lifted", t0.elapsed().as_secs_f64());
         }
         (Vec::new(), vec![false; m], 0, 0)
     };
-    if crate::mip::overrun::past_limit() {
+    if crate::mip::overrun::past_limit_or_halted() {
         return stopped("before the start");
     }
     // 集合詰めの行: 全部 0-1 列で係数が同じ正の c、row_up = c (Σ x ≤ 1)。係数が同じ負なら row_lo = c (−Σ x ≥ −1) も同じ
@@ -206,7 +206,7 @@ fn compute(p: &MipProblem, verbose: bool) -> (Vec<(usize, Vec<(usize, f64)>)>, V
             continue;
         }
         let Some(s) = side(p, i) else { continue };
-        if crate::mip::overrun::past_limit() {
+        if crate::mip::overrun::past_limit_or_halted() {
             return stopped(&format!("at row {i} of {m}"));
         }
         if minmax_only() && !is_minmax_row(p, i, s) {
@@ -248,6 +248,10 @@ fn compute(p: &MipProblem, verbose: bool) -> (Vec<(usize, Vec<(usize, f64)>)>, V
                 continue;
             }
             if cache[k].is_none() {
+                // 密な列では 1 列に時間がかかるので、行の途中でも見る
+                if crate::mip::overrun::past_limit_or_halted() {
+                    return stopped(&format!("in row {i} of {m}"));
+                }
                 let mut v = implied_by_one(p, k);
                 for &(c, upper, val) in &imp[k] {
                     let c = c as usize;
