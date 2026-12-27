@@ -15,7 +15,7 @@ try:
                     env.update(OPENBLAS_NUM_THREADS="1", PYTHONPATH=wt + "/python", ENOMOTO_MIP_THREADS="1", ENOMOTO_T_MIP_SEED=s, ENOMOTO_MIP_LOG="1", **dict(x.split("=", 1) for x in ex))
                     r = subprocess.run([sys.executable, wt + "/scripts/run_miplib_benchmark.py", "--worker-ours", str(MAIN / ".miplib_cache" / f"{p}.mps"), "--time-limit", TL, "--threads", "1"], cwd="/", env=env, capture_output=True, text=True, errors="replace")
                     res = json.loads([l for l in r.stdout.splitlines() if l.startswith("{")][-1])
-                    keep = [l[:300] for l in r.stderr.splitlines() if "PRBENUM b:" in l or "PRBENUM:" in l or "root LP" in l and "iters" in l][:12]
+                    keep = [l[:300] for l in r.stderr.splitlines() if any(k in l for k in ("PRBENUM b:", "PRBENUM:", "POLISH_WARM: LPs", "POLISH_NEED", "new incumbent")) or "root LP" in l and "iters" in l][-14:]
                     with open(OUT, "a") as f: f.write(json.dumps({"problem": p, "seed": s, "arm": nm, "rep": rep, **{k: res[k] for k in ("status", "nodes", "objective", "bound", "time")}, "log": keep}) + "\n")
                     print(p, s, nm, rep, res["status"], res["nodes"], res["objective"], res["bound"], round(res["time"], 1), flush=True)
 finally: MARK.unlink(missing_ok=True)

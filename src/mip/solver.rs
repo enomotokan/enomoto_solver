@@ -14638,7 +14638,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // HIGHSFIX (analysis/highsfix_20261211、利用者の判断): 元の問題の空間で確かめる ([`super::origchk`])。前処理が許容の内で緩めた分だけ
                 // 元の問題を破る解は、元の問題で研磨した値で比べ、直らなければ暫定解にしない (打ち切り値に使わず木を続ける)
                 if !self.params.submip {
-                    match super::origchk::check(self.params.chain_id, self.p, &x, z) {
+                    match super::origchk::check(self.params.chain_id, self.p, &x, z, self.deadline) {
                         super::origchk::Check::Ok => {}
                         super::origchk::Check::Raised(zo) => {
                             z = zo;
@@ -16529,11 +16529,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// LP 解の整数列を丸めた点を試し、行で少しはみ出るなら整数を固定して連続部分を LP で解き直す。
     pub(super) fn try_lp_solution(&mut self) -> bool {
+        self.try_lp_solution_ex().0
+    }
+
+    /// [`Self::try_lp_solution`] と同じ。返り値の 2 つ目は、LP の値が検査に落ちて連続列を解き直したか (試作 `ENOMOTO_MIP_DIVEINT` の手間の数え)
+    pub(super) fn try_lp_solution_ex(&mut self) -> (bool, bool) {
         if self.try_incumbent(self.lp.col_values()) {
-            return true;
+            return (true, false);
         }
         if !self.p.is_int.iter().any(|&b| !b) {
-            return false;
+            return (false, false);
         }
         // 整数を固定して連続変数を解き直す (`try_incumbent` が偽なら LP には触れていないので、LP の値は上と同じ)
         // `ENOMOTO_MIP_UNIFY_FIX` の `t`: [`Self::with_fixed_int_lp`] で解く (元の費用で解き、反復を累計に入れない。連続列はノードの境界のまま)
@@ -16541,7 +16546,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let x = self.lp.col_values();
             let cost = self.lp.costs();
             let (_, _, ok) = self.with_fixed_int_lp(&x, true, cost, |s, j| s.lp.col_bounds(j), self.deadline, None, |s, y| s.try_incumbent(y));
-            return ok.unwrap_or(false);
+            return (ok.unwrap_or(false), true);
         }
         let saved = self.lp.save_state();
         for j in 0..self.p.n {
@@ -16556,7 +16561,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.try_incumbent(y)
         };
         self.lp.restore_state(&saved);
-        ok
+        (ok, true)
     }
 
     /// 試作 `ENOMOTO_MIP_TUBR` (analysis/tubr_20261112.md): ノードの分数の整数列 `frac` から I' (分枝しなくてよい整数列、
@@ -44643,7 +44648,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 99981 を「最適」と返した)。勝つ前に元の問題で確かめ直す。`ENOMOTO_T_MIP_ORIGCHK_RST=0` で前の形
         let robj = match (&r.x, r.objective, &self.incumbent) {
             (Some(x2), Some(z2), Some((z, _))) if z2 < *z && !self.params.submip && tunable!("ENOMOTO_T_MIP_ORIGCHK_RST", 1usize, usize) != 0 => {
-                let zo = match super::origchk::check(self.params.chain_id, p, x2, z2) {
+                let zo = match super::origchk::check(self.params.chain_id, p, x2, z2, self.deadline) {
                     super::origchk::Check::Ok => z2,
                     super::origchk::Check::Raised(zo) => zo,
                     super::origchk::Check::Reject => f64::INFINITY,
@@ -49633,11 +49638,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let prev = super::UNB_CHECK.with(|f| f.replace(feas));
         let r = crate::log::suspend(|| super::solve_problem(&sub, params, env_str!("ENOMOTO_MIP_NO_PRESOLVE").is_none()));
         super::UNB_CHECK.with(|f| f.set(prev));
+        // 確かめる時間がなくて退けた点があれば、「実行不能」とは言えない ([`super::origchk::late_min`])
+        let status = if super::origchk::late_min(chain_id).is_some() && r.status == MipStatus::Infeasible { MipStatus::TimeLimit } else { r.status };
         super::origchk::forget(chain_id);
         if self.params.verbose {
             eprintln!("MIP: intercept problem {:?} ({:.2}s)", r.status, self.start.elapsed().as_secs_f64());
         }
-        match r.status {
+        match status {
             _ if r.x.is_some() => MipStatus::Unbounded,
             MipStatus::Infeasible => MipStatus::Infeasible,
             MipStatus::TimeLimit if capped => MipStatus::InfeasibleOrUnbounded,
