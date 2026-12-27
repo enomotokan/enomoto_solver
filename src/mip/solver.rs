@@ -39829,6 +39829,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             (cut_z - lp_z).max(0.0) / cut_z.abs().max(lp_z.abs()).max(1.0)
         };
+        // 診断 `ENOMOTO_MIP_RRPERM_DIAG` ([`super::rrperm`])
+        self.rrperm_diag(round);
         // `h`: 軽いヒューリスティクスの束 (乱択丸めを含む、`r` の一般化)
         if v.contains('h') {
             self.objprobe_heur_bundle(round, tl);
