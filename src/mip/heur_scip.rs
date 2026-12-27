@@ -306,6 +306,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             eprintln!("MIP:   locks: LOCKS_WHY removed {n_excluded} fixings in {why_rounds} rounds");
         }
 
+        // 診断だけ (道筋は変えない。analysis/perm_vbtie_20261227 の 5 節)
+        crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::WC_FIXSUB, (self.dom.debug_work() - work0) as f64, work_cap as f64);
         let fr = rate(self);
         let (lo, up) = (self.dom.lo.clone(), self.dom.up.clone());
         match saved_dom {
