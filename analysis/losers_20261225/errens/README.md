@@ -1,5 +1,7 @@
 # ERRENS: 根の早めの再スタートの前に、見込みが合えばサブ MIP の解探しを先に回す (FVQq、HEAD5 12-26 01:58、利用者の承認した試作 1)
 
+**閉じた (12-27): 今の版での確かめ (analysis/errens_20261226) で P58 1T 1.010・4T 1.005、利得は turia の 1T だけだったので、コードを消した。以下は当時の記録。**
+
 既定は切 (`ENOMOTO_MIP_ERRENS`)。試作の本体は 0309a28538 (`src/mip/solver.rs` の `errens_allow`・`errens_decide`・`errens_note`)。
 
 ## 1. 中身
