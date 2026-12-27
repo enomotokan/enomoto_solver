@@ -2992,6 +2992,13 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// ノードの伝播の始めに戻す
     hy_obj_used: bool,
     hy_obj_fail: bool,
+    /// 試作 `ENOMOTO_MIP_OBJUB` の `b`・`d`・`w`: 見る境界 ([`super::objub::side`])、このノードの解析で打ち切り値の境界が理由に入ったか、
+    /// `b` の解析の間か (衝突の点数を上げない)、数え [印の立った解析, 解析を休んだ回数, 上げなかった説明の長さの和, 足さなかった衝突の数, その長さの和,
+    /// 伝播で落ちた子, そのうち `w` の印のあるもの]
+    objub_side: Option<(usize, bool, f64)>,
+    objub_hit: bool,
+    objub_nobump: bool,
+    objub_st: [u64; 7],
     /// 同じ試作: `pc.infeasible_leaves` に数えた葉のうち、`hy_obj_used` (広い) / `hy_obj_fail` (狭い) が立っていた葉の数
     hy_inf_obj_loose: u64,
     hy_inf_obj_strict: u64,
@@ -11301,6 +11308,10 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         proof_last_prune: None,
         hy_obj_used: false,
         hy_obj_fail: false,
+        objub_side: if params.submip { None } else { super::objub::side(p) },
+        objub_hit: false,
+        objub_nobump: false,
+        objub_st: [0; 7],
         hy_inf_obj_loose: 0,
         hy_inf_obj_strict: 0,
         hy_inf_local: 0,
@@ -24887,6 +24898,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             self.hy_obj_used = false;
             self.hy_obj_fail = false;
+            self.objub_hit = false;
             let prop_ok = self.dom.propagate(self.p);
             if !prop_ok {
                 rp_stage = "p_dom";
@@ -25087,12 +25099,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let path: Vec<String> = node.changes.iter().filter(|c| !c.sym).map(|c| format!("{}{}", c.col, if c.upper { 'd' } else { 'u' })).collect();
                     eprintln!("ORBINF {} {} it{} {}", if rp_stage.is_empty() { "?" } else { rp_stage }, node.depth, self.orb_fail_iter, path.join(" "));
                 }
-                self.pc.infeasible_leaves += 1;
-                if node.ffc > 0 {
-                    self.ffa[node.ffc as usize][1] += 1;
+                // 試作 `ENOMOTO_MIP_OBJUB` の `w`: 打ち切り値が理由で落ちた子は、LP で打ち切り値に達した子と同じ葉に数える
+                let obj_leaf = self.objub_hit && super::objub::has('w');
+                self.objub_st[5] += 1;
+                self.objub_st[6] += self.objub_hit as u64;
+                if obj_leaf {
+                    self.pc.objlim_leaves += 1;
+                } else {
+                    self.pc.infeasible_leaves += 1;
+                    if node.ffc > 0 {
+                        self.ffa[node.ffc as usize][1] += 1;
+                    }
+                    self.hy_count_obj_leaf();
                 }
-                self.hy_count_obj_leaf();
-                self.ln_leaf(&node.changes, true);
+                self.ln_leaf(&node.changes, !obj_leaf);
                 self.feat[1] += 1;
                 self.nra_leaf(true);
                 if tree_log() && !self.params.submip {
@@ -38180,6 +38200,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     fn add_conflicts_multi_body(&mut self, start: super::domain::ConflictStart) -> usize {
+        self.objub_nobump = false;
         if super::cutconf::mode().is_some() && self.add_cutconf(&start) && super::cutconf::mode().unwrap_or("").contains('x') {
             // `x`: cut-based の衝突ができたら、グラフ式の衝突は作らない (できなければグラフ式に戻る)
             return 1;
@@ -38198,6 +38219,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if rest {
             self.multi_stats[0] += 1;
+            self.objub_st[1] += 1;
             return 1;
         }
         let max_len = self.conflict_max_len_multi();
@@ -38279,7 +38301,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let lk: Option<super::domain::ProofLookup> = if conflict_proof_explain() || lit_explain() || lit_explain_sig() || orbitope_reason() || super::lcg1('o') || super::lcg1('r') { Some(&lookup) } else { None };
         // 診断 ([`NodeLcg`] の `expl`): LP で閉じたノードの解析なら、説明に使った変更も集める (`hcs` でなければ後で捨てる。解き方は変えない)
         let nl_on = self.nl.expl_open && !self.nl.tl.is_empty();
+        // 試作 `ENOMOTO_MIP_OBJUB` の `b`・`d`・`w`: 打ち切り値から出た目的の列の境界が説明に入ったかを見る。目的の行そのものが破れた矛盾も同じ
+        let oside = self.objub_side;
+        let obj_start = oside.is_some_and(|(z, ..)| matches!(start, super::domain::ConflictStart::Proof(c, _) if c.len() == 1 && c[0].0 == z));
+        super::objub::CUT_SIDE.with(|c| c.set(oside));
+        super::objub::CUT_USED.with(|c| c.set(obj_start));
         let confs = self.dom.analyze_multi_bumps(self.p, start, max_len, reconv, (hcs || nl_on).then_some(&mut bumps), lk);
+        super::objub::CUT_SIDE.with(|c| c.set(None));
+        let ohit = oside.is_some() && super::objub::CUT_USED.with(|c| c.get());
+        self.objub_hit |= ohit;
+        self.objub_st[0] += ohit as u64;
+        let (nobump, noconf) = (ohit && super::objub::has('b'), ohit && super::objub::has('d'));
+        self.objub_nobump = nobump;
         if nl_on {
             let tl = &self.nl.tl;
             let hit = bumps.iter().any(|b| tl.contains(b)) || confs.iter().flatten().any(|&(j, up, _)| tl.contains(&(j, up)) || tl.contains(&(j, !up)));
@@ -38291,7 +38324,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_CONFSCORE_LITS` (既定では使わない、analysis/bnatt_20261123): HiGHS 式の付け方のときも、SCIP の VSIDS と同じく
         // できた衝突のリテラルの列の衝突スコアを上げる。`a` = HiGHS 式に足す、`o` = リテラルだけ (HiGHS 式の変更では上げない)
         let csl = confscore_lits();
-        if hcs && !bumps.is_empty() {
+        if nobump {
+            self.objub_st[2] += bumps.len() as u64;
+        }
+        if hcs && !bumps.is_empty() && !nobump {
             // `ENOMOTO_MIP_CONFBUMP` (既定は `b`、analysis/cwrefit_20261210): `a` = 衝突を 1 つも作れなかった (説明が長さの上限を
             // 超えた・空など) 解析では上げない。`b` = 1 回の解析で上げる量の和を説明の長さによらず今の重み 1 つ分にする (列ごとに 1/長さ)
             let l = bumps.len();
@@ -38322,7 +38358,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
         }
-        if hcs && csl.is_some() {
+        if hcs && csl.is_some() && !nobump {
             for c in &confs {
                 self.pc.add_conflict(c);
             }
@@ -38343,6 +38379,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.multi_secs += t0.elapsed().as_secs_f64();
         self.multi_ticks += crate::ticks::work_clock() - tk0;
         let mut n = 0;
+        if noconf {
+            self.objub_st[3] += confs.len() as u64;
+            self.objub_st[4] += confs.iter().map(|c| c.len() as u64).sum::<u64>();
+            self.multi_stats[0] += 1;
+            return 1;
+        }
         // 既定ではリテラルの衝突プールに入れる (行にして証明のプールに入れると、数が多いので双対証明を追い出す)
         let rows = env_str!("ENOMOTO_MIP_MULTI_CONFLICT_ROWS").is_some();
         let metas: Vec<super::conflict_pool::DeepMeta> = if super::conflict_pool::confdeep_diag() {
@@ -38356,7 +38398,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let ok = if rows {
                 self.add_conflict_lits(c)
             } else {
-                if !hcs {
+                if !hcs && !nobump {
                     self.pc.add_conflict(c);
                 }
                 self.add_lit_conflict(c)
@@ -41818,7 +41860,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.dbg_check_conflict(lits, "row");
         }
         // 行にできなくても、衝突に現れた列は分枝の衝突スコアに数える
-        self.pc.add_conflict(lits);
+        if !self.objub_nobump {
+            self.pc.add_conflict(lits);
+        }
         // 長い衝突は行 (証明のプール、活動量で伝播) にせずリテラルのまま持つ
         if lits.len() > tunable!("ENOMOTO_T_MIP_CONFLICT_ROW_MAXLEN", crate::noconst::or(crate::noconst::Nc::CRow0, 0, crate::noconst::or(crate::noconst::Nc::CRow1, usize::MAX, 50usize)), usize) {
             return self.add_lit_conflict(lits);
@@ -50581,6 +50625,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: LEARN2: learned 2-literal 0-1 clauses {} ({} distinct, {} of them not implied by a single row or the probing pairs; ¬x ∨ ¬y {}, x ∨ y {}, mixed {}), conflict pool live {}", self.learned2.len(), d.len(), fresh, d.iter().filter(|&&(a, b)| a & 1 == 0 && b & 1 == 0).count(), d.iter().filter(|&&(a, b)| a & 1 == 1 && b & 1 == 1).count(), d.iter().filter(|&&(a, b)| (a ^ b) & 1 == 1).count(), self.lit_conflicts.len());
             }
             eprintln!("MIP: conflict analysis (HiGHS style): calls {}, conflicts {}, added {}, mean length {:.1}, max length {}, {:.2}s ({:.3} tick-s)", self.multi_stats[0], self.multi_stats[1], self.multi_stats[2], self.multi_stats[3] as f64 / self.multi_stats[1].max(1) as f64, self.conflict_max_len_multi(), self.multi_secs, self.multi_ticks * 1e-9);
+            if self.objub_side.is_some() {
+                let s = &self.objub_st;
+                eprintln!(
+                    "MIP: OBJUB n: analyses with the cutoff in the reasons {} of {} (rested {}), bumps skipped {}, conflicts dropped {} (mean length {:.1}); nodes pruned by propagation {} ({} by the cutoff), leaves infeasible {} objlim {}, dual proofs pruned {}, nodes {}",
+                    s[0], self.hcs_diag[0], s[1], s[2], s[3], s[4] as f64 / s[3].max(1) as f64, s[5], s[6], self.pc.infeasible_leaves, self.pc.objlim_leaves, self.proof_prunes, self.nodes
+                );
+            }
             eprintln!("MIP: conflict score diag: analyses {}, bumped columns per analysis {:.2}, analyses without conflict {:.3}, lit reasons asked per analysis {:.2} (max {}), used {:.2}, analyses cut by the budget {:.3}", self.hcs_diag[0], self.hcs_diag[1] as f64 / self.hcs_diag[0].max(1) as f64, self.hcs_diag[2] as f64 / self.hcs_diag[0].max(1) as f64, self.hcs_diag[3] as f64 / self.hcs_diag[0].max(1) as f64, self.hcs_diag[5], self.hcs_diag[4] as f64 / self.hcs_diag[0].max(1) as f64, self.hcs_diag[6] as f64 / self.hcs_diag[0].max(1) as f64);
             {
                 // 診断 (analysis/cwrefit_20261210 段 0a): 説明の長さの分布と、点数に足した量の区分ごとの割合

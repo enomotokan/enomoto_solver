@@ -16,6 +16,8 @@
 //!   (根の LP の前なので 1 周が軽い。analysis/objub_20261226 の 12 節)
 //! - `s`: `c` の縮みを、決まる整数列 ÷ 自由な整数列でも測り、非零の割合と大きいほうを使う (既定の `ENOMOTO_MIP_RR2FIX` の `S` と同じ物差し。
 //!   残る列が密だと、mushroom-best のように整数列の 97% が決まっても非零の割合は 0.045 にしかならない)
+//! - `b`・`d`・`w` (`n` と使う、[`side`]): 目的の列に入れた打ち切り値が理由に入る矛盾の扱い。`b` は分枝の衝突の点数を上げない、`d` は衝突を
+//!   溜めに足さない (刈るだけ)、`w` はそれで落ちた子を、LP で打ち切り値に達した子と同じ葉 (`objlim_leaves`) に数える
 //! - `v`: 前の再スタートを決めた時より解が良くなり、見積もりの縮みも大きければ、`ENOMOTO_MIP_RSTPREV` で再スタートを止めない
 //!
 //! LP から外してよいのは z 自身の境界だけ (z から締まったほかの列の境界は、それを根拠に消えた行があるので残す)。外した LP の点が
@@ -36,6 +38,30 @@ pub(crate) fn on() -> bool {
     mode().is_some()
 }
 
+/// `b`・`d`・`w` で見る境界 (目的の列, 上限か, 打ち切り値を使わずに問題の行の伝播だけで出る境界): `n` で、目的が連続の列 1 本のときだけ
+pub(crate) fn side(p: &MipProblem) -> Option<(usize, bool, f64)> {
+    if !has('n') {
+        return None;
+    }
+    let j = sole(p)?;
+    let upper = p.cost[j] > 0.0;
+    // 前処理・再スタートが U を入れた境界は、元の境界と区別できないので外してから伝播する (`a`・`k` のとき)
+    let mut q = p.clone();
+    if pre_on() {
+        if upper { q.col_up[j] = f64::INFINITY } else { q.col_lo[j] = f64::NEG_INFINITY }
+    }
+    let mut d = super::domain::Domain::new(&q);
+    d.propagate(&q);
+    Some((j, upper, if upper { d.up[j] } else { d.lo[j] }))
+}
+
+thread_local! {
+    /// 今の衝突の解析で見る境界 ([`side`])。解析の間だけ置く
+    pub(crate) static CUT_SIDE: std::cell::Cell<Option<(usize, bool, f64)>> = const { std::cell::Cell::new(None) };
+    /// 今の衝突の解析の説明に、打ち切り値から出た目的の列の境界が入った
+    pub(crate) static CUT_USED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// 前処理に U を入れるか (`a`・`k`)
 pub(crate) fn pre_on() -> bool {
     has('a') || has('k')
@@ -49,6 +75,11 @@ thread_local! {
 thread_local! {
     /// 最後に見積もった (または境界に入れた) 解の値と、見積もりに使った手間の合計
     static LAST: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((f64::INFINITY, 0.0)) };
+}
+
+thread_local! {
+    /// `3`: 求解の始めの手間 ([`begin`])
+    static TK0: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
 }
 
 thread_local! {
@@ -89,6 +120,23 @@ pub(crate) fn ask_again() {
 /// 印を読んで下ろす
 pub(crate) fn take_again() -> bool {
     FROM_ORIG.with(|f| f.replace(false))
+}
+
+/// `3`: 一番外の求解の始め (`f` の解探しの前) の手間を記す
+pub(crate) fn begin() {
+    TK0.with(|c| c.set(crate::ticks::total()));
+}
+
+/// 前処理をもう 1 周かけ直すのが見合うか。縮みは `f`、直前の 1 周の手間は `work` (ns)。後に続く手間を今までと同じ w と見て、減る分 f w が、次の周の手間
+/// (縮んだ問題なので `work` × (1 − f)) 以上のとき。`3` では w を求解の始めからの手間の全部にする (2 周目からは 1 周が軽いので、直前の周だけを w と見ると、
+/// 縮みが半分ないと止まる: waihi の `f` の後は縮み 0.29〜0.34 で止まり、自由な列が 8 千まで減るところを 1.3〜1.5 万のまま解いていた)。
+/// `3` がなければ 1 周目だけなので w = `work`
+pub(crate) fn lap_pays(f: f64, work: f64) -> bool {
+    if !has('3') {
+        return f >= 1.0 - f;
+    }
+    let w = (crate::ticks::total() - TK0.with(|c| c.get())).max(work);
+    f > 0.0 && f * w >= (1.0 - f) * work
 }
 
 /// 一番外の求解の始めに呼ぶ
