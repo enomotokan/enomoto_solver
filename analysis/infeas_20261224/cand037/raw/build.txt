@@ -1,0 +1,14 @@
+test simplex::lpcheck::tests::clique_table_reads_the_row_errors ... FAILED
+thread 'simplex::lpcheck::tests::clique_table_reads_the_row_errors' (27558) panicked at src/simplex/lpcheck.rs:406:13:
+test result: FAILED. 578 passed; 1 failed; 20 ignored; 0 measured; 0 filtered out; finished in 40.10s
+error: test failed, to rerun pass `--lib`
+4T: test result: ok. 251 passed; 0 failed; 3 ignored; 0 measured; 345 filtered out; finished in 20.01s
+CTEND
+    Finished `release` profile [optimized] target(s) in 3m 22s
+1346 4T A=1 誤り 0/40
+1346 4T ENOMOTO_T_MIP_NODEINF=0 誤り 13/40
+901383 1T A=1 誤り 10/10
+901383 4T A=1 誤り 4/10
+901383 1T ENOMOTO_T_ROWERR_LOGIC=0 誤り 10/10
+901383 4T ENOMOTO_T_ROWERR_LOGIC=0 誤り 6/10
+SYM_END
