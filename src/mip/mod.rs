@@ -4854,14 +4854,14 @@ fn objub_again(p: &MipProblem, params: &MipParams, presolved: &Option<Presolved>
     }
     // 縮みの見積もり: かけ直すのと同じ、元の問題で測る。waihi では、前処理の後の問題からでは大 M の行をまとめ直せず、縮みが見えない
     // (元の問題からなら 84204 行 → 7455 行、前処理の後の問題からでは非零の 2% だけ)
-    let te = std::time::Instant::now();
+    let (te, ke) = (std::time::Instant::now(), crate::ticks::total_with_wait());
     let est = match presolved {
         Some(Presolved::Reduced { prob, .. }) => Some(objub::estimate(prob, p.clone(), Some(u))),
         _ => Some(objub::estimate(p, p.clone(), Some(u))),
     };
     let te = te.elapsed().as_secs_f64();
     // `k`: これまでの手間 (前処理) と同じだけは後に続くと見て、減る分 (割合 f) がかけ直しの手間 (残る 1 − f) に見合うときだけ
-    let go = !objub::has('k') || est.is_some_and(|(f, ..)| objub::lap_pays(f, work));
+    let go = !objub::has('k') || est.is_some_and(|(f, ..)| objub::lap_pays(f, work, crate::ticks::total_with_wait() - ke));
     if params.verbose {
         eprintln!(
             "MIP: OBJUB: solution {u:.10e} after the presolve ({secs:.2}s); estimated reduction {} (estimate {te:.3}s); {}",
@@ -5709,6 +5709,14 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         }
         r
     };
+    // 診断 `ENOMOTO_MIP_DEBUG_ESTLEAK`: 前処理の終わりに見積もりを空回しし、手間の時計だけ戻す。見積もりが状態を残さなければ、1 スレッドの道筋は空回しなしと同じ
+    if use_presolve && outer_first(&params) && !objub::AGAIN.with(|f| f.get()) && env_str!("ENOMOTO_MIP_DEBUG_ESTLEAK").is_some() {
+        let q = match &presolved {
+            Some(Presolved::Reduced { prob, .. }) => prob,
+            _ => p,
+        };
+        objub::estimate_dry(p, q, params.verbose);
+    }
     // 試作 `ENOMOTO_MIP_OBJUB` の `a`・`k` ([`objub`]): 知っている一番良い解の値を目的の列の境界に入れて、前処理からやり直す
     if objub::pre_on() && use_presolve && outer_first(&params) && (!objub::AGAIN.with(|f| f.get()) || (objub::has('3') && hnf_subst_map.is_empty())) && !UNB_CHECK.with(|f| f.get()) {
         if let Some((q, u, x)) = objub_problem(p, &params, &presolved, tpre_orig.as_ref(), hnf_subst_map.is_empty(), (t_pre.elapsed().as_secs_f64(), remaining(params).time_limit), crate::ticks::total() - tk_pre) {
@@ -10347,6 +10355,54 @@ thread_local! {
     static LIGHT_PROBE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// 縮みの見積もり ([`objub`]) の間に、前処理のスレッドごとの記憶を退避し、終わり (早い戻りを含む) に元へ戻す。見積もりは一時の写しにかける
+/// 前処理なので、結果のほかは何も残してはいけない (GGo5 の報告 2026-12-27: 列挙の記憶 [`ENUM_MEMO`] が書き換わり、「not used」で終わっても後の
+/// 前処理の道筋が変わっていた)。[`PRESOLVE_INFEAS`] は正しさにも効く: 写しの「U より良い解はない」が残ると、本体の「実行不能」の確かめ直しの
+/// 判定 ([`unproved_infeasible`]) が変わる。見積もりは記憶を今の中身のまま読む。手間の時計は戻さない (使った手間は数える)
+pub(super) struct EstimateGuard {
+    memo: crate::fixhash::HashSet<u64>,
+    infeas: u8,
+    dom: Option<PremargDom>,
+    probe: (usize, (usize, usize, usize), Vec<(usize, usize, bool)>, f64, bool),
+    prb_last: Option<prelcg::PrbLast>,
+    hnf: bool,
+    lifted: Vec<(Vec<(usize, f64)>, f64)>,
+    _pm: premarg::Pause,
+    _rowerr: crate::presolve::rowerr::Carried,
+}
+
+impl EstimateGuard {
+    pub(super) fn new() -> Self {
+        EstimateGuard {
+            memo: ENUM_MEMO.with(|m| m.borrow().clone()),
+            infeas: PRESOLVE_INFEAS.with(|f| f.get()),
+            dom: PREMARG_DOM.with(|c| c.borrow().clone()),
+            probe: (PROBE_FIXED.with(|f| f.get()), PROBE_GAIN.with(|g| g.get()), PROBE_EQUIV.with(|e| e.borrow().clone()), ENUM_LAST_GAIN_PW.with(|c| c.get()), PRBEXT_P_DONE.with(|c| c.get())),
+            prb_last: prelcg::prb_last_swap(None),
+            hnf: HNF_PENDING.with(|f| f.get()),
+            lifted: liftspp::take_raw(),
+            _pm: premarg::pause(),
+            _rowerr: crate::presolve::rowerr::Carried::enter(crate::presolve::rowerr::snapshot()),
+        }
+    }
+}
+
+impl Drop for EstimateGuard {
+    fn drop(&mut self) {
+        ENUM_MEMO.with(|m| *m.borrow_mut() = std::mem::take(&mut self.memo));
+        PRESOLVE_INFEAS.with(|f| f.set(self.infeas));
+        PREMARG_DOM.with(|c| *c.borrow_mut() = self.dom.take());
+        PROBE_FIXED.with(|f| f.set(self.probe.0));
+        PROBE_GAIN.with(|g| g.set(self.probe.1));
+        PROBE_EQUIV.with(|e| *e.borrow_mut() = std::mem::take(&mut self.probe.2));
+        ENUM_LAST_GAIN_PW.with(|c| c.set(self.probe.3));
+        PRBEXT_P_DONE.with(|c| c.set(self.probe.4));
+        prelcg::prb_last_swap(self.prb_last.take());
+        HNF_PENDING.with(|f| f.set(self.hnf));
+        liftspp::RAW.with(|s| *s.borrow_mut() = std::mem::take(&mut self.lifted));
+    }
+}
+
 /// [`objub::estimate`] 用: 軽い前処理 (プロービング・LP・解探しなし) を 1 回かけた問題 (何も減らなければ `q` のまま)。列の番号は変わらない。
 /// 実行不能なら `None`。手間は、前処理の巡の上限 × 非零で数える
 fn light_presolve(q: MipProblem) -> Option<MipProblem> {
@@ -10759,7 +10815,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     // プロービングと分け合う。立てた後にかけ直しの前処理がここを通ったら、縮んだ問題に乗り換えさせる ([`prechain::refresh`])
     // サブ MIP の前処理では呼ばない (根の後も連鎖が生きている `r`・`R` で、主のスレッドで解くサブ MIP の前処理がサブ MIP の問題を
     // 渡して連鎖を乗り換えさせていた。analysis/restchain_20261111.md)
-    if !submip && prechain::on() && !PRESOLVE_IN_SUBMIP.with(|f| f.get()) {
+    if !submip && prechain::on() && !PRESOLVE_IN_SUBMIP.with(|f| f.get()) && !LIGHT_PROBE.with(|f| f.get()) {
         if prechain::start(&prob).is_none() {
             prechain::refresh(&prob);
         }

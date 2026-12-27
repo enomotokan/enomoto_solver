@@ -2774,7 +2774,15 @@ impl Drop for Summary {
 thread_local! {
     /// [`lcg_probe`] の使い回し (`PREMARG` の `r`): 前の回が成果 0 なら、その回に渡した
     /// 列の状態 (n, 整数の印, 下限, 上限) と結果。成果があれば消す。求解の始めに消す ([`reset_probe_last`])
-    static PRB_LAST: std::cell::RefCell<Option<(usize, Vec<bool>, Vec<f64>, Vec<f64>, ProbeOut)>> = const { std::cell::RefCell::new(None) };
+    static PRB_LAST: std::cell::RefCell<Option<PrbLast>> = const { std::cell::RefCell::new(None) };
+}
+
+/// [`PRB_LAST`] の中身
+pub(crate) type PrbLast = (usize, Vec<bool>, Vec<f64>, Vec<f64>, ProbeOut);
+
+/// [`PRB_LAST`] を `v` に置き換え、前の中身を返す ([`super::EstimateGuard`])
+pub(crate) fn prb_last_swap(v: Option<PrbLast>) -> Option<PrbLast> {
+    PRB_LAST.with(|c| std::mem::replace(&mut *c.borrow_mut(), v))
 }
 
 /// [`PRB_LAST`] を消す (主の求解の始め)
