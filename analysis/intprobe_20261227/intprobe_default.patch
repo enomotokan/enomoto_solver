@@ -1,0 +1,50 @@
+diff --git a/docs/improvement_history.md b/docs/improvement_history.md
+index 87d3316ae1..428bc1c01b 100644
+--- a/docs/improvement_history.md
++++ b/docs/improvement_history.md
+@@ -15817,3 +15817,13 @@ analysis/wrongans_20261224/README.md (直し 3・4、8be29760b)、analysis/inter
+ - 効き: neos-3755335-nizao の全体の秒が 0.82〜0.85 倍 (元の並びと並べ替え 2 通り、1T・交互 3 回)、ns1116954 のこの段が 3.0 → 0.16 秒。ほかの問題は同じ。
+ - 確かめ: 246 本で前の計算とビットごとに一致 (`=2`)、check_default 一致、fuzz 一式 1T・4T で誤答 0、cargo test。
+ - 一緒に入れた試作 (既定は切): `ENOMOTO_T_FMELIM_SORT=1` で、連続列の消去で作る行を列の昇順に直す (同 8 節)。
++
++## 2026-12-27: 前処理で、費用のある一般の整数列も試し固定で締める (`ENOMOTO_MIP_INTPROBE`、既定 `a`、`0` で以前の動き)
++
++記録: analysis/intprobe_20261227/README.md。
++- 前処理の探りは 0-1 の列だけを試していた。費用のある一般の整数列を目的に良い側の端に置いて伝播し、矛盾すれば端を動かす。
++  打ち切り値は使わない。前処理のほかの段の限界の効率を下回ったらやめる (決め打ちの上限はない)。1 スレッドで 1 本も締まらなければ、道筋は前と同じ。
++- 効き: 30n20b8 は 1 スレッドの並べ替え 5 通りすべてで縮んだ (q1 は 60 秒の時間切れ → 29.6 秒、q4 は 59.2 → 21.9 秒)。4 スレッドでは 5 通り中 3 通りで縮み 2 通りで延びた。
++  一般の整数列がある P58 の 20 問の比は 1 スレッド 0.988 [0.960, 1.009] (3 通り)、4 スレッド 0.962 [0.894, 1.014]。どちらも区間が 1 をまたぐ。答えの食い違いは 0。
++- 害: piperout-08 (P58 の外) の元の並びは 1 スレッドで 10〜12 → 17 秒。並べ替え 3 通りでは小さい。
++- 確かめ: fuzz_ip 1T 12000 問・4T 3000 問で誤答 0。
+diff --git a/src/mip/intprobe.rs b/src/mip/intprobe.rs
+index 0580e2105b..62f9be84ba 100644
+--- a/src/mip/intprobe.rs
++++ b/src/mip/intprobe.rs
+@@ -1,4 +1,4 @@
+-//! 試作 `ENOMOTO_MIP_INTPROBE` (既定は切、analysis/intprobe_20261227): 0-1 でない一般の整数列の試し固定。
++//! `ENOMOTO_MIP_INTPROBE` (既定 `a`、`0` で切、analysis/intprobe_20261227): 0-1 でない一般の整数列の試し固定。
+ //!
+ //! 前処理の探り ([`super::probe`]・前処理の LCG の `P`) は 0-1 の列だけを試す。30n20b8 では、費用の大きい整数列 2 本 (0〜40・0〜30) を
+ //! 0 に置くと伝播だけで矛盾し、どちらも 1 以上に締まって根の LP が 123.6 → 151 になる (analysis/reorder_20261227 の diag2)。
+@@ -19,7 +19,7 @@ use super::domain::Domain;
+ use super::problem::MipProblem;
+ 
+ pub(crate) fn has(c: char) -> bool {
+-    env_str!("ENOMOTO_MIP_INTPROBE").is_some_and(|v| v.contains(c))
++    env_def!("ENOMOTO_MIP_INTPROBE", "a").is_some_and(|v| v.contains(c))
+ }
+ 
+ /// 境界の大きさの上限: これを越えると、整数の丸めの許容 (1e-6) が倍精度の桁に近づいて隣の整数と見分けにくい (正しさのための線)
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index 47d7a7c759..660f1a1cae 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -11225,7 +11225,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
+             Some(_) => {}
+         }
+     }
+-    // 試作 `ENOMOTO_MIP_INTPROBE` の `a` ([`intprobe::pre`]、既定は切): 一般の整数列の試し固定。締めた境界は後の LCG・プロービングが使う
++    // `ENOMOTO_MIP_INTPROBE` の `a` ([`intprobe::pre`]、既定で入): 一般の整数列の試し固定。締めた境界は後の LCG・プロービングが使う
+     if !submip && !PRESOLVE_IN_SUBMIP.with(|f| f.get()) && pre_staged("intprobe", &mut prob, |q| intprobe::pre(q, verbose)).is_none() {
+         return Some(Presolved::Infeasible);
+     }

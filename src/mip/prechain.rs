@@ -2010,7 +2010,7 @@ fn spawn(q: Arc<MipProblem>, k: usize, deadline: (Instant, Instant), t0: Instant
 
 /// 前処理の途中 (軽い縮約の後、重い前処理の前) で呼ぶ: 立っていれば FJ・Local-MIP のスレッドを立てる。戻り値はプロービングに回すスレッドの数
 /// 外側の求解の期限 ([`start`] が置く。再スタートの後に立て直す連鎖 ([`spawn`]) も同じものを使う)
-static SOLVE_DL: Mutex<Option<Instant>> = Mutex::new(None);
+static SOLVE_DL: crate::solve_id::Slots<Option<Instant>> = crate::solve_id::Slots::new(|| None);
 
 pub(crate) fn start(prob: &MipProblem) -> Option<usize> {
     let (threads, tl, t0, verbose, seed) = PENDING.with(|p| p.take())?;

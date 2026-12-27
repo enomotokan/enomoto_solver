@@ -282,7 +282,7 @@ pub(crate) fn lpscale_report() {
 /// 試作 `ENOMOTO_MIP_LPSCALE=h` (analysis/mip_lp_scale_20261106.md の改良 (11-08)): 尺度なしの LP の求解が重かった (1 回が
 /// `ENOMOTO_T_MIP_LPSCALE_HEAVY_SECS` 秒 (既定 1) 以上、または数値の破綻) のを見て立てる印。立った後に作る LP (サブ MIP・再スタート・
 /// 潜りの写しなど) は作るときに双子を持つ。外側の求解の始めに下ろす ([`lpscale_disarm`])
-static LPSCALE_ARMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static LPSCALE_ARMED: crate::solve_id::Val<bool> = crate::solve_id::Val::new(|| false);
 
 pub(crate) fn lpscale_disarm() {
     LPSCALE_ARMED.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -1593,7 +1593,7 @@ impl TwoStageLp {
                 (Arc::new(a), Arc::new(c))
             }
         };
-        (StdForm { n_total, n_rows: m, c, rows: rows_m, cols: cols_m, b, lb: slb, ub: sub, b_tol }, sigma)
+        (StdForm { n_total, n_rows: m, c, rows: rows_m, cols: cols_m, b, lb: slb, ub: sub, b_tol, tags: None }, sigma)
     }
 
     fn rebuild(&mut self) {
@@ -1608,7 +1608,7 @@ impl TwoStageLp {
         }
         self.lu_cache = None;
         let (std, sigma) = Self::build_std(self.n, &self.rows, &self.row_lo, &self.row_up, &self.cost, &self.lo, &self.up, &self.shift, None);
-        self.std = std;
+        self.std = StdForm { tags: self.std.tags.take(), ..std };
         self.sigma = sigma;
         self.price_key = new_price_key();
         self.lu = None;
@@ -2390,6 +2390,30 @@ impl TwoStageLp {
         BASIS_NB_STATS[2].fetch_add(changed, Relaxed);
     }
 
+    /// 費用 0 の内点法の双対 `y` (標準形の行、縮尺は問わない) から、`ENOMOTO_MIP_HO4_ACFIX` の `d` の証明に使う (下界 L, 被約費用 d) を作る
+    /// ([`Self::interior_point`] の `acdual`。途中の反復の双対でも正しい: 試作 `ENOMOTO_MIP_HO4_ACFIX` の `k`・`p`)
+    pub fn acdual_of(&self, y: &[f64]) -> Option<(f64, Vec<f64>)> {
+        let n = self.n;
+        let acdual = Some(y).and_then(|y| {
+            let s = y.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+            (s > 0.0 && s.is_finite()).then(|| y.iter().map(|v| v / s).collect::<Vec<f64>>())
+        });
+        // 内点法の双対の向き (`c + A^T y` か `c - A^T y`) によらないよう、両方の符号で作って `-L` の小さい方を使う (どちらも正しい)
+        acdual.and_then(|y| {
+            let neg: Vec<f64> = y.iter().map(|v| -v).collect();
+            let a = lagrange_std_c(&self.std, n, &y, true);
+            let b = lagrange_std_c(&self.std, n, &neg, true);
+            match (a, b) {
+                (Some(a), Some(b)) => Some(if a.0 >= b.0 { a } else { b }),
+                (a, b) => a.or(b),
+            }
+            // 受け取りの許容 (行・列の境界を 1e-6 まで破る点も実行可能とみなす) の分だけ下界を下げる: そういう点の活動量のずれは
+            // 1e-6 × (Σ|y_i| + Σ|d_j|) を越えない。これがないと、`|d_j|` が許容と同じくらい小さい列で、受け取るはずの点を切りうる
+            // (satellites2-60-fs では余裕を足しても固定 13140 列のまま。analysis/acfix_20261226)
+            .map(|(l, d)| (l - 1e-6 * (y.iter().map(|v| v.abs()).sum::<f64>() + d.iter().map(|v| v.abs()).sum::<f64>()), d))
+        })
+    }
+
     /// 今の LP (行・列の境界・費用) を内点法で解いた点 (元の空間の構造列の値) を返す。`zero_cost` なら費用 0
     /// (実行可能領域の中心付近の点)。`want_vertex` なら、その点からクロスオーバーの押し出しだけで作った頂点と
     /// 基底 (標準形の列番号: 構造列 j < n、スラック n + i) も返す。この基底は**双対実行可能とは限らない**ので、
@@ -2427,24 +2451,7 @@ impl TwoStageLp {
         let vertex = r.vertex.map(|(b, xv)| (b, xv.map(|v| to_orig(&v))));
         // 標準形の目的は平行移動した列 `x' = x - shift` のもの: 元の単位は `c·shift` を足す (`xolazy_duals` と同じ)
         let lag = r.y.as_deref().and_then(|y| lagrange_std(&self.std, n, y)).map(|(l, d)| (l + (0..n).map(|j| self.std.c[j] * self.shift[j]).sum::<f64>(), d));
-        let acdual = r.y0.as_deref().and_then(|y| {
-            let s = y.iter().fold(0.0f64, |a, v| a.max(v.abs()));
-            (s > 0.0 && s.is_finite()).then(|| y.iter().map(|v| v / s).collect::<Vec<f64>>())
-        });
-        // 内点法の双対の向き (`c + A^T y` か `c - A^T y`) によらないよう、両方の符号で作って `-L` の小さい方を使う (どちらも正しい)
-        let acdual = acdual.and_then(|y| {
-            let neg: Vec<f64> = y.iter().map(|v| -v).collect();
-            let a = lagrange_std_c(&self.std, n, &y, true);
-            let b = lagrange_std_c(&self.std, n, &neg, true);
-            match (a, b) {
-                (Some(a), Some(b)) => Some(if a.0 >= b.0 { a } else { b }),
-                (a, b) => a.or(b),
-            }
-            // 受け取りの許容 (行・列の境界を 1e-6 まで破る点も実行可能とみなす) の分だけ下界を下げる: そういう点の活動量のずれは
-            // 1e-6 × (Σ|y_i| + Σ|d_j|) を越えない。これがないと、`|d_j|` が許容と同じくらい小さい列で、受け取るはずの点を切りうる
-            // (satellites2-60-fs では余裕を足しても固定 13140 列のまま。analysis/acfix_20261226)
-            .map(|(l, d)| (l - 1e-6 * (y.iter().map(|v| v.abs()).sum::<f64>() + d.iter().map(|v| v.abs()).sum::<f64>()), d))
-        });
+        let acdual = r.y0.as_deref().and_then(|y| self.acdual_of(y));
         let y = r.y.clone();
         Some(InteriorPoint { x, vertex, lag, acdual, y })
     }
@@ -2727,6 +2734,11 @@ impl TwoStageLp {
     /// (4.2 → 8.9 秒、analysis/finaldrop_20261226 の 7.1 節)
     pub(crate) fn set_lost(&mut self, cols: usize, nnz: usize) {
         self.lost = (cols, nnz);
+    }
+
+    /// 費用の揺らしを引く列の番号 ([`super::ColTags`]) を置く
+    pub(crate) fn set_col_tags(&mut self, t: super::ColTags) {
+        self.std.tags = t;
     }
 
     /// LP を解く。基底がなく (warm start できない)、このスレッドの [`set_cold_race_threads`] が 2 以上なら、
@@ -3346,7 +3358,9 @@ impl TwoStageLp {
     /// 費用 `× cs_j`。[`Self::attach_tw`]・[`Self::ipm_scale`]・[`Self::solve_scaled`] の共通部分 (analysis/unify_20261126 の 1 節の 11)
     fn scaled_copy(&self, rs: &[f64], cs: &[f64]) -> TwoStageLp {
         // 出発の基底は列の番号なので尺度によらない
-        TwoStageLp { start_basis: self.start_basis.clone(), start_after: self.start_after, ..scaled_copy_of(&self.lo, &self.up, &self.cost, &self.rows, &self.row_lo, &self.row_up, rs, cs, self.share.as_deref()) }
+        let mut t = TwoStageLp { start_basis: self.start_basis.clone(), start_after: self.start_after, ..scaled_copy_of(&self.lo, &self.up, &self.cost, &self.rows, &self.row_lo, &self.row_up, rs, cs, self.share.as_deref()) };
+        t.std.tags = self.std.tags.clone();
+        t
     }
 
     /// 試作 `ENOMOTO_XO_MIP_SCALE` の写し ([`IpmScale`])。環境変数がなければ `None`。
@@ -4083,7 +4097,7 @@ impl TwoStageLp {
         let (tx, rx) = std::sync::mpsc::channel::<(Option<(Vec<usize>, Vec<f64>, u64, u64)>, [u64; crate::ticks::NK], LpStatus)>();
         {
             let (lo, up, cost, rows, row_lo, row_up) = (self.lo.clone(), self.up.clone(), self.cost.clone(), self.rows.clone(), self.row_lo.clone(), self.row_up.clone());
-            let (start, start_after) = (self.start_basis.clone(), self.start_after);
+            let (start, start_after, tags) = (self.start_basis.clone(), self.start_after, self.std.tags.clone());
             // 側 0 も `ENOMOTO_MIP_ROOTLP_SCALE` の尺度で解くことがある (supportcase42: そちらは 54617 反復、係数が全部 1 の写しは 24881 反復)。
             // 写しと同じ道なのは、側 0 が元の係数のまま解くときだけ
             let same = g5seq_same_on() && self.solve_once_unscaled();
@@ -4123,6 +4137,7 @@ impl TwoStageLp {
                         let _sbg = SafebdScope::enter(sbk.clone());
                         let mut sc = scaled_copy_of(&lo, &up, &cost, &rows, &row_lo, &row_up, &rs, &cs, None);
                         sc.start_basis = start;
+                        sc.std.tags = tags;
                         sc.start_after = start_after;
                         drop((lo, up, cost, rows, row_lo, row_up));
                         let run_sc = || {

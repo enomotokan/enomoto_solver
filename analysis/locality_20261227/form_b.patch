@@ -1,0 +1,624 @@
+diff --git a/src/mip/domain.rs b/src/mip/domain.rs
+index a7d826a480..3782b0e5b5 100644
+--- a/src/mip/domain.rs
++++ b/src/mip/domain.rs
+@@ -163,6 +163,142 @@ pub enum ConflictStart<'a> {
+     Lits(&'a [(usize, bool, f64)]),
+ }
+ 
++/// 試作 `ENOMOTO_T_MIP_PROBE_LAY` (analysis/locality_20261227 の 9 節): 行を近い順 (中身から決めた 2 部グラフの逆 Cuthill–McKee) に置いた写し。
++/// 列の番号・行の中と列の中の要素の順は元のまま。列の要素の行の番号だけを置き場所で書く
++pub(crate) struct RowLay {
++    /// 行 → 置き場所、置き場所 → 行
++    pos: Vec<u32>,
++    id: Vec<u32>,
++    /// 置き場所ごとの (下限, 上限)
++    sides: Vec<(f64, f64)>,
++    /// 置き場所の順に並べた行の要素 (列, 係数)
++    rbeg: Vec<usize>,
++    rent: Vec<(usize, f64)>,
++    /// 近い順に並べた列の要素 (行の置き場所, 係数) と、列ごとの (始まり, 長さ)
++    cbeg: Vec<(u32, u32)>,
++    cent: Vec<(usize, f64)>,
++}
++
++impl RowLay {
++    /// 近い順の (列, 行): 行と列の 2 部グラフの逆 Cuthill–McKee。隣は (次数, 番号) の順。`rough` なら始点を選び直さず、隣も今の要素の順のまま
++    /// (答えは順に依らないので、番号で崩してよい。中身だけから決める形は analysis/reorder_20261227 の `rcm_orders`)
++    pub(crate) fn near_orders(p: &MipProblem, rough: bool) -> (Vec<usize>, Vec<usize>) {
++        let (n, m) = (p.n, p.m);
++        let deg = |u: usize| if u < n { p.cols[u].len() } else { p.rows[u - n].len() };
++        let key = |u: usize| (deg(u), u);
++        let mut mark = vec![0u32; n + m];
++        let mut lvl = vec![0u32; if rough { 0 } else { n + m }];
++        let mut stamp = 0u32;
++        let mut bfs = |s: usize, out: &mut Vec<u32>, lvl: &mut [u32]| {
++            stamp += 1;
++            out.clear();
++            out.push(s as u32);
++            mark[s] = stamp;
++            if !rough {
++                lvl[s] = 0;
++            }
++            let mut h = 0;
++            while h < out.len() {
++                let u = out[h] as usize;
++                h += 1;
++                let from = out.len();
++                let list = if u < n { &p.cols[u] } else { &p.rows[u - n] };
++                let off = if u < n { n } else { 0 };
++                for &(w, _) in list {
++                    let w = w + off;
++                    if mark[w] == 0 || (!rough && mark[w] != stamp) {
++                        mark[w] = stamp;
++                        if !rough {
++                            lvl[w] = lvl[u] + 1;
++                        }
++                        out.push(w as u32);
++                    }
++                }
++                if !rough {
++                    out[from..].sort_unstable_by_key(|&w| key(w as usize));
++                }
++            }
++        };
++        let mut start: Vec<usize> = (0..n + m).collect();
++        start.sort_unstable_by_key(|&u| key(u));
++        let mut seen = vec![false; n + m];
++        let (mut cp, mut rp) = (Vec::with_capacity(n), Vec::with_capacity(m));
++        let mut order: Vec<u32> = Vec::new();
++        for &s in &start {
++            if seen[s] {
++                continue;
++            }
++            bfs(s, &mut order, &mut lvl);
++            order.iter().for_each(|&u| seen[u as usize] = true);
++            if !rough {
++                let mut st = s;
++                for _ in 0..2 {
++                    let top = lvl[*order.last().unwrap() as usize];
++                    let nst = order.iter().rev().map(|&u| u as usize).take_while(|&u| lvl[u] == top).min_by_key(|&u| key(u)).unwrap_or(st);
++                    if nst == st {
++                        break;
++                    }
++                    st = nst;
++                    bfs(st, &mut order, &mut lvl);
++                }
++            }
++            for &u in order.iter().rev() {
++                let u = u as usize;
++                if u < n {
++                    cp.push(u);
++                } else {
++                    rp.push(u - n);
++                }
++            }
++        }
++        (cp, rp)
++    }
++
++    /// 散らばり: 列の中の隣り合う要素の行の距離 d の log2(1 + d) の平均。`rp` は行の新しい順 (`None` = 元の順)
++    pub(crate) fn scatter(p: &MipProblem, rp: Option<&[usize]>) -> f64 {
++        let mut pos: Vec<usize> = (0..p.m).collect();
++        if let Some(rp) = rp {
++            rp.iter().enumerate().for_each(|(r, &i)| pos[i] = r);
++        }
++        let (mut far, mut all) = (0f64, 0usize);
++        for c in &p.cols {
++            all += c.len().saturating_sub(1);
++            far += c.windows(2).map(|w| (1.0 + pos[w[0].0].abs_diff(pos[w[1].0]) as f64).log2()).sum::<f64>();
++        }
++        far / all.max(1) as f64
++    }
++
++    /// `cp`・`rp`: 新しい順の列・行の番号
++    pub(crate) fn new(p: &MipProblem, cp: &[usize], rp: &[usize]) -> Self {
++        let mut pos = vec![0u32; p.m];
++        let mut l = RowLay { pos: Vec::new(), id: rp.iter().map(|&i| i as u32).collect(), sides: Vec::with_capacity(p.m), rbeg: Vec::with_capacity(p.m + 1), rent: Vec::with_capacity(p.nnz), cbeg: vec![(0, 0); p.n], cent: Vec::with_capacity(p.nnz) };
++        l.rbeg.push(0);
++        for (r, &i) in rp.iter().enumerate() {
++            pos[i] = r as u32;
++            l.sides.push((p.row_lo[i], p.row_up[i]));
++            l.rent.extend_from_slice(&p.rows[i]);
++            l.rbeg.push(l.rent.len());
++        }
++        for &j in cp {
++            l.cbeg[j] = (l.cent.len() as u32, p.cols[j].len() as u32);
++            l.cent.extend(p.cols[j].iter().map(|&(i, a)| (pos[i] as usize, a)));
++        }
++        l.pos = pos;
++        l
++    }
++
++    #[inline]
++    fn row(&self, r: usize) -> &[(usize, f64)] {
++        &self.rent[self.rbeg[r]..self.rbeg[r + 1]]
++    }
++
++    #[inline]
++    fn col(&self, j: usize) -> &[(usize, f64)] {
++        let (b, k) = self.cbeg[j];
++        &self.cent[b as usize..b as usize + k as usize]
++    }
++}
++
+ /// 変数の定義域。
+ #[derive(Clone)]
+ pub struct Domain {
+@@ -185,6 +321,9 @@ pub struct Domain {
+     max_inf: Vec<u32>,
+     /// 変更の記録 (巻き戻し用)。
+     stack: Vec<Change>,
++    /// 試作 `ENOMOTO_T_MIP_PROBE_LAY` ([`RowLay`]): 行の値の配列 (`min_act`・`in_queue`・`dcap` など) と待ち行列を、行の番号ではなく近い順の置き場所で引く。
++    /// `None` (既定) なら置き場所は行の番号のまま
++    lay: Option<std::sync::Arc<RowLay>>,
+     /// 診断 (analysis/lcgbank1t_20261210、HEAD5 の依頼): `lcg_flag_on` の間、記録の変更ごとに「LCG の節が締めた」か (`lcg_cur`) を並べて持つ
+     pub lcg_flag_on: bool,
+     pub lcg_cur: bool,
+@@ -433,6 +572,7 @@ impl Domain {
+             max_act: vec![0.0; p.m],
+             max_inf: vec![0; p.m],
+             stack: Vec::new(),
++            lay: None,
+             impl_hits: [0; 2],
+             lcg_flag_on: false,
+             lcg_cur: false,
+@@ -511,6 +651,7 @@ impl Domain {
+     fn recompute_activities(&mut self, p: &MipProblem) {
+         for i in 0..p.m {
+             let (mut mn, mut mni, mut mx, mut mxi) = (0.0, 0u32, 0.0, 0u32);
++            let r = self.at(i);
+             for &(j, a) in &p.rows[i] {
+                 let (cmin, cmax) = if a > 0.0 { (a * self.lo[j], a * self.up[j]) } else { (a * self.up[j], a * self.lo[j]) };
+                 if act_fin(cmin) {
+@@ -524,14 +665,14 @@ impl Domain {
+                     mxi += 1;
+                 }
+             }
+-            self.min_act[i] = mn;
++            self.min_act[r] = mn;
+             if !self.min_err.is_empty() {
+-                self.min_err[i] = 0.0;
+-                self.max_err[i] = 0.0;
++                self.min_err[r] = 0.0;
++                self.max_err[r] = 0.0;
+             }
+-            self.min_inf[i] = mni;
+-            self.max_act[i] = mx;
+-            self.max_inf[i] = mxi;
++            self.min_inf[r] = mni;
++            self.max_act[r] = mx;
++            self.max_inf[r] = mxi;
+         }
+     }
+ 
+@@ -927,9 +1068,15 @@ impl Domain {
+     }
+ 
+     fn mark_row(&mut self, i: usize) {
+-        if !self.in_queue[i] {
+-            self.in_queue[i] = true;
+-            self.queue.push(i);
++        self.mark_at(self.at(i));
++    }
++
++    /// 置き場所 `r` の行を待ち行列に積む
++    #[inline]
++    fn mark_at(&mut self, r: usize) {
++        if !self.in_queue[r] {
++            self.in_queue[r] = true;
++            self.queue.push(r);
+         }
+     }
+ 
+@@ -940,33 +1087,39 @@ impl Domain {
+ 
+     /// [`Self::update_activity`] で、`mark` が偽なら行を伝播の待ち行列に積まない (戻しの終わりで待ち行列を全部捨てる [`Self::backtrack_to`] 用)
+     fn update_activity_mark(&mut self, p: &MipProblem, j: usize, upper: bool, old: f64, new: f64, mark: bool) {
+-        ACT_WORK.with(|w| w.set(w.get() + p.cols[j].len() as u64 + 1));
+-        crate::ticks::add(crate::ticks::PROP, p.cols[j].len() as u64 + 1);
++        // 列の要素。`lay` があれば行の置き場所で書いた写し
++        // SAFETY: `lay` の中身は `Arc` の中で書き換わらず、この関数の中で `self.lay` を置き換えない
++        let ents: &[(usize, f64)] = match &self.lay {
++            Some(l) => unsafe { &*std::ptr::from_ref(l.col(j)) },
++            None => &p.cols[j],
++        };
++        ACT_WORK.with(|w| w.set(w.get() + ents.len() as u64 + 1));
++        crate::ticks::add(crate::ticks::PROP, ents.len() as u64 + 1);
+         CHG_COUNT.with(|w| w.set(w.get() + 1));
+         // `ENOMOTO_MIP_ACTCOMP` (既定で使う): 活動量を補償つきで足し引きし (two-sum)、大きい項を外したときの一からの計算 (`ACTRECOMP`) をしない
+         let comp = !self.min_err.is_empty();
+         // 係数も境界も整数で和が 2^53 に収まるなら、足し引きは正確で補償の項はいつも 0 なので、補償つきの形と同じ値を 1 回の足し算で出せる
+         if comp && !self.nonint && old.abs() <= self.act_exact && new.abs() <= self.act_exact {
+             let dv = new - old;
+-            for &(i, a) in &p.cols[j] {
+-                debug_assert!(self.min_err[i] == 0.0 && self.max_err[i] == 0.0);
++            for &(r, a) in ents {
++                debug_assert!(self.min_err[r] == 0.0 && self.max_err[r] == 0.0);
+                 if (a > 0.0) != upper {
+-                    self.min_act[i] += a * dv;
++                    self.min_act[r] += a * dv;
+                 } else {
+-                    self.max_act[i] += a * dv;
++                    self.max_act[r] += a * dv;
+                 }
+                 if mark {
+-                    self.mark_row(i);
++                    self.mark_at(r);
+                 }
+             }
+             return;
+         }
+-        for &(i, a) in &p.cols[j] {
++        for &(r, a) in ents {
+             // a > 0 なら下限は最小活動量、上限は最大活動量に効く (a < 0 なら逆)。
+             let affects_min = (a > 0.0) != upper;
+             let (oc, nc) = (a * old, a * new);
+             if comp {
+-                let (act, err, inf) = if affects_min { (&mut self.min_act[i], &mut self.min_err[i], &mut self.min_inf[i]) } else { (&mut self.max_act[i], &mut self.max_err[i], &mut self.max_inf[i]) };
++                let (act, err, inf) = if affects_min { (&mut self.min_act[r], &mut self.min_err[r], &mut self.min_inf[r]) } else { (&mut self.max_act[r], &mut self.max_err[r], &mut self.max_inf[r]) };
+                 if act_fin(oc) {
+                     comp_add(act, err, -oc);
+                 } else {
+@@ -979,40 +1132,41 @@ impl Domain {
+                 }
+             } else if affects_min {
+                 if act_fin(oc) {
+-                    self.min_act[i] -= oc;
++                    self.min_act[r] -= oc;
+                 } else {
+-                    self.min_inf[i] -= 1;
++                    self.min_inf[r] -= 1;
+                 }
+                 if act_fin(nc) {
+-                    self.min_act[i] += nc;
++                    self.min_act[r] += nc;
+                 } else {
+-                    self.min_inf[i] += 1;
++                    self.min_inf[r] += 1;
+                 }
+             } else {
+                 if act_fin(oc) {
+-                    self.max_act[i] -= oc;
++                    self.max_act[r] -= oc;
+                 } else {
+-                    self.max_inf[i] -= 1;
++                    self.max_inf[r] -= 1;
+                 }
+                 if act_fin(nc) {
+-                    self.max_act[i] += nc;
++                    self.max_act[r] += nc;
+                 } else {
+-                    self.max_inf[i] += 1;
++                    self.max_inf[r] += 1;
+                 }
+             }
+             // `ENOMOTO_MIP_ACTRECOMP` ([`actrecomp_on`]): 外した項が大きく、差分の桁落ち (項の大きさ × 計算機イプシロン) が
+             // [`ACT_CANCEL_TOL`] を越えうるなら、この行の活動量を一から計算し直す (`ACTCOMP` では補償の項が誤差を持つので要らない)
+             if !comp && act_fin(oc) && oc.abs() * f64::EPSILON > ACT_CANCEL_TOL && actrecomp_on() {
+-                self.recompute_row(p, i);
++                self.recompute_row(p, self.row_of(r));
+             }
+             if mark {
+-                self.mark_row(i);
++                self.mark_at(r);
+             }
+         }
+     }
+ 
+     /// 行 `i` の活動量を、今の境界から一から計算し直す ([`Self::recompute_activities`] の 1 行分)
+     fn recompute_row(&mut self, p: &MipProblem, i: usize) {
++        let r = self.at(i);
+         let (mut mn, mut mni, mut mx, mut mxi) = (0.0, 0u32, 0.0, 0u32);
+         for &(j, a) in &p.rows[i] {
+             let (cmin, cmax) = if a > 0.0 { (a * self.lo[j], a * self.up[j]) } else { (a * self.up[j], a * self.lo[j]) };
+@@ -1027,14 +1181,14 @@ impl Domain {
+                 mxi += 1;
+             }
+         }
+-        self.min_act[i] = mn;
++        self.min_act[r] = mn;
+         if !self.min_err.is_empty() {
+-            self.min_err[i] = 0.0;
+-            self.max_err[i] = 0.0;
++            self.min_err[r] = 0.0;
++            self.max_err[r] = 0.0;
+         }
+-        self.min_inf[i] = mni;
+-        self.max_act[i] = mx;
+-        self.max_inf[i] = mxi;
++        self.min_inf[r] = mni;
++        self.max_act[r] = mx;
++        self.max_inf[r] = mxi;
+         ACT_RECOMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+     }
+ 
+@@ -1588,30 +1742,32 @@ impl Domain {
+                 stopped = true;
+                 break;
+             }
+-            let Some(i) = self.queue.pop() else {
++            let Some(r) = self.queue.pop() else {
+                 // `ENOMOTO_MIP_ROOT_OBJ_PROBE_HULL=2` の含意が待ち行列に残っていれば続ける (含意だけで動いた列が行を持たないとき)
+                 if self.bimpl.is_some() && (!self.bimpl_queue.is_empty() || (self.impl_adj.is_some() && !self.impl_queue.is_empty())) {
+                     continue;
+                 }
+                 break;
+             };
+-            self.in_queue[i] = false;
++            self.in_queue[r] = false;
++            let i = self.row_of(r);
+             // 走査を省いた行は数えない
+-            let (mut use_up, mut use_lo) = self.row_sides(p, i);
++            let (mut use_up, mut use_lo) = self.row_sides(p, i, r);
+             if use_up || use_lo {
+-                work += p.rows[i].len();
++                work += self.lay.as_ref().map_or_else(|| p.rows[i].len(), |l| l.row(r).len());
++                let rhs = self.sides_of(p, i, r);
+                 // 手間の数えは走査したものとして足す (数えを見る判断が変わらないように)
+                 if !self.nonint {
+-                    let cap = self.dcap[i];
++                    let cap = self.dcap[r];
+                     // 走る側の全部で余裕が足りるときだけ行ごと省く (片側だけ省くと、走査の途中でもう片側が締めて余裕が減った分を拾えず、順が変わる)
+-                    let up_ok = !use_up || (self.min_inf[i] == 0 && p.row_up[i] - self.min_act[i] >= cap);
+-                    if up_ok && (!use_lo || (self.max_inf[i] == 0 && self.max_act[i] - p.row_lo[i] >= cap)) {
++                    let up_ok = !use_up || (self.min_inf[r] == 0 && rhs.1 - self.min_act[r] >= cap);
++                    if up_ok && (!use_lo || (self.max_inf[r] == 0 && self.max_act[r] - rhs.0 >= cap)) {
+                         (use_up, use_lo) = (false, false);
+                     }
+                 }
+             }
+             self.cur_reason = i as i32;
+-            let ok = self.propagate_row(p, i, use_up, use_lo);
++            let ok = self.propagate_row(p, i, r, use_up, use_lo);
+             self.cur_reason = -1;
+             if !ok {
+                 self.infeasible = true;
+@@ -1636,13 +1792,61 @@ impl Domain {
+         Some(!self.infeasible)
+     }
+ 
++    /// 行 `i` の、行の値の配列での置き場所
++    #[inline]
++    fn at(&self, i: usize) -> usize {
++        self.lay.as_ref().map_or(i, |l| l.pos[i] as usize)
++    }
++
++    /// 置き場所 `r` の行の番号
++    #[inline]
++    fn row_of(&self, r: usize) -> usize {
++        self.lay.as_ref().map_or(r, |l| l.id[r] as usize)
++    }
++
++    /// 行 `i` (置き場所 `r`) の (下限, 上限)
++    #[inline]
++    fn sides_of(&self, p: &MipProblem, i: usize, r: usize) -> (f64, f64) {
++        match &self.lay {
++            Some(l) => {
++                debug_assert!(l.sides[r].0.to_bits() == p.row_lo[i].to_bits() && l.sides[r].1.to_bits() == p.row_up[i].to_bits());
++                l.sides[r]
++            }
++            None => (p.row_lo[i], p.row_up[i]),
++        }
++    }
++
++    /// 試作 `ENOMOTO_T_MIP_PROBE_LAY`: 行の値の配列を `lay` の置き場所に並べ替え、以後は行と列の要素もその写しから読む。答えと順 (待ち行列・要素・理由の
++    /// 行の番号) は変わらない。この後、`p` の行・列を書き換えてはいけない
++    pub(crate) fn set_layout(&mut self, lay: std::sync::Arc<RowLay>) {
++        assert!(self.lay.is_none() && lay.id.len() == self.min_act.len());
++        fn mv<T: Copy>(v: &mut Vec<T>, id: &[u32]) {
++            if !v.is_empty() {
++                *v = id.iter().map(|&i| v[i as usize]).collect();
++            }
++        }
++        let id = &lay.id;
++        for v in [&mut self.min_act, &mut self.max_act, &mut self.min_err, &mut self.max_err, &mut self.row_cap, &mut self.dcap] {
++            mv(v, id);
++        }
++        mv(&mut self.min_inf, id);
++        mv(&mut self.max_inf, id);
++        mv(&mut self.in_queue, id);
++        let mut am = (*self.row_amin).clone();
++        mv(&mut am, id);
++        self.row_amin = std::sync::Arc::new(am);
++        self.queue.iter_mut().for_each(|i| *i = lay.pos[*i] as usize);
++        self.dcap_log.iter_mut().for_each(|t| t.1 = lay.pos[t.1 as usize]);
++        self.lay = Some(lay);
++    }
++
+     /// 行 `i` の (上限側, 下限側) から境界が締まりうるか (走査が必要か)。余裕が行の最大の幅以上なら、その側からは
+     /// どの境界も締まらない。
+-    fn row_sides(&self, p: &MipProblem, i: usize) -> (bool, bool) {
+-        let cap = self.row_cap[i];
+-        let (lo_r, up_r) = (p.row_lo[i], p.row_up[i]);
+-        let up_side = up_r.is_finite() && self.min_inf[i] <= 1 && !(self.min_inf[i] == 0 && up_r - self.min_act[i] >= cap - 1e-9 * (1.0 + cap));
+-        let lo_side = lo_r.is_finite() && self.max_inf[i] <= 1 && !(self.max_inf[i] == 0 && self.max_act[i] - lo_r >= cap - 1e-9 * (1.0 + cap));
++    fn row_sides(&self, p: &MipProblem, i: usize, r: usize) -> (bool, bool) {
++        let cap = self.row_cap[r];
++        let (lo_r, up_r) = self.sides_of(p, i, r);
++        let up_side = up_r.is_finite() && self.min_inf[r] <= 1 && !(self.min_inf[r] == 0 && up_r - self.min_act[r] >= cap - 1e-9 * (1.0 + cap));
++        let lo_side = lo_r.is_finite() && self.max_inf[r] <= 1 && !(self.max_inf[r] == 0 && self.max_act[r] - lo_r >= cap - 1e-9 * (1.0 + cap));
+         (up_side, lo_side)
+     }
+ 
+@@ -1653,18 +1857,19 @@ impl Domain {
+     }
+ 
+     /// 行 `i` で境界を締める。`use_up`/`use_lo` は [`Self::row_sides`] の結果 (今の活動量で計算したもの)。
+-    fn propagate_row(&mut self, p: &MipProblem, i: usize, use_up: bool, use_lo: bool) -> bool {
++    fn propagate_row(&mut self, p: &MipProblem, i: usize, r: usize, use_up: bool, use_lo: bool) -> bool {
+         // 係数の範囲が広い問題では、行の両側を活動量の丸めの分だけ外へ緩めてから使う ([`row_round_err`]。ふつうの問題では 0)
+         let err = self.row_err(i);
+-        let lo_r = p.row_lo[i] - err;
+-        let up_r = p.row_up[i] + err;
+-        if up_r.is_finite() && self.min_inf[i] == 0 && self.min_act[i] > up_r + row_tol(up_r, self.min_act[i]) {
++        let rhs = self.sides_of(p, i, r);
++        let lo_r = rhs.0 - err;
++        let up_r = rhs.1 + err;
++        if up_r.is_finite() && self.min_inf[r] == 0 && self.min_act[r] > up_r + row_tol(up_r, self.min_act[r]) {
+             if self.conflict.is_none() {
+                 self.conflict = Some(ConflictSrc::Row(i, true));
+             }
+             return false;
+         }
+-        if lo_r.is_finite() && self.max_inf[i] == 0 && self.max_act[i] < lo_r - row_tol(lo_r, self.max_act[i]) {
++        if lo_r.is_finite() && self.max_inf[r] == 0 && self.max_act[r] < lo_r - row_tol(lo_r, self.max_act[r]) {
+             if self.conflict.is_none() {
+                 self.conflict = Some(ConflictSrc::Row(i, false));
+             }
+@@ -1673,7 +1878,11 @@ impl Domain {
+         if !use_up && !use_lo {
+             return true;
+         }
+-        let row = &p.rows[i];
++        // SAFETY: `update_activity_mark` と同じ
++        let row: &[(usize, f64)] = match &self.lay {
++            Some(l) => unsafe { &*std::ptr::from_ref(l.row(r)) },
++            None => &p.rows[i],
++        };
+         // 試作 `ENOMOTO_MIP_BIGMPROP`: 大 M の行の y と、y が決まったときの連続列の細かい締め
+         let by = self.bigm.as_ref().map_or(0, |t| t[i]) as usize;
+         let fine = by > 0 && bigmprop('c') && self.lo[by - 1] == self.up[by - 1];
+@@ -1689,17 +1898,17 @@ impl Domain {
+         let plain = !self.nonint && by == 0;
+         let err = {
+             let fin = |b: f64| if b.is_finite() { b.abs() } else { 0.0 };
+-            (2.0 * (self.min_act[i].abs() + self.max_act[i].abs()) + fin(up_r) + fin(lo_r)) * 1e-15
++            (2.0 * (self.min_act[r].abs() + self.max_act[r].abs()) + fin(up_r) + fin(lo_r)) * 1e-15
+         };
+-        let quick = err <= 1e-10 * self.row_amin[i];
++        let quick = err <= 1e-10 * self.row_amin[r];
+         let frac = if quick { 0.0 } else { 0.1 * self.cont_frac.unwrap_or_else(cont_step_frac) };
+         let room = |d: &Self| -> (f64, bool) {
+             if !plain {
+                 return (-1.0, false);
+             }
+-            let u = if !use_up || d.min_inf[i] > 0 { f64::MAX } else { up_r - d.min_act[i] };
+-            let l = if !use_lo || d.max_inf[i] > 0 { f64::MAX } else { d.max_act[i] - lo_r };
+-            (u.min(l), (use_up && d.min_inf[i] > 0) || (use_lo && d.max_inf[i] > 0))
++            let u = if !use_up || d.min_inf[r] > 0 { f64::MAX } else { up_r - d.min_act[r] };
++            let l = if !use_lo || d.max_inf[r] > 0 { f64::MAX } else { d.max_act[r] - lo_r };
++            (u.min(l), (use_up && d.min_inf[r] > 0) || (use_lo && d.max_inf[r] > 0))
+         };
+         let (mut slack, mut inf) = room(self);
+         for k in 0..row.len() {
+@@ -1718,21 +1927,21 @@ impl Domain {
+             }
+             if by == j + 1 && bigmprop('y') && self.lo[j] < self.up[j] {
+                 // y を、M で割らずに、y を効く値に置いた行の破れで決める (行の許容は y を置いた後の右辺の大きさで取る)
+-                if !self.bigm_fix_y(p, i, j, a, use_up, use_lo) {
++                if !self.bigm_fix_y(p, i, r, j, a, use_up, use_lo) {
+                     self.cont_frac = saved_frac;
+                     return false;
+                 }
+             }
+-            if use_up && self.min_inf[i] <= 1 {
++            if use_up && self.min_inf[r] <= 1 {
+                 let cmin = if a > 0.0 { a * self.lo[j] } else { a * self.up[j] };
+                 let rest = if act_fin(cmin) {
+-                    if self.min_inf[i] == 0 {
+-                        Some(self.min_act[i] - cmin)
++                    if self.min_inf[r] == 0 {
++                        Some(self.min_act[r] - cmin)
+                     } else {
+                         None
+                     }
+-                } else if self.min_inf[i] == 1 {
+-                    Some(self.min_act[i])
++                } else if self.min_inf[r] == 1 {
++                    Some(self.min_act[r])
+                 } else {
+                     None
+                 };
+@@ -1749,16 +1958,16 @@ impl Domain {
+                     }
+                 }
+             }
+-            if use_lo && self.max_inf[i] <= 1 {
++            if use_lo && self.max_inf[r] <= 1 {
+                 let cmax = if a > 0.0 { a * self.up[j] } else { a * self.lo[j] };
+                 let rest = if act_fin(cmax) {
+-                    if self.max_inf[i] == 0 {
+-                        Some(self.max_act[i] - cmax)
++                    if self.max_inf[r] == 0 {
++                        Some(self.max_act[r] - cmax)
+                     } else {
+                         None
+                     }
+-                } else if self.max_inf[i] == 1 {
+-                    Some(self.max_act[i])
++                } else if self.max_inf[r] == 1 {
++                    Some(self.max_act[r])
+                 } else {
+                     None
+                 };
+@@ -1781,12 +1990,12 @@ impl Domain {
+         self.cont_frac = saved_frac;
+         if by == 0 {
+             // 候補の値 v = (右辺 − 残り) / a の丸めの誤差が 1e-10 を越えうる行では使わない (整数列の余裕は 1e-6、連続列は 1e-9)
+-            let mag = cap + self.min_act[i].abs() + self.max_act[i].abs() + if up_r.is_finite() { up_r.abs() } else { 0.0 } + if lo_r.is_finite() { lo_r.abs() } else { 0.0 };
+-            if cap < self.dcap[i] && mag * 1e-15 <= 1e-10 * self.row_amin[i] {
++            let mag = cap + self.min_act[r].abs() + self.max_act[r].abs() + if up_r.is_finite() { up_r.abs() } else { 0.0 } + if lo_r.is_finite() { lo_r.abs() } else { 0.0 };
++            if cap < self.dcap[r] && mag * 1e-15 <= 1e-10 * self.row_amin[r] {
+                 if !self.stack.is_empty() {
+-                    self.dcap_log.push((self.stack.len() as u32, i as u32, self.dcap[i]));
++                    self.dcap_log.push((self.stack.len() as u32, r as u32, self.dcap[r]));
+                 }
+-                self.dcap[i] = cap;
++                self.dcap[r] = cap;
+             }
+         }
+         true
+@@ -1795,13 +2004,13 @@ impl Domain {
+     /// 試作 `ENOMOTO_MIP_BIGMPROP` の `y`: 行 `i` の 0-1 列 `j` (係数 `a`) を、効く値に置くと行が許容を越えて破れるなら、緩む値に決める。
+     /// 今の伝播 (`propose_upper`) は y の候補 (右辺 − 残り) / a を 1e-6 の余裕で丸めるので、破れが |a| × 1e-6 を越えないと決まらない
+     /// (M = 1e7 なら 10)。ここでは破れを行の単位で比べる。理由は行 `i` (今の `cur_reason`)。矛盾なら偽
+-    fn bigm_fix_y(&mut self, p: &MipProblem, i: usize, j: usize, a: f64, use_up: bool, use_lo: bool) -> bool {
++    fn bigm_fix_y(&mut self, p: &MipProblem, i: usize, r: usize, j: usize, a: f64, use_up: bool, use_lo: bool) -> bool {
+         let (lo_r, up_r) = (p.row_lo[i], p.row_up[i]);
+         let mut fix: Option<f64> = None;
+         let mut extra = false;
+-        if use_up && up_r.is_finite() && self.min_inf[i] == 0 {
++        if use_up && up_r.is_finite() && self.min_inf[r] == 0 {
+             // 残り (y を除く) の最小の活動量
+-            let rest = self.min_act[i] - if a > 0.0 { a * self.lo[j] } else { a * self.up[j] };
++            let rest = self.min_act[r] - if a > 0.0 { a * self.lo[j] } else { a * self.up[j] };
+             // a > 0 なら y = 1 で、a < 0 なら y = 0 で、行 (≤ up_r) が効く
+             let (v_act, b_act) = if a > 0.0 { (1.0, up_r - a) } else { (0.0, up_r) };
+             if rest > b_act + row_tol(b_act, rest) {
+@@ -1811,8 +2020,8 @@ impl Domain {
+                 extra = if a > 0.0 { (v + FEASTOL).floor() >= 1.0 } else { (v - FEASTOL).ceil() <= 0.0 };
+             }
+         }
+-        if fix.is_none() && use_lo && lo_r.is_finite() && self.max_inf[i] == 0 {
+-            let rest = self.max_act[i] - if a > 0.0 { a * self.up[j] } else { a * self.lo[j] };
++        if fix.is_none() && use_lo && lo_r.is_finite() && self.max_inf[r] == 0 {
++            let rest = self.max_act[r] - if a > 0.0 { a * self.up[j] } else { a * self.lo[j] };
+             // a > 0 なら y = 0 で、a < 0 なら y = 1 で、行 (≥ lo_r) が効く
+             let (v_act, b_act) = if a > 0.0 { (0.0, lo_r) } else { (1.0, lo_r + a) };
+             if rest < b_act - row_tol(b_act, rest) {
+diff --git a/src/mip/prelcg.rs b/src/mip/prelcg.rs
+index 9b9ba851c3..3f0fae648e 100644
+--- a/src/mip/prelcg.rs
++++ b/src/mip/prelcg.rs
+@@ -3091,6 +3091,20 @@ pub(crate) fn lcg_probe(p0: &MipProblem, verbose: bool, tag: &str) -> LcgProbe {
+     let aug = if super::proprow::has('p') || super::proprow::has('s') { super::proprow::augmented(p0, verbose, tag) } else { None };
+     let pa: &MipProblem = aug.as_ref().unwrap_or(p0);
+     let mut dom = Domain::new(pa);
++    // 試作 `ENOMOTO_T_MIP_PROBE_LAY` ([`super::domain::RowLay`]、既定 0 = 切): 定義域の中の行の値と要素の写しを近い順に置く。1 = 逆 Cuthill–McKee、2 = 1 回の幅優先だけ、
++    // 3 = 順は元のまま写しだけ作る (対照)。答え・手間の数えは同じ
++    match tunable!("ENOMOTO_T_MIP_PROBE_LAY", 0u8, u8) {
++        0 => {}
++        k => {
++            let t = std::time::Instant::now();
++            let (cp, rp) = if k == 3 { ((0..n).collect(), (0..pa.m).collect()) } else { super::domain::RowLay::near_orders(pa, k == 2) };
++            let t1 = t.elapsed().as_secs_f64();
++            dom.set_layout(std::sync::Arc::new(super::domain::RowLay::new(pa, &cp, &rp)));
++            if verbose {
++                eprintln!("MIP: {tag}: PROBE_LAY {k}: order {t1:.3}s, copy {:.3}s (rows {}, nonzeros {}, scatter {:.4} -> {:.4})", t.elapsed().as_secs_f64() - t1, pa.m, pa.nnz, super::domain::RowLay::scatter(pa, None), super::domain::RowLay::scatter(pa, Some(&rp)));
++            }
++        }
++    }
+     let root_ok = dom.propagate(pa);
+     let phase: Vec<f64> = (0..n).map(|j| if p0.col_lo[j].is_finite() { p0.col_lo[j] } else if p0.col_up[j].is_finite() { p0.col_up[j] } else { 0.0 }).collect();
+     // 候補: 始めの伝播の後に 0-1 の整数列 (普通のプロービングと同じ。一般整数の列も伝播で [0, 1] になれば試す)

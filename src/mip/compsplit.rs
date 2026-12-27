@@ -533,6 +533,35 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
             eprintln!("MIP: COMPSPLIT f: FJ2 found solutions for {got} of {} components to solve ({:.2}s)", order.len() - n_exact, tf.elapsed().as_secs_f64());
         }
     }
+    // `ENOMOTO_T_MIP_COMPSPLIT_START` (既定 1、`0` で切る): 分ける前の問題の開始解 (`START_SOL`。前処理の中で見つけた解など) があれば、成分ごとに切り出して、
+    // FJ2 の解がないか開始解の方が良い成分の暫定解 (成分の求解の開始解) にする。これがないと、開始解は分けた後のどの成分の求解にも渡らず、
+    // 解を見つけられない成分が残ると全体の解なしで終わった (icir97_tension の列の並べ替え 2 の 1T 種 1: 前処理の中の 6720 が元の問題で
+    // 実行可能だったのに、FJ2 は 2 成分のうち 1 つにしか解を出せず、大きい成分 (1056 列) が 60 秒解なしで時間切れ。analysis/midfuzz_20261225/wide_9000000_JJTM.md)
+    if tunable!("ENOMOTO_T_MIP_COMPSPLIT_START", 1usize, usize) != 0 {
+        if let Some(x) = super::solver::START_SOL.with(|s| s.borrow().clone()).filter(|x| x.len() == p.n) {
+            let mut got = 0usize;
+            for &c in order.iter().filter(|&&c| !exact[c]) {
+                let sub = &comps[c].sub;
+                let xs: Vec<f64> = comps[c].cols.iter().map(|&j| x[j]).collect();
+                if !sub.is_feasible(&xs, 1e-6) {
+                    continue;
+                }
+                let z = sub.objective(&xs);
+                if res[c].as_ref().and_then(|r| r.objective).is_some_and(|z0| z0 <= z) {
+                    continue;
+                }
+                cur(c);
+                if !params.submip {
+                    super::record_incumbent(z);
+                }
+                res[c] = Some(MipResult { status: MipStatus::TimeLimit, x: Some(xs), objective: Some(z), best_bound: f64::NEG_INFINITY, nodes: 0, lp_iterations: 0 });
+                got += 1;
+            }
+            if params.verbose {
+                eprintln!("MIP: COMPSPLIT START: the start solution gave the start of {got} of {} components to solve", order.len() - n_exact);
+            }
+        }
+    }
     // 値に `r` があれば、先に全成分の根だけを解く (ノードの上限 0 = 根の処理を終えたら止める)。全成分の下界をそろえてから、残りの時間を
     // 最適でない成分の木に配る (短い時間の上限で、どれかの成分が根を終えられずに下界が -inf になるのを避ける)
     let root_first = val().is_some_and(|v| v.contains('r'));
@@ -1026,7 +1055,10 @@ fn combine(p: &MipProblem, comps: &[Comp], res: Vec<Option<MipResult>>, constant
                         x[j] = xc[t];
                     }
                 }
-                if p.is_feasible(&x, 1e-6) {
+                // 成分の求解は桁落ちした行を誤差の分だけ緩めて解くので (`super::rowerr_sides`)、合わせた解も同じだけ緩めた行で確かめる。緩める前の行で
+                // 確かめて正しい最適解を捨て、「結論なし」にしていた (lp_fuzz_wide の種 9034706、analysis/widecoef_20261224 の 49 節)。
+                // 元の問題での確かめは、この後の後処理でする
+                if p.is_feasible(&x, 1e-6) || super::rowerr_relaxed(p).is_some_and(|q| q.is_feasible(&x, 1e-6)) {
                     let z = p.objective(&x);
                     out.best_bound = out.best_bound.min(z);
                     out.objective = Some(z);

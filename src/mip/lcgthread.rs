@@ -1949,7 +1949,7 @@ fn own_tid() -> Option<String> {
 /// 読めなければ空きありとみなす (今の e と同じ動き)
 /// 試作 `ENOMOTO_MIP_ROOTLCGCORE` (analysis/worse_primal_20261211 7.9 節): 主が根の LP の同時実行の間に立てる。立っている間は `i` で休まない
 /// (同時実行の内点法を 1 本減らす `p`、FJ のスレッドを休ませる `f`、何も減らさない `o` のどれかでコアを回す)
-pub(crate) static ROOT_LEND: AtomicBool = AtomicBool::new(false);
+pub(crate) static ROOT_LEND: crate::solve_id::Val<bool> = crate::solve_id::Val::new(|| false);
 
 /// 試作 `ENOMOTO_MIP_ROOTLCGCORE` (既定は切。analysis/worse_primal_20261211 7.9 節): 4T 以上で LCG の専用スレッドがあるとき、根の LP の同時実行の間も
 /// LCG を `i` で休ませない。コアの回し方は `p` (同時実行の内点法を 1 本減らす)・`f` (FJ のスレッドの FJ・Local-MIP を休ませる)・`o` (何も減らさない、比べ用)。

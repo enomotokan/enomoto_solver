@@ -26,6 +26,8 @@ pub trait MipLp: Clone + Send + 'static {
     fn hide_bound(&mut self, h: (usize, bool, f64));
     /// 前もって落とした固定列の数と非零の数 (試作 `ENOMOTO_MIP_FINALDROP`、列の数・大きさで決まる線だけが使う)
     fn set_lost(&mut self, cols: usize, nnz: usize);
+    /// 費用の揺らしを引く、落とす前の列の番号 (同じ試作。`None` なら今の番号)
+    fn set_col_tags(&mut self, t: crate::simplex::ColTags);
     /// 行の境界をまとめて変える (試作 `ENOMOTO_MIP_CLQ_LAZY`: 両側とも無限にした行は双対・tableau の重みが 0 になる)
     fn set_row_bounds_many(&mut self, ch: &[(usize, f64, f64)]);
     /// 行の係数と境界をその場で差し替える (試作 `ENOMOTO_MIP_GCUTTIGHT`、[`TwoStageLp::replace_rows`])。行の番号・基底はそのまま
@@ -157,6 +159,8 @@ pub trait MipLp: Clone + Send + 'static {
     /// 今の LP を内点法で解いた点と、クロスオーバーの押し出しの頂点・基底 ([`TwoStageLp::interior_point`])。
     /// 基底は双対実行可能とは限らない。
     fn interior_point(&self, zero_cost: bool, want_vertex: bool, deadline: std::time::Instant) -> Option<InteriorPoint>;
+    /// 費用 0 の内点法の途中の双対から (下界, 被約費用) を作る ([`TwoStageLp::acdual_of`]、試作 `ENOMOTO_MIP_HO4_ACFIX` の `k`・`p`)
+    fn acdual_of(&self, y: &[f64]) -> Option<(f64, Vec<f64>)>;
     /// 直前の求解が非有界だったときの切片問題の境界 ([`TwoStageLp::intercept_bounds`])。
     fn intercept_bounds(&self) -> Option<(Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>)>;
     /// 基底を列番号 (構造列 j < n、行 n + i) で与える ([`TwoStageLp::set_basis_cols`])。
@@ -229,6 +233,7 @@ macro_rules! forward_impl {
             fn set_col_bounds(&mut self, j: usize, lo: f64, up: f64) { <$t>::set_col_bounds(self, j, lo, up) }
             fn hide_bound(&mut self, h: (usize, bool, f64)) { <$t>::hide_bound(self, h) }
             fn set_lost(&mut self, cols: usize, nnz: usize) { <$t>::set_lost(self, cols, nnz) }
+            fn set_col_tags(&mut self, t: crate::simplex::ColTags) { <$t>::set_col_tags(self, t) }
             fn set_row_bounds_many(&mut self, ch: &[(usize, f64, f64)]) { <$t>::set_row_bounds_many(self, ch) }
             fn replace_rows(&mut self, ch: &[(usize, Vec<(usize, f64)>, f64, f64)]) { <$t>::replace_rows(self, ch) }
             fn set_costs(&mut self, c: &[f64]) { <$t>::set_costs(self, c) }
@@ -278,6 +283,9 @@ forward_impl!(
     },
     fn interior_point(&self, zero_cost: bool, want_vertex: bool, deadline: std::time::Instant) -> Option<InteriorPoint> {
         TwoStageLp::interior_point(self, zero_cost, want_vertex, deadline)
+    },
+    fn acdual_of(&self, y: &[f64]) -> Option<(f64, Vec<f64>)> {
+        TwoStageLp::acdual_of(self, y)
     },
     fn pdlrc_start(&self) -> Option<std::sync::Arc<crate::simplex::mip_lp::PdlrcJob>> {
         TwoStageLp::pdlrc_start(self)
