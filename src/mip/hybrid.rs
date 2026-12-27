@@ -275,6 +275,9 @@ pub(super) fn lcgbank_reset_gain() -> bool {
 /// - `z` (試作、既定に含めない、analysis/diveint_20261226、HEAD5 の案): LCGBANK の `R` の測り直しで、前の測り直しからの窓に LCG の成果も
 ///   木の成果 (開いたノードの重みの減り・大域の下界の上がり) も 0 だったら、待ちを倍々にせず初め (1 区切り) に戻す。どちらも成果 0 なら優劣がつかないので、
 ///   両者に同じ手間 (1 区切りずつ) を配る。どちらかに成果が出た窓では今の規則のまま。新しい固定値はない。`ENOMOTO_MIP_LCGBANK_FIX=acz` で入れる
+/// - `y` (試作、`z` と併せる、既定に含めない、同上、HEAD5 の案): `z` の「成果 0」を、窓の成果の速さのままでは残りの時間に終わらない
+///   (閉じた重みの速さ × 残りの秒 < 残りの開いた重み、下界の上がりの速さ × 残りの秒 < 暫定解との差) まで広げる。net12 のように
+///   木が少しずつしか進まない間も、LCG の待ちを倍々にしない。新しい固定値はない。`ENOMOTO_MIP_LCGBANK_FIX=aczy` で入れる
 /// - `b` (不採用、2026-12-23 にコードを消した。analysis/lcgbankb_20261222・analysis/cleanup_20261223): 貯えを一度に使う形をやめる直し
 ///   (1 回の上限・当たりの率を掛ける・外れの後の貯えを捨てる)。`b` を付けても今は何もしない
 pub(super) fn lcgbank_fix(c: char) -> bool {
@@ -479,14 +482,6 @@ impl LcgBank {
     /// LCG をまだ 1 回も回していないか、どちらの腕も成果がまだないときは、`prior` (`q` の文字なら今の q、なければ 1/2 = LCG に木と同じ秒)
     /// `R`: 前の測り直し (`lcg` なら LCG の、でなければ木の) からの窓で、その腕の効率 (成果の増え / 秒の増え) がもう一方の腕以上だったか
     /// (秒の増えがない腕は比べられないので負けとする)
-    /// 試作 `z` ([`lcgbank_fix`]): 前の測り直しからの窓で、LCG の成果も木の成果 (閉じた重み・大域の下界の上がり) も 0 だったか
-    /// (どちらも成果がなく優劣がつかない)。`lb` は今の大域の下界
-    pub(super) fn r_win_idle(&self, lcg: bool, lb: f64) -> bool {
-        let m = if lcg { self.r_mark_l } else { self.r_mark_t };
-        let lb0 = self.r_mark_lb[usize::from(!lcg)];
-        self.e_pl - m[0] <= 0.0 && self.e_pt - m[2] <= 0.0 && lb <= lb0
-    }
-
     pub(super) fn r_win_won(&self, lcg: bool) -> bool {
         let m = if lcg { self.r_mark_l } else { self.r_mark_t };
         let (dpl, dtl, dpt, dtt) = (self.e_pl - m[0], self.e_tl - m[1], self.e_pt - m[2], self.e_tt - m[3]);
@@ -495,6 +490,24 @@ impl LcgBank {
         }
         let (el, et) = (dpl / dtl, dpt / dtt);
         if lcg { el > 0.0 && el >= et } else { et > 0.0 && et >= el }
+    }
+
+    /// 試作 `z` ([`lcgbank_fix`]): 前の測り直しからの窓で、LCG の成果も木の成果 (閉じた重み・大域の下界の上がり) も 0 だったか
+    /// (どちらも成果がなく優劣がつかない)。`lb` は今の大域の下界、`z` は暫定解の値
+    /// 試作 `y` (`z` と併せる): 窓の成果の速さのままでは残りの時間 `rem` に終わらない成果は 0 とみなす。閉じた重みなら
+    /// 速さ × `rem` が残りの重み (前の窓の終わりの実質の開いた重み) に、下界の上がりなら暫定解との差に届かないとき (暫定解がなければ見ない)
+    pub(super) fn r_win_idle(&self, lcg: bool, lb: f64, z: Option<f64>, rem: f64) -> bool {
+        let m = if lcg { self.r_mark_l } else { self.r_mark_t };
+        let lb0 = self.r_mark_lb[usize::from(!lcg)];
+        let (dpl, dtl, dpt, dtt) = (self.e_pl - m[0], self.e_tl - m[1], self.e_pt - m[2], self.e_tt - m[3]);
+        if !lcgbank_fix('y') {
+            return dpl <= 0.0 && dpt <= 0.0 && lb <= lb0;
+        }
+        // 速さ (成果 / 秒) × 残りの秒が、要る量に届くか。秒の増えがないのに成果があれば、届くとみなす
+        let enough = |dp: f64, dt: f64, need: f64| dp > 0.0 && (dt <= 0.0 || dp / dt * rem >= need);
+        let w = self.e_weff.max(0.0);
+        let lb_ok = lb > lb0 && z.is_none_or(|z| dtt <= 0.0 || (lb - lb0) / dtt * rem >= z - lb);
+        !enough(dpl, dtl, w) && !enough(dpt, dtt, w) && !lb_ok
     }
 
     pub(super) fn eff_share(&self, prior: f64) -> f64 {
