@@ -7,6 +7,7 @@ from pathlib import Path
 WT = Path(sys.argv[1]); OUT = Path(sys.argv[2]); NP = int(sys.argv[3]) if len(sys.argv) > 3 else 4
 R = Path(__file__).resolve().parents[2]; C = R / ".miplib_cache"
 P = list(dict.fromkeys(x[0] for x in json.load(open(R / "analysis/frac_20261226/jobs_qstd_t1.json"))))
+if os.environ.get("SC_P"): P = os.environ["SC_P"].split(",")  # 問題を選ぶとき
 ARMS = {"def": {}, "ceil": {"ENOMOTO_T_MIP_SUBMIP_NOSOL_CAP": "0", "ENOMOTO_T_MIP_SUBMIP_NODES_MULT_ROOT": "40"}, "d": {"ENOMOTO_MIP_SUBCONT": "d"}, "a": {"ENOMOTO_MIP_SUBCONT": "a"}}
 if len(sys.argv) > 4: ARMS = {a: ARMS[a] for a in sys.argv[4].split(",")}
 done = {(r["p"], r["arm"]) for r in map(json.loads, open(OUT))} if OUT.exists() else set()
