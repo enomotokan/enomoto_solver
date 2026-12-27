@@ -42,30 +42,25 @@ fn refuted(p: &MipProblem, dom: &mut Domain, j: usize, lower: bool, k: f64) -> b
     !ok
 }
 
-/// `j` の端から矛盾する最も広い幅 + 1 (= 端を動かせる量)。0 なら動かない。`probes` は試しの数。列の範囲の全部が矛盾したら `None`
-fn climb(p: &MipProblem, dom: &mut Domain, j: usize, lower: bool, probes: &mut usize) -> Option<f64> {
+/// `j` の端から矛盾する最も広い幅 + 1 (= 端を動かせる量)。0 なら動かない。`probes` は試しの数。
+/// 量は範囲の幅まで (範囲の全部が矛盾する実行不能な問題は、反対の端に置いた後の伝播で分かる)
+fn climb(p: &MipProblem, dom: &mut Domain, j: usize, lower: bool, probes: &mut usize) -> f64 {
     let width = dom.up[j] - dom.lo[j];
     let mut test = |dom: &mut Domain, k: f64| {
         *probes += 1;
         refuted(p, dom, j, lower, k)
     };
     if !test(dom, 0.0) {
-        return Some(0.0);
+        return 0.0;
     }
-    // bad: 矛盾する幅、good: 矛盾しなかった幅。範囲の全部 (幅 width) が矛盾するのは問題が実行不能のとき
+    // bad: 矛盾する幅、good: 矛盾しなかった幅 (範囲の全部 = width は、置いても境界が動かないので試さずに矛盾なしとみなす)
     let (mut bad, mut good) = (0.0f64, f64::INFINITY);
     while good.is_infinite() {
-        if super::presolve_stop() {
-            return Some(bad + 1.0);
-        }
         let k = 2.0 * bad + 1.0;
-        if k >= width || k > MAX_ABS {
-            if k > MAX_ABS && k < width {
-                return Some(bad + 1.0);
-            }
-            if test(dom, width) {
-                return None;
-            }
+        if super::presolve_stop() || (k > MAX_ABS && k < width) {
+            return bad + 1.0;
+        }
+        if k >= width {
             good = width;
         } else if test(dom, k) {
             bad = k;
@@ -84,7 +79,7 @@ fn climb(p: &MipProblem, dom: &mut Domain, j: usize, lower: bool, probes: &mut u
             good = k;
         }
     }
-    Some(bad + 1.0)
+    bad + 1.0
 }
 
 /// 試す順の点: |費用| × 動ける幅 (列が目的を動かせる量)。幅に限りがない列どうしは |費用| で比べる。同点は列の番号の順 (安定な並べ替え)
@@ -161,7 +156,7 @@ pub(crate) fn pre(prob: &mut MipProblem, verbose: bool) -> Option<usize> {
             continue;
         }
         n += 1;
-        let Some(step) = climb(p, &mut dom, j, lower, &mut probes) else { return None };
+        let step = climb(p, &mut dom, j, lower, &mut probes);
         if step == 0.0 {
             continue;
         }
@@ -259,7 +254,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 n += 1;
                 self.intprobe.n += 1;
                 let pos = self.dom.stack_len();
-                let mut side = |s: &mut Self, down: bool| {
+                let side = |s: &mut Self, down: bool| {
                     if down {
                         s.dom.tighten_upper(p, j, fl);
                     } else {
@@ -340,12 +335,15 @@ mod tests {
             let p = prob(vec![vec![(0, 2.0)]], vec![2.0 * k - 1.0], vec![f64::INFINITY], vec![40.0]);
             let mut dom = Domain::new(&p);
             let mut probes = 0;
-            assert_eq!(climb(&p, &mut dom, 0, true, &mut probes), Some(k), "k {k}");
+            assert_eq!(climb(&p, &mut dom, 0, true, &mut probes), k, "k {k}");
             assert_eq!((dom.lo[0], dom.up[0]), (0.0, 40.0));
         }
-        // 範囲の全部が矛盾する
+        // 範囲の全部が矛盾する: 反対の端まで動かし、そこに置いた後の伝播で実行不能と分かる
         let p = prob(vec![vec![(0, 2.0)]], vec![81.0], vec![f64::INFINITY], vec![40.0]);
-        assert_eq!(climb(&p, &mut Domain::new(&p), 0, true, &mut 0), None);
+        let mut dom = Domain::new(&p);
+        assert_eq!(climb(&p, &mut dom, 0, true, &mut 0), 40.0);
+        dom.tighten_lower(&p, 0, 40.0);
+        assert!(dom.infeasible || !dom.propagate(&p));
     }
 
     #[test]
