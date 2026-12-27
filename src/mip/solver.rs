@@ -21900,12 +21900,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 }
                             }
                             // 試作 `ENOMOTO_MIP_HEURBAL` ([`super::heurbal`]): 解がない間は、証明の側の手間の残りをこの 1 本の手間の期限にする
+                            let rh_bud = (rhstat_on() && !self.params.submip && self.snap.is_none()).then(|| (self.rootcap_left(), self.rootcap_each, crate::ticks::total_quiet(), super::real_thread_cpu(), Instant::now()));
                             let hb_t0 = crate::ticks::total_quiet();
                             let hb_out = super::heurbal::Outside::enter(super::heurbal::Kind::Heur, self.heurbal_left());
                             let hb = self.heurbal_left().map(crate::ticks::push_budget);
                             let tk = super::tkscan::span($name);
                             let found = $e;
                             drop(tk);
+                            // 診断 (道筋は変えない、analysis/heurbudget_20261227): 1 本の予算 (`rootcap_left`。掛けているかどうかに関わらず)・1 本の上限・手間・CPU 秒・秒
+                            if let Some((l, each, k0, c0, w0)) = rh_bud {
+                                eprintln!("RHBUD\t{}\t{l:?}\t{each:.4}\t{:.4}\t{:.4}\t{:.4}\t{}", $name, (crate::ticks::total_quiet() - k0) * 1e-9, super::real_thread_cpu() - c0, w0.elapsed().as_secs_f64(), self.heur_stop.is_some() as u8);
+                            }
                             if let Some(b) = hb {
                                 if self.params.verbose && (crate::ticks::over() || super::heurbal::outside_left() == Some(0.0)) {
                                     eprintln!("MIP: root heuristic {}: stopped at the work of the proof side (HEURBAL)", $name);
