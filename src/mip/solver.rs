@@ -7093,6 +7093,17 @@ pub(crate) fn heur1t(c: char) -> bool {
     env_str!("ENOMOTO_MIP_HEUR1T").is_some_and(|v| v.contains(c))
 }
 
+/// 試作 `ENOMOTO_MIP_NESTHS=<文字の並び>` (既定では使わない、analysis/rootsubmip_20261227): サブ MIP の入れ子を HiGHS の勘定で回す。
+/// - `n`: 暫定解のないサブ MIP の中の RENS を、深さの上限・入れ子だけの割合 (ノード 0.1 倍・残りの 15%・最大 3 秒) なしで、普通のサブ MIP と同じ
+///   ノード上限と親の残りの小さい方・親の残りの時間で回す。入れ子が使ったノードは、固定の後に自由に残る列の割合を掛けて親のノードに数える (HiGHS の `solveSubMip` の
+///   `adjustmentfactor`、[`super::heuristics::NEST_NODES`])。どの種類の入れ子も親の残りのノードを超えない。
+/// - `c`: 打ち切り値のないサブ MIP の根のカットを、軽いサブ MIP と同じラウンド数 (`ENOMOTO_T_MIP_SUBMIP_CUT_ROUNDS`) までにする。
+/// - `r`: 外側の根に暫定解がない間だけ、根の被約費用のサブ MIP の手間の上限を根のヒューリスティクス 1 本の枠 (`ROOTCAP`) まで延ばし、
+///   候補を根のカットの各回の LP からため (`HEUR1T` の `r`)、`P2RRC` の門で飛ばさない (HiGHS には、この門に当たるものがない)。
+pub(crate) fn nesths(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_NESTHS").is_some_and(|v| v.contains(c))
+}
+
 /// `ENOMOTO_MIP_TREERR` (既定 `os`、`=0`・`off` で前の形。analysis/dynparam_20261223/sweep_pre2.md): 木のランダム丸めの予算 (LP の反復 / 20 + 10000) をなくす。
 /// `o` = 外側の木では回さない、`s` = サブ MIP では予算なしで回す (サブ MIP では予算が尽きたことがなく、道筋は変わらない)。
 /// 既定にしたのは 2026-12-24 (利用者の承認): [`scipgate`]・`FIXPOINT_RELTOL` 1e-9・shift-and-propagate の後戻りの上限なしとの束で、
@@ -24162,7 +24173,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             // 試作 `ENOMOTO_MIP_OUTCOME_PRE` の `sub` ([`super::outcome_pre`]): 解を見つけたサブ MIP はノード数で止めず、成果連動の打ち切りに任せる
             let op_sub = self.outcome_sub();
-            if self.nodes >= self.params.node_limit && !(op_sub && self.last_improve_node.is_some()) && !(self.resume_hook.is_some() && self.resume_pause(plunge.as_ref())) && !self.subcont_go() {
+            // 試作 `ENOMOTO_MIP_NESTHS` の `n` ([`nesths`]): 入れ子のサブ MIP が使ったノードも数える
+            let nest = if self.params.submip && nesths('n') { super::heuristics::NEST_NODES.with(|c| c.get()) } else { 0 };
+            if self.nodes.saturating_add(nest) >= self.params.node_limit && !(op_sub && self.last_improve_node.is_some()) && !(self.resume_hook.is_some() && self.resume_pause(plunge.as_ref())) && !self.subcont_go() {
                 self.dbg_submip_stop("node limit");
                 return self.finish_limit(MipStatus::NodeLimit, plunge.as_ref());
             }
@@ -32488,11 +32501,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 return false;
             }
             let u = b.last_used.max(f64::MIN_POSITIVE);
+            // 試作 `y`: 求解の残りの秒 (時計は `now` と同じ)
+            let rem = (self.params.time_limit - now).max(0.0);
             if now - b.win_t >= f64::powi(2.0, b.r_le) * u {
                 // 待ちを戻すのは、前の測り直しからの窓で LCG の効率が木の効率以上だったときだけ (成果が少し増えただけでは戻さない)
                 // 試作 `z` (HEAD5 の案): LCG も木も成果 0 の窓なら倍々にしない (優劣がつかないので同じ手間を配る)
                 if b.r_lforced {
-                    b.r_le = if b.r_win_won(true) || (lcgbank_fix('z') && b.r_win_idle(true, lb)) { 0 } else { b.r_le + 1 };
+                    b.r_le = if b.r_win_won(true) || (lcgbank_fix('z') && b.r_win_idle(true, lb, z, rem)) { 0 } else { b.r_le + 1 };
                 }
                 b.r_lforced = true;
                 b.r_mark_l = [b.e_pl, b.e_tl, b.e_pt, b.e_tt];
@@ -32501,7 +32516,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 force_l = Some(u);
             } else if b.spent - b.r_tspent >= f64::powi(2.0, b.r_te) * u {
                 if b.r_tforced {
-                    b.r_te = if b.r_win_won(false) || (lcgbank_fix('z') && b.r_win_idle(false, lb)) { 0 } else { b.r_te + 1 };
+                    b.r_te = if b.r_win_won(false) || (lcgbank_fix('z') && b.r_win_idle(false, lb, z, rem)) { 0 } else { b.r_te + 1 };
                 }
                 b.r_tforced = true;
                 b.r_mark_t = [b.e_pl, b.e_tl, b.e_pt, b.e_tt];
