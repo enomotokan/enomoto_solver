@@ -1,10 +1,10 @@
-"""mipab.py の行の集計: python miptab.py <jsonl>。sl (SAME+LEAD) / d (既定) の、秒 (+1) と手間 (tick) の幾何平均の比、解けた数、答えの食い違い、差の大きい順の表"""
-import json, math, sys
+"""mipab.py の行の集計: python miptab.py <jsonl>。sl (SAME+LEAD) / d (既定) の、秒 (+1) と手間 (tick) の幾何平均の比、解けた数、答えの食い違い、差の大きい順の表。比べる腕は環境変数 ARM (既定 sl。tk・s など)"""
+import json, math, os, sys
 from collections import defaultdict
 D = defaultdict(dict)
 for l in open(sys.argv[1]):
-    j = json.loads(l); D[j["name"], j["seed"]][j["arm"]] = j
-P = {k: v for k, v in D.items() if len(v) == 2}
+    j = json.loads(l); D[j["name"], j["seed"]][{os.environ.get("ARM", "sl"): "sl"}.get(j["arm"], "-" if j["arm"] != "d" else "d")] = j
+P = {k: v for k, v in D.items() if "d" in v and "sl" in v}
 ok = lambda j: j["status"] == "optimal" and j["time"] <= 600
 def gm(x, nm):
     if not x: return

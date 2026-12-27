@@ -1,0 +1,59 @@
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index 210e7cc774..389711df2d 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -23594,6 +23594,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             super::overrun::mark("tree start");
+         }
+         if self.params.verbose && !self.params.submip && self.snap.is_none() && self.watch.is_none() && self.pool_tid == 0 {
++                self.shrink_note("tree start");
+             eprintln!("TRSTAT: tree start outer {:.2} solve {:.2} restarts {} lb {:.10e} ub {:.10e}", super::outer_elapsed().unwrap_or(f64::NAN), self.tr_t0, self.params.restarts, self.tr_root_lb, self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z));
+         }
+         // 診断 `ENOMOTO_MIP_ROOTCPU_DIAG` ([`super::rootcpu`]): 木に入る時点の CPU の数え
+@@ -23779,6 +23780,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 self.gfrst_pending = false;
+                 if self.pool.is_none() && !self.params.submip && self.snap.is_none() && self.watch.is_none() {
+                     if self.params.verbose {
++                        self.shrink_note("after root node");
+                         eprintln!("MIP: GFRST: restart check again after the root node ({} newly fixed integer columns, {:.2}s)", self.newly_fixed_ints(), self.start.elapsed().as_secs_f64());
+                     }
+                     if let Some(r) = self.maybe_restart() {
+@@ -28221,6 +28223,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             SHRINK_RC.with(|c| c.set(0));
+         }
+         let p = self.p;
++        // 計測用: 大域の境界を書き出す (列の番号は求解に渡った式のもの)
++        if let Ok(f) = std::env::var("BD_DUMP") {
++            let mut s = String::new();
++            for j in 0..p.n {
++                s.push_str(&format!("{j} {} {:.12e} {:.12e} {:.12e} {:.12e}\n", p.is_int[j] as u8, self.dom.global_lo[j], self.dom.global_up[j], p.col_lo[j], p.col_up[j]));
++            }
++            let rz = self.root_redcost.as_ref().map_or(f64::NAN, |r| r.0);
++            eprintln!("BD_DUMP {stage} root_redcost z {rz:.10e} prune_limit {:.10e} rc list {} extra {}", self.prune_limit(), self.root_redcost.as_ref().map_or(0, |r| r.1.len()), self.t4_rc_extra.len());
++            let _ = std::fs::write(format!("{f}.{}.{}", self.params.restarts, stage.replace(' ', "_")), s);
++        }
+         let free = (0..p.n).filter(|&j| self.dom.global_lo[j] < self.dom.global_up[j]).count();
+         let fixed_int = (0..p.n).filter(|&j| p.is_int[j] && self.dom.global_lo[j] >= self.dom.global_up[j]).count();
+         eprintln!(
+@@ -28273,6 +28285,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+ 
+     /// [`Self::root_redcost_fixing`] の 1 回分。
+     fn root_redcost_fixing_once(&mut self) {
++        static BD_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+         let Some((z, list)) = self.root_redcost.take() else { return };
+         let gap = self.prune_limit() - z;
+         // 診断 `MIP: SHRINK` ([`Self::shrink_note`]): この呼び出しで固定になった列を数える (状態は変えない)
+@@ -28301,6 +28314,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             SHRINK_RC.with(|c| c.set(c.get() + k));
+         }
+         self.root_redcost = Some((z, list));
++        if note && !BD_DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
++            self.shrink_note("rc fixed");
++            if let (Ok(f), Some((z, l))) = (std::env::var("BD_DUMP"), self.root_redcost.as_ref()) {
++                let s: String = l.iter().map(|&(j, a, d, b)| format!("{j} {} {} {d:.10e} {b}\n", self.p.is_int[j] as u8, a as u8)).collect();
++                let _ = std::fs::write(format!("{f}.rc"), format!("{z:.12e}\n{s}"));
++            }
++        }
+         // `ENOMOTO_MIP_TREE4_RCUNION`: 根のカットの各ラウンドの LP の被約費用でも締める (HiGHS の `HighsRedcostFixing` は根の LP を
+         // 解くたびに被約費用を足し、列ごと・打ち切り値ごとに最も強い境界を持つ)
+         if !self.t4_rc_extra.is_empty() {
