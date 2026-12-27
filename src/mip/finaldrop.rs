@@ -194,6 +194,13 @@ pub(crate) fn prepare(p: &MipProblem, params: &MipParams, d: &[f64]) -> Option<F
     // 根のカットの像の生成元は、再スタートの写し ([`dropmap`]) では捨てる (最初の求解でしか使わない) ので、ここで写す
     let cut_gens = SYM_CUT_GENS.with(|t| t.borrow().clone());
     let mut df = drop_fixed(p, params.verbose, true)?;
+    // 一番外の最初の求解の対称性の表と [`SYM_ORIG`] は、求解の後に読む所がなく、外の求解の終わりに消える。詰める前のものを求解の間
+    // 抱えない (生成元 1 本が列の数の長さで、neos-827175 では 1 組 31 MB)。求解の後は空にする ([`Final::run`])
+    let clear = super::outer_first(params);
+    if clear {
+        df.saved_orig = Some(None);
+        df.saved_tables = Some(dropmap::Tables::none());
+    }
     let keep = df.keep().to_vec();
     let mut map = vec![usize::MAX; p.n];
     keep.iter().enumerate().for_each(|(k, &j)| map[j] = k);
@@ -271,7 +278,7 @@ impl Final {
     }
 
     /// 詰めた問題を解き、結果を `p` (詰める前の問題) の番号へ戻す
-    pub(crate) fn run(mut self, p: &MipProblem, params: MipParams) -> MipResult {
+    pub(crate) fn run(mut self, p: &mut MipProblem, params: MipParams) -> MipResult {
         let err = self.err;
         // 途中の区切りで結果を渡す手続き ([`super::install_resume_hook`]、成分の求解) は元の番号の解を待つ
         solver::RESUME_HOOK.with(|s| {
@@ -289,6 +296,11 @@ impl Final {
                 }));
             }
         });
+        // 詰める前の行と列の表は、求解の後は診断しか読まない (目的値と境界は残す)
+        if env_str!("ENOMOTO_MIP_FINALDROP_LOG").is_none() && env_str!("ENOMOTO_MIP_DEBUG_POSTSOLVE").is_none() {
+            p.rows = Vec::new().into();
+            p.cols = Vec::new().into();
+        }
         let mut r = {
             let _oc = origchk::push_expand(params.chain_id, &self.df.base, self.df.keep());
             let _rowerr = crate::presolve::rowerr::Carried::enter(self.df.rowerr.take());
