@@ -32490,19 +32490,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let u = b.last_used.max(f64::MIN_POSITIVE);
             if now - b.win_t >= f64::powi(2.0, b.r_le) * u {
                 // 待ちを戻すのは、前の測り直しからの窓で LCG の効率が木の効率以上だったときだけ (成果が少し増えただけでは戻さない)
+                // 試作 `z` (HEAD5 の案): LCG も木も成果 0 の窓なら倍々にしない (優劣がつかないので同じ手間を配る)
                 if b.r_lforced {
-                    b.r_le = if b.r_win_won(true) { 0 } else { b.r_le + 1 };
+                    b.r_le = if b.r_win_won(true) || (lcgbank_fix('z') && b.r_win_idle(true, lb)) { 0 } else { b.r_le + 1 };
                 }
                 b.r_lforced = true;
                 b.r_mark_l = [b.e_pl, b.e_tl, b.e_pt, b.e_tt];
+                b.r_mark_lb[0] = lb;
                 b.r_nl += 1;
                 force_l = Some(u);
             } else if b.spent - b.r_tspent >= f64::powi(2.0, b.r_te) * u {
                 if b.r_tforced {
-                    b.r_te = if b.r_win_won(false) { 0 } else { b.r_te + 1 };
+                    b.r_te = if b.r_win_won(false) || (lcgbank_fix('z') && b.r_win_idle(false, lb)) { 0 } else { b.r_te + 1 };
                 }
                 b.r_tforced = true;
                 b.r_mark_t = [b.e_pl, b.e_tl, b.e_pt, b.e_tt];
+                b.r_mark_lb[1] = lb;
                 b.r_tspent = b.spent;
                 b.r_nt += 1;
                 b.d_hold = now + u;
