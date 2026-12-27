@@ -171,7 +171,7 @@ pub(crate) fn in_main() -> bool {
 }
 
 /// 主の求解のスレッドの数 ([`begin`] が置く。木のスレッドからも読むので thread_local にしない)
-static THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+static THREADS: crate::solve_id::Val<usize> = crate::solve_id::Val::new(|| 1);
 
 thread_local! {
     /// 主の求解の (最初の) 前処理の間か

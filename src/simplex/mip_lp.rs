@@ -282,7 +282,7 @@ pub(crate) fn lpscale_report() {
 /// 試作 `ENOMOTO_MIP_LPSCALE=h` (analysis/mip_lp_scale_20261106.md の改良 (11-08)): 尺度なしの LP の求解が重かった (1 回が
 /// `ENOMOTO_T_MIP_LPSCALE_HEAVY_SECS` 秒 (既定 1) 以上、または数値の破綻) のを見て立てる印。立った後に作る LP (サブ MIP・再スタート・
 /// 潜りの写しなど) は作るときに双子を持つ。外側の求解の始めに下ろす ([`lpscale_disarm`])
-static LPSCALE_ARMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static LPSCALE_ARMED: crate::solve_id::Val<bool> = crate::solve_id::Val::new(|| false);
 
 pub(crate) fn lpscale_disarm() {
     LPSCALE_ARMED.store(false, std::sync::atomic::Ordering::Relaxed);
