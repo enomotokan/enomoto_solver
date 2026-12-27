@@ -13,11 +13,17 @@ if [ "$SET" = pb ]; then P=$(ls /home/user/mf_mps/fcnf_*.mps /home/user/mf_mps/c
 # SET=sym なら対称で再スタートする 72 問 (先端 eee3b55873 の 4T 揺らぎで symrestart が出た問題、truesym_JJTM.jsonl、SYMCUT・SYMFIXW の検査用)。出力は obsym_腕_JJTM.jsonl
 if [ "$SET" = sym ]; then P=$(python3 -c "import json,os;print(' '.join(next(d+n+'.mps' for d in ('/home/user/mf_mps/','/home/user/mf_mps3/') if os.path.exists(d+n+'.mps')) for n in (json.loads(l)['name'] for l in open('$D/truesym_JJTM.jsonl'))))"); O=obsym; TR=truesym
   export MF_TRUE_EXTRA=$D/../packalns_20261225/bp_true.json,$D/bpx_JJTM.json,$D/long_JJTM.json; fi
+# SET=symr なら輪の対称のナップサック 48 問 (/home/user/mf_mps7、gen.py の symr、真値は初回に HiGHS で truesymr_JJTM.jsonl に作る)。出力は obsymr_腕_JJTM.jsonl
+if [ "$SET" = symr ]; then P=$(ls /home/user/mf_mps7/symr_*.mps); O=obsymr; TR=truesymr; fi
+# 腕の頭の f (fbase・fsc・fsct・fscf・fsctf) は、根と木の再スタートを強制する (memtree の symcut/fxrun.sh の T と同じ)
+FR="ENOMOTO_MIP_ROOTRESTART2=none ENOMOTO_T_MIP_RESTART_FIRST_FAC=0.0000001 ENOMOTO_T_MIP_TREE_RESTART_FIRST=2 ENOMOTO_T_MIP_TREE_RESTART_EVERY=1 ENOMOTO_MIP_TREE_RESTART=force ENOMOTO_MIP_TREE_RESTART_GUARD=x"
 TH=${TH:-4}
 for a in "$@"; do
-  case $a in base) E="";; ib) E="ENOMOTO_MIP_IMPLBTOL=1 ENOMOTO_MIP_IMPLBTOL_LOG=1";;
+  b=$a; X=""; case $a in fbase|fsc|fsct|fscf|fsctf) b=${a#f}; X="$FR";; esac
+  case $b in base) E="";; ib) E="ENOMOTO_MIP_IMPLBTOL=1 ENOMOTO_MIP_IMPLBTOL_LOG=1";;
     dw) E="ENOMOTO_MIP_DWBOUND=1h";; acfix) E="ENOMOTO_MIP_HO4_ACFIX=d";; dstk) E="ENOMOTO_MIP_DUALSTACK=gica";;
     errens) E="ENOMOTO_MIP_ERRENS=ra ENOMOTO_MIP_SUBSTOP=1";; dropc) E="ENOMOTO_MIP_DROPFIXED_CARRY=1";; pb*) E="ENOMOTO_MIP_POOLBACK=${a#pb}";; sc) E="ENOMOTO_MIP_SYMCUT=1";; sct) E="ENOMOTO_MIP_SYMCUT=1t";; scf) E="ENOMOTO_MIP_SYMCUT=1 ENOMOTO_MIP_SYMFIXW=1";; sctf) E="ENOMOTO_MIP_SYMCUT=1t ENOMOTO_MIP_SYMFIXW=1";; *A) E="ENOMOTO_MIP_OBJUB=${a%A} ENOMOTO_T_MIP_OBJUB_C_ALL=1";; *) E="ENOMOTO_MIP_OBJUB=$a";; esac
+  E="$X $E"
   J="ENOMOTO_T_MIP_JITTER=1,20"; [ "$TH" = 1 ] && [ -n "$NOJIT1" ] && J=""  # NOJIT1=1 なら 1T は揺らぎ無し
   MF_ENV="$J $E" MF_LOG=1 OPENBLAS_NUM_THREADS=1 PYTHONPATH=${PYP:-/home/user/es_fx/python} \
     python3 $D/run.py $D/${O}_${a}${SUF}_${TH}T_JJTM.jsonl $D/${TR}_JJTM.jsonl $TH 0 60 $P
