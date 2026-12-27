@@ -1026,7 +1026,10 @@ fn combine(p: &MipProblem, comps: &[Comp], res: Vec<Option<MipResult>>, constant
                         x[j] = xc[t];
                     }
                 }
-                if p.is_feasible(&x, 1e-6) {
+                // 成分の求解は桁落ちした行を誤差の分だけ緩めて解くので (`super::rowerr_sides`)、合わせた解も同じだけ緩めた行で確かめる。緩める前の行で
+                // 確かめて正しい最適解を捨て、「結論なし」にしていた (lp_fuzz_wide の種 9034706、analysis/widecoef_20261224 の 49 節)。
+                // 元の問題での確かめは、この後の後処理でする
+                if p.is_feasible(&x, 1e-6) || super::rowerr_relaxed(p).is_some_and(|q| q.is_feasible(&x, 1e-6)) {
                     let z = p.objective(&x);
                     out.best_bound = out.best_bound.min(z);
                     out.objective = Some(z);

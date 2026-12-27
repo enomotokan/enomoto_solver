@@ -541,7 +541,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         }
         let Some((lo, up, nfix, nint)) = self.lp_face_bounds() else { return false };
-        // 試作 `ENOMOTO_MIP_SUBCONT` ([`super::solver::subcont`]): 同じ問題の root reduced cost のサブ MIP が、この分の手間まで使って続けた
+        // `ENOMOTO_MIP_SUBCONT` ([`super::solver::subcont`]): 同じ問題の root reduced cost のサブ MIP が、この分の手間まで使って続けた
         if self.sc_done.take().is_some_and(|(l, u)| l == lo && u == up) {
             if self.params.verbose && self.nodes <= 1 {
                 eprintln!("MIP:   LP face: skipped (SUBCONT: the root reduced cost sub-MIP already spent its effort on the same problem)");

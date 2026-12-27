@@ -2555,7 +2555,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let nfi = (0..sub.n).filter(|&j| sub.is_int[j] && sub.col_lo[j] < sub.col_up[j]).count();
             (h.finish() & 0xffff_ffff, nfi, self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z))
         });
-        // 試作 `ENOMOTO_MIP_SUBCONT`: [`Self::root_reduced_cost`] が置いた印を受け取る
+        // `ENOMOTO_MIP_SUBCONT`: [`Self::root_reduced_cost`] が置いた印を受け取る
         let sc_twice = std::mem::take(&mut self.sc_twice);
         let sc_t0 = crate::ticks::total();
         let sc_went = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -4767,7 +4767,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.submip_fix_rate = Some(fr);
         }
         let tk = crate::ticks::total() as f64;
-        // 試作 `ENOMOTO_MIP_SUBCONT` ([`super::solver::subcont`]): 次の LP face が同じ問題なら、上限に着いてもその分の手間だけ続けさせる
+        // `ENOMOTO_MIP_SUBCONT` ([`super::solver::subcont`]): 次の LP face が同じ問題なら、上限に着いてもその分の手間だけ続けさせる
         self.sc_twice = super::solver::subcont()
             && self.nodes <= 1
             && self.snap.is_none()
