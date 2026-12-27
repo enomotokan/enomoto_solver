@@ -1,10 +1,11 @@
 """benchmark 240 問 (と手元の問題・自作の箱詰め) で、詰め込みの形の検出だけを前処理の後に回す (1T、前処理の上限 600 秒)。
-PKG=<enomoto_solver/ の置き場> python3 det240.py det240.jsonl <並列> [bp]。続きから回る。cnt = ENOMOTO_MIP_PACKCNT の値"""
+PKG=<enomoto_solver/ の置き場> python3 det240.py det240.jsonl <並列> [bp|置き場]。続きから回る。cnt = ENOMOTO_MIP_PACKCNT の値"""
 import json, os, re, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 D = Path(__file__).resolve().parent; R = D.parents[1]; OUT = Path(sys.argv[1]); LK = threading.Lock()
 if sys.argv[3:] == ["bp"]: P = [(f"bp{i:02d}", f"/home/user/bp_mps/bp{i:02d}.mps") for i in range(60)]
+elif sys.argv[3:]: P = [(f.stem, str(f)) for f in sorted(Path(sys.argv[3]).glob("*.mps"))]  # 置き場の中の全部 (並べ替えの確かめ)
 else:
     A = json.load(open(D.parent / "rel240f_20261223/problems.json"))["all"]; P = [(p, f"/home/user/mps_bench/{p}.mps") for p in A]
     P += [(f.stem, str(f)) for f in sorted((R / ".miplib_cache").glob("*.mps")) if f.stem not in set(A)]

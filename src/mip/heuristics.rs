@@ -386,7 +386,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let tol = |b: f64| 1e-6 * (1.0 + b.abs());
         let viol = |i: usize, a: f64| (a < p.row_lo[i] - tol(p.row_lo[i])) as u32 + (a > p.row_up[i] + tol(p.row_up[i])) as u32;
         let work0 = self.dom.debug_work();
-        let work_cap = 20 * p.rows.iter().map(|r| r.len() as u64).sum::<u64>() + 1_000_000;
+        let work_cap = crate::noconst_pre::or(crate::noconst_pre::Np::WcSp, u64::MAX, 20 * p.rows.iter().map(|r| r.len() as u64).sum::<u64>() + 1_000_000);
         // 後戻りの数の上限はなく、手間の上限 `work_cap` で止める (`ENOMOTO_T_MIP_SHIFTPROP_BACKTRACKS=20` で前の形。2026-12-24 利用者の承認、
         // analysis/dynparam_20261223/sweep_pre2.md)
         let max_bt = tunable!("ENOMOTO_T_MIP_SHIFTPROP_BACKTRACKS", usize::MAX, usize);
@@ -2555,7 +2555,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let nfi = (0..sub.n).filter(|&j| sub.is_int[j] && sub.col_lo[j] < sub.col_up[j]).count();
             (h.finish() & 0xffff_ffff, nfi, self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z))
         });
-        // 試作 `ENOMOTO_MIP_SUBCONT`: [`Self::root_reduced_cost`] が置いた印を受け取る
+        // `ENOMOTO_MIP_SUBCONT`: [`Self::root_reduced_cost`] が置いた印を受け取る
         let sc_twice = std::mem::take(&mut self.sc_twice);
         let sc_t0 = crate::ticks::total();
         let sc_went = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -2819,6 +2819,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.verbose {
             let tk1 = crate::ticks::raw();
             eprintln!("MIP:   sub-MIP: {nfree_all} free columns of {}, status {:?}, nodes {}, objective {:?}, bound {:.6e}, {:.2}s, {} LP iterations, TICKS cpu {:.3} {}{}", p.n, r.status, r.nodes, r.objective, r.best_bound, t_sub.elapsed().as_secs_f64(), r.lp_iterations, super::cap_clock() - cpu0, (0..crate::ticks::NK).map(|k| format!("{} {}", crate::ticks::NAMES[k], tk1[k] - tk0[k])).collect::<Vec<_>>().join(" "), if paused.is_some() { " (paused at the node limit)" } else { "" });
+        }
+        // 診断 (道筋は変えない、analysis/heurbudget_20261227): サブ MIP 1 本の手間の期限・使った手間・CPU 秒・秒
+        if super::solver::rhstat_on() && !self.params.submip && self.snap.is_none() {
+            eprintln!("RHSUB\t{}\t{:?}\t{:.4}\t{:.4}\t{:.4}\t{}\t{:?}", self.heur_label, tk_u_budget.map(|b| b * 1e-9), (crate::ticks::total() - sc_t0) * 1e-9, super::cap_clock() - cpu0, t_sub.elapsed().as_secs_f64(), r.nodes, r.status);
         }
         if let Some((h, nfi, z0)) = frag {
             eprintln!(
@@ -4763,7 +4767,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.submip_fix_rate = Some(fr);
         }
         let tk = crate::ticks::total() as f64;
-        // 試作 `ENOMOTO_MIP_SUBCONT` ([`super::solver::subcont`]): 次の LP face が同じ問題なら、上限に着いてもその分の手間だけ続けさせる
+        // `ENOMOTO_MIP_SUBCONT` ([`super::solver::subcont`]): 次の LP face が同じ問題なら、上限に着いてもその分の手間だけ続けさせる
         self.sc_twice = super::solver::subcont()
             && self.nodes <= 1
             && self.snap.is_none()
