@@ -1,0 +1,95 @@
+== exp-1-500-5-5
+DUP basis_inverse_row  calls      5232 cost     0.103 | same point         0 cost     0.000 | any point         0 cost     0.000
+DUP substitute         calls    883270 cost     0.723 | same point    116212 cost     0.041 | any point    400895 cost     0.261
+DUP snf_relaxation     calls    867842 cost     0.237 | same point    116212 cost     0.022 | any point    390707 cost     0.079
+DUP base_rhs_noise     calls   1751112 cost     0.088 | same point    984054 cost     0.048 | any point   1268737 cost     0.060
+DUP lifted_flow_cover  calls    867842 cost     0.935 | same point    116212 cost     0.078 | any point    390707 cost     0.391
+DUP generate_cuts      calls    883270 cost     3.206 | same point    116212 cost     0.208 | any point    400895 cost     1.162
+DUP finish_cut         calls     97425 cost     0.080 | same point     18215 cost     0.010 | any point     41038 cost     0.027
+DUP dot                calls    934888 cost     0.011 | same point    480002 cost     0.005 | any point    542016 cost     0.005
+DUP lp_row_clone       calls     62270 cost     0.006 | same point         0 cost     0.000 | any point     42021 cost     0.004
+DUP gen_local          calls    883270 cost     3.206 | same point    116212 cost     0.208 | any point    163389 cost     0.342
+DUP cand_highs         calls         0 cost     0.000 | same point         0 cost     0.000 | any point         0 cost     0.000
+DUP cand_hybrid        calls         0 cost     0.000 | same point         0 cost     0.000 | any point         0 cost     0.000
+DUP rand_round         calls        10 cost     0.099 | same point         0 cost     0.000 | any point         0 cost     0.000
+DUP delta_eval         calls   5008016 cost     0.000 | same point   5007950 cost     0.000 | any point   5008015 cost     0.000
+DUPOUT same key [163389, 0, 148913] (hits, different output, empty)
+DUPDELTA evals/w dup/w near [5008016.0, 0.014387382000156023, 1980.0, 7.890999999999916e-6, 9578.0]
+DUPSEL highs nnz 10467897 dupnnz 3645904
+DUPSEL hyb nnz 435172 dupnnz 253021
+== nexp-150-20-8-5
+DUP basis_inverse_row  calls      8242 cost     0.431 | same point         0 cost     0.000 | any point         0 cost     0.000
+DUP substitute         calls    951557 cost     1.372 | same point     69432 cost     0.067 | any point    577484 cost     0.539
+DUP snf_relaxation     calls    712885 cost     0.575 | same point     69432 cost     0.050 | any point    350421 cost     0.174
+DUP base_rhs_noise     calls   1664442 cost     0.188 | same point    782317 cost     0.095 | any point   1290369 cost     0.123
+DUP lifted_flow_cover  calls    712885 cost     1.380 | same point     69432 cost     0.107 | any point    350421 cost     0.504
+DUP generate_cuts      calls    951557 cost     5.037 | same point     69432 cost     0.251 | any point    577484 cost     1.885
+DUP finish_cut         calls    136363 cost     0.654 | same point      6762 cost     0.022 | any point     19377 cost     0.067
+DUP dot                calls  16629465 cost     1.847 | same point  10152210 cost     1.163 | any point  10238115 cost     1.171
+DUP lp_row_clone       calls    181707 cost     0.017 | same point         0 cost     0.000 | any point    157869 cost     0.015
+DUP gen_local          calls    951557 cost     5.037 | same point     69432 cost     0.251 | any point    457581 cost     1.363
+DUP cand_highs         calls         0 cost     0.000 | same point         0 cost     0.000 | any point         0 cost     0.000
+DUP cand_hybrid        calls         0 cost     0.000 | same point         0 cost     0.000 | any point         0 cost     0.000
+DUP rand_round         calls        10 cost     0.087 | same point         0 cost     0.000 | any point         0 cost     0.000
+DUP delta_eval         calls   4613368 cost     0.000 | same point   4613330 cost     0.000 | any point   4613367 cost     0.000
+DUPOUT same key [457581, 0, 456600] (hits, different output, empty)
+DUPDELTA evals/w dup/w near [4613368.0, 0.009552556000058355, 13444.0, 7.82679999999971e-5, 34600.0]
+DUPSEL highs nnz 1844419672 dupnnz 415525145
+DUPSEL hyb nnz 2241202 dupnnz 742921
+== neos-848589
+DUP basis_inverse_row  calls      1554 cost     0.037 | same point         0 cost     0.000 | any point         0 cost     0.000
+DUP substitute         calls    137060 cost     1.650 | same point     22662 cost     0.082 | any point     62095 cost     0.552
+DUP snf_relaxation     calls    134986 cost     0.779 | same point     22662 cost     0.048 | any point     61097 cost     0.321
+DUP base_rhs_noise     calls    272046 cost     0.315 | same point    157648 cost     0.163 | any point    197081 cost     0.209
+DUP lifted_flow_cover  calls    134986 cost     1.541 | same point     22662 cost     0.099 | any point     61097 cost     0.593
+DUP generate_cuts      calls    137060 cost     4.091 | same point     22662 cost     0.235 | any point     62095 cost     1.425
+DUP finish_cut         calls     41068 cost     1.223 | same point     11031 cost     0.219 | any point     16636 cost     0.325
+DUP dot                calls   1667228 cost     0.007 | same point    249360 cost     0.001 | any point    622984 cost     0.002
+DUP lp_row_clone       calls     24070 cost     0.002 | same point         0 cost     0.000 | any point     11836 cost     0.001
+DUP gen_local          calls    137060 cost     4.091 | same point     22662 cost     0.235 | any point     34539 cost     0.711
+DUP cand_highs         calls         0 cost     0.000 | same point         0 cost     0.000 | any point         0 cost     0.000
+DUP cand_hybrid        calls         0 cost     0.000 | same point         0 cost     0.000 | any point         0 cost     0.000
+DUP rand_round         calls         4 cost     2.563 | same point         0 cost     0.000 | any point         0 cost     0.000
+DUP delta_eval         calls    505202 cost     0.000 | same point    505196 cost     0.000 | any point    505201 cost     0.000
+DUPOUT same key [34539, 0, 28203] (hits, different output, empty)
+DUPDELTA evals/w dup/w near [505202.0, 0.000697892000003773, 0.0, 0.0, 0.0]
+DUPSEL highs nnz 6545716 dupnnz 902412
+DUPSEL hyb nnz 123196 dupnnz 88712
+== thor50dday
+DUP basis_inverse_row  calls      1060 cost    10.017 | same point         0 cost     0.000 | any point         0 cost     0.000
+DUP substitute         calls   1783416 cost     2.989 | same point      2846 cost     0.065 | any point   1608718 cost     1.504
+DUP snf_relaxation     calls   1780722 cost     0.903 | same point      2846 cost     0.047 | any point   1607882 cost     0.485
+DUP base_rhs_noise     calls   3564138 cost     0.290 | same point   1783568 cost     0.131 | any point   3389440 cost     0.204
+DUP lifted_flow_cover  calls   1780722 cost     2.749 | same point      2846 cost     0.090 | any point   1607882 cost     1.936
+DUP generate_cuts      calls   1783416 cost     9.437 | same point      2846 cost     0.214 | any point   1608718 cost     6.024
+DUP finish_cut         calls      7056 cost     0.920 | same point      1252 cost     0.045 | any point      1536 cost     0.054
+DUP dot                calls    151680 cost     0.543 | same point     68510 cost     0.167 | any point     68547 cost     0.167
+DUP lp_row_clone       calls    588569 cost     0.039 | same point         0 cost     0.000 | any point    534055 cost     0.034
+DUP gen_local          calls   1783416 cost     9.437 | same point      2846 cost     0.214 | any point   1595315 cost     5.642
+DUP cand_highs         calls         0 cost     0.000 | same point         0 cost     0.000 | any point         0 cost     0.000
+DUP cand_hybrid        calls         0 cost     0.000 | same point         0 cost     0.000 | any point         0 cost     0.000
+DUP rand_round         calls        10 cost     0.751 | same point         0 cost     0.000 | any point         0 cost     0.000
+DUP delta_eval         calls   4836894 cost     0.000 | same point   4836883 cost     0.000 | any point   4836893 cost     0.000
+DUPOUT same key [1595315, 0, 1594720] (hits, different output, empty)
+DUPDELTA evals/w dup/w near [4836894.0, 0.0008053820000001646, 618.0, 8.195999999999999e-6, 1468.0]
+DUPSEL highs nnz 53915786 dupnnz 19021461
+DUPSEL hyb nnz 488796784 dupnnz 131782557
+== tbfp-network
+DUP basis_inverse_row  calls       365 cost     0.047 | same point         0 cost     0.000 | any point         0 cost     0.000
+DUP substitute         calls     20230 cost     1.322 | same point         0 cost     0.000 | any point      9740 cost     0.018
+DUP snf_relaxation     calls        18 cost     0.003 | same point         0 cost     0.000 | any point         0 cost     0.000
+DUP base_rhs_noise     calls     20248 cost     0.096 | same point        18 cost     0.000 | any point      9758 cost     0.001
+DUP lifted_flow_cover  calls        18 cost     0.006 | same point         0 cost     0.000 | any point         0 cost     0.000
+DUP generate_cuts      calls     20230 cost     4.716 | same point         0 cost     0.000 | any point      9740 cost     0.049
+DUP finish_cut         calls       730 cost     1.986 | same point         0 cost     0.000 | any point         0 cost     0.000
+DUP dot                calls      4945 cost     0.368 | same point       147 cost     0.012 | any point       147 cost     0.012
+DUP lp_row_clone       calls      4880 cost     0.001 | same point         0 cost     0.000 | any point      2435 cost     0.000
+DUP gen_local          calls     20230 cost     4.716 | same point         0 cost     0.000 | any point      6700 cost     0.024
+DUP cand_highs         calls         0 cost     0.000 | same point         0 cost     0.000 | any point         0 cost     0.000
+DUP cand_hybrid        calls         0 cost     0.000 | same point         0 cost     0.000 | any point         0 cost     0.000
+DUP rand_round         calls         2 cost     0.114 | same point         0 cost     0.000 | any point         0 cost     0.000
+DUP delta_eval         calls     80936 cost     0.000 | same point     80934 cost     0.000 | any point     80935 cost     0.000
+DUPOUT same key [6700, 0, 6700] (hits, different output, empty)
+DUPDELTA evals/w dup/w near [80936.0, 3.5648000000000564e-5, 0.0, 0.0, 0.0]
+DUPSEL highs nnz 146902697 dupnnz 0
+DUPSEL hyb nnz 221317928 dupnnz 0
