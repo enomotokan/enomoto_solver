@@ -1,4 +1,4 @@
-//! 試作 `ENOMOTO_MIP_FINALDROP` (既定は切、利用者の承認した試作。analysis/finaldrop_20261226): 前処理の終わりに、固定された列 (下限 = 上限) を
+//! `ENOMOTO_MIP_FINALDROP` (既定で入、`0` で切。analysis/finaldrop_20261226): 前処理の終わりに、固定された列 (下限 = 上限) を
 //! 取り除いて列の番号を詰めた問題を解き、解を元の番号へ戻す。
 //!
 //! 前処理は列の番号を保つので、固定・代入で消えた列が LP・列の表・定義域に残ったまま木へ入る (250 問中 45 問で 5 割以上、memtree 5.23 節)。
@@ -19,7 +19,7 @@ use super::*;
 use std::sync::Arc;
 
 pub(crate) fn on() -> bool {
-    env_str!("ENOMOTO_MIP_FINALDROP").is_some_and(|v| !v.is_empty() && v != "0" && v != "off")
+    !env_str!("ENOMOTO_MIP_FINALDROP").is_some_and(|v| v == "0" || v == "off")
 }
 
 /// 詰めた列の対応 (`keep`: 新しい列 -> 元の列、`map`: 元の列 -> 新しい列か `usize::MAX`、`base`: 落とした列の値)

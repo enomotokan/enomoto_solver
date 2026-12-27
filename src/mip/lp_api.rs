@@ -24,7 +24,7 @@ pub trait MipLp: Clone + Send + 'static {
     fn set_col_bounds(&mut self, j: usize, lo: f64, up: f64);
     /// 列の片側の境界を LP に見せない (試作 `ENOMOTO_MIP_OBJUB`)
     fn hide_bound(&mut self, h: (usize, bool, f64));
-    /// 前もって落とした固定列の数と非零の数 (試作 `ENOMOTO_MIP_FINALDROP`、列の数・大きさで決まる線だけが使う)
+    /// 前もって落とした固定列の数と非零の数 (`ENOMOTO_MIP_FINALDROP`、列の数・大きさで決まる線だけが使う)
     fn set_lost(&mut self, cols: usize, nnz: usize);
     /// 費用の揺らしを引く、落とす前の列の番号 (同じ試作。`None` なら今の番号)
     fn set_col_tags(&mut self, t: crate::simplex::ColTags);
