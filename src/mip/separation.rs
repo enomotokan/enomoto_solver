@@ -1104,6 +1104,8 @@ pub(super) struct SepTls {
     pub(super) probe_nadd_hist: [Vec<usize>; 2],
     /// `ENOMOTO_MIP_CUTSEL_PROBE_SEP1` ([`ProbeSep0`])
     pub(super) probe_sep0: Option<Box<ProbeSep0>>,
+    /// `ENOMOTO_MIP_GENMEMO` ([`super::genmemo`]): 経路集約の、カットの出ない集約行の覚え (中身は速さにだけ効く)
+    pub(super) genmemo: Option<Box<super::genmemo::GenMemo>>,
     /// 試作 `ENOMOTO_MIP_LOSE6_2_TIE` ([`lose6_2_tie`]): 同点の比べ直しの間だけ、比べの 1 回の LP の上限に掛ける倍率
     pub(super) lose6_2_probe_cap_mult: f64,
 }
@@ -1119,6 +1121,7 @@ impl Default for SepTls {
             clique_sig_s: 0.0,
             probe_nadd_hist: [Vec::new(), Vec::new()],
             probe_sep0: None,
+            genmemo: None,
             lose6_2_probe_cap_mult: 1.0,
         }
     }
@@ -3431,6 +3434,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
     fn root_cut_loop_back(&mut self, root_iters: u64) -> bool {
         self.lp.set_basis_back(true);
         let ok = self.root_cut_loop_inner(root_iters);
+        if let Some(m) = self.sep.tls.genmemo.as_ref().filter(|_| self.params.verbose && !self.params.submip) {
+            eprintln!("MIP: GENMEMO: {} of {} single-row aggregations reused as empty, {} bytes", m.stat[1], m.stat[0], m.bytes());
+        }
         self.lp.set_basis_back(false);
         ok
     }
@@ -9450,8 +9456,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let pathmix = env_str!("ENOMOTO_MIP_PATHMIX").is_some_and(|v| v != "0");
         let mut pmix = [0u64; 3];
         let ptight = pathtight();
+        let mut memo = if pathmix || pdiag || super::lassoagg::log_on() { None } else { self.genmemo_begin(vars, m) };
         for (si, &start) in order.iter().enumerate() {
             if si % 64 == 0 && self.time_up() {
+                self.sep.tls.genmemo = memo;
                 if pdiag {
                     pd_out(&pd, &pd_gen, m);
                 }
@@ -9545,39 +9553,61 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     // カットを作る (集約行と、その符号を反転したもの)
                     let n_before = cands.len();
-                    let base = base_terms(&touched, &agg, n, vars, |g| touched.iter().filter(|&&k| k >= n && agg[k] != 0.0).for_each(|&k| add_col_mag(g, agg[k], &lp_rows[k - n])));
-                    if super::lassoagg::log_on() {
-                        super::lassoagg::note(0, base.iter().filter(|&&(k, _)| k < n && !vars.is_int[k] && bound_dist(k) > 0.0).count(), path.len());
-                    }
-                    let neg: Vec<(usize, f64)> = base.iter().map(|&(k, a)| (k, -a)).collect();
-                    if pathmix && (!agg_path.is_empty() || best_out.is_some() || best_in.is_some()) {
-                        agg_path.push(neg.clone());
-                    }
-                    if gen_old() {
-                        push(cmir(vars, &base, 0.0), cands, self);
-                        if use_lifted_cover() {
-                            push(lifted_cover(vars, &base, 0.0), cands, self);
-                        }
-                        if use_flow_cover() {
-                            push(lifted_flow_cover(vars, &base, 0.0), cands, self);
-                        }
-                        push(cmir(vars, &neg, 0.0), cands, self);
-                        if use_lifted_cover() {
-                            push(lifted_cover(vars, &neg, 0.0), cands, self);
-                        }
-                        if use_flow_cover() {
-                            push(lifted_flow_cover(vars, &neg, 0.0), cands, self);
-                        }
+                    // `ENOMOTO_MIP_GENMEMO` ([`super::genmemo`]): 始点の行 1 本だけの集約行 (代入もまだ) で、前に見てから何も変わっていず
+                    // カットが出ないと分かっていれば、手間だけ足す
+                    let one = path.len() == 1 && guard == 1;
+                    let mut base: Vec<(usize, f64)> = Vec::new();
+                    let known = memo.as_mut().filter(|_| one).and_then(|mm| mm.known(start, &lp_rows[start], n + start));
+                    if let (Some(t), false) = (known, super::genmemo::check()) {
+                        crate::ticks::add(crate::ticks::SEP, t);
                     } else {
-                        for b in [&base, &neg] {
-                            let n0 = cands.len();
-                            let rs = generate_cuts(vars, b, 0.0, use_flow_cover(), false);
-                            pd_gen[0] += rs.len() as u64;
-                            for r in rs {
-                                push(Some(r), cands, self);
+                        let mut nraw = 0usize;
+                        let gt0 = (one && memo.is_some()).then(crate::ticks::raw_parts);
+                        base = base_terms(&touched, &agg, n, vars, |g| touched.iter().filter(|&&k| k >= n && agg[k] != 0.0).for_each(|&k| add_col_mag(g, agg[k], &lp_rows[k - n])));
+                        if super::lassoagg::log_on() {
+                            super::lassoagg::note(0, base.iter().filter(|&&(k, _)| k < n && !vars.is_int[k] && bound_dist(k) > 0.0).count(), path.len());
+                        }
+                        let neg: Vec<(usize, f64)> = base.iter().map(|&(k, a)| (k, -a)).collect();
+                        if pathmix && (!agg_path.is_empty() || best_out.is_some() || best_in.is_some()) {
+                            agg_path.push(neg.clone());
+                        }
+                        if gen_old() {
+                            push(cmir(vars, &base, 0.0), cands, self);
+                            if use_lifted_cover() {
+                                push(lifted_cover(vars, &base, 0.0), cands, self);
                             }
-                            pd_gen[1] += (cands.len() - n0) as u64;
-                            keep_best(cands, n0, self.p, self.cost_norm_k());
+                            if use_flow_cover() {
+                                push(lifted_flow_cover(vars, &base, 0.0), cands, self);
+                            }
+                            push(cmir(vars, &neg, 0.0), cands, self);
+                            if use_lifted_cover() {
+                                push(lifted_cover(vars, &neg, 0.0), cands, self);
+                            }
+                            if use_flow_cover() {
+                                push(lifted_flow_cover(vars, &neg, 0.0), cands, self);
+                            }
+                        } else {
+                            for b in [&base, &neg] {
+                                let n0 = cands.len();
+                                let rs = generate_cuts(vars, b, 0.0, use_flow_cover(), false);
+                                pd_gen[0] += rs.len() as u64;
+                                nraw += rs.len();
+                                for r in rs {
+                                    push(Some(r), cands, self);
+                                }
+                                pd_gen[1] += (cands.len() - n0) as u64;
+                                keep_best(cands, n0, self.p, self.cost_norm_k());
+                            }
+                        }
+                        if let (Some(mm), Some(t0)) = (memo.as_mut(), gt0) {
+                            let t1 = crate::ticks::raw_parts();
+                            // 分離のほかの手間が動いたら (今はない) 覚えない
+                            let empty = cands.len() == n_before && nraw == 0 && (0..crate::ticks::NK).all(|k| k == crate::ticks::SEP || t0[k] == t1[k]);
+                            let d = t1[crate::ticks::SEP].wrapping_sub(t0[crate::ticks::SEP]);
+                            if let Some(t) = known {
+                                assert!(empty && d == t, "GENMEMO check: row {start}, raw cuts {nraw}, ticks {d} (memo {t})");
+                            }
+                            mm.put(start, &lp_rows[start], empty.then_some(d));
                         }
                     }
                     success = cands.len() > n_before;
@@ -9682,12 +9712,24 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
         }
+        self.sep.tls.genmemo = memo;
         if pathmix && pdiag {
             eprintln!("PATHMIX: paths {} violated {} finished {}", pmix[0], pmix[1], pmix[2]);
         }
         if pdiag {
             pd_out(&pd, &pd_gen, m);
         }
+    }
+
+    /// 経路集約の覚え ([`super::genmemo`]) を取り出し、今の点に合わせる。使わないとき (木の中の分離など) は `None`。
+    /// 呼び手は使い終わったら `self.sep.tls.genmemo` に戻す
+    fn genmemo_begin(&mut self, vars: &CutVars, nrows: usize) -> Option<Box<super::genmemo::GenMemo>> {
+        if gen_old() || self.params.submip || !super::genmemo::on() || PATHDIAG_LIGHT.with(|c| c.get()) {
+            return None;
+        }
+        let mut m = self.sep.tls.genmemo.take().unwrap_or_default();
+        m.begin(vars, nrows);
+        Some(m)
     }
 
     /// 試作 `ENOMOTO_MIP_LASSOAGG` ([`super::lassoagg`]、既定オフ、analysis/lassoagg_20261204): 集約する行を lasso の LP で決める
@@ -9879,6 +9921,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
     }
 
+    /// 経路の集約を始点の途中でやめるか: 求解の期限と、`ENOMOTO_MIP_ZEROSIDE` の番・止めの合図
+    fn path_late(&self) -> bool {
+        super::zeroside::yield_now() || self.deadline.is_some_and(|d| std::time::Instant::now() >= d)
+    }
+
     /// 経路集約: 元の行を 1 本選び、集約行に残った連続変数のうち LP 値が境界 (変数上下限を含む) から
     /// 最も離れたものを、それを含む別の元の行で打ち消す、を最大 `PATH_MAX_LEN` 段繰り返し、各段で CMIR を試す
     /// (Marchand & Wolsey の集約ヒューリスティクス)。行 i の活動量を変数 `n + i` として
@@ -10005,6 +10052,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     None => (offset + sidx / if both_signs { 2 } else { 1 }) % m_start,
                 };
                 let sign = if both_signs && sidx % 2 == 1 { -1.0 } else { 1.0 };
+                // 1 始点に 0.1 秒を越える問題 (app1-2) では 64 始点ごとの確かめだけだと期限を 10 秒ほど過ぎるので、期限だけは始点ごとに見る
+                // (手間の上限は道筋を変えるので今までどおり 64 始点ごと)
+                if self.path_late() {
+                    break;
+                }
                 if starts >= max_starts || (sidx % 64 == 0 && self.time_up()) {
                     if fs_init.is_some() && !self.time_up() {
                         continue;
