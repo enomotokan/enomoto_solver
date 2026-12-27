@@ -418,6 +418,29 @@ mod tests {
         }
     }
 
+    /// 右辺の端数を取り違えないように 64ε だけ緩めた問題 (`split_real_fractions`) で最後の確かめをし、元の行を 1.4e-5 (許容の幅の 5 倍) 破る点を
+    /// 最適と返していた (fuzz_smallcoef.py の種 9108829。`ENOMOTO_T_FINALCHECK_ORIG`)
+    #[test]
+    fn final_check_uses_the_unshifted_right_hand_sides() {
+        for threads in [1, 4] {
+            let (vars, obj, cons) = load("smallcoef_mip_9108829");
+            let set = MipSettings { rel_gap: Some(1e-9), threads: Some(threads), ..Default::default() };
+            let r = crate::mip::solve_mip(&vars, &obj, &cons, crate::types::RootSolver::Simplex, LpOptions::default(), set);
+            assert_eq!(r.status, Status::Optimal);
+            let x = r.x.unwrap();
+            assert!((value(&obj, &x) + 416.999999).abs() <= 1e-6 * 417.0);
+            for c in &cons {
+                let (act, mag) = c.expr.coeffs.iter().fold((0.0f64, 0.0f64), |(s, m), (&j, a)| (s + a * x[j], m + (a * x[j]).abs()));
+                let viol = match c.sense {
+                    RowSense::Le => act - c.rhs,
+                    RowSense::Ge => c.rhs - act,
+                    RowSense::Eq => (act - c.rhs).abs(),
+                };
+                assert!(viol <= 1e-6 + 8.0 * f64::EPSILON * mag, "{viol:e}");
+            }
+        }
+    }
+
     /// 2 項の等式の代入が行の誤差を引き継がず、整数列の下限を 3 から 4 に上げて -0.4 を最適と返していた (`presolve/rowerr.rs` の `bound_row`)
     #[test]
     fn bound_rows_inherit_the_error_of_the_equation() {
