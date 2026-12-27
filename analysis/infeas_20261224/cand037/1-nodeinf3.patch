@@ -1,0 +1,158 @@
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index 2f9524d174..f70d77177a 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -10673,7 +10673,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
+     /// `Infeasible` (信用する)。実行可能 (最適) なら、その基底を `self.lp` に移して解き直した状態を返す (それでも実行不能なら `Error`
+     /// = 結論なし)。それ以外 (時間・反復の上限など) は `Error`。温め始動・全論理変数基底の双対単体法が実行不能と判定した LP でも、
+     /// 一から作った LP は実行可能と出ることがある (analysis/wrong_widden_20261117 の 2 節)
+-    fn lpinf_fresh_check(&mut self, lim: &SolveLimits) -> LpStatus {
++    ///
++    /// 係数の範囲が広い問題で、一から作った LP の証明も際どいときの扱い (`ENOMOTO_T_MIP_NODEINF`、既定 3。analysis/widecoef_20261224 の 38 節):
++    /// - 0: 信用する (0.3.6 までの動き)。
++    /// - 1: 「実行不能」を確かめる慎重な解き直し ([`super::domain::Careful`]) の間だけ `Error` にする。
++    /// - 2: 常に `Error`。ノードの LP がほとんど際どい問題で、木を閉じられなくなる。
++    /// - 3: 1 に加えて、根の LP (`root`) なら `Error` にして後の安全網 (尺度を調整した二段解法) に回し、ノードの LP なら同じ解法で
++    ///   解き直して裁定する。4T の根の LP の同時実行で、丸めに埋もれた「実行不能」が先に着くと、一から作った LP も同じ結論になって
++    ///   信用していた (scripts/lp_fuzz_wide.py の MIP の種 1346)
++    fn lpinf_fresh_check(&mut self, lim: &SolveLimits, root: bool) -> LpStatus {
+         lpinf_count(0);
+         let n = self.p.n;
+         let m = self.lp.num_rows();
+@@ -10682,9 +10690,25 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         let (clo, cup): (Vec<f64>, Vec<f64>) = (0..n).map(|j| self.lp.col_bounds(j)).unzip();
+         let mut fresh = L::new(&clo, &cup, &self.lp.costs(), &rows, &rlo, &rup);
+         let it0 = fresh.total_iterations();
+-        let st = fresh.solve(&SolveLimits { iteration_limit: lim.iteration_limit, deadline: lim.deadline, ..Default::default() });
++        let mut st = fresh.solve(&SolveLimits { iteration_limit: lim.iteration_limit, deadline: lim.deadline, ..Default::default() });
++        let mut untrusted = false;
++        if st == LpStatus::Infeasible && super::domain::wide_range(self.p) && lp_farkas_marginal(&fresh, n) {
++            let mode = tunable!("ENOMOTO_T_MIP_NODEINF", 3usize, usize);
++            untrusted = super::domain::careful(mode.min(1)) || mode == 2 || mode >= 3 && root;
++            if !untrusted && mode >= 3 {
++                // 尺度を調整した写しで解き直して裁定する: 最適が出れば下でその基底から解き直し、結論が出なければ信用しない
++                match fresh.solve_scaled_rescue(&SolveLimits { iteration_limit: lim.iteration_limit, deadline: lim.deadline, ..Default::default() }) {
++                    Some(LpStatus::Infeasible) | None => {}
++                    Some(s) => st = s,
++                }
++            }
++        }
+         self.node_iters += fresh.total_iterations() - it0;
+         match st {
++            LpStatus::Infeasible if untrusted => {
++                lpinf_count(1);
++                LpStatus::Error
++            }
+             LpStatus::Infeasible => LpStatus::Infeasible,
+             LpStatus::Optimal => {
+                 lpinf_count(4);
+@@ -18256,7 +18280,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         // として下の安全網 (尺度を調整した二段解法・内点法) に回す (analysis/wrong_widden_20261117)
+         if self.lpinf_untrusted(root_st) && !self.time_up() {
+             lpinf_count(3);
+-            root_st = self.lpinf_fresh_check(&SolveLimits { deadline: self.deadline, ..Default::default() });
++            root_st = self.lpinf_fresh_check(&SolveLimits { deadline: self.deadline, ..Default::default() }, true);
+             if self.params.verbose {
+                 eprintln!("MIP: root LP marginally infeasible; checked with a fresh LP: {root_st:?}");
+             }
+@@ -22682,7 +22706,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 let mut lpinf_marg = false;
+                 if self.lpinf_untrusted(st) {
+                     lpinf_marg = true;
+-                    st = { let _g = det_l_guard(); self.lpinf_fresh_check(&capped(self, u64::MAX)) };
++                    st = { let _g = det_l_guard(); self.lpinf_fresh_check(&capped(self, u64::MAX), false) };
+                     if st == LpStatus::TimeLimit && !self.time_up() {
+                         st = LpStatus::Error;
+                     }
+diff --git a/src/simplex/lpcheck.rs b/src/simplex/lpcheck.rs
+index 6a0795a158..f5befb3f08 100644
+--- a/src/simplex/lpcheck.rs
++++ b/src/simplex/lpcheck.rs
+@@ -396,6 +396,26 @@ mod tests {
+         }
+     }
+ 
++    fn check_mips_t(cases: &[(&str, f64)], threads: usize) {
++        for &(name, z) in cases {
++            let (vars, obj, cons) = load(name);
++            let set = MipSettings { rel_gap: Some(0.0), threads: Some(threads), ..Default::default() };
++            let r = crate::mip::solve_mip(&vars, &obj, &cons, crate::types::RootSolver::Simplex, LpOptions::default(), set);
++            assert_eq!(r.status, Status::Optimal, "{name}");
++            let got = value(&obj, &r.x.unwrap());
++            assert!((got - z).abs() <= 1e-6 * z.abs(), "{name}: {got} != {z}");
++        }
++    }
++
++    /// 4T の根の LP の同時実行で、丸めに埋もれた「実行不能」が先に着くと信用し、暫定解の 293728.299 を最適と返していた (約半分の割合。
++    /// `mip/solver.rs` の `lpinf_fresh_check`)
++    #[test]
++    fn marginal_root_infeasibility_is_not_trusted() {
++        for _ in 0..12 {
++            check_mips_t(&[("wide_mip_1346", 293721.41057)], 4);
++        }
++    }
++
+     /// 厳密な伝播は、余裕のある矛盾は証明し、丸めの大きさの矛盾 (1e11 級の行で 1e-6) は証明しない
+     #[test]
+     fn exact_propagation_proves_only_beyond_rounding() {
+diff --git a/tests/data/lp_bugs/wide_mip_1346.txt b/tests/data/lp_bugs/wide_mip_1346.txt
+new file mode 100644
+index 0000000000..ea2ea09c3d
+--- /dev/null
++++ b/tests/data/lp_bugs/wide_mip_1346.txt
+@@ -0,0 +1,55 @@
++27 27
++0.0 100.0 6.71
++0.0 1.0 -0.11 i
++0.0 1.0 -1.12 i
++0.0 13.0 4.23
++0.0 100.0 6.39
++0.0 10000.0 -1.64
++0.0 100000.0 -2.12
++0.0 1.0 -0.84 i
++0.0 17.0 6.94
++0.0 1.0 0.47 i
++0.0 11.0 1.05 i
++0.0 100000.0 3.73 i
++0.0 1.0 2.69 i
++0.0 8.0 0.34
++0.0 16.0 2.92 i
++0.0 100.0 6.78 i
++0.0 4.0 4.68
++0.0 10.0 -2.39
++0.0 1.0 -2.77 i
++0.0 2.0 2.77 i
++0.0 14.0 6.28
++0.0 10.0 -2.72
++0.0 10000.0 -0.32
++0.0 100000.0 5.59 i
++0.0 13.0 0.6
++0.0 100000.0 3.5
++0.0 1.0 2.7 i
++23616091.375 23616091.375 6 8 2485900.0 12 -6.0 17 7.0 18 -4.0 19 -3.0 24 -3.0
++-inf 32273.375 3 0 -2.0 4 3.0 22 4.0
++-inf -465044.625 8 2 -4.0 4 8.0 5 -4.0 13 -6.0 20 3.0 22 -2.0 24 -7.0 25 -9.0
++-97880.5 -97880.5 3 4 -2.0 9 3.0 25 -2.0
++-inf 352097.25 6 9 9.0 11 -1.0 15 6.0 16 3.0 25 8.0 26 -4.0
++-inf 213571.25 3 6 5.0 7 1.0 13 1.0
++-150.0 inf 3 10 -3.0 15 -3.0 18 -7.0
++51127.0 51127.0 3 19 7.0 23 4.0 26 8.0
++254590.75 254590.75 5 5 8.0 11 6.0 15 5.0 20 7.0 24 9.0
++-12417.875 -12417.875 8 2 2.0 4 -3.0 5 -3.0 14 5.0 16 7.0 18 -5.0 22 -7.0 23 4.0
++-inf 17.642625 2 21 1.0 24 8.0
++-inf -117.882 3 3 -5.0 17 -9.0 26 -4.0
++-inf 460192315.53125 8 0 -5.0 1 9.0 3 -487248.25 5 -9.0 6 10878.75 10 1.0 16 3.0 25 6.0
++-56533.875 inf 8 1 -1.0 2 -3.0 4 8.0 7 1.0 13 -4.0 15 -8.0 22 -7.0 24 -1.0
++-inf 236.5 6 7 -4.0 12 9.0 15 6.0 17 -2.0 19 -2.0 21 -8.0
++-299035.25 -299035.25 6 4 9.0 10 -4.0 11 -7.0 12 -2.0 22 -3.0 24 -1.0
++-8.25 -8.25 6 10 1.0 13 7.0 17 -8.0 18 6.0 19 6.0 24 7.0
++-695562.0 -695562.0 5 6 -8.0 11 -9.0 12 4.0 16 -5.0 24 -2.0
++-1608496.875 inf 7 4 -1.0 5 1.0 9 5.0 10 -3.0 16 5.0 19 -1610758.0 26 8.0
++-inf 384369.875 8 6 9.0 10 -1.0 13 1.0 14 -3.0 17 -1.0 18 -9.0 19 -1.0 20 1.0
++1317939.25 inf 4 3 -8.0 10 2.0 12 -1566436.25 26 1318003.25
++-609099.625 inf 8 0 -3.0 3 7.0 5 2.0 6 -7.0 10 -8.0 11 -8.0 14 6.0 18 -9.0
++-76.625 inf 3 12 -3.0 13 3.0 15 -2.0
++-170.0 -170.0 5 3 4.0 7 5.0 10 2.0 15 -5.0 19 -8.0
++126828484936.78125 inf 7 6 2968628.25 8 4.0 9 -4.0 10 -2366.0 13 -3.0 19 6.0 23 2162.125
++-211683.0 inf 8 2 -8.0 10 -3.0 11 -6.0 12 -5.0 18 -1.0 20 -2.0 21 4.0 22 3.0
++-274892.375 inf 6 3 6.0 9 5.0 11 -7.0 13 -5.0 15 7.0 17 -5.0
