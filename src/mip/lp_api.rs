@@ -24,6 +24,8 @@ pub trait MipLp: Clone + Send + 'static {
     fn set_col_bounds(&mut self, j: usize, lo: f64, up: f64);
     /// 列の片側の境界を LP に見せない (試作 `ENOMOTO_MIP_OBJUB`)
     fn hide_bound(&mut self, h: (usize, bool, f64));
+    /// 前もって落とした固定列の数と非零の数 (試作 `ENOMOTO_MIP_FINALDROP`、列の数・大きさで決まる線だけが使う)
+    fn set_lost(&mut self, cols: usize, nnz: usize);
     /// 行の境界をまとめて変える (試作 `ENOMOTO_MIP_CLQ_LAZY`: 両側とも無限にした行は双対・tableau の重みが 0 になる)
     fn set_row_bounds_many(&mut self, ch: &[(usize, f64, f64)]);
     /// 行の係数と境界をその場で差し替える (試作 `ENOMOTO_MIP_GCUTTIGHT`、[`TwoStageLp::replace_rows`])。行の番号・基底はそのまま
@@ -226,6 +228,7 @@ macro_rules! forward_impl {
             fn row_ref(&self, i: usize) -> &[(usize, f64)] { <$t>::row_ref(self, i) }
             fn set_col_bounds(&mut self, j: usize, lo: f64, up: f64) { <$t>::set_col_bounds(self, j, lo, up) }
             fn hide_bound(&mut self, h: (usize, bool, f64)) { <$t>::hide_bound(self, h) }
+            fn set_lost(&mut self, cols: usize, nnz: usize) { <$t>::set_lost(self, cols, nnz) }
             fn set_row_bounds_many(&mut self, ch: &[(usize, f64, f64)]) { <$t>::set_row_bounds_many(self, ch) }
             fn replace_rows(&mut self, ch: &[(usize, Vec<(usize, f64)>, f64, f64)]) { <$t>::replace_rows(self, ch) }
             fn set_costs(&mut self, c: &[f64]) { <$t>::set_costs(self, c) }

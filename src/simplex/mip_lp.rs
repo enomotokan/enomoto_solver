@@ -144,6 +144,8 @@ pub struct TwoStageLp {
     /// [`sid::last_dse_age`])。外から当てはめた重み ([`Self::set_dse_vars`]・[`Self::adopt_lu_snapshot`]) は分からないので 0
     dse_age: u64,
     n: usize,
+    /// 試作 `ENOMOTO_MIP_FINALDROP` が前もって落とした固定列の (数, 非零の数)。列の数・大きさで決まる線だけが足して使う (既定は 0)
+    lost: (usize, usize),
     /// 元の行 (列番号の昇順) と行の境界。
     rows: Arc<Vec<Vec<(usize, f64)>>>,
     row_lo: Vec<f64>,
@@ -1349,6 +1351,7 @@ impl TwoStageLp {
             row_noise: false,
             share: None,
             n,
+            lost: (0, 0),
             rows: sorted,
             row_lo: row_lo.to_vec(),
             row_up: row_up.to_vec(),
@@ -2576,6 +2579,13 @@ impl TwoStageLp {
         }
     }
 
+    /// [`Self::lost`] を置く。使うのは二段解法の反復の上限 (`ENOMOTO_T_MIP_G5SEQ_C`・`ENOMOTO_T_MIP_TIMEDEP_RACE_C`) と大きさの門
+    /// (`ENOMOTO_T_MIP_G5SEQ_SIZE`)。落とす前と同じ線にしないと、neos-933966 の根の LP が上限に早く着き、同じ LP を 2 回解いた
+    /// (4.2 → 8.9 秒、analysis/finaldrop_20261226 の 7.1 節)
+    pub(crate) fn set_lost(&mut self, cols: usize, nnz: usize) {
+        self.lost = (cols, nnz);
+    }
+
     /// LP を解く。基底がなく (warm start できない)、このスレッドの [`set_cold_race_threads`] が 2 以上なら、
     /// 二段解法と内点法 + クロスオーバーで同時に解く ([`Self::solve_race`])。それ以外は二段解法だけ ([`Self::solve_once`])。
     pub fn solve(&mut self, lim: &SolveLimits) -> LpStatus {
@@ -2634,7 +2644,7 @@ impl TwoStageLp {
             }
             if same1 || SEQ_IPM.with(|c| c.get()) {
                 let nnz: usize = self.rows.iter().map(|r| r.len()).sum();
-                let size = self.std.n_total + nnz;
+                let size = self.std.n_total + nnz + self.lost.0 + self.lost.1;
                 // 診断 `ENOMOTO_MIP_DYNCOUNT` ([`crate::mip::dyncount_lp`])
                 dcl::add(dcl::SEQ, 1);
                 dcl::add(dcl::SEQ + 1 + [25_000, 50_000, 100_000].iter().filter(|&&b| size >= b).count(), 1);
@@ -2642,7 +2652,7 @@ impl TwoStageLp {
                     let (it0, t0) = (self.iters, dcl::now());
                     let st = self.solve_seq_ipm(lim);
                     if dcl::on() {
-                        let l = (tunable!("ENOMOTO_T_MIP_G5SEQ_C", 0.5, f64) * (self.rows.len() + self.n) as f64).max(100.0) as u64;
+                        let l = (tunable!("ENOMOTO_T_MIP_G5SEQ_C", 0.5, f64) * (self.rows.len() + self.n + self.lost.0) as f64).max(100.0) as u64;
                         let its = self.iters - it0;
                         dcl::add_us(dcl::SEQ + 8, t0);
                         dcl::add(dcl::SEQ + 5, (its >= l) as u64);
@@ -2683,7 +2693,7 @@ impl TwoStageLp {
         if guarded && debug {
             eprintln!("MEMGUARD: race copy not held; sequential fallback (G5SEQ order, rows {}, columns {})", self.rows.len(), self.n);
         }
-        let l = (tunable!("ENOMOTO_T_MIP_G5SEQ_C", 0.5, f64) * (self.rows.len() + self.n) as f64).max(100.0) as u64;
+        let l = (tunable!("ENOMOTO_T_MIP_G5SEQ_C", 0.5, f64) * (self.rows.len() + self.n + self.lost.0) as f64).max(100.0) as u64;
         // 診断の値 `f` (fuzz 用、`ENOMOTO_MIP_G5SEQ_LEAD`): 上限を 1 反復にして、小さな問題でも番の受け渡しを必ず通す
         let l = if env_str!("ENOMOTO_MIP_G5SEQ_LEAD") == Some("f") { 1 } else { l };
         let it_dc = self.total_iterations();
@@ -3457,7 +3467,7 @@ impl TwoStageLp {
         // 試作 `ENOMOTO_MIP_TICKS` の `r` (analysis/timedep_20261114.md の 12.5 節) も同じ形
         let td = !force_ipm && (env_str!("ENOMOTO_MIP_TIMEDEP").is_some_and(|v| v.contains('r')) || crate::mip::ticks_on('r'));
         let td_lim = if td {
-            let l = (tunable!("ENOMOTO_T_MIP_TIMEDEP_RACE_C", 1.0, f64) * (self.rows.len() + self.n) as f64).max(100.0) as u64;
+            let l = (tunable!("ENOMOTO_T_MIP_TIMEDEP_RACE_C", 1.0, f64) * (self.rows.len() + self.n + self.lost.0) as f64).max(100.0) as u64;
             SolveLimits { iteration_limit: lim.iteration_limit.min(l), ..*lim }
         } else {
             *lim
@@ -5851,7 +5861,11 @@ impl TwoStageLp {
                     }
                 }
             }
+            let t_bf = env_str!("ENOMOTO_MIP_BINV_FACT_LOG").is_some().then(std::time::Instant::now);
             self.lu = super::basis_kernel::factorize_basis(&self.std, &pos, None).map(Arc::new);
+            if let Some(t) = t_bf {
+                eprintln!("BINV_FACT_SECS {:.4} m {m}", t.elapsed().as_secs_f64());
+            }
         }
     }
 
@@ -5908,7 +5922,11 @@ impl TwoStageLp {
                     }
                 }
             }
+            let t_bf = env_str!("ENOMOTO_MIP_BINV_FACT_LOG").is_some().then(std::time::Instant::now);
             self.lu = super::basis_kernel::factorize_basis(&self.std, &pos, None).map(Arc::new);
+            if let Some(t) = t_bf {
+                eprintln!("BINV_FACT_SECS {:.4} m {m}", t.elapsed().as_secs_f64());
+            }
         }
         let Some(lu) = &self.lu else { return vec![0.0; m] };
         // σ_i a_i x + s_i = b_i で s_i = b_i - σ_i r_i なので、重みは ρ_i σ_i

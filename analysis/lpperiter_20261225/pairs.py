@@ -15,6 +15,7 @@ def one(x):
         p = subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(MAIN / f".miplib_cache/{n}.mps"), "--time-limit", str(tl), "--threads", str(th)], capture_output=True, env=env, timeout=tl * 1.5 + 200, cwd="/"); o, e, rc = p.stdout.decode(errors="replace"), p.stderr.decode(errors="replace"), p.returncode
     except subprocess.TimeoutExpired: o, e, rc = "", "", "killed"
     res = next((json.loads(l) for l in reversed(o.splitlines()) if l.startswith("{")), {"status": f"crash rc={rc}", "err": e[-300:]}); res.pop("trace", None)
+    if rc == -15: return  # 台の再起動などで外から止められた求解は残さない (続きから回すときに測り直す)
     m = re.findall(r"^MIP: TICKS cpu \S+ total (\d+)", e, re.M)
     with lk:
         with open(OUT, "a") as f: f.write(json.dumps(dict(problem=n, seed=seed, tl=tl, th=th, tag=tag, env=ex, src=SRC, work=max(map(int, m)) * 1e-9 if m else None, result=res, wall=round(time.time() - t0, 1), at=time.strftime("%m-%d %H:%M:%S"))) + "\n")
