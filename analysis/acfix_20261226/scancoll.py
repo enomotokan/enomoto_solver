@@ -1,6 +1,6 @@
 """`ACFIX` の `w` (費用 0 の内点法を zrc × 根の LP の手間までにする) の確かめ (HEAD5 12-27、Ei45): 選びに使っていない問題で、根だけ (1T・種 1・
 上限 600 秒・ノード 1 まで) を `ACFIX=d` と `ACFIX=dw` の 2 腕で回し、固定の数と中心の手間・秒を比べる。
-python3 scancoll.py 結果.jsonl 作業木 [並べる数 (既定 2)]。続きから回る。
+python3 scancoll.py 結果.jsonl 作業木 [並べる数 (既定 2)] [腕 (既定 d,dw)] [組 (既定 coll、bench28 は benchmark の (2) と同じ 28 問を並べ替えずに)]。続きから回る。
 問題: (1) MIPLIB 2017 collection の benchmark 以外 (analysis/coll2017_20261219 の 372 問) で、その def_t1 の根の LP の秒が 2 秒以上のもの、
 (2) 働く 14 問と、固定 0 本で中心に 3 秒以上かかった benchmark の問題の並べ替え (analysis/frac_20261226/permute_mps.py の種 1)。
 上限は手間で数えるので固定の数・手間は並べても変わらない。秒は目安。取ってきた MPS は使い終わりしだい消す。"""
@@ -20,12 +20,14 @@ P = [(p, None) for p, t in sorted(rt.items(), key=lambda x: -x[1]) if t >= 2.0]
 S = [json.loads(l) for l in open(D / "scan240_tip.jsonl")]
 work = [r["problem"] for r in S if any(c["fixed"] + c["tight"] > 0 for c in r["center"])]
 slow0 = [r["problem"] for r in S if r["problem"] not in work and sum(c["sec"] for c in r["center"]) + sum(f["sec"] for f in r["fail"]) >= 3.0]
-P += [(p, 1) for p in work + slow0]
-ARMS = {"d": "d", "dw": "dw"}
+SET = sys.argv[5] if len(sys.argv) > 5 else "coll"
+P = P + [(p, 1) for p in work + slow0] if SET == "coll" else [(p, None) for p in work + slow0]
+ARMS = {a: a for a in (sys.argv[4] if len(sys.argv) > 4 else "d,dw").split(",")}
 done = {(r["problem"], r["perm"], r["arm"]) for r in map(json.loads, open(OUT))} if OUT.exists() else set()
 (D / "logs_scoll").mkdir(exist_ok=True); lk = threading.Lock()
 PAT = re.compile(r"ACFIX=d: LP bounds global (\w+), dual (\w+), -L (\S+); fixed (\d+) .*? and (\d+) at .*?tightened (\d+)\+(\d+) \(newly fixed (\d+), .*?work ([\d.]+), ([\d.]+)s\)")
 FAIL = re.compile(r"ACFIX=d: the zero-cost IPM failed \(work ([\d.]+), (?:cap \S+, )?([\d.]+)s\)")
+TRJ = re.compile(r"ACFIX=k: best F (\d+) at it (\d+), final (\S+), iters (\d+); trajectory it:F:work (.*)")
 CAP = re.compile(r"ACFIX=w: zrc (\S+), root LP work (\S+), cap (\S+), IPM work (\S+) \(stopped by the cap (\w+)\)")
 def go(job):
     (p, perm), arm = job
@@ -49,10 +51,10 @@ def go(job):
     fl = [{"work": float(a), "sec": float(b)} for a, b in FAIL.findall(t)]
     cap = [{"zrc": float(a[0]), "lp_work": float(a[1]), "cap": float(a[2]), "work": float(a[3]), "hit": a[4] == "true"} for a in CAP.findall(t)]
     zrc = re.findall(r"basic \+ zero reduced cost / rows ([\d.]+)", t)
-    row = {"problem": p, "perm": perm, "arm": arm, "status": res["status"], "time": res.get("time"), "root_lp_time": res.get("root_lp_time"), "center": c, "fail": fl, "cap": cap, "zrc_log": [float(z) for z in zrc[:1]]}
+    row = {"problem": p, "perm": perm, "arm": arm, "status": res["status"], "time": res.get("time"), "root_lp_time": res.get("root_lp_time"), "center": c, "fail": fl, "cap": cap, "zrc_log": [float(z) for z in zrc[:1]], "traj": [{"best": int(a[0]), "at": int(a[1]), "final": a[2], "iters": int(a[3]), "tr": [[float(v) for v in x.split(":")] for x in a[4].split()]} for a in TRJ.findall(t)]}
     with lk:
         with open(OUT, "a") as f: f.write(json.dumps(row) + "\n")
-    print(tag, row["status"], row["time"], "中心", [(a["fixed"], a["tight"], a["sec"]) for a in c], "失敗", [a["sec"] for a in fl], "上限", [(a["cap"], a["work"], a["hit"]) for a in cap], flush=True)
+    print(tag, row["status"], row["time"], "中心", [(a["fixed"], a["tight"], a["sec"]) for a in c], "失敗", [a["sec"] for a in fl], "上限", [(a["cap"], a["work"], a["hit"]) for a in cap], "推移", [(a["best"], a["at"], a["iters"]) for a in row["traj"]], flush=True)
     with lk:
         done.add((p, perm, arm))
         if not had and not any((j[0][0], j[0][1], j[1]) not in done for j in JOBS if j[0][0] == p): mps.unlink(missing_ok=True)
