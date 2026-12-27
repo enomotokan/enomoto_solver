@@ -177,7 +177,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         let pos = self.dom.stack_len();
         let work0 = self.dom.debug_work();
-        let work_cap = 20 * p.rows.iter().map(|r| r.len() as u64).sum::<u64>() + 1_000_000;
+        let work_cap = crate::noconst_pre::or(crate::noconst_pre::Np::WcFs, u64::MAX, 20 * p.rows.iter().map(|r| r.len() as u64).sum::<u64>() + 1_000_000);
         // 試作 `ENOMOTO_MIP_LOCKS_EXACT` (既定オフ、analysis/deep_puriri_20261203): 固定を 1 本ずつ積み、伝播の後に固定率を見る。
         // その 1 本 (と伝播) で目標を越えるなら、その 1 本だけを戻して次の候補へ進み、目標にちょうど届いたら止める (16 本ごとに見る
         // 前の形は、伝播で一度に多く固まると目標を大きく越え (neos-3216931-puriri で 0.65 → 0.89)、サブ MIP がすぐ実行不能になった)
@@ -306,6 +306,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             eprintln!("MIP:   locks: LOCKS_WHY removed {n_excluded} fixings in {why_rounds} rounds");
         }
 
+        // 診断だけ (道筋は変えない。analysis/perm_vbtie_20261227 の 5 節)
+        crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::WC_FIXSUB, (self.dom.debug_work() - work0) as f64, work_cap as f64);
         let fr = rate(self);
         let (lo, up) = (self.dom.lo.clone(), self.dom.up.clone());
         match saved_dom {
@@ -539,7 +541,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         }
         let Some((lo, up, nfix, nint)) = self.lp_face_bounds() else { return false };
-        // 試作 `ENOMOTO_MIP_SUBCONT` ([`super::solver::subcont`]): 同じ問題の root reduced cost のサブ MIP が、この分の手間まで使って続けた
+        // `ENOMOTO_MIP_SUBCONT` ([`super::solver::subcont`]): 同じ問題の root reduced cost のサブ MIP が、この分の手間まで使って続けた
         if self.sc_done.take().is_some_and(|(l, u)| l == lo && u == up) {
             if self.params.verbose && self.nodes <= 1 {
                 eprintln!("MIP:   LP face: skipped (SUBCONT: the root reduced cost sub-MIP already spent its effort on the same problem)");
@@ -1271,6 +1273,9 @@ fn vbtie() -> bool {
 thread_local! {
     /// (求解の始めの手間 [`super::solve_ticks0`], その求解の中で [`vbounds01_on_problem`] が使った手間)
     static VB01_OWN: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((f64::NAN, 0.0)) };
+    /// (同上, その求解の中で [`vbtie_dives`] が使った手間 (捨てて時計を戻した分も入る))。前処理のかけ直しで何度も呼ばれるとき、予算は呼び出しごとでなく
+    /// 求解の合計で見る (irish-electricity は 3 回の呼び出しのそれぞれで予算を使い切り、合わせて 14 秒を空振りしていた)
+    static VBTIE_USED: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((f64::NAN, 0.0)) };
 }
 
 /// [`vbtie`] の潜り。固定できる列が 1% 以上増えたときだけ解を残し、ほかは解も手間も元に戻す (後の道筋は札を切ったときと同じ)。止めどきは回数でなく手間と見込みで決める:
@@ -1312,7 +1317,8 @@ fn vbtie_dives(p: &MipProblem, g: &super::clique::CliqueGraph, fb: &[bool], ints
     let variants: Vec<(bool, u8)> = VB01_VARIANTS.into_iter().filter(|&(_, o)| !(o == 1 && skip.0 || o == 2 && skip.1)).collect();
     let mut used_v = vec![0.0f64; variants.len()];
     // 内容の鍵を作る手間 (行列を 3 往復)
-    let mut used = 6.0 * nnz as f64;
+    let solve0 = super::solve_ticks0();
+    let mut used = 6.0 * nnz as f64 + Some(VBTIE_USED.with(|c| c.get())).filter(|u| u.0 == solve0).map_or(0.0, |u| u.1);
     let (z0, f0) = (best.as_ref().map_or(f64::INFINITY, |b| b.0), nfix(best));
     let (mut n, mut nhit) = (0u64, 0u64);
     let w_act = tunable!("ENOMOTO_T_MIP_VBTIE_WACT", 6.0, f64);
@@ -1357,6 +1363,7 @@ fn vbtie_dives(p: &MipProblem, g: &super::clique::CliqueGraph, fb: &[bool], ints
         used += c;
         used_v[k] += c;
     }
+    VBTIE_USED.with(|c| c.set((solve0, used)));
     // 固定できる列が増えない (列の 1% 未満) 解は、上限だけ下がっても後の探索を速くせず、道筋を変えるだけだった
     // (misc07・drayage-25-23・neos-860300 の並べ替え 9 通りの平均で 1.05〜1.09 倍遅い、README)。解ごと捨てて元の道に戻す
     let (z1, f1) = (best.as_ref().map_or(f64::INFINITY, |b| b.0), nfix(best));
