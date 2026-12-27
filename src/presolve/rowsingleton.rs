@@ -53,7 +53,9 @@ pub fn fix_singleton_equalities(n: usize, a: &FaerCsr, b: &[f64], lb: &[f64], ub
     let mut bounds = Vec::new();
     // この走査で先に固定した (境界を締めた) 列の境界。同じ列の 1 列だけの行が 2 本あるとき、後の行を先の行の値と比べる。
     // 走査の前の境界とだけ比べると、`y = 1` と `y = 2` が両方とも通って後の値で上書きされ、実行不能を見落とす
-    let mut seen: std::collections::HashMap<usize, (f64, f64)> = std::collections::HashMap::new();
+    let mut seen: crate::fixhash::HashMap<usize, (f64, f64)> = crate::fixhash::HashMap::default();
+    // 試験用 `ENOMOTO_T_ROWSINGLETON_TWICE=0` で比べない (誤りを入れて、出口の確かめ `simplex::lpcheck` が止めるかを見る。scripts/mip_fuzz_eqtri.py)
+    let twice = tunable!("ENOMOTO_T_ROWSINGLETON_TWICE", 1usize, usize) != 0;
     let precision_on = scale.is_some() && tunable!("ENOMOTO_T_ROWSINGLETON_PRECISION", 1usize, usize) != 0;
 
     for i in 0..ar.nrows() {
@@ -62,7 +64,7 @@ pub fn fix_singleton_equalities(n: usize, a: &FaerCsr, b: &[f64], lb: &[f64], ub
             csr_row_iter(a, i).filter(|&(_, v)| v != 0.0).collect();
         if row.len() == 1 {
             let (j, coeff) = row[0];
-            let (lb_j, ub_j) = seen.get(&j).copied().unwrap_or((lb[j], ub[j]));
+            let (lb_j, ub_j) = seen.get(&j).copied().filter(|_| twice).unwrap_or((lb[j], ub[j]));
             let mut value = b[i] / coeff;
             // 前の書き換えから引き継いだ行の誤差 (MIP の前処理だけ。なければ 0)
             let row_err = super::rowerr::single(j, coeff);
@@ -100,7 +102,10 @@ pub fn fix_singleton_equalities(n: usize, a: &FaerCsr, b: &[f64], lb: &[f64], ub
                     value = if value < lb_j { lb_j } else { ub_j };
                 }
             }
-            seen.insert(j, (value, value));
+            // 前に幅つきで締めた列なら、その締めは捨てる (呼び出し側は固定の後に締めを当てるので、残すと固定が消える)
+            if seen.insert(j, (value, value)).is_some() {
+                bounds.retain(|t| t.0 != j);
+            }
             fixes.push((j, value));
             continue;
         }
