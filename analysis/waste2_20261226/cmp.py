@@ -22,6 +22,7 @@ try:
             wt = ARMS[arm]
             env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
             env.update(OPENBLAS_NUM_THREADS="1", PYTHONPATH=str(wt / "python"), ENOMOTO_MIP_THREADS="1", ENOMOTO_T_MIP_SEED="1")
+            env.update(x.split("=", 1) for x in os.environ.get("CMPENV_" + arm, "").split(",") if x)  # 腕ごとの札 (例 CMPENV_after=ENOMOTO_X=1)
             out = subprocess.run([sys.executable, str(wt / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", "200", "--threads", "1"],
                                  cwd="/", env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout
             res = json.loads([l for l in out.splitlines() if l.startswith("{")][-1])
