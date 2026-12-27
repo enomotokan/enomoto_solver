@@ -559,3 +559,26 @@ def test_single_small_coefficients_are_kept():
     assert f.coeffs == {0: 2.0, 1: 2.0}
     f -= f
     assert f.coeffs == {0: 0.0, 1: 0.0}
+
+
+@pytest.mark.parametrize("vtype", [int, float])
+@pytest.mark.parametrize("scale", [1.0, 1e-3])
+def test_roundoff_coefficients_computed_outside_do_not_fix_variables(vtype, scale):
+    """式に入れる前に数で計算した係数の残り ((0.1*3 - 0.3)*x の 5.6e-17) が x を 0 に固定しない (src/tinycoef.rs)。"""
+    t = 0.1 * 3 - 0.3
+    assert t != 0.0
+    for build in (lambda x, y: t * x + scale * y <= 0, lambda x, y: t * x + scale * y == 0, lambda x, y: t * x <= 0):
+        m = Model()
+        x, y = m.add_variable(vtype, 0, 1), m.add_variable(vtype, 0, 1)
+        m.set_objective(-1 * x)
+        m.add_constraint(build(x, y))
+        assert m.solve(log=False).objective == pytest.approx(-1.0)
+
+
+def test_rows_written_in_a_tiny_unit_are_kept():
+    """行全体が小さい単位で書かれた正しいモデルの係数は残す。"""
+    m = Model()
+    x = m.add_variable(float, 0, 1)
+    m.set_objective(-1 * x)
+    m.add_constraint(2e-15 * x <= 1e-15)
+    assert m.solve(log=False).objective == pytest.approx(-0.5)
