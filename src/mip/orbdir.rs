@@ -1,4 +1,4 @@
-//! 静的なオービトープの行の順 (辞書順の向き) を、入力の並びでなく問題の中身で選ぶ試作 `ENOMOTO_MIP_ORBDIR` (既定は切。analysis/perm_orbdir_20261227)。
+//! 静的なオービトープの行の順 (辞書順の向き) を、入力の並びでなく問題の中身で選ぶ `ENOMOTO_MIP_ORBDIR` (既定は `g`、`0` で入力の並びのまま。analysis/perm_orbdir_20261227)。
 //!
 //! 静的なオービトープ (`ENOMOTO_MIP_ORBPP` の `cond`) は、行を列番号の順に並べて根で `x_{i,c} = 0` (c > i) を固定する。どの行を先に置くかで
 //! 固定できる列の数が変わる (graph20-20-1rand は ×1 が 870 列、行と列を並べ替えると 762・773 列)。
@@ -15,7 +15,7 @@ use super::problem::MipProblem;
 use super::symmetry::{self, mix, Orbitope};
 
 fn has(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_ORBDIR").is_some_and(|v| v != "0" && v != "off" && v.contains(c))
+    env_def!("ENOMOTO_MIP_ORBDIR", "g").is_some_and(|v| v.contains(c))
 }
 
 pub(super) fn on() -> bool {
