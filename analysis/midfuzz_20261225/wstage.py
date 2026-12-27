@@ -5,6 +5,10 @@ import json, os, sys
 FLAGS = [('既定', {}), ('NO_PRESOLVE', {'ENOMOTO_MIP_NO_PRESOLVE': '1'}), ('NO_RESTART', {'ENOMOTO_MIP_NO_RESTART': '1'}),
          ('ROOTLCG=0', {'ENOMOTO_MIP_ROOTLCG': '0'}), ('NO_CUTS', {'ENOMOTO_MIP_NO_CUTS': '1'}), ('LCG_LEAF_OPEN=0', {'ENOMOTO_T_LCG_LEAF_OPEN': '0'})]
 import subprocess
+# 第 3 引数 fix: 今日の広い係数の誤答の直し (札で前の動きに戻せるもの) を 1 つずつ切る
+if len(sys.argv) > 3 and sys.argv[3] == 'fix':
+    FLAGS = [('既定', {}), ('NO_PRESOLVE', {'ENOMOTO_MIP_NO_PRESOLVE': '1'}), ('UNITROW_SWAP=0', {'ENOMOTO_T_UNITROW_SWAP': '0'}), ('ROWERR_AMPL=0', {'ENOMOTO_T_ROWERR_AMPL': '0'}),
+             ('ROWERR_LOGIC=0', {'ENOMOTO_T_ROWERR_LOGIC': '0'}), ('LCG_LEAF_OPEN=0', {'ENOMOTO_T_LCG_LEAF_OPEN': '0'}), ('TINYCOEF=0', {'ENOMOTO_TINYCOEF': '0'}), ('FINALCHECK=0', {'ENOMOTO_MIP_FINALCHECK': '0'})]
 T = json.load(open(sys.argv[1])); TH = sys.argv[2]; W = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'wone.py')
 base = {k: v for k, v in os.environ.items() if not k.startswith('ENOMOTO_')}
 for s, z in T.items():

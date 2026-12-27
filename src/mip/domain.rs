@@ -3365,12 +3365,21 @@ fn max_row_err(a: Option<std::sync::Arc<Vec<f64>>>, b: Option<std::sync::Arc<Vec
 /// `ENOMOTO_T_MIP_INT_ROWERR` (2026-12-24 から既定、`=0` で切。種 3545): 活動量の丸めだけで、整数列の境界の候補が整数の丸めの余裕 [`FEASTOL`] を越えてずれうる行に、その丸めの
 /// 上界を付ける (`tagged` があれば行ごとに大きい方)。ほかの行は 0 で、1 本もなければ `tagged` のまま (ふつうの問題は変わらない)。
 /// `=3` で連続列の境界の候補も見る (2026-12-26 から既定、`=1` で整数列だけ。smallcoef の種 2734 の誤答が直る代わりに、丸めだけで答えが変わる
-/// 442・2294・1759 が結論なしになる。analysis/widecoef_20261224 の 34 節)
+/// 442・2294・1759 が結論なしになる。analysis/widecoef_20261224 の 34 節)。
+/// ビット 4 (2026-12-27 から既定の 7 に入る) は、連続列の判定を整数の丸めの余裕でなく、連続列の候補に実際に置く緩め 1e-9 ([`Domain::propose_upper`]) に
+/// 合わせる: 3.4e8 級の行の丸めで連続列の上限が 7e-9 だけ切り込み、係数 3.8e-7 の整数列がある行がそれを 1e7 倍に増やして、解のある問題を
+/// 実行不能としていた (lp_fuzz_wide の種 9003893 の 4T、44 節)
 fn int_row_err(p: &MipProblem, tagged: Option<std::sync::Arc<Vec<f64>>>) -> Option<std::sync::Arc<Vec<f64>>> {
-    if tunable!("ENOMOTO_T_MIP_INT_ROWERR", 3usize, usize) == 0 {
+    let mode = tunable!("ENOMOTO_T_MIP_INT_ROWERR", 7usize, usize);
+    if mode == 0 {
         return tagged;
     }
-    let cont = tunable!("ENOMOTO_T_MIP_INT_ROWERR", 3usize, usize) & 2 != 0;
+    // 連続列の係数に掛ける、候補の余裕の [`FEASTOL`] に対する比
+    let cont = match mode & 6 {
+        0 => None,
+        2 => Some(1.0),
+        _ => Some(1e-9 / FEASTOL),
+    };
     let fin = |b: f64| if b.is_finite() { b.abs() } else { 0.0 };
     let mut out: Vec<f64> = Vec::new();
     for i in 0..p.m {
@@ -3380,8 +3389,10 @@ fn int_row_err(p: &MipProblem, tagged: Option<std::sync::Arc<Vec<f64>>>) -> Opti
             if act_fin(t) {
                 s += t;
             }
-            if a != 0.0 && (p.is_int[j] || cont) && p.col_lo[j] < p.col_up[j] {
-                small = small.min(a.abs());
+            if a != 0.0 && p.col_lo[j] < p.col_up[j] {
+                if let Some(r) = if p.is_int[j] { Some(1.0) } else { cont } {
+                    small = small.min(r * a.abs());
+                }
             }
         }
         let e = f64::EPSILON * s;
@@ -3512,6 +3523,19 @@ mod tests {
         d.tighten_lower(&p, 0, 1.0);
         assert!(d.propagate(&p));
         assert_eq!(d.up[2], 0.0);
+    }
+
+    /// 活動量の丸め (3.4e8 級の行で 1e-7) を係数で割った値が、連続列の候補に置く緩め 1e-9 を越える行にも、丸めの上界が付く
+    /// (lp_fuzz_wide の種 9003893 の行: x0 の上限 7.25 が 7e-9 だけ切り込んでいた)。桁の広くない行には付かない
+    #[test]
+    fn continuous_columns_get_the_rounding_error_of_wide_rows() {
+        let row = |u: f64, c: f64| {
+            let p = MipProblem::from_rows(vec![0.0; 3], vec![10.0, 12.0, 54860.0], vec![0.0; 3], 0.0, 1.0, vec![false, true, true], vec![vec![(0, 4.0), (1, -2.0), (2, c)]], vec![f64::NEG_INFINITY], vec![u]);
+            int_row_err(&p, None).map(|e| e[0])
+        };
+        let e = row(3.39473687e8, 6188.0).unwrap();
+        assert!(e > 1e-7 && e < 2e-7, "{e}");
+        assert_eq!(row(54900.0, 1.0), None);
     }
 
     fn knap() -> MipProblem {
