@@ -4827,9 +4827,13 @@ fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolve
         };
         let z0 = best.as_ref().map(|(u, _)| *u);
         if let Some(y) = objub::improve(q, z0, params, work, left) {
-            if let Some((z, x)) = back(y.clone()).filter(|(z, _)| z0.is_none_or(|u| *z < u - domain::FEASTOL * u.abs().max(1.0)) && *z <= params.cutoff) {
+            let gains = |z: f64, u: Option<f64>| u.is_none_or(|u| z < u - domain::FEASTOL * u.abs().max(1.0));
+            if let Some((z, x)) = back(y.clone()).filter(|(z, _)| gains(*z, z0) && *z <= params.cutoff) {
                 solver::START_SOL.with(|s| *s.borrow_mut() = Some(y));
-                better = Some((z, x));
+                // 2 周目からは、前の周の解 (打ち切り値) より良くなったときだけ続ける。同じ値の解をまた見つけただけで続けると終わらない
+                // (decomp2 の目的の行の形では、最適解を見つけ直して 100 周していた)
+                let prev = Some(params.cutoff).filter(|u| u.is_finite() && objub::AGAIN.with(|f| f.get()));
+                better = gains(z, prev).then_some((z, x));
             }
         }
     }
