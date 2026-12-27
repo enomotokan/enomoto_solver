@@ -255,8 +255,8 @@ pub(crate) fn bigm_rows(p: &super::problem::MipProblem) -> (Vec<(usize, usize)>,
     (out, share)
 }
 
-/// 共有の状態 (プロセスに 1 つ。求解の始めに [`reset`] で初めに戻す)
-static STATE: std::sync::Mutex<AlnsCp> = std::sync::Mutex::new(AlnsCp::new());
+/// 共有の状態 (求解に 1 つ。求解の始めに [`reset`] で初めに戻す)
+static STATE: crate::solve_id::Slots<AlnsCp> = crate::solve_id::Slots::new(AlnsCp::new);
 
 /// 次に使う近傍 (CP-SAT の UCB1)
 pub(crate) fn pick() -> usize {
@@ -305,15 +305,13 @@ pub(crate) fn summary() {
 
 /// 外側の求解の始めに呼ぶ (サブ MIP の中では呼ばない)
 pub(crate) fn reset() {
-    if let Ok(mut s) = STATE.lock() {
-        *s = AlnsCp::new();
-    }
+    *state() = AlnsCp::new();
     for c in &HINT_STATS {
         c.store(0, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
-fn state() -> std::sync::MutexGuard<'static, AlnsCp> {
+fn state() -> crate::solve_id::SlotGuard<AlnsCp> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
 }
 

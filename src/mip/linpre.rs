@@ -17,7 +17,6 @@
 //!   (a x = λ a' x + (a − λ a') x)。λ は係数の比 a_j / a'_j の中から選ぶ (左辺は λ の凸な区分線形の関数なので、折れ点で最小になる)。
 //!   逆向きも出る (同じ行) なら置き換えない。
 use super::problem::MipProblem;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 fn mode() -> Option<&'static str> {
@@ -44,7 +43,7 @@ fn bump(i: usize, k: u64) {
 
 /// 根のカットの候補 (問題の (列の数, 行の数, 非零の数), 行)
 type Stash = ((usize, usize, usize), std::sync::Arc<Vec<(Vec<(usize, f64)>, f64)>>);
-static CUTS: Mutex<Option<Stash>> = Mutex::new(None);
+static CUTS: crate::solve_id::Slots<Option<Stash>> = crate::solve_id::Slots::new(|| None);
 
 /// 求解の始めに前の求解の物を捨てる
 pub(crate) fn reset() {
