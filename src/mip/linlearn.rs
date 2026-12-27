@@ -1132,6 +1132,11 @@ fn cdiv_on() -> bool {
 
 const NONE: usize = usize::MAX;
 
+/// [`Work::kept`] の鍵: 2 列 + 上限か
+fn kept_key(j: usize, upper: bool) -> u64 {
+    2 * j as u64 + u64::from(upper)
+}
+
 /// 段 2 の作業領域 (解析ごとに使い回す)
 #[derive(Default)]
 pub(crate) struct Work {
@@ -1144,7 +1149,8 @@ pub(crate) struct Work {
     on: Vec<bool>,
     nz: Vec<usize>,
     /// 消さずに残した変更 (決定・遡れない理由): (列, 上限か) → 位置。位置を遡っても、この境界は残る
-    kept: crate::fixhash::HashMap<(usize, bool), usize>,
+    /// 鍵は [`kept_key`]。引くだけで回さない
+    kept: crate::fixhash::U64Map<usize>,
     dec: Vec<usize>,
 }
 
@@ -1158,7 +1164,7 @@ impl Work {
     }
 
     fn change_at(&self, j: usize, upper: bool, pos: usize) -> Option<usize> {
-        match self.kept.get(&(j, upper)) {
+        match self.kept.get(&kept_key(j, upper)) {
             Some(&k) => Some(k),
             None => self.latest_before(j, upper, pos),
         }
@@ -1182,7 +1188,7 @@ impl Work {
     /// 係数 `a` の列 `j` の最小活動量を大域の境界より上げている (位置 `pos` の時点の) 変更 (位置, 残した変更か)
     fn rel_change(&self, d: &Domain, j: usize, a: f64, pos: usize) -> Option<(usize, bool)> {
         let upper = a < 0.0;
-        let kept = self.kept.get(&(j, upper)).copied();
+        let kept = self.kept.get(&kept_key(j, upper)).copied();
         let k = kept.or_else(|| self.latest_before(j, upper, pos))?;
         let v = d.trail_entry(k).2;
         let tighter = if upper { v < self.gup[j] } else { v > self.glo[j] };
@@ -1594,7 +1600,7 @@ fn run2(
         }
         let (col, upper, _, reason) = d.trail_entry(kstar);
         let Some((rv, e0)) = reason_row(p, look, col, upper, reason) else {
-            ws.kept.insert((col, upper), kstar);
+            ws.kept.insert(kept_key(col, upper), kstar);
             s2[s2::KEPT] += 1;
             continue;
         };

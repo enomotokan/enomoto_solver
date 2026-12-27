@@ -1,0 +1,48 @@
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index 0dc48b6ff7..3fe79d0d0e 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -21132,6 +21132,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 let it_cut = self.lp.total_iterations();
+                 super::wc_mark("root LP and setup", self.params.submip);
+                 let sc_first = self.sumcut_first();
++                // 試作 `ENOMOTO_MIP_CUTFAIL_FRESH` (下) が使う、カットの前の最適基底
++                let cutfail_basis = env_str!("ENOMOTO_MIP_CUTFAIL_FRESH").filter(|v| *v != "0").map(|_| self.lp.basis());
+                 let mut cut_ok = env_str!("ENOMOTO_MIP_NO_CUTS").is_some() || sc_first || self.root_cut_loop(root_iters);
+                 // `ENOMOTO_MIP_RR2_RESUME` ([`rr2_resume_on`]、既定は入): `m` でループを抜けたら、根の終わりの判定 (`e` の式) をここで当て、
+                 // 再スタートしないなら早めの再スタートを取り消し、この根では `m` を止めてカットのループを続け直す
+@@ -21211,6 +21213,34 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 if root_warm_dse {
+                     crate::simplex::slope_intercept_dual::WARM_DSE_ON.store(warm_prev, std::sync::atomic::Ordering::Relaxed);
+                 }
++                // 試作 `ENOMOTO_MIP_CUTFAIL_FRESH` (既定は切、analysis/objub_20261226/dell.md): カットを外した LP が、根では最適だったのに際どく
++                // 実行不能と出たら、根の LP と同じく確かめる ([`Self::lpinf_fresh_check`])。実行不能と確かめられれば (解も打ち切り値もないときだけ)
++                // そう終え、決められなければカットの前の最適基底に戻してカットなしで続ける。以前は確かめずに NotSolved で終えていた (dell の 4T)
++                if let Some(b0) = cutfail_basis.filter(|_| !cut_ok && !self.time_up() && !self.root_gap_closed()) {
++                    let lim = SolveLimits { deadline: self.deadline, ..Default::default() };
++                    let st0 = self.lp.solve(&lim);
++                    let mut st = if self.lpinf_untrusted(st0) { self.lpinf_fresh_check(&lim, true) } else { st0 };
++                    let st1 = st;
++                    if st == LpStatus::Error && self.lp.num_rows() == self.p.m {
++                        self.lp.set_basis(&b0);
++                        st = self.lp.solve(&lim);
++                    }
++                    if self.params.verbose {
++                        eprintln!("MIP: CUTFAIL_FRESH: the LP without the cuts: {st0:?}, checked: {st1:?}, then {st:?} ({:.2}s)", self.start.elapsed().as_secs_f64());
++                    }
++                    if st == LpStatus::Optimal {
++                        cut_ok = true;
++                    } else if st1 == LpStatus::Infeasible {
++                        // 別スレッドが見つけた解を先に受け取る (解があれば実行不能ではない)
++                        self.join_fj_thread();
++                        if self.lcgt.is_some() {
++                            self.lcgt_drain();
++                        }
++                        if self.incumbent.is_none() && !(self.prune_limit() < f64::INFINITY) {
++                            return self.finish(MipStatus::Infeasible, f64::INFINITY);
++                        }
++                    }
++                }
+                 if !cut_ok {
+                     // カットを外した LP も解けなかった。期限に当たったのなら時間切れ (カットを加える前の根の LP の値は下界)
+                     // カットのループの中で根の下界が打ち切り値に届いた (目的の上限つきプロービングが「打ち切り値より良い解はない」を示して LP が
