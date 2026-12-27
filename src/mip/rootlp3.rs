@@ -23,7 +23,7 @@ pub(crate) fn rootlp3_has(c: char) -> bool {
 }
 
 /// 試作 `ENOMOTO_MIP_ROOTLP3` の `e`: この求解の最初の主の根の LP (種類 4) を基底なしで解いた反復 (0 なら知らない)
-static COLD_ITERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static COLD_ITERS: crate::solve_id::Val<u64> = crate::solve_id::Val::new(|| 0);
 
 fn rootlp3_log() -> bool {
     env_str!("ENOMOTO_MIP_ROOTLP3_LOG").is_some()
