@@ -19,6 +19,12 @@
 | def_t1 | csched008 | 1 | 0.2 | 11 | 71・189・MIP: new incumbent 1.8900000000e2 at node 11252 (69.23s) [zero objective] | 173 | 173 | 48234 |
 | def_t1 | rd-rplusc-21 | 1 | 0.1 | 34 | 79・183105.8・MIP: new incumbent 1.8310580010e5 at node 1486 (56.59s) [zero objective] | 172955.04 | 100 | 55944 |
 | def_t1 | dws008-01 | 1 | 0.0 | 32 | 83・67587.248・MIP: new incumbent 6.7587247889e4 at node 708 (77.93s) [zero objective] | 44025.278 | 14828.986 | 30203 |
+| def_t1 | app1-2 | 1 | 1.1 | 129 | なし | - | -197 | 1819 |
+| def_t1 | ns1952667 | 1 | 0.2 | 46 | なし | - | 0 | 8269 |
+| def_t1 | neos859080 | 1 | 0.0 | 7 | なし | - | inf | 4563 |
+| def_t1 | peg-solitaire-a3 | 1 | 3.0 | 27 | なし | - | 1 | 340 |
+| def_t1 | physiciansched3-3 | 1 | 36.1 | 202 | なし | - | 2586757.7 | 101 |
+| def_t1 | bab6 | 1 | 168.6 | 294 | なし | - | -290282.63 | 221 |
 | highs_t1 | germanrr | 1 | - | 141 | 76・47842425・L | 47760818 | 46532456 | 708 |
 | highs_t1 | germanrr | 2 | - | 134 | 56・47843059・L | 47769709 | 46451878 | 845 |
 | highs_t1 | germanrr | 3 | - | 215 | 60・47862372・L | 47790115 | 46469268 | 768 |
@@ -60,6 +66,12 @@
 | li_t1 | csched008 | 1 | 0.2 | 9 | 58・184・MIP: new incumbent 1.8400000000e2 at node 10235 (56.16s) [tree] | 173 | 172 | 48098 |
 | li_t1 | rd-rplusc-21 | 1 | 0.1 | 31 | 82・183105.8・MIP: new incumbent 1.8310580010e5 at node 1605 (60.85s) [zero objective] | 168396.71 | 100 | 39021 |
 | li_t1 | dws008-01 | 1 | 0.0 | 30 | 72・48169.15・MIP: new incumbent 4.8169150237e4 at node 3682 (67.90s) [tree] | 42006.855 | 14420.236 | 37583 |
+| li_t1 | app1-2 | 1 | 0.8 | 113 | なし | - | -197 | 2175 |
+| li_t1 | ns1952667 | 1 | 0.1 | 46 | なし | - | 0 | 13509 |
+| li_t1 | neos859080 | 1 | 0.0 | 7 | なし | - | inf | 4891 |
+| li_t1 | peg-solitaire-a3 | 1 | 2.3 | 22 | なし | - | 1 | 366 |
+| li_t1 | physiciansched3-3 | 1 | 33.0 | 179 | なし | - | 2586757.7 | 167 |
+| li_t1 | bab6 | 1 | 183.0 | 317 | なし | - | -290314.44 | 225 |
 | now_t1 | germanrr | 2 | 0.3 | 45 | 53・53885790・MIP: new incumbent 5.3885790078e7 at node 2 (49.24s) [zero objective] | 47651884 | 46177150 | 7423 |
 | now_t1 | germanrr | 3 | 0.3 | 45 | 52・53265108・MIP: new incumbent 5.3265107884e7 at node 2 (48.47s) [zero objective] | 47830547 | 46159737 | 7160 |
 | ours_t1 | germanrr | 1 | 0.5 | 55 | なし | - | 46183512 | 9902 |
