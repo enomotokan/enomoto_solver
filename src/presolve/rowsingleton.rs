@@ -40,6 +40,7 @@ pub struct RowSingletonResult {
 ///   小さい係数の行が固定列を移した桁落ちの残りで 1 列になると、値は真の値から大きくずれ (fuzz_smallcoef 種 287: x8 = 1e6 が
 ///   999999.999999988)、その値での固定が他の等式を通して 0 付近の整数列に 1.2e-8 の交差を生み、実行可能な問題を実行不能にした。相対の許容では誤差 1.5e-6 は
 ///   値 1e6 の丸めの内だが、別の行で桁落ちすると絶対の誤差のまま残るので、絶対の許容と比べる。`ENOMOTO_T_ROWSINGLETON_PRECISION=0` で使わない
+///   MIP の前処理では、代入・畳み込みで桁落ちした行の誤差 ([`super::rowerr::single`]) も `δ` に足す
 pub fn fix_singleton_equalities(n: usize, a: &FaerCsr, b: &[f64], lb: &[f64], ub: &[f64], scale: Option<&[f64]>) -> RowSingletonResult {
     let ar = a.as_ref();
     // シングルトン行が一つもない場合 (初回ラウンド以降はこれが普通) は、正準形なら `a` をそのまま返す。
@@ -59,9 +60,11 @@ pub fn fix_singleton_equalities(n: usize, a: &FaerCsr, b: &[f64], lb: &[f64], ub
         if row.len() == 1 {
             let (j, coeff) = row[0];
             let mut value = b[i] / coeff;
-            if precision_on {
-                let sc = scale.and_then(|s| s.get(i)).copied().unwrap_or(0.0);
-                let delta = 4.0 * f64::EPSILON * (b[i].abs() + sc) / coeff.abs();
+            // 前の書き換えから引き継いだ行の誤差 (MIP の前処理だけ。なければ 0)
+            let row_err = super::rowerr::single(j, coeff);
+            if precision_on || row_err > 0.0 {
+                let round = if precision_on { 4.0 * f64::EPSILON * (b[i].abs() + scale.and_then(|s| s.get(i)).copied().unwrap_or(0.0)) } else { 0.0 };
+                let delta = (round + row_err) / coeff.abs();
                 if delta > crate::params::presolve::PROPAGATE_EPS && value - delta <= ub[j] && value + delta >= lb[j] {
                     bounds.push((j, lb[j].max(value - delta), ub[j].min(value + delta)));
                     continue;
