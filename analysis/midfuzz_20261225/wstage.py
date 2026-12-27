@@ -5,6 +5,10 @@ import json, os, sys
 FLAGS = [('既定', {}), ('NO_PRESOLVE', {'ENOMOTO_MIP_NO_PRESOLVE': '1'}), ('NO_RESTART', {'ENOMOTO_MIP_NO_RESTART': '1'}),
          ('ROOTLCG=0', {'ENOMOTO_MIP_ROOTLCG': '0'}), ('NO_CUTS', {'ENOMOTO_MIP_NO_CUTS': '1'}), ('LCG_LEAF_OPEN=0', {'ENOMOTO_T_LCG_LEAF_OPEN': '0'})]
 import subprocess
+# 第 3 引数 guard: 0.3.6 の後 (2026-12-24) に入った返す直前の守り BESTGUARD と、磨きで値が上がったときの解き直し RISE_RESOLVE を切る
+if len(sys.argv) > 3 and sys.argv[3] == 'guard':
+    FLAGS = [('既定', {}), ('BESTGUARD=0', {'ENOMOTO_T_MIP_BESTGUARD': '0'}), ('RISE_RESOLVE=0', {'ENOMOTO_T_MIP_RISE_RESOLVE': '0'}),
+             ('両方 0', {'ENOMOTO_T_MIP_BESTGUARD': '0', 'ENOMOTO_T_MIP_RISE_RESOLVE': '0'}), ('NO_PRESOLVE', {'ENOMOTO_MIP_NO_PRESOLVE': '1'})]
 # 第 3 引数 fix: 今日の広い係数の誤答の直し (札で前の動きに戻せるもの) を 1 つずつ切る
 if len(sys.argv) > 3 and sys.argv[3] == 'fix':
     FLAGS = [('既定', {}), ('NO_PRESOLVE', {'ENOMOTO_MIP_NO_PRESOLVE': '1'}), ('UNITROW_SWAP=0', {'ENOMOTO_T_UNITROW_SWAP': '0'}), ('ROWERR_AMPL=0', {'ENOMOTO_T_ROWERR_AMPL': '0'}),
