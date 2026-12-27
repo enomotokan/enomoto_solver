@@ -1822,8 +1822,12 @@ fn solve_mip_inner(
         let mut proved = r2.status == MipStatus::Optimal;
         if let Some(x) = r2.x.as_mut() {
             let zt2 = exact_objective(&p, x);
-            let z2 = polish_solution(variables, objective, constraints, &p, x, true);
-            proved &= z2 - zt2 <= proof_tol(&params, zt2) && p.is_feasible(x, domain::FEASTOL);
+            // 解き直しが時間を使い切っていることがあるので、この研磨にも求解の期限を渡す (前は期限なし。analysis/snpover_20261226 の 9 節)。
+            // 期限に掛かったら値を確かめられていないので、証明できたとは言わない
+            let dl = params.time_limit.is_finite().then(|| t_entry + std::time::Duration::from_secs_f64(params.time_limit.clamp(0.0, 1e9)));
+            let past = || dl.is_some_and(|d| std::time::Instant::now() >= d);
+            let z2 = if past() { zt2 } else { crate::cancel::with_deadline(dl, || polish_solution(variables, objective, constraints, &p, x, true)) };
+            proved &= !past() && z2 - zt2 <= proof_tol(&params, zt2) && p.is_feasible(x, domain::FEASTOL);
             r2.objective = Some(z2);
         }
         let better = |a: &Option<f64>, b: &Option<f64>| a.unwrap_or(f64::INFINITY) < b.unwrap_or(f64::INFINITY);
@@ -1862,7 +1866,8 @@ fn solve_mip_inner(
     // `ENOMOTO_MIP_BOUND_STEP` (試作、既定では使わない): 元の問題の目的値が刻みの格子 (`offset + k * step`) にしか乗らなければ、
     // 報告の下界を格子の点に切り上げる (木の中の切り上げ [`solver::Solver::step_lb`] は前処理後の問題の刻みで行う。こちらは
     // 前処理・後処理の修復・再スタートを通った後の値に、元の問題で確かな刻みを当てる)。切り上げた下界が暫定解の値に届けば最適
-    if solver::bound_step_on() && !params.submip && matches!(r.status, MipStatus::TimeLimit | MipStatus::NodeLimit | MipStatus::NotSolved) {
+    // 下界がまだ無限なら切り上げても変わらない。列の多い問題では刻みの計算だけで 0.9 秒かかる (supportcase19、列 143 万。analysis/snpover_20261226 の 9 節)
+    if solver::bound_step_on() && !params.submip && r.best_bound.is_finite() && matches!(r.status, MipStatus::TimeLimit | MipStatus::NodeLimit | MipStatus::NotSolved) {
         // 試作 `ENOMOTO_MIP_OBJINT` の `c`: 元の問題でも、HO2 の暗黙の整数・固定の列・有界な連続部の範囲 ([`solver::ObjLat`]) で切り上げる
         let lat = if solver::objint('c') { solver::ObjLat::of(&p, &p.implied_integers_ho2(), &p.col_lo, &p.col_up) } else { None };
         let st = match lat {
@@ -2164,6 +2169,11 @@ pub(super) fn refine_fixed(p: &MipProblem, x: &[f64]) -> Refined {
         at[j] = k;
     }
     for round in 0..3 {
+        // 2 回目からは、呼び手の渡した期限 ([`crate::cancel::with_deadline`]) か止めの合図の後なら続けない (どちらとも言えない。
+        // analysis/snpover_20261226 の 9 節)
+        if round > 0 && (crate::cancel::deadline_passed() || crate::cancel::halted()) {
+            return Refined::Unknown;
+        }
         let k = [1.0, 1e3, 1e6][round];
         // 行の緩め: 確かめ (`is_feasible`) の幅「1e-6 + 8ε Σ|a x|」の半分 (右辺 4e14 の行では、倍精度の点の丸めだけで 1 近くずれる。
         // fuzz_smallcoef 種 405)
@@ -4090,7 +4100,8 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     if outer && prbord::on() {
         prbord::reset();
     }
-    let real_frac = if outer { problem::split_real_fractions(p) } else { None };
+    // (成分の求解に渡る問題の境界は、もう伝播が緩めた後のもの。元のデータの端数は一番外でずらしてある)
+    let real_frac = if outer && !compsplit::in_child() { problem::split_real_fractions(p) } else { None };
     let p = real_frac.as_ref().unwrap_or(p);
     let t0 = std::time::Instant::now();
     let tk_all = outer.then(|| tkscan::span("rest"));
@@ -4098,7 +4109,18 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     if objub_o {
         objub::set_orig(Some(p));
     }
-    let mut r = solve_problem_inner(p, params, use_presolve);
+    // 試作 `ENOMOTO_MIP_OBJUB` の `f`: 前処理の前に元の問題で短く解を探し、その値を目的の列の境界に入れてから前処理する (かけ直しが要らない)
+    let first = if objub::has('f') && objub::pre_on() && use_presolve && outer && outer_first(&params) && !compsplit::in_child() { objub::first_solution(p, &params, t0) } else { None };
+    let mut r = match first {
+        Some((q, u, x)) => {
+            RESTART_SOL.with(|s| *s.borrow_mut() = Some(x.clone()));
+            let left = (params.time_limit - t0.elapsed().as_secs_f64()).max(0.0);
+            let dl = chk_dl(left);
+            let r = solve_problem_inner(&q, MipParams { time_limit: left, cutoff: params.cutoff.min(u), ..params }, use_presolve);
+            objub_patch(p, r, u, x, &params, dl)
+        }
+        None => solve_problem_inner(p, params, use_presolve),
+    };
     // 試作 `ENOMOTO_MIP_OBJUB` の `o`: 良くなった解の値を元の問題に入れて、前処理からやり直す。それまでの下界は残す
     while objub_o && objub::take_again() {
         // やり直すと決めた後に解き終わっていれば、そのまま返す
@@ -6236,7 +6258,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                             // 元の問題に落ちたのは前処理を疑う合図なので、答えにはせず、前処理なしの解き直しが最適まで着かないときに使う
                             // (fuzz_smallcoef 種 1858 は解き直しでは解けず、lp_fuzz_wide 種 5155 は解き直しで正しい値に着く)
                             if problem::feas_abs_on() && !params.submip {
-                                if let Refined::Feas(y) = refine_fixed(p, &x) {
+                                // 期限の後に戻った点は下で使わない (解き直しもしない) ので、解き直しの LP も期限までにする
+                                if let Refined::Feas(y) = crate::cancel::with_deadline(chk_dl(remaining(params).time_limit), || refine_fixed(p, &x)) {
                                     let (z0, z) = (p.objective(&x), p.objective(&y));
                                     if (z - z0).abs() <= domain::FEASTOL * z0.abs().max(1.0) {
                                         let lb = (r.best_bound + z0 - prob.objective(&xr)).min(z);
@@ -7385,10 +7408,11 @@ fn drop_covered_cliques(prob: &mut MipProblem, count_only: bool) {
             }
         }
     }
-    if !count_only {
+    let nd = drop.iter().filter(|&&d| d).count();
+    // 消す行がなければ手間も足さず、道筋を変えない (数えの 256 問で 1 回あたり最大 0.6 秒)
+    if nd > 0 && !count_only {
         crate::ticks::pre_add(crate::ticks::PX_CLQEXT, work);
     }
-    let nd = drop.iter().filter(|&&d| d).count();
     diag_log!("MIP: ROWDOM_PRE c: dropped {nd} covered clique rows of {} ({:.3}s, work {work})", prob.m, t0.elapsed().as_secs_f64());
     if nd > 0 && !count_only {
         *prob = solver::drop_rows(prob.clone(), &drop, false);
@@ -7458,7 +7482,8 @@ fn build_prestruct(mut p: MipProblem, _params: &MipParams) -> MipProblem {
     // 試作 `ENOMOTO_MIP_DEPDROP=s` (analysis/nodewarm_20261129 の 14 節): 多品種フローの網 (根の最初の分離からここへ移した) とクリークのグラフを、
     // 従属な等式を消す前 ([`solver::depdrop_struct`] の前) の行から作る
     if solver::depdrop_struct_mode().is_some() {
-        let (nets, _) = mcf::extract(&p);
+        // 網の検出の中でも前処理の期限を見る (期限を過ぎると網なしで抜ける。savsched1 で 10 秒前後かかる。analysis/snpover_20261226 の 8 節)
+        let (nets, _) = crate::cancel::with_deadline(presolve_deadline().filter(|_| dlstrict('s')), || mcf::extract(&p));
         if !nets.is_empty() {
             s.mcf = Some(std::sync::Arc::new(mcf::McfPre { nets, aux: std::sync::Arc::new(Vec::new()), base_m: p.m }));
         }
@@ -8860,6 +8885,12 @@ pub(crate) fn presolve_stop() -> bool {
     // 試作 `HYBRID` の `e`: 1 スレッドの副の流れの時分けの呼び口 ([`sideflow`])
     crate::cancel::poll_yield();
     (crate::cancel::halted() || crate::ticks::over() || PRESOLVE_DEADLINE.with(|d| d.get()).is_some_and(|d| std::time::Instant::now() >= d)) && env_str!("ENOMOTO_MIP_NO_PRESOLVE_STOP").is_none()
+}
+
+/// `ENOMOTO_MIP_DLSTRICT` の `s`: 止めの合図が来たか、前処理の期限を過ぎたか。[`presolve_stop`] と違い、手間の上限と時分けの呼び口は見ない
+/// (期限の前の道筋を変えずに、重い段の途中で抜けるため)
+fn presolve_late() -> bool {
+    dlstrict('s') && (crate::cancel::halted() || presolve_deadline().is_some_and(|d| std::time::Instant::now() >= d))
 }
 
 /// `ENOMOTO_MIP_PRESOLVE_STOP_FINE` (analysis/objtarget_20261119/ の 10 節。**2026-11-20 に既定にした: `=0`・`off` で使わない (前の形)**): プロービングで止めの合図
@@ -10983,7 +11014,7 @@ fn orbpp_reprobe(prob: &mut MipProblem, orbs: &[symmetry::Orbitope]) -> [usize; 
         // (3) プロービング (固定だけ)
         let f0 = count_fixed(&dom, prob);
         for j in 0..prob.n {
-            if dom.debug_work() - w0 > work_cap {
+            if dom.debug_work() - w0 > work_cap || presolve_late() {
                 break;
             }
             if !bin(prob, j) || dom.lo[j] == dom.up[j] {
@@ -11042,7 +11073,7 @@ fn orbpp_reprobe(prob: &mut MipProblem, orbs: &[symmetry::Orbitope]) -> [usize; 
         if crate::mip::dyncount_pre::on() {
             crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::REPROBE_WORK, (dom.debug_work() - w0) as f64, work_cap as f64);
         }
-        if count_fixed(&dom, prob) == before || dom.debug_work() - w0 > work_cap {
+        if count_fixed(&dom, prob) == before || dom.debug_work() - w0 > work_cap || presolve_late() {
             break;
         }
     }
@@ -13234,6 +13265,22 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
         let _pt = pretime::guard("probe");
         // `ENOMOTO_MIP_TICKFILL` の `p` (既定は切): この段の伝播の手間を重みの差で足す ([`crate::ticks::pre_win`])
         let _pw = crate::ticks::pre_win(crate::ticks::PX_PROBE);
+        // 外側の求解の時間の上限を過ぎているか止めの合図が来ていれば、この段を始めない。前は上限の後も疎化 (PROPROW s) とプロービングの機関の
+        // 組み立てを終えてから結果を捨てていて、非零の多い問題で 1〜2 秒越えていた (supportcase19・temuka・kasavu、上限 20 秒。
+        // analysis/snpover_20261226 の 9 節)。上限の内側では必ず偽なので、道筋は変わらない
+        let too_late = || {
+            let late = overrun::past_limit_or_halted();
+            if late {
+                overrun::guard();
+                PROBE_EQUIV.with(|e| e.borrow_mut().clear());
+                PROBE_FIXED.with(|f| f.set(0));
+                PROBE_GAIN.with(|g| g.set((0, 0, 0)));
+            }
+            late
+        };
+        if too_late() {
+            return None;
+        }
         crate::ticks::pre_add(crate::ticks::PX_PROBE_N, (prob.nnz + prob.m + prob.n) as u64);
         // 試作 `ENOMOTO_MIP_PROPROW` の `s` ([`proprow::split`]): プロービングの前に疎化を 2 つに分ける ((a) 非零が減る組み合わせは行を書き換え、
         // (b) 連続列が減るだけの組み合わせは伝播専用の行としてこの回のプロービングに渡す)
@@ -13248,6 +13295,11 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
                 Some(_) => *prob = rowdom(prob.clone(), "1", verbose),
             }
             symcut::infer_mut(prob, |q| proprow::split(q, verbose));
+            // 疎化の間に上限を過ぎたとき。疎化した問題はそのまま使える (同値な書き換え)
+            if too_late() {
+                proprow::take_pending();
+                return None;
+            }
         }
         let (r, eq, fx, tg) = prelcg::probe_replace(prob, verbose);
         overrun::late("PRELCG P");
@@ -15827,12 +15879,27 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
     let small = 1e-9;
     let min_nz = 1e-6f64.sqrt();
     let general = |j: usize| is_int[j] && col_up[j] - col_lo[j] > 1.5;
-    let mut r: Vec<HashMap<usize, f64>> = rows.iter().map(|row| row.iter().copied().filter(|&(_, a)| a != 0.0).collect()).collect();
+    // 行を表に写す準備だけで非零 760 万の問題 (temuka) では 1 秒かかるので、準備の前と途中でも期限を見る (過ぎていれば何も書き換えない。
+    // 下の等式ごとの確かめで 1 本目の前に抜けるのと同じ結果。analysis/snpover_20261226 の 9 節)
+    let late = || !PRESOLVE_IN_SUBMIP.with(|f| f.get()) && presolve_late();
+    let mut r: Vec<HashMap<usize, f64>> = Vec::with_capacity(m);
+    for (i, row) in rows.iter().enumerate() {
+        if i % 1024 == 0 && late() {
+            return 0;
+        }
+        r.push(row.iter().copied().filter(|&(_, a)| a != 0.0).collect());
+    }
     let mut col_rows: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n];
     for (i, row) in r.iter().enumerate() {
+        if i % 1024 == 0 && late() {
+            return 0;
+        }
         for &j in row.keys() {
             col_rows[j].insert(i);
         }
+    }
+    if late() {
+        return 0;
     }
     let nint = |row: &HashMap<usize, f64>| row.keys().filter(|&&j| is_int[j]).count();
     let mut eqs: Vec<usize> = (0..m).filter(|&i| row_lo[i] == row_up[i] && r[i].len() >= 2).collect();
@@ -15887,10 +15954,13 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
     let fin = |x: f64| if x.is_finite() { x } else { 0.0 };
     // 試作 `ENOMOTO_MIP_SPARSIFY_SIGN` (既定は切、analysis/bab6iter_20261226 の 9 節): 不等式の行の書き換えを係数の符号で見送る。
     // `f` = 残る係数のどれかの符号が裏返る書き換えを見送る、`b` = 整数列の符号がそろった行を正負の混ざった行にする書き換えを見送る、
+    // `u` = 整数列の符号がそろった行で、残る係数の符号が裏返る書き換えだけを見送る 、
+    // `m` = `b` と `f` の両方に当たる (符号のそろった行で、残る係数の一部だけが裏返って混ざる) 書き換えだけを見送る。app1-2 は行の符号が全部裏返って反対向きに
+    // そろう形で、LP の値を上げているので残す、
     // `n` = 数えるだけ (道筋は変えない)。waihi では負荷の行 (z >= Σ p x) に割り当ての等式の倍を足して符号が裏返り、
     // 非零は 1% しか減らないのに根の LP の反復が 15 倍になる
     let sign_mode = env_str!("ENOMOTO_MIP_SPARSIFY_SIGN").filter(|v| *v != "0" && *v != "off");
-    let (mut sg_ops, mut sg_ineq, mut sg_flip, mut sg_mix) = (0usize, 0usize, 0usize, 0usize);
+    let (mut sg_ops, mut sg_ineq, mut sg_flip, mut sg_mix, mut sg_uni) = (0usize, 0usize, 0usize, 0usize, 0usize);
     let mut count = 0usize;
     // `ENOMOTO_MIP_DLSTRICT` の `s`: 外側の求解で期限を過ぎたら等式の残りを試さない (呼び手が期限を見て、疎化した結果を捨てる)
     let stop_on = dlstrict('s') && !PRESOLVE_IN_SUBMIP.with(|f| f.get());
@@ -16033,7 +16103,8 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
                     let mixes = before != (true, true) && after == (true, true);
                     sg_flip += flips as usize;
                     sg_mix += mixes as usize;
-                    if (mode == "f" && flips) || (mode == "b" && mixes) {
+                    sg_uni += (flips && mixes) as usize;
+                    if (mode == "f" && flips) || (mode == "b" && mixes) || (mode == "m" && flips && mixes) || (mode == "u" && flips && before != (true, true)) {
                         continue;
                     }
                 }
@@ -16101,7 +16172,7 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
         }
     }
     if let Some(mode) = sign_mode {
-        diag_log!("MIP: SPARSIFY_SIGN {mode}: {sg_ops} rewrites, {sg_ineq} on inequality rows, {sg_flip} flip a sign, {sg_mix} mix the signs, {count} rows changed");
+        diag_log!("MIP: SPARSIFY_SIGN {mode}: {sg_ops} rewrites, {sg_ineq} on inequality rows, {sg_flip} flip a sign, {sg_mix} mix the signs, {count} rows changed, {sg_uni} both");
     }
     for (i, row) in r.into_iter().enumerate() {
         if changed[i] {
