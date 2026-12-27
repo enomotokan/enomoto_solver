@@ -1638,6 +1638,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) sb_degen_stats: [u64; 2],
     /// `ENOMOTO_MIP_DEGEN_BRANCH` ([`degen_branch_on`]): 分枝を選んだノードの LP の双対退化の度合い d の (和, 回数)
     pub(super) degen_hist: (f64, u64),
+    /// 診断 `ENOMOTO_MIP_RANKDIAG` ([`super::rankdiag`]): 予測の順と強分枝の成果の順の合い具合
+    pub(super) rankdiag: super::rankdiag::RankDiag,
     /// 数え `ENOMOTO_MIP_DYNCOUNT` ([`super::dyncount_branch`]): 衝突の重みの窓の影、被約費用の行の割合を半分・2 倍にした行
     pub(super) dcb_ramp: Option<Box<super::dyncount_branch::RampShadow>>,
     #[allow(clippy::type_complexity)]
@@ -2021,7 +2023,7 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) rens_spawn_node_limit: u64,
     /// `ENOMOTO_MIP_RENS_RESUME` ([`rens_resume_on`]): ノード上限で一時停止している直近の根の RENS のサブ MIP (呼び出し側)
     pub(super) rens_paused: Option<PausedSubmip>,
-    /// 試作 `ENOMOTO_MIP_SUBCONT` ([`subcont`]): 次に作るサブ MIP は LP face も同じ問題になるか
+    /// `ENOMOTO_MIP_SUBCONT` ([`subcont`]): 次に作るサブ MIP は LP face も同じ問題になるか
     pub(super) sc_twice: bool,
     /// [`subcont`]: 続けた root reduced cost のサブ MIP の境界 (同じ境界の LP face は省く)
     pub(super) sc_done: Option<(Vec<f64>, Vec<f64>)>,
@@ -7116,7 +7118,9 @@ pub(crate) fn sb_prop_twin() -> bool {
 
 /// 試作 `ENOMOTO_MIP_CUTOBS=1` (既定は切、利用者の案、analysis/objub_20261226): ノードの最初の LP が打ち切り値に届いて止まった子の上がり幅を、
 /// 打ち切り値 − 親の LP の値として擬似費用の観測に入れる (今は打ち切りの回数だけで、よく効いた側が擬似費用の平均から抜ける)。
-/// 回数はそのまま数える。外側の求解だけ。強分枝の子には入れない
+/// 回数はそのまま数える。外側の求解だけ。強分枝の子には入れない。
+/// `=2`: 打ち切り値 − 親の値は本当の上がり幅の下限なので、単位あたりの値が今の見積もりより大きいときだけ入れる (小さい下限からは何も分からず、
+/// 入れるとよく効く側の平均を下げる)
 pub(crate) fn cutobs() -> bool {
     env_str!("ENOMOTO_MIP_CUTOBS").is_some_and(|v| v != "0")
 }
@@ -8703,7 +8707,7 @@ pub(crate) struct SubmipCtl {
     pub(crate) cap_t: f64,
     /// 試作 `ENOMOTO_MIP_HEUR1T` の `n` ([`heur1t`]): 外側が 1 スレッドで、このサブ MIP を主のスレッドで解く
     pub(crate) outer_t1: bool,
-    /// 試作 `ENOMOTO_MIP_SUBCONT` ([`subcont`]): (サブ MIP の始めの手間の時計の値、1 本の手間の期限)。上限に着いたら 1 回だけ続ける
+    /// `ENOMOTO_MIP_SUBCONT` ([`subcont`]): (サブ MIP の始めの手間の時計の値、1 本の手間の期限)。上限に着いたら 1 回だけ続ける
     pub(crate) sc_twice: Option<(f64, f64)>,
     /// [`subcont`]: 続けたか
     pub(crate) sc_went: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -8776,7 +8780,7 @@ impl SubmipCtl {
     pub(crate) fn new(z: f64) -> Self {
         SubmipCtl { sc_twice: None, sc_went: Default::default(), outer_best: std::sync::atomic::AtomicU64::new(z.to_bits()), nosol_deadline: None, abort: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), abort_at: std::sync::atomic::AtomicU64::new(u64::MAX), outer_lb: None, cap_leaves: 0, cap_node_secs: 0.0, t0: Instant::now(), found_at: std::sync::atomic::AtomicU64::new(u64::MAX), cap_t: 0.0, outer_t1: false, fj_calls: Default::default() }
     }
-    /// 試作 `ENOMOTO_MIP_SUBCONT` を付ける
+    /// `ENOMOTO_MIP_SUBCONT` を付ける
     pub(crate) fn with_sc_twice(mut self, t: Option<(f64, f64)>, went: &std::sync::Arc<std::sync::atomic::AtomicBool>) -> Self {
         self.sc_twice = t;
         self.sc_went = went.clone();
@@ -8894,13 +8898,13 @@ pub(crate) struct ResumeCmd {
     pub(crate) tag: Option<String>,
 }
 
-/// 試作 `ENOMOTO_MIP_SUBCONT` (既定は切、`1` で入、analysis/perm_subcont_20261227) が入か。1 スレッドの外側の根で root reduced cost のサブ MIP を
+/// `ENOMOTO_MIP_SUBCONT` (2026-12-27 に利用者の承認で既定で入、`0` で切、analysis/perm_subcont_20261227) が入か。1 スレッドの外側の根で root reduced cost のサブ MIP を
 /// 作るとき、次の LP face が同じ問題になる (境界が全部同じ) と分かれば、解なしの上限・ノードの上限に着いてもその場で続け、着くまでに使ったのと
 /// 同じ手間 (= LP face が解き直しに使うはずの手間) を使ったら止める。続けたら LP face は省く。10teams の q1・q2 (行と列の並べ替え) では、2 本とも
 /// 同じ 250 ノードで解なしのまま止まっていた。当てはまらない問題の道筋は既定のまま。
 /// 閉じた SUBRETRY (最初から倍の枠で解き直す)・SUBSTOP (上限を外して手間と成果で止める。コードは消した) と違い、余分な手間を足さない
 pub(crate) fn subcont() -> bool {
-    env_str!("ENOMOTO_MIP_SUBCONT").is_some_and(|v| matches!(v, "1" | "a"))
+    env_str!("ENOMOTO_MIP_SUBCONT").is_none_or(|v| v != "0" && v != "off")
 }
 
 /// サブ MIP の求解がノード上限で呼ぶ一時停止の手続き: その時点の結果 (元の問題の空間に戻したもの) を渡し、継続の合図を待つ
@@ -10545,6 +10549,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         sb_lps: 0,
         sb_degen_stats: [0; 2],
         degen_hist: (0.0, 0),
+        rankdiag: Default::default(),
         feat: [0; 5],
         lcgp_next: 0.0,
         lcgp_last: [0; 40],
@@ -24056,7 +24061,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.dbg_submip_stop("node limit");
                 return self.finish_limit(MipStatus::NodeLimit, plunge.as_ref());
             }
-            // 試作 `ENOMOTO_MIP_SUBCONT` ([`subcont`]): 続きの手間を使い切ったら止まる
+            // `ENOMOTO_MIP_SUBCONT` ([`subcont`]): 続きの手間を使い切ったら止まる
             if self.sc_until <= crate::ticks::total() {
                 self.dbg_submip_stop("continuation");
                 return self.finish_limit(MipStatus::NodeLimit, plunge.as_ref());
@@ -24085,7 +24090,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     && (self.root_submip.is_some() || env_str!("ENOMOTO_MIP_SUBMIP_NOSOL_CAP_ROOT").is_none())
                     && !(SUBMIP_IN_THREAD.with(|f| f.get()) && env_def!("ENOMOTO_MIP_SUBMIP_NOSOL_CAP_SERIAL", "1").is_some())
                     && !self.root_submip.as_ref().is_some_and(|c| c.outer_t1)
-                    // 試作 `ENOMOTO_MIP_SUBCONT` ([`subcont`]): 初めて上限に着いたら捨てずに続け、続きの途中は手間で止める
+                    // `ENOMOTO_MIP_SUBCONT` ([`subcont`]): 初めて上限に着いたら捨てずに続け、続きの途中は手間で止める
                     && self.sc_until.is_nan()
                     && !self.subcont_go()
                 {
@@ -24133,7 +24138,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let q = &self.queue;
                 let pd = self.pd.as_mut().unwrap();
                 pd.close(|id, g| q.lb_of(id, g), inf, obj, cutoff, glb);
-                if pd.active() { (Some(pd.decide(sib_ok, pn, hn)), sib_ok && pd.mode != 'l') } else { (None, false) }
+                if pd.active(!cutoff.is_finite()) { (Some(pd.decide(sib_ok, pn, hn)), false) } else { (None, false) }
             } else {
                 (None, false)
             };
@@ -27701,7 +27706,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // (兄弟へ戻っても戻らない) ので、通算で上限を越えると潜らなくなり、子は 2 つとも待ち行列に積まれる (treeclose 9.3 節)
             // 試作 `ENOMOTO_MIP_PLUNGEDEEP` ([`super::plunge`]): 潜りの途中ではノード数・深さで止めない (1 回の上限は HiGHS の 1 スレッドの
             // nodeLim と同じ `ENOMOTO_T_MIP_HGS_DIVE_NODES` (10000) だけ)
-            let pd_deep = self.pd.as_ref().is_some_and(|p| p.active());
+            let no_inc = !self.prune_limit().is_finite();
+            let pd_deep = self.pd.as_ref().is_some_and(|p| p.active(no_inc));
             let dfsbb_ok = if pd_deep {
                 self.pd.as_ref().unwrap().dive_nodes(self.nodes) < tunable!("ENOMOTO_T_MIP_HGS_DIVE_NODES", 10000u64, u64)
             } else {
@@ -32421,7 +32427,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `k` (既定に含めない、analysis/diveint_20261226、HEAD5 の依頼): 1 回の LCG に配る秒を、前の 1 回の秒 × max(2, 直前の窓の
         // LCG の効率 / 木の効率) までにする。直前の 1 回で何も進めなかったら前の倍まで。木が進まず LCG だけ進んだなら抑えない
         // (neos5 1T 種 4: 0.01 秒の 1 回の小さな成果で取り分が 0.91 に跳ね、貯え 77.22 秒を一度に渡して木が 75 秒止まった)
-        let secs = if lcgbank_fix('k') && b.first_used.is_some() { secs.min(b.last_used * b.k_ratio.max(2.0)) } else { secs };
+        // 試作 `h` (`k` と併せる、HEAD5 の依頼): 抑えるのは、最初の 1 回の秒 + 当たった回の秒の累計 (`t` の上限) を超える分だけ
+        // (k の 1 段目で、大きな 1 回で当たる回が遅れた: noswot_p2 は当たりが 1.8 秒 → 18.3 秒、timtab1_p2 は 5.67 秒の当たりが消えた)
+        let secs = match b.first_used {
+            Some(u1) if lcgbank_fix('k') => {
+                let cap = b.last_used * b.k_ratio.max(2.0);
+                secs.min(if lcgbank_fix('h') { cap.max(u1 + b.hit_secs) } else { cap })
+            }
+            _ => secs,
+        };
         if secs <= 0.0 {
             return false;
         }
@@ -33005,6 +33019,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 診断の数え: 入れる値が、その列・その向きの今の見積もり (観測の平均) の何倍か
         let old = if up { self.pc.cost_up(j) } else { self.pc.cost_down(j) };
+        if g / delta <= old && env_str!("ENOMOTO_MIP_CUTOBS").is_some_and(|v| v == "2") {
+            return;
+        }
         if old > 1e-9 {
             let r = g / delta / old;
             self.cutobs_st[3] += r.ln();
@@ -34062,6 +34079,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 子の RP を掛ける定義域の写し (と写したときのノードの定義域の積みの長さ)。本物の定義域で締めて戻すと、何も置かなくても
         // 戻しの副作用 (`low_water`・変更の印・待ち行列・活動量の差し引き) で経路が変わるので、写しの上で掛ける。ノードの定義域が伸びたら写し直す
         let mut sbproto_cl: Option<(super::domain::Domain, usize)> = None;
+        // 診断 `ENOMOTO_MIP_RANKDIAG`: 強分枝の前の予測を控える
+        let rankdiag = super::rankdiag::on() && !self.params.submip;
+        if rankdiag {
+            let pred: Vec<(usize, [f64; 3])> = cands.iter().map(|&(j, v, _)| (j, self.pc.rank_preds(j, self.bfr(j, v)))).collect();
+            self.rankdiag.begin(pred.into_iter());
+        }
         while ci < cands.len() {
             let (j, v, pscore) = cands[ci];
             ci += 1;
@@ -34904,6 +34927,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     super::dyncount::add(super::dyncount::SBQ_X_CUT, cut[0] as u64 + cut[1] as u64);
                 }
             }
+            if rankdiag {
+                self.rankdiag.push(j, gains, cut);
+            }
             match (cut[0], cut[1]) {
                 (true, true) => return BranchAction::Prune,
                 (true, false) => {
@@ -35644,7 +35670,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         true
     }
 
-    /// 試作 `ENOMOTO_MIP_SUBCONT` ([`subcont`]): 次の LP face が同じ問題の根のサブ MIP が、初めて上限に着いたら、LP face が使うはずだった手間
+    /// `ENOMOTO_MIP_SUBCONT` ([`subcont`]): 次の LP face が同じ問題の根のサブ MIP が、初めて上限に着いたら、LP face が使うはずだった手間
     /// (始めからここまでと同じ手間) だけその場で続ける。続けるなら真
     fn subcont_go(&mut self) -> bool {
         let Some((c, (t0, b))) = self.root_submip.as_ref().and_then(|c| c.sc_twice.map(|t| (c, t))) else { return false };
@@ -43626,6 +43652,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         }
         let z = self.objub_z();
+        let clk = super::objub::clock();
         let (t0, k0, m0) = (std::time::Instant::now(), crate::ticks::total(), if self.params.verbose { rss_bytes() } else { None });
         let Some(((f, cols, rows), orig)) = Some(z).filter(|z| z.is_finite()).and_then(|z| super::objub::new_shrink(self.p, &self.dom.global_lo, &self.dom.global_up, z, || rr2_now().unwrap_or(0.0))) else { return false };
         if self.params.verbose {
@@ -43648,6 +43675,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 super::objub::ask_again();
                 return true;
             }
+        }
+        if go {
+            super::objub::worked();
+        } else {
+            super::objub::unuse(clk);
         }
         go
     }
@@ -44176,7 +44208,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         // 試作 `ENOMOTO_MIP_OBJUB` の `a`・`k`: 解の値を目的の列の境界にして渡す (刈りの上限でなく解の値そのもの。暫定解を外さないため)
-        if super::objub::pre_on() && !self.params.submip {
+        if super::objub::pre_on() && !self.params.submip && super::objub::restart_pays(p, &glo, &gup, self.objub_z(), rr2_now().unwrap_or(0.0), self.rr2_restart_cost().0, self.params.verbose) {
             let z = self.objub_z();
             if super::objub::has('p') {
                 let k = super::objub::apply_to_restart(p, &mut glo, &mut gup, z, self.params.verbose);
@@ -44492,9 +44524,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let _oc = if params.submip { super::origchk::Guard::none() } else { super::origchk::push_expand(params.chain_id, &df.base, df.keep()) };
                     let _rowerr = crate::presolve::rowerr::Carried::enter(df.rowerr.take());
                     // 試作 `ENOMOTO_MIP_FINALDROP`: 札がなければここで前処理の固定列もまとめて落ちるので、落とした数は持ち越さない
-                    // 試作 `ENOMOTO_MIP_DROPFIXED_CARRY` の `n`: 落とした数を足して、列の数で決まる線 ([`Self::n_line`]) を落とす前と同じにする
-                    let lost = if super::dropmap::keep_lines() { (params.lost_cols + (q.n - df.q.n), params.lost_nnz + q.nnz.saturating_sub(df.q.nnz)) } else { (0, 0) };
-                    super::solve_problem(&df.q, MipParams { lost_cols: lost.0, lost_nnz: lost.1, ..params }, true)
+                    super::solve_problem(&df.q, MipParams { lost_cols: 0, lost_nnz: 0, ..params }, true)
                 };
                 df.expand(r)
             }
@@ -50652,6 +50682,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if degen_branch_on() && !self.params.submip {
                 eprintln!("MIP: DEGEN_BRANCH (tid {}): node LPs measured {}, mean dual degeneracy {:.4}, weight {:.3e}", self.pool_tid, self.degen_hist.1, self.degen_hist.0 / self.degen_hist.1.max(1) as f64, self.pc.degen_w);
+            }
+            if super::rankdiag::on() && !self.params.submip {
+                let r = self.degen_hist.0 / self.degen_hist.1.max(1) as f64;
+                eprintln!("{}", self.rankdiag.clone().line(self.pool_tid as usize, self.params.restarts as usize, r));
             }
             if env_str!("ENOMOTO_MIP_RELPS").is_some() || env_str!("ENOMOTO_MIP_RELPS_DIAG").is_some() {
                 eprintln!(

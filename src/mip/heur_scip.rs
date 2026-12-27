@@ -539,7 +539,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         }
         let Some((lo, up, nfix, nint)) = self.lp_face_bounds() else { return false };
-        // 試作 `ENOMOTO_MIP_SUBCONT` ([`super::solver::subcont`]): 同じ問題の root reduced cost のサブ MIP が、この分の手間まで使って続けた
+        // `ENOMOTO_MIP_SUBCONT` ([`super::solver::subcont`]): 同じ問題の root reduced cost のサブ MIP が、この分の手間まで使って続けた
         if self.sc_done.take().is_some_and(|(l, u)| l == lo && u == up) {
             if self.params.verbose && self.nodes <= 1 {
                 eprintln!("MIP:   LP face: skipped (SUBCONT: the root reduced cost sub-MIP already spent its effort on the same problem)");
@@ -1268,15 +1268,25 @@ fn vbtie() -> bool {
     env_str!("ENOMOTO_MIP_VBTIE").is_some_and(|v| v != "0" && v != "off")
 }
 
-/// [`vbtie`] の潜り。止めどきは回数でなく手間と見込みで決める:
+thread_local! {
+    /// (求解の始めの手間 [`super::solve_ticks0`], その求解の中で [`vbounds01_on_problem`] が使った手間)
+    static VB01_OWN: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((f64::NAN, 0.0)) };
+    /// (同上, その求解の中で [`vbtie_dives`] が使った手間 (捨てて時計を戻した分も入る))。前処理のかけ直しで何度も呼ばれるとき、予算は呼び出しごとでなく
+    /// 求解の合計で見る (irish-electricity は 3 回の呼び出しのそれぞれで予算を使い切り、合わせて 14 秒を空振りしていた)
+    static VBTIE_USED: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((f64::NAN, 0.0)) };
+}
+
+/// [`vbtie`] の潜り。固定できる列が 1% 以上増えたときだけ解を残し、ほかは解も手間も元に戻す (後の道筋は札を切ったときと同じ)。止めどきは回数でなく手間と見込みで決める:
 /// - n 回独立に引いた後の次の 1 回が新しい最良になる確率は、値の分布によらず 1/(n+1)。得の見込み B に対して B/(n+1) が 1 回の手間 c を越える間続ける
 ///   ことは、これまでの潜りの手間の合計が B より小さい間続けることと同じ。
 /// - B = (求解の始めから VB01 の前までの手間) × (目的の上限で偽にできる文字のうち、今の最良の値ではまだ偽にできない割合)。最良の値がなければ割合は 1、
 ///   目的の損のある文字がなければ 0 (値が良くなっても pseudoobj は何も固定しない)。良い解が出て固定できる文字が増えるほど早く止まる。
 /// - 型は、これまでの手間の合計が一番小さいものを次に回す (型ごとに同じ手間を配る。安い型ほど多く回る)。
 #[allow(clippy::too_many_arguments)]
-fn vbtie_dives(p: &MipProblem, g: &super::clique::CliqueGraph, fb: &[bool], ints: &[usize], dom: &mut Domain, best: &mut Option<(f64, Vec<f64>)>, skip: (bool, bool), time_limit: f64, seed: u64, verbose: bool) {
+fn vbtie_dives(p: &MipProblem, g: &super::clique::CliqueGraph, fb: &[bool], ints: &[usize], dom: &mut Domain, best: &mut Option<(f64, Vec<f64>)>, skip: (bool, bool), spent: f64, time_limit: f64, seed: u64, verbose: bool) {
     let t0 = std::time::Instant::now();
+    // 固定が進まなかったら、解と手間の時計をここに戻す (潜りの後の道筋を、潜りがないときと同じにする)
+    let (entry, best0) = (crate::ticks::snap(), best.clone());
     let nnz: usize = p.rows.iter().map(|r| r.len()).sum();
     // 文字を真にしたときの目的の損 (自分 + 衝突して偽になる列。[`super::vbclq::pseudoobj`] と同じ数え方。同じ列の両側と衝突する分の無限大は見ない)
     let (cost, cconst, _) = super::vbclq::spread_cost(p);
@@ -1294,15 +1304,19 @@ fn vbtie_dives(p: &MipProblem, g: &super::clique::CliqueGraph, fb: &[bool], ints
         return;
     }
     loss.sort_by(f64::total_cmp);
+    // 目的の上限で固定できる列は、固定されていない列のうち多くても `share`。残りの求解のうち潜りで減らせる分もそこまでと見て、予算に掛ける
+    // (掛けないと、固定できる列が 3% しかない neos8 で潜りが 400 回・0.9 秒続いた)
+    let nfree = (0..p.n).filter(|&j| dom.lo[j] < dom.up[j]).count().max(1) as f64;
+    let share = (loss.len() as f64 / nfree).min(1.0);
     let nfix = |best: &Option<(f64, Vec<f64>)>| best.as_ref().map_or(0, |(z, _)| loss.len() - loss.partition_point(|&d| d <= z - p.offset - minobj + 1e-9 * z.abs().max(1.0)));
-    let spent = (crate::ticks::total() - super::solve_ticks0()).max(0.0);
     let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = (0..p.m).map(|i| (p.rows[i].clone(), p.row_lo[i], p.row_up[i])).collect();
     let ck = crate::presolve::ordkey::column_keys(p.n, &rows, &p.cost, &p.col_lo, &p.col_up, &p.is_int);
     drop(rows);
     let variants: Vec<(bool, u8)> = VB01_VARIANTS.into_iter().filter(|&(_, o)| !(o == 1 && skip.0 || o == 2 && skip.1)).collect();
     let mut used_v = vec![0.0f64; variants.len()];
     // 内容の鍵を作る手間 (行列を 3 往復)
-    let mut used = 6.0 * nnz as f64;
+    let solve0 = super::solve_ticks0();
+    let mut used = 6.0 * nnz as f64 + Some(VBTIE_USED.with(|c| c.get())).filter(|u| u.0 == solve0).map_or(0.0, |u| u.1);
     let (z0, f0) = (best.as_ref().map_or(f64::INFINITY, |b| b.0), nfix(best));
     let (mut n, mut nhit) = (0u64, 0u64);
     let w_act = tunable!("ENOMOTO_T_MIP_VBTIE_WACT", 6.0, f64);
@@ -1311,7 +1325,7 @@ fn vbtie_dives(p: &MipProblem, g: &super::clique::CliqueGraph, fb: &[bool], ints
     let w_edge = tunable!("ENOMOTO_T_MIP_VBTIE_WEDGE", 6.0, f64);
     let mut why = "budget";
     loop {
-        let limit = tunable!("ENOMOTO_T_MIP_VBTIE_MULT", 1.0, f64) * spent * (1.0 - nfix(best) as f64 / loss.len() as f64);
+        let limit = tunable!("ENOMOTO_T_MIP_VBTIE_MULT", 1.0, f64) * spent * share * (1.0 - nfix(best) as f64 / loss.len() as f64);
         if used >= limit {
             break;
         }
@@ -1347,12 +1361,20 @@ fn vbtie_dives(p: &MipProblem, g: &super::clique::CliqueGraph, fb: &[bool], ints
         used += c;
         used_v[k] += c;
     }
+    VBTIE_USED.with(|c| c.set((solve0, used)));
+    // 固定できる列が増えない (列の 1% 未満) 解は、上限だけ下がっても後の探索を速くせず、道筋を変えるだけだった
+    // (misc07・drayage-25-23・neos-860300 の並べ替え 9 通りの平均で 1.05〜1.09 倍遅い、README)。解ごと捨てて元の道に戻す
+    let (z1, f1) = (best.as_ref().map_or(f64::INFINITY, |b| b.0), nfix(best));
+    let keep = (f1 - f0.min(f1)) as f64 >= tunable!("ENOMOTO_T_MIP_VBTIE_KEEP", 0.01, f64) * nfree;
+    if !keep {
+        crate::ticks::restore(&entry);
+        *best = best0;
+    }
     if verbose {
         eprintln!(
-            "MIP:   VBTIE: {n} dives, {nhit} improvements, {z0:.10e} -> {:.10e}, fixable literals {f0} -> {} of {}, {used:.3e} ticks (before VB01 {spent:.3e}), stopped by {why} ({:.2}s)",
-            best.as_ref().map_or(f64::INFINITY, |b| b.0),
-            nfix(best),
+            "MIP:   VBTIE: {n} dives, {nhit} improvements, {z0:.10e} -> {z1:.10e}, fixable literals {f0} -> {f1} of {}, {used:.3e} ticks (before VB01 {spent:.3e}, share {share:.3}), stopped by {why}, {} ({:.2}s)",
             loss.len(),
+            if keep { "kept" } else { "dropped" },
             t0.elapsed().as_secs_f64()
         );
     }
@@ -1364,6 +1386,10 @@ fn vbtie_dives(p: &MipProblem, g: &super::clique::CliqueGraph, fb: &[bool], ints
 /// 見つけた最良の実行可能解 (目的値 (最小化形、定数項込み), `p` の列の空間の値) を返す。
 pub(crate) fn vbounds01_on_problem(p: &MipProblem, verbose: bool, time_limit: f64, seed: u64) -> Option<(f64, Vec<f64>)> {
     let t0 = std::time::Instant::now();
+    // [`vbtie_dives`] の予算: ここまでの手間から、同じ求解の前の回の VB01 (と潜り) の手間を除いたもの
+    let (tk0, solve0) = (crate::ticks::total(), super::solve_ticks0());
+    let own0 = VB01_OWN.with(|c| c.get());
+    let own0 = if own0.0 == solve0 { own0.1 } else { 0.0 };
     let binary: Vec<bool> = (0..p.n).map(|j| p.is_int[j] && p.col_lo[j] >= 0.0 && p.col_up[j] <= 1.0).collect();
     // 前処理の期限・止めの合図 ([`super::presolve_stop`]) を、グラフを作る途中・固定の途中・変種の間で見る。止めたらそこまでの解を返す
     // (サブ MIP の時間の上限も前処理の期限までの残りで切る。analysis/hybrid_20261202 35 節)
@@ -1418,8 +1444,9 @@ pub(crate) fn vbounds01_on_problem(p: &MipProblem, verbose: bool, time_limit: f6
         last_hit = vb01_submip(p, lo, up, &mut best, time_limit, None, seed, vb01_label(tight, obj), verbose);
     }
     if vbtie() && !super::presolve_stop() {
-        vbtie_dives(p, &g, &fb, &ints, &mut dom, &mut best, (skip1, skip2), time_limit, seed, verbose);
+        vbtie_dives(p, &g, &fb, &ints, &mut dom, &mut best, (skip1, skip2), (tk0 - solve0 - own0).max(0.0), time_limit, seed, verbose);
     }
+    VB01_OWN.with(|c| c.set((solve0, own0 + (crate::ticks::total() - tk0).max(0.0))));
     if let Some(k) = env_str!("ENOMOTO_MIP_VBTIE_DIAG").and_then(|v| v.parse::<u64>().ok()) {
         vbtie_diag(p, &g, &fb, &ints, k, time_limit, seed);
     }

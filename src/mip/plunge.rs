@@ -7,6 +7,8 @@
 //!   見るだけ、HighsMipSolver.cpp:925-936。analysis/treeinc_20261222/highs_tree.md の 1.1・1.2 節)。1 本の潜りのノード数の上限は HiGHS の
 //!   1 スレッドの `nodeLim` と同じ `ENOMOTO_T_MIP_HGS_DIVE_NODES` (10000、HighsMipSolver.cpp:501-503, 853-855) だけ。
 //!   子の下界が打ち切り値を超えたら潜らない (今のまま)。
+//!   `i` を足すと (`li`)、暫定解がない (打ち切り値が無限の) 間だけ底まで潜り、暫定解が出た後は今までの形に戻す (HEAD5 の依頼 2026-12-27、
+//!   analysis/noinc5_20261227)。
 //! - `t`: `l` の上で、1 本の潜りが終わるたびに {兄弟へ続ける, 待ち行列へ移る} をトンプソン抽出で選ぶ (利用者の発案)。100 は使わない。
 //!   選ぶのは、今の兄弟の戻りと同じ条件 (下界が打ち切り値未満) を満たす兄弟があるときだけ (なければ待ち行列へ。選んだ回に数えない)。
 //! - `r`: `t` と同じ場面で、学ばずに半々で選ぶ (学習の効き目を分ける対照)。
@@ -43,12 +45,12 @@
 
 use super::hybrid::ArmStats;
 
-/// `ENOMOTO_MIP_PLUNGEDEEP` の型 (`l` だけ) と、`f` (成果を割合の形に) があるか。なければ `None`
+/// `ENOMOTO_MIP_PLUNGEDEEP` の型 (`l`、または `li` を表す `i`) と、`f` (成果を割合の形に) があるか。なければ `None`
 pub(crate) fn mode() -> Option<(char, bool)> {
     static V: std::sync::OnceLock<Option<(char, bool)>> = std::sync::OnceLock::new();
     *V.get_or_init(|| {
         let v = env_str!("ENOMOTO_MIP_PLUNGEDEEP")?.to_ascii_lowercase();
-        v.contains('l').then(|| ('l', v.contains('f')))
+        v.contains('l').then(|| (if v.contains('i') { 'i' } else { 'l' }, v.contains('f')))
     })
 }
 
@@ -106,7 +108,7 @@ const DB: usize = 16;
 const DW: usize = 8;
 
 pub(crate) struct Plunge {
-    /// `l`、数えるだけなら `'-'`
+    /// `l`、`i` (`li`: 暫定解がない間だけ `l`)、数えるだけなら `'-'`
     pub mode: char,
     /// 成果を割合の形にする (`f`)
     frac: bool,
@@ -179,8 +181,8 @@ impl Plunge {
     }
 
     /// 動きを変える型か (`'-'` は数えるだけ)
-    pub(crate) fn active(&self) -> bool {
-        self.mode != '-'
+    pub(crate) fn active(&self, no_incumbent: bool) -> bool {
+        self.mode == 'l' || (self.mode == 'i' && no_incumbent)
     }
 
     /// 1 回の潜りが終わった: 成果を記す。`held(id, gen)` は積んだ子がまだ待ち行列にあるか。`inf`・`obj` は実行不能・目的の上限で閉じた葉の数え

@@ -1252,6 +1252,10 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
     let _wall = WallNote(std::time::Instant::now());
     let mut dom = Domain::new(prob);
     dom.dbg_sol = crate::presolve::debug_witness_point(prob.n).map(std::sync::Arc::new);
+    if let Some(x) = &dom.dbg_sol {
+        // 線形の学習の確かめ (`ENOMOTO_MIP_LINLEARN_CHECK`) にも渡す
+        super::linlearn::set_check_sol(x);
+    }
     if !dom.propagate(prob) {
         // 前処理の境界だけで矛盾 (前処理が自分で見つける): 何もしない
         ST.with(|s| *s.borrow_mut() = stx);
@@ -2770,7 +2774,15 @@ impl Drop for Summary {
 thread_local! {
     /// [`lcg_probe`] の使い回し (`PREMARG` の `r`): 前の回が成果 0 なら、その回に渡した
     /// 列の状態 (n, 整数の印, 下限, 上限) と結果。成果があれば消す。求解の始めに消す ([`reset_probe_last`])
-    static PRB_LAST: std::cell::RefCell<Option<(usize, Vec<bool>, Vec<f64>, Vec<f64>, ProbeOut)>> = const { std::cell::RefCell::new(None) };
+    static PRB_LAST: std::cell::RefCell<Option<PrbLast>> = const { std::cell::RefCell::new(None) };
+}
+
+/// [`PRB_LAST`] の中身
+pub(crate) type PrbLast = (usize, Vec<bool>, Vec<f64>, Vec<f64>, ProbeOut);
+
+/// [`PRB_LAST`] を `v` に置き換え、前の中身を返す ([`super::EstimateGuard`])
+pub(crate) fn prb_last_swap(v: Option<PrbLast>) -> Option<PrbLast> {
+    PRB_LAST.with(|c| std::mem::replace(&mut *c.borrow_mut(), v))
 }
 
 /// [`PRB_LAST`] を消す (主の求解の始め)
@@ -2946,7 +2958,7 @@ fn prbpar_pass(pa: &MipProblem, dom: &Domain, phase: &[f64], eng: &mut Engine, c
     let ctx = super::PresolveStopCtx::capture();
     let tp = std::time::Instant::now();
     // 写しは各スレッドの中で作る (組の多い問題では含意の表の作り直しが重い)。返すのは (調べた列, 結果, 使った手間, 足した組, 上限の状態)
-    type Res = (usize, ProbeOut, f64, usize, Option<(usize, f64, bool, bool)>, f64);
+    type Res = (usize, ProbeOut, f64, usize, Option<(usize, f64, bool, bool)>, f64, Option<super::prbord::HCap>);
     let res: Vec<Res> = {
         let eng_r: &Engine = eng;
         std::thread::scope(|s| {
@@ -2971,12 +2983,13 @@ fn prbpar_pass(pa: &MipProblem, dom: &Domain, phase: &[f64], eng: &mut Engine, c
                                 c.contingent = pc.contingent;
                                 c.gained = pc.gained;
                                 c.stopped = pc.stopped;
+                                c.hcap = eng_r.probe_cap.as_ref().and_then(|c| c.hcap.as_ref()).map(|h| h.split(kp));
                                 e.probe_cap = Some(c);
                                 let mut o = ProbeOut::default();
                                 let k = e.probe_sweep(pa, None, bl, f64::INFINITY, &mut o);
                                 let (pw, ne) = e.probe_cap_used();
                                 let st = e.probe_cap.as_ref().map(|c| (c.probed, c.contingent, c.gained, c.stopped));
-                                (k, o, pw, ne, st, crate::ticks::total_quiet() - tk0)
+                                (k, o, pw, ne, st, crate::ticks::total_quiet() - tk0, e.probe_cap.as_mut().and_then(|c| c.hcap.take()))
                             })
                         }))
                         .expect("PRBPAR: スレッドを作れない")
@@ -2993,8 +3006,11 @@ fn prbpar_pass(pa: &MipProblem, dom: &Domain, phase: &[f64], eng: &mut Engine, c
     }
     let mut k = 0usize;
     let (mut units, mut cont, mut edges) = (Vec::new(), Vec::new(), Vec::new());
-    for (b, (kb, o, pw, ne, st, _)) in res.into_iter().enumerate() {
+    for (b, (kb, o, pw, ne, st, _, hc)) in res.into_iter().enumerate() {
         k += kb;
+        if let (Some(h), Some(o)) = (eng.probe_cap.as_mut().and_then(|c| c.hcap.as_mut()), hc) {
+            h.absorb(&o);
+        }
         if let Some((probed, contingent, gained, stopped)) = st {
             caps[b] = ParCap { probed, contingent, gained, stopped, pw: caps[b].pw + pw, edges: caps[b].edges + ne };
         }
@@ -3084,6 +3100,14 @@ pub(crate) fn lcg_probe(p0: &MipProblem, verbose: bool, tag: &str) -> LcgProbe {
     if super::prbord::on() {
         super::prbord::order(p0, &mut cols);
     }
+    // 診断 `ENOMOTO_MIP_DEBUG_PRBNBR` ([`super::prbord::order_changed`]): 前の回の後に変わった所を先に見る
+    super::prbord::order_changed(p0, &mut cols, verbose, tag);
+    // `h` (HiGHS の順): `u` なら列挙の後に並べる (下の巡)
+    let h_resort = super::prbord::has('h') && super::prbord::has('u');
+    let mut h_memo = super::prbord::HMemo::default();
+    if super::prbord::has('h') && root_ok && !h_resort {
+        super::prbord::order_h(p0, &dom.lo, &dom.up, &p0.conflict_edges, &mut h_memo, &mut cols);
+    }
     let mut out = ProbeOut::default();
     let mut passes = 0u32;
     let mut cut = false;
@@ -3136,14 +3160,23 @@ pub(crate) fn lcg_probe(p0: &MipProblem, verbose: bool, tag: &str) -> LcgProbe {
             if super::lcg::prbclq_per_edge() {
                 c.pre_eff = other_eff(p0);
             }
+            c.hcap = super::prbord::HCap::new(p0);
             eng.probe_cap = Some(c);
         }
+        // `h` の `u`: 列挙を先に回してから (空の列で呼ぶと列挙だけ)、見つけた組・固定も入れて含意の数を数え直し、`rest` を並べ直す
+        let resort = |eng: &mut Engine, rest: &mut Vec<usize>, memo: &mut super::prbord::HMemo| {
+            if let Some((lo, up, ed)) = eng.probe_view() {
+                rest.retain(|&j| lo[j] == 0.0 && up[j] == 1.0);
+                super::prbord::order_h(p0, lo, up, ed, memo, rest);
+            }
+        };
         let mut seen: HashSet<(usize, bool, u64)> = HashSet::default();
         let mut seen_eq: HashSet<(usize, usize, bool)> = HashSet::default();
         let mut seen_c: HashSet<(usize, u64, u64)> = HashSet::default();
         // 試作 `ENOMOTO_MIP_PRBPAR`: 写しの塊ごとの上限の数え (巡をまたいで続ける) と、どれかが上限で止まったか
         let mut par_caps: Vec<ParCap> = Vec::new();
         let mut par_stopped = false;
+        let mut n_resort = 0usize;
         let mut implied_best = std::collections::BTreeMap::new();
         // 試作 `ENOMOTO_MIP_OUTCOME_PRE` の `probe` ([`super::outcome_pre`]): 巡ごとの重ならない衝突・同値・締めと手間
         let mut op_yield = super::outcome_pre::on(super::outcome_pre::Op::Probe).then(super::outcome_pre::Yield::default);
@@ -3166,13 +3199,45 @@ pub(crate) fn lcg_probe(p0: &MipProblem, verbose: bool, tag: &str) -> LcgProbe {
                 if eng.probe_enum {
                     eng.probe_sweep(pa, None, &[], f64::INFINITY, &mut out);
                 }
+                let mut sorted: Vec<usize> = Vec::new();
+                if h_resort && !out.infeasible {
+                    sorted.clone_from(&cols);
+                    resort(&mut eng, &mut sorted, &mut h_memo);
+                }
                 if !out.infeasible {
-                    k += prbpar_pass(pa, &dom, &phase, &mut eng, &cols, par_k, &mut par_caps, p0.nnz, &mut out, verbose, tag);
+                    k += prbpar_pass(pa, &dom, &phase, &mut eng, if h_resort { &sorted } else { &cols }, par_k, &mut par_caps, p0.nnz, &mut out, verbose, tag);
                 }
                 if out.infeasible || super::presolve_stop() {
                     cut = !out.infeasible;
                 }
                 par_stopped = par_caps.iter().any(|c| c.stopped);
+            } else if h_resort {
+                eng.probe_sweep(pa, None, &[], f64::INFINITY, &mut out);
+                let mut rest = cols.clone();
+                resort(&mut eng, &mut rest, &mut h_memo);
+                let mut at = 0usize;
+                while at < rest.len() && !out.infeasible {
+                    let ch = &rest[at..(at + 256).min(rest.len())];
+                    let l = ch.len();
+                    let probed0 = eng.probe_cap.as_ref().and_then(|c| c.hcap.as_ref()).map_or(0, |h| h.tail().len());
+                    k += eng.probe_sweep(pa, None, ch, f64::INFINITY, &mut out);
+                    if out.infeasible || super::presolve_stop() {
+                        cut = !out.infeasible;
+                        break;
+                    }
+                    let Some(c) = eng.probe_cap.as_mut() else { at += l; continue };
+                    if c.stopped {
+                        break;
+                    }
+                    let Some(h) = c.hcap.as_mut().filter(|h| h.want_resort) else { at += l; continue };
+                    // この塊で調べた列を除いた残りを並べ直す
+                    let did: HashSet<usize> = h.tail()[probed0..].iter().map(|&j| j as usize).collect();
+                    h.restart();
+                    rest = rest[at..].iter().copied().filter(|j| !did.contains(j)).collect();
+                    at = 0;
+                    n_resort += 1;
+                    resort(&mut eng, &mut rest, &mut h_memo);
+                }
             } else {
             for ch in cols.chunks(256) {
                 k += eng.probe_sweep(pa, None, ch, f64::INFINITY, &mut out);
@@ -3187,6 +3252,15 @@ pub(crate) fn lcg_probe(p0: &MipProblem, verbose: bool, tag: &str) -> LcgProbe {
                 eng.probe_sweep(pa, None, &[], f64::INFINITY, &mut out);
             }
             passes += 1;
+            if let Some(h) = eng.probe_cap.as_mut().and_then(|c| c.hcap.as_mut()) {
+                h.commit();
+                if verbose {
+                    eprintln!("MIP: {tag}: PRBORD h: probed {} so far, {n_resort} re-sorts, stop {:?}", h.probed, h.why);
+                }
+                if h.why.is_none() {
+                    h.restart();
+                }
+            }
             // 試作 `ENOMOTO_MIP_IMPLKEEP` の `p`: この巡までに見つけた片側の含意を、次の巡の伝播に使う
             if implkeep('p') && !out.infeasible && !cut {
                 let k = eng.learn_implied(pa, &out.implied, &mut implied_best);
