@@ -7471,6 +7471,15 @@ impl StageEff {
     }
 }
 
+/// 試作 `ENOMOTO_MIP_HEURBUD` (既定は切、analysis/heurbudget_20261227): 1 スレッドで、根の解探しの 1 本の上限 ([`Solver::rootcap_left`]、手間) を、
+/// 掛かっていなかった解探しにも掛ける。`s`: サブ MIP を解くもの (RENS・RINS・根の被約費用・LP face・locks)、`l`: そのほか (丸めなど)。
+/// 既定では Feasibility Pump・ダイビング・局所探索にしか掛かっておらず、サブ MIP の時間の上限は `ENOMOTO_MIP_TICKS` の `u` の手間の期限
+/// に置き換わって効いていなかった
+pub(crate) fn heurbud(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_HEURBUD").map_or(String::new(), |v| v.to_string())).contains(c)
+}
+
 pub(crate) fn rootcap(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     // 未設定は `k` (2026-11-21 採用、analysis/biglp_20261121 7 節)。`=0`・`off` で切る
@@ -22004,8 +22013,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             let hb_t0 = crate::ticks::total_quiet();
                             let hb_out = super::heurbal::Outside::enter(super::heurbal::Kind::Heur, self.heurbal_left());
                             let hb = self.heurbal_left().map(crate::ticks::push_budget);
+                            let hbud = if self.rootcap_tk.is_some() && heurbud(if matches!($name, "RENS" | "RINS" | "RENS (LP before cuts)" | "root reduced cost" | "LP face" | "locks") { 's' } else { 'l' }) {
+                                self.rootcap_left().map(|l| crate::ticks::push_soft(l.max(tunable!("ENOMOTO_T_MIP_ROOTCAP_EACH_MIN", 1.0, f64)).min(1e6) * 1e9))
+                            } else {
+                                None
+                            };
                             let tk = super::tkscan::span($name);
                             let found = $e;
+                            if let Some(b) = hbud {
+                                if self.params.verbose && crate::ticks::over() {
+                                    eprintln!("MIP: root heuristic {}: stopped at its budget (HEURBUD)", $name);
+                                }
+                                crate::ticks::pop_soft(b);
+                            }
                             drop(tk);
                             // 診断 (道筋は変えない、analysis/heurbudget_20261227): 1 本の予算 (`rootcap_left`。掛けているかどうかに関わらず)・1 本の上限・手間・CPU 秒・秒
                             if let Some((l, each, k0, c0, w0)) = rh_bud {
