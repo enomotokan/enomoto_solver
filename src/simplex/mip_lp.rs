@@ -1593,7 +1593,7 @@ impl TwoStageLp {
                 (Arc::new(a), Arc::new(c))
             }
         };
-        (StdForm { n_total, n_rows: m, c, rows: rows_m, cols: cols_m, b, lb: slb, ub: sub, b_tol }, sigma)
+        (StdForm { n_total, n_rows: m, c, rows: rows_m, cols: cols_m, b, lb: slb, ub: sub, b_tol, tags: None }, sigma)
     }
 
     fn rebuild(&mut self) {
@@ -1608,7 +1608,7 @@ impl TwoStageLp {
         }
         self.lu_cache = None;
         let (std, sigma) = Self::build_std(self.n, &self.rows, &self.row_lo, &self.row_up, &self.cost, &self.lo, &self.up, &self.shift, None);
-        self.std = std;
+        self.std = StdForm { tags: self.std.tags.take(), ..std };
         self.sigma = sigma;
         self.price_key = new_price_key();
         self.lu = None;
@@ -2729,6 +2729,11 @@ impl TwoStageLp {
         self.lost = (cols, nnz);
     }
 
+    /// 費用の揺らしを引く列の番号 ([`super::ColTags`]) を置く
+    pub(crate) fn set_col_tags(&mut self, t: super::ColTags) {
+        self.std.tags = t;
+    }
+
     /// LP を解く。基底がなく (warm start できない)、このスレッドの [`set_cold_race_threads`] が 2 以上なら、
     /// 二段解法と内点法 + クロスオーバーで同時に解く ([`Self::solve_race`])。それ以外は二段解法だけ ([`Self::solve_once`])。
     pub fn solve(&mut self, lim: &SolveLimits) -> LpStatus {
@@ -3346,7 +3351,9 @@ impl TwoStageLp {
     /// 費用 `× cs_j`。[`Self::attach_tw`]・[`Self::ipm_scale`]・[`Self::solve_scaled`] の共通部分 (analysis/unify_20261126 の 1 節の 11)
     fn scaled_copy(&self, rs: &[f64], cs: &[f64]) -> TwoStageLp {
         // 出発の基底は列の番号なので尺度によらない
-        TwoStageLp { start_basis: self.start_basis.clone(), start_after: self.start_after, ..scaled_copy_of(&self.lo, &self.up, &self.cost, &self.rows, &self.row_lo, &self.row_up, rs, cs, self.share.as_deref()) }
+        let mut t = TwoStageLp { start_basis: self.start_basis.clone(), start_after: self.start_after, ..scaled_copy_of(&self.lo, &self.up, &self.cost, &self.rows, &self.row_lo, &self.row_up, rs, cs, self.share.as_deref()) };
+        t.std.tags = self.std.tags.clone();
+        t
     }
 
     /// 試作 `ENOMOTO_XO_MIP_SCALE` の写し ([`IpmScale`])。環境変数がなければ `None`。
@@ -4083,7 +4090,7 @@ impl TwoStageLp {
         let (tx, rx) = std::sync::mpsc::channel::<(Option<(Vec<usize>, Vec<f64>, u64, u64)>, [u64; crate::ticks::NK], LpStatus)>();
         {
             let (lo, up, cost, rows, row_lo, row_up) = (self.lo.clone(), self.up.clone(), self.cost.clone(), self.rows.clone(), self.row_lo.clone(), self.row_up.clone());
-            let (start, start_after) = (self.start_basis.clone(), self.start_after);
+            let (start, start_after, tags) = (self.start_basis.clone(), self.start_after, self.std.tags.clone());
             // 側 0 も `ENOMOTO_MIP_ROOTLP_SCALE` の尺度で解くことがある (supportcase42: そちらは 54617 反復、係数が全部 1 の写しは 24881 反復)。
             // 写しと同じ道なのは、側 0 が元の係数のまま解くときだけ
             let same = g5seq_same_on() && self.solve_once_unscaled();
@@ -4123,6 +4130,7 @@ impl TwoStageLp {
                         let _sbg = SafebdScope::enter(sbk.clone());
                         let mut sc = scaled_copy_of(&lo, &up, &cost, &rows, &row_lo, &row_up, &rs, &cs, None);
                         sc.start_basis = start;
+                        sc.std.tags = tags;
                         sc.start_after = start_after;
                         drop((lo, up, cost, rows, row_lo, row_up));
                         let run_sc = || {

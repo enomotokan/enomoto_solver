@@ -6260,6 +6260,11 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             install_resume_hook(p, params, Some(ps.clone()));
             let _mem3 = Mem3Level::push(p, &params, Some(ps.clone()));
             // 試作 `ENOMOTO_MIP_FINALDROP` ([`finaldrop`]): 固定された列を取り除いた問題 (解く直前の 1 か所)
+            // 再スタートの前に落としていれば、落とす前の番号の表を引き継ぐ (前処理は列の番号を保つ)
+            if prob.col_tags.is_none() && prob.n == p.n {
+                prob.col_tags = p.col_tags.clone();
+                prob.lost_int = p.lost_int;
+            }
             let fin = if comp_r.is_none() && early.is_none() && _sumcut.is_none() { finaldrop::prepare(&prob, &params, &ps.1.d) } else { None };
             if fin.is_some() && outer_level && hnf_subst_map.is_empty() {
                 solver::set_thread_scale(fin.as_ref().map(|f| f.d().to_vec()));
