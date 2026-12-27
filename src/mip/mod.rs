@@ -6133,6 +6133,12 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             let prob = if dds.is_some_and(|m| !m.contains('a')) { solver::depdrop_struct(prob, &params) } else { prob };
             // `ENOMOTO_MIP_ROWDOM` (2026-12-03 から既定、analysis/rowdom_20261201): 構造の検出の後・対称性の検出の前に、ほかの行の側と列の境界から出る
             // 不等式の側を外す ([`rowdom`])。サブ MIP では使わない
+            // 試作 `ENOMOTO_MIP_ROWDOM_PRE=e`: 残っている行と集合分割の行の和から出る集合詰めの行を消す ([`drop_implied_cliques`])
+            let prob = match env_str!("ENOMOTO_MIP_ROWDOM_PRE") {
+                Some("e") if !early_sol && !params.submip => drop_implied_cliques(prob, false),
+                Some("en") if !early_sol && !params.submip => drop_implied_cliques(prob, true),
+                _ => prob,
+            };
             let prob = match rowdom_mode() {
                 Some(m) if !early_sol && !params.submip => rowdom(prob, m, params.verbose),
                 _ => prob,
@@ -6254,6 +6260,11 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             install_resume_hook(p, params, Some(ps.clone()));
             let _mem3 = Mem3Level::push(p, &params, Some(ps.clone()));
             // 試作 `ENOMOTO_MIP_FINALDROP` ([`finaldrop`]): 固定された列を取り除いた問題 (解く直前の 1 か所)
+            // 再スタートの前に落としていれば、落とす前の番号の表を引き継ぐ (前処理は列の番号を保つ)
+            if prob.col_tags.is_none() && prob.n == p.n {
+                prob.col_tags = p.col_tags.clone();
+                prob.lost_int = p.lost_int;
+            }
             let fin = if comp_r.is_none() && early.is_none() && _sumcut.is_none() { finaldrop::prepare(&prob, &params, &ps.1.d) } else { None };
             if fin.is_some() && outer_level && hnf_subst_map.is_empty() {
                 solver::set_thread_scale(fin.as_ref().map(|f| f.d().to_vec()));
@@ -7566,6 +7577,153 @@ fn drop_covered_cliques(prob: &mut MipProblem, count_only: bool) {
     if nd > 0 && !count_only {
         *prob = solver::drop_rows(prob.clone(), &drop, false);
     }
+}
+
+/// 試作 `ENOMOTO_MIP_ROWDOM_PRE=e` (analysis/bab6iter_20261226 の 11 節): `c` と違い PROPROW の書き換えの前では消さず、クリークの拡張の後 (構造の検出の後・
+/// ROWDOM の直前) に、残っている行だけから必ず出る集合詰めの行を消す。PROPROW は長い行に等式を足して短くするので、書き換えた行に、負の係数がいちばん多く
+/// 減る等式 (係数が全部 ±1 の 2 値の等式。集合分割・流れの釣り合い) を負の係数がなくなるまで足し戻し、できた和 (正の係数だけ、右辺 1) に含まれる行を消す。
+/// 足し戻した和は LP の行の和なので、整数の解だけでなく根の LP の値も変わらない。含む側に使う行は、その時点で残っている行だけ。
+/// 等式と網の行 ([`MipProblem::mcf_pre`]) は消さない。`en` (`count_only`) は数えるだけ
+fn drop_implied_cliques(p: MipProblem, count_only: bool) -> MipProblem {
+    if presolve_stop() {
+        return p;
+    }
+    let t0 = std::time::Instant::now();
+    let bin = |j: usize| p.is_int[j] && p.col_lo[j] == 0.0 && p.col_up[j] == 1.0;
+    let mut keep = vec![false; p.m];
+    if let Some(pre) = p.mcf_pre() {
+        for r in pre.nets.iter().flat_map(|g| g.rows_used()) {
+            if r < p.m {
+                keep[r] = true;
+            }
+        }
+    }
+    let mut work = 0u64;
+    // 係数が全部 ±1 倍の 2 値の行を、(列, ±1) と右辺 (<= の向き) に直す。`small` = 消す候補 (集合詰めの行) の文字 (列 × 2 + 負なら 1)
+    let mut unit: Vec<Option<(Vec<(u32, i32)>, i64, bool)>> = Vec::with_capacity(p.m);
+    let mut small: Vec<Vec<u32>> = vec![Vec::new(); p.m];
+    let mut eq_of: crate::fixhash::HashMap<u32, Vec<u32>> = crate::fixhash::HashMap::default();
+    let mut by_lit: crate::fixhash::HashMap<u32, Vec<u32>> = crate::fixhash::HashMap::default();
+    let lits = |v: &[(u32, i32)]| -> Vec<u32> { v.iter().map(|e| 2 * e.0 + (e.1 < 0) as u32).collect() };
+    for i in 0..p.m {
+        let (l, u, row) = (p.row_lo[i], p.row_up[i], &p.rows[i]);
+        work += row.len() as u64;
+        unit.push(None);
+        let eq = l == u;
+        if row.len() < 2 || !(eq || l.is_finite() != u.is_finite()) {
+            continue;
+        }
+        let a0 = row[0].1.abs();
+        if a0 == 0.0 || !row.iter().all(|e| e.1.abs() == a0 && bin(e.0)) {
+            continue;
+        }
+        let sg = if u.is_finite() { 1.0 } else { -1.0 };
+        let b = (if sg > 0.0 { u } else { -l }) / a0;
+        if b.fract() != 0.0 || b.abs() > row.len() as f64 {
+            continue;
+        }
+        let v: Vec<(u32, i32)> = row.iter().map(|e| (e.0 as u32, if sg * e.1 > 0.0 { 1 } else { -1 })).collect();
+        if eq {
+            for e in &v {
+                eq_of.entry(e.0).or_default().push(i as u32);
+            }
+        } else if b as i64 + v.iter().filter(|e| e.1 < 0).count() as i64 == 1 && !keep[i] {
+            small[i] = lits(&v);
+            for &x in &small[i] {
+                by_lit.entry(x).or_default().push(i as u32);
+            }
+        }
+        unit[i] = Some((v, b as i64, eq));
+    }
+    // 消した行は含む側に使わないので、どの順に見ても、消した行は最後に残った行から出る
+    let mut drop = vec![false; p.m];
+    let mut hit: Vec<u32> = vec![0; p.m];
+    let mut coef: Vec<i32> = vec![0; p.n];
+    let (mut n_plain, mut n_back) = (0usize, 0usize);
+    let mut stopped = false;
+    for k in 0..p.m {
+        if k % 64 == 0 && presolve_stop() {
+            stopped = true;
+            break;
+        }
+        let Some((v, b, eq)) = &unit[k] else { continue };
+        if drop[k] {
+            continue;
+        }
+        // 等式は <= と >= の両方の向きを見る
+        for sg in if *eq { &[1, -1][..] } else { &[1][..] } {
+            let mut cur: Vec<u32> = v.iter().map(|e| e.0).collect();
+            let mut b = *b * *sg as i64;
+            for e in v {
+                coef[e.0 as usize] = e.1 * sg;
+            }
+            let mut back = false;
+            loop {
+                cur.retain(|&j| coef[j as usize] != 0);
+                let neg: Vec<u32> = cur.iter().copied().filter(|&j| coef[j as usize] < 0).collect();
+                let deep = neg.iter().any(|&j| coef[j as usize] < -1);
+                if !deep && b + neg.len() as i64 == 1 && cur.len() >= 2 {
+                    let mut touched: Vec<u32> = Vec::new();
+                    for &j in &cur {
+                        for &i in by_lit.get(&(2 * j + (coef[j as usize] < 0) as u32)).map_or(&[][..], |v| &v[..]) {
+                            work += 1;
+                            if hit[i as usize] == 0 {
+                                touched.push(i);
+                            }
+                            hit[i as usize] += 1;
+                        }
+                    }
+                    for i in touched {
+                        let i = i as usize;
+                        if hit[i] as usize == small[i].len() && i != k && !drop[i] {
+                            drop[i] = true;
+                            if back { n_back += 1 } else { n_plain += 1 }
+                        }
+                        hit[i] = 0;
+                    }
+                }
+                if neg.is_empty() || *eq {
+                    break;
+                }
+                // 負の係数の和がいちばん減る等式と向き (同じなら先に見た方)。減らなければ終わる (毎回 1 以上減るので必ず止まる)
+                let mut best: Option<(i32, u32, i32)> = None;
+                for &j in &neg {
+                    for &e in eq_of.get(&j).map_or(&[][..], |v| &v[..]) {
+                        let w = &unit[e as usize].as_ref().unwrap().0;
+                        let s = w.iter().find(|t| t.0 == j).unwrap().1;
+                        let gain: i32 = w.iter().map(|t| coef[t.0 as usize].min(0).abs() - (coef[t.0 as usize] + s * t.1).min(0).abs()).sum();
+                        work += w.len() as u64;
+                        if gain > best.map_or(0, |b| b.0) {
+                            best = Some((gain, e, s));
+                        }
+                    }
+                }
+                let Some((_, e, s)) = best else { break };
+                let (w, r, _) = unit[e as usize].as_ref().unwrap();
+                for t in w {
+                    if coef[t.0 as usize] == 0 {
+                        cur.push(t.0);
+                    }
+                    coef[t.0 as usize] += s * t.1;
+                }
+                b += s as i64 * r;
+                back = true;
+            }
+            for &j in &cur {
+                coef[j as usize] = 0;
+            }
+        }
+    }
+    let nd = n_plain + n_back;
+    let nz: usize = (0..p.m).filter(|&i| drop[i]).map(|i| p.rows[i].len()).sum();
+    if nd > 0 && !count_only {
+        crate::ticks::pre_add(crate::ticks::PX_CLQEXT, work);
+    }
+    diag_log!("MIP: ROWDOM_PRE e: dropped {nd} implied clique rows of {} ({nz} nonzeros; {n_plain} by one row, {n_back} by a row plus equality rows{}, {:.3}s, work {work})", p.m, if stopped { ", stopped by the presolve stop" } else { "" }, t0.elapsed().as_secs_f64());
+    if nd == 0 || count_only {
+        return p;
+    }
+    solver::drop_rows(p, &drop, false)
 }
 
 /// 試作 `ENOMOTO_MIP_MCFCARRY` ([`mcf::carry_nets`]): 写した根の網の行を `p` の行に突き合わせる。行を最初の係数で割って並べた形が同じ
@@ -13585,7 +13743,7 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
             // 長い行を短くするので、後ろの段 (クリークの拡張・ROWDOM) では支配が見えなくなり、残った行の拡張で根の LP の反復が増える (bab6 で 2.5 倍)
             // `1` = ROWDOM をそのまま (bab6 では得の上限の判定で止まる)、`c` = ほかのクリーク行に含まれるクリーク行だけ ([`drop_covered_cliques`])
             match env_str!("ENOMOTO_MIP_ROWDOM_PRE") {
-                None | Some("0") | Some("off") => {}
+                None | Some("0") | Some("off") | Some("e") | Some("en") => {}
                 Some("c") => drop_covered_cliques(prob, false),
                 Some("cn") => drop_covered_cliques(prob, true),
                 Some(_) => *prob = rowdom(prob.clone(), "1", verbose),
