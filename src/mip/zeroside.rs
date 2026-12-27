@@ -331,6 +331,13 @@ pub(crate) fn child_on() -> bool {
     CHILD_ON.with(|c| c.get())
 }
 
+/// 子のスレッドで、本体の止めの合図が来ているか (番は待たない)。子が合図を見ない段 (前処理の後の準備・根の FJ・根の LP の合間の LCG) が、本体を期限の後も
+/// 待たせていた (supportcase22 1T 60 秒で +5.7〜9.1 秒、analysis/heurbudget_20261227 の 6 節)。合図は本体が期限に着いたか暫定解を得た後にだけ来る
+#[inline]
+pub(crate) fn stopped() -> bool {
+    child_on() && CHILD.with(|c| c.borrow().as_ref().is_some_and(|s| s.stop.load(Ordering::Relaxed)))
+}
+
 /// 子: 許された手間に着いていたら、次の番まで止まって待つ。止めの合図なら真
 #[cold]
 pub(crate) fn pause() -> bool {

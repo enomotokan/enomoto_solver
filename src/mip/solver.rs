@@ -9169,6 +9169,10 @@ pub fn solve(p: &MipProblem, params: MipParams) -> MipResult {
         let objective = start.as_ref().map(|x| p.objective(x));
         return MipResult { status: MipStatus::TimeLimit, x: start, objective, best_bound: f64::NEG_INFINITY, nodes: 0, lp_iterations: 0 };
     }
+    // `ENOMOTO_MIP_ZEROSIDE` の子: 前処理の間に本体が止めの合図を出していれば、LP・根の準備を作らずに終わる (解は使われない)
+    if !params.submip && super::zeroside::stopped() {
+        return MipResult { status: MipStatus::TimeLimit, x: None, objective: None, best_bound: f64::NEG_INFINITY, nodes: 0, lp_iterations: 0 };
+    }
     // 試作 `ENOMOTO_MIP_DEPDROP`: 従属な等式を消した写しを解く (列は同じ)
     let q = depdrop(p, &params);
     let p = q.as_ref().unwrap_or(p);
@@ -31427,7 +31431,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let clk = move || if det_k { (crate::ticks::total() - ticks0) * 1e-9 } else { start.elapsed().as_secs_f64() };
         let hook = Box::new(move || {
             let mut g = st2.borrow_mut();
-            if g.closed {
+            // `ENOMOTO_MIP_ZEROSIDE` の子: 止めの合図の後は回さない (根の LP の間は合図の旗が置き換わっていて [`crate::cancel::halted`] では見えない)
+            if g.closed || super::zeroside::stopped() {
                 return;
             }
             if pre_rule {
