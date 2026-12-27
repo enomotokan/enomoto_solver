@@ -1,4 +1,4 @@
-//! 試作 `ENOMOTO_MIP_DWBOUND` (既定では使わない、analysis/dwagg_20261225、利用者の承認 2026-12-26、HEAD5 の依頼):
+//! 列生成 (Dantzig–Wolfe) の下界。既定で使う (形は `1hcen`)。`ENOMOTO_MIP_DWBOUND=0` で切る (analysis/dwagg_20261225)。
 //! 同じ形のブロックが並ぶ問題の、列生成 (Dantzig–Wolfe) の下界。根が閉じず木に入るときに 1 度だけブロックを探し、あれば木と時分けで進める。
 //!
 //! - 検出 ([`detect`]): 行を型 (係数・右辺・列の種類) に分け、いくつかの型をつなぐ行とみなして除いたときの連結成分をブロックとする。型の組を全部試し、
@@ -34,7 +34,8 @@ const INF: f64 = f64::INFINITY;
 fn letters() -> &'static str {
     static V: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
     V.get_or_init(|| match env_str!("ENOMOTO_MIP_DWBOUND") {
-        None | Some("" | "0" | "off") => "",
+        None => "1hcen",
+        Some("" | "0" | "off") => "",
         Some(v) => v,
     })
 }
