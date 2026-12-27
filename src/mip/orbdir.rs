@@ -91,14 +91,14 @@ fn close(p: &MipProblem, dom: &mut Domain, o: &Orbitope) -> bool {
 
 /// 静的にするオービトープ `o` (行は全部パッキング) の行の順。`dom` は、ほかのオービトープの固定だけが入った定義域で、選んだ順の固定を足して返す。
 /// 手間 (走査した行の長さ) が `cap` を越えたら、残りは同点の崩し方の順
-fn order(p: &MipProblem, dom: &mut Domain, o: &Orbitope, color: &[u64], cap: u64) -> Vec<usize> {
+fn order(p: &MipProblem, dom: &mut Domain, o: &Orbitope, color: &[u64], greedy: bool, cap: u64) -> Vec<usize> {
     let (r, s) = (o.vars.len(), o.vars[0].len());
     let mut left: Vec<usize> = (0..r).collect();
     left.sort_by(|&a, &b| {
         let (x, y) = (o.vars[a][0], o.vars[b][0]);
         p.cols[y].len().cmp(&p.cols[x].len()).then(p.cost[y].abs().total_cmp(&p.cost[x].abs())).then(color[x].cmp(&color[y]))
     });
-    if !has('g') {
+    if !greedy {
         return left;
     }
     let mut ord: Vec<usize> = Vec::with_capacity(r);
@@ -144,7 +144,7 @@ pub(super) fn reorder(q0: &MipProblem, orbs: &mut [Orbitope], pick: &[bool], cap
     let end = dom.debug_work() + cap;
     let mut changed = false;
     for (o, _) in orbs.iter_mut().zip(pick).filter(|(_, &b)| b) {
-        let ord = if dom.infeasible || !dom.propagate(q0) { break } else { order(q0, &mut dom, o, &color, end) };
+        let ord = if dom.infeasible || !dom.propagate(q0) { break } else { order(q0, &mut dom, o, &color, has('g'), end) };
         if verbose {
             eprintln!("MIP: symmetry: ORBDIR: {}x{} row order {:?}", o.vars.len(), o.vars[0].len(), &ord[..ord.len().min(40)]);
         }
@@ -156,4 +156,45 @@ pub(super) fn reorder(q0: &MipProblem, orbs: &mut [Orbitope], pick: &[bool], cap
         }
     }
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn orb(r: usize, s: usize) -> Orbitope {
+        Orbitope {
+            vars: (0..r).map(|i| (0..s).map(|c| i * s + c).collect()).collect(),
+            packing: true,
+            row_packing: vec![true; r],
+            swaps: Vec::new(),
+            local: false,
+            static_pp: true,
+            hidden: Default::default(),
+        }
+    }
+
+    /// 0-1 列 3×3、行ごとに和 1、行 0 と行 2 は同じ列で同時に 1 にできない。行 1 は列の非零が多いので同点の崩し方では先頭だが、固定を数えると
+    /// 行 0・行 2 が先 (x_{0,0} = 1 → x_{2,0} = 0 → x_{2,1} = 1)
+    #[test]
+    fn greedy_puts_the_conflicting_rows_first() {
+        let v = |i: usize, c: usize| 3 * i + c;
+        let mut rows: Vec<Vec<(usize, f64)>> = (0..3).map(|i| (0..3).map(|c| (v(i, c), 1.0)).collect()).collect();
+        rows.extend((0..3).map(|c| vec![(v(0, c), 1.0), (v(2, c), 1.0)]));
+        rows.extend((0..3).map(|_| (0..3).map(|c| (v(1, c), 1.0)).collect::<Vec<_>>()));
+        let mut lo = vec![1.0; 3];
+        lo.extend([f64::NEG_INFINITY; 6]);
+        let mut up = vec![1.0; 6];
+        up.extend([5.0; 3]);
+        let p = MipProblem::from_rows(vec![0.0; 9], vec![1.0; 9], vec![0.0; 9], 0.0, 1.0, vec![true; 9], rows, lo, up);
+        let color = colors(&p);
+        assert_eq!((color[v(0, 0)], color[v(1, 0)] == color[v(0, 0)]), (color[v(2, 1)], false));
+        let mut dom = Domain::new(&p);
+        assert_eq!(order(&p, &mut dom, &orb(3, 3), &color, false, u64::MAX)[0], 1);
+        let mut ord = order(&p, &mut dom, &orb(3, 3), &color, true, u64::MAX);
+        assert_eq!((dom.lo[v(ord[0], 0)], dom.lo[v(ord[1], 1)]), (1.0, 1.0));
+        assert_eq!(ord.pop(), Some(1));
+        ord.sort_unstable();
+        assert_eq!(ord, [0, 2]);
+    }
 }
