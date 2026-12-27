@@ -9107,7 +9107,12 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
             let st0 = orbpp_reprobe(&mut q0, &orbs);
             let st = orbpp_reprobe(&mut q, &o2);
             let fixed = |p: &MipProblem, j: usize| p.col_lo[j] == p.col_up[j];
-            let mut new = (0..q.n).filter(|&j| q.is_int[j] && !sfix[j] && fixed(&q, j) && !fixed(&q0, j)).count();
+            let new = (0..q.n).filter(|&j| q.is_int[j] && !sfix[j] && fixed(&q, j) && !fixed(&q0, j)).count();
+            // 試作 `ENOMOTO_MIP_ORBPP=bal` (既定は `cond`、analysis/orbstat_20261227): 新しい固定が静的固定そのものの数 (`add`、オービトープの三角の分) を
+            // 超えるときだけ静的にする。三角の分は動的でも分枝した行から同じだけ固定できるので、行の順を根で決める損の目安に使う
+            let bal = env_str!("ENOMOTO_MIP_ORBPP") == Some("bal");
+            let enough = |new: usize, add: usize| new > if bal { add } else { 0 };
+            let mut stat = enough(new, add);
             if verbose {
                 eprintln!(
                     "MIP: symmetry: ORBPP cond: {k_new} orbitopes, static fixed {add}, REPROBE fixed {} (propagation {}, orbitopes {}, probing {}), without them {}, new {new} -> {} ({:.2}s)",
@@ -9116,7 +9121,7 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
                     st[2],
                     st[3],
                     st0[1] + st0[2] + st0[3],
-                    if new > 0 { "static" } else { "reverted to dynamic" },
+                    if stat { "static" } else { "reverted to dynamic" },
                     t0.elapsed().as_secs_f64()
                 );
             }
@@ -9142,8 +9147,8 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
                     let st3 = orbpp_reprobe(&mut q3, &o3);
                     let new3 = (0..q3.n).filter(|&j| q3.is_int[j] && !sfix3[j] && fixed(&q3, j) && !fixed(&q0, j)).count();
                     let free = |p: &MipProblem| (0..p.n).filter(|&j| p.is_int[j] && !fixed(p, j)).count();
-                    let (f_def, f3) = (free(if new > 0 { &q } else { &q0 }), free(&q3));
-                    take = new3 > 0 && (f3 < f_def || orbdir::always());
+                    let (f_def, f3) = (free(if stat { &q } else { &q0 }), free(&q3));
+                    take = enough(new3, sfix3.iter().filter(|&&b| b).count()) && (f3 < f_def || orbdir::always());
                     if verbose {
                         eprintln!(
                             "MIP: symmetry: ORBDIR: REPROBE fixed {} (propagation {}, orbitopes {}, probing {}), new {new3}, free integers {f_def} -> {f3}: {} ({:.2}s)",
@@ -9156,14 +9161,14 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
                         );
                     }
                     if take {
-                        (q, o2, new) = (q3, o3, new3);
+                        (q, o2, stat) = (q3, o3, true);
                     }
                 }
                 if !take {
                     meter.restore();
                 }
             }
-            if new > 0 {
+            if stat {
                 prob = q;
                 orbs = o2;
                 SYM_CUT_GENS.with(|t| *t.borrow_mut() = None);
