@@ -1120,6 +1120,12 @@ fn g5seq_same_on() -> bool {
     env_str!("ENOMOTO_MIP_G5SEQ_SAME").is_some_and(|v| v != "0" && v != "off")
 }
 
+/// 試作 `ENOMOTO_MIP_G5SEQ_TICKS` (既定は切、analysis/seqlead_20261226 の 7 節): [`g5seq_scale_on`] の交互の解きで、写しが使った手間を呼び手の
+/// スレッドの手間に足す。写しと側 0 は番を渡し合って交互に進むので、呼び手が待った長さは写しの手間に等しい
+fn g5seq_ticks_on() -> bool {
+    env_str!("ENOMOTO_MIP_G5SEQ_TICKS").is_some_and(|v| v != "0" && v != "off")
+}
+
 fn g5seq_scale_on() -> bool {
     env_def!("ENOMOTO_MIP_G5SEQ_SCALE", "1").is_some()
 }
@@ -3964,6 +3970,7 @@ impl TwoStageLp {
                     }
                     let pool = rayon::ThreadPoolBuilder::new().num_threads(1).thread_name(|i| format!("enomoto-mip-seqscaled-{i}")).build();
                     let run = || {
+                        let ti0 = crate::ticks::raw();
                         sid::set_tl_flags(flags);
                         let _sbg = SafebdScope::enter(sbk.clone());
                         let mut sc = scaled_copy_of(&lo, &up, &cost, &rows, &row_lo, &row_up, &rs, &cs, None);
@@ -3985,12 +3992,21 @@ impl TwoStageLp {
                             }
                             _ => None,
                         };
-                        (r, st)
+                        let ti1 = crate::ticks::raw();
+                        let ti: [u64; crate::ticks::NK] = std::array::from_fn(|k| ti1[k].wrapping_sub(ti0[k]));
+                        (r, st, ti)
                     };
-                    let (r, st) = match &pool {
+                    let (r, st, ti) = match &pool {
                         Ok(p) => p.install(run),
                         Err(_) => run(),
                     };
+                    if env_str!("ENOMOTO_DEBUG_RACE").is_some() {
+                        eprintln!("MIP G5SEQ scale: the scaled copy's work {:.6} tick-s (counted {})", crate::ticks::weigh(&ti) * 1e-9, g5seq_ticks_on());
+                    }
+                    if g5seq_ticks_on() {
+                        return (r, ti, st);
+                    }
+                    // 既定の形: 写しはプールのスレッドで解くので、このスレッドで読む差は (プールを作れなかったときのほかは) いつも 0
                     let tk1 = crate::ticks::raw();
                     (r, std::array::from_fn(|k| tk1[k].wrapping_sub(tk0[k])), st)
                 });
@@ -4011,7 +4027,7 @@ impl TwoStageLp {
         let concl = matches!(st, LpStatus::Optimal | LpStatus::Infeasible | LpStatus::Unbounded | LpStatus::ObjectiveBound) && !stopped0;
         let ju = if concl { ju0 } else { u64::MAX };
         let (got, tk, st_s) = rx.recv().unwrap_or((None, [0; crate::ticks::NK], LpStatus::Error));
-        // 写しの手間をこのスレッドに数える (1 スレッドの手間の予算のため)
+        // 写しの手間をこのスレッドに数える (1 スレッドの手間の予算のため。実際に数えるのは [`g5seq_ticks_on`] のときだけ)
         crate::ticks::add_raw(&tk);
         if debug {
             eprintln!(
