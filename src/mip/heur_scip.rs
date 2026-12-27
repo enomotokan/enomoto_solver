@@ -177,7 +177,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         let pos = self.dom.stack_len();
         let work0 = self.dom.debug_work();
-        let work_cap = 20 * p.rows.iter().map(|r| r.len() as u64).sum::<u64>() + 1_000_000;
+        let work_cap = crate::noconst_pre::or(crate::noconst_pre::Np::WcFs, u64::MAX, 20 * p.rows.iter().map(|r| r.len() as u64).sum::<u64>() + 1_000_000);
         // 試作 `ENOMOTO_MIP_LOCKS_EXACT` (既定オフ、analysis/deep_puriri_20261203): 固定を 1 本ずつ積み、伝播の後に固定率を見る。
         // その 1 本 (と伝播) で目標を越えるなら、その 1 本だけを戻して次の候補へ進み、目標にちょうど届いたら止める (16 本ごとに見る
         // 前の形は、伝播で一度に多く固まると目標を大きく越え (neos-3216931-puriri で 0.65 → 0.89)、サブ MIP がすぐ実行不能になった)
@@ -306,6 +306,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             eprintln!("MIP:   locks: LOCKS_WHY removed {n_excluded} fixings in {why_rounds} rounds");
         }
 
+        // 診断だけ (道筋は変えない。analysis/perm_vbtie_20261227 の 5 節)
+        crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::WC_FIXSUB, (self.dom.debug_work() - work0) as f64, work_cap as f64);
         let fr = rate(self);
         let (lo, up) = (self.dom.lo.clone(), self.dom.up.clone());
         match saved_dom {
