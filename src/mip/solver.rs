@@ -13188,12 +13188,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 試作 `ENOMOTO_MIP_SUBSTOP` の `q` ([`substop_q`]): 持ち越したサブ MIP のうち、前に比べてからの進み (残りの仕事の対数の減り ÷ スレッドの秒)
-    /// が外側の木より遅いもの、進みのないものを止める。比べるのは、サブ MIP が始まってからの時間が前に比べた時の倍になるごと
+    /// が外側の木より遅いもの、進みのないものを止める。比べるのは、サブ MIP が始まってからの時間が前に比べた時の倍になるごと (短くても外側の根のやり直し 1 回分は見る)
     /// (見る長さは走ってきた長さで決まり、決め打ちの値は置かない)。その間にサブ MIP が 1 ノードも進んでいなければ測れないので、次まで待つ。
     /// 根の途中のサブ MIP と、成分に分けて解いているサブ MIP ([`SUBSTOP_COMP`]) は進みを書かないので、止めない
     fn subcap_yield_slow(&mut self, plunge: Option<&OpenNode>) {
         let now = Instant::now();
         let mut tree: Option<(f64, f64, f64)> = None;
+        // 見る長さの下限は、解のないうちの予算と同じ外側の根のやり直しの手間 (始まってすぐのサブ MIP を短い見本で止めない。`y` は木の
+        // 0〜1 ノード目で止めてしまい、mas74・neos5 では止めた直後のサブ MIP が良い解を返していた。FVQq の調べ)
+        let cost = self.rr2_restart_cost().0;
+        let cost = if cost.is_finite() { cost.clamp(0.0, 1e9) } else { 0.0 };
         for k in 0..self.subcap_deferred.len() {
             let it = &self.subcap_deferred[k];
             let Some(c) = it.5.as_ref() else { continue };
@@ -13239,7 +13243,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     continue;
                 }
             }
-            *c.yield_mark.lock().unwrap() = Some(YieldMark { at: now, next: now + now.duration_since(it.3), sub, tree: t });
+            *c.yield_mark.lock().unwrap() = Some(YieldMark { at: now, next: now + now.duration_since(it.3).max(Duration::from_secs_f64(cost)), sub, tree: t });
         }
     }
 
