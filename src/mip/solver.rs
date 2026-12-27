@@ -8612,6 +8612,13 @@ pub(crate) fn substop_t() -> bool {
     substop() && env_str!("ENOMOTO_MIP_SUBSTOP").is_some_and(|v| v.contains('t'))
 }
 
+/// [`substop`] の文字 `p` (SWEEP-CUTS 12-27、analysis/losers_20261225/substop/root0): 手間と成果で止める長い予算を、`b` で並列に出した
+/// SUBFIX の RENS だけに使う ([`Solver::substop_root`])。4T の `1bc` の得 (sing326・neos-933966) は並列の SUBFIX の RENS の解で、
+/// roi5alpha10n8 の損は主のスレッドの根の RINS が 100 秒を越えて続き、木の始まりが遅れたため
+pub(crate) fn substop_p() -> bool {
+    substop() && env_str!("ENOMOTO_MIP_SUBSTOP").is_some_and(|v| v.contains('p'))
+}
+
 /// [`substop`] の文字 `y` (HEAD5 12-26、b の 12 問の表): `b` で木へ持ち越したサブ MIP が、木の間に解探しの持ち分
 /// (4 スレッドのヒューリスティクス役の割合 `ENOMOTO_T_MIP_HEUR_ROLE_FRAC` x スレッド数 x 木に入ってからの秒) を越えて回り続けたら止める
 /// ([`Solver::subcap_poll_deferred`])。新しい値は置かない。neos5 4T では成果 0 の持ち越し 3 本が裏で 224〜324 スレッド秒を使い、3 種とも負けた
@@ -16529,11 +16536,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// LP 解の整数列を丸めた点を試し、行で少しはみ出るなら整数を固定して連続部分を LP で解き直す。
     pub(super) fn try_lp_solution(&mut self) -> bool {
+        self.try_lp_solution_ex().0
+    }
+
+    /// [`Self::try_lp_solution`] と同じ。返り値の 2 つ目は、LP の値が検査に落ちて連続列を解き直したか (`ENOMOTO_MIP_DIVEINT` の手間の数え)
+    pub(super) fn try_lp_solution_ex(&mut self) -> (bool, bool) {
         if self.try_incumbent(self.lp.col_values()) {
-            return true;
+            return (true, false);
         }
         if !self.p.is_int.iter().any(|&b| !b) {
-            return false;
+            return (false, false);
         }
         // 整数を固定して連続変数を解き直す (`try_incumbent` が偽なら LP には触れていないので、LP の値は上と同じ)
         // `ENOMOTO_MIP_UNIFY_FIX` の `t`: [`Self::with_fixed_int_lp`] で解く (元の費用で解き、反復を累計に入れない。連続列はノードの境界のまま)
@@ -16541,7 +16553,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let x = self.lp.col_values();
             let cost = self.lp.costs();
             let (_, _, ok) = self.with_fixed_int_lp(&x, true, cost, |s, j| s.lp.col_bounds(j), self.deadline, None, |s, y| s.try_incumbent(y));
-            return ok.unwrap_or(false);
+            return (ok.unwrap_or(false), true);
         }
         let saved = self.lp.save_state();
         for j in 0..self.p.n {
@@ -16556,7 +16568,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.try_incumbent(y)
         };
         self.lp.restore_state(&saved);
-        ok
+        (ok, true)
     }
 
     /// 試作 `ENOMOTO_MIP_TUBR` (analysis/tubr_20261112.md): ノードの分数の整数列 `frac` から I' (分枝しなくてよい整数列、
@@ -44770,7 +44782,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let fg_l = findgate('l') && self.heur_label == "locks" && params.cutoff == f64::INFINITY;
         let ctl = (submip_outcome_stop() && !self.params.submip && self.snap.is_none() && !fg_l).then(|| {
             let c = SubmipCtl::new(self.prune_limit()).with_fj_calls(self.fj_calls.clone()).with_nosol(nosol).with_subcap(if self.nodes <= 1 { self.root_lp_secs } else { 0.0 }).with_subcap_t(if self.nodes <= 1 { self.params.frac_tl() } else { 0.0 });
-            let c = if self.nodes <= 1 { c.with_substop(self.substop_budget()).with_substop_nodes(self.substop_nl.get()).with_substop_rate(self.rr2_rate()) } else { c };
+            let c = if self.substop_root() { c.with_substop(self.substop_budget()).with_substop_nodes(self.substop_nl.get()).with_substop_rate(self.rr2_rate()) } else { c };
             // 試作 `ENOMOTO_MIP_LOSE6_2_SUBLB`: 目的関数を変えないサブ MIP に外側の下界を渡す
             let c = if lose6_2_sublb() && same_obj { c.with_outer_lb(self.root_lb_now(), self.bg_watch.clone()) } else { c };
             std::sync::Arc::new(c)
