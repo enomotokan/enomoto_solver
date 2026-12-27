@@ -217,6 +217,12 @@ pub(crate) fn prepare(p: &MipProblem, params: &MipParams, d: &[f64]) -> Option<F
         });
     }
     df.q.pre = map_pre(p, &c);
+    // LP の費用の揺らしは落とす前の番号で引く (前にも落としていれば、いちばん初めの番号まで戻す)
+    df.q.col_tags = Some(Arc::new(match p.col_tags.as_deref().filter(|t| t.0.len() == p.n) {
+        Some((t, n0)) => (c.sel(t), *n0),
+        None => (keep.iter().map(|&j| j as u32).collect(), p.n),
+    }));
+    df.q.lost_int = p.lost_int + p.nint.saturating_sub(df.q.nint);
     let q = &df.q;
     let debug_sol = solver::DEBUG_SOL.with(|s| s.borrow().clone());
     for s in [&solver::START_SOL, &solver::REF_SOL, &solver::DEBUG_SOL, &solver::FJ_HINT] {
@@ -296,10 +302,14 @@ impl Final {
                 }));
             }
         });
-        // 詰める前の行と列の表は、求解の後は診断しか読まない (目的値と境界は残す)
+        // 詰める前の行・列・含意の表は、求解の後は診断しか読まない (目的値と境界は残す)
         if env_str!("ENOMOTO_MIP_FINALDROP_LOG").is_none() && env_str!("ENOMOTO_MIP_DEBUG_POSTSOLVE").is_none() {
             p.rows = Vec::new().into();
             p.cols = Vec::new().into();
+            // 含意・衝突の辺・クリークなどの表も、詰めた問題が自分の写しを持つ (30n20b8 は含意が 57 万本)
+            p.conflict_edges = Vec::new();
+            p.implied_bounds = Vec::new();
+            p.pre = None;
         }
         let mut r = {
             let _oc = origchk::push_expand(params.chain_id, &self.df.base, self.df.keep());
