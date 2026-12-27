@@ -9531,8 +9531,10 @@ fn drop_redundant_rows(prob: MipProblem, verbose: bool) -> MipProblem {
                 lo += if x.is_nan() { f64::NEG_INFINITY } else { x };
                 up += if y.is_nan() { f64::INFINITY } else { y };
             }
-            let ok_lo = prob.row_lo[i] == f64::NEG_INFINITY || (lo.is_finite() && lo >= prob.row_lo[i] - tol(prob.row_lo[i]));
-            let ok_up = prob.row_up[i] == f64::INFINITY || (up.is_finite() && up <= prob.row_up[i] + tol(prob.row_up[i]));
+            // 桁落ちした行は誤差の分だけ落としにくくする。全部の列が固定された行は、残しても決まることがない (LP が丸めの分を破れと見かねない) ので前のまま
+            let e = if lo < up { crate::presolve::rowerr::guard(&prob.rows[i]) } else { 0.0 };
+            let ok_lo = prob.row_lo[i] == f64::NEG_INFINITY || (lo.is_finite() && lo >= prob.row_lo[i] - tol(prob.row_lo[i]) + e);
+            let ok_up = prob.row_up[i] == f64::INFINITY || (up.is_finite() && up <= prob.row_up[i] + tol(prob.row_up[i]) - e);
             !(ok_lo && ok_up)
         })
         .collect();
@@ -10171,7 +10173,9 @@ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
                     int_ok = false;
                 }
             }
-            if is_int[j] && (!int_ok || !integral(rhs / a)) {
+            // 桁落ちした行の右辺の誤差 (x_j の尺度)。整数列では右辺が整数か見分けられないので選ばず、連続列でははみ出しの許容から引く
+            let row_err = crate::presolve::rowerr::guard(&rows[r]) / a.abs();
+            if is_int[j] && (!int_ok || !integral(rhs / a) || row_err > 1e-9) {
                 continue;
             }
             // 列シングルトン: 代入で j を消した後の目的に r のほかの列が整数列 (か整数値に固定) としてだけ入るときだけ (刻みは最後に見る)
@@ -10194,7 +10198,7 @@ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
                 } else {
                     1e-9 + 4.0 * f64::EPSILON * (rhs.abs() + smin.abs().max(smax.abs())) / a.abs()
                 };
-                if dir * (far - bound) > lim {
+                if dir * (far - bound) > lim - row_err {
                     continue;
                 }
             }
@@ -11740,7 +11744,7 @@ fn finclean(mut prob: MipProblem) -> (MipProblem, [usize; 6]) {
                     hi += a * l;
                 }
             }
-            let tol = 1e-9 * (1.0 + lo.abs().max(hi.abs()));
+            let tol = 1e-9 * (1.0 + lo.abs().max(hi.abs())) - crate::presolve::rowerr::guard(&p.rows[i]);
             lo.is_finite() && hi.is_finite() && lo >= p.row_lo[i] - tol && hi <= p.row_up[i] + tol
         };
         let drop: Vec<bool> = (0..prob.m).map(|i| !protect[i] && redundant(&prob, i)).collect();
@@ -16116,7 +16120,7 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
                     return false;
                 }
                 let act = mx[i] - ju - ku + fixed_act;
-                if act > prob.row_up[i] + domcol_worst_tol(prob.row_up[i], mx[i].abs().max(act.abs())) {
+                if act > prob.row_up[i] + domcol_worst_tol(prob.row_up[i], mx[i].abs().max(act.abs())) - crate::presolve::rowerr::guard(&prob.rows[i]) {
                     return false;
                 }
             }
@@ -16125,7 +16129,7 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
                     return false;
                 }
                 let act = mn[i] - jl - kl + fixed_act;
-                if act < prob.row_lo[i] - domcol_worst_tol(prob.row_lo[i], mn[i].abs().max(act.abs())) {
+                if act < prob.row_lo[i] - domcol_worst_tol(prob.row_lo[i], mn[i].abs().max(act.abs())) + crate::presolve::rowerr::guard(&prob.rows[i]) {
                     return false;
                 }
             }
