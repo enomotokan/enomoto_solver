@@ -1116,10 +1116,10 @@ fn ruiz_one_diag(at: &str, rs: &[f64], cs: &[f64]) {
     }
 }
 
-/// 試作 `ENOMOTO_MIP_G5SEQ_SAME` (既定は切、analysis/rootwaste_20261226 の 13 節): [`g5seq_scale_on`] の交互の解きで、修正 Ruiz の尺度の係数が全部 1
+/// `ENOMOTO_MIP_G5SEQ_SAME` (既定で入。2026-12-27 に既定化、analysis/seqlead_20261226 の 2 節・rootwaste_20261226 の 13 節。`0`・`off` で前の形): [`g5seq_scale_on`] の交互の解きで、修正 Ruiz の尺度の係数が全部 1
 /// (尺度つきの写しが元と同じ LP) なら写しを解かない
 fn g5seq_same_on() -> bool {
-    env_str!("ENOMOTO_MIP_G5SEQ_SAME").is_some_and(|v| v != "0" && v != "off")
+    env_str!("ENOMOTO_MIP_G5SEQ_SAME").is_none_or(|v| v != "0" && v != "off")
 }
 
 fn g5seq_scale_on() -> bool {
@@ -3962,7 +3962,7 @@ impl TwoStageLp {
                     }
                     let tk0 = crate::ticks::raw();
                     let (rs, cs) = ruiz_factors(lo.len(), &rows);
-                    // 試作 `ENOMOTO_MIP_G5SEQ_SAME` ([`g5seq_same_on`]): 尺度の係数が全部 1 なら写しは元と同じ LP で、同じ道をたどるだけ
+                    // `ENOMOTO_MIP_G5SEQ_SAME` ([`g5seq_same_on`]): 尺度の係数が全部 1 なら写しは元と同じ LP で、同じ道をたどるだけ
                     // (rail01 1T: 両側が反復ごとに同じ行・列を選び、同じ反復の数で終わる)。写しを解かずに降り、尺度なしを 1 本で続けさせる
                     let n_scaled = rs.iter().chain(&cs).filter(|&&v| v != 1.0).count();
                     if env_str!("ENOMOTO_DEBUG_RACE").is_some() {
