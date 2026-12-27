@@ -10,7 +10,6 @@
 #[macro_use]
 pub(crate) mod rmcut;
 pub(crate) mod dropmap;
-pub(crate) mod symcut;
 pub(crate) mod finaldrop;
 pub(crate) mod clqstr;
 pub(crate) mod viagg;
@@ -4034,7 +4033,6 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
         SYM_OF_GENS.with(|t| *t.borrow_mut() = None);
         SYM_ALL_GENS.with(|t| *t.borrow_mut() = None);
         symdyn::reset();
-        symcut::reset();
         SYM_CUT_GENS.with(|t| *t.borrow_mut() = None);
         prelcg::reset_probe_last();
         PREMARG_DOM.with(|c| *c.borrow_mut() = None);
@@ -4684,7 +4682,6 @@ pub(crate) fn drop_fixed(p: &MipProblem, verbose: bool, carry: bool) -> Option<D
         *t.borrow_mut() = o2;
         o
     });
-    symcut::drop_cols(&lo, &up, &keep, &map);
     let saved_tables = has_sym.then(|| {
         tables.renumber(&keep, &map).store();
         saved_tables
@@ -5951,7 +5948,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             // `ENOMOTO_MIP_FEAS_FJ_EARLY`: 前処理の中の早めの FJ が解を見つけていれば、クリーク行の拡張・対称性・木を飛ばす
             let early = FEAS_FJ_SOL.with(|s| s.borrow_mut().take()).filter(|x| x.len() == prob.n && prob.is_feasible(x, 1e-6));
             let early_sol = early.is_some();
-            let prob = if early_sol { prob } else if env_str!("ENOMOTO_MIP_NO_CLIQUE_EXTEND").is_none() && (!params.submip || env_str!("ENOMOTO_MIP_CLIQUE_EXTEND_SUBMIP").is_some() || submip_highs('p')) { symcut::infer(prob, |q| (extend_clique_rows(q, params.verbose), ())).0 } else { prob };
+            let prob = if early_sol { prob } else if env_str!("ENOMOTO_MIP_NO_CLIQUE_EXTEND").is_none() && (!params.submip || env_str!("ENOMOTO_MIP_CLIQUE_EXTEND_SUBMIP").is_some() || submip_highs('p')) { extend_clique_rows(prob, params.verbose) } else { prob };
             // 試作 `ENOMOTO_MIP_OBJUB` の `m`: 前処理の間だけ持った目的の行を外す
             let prob = if outer_solve(&params) { objub::drop_row(prob, params.cutoff, params.verbose) } else { prob };
             // `ENOMOTO_MIP_ROWCLEAN` (2026-11-28 に既定化、`=0`・`off` で切る。analysis/presize240_20261127 の 7・8 節): 列の境界だけで両辺が満たされる行 (全部の列が固定された行を含む) を落とす
@@ -6109,7 +6106,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 std::process::exit(0);
             }
             if (!params.submip || subb::sub_tables()) && params.restarts > 0 && !sym_restart {
-                sym_of_reverify(&prob, &params, hnf_subst_map.is_empty().then_some((p, &postsolve[..], &scaling.d[..])));
+                sym_of_reverify(&prob, &params);
             }
             // `ENOMOTO_MIP_DEPDROP=sa` (2026-12-21 に既定にした (利用者の承認)、analysis/slow_coll_20261219/neos-1324574.md。`=s` で前の既定): 対称性の検出の後に消す (対称性の生成元は列の置換なので、含意される行を消しても使える)
             let prob = if dds.is_some_and(|m| m.contains('a')) { solver::depdrop_struct(prob, &params) } else { prob };
@@ -6420,7 +6417,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 report_submip_components(p, "after presolve (no reduction)");
             }
             if (!params.submip || subb::sub_tables()) && params.restarts > 0 {
-                sym_of_reverify(p, &params, Some((p, &[], &[])));
+                sym_of_reverify(p, &params);
             }
             if outer_first(&params) && diag_predump_on() {
                 diag_predump(Some((p, &[], &vec![1.0; p.n])), "none", t_pre.elapsed().as_secs_f64(), crate::ticks::total() - tk_pre, false);
@@ -7586,25 +7583,14 @@ fn reverse_rows(p: MipProblem) -> MipProblem {
     q
 }
 
-/// `pre`: 前処理に渡した問題・後処理の段・列の尺度 ([`symcut`] の確かめに使う。列を置き換えていれば `None`)
-fn sym_of_reverify(p: &MipProblem, params: &MipParams, pre: Option<(&MipProblem, &[crate::presolve::PostsolveStep], &[f64])>) {
+fn sym_of_reverify(p: &MipProblem, params: &MipParams) {
     let verbose = params.verbose;
     // 試作 `ENOMOTO_MIP_PRESOLVE_DEPEQ` の `y` ([`solver::depeq_sym_view`]): 検出と同じく、従属な等式を除いた写しで確かめる
     let view = solver::depeq_sym_view(p, params);
     let p = view.as_ref().unwrap_or(p);
     symdyn::reverify(p, verbose);
     let Some(gens) = SYM_OF_GENS.with(|t| t.borrow().clone()) else { return };
-    let mut kept = symmetry::verify_generators(p, &gens);
-    // 試作 `ENOMOTO_MIP_SYMCUT` ([`symcut`]): 渡したカットの行のせいで落ちるだけの生成元は残す
-    if let Some((ok, sus)) = pre.filter(|_| symcut::on()).and_then(|(p0, post, d)| symcut::holds(p0, p, post, d, &gens)) {
-        let k0 = kept.len();
-        let more: Vec<Vec<usize>> = gens.iter().zip(&ok).filter(|(g, &o)| o && !kept.contains(g)).map(|(g, _)| g.clone()).collect();
-        kept.extend(more.iter().cloned());
-        symcut::note(more);
-        if verbose {
-            eprintln!("MIP: symmetry: SYMCUT: restart {}: {} generators hold in the rows, {} with the carried cuts set aside (of {}; {sus})", params.restarts, k0, kept.len(), gens.len());
-        }
-    }
+    let kept = symmetry::verify_generators(p, &gens);
     if verbose {
         eprintln!("MIP: symmetry: orbital fixing after the restart keeps {} of {} generators", kept.len(), gens.len());
     }
@@ -8704,9 +8690,6 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
                 o.row_packing = vec![true; k];
             }
         }
-    }
-    if !orbs.is_empty() {
-        symcut::taint();
     }
     if verbose && static_fix > 0 {
         eprintln!("MIP: symmetry: packing orbitopes fixed {static_fix} columns to 0");
@@ -13378,7 +13361,7 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
                 Some("cn") => drop_covered_cliques(prob, true),
                 Some(_) => *prob = rowdom(prob.clone(), "1", verbose),
             }
-            symcut::infer_mut(prob, |q| proprow::split(q, verbose));
+            proprow::split(prob, verbose);
             // 疎化の間に上限を過ぎたとき。疎化した問題はそのまま使える (同値な書き換え)
             if too_late() {
                 proprow::take_pending();
@@ -16312,11 +16295,12 @@ fn merge_parallel_rows(rows: &mut Vec<Vec<(usize, f64)>>, row_lo: &mut Vec<f64>,
         let Some((k, s)) = key_of(&rows[i]) else { continue };
         // row_lo <= s (base x) <= row_up -> base x の範囲
         let (bl, bu) = if s > 0.0 { (row_lo[i] / s, row_up[i] / s) } else { (row_up[i] / s, row_lo[i] / s) };
-        match groups.get_mut(&k) {
-            None => {
-                groups.insert(k, (i, s, bl, bu));
+        match groups.entry(k) {
+            std::collections::hash_map::Entry::Vacant(v) => {
+                v.insert((i, s, bl, bu));
             }
-            Some(g) => {
+            std::collections::hash_map::Entry::Occupied(mut g) => {
+                let g = g.get_mut();
                 let (nl, nu) = (g.2.max(bl), g.3.min(bu));
                 if nl > nu + 1e-9 * (1.0 + nl.abs().max(nu.abs())) {
                     continue; // 実行不能な組はまとめない

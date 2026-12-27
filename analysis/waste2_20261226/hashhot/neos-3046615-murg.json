@@ -1,0 +1,107 @@
+{
+"problem": "neos-3046615-murg",
+"cpu": 44.59719438877755,
+"hash": 1.5070140280561122,
+"at": [
+[
+"src/mip/domain.rs:884 update_activity_mark",
+0.49
+],
+[
+"src/simplex/lu.rs:5485 add_tick",
+0.21
+],
+[
+"src/mip/separation.rs:14851 add_col_mag",
+0.09
+],
+[
+"src/mip/conflict_pool.rs:1568 propagate_inner",
+0.08
+],
+[
+"src/mip/solver.rs:41707 proof_absorb",
+0.07
+],
+[
+"src/simplex/lu.rs:5516 add_tick_m",
+0.06
+],
+[
+"src/mip/cuts.rs:4045 generate_cuts_impl (.llvm.615503956628658631)",
+0.03
+],
+[
+"src/mip/conflict_pool.rs:991 add",
+0.03
+],
+[
+"src/mip/cuts.rs:1784 cmir_terms_hnfcut",
+0.02
+],
+[
+"src/mip/rowkeep.rs:400 TwoStageLp>",
+0.02
+],
+[
+"src/mip/cuts.rs:1829 cmir_terms (.llvm.615503956628658631)",
+0.02
+],
+[
+"src/mip/solver.rs:24701 TwoStageLp>",
+0.02
+],
+[
+"src/mip/solver.rs:27046 {closure#431}",
+0.02
+],
+[
+"src/simplex.rs:199 iter",
+0.02
+],
+[
+"src/mip/cuts.rs:1560 cmir_terms_fast_ws",
+0.02
+],
+[
+"src/mip/conflict_pool.rs:994 add",
+0.01
+],
+[
+"src/mip/rowkeep.rs:398 TwoStageLp>",
+0.01
+],
+[
+"src/mip/conflict_pool.rs:1702 propagate_inner",
+0.01
+],
+[
+"src/mip/solver.rs:27046 TwoStageLp>",
+0.01
+],
+[
+"src/simplex/mip_lp.rs:2702 solve_once (.llvm.18080654971596144606)",
+0.01
+],
+[
+"src/mip/domain.rs:1620 propagate_impl (.llvm.18080654971596144606)",
+0.01
+],
+[
+"src/mip/solver.rs:12896 time_up",
+0.01
+],
+[
+"src/mip/cuts.rs:2441 snf_relaxation_with",
+0.01
+],
+[
+"src/mip/conflict_pool.rs:1293 propagate_tag",
+0.01
+],
+[
+"src/mip/rowkeep.rs:193 rk_row_key",
+0.01
+]
+]
+}
