@@ -3419,6 +3419,28 @@ impl Engine {
                     }
                 }
                 prop_pos = s0;
+                // 試作 `ENOMOTO_MIP_LCGCREEP` の `m`・`n`: 押し上げは節の溜めの伝播の中でも起きるので、1 周の終わりで見る。この回をやめ、記録を捨てる
+                if d.creeping_far(p, s0, wc0) {
+                    heap_reinsert(&mut heap, p, &d, base, &act);
+                    d.backtrack_to(p, base);
+                    let tlen = if lcgtbl { 0 } else { decs.first().map_or(table.len(), |&(_, t)| t) };
+                    decs.clear();
+                    table.truncate(tlen);
+                    prop_pos = base;
+                    out.end = End::Timeout;
+                    break 'main;
+                }
+                // 試作 `ENOMOTO_MIP_LCGPROPBUD` ([`lcg_prop_bud`]): 固定点に着く前でも、周の間で手間の予算を見る。伝播の途中で止めたとき
+                // と同じく、矛盾とも閉じたとも見ずに打ち切る (締めた境界は正しいまま)
+                if d.stack_len() != s0 && lcg_prop_bud() && used() > prm.budget_ticks {
+                    if env_str!("ENOMOTO_MIP_LOG").is_some() {
+                        eprintln!("MIP: LCGPROPBUD: search stopped between propagation rounds (used {:.3e}, budget {:.3e})", used(), prm.budget_ticks);
+                    }
+                    out.end = End::Timeout;
+                    out.prop_halts += 1;
+                    out.max_step = out.max_step.max(last.elapsed().as_secs_f64());
+                    break 'main;
+                }
                 if d.stack_len() == s0 {
                     // 試作 `LCGSYM`: 固定点で約束を伝播する (締めたら伝播を続ける)
                     if let Some(s) = sym.as_deref().filter(|s| s.lex) {
@@ -4986,10 +5008,29 @@ impl RowSeen {
 
 /// `ENOMOTO_MIP_LCGCREEP` (既定で入。2026-12-27 に既定化、analysis/wallclock_20261225 の 9 節。`0`・`off` で前の形): 上限のない整数列どうしが境界を 1 ずつ押し上げ合う問題では
 /// 伝播が固定点に着かず、記録だけが伸びる (7〜9 列の問題で 1 分に 1.9 億件・8 GB)。伝播をくり返す所で、押し上げと分かったら ([`Domain::creeping`])
-/// くり返しをやめる (答えには使わない)。LCG の探索はその回の決定だけ捨て、学んだ節は残す。片側の無限な整数列が動かなければ働かない
+/// くり返しをやめる (答えには使わない)。LCG の探索はその回の決定だけ捨て、学んだ節は残す。片側の無限な整数列が動かなければ働かない。
+/// `m` を足すと (例 `1m`)、LCG の探索では幅が有限でも、終わりまでの記録がメモリの上限を超える見込みならやめる ([`Domain::creeping_far`]、同じ 9.2 節)。
+/// **`m` の働く所は台に載せてあるメモリの量 (とコンテナの上限) で変わる** (答えは変わらないが、道筋は台ごとに違いうる)。`m` なしは台によらない。
+/// `n` は台によらない形: 終わりまでに要る周の数の見込みが、行と列の数の和を超えるならやめる (同じ 9.2.5 節)
 pub(crate) fn lcg_creep() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGCREEP").is_none_or(|v| v != "0" && v != "off"))
+}
+
+/// [`lcg_creep`] の (`m`, `n`)
+pub(crate) fn lcg_creep_far() -> (bool, bool) {
+    static V: std::sync::OnceLock<(bool, bool)> = std::sync::OnceLock::new();
+    *V.get_or_init(|| {
+        let v = env_str!("ENOMOTO_MIP_LCGCREEP").filter(|_| lcg_creep());
+        (v.is_some_and(|v| v.contains('m')), v.is_some_and(|v| v.contains('n')))
+    })
+}
+
+/// 試作 `ENOMOTO_MIP_LCGPROPBUD` (既定は切、analysis/wallclock_20261225 の 9.2.2 節): 期限のある LCG の探索でも、固定点までの伝播の周の間に手間の
+/// 予算を見る。前の形は決定ごとの頭でだけ見るので、固定点に着かない伝播が予算を大きく越えて回る (1T の 7〜9 列の問題で約 240 倍)
+fn lcg_prop_bud() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGPROPBUD").is_some_and(|v| v != "0" && v != "off"))
 }
 
 /// `ENOMOTO_MIP_LCGOBJSTEP` (既定は `og`。`o` は 2026-12-11 に既定化、analysis/savsched_oom_20261211。`g` は analysis/rootlp_20261224): LCG の探索役の伝播で、連続列を行の伝播と同じ締め幅の決まり

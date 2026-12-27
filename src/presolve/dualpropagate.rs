@@ -237,7 +237,8 @@ pub fn mip_dual_fixings(n: usize, a: &FaerCsr, real_g_rows: &[Vec<(usize, f64)>]
                     return false;
                 }
                 let rest = if own_inf { act } else { act - own };
-                let implied = (d * rhs(i) - rest) / aj;
+                // 桁落ちした行は誤差の分だけ緩める (境界が効かないと誤って決めると、双対の符号を誤り、列を最適でない端に固定する)
+                let implied = (d * rhs(i) + super::rowerr::logic(&all_rows[i]) - rest) / aj;
                 if up { implied < bound - margin(j) } else { implied > bound + margin(j) }
             })
         })
