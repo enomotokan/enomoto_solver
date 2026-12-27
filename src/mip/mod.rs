@@ -7324,6 +7324,77 @@ fn rowdom(p: MipProblem, mode: &str, _verbose: bool) -> MipProblem {
     solver::drop_rows(p, &drop, false)
 }
 
+/// 試作 `ENOMOTO_MIP_ROWDOM_PRE=c` (analysis/bab6iter_20261226 の 9 節): 片側の集合詰めの行 (文字の和 <= 1) のうち、文字が全部ほかの集合詰め・集合分割の行に
+/// 含まれるものを消す。含む行が成り立てば必ず成り立つので実行可能な点は変わらない。同じ文字の行は番号の若い方を残す。含まれる関係は
+/// (長さ, 番号) の順序に沿うので、消した行を含む行も消えていれば、さらにそれを含む行が必ず残る。`cn` (`count_only`) は数えるだけで消さない
+fn drop_covered_cliques(prob: &mut MipProblem, count_only: bool) {
+    if presolve_stop() {
+        return;
+    }
+    let t0 = std::time::Instant::now();
+    let bin = |j: usize| prob.is_int[j] && prob.col_lo[j] == 0.0 && prob.col_up[j] == 1.0;
+    // 行の文字 (列 × 2 + 負なら 1、昇順) と、消してよい片側の行か
+    let mut lits: Vec<(Vec<u32>, bool)> = Vec::with_capacity(prob.m);
+    let mut by_lit: crate::fixhash::HashMap<u32, Vec<u32>> = crate::fixhash::HashMap::default();
+    let mut work = 0u64;
+    for i in 0..prob.m {
+        let (l, u) = (prob.row_lo[i], prob.row_up[i]);
+        let (eq, row) = (l == u, &prob.rows[i]);
+        let mut out = Vec::new();
+        if row.len() >= 2 && (eq || l.is_finite() != u.is_finite()) {
+            let a0 = row[0].1.abs();
+            // 等式は <= と >= の両方の向きを見る (集合分割 Σ = 1 はどちらか一方で集合詰めになる)
+            for sg in [1.0, -1.0] {
+                let b = if sg > 0.0 { u } else { -l };
+                if !b.is_finite() || a0 == 0.0 || !out.is_empty() {
+                    continue;
+                }
+                let neg = row.iter().filter(|e| sg * e.1 < 0.0).count() as f64;
+                if b / a0 + neg == 1.0 && row.iter().all(|e| e.1.abs() == a0 && bin(e.0)) {
+                    out = row.iter().map(|e| 2 * e.0 as u32 + (sg * e.1 < 0.0) as u32).collect();
+                    out.sort_unstable();
+                }
+            }
+        }
+        work += row.len() as u64;
+        for &x in &out {
+            by_lit.entry(x).or_default().push(i as u32);
+        }
+        lits.push((out, !eq));
+    }
+    let mut drop = vec![false; prob.m];
+    for i in 0..prob.m {
+        let (t, side) = &lits[i];
+        if t.is_empty() || !side {
+            continue;
+        }
+        if i % 64 == 0 && presolve_stop() {
+            return;
+        }
+        let Some(c) = t.iter().map(|x| &by_lit[x]).min_by_key(|v| v.len()) else { continue };
+        for &k in c {
+            let k = k as usize;
+            let s = &lits[k].0;
+            if k == i || s.len() < t.len() || (s.len() == t.len() && lits[k].1 && k > i) {
+                continue;
+            }
+            work += t.len() as u64;
+            if t.iter().all(|x| s.binary_search(x).is_ok()) {
+                drop[i] = true;
+                break;
+            }
+        }
+    }
+    if !count_only {
+        crate::ticks::pre_add(crate::ticks::PX_CLQEXT, work);
+    }
+    let nd = drop.iter().filter(|&&d| d).count();
+    diag_log!("MIP: ROWDOM_PRE c: dropped {nd} covered clique rows of {} ({:.3}s, work {work})", prob.m, t0.elapsed().as_secs_f64());
+    if nd > 0 && !count_only {
+        *prob = solver::drop_rows(prob.clone(), &drop, false);
+    }
+}
+
 /// 試作 `ENOMOTO_MIP_MCFCARRY` ([`mcf::carry_nets`]): 写した根の網の行を `p` の行に突き合わせる。行を最初の係数で割って並べた形が同じ
 /// `p` の行があればその行 (α 倍)、無ければ等式は集約の材料、それ以外は写せないとする
 fn carry_prestruct(p: &MipProblem, nets: &[mcf::McfNetwork], mapped: &crate::fixhash::HashMap<usize, Option<(Vec<(usize, f64)>, f64, f64)>>) -> Option<mcf::McfPre> {
@@ -13174,6 +13245,15 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
         // 試作 `ENOMOTO_MIP_PROPROW` の `s` ([`proprow::split`]): プロービングの前に疎化を 2 つに分ける ((a) 非零が減る組み合わせは行を書き換え、
         // (b) 連続列が減るだけの組み合わせは伝播専用の行としてこの回のプロービングに渡す)
         if proprow::has('s') {
+            // 試作 `ENOMOTO_MIP_ROWDOM_PRE=1` (既定は切、analysis/bab6iter_20261226 の 9 節): 書き換えの前に支配された行を消す。書き換えは支配する側の
+            // 長い行を短くするので、後ろの段 (クリークの拡張・ROWDOM) では支配が見えなくなり、残った行の拡張で根の LP の反復が増える (bab6 で 2.5 倍)
+            // `1` = ROWDOM をそのまま (bab6 では得の上限の判定で止まる)、`c` = ほかのクリーク行に含まれるクリーク行だけ ([`drop_covered_cliques`])
+            match env_str!("ENOMOTO_MIP_ROWDOM_PRE") {
+                None | Some("0") | Some("off") => {}
+                Some("c") => drop_covered_cliques(prob, false),
+                Some("cn") => drop_covered_cliques(prob, true),
+                Some(_) => *prob = rowdom(prob.clone(), "1", verbose),
+            }
             symcut::infer_mut(prob, |q| proprow::split(q, verbose));
         }
         let (r, eq, fx, tg) = prelcg::probe_replace(prob, verbose);
@@ -15812,6 +15892,12 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
         .filter(|v| v.iter().any(|&e| e > 0.0));
     let maxb = |j: usize| col_lo[j].abs().max(col_up[j].abs());
     let fin = |x: f64| if x.is_finite() { x } else { 0.0 };
+    // 試作 `ENOMOTO_MIP_SPARSIFY_SIGN` (既定は切、analysis/bab6iter_20261226 の 9 節): 不等式の行の書き換えを係数の符号で見送る。
+    // `f` = 残る係数のどれかの符号が裏返る書き換えを見送る、`b` = 整数列の符号がそろった行を正負の混ざった行にする書き換えを見送る、
+    // `n` = 数えるだけ (道筋は変えない)。waihi では負荷の行 (z >= Σ p x) に割り当ての等式の倍を足して符号が裏返り、
+    // 非零は 1% しか減らないのに根の LP の反復が 15 倍になる
+    let sign_mode = env_str!("ENOMOTO_MIP_SPARSIFY_SIGN").filter(|v| *v != "0" && *v != "off");
+    let (mut sg_ops, mut sg_ineq, mut sg_flip, mut sg_mix) = (0usize, 0usize, 0usize, 0usize);
     let mut count = 0usize;
     // `ENOMOTO_MIP_DLSTRICT` の `s`: 外側の求解で期限を過ぎたら等式の残りを試さない (呼び手が期限を見て、疎化した結果を捨てる)
     let stop_on = dlstrict('s') && !PRESOLVE_IN_SUBMIP.with(|f| f.get());
@@ -15928,7 +16014,37 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
                 }
             }
         }
+        let sg_coef: HashMap<usize, f64> = if sign_mode.is_some() && !targets.is_empty() { re.iter().copied().collect() } else { HashMap::default() };
         for (row, scale) in targets {
+            if let Some(mode) = sign_mode {
+                sg_ops += 1;
+                if row_lo[row] != row_up[row] {
+                    sg_ineq += 1;
+                    let mut flips = false;
+                    // 書き換えの前と後の、整数列の係数の (正がある, 負がある)
+                    let sgn = |t: &mut (bool, bool), v: f64| if v > 0.0 { t.0 = true } else { t.1 = true };
+                    let (mut before, mut after) = ((false, false), (false, false));
+                    for (&j, &old) in &r[row] {
+                        let v = old + scale * sg_coef.get(&j).copied().unwrap_or(0.0);
+                        flips |= v.abs() > small && old * v < 0.0;
+                        if is_int[j] {
+                            sgn(&mut before, old);
+                            if v.abs() > small {
+                                sgn(&mut after, v);
+                            }
+                        }
+                    }
+                    for &(_, a) in re.iter().filter(|x| is_int[x.0] && !r[row].contains_key(&x.0)) {
+                        sgn(&mut after, scale * a);
+                    }
+                    let mixes = before != (true, true) && after == (true, true);
+                    sg_flip += flips as usize;
+                    sg_mix += mixes as usize;
+                    if (mode == "f" && flips) || (mode == "b" && mixes) {
+                        continue;
+                    }
+                }
+            }
             if cancel {
                 let side = |b: f64| fin(b.abs());
                 let mut mag = side(row_lo[row]).max(side(row_up[row])) + (scale * rhs).abs();
@@ -15990,6 +16106,9 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
                 changed[row] = true;
             }
         }
+    }
+    if let Some(mode) = sign_mode {
+        diag_log!("MIP: SPARSIFY_SIGN {mode}: {sg_ops} rewrites, {sg_ineq} on inequality rows, {sg_flip} flip a sign, {sg_mix} mix the signs, {count} rows changed");
     }
     for (i, row) in r.into_iter().enumerate() {
         if changed[i] {
