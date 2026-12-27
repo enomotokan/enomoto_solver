@@ -10553,6 +10553,7 @@ pub(super) struct EstimateGuard {
     lifted: Vec<(Vec<(usize, f64)>, f64)>,
     _pm: premarg::Pause,
     _rowerr: crate::presolve::rowerr::Carried,
+    copy: crate::memguard::CopySize,
 }
 
 impl EstimateGuard {
@@ -10567,6 +10568,7 @@ impl EstimateGuard {
             lifted: liftspp::take_raw(),
             _pm: premarg::pause(),
             _rowerr: crate::presolve::rowerr::Carried::enter(crate::presolve::rowerr::snapshot()),
+            copy: crate::memguard::copy_size(),
         }
     }
 }
@@ -10584,6 +10586,7 @@ impl Drop for EstimateGuard {
         prelcg::prb_last_swap(self.prb_last.take());
         HNF_PENDING.with(|f| f.set(self.hnf));
         liftspp::RAW.with(|s| *s.borrow_mut() = std::mem::take(&mut self.lifted));
+        crate::memguard::restore_copy_size(&self.copy);
     }
 }
 
