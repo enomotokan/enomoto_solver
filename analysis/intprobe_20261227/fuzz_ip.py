@@ -78,7 +78,10 @@ def child(lp, cut):
 os.environ["ENOMOTO_MIP_THREADS"] = str(th); os.environ.setdefault("ENOMOTO_MIP_REL_GAP", "1e-9"); os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 bad, cnt, inf_n, called, tight = [0] * 4, [0] * 4, [0] * 4, [0] * 4, [0] * 4; t0 = time.time()
 for seed in range(start, start + N):
-    lp = gen(seed); k = seed % 4; hs, ho = highs(lp)
+    lp = gen(seed); k = seed % 4
+    if os.environ.get("FUZZ_SEED_LOG"): open(os.environ["FUZZ_SEED_LOG"], "a").write(f"{seed} highs\n")
+    hs, ho = highs(lp)
+    if os.environ.get("FUZZ_SEED_LOG"): open(os.environ["FUZZ_SEED_LOG"], "a").write(f"{seed} {hs} ours\n")
     if hs not in ("Optimal", "Infeasible"): continue
     cnt[k] += 1; inf_n[k] += hs == "Infeasible"
     cut = ho + 1e-3 * (1 + abs(ho)) if hs == "Optimal" and (seed // 4) % 2 else None
