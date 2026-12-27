@@ -11,6 +11,7 @@
 //!   だけを問題に写す ([`bounds`])。非零は増えず、外す行もない。目的が連続の列 1 本なら、その境界にも U を入れる ([`put_kept`])
 //! - `o`: `c` の見積もりを一番外の元の問題でも測り、そちらで見合えば ([`again_value`]) 今の求解を打ち切って元の問題からやり直す ([`take_again`])。
 //!   前処理の済んだ問題では行をまとめ直せないので、同じ解でも縮みが見えない (neos-4532248-waihi の解 167: 0.02 と 0.6)
+//! - `f`: 前処理の前に、元の問題で短く解を探し ([`first_solution`])、その値を境界に入れてから前処理する (`a`・`k` と合わせて使う)
 //! - `s`: `c` の縮みを、決まる整数列 ÷ 自由な整数列でも測り、非零の割合と大きいほうを使う (既定の `ENOMOTO_MIP_RR2FIX` の `S` と同じ物差し。
 //!   残る列が密だと、mushroom-best のように整数列の 97% が決まっても非零の割合は 0.045 にしかならない)
 //! - `v`: 前の再スタートを決めた時より解が良くなり、見積もりの縮みも大きければ、`ENOMOTO_MIP_RSTPREV` で再スタートを止めない
@@ -92,6 +93,24 @@ pub(crate) fn take_again() -> bool {
 pub(crate) fn reset() {
     LAST.with(|c| c.set((f64::INFINITY, 0.0)));
     FOUND.with(|c| *c.borrow_mut() = None);
+}
+
+/// `f`: 元の問題 `p` で FJ + Local-MIP を短く回し (枠は 1 スレッドの前処理の中の解探しと同じ)、見つけた解の値を目的の列の境界に入れた問題と、値・解を返す。
+/// 開始解や打ち切り値をもらっているとき・解が見つからないとき・境界が締まらないときは `None`
+pub(crate) fn first_solution(p: &MipProblem, params: &super::solver::MipParams, t0: std::time::Instant) -> Option<(MipProblem, f64, Vec<f64>)> {
+    if (sole(p).is_none() && !has('m')) || params.cutoff.is_finite() || super::RESTART_SOL.with(|s| s.borrow().is_some()) || super::heuristics::fj_feas_extend(p) {
+        return None;
+    }
+    let win = tunable!("ENOMOTO_T_MIP_PRE1T_FJ_MAX", 5.0, f64);
+    let cap = if params.time_limit.is_finite() { win.min(tunable!("ENOMOTO_T_MIP_FJ_TIME_FRAC", 0.05, f64) * params.time_limit) } else { win };
+    let x = super::prechain::fj_first(p, cap, params.seed ^ 0x3C6E_F372_FE94_F82B);
+    let mut q = p.clone();
+    let u = x.as_ref().map(|x| p.objective(x));
+    let moved = u.is_some_and(|u| put_kept(&mut q, u));
+    if params.verbose {
+        eprintln!("MIP: OBJUB f: {} before the presolve ({:.2}s){}", u.map_or("no solution".to_string(), |u| format!("solution {u:.10e}")), t0.elapsed().as_secs_f64(), if moved { "; its value bounds the objective column" } else { "" });
+    }
+    moved.then(|| (q, u.unwrap(), x.unwrap()))
 }
 
 /// 目的がどの形でも使うか (`m`・`p`)
