@@ -1,0 +1,15 @@
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index 87f58d0c8a..84250256eb 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -5610,8 +5610,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
+                 if let Some(Presolved::Reduced { postsolve, .. }) = &presolved {
+                     let y = start_reduced(&xr, postsolve);
+                     let ok = prob.is_feasible(&y, 1e-6);
+-                    if params.verbose {
+-                        eprintln!("MIP: STARTMAP: the start solution with the eliminated columns at zero is {}", if ok { "feasible; kept" } else { "still not feasible" });
++                    if params.verbose || env_str!("ENOMOTO_MIP_LOG").is_some() {
++                        eprintln!("MIP: STARTMAP{}: the start solution with the eliminated columns at zero is {}", if params.submip { " (sub-MIP)" } else { "" }, if ok { "feasible; kept" } else { "still not feasible" });
+                     }
+                     if ok {
+                         xr = y;
