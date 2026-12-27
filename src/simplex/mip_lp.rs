@@ -182,6 +182,8 @@ pub struct TwoStageLp {
     lu: Option<Arc<super::lu::FtLu>>,
     /// 直近の最適基底とその LU (次の warm start で分解を省く)。
     lu_cache: Option<Arc<LuCache>>,
+    /// 試作 `ENOMOTO_MIP_BINV_KEEP` ([`binv_keep_mode`]): 消した行のスラックがすべて基底にあった行の削除の前の LU と、位置・行の対応
+    binv_keep: Option<Arc<BinvKeep>>,
     /// 試作 `ENOMOTO_MIP_LU_EXTEND` ([`lu_extend_on`]): 行を外した・足したあと標準形を作り直すまでのあいだ持ち越す、今の基底に対する
     /// 分解の列順・行順・fill の基準と、その基底 (行の追加・削除の中だけで使い、作り直しの直後に [`Self::lu_ext_finish`] が消費する)
     lu_ext: Option<(Vec<usize>, Vec<usize>, usize, Vec<usize>)>,
@@ -1105,6 +1107,99 @@ fn sb_fresh_after() {
 /// `ENOMOTO_MIP_G5SEQ_SCALE` (2026-12-02 から既定、`=0`・`off` で使わない。analysis/scalerace_20261201): G5SEQ (1 スレッドの基底のない大きい求解) で、二段解法が上限 L に
 /// 着いた後、内点法 + クロスオーバーの代わりに、尺度なしの続きと修正 Ruiz の尺度つきの写しを 1 本ずつ交互に (反復の数で交代して) 解く。
 /// 値 `f` は fuzz 用の診断 (尺度なしを解かず、写しだけで解いて受け渡す)
+/// 試作 `ENOMOTO_MIP_BINV_KEEP` (既定は切。`1` で使う、`check` は道筋を変えずに照合だけ。analysis/rootwaste_20261226 の 11.3 節、HEAD5 の案 1):
+/// 根のカットのループは、ラウンドの LP の後に効いていないカットの行を消し (消す行のスラックは基底にある)、そのとき LU の控えを捨てるので、
+/// 次の tableau 行のために一から分解し直していた (thor50dday 1T で根の 33%)。消す行のスラックがすべて基底にあれば、残る基底変数の B⁻¹ の行は、
+/// 削除の前の B⁻¹ の行から消した行の成分を除いたものと (数学的に) 同じ。そこで削除の前の LU を控え、tableau 行はそれで作って詰める。
+/// 値は一から分解した LU とビットで違いうる (道筋は変わる)。`check` では両方を作って差を数え ([`binv_keep_report`])、一から分解した方を返す
+pub(crate) fn binv_keep_mode() -> Option<char> {
+    static V: std::sync::OnceLock<Option<char>> = std::sync::OnceLock::new();
+    *V.get_or_init(|| match env_str!("ENOMOTO_MIP_BINV_KEEP") {
+        Some("check") => Some('c'),
+        Some(v) if v != "0" && v != "off" => Some('1'),
+        _ => None,
+    })
+}
+
+/// [`binv_keep_mode`] の控え
+pub(crate) struct BinvKeep {
+    lu: Arc<super::lu::FtLu>,
+    /// 削除の後の基底 (この基底のときだけ使う)
+    basis: Vec<usize>,
+    /// 新しい基底の位置 → 削除の前の位置
+    old_pos: Vec<usize>,
+    /// 削除の前の行 → 新しい行 (消した行は `usize::MAX`)
+    new_row: Vec<usize>,
+}
+
+/// `check` の数え: [行の数, 照合した要素の数, 相対の差の最大 (1e-9 を下限に |一から| で割る) のビット, 消した行に落ちた |値| の最大のビット,
+/// 行ごとの差の最大を行の |値| の最大で割ったものの最大のビット]
+static BINV_KEEP_CHECK: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
+
+fn atomic_max_f64(a: &std::sync::atomic::AtomicU64, v: f64) {
+    let mut cur = a.load(std::sync::atomic::Ordering::Relaxed);
+    while f64::from_bits(cur) < v {
+        match a.compare_exchange_weak(cur, v.to_bits(), std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed) {
+            Ok(_) => break,
+            Err(c) => cur = c,
+        }
+    }
+}
+
+/// `ENOMOTO_MIP_BINV_KEEP=check` の数えを 1 行出す (一番外の求解の終わり)
+pub(crate) fn binv_keep_report() {
+    if binv_keep_mode() != Some('c') {
+        return;
+    }
+    let g = |k: usize| BINV_KEEP_CHECK[k].load(std::sync::atomic::Ordering::Relaxed);
+    eprintln!(
+        "BINV_KEEP check: rows {}, entries {}, max relative difference {:.3e}, max difference relative to the row's largest |value| {:.3e}, max |value| on the removed rows {:.3e}",
+        g(0),
+        g(1),
+        f64::from_bits(g(2)),
+        f64::from_bits(g(4)),
+        f64::from_bits(g(3))
+    );
+}
+
+/// `check`: 控えで作った行 `kr` と一から分解した LU の行 `fr` (どちらも (行, 値)) の差を数える
+fn binv_keep_compare(kr: &[(usize, f64)], fr: &[(usize, f64)], m: usize) {
+    let mut a = vec![0.0f64; m];
+    for &(i, v) in kr {
+        if i < m {
+            a[i] = v;
+        }
+    }
+    let mut b = vec![0.0f64; m];
+    for &(i, v) in fr {
+        if i < m {
+            b[i] = v;
+        }
+    }
+    let mut mx = 0.0f64;
+    let mut n = 0u64;
+    let mut dmax = 0.0f64;
+    let mut bmax = 0.0f64;
+    for i in 0..m {
+        if a[i] != 0.0 || b[i] != 0.0 {
+            n += 1;
+            mx = mx.max((a[i] - b[i]).abs() / b[i].abs().max(1e-9));
+            dmax = dmax.max((a[i] - b[i]).abs());
+            bmax = bmax.max(b[i].abs());
+        }
+    }
+    if bmax > 0.0 {
+        atomic_max_f64(&BINV_KEEP_CHECK[4], dmax / bmax);
+    }
+    BINV_KEEP_CHECK[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    BINV_KEEP_CHECK[1].fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+    atomic_max_f64(&BINV_KEEP_CHECK[2], mx);
+}
+
+thread_local! {
+    static BINV_KEEP_WORK: std::cell::RefCell<Option<(usize, super::lu::UnitBtranWork, Vec<f64>, Vec<f64>)>> = const { std::cell::RefCell::new(None) };
+}
+
 /// 診断 `ENOMOTO_MIP_RUIZ_ONE_DIAG` (既定は切、解き方は変えない。analysis/rootwaste_20261226 の 13 節): 根の LP の尺度の競争 (`where`) に入るとき、
 /// 修正 Ruiz の係数のうち 1 でない数を `RUIZ_ONE {where} k of n` で出す。値に `x` があれば出したところで処理を終える (多くの問題で数えるため)
 fn ruiz_one_diag(at: &str, rs: &[f64], cs: &[f64]) {
@@ -1378,6 +1473,7 @@ impl TwoStageLp {
             obj_grid_on: false,
             lu: None,
             lu_cache: None,
+            binv_keep: None,
             lu_ext: None,
             lu_ext_tree: false,
             dse_cache: None,
@@ -1786,6 +1882,7 @@ impl TwoStageLp {
     /// [`Self::add_rows`] の本体。`rebuild` が偽なら標準形を作り直さない (呼び出し側が後で 1 回だけ作り直す、
     /// [`Self::delete_and_add_rows`])。
     fn add_rows_inner(&mut self, new_rows: &[(Vec<(usize, f64)>, f64, f64)], rebuild: bool) {
+        self.binv_keep = None;
         let m0 = self.rows.len();
         // 試作 `ENOMOTO_MIP_LU_EXTEND`: 足す前の基底の分解の順 (足した行のスラックは順の最後に置く)
         let ext = self.lu_ext_start();
@@ -1974,6 +2071,40 @@ impl TwoStageLp {
     /// 基底の修復 ([`Self::repair_basis`]) は標準形を見ないので、作り直しの前に行ってよい。
     fn delete_rows_inner(&mut self, remove: &[bool], rebuild: bool) {
         let m = self.rows.len();
+        // 試作 `ENOMOTO_MIP_BINV_KEEP` ([`binv_keep_mode`]): 消す行のスラックがすべて基底にあり、今の基底の LU が控えにあれば、
+        // 削除の前の LU・残る位置 (削除の前の位置)・削除の後に見込む基底を取っておく (下で基底が見込みどおりなら控える)
+        self.binv_keep = None;
+        let keep_prev = binv_keep_mode().and_then(|_| {
+            let b = self.basis.as_ref()?;
+            let c = self.lu_cache.as_ref().filter(|c| c.basis == *b && b.len() == m)?;
+            let n = self.n;
+            let mut basic_slack = vec![false; m];
+            for &v in b {
+                if v >= n && v - n < m {
+                    basic_slack[v - n] = true;
+                }
+            }
+            if (0..m).any(|i| remove[i] && !basic_slack[i]) {
+                return None;
+            }
+            let mut ni = vec![usize::MAX; m];
+            let mut k = 0usize;
+            for i in 0..m {
+                if !remove[i] {
+                    ni[i] = k;
+                    k += 1;
+                }
+            }
+            let mut old_pos = Vec::with_capacity(k);
+            let mut nb = Vec::with_capacity(k);
+            for (p, &v) in b.iter().enumerate() {
+                if v < n || !remove[v - n] {
+                    old_pos.push(p);
+                    nb.push(if v < n { v } else { n + ni[v - n] });
+                }
+            }
+            Some((c.lu.clone(), old_pos, nb, ni))
+        });
         // 試作 `ENOMOTO_MIP_LU_EXTEND`: 外す前の基底の分解の順 (外した行のスラックが基底にあった位置と、その行を順から抜く)
         let ext = self.lu_ext_start();
         if let Some(b) = self.back.as_mut() {
@@ -2068,6 +2199,11 @@ impl TwoStageLp {
             });
             t.delete_rows_inner(remove, rebuild);
             self.tw_sync = sync;
+        }
+        if let Some((lu, old_pos, nb, new_row)) = keep_prev {
+            if self.basis.as_ref() == Some(&nb) {
+                self.binv_keep = Some(Arc::new(BinvKeep { lu, basis: nb, old_pos, new_row }));
+            }
         }
     }
 
@@ -2553,6 +2689,7 @@ impl TwoStageLp {
     }
 
     pub fn restore_state(&mut self, s: &TwoStageState) {
+        self.binv_keep = None;
         for j in 0..self.n {
             if self.lo[j] != s.lo[j] || self.up[j] != s.up[j] {
                 self.set_col_bounds(j, s.lo[j], s.up[j]);
@@ -2606,6 +2743,7 @@ impl TwoStageLp {
     }
 
     fn solve_acct(&mut self, lim: &SolveLimits) -> LpStatus {
+        self.binv_keep = None;
         let _tk = crate::mip::tkscan::span("lp");
         // 診断 `ENOMOTO_MIP_LPACCT` ([`lpacct_on`]): 一番外の呼び出しだけ、回数・反復・秒を数える
         if !lpacct_on() || LPACCT_DEPTH.with(|d| d.get()) > 0 {
@@ -5792,6 +5930,22 @@ impl TwoStageLp {
 
     fn basis_inverse_row_sparse_raw(&mut self, s: usize) -> Vec<(usize, f64)> {
         let m = self.rows.len();
+        match self.binv_keep_pick(s) {
+            Some((mut kr, false)) => {
+                kr.sort_unstable_by_key(|e| e.0);
+                kr
+            }
+            Some((kr, true)) => {
+                let r = self.basis_inverse_row_sparse_fresh(s);
+                binv_keep_compare(&kr, &r, m);
+                r
+            }
+            None => self.basis_inverse_row_sparse_fresh(s),
+        }
+    }
+
+    fn basis_inverse_row_sparse_fresh(&mut self, s: usize) -> Vec<(usize, f64)> {
+        let m = self.rows.len();
         if env_str!("ENOMOTO_MIP_BINV_ROW_DENSE").is_some_and(|v| v != "0") {
             let r = self.basis_inverse_row(s);
             return r.into_iter().enumerate().filter(|&(_, v)| v != 0.0).collect();
@@ -5898,6 +6052,91 @@ impl TwoStageLp {
     }
 
     fn basis_inverse_row_raw(&mut self, s: usize) -> Vec<f64> {
+        let m = self.rows.len();
+        match self.binv_keep_pick(s) {
+            Some((kr, false)) => {
+                let mut r = vec![0.0; m];
+                for (i, v) in kr {
+                    r[i] = v;
+                }
+                r
+            }
+            Some((kr, true)) => {
+                let r = self.basis_inverse_row_fresh(s);
+                let fr: Vec<(usize, f64)> = r.iter().enumerate().filter(|&(_, &v)| v != 0.0).map(|(i, &v)| (i, v)).collect();
+                binv_keep_compare(&kr, &fr, m);
+                r
+            }
+            None => self.basis_inverse_row_fresh(s),
+        }
+    }
+
+    /// [`binv_keep_mode`]: 控えで作った行 (新しい行の番号と値) と、照合だけか (`check`)。使えなければ `None`
+    fn binv_keep_pick(&mut self, s: usize) -> Option<(Vec<(usize, f64)>, bool)> {
+        let mode = binv_keep_mode()?;
+        self.binv_keep.as_ref()?;
+        let cache_ok = matches!((&self.lu_cache, &self.basis), (Some(c), Some(b)) if c.basis == *b);
+        if mode == '1' && (self.lu.is_some() || cache_ok) {
+            return None;
+        }
+        self.binv_keep_row(s).map(|r| (r, mode == 'c'))
+    }
+
+    /// [`binv_keep_mode`] の控え (削除の前の LU) で、基底の位置 `s` の B⁻¹ の行を作り、新しい行の番号に詰める (σ と符号は [`Self::basis_inverse_row`] と同じ)
+    fn binv_keep_row(&self, s: usize) -> Option<Vec<(usize, f64)>> {
+        let kp = self.binv_keep.as_ref()?;
+        let m = self.rows.len();
+        if self.basis.as_ref() != Some(&kp.basis) || s >= kp.old_pos.len() || self.sigma.len() < m || kp.basis.len() != m {
+            return None;
+        }
+        let mo = kp.new_row.len();
+        let k = self.basic_var(s);
+        let sc = if k >= self.n { -self.sigma[k - self.n] } else { 1.0 };
+        let lu = &kp.lu;
+        let tick0 = lu.synth_tick();
+        let (r, lost) = BINV_KEEP_WORK.with(|c| {
+            let mut c = c.borrow_mut();
+            if c.as_ref().is_none_or(|w| w.0 != mo) {
+                *c = Some((mo, super::lu::UnitBtranWork::new(mo), vec![0.0; mo], vec![0.0; mo]));
+            }
+            let (_, work, out, et) = c.as_mut().unwrap();
+            work.set_density(0.0);
+            lu.solve_transpose_unit_work_sparse(kp.old_pos[s], out, et, work, None);
+            let mut r: Vec<(usize, f64)> = Vec::new();
+            let mut lost = 0.0f64;
+            let mut take = |i: usize| {
+                let v = out[i];
+                if v != 0.0 {
+                    let ni = kp.new_row[i];
+                    if ni == usize::MAX {
+                        lost = lost.max(v.abs());
+                    } else {
+                        r.push((ni, v * self.sigma[ni] / sc));
+                    }
+                }
+            };
+            match work.nonzero_rows() {
+                Some(rows) => {
+                    for &i in rows {
+                        take(i);
+                    }
+                }
+                None => {
+                    for i in 0..mo {
+                        take(i);
+                    }
+                }
+            }
+            (r, lost)
+        });
+        lu.restore_synth_tick(tick0);
+        if binv_keep_mode() == Some('c') {
+            atomic_max_f64(&BINV_KEEP_CHECK[3], lost);
+        }
+        Some(r)
+    }
+
+    fn basis_inverse_row_fresh(&mut self, s: usize) -> Vec<f64> {
         let m = self.rows.len();
         if self.lu.is_none() {
             // 最適基底の LU を共有する (解くだけなので複製しない)
