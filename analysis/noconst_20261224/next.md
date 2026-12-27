@@ -415,3 +415,19 @@ neos-5052403-cygnet の追加 (種 4〜9、900 秒、`res_k_cyg.jsonl`): 3 腕�
   (markshare_4_0 は手間の行が出ないのでノード数と解だけ)。
 - cargo test: 1T 669 + 2 + 1、4T (mip::) 319 合格。fuzz 23 本を 1T・4T とも終了コード 0。`lp_wide_mip` の bad 2 は束 B・既定と同じ件数。
 - 60 秒以上の走も見た: `res_k_harm.jsonl` の束 B の種 5〜8 (murg・kasai・piperout-08 の 12 走、最長 179 秒) が全部一致。4T の道筋は比べていない。
+
+## 6. 時間切れの境目で隠れる害 (HEAD5 の指示、2026-12-27 01:38 UTC)
+
+前に既定にした NOCONST の b6 で、mushroom-best の大きな遅れが時間切れの境目に隠れ、P58 の比には出なかった。同じことが A・B で起きないかを見る。
+版は先端 6de0e56d53 (DIVEINT・TICKPAR=abc・LCGCREEP・NODEINF=3 が既定)。既定 `n0`・A `nA`・B `nB` を全部作り直す。
+
+### 6.1 走 (走らせる前に決めた)
+
+1. 時間切れの境目の 8 問: mushroom-best・csched008・swath3・unitcal_7・tr12-30・neos-1456979・rococoC10-001000・supportcase26。
+   手元の記録で、300 秒の時間切れと 250〜1000 秒の解けた走の両方が多いもの。neos-1456979・supportcase26 だけが P58。
+   900 秒、種 1・2。1T は 4 並列 (手間で比べる。`jobs_n_tl1.json`)、4T は直列 (秒で比べる。`jobs_n_tl4.json`)。
+   木の途中の下界はログに出ないので、900 秒で時間切れの腕があった (問題, 種) は、300 秒の走を別に足して下界と解を並べる。
+   害の線: 2 種とも 1.3 倍以上 (既定が解けて束が時間切れの種も含む) の問題は種 3〜6 を足す。足した 4 種の相乗平均が 1.10 以上で 3 種以上が重ければ決まった害と見る。
+2. B で重い 4 問 (neos8・neos-3083819-nubu・piperout-08・neos-3627168-kasai) を値ごとに (`jobs_n_val.json`、1T、300 秒、種 21〜28、4 並列)。
+   A に `all-sub` の部品を 1 つずつ足した 3 腕 (`probe` = `PROBE_PASS_FRAC`、`gap1` = `GAP1_PROBE_ITERMULT`、`objr` = `OBJPROBE_RR_GAP`・`_ROUNDS`・`_TIME_FRAC`) と、既定・A・B。
+3. A の P58 4T 種 1・2。
