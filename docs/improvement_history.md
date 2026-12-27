@@ -15775,3 +15775,11 @@ analysis/wrongans_20261224/README.md (直し 3・4、8be29760b)、analysis/inter
   - 押し上げと分かったら、くり返しをやめてその回の決定を捨てる。答えには使わない (`src/mip/domain.rs` の `creeping`・`creeping_far`)。`ENOMOTO_MIP_LCGCREEP=0` で前の形。
 - 残る点は「版 0.3.5」の節のもの (8804・9629・5832・804) と、次の 1 つ (0.3.4〜0.3.6 にもある):
   - 係数の幅が広い問題で、最適でない値を「最適」と返す例 (lp_fuzz_wide.py の MIP の種 901383: 1 スレッドで −115548.495、正しくは −115563.535)。
+
+## 2026-12-27: カットを外した LP も解けないとき、確かめずに「解けなかった」で終えない (`ENOMOTO_MIP_CUTFAIL_CHECK`、既定で入、`0` で以前の動き)
+
+記録: analysis/infeas_20261224/README.md の 16 節。
+- 根のカットの LP が解けず、カットを外して解き直した LP も最適にならないと、確かめずに `not_solved` で終えていた。根の LP と同じ確かめと安全網
+  (`Solver::root_lp_recheck`) を通し、最適なら続け、実行不能と確かめられれば (解も打ち切り値もないときだけ) そう答える。
+- 効き: dell (4T、`ENOMOTO_MIP_OBJUB=kcno`、種 1〜12) の `not_solved` が 11 → 0、12 本とも正しく実行不能。既定の設定で起きた例はまだ見つかっていない。
+- 確かめ: P58 1T の 58 問で違い 0、check_default 一致、fuzz 一式 1T・4T で新しい誤り 0 (失敗を装う `t` でも)、cargo test。
