@@ -12458,13 +12458,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 整数列を今の定義域の値 (`x`) に固定した葉を [`super::refine_fixed`] で解き直して、開いたままか (真: 良い解がありうるのに受け取れない・
     /// どちらとも言えない) を返す。良い点があれば受け取りを試す
     fn leaf_still_open(&mut self, x: &[f64]) -> bool {
-        match super::refine_fixed(self.p, x) {
+        // 解き直しの LP は求解の期限までにする。間に合わなければ「どちらとも言えない」(葉は開いたまま)
+        match crate::cancel::with_deadline(self.deadline, || super::refine_fixed(self.p, x)) {
             super::Refined::Infeasible => false,
             // 木の問題で良い点があっても、元の問題へ写して解き直すと実行不能・良くないなら閉じてよい
             super::Refined::Feas(y) => {
                 let better = |z: f64| z < self.prune_limit() && self.incumbent.as_ref().is_none_or(|(zi, _)| better_obj(z, *zi, *zi));
                 let z = self.p.objective(&y);
-                let o = if better(z) { super::origchk::leaf_refine(self.params.chain_id, &y) } else { None };
+                let o = if better(z) { crate::cancel::with_deadline(self.deadline, || super::origchk::leaf_refine(self.params.chain_id, &y)) } else { None };
                 if env_str!("ENOMOTO_DEBUG_FEASABS").is_some() {
                     let t = match &o { None => "unmapped", Some((super::Refined::Feas(_), _)) => "feasible", Some((super::Refined::Infeasible, _)) => "infeasible", _ => "unknown" };
                     eprintln!("FEASABS: leaf refined: tree {z:.14e} better {} orig {t} {:.14e} incumbent {:?}", better(z), o.as_ref().map_or(f64::NAN, |t| t.1), self.incumbent.as_ref().map(|t| t.0));
@@ -14339,7 +14340,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut orig_only = false;
         // `ENOMOTO_T_MIP_FEASABS`: 整数の組は同じまま、連続列を解き直して絶対値の確かめを通る点にする
         if self.p.is_int.iter().any(|&b| !b) && self.p.only_big_rows_violated(&x, FEASTOL) {
-            if let super::Refined::Feas(y) = super::refine_fixed(self.p, &x) {
+            if let super::Refined::Feas(y) = crate::cancel::with_deadline(self.deadline, || super::refine_fixed(self.p, &x)) {
                 x = y;
             }
         }

@@ -188,6 +188,10 @@ fn surplus(n: usize, rows: &[Vec<(usize, f64)>], gone: &[Vec<(usize, f64)>], col
     let mut scratch = vec![0.0; mk];
     let mut w: Vec<Vec<f64>> = Vec::with_capacity(gone.len());
     for i in m..mk {
+        // 外す行の数の 2 乗で増えるので、期限・止めの合図を見る (`None` なら基底を渡さない)
+        if crate::cancel::deadline_passed() || crate::cancel::halted() {
+            return None;
+        }
         let (mut e, mut x) = (vec![0.0; mk], vec![0.0; mk]);
         e[i] = 1.0;
         lu.solve_into(&e, &mut scratch, &mut x);
@@ -195,6 +199,9 @@ fn surplus(n: usize, rows: &[Vec<(usize, f64)>], gone: &[Vec<(usize, f64)>], col
     }
     let mut drop = vec![false; mk];
     for t in 0..w.len() {
+        if crate::cancel::deadline_passed() || crate::cancel::halted() {
+            return None;
+        }
         let (done, rest) = w.split_at_mut(t + 1);
         let a = &done[t];
         let p = (0..mk).filter(|&p| !drop[p] && a[p].is_finite()).max_by(|&p, &q| a[p].abs().total_cmp(&a[q].abs()).then(q.cmp(&p)))?;
