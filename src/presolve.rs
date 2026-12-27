@@ -1282,7 +1282,7 @@ pub fn run_extended(
                     ub[j] = ub[j].min(refreshed_ub[j]);
                 }
                 // 許容誤差以内の交差は固定し、越えるものは後の矛盾の判定 (`bounds_inconsistent`) に任せる
-                let _ = propagate::fix_crossed_bounds(&mut lb, &ub);
+                let _ = propagate::fix_crossed_bounds(&mut lb, &mut ub);
                 cur_real_rows = refreshed_real_rows;
                 cur_real_rhs = refreshed_real_rhs;
             }
@@ -1358,7 +1358,7 @@ pub fn run_extended(
                     lb[j] = lb[j].max(slb[j]);
                     ub[j] = ub[j].min(sub[j]);
                 }
-                let _ = propagate::fix_crossed_bounds(&mut lb, &ub);
+                let _ = propagate::fix_crossed_bounds(&mut lb, &mut ub);
                 cur_real_rows = srows;
                 cur_real_rhs = srhs;
                 set_g_from_split!("rebuild_g(sparsify)");
@@ -1644,7 +1644,7 @@ pub fn run_extended(
     }
 
     // 結果の境界に交差を残さない (許容誤差以内なら固定、越えれば実行不能)
-    if propagate::fix_crossed_bounds(&mut lb, &ub) {
+    if propagate::fix_crossed_bounds(&mut lb, &mut ub) {
         return extended_infeasible(sc, a, b, c, n);
     }
 

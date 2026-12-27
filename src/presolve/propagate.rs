@@ -164,28 +164,51 @@ pub fn bounds_inconsistent(n: usize, lb: &[f64], ub: &[f64]) -> bool {
 /// [`propagate`] と同じ)、それを越える交差があれば `true` (実行不能) を返す。伝播の外で境界を締める縮約 (代入で 1 変数に
 /// 縮んだ行の取り込みなど) は交差をそろえないので、その後と前処理の結果を返す前に呼ぶ
 /// (h80x6320d のサブ MIP で連続列が下限 12.000000000000014、上限 12.0 のまま残り、MIP の `x.clamp(lo, up)` が panic した)。
-pub fn fix_crossed_bounds(lb: &mut [f64], ub: &[f64]) -> bool {
+pub fn fix_crossed_bounds(lb: &mut [f64], ub: &mut [f64]) -> bool {
     let mut bad = false;
     for j in 0..lb.len() {
         if lb[j] > ub[j] {
             if lb[j] > ub[j] + PROPAGATE_EPS && lb[j] > ub[j] + crossing_tol(lb[j], ub[j]) {
                 bad = true;
             } else {
-                lb[j] = ub[j];
+                settle_crossing(j, &mut lb[j], &mut ub[j]);
             }
         }
     }
     bad
 }
 
+/// 許容誤差の内ですれ違った列 `j` (`l > u`) の始末。すれ違いは両方の端の丸めの誤差で、正しい値は両端の間のどこかにある。連続列を片端に固定すると、
+/// その誤差を係数の大きい行が読んで正しい点を切りうるので、両端を入れ替えた狭い区間で残す (`ENOMOTO_T_UNITROW_SWAP` と同じ理屈)。
+/// `ENOMOTO_T_CROSS_SWAP`: 1 (既定) で `PROPAGATE_EPS` を越えるすれ違いだけ、2 で丸め数個分を越えるもの全部、0 で以前の形 (上限に固定)。
+/// 整数列は以前のまま。analysis/widecoef_20261224 の 52 節
+#[cold]
+#[inline(never)]
+fn settle_crossing(j: usize, l: &mut f64, u: &mut f64) {
+    let w = *l - *u;
+    let from = match tunable!("ENOMOTO_T_CROSS_SWAP", 1usize, usize) {
+        0 => f64::INFINITY,
+        1 => PROPAGATE_EPS,
+        _ => 4.0 * f64::EPSILON * l.abs().max(u.abs()),
+    };
+    if env_str!("ENOMOTO_DEBUG_CROSS").is_some() {
+        eprintln!("CROSS: x{j} int {} [{:e}, {:e}] width {w:e} swap {}", super::is_int_col(j), *l, *u, w > from);
+    }
+    if w > from && !super::is_int_col(j) {
+        std::mem::swap(l, u);
+    } else {
+        *l = *u;
+    }
+}
+
 /// 許容誤差内の交差のうち、従来の絶対 `PROPAGATE_EPS` を超えるもの (相対形のときだけ残る) は 1 点に揃える
 /// (`propagate_equalities` と同じ)。`PROPAGATE_EPS` 以内の交差は従来どおり残す (出力を変えないため)。
 /// 呼び出し側の主ループのコード生成を乱さないよう別関数にする。
 #[inline(never)]
-fn snap_tolerated_crossings(lb: &mut [f64], ub: &[f64]) {
-    for (l, &u) in lb.iter_mut().zip(ub) {
-        if *l > u + PROPAGATE_EPS {
-            *l = u;
+fn snap_tolerated_crossings(lb: &mut [f64], ub: &mut [f64]) {
+    for (j, (l, u)) in lb.iter_mut().zip(ub).enumerate() {
+        if *l > *u + PROPAGATE_EPS {
+            settle_crossing(j, l, u);
         }
     }
 }
@@ -692,7 +715,7 @@ pub fn propagate_split(n: usize, mut lb: Vec<f64>, mut ub: Vec<f64>, mut rows: V
         infeasible = true;
     }
     if !infeasible {
-        snap_tolerated_crossings(&mut lb, &ub);
+        snap_tolerated_crossings(&mut lb, &mut ub);
     }
 
     if infeasible {
@@ -801,6 +824,18 @@ pub fn rebuild_g(n: usize, mut rows: Vec<Vec<(usize, f64)>>, mut rhs: Vec<f64>, 
 mod tests {
     use super::*;
     use crate::sparse::csr_from_rows;
+
+    /// 許容誤差の内ですれ違った連続列は、片端に固定せず、両端を入れ替えた区間で残す。1e-9 以内のすれ違いは以前どおり固定し、
+    /// 許容誤差を越えるすれ違いは実行不能 (analysis/widecoef_20261224 の 52 節)
+    #[test]
+    fn tolerated_crossing_keeps_an_interval() {
+        let (mut lb, mut ub) = (vec![99218.87990631968, 2.0 + 1e-10, 0.0], vec![99218.87941590624, 2.0, 1.0]);
+        assert!(!fix_crossed_bounds(&mut lb, &mut ub));
+        assert_eq!((lb[0], ub[0]), (99218.87941590624, 99218.87990631968));
+        assert_eq!((lb[1], ub[1]), (2.0, 2.0));
+        assert_eq!((lb[2], ub[2]), (0.0, 1.0));
+        assert!(fix_crossed_bounds(&mut [1.0], &mut [0.9]));
+    }
 
     /// 最小活動度が右辺に一致する強制行で、全変数が下限に固定され行が削除されることを確認。
     /// 外側の整数にすると大 M の行を大きく破るときだけ、整数列の境界を内側の整数にする
@@ -1176,8 +1211,8 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
                     return res;
                 }
                 if lb[k] > ub[k] {
-                    // 許容誤差 (`crossing_tol`、既定は相対形) 以内の交差: 1 点に揃える。
-                    lb[k] = ub[k];
+                    // 許容誤差 (`crossing_tol`、既定は相対形) 以内の交差: 1 点に揃える (連続列は `ENOMOTO_T_CROSS_SWAP` なら狭い区間)。
+                    settle_crossing(k, &mut lb[k], &mut ub[k]);
                 }
             }
         }
@@ -1294,8 +1329,9 @@ mod eqprop_tests {
         assert!(!res.infeasible);
         // x0 は 1e8 に固定する。x1 (係数 1) は行の丸め誤差 4ε·1e8 ≈ 9e-8 の分だけ動けるので固定せず、境界の強化で
         // [0, 1e-7] 以内に締める ([`forcing_fixes`]、HIGHSFIX。以前は x1 = 0 に固定していた)
-        // (x0 の値は 1e8 か、行から締めた 1e8 - 1e-7 の丸め。どちらも相対 1e-15 の差)
-        assert!(lb[0] == ub[0] && (lb[0] - 1e8).abs() <= 1e-7, "lb={lb:?} ub={ub:?}");
+        // (x0 の値は 1e8 か、行から締めた 1e8 - 1e-7 の丸め。どちらも相対 1e-15 の差。1e-7 のすれ違いは 1 点に固定せず、両端を入れ替えた
+        // 区間で残す: [`settle_crossing`])
+        assert!(lb[0] <= ub[0] && (lb[0] - 1e8).abs() <= 1e-7 && (ub[0] - 1e8).abs() <= 1e-7, "lb={lb:?} ub={ub:?}");
         assert!(lb[1] == 0.0 && ub[1] <= 1e-7, "lb={lb:?} ub={ub:?}");
         // 相対 1e-6 のはみ出しは実行不能
         let b = vec![1e8 * (1.0 - 1e-6)];
