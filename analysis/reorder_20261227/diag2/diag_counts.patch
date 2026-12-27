@@ -1,0 +1,86 @@
+--- /home/user/es_ro/src/mip/prelcg.rs	2026-12-26 07:12:10.549644360 +0000
++++ src/mip/prelcg.rs	2026-12-27 12:01:44.047312121 +0000
+@@ -1967,6 +1967,14 @@
+         }
+     }
+     s.st.learned[0] += learned.iter().filter(|c| c.len() == 1).count() as u64;
++    // 診断 `ENOMOTO_MIP_DIAG_PRELCGUNIT` (既定オフ、analysis/reorder_20261227): 学んだ長さ 1 の衝突 (列・向き・値) を回ごとに出す。
++    // 衝突 {x <= v} なら x >= v + 1、{x >= v} なら x <= v − 1。列の番号は前処理に渡した問題のもの (前処理は列の番号を保つ)
++    if env_str!("ENOMOTO_MIP_DIAG_PRELCGUNIT").is_some() {
++        for c in learned.iter().filter(|c| c.len() == 1) {
++            let (j, up, v) = c[0];
++            eprintln!("PRELCGUNIT round {} col {j} conflict x{}{v} => x{}{} (lo {} up {} cost {})", s.st.rounds, if up { "<=" } else { ">=" }, if up { ">=" } else { "<=" }, if up { v + 1.0 } else { v - 1.0 }, prob.col_lo.get(j).copied().unwrap_or(f64::NAN), prob.col_up.get(j).copied().unwrap_or(f64::NAN), prob.cost.get(j).copied().unwrap_or(f64::NAN));
++        }
++    }
+     // `F`: 長さ 1 の衝突を、確かめた生成元で軌道ごとに閉じるまで広げる
+     if !fgens.is_empty() && !no_return {
+         units_before = units.len();
+--- /home/user/es_ro/src/mip/solver.rs	2026-12-26 10:45:51.302406464 +0000
++++ src/mip/solver.rs	2026-12-27 12:01:44.062965854 +0000
+@@ -20451,6 +20451,14 @@
+         self.root_lp_done = true;
+         if self.params.verbose {
+             eprintln!("MIP: root LP {:.10e} ({} iters, {:.2}s)", root_obj, self.lp.total_iterations(), self.start.elapsed().as_secs_f64());
++            // 診断 `ENOMOTO_MIP_DIAG_ROOTCOLS=j1,j2,...` (既定オフ、analysis/reorder_20261227): 根の LP の解で列 j の値・境界・被約費用・費用を出す
++            if let Some(v) = env_str!("ENOMOTO_MIP_DIAG_ROOTCOLS").filter(|_| !self.params.submip) {
++                let x = self.lp.col_values();
++                let d = self.lp.reduced_costs();
++                for j in v.split(',').filter_map(|t| t.trim().parse::<usize>().ok()).filter(|&j| j < self.p.n) {
++                    eprintln!("ROOTCOL col {j} x {:.6} lo {} up {} redcost {:.6e} cost {}", x.get(j).copied().unwrap_or(f64::NAN), self.p.col_lo[j], self.p.col_up[j], d.get(j).copied().unwrap_or(f64::NAN), self.p.cost[j]);
++                }
++            }
+             // 根の LP の大きさ (PRESOLVE2 の比べ用、記録だけ): 行、固定でない列、それらの非零
+             let free: Vec<bool> = (0..self.p.n).map(|j| self.p.col_lo[j] < self.p.col_up[j]).collect();
+             let nnz: usize = self.p.rows.iter().map(|r| r.iter().filter(|e| free[e.0]).count()).sum();
+--- /home/user/es_ro/src/mip/separation.rs	2026-12-26 08:44:48.533974743 +0000
++++ src/mip/separation.rs	2026-12-27 12:01:44.071243370 +0000
+@@ -1862,6 +1862,9 @@
+             return Vec::new();
+         }
+         sc.sort_by(|a, b| b.0.total_cmp(&a.0));
++        // 診断 `ENOMOTO_MIP_DIAG_CUTSEL` (既定オフ、analysis/reorder_20261227): 点の同点の数 (外側の根のラウンドの選びだけ)
++        let cdiag = env_str!("ENOMOTO_MIP_DIAG_CUTSEL").is_some() && !self.params.submip && max_cuts != usize::MAX;
++        let cd_scores: Vec<f64> = if cdiag { sc.iter().map(|e| e.0).collect() } else { Vec::new() };
+         self.sep.cutsel_best = self.sep.cutsel_best.max(sc[0].0);
+         let min_score = self.sep.cutsel_factor * self.sep.cutsel_best;
+         let mut keep = sc.partition_point(|s| s.0 >= min_score);
+@@ -1907,6 +1910,39 @@
+             }
+             chosen.push((nc, c));
+         }
++        if cdiag {
++            // 同点: 点がちょうど同じ (ビットで) 組と、相対 1e-9 以内の組に入る候補の数。選んだ最後の点と同じ点の候補の数
++            let n = cd_scores.len();
++            let tie = |eps: f64| (0..n).filter(|&k| (k > 0 && (cd_scores[k - 1] - cd_scores[k]).abs() <= eps * cd_scores[k].abs()) || (k + 1 < n && (cd_scores[k] - cd_scores[k + 1]).abs() <= eps * cd_scores[k].abs())).count();
++            let last = chosen.last().map(|(_, c)| {
++                let act: f64 = c.coefs.iter().map(|(j, a)| a * x[j]).sum();
++                act - c.rhs
++            });
++            let mut fam = [0usize; 16];
++            let mut fam_n = [0usize; 16];
++            for (_, c) in &chosen {
++                fam[(c.src % 16) as usize] += 1;
++            }
++            let _ = &mut fam_n;
++            let fams: Vec<String> = (0..16).filter(|&f| fam[f] > 0).map(|f| format!("{f}:{}", fam[f])).collect();
++            let top = cd_scores.first().copied().unwrap_or(0.0);
++            let nkeep = n.min(4 * max_cuts.max(1));
++            let tie_top = (0..nkeep).filter(|&k| (k > 0 && cd_scores[k - 1] == cd_scores[k]) || (k + 1 < n && cd_scores[k] == cd_scores[k + 1])).count();
++            eprintln!(
++                "CUTSELDIAG cands {n} chosen {} max {max_cuts} ties_exact {} ties_1e-9 {} ties_exact_in_top{} {tie_top} distinct_scores {} top {top:.4e} last_viol {:?} families {}",
++                chosen.len(),
++                tie(0.0),
++                tie(1e-9),
++                nkeep,
++                {
++                    let mut v: Vec<u64> = cd_scores.iter().map(|x| x.to_bits()).collect();
++                    v.dedup();
++                    v.len()
++                },
++                last,
++                fams.join(",")
++            );
++        }
+         chosen.into_iter().map(|(_, c)| c).collect()
+     }
+ 
