@@ -10,4 +10,5 @@ def run(name, t, rows, up, extra=0):
     s = M.solve(); print("RESULT", name, s, [v.value for v in x] if "ptimal" in str(s) else "", flush=True)
 for t in (float, int):
     run(f"{t.__name__}: x + f = 1, x + g = 2 (f = g = 0 に固定)", t, [([(0, 1), (1, 1)], 1), ([(0, 1), (2, 1)], 2)], [5, 0, 0])
+run("float: -x + 2y = 2, 2x - y = 4, -x = -3 (0.3.7 は「最適」と誤答する)", float, [([(0, -1), (1, 2)], 2), ([(0, 2), (1, -1)], 4), ([(0, -1)], -3)], [20, 8])
 run("int: 3a - y = 5, 3b + y = 2", int, [([(0, 3), (2, -1)], 5), ([(1, 3), (2, 1)], 2)], [4, 14, 8])

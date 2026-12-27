@@ -1,0 +1,180 @@
+diff --git a/src/presolve/doubleton.rs b/src/presolve/doubleton.rs
+index 021a40b37f..1ff3f377a7 100644
+--- a/src/presolve/doubleton.rs
++++ b/src/presolve/doubleton.rs
+@@ -96,6 +96,21 @@ fn inputs_pass_through_unchanged(n: usize, a: &FaerCsr, gv: GView<'_>) -> bool {
+     i == m
+ }
+ 
++/// [`rewrite_row`] で列 `j` に足し合わせた項の大きさの和 (丸めの残りの見分け用。微小な係数が残ったときだけ呼ぶ)
++fn summed_magnitude(row: &[(usize, f64)], subs: &[Substitution], by_var: &[Option<usize>], j: usize) -> f64 {
++    let mut queue: Vec<(usize, f64)> = row.to_vec();
++    let mut sum = 0.0f64;
++    while let Some((k, v)) = queue.pop() {
++        if let Some(idx) = by_var[k] {
++            let sub = &subs[idx];
++            queue.extend(sub.terms.iter().map(|&(t, tv)| (t, -v * tv / sub.coeff)));
++        } else if k == j {
++            sum += v.abs();
++        }
++    }
++    sum
++}
++
+ /// 行 `row`/右辺 `rhs` 中の消去変数をすべて代入式で置き換えた新しい行と右辺を返す。
+ ///
+ /// `by_var[j]` は変数 `j` を消去した代入の `subs` 内の添字 (なければ `None`)。
+@@ -141,7 +156,16 @@ fn rewrite_row(accum: &mut SparseAccum, row: &[(usize, f64)], rhs: f64, le: bool
+             accum.add(j, v);
+         }
+     }
+-    let out: Vec<(usize, f64)> = accum.take_sorted(0.0).into_iter().filter(|&(j, v)| keep(j, v)).collect();
++    // 打ち消しの残り (打ち消した項の大きさの数 ε 以下) は係数ではなく丸めなので落とす。残すと、境界が無限の列では等式の伝播がそれで割って
++    // 列を 1e16 ほどの値に固定し、実行不能・非有界の LP に「最適」と答えていた (scripts/mip_fuzz_eqtri.py --kind free の種 1016861 など。
++    // `axpy_row_safe` の等式行と同じ規則)。不等式の行の、境界が有限の列は従来どおり残す。`ENOMOTO_T_DOUBLETON_RESIDUE=0` で以前の動き
++    let residue = |j: usize, v: f64| -> bool {
++        v.abs() <= TOL
++            && !(le && lb[j].is_finite() && ub[j].is_finite())
++            && tunable!("ENOMOTO_T_DOUBLETON_RESIDUE", 1usize, usize) != 0
++            && v.abs() <= 8.0 * f64::EPSILON * summed_magnitude(row, subs, by_var, j)
++    };
++    let out: Vec<(usize, f64)> = accum.take_sorted(0.0).into_iter().filter(|&(j, v)| keep(j, v) && !residue(j, v)).collect();
+     if super::rowerr::on() {
+         // 使った代入の式を 1 本のピボット行とみなして誤差を付ける (何段も続いた代入は、元の行の項の分だけ数える)
+         let rw = super::rowerr::Rewrite::new(row, rhs, &out, new_rhs, lb, ub);
+diff --git a/src/presolve/rowsingleton.rs b/src/presolve/rowsingleton.rs
+index d677c09a9e..6c9991ff2e 100644
+--- a/src/presolve/rowsingleton.rs
++++ b/src/presolve/rowsingleton.rs
+@@ -50,6 +50,9 @@ pub fn fix_singleton_equalities(n: usize, a: &FaerCsr, b: &[f64], lb: &[f64], ub
+     let mut new_b = Vec::with_capacity(b.len());
+     let mut fixes = Vec::new();
+     let mut bounds = Vec::new();
++    // この走査で先に固定した (境界を締めた) 列の境界。同じ列の 1 列だけの行が 2 本あるとき、後の行を先の行の値と比べる。
++    // 走査の前の境界とだけ比べると、`y = 1` と `y = 2` が両方とも通って後の値で上書きされ、実行不能を見落とす
++    let mut seen: std::collections::HashMap<usize, (f64, f64)> = std::collections::HashMap::new();
+     let precision_on = scale.is_some() && tunable!("ENOMOTO_T_ROWSINGLETON_PRECISION", 1usize, usize) != 0;
+ 
+     for i in 0..ar.nrows() {
+@@ -58,17 +61,20 @@ pub fn fix_singleton_equalities(n: usize, a: &FaerCsr, b: &[f64], lb: &[f64], ub
+             csr_row_iter(a, i).filter(|&(_, v)| v != 0.0).collect();
+         if row.len() == 1 {
+             let (j, coeff) = row[0];
++            let (lb_j, ub_j) = seen.get(&j).copied().unwrap_or((lb[j], ub[j]));
+             let mut value = b[i] / coeff;
+             if precision_on {
+                 let sc = scale.and_then(|s| s.get(i)).copied().unwrap_or(0.0);
+                 let delta = 4.0 * f64::EPSILON * (b[i].abs() + sc) / coeff.abs();
+-                if delta > crate::params::presolve::PROPAGATE_EPS && value - delta <= ub[j] && value + delta >= lb[j] {
+-                    bounds.push((j, lb[j].max(value - delta), ub[j].min(value + delta)));
++                if delta > crate::params::presolve::PROPAGATE_EPS && value - delta <= ub_j && value + delta >= lb_j {
++                    let (lo, up) = (lb_j.max(value - delta), ub_j.min(value + delta));
++                    seen.insert(j, (lo, up));
++                    bounds.push((j, lo, up));
+                     continue;
+                 }
+             }
+             // 境界からのはみ出し (境界内なら 0 以下)
+-            let viol = (lb[j] - value).max(value - ub[j]);
++            let viol = (lb_j - value).max(value - ub_j);
+             if viol > 0.0 {
+                 // 丸めの範囲 (`TOL`、既定は値の大きさに対する相対形) なら値そのもの (行を厳密に満たす) で固定する。
+                 // それを超えても実行可能性許容誤差 (`ROWSINGLETON_CLAMP_TOL * max(|値|, 1)`、単体法の基底変数の判定と同じ形) 以内なら境界へクランプ
+@@ -85,12 +91,16 @@ pub fn fix_singleton_equalities(n: usize, a: &FaerCsr, b: &[f64], lb: &[f64], ub
+                     // 他の行がその列に求める値 (幅の内側) を捨てるので、列は固定せず行だけを外す
+                     // (fuzz_smallcoef 種 358: 係数 -1.1e-9 の行の値が 5e8 から 65 ずれ、下限 5e8-6.5e-6 に固定して実行不能。
+                     // `ENOMOTO_T_ROWSINGLETON_NARROW_KEEP=0` で従来どおり固定)
+-                    if ub[j] - lb[j] <= viol && tunable!("ENOMOTO_T_ROWSINGLETON_NARROW_KEEP", 1usize, usize) != 0 {
++                    if ub_j - lb_j <= viol && tunable!("ENOMOTO_T_ROWSINGLETON_NARROW_KEEP", 1usize, usize) != 0 {
+                         continue;
+                     }
+-                    value = if value < lb[j] { lb[j] } else { ub[j] };
++                    value = if value < lb_j { lb_j } else { ub_j };
+                 }
+             }
++            // 前に幅つきで締めた列なら、その締めは捨てる (呼び出し側は固定の後に締めを当てるので、残すと固定が消える)
++            if seen.insert(j, (value, value)).is_some() {
++                bounds.retain(|t| t.0 != j);
++            }
+             fixes.push((j, value));
+             continue;
+         }
+@@ -129,6 +139,16 @@ mod tests {
+         assert!(result.infeasible);
+     }
+ 
++    /// 同じ列の 1 列だけの行が 2 本あり、値が食い違えば実行不能 (同じ値なら固定)
++    #[test]
++    fn two_singleton_rows_of_one_column_are_compared() {
++        let a = csr_from_rows(&[vec![(0, -1.0)], vec![(0, 1.0)]], 1);
++        let run = |b: [f64; 2]| fix_singleton_equalities(1, &a, &b, &[0.0], &[8.0], None);
++        assert!(run([-1.0, 2.0]).infeasible);
++        let ok = run([-2.0, 2.0]);
++        assert!(!ok.infeasible && ok.a.nrows() == 0 && ok.fixes.iter().all(|&f| f == (0, 2.0)));
++    }
++
+     /// ken-18 型: スケール後の大きな値 (3.5e5) で、伝播由来の下限が丸め・桁落ちで値より相対 4e-14
+     /// (絶対 1.4e-8 > 1e-9) だけ大きい。実行可能なので値そのもので固定する。
+     #[test]
+diff --git a/src/simplex/lpcheck.rs b/src/simplex/lpcheck.rs
+index f5befb3f08..e81b476518 100644
+--- a/src/simplex/lpcheck.rs
++++ b/src/simplex/lpcheck.rs
+@@ -215,14 +215,19 @@ pub(super) fn solve(variables: &[VariableData], objective: &Objective, constrain
+         Status::NotSolved => !gated,
+         _ => false,
+     };
+-    if !doubt || crate::cancel::is_cancelled() || tunable!("ENOMOTO_T_LPCHECK", 1usize, usize) == 0 {
++    if !doubt || tunable!("ENOMOTO_T_LPCHECK", 1usize, usize) == 0 {
+         return first;
+     }
++    if crate::cancel::is_cancelled() {
++        return withhold(first, best);
++    }
+     if dbg {
+         eprintln!("LPCHECK: doubtful {:?} (violation {best:.2e}, by presolve {by_presolve})", first.status);
+     }
+     user_log!("The {} answer fails the check on the original problem; solving again without presolve", first.status.as_str());
+     let mut result = first;
++    // 解き直しが出した「有限の最適解がない」の結論 (前処理なしの道なので、前処理の誤りは入らない)
++    let mut none = None;
+     for cols_too in [true, false] {
+         let r = solve_exact(variables, objective, constraints, &opts, cols_too);
+         let v = r.x.as_ref().map_or(f64::INFINITY, |x| row_violation(variables, constraints, x));
+@@ -237,18 +242,31 @@ pub(super) fn solve(variables: &[VariableData], objective: &Objective, constrain
+                     return result;
+                 }
+             }
+-            Status::Infeasible | Status::Unbounded | Status::InfeasibleOrUnbounded if best == f64::INFINITY => return r,
++            Status::Infeasible | Status::Unbounded | Status::InfeasibleOrUnbounded => {
++                if best == f64::INFINITY {
++                    return r;
++                }
++                // 行を破る「最適」の点は、解がある証拠にならない。別の道が守る点を出さなければ、この結論を採る
++                none.get_or_insert(r);
++            }
+             _ => {}
+         }
+         if crate::cancel::is_cancelled() {
+             break;
+         }
+     }
+-    // どの道でも確かめられなければ、破れの一番小さい最適解。解がなければ、余裕のない実行不能は結論にしない
+-    if result.status == Status::Infeasible {
+-        result.status = Status::NotSolved;
++    // どの道でも確かめられなければ、破れた点を最適とは言わない (0.3.7 までは破れの一番小さい点を「最適」と返し、前処理の 1 つの段の
++    // 誤りがそのまま誤答になった。analysis/intprobe_20261227)。余裕のない実行不能も結論にしない
++    none.unwrap_or_else(|| withhold(result, best))
++}
++
++/// 確かめを通らなかった答え: 許容を越えて破れた最適と、証明のない実行不能は「結論なし」にする
++fn withhold(r: SimplexResult, violation: f64) -> SimplexResult {
++    match r.status {
++        Status::Optimal if violation <= ROW_TOL => r,
++        Status::Optimal | Status::Infeasible => SimplexResult { status: Status::NotSolved, x: None },
++        _ => r,
+     }
+-    result
+ }
+ 
+ #[cfg(test)]
