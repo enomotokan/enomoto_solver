@@ -340,6 +340,11 @@ pub fn chg_count() -> u64 {
     CHG_COUNT.with(|w| w.get())
 }
 
+/// [`DEBUG_WORK`] の値 ([`Domain::debug_work`] と同じ)。
+pub fn scan_work() -> u64 {
+    DEBUG_WORK.with(|w| w.get())
+}
+
 /// [`ACT_WORK`] の値。
 pub fn act_work() -> u64 {
     ACT_WORK.with(|w| w.get())
@@ -568,13 +573,11 @@ impl Domain {
         r
     }
 
-    /// 試作 `ENOMOTO_MIP_LCGCREEP` の `m` ([`super::lcg::lcg_creep`]): [`Self::creeping`] の「幅が無限」の代わりに、終わりまで続けたときの記録の
-    /// 大きさで決める。手間の上限で打ち切られ、`from` より後に動いた列が全部まだ固定されていない整数列で、どの列も固定までに要る記録
-    /// (この周の変更の数 × 残りの幅 ÷ この周に縮んだ幅) がメモリの上限 ([`crate::memguard::limit`]) を超えるなら真。
-    /// `n`: 台によらない形。固定までに要る周の数が、どの列も行と列の数の和を超えるなら真 (行から列へ 1 度ずつ伝わる連鎖の長さの程度を超える)
+    /// `ENOMOTO_MIP_LCGCREEP` の `n` ([`super::lcg::lcg_creep_far`]、既定): [`Self::creeping`] の「幅が無限」の代わりに、終わりまでに要る周の数で決める。
+    /// 手間の上限で打ち切られ、`from` より後に動いた列が全部まだ固定されていない整数列で、固定までに要る周の数 (残りの幅 ÷ この周に縮んだ幅) が、
+    /// どの列も行と列の数の和を超えるなら真 (行から列へ 1 度ずつ伝わる連鎖の長さの程度を超える)。台のメモリの量によらない
     pub fn creeping_far(&self, p: &MipProblem, from: usize, cuts0: u64) -> bool {
-        let (by_mem, by_size) = super::lcg::lcg_creep_far();
-        if !(by_mem || by_size) || work_cuts() == cuts0 || self.stack.len() <= from {
+        if !super::lcg::lcg_creep_far() || work_cuts() == cuts0 || self.stack.len() <= from {
             return false;
         }
         let ch = &self.stack[from..];
@@ -587,11 +590,9 @@ impl Domain {
             *mv.entry(c.col).or_default() += (c.new - c.old).abs();
         }
         let rounds = mv.iter().map(|(&j, &m)| if m.is_finite() { (self.up[j] - self.lo[j]) / m } else { 0.0 }).fold(f64::INFINITY, f64::min);
-        let bytes = rounds * ch.len() as f64 * std::mem::size_of::<Change>() as f64;
-        let (hm, hn) = (by_mem && crate::memguard::limit().is_some_and(|l| bytes > l as f64), by_size && rounds > (p.n + p.m) as f64);
-        let r = hm || hn;
+        let r = rounds > (p.n + p.m) as f64;
         if r && env_str!("ENOMOTO_MIP_LOG").is_some() {
-            eprintln!("MIP: LCGCREEP (search, far{}{}): {} integer columns need {rounds:.3e} more rounds of {} changes ({} rows + columns)", if hm { " m" } else { "" }, if hn { " n" } else { "" }, mv.len(), ch.len(), p.n + p.m);
+            eprintln!("MIP: LCGCREEP (search, far): {} integer columns need {rounds:.3e} more rounds of {} changes ({} rows + columns)", mv.len(), ch.len(), p.n + p.m);
         }
         r
     }
@@ -2261,6 +2262,14 @@ impl Domain {
             prev[k] = *l;
             *l = k;
         }
+        // `ENOMOTO_MIP_LCGTKX` (既定は入): 鎖を遡った歩数 (数の種類 13 walk)。1 回ごとに足すと重いので、この関数を抜けるときにまとめて足す
+        struct Walk(std::cell::Cell<u64>);
+        impl Drop for Walk {
+            fn drop(&mut self) {
+                crate::ticks::lcg_count_tkx(13, self.0.get());
+            }
+        }
+        let walk = Walk(std::cell::Cell::new(0));
         let latest_before = |j: usize, upper: bool, before: usize| -> Option<usize> {
             let mut k = if upper { last_up[j] } else { last_lo[j] };
             let mut steps = 1u64;
@@ -2268,8 +2277,7 @@ impl Domain {
                 k = prev[k];
                 steps += 1;
             }
-            // `ENOMOTO_MIP_LCGTKX` (既定は入): 鎖を遡った歩数 (数の種類 13 walk)
-            crate::ticks::lcg_count_tkx(13, steps);
+            walk.0.set(walk.0.get() + steps);
             if k == NONE { None } else { Some(k) }
         };
         // 試作 `ENOMOTO_MIP_LCG1` の `i`: 含意表の伝播による変更 `k` の説明。締めた 0-1 列 j の文字 (上限 0 なら x_j = 1 (文字 2j)、
@@ -3171,13 +3179,14 @@ impl Domain {
             return None;
         };
         // (列, 側) ごとの記録の位置 (昇順)
-        let mut hist: crate::fixhash::HashMap<(usize, bool), Vec<usize>> = crate::fixhash::HashMap::default();
+        // 鍵は 2 列 + 上限か。引くだけで回さないので軽いハッシュ (analysis/waste2_20261226 の 10 節)
+        let mut hist: crate::fixhash::U64Map<Vec<usize>> = crate::fixhash::U64Map::default();
         for (k, c) in self.stack.iter().enumerate() {
-            hist.entry((c.col, c.upper)).or_default().push(k);
+            hist.entry(2 * c.col as u64 + u64::from(c.upper)).or_default().push(k);
         }
         // 位置 `before` より前で (列, 側) を最後に変えた記録
         let latest_before = |j: usize, upper: bool, before: usize| -> Option<usize> {
-            let v = hist.get(&(j, upper))?;
+            let v = hist.get(&(2 * j as u64 + u64::from(upper)))?;
             let idx = v.partition_point(|&k| k < before);
             if idx == 0 { None } else { Some(v[idx - 1]) }
         };
@@ -3356,12 +3365,21 @@ fn max_row_err(a: Option<std::sync::Arc<Vec<f64>>>, b: Option<std::sync::Arc<Vec
 /// `ENOMOTO_T_MIP_INT_ROWERR` (2026-12-24 から既定、`=0` で切。種 3545): 活動量の丸めだけで、整数列の境界の候補が整数の丸めの余裕 [`FEASTOL`] を越えてずれうる行に、その丸めの
 /// 上界を付ける (`tagged` があれば行ごとに大きい方)。ほかの行は 0 で、1 本もなければ `tagged` のまま (ふつうの問題は変わらない)。
 /// `=3` で連続列の境界の候補も見る (2026-12-26 から既定、`=1` で整数列だけ。smallcoef の種 2734 の誤答が直る代わりに、丸めだけで答えが変わる
-/// 442・2294・1759 が結論なしになる。analysis/widecoef_20261224 の 34 節)
+/// 442・2294・1759 が結論なしになる。analysis/widecoef_20261224 の 34 節)。
+/// ビット 4 (2026-12-27 から既定の 7 に入る) は、連続列の判定を整数の丸めの余裕でなく、連続列の候補に実際に置く緩め 1e-9 ([`Domain::propose_upper`]) に
+/// 合わせる: 3.4e8 級の行の丸めで連続列の上限が 7e-9 だけ切り込み、係数 3.8e-7 の整数列がある行がそれを 1e7 倍に増やして、解のある問題を
+/// 実行不能としていた (lp_fuzz_wide の種 9003893 の 4T、44 節)
 fn int_row_err(p: &MipProblem, tagged: Option<std::sync::Arc<Vec<f64>>>) -> Option<std::sync::Arc<Vec<f64>>> {
-    if tunable!("ENOMOTO_T_MIP_INT_ROWERR", 3usize, usize) == 0 {
+    let mode = tunable!("ENOMOTO_T_MIP_INT_ROWERR", 7usize, usize);
+    if mode == 0 {
         return tagged;
     }
-    let cont = tunable!("ENOMOTO_T_MIP_INT_ROWERR", 3usize, usize) & 2 != 0;
+    // 連続列の係数に掛ける、候補の余裕の [`FEASTOL`] に対する比
+    let cont = match mode & 6 {
+        0 => None,
+        2 => Some(1.0),
+        _ => Some(1e-9 / FEASTOL),
+    };
     let fin = |b: f64| if b.is_finite() { b.abs() } else { 0.0 };
     let mut out: Vec<f64> = Vec::new();
     for i in 0..p.m {
@@ -3371,8 +3389,10 @@ fn int_row_err(p: &MipProblem, tagged: Option<std::sync::Arc<Vec<f64>>>) -> Opti
             if act_fin(t) {
                 s += t;
             }
-            if a != 0.0 && (p.is_int[j] || cont) && p.col_lo[j] < p.col_up[j] {
-                small = small.min(a.abs());
+            if a != 0.0 && p.col_lo[j] < p.col_up[j] {
+                if let Some(r) = if p.is_int[j] { Some(1.0) } else { cont } {
+                    small = small.min(r * a.abs());
+                }
             }
         }
         let e = f64::EPSILON * s;
@@ -3503,6 +3523,19 @@ mod tests {
         d.tighten_lower(&p, 0, 1.0);
         assert!(d.propagate(&p));
         assert_eq!(d.up[2], 0.0);
+    }
+
+    /// 活動量の丸め (3.4e8 級の行で 1e-7) を係数で割った値が、連続列の候補に置く緩め 1e-9 を越える行にも、丸めの上界が付く
+    /// (lp_fuzz_wide の種 9003893 の行: x0 の上限 7.25 が 7e-9 だけ切り込んでいた)。桁の広くない行には付かない
+    #[test]
+    fn continuous_columns_get_the_rounding_error_of_wide_rows() {
+        let row = |u: f64, c: f64| {
+            let p = MipProblem::from_rows(vec![0.0; 3], vec![10.0, 12.0, 54860.0], vec![0.0; 3], 0.0, 1.0, vec![false, true, true], vec![vec![(0, 4.0), (1, -2.0), (2, c)]], vec![f64::NEG_INFINITY], vec![u]);
+            int_row_err(&p, None).map(|e| e[0])
+        };
+        let e = row(3.39473687e8, 6188.0).unwrap();
+        assert!(e > 1e-7 && e < 2e-7, "{e}");
+        assert_eq!(row(54900.0, 1.0), None);
     }
 
     fn knap() -> MipProblem {
