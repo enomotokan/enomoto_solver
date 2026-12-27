@@ -327,6 +327,7 @@ fn eliminate_doubleton_equalities_full(n: usize, a: &FaerCsr, b: &[f64], gv: GVi
             let e = super::rowerr::bound_row(&pivot, sub.rhs, lo, &[(var_keep, coeff_keep)]);
             let (row1, rhs1) = rewrite_row(&mut accum, &[(var_keep, coeff_keep)], sub.rhs - lo + e, true, &subs, &by_var, lb, ub);
             let e2 = if chained { super::rowerr::chained_bound_row(sub.rhs, lo, &row1) } else { 0.0 };
+            super::rowerr::note_moved_single(sub.rhs, lo, &row1);
             extra_g_rows.push(row1);
             extra_h.push(rhs1 + e2);
         }
@@ -335,6 +336,7 @@ fn eliminate_doubleton_equalities_full(n: usize, a: &FaerCsr, b: &[f64], gv: GVi
             let e = super::rowerr::bound_row(&pivot, sub.rhs, hi, &[(var_keep, -coeff_keep)]);
             let (row2, rhs2) = rewrite_row(&mut accum, &[(var_keep, -coeff_keep)], hi - sub.rhs + e, true, &subs, &by_var, lb, ub);
             let e2 = if chained { super::rowerr::chained_bound_row(sub.rhs, hi, &row2) } else { 0.0 };
+            super::rowerr::note_moved_single(sub.rhs, hi, &row2);
             extra_g_rows.push(row2);
             extra_h.push(rhs2 + e2);
         }

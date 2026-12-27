@@ -9872,6 +9872,22 @@ fn forceq_negligible(a: f64, lo: f64, up: f64, tol: f64) -> bool {
     tunable!("ENOMOTO_T_FORCEQ_NEGLIGIBLE", 1usize, usize) != 0 && a.abs() * (up - lo) <= tol
 }
 
+/// [`tree2_forceq_rows`]・[`forceq_int_rows`] で、列の値が強制される値 (境界) からどれだけずれうるかを見る。行の活動と右辺の食い違い `gap` と、桁落ちした行の
+/// 誤差 `err` は、係数 `a` の列では `(gap + err) / |a|` の値のずれになる。一致は行の単位の 1e-9 で見るので、係数が小さいと境界が値を決めない: 係数 4.3e-5 の
+/// 連続列の下限 8.9999993 (行の誤差の分だけ緩めた境界で、行が決める値は 9) を強制された値として 2 項等式にし、最適解を切った (lp_fuzz_wide の
+/// 種 9078172、analysis/widecoef_20261224 の 48 節)。連続列は伝播の許容 1e-9、整数列は整数の丸めの余裕 1e-6 を越えるなら結ばない
+/// (元の行は残るので、作らないのは常に正しい)。`ENOMOTO_T_FORCEQ_SHIFT=0` で以前の動き (2026-12-27 から既定 1)
+fn forceq_shifted(a: f64, int: bool, gap: f64, err: f64) -> bool {
+    let e = gap + err;
+    e > 0.0 && e > if int { 1e-6 } else { 1e-9 } * a.abs() && tunable!("ENOMOTO_T_FORCEQ_SHIFT", 1usize, usize) != 0
+}
+
+/// 桁落ちした行の誤差 (表に入れなかった小さいものも)
+fn forceq_row_err(r: &[(usize, f64)]) -> f64 {
+    use crate::presolve::rowerr;
+    rowerr::logic(r).max(if rowerr::small_any() { rowerr::small(r) } else { 0.0 })
+}
+
 /// 試作 `ENOMOTO_MIP_TREE2_FORCEQ` (既定では使わない、analysis/tree_close2_20261104.md): 等式行 `Σ_{k≠y} a_k x_k + a_y y = b` で、
 /// `y` が 0-1 列 1 本、残りの列の活動の範囲 `[L, U]` について `y = 0` と `y = 1` の右辺 (`b` と `b - a_y`) が `L` と `U` の
 /// 一方ずつに一致するもの (強制行が `y` の値ごとに決まる) から、残りの列ごとに `x_k = v0_k + (v1_k - v0_k) y` の 2 項等式を作る
@@ -9941,8 +9957,10 @@ fn tree2_forceq_rows(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64],
         } else {
             continue;
         };
+        let gap = if low_at_0 { (r0 - lo).abs().max((r1 - hi).abs()) } else { (r0 - hi).abs().max((r1 - lo).abs()) };
+        let err = forceq_row_err(r);
         for &(j, a) in r {
-            if j == yj || a == 0.0 || forceq_negligible(a, col_lo[j], col_up[j], tol) || !seen.insert((j, yj)) {
+            if j == yj || a == 0.0 || forceq_negligible(a, col_lo[j], col_up[j], tol) || forceq_shifted(a, false, gap, err) || !seen.insert((j, yj)) {
                 continue;
             }
             // 行の活動が下側 (L) に強制されるとき x_j は a > 0 なら下限、a < 0 なら上限
@@ -10003,7 +10021,7 @@ fn forceq_int_rows(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], c
         if crate::presolve::rowerr::logic(r) > tol {
             continue;
         }
-        let mut pick: Option<(usize, bool)> = None;
+        let mut pick: Option<(usize, bool, f64)> = None;
         for &(yj, ay) in r {
             if ay == 0.0 || !is_int[yj] || col_lo[yj] != 0.0 || col_up[yj] != 1.0 {
                 continue;
@@ -10012,17 +10030,18 @@ fn forceq_int_rows(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], c
             let (l, h) = (lo - ay.min(0.0), hi - ay.max(0.0));
             let (r0, r1) = (b, b - ay);
             if (r0 - l).abs() <= tol && (r1 - h).abs() <= tol {
-                pick = Some((yj, true));
+                pick = Some((yj, true, (r0 - l).abs().max((r1 - h).abs())));
             } else if (r0 - h).abs() <= tol && (r1 - l).abs() <= tol {
-                pick = Some((yj, false));
+                pick = Some((yj, false, (r0 - h).abs().max((r1 - l).abs())));
             }
             if pick.is_some() {
                 break;
             }
         }
-        let Some((yj, low_at_0)) = pick else { continue };
+        let Some((yj, low_at_0, gap)) = pick else { continue };
+        let err = forceq_row_err(r);
         for &(j, a) in r {
-            if j == yj || a == 0.0 || forceq_negligible(a, col_lo[j], col_up[j], tol) || !seen.insert((j, yj)) {
+            if j == yj || a == 0.0 || forceq_negligible(a, col_lo[j], col_up[j], tol) || forceq_shifted(a, is_int[j], gap, err) || !seen.insert((j, yj)) {
                 continue;
             }
             seen.insert((yj, j));
@@ -10668,10 +10687,11 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     // 代入消去で目的関数に生じた定数を offset に入れる (後処理は縮約後の点について
     // アフィンなので、任意の 1 点で元の目的値との差を測ればよい)。定数が抜けていると
     // 相対ギャップによる終了判定や目的値の刻みによる打ち切りが誤ったスケールで働く。
+    // 測る点は実行可能とは限らないので、値を境界へ丸めない後処理 (`apply_affine`) で戻す
     let x_red: Vec<f64> = (0..n).map(|j| 0.0f64.clamp(pre.lb[j].min(pre.ub[j]), pre.ub[j].max(pre.lb[j]))).collect();
     let mut x_orig = x_red.clone();
     for step in pre.postsolve_log.iter().rev() {
-        step.apply(&mut x_orig);
+        step.apply_affine(&mut x_orig);
     }
     let x_orig = crate::presolve::scaling::unscale_x(&pre.scaling, &x_orig);
     let shift = p.objective(&x_orig) - (pre.c.iter().zip(&x_red).map(|(c, x)| c * x).sum::<f64>() + p.offset);
