@@ -1565,7 +1565,7 @@ fn solve_mip_inner(
         // 2 回目の結論を使う。それが前の回の解と食い違う (解が要るのに実行不能・悪い値の最適) か、結論がなければ、良い方の解を「結論なし」のまま返す
         let (z, z1) = (r.objective.unwrap_or(f64::INFINITY), r1.objective.unwrap_or(f64::INFINITY));
         let proved = match r1.status {
-            MipStatus::Optimal => z >= z1 - proof_tol(&params, z1),
+            MipStatus::Optimal => z >= z1 - proof_tol((params.abs_gap, params.rel_gap), z1),
             MipStatus::Infeasible => r.x.is_none(),
             _ => false,
         };
@@ -1794,7 +1794,7 @@ fn solve_mip_inner(
                 );
                 eprintln!("{}", origchk::stats_line());
             }
-            if r.status == MipStatus::Optimal && z - z_tree > proof_tol(&params, z_tree) {
+            if r.status == MipStatus::Optimal && z - z_tree > proof_tol((params.abs_gap, params.rel_gap), z_tree) {
                 risen = Some(z_tree);
             }
             // ギャップの指定があれば、最適でも下界は木が証明した値のまま ([`solver::Solver::closed_bound`])
@@ -1831,7 +1831,7 @@ fn solve_mip_inner(
             let dl = params.time_limit.is_finite().then(|| t_entry + std::time::Duration::from_secs_f64(params.time_limit.clamp(0.0, 1e9)));
             let past = || dl.is_some_and(|d| std::time::Instant::now() >= d);
             let z2 = if past() { zt2 } else { crate::cancel::with_deadline(dl, || polish_solution(variables, objective, constraints, &p, x, true)) };
-            proved &= !past() && z2 - zt2 <= proof_tol(&params, zt2) && p.is_feasible(x, domain::FEASTOL);
+            proved &= !past() && z2 - zt2 <= proof_tol((params.abs_gap, params.rel_gap), zt2) && p.is_feasible(x, domain::FEASTOL);
             r2.objective = Some(z2);
         }
         let better = |a: &Option<f64>, b: &Option<f64>| a.unwrap_or(f64::INFINITY) < b.unwrap_or(f64::INFINITY);
@@ -1840,7 +1840,7 @@ fn solve_mip_inner(
         // 解き直しの証明があり、前の解の方がそれより良いという矛盾もなければ、解き直しの答えを使う
         // (`FEASABS`: 前の解が元の行を絶対値で許容より大きく破る (丸めの幅の内で通った) なら、良く見えていても矛盾とみない)
         let beyond_tol = unproved && problem::feas_abs_on() && r.x.as_ref().is_some_and(|x| max_violation(&p, x) > domain::FEASTOL);
-        r = if proved && (beyond_tol || r.objective.unwrap_or(f64::INFINITY) >= r2.objective.unwrap_or(f64::NAN) - proof_tol(&params, r2.objective.unwrap_or(f64::NAN))) {
+        r = if proved && (beyond_tol || r.objective.unwrap_or(f64::INFINITY) >= r2.objective.unwrap_or(f64::NAN) - proof_tol((params.abs_gap, params.rel_gap), r2.objective.unwrap_or(f64::NAN))) {
             let z2 = r2.objective.unwrap();
             solver::MipResult { best_bound: if params.gap_given() { r2.best_bound.min(z2) } else { z2 }, ..r2 }
         } else {
@@ -2239,7 +2239,16 @@ pub(super) fn refine_fixed(p: &MipProblem, x: &[f64]) -> Refined {
                 }
             }
             // ずれの幅が LP の許容 (1e-9) より細いと、実行可能でも「実行不能」になる (fuzz_smallcoef 種 28: 幅 6.6e-10)。拡大した最後の回だけ信じる
-            (Status::Infeasible, _) if round == 2 => return Refined::Infeasible,
+            (Status::Infeasible, _) if round == 2 => match infeasible_certified(&q) {
+                Ok(()) => return Refined::Infeasible,
+                Err(None) => return Refined::Unknown,
+                Err(Some(d)) => {
+                    for (c, &j) in cont.iter().enumerate() {
+                        x[j] = (x[j] + d[c] / k).clamp(p.col_lo[j], p.col_up[j]);
+                    }
+                    return if p.is_feasible(&x, domain::FEASTOL) { Refined::Feas(x) } else { Refined::Unknown };
+                }
+            },
             (Status::Infeasible, _) => {}
             (st, _) => {
                 if env_str!("ENOMOTO_DEBUG_FEASABS").is_some() {
@@ -2261,6 +2270,31 @@ pub(super) fn refine_fixed(p: &MipProblem, x: &[f64]) -> Refined {
         eprintln!("FEASABS: refine: still infeasible after 3 rounds, rows {bad:?}");
     }
     Refined::Unknown
+}
+
+/// [`refine_fixed`] の「実行不能」を信じてよいか。前処理と単体法の答えは許容誤差つきなので、一から作った LP (前処理なし) を解き、
+/// その双対の射線が丸めを外向きに取っても証明になる ([`solver::farkas_gap_outward`]) ときだけ `Ok`。一から作った LP が点を見つけたら
+/// `Err(Some(点))`、どちらでもなければ `Err(None)` (葉は開いたまま)。`ENOMOTO_T_REFINE_CERT`: 1 (既定) で確かめる、0 で以前の形
+/// (そのまま信じる)、2 は射線が証明にならなくても、一から作った LP も実行不能なら信じる。analysis/widecoef_20261224 の 52 節
+fn infeasible_certified(q: &MipProblem) -> Result<(), Option<Vec<f64>>> {
+    let level = tunable!("ENOMOTO_T_REFINE_CERT", 1usize, usize);
+    if level == 0 {
+        return Ok(());
+    }
+    let mut lp = crate::simplex::mip_lp::TwoStageLp::new(&q.col_lo, &q.col_up, &q.cost, &q.rows, &q.row_lo, &q.row_up);
+    let st = lp.solve(&lp::SolveLimits { deadline: crate::cancel::deadline(), ..Default::default() });
+    let r = match st {
+        lp::LpStatus::Infeasible => {
+            let proof = lp.farkas_ray().and_then(|y| solver::farkas_gap_outward(&y, &|i| (q.rows.get(i).map_or(&[][..], |r| &r[..]), q.row_lo[i], q.row_up[i]), &q.col_lo, &q.col_up));
+            if proof.is_some() || level == 2 { Ok(()) } else { Err(None) }
+        }
+        lp::LpStatus::Optimal => Err(Some(lp.col_values())),
+        _ => Err(None),
+    };
+    if env_str!("ENOMOTO_DEBUG_REFINECERT").is_some() {
+        eprintln!("REFINECERT: {st:?} {}", match &r { Ok(()) => "trusted", Err(None) => "unknown", Err(Some(_)) => "point" });
+    }
+    r
 }
 
 /// `ENOMOTO_MIP_POLISH_STRICT=2` (試作): 暫定解 `x` (問題 `p` の空間、目的値 `z`) の整数列を固定した `p` を、B&B の LP とは別に
@@ -3925,8 +3959,9 @@ thread_local! {
 }
 
 /// 「最適」の証明が崩れたとみる値の差: ギャップの許容と、相対 1e-6 の大きい方
-fn proof_tol(params: &MipParams, z: f64) -> f64 {
-    params.abs_gap.max(params.rel_gap.max(1e-6) * z.abs().max(1.0))
+/// (`gaps` はギャップの許容 (絶対, 相対))
+fn proof_tol(gaps: (f64, f64), z: f64) -> f64 {
+    gaps.0.max(gaps.1.max(1e-6) * z.abs().max(1.0))
 }
 
 /// 返す直前の守り: 途中で見つけて元の問題で確かめた一番良い解 ([`origchk::take_best`]) より悪い値を返さない。返す値がそれより悪ければ
@@ -3958,7 +3993,7 @@ fn best_guard(p: &MipProblem, mut r: solver::MipResult, params: &MipParams) -> s
         if params.verbose || env_str!("ENOMOTO_DEBUG_BESTGUARD").is_some() {
             eprintln!("MIP: BESTGUARD: the same integers give {zn:?} in the original LP");
         }
-        if zn.is_some_and(|zn| zn >= z - gap.max(1e-9 * z.abs()) && zn <= z + proof_tol(params, z)) {
+        if zn.is_some_and(|zn| zn >= z - gap.max(1e-9 * z.abs()) && zn <= z + proof_tol((params.abs_gap, params.rel_gap), z)) {
             return r;
         }
     }
@@ -4008,6 +4043,8 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     let _ys = params.submip.then(crate::cancel::suspend_yield);
     // 試作 `ENOMOTO_MIP_SUBOUTER` の外側の形のサブ MIP (`sub_outer`) も一番外の求解ではない (共有の状態を戻さない。hsfast.md の 12 節)
     let outer = !params.submip && !params.sub_outer && params.restarts == 0;
+    // 最後の確かめ ([`final_check`]) に渡すギャップの許容 (`params` は途中で手放す)
+    let gaps = (params.abs_gap, params.rel_gap);
     // `ENOMOTO_MIP_SUBB_SYM` (試作、既定では使わない): サブ MIP の求解の間は外側の対称性の表を退避し、サブ MIP が自分で検出した表を使う
     // (終わりに外側の表を戻す。[`subb::SymScope`])
     let _subb_sym = (params.submip && params.restarts == 0 && subb::sym_on()).then(subb::SymScope::enter);
@@ -4319,7 +4356,8 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     // 実行不能だったとき) と、前処理で何も縮まなかった道は、返す前に元の問題で確かめていなかった。ここで全部の返り道をまとめて確かめる
     if outer && final_check_on() {
         pair_raised(p, &mut r, params.chain_id);
-        final_check(p, &mut r);
+        let z = r.objective.unwrap_or(0.0);
+        final_check(p, &mut r, proof_tol(gaps, z));
     }
     r
 }
@@ -4426,10 +4464,28 @@ fn final_check_on() -> bool {
 
 /// 返す解が元の問題 `p` で実行可能かを確かめる (許容は後処理の後の確かめと同じ `p.is_feasible(x, 1e-6)`)。落ちたら解を返さず、
 /// 最適と言わない (`Optimal` なら `NotSolved`。下界はそのまま)。新しい閾値はない
-fn final_check(p: &MipProblem, r: &mut solver::MipResult) {
+///
+/// 捨てる前に、整数の値を固定して元の問題の連続列を解き直す ([`refine_fixed`]、2 秒まで)。実行可能な点になれば、それを返す。その値が元の値より
+/// `tol` (証明の許容 [`proof_tol`]) を越えて悪ければ、示した下界と合わないので「最適」とは言わない。`ENOMOTO_T_FINALCHECK_REFINE=0` で以前の形
+/// (すぐ捨てる)。analysis/widecoef_20261224 の 53 節
+fn final_check(p: &MipProblem, r: &mut solver::MipResult, tol: f64) {
     let Some(x) = r.x.as_ref() else { return };
     if x.len() == p.n && p.is_feasible(x, 1e-6) {
         return;
+    }
+    if x.len() == p.n && tunable!("ENOMOTO_T_FINALCHECK_REFINE", 1usize, usize) != 0 {
+        let dl = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        if let Refined::Feas(y) = crate::cancel::with_deadline(Some(dl), || refine_fixed(p, x)) {
+            let (z, zn) = (r.objective.unwrap_or(f64::NEG_INFINITY), p.objective(&y));
+            eprintln!("MIP: FINALCHECK: the solution to be returned (status {:?}, objective {z:e}) is infeasible in the original problem; re-solved with the same integers: objective {zn:e}", r.status);
+            if r.status == MipStatus::Optimal && !(zn <= z + tol) {
+                r.status = MipStatus::NotSolved;
+            }
+            r.best_bound = r.best_bound.min(zn);
+            r.objective = Some(zn);
+            r.x = Some(y);
+            return;
+        }
     }
     eprintln!(
         "MIP: FINALCHECK: the solution to be returned (status {:?}, objective {:?}) is infeasible in the original problem; returning it as not solved (bound {:e} kept)",
@@ -4941,7 +4997,7 @@ fn objub_again(p: &MipProblem, params: &MipParams, presolved: &Option<Presolved>
 /// 「`u` より良い解はない」なので最適。下界は `u` まで)
 fn objub_patch(p: &MipProblem, mut r: solver::MipResult, u: f64, x: Vec<f64>, params: &MipParams, dl: Option<std::time::Instant>) -> solver::MipResult {
     if let (Some(z), Some(y)) = (r.objective, &r.x) {
-        if false_win(p, y, z, u, proof_tol(params, z), dl).is_some() {
+        if false_win(p, y, z, u, proof_tol((params.abs_gap, params.rel_gap), z), dl).is_some() {
             (r.x, r.objective) = (None, None);
             if r.status == MipStatus::Optimal {
                 r.status = MipStatus::NotSolved;
@@ -5757,7 +5813,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         if let Some((u, x)) = tpre_orig.as_ref() {
             // 前処理なしの解き直しでも、木が元の行を破る点を許容の内として受け取ることがある: 偽の値の勝ちなら捨て、証明も信じない
             if let (false, Some(z), Some(y)) = (params.submip, r.objective, &r.x) {
-                if win_ok.borrow().as_ref() != Some(y) && false_win(p, y, z, *u, proof_tol(&params, z), chk_dl(remaining(params).time_limit)).is_some() {
+                if win_ok.borrow().as_ref() != Some(y) && false_win(p, y, z, *u, proof_tol((params.abs_gap, params.rel_gap), z), chk_dl(remaining(params).time_limit)).is_some() {
                     (r.x, r.objective) = (None, None);
                     if r.status == MipStatus::Optimal {
                         r.status = MipStatus::NotSolved;
@@ -6373,7 +6429,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                         Some(xn) => {
                             let z_orig = p.objective(&xn);
                             // 直して値が許容を越えて上がったら、木の証明は直す前の値に対するもの (種 664: 27625 -> 45853)。最適と言わず、外側の解き直しに任せる
-                            if problem::feas_abs_on() && !params.submip && r.status == MipStatus::Optimal && z_orig - p.objective(&x) > proof_tol(&params, p.objective(&x)) {
+                            if problem::feas_abs_on() && !params.submip && r.status == MipStatus::Optimal && z_orig - p.objective(&x) > proof_tol((params.abs_gap, params.rel_gap), p.objective(&x)) {
                                 r.status = MipStatus::NotSolved;
                             }
                             // 下界のずれは前処理後の問題と元の問題の目的値の定数の差で、後処理した (直す前の) 解 `x` で測る。
@@ -6447,7 +6503,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             // 木の解が、前処理の中で知った解 (`tpre_orig`) に偽の値で勝っていないか ([`false_win`])。「最適」なら証明も怪しいので前処理なしで
             // (丸めの余裕を数える慎重な形で) 解き直し、時間切れなどなら木の解を捨てる (どちらも、下の `tpre_patch` が前の解を予備の答えにする)
             if let (true, false, Some((u, _)), Some(z), Some(x)) = (ok, params.submip, &tpre_orig, r.objective, &r.x) {
-                if let Some(zn) = false_win(p, x, z, *u, proof_tol(&params, z), chk_dl(remaining(params).time_limit)) {
+                if let Some(zn) = false_win(p, x, z, *u, proof_tol((params.abs_gap, params.rel_gap), z), chk_dl(remaining(params).time_limit)) {
                     if params.verbose {
                         let how = if zn == z { " (could not be checked before the deadline)" } else { "" };
                         eprintln!("MIP: TPRE_RECHK: the tree solution {z:.10e} is {zn:.10e} after polishing in the original problem and does not beat the known {u:.10e}{how}");
@@ -16750,17 +16806,26 @@ mod tests {
         let p = MipProblem::from_rows(vec![0.0; 2], vec![1.0; 2], vec![1.0, 1.0], 0.0, 1.0, vec![true; 2], vec![vec![(0, 1.0), (1, -1.0)]], vec![f64::NEG_INFINITY], vec![0.0]);
         let r = |status, x: Vec<f64>| solver::MipResult { status, objective: Some(x.iter().sum()), x: Some(x), best_bound: 0.5, nodes: 0, lp_iterations: 0 };
         let mut a = r(MipStatus::Optimal, vec![1.0, 0.0]);
-        final_check(&p, &mut a);
+        final_check(&p, &mut a, 1e-6);
         assert_eq!(a.status, MipStatus::NotSolved);
         assert!(a.x.is_none() && a.objective.is_none() && a.best_bound == 0.5);
         let mut b = r(MipStatus::TimeLimit, vec![1.0, 0.0]);
-        final_check(&p, &mut b);
+        final_check(&p, &mut b, 1e-6);
         assert_eq!(b.status, MipStatus::TimeLimit);
         assert!(b.x.is_none());
         let mut c = r(MipStatus::Optimal, vec![1.0, 1.0]);
-        final_check(&p, &mut c);
+        final_check(&p, &mut c, 1e-6);
         assert_eq!(c.status, MipStatus::Optimal);
         assert_eq!(c.x, Some(vec![1.0, 1.0]));
+        // 連続列を解き直せば実行可能になる解 (n + y >= 1 を y = 0.5 で破る) は、直した点を返す。値が示した下界より悪くなるので「最適」は外す
+        let p = MipProblem::from_rows(vec![0.0; 2], vec![1.0; 2], vec![1.0, 1.0], 0.0, 1.0, vec![true, false], vec![vec![(0, 1.0), (1, 1.0)]], vec![1.0], vec![f64::INFINITY]);
+        let mut d = r(MipStatus::Optimal, vec![0.0, 0.5]);
+        final_check(&p, &mut d, 1e-6);
+        assert_eq!(d.status, MipStatus::NotSolved);
+        assert!((d.objective.unwrap() - 1.0).abs() < 1e-6 && d.best_bound == 0.5 && p.is_feasible(d.x.as_ref().unwrap(), 1e-6));
+        let mut e = r(MipStatus::Optimal, vec![0.0, 0.5]);
+        final_check(&p, &mut e, 0.6);
+        assert_eq!(e.status, MipStatus::Optimal);
     }
 
     /// 利用者の打ち切り値より良くない解は返さない ([`patch_user_cutoff`]、analysis/ti6_20261124 の再現: misc07 に打ち切り値 1000 を与えると
@@ -17588,6 +17653,20 @@ mod tests {
         let r = solve_problem(&p, MipParams { rel_gap: 1e-9, ..MipParams::default() }, false);
         assert_eq!(r.status, MipStatus::Infeasible);
         assert!(t.elapsed().as_secs_f64() < 30.0);
+    }
+
+    /// [`refine_fixed`] の「実行不能」は、一から作った LP の射線が厳密な証明になるときだけ信じる ([`infeasible_certified`])。実行可能なら点を返す
+    #[test]
+    fn refine_fixed_infeasible_needs_a_proof() {
+        let inf = f64::INFINITY;
+        // 3 n + y <= 4、n + y >= 3、n は整数、y >= 0: n = 1 は実行不能 (y <= 1、y >= 2)、n = 0 は実行可能
+        let p = MipProblem::from_rows(vec![0.0; 2], vec![5.0, 10.0], vec![0.0, 1.0], 0.0, 1.0, vec![true, false], vec![vec![(0, 3.0), (1, 1.0)], vec![(0, 1.0), (1, 1.0)]], vec![-inf, 3.0], vec![4.0, inf]);
+        assert!(matches!(refine_fixed(&p, &[1.0, 1.5]), Refined::Infeasible));
+        assert!(matches!(refine_fixed(&p, &[0.0, 1.5]), Refined::Feas(x) if (x[1] - 3.0).abs() < 1e-6));
+        // 列の境界を固定した LP の確かめ
+        let fixed = |n: f64| MipProblem::from_rows(vec![n, 0.0], vec![n, 10.0], vec![0.0, 1.0], 0.0, 1.0, vec![false; 2], p.rows.clone(), p.row_lo.clone(), p.row_up.clone());
+        assert!(infeasible_certified(&fixed(1.0)).is_ok());
+        assert!(matches!(infeasible_certified(&fixed(0.0)), Err(Some(x)) if (x[1] - 3.0).abs() < 1e-6));
     }
 
     /// 幅が許容誤差以下の列の固定 ([`fix_tiny_width_columns`]): 区間の整数 (0) に固定し、整数がなければ下限。幅が許容誤差を

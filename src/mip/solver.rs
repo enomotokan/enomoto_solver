@@ -7482,6 +7482,15 @@ impl StageEff {
     }
 }
 
+/// 試作 `ENOMOTO_MIP_HEURBUD` (既定は切、analysis/heurbudget_20261227): 1 スレッドで、根の解探しの 1 本の上限 ([`Solver::rootcap_left`]、手間) を、
+/// 掛かっていなかった解探しにも掛ける。`s`: サブ MIP を解くもの (RENS・RINS・根の被約費用・LP face・locks)、`l`: そのほか (丸めなど)。
+/// 既定では Feasibility Pump・ダイビング・局所探索にしか掛かっておらず、サブ MIP の時間の上限は `ENOMOTO_MIP_TICKS` の `u` の手間の期限
+/// に置き換わって効いていなかった
+pub(crate) fn heurbud(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_HEURBUD").map_or(String::new(), |v| v.to_string())).contains(c)
+}
+
 pub(crate) fn rootcap(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     // 未設定は `k` (2026-11-21 採用、analysis/biglp_20261121 7 節)。`=0`・`off` で切る
@@ -22016,8 +22025,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             let hb_t0 = crate::ticks::total_quiet();
                             let hb_out = super::heurbal::Outside::enter(super::heurbal::Kind::Heur, self.heurbal_left());
                             let hb = self.heurbal_left().map(crate::ticks::push_budget);
+                            let hbud = if self.rootcap_tk.is_some() && heurbud(if matches!($name, "RENS" | "RINS" | "RENS (LP before cuts)" | "root reduced cost" | "LP face" | "locks") { 's' } else { 'l' }) {
+                                self.rootcap_left().map(|l| crate::ticks::push_soft(l.max(tunable!("ENOMOTO_T_MIP_ROOTCAP_EACH_MIN", 1.0, f64)).min(1e6) * 1e9))
+                            } else {
+                                None
+                            };
                             let tk = super::tkscan::span($name);
                             let found = $e;
+                            if let Some(b) = hbud {
+                                if self.params.verbose && crate::ticks::over() {
+                                    eprintln!("MIP: root heuristic {}: stopped at its budget (HEURBUD)", $name);
+                                }
+                                crate::ticks::pop_soft(b);
+                            }
                             drop(tk);
                             // 診断 (道筋は変えない、analysis/heurbudget_20261227): 1 本の予算 (`rootcap_left`。掛けているかどうかに関わらず)・1 本の上限・手間・CPU 秒・秒
                             if let Some((l, each, k0, c0, w0)) = rh_bud {
@@ -51175,7 +51195,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // (ran14x18-disj-8 の 4T で、同じ 3712 の解の 3712.00000004 と 3712.0000123 を比べて NotSolved を返した。analysis/closedgap_20261222)
         let raw_ret = x.as_ref().map_or(f64::INFINITY, |x| self.p.objective(x)).min(raw_pre);
         let sb_raw = self.shared.as_ref().map_or(f64::INFINITY, |s| s.best_raw());
-        let tol_w = rph_f_raise.map_or(0.0, |(_, _, (_, w))| w);
+        // `ENOMOTO_T_MIP_SHARED_W0` (既定 1、0 で前の形): 終わりの守り ([`shared_missed`]) の許容に、研磨の LP の許容の漏れの上界 W を使わない
+        // (広い係数の行では W が 2.9e6 にもなり、守りにならない。`ENOMOTO_T_MIP_RPH_KEEP` と同じ考え。analysis/midfuzz_20261225/wide_9000000_JJTM.md)
+        let tol_w = if tunable!("ENOMOTO_T_MIP_SHARED_W0", 1usize, usize) != 0 { 0.0 } else { rph_f_raise.map_or(0.0, |(_, _, (_, w))| w) };
         let missed = |sb: f64, z: f64| shared_missed(rawchk_on(), (sb, sb_raw), (z, raw_ret), warm_raise, tol_w);
         let (status, best_bound) = match (status, objective, self.shared.as_ref().map(|s| s.best())) {
             // `POLISH_FINAL` (`e` の形): 従は暫定解を研磨せずに共有の最良値に置くので、最良値は許容の中の違反の分だけ低く見えうる (W_mip の水準。
