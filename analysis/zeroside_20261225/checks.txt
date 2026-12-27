@@ -1,3 +1,25 @@
+# 4T の版に文字 s (子の手間を主のスレッドの 1/スレッド数まで) を足した版 (zeroside_p4.patch、土台 3e995b9055、2026-12-27)
+p4def1 rc=0 17:23:51 test result: ok. 687 passed; 0 failed; 22 ignored; 0 measured; 0 filtered out; finished in 40.93s|test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s|test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s|
+ps4 rc=0 17:24:21 test result: ok. 329 passed; 0 failed; 3 ignored; 0 measured; 377 filtered out; finished in 30.01s|
+pse4 rc=0 17:24:51 test result: ok. 329 passed; 0 failed; 3 ignored; 0 measured; 377 filtered out; finished in 30.01s|
+=== fuzz 4 150 1ps 17:24:51
+22
+=== fuzz 4 150 1pse 17:28:17
+22
+=== fuzz 3 100 1pse 17:31:47
+22
+=== fuzz 1 100 0 17:34:01
+22
+th=4 zeroside=1ps: bad 0 of 400 飛ばした 0 {'optimal': 374, 'infeasible': 26} {'始め': 28, '子の解': 1, '受け取り': 0, '受け取らず': 0, '子が実行不能': 0} 17:37:39
+th=4 zeroside=1pse: bad 0 of 400 飛ばした 0 {'optimal': 374, 'infeasible': 26} {'始め': 332, '子の解': 60, '受け取り': 1, '受け取らず': 0, '子が実行不能': 8} 17:40:00
+th=3 zeroside=1pse: bad 0 of 400 飛ばした 0 {'optimal': 374, 'infeasible': 26} {'始め': 337, '子の解': 67, '受け取り': 5, '受け取らず': 0, '子が実行不能': 8} 17:42:25
+th=1 zeroside=1: bad 0 of 400 飛ばした 0 {'optimal': 374, 'infeasible': 26} {'始め': 12, '子の解': 1, '受け取り': 1, '受け取らず': 0, '子が実行不能': 0} 17:47:12
+th=1 zeroside=xe: bad 0 of 400 飛ばした 0 {'optimal': 374, 'infeasible': 26} {'始め': 61, '子の解': 43, '受け取り': 43, '受け取らず': 0, '子が実行不能': 18} 17:52:24
+全部一致 (既定の道筋は基準と同じ)
+### 終わり 17:52:46
+
+[exited with code 0]
+
 # 4T の版の直し後 (子が立てる探索スレッドにも止めの合図を渡す。zeroside_p4.patch、土台 3e995b9055、2026-12-27)
 ee1888140b ZEROSIDE p: 子が立てる探索スレッドにも止めの合図を渡す (手元だけ)
     Finished `release` profile [optimized] target(s) in 0.06s
