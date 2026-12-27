@@ -1,0 +1,342 @@
+//! `ENOMOTO_MIP_GENMEMO` (既定 `1`、`0` で切、`c` で突き合わせ): 経路集約の [`super::cuts::generate_cuts`] で、「この集約行からはカットが
+//! 1 本も出ない」ことを覚えて、同じ計算をくり返さない (analysis/hloss_20261226 の 10・11 節)。
+//!
+//! 経路集約は、LP の点の動いていない所の行から、ラウンドごとに同じ集約行を作り直す (5 問で呼び出しの 18〜89%)。出力は
+//! 集約行 (右辺 0) と、行の列・その変数上下限の相手の列の、値・境界・整数の印だけで決まり、99% は空だった。
+//!
+//! - 行は指紋で引き、**合ったら係数を順にビットで比べる** (指紋の衝突で違う答えを返さない)。符号を反転した行 (−base) も同じ 1 件で引く
+//! - 値・境界は、[`GenMemo::begin`] で前の値と列ごとにビットで比べ、変わった列に回の番号の印をつける。覚えた後に印のついた列が
+//!   行に 1 つでもあれば使わない
+//! - 手間 ([`crate::ticks`]) は覚えた分を足し直すので、手間で決まる判断は変わらない。道筋は同じ
+//! - 覚える項の数の上限は [`CAP`]。超えたら、前の回に使わなかった行を捨てる。それでも多ければ全部捨てる
+//!
+//! 出力がほかの状態 (クリークの表・合同式の表) にもよる試作の間と、呼び出しごとの診断の間は使わない ([`on`])。
+
+use super::cuts::{CutVars, RawCut, VarBounds};
+use crate::fixhash::U64Map;
+
+/// 覚える項 (列と係数、1 項 12 バイト) の数の上限。約 24 MB
+const CAP: usize = 2_000_000;
+
+fn mode() -> u8 {
+    static M: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *M.get_or_init(|| match env_def!("ENOMOTO_MIP_GENMEMO", "1") {
+        Some(v) if v.contains('c') => 2,
+        Some(_) => 1,
+        None => 0,
+    })
+}
+
+/// 使えるか。[`super::cuts::generate_cuts`] の出力が [`CutVars`] と行だけで決まるときだけ
+pub(crate) fn on() -> bool {
+    mode() != 0
+        && !super::hnfcut::on()
+        && !super::cutclq::on()
+        && !super::cutclq::gub_on()
+        && !super::cutclq::diag_on()
+        && !super::cuts::cmirclq_on()
+        && !super::dyncount_cuts::recording()
+        && env_str!("ENOMOTO_MIP_DEBUG_SEPPROF").is_none()
+}
+
+struct Entry {
+    /// 項の始まりと長さ
+    at: u32,
+    len: u32,
+    /// 覚えた回 ([`GenMemo::epoch`])
+    epoch: u32,
+    /// 最後に使った回
+    used: u32,
+    /// 向き (base・−base) ごとの分離の手間 (空だったとき。空でなければ `u32::MAX`)
+    tk: [u32; 2],
+}
+
+#[derive(Default)]
+pub(crate) struct GenMemo {
+    epoch: u32,
+    lo: Vec<f64>,
+    up: Vec<f64>,
+    x: Vec<f64>,
+    int: Vec<bool>,
+    imp: Option<Vec<bool>>,
+    vb: Option<VarBounds>,
+    /// 列そのものが最後に変わった回と、変数上下限の相手まで含めて最後に変わった回
+    own: Vec<u32>,
+    chg: Vec<u32>,
+    map: U64Map<u32>,
+    ent: Vec<Entry>,
+    idx: Vec<u32>,
+    val: Vec<f64>,
+    /// 引いた行・使えた向き・空でなく作った向き・覚えた項の数の最大
+    pub(crate) stat: [u64; 4],
+}
+
+/// 分離の状態の控え (選び方の比べなど) には中身を写さない (なくても答えは同じ)
+impl Clone for GenMemo {
+    fn clone(&self) -> Self {
+        GenMemo::default()
+    }
+}
+
+/// [`GenMemo::look`] の結果: 指紋と、同じ行の (番号, 符号が反転しているか)
+pub(crate) struct Slot {
+    h: u64,
+    hit: Option<(u32, bool)>,
+}
+
+fn differ(a: f64, b: f64) -> bool {
+    a.to_bits() != b.to_bits()
+}
+
+impl GenMemo {
+    /// 点・境界・変数上下限を前の回と比べ、変わった列に印をつける。1 つの点での分離の始めに呼ぶ
+    pub(crate) fn begin(&mut self, vars: &CutVars) {
+        let nt = vars.x.len();
+        if self.epoch == u32::MAX - 1 {
+            *self = GenMemo { stat: self.stat, ..GenMemo::default() };
+        }
+        self.epoch += 1;
+        let e = self.epoch;
+        let imp_same = self.imp.as_deref() == vars.imp;
+        let old = self.x.len();
+        self.own.resize(nt, e);
+        for k in 0..nt.min(old) {
+            if !imp_same || differ(self.x[k], vars.x[k]) || differ(self.lo[k], vars.lo[k]) || differ(self.up[k], vars.up[k]) || self.int[k] != vars.is_int[k] {
+                self.own[k] = e;
+            }
+        }
+        for (d, s) in [(&mut self.lo, vars.lo), (&mut self.up, vars.up), (&mut self.x, vars.x)] {
+            d.clear();
+            d.extend_from_slice(s);
+        }
+        self.int.clear();
+        self.int.extend_from_slice(vars.is_int);
+        if !imp_same {
+            self.imp = vars.imp.map(|v| v.to_vec());
+        }
+        // 変数上下限の表 (ふつうは求解の間変わらない)
+        let lists = |v: &VarBounds, k: usize| -> [Vec<(usize, f64, f64)>; 4] { [&v.vub, &v.vlb, &v.ivub, &v.ivlb].map(|l| l.get(k).cloned().unwrap_or_default()) };
+        let same = match (&self.vb, vars.vb) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a.vub == b.vub && a.vlb == b.vlb && a.ivub == b.ivub && a.ivlb == b.ivlb,
+            _ => false,
+        };
+        if !same {
+            let empty = VarBounds::default();
+            let (a, b) = (self.vb.as_ref().unwrap_or(&empty), vars.vb.unwrap_or(&empty));
+            for k in 0..nt {
+                if lists(a, k) != lists(b, k) {
+                    self.own[k] = e;
+                }
+            }
+            self.vb = vars.vb.cloned();
+        }
+        self.chg.clear();
+        self.chg.extend_from_slice(&self.own);
+        if let Some(vb) = vars.vb {
+            for l in [&vb.vub, &vb.vlb, &vb.ivub, &vb.ivlb] {
+                for (k, v) in l.iter().enumerate() {
+                    for t in v {
+                        self.chg[k] = self.chg[k].max(self.own[t.0]);
+                    }
+                }
+            }
+        }
+        if self.idx.len() >= CAP {
+            self.compact();
+        }
+    }
+
+    /// 前の回に使った行だけを残す。それでも上限の半分を超えれば全部捨てる
+    fn compact(&mut self) {
+        let e = self.epoch;
+        let ent = std::mem::take(&mut self.ent);
+        let (idx, val) = (std::mem::take(&mut self.idx), std::mem::take(&mut self.val));
+        let mut map: Vec<(u64, u32)> = std::mem::take(&mut self.map).into_iter().collect();
+        map.sort_unstable_by_key(|t| t.1);
+        let keep = |t: &Entry| t.used + 1 >= e;
+        if ent.iter().filter(|t| keep(t)).map(|t| t.len as usize).sum::<usize>() > CAP / 2 {
+            return;
+        }
+        for (h, i) in map {
+            let t = &ent[i as usize];
+            if keep(t) {
+                let (a, b) = (t.at as usize, (t.at + t.len) as usize);
+                self.map.insert(h, self.ent.len() as u32);
+                self.ent.push(Entry { at: self.idx.len() as u32, ..*t });
+                self.idx.extend_from_slice(&idx[a..b]);
+                self.val.extend_from_slice(&val[a..b]);
+            }
+        }
+    }
+
+    /// 行 `base` を引く。指紋は符号によらず、合ったら中身を順に比べる
+    pub(crate) fn look(&mut self, base: &[(usize, f64)]) -> Slot {
+        self.stat[0] += 1;
+        let mut h = base.len() as u64;
+        for &(k, a) in base {
+            h = (h ^ (a.to_bits() << 1) ^ (k as u64).rotate_right(20)).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29);
+        }
+        let hit = self.map.get(&h).copied().and_then(|i| {
+            let t = &self.ent[i as usize];
+            let r = t.at as usize..(t.at + t.len) as usize;
+            let (idx, val) = (&self.idx[r.clone()], &self.val[r]);
+            if idx.len() != base.len() || base.is_empty() {
+                return None;
+            }
+            // 符号の違い (最上位のビット) が全部の項でそろっているか
+            let s = val[0].to_bits() ^ base[0].1.to_bits();
+            if s & !(1 << 63) != 0 || !base.iter().zip(idx.iter().zip(val)).all(|(b, (&k, v))| b.0 == k as usize && b.1.to_bits() ^ v.to_bits() == s) {
+                return None;
+            }
+            Some((i, s != 0))
+        });
+        Slot { h, hit }
+    }
+
+    /// 行 `base` の (base, −base) の向きごとに、カットが出ないと分かっていればその手間
+    fn known(&mut self, slot: &Slot, base: &[(usize, f64)]) -> [Option<u32>; 2] {
+        let Some((i, neg)) = slot.hit else { return [None; 2] };
+        let t = &mut self.ent[i as usize];
+        if base.iter().any(|&(k, _)| self.chg[k] > t.epoch) {
+            return [None; 2];
+        }
+        t.used = self.epoch;
+        let r = t.tk.map(|v| (v != u32::MAX).then_some(v));
+        if neg { [r[1], r[0]] } else { r }
+    }
+
+    /// 行 `base` の結果 (向きごとの手間、空でなければ `u32::MAX`) を覚える
+    fn put(&mut self, slot: &Slot, base: &[(usize, f64)], tk: [u32; 2]) {
+        let e = self.epoch;
+        if let Some((i, neg)) = slot.hit {
+            let t = &mut self.ent[i as usize];
+            (t.epoch, t.used) = (e, e);
+            t.tk = if neg { [tk[1], tk[0]] } else { tk };
+            return;
+        }
+        if tk == [u32::MAX; 2] || self.idx.len() + base.len() > CAP {
+            return;
+        }
+        // 指紋だけ同じ違う行があれば、新しい方に置き換える
+        self.map.insert(slot.h, self.ent.len() as u32);
+        self.ent.push(Entry { at: self.idx.len() as u32, len: base.len() as u32, epoch: e, used: e, tk });
+        self.idx.extend(base.iter().map(|t| t.0 as u32));
+        self.val.extend(base.iter().map(|t| t.1));
+        self.stat[3] = self.stat[3].max(self.idx.len() as u64);
+    }
+
+    /// `base <= 0` と `-base <= 0` から順にカットを作り、向きごとに `out` へ渡す (空でも渡す)
+    pub(crate) fn both(&mut self, vars: &CutVars, base: &[(usize, f64)], flow_cover: bool, mut out: impl FnMut(Vec<RawCut>)) {
+        let slot = self.look(base);
+        let known = self.known(&slot, base);
+        let mut tk = [u32::MAX; 2];
+        let mut neg: Vec<(usize, f64)> = Vec::new();
+        for s in 0..2 {
+            if let Some(t) = known[s] {
+                self.stat[1] += 1;
+                tk[s] = t;
+                if mode() != 2 {
+                    crate::ticks::add(crate::ticks::SEP, t as u64);
+                    out(Vec::new());
+                    continue;
+                }
+            }
+            let b = if s == 0 {
+                base
+            } else {
+                neg.extend(base.iter().map(|&(k, a)| (k, -a)));
+                &neg
+            };
+            let t0 = crate::ticks::raw_parts();
+            let cs = super::cuts::generate_cuts(vars, b, 0.0, flow_cover, false);
+            let t1 = crate::ticks::raw_parts();
+            let d = t1[crate::ticks::SEP].wrapping_sub(t0[crate::ticks::SEP]);
+            // 分離のほかの手間が動いたら (今はない) 覚えない
+            let plain = (0..crate::ticks::NK).all(|k| k == crate::ticks::SEP || t0[k] == t1[k]);
+            if let Some(t) = known[s] {
+                assert!(cs.is_empty() && plain && d == t as u64, "GENMEMO check: cuts {}, ticks {d} (memo {t}), row length {}", cs.len(), base.len());
+            }
+            if cs.is_empty() && plain && d < u32::MAX as u64 {
+                tk[s] = d as u32;
+            } else {
+                self.stat[2] += 1;
+            }
+            out(cs);
+        }
+        if known.iter().any(|k| k.is_none()) {
+            self.put(&slot, base, tk);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 点・境界を少しずつ動かしながら同じ行を何度も通し、覚えを使った出力が毎回作り直したものとビットで同じ
+    #[test]
+    fn genmemo_same_as_fresh() {
+        let mut s = 0x1234_5678_9abc_def1u64;
+        let mut rnd = || {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            (s >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let n = 12;
+        let is_int: Vec<bool> = (0..n).map(|k| k < 7).collect();
+        let lo = vec![0.0; n];
+        let mut up: Vec<f64> = (0..n).map(|k| if k < 7 { 1.0 } else { 10.0 }).collect();
+        let mut x: Vec<f64> = (0..n).map(|k| if k < 7 { rnd() } else { 5.0 * rnd() }).collect();
+        let mut vb = VarBounds { vub: vec![Vec::new(); n], vlb: vec![Vec::new(); n], ..VarBounds::default() };
+        for k in 7..n {
+            vb.vub[k].push((k - 7, 10.0, 0.0));
+        }
+        let rows: Vec<Vec<(usize, f64)>> = (0..60)
+            .map(|_| {
+                let mut r: Vec<(usize, f64)> = (0..n).map(|k| (k, if rnd() < 0.4 { (rnd() * 13.0).floor() - 6.0 } else { 0.0 })).filter(|t| t.1 != 0.0).collect();
+                if r.is_empty() {
+                    r.push((0, 1.0));
+                }
+                r
+            })
+            .collect();
+        let mut memo = GenMemo::default();
+        let key = |cs: &[RawCut]| -> Vec<(Vec<(usize, u64)>, u64, u8)> {
+            cs.iter().map(|c| (c.coefs.iter().map(|t| (t.0, t.1.to_bits())).collect(), c.rhs.to_bits(), c.kind)).collect()
+        };
+        let (mut ncut, mut nempty) = (0, 0);
+        for round in 0..200 {
+            let k = (rnd() * n as f64) as usize % n;
+            x[k] = if k < 7 { (rnd() * 3.0).floor() / 2.0 } else { 5.0 * rnd() };
+            if round % 9 == 0 {
+                up[7 + round % 5] = 3.0 + (rnd() * 8.0).floor();
+            }
+            if round % 23 == 0 {
+                vb.vub[7 + round % 5][0].1 = 4.0 + (rnd() * 6.0).floor();
+            }
+            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: Some(&vb), imp: None };
+            memo.begin(&vars);
+            for (i, r) in rows.iter().enumerate() {
+                let r: Vec<(usize, f64)> = if (i + round) % 3 == 0 { r.iter().map(|&(k, a)| (k, -a)).collect() } else { r.clone() };
+                let neg: Vec<(usize, f64)> = r.iter().map(|&(k, a)| (k, -a)).collect();
+                let t0 = crate::ticks::raw_parts();
+                let want = [&r, &neg].map(|b| super::super::cuts::generate_cuts(&vars, b, 0.0, true, false));
+                let t1 = crate::ticks::raw_parts();
+                let mut got = Vec::new();
+                memo.both(&vars, &r, true, |c| got.push(c));
+                let t2 = crate::ticks::raw_parts();
+                assert_eq!(got.len(), 2);
+                for q in 0..2 {
+                    assert_eq!(key(&want[q]), key(&got[q]));
+                    ncut += want[q].len();
+                    nempty += want[q].is_empty() as usize;
+                }
+                assert!((0..crate::ticks::NK).all(|k| t1[k] - t0[k] == t2[k] - t1[k]));
+            }
+        }
+        assert!(ncut > 100 && nempty > 1000, "cuts {ncut} empty {nempty}");
+        assert!(memo.stat[1] > 1000, "hits {}", memo.stat[1]);
+    }
+}

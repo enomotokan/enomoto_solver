@@ -35,6 +35,13 @@ pub(crate) fn past_limit() -> bool {
     LIMIT.with(|c| c.get()).is_some_and(|d| Instant::now() >= d)
 }
 
+/// [`past_limit`] か、このスレッドに止めの合図 ([`crate::cancel::halted`]) が来たか。上限の時刻は外側の求解の主のスレッドにしかないので、FJ の専用の
+/// 前処理 (FJ_P3) のスレッドは合図で止める (合図の後の結果は使われない。ns1116954 4T でこのスレッドの LIFTSPP が合図の後も回り、上限を 5 秒
+/// 越えていた。analysis/snpover_20261226 の 8 節)
+pub(crate) fn past_limit_or_halted() -> bool {
+    past_limit() || crate::cancel::halted()
+}
+
 /// 外側の求解の時間の上限の時刻 (診断 [`super::dyncount_pre::wall`] 用)
 pub(crate) fn limit_at() -> Option<Instant> {
     LIMIT.with(|c| c.get())
