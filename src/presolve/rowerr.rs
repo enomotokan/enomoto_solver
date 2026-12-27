@@ -298,6 +298,22 @@ pub(crate) fn chained_bound_row(rhs: f64, side: f64, new: &[(usize, f64)]) -> f6
     put(new, f64::EPSILON * (rhs.abs() + side.abs()), false)
 }
 
+/// 列の境界の項を右辺へ移して (`rhs - side`) 1 列だけになった不等式 `new` の、引き算の丸めを覚える ([`single`]。右辺は動かさない)。整数列の境界の行を
+/// 外側の整数にすると行を 1e-6 より大きく破るかを見る所 (`propagate::int_inward`) は、右辺の今の大きさしか知らず、3.4e10 どうしの引き算の残り 3.8e-6 を
+/// 本物の破れとみて、整数列の下限を 0 から 1 にしていた (lp_fuzz_wide の種 9068276、analysis/widecoef_20261224 の 48 節)。効きうるのは丸めが
+/// 許容 1e-6 に近い行だけなので、それより小さい丸めは覚えない (ふつうの問題では何もしない)。`ENOMOTO_T_ROWERR_SINGLE=0` で以前の動き
+pub(crate) fn note_moved_single(rhs: f64, side: f64, new: &[(usize, f64)]) {
+    let op = f64::EPSILON * (rhs.abs() + side.abs());
+    if op > 1e-7 && new.len() == 1 && on() && super::is_int_col(new[0].0) {
+        let k = key(new.iter().copied());
+        SINGLE.with(|t| {
+            let mut t = t.borrow_mut();
+            let e = t.entry(k).or_insert(0.0);
+            *e = e.max(op);
+        });
+    }
+}
+
 /// 前処理の途中の行 `row` の辺から論理的な結論 (衝突の組・含意・支配) を引く所が、辺をこれだけ緩めて読む誤差 (表が空なら 0)。結論は木へそのまま渡り、
 /// 後で行を緩めても (`mip::relax_rowerr_rows`) 取り消せない: 右辺 1.6e10 から 6 に縮んだ行の誤差 1.9e-6 を許容 1e-9 で読み、
 /// `11 x + 3 (1 - z) <= 14` の右辺を 13.999998 とみて「x と 1 - z は同時に 1 にならない」とし、最適解を切っていた (scripts/lp_fuzz_wide.py の
@@ -315,6 +331,7 @@ pub(crate) fn rewritten(new: &[(usize, f64)], err: f64) -> f64 {
 /// 丸めも足す。[`super::parallelcols`] は併合した列の項を外すだけ)。`old` に誤差がなければ、引き算の丸めだけを見る。返り値は [`put`] と同じ
 pub(crate) fn without_col(old: &[(usize, f64)], new: &[(usize, f64)], rhs: f64, side: f64) -> f64 {
     let err = logic(old);
+    note_moved_single(rhs, side, new);
     let op = f64::EPSILON * (rhs.abs() + side.abs());
     if err > 0.0 {
         return rewritten(new, err + op);
