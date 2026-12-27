@@ -61,6 +61,11 @@ impl Tables {
         }
     }
 
+    /// 何も持たない表 ([`Self::store`] で全部を空にする)
+    pub(crate) fn none() -> Tables {
+        Tables { orb: None, lex: None, sst: None, of: None, all: None, cut: None, refl: Vec::new() }
+    }
+
     pub(crate) fn store(self) {
         ORBITOPES.with(|t| *t.borrow_mut() = self.orb);
         SYM_LEX_GENS.with(|t| *t.borrow_mut() = self.lex);

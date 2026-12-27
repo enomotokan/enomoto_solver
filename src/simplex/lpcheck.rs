@@ -444,6 +444,15 @@ mod tests {
         }
     }
 
+    /// 葉の LP の最適点が行の絶対値の確かめに通らず、LCG の探索役が代わりの (最適でない) 点をその葉の最良とみなして正しい組を捨て、
+    /// 220865.857 を最適と返していた (`mip::lcg::leaf_open`)
+    #[test]
+    fn a_leaf_with_a_poor_point_stays_open() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_5000968", 220865.47866)], threads);
+        }
+    }
+
     /// 解き直しの標準形の費用が小さすぎて、最適でない点が被約費用の許容を通っていた ([`exact_form`])
     #[test]
     fn small_costs_are_scaled_in_the_exact_form() {
