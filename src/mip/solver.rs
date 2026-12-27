@@ -2729,7 +2729,7 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 試作 `ENOMOTO_MIP_SYM_SST=x` の SST の段 ([`super::SYM_SST_CHAIN`]、[`super::symmetry::sst_canonicalize`])。空なら写さない
     sst_chain: Rc<Vec<super::symmetry::SstLevel>>,
     /// orbital fixing の生成元 ([`super::sym_of`]、[`super::SYM_OF_GENS`])。空なら使わない。
-    of_gens: Rc<super::symmetry::OrbitalGens>,
+    of_gens: std::sync::Arc<super::symmetry::OrbitalGens>,
     /// orbital fixing の軌道の控え (除いた生成元, 軌道)。同じ生成元を除くノードが続く (潜る) 間は作り直さない。
     of_cache: (Vec<u32>, Rc<Vec<Vec<usize>>>),
     /// このノードの orbital fixing で使った軌道 (`ENOMOTO_MIP_SB_OF` で強分岐の下の子に使う)。ノードの始めに `None` に戻す
@@ -3214,7 +3214,7 @@ pub(crate) struct TreeSnapshot {
     orig: Option<std::sync::Arc<MipProblem>>,
     lex_gens: Vec<Vec<usize>>,
     sst_chain: Vec<super::symmetry::SstLevel>,
-    of_gens: Vec<Vec<usize>>,
+    of_gens: std::sync::Arc<super::symmetry::OrbitalGens>,
     /// 試作 `ENOMOTO_MIP_SYMREFL` の反転を含む生成元
     refl_gens: Vec<super::symdyn::SignedGen>,
     /// 写しを作ったときの LP の基底 (`ENOMOTO_MIP_TREE_ROOT_BASIS`、試作。列と、元の行 + `rows` の行)
@@ -10448,6 +10448,12 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         confcut_node_added: false,
         tls: Default::default(),
     };
+    // orbital fixing の生成元 (木のスレッドは写しのものを共有する)
+    let of_gens = match &snap {
+        Some(sn) => sn.of_gens.clone(),
+        None if params.submip && !super::subb::sub_tables() => std::sync::Arc::new(super::symmetry::OrbitalGens::new(&[])),
+        None => std::sync::Arc::new(super::symmetry::OrbitalGens::new(super::SYM_OF_GENS.with(|t| t.borrow().clone()).as_deref().map_or(&[][..], |g| &g[..]))),
+    };
     let mut s: Solver<L> = Solver {
         sep,
         smat,
@@ -11066,11 +11072,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
             None if params.submip && !super::subb::sub_tables() => Rc::new(Vec::new()),
             None => super::SYM_SST_CHAIN.with(|t| t.borrow().clone()).unwrap_or_default(),
         },
-        of_gens: Rc::new(super::symmetry::OrbitalGens::new(match &snap {
-            Some(sn) => sn.of_gens.clone(),
-            None if params.submip && !super::subb::sub_tables() => Vec::new(),
-            None => super::SYM_OF_GENS.with(|t| t.borrow().as_ref().map(|g| (**g).clone())).unwrap_or_default(),
-        })),
+        of_gens: of_gens.clone(),
         of_cache: (vec![u32::MAX], Rc::new(Vec::new())),
         of_node_orbits: None,
         of_stab_memo: crate::fixhash::HashMap::default(),
@@ -11084,7 +11086,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         } else {
             let (plain, refl) = match &snap {
                 Some(sn) => (sn.of_gens.clone(), sn.refl_gens.clone()),
-                None => (super::SYM_OF_GENS.with(|t| t.borrow().as_ref().map(|g| (**g).clone())).unwrap_or_default(), super::symdyn::refl_gens()),
+                None => (of_gens.clone(), super::symdyn::refl_gens()),
             };
             super::symdyn::DynSym::new(p, &plain, &refl).map(Rc::new)
         },
@@ -12084,7 +12086,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 // orbital fixing・LexRed の生成元 (`ENOMOTO_MIP_DEBUG_TRACE` のとき) でも閉じる
                 if env_str!("ENOMOTO_MIP_DEBUG_TRACE").is_some() {
-                    for g in self.of_gens.gens.iter() {
+                    for g in (0..self.of_gens.len()).map(|k| self.of_gens.dense(k)) {
                         if g.len() != imgs[k].len() {
                             continue;
                         }
@@ -36607,7 +36609,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.of_mem[0] = 0;
                 }
                 self.of_mem[2] = max_orbit as u64;
-                let max_gens = tunable!("ENOMOTO_T_MIP_SYM_OF_SCHREIER_GENS", 64usize, usize).max(of.gens.len());
+                let max_gens = tunable!("ENOMOTO_T_MIP_SYM_OF_SCHREIER_GENS", 64usize, usize).max(of.len());
                 let mut h: Rc<Vec<Rc<Vec<u32>>>> = self.of_stab_memo.entry(Vec::new()).or_insert_with(|| Rc::new(of.base_perms())).clone();
                 for i in 0..stab.len() {
                     if h.is_empty() {
@@ -36648,7 +36650,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             excl.sort_unstable();
             excl.dedup();
-            if excl.len() == of.gens.len() {
+            if excl.len() == of.len() {
                 self.of_node_orbits = Some(Rc::new(Vec::new()));
                 return true;
             }
@@ -42807,7 +42809,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let p = self.p;
         // 対称性の表があるときは使わない: 開いたノードは古い木の行の順で選んだ代表に寄っていて、
         // 別の順で始まる再スタートの後の木へ持ち越すと、その木の代表を切りうる (analysis/packalns_20261225/)
-        if !self.orbitopes.is_empty() || !self.of_gens.gens.is_empty() {
+        if !self.orbitopes.is_empty() || !self.of_gens.is_empty() {
             return 0;
         }
         let nodes: Vec<&OpenNode> = self.queue.iter().chain(plunge).collect();
@@ -43035,7 +43037,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let p = self.p;
         // 対称性の表があるときは使わない: 開いたノードは古い木の行の順で選んだ代表に寄っていて、
         // 別の順で始まる再スタートの後の木へ持ち越すと、その木の代表を切りうる (analysis/packalns_20261225/)
-        if !self.orbitopes.is_empty() || !self.of_gens.gens.is_empty() {
+        if !self.orbitopes.is_empty() || !self.of_gens.is_empty() {
             return false;
         }
         let u = self.prune_limit();
@@ -46513,7 +46515,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 除く含意がなければ写さない
         let orig = self.orig.as_ref().map(|o| if gap4('o') && !(o.conflict_edges.is_empty() && o.implied_bounds.is_empty()) { std::sync::Arc::new(o.clone_without_implications()) } else { o.clone() });
         let root_basis = if tree_root_basis() { Some(self.lp.basis()) } else { None };
-        let snap = TreeSnapshot { serial, p, lo: self.dom.global_lo.clone(), up: self.dom.global_up.clone(), rows, pool, pc: self.pc.clone(), nodes: snodes, valid_below: self.prune_limit(), hcm_auto: self.sep.hcm_auto, sep_node_off: self.sep.sep_adapt.node_off, vb_impl_rootx: self.smat.vb_impl_rootx.clone(), ls_root_x: self.ls_root_x.clone(), sepl: self.sep.sl.for_tree(), orbitopes: (*self.orbitopes).clone(), orig, lex_gens: (*self.lex_gens).clone(), sst_chain: (*self.sst_chain).clone(), of_gens: self.of_gens.gens.clone(), refl_gens: self.symdyn.as_ref().map(|d| d.refl()).unwrap_or_default(), root_basis, clq_lazy: self.clq_lazy.clone(), gen_lazy: self.gen_lazy.clone() };
+        let snap = TreeSnapshot { serial, p, lo: self.dom.global_lo.clone(), up: self.dom.global_up.clone(), rows, pool, pc: self.pc.clone(), nodes: snodes, valid_below: self.prune_limit(), hcm_auto: self.sep.hcm_auto, sep_node_off: self.sep.sep_adapt.node_off, vb_impl_rootx: self.smat.vb_impl_rootx.clone(), ls_root_x: self.ls_root_x.clone(), sepl: self.sep.sl.for_tree(), orbitopes: (*self.orbitopes).clone(), orig, lex_gens: (*self.lex_gens).clone(), sst_chain: (*self.sst_chain).clone(), of_gens: self.of_gens.clone(), refl_gens: self.symdyn.as_ref().map(|d| d.refl()).unwrap_or_default(), root_basis, clq_lazy: self.clq_lazy.clone(), gen_lazy: self.gen_lazy.clone() };
         if self.params.verbose && env_str!("ENOMOTO_MIP_BISECT_VERBOSE").is_some() {
             eprintln!("MIP: tree snapshot {serial}: {} nodes, {} cut rows, valid below {:.10e} ({:.1}s)", snap.nodes.len(), snap.rows.len(), snap.valid_below, self.start.elapsed().as_secs_f64());
         }
@@ -50776,7 +50778,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: SYMDYN ({a} permutations, {b} reflections): tightened {} bounds at {} nodes, pruned {} nodes, strict {}", st[0], st[1], st[2], st[3]);
             }
             if (self.symdyn.is_none() || super::symdyn::symdyn_keep_of()) && !self.of_gens.is_empty() {
-                eprintln!("MIP: orbital fixing ({} generators): fixed {} bounds at {} nodes, pruned {} nodes", self.of_gens.gens.len(), self.of_stats[0], self.of_stats[1], self.of_stats[2]);
+                eprintln!("MIP: orbital fixing ({} generators): fixed {} bounds at {} nodes, pruned {} nodes", self.of_gens.len(), self.of_stats[0], self.of_stats[1], self.of_stats[2]);
                 let l = self.of_gens.support_len() as f64;
                 eprintln!(
                     "MIP: orbital fixing memory (ENOMOTO_MIP_SYM_OF_ORBIT_AUTO {}): orbit cap {}, largest orbit built {} (transversal {:.1} MB), stabilizer memo peak {:.1} MB, memo dropped for memory {} times",
