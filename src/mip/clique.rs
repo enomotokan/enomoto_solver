@@ -289,8 +289,10 @@ impl CliqueGraph {
             if i % 64 == 0 && stop() {
                 return None;
             }
+            // 前処理の途中で作るとき、桁落ちした行は誤差の分だけ辺を緩めて読む ([`crate::presolve::rowerr::logic`])
+            let err = crate::presolve::rowerr::logic(r);
             // `sum a x <= b` の形 (>= は符号を反転) ごとに
-            for (sign, b) in [(1.0, row_up[i]), (-1.0, -row_lo[i])] {
+            for (sign, b) in [(1.0, row_up[i] + err), (-1.0, err - row_lo[i])] {
                 if !b.is_finite() {
                     continue;
                 }
@@ -999,6 +1001,19 @@ mod tests {
         assert!(tab.neighbors(0).is_empty());
         assert_eq!(tab.neighbors_rows(0).len(), n - 1);
         assert_eq!(tab.num_edges(), n * (n - 1) / 2);
+    }
+
+    /// 桁落ちした行は誤差の分だけ緩めて読む: 11 x0 - 3 x1 <= 10.999998 (正しくは 11) から「x0 = 1 なら x1 = 1」と言わない。印がなければ言う
+    #[test]
+    fn cancelled_rows_make_no_marginal_edges() {
+        use crate::presolve::rowerr;
+        let rows = vec![vec![(0, 11.0), (1, -3.0)]];
+        let build = || CliqueGraph::build(2, &rows, &[f64::NEG_INFINITY], &[11.0 - 1.9e-6], &[true; 2], &[0.0; 2], &[1.0; 2]).num_edges();
+        let _none = rowerr::Carried::enter(None);
+        assert_eq!(build(), 1);
+        let t = rowerr::renumbered(&rows, &[1.4e-5], &mut [f64::NEG_INFINITY], &mut [11.0], &[0.0; 2], &[1.0; 2]);
+        let _tab = rowerr::Carried::enter(t);
+        assert_eq!(build(), 0);
     }
 
     #[test]
