@@ -46,7 +46,7 @@ pub(crate) fn mix(mut h: u64) -> u64 {
 }
 
 #[inline]
-fn qf(v: f64) -> u64 {
+pub(crate) fn qf(v: f64) -> u64 {
     if v == 0.0 {
         return 0;
     }
