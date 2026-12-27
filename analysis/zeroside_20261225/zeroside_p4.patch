@@ -90,7 +90,7 @@ index 1e0af2d714..007c48ae2c 100644
              if dwbound::on() && !self.pool_busy && self.dw_role_mine() {
                  let _ = self.dw_role_run();
 diff --git a/src/mip/zeroside.rs b/src/mip/zeroside.rs
-index 7a0e8861b9..ccb8758a8b 100644
+index 7a0e8861b9..c68b094de2 100644
 --- a/src/mip/zeroside.rs
 +++ b/src/mip/zeroside.rs
 @@ -9,7 +9,8 @@
@@ -112,7 +112,20 @@ index 7a0e8861b9..ccb8758a8b 100644
  }
  
  impl Share {
-@@ -141,7 +144,8 @@ pub(super) fn start(p: &MipProblem, lo: &[f64], up: &[f64], params: &MipParams,
+@@ -106,9 +109,10 @@ pub(super) struct Helper {
+     used: Mutex<f64>,
+ }
+ 
+-/// 子のスレッドで番を見ているときだけ札を返す
++/// 子のスレッドのときだけ札を返す。番を見ない 3 スレッド以上の子でも渡す: 渡さないと、立てたスレッドが止めの合図を見ず、
++/// 本体が終わった後にその上限まで待っていた (bnatt500 の 4 スレッドで 3.6 秒)
+ pub(super) fn helper() -> Option<Helper> {
+-    let sh = CHILD.with(|c| c.borrow().clone()).filter(|s| s.lock().granted.is_finite())?;
++    let sh = CHILD.with(|c| c.borrow().clone())?;
+     Some(Helper { sh, base: child_work(), used: Mutex::new(0.0) })
+ }
+ 
+@@ -141,7 +145,8 @@ pub(super) fn start(p: &MipProblem, lo: &[f64], up: &[f64], params: &MipParams,
          return None;
      }
      // 2 スレッド以上では、文字 `p` のときだけ使う (4 スレッドは得が 25 問中 2 問だけで、値・証明が悪くなる問題があった)
@@ -122,7 +135,7 @@ index 7a0e8861b9..ccb8758a8b 100644
          return None;
      }
      // 解く写しを持てなければ使わない (持った分は子が終わるときに返す)
-@@ -158,6 +162,7 @@ pub(super) fn start(p: &MipProblem, lo: &[f64], up: &[f64], params: &MipParams,
+@@ -158,6 +163,7 @@ pub(super) fn start(p: &MipProblem, lo: &[f64], up: &[f64], params: &MipParams,
          st: Mutex::new(St { granted: if par { f64::INFINITY } else { 0.0 }, ..Default::default() }),
          cv: Condvar::new(),
          stop: Arc::new(AtomicBool::new(false)),
@@ -130,7 +143,7 @@ index 7a0e8861b9..ccb8758a8b 100644
      });
      // `tl_base` (割合で決める量の基準) は外側のまま。1 スレッドでは子の時間の上限も残りの秒でなく元の上限にする: 残りの秒から決める量
      // (前処理の早い FJ・Local-MIP の手間の上限など) が走りごとに変わり、子の道筋が変わっていた (csched008)。期限では本体が子を止める
-@@ -184,6 +189,7 @@ pub(super) fn start(p: &MipProblem, lo: &[f64], up: &[f64], params: &MipParams,
+@@ -184,6 +190,7 @@ pub(super) fn start(p: &MipProblem, lo: &[f64], up: &[f64], params: &MipParams,
              impl Drop for Done {
                  fn drop(&mut self) {
                      CHILD_ON.with(|c| c.set(false));
@@ -138,7 +151,7 @@ index 7a0e8861b9..ccb8758a8b 100644
                      let mut g = self.0.lock();
                      g.used = child_work();
                      g.done = true;
-@@ -247,6 +253,11 @@ pub(super) fn end(why: &str) {
+@@ -247,6 +254,11 @@ pub(super) fn end(why: &str) {
      }
  }
  
