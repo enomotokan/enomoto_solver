@@ -3602,7 +3602,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // サブ MIP の中 (physiciansched6-2 の根の RINS が速くなる) の両方を変えるので、その切り分け用 (analysis/neos960392_20261101.md の 3 節)
         let mut max_rounds = if sub_hc { tunable!("ENOMOTO_T_MIP_SUBMIP_HC_CUT_ROUNDS", tunable!("ENOMOTO_T_MIP_CUT_ROUNDS", 25usize, usize), usize) } else if fc_sub { tunable!("ENOMOTO_T_MIP_FC_SUBMIP_CUT_ROUNDS", 25usize, usize) } else if sub_agg { tunable!("ENOMOTO_T_MIP_SUBMIP_CUT_AGG_ROUNDS", 25usize, usize) } else if self.params.submip { tunable!("ENOMOTO_T_MIP_SUBMIP_CUT_ROUNDS", 5usize, usize) } else { tunable!("ENOMOTO_T_MIP_CUT_ROUNDS", 25usize, usize) };
         // 試作 `ENOMOTO_MIP_NESTHS` の `c` ([`super::solver::nesths`]): 打ち切り値のないサブ MIP は軽いサブ MIP と同じラウンド数まで
-        if self.params.submip && self.params.cutoff.is_infinite() && super::solver::nesths('c') {
+        if self.params.submip && self.params.cutoff.is_infinite() && self.nest_on('c') {
             max_rounds = max_rounds.min(tunable!("ENOMOTO_T_MIP_SUBMIP_CUT_ROUNDS", 5usize, usize));
         }
         // `ENOMOTO_MIP_TREEEFF` の `s` (試作): 木の中の再スタートの後の根はカットのループを短くする (カットは行として持ち込んでいる)
@@ -4887,6 +4887,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 );
             }
             let cap_hold = cap_hold || cp_stop == Some("");
+            // 試作 `ENOMOTO_MIP_NESTHS` の `p`: 打ち切り値のないサブ MIP は、直前のラウンドの上がり ÷ 手間がループの平均を下回ったら止める
+            if self.params.submip && self.params.cutoff.is_infinite() && ext_hist.len() >= 3 && self.nest_on('p') {
+                let k = ext_hist.len();
+                let rate = (ext_hist[k - 1] - ext_hist[k - 2]) / (ext_t[k - 1] - ext_t[k - 2]).max(1e-9);
+                let avg = (ext_hist[k - 1] - ext_hist[0]) / (ext_t[k - 1] - ext_t[0]).max(1e-9);
+                if !(rate >= avg && avg > 0.0) {
+                    cutstop = "nesths_rate";
+                    break;
+                }
+            }
             if cut_hard && self.params.verbose && now - cap_base > time_cap && round >= 1 && round < min_rounds0 {
                 eprintln!("MIP: cut round {round}: CUTHARD: root cut time cap reached ({:.3}s of {time_cap:.2}s) before the minimum rounds {min_rounds0} -> stop", now - cap_base);
             }
@@ -8067,8 +8077,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             let (s, e) = (self.pool_start[k] as usize, self.pool_start[k + 1] as usize);
             let mut act = 0.0;
-            for t in s..e {
-                act += self.pool_val[t] * x[self.pool_idx[t] as usize];
+            for (&v, &j) in self.pool_val[s..e].iter().zip(&self.pool_idx[s..e]) {
+                act += v * x[j as usize];
             }
             let r = self.cut_pool[k].1;
             let eff = (act - r) / self.cut_pool[k].2.max(1e-12);
