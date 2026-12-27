@@ -6,7 +6,7 @@ R = {(r["problem"], r["tag"]): r for r in map(json.loads, open(sys.argv[1]))}
 tags = sorted({t for _, t in R}); ps = sorted({p for p, _ in R})
 def info(t, p, s):
     L = gzip.open(D / "logs" / f"{t}_{p}_s{s}.log.gz", "rt").read()
-    i = L.find("early root reduced costs stored"); inc = re.findall(r"new incumbent (\S+)", L[:i]); fx = re.search(r"stored \((\d+)", L[i - 10:])
+    i = L.find("early root reduced costs stored"); inc = re.findall(r"new incumbent ([-\d.e+]+) at node", L[:i]); fx = re.search(r"stored \((\d+)", L[i - 10:])
     j = L.find("MIP:   root reduced cost:"); m = re.search(r"sub-MIP: (\d+) free.*?status (\w+), nodes (\d+), objective (\S+), bound \S+ ([\d.]+)s", L[j:]) if j > 0 else None
     return f"{float(inc[-1]) if inc else math.nan:.0f} / {fx and fx[1]} / {(m[1] + ' ' + m[2] + ' ' + m[3] + ' ノード ' + m[4].rstrip(',') + ' ' + m[5] + '秒') if m else '-'}"
 print("| 並び | " + " | ".join(tags) + " | 既定の (固定の時点の暫定解 / 固定した列 / サブ MIP) | " + tags[1] + " の同じもの |\n|" + "---|" * (len(tags) + 3))
