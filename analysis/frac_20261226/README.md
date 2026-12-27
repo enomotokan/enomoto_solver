@@ -13,8 +13,10 @@
 3. **基準と比べる:** `python3 qstd.py <res>`
    - 比は (秒+10) の幾何平均で、×1・q1・q2 のそれぞれと 3 通りをまとめた値、95% CI、解けた数、目的値の食い違いを出す。
    - 比べる相手は基準の版と HiGHS の両方。
-4. **基準の版:** 006e1c4a6c の既定。
-   - 計測した作業木は a378c588fe に 006e1c4a6c の差分を入れたもので、既定の振る舞いは 006e1c4a6c と同じ。
+4. **基準の版:** a378c588fe に、006e1c4a6c の ALNSSR の差分 (alns_cp.rs・heuristics.rs・solver.rs だけ) を入れた作業木の既定。
+   - 006e1c4a6c そのものではない。006e1c4a6c には別の担当のマージ (clique・clqstr・objub・separation など) も入っている。
+   - その違いは試作の札で囲まれていて、BOUNDGAP の 5 問では節点の数が一致したが、確かめ切ってはいない。
+   - 新しい版と比べるときは、この作業木 (src) から作るか、同じ台で既定も回し直す。
    - 結果は res_os_t1.jsonl (×1、種 1、札 os_def) と res_oq_t1.jsonl (q1・q2)。
    - HiGHS 1.16.1 (random_seed=1、mip_rel_gap=0) の結果は res_hg_t1.jsonl で、run_hg.py で回した。
    - 0.3.1 の結果 (BOUNDGAP) は res_ov_t1.jsonl・sum_ov.txt。

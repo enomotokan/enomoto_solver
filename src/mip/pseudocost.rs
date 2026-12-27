@@ -840,6 +840,16 @@ impl Pseudocost {
         self.hybrid(j, down, up)
     }
 
+    /// 診断 `ENOMOTO_MIP_RANKDIAG` ([`super::rankdiag`]) の予測: [擬似費用の見積もりの積, 推論の数の積, 推論・打ち切り・衝突の項の和 (w = 1)]
+    pub(crate) fn rank_preds(&mut self, j: usize, frac: f64) -> [f64; 3] {
+        let pc = (self.cost_down(j) * frac).max(1e-6) * (self.cost_up(j) * (1.0 - frac)).max(1e-6);
+        let inf = self.inference(j, false).max(1e-6) * self.inference(j, true).max(1e-6);
+        let save = std::mem::replace(&mut self.degen_w, 1.0);
+        let oth = self.hybrid(j, 0.0, 0.0);
+        self.degen_w = save;
+        [pc, inf, oth]
+    }
+
     /// 推定値への寄与 (両側のうち小さい方の増加)。
     pub fn estimate_gain(&self, j: usize, frac: f64) -> f64 {
         (self.cost_up(j) * (1.0 - frac)).min(self.cost_down(j) * frac)

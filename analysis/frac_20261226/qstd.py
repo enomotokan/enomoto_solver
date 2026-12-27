@@ -1,6 +1,6 @@
 """確かめ用の標準の組 (P58 の ×1・q1・q2、1T・種 1・60 秒) で、新しい版を基準の版と比べる (README.md の頭)。
 python3 qstd.py 新しい版の res.jsonl [札 (既定 qstd_new)]
-基準: 006e1c4a6c の既定 (×1 は res_os_t1.jsonl の種 1・札 os_def、q1・q2 は res_oq_t1.jsonl)。HiGHS 1.16.1 は res_hg_t1.jsonl。
+基準: a378c588fe + 006e1c4a6c の ALNSSR の差分 (README.md の 4) の既定 (×1 は res_os_t1.jsonl の種 1・札 os_def、q1・q2 は res_oq_t1.jsonl)。HiGHS 1.16.1 は res_hg_t1.jsonl。
 比は (秒+10) の幾何平均 (時間切れは上限の秒)、95% は問題を 10000 回引き直した bootstrap (種 1、3 通りのときは同じ問題の 3 本を一緒に引く)。"""
 import json, math, random, sys
 from pathlib import Path
@@ -20,7 +20,7 @@ def ratio(pairs):
     for _ in range(10000):
         s = [x for _ in ks for x in g[ks[rnd.randrange(len(ks))]]]; bs.append(math.exp(sum(s) / len(s)))
     bs.sort(); return math.exp(sum(x for v in g.values() for x in v) / n), bs[249], bs[9749], n
-for name, ref in [("基準 (006e1c4a6c)", base), ("HiGHS 1.16.1", hg)]:
+for name, ref in [("基準 (a378c588fe+ALNSSR)", base), ("HiGHS 1.16.1", hg)]:
     allp = []
     for v in ["", "__q1", "__q2"]:
         pairs = [(ref[p + v], new[p + v]) for p in ps if p + v in new and p + v in ref]; allp += pairs
