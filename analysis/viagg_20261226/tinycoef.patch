@@ -28,11 +28,11 @@ index 5a5efa512b..942d5ebb40 100644
                  Ok(pool) => pool.install(run),
 diff --git a/src/tinycoef.rs b/src/tinycoef.rs
 new file mode 100644
-index 0000000000..385eff71a1
+index 0000000000..952df84500
 --- /dev/null
 +++ b/src/tinycoef.rs
 @@ -0,0 +1,81 @@
-+//! 受け取ったモデルの行から、計算の丸めの残りの係数を外す (`ENOMOTO_TINYCOEF`、既定は切、analysis/viagg_20261226/tinyrow.md)。
++//! 受け取ったモデルの行から、計算の丸めの残りの係数を外す (既定、`ENOMOTO_TINYCOEF=0` で切る、analysis/viagg_20261226/tinyrow.md)。
 +//!
 +//! 利用者が係数を数で計算すると (`(0.1*3 - 0.3) * x + y <= 0`)、数学では 0 の係数が 5.6e-17 になって届く。字のとおりに解くと、
 +//! 強制行や 1 項の行が x を 0 に固定し、意図した最適解を失う。式の足し合わせの打ち消し (`function.py` の `_add_terms`) は式に入る前の計算を見られない。
@@ -68,7 +68,7 @@ index 0000000000..385eff71a1
 +
 +/// 丸めの残りの係数を外した行の一覧。外すものがなければ (ふつうの問題) `None` で、写しも作らない
 +pub(crate) fn clean(variables: &[VariableData], constraints: &[ConstraintRow]) -> Option<Vec<ConstraintRow>> {
-+    if !env_str!("ENOMOTO_TINYCOEF").is_some_and(|v| v != "0" && v != "off") {
++    if env_def!("ENOMOTO_TINYCOEF", "1").is_none() {
 +        return None;
 +    }
 +    let found: Vec<(usize, ConstraintRow)> = constraints.iter().enumerate().filter_map(|(i, r)| clean_row(variables, r).map(|r| (i, r))).collect();
