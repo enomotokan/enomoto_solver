@@ -7116,7 +7116,9 @@ pub(crate) fn sb_prop_twin() -> bool {
 
 /// 試作 `ENOMOTO_MIP_CUTOBS=1` (既定は切、利用者の案、analysis/objub_20261226): ノードの最初の LP が打ち切り値に届いて止まった子の上がり幅を、
 /// 打ち切り値 − 親の LP の値として擬似費用の観測に入れる (今は打ち切りの回数だけで、よく効いた側が擬似費用の平均から抜ける)。
-/// 回数はそのまま数える。外側の求解だけ。強分枝の子には入れない
+/// 回数はそのまま数える。外側の求解だけ。強分枝の子には入れない。
+/// `=2`: 打ち切り値 − 親の値は本当の上がり幅の下限なので、単位あたりの値が今の見積もりより大きいときだけ入れる (小さい下限からは何も分からず、
+/// 入れるとよく効く側の平均を下げる)
 pub(crate) fn cutobs() -> bool {
     env_str!("ENOMOTO_MIP_CUTOBS").is_some_and(|v| v != "0")
 }
@@ -33014,6 +33016,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 診断の数え: 入れる値が、その列・その向きの今の見積もり (観測の平均) の何倍か
         let old = if up { self.pc.cost_up(j) } else { self.pc.cost_down(j) };
+        if g / delta <= old && env_str!("ENOMOTO_MIP_CUTOBS").is_some_and(|v| v == "2") {
+            return;
+        }
         if old > 1e-9 {
             let r = g / delta / old;
             self.cutobs_st[3] += r.ln();
