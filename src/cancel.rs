@@ -67,7 +67,7 @@ struct Baton {
     /// 試作 `ENOMOTO_MIP_G5SEQ_CONT`: 上限 `head` に着いたら止めずに、この組の側 1 に入り (尺度なしと尺度つきの比べの続き全体で側 1)、
     /// 門を開けて内点法 + クロスオーバー (側 0) と手間で交互に進む
     cont: Option<Arc<WorkRace>>,
-    /// 試作 `ENOMOTO_MIP_G5SEQ_LEAD` (既定は切、analysis/seqlead_20261226): 上限の後は側 1 (尺度つきの写し) を先に進める。側 0 は基底ごと待たせ、
+    /// `ENOMOTO_MIP_G5SEQ_LEAD` (既定で入。2026-12-27 に既定化、analysis/seqlead_20261226。`0`・`off` で前の形): 上限の後は側 1 (尺度つきの写し) を先に進める。側 0 は基底ごと待たせ、
     /// 側 1 の手間が「側 0 が使った手間 + 側 0 の残りの見込み」を越えたら側 0 に戻す。残りの見込みは分からないので使った手間と同じとする
     /// (つまり側 0 の 2 倍まで)。側 0 は側 1 に追いつくまで進んでまた譲る。側 1 が勝つときの側 0 の手間は交互の形を越えない。
     /// 先に結論を出した側を採る (側 1 が先なら、手間の少ない側 0 にその先を続けさせない)
@@ -96,7 +96,7 @@ impl IterRace {
             cap_after_fail: env_str!("ENOMOTO_MIP_G5SEQ_SCALE_CAP").is_some_and(|v| v != "0" && v != "off"),
             cap_only_after_fail: env_str!("ENOMOTO_MIP_G5SEQ_SCALE_CAP") == Some("f"),
             cont,
-            lead: env_str!("ENOMOTO_MIP_G5SEQ_LEAD").is_some_and(|v| v != "0" && v != "off"),
+            lead: env_str!("ENOMOTO_MIP_G5SEQ_LEAD").is_none_or(|v| v != "0" && v != "off"),
         };
         Arc::new(IterRace { done: [std::sync::atomic::AtomicU64::new(u64::MAX), std::sync::atomic::AtomicU64::new(u64::MAX)], stopped: [AtomicBool::new(false), AtomicBool::new(false)], baton: Some(b) })
     }
@@ -477,6 +477,12 @@ pub fn is_cancelled() -> bool {
     }
     // 試作 `ENOMOTO_MIP_SUMCUT` ([`crate::mip::sumcut`]) の子: 許された手間で待つ
     if crate::mip::sumcut::lossless() && crate::mip::sumcut::pause() {
+        return true;
+    }
+    // `ENOMOTO_MIP_ZEROSIDE` ([`crate::mip::zeroside`]): 同じ形の番の受け渡し
+    if crate::mip::zeroside::turn_on() {
+        crate::mip::zeroside::turn();
+    } else if crate::mip::zeroside::child_on() && crate::mip::zeroside::pause() {
         return true;
     }
     TOKEN.with(|t| t.borrow().as_ref().is_some_and(|a| a.load(Ordering::Relaxed))) || deadline_passed() || (HALT_CANCELS.with(|h| h.get()) && halted()) || lp_cap_over() || iter_race_over() || work_race_over()
