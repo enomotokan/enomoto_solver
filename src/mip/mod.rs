@@ -8849,7 +8849,7 @@ fn knapsack_clique_rows(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f6
             continue;
         }
         for sg in [1.0f64, -1.0] {
-            let b = if sg > 0.0 { row_up[i] } else { -row_lo[i] };
+            let b = if sg > 0.0 { row_up[i] } else { -row_lo[i] } + crate::presolve::rowerr::logic(r);
             if !b.is_finite() {
                 continue;
             }
@@ -9736,6 +9736,10 @@ fn tree2_forceq_rows(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64],
         // `x_b = 1.002e-6` と決めつけて実行可能な点 (x_b = 0, x_a = 1000) を切り、根の LP が実行不能になった
         // (analysis/review2_20261113.md の誤答の節)
         let tol = 1e-9f64.max(8.0 * f64::EPSILON * mag);
+        // 桁落ちした行の一致は信用しない (右辺が誤差の分だけずれ、強制されない列まで 2 項等式で縛る)
+        if crate::presolve::rowerr::logic(r) > tol {
+            continue;
+        }
         let (r0, r1) = (b, b - ay);
         // `y = 0` で下側に強制されるか (`r0 = L`, `r1 = U`)、上側か (`r0 = U`, `r1 = L`)
         let low_at_0 = if (r0 - lo).abs() <= tol && (r1 - hi).abs() <= tol {
@@ -9803,6 +9807,10 @@ fn forceq_int_rows(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], c
         }
         // 許容誤差は [`tree2_forceq_rows`] と同じ
         let tol = 1e-9f64.max(8.0 * f64::EPSILON * mag);
+        // 桁落ちした行の一致は信用しない (右辺が誤差の分だけずれ、強制されない列まで 2 項等式で縛る)
+        if crate::presolve::rowerr::logic(r) > tol {
+            continue;
+        }
         let mut pick: Option<(usize, bool)> = None;
         for &(yj, ay) in r {
             if ay == 0.0 || !is_int[yj] || col_lo[yj] != 0.0 || col_up[yj] != 1.0 {
@@ -15203,7 +15211,7 @@ fn identical_col_fixings(prob: &MipProblem) -> Vec<(usize, f64)> {
         // (b): 組の 0-1 列のどれか 2 本を 1 にすると破れる行があるか (組の列は 0-1 で下限 0 なので、最小活動に組の列は入っていない)
         let conflict = g.iter().all(|&k| binary(k))
             && prob.cols[j].iter().any(|&(i, a)| {
-                let tol = 1e-9 * (1.0 + prob.row_up[i].abs().min(1e12).max(prob.row_lo[i].abs().min(1e12)));
+                let tol = 1e-9 * (1.0 + prob.row_up[i].abs().min(1e12).max(prob.row_lo[i].abs().min(1e12))) + crate::presolve::rowerr::logic(&prob.rows[i]);
                 (a > 0.0 && prob.row_up[i].is_finite() && mn_inf[i] == 0 && mn[i] + 2.0 * a > prob.row_up[i] + tol)
                     || (a < 0.0 && prob.row_lo[i].is_finite() && mx_inf[i] == 0 && mx[i] + 2.0 * a < prob.row_lo[i] - tol)
             });
@@ -15299,7 +15307,7 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
                 let own = if aj > 0.0 { aj * clo[j] } else { aj * cup[j] };
                 let rest = act - own;
                 // 文字 y の項: aj x = aj x(y = 0) + al y (定数 aj x(y = 0) は右辺へ。0-1 列なら s = +1 で 0、s = -1 で aj)
-                let bb = b - aj * x_at(j, s, false);
+                let bb = b + crate::presolve::rowerr::logic(&prob.rows[i]) - aj * x_at(j, s, false);
                 (bb - rest) / al <= (cup[j] - clo[j]) + 1e-9
             })
         })
@@ -16002,6 +16010,8 @@ fn merge_parallel_rows(rows: &mut Vec<Vec<(usize, f64)>>, row_lo: &mut Vec<f64>,
     };
     // 形 -> (最初の行, その倍率, base x の下限, 上限)
     let mut groups: HashMap<RowForm, (usize, f64, f64, f64)> = HashMap::default();
+    // 残す行の番号 -> 組の中の桁落ちした行の誤差の最大 (base x の尺度)。残す行の表の値は自分の分だけなので、消す行の辺を取ったら足りない
+    let mut errs: HashMap<usize, f64> = HashMap::default();
     let mut keep = vec![true; m];
     let mut merged = 0usize;
     for i in 0..m {
@@ -16019,6 +16029,11 @@ fn merge_parallel_rows(rows: &mut Vec<Vec<(usize, f64)>>, row_lo: &mut Vec<f64>,
                 }
                 g.2 = nl;
                 g.3 = nu;
+                let e = crate::presolve::rowerr::logic(&rows[i]) / s.abs();
+                if e > 0.0 {
+                    let v = errs.entry(g.0).or_insert(0.0);
+                    *v = v.max(e);
+                }
                 keep[i] = false;
                 merged += 1;
             }
@@ -16029,8 +16044,11 @@ fn merge_parallel_rows(rows: &mut Vec<Vec<(usize, f64)>>, row_lo: &mut Vec<f64>,
     }
     for (_, (i, s, bl, bu)) in groups {
         let (lo, up) = if s > 0.0 { (bl * s, bu * s) } else { (bu * s, bl * s) };
-        row_lo[i] = lo;
-        row_up[i] = up;
+        // 1 列だけの行は表に入らないので辺を緩める (等式は等式のまま残す)
+        let t = errs.get(&i).map_or(0.0, |&e| crate::presolve::rowerr::rewritten(&rows[i], e * s.abs()));
+        let t = if lo < up { t } else { 0.0 };
+        row_lo[i] = lo - t;
+        row_up[i] = up + t;
     }
     let mut k = 0;
     for i in 0..m {
