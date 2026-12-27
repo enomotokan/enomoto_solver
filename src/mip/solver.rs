@@ -44268,19 +44268,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let gens = super::SYM_OF_GENS.with(|t| t.borrow().as_ref().map(|g| (**g).clone())).unwrap_or_default();
             super::symbrk::passed(p, &newp, &gens);
         }
-        if !self.params.submip {
-            super::symcut::dump(p, &newp, self.params.restarts as usize + 1, self.nodes as u64, self.prune_limit().min(self.params.cutoff));
-        }
-        // 試作 `ENOMOTO_MIP_SYMFIXW` ([`super::symcut::widen`]): 木に入る前なら、根の締めを対称性の軌道で広げて渡す
-        if super::symcut::widen_on() && !self.params.submip {
-            let w = super::symcut::widen(p, &mut newp, self.nodes == 0 && self.pool_tid == 0);
-            if self.params.verbose {
-                eprintln!(
-                    "MIP: SYMFIXW: restart {}: {} bounds copied along the orbits ({} integer columns fixed, {} generators, {} crossed)",
-                    self.params.restarts + 1, w.0, w.1, w.2, w.3
-                );
-            }
-        }
         // 試作 `ENOMOTO_MIP_RSTLOOSE` の `i` ([`rstloose`]): プロービングを回すときも含意を渡す (プロービングはそこから足していく)
         if rstloose('i') && !self.params.submip {
             newp.conflict_edges = p.conflict_edges.clone();
@@ -44563,7 +44550,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let _oc = if params.submip { super::origchk::Guard::none() } else { super::origchk::push_expand(params.chain_id, &df.base, df.keep()) };
                     let _rowerr = crate::presolve::rowerr::Carried::enter(df.rowerr.take());
                     // 試作 `ENOMOTO_MIP_FINALDROP`: 札がなければここで前処理の固定列もまとめて落ちるので、落とした数は持ち越さない
-                    super::solve_problem(&df.q, MipParams { lost_cols: 0, lost_nnz: 0, ..params }, true)
+                    // 試作 `ENOMOTO_MIP_DROPFIXED_CARRY` の `n`: 落とした数を足して、列の数で決まる線 ([`Self::n_line`]) を落とす前と同じにする
+                    let lost = if super::dropmap::keep_lines() { (params.lost_cols + (q.n - df.q.n), params.lost_nnz + q.nnz.saturating_sub(df.q.nnz)) } else { (0, 0) };
+                    super::solve_problem(&df.q, MipParams { lost_cols: lost.0, lost_nnz: lost.1, ..params }, true)
                 };
                 df.expand(r)
             }
@@ -44574,10 +44563,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if let Some((_, x)) = self.incumbent.as_ref().filter(|(_, x)| x.len() == newp.n) {
                 super::rstinc_diag(&newp, x, params.cutoff, "restart problem");
             }
-        }
-        // 試作 `ENOMOTO_MIP_SYMCUT` ([`super::symcut`]): 木に入る前なら、渡すカットに関係なく生成元を確かめられるようにする
-        if !self.params.submip {
-            super::symcut::arm(p, self.nodes == 0 && self.pool_tid == 0);
         }
         let mut r = solve_child(&newp, params);
         // `ENOMOTO_MIP_RESTART_LPFAIL_NOCUTS` (既定): 再スタートの後の根の LP が解けずに諦めたら、持ち込んだカットの行を除いて解き直す
