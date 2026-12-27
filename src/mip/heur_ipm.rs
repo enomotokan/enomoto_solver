@@ -37,6 +37,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // F の最大の反復の双対で固定する (止めた点は受け取りの許容に届かず `None` になりうるので、最大の双対を手元に持つ)
         let acf = env_str!("ENOMOTO_MIP_HO4_ACFIX").unwrap_or_default();
         let (obs_k, obs_p) = (acf.contains('k'), acf.contains('p'));
+        // 試作 `ENOMOTO_MIP_HO4_ACFIX` の `f` (既定では使わない、analysis/acfix_20261226): LP に境界が無限の側を持つ自由な構造列があれば、
+        // 内点法を回さない。証明の下界 L(y) は、そういう列の被約費用がちょうど 0 でなければ -∞ になり (スラック列は射影で救うが、
+        // 構造列は救えない [`crate::simplex::mip_lp::TwoStageLp::acdual_of`])、内点法の双対ではまずちょうど 0 にならない
+        // (dk の走査で、L が初めから -∞ のままの 4 問 (physiciansched3-3・supportcase42・uccase9・turia) はどれも固定 0 本)。閾値は置かない
+        if obs_k || acf.contains('f') {
+            let ninf = (0..p.n).filter(|&j| {
+                let (l, u) = self.lp.col_bounds(j);
+                l < u && (!l.is_finite() || !u.is_finite())
+            }).count();
+            if self.params.verbose {
+                eprintln!("MIP:   interior rounding: ENOMOTO_MIP_HO4_ACFIX=f: free structural columns with an infinite bound {ninf} (integer {})", (0..p.n).filter(|&j| p.is_int[j] && { let (l, u) = self.lp.col_bounds(j); l < u && (!l.is_finite() || !u.is_finite()) }).count());
+            }
+            if ninf > 0 && acf.contains('f') {
+                return;
+            }
+        }
         let mut traj: Vec<(usize, usize, f64, f64, f64)> = Vec::new();
         let mut best: (usize, usize, Option<(f64, Vec<f64>)>) = (0, 0, None);
         let (ip, wk) = {
