@@ -17,7 +17,7 @@ def one(p):
             time.sleep(0.2)
         w.kill(); w.wait(); t = open(f.name, errors="replace").read()
     # サブ MIP の分も混ざるので、主の前処理の段 = PROPROW の行の直前の SPARSIFY_SIGN だけを数える
-    ev = re.findall(r"^MIP: SPARSIFY_SIGN n: (\d+) rewrites, (\d+) on inequality rows, (\d+) flip a sign, (\d+) mix the signs, (\d+) rows changed\nMIP: PROPROW s: \(a\) rewrote \d+ rows \(nonzeros (\d+) -> (\d+).*?\(([\d.]+)s\)$", t, re.M)
+    ev = re.findall(r"^MIP: SPARSIFY_SIGN n: (\d+) rewrites, (\d+) on inequality rows, (\d+) flip a sign, (\d+) mix the signs, (\d+) rows changed.*\nMIP: PROPROW s: \(a\) rewrote \d+ rows \(nonzeros (\d+) -> (\d+).*?\(([\d.]+)s\)$", t, re.M)
     c = re.findall(r"^MIP: ROWDOM_PRE c: dropped (\d+) covered clique rows of (\d+) \(([\d.]+)s", t, re.M)
     d = dict(problem=p, end=end, secs=round(time.time() - t0, 1), sign=[[float(x) for x in r] for r in ev], pre=[[float(x) for x in r] for r in c])
     with lk: open(OUT, "a").write(json.dumps(d) + "\n"); print(p, end, d["secs"], ev[:1], c[:1], flush=True)

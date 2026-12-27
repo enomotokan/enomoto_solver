@@ -4090,7 +4090,8 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     if outer && prbord::on() {
         prbord::reset();
     }
-    let real_frac = if outer { problem::split_real_fractions(p) } else { None };
+    // (成分の求解に渡る問題の境界は、もう伝播が緩めた後のもの。元のデータの端数は一番外でずらしてある)
+    let real_frac = if outer && !compsplit::in_child() { problem::split_real_fractions(p) } else { None };
     let p = real_frac.as_ref().unwrap_or(p);
     let t0 = std::time::Instant::now();
     let tk_all = outer.then(|| tkscan::span("rest"));
@@ -4098,7 +4099,18 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     if objub_o {
         objub::set_orig(Some(p));
     }
-    let mut r = solve_problem_inner(p, params, use_presolve);
+    // 試作 `ENOMOTO_MIP_OBJUB` の `f`: 前処理の前に元の問題で短く解を探し、その値を目的の列の境界に入れてから前処理する (かけ直しが要らない)
+    let first = if objub::has('f') && objub::pre_on() && use_presolve && outer && outer_first(&params) && !compsplit::in_child() { objub::first_solution(p, &params, t0) } else { None };
+    let mut r = match first {
+        Some((q, u, x)) => {
+            RESTART_SOL.with(|s| *s.borrow_mut() = Some(x.clone()));
+            let left = (params.time_limit - t0.elapsed().as_secs_f64()).max(0.0);
+            let dl = chk_dl(left);
+            let r = solve_problem_inner(&q, MipParams { time_limit: left, cutoff: params.cutoff.min(u), ..params }, use_presolve);
+            objub_patch(p, r, u, x, &params, dl)
+        }
+        None => solve_problem_inner(p, params, use_presolve),
+    };
     // 試作 `ENOMOTO_MIP_OBJUB` の `o`: 良くなった解の値を元の問題に入れて、前処理からやり直す。それまでの下界は残す
     while objub_o && objub::take_again() {
         // やり直すと決めた後に解き終わっていれば、そのまま返す
@@ -7385,10 +7397,11 @@ fn drop_covered_cliques(prob: &mut MipProblem, count_only: bool) {
             }
         }
     }
-    if !count_only {
+    let nd = drop.iter().filter(|&&d| d).count();
+    // 消す行がなければ手間も足さず、道筋を変えない (数えの 256 問で 1 回あたり最大 0.6 秒)
+    if nd > 0 && !count_only {
         crate::ticks::pre_add(crate::ticks::PX_CLQEXT, work);
     }
-    let nd = drop.iter().filter(|&&d| d).count();
     diag_log!("MIP: ROWDOM_PRE c: dropped {nd} covered clique rows of {} ({:.3}s, work {work})", prob.m, t0.elapsed().as_secs_f64());
     if nd > 0 && !count_only {
         *prob = solver::drop_rows(prob.clone(), &drop, false);
@@ -7458,7 +7471,8 @@ fn build_prestruct(mut p: MipProblem, _params: &MipParams) -> MipProblem {
     // 試作 `ENOMOTO_MIP_DEPDROP=s` (analysis/nodewarm_20261129 の 14 節): 多品種フローの網 (根の最初の分離からここへ移した) とクリークのグラフを、
     // 従属な等式を消す前 ([`solver::depdrop_struct`] の前) の行から作る
     if solver::depdrop_struct_mode().is_some() {
-        let (nets, _) = mcf::extract(&p);
+        // 網の検出の中でも前処理の期限を見る (期限を過ぎると網なしで抜ける。savsched1 で 10 秒前後かかる。analysis/snpover_20261226 の 8 節)
+        let (nets, _) = crate::cancel::with_deadline(presolve_deadline().filter(|_| dlstrict('s')), || mcf::extract(&p));
         if !nets.is_empty() {
             s.mcf = Some(std::sync::Arc::new(mcf::McfPre { nets, aux: std::sync::Arc::new(Vec::new()), base_m: p.m }));
         }
@@ -8860,6 +8874,12 @@ pub(crate) fn presolve_stop() -> bool {
     // 試作 `HYBRID` の `e`: 1 スレッドの副の流れの時分けの呼び口 ([`sideflow`])
     crate::cancel::poll_yield();
     (crate::cancel::halted() || crate::ticks::over() || PRESOLVE_DEADLINE.with(|d| d.get()).is_some_and(|d| std::time::Instant::now() >= d)) && env_str!("ENOMOTO_MIP_NO_PRESOLVE_STOP").is_none()
+}
+
+/// `ENOMOTO_MIP_DLSTRICT` の `s`: 止めの合図が来たか、前処理の期限を過ぎたか。[`presolve_stop`] と違い、手間の上限と時分けの呼び口は見ない
+/// (期限の前の道筋を変えずに、重い段の途中で抜けるため)
+fn presolve_late() -> bool {
+    dlstrict('s') && (crate::cancel::halted() || presolve_deadline().is_some_and(|d| std::time::Instant::now() >= d))
 }
 
 /// `ENOMOTO_MIP_PRESOLVE_STOP_FINE` (analysis/objtarget_20261119/ の 10 節。**2026-11-20 に既定にした: `=0`・`off` で使わない (前の形)**): プロービングで止めの合図
@@ -10983,7 +11003,7 @@ fn orbpp_reprobe(prob: &mut MipProblem, orbs: &[symmetry::Orbitope]) -> [usize; 
         // (3) プロービング (固定だけ)
         let f0 = count_fixed(&dom, prob);
         for j in 0..prob.n {
-            if dom.debug_work() - w0 > work_cap {
+            if dom.debug_work() - w0 > work_cap || presolve_late() {
                 break;
             }
             if !bin(prob, j) || dom.lo[j] == dom.up[j] {
@@ -11042,7 +11062,7 @@ fn orbpp_reprobe(prob: &mut MipProblem, orbs: &[symmetry::Orbitope]) -> [usize; 
         if crate::mip::dyncount_pre::on() {
             crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::REPROBE_WORK, (dom.debug_work() - w0) as f64, work_cap as f64);
         }
-        if count_fixed(&dom, prob) == before || dom.debug_work() - w0 > work_cap {
+        if count_fixed(&dom, prob) == before || dom.debug_work() - w0 > work_cap || presolve_late() {
             break;
         }
     }
@@ -15887,10 +15907,13 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
     let fin = |x: f64| if x.is_finite() { x } else { 0.0 };
     // 試作 `ENOMOTO_MIP_SPARSIFY_SIGN` (既定は切、analysis/bab6iter_20261226 の 9 節): 不等式の行の書き換えを係数の符号で見送る。
     // `f` = 残る係数のどれかの符号が裏返る書き換えを見送る、`b` = 整数列の符号がそろった行を正負の混ざった行にする書き換えを見送る、
+    // `u` = 整数列の符号がそろった行で、残る係数の符号が裏返る書き換えだけを見送る 、
+    // `m` = `b` と `f` の両方に当たる (符号のそろった行で、残る係数の一部だけが裏返って混ざる) 書き換えだけを見送る。app1-2 は行の符号が全部裏返って反対向きに
+    // そろう形で、LP の値を上げているので残す、
     // `n` = 数えるだけ (道筋は変えない)。waihi では負荷の行 (z >= Σ p x) に割り当ての等式の倍を足して符号が裏返り、
     // 非零は 1% しか減らないのに根の LP の反復が 15 倍になる
     let sign_mode = env_str!("ENOMOTO_MIP_SPARSIFY_SIGN").filter(|v| *v != "0" && *v != "off");
-    let (mut sg_ops, mut sg_ineq, mut sg_flip, mut sg_mix) = (0usize, 0usize, 0usize, 0usize);
+    let (mut sg_ops, mut sg_ineq, mut sg_flip, mut sg_mix, mut sg_uni) = (0usize, 0usize, 0usize, 0usize, 0usize);
     let mut count = 0usize;
     // `ENOMOTO_MIP_DLSTRICT` の `s`: 外側の求解で期限を過ぎたら等式の残りを試さない (呼び手が期限を見て、疎化した結果を捨てる)
     let stop_on = dlstrict('s') && !PRESOLVE_IN_SUBMIP.with(|f| f.get());
@@ -16033,7 +16056,8 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
                     let mixes = before != (true, true) && after == (true, true);
                     sg_flip += flips as usize;
                     sg_mix += mixes as usize;
-                    if (mode == "f" && flips) || (mode == "b" && mixes) {
+                    sg_uni += (flips && mixes) as usize;
+                    if (mode == "f" && flips) || (mode == "b" && mixes) || (mode == "m" && flips && mixes) || (mode == "u" && flips && before != (true, true)) {
                         continue;
                     }
                 }
@@ -16101,7 +16125,7 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
         }
     }
     if let Some(mode) = sign_mode {
-        diag_log!("MIP: SPARSIFY_SIGN {mode}: {sg_ops} rewrites, {sg_ineq} on inequality rows, {sg_flip} flip a sign, {sg_mix} mix the signs, {count} rows changed");
+        diag_log!("MIP: SPARSIFY_SIGN {mode}: {sg_ops} rewrites, {sg_ineq} on inequality rows, {sg_flip} flip a sign, {sg_mix} mix the signs, {count} rows changed, {sg_uni} both");
     }
     for (i, row) in r.into_iter().enumerate() {
         if changed[i] {
