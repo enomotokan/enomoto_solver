@@ -107,6 +107,7 @@ mod alns_cp;
 pub(crate) mod poolback;
 pub(crate) mod dyncount;
 pub(crate) mod dyncount_branch;
+pub(crate) mod rankdiag;
 pub(crate) mod rmb5;
 pub(crate) mod dyncount_cuts;
 pub(crate) mod dyncount_lp;
@@ -4609,23 +4610,22 @@ pub(crate) fn restart_drop_fixed(p: &MipProblem, verbose: bool) -> Option<DropFi
     drop_fixed(p, verbose, false)
 }
 
-/// [`restart_drop_fixed`] の本体。`carry` なら [`dropmap`] の文字によらず、写せるものは全部写す ([`finaldrop`])
+/// [`restart_drop_fixed`] の本体。`carry` なら擬似費用・含意・対称性の表も [`dropmap`] で写し、見送らない ([`finaldrop`])
 pub(crate) fn drop_fixed(p: &MipProblem, verbose: bool, carry: bool) -> Option<DropFixed> {
-    let has = |c: char| carry || dropmap::has(c);
     let tag = if carry { "FINALDROP" } else { "RESTART_DROP_FIXED" };
-    // 次の求解へ渡すもの。詰めた番号に写せる ([`dropmap`] の文字がある) もの以外が 1 つでもあれば見送る (理由は全部出す)
+    // 次の求解へ渡すもの。詰めた番号に写すもの (`carry`) 以外が 1 つでもあれば見送る (理由は全部出す)
     let mut tables = dropmap::Tables::load();
     let has_pc = RESTART_PC.with(|s| s.borrow().is_some());
     let has_imp = !p.conflict_edges.is_empty() || !p.implied_bounds.is_empty();
     let has_sym = !tables.is_empty();
     let mut why: Vec<&str> = Vec::new();
-    if has_pc && !(has('p') && RESTART_PC.with(|s| s.borrow().as_ref().is_some_and(|c| c.len() == p.n))) {
+    if has_pc && !(carry && RESTART_PC.with(|s| s.borrow().as_ref().is_some_and(|c| c.len() == p.n))) {
         why.push("pseudocosts carried");
     }
-    if has_imp && !has('i') {
+    if has_imp && !carry {
         why.push("implications carried");
     }
-    if has_sym && !(has('s') && tables.fits(p.n)) || !SYM_ORIG.with(|t| t.borrow().as_ref().is_none_or(|o| o.n == p.n)) {
+    if has_sym && !(carry && tables.fits(p.n)) || !SYM_ORIG.with(|t| t.borrow().as_ref().is_none_or(|o| o.n == p.n)) {
         why.push("symmetry tables");
     }
     let bounds = if has_imp && why.is_empty() { dropmap::implied(p) } else { Some((p.col_lo.clone(), p.col_up.clone())) };
@@ -4747,7 +4747,7 @@ pub(crate) fn drop_fixed(p: &MipProblem, verbose: bool, carry: bool) -> Option<D
         if has_pc || has_imp || has_sym {
             let nfix = |l: &[f64], u: &[f64]| (0..p.n).filter(|&j| l[j] == u[j]).count();
             eprintln!(
-                "MIP: DROPFIXED_CARRY: pseudocosts {}, implications {} -> {} (fixed {} more columns), symmetry {}: held {} fixed columns, dropped {} of {} broken generators",
+                "MIP: {tag}: pseudocosts {}, implications {} -> {} (fixed {} more columns), symmetry {}: held {} fixed columns, dropped {} of {} broken generators",
                 has_pc,
                 p.conflict_edges.len() + p.implied_bounds.len(),
                 q.conflict_edges.len() + q.implied_bounds.len(),
@@ -4884,7 +4884,9 @@ fn objub_again(p: &MipProblem, params: &MipParams, presolved: &Option<Presolved>
             return None;
         }
     }
-    if !go {
+    if go {
+        objub::worked();
+    } else {
         objub::unuse(clk);
     }
     go.then_some((q, u, x))
