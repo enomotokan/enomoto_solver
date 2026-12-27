@@ -1,0 +1,260 @@
+diff -ru a/highs/mip/HighsCliqueTable.cpp b/highs/mip/HighsCliqueTable.cpp
+--- a/highs/mip/HighsCliqueTable.cpp	2026-12-26 23:46:01.908731038 +0000
++++ b/highs/mip/HighsCliqueTable.cpp	2026-12-27 00:42:27.280746393 +0000
+@@ -1,3 +1,4 @@
++#include "mip/HighsTreeDiag.h"
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ /*                                                                       */
+ /*    This file is part of the HiGHS linear optimization suite           */
+@@ -1356,7 +1357,7 @@
+             // printf("extracted VUB from cut: x%" HIGHSINT_FORMAT " <= %g*y%"
+             // HIGHSINT_FORMAT " + %g\n", col, coef,
+             //        bincol, constant);
+-            implics.addVUB(col, bincol, coef, constant);
++            if (!std::getenv("HIGHS_NOCUTVB")) treediag::a.cutvb++, implics.addVUB(col, bincol, coef, constant);
+           }
+         } else {
+           double implcollb = static_cast<double>(
+@@ -1384,7 +1385,7 @@
+             // printf("extracted VLB from cut: x%" HIGHSINT_FORMAT " >= %g*y%"
+             // HIGHSINT_FORMAT " + %g\n", col, coef,
+             //        bincol, constant);
+-            implics.addVLB(col, bincol, coef, constant);
++            if (!std::getenv("HIGHS_NOCUTVB")) treediag::a.cutvb++, implics.addVLB(col, bincol, coef, constant);
+             // printf("extracted VLB from cut\n");
+           }
+         }
+diff -ru a/highs/mip/HighsImplications.cpp b/highs/mip/HighsImplications.cpp
+--- a/highs/mip/HighsImplications.cpp	2026-12-26 23:46:01.909197834 +0000
++++ b/highs/mip/HighsImplications.cpp	2026-12-27 00:42:27.281339367 +0000
+@@ -1,3 +1,4 @@
++#include <set>
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ /*                                                                       */
+ /*    This file is part of the HiGHS linear optimization suite           */
+@@ -5,6 +6,7 @@
+ /*    Available as open-source under the MIT License                     */
+ /*                                                                       */
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
++#include "mip/HighsTreeDiag.h"
+ #include "mip/HighsImplications.h"
+ 
+ #include "../extern/pdqsort/pdqsort.h"
+@@ -163,6 +165,7 @@
+ 
+   // store variable bounds derived from implications
+   for (auto i = implics.begin(); i != implics.begin() + safeImplicsEnd; ++i) {
++    if (std::getenv("HIGHS_NOPROBVB")) break;
+     if (i->boundtype == HighsBoundType::kLower) {
+       if (val == 1) {
+         if (globaldomain.col_lower_[i->column] != -kHighsInf)
+@@ -245,9 +248,23 @@
+   else
+     scale = 1.0 / scale;
+ 
++  static const bool vbRow2 = std::getenv("HIGHS_VB_ROW2") != nullptr;
++  static const int vbWhere = treediag::has("HIGHS_VB_ROW2", "tree") ? 1 : treediag::has("HIGHS_VB_ROW2", "root") ? 2 : 0;
++  auto inRow2 = [&](HighsInt b) {
++    // 2 非零の行にある (連続列, 0-1 列) の組だけを許す (当方の VarBounds::from_rows と同じ出どころ)
++    static const void* key = nullptr; static size_t knz = 0; static std::set<std::pair<int, int>> S;
++    const auto& d = *mipsolver.mipdata_;
++    if (key != (const void*)&d || knz != d.ARindex_.size()) {
++      key = &d; knz = d.ARindex_.size(); S.clear();
++      for (size_t r = 0; r + 1 < d.ARstart_.size(); ++r) if (d.ARstart_[r + 1] - d.ARstart_[r] == 2) {
++        int u = d.ARindex_[d.ARstart_[r]], w = d.ARindex_[d.ARstart_[r] + 1]; S.insert({u, w}); S.insert({w, u}); }
++    }
++    return S.count({(int)col, (int)b}) > 0;
++  };
+   vubs[col].for_each([&](HighsInt vubCol, const VarBound& vub) {
+     if (vub.coef == kHighsInf) return;
+     if (globaldom.isFixed(vubCol)) return;
++    if (vbRow2 && (vbWhere == 0 || (vbWhere == 1) == treediag::inTree) && !inRow2(vubCol)) return;
+     assert(globaldom.isBinary(vubCol));
+     double vubval = lpSolution.col_value[vubCol] * vub.coef + vub.constant;
+     double ubDist = std::max(0.0, vubval - lpSolution.col_value[col]);
+@@ -318,9 +335,23 @@
+   else
+     scale = 1.0 / scale;
+ 
++  static const bool vbRow2 = std::getenv("HIGHS_VB_ROW2") != nullptr;
++  static const int vbWhere = treediag::has("HIGHS_VB_ROW2", "tree") ? 1 : treediag::has("HIGHS_VB_ROW2", "root") ? 2 : 0;
++  auto inRow2 = [&](HighsInt b) {
++    // 2 非零の行にある (連続列, 0-1 列) の組だけを許す (当方の VarBounds::from_rows と同じ出どころ)
++    static const void* key = nullptr; static size_t knz = 0; static std::set<std::pair<int, int>> S;
++    const auto& d = *mipsolver.mipdata_;
++    if (key != (const void*)&d || knz != d.ARindex_.size()) {
++      key = &d; knz = d.ARindex_.size(); S.clear();
++      for (size_t r = 0; r + 1 < d.ARstart_.size(); ++r) if (d.ARstart_[r + 1] - d.ARstart_[r] == 2) {
++        int u = d.ARindex_[d.ARstart_[r]], w = d.ARindex_[d.ARstart_[r] + 1]; S.insert({u, w}); S.insert({w, u}); }
++    }
++    return S.count({(int)col, (int)b}) > 0;
++  };
+   vlbs[col].for_each([&](HighsInt vlbCol, const VarBound& vlb) {
+     if (vlb.coef == -kHighsInf) return;
+     if (globaldom.isFixed(vlbCol)) return;
++    if (vbRow2 && (vbWhere == 0 || (vbWhere == 1) == treediag::inTree) && !inRow2(vlbCol)) return;
+     assert(globaldom.isBinary(vlbCol));
+     assert(vlbCol >= 0 && vlbCol < mipsolver.numCol());
+     double vlbval = lpSolution.col_value[vlbCol] * vlb.coef + vlb.constant;
+@@ -788,7 +819,8 @@
+   HighsInt numboundchgs = 0;
+ 
+   // first do probing on all candidates that have not been probed yet
+-  if (!mipsolver.mipdata_->cliquetable.isFull() && !thread_safe) {
++  if (!mipsolver.mipdata_->cliquetable.isFull() && !thread_safe &&
++      !std::getenv("HIGHS_NOLAZYPROBE")) {
+     auto oldNumQueries =
+         mipsolver.mipdata_->cliquetable.numNeighbourhoodQueries;
+     HighsInt oldNumEntries = mipsolver.mipdata_->cliquetable.getNumEntries();
+diff -ru a/highs/mip/HighsLpRelaxation.cpp b/highs/mip/HighsLpRelaxation.cpp
+--- a/highs/mip/HighsLpRelaxation.cpp	2026-12-26 23:46:01.909259085 +0000
++++ b/highs/mip/HighsLpRelaxation.cpp	2026-12-26 23:46:01.924187721 +0000
+@@ -5,6 +5,7 @@
+ /*    Available as open-source under the MIT License                     */
+ /*                                                                       */
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
++#include "mip/HighsTreeDiag.h"
+ #include "mip/HighsLpRelaxation.h"
+ 
+ #include <algorithm>
+@@ -1133,6 +1134,9 @@
+ }
+ 
+ HighsLpRelaxation::Status HighsLpRelaxation::run(bool resolve_on_error) {
++  struct LpT { HighsLpRelaxation& r; double t = treediag::now(); int64_t i; bool on;
++    LpT(HighsLpRelaxation& q, bool o) : r(q), i(q.getNumLpIterations()), on(o && treediag::inTree) {}
++    ~LpT() { if (!on) return; auto c = treediag::cur; treediag::a.lp[c] += treediag::now() - t; treediag::a.nlp[c]++; treediag::a.it[c] += r.getNumLpIterations() - i; } } lpt(*this, !mipsolver.submip);
+   const HighsInfo& info = lpsolver.getInfo();
+   const double this_time_limit =
+       std::max(lpsolver.getRunTime() + mipsolver.options_mip_->time_limit -
+diff -ru a/highs/mip/HighsMipSolver.cpp b/highs/mip/HighsMipSolver.cpp
+--- a/highs/mip/HighsMipSolver.cpp	2026-12-26 23:46:01.909392130 +0000
++++ b/highs/mip/HighsMipSolver.cpp	2026-12-26 23:46:16.109814729 +0000
+@@ -5,6 +5,7 @@
+ /*    Available as open-source under the MIT License                     */
+ /*                                                                       */
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
++#include "mip/HighsTreeDiag.h"
+ #include "mip/HighsMipSolver.h"
+ 
+ #include "lp_data/HighsLpUtils.h"
+@@ -735,7 +736,27 @@
+ 
+   auto separateAndStoreBasis = [&](const HighsInt i, bool& infeasible) -> void {
+     HighsMipWorker& worker = mipdata_->workers[i];
+-    if (options_mip_->mip_allow_cut_separation_at_nodes) {
++    if (!submip) {
++      static bool dumped = false;
++      const char* f = std::getenv("HIGHS_ROOTLP_DUMP");
++      if (f && !dumped) {
++        dumped = true;
++        // 木に入るところの LP (前処理の後の行 + LP にあるカット、大域の境界) を整数の印つきで書き出す
++        HighsLp m = worker.getLpRelaxation().getLp();
++        m.integrality_ = model_->integrality_; m.col_lower_ = mipdata_->getDomain().col_lower_; m.col_upper_ = mipdata_->getDomain().col_upper_;
++        m.col_cost_ = model_->col_cost_; m.offset_ = model_->offset_; m.sense_ = model_->sense_; m.col_names_.clear(); m.row_names_.clear();
++        HighsInt nmr = model_->num_row_, nr = m.num_row_;
++        Highs w; w.setOptionValue("output_flag", false); w.passModel(m); w.writeModel(std::string(f) + ".cuts.mps");
++        w.deleteRows(nmr, nr - 1); w.writeModel(std::string(f) + ".base.mps");
++        fprintf(stderr, "TD dump rows %d cuts %d ub %.10g\n", (int)nmr, (int)(nr - nmr), mipdata_->upper_bound);
++      }
++    }
++    static const long every = std::getenv("HIGHS_TREESEP_EVERY") ? atol(std::getenv("HIGHS_TREESEP_EVERY")) : 1;
++    static long sepcall = 0;
++    bool doSep = submip || every <= 1 || sepcall++ % every == 0;
++    if (!submip) ++(doSep ? treediag::a.seps : treediag::a.skipped);
++    treediag::Scope tds(treediag::kSep, !submip);
++    if (options_mip_->mip_allow_cut_separation_at_nodes && doSep) {
+       if (!mipdata_->parallelLockActive())
+         profiling_->start(kMipClockNodeSearchSeparation);
+       worker.sepa_ptr_->separate(worker.search_ptr_->getLocalDomain());
+@@ -808,6 +829,7 @@
+       return false;
+     }
+ 
++    treediag::Scope tdh(treediag::kHeur, !submip);
+     if (!mipdata_->parallelLockActive())
+       profiling_->start(kMipClockDivePrimalHeuristics);
+     if (mipdata_->incumbent.empty()) {
+@@ -1204,6 +1226,7 @@
+ }
+ 
+ void HighsMipSolver::cleanupSolve() {
++  if (!submip && std::getenv("HIGHS_TREEDIAG")) treediag::print();
+   for (HighsMipWorker& worker : mipdata_->workers) {
+     assert(worker.solutions_.empty());
+   }
+diff -ru a/highs/mip/HighsMipSolverData.cpp b/highs/mip/HighsMipSolverData.cpp
+--- a/highs/mip/HighsMipSolverData.cpp	2026-12-26 23:46:01.909436503 +0000
++++ b/highs/mip/HighsMipSolverData.cpp	2026-12-26 23:46:16.109456754 +0000
+@@ -1,3 +1,4 @@
++#include "mip/HighsTreeDiag.h"
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ /*                                                                       */
+ /*    This file is part of the HiGHS linear optimization suite           */
+@@ -2199,6 +2200,7 @@
+ }
+ 
+ void HighsMipSolverData::evaluateRootNode(HighsMipWorker& worker) {
++  struct RootG { bool on; RootG(bool o) : on(o) { if (on) treediag::inTree = false; } ~RootG() { if (on) treediag::inTree = true; } } rootg(!mipsolver.submip);
+   const bool compute_analytic_centre =
+       mipsolver.options_mip_->mip_find_analytic_centre;
+   HighsInt maxSepaRounds = mipsolver.submip ? 5 : kHighsIInf;
+diff -ru a/highs/mip/HighsSearch.cpp b/highs/mip/HighsSearch.cpp
+--- a/highs/mip/HighsSearch.cpp	2026-12-26 23:46:01.909966092 +0000
++++ b/highs/mip/HighsSearch.cpp	2026-12-26 23:46:01.924879742 +0000
+@@ -6,6 +6,7 @@
+ /*    Available as open-source under the MIT License                     */
+ /*                                                                       */
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
++#include "mip/HighsTreeDiag.h"
+ #include "mip/HighsSearch.h"
+ 
+ #include <numeric>
+@@ -255,6 +256,7 @@
+ HighsInt HighsSearch::selectBranchingCandidate(int64_t maxSbIters,
+                                                double& downNodeLb,
+                                                double& upNodeLb) {
++  treediag::Scope tds(treediag::kSb, !mipsolver.submip && !inheuristic);
+   assert(!lp->getFractionalIntegers().empty());
+ 
+   std::vector<double> upscore;
+@@ -883,6 +885,7 @@
+ }
+ 
+ HighsSearch::NodeResult HighsSearch::evaluateNode() {
++  treediag::Scope tds(treediag::kNode, !mipsolver.submip && !inheuristic);
+   assert(!nodestack.empty());
+   NodeData& currnode = nodestack.back();
+   const NodeData* parent = getParentNodeData();
+diff -ru a/highs/mip/HighsSeparation.cpp b/highs/mip/HighsSeparation.cpp
+--- a/highs/mip/HighsSeparation.cpp	2026-12-26 23:46:01.909800423 +0000
++++ b/highs/mip/HighsSeparation.cpp	2026-12-26 23:46:16.109144981 +0000
+@@ -5,6 +5,7 @@
+ /*    Available as open-source under the MIT License                     */
+ /*                                                                       */
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
++#include "mip/HighsTreeDiag.h"
+ #include "mip/HighsSeparation.h"
+ 
+ #include <algorithm>
+@@ -139,7 +140,11 @@
+   }
+   HighsLpAggregator lpAggregator(*lp);
+ 
++  static const char* tdn[] = {"tab", "path", "modk", "msched"};
++  int tdi = 0;
+   for (const std::unique_ptr<HighsSeparator>& separator : separators) {
++    const char* nm = tdn[tdi++];
++    if (treediag::inTree && !lp->getMipSolver().submip && treediag::has("HIGHS_TREE_OFF", nm)) continue;
+     separator->run(*lp, lpAggregator, transLp, mipworker_.getCutPool());
+     if (mipworker_.getGlobalDomain().infeasible()) {
+       status = HighsLpRelaxation::Status::kInfeasible;
+@@ -192,6 +197,7 @@
+       double lastobj = lp->getObjective();
+ 
+       int64_t nlpiters = -lp->getNumLpIterations();
++      if (treediag::inTree && !mipsolver.submip) treediag::a.rounds++;
+       HighsInt ncuts = separationRound(propdomain, status);
+       nlpiters += lp->getNumLpIterations();
+ 
+Only in b/highs/mip: HighsTreeDiag.h
