@@ -1,0 +1,183 @@
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index eac015c30..085afd57e 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -8858,10 +8858,13 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
+                 let mut o3 = o2.clone();
+                 let pick: Vec<bool> = o2.iter().zip(&orbs).map(|(a, b)| a.static_pp && !b.static_pp).collect();
+                 let mut take = false;
+-                if orbdir::reorder(&prob, &mut o3, &pick, orbpp_reprobe_cap(&prob), verbose) {
++                let cap = orbpp_reprobe_cap(&prob);
++                let free = |p: &MipProblem| (0..p.n).filter(|&j| p.is_int[j] && !fixed(p, j)).count();
++                // 順 `o` の静的な固定と REPROBE を写しに入れた結果 (問題, 数え, 静的な固定の印)
++                let run = |o: &[symmetry::Orbitope]| {
+                     let mut q3 = prob.clone();
+                     let mut sfix3 = vec![false; q3.n];
+-                    for (o, _) in o3.iter().zip(&pick).filter(|(_, &b)| b) {
++                    for (o, _) in o.iter().zip(&pick).filter(|(_, &b)| b) {
+                         for (i, line) in o.vars.iter().enumerate() {
+                             for &j in line.iter().skip(i + 1).filter(|&&j| prob.col_up[j] > 0.0) {
+                                 q3.col_up[j] = 0.0;
+@@ -8869,9 +8872,21 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
+                             }
+                         }
+                     }
+-                    let st3 = orbpp_reprobe(&mut q3, &o3);
++                    let st3 = orbpp_reprobe(&mut q3, o);
++                    (q3, st3, sfix3)
++                };
++                let mut changed = orbdir::reorder(&prob, &mut o3, &pick, cap, verbose);
++                if orbdir::probe() {
++                    let f0 = free(&run(&o3).0);
++                    let (f1, tried) = orbdir::improve(&mut o3, &pick, f0, cap, domain::scan_work, |o| free(&run(o).0));
++                    changed |= f1 < f0;
++                    if verbose {
++                        eprintln!("MIP: symmetry: ORBDIR: p: {tried} orders tried, free integers {f0} -> {f1} ({:.2}s)", td.elapsed().as_secs_f64());
++                    }
++                }
++                if changed {
++                    let (q3, st3, sfix3) = run(&o3);
+                     let new3 = (0..q3.n).filter(|&j| q3.is_int[j] && !sfix3[j] && fixed(&q3, j) && !fixed(&q0, j)).count();
+-                    let free = |p: &MipProblem| (0..p.n).filter(|&j| p.is_int[j] && !fixed(p, j)).count();
+                     let (f_def, f3) = (free(if new > 0 { &q } else { &q0 }), free(&q3));
+                     take = new3 > 0 && (f3 < f_def || orbdir::always());
+                     if verbose {
+diff --git a/src/mip/orbdir.rs b/src/mip/orbdir.rs
+index f9c514cbc..c73caf4d6 100644
+--- a/src/mip/orbdir.rs
++++ b/src/mip/orbdir.rs
+@@ -4,6 +4,8 @@
+ //! 固定できる列の数が変わる (graph20-20-1rand は ×1 が 870 列、行と列を並べ替えると 762・773 列)。
+ //! 値の文字:
+ //! - `g`: 行を 1 つずつ、次に置いたときの固定 (`x_{i,c} = 0`・行の伝播・オービトープの固定) が一番多いものを貪欲に選ぶ。
++//! - `p`: `g`・`s` の順から始めて、前の位置から順に、残りのどの行をそこへ動かすと静的な固定の後の探り直し (プロービング込み) で自由な整数列が
++//!   一番減るかを実際に試し、減るときだけ動かす ([`improve`])。伝播だけでは全部の行が同点になる misc07 (56×3) のため。
+ //! - `s`: 数えずに、列の非零の数・目的の係数・色の細分化の値の順 (同点の崩し方は `g` も同じ)。
+ //! - `a`: 固定が既定の順より増えなくても採る (診断用)。
+ //!
+@@ -22,6 +24,10 @@ pub(super) fn on() -> bool {
+     has('g') || has('s')
+ }
+ 
++pub(super) fn probe() -> bool {
++    has('p')
++}
++
+ pub(super) fn always() -> bool {
+     has('a')
+ }
+@@ -91,14 +97,14 @@ fn close(p: &MipProblem, dom: &mut Domain, o: &Orbitope) -> bool {
+ 
+ /// 静的にするオービトープ `o` (行は全部パッキング) の行の順。`dom` は、ほかのオービトープの固定だけが入った定義域で、選んだ順の固定を足して返す。
+ /// 手間 (走査した行の長さ) が `cap` を越えたら、残りは同点の崩し方の順
+-fn order(p: &MipProblem, dom: &mut Domain, o: &Orbitope, color: &[u64], cap: u64) -> Vec<usize> {
++fn order(p: &MipProblem, dom: &mut Domain, o: &Orbitope, color: &[u64], greedy: bool, cap: u64) -> Vec<usize> {
+     let (r, s) = (o.vars.len(), o.vars[0].len());
+     let mut left: Vec<usize> = (0..r).collect();
+     left.sort_by(|&a, &b| {
+         let (x, y) = (o.vars[a][0], o.vars[b][0]);
+         p.cols[y].len().cmp(&p.cols[x].len()).then(p.cost[y].abs().total_cmp(&p.cost[x].abs())).then(color[x].cmp(&color[y]))
+     });
+-    if !has('g') {
++    if !greedy {
+         return left;
+     }
+     let mut ord: Vec<usize> = Vec::with_capacity(r);
+@@ -144,7 +150,7 @@ pub(super) fn reorder(q0: &MipProblem, orbs: &mut [Orbitope], pick: &[bool], cap
+     let end = dom.debug_work() + cap;
+     let mut changed = false;
+     for (o, _) in orbs.iter_mut().zip(pick).filter(|(_, &b)| b) {
+-        let ord = if dom.infeasible || !dom.propagate(q0) { break } else { order(q0, &mut dom, o, &color, end) };
++        let ord = if dom.infeasible || !dom.propagate(q0) { break } else { order(q0, &mut dom, o, &color, has('g'), end) };
+         if verbose {
+             eprintln!("MIP: symmetry: ORBDIR: {}x{} row order {:?}", o.vars.len(), o.vars[0].len(), &ord[..ord.len().min(40)]);
+         }
+@@ -157,3 +163,88 @@ pub(super) fn reorder(q0: &MipProblem, orbs: &mut [Orbitope], pick: &[bool], cap
+     }
+     changed
+ }
++
++/// 値の文字 `p`: `orbs` の順を、実際に試した結果 `eval` (自由な整数列の数、小さいほど良い) で直す。順を決めるのは最初の「列の数 - 1」行
++/// (`x_{i,c} = 0` (c > i) が出る行) だけ。使った手間 `spent()` が `cap` を越えたら止める。戻り値は (最後の `eval` の値, 試した数)
++pub(super) fn improve(orbs: &mut [Orbitope], pick: &[bool], first: usize, cap: u64, spent: impl Fn() -> u64, mut eval: impl FnMut(&[Orbitope]) -> usize) -> (usize, usize) {
++    let (mut best, mut tried, s0) = (first, 0, spent());
++    for t in (0..orbs.len()).filter(|&t| pick[t]) {
++        let (r, s) = (orbs[t].vars.len(), orbs[t].vars[0].len());
++        for i in 0..r.min(s.saturating_sub(1)) {
++            let base = orbs[t].clone();
++            let mut keep = base.clone();
++            for k in i + 1..r {
++                if spent() - s0 >= cap || super::presolve_late() {
++                    orbs[t] = keep;
++                    return (best, tried);
++                }
++                let mut ord: Vec<usize> = (0..r).collect();
++                ord[i..=k].rotate_right(1);
++                orbs[t] = base.sub_rows(&ord);
++                orbs[t].swaps = base.swaps.clone();
++                tried += 1;
++                let f = eval(orbs);
++                if f < best {
++                    best = f;
++                    keep = orbs[t].clone();
++                }
++            }
++            orbs[t] = keep;
++        }
++    }
++    (best, tried)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn orb(r: usize, s: usize) -> Orbitope {
++        Orbitope {
++            vars: (0..r).map(|i| (0..s).map(|c| i * s + c).collect()).collect(),
++            packing: true,
++            row_packing: vec![true; r],
++            swaps: Vec::new(),
++            local: false,
++            static_pp: true,
++            hidden: Default::default(),
++        }
++    }
++
++    /// 動かすのは行の順だけで、行の中身 (列の対応) は変わらない。良くなる順だけを採り、手間の上限で止まる
++    #[test]
++    fn improve_only_permutes_rows_and_keeps_the_best() {
++        let mut o = vec![orb(5, 3)];
++        let first = |o: &[Orbitope]| 10 - (o[0].vars[0][0] == 9) as usize - (o[0].vars[1][0] == 12) as usize;
++        let (b, n) = improve(&mut o, &[true], 10, u64::MAX, || 0, first);
++        assert_eq!((b, n), (8, 4 + 3));
++        assert_eq!(o[0].vars.iter().map(|l| l[0]).collect::<Vec<_>>(), [9, 12, 0, 3, 6]);
++        assert!(o[0].vars.iter().all(|l| l[1] == l[0] + 1 && l[2] == l[0] + 2));
++        let mut o = vec![orb(5, 3)];
++        assert_eq!(improve(&mut o, &[true], 10, 0, || 0, |_| 0), (10, 0));
++    }
++
++    /// 0-1 列 3×3、行ごとに和 1、行 0 と行 2 は同じ列で同時に 1 にできない。行 1 は列の非零が多いので同点の崩し方では先頭だが、固定を数えると
++    /// 行 0・行 2 が先 (x_{0,0} = 1 → x_{2,0} = 0 → x_{2,1} = 1)
++    #[test]
++    fn greedy_puts_the_conflicting_rows_first() {
++        let v = |i: usize, c: usize| 3 * i + c;
++        let mut rows: Vec<Vec<(usize, f64)>> = (0..3).map(|i| (0..3).map(|c| (v(i, c), 1.0)).collect()).collect();
++        rows.extend((0..3).map(|c| vec![(v(0, c), 1.0), (v(2, c), 1.0)]));
++        rows.extend((0..3).map(|_| (0..3).map(|c| (v(1, c), 1.0)).collect::<Vec<_>>()));
++        let mut lo = vec![1.0; 3];
++        lo.extend([f64::NEG_INFINITY; 6]);
++        let mut up = vec![1.0; 6];
++        up.extend([5.0; 3]);
++        let p = MipProblem::from_rows(vec![0.0; 9], vec![1.0; 9], vec![0.0; 9], 0.0, 1.0, vec![true; 9], rows, lo, up);
++        let color = colors(&p);
++        assert_eq!((color[v(0, 0)], color[v(1, 0)] == color[v(0, 0)]), (color[v(2, 1)], false));
++        let mut dom = Domain::new(&p);
++        assert_eq!(order(&p, &mut dom, &orb(3, 3), &color, false, u64::MAX)[0], 1);
++        let mut ord = order(&p, &mut dom, &orb(3, 3), &color, true, u64::MAX);
++        assert_eq!((dom.lo[v(ord[0], 0)], dom.lo[v(ord[1], 1)]), (1.0, 1.0));
++        assert_eq!(ord.pop(), Some(1));
++        ord.sort_unstable();
++        assert_eq!(ord, [0, 2]);
++    }
++}

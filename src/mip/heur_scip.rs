@@ -85,7 +85,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let mut lo = self.dom.global_lo.clone();
         let mut up = self.dom.global_up.clone();
-        let (mut nint, mut nfix) = (0usize, 0usize);
+        let (mut nint, mut nfix) = (p.lost_int, p.lost_int);
         for j in 0..p.n {
             if !p.is_int[j] {
                 continue;
@@ -119,7 +119,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let inc = inc.clone();
         let mut lo = self.dom.lo.clone();
         let mut up = self.dom.up.clone();
-        let (mut nint, mut nfix) = (0usize, 0usize);
+        let (mut nint, mut nfix) = (p.lost_int, p.lost_int);
         for j in 0..p.n {
             if !p.is_int[j] {
                 continue;
@@ -1212,7 +1212,7 @@ pub(super) fn vb01_fix_dom(p: &MipProblem, dom: &mut Domain, order: &[u32], tigh
     let fr = 1.0 - nfree as f64 / ints.len().max(1) as f64;
     // 全列の固定率は定義域で固定された列で数える (SCIP はサブ問題の前処理の後で数える)。連続列の多い問題 (neos-5188808-nattai) で、
     // 整数列だけ固定してもサブ MIP の LP が大きく時間切れになっていた
-    let frall = (0..p.n).filter(|&j| dom.lo[j] == dom.up[j]).count() as f64 / p.n.max(1) as f64;
+    let frall = (p.n_full() - p.n + (0..p.n).filter(|&j| dom.lo[j] == dom.up[j]).count()) as f64 / p.n_full().max(1) as f64;
     let bounds = (!dead && fr >= 0.65 && frall >= 0.65).then(|| (dom.lo.clone(), dom.up.clone()));
     dom.backtrack_to(p, pos);
     let log = format!("{}: {nfix} fixings, {nback} backtracks{}, fixing rate {fr:.2} (all columns {frall:.2})", vb01_label(tight, obj), if dead { ", infeasible" } else { "" });
