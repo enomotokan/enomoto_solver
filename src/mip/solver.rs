@@ -43671,7 +43671,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 return true;
             }
         }
-        if !go {
+        if go {
+            super::objub::worked();
+        } else {
             super::objub::unuse(clk);
         }
         go
@@ -44201,7 +44203,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         // 試作 `ENOMOTO_MIP_OBJUB` の `a`・`k`: 解の値を目的の列の境界にして渡す (刈りの上限でなく解の値そのもの。暫定解を外さないため)
-        if super::objub::pre_on() && !self.params.submip {
+        if super::objub::pre_on() && !self.params.submip && super::objub::restart_pays(p, &glo, &gup, self.objub_z(), rr2_now().unwrap_or(0.0), self.rr2_restart_cost().0, self.params.verbose) {
             let z = self.objub_z();
             if super::objub::has('p') {
                 let k = super::objub::apply_to_restart(p, &mut glo, &mut gup, z, self.params.verbose);
@@ -44517,9 +44519,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let _oc = if params.submip { super::origchk::Guard::none() } else { super::origchk::push_expand(params.chain_id, &df.base, df.keep()) };
                     let _rowerr = crate::presolve::rowerr::Carried::enter(df.rowerr.take());
                     // 試作 `ENOMOTO_MIP_FINALDROP`: 札がなければここで前処理の固定列もまとめて落ちるので、落とした数は持ち越さない
-                    // 試作 `ENOMOTO_MIP_DROPFIXED_CARRY` の `n`: 落とした数を足して、列の数で決まる線 ([`Self::n_line`]) を落とす前と同じにする
-                    let lost = if super::dropmap::keep_lines() { (params.lost_cols + (q.n - df.q.n), params.lost_nnz + q.nnz.saturating_sub(df.q.nnz)) } else { (0, 0) };
-                    super::solve_problem(&df.q, MipParams { lost_cols: lost.0, lost_nnz: lost.1, ..params }, true)
+                    super::solve_problem(&df.q, MipParams { lost_cols: 0, lost_nnz: 0, ..params }, true)
                 };
                 df.expand(r)
             }
