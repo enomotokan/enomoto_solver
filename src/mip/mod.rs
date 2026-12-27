@@ -4884,7 +4884,9 @@ fn objub_again(p: &MipProblem, params: &MipParams, presolved: &Option<Presolved>
             return None;
         }
     }
-    if !go {
+    if go {
+        objub::worked();
+    } else {
         objub::unuse(clk);
     }
     go.then_some((q, u, x))
@@ -5498,6 +5500,19 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         (Some(Presolved::Reduced { prob, scaling, .. }), Some(x)) if x.len() == prob.n => {
             let mut xr: Vec<f64> = x.iter().zip(&scaling.d).map(|(v, d)| v / d).collect();
             hnfsubst::forward(&hnf_subst_map, &mut xr);
+            // 試作 `ENOMOTO_MIP_STARTMAP` ([`start_reduced`]): 前処理で消した列に元の値が残っていて外れただけの解を捨てない
+            if env_str!("ENOMOTO_MIP_STARTMAP").is_some_and(|v| v != "0" && v != "off") && !prob.is_feasible(&xr, 1e-6) {
+                if let Some(Presolved::Reduced { postsolve, .. }) = &presolved {
+                    let y = start_reduced(&xr, postsolve);
+                    let ok = prob.is_feasible(&y, 1e-6);
+                    if params.verbose {
+                        eprintln!("MIP: STARTMAP: the start solution with the eliminated columns at zero is {}", if ok { "feasible; kept" } else { "still not feasible" });
+                    }
+                    if ok {
+                        xr = y;
+                    }
+                }
+            }
             if params.restarts > 0 && restart_ref_for(p) {
                 ref_shift = Some(p.objective(&x) - prob.objective(&xr));
             }
@@ -7765,6 +7780,27 @@ fn postsolve_diag(p: &MipProblem, prob: &MipProblem, xr: &[f64], x: &[f64], post
         let cols: Vec<String> = p.rows[i].iter().map(|&(j, a)| format!("{j}{}:{a:.4}*{:.6}[{:.4},{:.4}]{}", if p.is_int[j] { "i" } else { "" }, x[j], p.col_lo[j], p.col_up[j], kind[j])).collect();
         eprintln!("POSTSOLVE_DIAG   row {i} act {act:.9e} [{:.9e}, {:.9e}] viol {viol:.3e} len {}: {}", p.row_lo[i], p.row_up[i], p.rows[i].len(), cols.iter().take(12).cloned().collect::<Vec<_>>().join(" "));
     }
+}
+
+/// 試作 `ENOMOTO_MIP_STARTMAP`: 前処理の前の点 (尺度は前処理の後のもの) を、前処理の後の問題の列の意味に直す。消した列は前処理の後の問題では
+/// 0 に固定してあり、平行列の併合で残した列は 2 列の和を表す。値を写すだけで、実行可能かは呼び出し側が確かめる
+fn start_reduced(x: &[f64], postsolve: &[crate::presolve::PostsolveStep]) -> Vec<f64> {
+    use crate::presolve::PostsolveStep;
+    let mut y = x.to_vec();
+    for step in postsolve {
+        match step {
+            // 自己参照の代入 (合同式の置き換え、[`hnfsubst`]) は列を消していない
+            PostsolveStep::Sub(s) if s.terms.iter().any(|t| t.0 == s.var) => {}
+            PostsolveStep::Sub(s) => y[s.var] = 0.0,
+            PostsolveStep::ParallelCol(s) => {
+                y[s.kept] += s.s * y[s.var];
+                y[s.var] = 0.0;
+            }
+            PostsolveStep::Forcing(f) => y[f.var] = 0.0,
+            PostsolveStep::Slack(s) => y[s.var] = 0.0,
+        }
+    }
+    y
 }
 
 /// `ENOMOTO_MIP_SYM_TWINS`: 対称性の検出の前に同じ列 (双子、[`symmetry::twin_classes`]) を列のハッシュで見つけ、

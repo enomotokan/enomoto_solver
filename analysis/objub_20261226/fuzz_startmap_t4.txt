@@ -1,0 +1,24 @@
+mip_fuzz_bigbound.py rc=0 8s 再スタートの行 5 kept 6 still 22 panic 0 | bad 0 of 500 (problems with a 9.2e17 bound 446 ) time 8.0
+mip_fuzz_bigm.py rc=0 12s 再スタートの行 18 kept 6 still 0 panic 0 | Result: optimal, objective 172, best bound 172, gap 0.00%, nodes 0 (0.01s) / bad 0 of 250 {'optimal': 234, 'infeasible': 16} ref_bad 0 time 12.1
+mip_fuzz_binpack.py rc=0 14s 再スタートの行 30 kept 4 still 10 panic 0 | bad 0 of 250 時間切れで飛ばした 0 {'infeasible': 71, 'optimal': 179} time 14.0
+mip_fuzz_clique.py rc=0 7s 再スタートの行 0 kept 57 still 35 panic 0 | Result: optimal, objective -125.56, best bound -125.56, gap 0.00%, nodes 0 (0.01s) / bad 0 of 250 time 7.0
+mip_fuzz_components.py rc=0 11s 再スタートの行 2 kept 20 still 27 panic 0 | bad 0 of 250 statuses {'optimal': 186, 'infeasible': 64} time 11.0
+mip_fuzz_covclique.py rc=0 8s 再スタートの行 4 kept 68 still 50 panic 0 | Result: optimal, objective -119.74, best bound -119.74, gap 0.00%, nodes 0 (0.01s) / bad 0 of 250 time 7.9
+mip_fuzz_fixed_charge.py rc=0 4s 再スタートの行 0 kept 0 still 0 panic 0 | Result: optimal, objective 103, best bound 103, gap 0.00%, nodes 0 (0.01s) / bad 0 of 250 {'optimal': 174, 'infeasible': 76} time 4.1
+mip_fuzz_fracbound.py rc=0 89s 再スタートの行 0 kept 0 still 0 panic 0 | bad 0 IMPLBTOL 0 {'問': 250, '誤り': 0, '端数を切った': 0, '働いた': 0, '端数が最適値に出る': 185, '時間切れ': 1} / bad 0 IMPLBTOL 1 {'問': 250, '誤り': 0, '端数を切った': 0, '働いた': 26, '端数が最適値に出る': 185, '時間切れ': 1}
+mip_fuzz_genlazy.py rc=0 14s 再スタートの行 1 kept 109 still 69 panic 0 | Result: optimal, objective -1417.956811, best bound -1417.956811, gap 0.00%, nodes 0 (0.03s) / bad 0 of 250 time 13.5
+mip_fuzz_implbd.py rc=0 14s 再スタートの行 52 kept 7 still 3 panic 0 | Result: optimal, objective 12257.66, best bound 12257.66, gap 0.00%, nodes 0 (0.01s) / bad 0 of 250 ref_bad 0 {'optimal': 249, 'infeasible': 1} time 13.4
+mip_fuzz_implint.py rc=0 3s 再スタートの行 0 kept 5 still 3 panic 0 | Result: optimal, objective -10, best bound -10, gap 0.00%, nodes 0 (0.00s) / bad 0 of 250 time 2.8
+mip_fuzz_mcf.py rc=0 18s 再スタートの行 12 kept 11 still 11 panic 0 | Result: optimal, objective 273, best bound 273, gap 0.00%, nodes 0 (0.02s) / bad 0 of 250 {'optimal': 235, 'infeasible': 15} time 17.8
+mip_fuzz_objclq.py rc=0 13s 再スタートの行 13 kept 2 still 44 panic 0 | bad 0 of 250 {'optimal': 239, 'infeasible': 11} time 12.5
+mip_fuzz_pairrow.py rc=0 4s 再スタートの行 2 kept 4 still 1 panic 0 | Result: optimal, objective -48.0000002, best bound -48.0000002, gap 0.00%, nodes 1 (0.03s) / bad 0 of 250 {'optimal': 172, 'infeasible': 78} ref_bad 0 time 3.4
+mip_fuzz_roundoff.py rc=0 2s 再スタートの行 0 kept 1 still 3 panic 0 | Result: infeasible, objective -, best bound inf, gap -, nodes 0 (0.00s) / bad 0 of 250 {'optimal': 207, 'infeasible': 43} time 2.0
+mip_fuzz_sym_infeas.py rc=0 4s 再スタートの行 0 kept 1 still 1 panic 0 | bad 0 of 250 infeasible 136 time 3.6
+mip_fuzz_symeq.py rc=0 4s 再スタートの行 0 kept 7 still 16 panic 0 | Result: optimal, objective 46, best bound 46, gap 0.00%, nodes 0 (0.01s) / bad 0 of 250 time 3.9
+mip_fuzz_symmetric.py rc=0 6s 再スタートの行 0 kept 0 still 4 panic 0 | Result: optimal, objective -14.2, best bound -14.2, gap 0.00%, nodes 0 (0.01s) / bad 0 of 250 time 6.3
+mip_fuzz_tailbits.py rc=1 0s 再スタートの行 0 kept 0 still 0 panic 0 | 
+mip_fuzz_timelimit.py rc=0 23s 再スタートの行 100 kept 0 still 0 panic 0 | counts {'opt': 0, 'bound': 0, 'inf': 0, 'sol': 0, 'over': 0} limited 23 skipped 0 worst over 0.008 / bad 0 of 250 time 22.7
+mip_fuzz_unitcoef.py rc=0 4s 再スタートの行 0 kept 28 still 18 panic 0 | Result: optimal, objective -8, best bound -8, gap 0.00%, nodes 0 (0.01s) / bad 0 of 250 {'optimal': 179, 'infeasible': 71} ref_bad 0 time 3.5
+mip_fuzz_vs_highs.py rc=0 4s 再スタートの行 7 kept 0 still 0 panic 0 | Result: optimal, objective 103.4181098, best bound 103.4181098, gap 0.00%, nodes 0 (0.01s) / bad 0 of 250 time 4.0
+計 (4T、250 問ずつ): 再スタートの行 246、kept 336、still 317、panic 0
+mip_fuzz_tailbits.py は引数の形が違って上では動いていない (rc=1)。別に 0 1500 で回した (ENOMOTO_MIP_STARTMAP=1、再スタートの設定なし): 1T・4T とも誤り 0
