@@ -381,7 +381,7 @@ fn iter_race_over() -> bool {
 /// 試作 `ENOMOTO_MIP_SUBMIP_HALT` (analysis/timedep_20261114.md の 9 節): 別スレッドに仕事を渡す箇所で、止める合図 ([`with_halt`]) と
 /// それを [`is_cancelled`] に含めるか ([`set_halt_cancels`]) を引き継ぐ。2 つ目は試作 `ENOMOTO_LU_TINY_ROOT` の印 ([`Inherit::run`] だけが引き継ぐ)。既定 (環境変数なし) では何も引き継がない。
 #[derive(Clone, Default)]
-pub struct Inherit(Option<(Arc<AtomicBool>, bool)>, bool);
+pub struct Inherit(Option<(Arc<AtomicBool>, bool)>, bool, u64);
 
 ///
 /// **cand1118 (2026-11-16、analysis/treeclose_20261114.md 9.51 節) で既定にした: 値 `1`。`0`・`off` で 0.1.7 までの動き (使わない)。** (`ENOMOTO_MIP_SUBMIP_HALT`)
@@ -399,16 +399,20 @@ pub fn halt_requested() -> bool {
 /// 今のスレッドの止める合図を取り出す (別スレッドで [`Inherit::run`] する)。
 pub fn inherit() -> Inherit {
     let tr = crate::simplex::lu::tiny_root();
+    // 求解の番号 ([`crate::solve_id`]) も写す
+    let id = crate::solve_id::own();
     if !inherit_on() {
-        return Inherit(None, tr);
+        return Inherit(None, tr, id);
     }
-    Inherit(HALT.with(|h| h.borrow().clone()).map(|a| (a, HALT_CANCELS.with(|c| c.get()))), tr)
+    Inherit(HALT.with(|h| h.borrow().clone()).map(|a| (a, HALT_CANCELS.with(|c| c.get()))), tr, id)
 }
 
 impl Inherit {
     /// 取り出した止める合図をこのスレッドに置いて `f` を実行し、元に戻す。
     pub fn run<R>(self, f: impl FnOnce() -> R) -> R {
         let _tr = crate::simplex::lu::TinyRoot::put(self.1);
+        let id = self.2;
+        let f = || crate::solve_id::with(id, f);
         match self.0 {
             None => f(),
             Some((a, c)) => {
@@ -421,6 +425,7 @@ impl Inherit {
     }
     /// 取り出した止める合図をこのスレッドに置いたままにする (戻さない。終わりまでこの仕事だけをするスレッドの頭で使う)。
     pub fn install(self) {
+        crate::solve_id::install(self.2);
         if let Some((a, c)) = self.0 {
             HALT.with(|h| *h.borrow_mut() = Some(a));
             HALT_CANCELS.with(|h| h.set(c));
