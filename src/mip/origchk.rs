@@ -42,6 +42,20 @@ fn rejects() -> &'static Mutex<HashMap<u64, u64>> {
 pub(crate) fn rejected(id: u64) -> bool {
     id != 0 && rejects().lock().unwrap().get(&id).is_some_and(|&n| n > 0)
 }
+
+/// 求解の番号ごとの、期限に間に合わず確かめられないまま暫定解にしなかった点の値の最小 (最小化形)。LP で「直らない」と分かって退けた点と違い、
+/// 本当に良い解かもしれない ([`late_min`])
+fn lates() -> &'static Mutex<HashMap<u64, f64>> {
+    static L: OnceLock<Mutex<HashMap<u64, f64>>> = OnceLock::new();
+    L.get_or_init(|| Mutex::new(HashMap::default()))
+}
+
+/// 求解 `id` で、確かめる時間がなくて退けた点の値の最小 (なければ `None`、控えは消える)。その点は木に戻らないので、これがある求解は
+/// 「最適」・「実行不能」と言えず、下界もこの値を越えられない
+pub(crate) fn late_min(id: u64) -> Option<f64> {
+    lates().lock().unwrap().remove(&id)
+}
+
 fn chains() -> &'static Mutex<HashMap<u64, Vec<Link>>> {
     static C: OnceLock<Mutex<HashMap<u64, Vec<Link>>>> = OnceLock::new();
     C.get_or_init(|| Mutex::new(HashMap::default()))
@@ -277,6 +291,7 @@ pub(crate) fn take_best(id: u64) -> Option<(f64, Vec<f64>)> {
 pub(crate) fn forget(id: u64) {
     best().lock().unwrap().remove(&id);
     rejects().lock().unwrap().remove(&id);
+    lates().lock().unwrap().remove(&id);
 }
 
 /// 確かめの結果
@@ -290,12 +305,12 @@ pub(crate) enum Check {
 }
 
 /// 木の問題 `tp` の暫定解 `x` (目的値 `z`) を、求解の番号 `id` の鎖で元の問題に戻して確かめる
-pub(crate) fn check(id: u64, tp: &MipProblem, x: &[f64], z: f64) -> Check {
+pub(crate) fn check(id: u64, tp: &MipProblem, x: &[f64], z: f64, dl: Option<std::time::Instant>) -> Check {
     if id == 0 || !on() {
         return Check::Ok;
     }
     let t = std::time::Instant::now();
-    let r = check_inner(id, tp, x, z);
+    let r = check_inner(id, tp, x, z, dl);
     if env_str!("ENOMOTO_DEBUG_ORIGCHK").is_some() {
         if let Some((op, xo)) = to_orig(id, x) {
             eprintln!("ORIGCHK: mapped: obj {:.10e} rel viol tree {:.3e} orig {:.3e} feasible {}", op.objective(&xo), rel_viol(tp, x), rel_viol(&op, &xo), op.is_feasible(&xo, super::domain::FEASTOL));
@@ -321,6 +336,40 @@ fn abs_viol(p: &MipProblem, x: &[f64]) -> (f64, f64) {
         net = net.max(d - 8.0 * f64::EPSILON * mag);
     }
     (v, net)
+}
+
+/// 元の問題 `p` の点 `x` が、行を絶対値の許容 ([`super::domain::FEASTOL`]、丸めの幅を除く) の内で守るか。研磨の LP で確かめる時間がないときの判定。
+/// [`MipProblem::is_feasible`] は札 (`ENOMOTO_T_MIP_FEASABS`) によっては行の大きさに比例する許容なので、ここでは絶対の破れも必ず見る (fuzz_smallcoef 種 1111 の偽の値の点は、比例の許容の内で絶対 4.6e-4 破る)
+pub(crate) fn abs_ok(p: &MipProblem, x: &[f64]) -> bool {
+    p.is_feasible(x, super::domain::FEASTOL) && abs_viol(p, x).1 <= super::domain::FEASTOL
+}
+
+/// 期限までの研磨 ([`polish_until`]) の結果
+pub(crate) enum Timed {
+    /// 期限までに終わった (中身は [`super::polish_in_problem`] の戻り値)
+    Done(Option<f64>),
+    /// 期限に間に合わず、確かめていない
+    Late,
+}
+
+/// 期限に間に合わず確かめられなかった数 ([`polish_until`])
+static LATE: AtomicU64 = AtomicU64::new(0);
+
+/// [`super::polish_in_problem`] を求解の期限 `dl` までに限って解く (期限を過ぎていれば解かない)。`ENOMOTO_T_MIP_CHK_DL=0` で期限なし
+/// (前の形)、`2` は診断 (いつも「間に合わない」とみなす。確かめる時間がないときの道を fuzz で通すため)
+pub(crate) fn polish_until(p: &MipProblem, x: &mut Vec<f64>, z: f64, dl: Option<std::time::Instant>) -> Timed {
+    let mode = tunable!("ENOMOTO_T_MIP_CHK_DL", 1usize, usize);
+    let Some(dl) = dl.or((mode == 2).then(std::time::Instant::now)).filter(|_| mode != 0) else {
+        return Timed::Done(super::polish_in_problem(p, x, z));
+    };
+    if mode != 2 && std::time::Instant::now() < dl {
+        let r = crate::cancel::with_deadline(Some(dl), || super::polish_in_problem(p, x, z));
+        if r.is_some() || std::time::Instant::now() < dl {
+            return Timed::Done(r);
+        }
+    }
+    LATE.fetch_add(1, Ordering::Relaxed);
+    Timed::Late
 }
 
 /// 診断 `ENOMOTO_DEBUG_FEASABS` (解の受け取りは変えない。analysis/widecoef_20261224 の 10 節): 受け取る暫定解が、元の問題の行を絶対値で
@@ -360,7 +409,7 @@ fn unmapped_why(id: u64) -> &'static str {
     }
 }
 
-fn check_inner(id: u64, tp: &MipProblem, x: &[f64], z: f64) -> Check {
+fn check_inner(id: u64, tp: &MipProblem, x: &[f64], z: f64, dl: Option<std::time::Instant>) -> Check {
     let Some((op, mut xo)) = to_orig(id, x) else {
         STATS[4].fetch_add(1, Ordering::Relaxed);
         if env_str!("ENOMOTO_DEBUG_FEASABS").is_some() {
@@ -400,7 +449,18 @@ fn check_inner(id: u64, tp: &MipProblem, x: &[f64], z: f64) -> Check {
     STATS[1].fetch_add(1, Ordering::Relaxed);
     // 元の問題で整数を固定して研磨する ([`super::polish_in_problem`]、取り替えの規則も同じ)
     let before = xo.clone();
-    let zn = super::polish_in_problem(&op, &mut xo, zo);
+    // 求解の期限までに終わらなければ、元の行を絶対の許容の内で守る点だけを受け取る ([`abs_ok`])
+    let zn = match polish_until(&op, &mut xo, zo, dl) {
+        Timed::Done(zn) => zn,
+        Timed::Late if abs_ok(&op, &before) => return Check::Ok,
+        Timed::Late => {
+            STATS[3].fetch_add(1, Ordering::Relaxed);
+            *rejects().lock().unwrap().entry(id).or_default() += 1;
+            let zl = zo.min(z);
+            lates().lock().unwrap().entry(id).and_modify(|v| *v = v.min(zl)).or_insert(zl);
+            return Check::Reject;
+        }
+    };
     // 直った: 研磨の LP が解け (点が変わり)、元の問題で実行可能。LP の頂点の解の誤差は条件数による (丸めの量とは比べない)
     if xo != before && op.is_feasible(&xo, super::domain::FEASTOL) {
         STATS[2].fetch_add(1, Ordering::Relaxed);
@@ -438,11 +498,12 @@ pub(crate) fn direct(id: u64, tp: &MipProblem, x: &[f64]) -> (bool, bool) {
 pub(crate) fn stats_line() -> String {
     let g = |k: usize| STATS[k].load(Ordering::Relaxed);
     format!(
-        "MIP: ORIGCHK: checked {} incumbents in the original problem, {} violated it beyond rounding, {} polished there (value replaced), {} rejected, {} not mappable, {:.3}s; integral node LPs branched instead of closed {}",
+        "MIP: ORIGCHK: checked {} incumbents in the original problem, {} violated it beyond rounding, {} polished there (value replaced), {} rejected, {} not checked before the deadline, {} not mappable, {:.3}s; integral node LPs branched instead of closed {}",
         g(0),
         g(1),
         g(2),
         g(3),
+        LATE.load(Ordering::Relaxed),
         g(4),
         g(5) as f64 / 1e9,
         super::solver::INTNODE_BRANCH.load(Ordering::Relaxed)
