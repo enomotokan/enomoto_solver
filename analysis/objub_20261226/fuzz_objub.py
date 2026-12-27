@@ -94,7 +94,7 @@ def go(f, a):
     try: r = subprocess.run([sys.executable, A + '/../sumfold_20261225/bounds.py', '--one', f, '15', '0'], env=e, capture_output=True, text=True, timeout=200)
     except subprocess.TimeoutExpired: return dict(status='hang'), {}
     t = r.stdout + r.stderr; j = [l for l in t.splitlines() if l.startswith('{"sense"')]
-    k = {w: len(re.findall(p, t)) for w, p in dict(f='OBJUB f: solution.*its value', again='OBJUB: solution.*presolving again', lm='OBJUB 3: ', lm_ok=r'OBJUB 3: (?!.*no solution)', c='OBJUB c: .*; restart', o='OBJUB o: solving again', rst='OBJUB: restart|OBJUB p: restart', p='OBJUB p: the solution value|OBJUB p: restart [0-9]+: [1-9]', ci=r'CUTOBS: gains recorded', hide='bound in the LP is|OBJUB m: [1-9]', kept='OBJUB m: 0').items()}
+    k = {w: len(re.findall(p, t)) for w, p in dict(f='OBJUB f: solution.*its value', again='OBJUB: solution.*presolving again', lm='OBJUB 3: ', lm_ok=r'OBJUB 3: (?!.*no solution)', c='OBJUB c: .*; restart', o='OBJUB o: solving again', rst='OBJUB: restart|OBJUB p: restart', p='OBJUB p: the solution value|OBJUB p: restart [0-9]+: [1-9]', ci=r'CUTOBS: children cut', hide='bound in the LP is|OBJUB m: [1-9]', kept='OBJUB m: 0').items()}
     return (dict(status='crash', err=t[-400:]) if 'panicked' in t or not j else json.loads(j[-1])), k
 
 
