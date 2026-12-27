@@ -417,6 +417,33 @@ mod tests {
         }
     }
 
+    /// 右辺が 1.6e10 から 6 に縮んだ行の誤差 1.9e-6 を、前処理の終わりに作るクリークの表が読まず、同時に 1 になれる 2 列を「なれない」として
+    /// -115548.495 を最適と返していた (`presolve/rowerr.rs` の `logic`)
+    #[test]
+    fn clique_table_reads_the_row_errors() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_901383", -115563.53537108861)], threads);
+        }
+    }
+
+    /// 係数の締めが行の小さい誤差 8e-10 の記録を切り、係数 1.9e6 のほかの行がそれを 8.6e-5 の破れと見て正しい枝を「解なし」とし、
+    /// 725653.58 を最適と返していた (`presolve/rowerr.rs` の `small_any`)
+    #[test]
+    fn small_row_errors_survive_coefficient_tightening() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_3301421", 725649.02125)], threads);
+        }
+    }
+
+    /// 疎化で 1 列だけになった 2 本の行の境界が 2.2e-9 すれ違い、連続列を片端に固定して係数 1001 の行を 1.1e-6 破らせ、正しい 0-1 の値を
+    /// 切って 31044.68 を最適と返していた (`mip::sparsify_unit_rows`)
+    #[test]
+    fn crossing_unit_rows_keep_the_interval() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_5001538", 30995.34625)], threads);
+        }
+    }
+
     /// 解き直しの標準形の費用が小さすぎて、最適でない点が被約費用の許容を通っていた ([`exact_form`])
     #[test]
     fn small_costs_are_scaled_in_the_exact_form() {
