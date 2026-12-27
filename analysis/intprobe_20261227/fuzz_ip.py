@@ -86,7 +86,7 @@ for seed in range(start, start + N):
     cnt[k] += 1; inf_n[k] += hs == "Infeasible"
     cut = ho + 1e-3 * (1 + abs(ho)) if hs == "Optimal" and (seed // 4) % 2 else None
     s, o, log = child(lp, cut)
-    h = [int(a) + int(b) for a, b in re.findall(r"INTPROBE a: .*tightened (\d+) with cost \+ (\d+) without", log)]
+    h = [int(a) for a in re.findall(r"INTPROBE a: .*?tightened (\d+)[ ,]", log)]
     called[k] += bool(h); tight[k] += any(h)
     if (s != "infeasible") if hs == "Infeasible" else (s != "optimal" or abs(o - ho) > 1e-6 * (1 + abs(ho))):
         bad[k] += 1; print("BAD seed", seed, "highs", hs, ho, "ours", s, o, "cutoff", cut, flush=True)
