@@ -1364,7 +1364,9 @@ fn pre1t_orig_on() -> bool {
 pub(crate) fn pre1t_at_presolve_end(prob: &MipProblem) {
     // 前処理の後に、決まっていない列を含む行がなければ、最適解は列ごとに境界で決まるので FJ は要らない
     // (ex9・ex10 1T で 2.3・2.4 秒を使い、解も使われなかった、analysis/ex9pre_20261225)
-    if (0..prob.n).all(|j| prob.col_lo[j] == prob.col_up[j] || prob.cols[j].is_empty()) {
+    // 試作 `ENOMOTO_MIP_OBJUB` の `3` の 2 周目からも省く (続けて回す Local-MIP だけが解を良くしていた、analysis/objub_20261226 の 12 節)
+    let objub_lap = super::objub::has('3') && super::objub::AGAIN.with(|f| f.get());
+    if objub_lap || (0..prob.n).all(|j| prob.col_lo[j] == prob.col_up[j] || prob.cols[j].is_empty()) {
         LCGX.with(|c| {
             let mut c = c.borrow_mut();
             c.pre1t = None;
