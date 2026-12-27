@@ -423,6 +423,6 @@ C の見積もりと実際の 2 回目の根の秒の比は、turia 0.36〜0.59�
 
 ### 確かめ
 
-- `=c` の突き合わせ: 6 問 (上の重い 5 問と air05) × 1T・4T・種 2・40 秒で、覚えを使えた約 79 万回すべてで、カットなし・手間とも同じ。単体テスト `genmemo_empty_as_fresh`。
+- `=c` の突き合わせ: 6 問 (上の重い 5 問と air05) × 1T・4T・種 2・40 秒で、覚えを使えた約 83 万回すべてで、カットなし・手間とも同じ。単体テスト `genmemo_empty_as_fresh`。
 - 1T の道筋 (ノード数・目的値・下界・状態) は 11 問で切・入が同じ。4T は元から揺れるので、上の突き合わせで見た。
 - check_default 全部一致 (`data/check_default_genmemo.txt`)。fuzz 15 本は 1T・4T とも誤答 0 (`data/fuzz_genmemo_t1.out`・`t4.out`、refbad 1 は HiGHS の既知の誤り)。
