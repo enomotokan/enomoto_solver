@@ -3,7 +3,7 @@
 import gzip, json, re
 f1 = lambda x, k=".6g": "-" if x is None else format(x, k)
 rows = [json.loads(l) for l in open("res.jsonl")]
-order = ["germanrr", "cmflsp50-24-8-8", "irish-electricity", "bab2", "neos-2746589-doon", "csched007"]
+order = ["germanrr", "cmflsp50-24-8-8", "irish-electricity", "bab2", "neos-2746589-doon", "csched007", "csched008", "rd-rplusc-21", "dws008-01", "app1-2", "ns1952667", "neos859080", "peg-solitaire-a3", "physiciansched3-3", "bab6"]
 print("| 腕 | 問題 | 種 | 根の LP (秒) | 根の終わり (秒) | 最初の解 (秒・値・出所) | 600 秒の解 | 下界 | ノード |\n|---|---|---|---|---|---|---|---|---|")
 for r in sorted(rows, key=lambda r: (r["tag"], (order.index(r["problem"].split("__")[0]), r["problem"]), r["seed"])):
     x = r["result"]; t = r["threads"]
