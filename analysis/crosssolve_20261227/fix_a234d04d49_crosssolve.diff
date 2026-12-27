@@ -1,3 +1,44 @@
+diff --git a/src/cancel.rs b/src/cancel.rs
+index bd1b73e3a2..43721f50ba 100644
+--- a/src/cancel.rs
++++ b/src/cancel.rs
+@@ -346,7 +346,7 @@ fn iter_race_over() -> bool {
+ /// 試作 `ENOMOTO_MIP_SUBMIP_HALT` (analysis/timedep_20261114.md の 9 節): 別スレッドに仕事を渡す箇所で、止める合図 ([`with_halt`]) と
+ /// それを [`is_cancelled`] に含めるか ([`set_halt_cancels`]) を引き継ぐ。既定 (環境変数なし) では何も引き継がない。
+ #[derive(Clone, Default)]
+-pub struct Inherit(Option<(Arc<AtomicBool>, bool)>);
++pub struct Inherit(Option<(Arc<AtomicBool>, bool)>, u64);
+ 
+ ///
+ /// **cand1118 (2026-11-16、analysis/treeclose_20261114.md 9.51 節) で既定にした: 値 `1`。`0`・`off` で 0.1.7 までの動き (使わない)。** (`ENOMOTO_MIP_SUBMIP_HALT`)
+@@ -364,14 +364,17 @@ pub fn halt_requested() -> bool {
+ /// 今のスレッドの止める合図を取り出す (別スレッドで [`Inherit::run`] する)。
+ pub fn inherit() -> Inherit {
+     if !inherit_on() {
+-        return Inherit(None);
++        return Inherit(None, crate::solve_id::own());
+     }
+-    Inherit(HALT.with(|h| h.borrow().clone()).map(|a| (a, HALT_CANCELS.with(|c| c.get()))))
++    Inherit(HALT.with(|h| h.borrow().clone()).map(|a| (a, HALT_CANCELS.with(|c| c.get()))), crate::solve_id::own())
+ }
+ 
+ impl Inherit {
+     /// 取り出した止める合図をこのスレッドに置いて `f` を実行し、元に戻す。
+     pub fn run<R>(self, f: impl FnOnce() -> R) -> R {
++        // 求解の番号 ([`crate::solve_id`]) も写す
++        let id = self.1;
++        let f = || crate::solve_id::with(id, f);
+         match self.0 {
+             None => f(),
+             Some((a, c)) => {
+@@ -384,6 +387,7 @@ impl Inherit {
+     }
+     /// 取り出した止める合図をこのスレッドに置いたままにする (戻さない。終わりまでこの仕事だけをするスレッドの頭で使う)。
+     pub fn install(self) {
++        crate::solve_id::install(self.1);
+         if let Some((a, c)) = self.0 {
+             HALT.with(|h| *h.borrow_mut() = Some(a));
+             HALT_CANCELS.with(|h| h.set(c));
 diff --git a/src/interior_point/kkt.rs b/src/interior_point/kkt.rs
 index 3b935c1b78..f8a2095158 100644
 --- a/src/interior_point/kkt.rs
@@ -12,10 +53,10 @@ index 3b935c1b78..f8a2095158 100644
              // kx = K rhs
              let t0 = ipm_prof_on().then(std::time::Instant::now);
 diff --git a/src/lib.rs b/src/lib.rs
-index 12261c3301..3d08680c1d 100644
+index 12261c3301..7b2a5942c2 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -25,9 +25,35 @@
+@@ -25,9 +25,24 @@
  /// 再ビルドなしで閾値の A/B 比較をするためのもの。既定値は調整済みの値。
  macro_rules! tunable {
      ($name:literal, $default:expr, $t:ty) => {{
@@ -32,29 +73,26 @@ index 12261c3301..3d08680c1d 100644
 +    }};
 +}
 +
-+/// 一番外の求解の通し番号 ([`mip::solve_mip`] の始めに進める)。[`tunable_first!`] が前の求解の値を捨てるのに使う
-+pub(crate) static SOLVE_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-+
 +/// [`tunable!`] と同じだが、既定が引数や問題の大きさで決まる所に使う: 環境変数がなければ、**この求解で最初に来た既定**を、この求解の終わりまで使う。
-+/// `tunable!` が最初の既定をプロセスの終わりまで覚えていたときの、単独の求解の道筋をそのまま残し、次の求解へは持ち越さない
-+/// (analysis/crosssolve_20261227)。何度も通る内側のループには置かないこと (錠を取る)
++/// `tunable!` が最初の既定をプロセスの終わりまで覚えていたときの、単独の求解の道筋をそのまま残し、ほかの求解へは渡さない
++/// ([`solve_id::PerSolve`]、analysis/crosssolve_20261227)。何度も通る内側のループには置かないこと (錠を取る)
 +macro_rules! tunable_first {
 +    ($name:literal, $default:expr, $t:ty) => {{
-+        static FIRST: std::sync::Mutex<Option<(u64, $t)>> = std::sync::Mutex::new(None);
-+        let epoch = $crate::SOLVE_EPOCH.load(std::sync::atomic::Ordering::Relaxed);
-+        let mut g = FIRST.lock().unwrap_or_else(|e| e.into_inner());
-+        match *g {
-+            Some((e, v)) if e == epoch => v,
-+            _ => {
-+                let v: $t = tunable!($name, $default, $t);
-+                *g = Some((epoch, v));
-+                v
-+            }
-+        }
++        static FIRST: $crate::solve_id::PerSolve<$t> = $crate::solve_id::PerSolve::new();
++        let d: $t = tunable!($name, $default, $t);
++        FIRST.update(|v| v.unwrap_or(d))
      }};
  }
  
-@@ -260,3 +286,13 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
+@@ -113,6 +128,7 @@ mod phase_timing;
+ mod presolve;
+ mod simplex;
+ mod solver;
++mod solve_id;
+ mod sparse;
+ mod ticks;
+ mod types;
+@@ -260,3 +276,13 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
      m.add_function(wrap_pyfunction!(build_cpu_level, m)?)?;
      Ok(())
  }
@@ -68,6 +106,180 @@ index 12261c3301..3d08680c1d 100644
 +        assert_eq!((f(3), f(1), f(2)), (3, 1, 2));
 +    }
 +}
+diff --git a/src/mip/alns_cp.rs b/src/mip/alns_cp.rs
+index 3ff8aad1b2..01128c3d44 100644
+--- a/src/mip/alns_cp.rs
++++ b/src/mip/alns_cp.rs
+@@ -225,7 +225,7 @@ pub(crate) fn bigm_rows(p: &super::problem::MipProblem) -> (Vec<(usize, usize)>,
+ }
+ 
+ /// 共有の状態 (プロセスに 1 つ。求解の始めに [`reset`] で初めに戻す)
+-static STATE: std::sync::Mutex<AlnsCp> = std::sync::Mutex::new(AlnsCp::new());
++static STATE: std::sync::Mutex<Vec<(u64, AlnsCp)>> = std::sync::Mutex::new(Vec::new());
+ 
+ /// 次に使う近傍 (CP-SAT の UCB1)
+ pub(crate) fn pick() -> usize {
+@@ -269,16 +269,42 @@ pub(crate) fn summary() {
+ 
+ /// 外側の求解の始めに呼ぶ (サブ MIP の中では呼ばない)
+ pub(crate) fn reset() {
+-    if let Ok(mut s) = STATE.lock() {
+-        *s = AlnsCp::new();
+-    }
++    *state() = AlnsCp::new();
+     for c in &HINT_STATS {
+         c.store(0, std::sync::atomic::Ordering::Relaxed);
+     }
+ }
+ 
+-fn state() -> std::sync::MutexGuard<'static, AlnsCp> {
+-    STATE.lock().unwrap_or_else(|e| e.into_inner())
++/// この求解の状態の錠 ([`state`])
++struct StateGuard {
++    g: std::sync::MutexGuard<'static, Vec<(u64, AlnsCp)>>,
++    i: usize,
++}
++
++impl std::ops::Deref for StateGuard {
++    type Target = AlnsCp;
++    fn deref(&self) -> &AlnsCp {
++        &self.g[self.i].1
++    }
++}
++
++impl std::ops::DerefMut for StateGuard {
++    fn deref_mut(&mut self) -> &mut AlnsCp {
++        &mut self.g[self.i].1
++    }
++}
++
++/// この求解の状態 (求解ごとに 1 つ。[`crate::solve_id`]。どの求解か分からないスレッドは番号 0 の欄を使う)
++fn state() -> StateGuard {
++    let id = crate::solve_id::current().unwrap_or(0);
++    let mut g = STATE.lock().unwrap_or_else(|e| e.into_inner());
++    let i = g.iter().position(|e| e.0 == id).unwrap_or_else(|| {
++        let live = crate::solve_id::active().clone();
++        g.retain(|e| live.contains(&e.0));
++        g.push((id, AlnsCp::new()));
++        g.len() - 1
++    });
++    StateGuard { g, i }
+ }
+ 
+ /// 近傍ごとの状態。CP-SAT と同じく、外側の求解の全スレッド・再スタートの後の求解で 1 つを共有する ([`STATE`])
+diff --git a/src/mip/cmirdelta.rs b/src/mip/cmirdelta.rs
+index 0143f43b47..5c784d2fb5 100644
+--- a/src/mip/cmirdelta.rs
++++ b/src/mip/cmirdelta.rs
+@@ -58,6 +58,14 @@ static GAIN_LOG_MICRO: AtomicU64 = AtomicU64::new(0);
+ static WINS_NOOLD: AtomicU64 = AtomicU64::new(0);
+ static WIN_KIND: [AtomicU64; 3] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
+ static TIME_NS: AtomicU64 = AtomicU64::new(0);
++/// この求解で使った時間 (ナノ秒。上限 `ENOMOTO_T_CMIRDELTA_SECS` の判定に使う)。プロセスの累計で判定すると、続けて解いた合計が上限を超えた後の
++/// 求解だけ新しい δ を作らず、道筋が前に解いた問題に依っていた (analysis/crosssolve_20261227)
++static SPENT: crate::solve_id::PerSolve<u64> = crate::solve_id::PerSolve::new();
++
++fn spend(ns: u64) {
++    TIME_NS.fetch_add(ns, Ordering::Relaxed);
++    SPENT.update(|v| v.unwrap_or(0) + ns);
++}
+ static CAND_NEW: AtomicU64 = AtomicU64::new(0);
+ static CHOSEN_ALL: AtomicU64 = AtomicU64::new(0);
+ static CHOSEN_NEW: AtomicU64 = AtomicU64::new(0);
+@@ -169,7 +177,7 @@ pub(crate) fn extra_is_empty(best_old: Option<f64>) -> bool {
+     if m & 8 != 0 && best_old.is_none() {
+         return true;
+     }
+-    TIME_NS.load(Ordering::Relaxed) as f64 > tunable!("ENOMOTO_T_CMIRDELTA_SECS", 20.0, f64) * 1e9
++    SPENT.get().unwrap_or(0) as f64 > tunable!("ENOMOTO_T_CMIRDELTA_SECS", 20.0, f64) * 1e9
+ }
+ 
+ pub(crate) fn extra_deltas(ints: &[(f64, f64, f64)], existing: &[f64], best_old: Option<f64>) -> Vec<(f64, usize)> {
+@@ -182,7 +190,7 @@ pub(crate) fn extra_deltas(ints: &[(f64, f64, f64)], existing: &[f64], best_old:
+         return narrow_deltas(ints, existing, best_old);
+     }
+     let budget = tunable!("ENOMOTO_T_CMIRDELTA_SECS", 20.0, f64);
+-    if TIME_NS.load(Ordering::Relaxed) as f64 > budget * 1e9 {
++    if SPENT.get().unwrap_or(0) as f64 > budget * 1e9 {
+         return out;
+     }
+     let t0 = std::time::Instant::now();
+@@ -208,7 +216,7 @@ pub(crate) fn extra_deltas(ints: &[(f64, f64, f64)], existing: &[f64], best_old:
+         }
+     }
+     if vals.len() < 2 {
+-        TIME_NS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
++        spend(t0.elapsed().as_nanos() as u64);
+         return out;
+     }
+     // 基準: 内側の列の係数 (最大 2 つ)。なければ最大の係数
+@@ -266,7 +274,7 @@ pub(crate) fn extra_deltas(ints: &[(f64, f64, f64)], existing: &[f64], best_old:
+         NEW_DELTAS.fetch_add(out.len() as u64, Ordering::Relaxed);
+     }
+     let el = t0.elapsed().as_nanos() as u64;
+-    TIME_NS.fetch_add(el, Ordering::Relaxed);
++    spend(el);
+     out
+ }
+ 
+@@ -281,7 +289,7 @@ fn narrow_deltas(ints: &[(f64, f64, f64)], existing: &[f64], best_old: Option<f6
+         return out;
+     };
+     let budget = tunable!("ENOMOTO_T_CMIRDELTA_SECS", 20.0, f64);
+-    if TIME_NS.load(Ordering::Relaxed) as f64 > budget * 1e9 {
++    if SPENT.get().unwrap_or(0) as f64 > budget * 1e9 {
+         return out;
+     }
+     let t0 = std::time::Instant::now();
+@@ -301,7 +309,7 @@ fn narrow_deltas(ints: &[(f64, f64, f64)], existing: &[f64], best_old: Option<f6
+             CALLS_NEW.fetch_add(1, Ordering::Relaxed);
+             NEW_DELTAS.fetch_add(out.len() as u64, Ordering::Relaxed);
+         }
+-        TIME_NS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
++        spend(t0.elapsed().as_nanos() as u64);
+         out
+     };
+     if !misaligned {
+diff --git a/src/mip/domain.rs b/src/mip/domain.rs
+index 5d5f094f08..8fe97b8245 100644
+--- a/src/mip/domain.rs
++++ b/src/mip/domain.rs
+@@ -3118,29 +3118,33 @@ fn tagged_row_err(p: &MipProblem) -> Option<std::sync::Arc<Vec<f64>>> {
+ 
+ /// 慎重な解き直しの中にいる呼び出しの数 ([`Careful`])
+ static CAREFUL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
++/// [`CAREFUL`] の、求解ごとの数 (全体の数が 0 でないときだけ見る)
++static CAREFUL_OWN: crate::solve_id::PerSolve<usize> = crate::solve_id::PerSolve::new();
+ 
+ /// 慎重な解き直しの印 (作ってから落とすまで)。証明できない「実行不能」を前処理なしで解き直す間 ([`super::solve_mip_inner`] の INFCHK) だけ、
+ /// 行の伝播の丸め ([`row_round_err`]) と葉の LP の証明の余裕 (`leaf_farkas_marginal`) を確かめる。ふだんから効かせると、係数の範囲の広い
+ /// 普通の問題 (P58 の ran14x18-disj-8、係数 3e-9〜264) の道筋が変わるため。前処理の途中や再スタートで作り直した問題・手伝いのスレッドにも
+-/// 届くよう、問題の欄でなくプロセスで 1 つの数にする (同時に別の問題を解いていれば、範囲の広いものだけがその間慎重になる)
++/// 届くよう、問題の欄でなく求解ごとの数にする ([`crate::solve_id`])
+ pub(crate) struct Careful;
+ 
+ impl Careful {
+     pub(crate) fn new() -> Self {
+         CAREFUL.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
++        CAREFUL_OWN.update(|v| v.unwrap_or(0) + 1);
+         Careful
+     }
+ }
+ 
+ impl Drop for Careful {
+     fn drop(&mut self) {
++        CAREFUL_OWN.update(|v| v.unwrap_or(0).saturating_sub(1));
+         CAREFUL.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+     }
+ }
+ 
+ /// 印の値 `mode` (0 使わない、1 解き直しの間だけ、2 常に) で、慎重な確かめを今するか
+ pub(crate) fn careful(mode: usize) -> bool {
+-    mode >= 2 || mode == 1 && CAREFUL.load(std::sync::atomic::Ordering::SeqCst) > 0
++    mode >= 2 || mode == 1 && CAREFUL.load(std::sync::atomic::Ordering::SeqCst) > 0 && CAREFUL_OWN.get().unwrap_or(0) > 0
+ }
+ 
+ /// 係数の範囲が広い問題か: 1 つの列の許容 [`FEASTOL`] の誤差が、行の連鎖でほかの列を 1 以上動かしうる (問題全体の係数の比が 1e6 以上)、
 diff --git a/src/mip/heuristics.rs b/src/mip/heuristics.rs
 index 4982236040..1291d5b230 100644
 --- a/src/mip/heuristics.rs
@@ -82,27 +294,74 @@ index 4982236040..1291d5b230 100644
              let t0 = std::time::Instant::now();
              let mut target = x.to_vec();
 diff --git a/src/mip/mod.rs b/src/mip/mod.rs
-index 5037bfbad7..6d524fb168 100644
+index 5037bfbad7..74475299f0 100644
 --- a/src/mip/mod.rs
 +++ b/src/mip/mod.rs
 @@ -1099,6 +1099,8 @@ pub fn solve_mip(
      opts: LpOptions,
      settings: MipSettings,
  ) -> SolveResult {
-+    // 前の求解で決まった既定を捨てる ([`tunable_first!`])。ここは一番外の求解だけが通る (サブ MIP は `solve_problem` から入る)
-+    crate::SOLVE_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++    // 求解の番号を振る ([`crate::solve_id`])。ここは一番外の求解だけが通る (サブ MIP は `solve_problem` から入る)
++    let _id = crate::solve_id::enter();
      // 診断 `ENOMOTO_MIP_LPACCT`: 呼んだスレッド (主のスレッド) と全体の LP の回数・反復・秒
      let acct = crate::simplex::mip_lp::lpacct_on();
      if acct {
-@@ -1219,6 +1221,7 @@ fn solve_mip_inner(
-             // 前の求解の合同式・目的の格子を捨てる (引く側も前提を照らすので、残っていても誤答にはならない。道筋を求解の順によらなくするため)
-             hnf::clear();
-             HNF_PENDING.with(|f| f.set(false));
-+            solver::reset_carryover();
+@@ -1210,7 +1212,7 @@ fn solve_mip_inner(
+     let prev_seq = crate::simplex::mip_lp::set_seq_ipm(race_threads < 2 && !params.submip && crate::simplex::mip_lp::g5seq_on());
+     // 根のサブ MIP・Feasibility Jump を別スレッドで回すかなどの判定 ([`solver::mip_threads`]) も、`ENOMOTO_MIP_THREADS` が
+     // なければこのスレッド数にする
+-    let prev_mt = solver::MIP_THREADS_DEFAULT.swap(params.threads, std::sync::atomic::Ordering::Relaxed);
++    solver::MIP_THREADS_DEFAULT.update(|_| params.threads);
+     let t_solve = std::time::Instant::now();
+     // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 外側の求解で、写し 1 つの見積りと木の従のスレッドの予定の本数を置く
+     if !params.submip {
+@@ -1464,7 +1466,6 @@ fn solve_mip_inner(
+     }
+     crate::simplex::mip_lp::set_cold_race_threads(prev_race);
+     crate::simplex::mip_lp::set_seq_ipm(prev_seq);
+-    solver::MIP_THREADS_DEFAULT.store(prev_mt, std::sync::atomic::Ordering::Relaxed);
+     // (サブ MIP の終わりでは出さない: 同じスレッドの外側の計時の途中の値になる。analysis/proofprop_20261123)
+     if env_str!("ENOMOTO_MIP_XPROF").is_some() && !params.submip {
+         crate::simplex::slope_intercept_dual::xprof("tail");
+@@ -1913,7 +1914,9 @@ pub(super) fn polish_race(p: &MipProblem, x: &mut Vec<f64>, z: f64, basis: &lp::
+     let (r, xo, who) = std::thread::scope(|sc| {
+         let x0 = x.clone();
+         let (sig2, tp, tw, dp) = (sig.clone(), tok_pre.clone(), tok_warm.clone(), done_pre.clone());
++        let sid = crate::solve_id::own();
+         let h = sc.spawn(move || {
++            crate::solve_id::install(sid);
+             let mut xp = x0;
+             crate::simplex::PRESOLVE_GATE_SIGNAL.with(|g| *g.borrow_mut() = Some(sig2));
+             let r = crate::cancel::with_token(Some(tp), || polish_presolved_ext(p, &mut xp, z, dl_pre, true));
+@@ -2253,6 +2256,8 @@ pub(super) static WARM_LEAK: std::sync::atomic::AtomicU64 = std::sync::atomic::A
+ /// 木の中で見積りが当てにならなかった回数 ([`solver::WarmMark::Unknown`])、返す解の値が確かでないまま終わった回数、
+ /// そのとき研磨で確かめた解に戻した回数、期限なしで研磨の LP を解いた回数、その時間 (ナノ秒) (analysis/nattai_20261125 の 10 節)
+ pub(super) static WARM_POLISH: [std::sync::atomic::AtomicU64; 11] = [const { std::sync::atomic::AtomicU64::new(0) }; 11];
++/// この求解の研磨の LP の (回数, ナノ秒の和)。期限を過ぎた後の研磨の上限 (平均の秒) に使う
++pub(super) static POLISH_AVG: crate::solve_id::PerSolve<(u64, u64)> = crate::solve_id::PerSolve::new();
+ 
+ /// `ENOMOTO_MIP_POLISH_WARM` の研磨の結果
+ pub(super) enum WarmPolish {
+@@ -2447,6 +2452,7 @@ pub(super) fn polish_in_problem_warm_ext(p: &MipProblem, x: &mut Vec<f64>, z: f6
          }
-         // `ENOMOTO_MIP_MEMCAP` の段階 3 で止めたかの印を戻す (返す状態を `memory_limit` にするかに使う)
-         solver::MEMCAP_STOPPED.store(false, std::sync::atomic::Ordering::Relaxed);
-@@ -5731,7 +5734,7 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
+     });
+     WARM_POLISH[0].fetch_add(1, Ordering::Relaxed);
++    POLISH_AVG.update(|v| v.map_or((1, 0), |(n, s)| (n + 1, s)));
+     WARM_POLISH[5].fetch_add(lp.total_iterations(), Ordering::Relaxed);
+     // 診断 `ENOMOTO_MIP_POLISH_STATS` の `r` (`ENOMOTO_MIP_XOLAZY_LOG` と組): 同時実行の記録 (勝った側と時刻)。1 反復あたりの秒も出す
+     if env_str!("ENOMOTO_MIP_POLISH_STATS").is_some_and(|v| v.contains('r')) {
+@@ -2498,7 +2504,9 @@ pub(super) fn polish_in_problem_warm_ext(p: &MipProblem, x: &mut Vec<f64>, z: f6
+             eprintln!("MIP: POLISH_WARM: {st:?}{how} {} iters {:.3}s", lp.total_iterations(), t.elapsed().as_secs_f64());
+         }
+     }
+-    WARM_POLISH[4].fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
++    let ns = t.elapsed().as_nanos() as u64;
++    WARM_POLISH[4].fetch_add(ns, Ordering::Relaxed);
++    POLISH_AVG.update(|v| v.map_or((0, ns), |(n, s)| (n, s + ns)));
+     out
+ }
+ 
+@@ -5731,7 +5739,7 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
      // 既定の 2 本以上の形 (FJ 3 本 + Local-MIP 1 本、1 本ごとに `cap`) は、FJ と Local-MIP の手間の数えのずれ (Local-MIP の見当が
      // 問題により実時間の 0〜19 倍) で、1 本のときと探索の配分が変わる (fhnw-binpack4-4: 1 本は 6.5 秒、4 本の FJ は 33 秒回る)
      let mix = threads > 1 && env_str!("ENOMOTO_MIP_FEAS_EARLY_MIX").is_some_and(|v| v != "0");
@@ -111,10 +370,91 @@ index 5037bfbad7..6d524fb168 100644
      let stop = AtomicBool::new(false);
      let (fj_tries, lm_steps) = (AtomicU64::new(0), AtomicU64::new(0));
      // 見つけた解と、見つけた方 (1 = FJ、2 = Local-MIP) と時刻
+@@ -10836,7 +10844,7 @@ fn lp_probe(prob: &mut MipProblem, verbose: bool, secs: f64, try_fix: bool) -> O
+                 eprintln!("MIP: LP probing: the first LP stopped: {st:?} ({:.2}s, limit {secs:.2}s{})", t0.elapsed().as_secs_f64(), if finish { " x mult" } else { "" });
+             }
+             if !solver::in_submip_thread() {
+-                solver::ROOTCAP_PROBE_SECS.store(t0.elapsed().as_secs_f64().to_bits(), std::sync::atomic::Ordering::Relaxed);
++                solver::ROOTCAP_PROBE_SECS.update(|_| t0.elapsed().as_secs_f64());
+             }
+             // 試作 `ENOMOTO_MIP_ROOTCAP` の `p` ([`solver::rootcap`]): 止まった LP の基底 (行の状態・DSE 重みつき) を捨てずに根の LP に渡す
+             // (根の LP はここから続きを解く。行が変わっていれば根の側で行の状態を捨てる)
+@@ -10883,7 +10891,7 @@ fn lp_probe(prob: &mut MipProblem, verbose: bool, secs: f64, try_fix: bool) -> O
+     let rp_first = (regprobe::has('p') && try_fix && !solver::in_submip_thread()).then(|| (lp.col_values(), lp.reduced_costs(), lp.objective()));
+     let root_secs = t0.elapsed().as_secs_f64();
+     if !solver::in_submip_thread() {
+-        solver::ROOTCAP_PROBE_SECS.store(root_secs.to_bits(), std::sync::atomic::Ordering::Relaxed);
++        solver::ROOTCAP_PROBE_SECS.update(|_| root_secs);
+     }
+     pretime::add("lpprobe_first", root_secs);
+     let root_iters = lp.total_iterations();
+@@ -11277,7 +11285,7 @@ fn lp_probe(prob: &mut MipProblem, verbose: bool, secs: f64, try_fix: bool) -> O
+     // 試作 `ENOMOTO_MIP_SUBCAP` の `w` 用: 前処理の LP による固定の最初の LP の秒 (根の LP がこの基底から温め直しで終わると、
+     // 根の LP の秒が LP の重さを表さなくなるので。supportcase42 は 28.7 秒 → 根の LP 0.05 秒)
+     if !solver::in_submip_thread() {
+-        solver::SUBCAP_PROBE_SECS.store(root_secs.to_bits(), std::sync::atomic::Ordering::Relaxed);
++        solver::SUBCAP_PROBE_SECS.update(|_| root_secs);
+     }
+     let slow_root = if work { root_iters as f64 * size >= tunable!("ENOMOTO_T_MIP_PRESOLVE_WORK_LP_BASIS", 1.5e8, f64) } else { root_secs >= tunable!("ENOMOTO_T_MIP_LP_PROBE_BASIS_SECS", 1.0, f64) };
+     // 試作 `ENOMOTO_MIP_P2BASIS=<秒>` (既定では使わない、analysis/par4slow_20261119/README.md): 手間の見積りで「遅い」としても、実際の
 diff --git a/src/mip/separation.rs b/src/mip/separation.rs
-index 800f15c11b..ee0f1e1cf4 100644
+index 800f15c11b..0ea2ceba81 100644
 --- a/src/mip/separation.rs
 +++ b/src/mip/separation.rs
+@@ -634,7 +634,7 @@ struct Candidate {
+ /// 根のループ (裏のループ・サブ MIP を除く) の終わりに、段階ごとの合計とラウンドあたりの時間、分離器ごとの候補と採った本数を出す
+ /// `ENOMOTO_MIP_CUTSEL_PROBE` の根の比べの結果 (0 = まだ、1 = 既定、2 = POOL)。外側の最初の根で決め、背景のカットの求解 (別のスレッド) と
+ /// 再スタートの後の根も同じ値を見る
+-pub(super) static CUT_PROBE_CHOICE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
++pub(super) static CUT_PROBE_CHOICE: crate::solve_id::PerSolve<u8> = crate::solve_id::PerSolve::new();
+ 
+ /// 試作 `ENOMOTO_MIP_BIGMCYC` の `e` ([`super::bigmcyc_eff`]): 大 M の順序の節の候補の `sub` の印 (出どころは `SRC_EXTRA`)
+ const SUB_BIGMCYC: u8 = 201;
+@@ -2325,7 +2325,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+     /// `ENOMOTO_MIP_CUTSEL_PROBE` (既定 `rate`、`0` で外す。計測 23 で既定化) で、根の 1 ラウンド目の比べで POOL の選び方が選ばれたか
+     /// (外側の求解の中だけ。背景のカットの求解と再スタートの後の根も同じ選択に従う)。
+     pub(super) fn probe_pool_on(&self) -> bool {
+-        !self.params.submip && env_def!("ENOMOTO_MIP_CUTSEL_PROBE", "rate").is_some() && CUT_PROBE_CHOICE.load(std::sync::atomic::Ordering::Relaxed) == 2
++        !self.params.submip && env_def!("ENOMOTO_MIP_CUTSEL_PROBE", "rate").is_some() && CUT_PROBE_CHOICE.get().unwrap_or(0) == 2
+     }
+ 
+     /// `ENOMOTO_MIP_CUTSEL_HIGHS_GUARD` のもとで固定費用のネットワーク型か: そこでは根のカットのプールの選び直しの部品
+@@ -2339,7 +2339,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+     /// 選び方の試し (`ENOMOTO_MIP_CUTSEL_PROBE`) が決めていない (根の LP が重くて飛ばした、`CUT_PROBE_CHOICE` が 0) か、固定費用のネットワーク型の
+     /// ガード ([`Self::cutsel_guard_fc`]) にかかったとき
+     fn cutsel_hscore_force(&self) -> bool {
+-        !self.params.submip && cutsel_hscore() && (self.cutsel_guard_fc() || CUT_PROBE_CHOICE.load(std::sync::atomic::Ordering::Relaxed) == 0)
++        !self.params.submip && cutsel_hscore() && (self.cutsel_guard_fc() || CUT_PROBE_CHOICE.get().unwrap_or(0) == 0)
+     }
+ 
+     pub(super) fn root_cut_highs(&self) -> bool {
+@@ -2425,7 +2425,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         if !self.params.submip && self.snap.is_none() && self.params.restarts == 0 && self.sep.cut_cont.is_none() && env_def!("ENOMOTO_MIP_CUTSEL_PROBE", "rate").is_some()
+             && !(CLIQUE_FB_SECOND.with(|c| c.get()) && env_str!("ENOMOTO_MIP_GAP2_PROBE1").is_some_and(|v| v != "0"))
+         {
+-            CUT_PROBE_CHOICE.store(0, std::sync::atomic::Ordering::Relaxed);
++            CUT_PROBE_CHOICE.update(|_| 0);
+         }
+         let n = p.n;
+         let mut stall = 0;
+@@ -2723,7 +2723,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         // 試作 `ENOMOTO_MIP_GAP2_PROBE1` (既定では使わない。analysis/gap2_rootcost_20261109.md): clique の fallback (と zerohalf の試し) で
+         // 続ける 2 回目のループでは、カットの選び方の比べをやり直さず 1 回目の選択 (`CUT_PROBE_CHOICE`) をそのまま使う。
+         // neos-960392 では 2 回目の比べに 5.9 秒 (1 ラウンドの分離が 2〜3 秒) かかり、選択は 1 回目と同じ (既定) だった
+-        let probe_pending = probe_pending && !(CLIQUE_FB_SECOND.with(|c| c.get()) && env_str!("ENOMOTO_MIP_GAP2_PROBE1").is_some_and(|v| v != "0") && CUT_PROBE_CHOICE.load(std::sync::atomic::Ordering::Relaxed) != 0);
++        let probe_pending = probe_pending && !(CLIQUE_FB_SECOND.with(|c| c.get()) && env_str!("ENOMOTO_MIP_GAP2_PROBE1").is_some_and(|v| v != "0") && CUT_PROBE_CHOICE.get().unwrap_or(0) != 0);
+         // 下の 2 つの判定の根の LP の秒: 1 スレッドの手間の時計 (`ENOMOTO_MIP_DET1T` の `k`、[`super::solver::rr2_det`]) では手間の秒で数える。
+         // 壁時計の秒だと、根の LP の秒が予算の半分の際にある問題で走りごとに比べるかどうかが変わった (mzzv42z 1T、RR2=me の既定化の決定性の確かめ)
+         let root_lp_secs_p = if super::solver::rr2_det() { self.root_lp_ticks * 1e-9 } else { self.root_lp_secs };
+@@ -3569,7 +3569,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                         eprintln!("DET_DIAG ticks after the cut selection probe: {:?}", crate::ticks::raw());
+                     }
+                 }
+-                CUT_PROBE_CHOICE.store(if pick_pool { 2 } else { 1 }, std::sync::atomic::Ordering::Relaxed);
++                CUT_PROBE_CHOICE.update(|_| if pick_pool { 2 } else { 1 });
+                 if td_c && self.params.verbose {
+                     eprintln!("MIP: TIMEDEP c: probe work {:.3} of budget {:.1} (root LP {} iters)", self.sep.tls.probe_work.1, self.sep.tls.probe_work.2, self.root_lp_iters);
+                 }
 @@ -4140,7 +4140,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                      cands.push(Candidate { coefs: c.to_vec(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
                  }
@@ -142,6 +482,15 @@ index 800f15c11b..ee0f1e1cf4 100644
              let max_cuts = if adapt_max_cuts > 0 { adapt_max_cuts } else { max_cuts };
              let max_cuts = max_cuts.min(lp_cap_cuts);
              let (forced, cands): (Vec<Candidate>, Vec<Candidate>) = cands.into_iter().partition(|c| c.forced);
+@@ -4483,7 +4483,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             // max(`ENOMOTO_T_MIP_ROOTCAP_DENSE_FRAC` (0.05) x 元の行列の非零, 1000) までにする (選んだ順に、最初の 1 本は必ず残す)。
+             // neos-873061 はカットの行の平均非零が 2700〜4400 (元の行は 3.8) で、1 ラウンドの LP が 17〜37 秒かかっていた
+             if super::solver::rootcap('d') && !self.params.submip && chosen.len() > 1 {
+-                let t_lp = self.root_lp_secs.max(f64::from_bits(super::solver::ROOTCAP_PROBE_SECS.load(std::sync::atomic::Ordering::Relaxed)));
++                let t_lp = self.root_lp_secs.max(super::solver::ROOTCAP_PROBE_SECS.get().unwrap_or(0.0));
+                 if t_lp >= tunable!("ENOMOTO_T_MIP_ROOTCAP_DENSE_LP", 2.0, f64) {
+                     let cap = (tunable!("ENOMOTO_T_MIP_ROOTCAP_DENSE_FRAC", 0.05, f64) * p.nnz as f64).max(1000.0);
+                     let n0 = chosen.len();
 @@ -5013,7 +5013,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                              let rate = secs_first / it_first.max(1) as f64;
                              let chunked = mode.contains('c') && root_rate > 0.0;
@@ -188,30 +537,77 @@ index 800f15c11b..ee0f1e1cf4 100644
                  let dl = std::time::Instant::now() + std::time::Duration::from_secs_f64(secs);
                  let dl = self.deadline.map_or(dl, |g| g.min(dl));
 diff --git a/src/mip/solver.rs b/src/mip/solver.rs
-index e3cfadc76a..9b02584390 100644
+index e3cfadc76a..386848dba9 100644
 --- a/src/mip/solver.rs
 +++ b/src/mip/solver.rs
-@@ -5448,6 +5448,19 @@ pub(super) fn tc_on(c: char) -> bool {
-     env_def!("ENOMOTO_MIP_TC", "bs").is_some_and(|v| v.contains(c))
- }
+@@ -2730,7 +2730,7 @@ pub(crate) struct TreeSnapshot {
+ /// [`Solver::root_fail_bound`] に入っているので、inv/mzzv42z-20261023 でここに移したのは基底の受け渡しだけ)
+ /// 診断 `ENOMOTO_MIP_HO4_DIAG` (analysis/highs_only_20261105/G4.md、解き方は変えない)
+ /// 試作 `ENOMOTO_MIP_HO4_NODECAP` 用: 主 (サブ MIP の外) の最後の根の LP の秒 (f64 のビット)
+-static HO4_ROOT_LP_SECS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++static HO4_ROOT_LP_SECS: crate::solve_id::PerSolve<f64> = crate::solve_id::PerSolve::new();
  
-+/// 一番外の求解の始め: 前の求解で測った秒・回数のうち、道筋を決めるのに使うものを 0 に戻す (analysis/crosssolve_20261227)。
-+/// [`ROOTCAP_PROBE_SECS`] は既定の道筋で使い、LP による固定をしない問題では前の問題の秒が残っていた。[`super::WARM_POLISH`] は、期限を過ぎた後の研磨の LP の上限 (平均の秒) に使う
-+pub(super) fn reset_carryover() {
-+    ROOTCAP_PROBE_SECS.store(0, std::sync::atomic::Ordering::Relaxed);
-+    SUBCAP_PROBE_SECS.store(0, std::sync::atomic::Ordering::Relaxed);
-+    HO4_ROOT_LP_SECS.store(0, std::sync::atomic::Ordering::Relaxed);
-+    TRNOFIX_PASSED.store(0, std::sync::atomic::Ordering::Relaxed);
-+    *TRNOFIX_PREV.lock().unwrap_or_else(|e| e.into_inner()) = None;
-+    for a in &super::WARM_POLISH {
-+        a.store(0, std::sync::atomic::Ordering::Relaxed);
-+    }
-+}
-+
+ /// 試作 `ENOMOTO_MIP_NODELP_PERTURB` (analysis/node_lp_20261106.md、既定では使わない) の値 (`p`/`P`/`h`/`g` の組み合わせ)。
+ /// 試作 `ENOMOTO_MIP_NODELP2` (analysis/nodelp2_20261107.md、既定では使わない) の文字。
+@@ -5450,10 +5450,10 @@ pub(super) fn tc_on(c: char) -> bool {
+ 
  /// `ENOMOTO_MIP_TRNOFIX=1` (試作 SMALLFIX の D1、既定では使わない): 新たな固定のない木の中の再スタートを止める ([`Solver::tree_restart_guard_ok`] の `z`)。
  /// `ENOMOTO_T_MIP_TRNOFIX_ALLOW` で通した固定の少ない木の中の再スタートの数 (過程全体、試作)
- static TRNOFIX_PASSED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-@@ -11129,7 +11142,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+-static TRNOFIX_PASSED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
++static TRNOFIX_PASSED: crate::solve_id::PerSolve<usize> = crate::solve_id::PerSolve::new();
+ 
+ /// `ENOMOTO_MIP_TRNOFIX=g` で前に通した固定の少ない木の中の再スタートの時点の (根の下界, 暫定解) (元の問題の尺度、試作)
+-static TRNOFIX_PREV: std::sync::Mutex<Option<(f64, f64)>> = std::sync::Mutex::new(None);
++static TRNOFIX_PREV: crate::solve_id::PerSolve<(f64, f64)> = crate::solve_id::PerSolve::new();
+ 
+ /// `ENOMOTO_MIP_TRNOFIX=g` (試作): 固定の少ない木の中の再スタートを、1 回目は通し、その後の根の下界が伸びなければ止める
+ fn trnofix_gain_mode() -> bool {
+@@ -6107,7 +6107,7 @@ pub(crate) fn subcap_root_secs() -> f64 {
+ }
+ 
+ /// [`subcap`] の `w` 用: 外側の前処理の LP による固定の最初の LP (根の LP) の秒 (f64 のビット、なければ 0)
+-pub(crate) static SUBCAP_PROBE_SECS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++pub(crate) static SUBCAP_PROBE_SECS: crate::solve_id::PerSolve<f64> = crate::solve_id::PerSolve::new();
+ 
+ /// 今のスレッドがサブ MIP を解いているか (入れ子の深さ > 0)
+ pub(crate) fn in_submip_thread() -> bool {
+@@ -6338,7 +6338,7 @@ pub(crate) fn rootcap_smooth() -> bool {
+     *V.get_or_init(|| env_def!("ENOMOTO_MIP_ROOTCAP_SMOOTH", "1").is_some())
+ }
+ 
+-pub(crate) static ROOTCAP_PROBE_SECS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++pub(crate) static ROOTCAP_PROBE_SECS: crate::solve_id::PerSolve<f64> = crate::solve_id::PerSolve::new();
+ 
+ /// [`subcap`] で止めたサブ MIP の数 (全スレッドの和、診断用。0: 葉、1: 重さ、2: 待ちの上限)
+ pub(crate) static SUBCAP_STOPS: [std::sync::atomic::AtomicU64; 3] = [std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0)];
+@@ -7131,7 +7131,7 @@ pub(crate) fn mip_threads() -> usize {
+         return tl;
+     }
+     let env = tunable!("ENOMOTO_MIP_THREADS", 0usize, usize);
+-    if env > 0 { env } else { MIP_THREADS_DEFAULT.load(std::sync::atomic::Ordering::Relaxed).max(1) }
++    if env > 0 { env } else { MIP_THREADS_DEFAULT.get().unwrap_or(1).max(1) }
+ }
+ 
+ /// `ENOMOTO_MIP_THREAD_BUDGET` (試作): 同時に動く計算のスレッドの合計を、指定のスレッド数 T (論理スレッド数で頭打ち済み) 以下に
+@@ -7639,7 +7639,7 @@ impl SubmipCtl {
+             self.cap_leaves = tunable!("ENOMOTO_T_MIP_SUBCAP_LEAVES", 500u64, u64);
+         }
+         // 根の LP の秒は、前処理の LP による固定の最初の LP ([`SUBCAP_PROBE_SECS`]) の方が長ければそちら
+-        let root_lp_secs = if root_lp_secs > 0.0 { root_lp_secs.max(f64::from_bits(SUBCAP_PROBE_SECS.load(std::sync::atomic::Ordering::Relaxed))) } else { 0.0 };
++        let root_lp_secs = if root_lp_secs > 0.0 { root_lp_secs.max(SUBCAP_PROBE_SECS.get().unwrap_or(0.0)) } else { 0.0 };
+         if (subcap('w') || subcap('W')) && root_lp_secs > 0.0 {
+             self.cap_node_secs = tunable!("ENOMOTO_T_MIP_SUBCAP_W", 1.0, f64) * root_lp_secs;
+         }
+@@ -7891,7 +7891,7 @@ pub(crate) fn submip_par_limit() -> usize {
+ }
+ 
+ /// [`mip_threads`] の既定 (`ENOMOTO_MIP_THREADS` がないとき)。[`super::solve_mip`] が求解の間だけ木の探索のスレッド数にする。
+-pub(crate) static MIP_THREADS_DEFAULT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
++pub(crate) static MIP_THREADS_DEFAULT: crate::solve_id::PerSolve<usize> = crate::solve_id::PerSolve::new();
+ 
+ pub fn solve(p: &MipProblem, params: MipParams) -> MipResult {
+     // `ENOMOTO_MIP_DLSTRICT` の `z` ([`super::dlstrict`]): 外側の求解で前処理が時間を使い切った (残り 0) なら、LP・錠・FJ を作らずに
+@@ -11129,7 +11129,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
          let snap = self.make_snapshot(&Portfolio::new(), &mut None, false);
          let remaining = self.secs_left();
          // 分離のスレッド数は既定の写しと同じ式 (解探索のスレッドはまだ起こしていないので数えない)
@@ -220,7 +616,54 @@ index e3cfadc76a..9b02584390 100644
          if thread_budget_on() {
              let used = 1 + submip_par_limit() + (fj_poor_bg_rens() && self.fj_poor()) as usize;
              threads = self.params.threads.saturating_sub(used).max(1);
-@@ -18925,7 +18938,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -12487,6 +12487,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                                 x = xn;
+                             }
+                             super::WARM_POLISH[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                            super::POLISH_AVG.update(|v| v.map_or((1, 0), |(n, s)| (n + 1, s)));
+                             r
+                         } else if rph_b {
+                             let pc = MipProblem::clone(self.p);
+@@ -15738,9 +15739,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                     w.set_basis(&col_only);
+                 }
+                 let sing = w.basis_start_info(col);
+-                crate::simplex::slope_intercept_dual::SING_REPAIR_GLOBAL.store(repair, std::sync::atomic::Ordering::Relaxed);
++                crate::simplex::slope_intercept_dual::SING_REPAIR_GLOBAL.update(|_| repair);
+                 let r = run(&mut w, SolveLimits { deadline: dl(self), ..Default::default() }, self.p.offset);
+-                crate::simplex::slope_intercept_dual::SING_REPAIR_GLOBAL.store(false, std::sync::atomic::Ordering::Relaxed);
++                crate::simplex::slope_intercept_dual::SING_REPAIR_GLOBAL.update(|_| false);
+                 fills.push(format!(
+                     "\"{tag}\":{{\"fill\":[{},{},{}],\"singular\":{},\"pinf_cnt\":{},\"res\":{r}}}",
+                     cnt[0],
+@@ -18027,7 +18028,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         // 試作 `h`・`H` (改良 11-08): 列だけの基底からの根の LP の間だけ、特異な基底列をスラックに替える修復を有効にする
+         let sing_repair = probe_cols_only_warm && root_kind == Some(4) && (probe_basis_guard_has('h') || probe_basis_guard_has('H'));
+         if sing_repair {
+-            crate::simplex::slope_intercept_dual::SING_REPAIR_GLOBAL.store(true, std::sync::atomic::Ordering::Relaxed);
++            crate::simplex::slope_intercept_dual::SING_REPAIR_GLOBAL.update(|_| true);
+         }
+         // 試作 `ENOMOTO_MIP_ROOTLP3` (analysis/rootlp3_20261111.md): 特異な基底は捨てて基底なしの同時実行で解く
+         let rootlp3 = self.rootlp3_before(root_kind);
+@@ -18163,7 +18164,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             );
+         }
+         if sing_repair {
+-            crate::simplex::slope_intercept_dual::SING_REPAIR_GLOBAL.store(false, std::sync::atomic::Ordering::Relaxed);
++            crate::simplex::slope_intercept_dual::SING_REPAIR_GLOBAL.update(|_| false);
+             if self.params.verbose {
+                 eprintln!("MIP: probe basis guard: root LP with the singular-basis repair: {root_st:?} ({:.2}s)", t_root_lp.elapsed().as_secs_f64());
+             }
+@@ -18420,7 +18421,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         if !self.params.submip {
+             // 最大を残す (裏のカットの写しの根の LP は主の基底から 1 反復で終わり、0 秒で上書きしてしまうので)。正の f64 のビットは
+             // 大小の順が整数と同じ
+-            HO4_ROOT_LP_SECS.fetch_max(self.root_lp_secs.max(0.0).to_bits(), std::sync::atomic::Ordering::Relaxed);
++            HO4_ROOT_LP_SECS.update(|v| v.unwrap_or(0.0).max(self.root_lp_secs));
+         }
+         // 試作 `ENOMOTO_MIP_HO4_ACFIX` の `e` (確かめ用、analysis/highsonly_20261123): 根の LP の直後に必ず [`Self::acfix_dual`] を回す
+         // (fuzz の小さい問題は根の内点法の丸めまで進まず、`d` が一度も働かない)
+@@ -18925,7 +18926,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                  let job = std::sync::Arc::new(CutJob::new(mode == "heavy", determ, self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z), self.lp.objective() + self.p.offset));
                  let snap = self.make_snapshot(&Portfolio::new(), &mut None, false);
                  let remaining = self.secs_left();
@@ -229,7 +672,25 @@ index e3cfadc76a..9b02584390 100644
                  // 暫定解が質の悪い FJ の解だけなら (`ENOMOTO_MIP_NO_FJ_POOR_BG_RENS` で使わない)、背景のカットの分離のスレッドを 1 本減らし、
                  // 空いた分で暫定解なし用のダイビング式 RENS のサブ MIP を別スレッドで解く ([`fj_poor_bg_rens`])
                  if find_spawned && threads > 1 {
-@@ -41616,7 +41629,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -19233,7 +19234,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 // `ENOMOTO_MIP_ROOTCAP_SMOOTH` ([`rootcap_smooth`]、既定): 根の LP の重さを手間 (`root_lp_ticks`、決定的) で数え、`k` の 0/1 の判定を
+                 // 連続の重みにする (下で上限を重みで割る)
+                 let smooth = rootcap_smooth() && rootcap('k');
+-                let rc_t_lp = if smooth { self.root_lp_ticks.max(0.0) * 1e-9 } else { self.root_lp_secs.max(f64::from_bits(ROOTCAP_PROBE_SECS.load(std::sync::atomic::Ordering::Relaxed))) };
++                let rc_t_lp = if smooth { self.root_lp_ticks.max(0.0) * 1e-9 } else { self.root_lp_secs.max(ROOTCAP_PROBE_SECS.get().unwrap_or(0.0)) };
+                 let rc_tl = if self.params.frac_tl().is_finite() { self.params.frac_tl() } else { 0.0 };
+                 let (rc_a, rc_b) = (tunable!("ENOMOTO_T_MIP_ROOTCAP_EACH", 1.0, f64) * rc_t_lp, tunable!("ENOMOTO_T_MIP_ROOTCAP_EACH_TL", 0.02, f64) * rc_tl);
+                 let rc_heavy = rc_a > rc_b;
+@@ -22441,7 +22442,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 // 上限が 0.5 秒になり、根の LP が数十秒の問題 (satellites2-60-fs・neos-3216931-puriri) では木の各スレッドの最初のノードが
+                 // 全論理変数基底からの解き直しも含めて切られ、LP なしで分枝していた
+                 let cap = if !self.params.submip && env_str!("ENOMOTO_MIP_HO4_NODECAP").is_some() {
+-                    let r = f64::from_bits(HO4_ROOT_LP_SECS.load(std::sync::atomic::Ordering::Relaxed));
++                    let r = HO4_ROOT_LP_SECS.get().unwrap_or(0.0);
+                     cap.max(Duration::from_secs_f64((tunable!("ENOMOTO_T_MIP_HO4_NODECAP_MULT", 1.0, f64) * r).min(1e6)))
+                 } else {
+                     cap
+@@ -41616,7 +41617,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
          if q.n != x0.len() {
              return;
          }
@@ -238,6 +699,43 @@ index e3cfadc76a..9b02584390 100644
          let stop = std::sync::Arc::new(AtomicBool::new(false));
          let best: std::sync::Arc<std::sync::Mutex<(f64, Vec<f64>)>> = std::sync::Arc::new(std::sync::Mutex::new((q.objective(&x0), x0.clone())));
          let mailbox = self.lmip_mailbox.clone().unwrap_or_default();
+@@ -44508,8 +44509,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                     // supportcase26 は 1.5%・0.9%・1.4%)。値は前処理の定数を足した元の問題の尺度で比べる
+                     let off = self.p.offset;
+                     let (rb, ubo) = (self.tr_root_lb + off, ub + off);
+-                    let mut g = TRNOFIX_PREV.lock().unwrap();
+-                    let pass = match *g {
++                    let pass = match TRNOFIX_PREV.get() {
+                         None => true,
+                         Some((rb0, ub0)) => {
+                             let den = if ub0.is_finite() { (ub0 - rb0).max(1e-9 * ub0.abs().max(1.0)) } else { rb0.abs().max(1.0) };
+@@ -44522,12 +44522,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                         }
+                     };
+                     if pass {
+-                        *g = Some((rb, ubo));
++                        TRNOFIX_PREV.update(|_| (rb, ubo));
+                     } else {
+                         stop = Some('z');
+                     }
+-                } else if TRNOFIX_PASSED.load(std::sync::atomic::Ordering::Relaxed) < allow {
+-                    TRNOFIX_PASSED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                } else if TRNOFIX_PASSED.get().unwrap_or(0) < allow {
++                    TRNOFIX_PASSED.update(|v| v.unwrap_or(0) + 1);
+                 } else {
+                     stop = Some('z');
+                 }
+@@ -45510,8 +45510,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                                     // これまでの研磨の LP の平均の秒 (同じ形の LP の実際の手間) を上限に解く。研磨の LP をまだ解いていなければ解かない
+                                     let fc2 = finalchk_on() && verified.as_ref().is_some_and(|(zv, _)| *zv > z + tol) && dl2.is_some_and(|d| Instant::now() >= d);
+                                     let dl2 = if fc2 {
+-                                        let n = super::WARM_POLISH[0].load(std::sync::atomic::Ordering::Relaxed);
+-                                        let s = super::WARM_POLISH[4].load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e9;
++                                        let (n, ns) = super::POLISH_AVG.get().unwrap_or((0, 0));
++                                        let s = ns as f64 / 1e9;
+                                         FINALCHK_STATS[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                         if n > 0 {
+                                             Some(Instant::now() + std::time::Duration::from_secs_f64(s / n as f64))
 diff --git a/src/mip/treefix.rs b/src/mip/treefix.rs
 index 16b1fbf975..e8daa12d73 100644
 --- a/src/mip/treefix.rs
@@ -264,6 +762,20 @@ index cf063b6c36..f0c500d594 100644
              let g_multi = if g_split {
                  cur_real_rows.len()
              } else {
+diff --git a/src/simplex.rs b/src/simplex.rs
+index e4a0004a8c..003986ace9 100644
+--- a/src/simplex.rs
++++ b/src/simplex.rs
+@@ -2687,7 +2687,8 @@ fn solve_one_engine(std: &StdForm, opts: &crate::types::LpOptions) -> SimplexRes
+         if std.cols.nnz() < serial_nnz && rayon::current_num_threads() > 1 {
+             static POOL: std::sync::OnceLock<Option<rayon::ThreadPool>> = std::sync::OnceLock::new();
+             if let Some(pool) = POOL.get_or_init(|| rayon::ThreadPoolBuilder::new().num_threads(1).build().ok()) {
+-                return pool.install(|| solve_ipm_crossover_engine(std, opts));
++                let id = crate::solve_id::own();
++                return pool.install(|| crate::solve_id::with(id, || solve_ipm_crossover_engine(std, opts)));
+             }
+         }
+         solve_ipm_crossover_engine(std, opts)
 diff --git a/src/simplex/crossover.rs b/src/simplex/crossover.rs
 index 58c63ee524..740174f425 100644
 --- a/src/simplex/crossover.rs
@@ -295,3 +807,184 @@ index 58c63ee524..740174f425 100644
          let use_sparse = m >= sparse_lu::sparse_path_min_m();
          // 先読みの枠ごとの作業領域 (一度だけ作って使い回す)
          struct DualWs {
+diff --git a/src/simplex/race.rs b/src/simplex/race.rs
+index e7b1f6ba78..4ce0994b6b 100644
+--- a/src/simplex/race.rs
++++ b/src/simplex/race.rs
+@@ -256,10 +256,11 @@ fn solve_race_small(std: Arc<StdForm>, opts: crate::types::LpOptions) -> Simplex
+     {
+         let (std, cancel, bound) = (std.clone(), cancel.clone(), bound.clone());
+         let deadline = crate::cancel::deadline();
++        let id = crate::solve_id::own();
+         pool.spawn(move || {
+-            let r = crate::cancel::with_deadline(deadline, || {
++            let r = crate::solve_id::with(id, || crate::cancel::with_deadline(deadline, || {
+                 crate::cancel::with_token(Some(cancel.clone()), || crate::cancel::with_bound(Some(bound), || crossover::solve_ipm_crossover(&std)))
+-            });
++            }));
+             // 結論が出たら先に立てて二段解法を止める (二段解法が先なら立っている)。
+             let won = r.as_ref().is_some_and(|r| r.status != Status::NotSolved) && !cancel.swap(true, Ordering::SeqCst);
+             let _ = tx.send(if won { r } else { None });
+diff --git a/src/simplex/slope_intercept_dual.rs b/src/simplex/slope_intercept_dual.rs
+index 8131b8090d..23fc4275d8 100644
+--- a/src/simplex/slope_intercept_dual.rs
++++ b/src/simplex/slope_intercept_dual.rs
+@@ -2294,13 +2294,13 @@ pub(super) fn solve_slope_intercept_dual_from_basis(std: &StdForm, opts: &crate:
+ /// スラックに差し替えて残りの基底で warm start する ([`warm_start_basis`])。オフなら今まで通り全スラック基底から解く。
+ /// 試作 `ENOMOTO_MIP_PROBE_BASIS_GUARD` の `h`・`H` (analysis/probe_basis_20261106.md「改良 (11-08)」): MIP の根の LP の求解の間だけ立て、
+ /// [`warm_sing_repair`] を有効にする (特異な基底列だけをスラックに替えて warm start する)。全スレッドに効く
+-pub(crate) static SING_REPAIR_GLOBAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++pub(crate) static SING_REPAIR_GLOBAL: crate::solve_id::PerSolve<bool> = crate::solve_id::PerSolve::new();
+ 
+ fn warm_sing_repair() -> bool {
+     if let Some(v) = SING_REPAIR_OVERRIDE.with(|o| o.get()) {
+         return v;
+     }
+-    if SING_REPAIR_GLOBAL.load(std::sync::atomic::Ordering::Relaxed) {
++    if SING_REPAIR_GLOBAL.get().unwrap_or(false) {
+         return true;
+     }
+     env_str!("ENOMOTO_SIMPLEX_WARM_SING_REPAIR").is_some_and(|v| v != "0")
+diff --git a/src/solve_id.rs b/src/solve_id.rs
+new file mode 100644
+index 0000000000..346b6f236f
+--- /dev/null
++++ b/src/solve_id.rs
+@@ -0,0 +1,137 @@
++//! 求解の番号と、求解ごとに分けた控え (analysis/crosssolve_20261227)。
++//!
++//! 一番外の求解 ([`crate::mip::solve_mip`]) の始めに番号を振り ([`enter`])、その求解のスレッドに持たせる。[`PerSolve`] に置いた値は番号ごとに分かれるので、
++//! 次の求解にも、同じプロセスで並んで走る別の求解にも渡らない。サブ MIP は番号を振らないので、親の求解の値をそのまま使う。
++//!
++//! 番号のないスレッド (番号を写していない手伝いのスレッド) は、走っている求解が 1 つならその求解のものとみなす。2 つ以上なら控えを使わない
++//! (どの求解のものか決められないので、ほかの求解の値を読み書きしない)。
++use std::cell::Cell;
++use std::sync::Mutex;
++use std::sync::atomic::{AtomicU64, Ordering};
++
++static NEXT: AtomicU64 = AtomicU64::new(1);
++/// 走っている一番外の求解の番号
++static ACTIVE: Mutex<Vec<u64>> = Mutex::new(Vec::new());
++
++thread_local! {
++    /// このスレッドが働いている求解の番号 (0 = 分からない)
++    static OWN: Cell<u64> = const { Cell::new(0) };
++}
++
++pub(crate) fn active() -> std::sync::MutexGuard<'static, Vec<u64>> {
++    ACTIVE.lock().unwrap_or_else(|e| e.into_inner())
++}
++
++/// 求解の終わりに番号を片付ける見張り ([`enter`])
++pub(crate) struct Guard {
++    id: u64,
++    prev: u64,
++}
++
++/// 一番外の求解の始め: 新しい番号を振り、このスレッドと、この求解のために作った rayon のプールのスレッドに持たせる
++pub(crate) fn enter() -> Guard {
++    let id = NEXT.fetch_add(1, Ordering::Relaxed);
++    active().push(id);
++    let prev = OWN.with(|c| c.replace(id));
++    if rayon::current_thread_index().is_some() {
++        rayon::broadcast(|_| OWN.with(|c| c.set(id)));
++    }
++    Guard { id, prev }
++}
++
++impl Drop for Guard {
++    fn drop(&mut self) {
++        OWN.with(|c| c.set(self.prev));
++        active().retain(|&i| i != self.id);
++    }
++}
++
++/// このスレッドの番号 (0 = 分からない)。別のスレッドへ写すのに使う
++pub(crate) fn own() -> u64 {
++    OWN.with(|c| c.get())
++}
++
++/// 番号 `id` をこのスレッドに置いて `f` を実行し、元に戻す
++pub(crate) fn with<R>(id: u64, f: impl FnOnce() -> R) -> R {
++    let prev = OWN.with(|c| c.replace(id));
++    let r = f();
++    OWN.with(|c| c.set(prev));
++    r
++}
++
++/// 番号 `id` をこのスレッドに置いたままにする
++pub(crate) fn install(id: u64) {
++    OWN.with(|c| c.set(id));
++}
++
++/// このスレッドが働いている求解の番号 (分からなければ `None`)
++pub(crate) fn current() -> Option<u64> {
++    match own() {
++        0 => {
++            let a = active();
++            if a.len() == 1 { Some(a[0]) } else { None }
++        }
++        id => Some(id),
++    }
++}
++
++/// 求解ごとに分けた控え
++pub(crate) struct PerSolve<T>(Mutex<Vec<(u64, T)>>);
++
++impl<T: Copy> PerSolve<T> {
++    pub(crate) const fn new() -> Self {
++        PerSolve(Mutex::new(Vec::new()))
++    }
++
++    /// この求解の値 (まだなければ `None`)
++    pub(crate) fn get(&self) -> Option<T> {
++        let id = current()?;
++        self.0.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|e| e.0 == id).map(|e| e.1)
++    }
++
++    /// この求解の値を `f(今の値)` に置き換えて返す。どの求解か分からなければ、置かずに `f(None)` を返す
++    pub(crate) fn update(&self, f: impl FnOnce(Option<T>) -> T) -> T {
++        let Some(id) = current() else { return f(None) };
++        let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
++        if let Some(e) = g.iter_mut().find(|e| e.0 == id) {
++            e.1 = f(Some(e.1));
++            return e.1;
++        }
++        // 初めて置くときに、終わった求解の値を捨てる
++        let live = active().clone();
++        g.retain(|e| live.contains(&e.0));
++        let v = f(None);
++        g.push((id, v));
++        v
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// 次の求解にも、並んで走る別の求解にも値が渡らず、入れ子 (番号を振らない) では親の値が残る
++    #[test]
++    fn values_are_separate_per_solve() {
++        static V: PerSolve<usize> = PerSolve::new();
++        let first = |d: usize| V.update(|v| v.unwrap_or(d));
++        let a = enter();
++        assert_eq!((first(1), first(2)), (1, 1));
++        // 並んで走る別の求解が始まり、終わる
++        std::thread::spawn(move || {
++            let _b = enter();
++            assert_eq!(V.get(), None);
++            assert_eq!((V.update(|v| v.unwrap_or(3)), V.update(|v| v.unwrap_or(4))), (3, 3));
++        })
++        .join()
++        .unwrap();
++        assert_eq!(first(5), 1);
++        // 番号を写した手伝いのスレッドは親の値を使う
++        let id = own();
++        std::thread::spawn(move || assert_eq!(with(id, || V.get()), Some(1))).join().unwrap();
++        drop(a);
++        let _c = enter();
++        assert_eq!(V.get(), None);
++        assert_eq!(first(6), 6);
++    }
++}
