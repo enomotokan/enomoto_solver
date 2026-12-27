@@ -78,6 +78,11 @@ fn combine(p: &Row, ps: f64, m: &Row, ms: f64, mark: &mut [usize]) -> Row {
         mark[t.0] = usize::MAX;
     }
     out.retain(|t| t.1.abs() > ZERO_TOL);
+    // 試作 `ENOMOTO_T_FMELIM_SORT` (既定 0 = 切): 作った行を列の昇順に直す。切では 1 本目の項の後ろに 2 本目の項が並び、行が昇順であることを使う
+    // 後ろの段 (`mip::liftspp` の二分探索) が項を見落とす (analysis/locality_20261227 の 8 節)
+    if tunable!("ENOMOTO_T_FMELIM_SORT", 0u8, u8) != 0 {
+        out.sort_unstable_by_key(|t| t.0);
+    }
     (out, ps * p.1 + ms * m.1)
 }
 
