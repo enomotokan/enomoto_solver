@@ -12,6 +12,8 @@
 //! - `o`: `c` の見積もりを一番外の元の問題でも測り、そちらで見合えば ([`again_value`]) 今の求解を打ち切って元の問題からやり直す ([`take_again`])。
 //!   前処理の済んだ問題では行をまとめ直せないので、同じ解でも縮みが見えない (neos-4532248-waihi の解 167: 0.02 と 0.6)
 //! - `f`: 前処理の前に、元の問題で短く解を探し ([`first_solution`])、その値を境界に入れてから前処理する (`a`・`k` と合わせて使う)
+//! - `3`: `k` のかけ直しを 1 回で終えず、縮んだ問題での Local-MIP ([`improve`]) → 解が良くなり、縮みが見合えばまたかけ直す、をくり返す
+//!   (根の LP の前なので 1 周が軽い。analysis/objub_20261226 の 12 節)
 //! - `s`: `c` の縮みを、決まる整数列 ÷ 自由な整数列でも測り、非零の割合と大きいほうを使う (既定の `ENOMOTO_MIP_RR2FIX` の `S` と同じ物差し。
 //!   残る列が密だと、mushroom-best のように整数列の 97% が決まっても非零の割合は 0.045 にしかならない)
 //! - `v`: 前の再スタートを決めた時より解が良くなり、見積もりの縮みも大きければ、`ENOMOTO_MIP_RSTPREV` で再スタートを止めない
@@ -47,6 +49,11 @@ thread_local! {
 thread_local! {
     /// 最後に見積もった (または境界に入れた) 解の値と、見積もりに使った手間の合計
     static LAST: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((f64::INFINITY, 0.0)) };
+}
+
+thread_local! {
+    /// `3`: 求解の始めの手間 ([`begin`])
+    static TK0: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
 }
 
 thread_local! {
@@ -89,6 +96,23 @@ pub(crate) fn take_again() -> bool {
     FROM_ORIG.with(|f| f.replace(false))
 }
 
+/// `3`: 一番外の求解の始め (`f` の解探しの前) の手間を記す
+pub(crate) fn begin() {
+    TK0.with(|c| c.set(crate::ticks::total()));
+}
+
+/// 前処理をもう 1 周かけ直すのが見合うか。縮みは `f`、直前の 1 周の手間は `work` (ns)。後に続く手間を今までと同じ w と見て、減る分 f w が、次の周の手間
+/// (縮んだ問題なので `work` × (1 − f)) 以上のとき。`3` では w を求解の始めからの手間の全部にする (2 周目からは 1 周が軽いので、直前の周だけを w と見ると、
+/// 縮みが半分ないと止まる: waihi の `f` の後は縮み 0.29〜0.34 で止まり、自由な列が 8 千まで減るところを 1.3〜1.5 万のまま解いていた)。
+/// `3` がなければ 1 周目だけなので w = `work`
+pub(crate) fn lap_pays(f: f64, work: f64) -> bool {
+    if !has('3') {
+        return f >= 1.0 - f;
+    }
+    let w = (crate::ticks::total() - TK0.with(|c| c.get())).max(work);
+    f > 0.0 && f * w >= (1.0 - f) * work
+}
+
 /// 一番外の求解の始めに呼ぶ
 pub(crate) fn reset() {
     LAST.with(|c| c.set((f64::INFINITY, 0.0)));
@@ -111,6 +135,43 @@ pub(crate) fn first_solution(p: &MipProblem, params: &super::solver::MipParams, 
         eprintln!("MIP: OBJUB f: {} before the presolve ({:.2}s){}", u.map_or("no solution".to_string(), |u| format!("solution {u:.10e}")), t0.elapsed().as_secs_f64(), if moved { "; its value bounds the objective column" } else { "" });
     }
     moved.then(|| (q, u.unwrap(), x.unwrap()))
+}
+
+/// `3`: 前処理の後の問題 `q` で、値 `z` (なければ最初の解) より良い解を Local-MIP で探す。手間は、この周の前処理の手間 `work` (ns) と、
+/// 1 スレッドの前処理の中の解探しの枠の小さい方まで。手間の時計で止めるので、1 スレッドでは走るたびに同じ。`left` は残りの秒 (番人)
+pub(crate) fn improve(q: &MipProblem, z: Option<f64>, params: &super::solver::MipParams, work: f64, left: f64) -> Option<Vec<f64>> {
+    let win = tunable!("ENOMOTO_T_MIP_PRE1T_FJ_MAX", 5.0, f64);
+    let base = params.tl_base.min(params.time_limit);
+    let cap = if base.is_finite() { win.min(tunable!("ENOMOTO_T_MIP_FJ_TIME_FRAC", 0.05, f64) * base) } else { win };
+    let budget = (cap * 1e9).min(work);
+    if budget <= 0.0 || left <= 0.0 || (0..q.n).all(|j| q.col_lo[j] == q.col_up[j]) {
+        return None;
+    }
+    let mut b = q.clone();
+    if let Some(z) = z {
+        put_kept(&mut b, z);
+    }
+    let (t, tk) = (std::time::Instant::now(), crate::ticks::total());
+    let vprev = crate::ticks::vclock();
+    crate::ticks::set_vclock(true);
+    let end = t + crate::cancel::secs(left.min(1e9));
+    let x = super::localmip::LocalMip::new(&b, &b.col_lo, &b.col_up, params.seed ^ 0xA54F_F53A_5F1D_36F1, true).and_then(|mut lm| {
+        lm.run_work_until(budget, end, None, &|_| {});
+        lm.res.best.take()
+    });
+    crate::ticks::set_vclock(vprev);
+    let x = x.filter(|x| q.is_feasible(x, 1e-6));
+    if params.verbose {
+        eprintln!(
+            "MIP: OBJUB 3: Local-MIP in the presolved problem from {}: {} ({:.2}s, {:.3} of {:.3} tick-s)",
+            z.map_or("nothing".to_string(), |z| format!("{z:.10e}")),
+            x.as_ref().map_or("no solution".to_string(), |x| format!("{:.10e}", q.objective(x))),
+            t.elapsed().as_secs_f64(),
+            (crate::ticks::total() - tk) * 1e-9,
+            budget * 1e-9
+        );
+    }
+    x
 }
 
 /// 目的がどの形でも使うか (`m`・`p`)

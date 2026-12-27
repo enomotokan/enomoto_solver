@@ -536,8 +536,12 @@ struct Term {
 /// 境界の代入 (補変数化) をした項と右辺。連続変数の正の係数の項は捨ててある。
 /// 連続変数は単純な上下限と変数上下限のうち LP 値に近いものを使う (変数上下限なら整数変数の係数が増える)。
 fn substitute(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Option<(Vec<Term>, f64)> {
+    substitute_noised(vars, base, rhs + base_rhs_noise(vars, base))
+}
+
+/// [`substitute`] の本体。`beta` は右辺に [`base_rhs_noise`] を足したもの
+fn substitute_noised(vars: &CutVars, base: &[(usize, f64)], mut beta: f64) -> Option<(Vec<Term>, f64)> {
     let mut terms: Vec<Term> = terms_take();
-    let mut beta = rhs + base_rhs_noise(vars, base);
     // 整数変数の係数 (変数上下限の置き換えで増える分を含む)。base の順を保つ。
     // 作業用の Vec はスレッドごとに使い回す (置き換えのたびに作り直していた。analysis/copyaudit_20261213)。入れ子で呼ばれても空の Vec になるだけ
     let mut int_coef: Vec<(usize, f64)> = SUBST_INT.with(|c| c.take());
@@ -2574,6 +2578,11 @@ fn snf_relaxation_with(vars: &CutVars, base: &[(usize, f64)], rhs: f64, mark: &m
 /// lifted simple generalized flow cover 不等式 (Gu, Nemhauser & Savelsbergh 1999) を作る。SCIP `cuts.c` の
 /// `getFlowCover` (被覆はナップサックの貪欲解) と `generateLiftedFlowCoverCut` (順序に依らない持ち上げ) の移植。
 pub fn lifted_flow_cover(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Option<RawCut> {
+    lifted_flow_cover_noised(vars, base, rhs + base_rhs_noise(vars, base))
+}
+
+/// [`lifted_flow_cover`] の本体。`rhs` は [`base_rhs_noise`] を足したもの
+fn lifted_flow_cover_noised(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Option<RawCut> {
     let r = lifted_flow_cover_impl(vars, base, rhs);
     if env_str!("ENOMOTO_MIP_DEBUG_FC").is_some() {
         FC_STATS.with(|s| {
@@ -2594,7 +2603,7 @@ thread_local! {
 
 fn lifted_flow_cover_impl(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Option<RawCut> {
     const FEAS: f64 = 1e-6;
-    let Some((items, b)) = snf_relaxation(vars, base, rhs + base_rhs_noise(vars, base)) else {
+    let Some((items, b)) = snf_relaxation(vars, base, rhs) else {
         if env_str!("ENOMOTO_MIP_DEBUG_FC").is_some() {
             FC_STATS.with(|s| s.borrow_mut().2 += 1);
         }
@@ -4103,7 +4112,9 @@ fn generate_cuts_impl(vars: &CutVars, base: &[(usize, f64)], rhs: f64, flow_cove
             *l = now;
         }
     };
-    let sub = substitute(vars, base, rhs);
+    // 丸めの見積もりは置き換えと flow cover で同じもの
+    let rhs_noised = rhs + base_rhs_noise(vars, base);
+    let sub = substitute_noised(vars, base, rhs_noised);
     mark(0, &mut prof);
     let Some((terms, beta)) = sub else {
         return out;
@@ -4143,7 +4154,7 @@ fn generate_cuts_impl(vars: &CutVars, base: &[(usize, f64)], rhs: f64, flow_cove
             if rec {
                 gen_rec_note(&out, &mut noted, gen_kind::CMIR, &mut rt0);
             }
-            out.extend(lifted_flow_cover(vars, base, rhs).map(|c| RawCut { kind: gen_kind::FLOWC, ..c }));
+            out.extend(lifted_flow_cover_noised(vars, base, rhs_noised).map(|c| RawCut { kind: gen_kind::FLOWC, ..c }));
             mark(3, &mut prof);
             if rec {
                 gen_rec_note(&out, &mut noted, gen_kind::FLOWC, &mut rt0);
@@ -4235,7 +4246,7 @@ fn generate_cuts_impl(vars: &CutVars, base: &[(usize, f64)], rhs: f64, flow_cove
         gen_rec_note(&out, &mut noted, gen_kind::ECOVER, &mut rt0);
     }
     if has_cont && flow_cover {
-        out.extend(lifted_flow_cover(vars, base, rhs).map(|c| RawCut { kind: gen_kind::FLOWC, ..c }));
+        out.extend(lifted_flow_cover_noised(vars, base, rhs_noised).map(|c| RawCut { kind: gen_kind::FLOWC, ..c }));
     }
     mark(3, &mut prof);
     if rec {

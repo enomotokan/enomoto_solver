@@ -113,9 +113,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let det = if super::solver::det1t_rootcap() { super::solver::det1t_left() } else { None };
             budget = budget.min(det.map_or(0.5 * left, |l| (0.5 * l).min(left)));
         }
+        // 試作 `ENOMOTO_MIP_CENTRALLS` の `b` ([`centralls`]): 内点法と丸めの枠を分け、どちらも根の解探しの枠 (1 本の上限と全体の期限までの残り) にする
+        let cls_b = centralls('b');
+        let budget_old = budget;
         // 試作 `ENOMOTO_MIP_ROOTCAP` の `h`: 根のヒューリスティクスの 1 本の上限と全体の期限まで
         if let Some(l) = self.rootcap_left() {
-            budget = budget.min(l);
+            budget = if cls_b { l } else { budget.min(l) };
         }
         if budget <= 0.01 {
             return false;
@@ -129,7 +132,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 根の LP の秒: 1 スレッドの手間の時計 (`ENOMOTO_MIP_DET1T` の `k`、[`super::solver::rr2_det`]) では手間の秒で数える。壁時計の秒だと、
         // 根の LP の秒が予算の際にある問題で走りごとに丸めを回すかどうかが変わった (physiciansched6-2 1T、PROPROW s の既定化の決定性の確かめ:
         // 根の LP 2.37 秒 / 予算 2.16 秒で、最初の解が 49424 / 49324 にずれた。analysis/proprow_20261212)
-        let root_lp_secs_g = if super::solver::rr2_det() { self.root_lp_ticks * 1e-9 } else { self.root_lp_secs };
+        let root_lp_secs_g = if super::solver::rr2_det() || cls_b { self.root_lp_ticks * 1e-9 } else { self.root_lp_secs };
         // 試作 `ENOMOTO_MIP_CENTRALRND` の `g` ([`centralrnd`]): この門を使わない (HiGHS の central rounding は根の LP の重さで止めない)
         crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::IPM_LPGATE, root_lp_secs_g, tunable!("ENOMOTO_T_MIP_IPM_HEUR_LPGATE_MULT", 1.0, f64) * budget);
         if !centralrnd('g') && (env_str!("ENOMOTO_MIP_IPM_HEUR_LPGATE").is_some() || (super::solver::rootcap('k') && self.snap.is_none() && self.rootcap_until.is_some())) && root_lp_secs_g > tunable!("ENOMOTO_T_MIP_IPM_HEUR_LPGATE_MULT", 1.0, f64) * budget {
@@ -159,6 +162,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         let _det_budget = det_i.then(|| crate::ticks::budget_guard(budget * 1e9));
         let _det_ipm = det_i.then(crate::ticks::ipm_work_guard);
+        let ipm0 = crate::ticks::total_with_ipm() - crate::ticks::total();
         let past0 = || Instant::now() >= deadline || (det_i && crate::ticks::ipm_over());
         // 試作 `ENOMOTO_MIP_IPMRND_GRACE=f` (既定では使わない、analysis/worse_primal_20261211): 内点法が期限まで使い切って点を返したとき、
         // 丸めを今から予算の f 倍 (壁時計、全体の期限まで) だけ続ける。splice1k1 の 1 スレッドでは内点法が予算 (30 秒) を使い切り、
@@ -174,7 +178,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut centers: Vec<(&str, Vec<f64>)> = Vec::new();
         let mut vertex: Option<(Vec<usize>, Vec<f64>)> = None;
         let t0 = Instant::now();
-        if mode != 1 {
+        // 試作 `ENOMOTO_MIP_CENTRALLS` の `c`・`t`: カットのない前処理後の問題の LP (`c` は中心を求め、`t` は整数列を全部固定した後の LP に使う)
+        let (cls_c, cls_t) = (centralls('c'), centralls('t'));
+        let mut lp0 = (cls_c || cls_t).then(|| L::new(&p.col_lo, &p.col_up, &p.cost, &p.rows, &p.row_lo, &p.row_up));
+        let cls_root = self.cls_root.take();
+        if mode != 1 && !cls_c {
             match self.lp.interior_point(false, env_str!("ENOMOTO_MIP_IPM_NO_VERTEX").is_none(), deadline) {
                 Some(mut ip) => {
                     // 試作 `ENOMOTO_MIP_FIXMORE` の `u` (src/mip/fixmore.rs): この点の双対のラグランジュ下界と被約費用で固定する
@@ -199,8 +207,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 相対的な内部の点なので、そこで境界にある列は LP の実行可能領域全体でその値。カットは整数解を切らないので整数解でも同じ)。
         // satellites2-60-fs では HiGHS が根で 11955 列をこれで固定し (40.3%)、再スタートで 12852 x 31721 -> 6047 x 12408 になる
         let acfix = !self.params.submip && self.snap.is_none() && env_str!("ENOMOTO_MIP_HO4_ACFIX").is_some();
-        if (mode != 0 || (acfix && !acfix_d())) && !past() {
-            if let Some(ip) = self.lp.interior_point(true, false, deadline) {
+        if (mode != 0 || cls_c || (acfix && !acfix_d())) && !past() {
+            if let Some(ip) = lp0.as_ref().filter(|_| cls_c).unwrap_or(&self.lp).interior_point(true, false, deadline) {
                 if acfix && acfix_d() {
                     // 前で済ませた ([`Self::acfix_dual`])
                 } else if acfix {
@@ -281,9 +289,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         );
                     }
                 }
-                if mode != 0 {
+                if mode != 0 || cls_c {
                     centers.push(("analytic center", ip.x));
                 }
+            }
+        }
+        // 診断用 (`ENOMOTO_MIP_DEBUG_CENTRALLS_DUMP`・`_LOAD` = ファイル、`ENOMOTO_MIP_CENTRALLS` の `c` のときだけ): 解析的中心を 1 行 1 値で書き出す・
+        // 読んだ点に差し替える (中心の違いと伝播の違いを分ける。analysis/centralls_20261227)
+        if let (true, Some((_, xc))) = (cls_c, centers.last_mut()) {
+            if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_CENTRALLS_DUMP") {
+                let _ = std::fs::write(f, xc.iter().map(|v| format!("{v:.17e}\n")).collect::<String>());
+            }
+            if let Some(v) = env_str!("ENOMOTO_MIP_DEBUG_CENTRALLS_LOAD").and_then(|f| std::fs::read_to_string(f).ok()).map(|t| t.lines().filter_map(|l| l.trim().parse().ok()).collect::<Vec<f64>>()).filter(|v| v.len() == p.n) {
+                *xc = v;
             }
         }
         if self.params.verbose {
@@ -293,17 +311,38 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut seen: crate::fixhash::HashSet<Vec<i64>> = crate::fixhash::HashSet::default();
         let key = |x: &[f64]| -> Vec<i64> { (0..p.n).filter(|&j| p.is_int[j]).map(|j| x[j].round() as i64).collect() };
         let mut tried = 0usize;
-        let try_point = |s: &mut Self, x: &[f64], start: Option<(&[usize], &[f64])>, seen: &mut crate::fixhash::HashSet<Vec<i64>>, tried: &mut usize| -> bool {
-            if !seen.insert(key(x)) {
+        // `rnd` は丸めた整数列の値 (`None` なら `x` に最も近い整数)
+        let mut try_point = |s: &mut Self, x: &[f64], rnd: Option<&[f64]>, start: Option<(&[usize], &[f64])>, seen: &mut crate::fixhash::HashSet<Vec<i64>>, tried: &mut usize| -> bool {
+            if !seen.insert(key(rnd.unwrap_or(x))) {
                 return false;
             }
             *tried += 1;
+            if let (true, Some(lp0), None) = (cls_t, lp0.as_mut(), start) {
+                return s.try_rounded_point(rnd.unwrap_or(x), lp0, cls_root.as_ref());
+            }
             // 整数に近い列から固定する
             let mut order: Vec<usize> = (0..p.n).filter(|&j| p.is_int[j]).collect();
             order.sort_by(|&a, &b| (x[a] - x[a].round()).abs().total_cmp(&(x[b] - x[b].round()).abs()));
-            s.propagate_rounding_from(x, &order, None, start)
+            // 最も近い整数と同じ列は元の値のまま渡す (矛盾したときに試す隣の値の向きは端数で決まる)
+            let y: Option<Vec<f64>> = rnd.map(|r| (0..p.n).map(|j| if p.is_int[j] && r[j] != x[j].round() { r[j] } else { x[j] }).collect());
+            s.propagate_rounding_from(y.as_deref().unwrap_or(x), &order, None, start)
         };
-        if let Some(f) = grace.filter(|_| !centers.is_empty() && past0()) {
+        let mut _cls_budget = None;
+        if cls_b {
+            // `b`: 内点法の手間をスレッドの手間の合計に足し (根の解探しの枠から引く)、丸めの枠を残りの枠から取り直す。内点法が枠を使い切っても
+            // 根の解探しの最後の分 (`rootcap_late`) は残る。壁時計の期限は 10 倍の安全網
+            let wk = (crate::ticks::total_with_ipm() - crate::ticks::total() - ipm0).max(0.0);
+            drop(_det_ipm);
+            drop(_det_budget);
+            crate::ticks::add(crate::ticks::HEUR, (wk / crate::ticks::weight(crate::ticks::HEUR)) as u64);
+            let left = self.rootcap_left().unwrap_or(budget_old);
+            _cls_budget = det_i.then(|| crate::ticks::budget_guard(left * 1e9));
+            let u = Instant::now() + Duration::from_secs_f64((if det_i { 10.0 * left } else { left }).min(1e6));
+            round_until.set(Some(self.deadline.map_or(u, |g| g.min(u))));
+            if self.params.verbose {
+                eprintln!("MIP:   interior rounding: CENTRALLS b: IPM work {:.2} of {budget:.2}, rounding budget {left:.2} (root LP {root_lp_secs_g:.2})", wk * 1e-9);
+            }
+        } else if let Some(f) = grace.filter(|_| !centers.is_empty() && past0()) {
             let u = Instant::now() + Duration::from_secs_f64(f * budget);
             round_until.set(Some(self.deadline.map_or(u, |g| g.min(u))));
             // 内点法の手間の期限 (`DET1T` の `i`) は丸めには持ち込まない
@@ -321,18 +360,46 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let mut found = false;
         let alphas: &[f64] = crate::noconst_pre::or(crate::noconst_pre::Np::Alpha1, &[1.0], &[1.0, 0.8, 0.6, 0.4, 0.2]);
-        for (_, xc) in &centers {
+        // 試作 `ENOMOTO_MIP_CENTRALLS` の `s`・`a`・`d` ([`Self::linesearch_point`])
+        let (cls_a, cls_d) = (centralls('a'), centralls('d'));
+        let xs: &[f64] = cls_root.as_ref().filter(|r| centralls('s') && r.0.len() == p.n).map_or(xlp, |r| &r.0);
+        for (_, xc) in centers.iter().filter(|_| cls_a || cls_d) {
+            let (mut alpha, mut k) = (0.0f64, 0usize);
+            while !found && !self.time_up() && !past() {
+                if !cls_a {
+                    let Some(&a) = alphas.get(k) else { break };
+                    alpha = a;
+                } else if alpha >= 1.0 {
+                    break;
+                }
+                k += 1;
+                let (rnd, next, reached) = self.linesearch_point(xs, xc, alpha, cls_d);
+                if self.params.verbose {
+                    let moved = (0..p.n).filter(|&j| p.is_int[j] && rnd[j] != xs[j].round()).count();
+                    eprintln!("MIP:   interior rounding: CENTRALLS: point {k} alpha {alpha:.4} ({moved} integer columns rounded away from the start point, {:.2}s)", self.start.elapsed().as_secs_f64());
+                }
+                let x: Vec<f64> = (0..p.n).map(|j| xs[j] + alpha * (xc[j] - xs[j])).collect();
+                found |= try_point(self, &x, Some(&rnd), None, &mut seen, &mut tried);
+                if cls_a {
+                    if reached {
+                        break;
+                    }
+                    alpha = next;
+                }
+            }
+        }
+        for (_, xc) in centers.iter().filter(|_| !cls_a && !cls_d) {
             for &a in alphas {
                 if found || self.time_up() || past() {
                     break;
                 }
-                let x: Vec<f64> = (0..p.n).map(|j| xlp[j] + a * (xc[j] - xlp[j])).collect();
-                found |= try_point(self, &x, None, &mut seen, &mut tried);
+                let x: Vec<f64> = (0..p.n).map(|j| xs[j] + a * (xc[j] - xs[j])).collect();
+                found |= try_point(self, &x, None, None, &mut seen, &mut tried);
             }
         }
         if let Some((b, xv)) = &vertex {
             if !found && !self.time_up() {
-                found |= try_point(self, xv, Some((b.as_slice(), xv.as_slice())), &mut seen, &mut tried);
+                found |= try_point(self, xv, None, Some((b.as_slice(), xv.as_slice())), &mut seen, &mut tried);
             }
         }
         crate::mip::dyncount_pre::rec(crate::mip::dyncount_pre::K::IPM_TIME, past(), past() || t0.elapsed().as_secs_f64() >= 0.5 * budget, past(), past());
@@ -345,6 +412,121 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         found
     }
+
+    /// 試作 `ENOMOTO_MIP_CENTRALLS`: HiGHS 1.16.1 の `linesearchRounding` の 1 点 (HighsPrimalHeuristics.cpp 1052-1105)。`p1` (始点) と `p2`
+    /// (解析的中心) を結ぶ線上の `alpha` の点の整数列の丸めと、次の `alpha`、`p2` の丸めに着いたかを返す。
+    /// - `locks`: 上げる向きの lock のない列は両端の大きい方の切り上げ、下げる向きの lock のない列は小さい方の切り捨て (`alpha` によらない)。
+    /// - 次の `alpha`: 丸めが変わる `alpha` のうち、今より 1e-2 を超えて先にある最小のもの (1e-2 の間引きも HiGHS の写し)。式も HiGHS のまま。
+    ///   値が減る列 (`p2 < p1`) では、本当の変わり目 (`(p1 - r + 0.5) / |p2 - p1|`) ではなく別の値になる
+    fn linesearch_point(&self, p1: &[f64], p2: &[f64], alpha: f64, locks: bool) -> (Vec<f64>, f64, bool) {
+        let tol = super::domain::FEASTOL;
+        let mut r = vec![0.0; self.p.n];
+        let (mut next, mut reached) = (1.0f64, true);
+        for j in 0..self.p.n {
+            if !self.p.is_int[j] {
+                continue;
+            }
+            let (dl, ul) = self.locks[j];
+            if locks && ul == 0 {
+                r[j] = (p1[j].max(p2[j]) - tol).ceil();
+                continue;
+            }
+            if locks && dl == 0 {
+                r[j] = (p1[j].min(p2[j]) + tol).floor();
+                continue;
+            }
+            r[j] = ((1.0 - alpha) * p1[j] + alpha * p2[j] + 0.5).floor();
+            if r[j] == (p2[j] + 0.5).floor() {
+                continue;
+            }
+            reached = false;
+            let t = (r[j] + 0.5 + tol - p1[j]) / (p2[j] - p1[j]).abs();
+            if t < next && t > alpha + 1e-2 {
+                next = t;
+            }
+        }
+        (r, next, reached)
+    }
+
+    /// 試作 `ENOMOTO_MIP_CENTRALLS` の `t`: HiGHS 1.16.1 の `tryRoundedPoint` (HighsPrimalHeuristics.cpp 963-1050)。整数列を番号の順に `r` の値
+    /// (今の定義域に収める) に固定して伝播し、矛盾したら衝突を学んでやめる (隣の値は試さない)。全部固定できたら、カットのない LP `lp0` を、
+    /// カットの前の根の最適基底から、反復の上限 max(10000, 2 × 最初の根の LP の反復) で解く。定義域は戻す。
+    /// HiGHS と違う所: 整数列が 2 割以上でも LP の前処理はかけず、いつも根の基底から始める。LP が実行不能のときの衝突は作らない
+    fn try_rounded_point(&mut self, r: &[f64], lp0: &mut L, root: Option<&(Vec<f64>, Option<Vec<usize>>)>) -> bool {
+        let p = self.p;
+        let pos = self.dom.stack_len();
+        let nint = p.is_int.iter().filter(|&&b| b).count();
+        let mut k = 0usize;
+        let mut ok = true;
+        for j in (0..p.n).filter(|&j| p.is_int[j]) {
+            if k % 64 == 0 && self.time_up() {
+                ok = false;
+                break;
+            }
+            k += 1;
+            if self.dom.is_fixed(j) {
+                continue;
+            }
+            let v = r[j].min(self.dom.up[j]).max(self.dom.lo[j]);
+            let before = self.dom.stack_len();
+            self.dom.tighten_lower(p, j, v);
+            self.dom.tighten_upper(p, j, v);
+            if !self.heur_propagate(before, 'r') {
+                self.add_conflict();
+                ok = false;
+                break;
+            }
+        }
+        let mut found = false;
+        if !ok {
+            if self.params.verbose {
+                eprintln!("MIP:   interior rounding: CENTRALLS t: stopped at int {k} of {nint}");
+            }
+        } else if nint == p.n {
+            let x = self.dom.lo.clone();
+            found = self.try_incumbent(x);
+        } else {
+            for j in 0..p.n {
+                lp0.set_col_bounds(j, self.dom.lo[j], self.dom.up[j]);
+            }
+            if let Some((x0, Some(b))) = root {
+                lp0.set_basis_cols(b, Some(x0));
+            }
+            let it0 = lp0.total_iterations();
+            let st = lp0.solve(&self.limits_k((2 * self.root_lp_iters).max(10_000), 2));
+            let it = lp0.total_iterations() - it0;
+            self.heur_iters += it;
+            if st == super::lp::LpStatus::Optimal {
+                found = self.try_incumbent(lp0.col_values());
+            }
+            if self.params.verbose {
+                eprintln!("MIP:   interior rounding: CENTRALLS t: all {nint} ints fixed, LP {st:?}, {it} iters, accepted {found} ({:.2}s)", self.start.elapsed().as_secs_f64());
+            }
+        }
+        self.dom.backtrack_to(p, pos);
+        found
+    }
+}
+
+/// 試作 `ENOMOTO_MIP_CENTRALLS` (既定は空 = 前の形、analysis/centralls_20261227): 内点からの丸め ([`Solver::interior_rounding`]) を HiGHS 1.16.1 の
+/// centralRounding → linesearchRounding → tryRoundedPoint の写しにする。値の文字 (`sadcbt` で全部):
+/// - `s`: 始点をカットの前の根の LP 解にする (なければカットの後の解)
+/// - `a`: α を 0 から、整数列の丸めが変わる次の点へ順に進める ([`Solver::linesearch_point`])。点の数の上限はなく、手間の期限で止める
+/// - `d`: 丸めの向きを locks で決める (同)
+/// - `c`: 内点を、カットのない前処理後の LP の費用 0 の解析的中心にする (費用つきの内点とクロスオーバーの頂点は使わない)
+/// - `b`: 内点法と丸めの枠を分け、どちらも根の解探しの枠 ([`Solver::rootcap_left`]、手間) から取る。根の LP の重さの門もその枠と比べる
+/// - `t`: 丸めた点の試し方を tryRoundedPoint の写しにする ([`Solver::try_rounded_point`])
+pub(super) fn centralls(c: char) -> bool {
+    centralls_val().contains(c)
+}
+
+fn centralls_val() -> &'static str {
+    env_str!("ENOMOTO_MIP_CENTRALLS").unwrap_or_default()
+}
+
+/// [`centralls`] のどれかの文字が入っているか
+pub(super) fn centralls_on() -> bool {
+    !centralls_val().is_empty()
 }
 
 /// 試作 `ENOMOTO_MIP_CENTRALRND` (既定は空 = 前の形、analysis/centralrnd_20261212): 内点からの丸め ([`Solver::interior_rounding`]) を HiGHS の
