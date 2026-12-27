@@ -71,7 +71,13 @@ pub fn sparse_true() -> bool {
     *V.get_or_init(|| tickfill('y'))
 }
 
-/// [`sparse_true`] のとき、先に足した部分 `k` の手間 `n` を引き戻す (足した直後、同じスレッドで呼ぶこと)
+/// `ENOMOTO_MIP_TICKFILL` の `z` (試作、既定に入れない。analysis/heurbudget_20261227 の 5 節): 手間の二重数えを引き戻す
+pub fn untwice() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| tickfill('z'))
+}
+
+/// [`sparse_true`]・[`untwice`] のとき、先に足した部分 `k` の手間 `n` を引き戻す (足した直後、同じスレッドで呼ぶこと)
 #[inline]
 pub fn refund(k: usize, n: u64) {
     RAW.with(|r| r[k].set(r[k].get().wrapping_sub(n)));
@@ -390,6 +396,7 @@ pub fn submip_ticks(c: char) -> bool {
 /// - `y` (試作、既定に入れない。analysis/heurbudget_20261227 の 5 節): 双対単体法の疎な道 (超疎の `U`・`U^T`・`L^T` 段、疎な `R` 段、
 ///   右辺 0 で省いた求解) で、密な道と同じ数 (行の数 m・`R` の全部の非零) の代わりに、実際に触った数だけを足す。1 反復ごとの m も、
 ///   見た行の数に替える。重みは変えない。再分解の時計 (`FtLu` の `tick`) は変えない
+/// - `z` (試作、既定に入れない。同じ 5 節): 超疎の `U` 段を試さずに全走査へ回るときの、m の二重数え (4 か所) を引き戻す
 pub fn tickfill(c: char) -> bool {
     env_def!("ENOMOTO_MIP_TICKFILL", "csd").is_some_and(|v| v.contains(c) || v.contains('1'))
 }

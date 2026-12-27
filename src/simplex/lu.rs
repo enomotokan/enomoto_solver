@@ -5525,6 +5525,15 @@ impl FtLu {
         }
     }
 
+    /// `ENOMOTO_MIP_TICKFILL` の `z` ([`crate::ticks::untwice`]): 超疎の `U` 段を試さずに全走査へ回るとき、再分解の時計と同じく
+    /// 手間の時計からも先に足した m を引き戻す (引き戻さないと、全走査の m と二重になる)
+    #[inline]
+    fn untick_twice(&self) {
+        if crate::ticks::untwice() {
+            crate::ticks::refund(crate::ticks::LUM, self.base.m as u64);
+        }
+    }
+
     /// 非ゼロ `rhs_nnz` 個の FTRAN 右辺が十分密で、[`Self::solve_sparse_into`] でなく
     /// 密な [`Self::solve_into`] を使うべきか (`rhs_nnz > DENSE_FRACTION * m`)。
     pub fn should_use_dense_solve(&self, rhs_nnz: usize) -> bool {
@@ -7439,7 +7448,7 @@ impl FtLu {
                 }
                 UHyper::NotTried => {
                     self.tick.set(self.tick.get() - self.base.m as u64);
-                    self.tick_real(self.base.m as u64, 0, 0);
+                    self.untick_twice();
                 }
             }
         }
@@ -7493,7 +7502,7 @@ impl FtLu {
                 }
                 UHyper::NotTried => {
                     self.tick.set(self.tick.get() - self.base.m as u64);
-                    self.tick_real(self.base.m as u64, 0, 0);
+                    self.untick_twice();
                 }
             }
         }
@@ -7564,7 +7573,7 @@ impl FtLu {
             }
             // `scratch` に触れる前に中断した: 既に加えた一律 tick を戻して全走査する。
             self.tick.set(self.tick.get() - self.base.m as u64);
-            self.tick_real(self.base.m as u64, 0, 0);
+            self.untick_twice();
         }
         self.u_solve_into(scratch);
         let nnz = self.permute_out(scratch, out);
@@ -7626,7 +7635,7 @@ impl FtLu {
             }
             // `scratch` に触れる前に中断した: 既に加えた一律 tick を戻して全走査する。
             self.tick.set(self.tick.get() - self.base.m as u64);
-            self.tick_real(self.base.m as u64, 0, 0);
+            self.untick_twice();
         }
         self.u_solve_into(scratch);
         track.alpha.set_full();
