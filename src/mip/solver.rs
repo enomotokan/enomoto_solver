@@ -2370,6 +2370,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     hy_gsig0: (usize, usize, f64),
     /// 試作 `ENOMOTO_MIP_LCGGAP` の `d`・`m`: 根の LP の双対退化の度合い d ([`Self::dual_degeneracy`]、根の LP の直後に測る。再スタートの後は測り直す)
     hy_degen: Option<f64>,
+    /// 試作 `ENOMOTO_MIP_HO4_ACFIX` の `w` ([`Self::acfix_dual`]): 根の LP の直後の (基底列 + 被約費用 0 の非基底列) / 行数 ([`Self::dual_degeneracy`] の 2 つ目)
+    pub(super) acfix_zrc: Option<f64>,
     /// 試作 `LCGGAP` の指標: これまでに解いた LP (根とノード) の双対退化の度合いの和と数 (単純な平均が木の途中も含む d)
     hy_deg_sum: f64,
     hy_deg_cnt: u64,
@@ -10872,6 +10874,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         hy_lcg_flip: false,
         hy_gsig0: (0, 0, 0.0),
         hy_degen: None,
+        acfix_zrc: None,
         hy_deg_sum: 0.0,
         hy_deg_cnt: 0,
         lcgb: None,
@@ -20789,6 +20792,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // (fuzz の小さい問題は根の内点法の丸めまで進まず、`d` が一度も働かない)
         if !self.params.submip && self.snap.is_none() && super::heur_ipm::acfix_d() && env_str!("ENOMOTO_MIP_HO4_ACFIX").is_some_and(|v| v.contains('e')) {
             self.acfix_dual(Instant::now() + std::time::Duration::from_secs(10));
+        }
+        // 試作 `ENOMOTO_MIP_HO4_ACFIX` の `w` ([`Self::acfix_dual`] の手間の上限): 根の LP の直後に (基底列 + 被約費用 0) / 行数 を測っておく
+        // (`LCGGAP` の記録と同じ時点・同じ式。analysis/acfix_20261226/budget_scan.py)
+        if !self.params.submip && self.snap.is_none() && super::heur_ipm::acfix_w() {
+            self.acfix_zrc = Some(self.dual_degeneracy().1);
         }
         if self.snap.is_none() && !self.params.submip {
             super::phase_inc("root_lp", None);
