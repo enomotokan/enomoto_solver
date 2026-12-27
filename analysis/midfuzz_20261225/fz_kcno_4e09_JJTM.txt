@@ -1,0 +1,10 @@
+# fuzz_objub.py (analysis/objub_20261226) 版 4e09c44928、1T 種 30000〜 300 問・4T 種 30500〜 150 問、腕 kcno・kcno+・kcn+ (JJTM)
+# 数は「その行が 1 回でも出た問題の数」。again = k のかけ直し、c = c の再スタート、o = o のやり直し、rst = 目的の列を縛った再スタート
+300 問 × 3 腕 (1T)、食い違い 0、HiGHS の状態 {'Optimal': 747, 'Infeasible': 153}
+  kcno {'again': 79, 'c': 15, 'o': 1, 'rst': 12, 'hide': 182, 'kept': 0, 'p': 0, 'tl': 0, 'rep': 100, 'diff': 0}
+  kcno+ {'again': 79, 'c': 53, 'o': 30, 'rst': 3, 'hide': 182, 'kept': 0, 'p': 0, 'tl': 0, 'rep': 100, 'diff': 0}
+  kcn+ {'again': 79, 'c': 53, 'o': 0, 'rst': 34, 'hide': 182, 'kept': 0, 'p': 0, 'tl': 0, 'rep': 100, 'diff': 0}
+150 問 × 3 腕 (4T)、食い違い 0、HiGHS の状態 {'Infeasible': 69, 'Optimal': 381}
+  kcno {'again': 18, 'c': 23, 'o': 0, 'rst': 2, 'hide': 114, 'kept': 0, 'p': 0, 'tl': 0, 'rep': 0, 'diff': 0}
+  kcno+ {'again': 20, 'c': 87, 'o': 24, 'rst': 0, 'hide': 113, 'kept': 0, 'p': 0, 'tl': 0, 'rep': 0, 'diff': 0}
+  kcn+ {'again': 18, 'c': 89, 'o': 0, 'rst': 28, 'hide': 114, 'kept': 0, 'p': 0, 'tl': 0, 'rep': 0, 'diff': 0}

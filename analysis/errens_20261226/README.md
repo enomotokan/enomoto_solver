@@ -1,6 +1,7 @@
 # ERRENS `ra` の既定化の確かめ (2026-12-26、HEAD5 の依頼、FVQq から引き継ぎ)
 
-途中: 働く問題の比べを計測中。
+途中: 働く問題の比べを計測中 (途中の写しは `mid_fire.jsonl`)。
+P58 の種 2・3 (1T、100 秒、`res_scan_p58.jsonl`) で働いたのは blend2・drayage-25-23・mas74・mas76 の 4 問だけ (eil33-2 は種 1 だけ)。新しく働く問題はなし。
 
 - 札 `ENOMOTO_MIP_ERRENS=ra` (既定は切)。根の早めの再スタートに入る前に、見込みが合えば RENS・根の被約費用のサブ MIP・LP face を先に回す。
   中身とこれまでの計測 (turia 1T 0.80・4T 0.70、害の側 7 問 1T 0.983・4T 0.991) は analysis/losers_20261225/errens/README.md。
