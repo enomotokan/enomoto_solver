@@ -24,7 +24,7 @@
 use super::problem::MipProblem;
 use crate::fixhash::HashMap;
 use std::hash::{Hash, Hasher};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 
 /// 伝播専用の行 (列の昇順の (列, 係数), 下限, 上限)
 pub(crate) type PropRow = (Vec<(usize, f64)>, f64, f64);
@@ -48,7 +48,7 @@ fn row_key(row: &[(usize, f64)], lo: f64, up: f64) -> u64 {
 }
 
 /// `r` の書き留め: (書き換えた後の行の鍵, 等式の鍵, 倍率 s, 等式の列のうち書き換えた後の行に無い列の数)
-static REC: Mutex<Vec<(u64, u64, f64, usize)>> = Mutex::new(Vec::new());
+static REC: crate::solve_id::Slots<Vec<(u64, u64, f64, usize)>> = crate::solve_id::Slots::new(Vec::new);
 
 /// [`super::proprow::split`] から: 書き換える前の行 (`pre`)・書き換えの手順 `ops` (行, 等式, 倍率)・書き換えた後の行 (`rows` など) を受け取り、
 /// 1 本の等式だけで書き換え、等式そのものは書き換わっていない行の鍵を書き留める。(書き留めた数, 書き留めなかった数) を返す
@@ -269,7 +269,7 @@ fn problem_key(p: &MipProblem) -> u64 {
     h.finish()
 }
 
-static CACHE: Mutex<Vec<(u64, Arc<Vec<PropRow>>)>> = Mutex::new(Vec::new());
+static CACHE: crate::solve_id::Slots<Vec<(u64, Arc<Vec<PropRow>>)>> = crate::solve_id::Slots::new(Vec::new);
 
 /// 問題 `p` の伝播専用の行 (中身の鍵ごとに 1 回作って使い回す。直近の 4 つを覚える)。`PROPB` が切なら空
 pub(crate) fn rows_for(p: &MipProblem) -> Arc<Vec<PropRow>> {
