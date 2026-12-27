@@ -1,0 +1,2 @@
+S=/tmp/claude-0/s/879952414304/scratchpad; export OPENBLAS_NUM_THREADS=1; cd /; O=$S/w38/o; mkdir -p $O; W=$S/w38; [ -s $O/h.jsonl ] || PYTHONPATH=$S/v37b/python python3 $W/wcmp.py $O/h.jsonl h 0 2000 4
+for v in $*; do for t in 1 4; do PYTHONPATH=$S/$v/python python3 $W/wcmp.py $O/${v}_$t.jsonl $t 0 2000 $((t==1?4:1)); done; [ $v = v37b ] || for t in 1 4; do echo "== $v ${t}T"; python3 $W/wsum.py $O/h.jsonl $O/v37b_$t.jsonl $O/${v}_$t.jsonl; done; done; echo WCMP_END
