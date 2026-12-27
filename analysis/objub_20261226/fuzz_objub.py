@@ -1,6 +1,7 @@
 """試作 ENOMOTO_MIP_OBJUB の fuzz: 目的が連続の列 1 本の小さな MIP (最小最大・最大最小) で、HiGHS と最適値・状態が同じかを確かめる。
 
 python fuzz_objub.py 問題の数 [開始の種] [札の並び (カンマ区切り)] [スレッド数]     (PYTHONPATH は試す版の enomoto_solver)
+(文字 `3` は kcno と組で使う。例: kcno3,kcno3+)
 型: 割り当て (z >= 機械の負荷)、段取り (大 M)、1 台の順序づけ (大 M の前後)、waihi の形 (開けた箱だけ z が覆う)、乱数の行つき。
 目的の向き・係数・定数、z の境界、平行な列・目的に効かない連続列をまぜ、ときどき実行不能にする。最適値がたくさんの解でちょうど同じに
 なる (整数の係数) ので、「持っている解がちょうど最適」の場合が多く出る。札に `+` を付けると `c` の境目を 0 にして (解が良くなるたびに
@@ -92,7 +93,7 @@ def go(f, a):
     try: r = subprocess.run([sys.executable, A + '/../sumfold_20261225/bounds.py', '--one', f, '15', '0'], env=e, capture_output=True, text=True, timeout=200)
     except subprocess.TimeoutExpired: return dict(status='hang'), {}
     t = r.stdout + r.stderr; j = [l for l in t.splitlines() if l.startswith('{"sense"')]
-    k = {w: len(re.findall(p, t)) for w, p in dict(again='OBJUB: solution.*presolving again', c='OBJUB c: .*; restart', o='OBJUB o: solving again', rst='OBJUB: restart|OBJUB p: restart', p='OBJUB p: the solution value|OBJUB p: restart [0-9]+: [1-9]', hide='bound in the LP is|OBJUB m: [1-9]', kept='OBJUB m: 0').items()}
+    k = {w: len(re.findall(p, t)) for w, p in dict(f='OBJUB f: solution.*its value', again='OBJUB: solution.*presolving again', lm='OBJUB 3: ', lm_ok=r'OBJUB 3: (?!.*no solution)', c='OBJUB c: .*; restart', o='OBJUB o: solving again', rst='OBJUB: restart|OBJUB p: restart', p='OBJUB p: the solution value|OBJUB p: restart [0-9]+: [1-9]', hide='bound in the LP is|OBJUB m: [1-9]', kept='OBJUB m: 0').items()}
     return (dict(status='crash', err=t[-400:]) if 'panicked' in t or not j else json.loads(j[-1])), k
 
 
@@ -123,4 +124,4 @@ if __name__ == '__main__':
                 for w, v in k.items(): C[a, w] += v > 0
                 if not ok: bad += 1; print('BAD 種', s, a, h, {q: r.get(q) for q in ('status', 'objective', 'best_bound', 'err')}, flush=True)
     print(f'{N} 問 × {len(ARMS)} 腕 ({TH}T)、食い違い {bad}、HiGHS の状態 {dict(st)}')
-    for a in ARMS: print(' ', a or '(札なし)', {w: C[a, w] for w in ('again', 'c', 'o', 'rst', 'hide', 'kept', 'p', 'tl', 'rep', 'diff')})
+    for a in ARMS: print(' ', a or '(札なし)', {w: C[a, w] for w in ('f', 'again', 'lm', 'lm_ok', 'c', 'o', 'rst', 'hide', 'kept', 'p', 'tl', 'rep', 'diff')})

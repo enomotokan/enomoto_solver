@@ -671,7 +671,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         })));
     }
 
-    /// 局所探索の時間の枠 (上限の `ENOMOTO_T_MIP_LS_TIME_FRAC` (0.05) 倍、最大 5 秒)。`ENOMOTO_MIP_OVERRUN3` の `h` (試作): 期限までの残りで
+    /// 局所探索の時間の枠 (上限の `ENOMOTO_T_MIP_LS_TIME_FRAC` (0.05) 倍、最大 5 秒)。`ENOMOTO_MIP_OVERRUN3` の `h` (2026-12-27 から既定): 期限までの残りで
     /// 頭打ちにする (app1-2 では期限の 1 秒前に始めた局所探索が 3 秒の枠を使い切り、期限を 2 秒過ぎていた)
     /// 試作 `ENOMOTO_MIP_TIMEDEP` の `l`: 局所探索の手間 (触った非零の数) の上限 = `ENOMOTO_T_MIP_TIMEDEP_LS_RATE` (既定 1.5e8、
     /// この記録の機械で 1 秒に触る数。10teams で 3 秒 4.5e8) x 今の時間の枠の秒。使わないなら無制限

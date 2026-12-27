@@ -1,0 +1,155 @@
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index 66103fae32..c2456ca3dd 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -1782,11 +1782,12 @@ fn solve_mip_inner(
+             if polish_strict_mode() >= 2 && (solver::end_diag() || params.verbose || env_str!("ENOMOTO_MIP_POLISH_STATS").is_some()) {
+                 use std::sync::atomic::Ordering;
+                 eprintln!(
+-                    "MIP: POLISH_STRICT=2: incumbent polishes {} (replaced {}), {:.3}s; polished on acceptance (POLISH_NEED) {}",
++                    "MIP: POLISH_STRICT=2: incumbent polishes {} (replaced {}), {:.3}s; polished on acceptance (POLISH_NEED) {} (remembered, not resolved {})",
+                     INC_POLISH[0].load(Ordering::Relaxed),
+                     INC_POLISH[1].load(Ordering::Relaxed),
+                     INC_POLISH[2].load(Ordering::Relaxed) as f64 / 1e9,
+-                    NEED_POLISH[0].load(Ordering::Relaxed)
++                    NEED_POLISH[0].load(Ordering::Relaxed),
++                    POLISH_MEMO_HITS.load(Ordering::Relaxed)
+                 );
+                 eprintln!("{}", origchk::stats_line());
+             }
+@@ -2066,6 +2067,8 @@ fn polish_reason(p: &MipProblem, x: &[f64], est: f64) -> Option<(&'static str, u
+ 
+ /// [`needs_polish`] の集計: [0] 受け取る場で研磨した解の数
+ pub(super) static NEED_POLISH: [std::sync::atomic::AtomicU64; 1] = [const { std::sync::atomic::AtomicU64::new(0) }; 1];
++/// `ENOMOTO_MIP_POLISH_MEMO`: そのうち、前に研磨して捨てた点と同じなので解かなかった数
++pub(super) static POLISH_MEMO_HITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+ 
+ /// 最小化形の目的値 (定数項込み) を誤差補償つきの和で計算する。
+ fn exact_objective(p: &MipProblem, x: &[f64]) -> f64 {
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index b3b72addf3..72c461b4c7 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -1114,6 +1114,46 @@ pub(super) fn polish_root(c: char) -> bool {
+     env_def!("ENOMOTO_MIP_POLISH_ROOT", "p").is_some_and(|v| v.contains(c))
+ }
+ 
++/// `ENOMOTO_MIP_POLISH_MEMO` (analysis/waste2_20261226 の 8 節): 暫定解の研磨の LP (整数列を固定した LP) を、前に研磨して捨てた点では解き直さない。
++/// 1 使う、2 診断 `c` (覚えがあっても解き、覚えと比べて出す)、0 使わない
++fn polish_memo_mode() -> u8 {
++    static V: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
++    *V.get_or_init(|| match env_str!("ENOMOTO_MIP_POLISH_MEMO") {
++        None | Some("0") | Some("off") => 0,
++        Some("c") => 2,
++        Some(_) => 1,
++    })
++}
++
++/// 研磨して捨てた点の覚え。暫定解は良くなる一方なので、一度捨てた点は、研磨した値が同じなら後でも必ず捨てられる
++#[derive(Default)]
++struct PolishMemo {
++    /// (整数列の値, 研磨した目的値, そのとき使った手間)
++    pts: Vec<(Vec<f64>, f64, [u64; crate::ticks::NK])>,
++    /// 値の並びのハッシュ → `pts` の番号
++    at: crate::fixhash::HashMap<u64, Vec<u32>>,
++}
++
++impl PolishMemo {
++    fn key(v: &[f64]) -> u64 {
++        v.iter().fold(0u64, |h, &a| (h ^ (a + 0.0).to_bits()).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29))
++    }
++
++    fn find(&self, v: &[f64]) -> Option<(f64, [u64; crate::ticks::NK])> {
++        self.at.get(&Self::key(v))?.iter().map(|&i| &self.pts[i as usize]).find(|q| q.0 == v).map(|q| (q.1, q.2))
++    }
++
++    /// 覚える値の数は問題の大きさ `cap` (非零と列の数) まで。越えたら前の分を捨てる
++    fn push(&mut self, v: Vec<f64>, z: f64, tk: [u64; crate::ticks::NK], cap: usize) {
++        if (self.pts.len() + 1) * v.len() > cap {
++            self.pts.clear();
++            self.at.clear();
++        }
++        self.at.entry(Self::key(&v)).or_default().push(self.pts.len() as u32);
++        self.pts.push((v, z, tk));
++    }
++}
++
+ /// `ENOMOTO_MIP_POLISH_WARM`: 木の中の研磨 (`ENOMOTO_MIP_POLISH_STRICT=2`) で受け入れた暫定解の印
+ #[derive(Clone, Copy, PartialEq, Debug)]
+ pub(super) enum WarmMark {
+@@ -2426,6 +2466,8 @@ pub(super) struct Solver<'a, L: MipLp> {
+     warm_rc: Option<(f64, Option<super::lp::Basis>)>,
+     /// `ENOMOTO_MIP_POLISH_WARM`: 最後に受け入れた暫定解 (この問題の空間) と、その印 ([`WarmMark`])
+     warm_mark: Option<(Vec<f64>, WarmMark)>,
++    /// `ENOMOTO_MIP_POLISH_MEMO`: 受け取るときに研磨して、暫定解より良くなくなって捨てた点の覚え ([`PolishMemo`])
++    polish_memo: PolishMemo,
+     /// `ENOMOTO_MIP_POLISH_WARM`: 研磨で値を確かめた暫定解のうち最良のもの (目的値は整数を固定した LP の値)。返す暫定解の値が確かでない
+     /// ([`WarmMark::Unknown`]、または印がない) まま時間切れになったとき、こちらを返す (analysis/nattai_20261125 の 10 節)
+     warm_verified: Option<(f64, Vec<f64>)>,
+@@ -10964,6 +11006,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
+         gap4_inclp: (0, 0),
+         warm_rc: None,
+         warm_mark: None,
++        polish_memo: PolishMemo::default(),
+         warm_verified: None,
+         root_lp_done: false,
+         rph_bg: None,
+@@ -14393,6 +14436,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 // `ENOMOTO_MIP_POLISH_STRICT=2` (analysis/nattai_20261125/): B&B の LP とは別に、整数を固定した問題を一から解き直して
+                 // 研磨する。打ち切り値・共有する最良値も研磨した値になる。研磨で目的値が上がって今の暫定解より良くなくなったら受け取らない
+                 if super::polish_strict_mode() >= 2 {
++                    let mut memo_new: Option<(Vec<f64>, [u64; crate::ticks::NK], Option<f64>)> = None;
+                     // `ENOMOTO_MIP_POLISH_WARM`: B&B の LP の基底から温めて、求解の期限つきで解く。間に合わなければ (または `e` なら)
+                     // 漏れの見積り ([`Self::leak_estimate`]) で目的値を正す (解は取り替えない)
+                     let warm = super::polish_warm_mode();
+@@ -14434,6 +14478,21 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                         if need {
+                             super::NEED_POLISH[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                         }
++                        // `ENOMOTO_MIP_POLISH_MEMO`: 前に研磨して捨てた点と整数列の値が同じなら、研磨の LP は同じ問題で、研磨した値も同じ。
++                        // 今の暫定解と下と同じ式で比べて良くなければ、解かずに捨てる (手間は前に解いたときの分を足す)
++                        let memo_md = if need && inlp.is_none() && !rph_b && !diag_u { polish_memo_mode() } else { 0 };
++                        let memo_key: Vec<f64> = if memo_md > 0 { (0..self.p.n).filter(|&j| self.p.is_int[j]).map(|j| x[j].round()).collect() } else { Vec::new() };
++                        let memo_t0 = crate::ticks::raw();
++                        let memo_hit = if memo_md > 0 { self.polish_memo.find(&memo_key) } else { None };
++                        if let Some((zn, tk)) = memo_hit {
++                            if memo_md == 1 && self.incumbent.as_ref().is_some_and(|(inc, _)| zn >= *inc - 1e-9 * inc.abs().max(1.0)) {
++                                crate::ticks::add_raw(&tk);
++                                super::POLISH_MEMO_HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                                // 前の形では、捨てた点の印が上書きで残る。その点の連続列の値はないので、どの解とも一致しない印にする
++                                self.warm_mark = Some((Vec::new(), WarmMark::Polished));
++                                return false;
++                            }
++                        }
+                         // 試作 `ENOMOTO_MIP_POLISH_ROOT` ([`polish_root`]): まず前処理つきで解く (最後の研磨の既定と同じ道)。前処理の後の LP が研磨の LP より
+                         // 小さくならなければ解かずに戻り、下の温めた単体法で解く。`p` は主の根の LP が解ける前だけ
+                         let pre_root = !self.root_lp_done && !self.params.submip && self.snap.is_none();
+@@ -14545,6 +14604,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                                 }
+                             }
+                         };
++                        if memo_md > 0 && mark == WarmMark::Polished {
++                            let t1 = crate::ticks::raw();
++                            memo_new = Some((memo_key, std::array::from_fn(|k| t1[k].wrapping_sub(memo_t0[k])), memo_hit.map(|h| h.0)));
++                        }
+                         // 値を確かめた解は、今の暫定解より良くなくても控えておく (返す解の値が確かでないまま終わったときの代わり)
+                         if mark == WarmMark::Polished && self.warm_verified.as_ref().is_none_or(|(zv, _)| z < *zv) {
+                             self.warm_verified = Some((z, x.clone()));
+@@ -14553,7 +14616,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                     } else if let Some(zn) = super::polish_in_problem(&self.p, &mut x, z) {
+                         z = zn;
+                     }
+-                    if self.incumbent.as_ref().is_some_and(|(inc, _)| z >= *inc - 1e-9 * inc.abs().max(1.0)) {
++                    let worse = self.incumbent.as_ref().is_some_and(|(inc, _)| z >= *inc - 1e-9 * inc.abs().max(1.0));
++                    if let Some((key, tk, hit)) = memo_new {
++                        if let Some(zm) = hit {
++                            // 診断 `c`: 覚えで捨てたはずの点を解き直した結果と比べる
++                            eprintln!("MIP: POLISH_MEMO c: remembered {zm:.15e} resolved {z:.15e} diff {:.2e} still rejected {worse}", z - zm);
++                        } else if worse {
++                            self.polish_memo.push(key, z, tk, self.p.rows.iter().map(|r| r.len()).sum::<usize>() + self.p.n);
++                        }
++                    }
++                    if worse {
+                         return false;
+                     }
+                 }
