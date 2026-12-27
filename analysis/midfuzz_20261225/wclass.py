@@ -3,7 +3,7 @@
 (analysis/widecoef_20261224/exact032/exbb.py の lp) で解く。行の緩めは 0・相対 1e-9・相対 1e-6 の 3 段で、相対の尺度は行の最大の活動
 Σ|a_ij|·max(|lo_j|,|up_j|) (1 未満なら 1)。出力は 1 種 1 行の JSON (各点の主張した値と、3 段の緩めでの LP の最適値。None は実行不能)。
 判定: 緩め 0 か相対 1e-9 の同じ段で、HiGHS の組の LP の値が当方の組の LP の値より相対 1e-9 を超えて良ければ「誤答」、ほかは「許容の境目」。"""
-import json, os, sys
+import json, os, subprocess, sys
 from fractions import Fraction as F
 sys.path[:0] = ['/home/user/enomoto_solver/analysis/widecoef_20261224/exact032']
 import exbb, highspy
@@ -51,8 +51,10 @@ if __name__ == '__main__':
         for nm, st in (('highs', False), ('highs_strict', True)):
             x = hx(p, st)
             if x is not None: pts[nm] = (sum(a * v for a, v in zip(p[3], x)), x)
-        for t in ('4', '1'):
-            os.environ['ENOMOTO_MIP_THREADS'] = t; st, ob, x = g['ours'](p)
+        for t in ('4', '1'):  # 解き手は札とスレッド数を一度読んで覚えるので、別のプロセス (wone.py) で解く
+            base = {k: v for k, v in os.environ.items() if not k.startswith('ENOMOTO_')}
+            r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'wone.py'), str(s)], env={**base, 'ENOMOTO_MIP_THREADS': t}, capture_output=True, text=True, cwd='/', timeout=300)
+            q = json.loads([l for l in r.stdout.splitlines() if l.startswith('{')][-1]); st, ob, x = q['status'], q['obj'], q['x']
             pts[f'ours{t}T'] = (ob, x) if x is not None else (f'{st} {ob}', None)
         out = {'seed': s}
         for k, (ob, x) in pts.items():
