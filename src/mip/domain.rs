@@ -1626,8 +1626,9 @@ impl Domain {
         (up_side, lo_side)
     }
 
+    /// 行 `i` の誤差の上界 (付いていなければ 0)。行を伝播の外で使う所 ([`super::linlearn`]) も、この分だけ緩める
     #[inline]
-    fn row_err(&self, i: usize) -> f64 {
+    pub(crate) fn row_err(&self, i: usize) -> f64 {
         self.round_err.as_ref().map_or(0.0, |v| v[i])
     }
 
@@ -2484,7 +2485,8 @@ impl Domain {
             let glob_used = std::cell::Cell::new(false);
             // 診断用 (デバッグ解): 項を写しておき、説明の後でデバッグ解で確かめる ([`Self::dbg_check_explain`])
             let dbg_terms: Option<Vec<(usize, f64)>> = self.dbg_sol.as_ref().map(|_| (&mut *terms).collect());
-            let mut dbg_it = dbg_terms.iter().flatten().copied();
+            // 項の数 (手間の数え) が写す前と同じになるよう、1 本のスライスとして回す (`flatten` は長さの下限が 0 になり、診断で道筋が変わった)
+            let mut dbg_it = dbg_terms.as_deref().unwrap_or(&[]).iter().copied();
             let terms: &mut dyn Iterator<Item = (usize, f64)> = if dbg_terms.is_some() { &mut dbg_it } else { terms };
             // `ENOMOTO_MIP_DET1T` の `k` (既定) (LCGBANK の LCG の間だけ): 説明に読む項の数を数える
             crate::ticks::lcg_count(1, terms.size_hint().0 as u64 + 1);
