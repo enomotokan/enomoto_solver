@@ -11,6 +11,7 @@
 //! 残りは被約費用の大きい順に下限へ落とす (同点は中身から)。`Rand` は `Race` の切り上げを端数の確率にしたもの。
 //!
 //! 試作 `ENOMOTO_MIP_RRPERM` (既定は切): `r` で `Race`、`p` で `Rand` を、根のカットの各ラウンドの今の乱択丸めの後に、見合う間だけ試す。
+//! `s` を添えると (1 スレッドだけ)、試しの手間を外の手間の時計に載せず (取り分は [`Stat`] が数える)、試しの LP の後は LP を丸ごと元に置き直す。当たらなければ道筋が変わらない。
 //! `m` は `Tie`・`Race`・`Rand` から、試しごとに「良くなる見込み ÷ 1 回の手間の平均」の最も大きい順を選ぶ (まだ試していない順を先に)。
 //! 決め打ちの回数・時間は置かない。手間の秒は 1 スレッドなら手間の時計で、次のどちらも満たす間だけ続ける:
 //! 1. ここまでの試しの手間の取り分が、次の試しで暫定解が良くなる見込み (Jeffreys の事前の事後平均) 以下 ([`super::outcome_pre::share_ok`])
@@ -196,6 +197,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let x = self.dom.lo.clone();
                 z = p.is_feasible(&x, 1e-6).then(|| (p.objective(&x), x));
             } else {
+                // `s`: 反復の数え・仕上げの差・タブロー行用の LU は `restore_state` が戻さず、当たらない試しでも後の道筋が変わるので、LP ごと置き直す
+                let whole = on('s').then(|| self.lp.clone());
                 let saved = self.lp.save_state();
                 for j in 0..p.n {
                     self.lp.set_col_bounds(j, self.dom.lo[j], self.dom.up[j]);
@@ -204,7 +207,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let x = self.lp.col_values();
                     z = p.is_feasible(&x, 1e-6).then(|| (p.objective(&x), x));
                 }
-                self.lp.restore_state(&saved);
+                match whole {
+                    Some(l) => self.lp = l,
+                    None => self.lp.restore_state(&saved),
+                }
             }
         }
         self.dom.backtrack_to(p, pos);
@@ -234,8 +240,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let clk = || if det { crate::ticks::total() as f64 * 1e-9 } else { t0.elapsed().as_secs_f64() };
         let now0 = super::solver::rr2_now().unwrap_or(0.0);
         let (c0, before) = (clk(), self.rrperm.secs);
+        // `s`: 試しの手間を外の時計に載せない (下の `restore`)。載せると、当たらない試しでもカットのループの速さ (CUTFLAT)・IBYLD の手間・
+        // LCGBANK の取り分が「遅い」と読まれ、道筋が変わる (analysis/perm_rcmulti_20261227)
+        let snap = (det && on('s')).then(crate::ticks::snap);
         // このラウンドの外で使った秒
-        let other = (now0 - before).max(0.0);
+        let other = if snap.is_some() { now0 } else { (now0 - before).max(0.0) };
         // 手間の取り分が、選んだ順の当たる見込み以下か
         let ok = |s: &Stat| {
             let a = &s.arm[pick(&s.arm, &used)];
@@ -292,6 +301,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         self.rrperm.keys = keys;
+        if let Some(t) = &snap {
+            crate::ticks::restore(t);
+        }
         if self.params.verbose {
             eprintln!(
                 "MIP: RRPERM: round {round}: tries/improved {:?}, {feas} feasible, incumbent {u0:?} -> {:?}, fixable {f0} -> {fixed} of {free}, work {w:.2}s ({:.3}s of {other:.2}s)",

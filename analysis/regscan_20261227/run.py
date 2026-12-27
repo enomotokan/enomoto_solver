@@ -42,9 +42,9 @@ for job in JOBS:
     W = ARMS[arm.split("@")[0]]
     env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
     if "@" in arm:
-        RV = json.load(open(D / "revert.json")); ks = sorted(x for x in RV if x != "_")
+        RV = json.load(open(D / "revert.json")); ks = sorted(x for x in RV if not x.startswith("_"))
         def pick(t):  # all・gNN (名の頭)・gAA-gBB (範囲)
-            if t == "all": return ks
+            if t == "all": return [k for k in ks if k.startswith("g")]
             if "-" in t: a, b = t.split("-"); return [k for k in ks if a <= k[:3] <= b]
             return [k for k in ks if k == t or k[:3] == t]
         inc, *exc = arm.split("@")[1].split("!")  # 「!」の後は除く (例 all!g01-g08)
