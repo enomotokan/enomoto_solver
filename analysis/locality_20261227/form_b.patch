@@ -1,8 +1,8 @@
 diff --git a/src/mip/domain.rs b/src/mip/domain.rs
-index a7d826a480..53e0cbfe2b 100644
+index a7d826a480..3782b0e5b5 100644
 --- a/src/mip/domain.rs
 +++ b/src/mip/domain.rs
-@@ -163,6 +163,128 @@ pub enum ConflictStart<'a> {
+@@ -163,6 +163,142 @@ pub enum ConflictStart<'a> {
      Lits(&'a [(usize, bool, f64)]),
  }
  
@@ -97,6 +97,20 @@ index a7d826a480..53e0cbfe2b 100644
 +        (cp, rp)
 +    }
 +
++    /// 散らばり: 列の中の隣り合う要素の行の距離 d の log2(1 + d) の平均。`rp` は行の新しい順 (`None` = 元の順)
++    pub(crate) fn scatter(p: &MipProblem, rp: Option<&[usize]>) -> f64 {
++        let mut pos: Vec<usize> = (0..p.m).collect();
++        if let Some(rp) = rp {
++            rp.iter().enumerate().for_each(|(r, &i)| pos[i] = r);
++        }
++        let (mut far, mut all) = (0f64, 0usize);
++        for c in &p.cols {
++            all += c.len().saturating_sub(1);
++            far += c.windows(2).map(|w| (1.0 + pos[w[0].0].abs_diff(pos[w[1].0]) as f64).log2()).sum::<f64>();
++        }
++        far / all.max(1) as f64
++    }
++
 +    /// `cp`・`rp`: 新しい順の列・行の番号
 +    pub(crate) fn new(p: &MipProblem, cp: &[usize], rp: &[usize]) -> Self {
 +        let mut pos = vec![0u32; p.m];
@@ -131,7 +145,7 @@ index a7d826a480..53e0cbfe2b 100644
  /// 変数の定義域。
  #[derive(Clone)]
  pub struct Domain {
-@@ -185,6 +307,9 @@ pub struct Domain {
+@@ -185,6 +321,9 @@ pub struct Domain {
      max_inf: Vec<u32>,
      /// 変更の記録 (巻き戻し用)。
      stack: Vec<Change>,
@@ -141,7 +155,7 @@ index a7d826a480..53e0cbfe2b 100644
      /// 診断 (analysis/lcgbank1t_20261210、HEAD5 の依頼): `lcg_flag_on` の間、記録の変更ごとに「LCG の節が締めた」か (`lcg_cur`) を並べて持つ
      pub lcg_flag_on: bool,
      pub lcg_cur: bool,
-@@ -433,6 +558,7 @@ impl Domain {
+@@ -433,6 +572,7 @@ impl Domain {
              max_act: vec![0.0; p.m],
              max_inf: vec![0; p.m],
              stack: Vec::new(),
@@ -149,7 +163,7 @@ index a7d826a480..53e0cbfe2b 100644
              impl_hits: [0; 2],
              lcg_flag_on: false,
              lcg_cur: false,
-@@ -511,6 +637,7 @@ impl Domain {
+@@ -511,6 +651,7 @@ impl Domain {
      fn recompute_activities(&mut self, p: &MipProblem) {
          for i in 0..p.m {
              let (mut mn, mut mni, mut mx, mut mxi) = (0.0, 0u32, 0.0, 0u32);
@@ -157,7 +171,7 @@ index a7d826a480..53e0cbfe2b 100644
              for &(j, a) in &p.rows[i] {
                  let (cmin, cmax) = if a > 0.0 { (a * self.lo[j], a * self.up[j]) } else { (a * self.up[j], a * self.lo[j]) };
                  if act_fin(cmin) {
-@@ -524,14 +651,14 @@ impl Domain {
+@@ -524,14 +665,14 @@ impl Domain {
                      mxi += 1;
                  }
              }
@@ -178,7 +192,7 @@ index a7d826a480..53e0cbfe2b 100644
          }
      }
  
-@@ -927,9 +1054,15 @@ impl Domain {
+@@ -927,9 +1068,15 @@ impl Domain {
      }
  
      fn mark_row(&mut self, i: usize) {
@@ -197,7 +211,7 @@ index a7d826a480..53e0cbfe2b 100644
          }
      }
  
-@@ -940,33 +1073,39 @@ impl Domain {
+@@ -940,33 +1087,39 @@ impl Domain {
  
      /// [`Self::update_activity`] で、`mark` が偽なら行を伝播の待ち行列に積まない (戻しの終わりで待ち行列を全部捨てる [`Self::backtrack_to`] 用)
      fn update_activity_mark(&mut self, p: &MipProblem, j: usize, upper: bool, old: f64, new: f64, mark: bool) {
@@ -246,7 +260,7 @@ index a7d826a480..53e0cbfe2b 100644
                  if act_fin(oc) {
                      comp_add(act, err, -oc);
                  } else {
-@@ -979,40 +1118,41 @@ impl Domain {
+@@ -979,40 +1132,41 @@ impl Domain {
                  }
              } else if affects_min {
                  if act_fin(oc) {
@@ -298,7 +312,7 @@ index a7d826a480..53e0cbfe2b 100644
          let (mut mn, mut mni, mut mx, mut mxi) = (0.0, 0u32, 0.0, 0u32);
          for &(j, a) in &p.rows[i] {
              let (cmin, cmax) = if a > 0.0 { (a * self.lo[j], a * self.up[j]) } else { (a * self.up[j], a * self.lo[j]) };
-@@ -1027,14 +1167,14 @@ impl Domain {
+@@ -1027,14 +1181,14 @@ impl Domain {
                  mxi += 1;
              }
          }
@@ -319,7 +333,7 @@ index a7d826a480..53e0cbfe2b 100644
          ACT_RECOMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
      }
  
-@@ -1588,30 +1728,32 @@ impl Domain {
+@@ -1588,30 +1742,32 @@ impl Domain {
                  stopped = true;
                  break;
              }
@@ -360,7 +374,7 @@ index a7d826a480..53e0cbfe2b 100644
              self.cur_reason = -1;
              if !ok {
                  self.infeasible = true;
-@@ -1636,13 +1778,61 @@ impl Domain {
+@@ -1636,13 +1792,61 @@ impl Domain {
          Some(!self.infeasible)
      }
  
@@ -427,7 +441,7 @@ index a7d826a480..53e0cbfe2b 100644
          (up_side, lo_side)
      }
  
-@@ -1653,18 +1843,19 @@ impl Domain {
+@@ -1653,18 +1857,19 @@ impl Domain {
      }
  
      /// 行 `i` で境界を締める。`use_up`/`use_lo` は [`Self::row_sides`] の結果 (今の活動量で計算したもの)。
@@ -452,7 +466,7 @@ index a7d826a480..53e0cbfe2b 100644
              if self.conflict.is_none() {
                  self.conflict = Some(ConflictSrc::Row(i, false));
              }
-@@ -1673,7 +1864,11 @@ impl Domain {
+@@ -1673,7 +1878,11 @@ impl Domain {
          if !use_up && !use_lo {
              return true;
          }
@@ -465,7 +479,7 @@ index a7d826a480..53e0cbfe2b 100644
          // 試作 `ENOMOTO_MIP_BIGMPROP`: 大 M の行の y と、y が決まったときの連続列の細かい締め
          let by = self.bigm.as_ref().map_or(0, |t| t[i]) as usize;
          let fine = by > 0 && bigmprop('c') && self.lo[by - 1] == self.up[by - 1];
-@@ -1689,17 +1884,17 @@ impl Domain {
+@@ -1689,17 +1898,17 @@ impl Domain {
          let plain = !self.nonint && by == 0;
          let err = {
              let fin = |b: f64| if b.is_finite() { b.abs() } else { 0.0 };
@@ -488,7 +502,7 @@ index a7d826a480..53e0cbfe2b 100644
          };
          let (mut slack, mut inf) = room(self);
          for k in 0..row.len() {
-@@ -1718,21 +1913,21 @@ impl Domain {
+@@ -1718,21 +1927,21 @@ impl Domain {
              }
              if by == j + 1 && bigmprop('y') && self.lo[j] < self.up[j] {
                  // y を、M で割らずに、y を効く値に置いた行の破れで決める (行の許容は y を置いた後の右辺の大きさで取る)
@@ -516,7 +530,7 @@ index a7d826a480..53e0cbfe2b 100644
                  } else {
                      None
                  };
-@@ -1749,16 +1944,16 @@ impl Domain {
+@@ -1749,16 +1958,16 @@ impl Domain {
                      }
                  }
              }
@@ -538,7 +552,7 @@ index a7d826a480..53e0cbfe2b 100644
                  } else {
                      None
                  };
-@@ -1781,12 +1976,12 @@ impl Domain {
+@@ -1781,12 +1990,12 @@ impl Domain {
          self.cont_frac = saved_frac;
          if by == 0 {
              // 候補の値 v = (右辺 − 残り) / a の丸めの誤差が 1e-10 を越えうる行では使わない (整数列の余裕は 1e-6、連続列は 1e-9)
@@ -555,7 +569,7 @@ index a7d826a480..53e0cbfe2b 100644
              }
          }
          true
-@@ -1795,13 +1990,13 @@ impl Domain {
+@@ -1795,13 +2004,13 @@ impl Domain {
      /// 試作 `ENOMOTO_MIP_BIGMPROP` の `y`: 行 `i` の 0-1 列 `j` (係数 `a`) を、効く値に置くと行が許容を越えて破れるなら、緩む値に決める。
      /// 今の伝播 (`propose_upper`) は y の候補 (右辺 − 残り) / a を 1e-6 の余裕で丸めるので、破れが |a| × 1e-6 を越えないと決まらない
      /// (M = 1e7 なら 10)。ここでは破れを行の単位で比べる。理由は行 `i` (今の `cur_reason`)。矛盾なら偽
@@ -572,7 +586,7 @@ index a7d826a480..53e0cbfe2b 100644
              // a > 0 なら y = 1 で、a < 0 なら y = 0 で、行 (≤ up_r) が効く
              let (v_act, b_act) = if a > 0.0 { (1.0, up_r - a) } else { (0.0, up_r) };
              if rest > b_act + row_tol(b_act, rest) {
-@@ -1811,8 +2006,8 @@ impl Domain {
+@@ -1811,8 +2020,8 @@ impl Domain {
                  extra = if a > 0.0 { (v + FEASTOL).floor() >= 1.0 } else { (v - FEASTOL).ceil() <= 0.0 };
              }
          }
@@ -584,7 +598,7 @@ index a7d826a480..53e0cbfe2b 100644
              let (v_act, b_act) = if a > 0.0 { (0.0, lo_r) } else { (1.0, lo_r + a) };
              if rest < b_act - row_tol(b_act, rest) {
 diff --git a/src/mip/prelcg.rs b/src/mip/prelcg.rs
-index 9b9ba851c3..d83ff229a8 100644
+index 9b9ba851c3..3f0fae648e 100644
 --- a/src/mip/prelcg.rs
 +++ b/src/mip/prelcg.rs
 @@ -3091,6 +3091,20 @@ pub(crate) fn lcg_probe(p0: &MipProblem, verbose: bool, tag: &str) -> LcgProbe {
@@ -601,7 +615,7 @@ index 9b9ba851c3..d83ff229a8 100644
 +            let t1 = t.elapsed().as_secs_f64();
 +            dom.set_layout(std::sync::Arc::new(super::domain::RowLay::new(pa, &cp, &rp)));
 +            if verbose {
-+                eprintln!("MIP: {tag}: PROBE_LAY {k}: order {t1:.3}s, copy {:.3}s (rows {}, nonzeros {})", t.elapsed().as_secs_f64() - t1, pa.m, pa.nnz);
++                eprintln!("MIP: {tag}: PROBE_LAY {k}: order {t1:.3}s, copy {:.3}s (rows {}, nonzeros {}, scatter {:.4} -> {:.4})", t.elapsed().as_secs_f64() - t1, pa.m, pa.nnz, super::domain::RowLay::scatter(pa, None), super::domain::RowLay::scatter(pa, Some(&rp)));
 +            }
 +        }
 +    }

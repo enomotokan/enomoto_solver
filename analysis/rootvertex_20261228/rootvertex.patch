@@ -1,0 +1,112 @@
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index d31c862319..944e2e5457 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -17372,6 +17372,91 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         );
+     }
+ 
++    /// 診断 `ENOMOTO_MIP_ROOT_VERTEX=<場所><k>` (既定では使わない、analysis/rootvertex_20261228): 根の LP の最適値を保ったまま別の頂点へ移す。
++    /// 場所: `t` = 木に入る直前、`c` = 根の最初の LP の後 (カットの前)。k: 0 = 量を出すだけ、1 = 端数を近い側の整数へ、2 = 遠い側へ寄せる向き、
++    /// 3〜98 = k と列の番号から決まる乱数の向き、99 = 目的を変えずに今の基底を置き直して解き直すだけ (対照)。
++    /// 被約費用が 0 の整数列にだけ小さな費用 (1e-4 × 費用の最大) を足して解き、元の費用に戻して解き直す。最適でないか目的値が変われば元の状態に戻す。
++    /// 乱数の状態 (`self.rng`) は使わない
++    fn root_vertex_diag(&mut self, site: char) {
++        let Some(v) = env_str!("ENOMOTO_MIP_ROOT_VERTEX") else { return };
++        if self.params.submip || self.snap.is_some() || !v.starts_with(site) {
++            return;
++        }
++        let Ok(k) = v[1..].parse::<u64>() else { return };
++        let t0 = Instant::now();
++        let n = self.p.n;
++        let obj0 = self.lp.objective();
++        let x0 = self.lp.col_values();
++        let b0 = self.lp.basis();
++        let it0 = self.lp.total_iterations();
++        let q0 = self.root_vertex_stats();
++        let mut res = "measured";
++        if k > 0 {
++            let saved = self.lp.save_state();
++            let c0 = self.lp.costs();
++            let d = self.lp.reduced_costs();
++            let eps = 1e-4 * match c0.iter().fold(0.0f64, |a, c| a.max(c.abs())) { m if m > 0.0 => m, _ => 1.0 };
++            let lim = || SolveLimits { iteration_limit: 200_000, cutoff: f64::INFINITY, deadline: None };
++            let mut st = LpStatus::Optimal;
++            if k == 99 {
++                self.lp.set_basis(&b0);
++            } else {
++                let mut c = c0.clone();
++                for j in 0..n {
++                    if !self.p.is_int[j] || d[j].abs() > 1e-6 {
++                        continue;
++                    }
++                    let mut h = (k << 32 ^ j as u64).wrapping_add(0x9E37_79B9_7F4A_7C15);
++                    h = (h ^ (h >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
++                    h = (h ^ (h >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
++                    h ^= h >> 31;
++                    let u = (h >> 11) as f64 / (1u64 << 53) as f64;
++                    let f = x0[j] - x0[j].floor();
++                    let rnd = 2.0 * u - 1.0;
++                    let w = if k <= 2 && f > 1e-6 && f < 1.0 - 1e-6 {
++                        let near = if f < 0.5 { 1.0 } else { -1.0 };
++                        if k == 1 { near } else { -near }
++                    } else if k <= 2 { 0.05 * rnd } else { rnd };
++                    c[j] += eps * w;
++                }
++                self.lp.set_costs(&c);
++                st = self.lp.solve(&lim());
++                self.lp.set_costs(&c0);
++            }
++            if st == LpStatus::Optimal {
++                st = self.lp.solve(&lim());
++            }
++            res = if st == LpStatus::Optimal && (self.lp.objective() - obj0).abs() <= 1e-7 * obj0.abs().max(1.0) { "moved" } else { "restored" };
++            if res == "restored" {
++                self.lp.set_costs(&c0);
++                self.lp.restore_state(&saved);
++                self.lp.solve(&lim());
++            }
++        }
++        let x1 = self.lp.col_values();
++        let b1 = self.lp.basis();
++        let dx = (0..n).filter(|&j| self.p.is_int[j] && (x0[j] - x1[j]).abs() > 1e-6).count();
++        let db = b0.col.iter().zip(&b1.col).filter(|(a, b)| a != b).count() + b0.row.iter().zip(&b1.row).filter(|(a, b)| a != b).count();
++        let q1 = self.root_vertex_stats();
++        let js = |q: (usize, f64, Option<usize>, usize)| format!("{{\"nfrac\":{},\"fsum\":{:.6},\"rcfix\":{},\"tight\":{}}}", q.0, q.1, q.2.map_or("null".to_string(), |v| v.to_string()), q.3);
++        eprintln!(
++            "ROOTVERT {{\"site\":\"{site}\",\"k\":{k},\"res\":\"{res}\",\"restarts\":{},\"nodes\":{},\"obj0\":{:.12e},\"obj1\":{:.12e},\"dx\":{dx},\"dbasis\":{db},\"iters\":{},\"secs\":{:.4},\"rows\":{},\"before\":{},\"after\":{}}}",
++            self.params.restarts, self.nodes, obj0, self.lp.objective(), self.lp.total_iterations() - it0, t0.elapsed().as_secs_f64(), self.lp.num_rows(), js(q0), js(q1)
++        );
++    }
++
++    /// [`Self::root_vertex_diag`] の量: (端数の整数列の数, 端数の度合いの和, 被約費用で固定できる整数列の数 (暫定解がなければ None), 境界に着いた行の数)
++    fn root_vertex_stats(&self) -> (usize, f64, Option<usize>, usize) {
++        let fr = self.fractional(&self.lp.col_values());
++        let fsum = fr.iter().map(|&(_, v)| (v - v.floor()).min(v.ceil() - v)).sum();
++        let gap = self.prune_limit() - (self.lp.objective() + self.p.offset);
++        let d = self.lp.reduced_costs();
++        let rc = gap.is_finite().then(|| (0..self.p.n).filter(|&j| { let (l, u) = self.lp.col_bounds(j); self.p.is_int[j] && l < u && d[j].abs() > 1e-9 && d[j].abs() >= gap }).count());
++        let act = self.lp.row_activities();
++        let tight = (0..self.lp.num_rows()).filter(|&i| { let (l, u) = self.lp.row_bounds(i); let t = 1e-7 * act[i].abs().max(1.0); (act[i] - l).abs() <= t || (act[i] - u).abs() <= t }).count();
++        (fr.len(), fsum, rc, tight)
++    }
++
+     /// 試作 `ENOMOTO_MIP_FACE_VERTEX` (既定では使わない、analysis/facevertex_20261130): 根の LP が最適のとき、最適面の中で
+     /// 端数のある整数列の少ない頂点を選び直す。被約費用が 0 でない列と双対値が 0 でない行を今の境界に固定して最適面に絞り、
+     /// 2 つ目の目的 (端数のある整数列を近い側の整数へ寄せる: 端数 < 0.5 なら +1、> 0.5 なら −1) で今の基底から温めて解き直す
+@@ -20993,6 +21078,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         }
+         // 試作 `ENOMOTO_MIP_FACE_VERTEX` の `a` (既定では使わない、analysis/facevertex_20261130): カットの前に、根の LP の最適面の中で
+         // 端数の少ない頂点を選び直す ([`Self::face_vertex`])
++        self.root_vertex_diag('c');
+         if face_vertex_on('a') && !self.params.submip && self.snap.is_none() {
+             self.face_vertex('a');
+         }
+@@ -23499,6 +23585,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 super::cwm::reset(self.params.verbose);
+             }
+             self.lp_probe_diag("tree start");
++            self.root_vertex_diag('t');
+             // 診断 `ENOMOTO_MIP_RESTORE_DIAG`: 根のノードに付ける基底の基底列の数 (0 なら全スラック基底)
+             if env_str!("ENOMOTO_MIP_RESTORE_DIAG").is_some() && !self.params.submip {
+                 let b = self.lp.basis();
