@@ -173,6 +173,13 @@ unitcal_7・neos-848589・roi5alpha10n8 の 1bc だけで、どれも 1 走ず�
 **コードの片づけ (2026-12-27)**: 文字 `b`・`p`・`q`・`y` は src から消した (HEAD5 の指示。使っている計測がないことを FVQq・FMjE に確かめた)。残る文字は
 `f`・`c`・`m`・`n`・`t`・`g`。`b`〜`y` を使う札をもう一度走らせるには 0e7ff49856 をビルドする。
 
+**残りも消した (2026-12-27、HEAD5 の指示)**: P58 で 1.05 と悪化して閉じた (../p58div_FMjE/README.md) ので、`f`・`c`・`m`・`n`・`t`・`g` と本体
+(`ENOMOTO_MIP_SUBSTOP`、成分ごとの渡し直し `COMP_CTL`、`rr2_rate`) を src から消した。今の src では `ENOMOTO_MIP_SUBSTOP` を付けても何も変わらない。
+`1fcmtg` などをもう一度走らせるには、消す直前の a656b4872b をビルドする。
+
+既定の道筋の確かめ (a656b4872b と消した版、1T 種 1): check_default の 6 問は基準と一致。サブ MIP の多い 7 問 (air05 277、app1-1 477、neos-3046615-murg 62857、
+beasleyC3 2091、n5-3 864、neos-2978193-inde 1339、neos-933966 0 ノード) も、ノード数・解・下界が同じ。
+
 ## HEAD5 の問いへの答え (1T)
 
 - **得にならず手間だけ増えた**: k1mushroom・uccase12・net12・neos-848589。解も悪くなった・遅れた: supportcase7・roi5alpha10n8・seymour1・highschool1-aigio。
