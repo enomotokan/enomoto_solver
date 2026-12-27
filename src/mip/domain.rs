@@ -554,7 +554,7 @@ impl Domain {
         self.stack[pos.min(self.stack.len())..].iter().map(|c| (c.col, c.upper, c.new))
     }
 
-    /// 試作 `ENOMOTO_MIP_LCGCREEP` ([`super::lcg::lcg_creep`]) の守り。固定点まで伝播をくり返す所 (LCG の探索・空間の見積もり・プロービング・
+    /// `ENOMOTO_MIP_LCGCREEP` ([`super::lcg::lcg_creep`]) の守り。固定点まで伝播をくり返す所 (LCG の探索・空間の見積もり・プロービング・
     /// 節の簡単化・節の溜めと論理の制約の伝播・木のノード) で共通に使う: 1 回の伝播が手間の上限で打ち切られ (`cuts0` は前の [`work_cuts`])、記録の位置 `from` より後に動いた列が
     /// 1 つ以上あり、全部が今も片側の無限な整数列なら真。上限のない整数列どうしの押し上げは固定点に着かないので、呼ぶ側はくり返しをやめる
     pub fn creeping(&self, p: &MipProblem, from: usize, cuts0: u64, site: &str) -> bool {
@@ -564,6 +564,31 @@ impl Domain {
             && self.stack[from..].iter().all(|c| p.is_int[c.col] && !(self.lo[c.col].is_finite() && self.up[c.col].is_finite()));
         if r && env_str!("ENOMOTO_MIP_LOG").is_some() {
             eprintln!("MIP: LCGCREEP ({site}): only integer columns with an infinite side moved in a propagation cut by its work cap ({} changes)", self.stack.len());
+        }
+        r
+    }
+
+    /// 試作 `ENOMOTO_MIP_LCGCREEP` の `m` ([`super::lcg::lcg_creep`]): [`Self::creeping`] の「幅が無限」の代わりに、終わりまで続けたときの記録の
+    /// 大きさで決める。手間の上限で打ち切られ、`from` より後に動いた列が全部まだ固定されていない整数列で、どの列も固定までに要る記録
+    /// (この周の変更の数 × 残りの幅 ÷ この周に縮んだ幅) がメモリの上限 ([`crate::memguard::limit`]) を超えるなら真
+    pub fn creeping_mem(&self, p: &MipProblem, from: usize, cuts0: u64) -> bool {
+        if !super::lcg::lcg_creep_mem() || work_cuts() == cuts0 || self.stack.len() <= from {
+            return false;
+        }
+        let Some(lim) = crate::memguard::limit() else { return false };
+        let ch = &self.stack[from..];
+        if ch.iter().any(|c| !p.is_int[c.col] || self.lo[c.col] >= self.up[c.col]) {
+            return false;
+        }
+        // 列ごとの縮んだ幅 (変更 1 件ごとの動きの和)
+        let mut mv: std::collections::BTreeMap<usize, f64> = Default::default();
+        for c in ch {
+            *mv.entry(c.col).or_default() += (c.new - c.old).abs();
+        }
+        let rounds = mv.iter().map(|(&j, &m)| if m.is_finite() { (self.up[j] - self.lo[j]) / m } else { 0.0 }).fold(f64::INFINITY, f64::min);
+        let r = rounds * ch.len() as f64 * std::mem::size_of::<Change>() as f64 > lim as f64;
+        if r && env_str!("ENOMOTO_MIP_LOG").is_some() {
+            eprintln!("MIP: LCGCREEP (search, memory): {} integer columns need {rounds:.3e} more rounds of {} changes", mv.len(), ch.len());
         }
         r
     }
