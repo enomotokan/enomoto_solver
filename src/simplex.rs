@@ -2625,9 +2625,10 @@ fn solve_one_engine(std: &StdForm, opts: &crate::types::LpOptions) -> SimplexRes
             static POOL: std::sync::OnceLock<Option<rayon::ThreadPool>> = std::sync::OnceLock::new();
             if let Some(pool) = POOL.get_or_init(|| rayon::ThreadPoolBuilder::new().num_threads(1).build().ok()) {
                 let tr = lu::tiny_root();
+                let id = crate::solve_id::own();
                 return pool.install(|| {
                     let _tr = lu::TinyRoot::put(tr);
-                    solve_ipm_crossover_engine(std, opts)
+                    crate::solve_id::with(id, || solve_ipm_crossover_engine(std, opts))
                 });
             }
         }

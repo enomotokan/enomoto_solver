@@ -17,7 +17,7 @@
 //! 合同式と一緒に目的値の格子 (基点つき) を出す ([`analyze`]・[`cached_objective_lattice`]・[`objective_lattice`])。
 
 use super::problem::MipProblem;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// 動き方。`None` = 使わない (`ENOMOTO_MIP_HNFPRE=0`)。既定は `Full`。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -141,7 +141,7 @@ impl CongTable {
     }
 }
 
-static TABLES: Mutex<Vec<Arc<CongTable>>> = Mutex::new(Vec::new());
+static TABLES: crate::solve_id::Slots<Vec<Arc<CongTable>>> = crate::solve_id::Slots::new(Vec::new);
 
 /// 合同式の表を登録する (同じ指紋の古いものは置き換える。多くても 8 個まで持つ)。プロセスで 1 つ (別のスレッドのサブ MIP・再スタートも引く)
 /// なので、前の求解や並んで走るほかの求解の表も入っている。引く側 ([`table_for`]) が前提を照らす。
@@ -588,7 +588,7 @@ struct ObjLatEntry {
 }
 
 /// 目的の格子の登録。多くても 8 個まで持つ ([`TABLES`] と同じく求解をまたいで残るので、引く側が前提を照らす)
-static OBJ_LATS: Mutex<Vec<ObjLatEntry>> = Mutex::new(Vec::new());
+static OBJ_LATS: crate::solve_id::Slots<Vec<ObjLatEntry>> = crate::solve_id::Slots::new(Vec::new);
 
 fn cost_fingerprint(p: &MipProblem) -> u64 {
     use std::hash::{Hash, Hasher};
