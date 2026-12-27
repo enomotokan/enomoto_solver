@@ -32542,6 +32542,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             Some(u1) if fix_t => secs.min(u1 + b.hit_secs),
             _ => secs,
         };
+        // 試作 `k` (既定に含めない、analysis/diveint_20261226、HEAD5 の依頼): 1 回の LCG に配る秒を、前の 1 回の秒 × max(2, 直前の窓の
+        // LCG の効率 / 木の効率) までにする。直前の 1 回で何も進めなかったら前の倍まで。木が進まず LCG だけ進んだなら抑えない
+        // (neos5 1T 種 4: 0.01 秒の 1 回の小さな成果で取り分が 0.91 に跳ね、貯え 77.22 秒を一度に渡して木が 75 秒止まった)
+        let secs = if lcgbank_fix('k') && b.first_used.is_some() { secs.min(b.last_used * b.k_ratio.max(2.0)) } else { secs };
         if secs <= 0.0 {
             return false;
         }
@@ -32666,6 +32670,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if b.e_n > 0.0 && b.e_tt <= 0.0 {
                     b.e_rt += tree_secs;
                 }
+                // 試作 `k`: 直前の窓の LCG の効率 / 木の効率 (次の 1 回の秒の伸びの上限に使う)
+                b.k_ratio = if pl <= 0.0 {
+                    0.0
+                } else if pt <= 0.0 || tree_secs <= 0.0 {
+                    f64::INFINITY
+                } else {
+                    (pl / used.max(f64::MIN_POSITIVE)) / (pt / tree_secs)
+                };
                 b.e_pt += pt;
                 b.e_pl += pl;
                 // `v`: 腕ごとの窓の標本 (成果, 秒)
