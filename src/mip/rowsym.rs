@@ -109,7 +109,7 @@ pub(crate) fn clear() -> bool {
     HEUR.write().is_ok_and(|mut w| w.take().is_some())
 }
 
-fn heur_set(p: &MipProblem, gens: &[Vec<usize>]) {
+fn heur_set(p: &MipProblem, gens: Vec<Vec<usize>>) {
     let h = heur_build(p, gens, dom_cuts());
     for c in &HEUR_N {
         c.store(0, std::sync::atomic::Ordering::Relaxed);
@@ -125,25 +125,28 @@ fn heur_set(p: &MipProblem, gens: &[Vec<usize>]) {
 /// 試作 `ENOMOTO_MIP_FINALDROP` ([`super::finaldrop`]): 置換の表と控えた従属な等式を、列を詰めた問題 `q` の番号で作り直す。
 /// 置換は残す列に制限し、残す列と落とす列を入れ替えるものは捨てる
 pub(crate) fn renumber(q: &MipProblem, c: &super::finaldrop::Cols) {
-    let Some(h) = HEUR.read().ok().and_then(|h| h.clone()) else { return };
-    if h.n != c.map.len() {
+    if HEUR.read().map_or(true, |h| h.as_ref().is_none_or(|h| h.n != c.map.len())) {
         return;
     }
+    // 古い表は写しながら放す (置換 1 本が列の数の長さなので、両方を持つと neos-827175 で 60 MB 増える)
+    let Some(h) = HEUR.write().ok().and_then(|mut w| w.take()) else { return };
     let row = |r: &DepRow| -> DepRow {
         let (v, k) = c.row(&r.0);
         (v, r.1 - k, r.2 - k)
     };
     let dep: Vec<(Vec<DepRow>, Vec<DepRow>)> = DEP_ROWS.read().map(|d| d.iter().map(|(a, b)| (a.iter().map(row).collect(), b.iter().map(row).collect())).collect()).unwrap_or_default();
+    let base = h.base.as_ref().map(|b| super::squeeze_fixed(b, 0.0, c.keep, c.map, c.base));
+    let perms = std::sync::Arc::try_unwrap(h).map_or_else(|h| h.perms.clone(), |h| h.perms);
     // 対合でない置換は逆元を続けて持つ ([`heur_build`]) ので、逆元は飛ばして渡す
     let mut gens: Vec<Vec<usize>> = Vec::new();
-    let mut i = 0;
-    while i < h.perms.len() {
-        let (g, moved) = &h.perms[i];
-        i += if moved.iter().all(|&j| g[g[j]] == j) { 1 } else { 2 };
-        gens.extend(c.perm(g));
+    let mut it = perms.into_iter();
+    while let Some((g, moved)) = it.next() {
+        if !moved.iter().all(|&j| g[g[j]] == j) {
+            it.next();
+        }
+        gens.extend(c.perm(&g));
     }
-    let base = h.base.as_ref().map(|b| super::squeeze_fixed(b, 0.0, c.keep, c.map, c.base));
-    let new = heur_build(base.as_ref().unwrap_or(q), &gens, dom_cuts());
+    let new = heur_build(base.as_ref().unwrap_or(q), gens, dom_cuts());
     if let Ok(mut w) = HEUR.write() {
         *w = new.map(std::sync::Arc::new);
     }
@@ -153,7 +156,11 @@ pub(crate) fn renumber(q: &MipProblem, c: &super::finaldrop::Cols) {
 }
 
 /// [`Heur`] を作る (`dom`: `g` の確かめもする)。生成元がなければ `None`
-fn heur_build(p: &MipProblem, gens: &[Vec<usize>], dom: bool) -> Option<Heur> {
+fn heur_build(p: &MipProblem, gens: Vec<Vec<usize>>, dom: bool) -> Option<Heur> {
+    if gens.is_empty() {
+        return None;
+    }
+    let orbs = orbitopes(p, &gens);
     let mut perms = Vec::new();
     for g in gens {
         let mut inv = vec![0; g.len()];
@@ -162,15 +169,16 @@ fn heur_build(p: &MipProblem, gens: &[Vec<usize>], dom: bool) -> Option<Heur> {
         }
         let moved: Vec<usize> = (0..g.len()).filter(|&j| g[j] != j).collect();
         let invol = moved.iter().all(|&j| g[g[j]] == j);
-        perms.push((g.clone(), moved.clone()));
-        if !invol {
+        if invol {
+            perms.push((g, moved));
+        } else {
+            perms.push((g, moved.clone()));
             perms.push((inv, moved));
         }
     }
-    let orbs = if gens.is_empty() { Vec::new() } else { orbitopes(p, gens) };
     let atts: Vec<Option<Vec<Vec<usize>>>> = orbs.iter().map(|o| if block_exact() { attachments(p.n, o) } else { None }).collect();
     // `g`: カットは誤れば最適解を切るので、使う置換を全部ここで確かめ直す (生成元は検出で確かめ済みだが、塊の並べ替えは隣の入れ替えを確かめる)
-    let (base, perm_ok, orb_ok) = if dom && !gens.is_empty() {
+    let (base, perm_ok, orb_ok) = if dom {
         let perm_ok: Vec<bool> = perms.iter().map(|(g, _)| perm_keeps_rows(p, g)).collect();
         let orb_ok: Vec<bool> = orbs
             .iter()
@@ -195,7 +203,7 @@ fn heur_build(p: &MipProblem, gens: &[Vec<usize>], dom: bool) -> Option<Heur> {
     } else {
         (None, Vec::new(), Vec::new())
     };
-    (!gens.is_empty()).then_some(Heur { n: p.n, perms, orbs, atts, base, perm_ok, orb_ok })
+    Some(Heur { n: p.n, perms, orbs, atts, base, perm_ok, orb_ok })
 }
 
 /// `h`: 解 `x` (問題 `p` の空間。列の数が G_row を検出した木の問題と同じときだけ) に G_row の入れ替えを施し、目的が良くなれば
@@ -775,11 +783,13 @@ pub(crate) fn front(p: &MipProblem, time_cap: f64, caps: (u64, u64)) {
 /// 前処理の後の検出の後 (主の求解の最初だけ): 木の問題 `p` の G_row を検出し、検出した G (`gens`) と並べて出す
 pub(crate) fn post(p: &MipProblem, gens: &[Vec<usize>], time_cap: f64, caps: (u64, u64), verbose: bool) {
     let t = std::time::Instant::now();
-    let r = detect(p, time_cap, caps, true);
+    let mut r = detect(p, time_cap, caps, true);
     if heur() || tree_diag() || dom_cuts() {
-        heur_set(p, &r);
+        let k = r.len();
+        // 生成元は列の数の長さの表なので、診断で後に読むときだけ写す
+        heur_set(p, if diag() { r.clone() } else { std::mem::take(&mut r) });
         if verbose {
-            eprintln!("MIP: ROWSYMH G_row for the heuristic: {} generators ({:.3}s)", r.len(), t.elapsed().as_secs_f64());
+            eprintln!("MIP: ROWSYMH G_row for the heuristic: {k} generators ({:.3}s)", t.elapsed().as_secs_f64());
         }
     }
     if !diag() {
@@ -1306,7 +1316,7 @@ mod tests {
             MipProblem::from_rows(vec![0.0; 4], cu, vec![1.0, 2.0, 1.0, 3.0], 0.0, 1.0, vec![true; 4], r, l, u)
         };
         let b = mk(&[0, 1, 2, 3, 4], vec![1.0; 4], None);
-        let h = heur_build(&b, &[vec![1, 0, 3, 2]], true).expect("generator");
+        let h = heur_build(&b, vec![vec![1, 0, 3, 2]], true).expect("generator");
         let eqs = vec![(rows[0].clone(), 1.0, 1.0), (rows[1].clone(), 1.0, 1.0)];
         let dep = vec![(vec![(rows[2].clone(), 2.0, 2.0)], eqs.clone())];
         // x3 = 0 なら行 4 (x1 + x3 <= 1) は境界で成り立つ
@@ -1358,7 +1368,7 @@ mod tests {
         let cost: Vec<f64> = (0..8).map(|j| (j % 4) as f64 + 1.0).collect();
         let p = MipProblem::from_rows(vec![0.0; 8], vec![1.0; 8], cost, 0.0, 1.0, vec![true; 8], rows, lo, up);
         let sw = |a: usize, b: usize| -> Vec<usize> { (0..8).map(|j| if j % 4 == a { j - a + b } else if j % 4 == b { j - b + a } else { j }).collect() };
-        heur_set(&p, &[sw(0, 1), sw(1, 2), sw(2, 3)]);
+        heur_set(&p, vec![sw(0, 1), sw(1, 2), sw(2, 3)]);
         let mut x = vec![0.0; 8];
         x[3] = 1.0;
         x[6] = 1.0;
@@ -1369,7 +1379,7 @@ mod tests {
         assert!(improve_point(&p, &y).is_none());
         // 列の数が違う問題には当てない
         assert!(improve_point(&p, &x[..7]).is_none());
-        heur_set(&p, &[]);
+        heur_set(&p, vec![]);
         assert!(improve_point(&p, &x).is_none());
     }
 
@@ -1452,7 +1462,7 @@ mod tests {
         let cost: Vec<f64> = (0..8).map(|j| (j % 4) as f64 + 1.0).collect();
         let p = MipProblem::from_rows(vec![0.0; 8], vec![1.0; 8], cost, 0.0, 1.0, vec![true; 8], rows.clone(), lo.clone(), up.clone());
         let sw = |a: usize, b: usize| -> Vec<usize> { (0..8).map(|j| if j % 4 == a { j - a + b } else if j % 4 == b { j - b + a } else { j }).collect() };
-        let h = heur_build(&p, &[sw(0, 1), sw(1, 2), sw(2, 3)], true).expect("group");
+        let h = heur_build(&p, vec![sw(0, 1), sw(1, 2), sw(2, 3)], true).expect("group");
         assert!(h.perm_ok.iter().all(|&o| o));
         assert!(base_ok_in(&h, &p));
         let mut x = vec![0.0; 8];
