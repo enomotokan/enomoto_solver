@@ -12,7 +12,8 @@
 //!
 //! 値は `1` (= `gcl`) か、`g`・`c`・`l` の組み合わせ。候補の数 (`ENOMOTO_T_CMIRDELTA_K`、既定 8)・使う列の数 (`ENOMOTO_T_CMIRDELTA_N`、既定 8)・
 //! `q` の上限 (`ENOMOTO_T_CMIRDELTA_QMAX`、既定 64)・LLL の入れ替えの回数 (列の数の 20 倍) に上限がある。
-//! 全体の手間は、成果 (勝った割合) と求解の手間で決まる枠 ([`over_budget`]) まで。
+//! 全体は、時間 (`ENOMOTO_T_CMIRDELTA_SECS`、既定 20 秒、求解ごと) までで、`ENOMOTO_MIP_DET1T` の `Q` の 1 スレッドでは、成果 (勝った割合) と
+//! 求解の手間で決まる枠まで ([`over_budget`])。
 //!
 //! 診断: 新しい δ が既存の候補より効き目が大きかった回数、その δ で作ったカットが候補になった数・根で選ばれた数を数え、
 //! 根のカットのループの終わりに `SEP cmirdelta ...` の 1 行を出す (`ENOMOTO_MIP_LOG` のとき)。
@@ -68,6 +69,8 @@ static TIME_NS: AtomicU64 = AtomicU64::new(0);
 /// この求解で使った手間と成果 (続けるかの判定 [`over_budget`] に使う)。求解ごとに分ける (analysis/crosssolve_20261227)
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Spent {
+    /// 使った時間 (ナノ秒)
+    ns: u64,
     /// 触った数
     touched: u64,
     /// 新しい δ を作って比べた回数
@@ -83,14 +86,18 @@ pub(crate) fn spent() -> Spent {
 }
 
 pub(crate) fn set_spent(v: Spent) {
-    SPENT.update(|_| v);
+    // 時間で判定する形では、前と同じく影の分も数えたままにする
+    if super::solver::det1t_rcrow() {
+        SPENT.update(|_| v);
+    }
 }
 
 fn spend(t0: std::time::Instant, touched: usize, made: bool) {
-    TIME_NS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    let ns = t0.elapsed().as_nanos() as u64;
+    TIME_NS.fetch_add(ns, Ordering::Relaxed);
     SPENT.update(|v| {
         let v = v.unwrap_or_default();
-        Spent { touched: v.touched + touched as u64, tried: v.tried + u64::from(made), ..v }
+        Spent { ns: v.ns + ns, touched: v.touched + touched as u64, tried: v.tried + u64::from(made), ..v }
     });
 }
 
@@ -102,11 +109,14 @@ fn lll_work(n: usize) -> usize {
     n * (n + 1) * (n + 1)
 }
 
-/// 新しい δ を作るのをやめるか: 使った手間が、求解の手間 × (勝った回数 + 1) / (作って比べた回数 + 1) を超えている間。
-/// 勝たないほど枠が狭まり、勝つか求解の手間が進めばまた作る。1 スレッドでは手間の時計なので道筋は時刻に依らない
-/// (前はプロセスの累計の 20 秒 (壁時計) で止めていた)
+/// 新しい δ を作るのをやめるか。既定では、この求解で使った時間が `ENOMOTO_T_CMIRDELTA_SECS` (壁時計) を超えたら以後は作らない。
+/// `ENOMOTO_MIP_DET1T` の `Q` の 1 スレッドでは、使った手間が、求解の手間 × (勝った回数 + 1) / (作って比べた回数 + 1) を超えている間。
+/// 勝たないほど枠が狭まり、勝つか求解の手間が進めばまた作る。手間の時計なので道筋は時刻に依らない
 fn over_budget() -> bool {
     let v = spent();
+    if !super::solver::det1t_rcrow() {
+        return v.ns as f64 > tunable!("ENOMOTO_T_CMIRDELTA_SECS", 20.0, f64) * 1e9;
+    }
     let Some(el) = super::solver::rr2_now() else { return false };
     v.touched as f64 * crate::ticks::weights()[crate::ticks::SEP] * 1e-9 > el * (v.wins + 1) as f64 / (v.tried + 1) as f64
 }

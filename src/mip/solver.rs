@@ -11596,7 +11596,9 @@ pub(super) fn det1t_fj() -> bool {
 }
 
 /// `ENOMOTO_MIP_DET1T` の `Q` (試作、既定で切。analysis/crosssolve_20261227): 1 スレッドで、LCG に渡す被約費用の行の取り分
-/// ([`Solver::rcrow_push`]) を、壁時計の秒でなく手間の秒で数える。壁時計だと、台の混みで渡す行の数が変わり道筋が分かれる (graph20-20-1rand)
+/// ([`Solver::rcrow_push`]) を、壁時計の秒でなく手間の秒で数える。壁時計だと、台の混みで渡す行の数が変わり道筋が分かれる (graph20-20-1rand)。
+/// ほかに 1 スレッドに残っていた壁時計の判断の 2 か所も手間にする: cMIR の δ の全体の上限 ([`super::cmirdelta`]) と、非有界の根の後の
+/// 実行可能性の問題の壁時計の番人 ([`Solver::resolve_unbounded_root`]。手間の上限だけを残す)
 pub(super) fn det1t_rcrow() -> bool {
     det1t('Q') && rr2_det()
 }
@@ -49646,7 +49648,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // ([`crate::ticks::lcg_count`]) も合計に入れる (入れないと手間が実時間の 1/5 以下で、手間では止まらない)
         let _unb_extra = (capped && rr2_det()).then(|| crate::ticks::lcg_extra_guard(true));
         let _unb_budget = _unb_extra.is_some().then(|| crate::ticks::budget_guard(unb_secs * 1e9));
-        let (remaining, wall_end) = if _unb_budget.is_some() {
+        let (remaining, wall_end) = if _unb_budget.is_some() && det1t_rcrow() {
+            // 壁時計は利用者の制限時間だけ
+            (remaining, self.params.wall_end)
+        } else if _unb_budget.is_some() {
             (unb_secs, Some(self.deadline_in(unb_secs)))
         } else {
             (if capped { remaining.min(unb_secs) } else { remaining }, self.params.wall_end)
