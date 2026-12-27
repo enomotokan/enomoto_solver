@@ -5,7 +5,8 @@
 # 各本の始めに thrcheck.py で 2 問だけ回し、Model.solve に渡ったスレッド数を印字する (THREADS-SEEN {スレッド数: 回数})。
 set -u
 cd "$(dirname "$0")/../.."
-for k in $(env | grep -o '^ENOMOTO_[A-Z0-9_]*'); do unset $k; done
+for k in $(env | grep -o "^ENOMOTO_[A-Z0-9_]*"); do unset $k; done
+[ -n "${FZENV:-}" ] && export "$FZENV"  # 試す札 1 つ (例 FZENV=ENOMOTO_T_MIP_CHK_DL=2)
 export ENOMOTO_MIP_THREADS=${1:?スレッド数}
 
 L=analysis/waste2_20261226/fuzz_logs/${FZTAG:-}t$ENOMOTO_MIP_THREADS; mkdir -p $L
