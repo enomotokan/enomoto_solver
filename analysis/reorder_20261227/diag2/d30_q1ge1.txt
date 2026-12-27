@@ -1,0 +1,23 @@
+MIP: DIAG_PREBOUNDS: tightened 2 lower and 0 upper bounds from pb_q1_ge1.txt
+MIP: root LP 1.5100000000e2 (1936 iters, 0.64s)
+ROOTCOL col 9190 x 1.000000 lo 1 up 40 redcost 1.000000e2 cost 100
+ROOTCOL col 16949 x 1.000000 lo 1 up 30 redcost 5.100000e1 cost 51
+MIP: TIMEDEP c: probe work 1.178 of budget 5.0 (root LP 1936 iters)
+MIP: cut round 0: 131 cuts (of 1019, sep 0.37s, LP 819 iters), LP rows 584 (cut rows mean nnz 107), obj 1.5100000000e2 (2.25s)
+MIP: cut round 1: 50 cuts did not move the objective; up to 100 cuts per round from now
+MIP: cut round 1: 161 cuts (of 679, sep 0.15s, LP 1075 iters), LP rows 723 (cut rows mean nnz 77), obj 1.5100000000e2 (2.74s)
+MIP: cut round 2: 105 cuts (of 442, sep 0.16s, LP 1076 iters), LP rows 796 (cut rows mean nnz 36), obj 1.5100000000e2 (3.24s)
+MIP: cut round 3: 86 cuts (of 306, sep 0.15s, LP 763 iters), LP rows 848 (cut rows mean nnz 35), obj 1.5100000000e2 (3.56s)
+MIP: cut round 4: 71 cuts (of 223, sep 0.14s, LP 632 iters), LP rows 887 (cut rows mean nnz 46), obj 1.5100000000e2 (3.85s)
+MIP: cut round 5: 57 cuts (of 171, sep 0.16s, LP 943 iters), LP rows 912 (cut rows mean nnz 36), obj 1.5100000000e2 (4.31s)
+MIP: cut round 6: 53 cuts (of 157, sep 0.19s, LP 671 iters), LP rows 939 (cut rows mean nnz 62), obj 1.5100000000e2 (4.66s)
+MIP: cut round 7: 39 cuts (of 103, sep 0.21s, LP 791 iters), LP rows 955 (cut rows mean nnz 69), obj 1.5100000000e2 (5.18s)
+MIP: cut round 8: 36 cuts (of 87, sep 0.20s, LP 624 iters), LP rows 970 (cut rows mean nnz 68), obj 1.5100000000e2 (5.69s)
+MIP: cut round 9: 36 cuts (of 89, sep 0.21s, LP 637 iters), LP rows 978 (cut rows mean nnz 77), obj 1.5100000000e2 (6.07s)
+MIP: cut round 10: 40 cuts (of 107, sep 0.19s, LP 632 iters), LP rows 984 (cut rows mean nnz 61), obj 1.5100000000e2 (6.42s)
+MIP: cut round 11: 29 cuts (of 113, sep 0.50s, LP 731 iters), LP rows 981 (cut rows mean nnz 50), obj 1.5100000000e2 (7.10s)
+MIP: cut loop done: 844 cuts added, 499 in LP, pool 1601 cuts (184736 nonzeros), obj 1.5100000000e2 -> 1.5100000000e2
+MIP: ROOTCAP h: root heuristics budget 10.39s, 4.16s each (root LP 0.49s in ticks, weight 0.289, remaining 48.71s, 7.12s)
+MIP: ROOTLPP: probed 1 columns (1 LPs), fixed by the probing 0; integer columns fixed globally 0 (fractional in the root LP 0); root bound 1.5100000000e2 -> 1.5100000000e2; pseudocost observations (0, 0) -> (0, 0); 0.101s (restarts 0)
+MIP: restart check: newly fixed 1, integer columns 18380, free at the root 4500, threshold 183.8, root LP 0.36s
+MIP: ROOTRESTART2 tree work: 15.29s (no root progress, elapsed; root LP 1.510000e2, root bound 1.510000e2, incumbent 3.530000e2, cut loop 5.97s, left 44.71s)

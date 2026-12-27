@@ -1,0 +1,307 @@
+diff --git a/src/mip/cuttie.rs b/src/mip/cuttie.rs
+new file mode 100644
+index 0000000000..28db11eef5
+--- /dev/null
++++ b/src/mip/cuttie.rs
+@@ -0,0 +1,236 @@
++//! 試作 `ENOMOTO_MIP_CUTTIE` (既定は切、analysis/cuttie_20261227、HEAD5 の依頼): カットの選びで点数が同じ候補の間だけ、
++//! 作られた順 (= 行・列の番号の順) の代わりに中身で順を付ける。mc11 の根の 0 回目は候補 1978 本の 82% がほかの候補とちょうど同じ点で、
++//! 上位 200 本は全部同点なので、並べ替えただけで選ぶ 50 本が変わっていた (analysis/reorder_20261227)。
++//! `a` = 目的との平行さ |c·a| / (|c| |a|) の大きい順、`b` = 覆っている整数列の LP の小数の度合い min(f, 1−f) の和の大きい順、
++//! `c` = a の同点を b で。残った同点は番号の順のまま。点数の違う候補の順は変えない。
++//! 同じとみなす幅は、それぞれの値の計算の丸めの誤差の見積もりだけ (固定の幅は置かない)。
++//! 外側の求解の根のカットの選び (選び方の比べを含む) だけで働く。同点の組がなければ順も手間の時計も変わらない。
++//! 診断 `ENOMOTO_MIP_DIAG_CUTTIE` (`stop` なら最初の根のループの終わりで止める): 選びごとに、上位の同点の割合と、a・b・c で崩した後に残る同点の割合を出す。
++
++use super::Candidate;
++use std::cell::RefCell;
++
++const U: f64 = f64::EPSILON / 2.0;
++
++struct Ctx {
++    /// 0 = 崩さない (診断だけ)、1 = a、2 = b、3 = c
++    mode: u8,
++    x: Vec<f64>,
++    max_cuts: usize,
++}
++
++thread_local! {
++    static CTX: RefCell<Option<Ctx>> = const { RefCell::new(None) };
++}
++
++fn mode() -> u8 {
++    match env_str!("ENOMOTO_MIP_CUTTIE") {
++        Some("a") => 1,
++        Some("b") => 2,
++        Some("c") => 3,
++        _ => 0,
++    }
++}
++
++fn diag() -> bool {
++    env_str!("ENOMOTO_MIP_DIAG_CUTTIE").is_some()
++}
++
++pub(super) fn stop() -> bool {
++    env_str!("ENOMOTO_MIP_DIAG_CUTTIE") == Some("stop")
++}
++
++/// 選びの間だけ LP の解を渡しておく (選びの式は `x` を受け取らないものもあるので)。落とすと切れる
++pub(super) struct Guard;
++
++impl Drop for Guard {
++    fn drop(&mut self) {
++        CTX.with(|c| *c.borrow_mut() = None);
++    }
++}
++
++pub(super) fn enter(outer: bool, x: &[f64], max_cuts: usize) -> Option<Guard> {
++    let m = mode();
++    if !outer || (m == 0 && !diag()) {
++        return None;
++    }
++    CTX.with(|c| *c.borrow_mut() = Some(Ctx { mode: m, x: x.to_vec(), max_cuts }));
++    Some(Guard)
++}
++
++/// (値, 丸めの誤差の見積もり)
++type Val = (f64, f64);
++
++/// 目的との平行さ
++fn objpar(c: &Candidate, cost: &[f64], cnorm: f64) -> Val {
++    let nc = c.coefs.iter().map(|(_, v)| v * v).sum::<f64>().sqrt();
++    if !(cnorm > 0.0 && nc > 0.0) {
++        return (0.0, 0.0);
++    }
++    let (mut s, mut m) = (0.0, 0.0);
++    for (j, v) in c.coefs.iter() {
++        s += v * cost[j];
++        m += (v * cost[j]).abs();
++    }
++    (s.abs() / (cnorm * nc), (c.coefs.len() + 4) as f64 * U * m / (cnorm * nc))
++}
++
++/// 覆っている整数列の小数の度合いの和
++fn frac(c: &Candidate, x: &[f64], is_int: &[bool]) -> Val {
++    let (mut s, mut m) = (0.0, 0.0);
++    for (j, _) in c.coefs.iter() {
++        if is_int[j] {
++            let f = x[j] - x[j].floor();
++            s += f.min(1.0 - f);
++            m += x[j].abs().max(1.0);
++        }
++    }
++    (s, (c.coefs.len() + 2) as f64 * U * m)
++}
++
++/// 点数の丸めの誤差の見積もり: 違反 = Σ a x − b の打ち消しは Σ|a x| + |b| の大きさで残る
++fn score_err(c: &Candidate, x: &[f64], score: f64, highs: bool, active: impl Fn(usize, f64) -> bool) -> f64 {
++    let mut m = c.rhs.abs();
++    let (mut n2, mut k) = (0.0, 0usize);
++    for (j, v) in c.coefs.iter() {
++        m += (v * x[j]).abs();
++        if !highs || active(j, v) {
++            n2 += v * v;
++            k += 1;
++        }
++    }
++    let d = if highs { k as f64 * f64::sqrt(n2) } else { f64::sqrt(n2) };
++    if d > 0.0 { (c.coefs.len() + 4) as f64 * U * (m / d + score.abs()) } else { 0.0 }
++}
++
++/// 値の大きい順に並んだ `v` を、先頭との差が誤差の和に収まる間を 1 つの組として区切る (先頭と比べるので、つながって広がらない)
++fn groups(v: &[Val]) -> Vec<(usize, usize)> {
++    let mut out = Vec::new();
++    let mut s = 0;
++    for k in 1..=v.len() {
++        if k == v.len() || v[s].0 - v[k].0 > v[s].1 + v[k].1 {
++            out.push((s, k));
++            s = k;
++        }
++    }
++    out
++}
++
++/// `ix` (候補の番号、昇順) を `keys` の順に崩す。残った同点は番号の順。残った組の大きさを `left` に積む
++fn refine(ix: &mut [usize], keys: &[&dyn Fn(usize) -> Val], left: &mut Vec<usize>) {
++    let Some((key, rest)) = keys.split_first() else {
++        ix.sort_unstable();
++        left.push(ix.len());
++        return;
++    };
++    let mut kv: Vec<(Val, usize)> = ix.iter().map(|&i| (key(i), i)).collect();
++    kv.sort_by(|a, b| b.0.0.total_cmp(&a.0.0).then(a.1.cmp(&b.1)));
++    for (k, e) in kv.iter().enumerate() {
++        ix[k] = e.1;
++    }
++    let vals: Vec<Val> = kv.iter().map(|e| e.0).collect();
++    for (s, t) in groups(&vals) {
++        if t - s > 1 {
++            refine(&mut ix[s..t], rest, left);
++        } else {
++            left.push(1);
++        }
++    }
++}
++
++/// 点数の大きい順に並んだ候補 `v` の同点の組を崩す。`get` は (点数, 候補)、`highs` は HiGHS の採点か (`active` は効いている非零か)
++pub(super) fn reorder<T>(v: &mut Vec<T>, get: impl Fn(&T) -> (f64, &Candidate), cost: &[f64], is_int: &[bool], highs: bool, active: impl Fn(usize, f64) -> bool) {
++    CTX.with(|ctx| {
++        let ctx = ctx.borrow();
++        let Some(ctx) = ctx.as_ref() else { return };
++        if v.len() < 2 {
++            return;
++        }
++        let x = &ctx.x;
++        let sc: Vec<Val> = v.iter().map(|e| { let (s, c) = get(e); (s, score_err(c, x, s, highs, &active)) }).collect();
++        let gr = groups(&sc);
++        let cnorm = cost.iter().map(|c| c * c).sum::<f64>().sqrt();
++        let ka = |i: usize| objpar(get(&v[i]).1, cost, cnorm);
++        let kb = |i: usize| frac(get(&v[i]).1, x, is_int);
++        let keys = |m: u8| -> Vec<&dyn Fn(usize) -> Val> {
++            match m {
++                1 => vec![&ka],
++                2 => vec![&kb],
++                3 => vec![&ka, &kb],
++                _ => vec![],
++            }
++        };
++        if diag() {
++            // 上位 = 本数の上限の 4 倍まで (analysis/reorder_20261227 と同じ取り方)。cut = 上限の本数の境目をまたぐ組の大きさ
++            let top = v.len().min(4 * ctx.max_cuts.max(1));
++            let part = |g: &[usize]| {
++                let (mut at, mut tied, mut cut) = (0, 0, 1);
++                for &n in g {
++                    if n > 1 {
++                        tied += (at + n).min(top).saturating_sub(at.min(top));
++                    }
++                    if at < ctx.max_cuts && at + n > ctx.max_cuts {
++                        cut = n;
++                    }
++                    at += n;
++                }
++                (tied as f64 / top as f64, cut)
++            };
++            let exact = (0..top).filter(|&k| (k > 0 && sc[k - 1].0 == sc[k].0) || (k + 1 < sc.len() && sc[k].0 == sc[k + 1].0)).count() as f64 / top as f64;
++            let base: Vec<usize> = gr.iter().map(|g| g.1 - g.0).collect();
++            let mut s = format!("CUTTIEDIAG {} cands {} max {} top {top} exact {exact:.3} tied {:.3}/{}", if highs { "highs" } else { "hybrid" }, v.len(), ctx.max_cuts, part(&base).0, part(&base).1);
++            for (nm, m) in [("a", 1), ("b", 2), ("c", 3)] {
++                let mut left = Vec::new();
++                for &(a, b) in &gr {
++                    let mut ix: Vec<usize> = (a..b).collect();
++                    if b - a > 1 { refine(&mut ix, &keys(m), &mut left) } else { left.push(1) }
++                }
++                let p = part(&left);
++                s += &format!(" {nm} {:.3}/{}", p.0, p.1);
++            }
++            eprintln!("{s}");
++        }
++        if ctx.mode == 0 || gr.len() == v.len() {
++            return;
++        }
++        let mut order: Vec<usize> = (0..v.len()).collect();
++        let ks = keys(ctx.mode);
++        for &(a, b) in gr.iter().filter(|g| g.1 - g.0 > 1) {
++            // 幅の中で点数が違う候補も番号 (作られた順でなく点数の順の位置) を基に並べ直す
++            crate::ticks::add(crate::ticks::LUM, (a..b).map(|i| 3 * ks.len() * get(&v[i]).1.coefs.len()).sum::<usize>() as u64);
++            refine(&mut order[a..b], &ks, &mut Vec::new());
++        }
++        drop(ks);
++        let mut slot: Vec<Option<T>> = std::mem::take(v).into_iter().map(Some).collect();
++        v.extend(order.into_iter().map(|i| slot[i].take().unwrap()));
++    });
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn groups_do_not_chain() {
++        let e = 1e-3;
++        // 隣どうしは幅の中でも、先頭から離れたら区切る
++        let v: Vec<Val> = (0..5).map(|k| (1.0 - 1.5e-3 * k as f64, e)).collect();
++        assert_eq!(groups(&v), vec![(0, 2), (2, 4), (4, 5)]);
++        assert_eq!(groups(&[(1.0, 0.0), (1.0, 0.0), (0.5, 0.0)]), vec![(0, 2), (2, 3)]);
++    }
++
++    #[test]
++    fn ties_are_broken_by_the_keys_and_then_by_position() {
++        let a = [1.0, 2.0, 2.0, 1.0, 2.0];
++        let b = [0.0, 1.0, 3.0, 5.0, 1.0];
++        let (ka, kb) = (|i: usize| (a[i], 0.0), |i: usize| (b[i], 0.0));
++        let mut ix = vec![0, 1, 2, 3, 4];
++        let mut left = Vec::new();
++        refine(&mut ix, &[&ka], &mut left);
++        assert_eq!((ix, left), (vec![1, 2, 4, 0, 3], vec![3, 2]));
++        let mut ix = vec![0, 1, 2, 3, 4];
++        let mut left = Vec::new();
++        refine(&mut ix, &[&ka, &kb], &mut left);
++        assert_eq!((ix, left), (vec![2, 1, 4, 3, 0], vec![1, 2, 1, 1]));
++    }
++}
+diff --git a/src/mip/separation.rs b/src/mip/separation.rs
+index 60c58261a7..2c2ad18371 100644
+--- a/src/mip/separation.rs
++++ b/src/mip/separation.rs
+@@ -5,6 +5,9 @@
+ //! 除いて LP に加えて解き直す。目的値がほとんど動かなくなったら止める。最後に効いていない (論理変数が
+ //! 基底にある) カット行を LP から外す。カットは大域的な境界から作るので、木全体で有効。
+ 
++#[path = "cuttie.rs"]
++mod cuttie;
++
+ use super::cuts::{cmir, extended_cover, generate_cuts, lifted_cover, lifted_flow_cover, CutVars, RawCut, VarBounds};
+ use super::problem::MipProblem;
+ use super::domain::FEASTOL;
+@@ -1905,6 +1908,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             return Vec::new();
+         }
+         sc.sort_by(|a, b| b.0.total_cmp(&a.0));
++        // 試作 `ENOMOTO_MIP_CUTTIE` ([`cuttie`]): 点数が同じ候補の間だけ、番号の順の代わりに中身で順を付ける
++        cuttie::reorder(&mut sc, |e| (e.0, &e.1), &self.p.cost, &self.p.is_int, true, |j, a| if a > 0.0 { x[j] > self.dom.global_lo[j] + tol } else { x[j] < self.dom.global_up[j] - tol });
+         self.sep.cutsel_best = self.sep.cutsel_best.max(sc[0].0);
+         let min_score = self.sep.cutsel_factor * self.sep.cutsel_best;
+         let mut keep = sc.partition_point(|s| s.0 >= min_score);
+@@ -3090,11 +3095,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             let t: Vec<String> = top.iter().take(8).map(|c| format!("{} nnz {} eff {:.3e}", nm(c.src), c.coefs.len(), c.efficacy)).collect();
+             eprintln!("MIP: CUTSEL_PROBE_DIAG: pool {pool} round {r}: candidates {} by source {:?}, forced {}; top by efficacy [{}]", cands.len(), cnt, forced_r.len(), t.join("; "));
+         }
++        let tie = cuttie::enter(!self.params.submip, &x, nmax);
+         let chosen = if pool && alt_has('S') {
+             self.select_cuts_highs(cands, nmax, &x, tunable!("ENOMOTO_T_CUTSEL_HIGHS_MAXPAR", 0.5, f64))
+         } else {
+             select_cuts(cands, nmax, p)
+         };
++        drop(tie);
+         self.sep.tls.probe_clique_rows += chosen.iter().chain(forced_r.iter()).filter(|c| c.src & !sepprof::SRC_FACE == sepprof::SRC_CLIQUE).count();
+         // 診断 `ENOMOTO_MIP_DEBUG_CUTSEL_PROBE` (analysis/lpstrong_20261218 の 10 節): 比べの各ラウンドで選んだカットの出どころ・非零・効き
+         if env_str!("ENOMOTO_MIP_DEBUG_CUTSEL_PROBE").is_some() {
+@@ -5521,6 +5528,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             CUTSEL_DENS_SCALE.with(|v| v.set(dens_k));
+             // 選びの式 (数え `ENOMOTO_MIP_DYNCOUNT` の影が同じ式を値を変えて回し直すので、閉じた形にしてある)
+             let sel = |me: &mut Self, cands: Vec<Candidate>, max_cuts: usize| -> Vec<Candidate> {
++                let _tie = cuttie::enter(!me.params.submip, &x, max_cuts);
+                 if phase2 {
+                 let maxpar = tunable!("ENOMOTO_T_MIP_CUT_PHASE2_MAXPAR", crate::noconst_pre::or(crate::noconst_pre::Np::Ph2Par, 1.0001, 0.3), f64);
+                 me.select_cuts_highs(cands, max_cuts, &x, maxpar)
+@@ -7480,6 +7488,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         if viagg && st == LpStatus::Optimal && job.is_none() {
+             self.viagg_diag("end");
+         }
++        // 診断 `ENOMOTO_MIP_DIAG_CUTTIE=stop` ([`cuttie`]): 外側の最初の根のカットのループの終わりの下界を出して終える
++        if cuttie::stop() && !self.params.submip && self.params.restarts == 0 && self.snap.is_none() && self.sep.cut_cont.is_none() && job.is_none() {
++            eprintln!("CUTTIEEND {st:?} {:.12e}", self.lp.objective() + p.offset);
++            std::process::exit(0);
++        }
+         if !self.params.submip && st == LpStatus::Optimal && job.is_none() {
+             super::record_root_bound(self.lp.objective() + p.offset);
+         }
+@@ -14456,6 +14469,7 @@ fn select_cuts_hybrid_anchor(cands: Vec<Candidate>, max_cuts: usize, p: &MipProb
+         })
+         .collect();
+     scored.sort_by(|a, b| b.0.total_cmp(&a.0));
++    cuttie::reorder(&mut scored, |e| (e.0, &e.2), &p.cost, &p.is_int, false, |_, _| true);
+     let Some(best_score) = scored.first().map(|s| s.0) else { return Vec::new() };
+     let best_score = anchor.map_or(best_score, |a| a.min(best_score));
+     if env_str!("ENOMOTO_MIP_DEBUG_CUTSEL").is_some() {
