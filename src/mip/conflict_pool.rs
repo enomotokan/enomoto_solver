@@ -637,6 +637,16 @@ impl LitConflictPool {
         self.slot_w[s] = neww;
     }
 
+    /// 生きた衝突すべての見張る文字を、定義域 `dom` で選び直す ([`Self::rewatch_last_import`]。根の境界を置き直した後に使う)
+    pub fn rewatch_all(&mut self, p: &MipProblem, dom: &Domain) {
+        let s0 = self.last_slot;
+        for s in 0..self.slots.len() {
+            self.last_slot = s;
+            self.rewatch_last_import(p, dom);
+        }
+        self.last_slot = s0;
+    }
+
     /// 試作 `ENOMOTO_MIP_TPOOL`: 最後に足した衝突の LBD を置く (LCG の側で学んだときの値)
     pub fn set_last_lbd(&mut self, lbd: u32) {
         if let Some(x) = self.lbd.get_mut(self.last_slot) {

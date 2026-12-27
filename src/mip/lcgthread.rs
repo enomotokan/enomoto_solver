@@ -311,6 +311,9 @@ pub(crate) struct Shared {
     pub role: AtomicU8,
     /// 段 2: 入れ替わりのスレッドがいる (木のスレッドを起こした後に立つ)
     pub swing: AtomicBool,
+    /// 試作 `ENOMOTO_MIP_CORE2` ([`super::core2`]): core の役のスレッドがこの枠 (LCG の役の 1 本分のコア) を使っている。
+    /// 立つ間は LCG のスレッドも入れ替わりのスレッドも休む (既定では立たない)
+    pub core_busy: AtomicBool,
     /// 試作 `GAPALLOC` の `n`: 役 [`ROLE_IMP`] で入れ替わりのスレッドが回す改善の腕 (1 = Local-MIP・2 = FJLCG の磨き)
     pub imp_arm: AtomicU8,
     /// `c`: 役を最後に LCG にしたときの区切りの数 (`stats[3]`)
@@ -492,7 +495,7 @@ impl Shared {
     pub(crate) fn post_limit(&self, v: f64) {
         let _ = self.limit.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |b| (v < f64::from_bits(b)).then_some(v.to_bits()));
     }
-    fn limit(&self) -> f64 {
+    pub(crate) fn limit(&self) -> f64 {
         f64::from_bits(self.limit.load(Ordering::Relaxed))
     }
     /// 試作 `LCGNBR` ([`super::lcgnbr`]): 今の活動度の写し (版によらず。なければ `None`)
@@ -511,6 +514,10 @@ impl Shared {
     /// 木の側 (0 番のスレッド): 打ち切り値の式を置く (格子・刻みが変わりうるので区切りごとに置き直す)
     pub(super) fn set_rule(&self, r: Rule) {
         *self.rule.lock().unwrap() = Some(r);
+    }
+    /// 木と同じ式で、目的値 `z` (定数項を含む) の解の打ち切り値 (定数項なし。式がまだなければ `None`、試作 `ENOMOTO_MIP_CORE2`)
+    pub(crate) fn rule_limit(&self, z: f64) -> Option<f64> {
+        (*self.rule.lock().unwrap()).map(|r| r.limit(z))
     }
     /// 木の側 (どのスレッドからでも): 目的値 `z` (定数項を含む) の暫定解が見つかった。木と同じ式で締めた打ち切り値を、`z` なら
     /// その場で書く。遅れの診断のため、LCG がまだ使っていない値と時刻を控える (`z` の有無によらず)
@@ -618,7 +625,7 @@ impl Shared {
     }
     /// 段 2: 役が LCG か (入れ替わりのスレッドが待つべきか)
     pub(crate) fn role_lcg(&self) -> bool {
-        self.role.load(Ordering::Acquire) == ROLE_LCG
+        self.role.load(Ordering::Acquire) == ROLE_LCG || self.core_busy.load(Ordering::Acquire)
     }
 
     /// 段 2 (木の側、0 番のスレッドがノードごとに呼ぶ): 成果と木の秒を足し、木の役なら LCG に戻すかを決める。
@@ -1291,8 +1298,8 @@ pub(crate) fn spawn(
             while !sh.stop.load(Ordering::Relaxed) && deadline.is_none_or(|d| Instant::now() < d) {
                 sh.step.store(1, Ordering::Relaxed);
                 super::fj::hold_point();
-                // 段 2: 木の役の間は待つ
-                if stage2 && !sh.role_lcg() {
+                // 段 2: 木の役の間は待つ (試作 `CORE2` が枠を使う間も)
+                if (stage2 && !sh.role_lcg()) || sh.core_busy.load(Ordering::Acquire) {
                     let t = Instant::now();
                     std::thread::sleep(std::time::Duration::from_micros(500));
                     sh.pstats[7].fetch_add(t.elapsed().as_micros() as u64, Ordering::Relaxed);

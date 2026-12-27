@@ -88,6 +88,7 @@ pub(crate) mod solver;
 pub(crate) mod solvestate;
 pub(crate) mod lbboard;
 pub(crate) mod corerole;
+pub(crate) mod core2;
 pub(crate) mod fj;
 pub(crate) mod localmip;
 pub(crate) mod lsunify;
