@@ -4318,9 +4318,32 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     // 一番外の求解の終わりで、返す解を元の問題で確かめ直す ([`final_check`])。前処理なしの解き直しの道 (後処理で戻した解が元の問題で
     // 実行不能だったとき) と、前処理で何も縮まなかった道は、返す前に元の問題で確かめていなかった。ここで全部の返り道をまとめて確かめる
     if outer && final_check_on() {
+        pair_raised(p, &mut r, params.chain_id);
         final_check(p, &mut r);
     }
     r
+}
+
+/// 返す解の点と値を同じ解のものにする ([`origchk::take_raised`]、`ENOMOTO_T_MIP_ORIGCHK_PAIR`): 返す点が元の問題 `p` で最後の確かめに落ち、
+/// 受け取りの場で値を直した研磨した点のうち値の合うものがあれば、その点を返す (研磨した点も最後の確かめを通すので、通らなければ今までどおり落ちる)。
+/// 返す点が確かめを通るときは何もしない (普通の問題の道筋は変わらない)
+fn pair_raised(p: &MipProblem, r: &mut solver::MipResult, chain_id: u64) {
+    let (Some(x), Some(z)) = (r.x.as_ref(), r.objective) else {
+        origchk::take_raised(chain_id, f64::NAN);
+        return;
+    };
+    if !origchk::pair_on() || x.len() != p.n || p.is_feasible(x, 1e-6) {
+        origchk::take_raised(chain_id, f64::NAN);
+        return;
+    }
+    if let Some(xr) = origchk::take_raised(chain_id, z).filter(|xr| xr.len() == p.n && p.is_feasible(xr, 1e-6)) {
+        eprintln!("MIP: ORIGCHK_PAIR: the returned point is infeasible in the original problem; returning the polished point of the same value {z:.10e}");
+        let zr = p.objective(&xr);
+        r.objective = Some(zr);
+        // 下界は返す値を越えない (最小化形)
+        r.best_bound = r.best_bound.min(zr);
+        r.x = Some(xr);
+    }
 }
 
 /// `ENOMOTO_T_MIP_ROOTFAIL_NOPRE` (2026-12-24 から既定、`=0` で前の形): 前処理の後の根の LP が時間の上限の 5% までに失敗したら、LP なしの解探しに
