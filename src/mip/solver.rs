@@ -3027,8 +3027,6 @@ pub(super) struct Solver<'a, L: MipLp> {
     objub_hit: bool,
     objub_nobump: bool,
     objub_st: [u64; 8],
-    /// 試作 [`cutobs`]: [LP で打ち切り値に届いた子, 入れた観測, 入れた上がり幅の和, 入れる前の単位あたりの平均との比の対数の和, 比を取れた数, 比が 10 を超えた数]
-    cutobs_st: [f64; 6],
     /// 同じ試作: `pc.infeasible_leaves` に数えた葉のうち、`hy_obj_used` (広い) / `hy_obj_fail` (狭い) が立っていた葉の数
     hy_inf_obj_loose: u64,
     hy_inf_obj_strict: u64,
@@ -7153,15 +7151,6 @@ fn scipgate(c: char) -> bool {
 /// 診断 `ENOMOTO_MIP_SB_PROP_TWIN` (analysis/c2c1t_20261126 の 4 節): 伝播の境界つきで解いた強分枝の子を、境界なしでも解き直して伸びを並べて出す
 pub(crate) fn sb_prop_twin() -> bool {
     env_str!("ENOMOTO_MIP_SB_PROP_TWIN").is_some_and(|v| v != "0")
-}
-
-/// 試作 `ENOMOTO_MIP_CUTOBS=1` (既定は切、利用者の案、analysis/objub_20261226): ノードの最初の LP が打ち切り値に届いて止まった子の上がり幅を、
-/// 打ち切り値 − 親の LP の値として擬似費用の観測に入れる (今は打ち切りの回数だけで、よく効いた側が擬似費用の平均から抜ける)。
-/// 回数はそのまま数える。外側の求解だけ。強分枝の子には入れない。
-/// `=2`: 打ち切り値 − 親の値は本当の上がり幅の下限なので、単位あたりの値が今の見積もりより大きいときだけ入れる (小さい下限からは何も分からず、
-/// 入れるとよく効く側の平均を下げる)
-pub(crate) fn cutobs() -> bool {
-    env_str!("ENOMOTO_MIP_CUTOBS").is_some_and(|v| v != "0")
 }
 
 pub(crate) fn sb_prop_pskip() -> bool {
@@ -11345,7 +11334,6 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         objub_hit: false,
         objub_nobump: false,
         objub_st: [0; 8],
-        cutobs_st: [0.0; 6],
         hy_inf_obj_loose: 0,
         hy_inf_obj_strict: 0,
         hy_inf_local: 0,
@@ -25902,14 +25890,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 self.dbg_check_rows(&format!("node {} thread {} LP {st:?}", self.nodes, self.pool_tid));
                             }
                         }
-                        if let Some((j, up, v, po)) = node.branch {
+                        if let Some((j, up, _, _)) = node.branch {
                             self.pc.add_cutoff(j, up);
-                            if st == LpStatus::ObjectiveBound && !self.params.submip && cutobs() {
-                                self.cutobs_st[0] += 1.0;
-                                if resolves == 0 {
-                                    self.cutobs_add(j, up, v, po);
-                                }
-                            }
                         }
                         break None;
                     }
@@ -33126,33 +33108,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 試作 `LCGGAP` の `t`: これまでに解いた LP (根とノード) の双対退化の度合いの単純な平均 (まだなければ `None`)
     fn hy_deg_tree(&self) -> Option<f64> {
         (self.hy_deg_cnt > 0).then(|| self.hy_deg_sum / self.hy_deg_cnt as f64)
-    }
-
-    /// 試作 [`cutobs`]: 列 `j` を値 `v` から `up` の側へ分けた子の LP が打ち切り値に届いた。打ち切り値 − 親の LP の値 `po` を観測に入れる
-    fn cutobs_add(&mut self, j: usize, up: bool, v: f64, po: f64) {
-        let g = self.prune_limit() - po;
-        if !g.is_finite() || g <= 0.0 {
-            return;
-        }
-        let x = if up { v.ceil() } else { v.floor() };
-        let delta = self.hnfbr_obs_delta(j, up, x, v, (x - v).abs());
-        if delta <= 1e-9 {
-            return;
-        }
-        // 診断の数え: 入れる値が、その列・その向きの今の見積もり (観測の平均) の何倍か
-        let old = if up { self.pc.cost_up(j) } else { self.pc.cost_down(j) };
-        if g / delta <= old && env_str!("ENOMOTO_MIP_CUTOBS").is_some_and(|v| v == "2") {
-            return;
-        }
-        if old > 1e-9 {
-            let r = g / delta / old;
-            self.cutobs_st[3] += r.ln();
-            self.cutobs_st[4] += 1.0;
-            self.cutobs_st[5] += (r > 10.0) as u64 as f64;
-        }
-        self.pc.add_observation(j, up, delta, g);
-        self.cutobs_st[1] += 1.0;
-        self.cutobs_st[2] += g;
     }
 
     /// 試作 `LCGBANK` の c の数え分け: 実行不能で閉じた葉を数えたとき、このノードで目的・打ち切り値を使った推論が効いていたかを数える
@@ -50742,13 +50697,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: LEARN2: learned 2-literal 0-1 clauses {} ({} distinct, {} of them not implied by a single row or the probing pairs; ¬x ∨ ¬y {}, x ∨ y {}, mixed {}), conflict pool live {}", self.learned2.len(), d.len(), fresh, d.iter().filter(|&&(a, b)| a & 1 == 0 && b & 1 == 0).count(), d.iter().filter(|&&(a, b)| a & 1 == 1 && b & 1 == 1).count(), d.iter().filter(|&&(a, b)| (a ^ b) & 1 == 1).count(), self.lit_conflicts.len());
             }
             eprintln!("MIP: conflict analysis (HiGHS style): calls {}, conflicts {}, added {}, mean length {:.1}, max length {}, {:.2}s ({:.3} tick-s)", self.multi_stats[0], self.multi_stats[1], self.multi_stats[2], self.multi_stats[3] as f64 / self.multi_stats[1].max(1) as f64, self.conflict_max_len_multi(), self.multi_secs, self.multi_ticks * 1e-9);
-            if self.cutobs_st[0] > 0.0 {
-                let c = &self.cutobs_st;
-                eprintln!(
-                    "MIP: CUTOBS: children cut off by the LP bound {}, gains recorded {} (mean {:.6e}), ratio to the previous estimate: geometric mean {:.3} over {}, above 10 in {}, nodes {}",
-                    c[0], c[1], c[2] / c[1].max(1.0), (c[3] / c[4].max(1.0)).exp(), c[4], c[5], self.nodes
-                );
-            }
             if self.objub_side.is_some() {
                 let s = &self.objub_st;
                 eprintln!(
