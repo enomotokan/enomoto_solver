@@ -3941,24 +3941,23 @@ fn best_guard(p: &MipProblem, mut r: solver::MipResult, params: &MipParams) -> s
         return r;
     }
     // `ENOMOTO_T_MIP_BESTGUARD_STRICT` (既定 1、0 で以前の形): 控えた点は許容 (`FEASTOL`) の内で確かめただけなので、整数を決めて元の問題で
-    // 磨き直し ([`guard_polish`])、行を丸めの幅だけ許した厳しい許容で守り、しかも返す値より良いときだけ使う。守れなければ控えた点を捨てて、
-    // 返す結果をそのままにする (許容の内で行を少し破る点が厳密な最適より良い値になり、前処理なしで解き直した「最適」を「結論なし」に
-    // 替えていた。scripts/lp_fuzz_wide.py の MIP の種 9045137・9076769・9046570、analysis/midfuzz_20261225/wide_9000000_JJTM.md)
+    // 磨き直す ([`guard_polish`]、行は丸めの幅だけ許した厳しい許容で守るか見る)。磨いた点が守り、値が返す値の近く (相対 1e-6) まで戻るなら、
+    // 許容の境目で得した見かけの良さなので控えた点を捨て、返す結果をそのままにする (許容の内で行を少し破る点が厳密な最適より良い値になり、
+    // 前処理なしで解き直した「最適」を「結論なし」に替えていた。scripts/lp_fuzz_wide.py の MIP の種 9045137・9076769・9046570、
+    // analysis/midfuzz_20261225/wide_9000000_JJTM.md)。磨いた点が守り、本当に良いなら磨いた点で守る。磨けない・厳しく守れないときは
+    // 今までどおり控えた点で守る (LP の点は正しくても行を 1e-9 より破ることがあるので、それで守りを外すと誤答が戻りうる)
     let (zb, xb) = if tunable!("ENOMOTO_T_MIP_BESTGUARD_STRICT", 1usize, usize) == 0 {
         (zb, xb)
     } else {
         match guard_polish(p, &xb) {
-            Some((zs, xs)) if zs < z - 1e-6 * zs.abs().max(1.0) => (zs, xs),
-            other => {
+            Some((zs, _)) if zs >= z - 1e-6 * zs.abs().max(1.0) => {
                 if params.verbose || env_str!("ENOMOTO_DEBUG_BESTGUARD").is_some() {
-                    eprintln!(
-                        "MIP: BESTGUARD: {zb:.10e} found in the original problem does not hold under the strict check ({}); returning {z:.10e} ({:?})",
-                        other.map_or("not feasible after the polish".to_string(), |(zs, _)| format!("polished to {zs:.10e}")),
-                        r.status
-                    );
+                    eprintln!("MIP: BESTGUARD: {zb:.10e} found in the original problem polishes to {zs:.10e} under the strict check; returning {z:.10e} ({:?})", r.status);
                 }
                 return r;
             }
+            Some((zs, xs)) => (zs, xs),
+            None => (zb, xb),
         }
     };
     if params.verbose || env_str!("ENOMOTO_DEBUG_BESTGUARD").is_some() {
