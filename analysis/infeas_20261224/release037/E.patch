@@ -1,0 +1,802 @@
+From c49d692582cabb19bf300aeedd9dbfa3499575ad Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 27 Dec 2026 04:21:49 +0000
+Subject: [PATCH] =?UTF-8?q?=E7=89=88=200.3.7:=204=20=E3=82=B9=E3=83=AC?=
+ =?UTF-8?q?=E3=83=83=E3=83=89=E3=81=AE=E8=AA=A4=E7=AD=94=E3=83=BB=E5=88=B6?=
+ =?UTF-8?q?=E9=99=90=E6=99=82=E9=96=93=E3=81=AE=E8=B6=85=E9=81=8E=E3=83=BB?=
+ =?UTF-8?q?=E3=83=A1=E3=83=A2=E3=83=AA=E3=81=AE=E8=86=A8=E3=82=89=E3=81=BF?=
+ =?UTF-8?q?=E3=81=AE=E7=9B=B4=E3=81=97?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+0.3.6 に直し 4 つだけを入れた版。内容は docs/improvement_history.md の「版 0.3.7」の節。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01HrNYnFgLfCeavbste4dCiH
+---
+ Cargo.lock                           |  2 +-
+ Cargo.toml                           |  2 +-
+ docs/improvement_history.md          | 19 ++++++
+ src/mip/clause_simp.rs               |  2 +
+ src/mip/conflict_pool.rs             |  8 +++
+ src/mip/domain.rs                    | 37 ++++++++++++
+ src/mip/lcg.rs                       | 46 +++++++++++++++
+ src/mip/logic.rs                     |  4 ++
+ src/mip/mod.rs                       | 73 ++++++++++++++++++++---
+ src/mip/origchk.rs                   | 86 ++++++++++++++++++++++++++--
+ src/mip/solver.rs                    | 45 ++++++++++++---
+ src/simplex/lpcheck.rs               | 20 +++++++
+ tests/data/lp_bugs/wide_mip_1346.txt | 55 ++++++++++++++++++
+ 13 files changed, 376 insertions(+), 23 deletions(-)
+ create mode 100644 tests/data/lp_bugs/wide_mip_1346.txt
+
+diff --git a/Cargo.lock b/Cargo.lock
+index 860abe9441..452a47f127 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -190,7 +190,7 @@ checksum = "252afb9ae5eaa683babdc6a068b3f5726eb19e05070c731f9b2a23a7c3e8ed34"
+ 
+ [[package]]
+ name = "enomoto_core"
+-version = "0.3.6"
++version = "0.3.7"
+ dependencies = [
+  "faer 0.20.2",
+  "faer 0.24.4",
+diff --git a/Cargo.toml b/Cargo.toml
+index 89371ae4f8..0d614f1781 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -1,6 +1,6 @@
+ [package]
+ name = "enomoto_core"
+-version = "0.3.6"
++version = "0.3.7"
+ edition = "2021"
+ license = "MIT"
+ authors = ["Kan Enomoto"]
+diff --git a/docs/improvement_history.md b/docs/improvement_history.md
+index ab235e1e36..0b8bcde53e 100644
+--- a/docs/improvement_history.md
++++ b/docs/improvement_history.md
+@@ -14399,3 +14399,22 @@ analysis/wrongans_20261224/README.md (直し 3・4、8be29760b)、analysis/inter
+ - 残る点は「版 0.3.5」の節のものと、次の 1 つ (0.3.4・0.3.5 にもある):
+   - 係数の幅が広い問題を 4 スレッドで解くと、最適でない値を「最適」と返すことがある (lp_fuzz_wide.py の MIP の種 1346: 293728.299、正しくは 293721.411。
+     0.3.5 で 80 回中 42 回)。1 スレッドでは 40 回とも正しい。避け方: `threads=1`。
++
++## 2026-12-27: 版 0.3.7。4 スレッドの誤答・制限時間の超過・メモリの膨らみの直し (0.3.6 にこの直し 4 つだけを入れた版)
++
++記録: 作業ブランチの analysis/infeas_20261224/release037/README.md。
++
++- 直し 1: 係数の幅が広い問題を 4 スレッドで解くと、最適でない値を「最適」と返すことがあった (「版 0.3.6」の節の残る点。lp_fuzz_wide.py の MIP の種 1346)。
++  - 根の LP を同時に走らせる解き方の 1 つが、丸めに埋もれた「実行不能」を先に返すと、一から作った LP も同じ結論になって信用していた。その証明も際どければ、
++    根では信用せずに尺度を調整した解法へ回し、木のノードでは同じ解法で解き直して決める (`src/mip/solver.rs` の `lpinf_fresh_check`)。
++  - 前の形に戻す環境変数: `ENOMOTO_T_MIP_NODEINF=0`。0.3.6 までの避け方: `threads=1`。
++- 直し 2: 制限時間が来た後に、見つけた解を確かめる LP が期限なしで走り、上限を越えて止まらないことがあった (0.3.4 で入った退行)。
++  例: snp-02-004-104 の 4 スレッド・上限 300 秒で 323〜360 秒。
++  - 確かめの LP を求解の期限で打ち切る (`src/mip/origchk.rs` の `polish_until`)。間に合わなければ、元の問題の行を絶対値 1e-6 で守る解だけを採る。
++    確かめられずに退けた解があれば「最適」「実行不能」とは答えず、時間切れにする。`ENOMOTO_T_MIP_CHK_DL=0` で前の形。
++- 直し 3: 前処理の 2 つの段 (対称性の後の探り直し、多品種フローの網の検出) が制限時間を見ていなかった。例: neos-3555904-turama の 4 スレッド・上限 40 秒で 48〜50 秒。
++  どちらも期限で抜ける。`ENOMOTO_MIP_DLSTRICT` から `s` を外すと前の形。
++- 直し 4: 上限のない (またはとても広い) 整数列どうしが境界を 1 ずつ押し上げ合うと、伝播が終わらず、変更の記録だけで数 GB のメモリを使っていた。
++  - 押し上げと分かったら、くり返しをやめてその回の決定を捨てる。答えには使わない (`src/mip/domain.rs` の `creeping`・`creeping_far`)。`ENOMOTO_MIP_LCGCREEP=0` で前の形。
++- 残る点は「版 0.3.5」の節のもの (8804・9629・5832・804) と、次の 1 つ (0.3.4〜0.3.6 にもある):
++  - 係数の幅が広い問題で、最適でない値を「最適」と返す例 (lp_fuzz_wide.py の MIP の種 901383: 1 スレッドで −115548.495、正しくは −115563.535)。
+diff --git a/src/mip/clause_simp.rs b/src/mip/clause_simp.rs
+index 509d6d3dd0..d871bd4c6f 100644
+--- a/src/mip/clause_simp.rs
++++ b/src/mip/clause_simp.rs
+@@ -162,9 +162,11 @@ fn fix(p: &MipProblem, d: &mut Domain, pool: &mut LitConflictPool, logic: &mut O
+     loop {
+         let s0 = d.stack_len();
+         d.set_external(false);
++        let wc0 = super::domain::work_cuts();
+         match d.propagate_stop(p, &mut halt) {
+             None => return None,
+             Some(false) => return Some(false),
++            Some(true) if d.creeping(p, s0, wc0, "clause simplification") => return None,
+             Some(true) => {}
+         }
+         if pool.propagate_tag(p, d, pos.min(s0), None).is_err() {
+diff --git a/src/mip/conflict_pool.rs b/src/mip/conflict_pool.rs
+index 7d3026db2d..bdf33b1f46 100644
+--- a/src/mip/conflict_pool.rs
++++ b/src/mip/conflict_pool.rs
+@@ -1341,9 +1341,13 @@ impl LitConflictPool {
+                 }
+             }
+             dom.set_external(false);
++            let (k0, wc0) = (dom.stack_len(), super::domain::work_cuts());
+             if !dom.propagate(p) {
+                 return Err(());
+             }
++            if dom.creeping(p, k0, wc0, "clause pool") {
++                break;
++            }
+         }
+         Ok(tightened)
+     }
+@@ -1576,9 +1580,13 @@ impl LitConflictPool {
+                 }
+             }
+             dom.set_external(false);
++            let (k0, wc0) = (dom.stack_len(), super::domain::work_cuts());
+             if !dom.propagate(p) {
+                 return Err(());
+             }
++            if dom.creeping(p, k0, wc0, "clause pool") {
++                break;
++            }
+         }
+         Ok(tightened)
+     }
+diff --git a/src/mip/domain.rs b/src/mip/domain.rs
+index ab7a415060..5d5f094f08 100644
+--- a/src/mip/domain.rs
++++ b/src/mip/domain.rs
+@@ -528,6 +528,43 @@ impl Domain {
+         self.stack[pos.min(self.stack.len())..].iter().map(|c| (c.col, c.upper, c.new))
+     }
+ 
++    /// `ENOMOTO_MIP_LCGCREEP` ([`super::lcg::lcg_creep`]) の守り。固定点まで伝播をくり返す所 (LCG の探索・空間の見積もり・プロービング・
++    /// 節の簡単化・節の溜めと論理の制約の伝播・木のノード) で共通に使う: 1 回の伝播が手間の上限で打ち切られ (`cuts0` は前の [`work_cuts`])、記録の位置 `from` より後に動いた列が
++    /// 1 つ以上あり、全部が今も片側の無限な整数列なら真。上限のない整数列どうしの押し上げは固定点に着かないので、呼ぶ側はくり返しをやめる
++    pub fn creeping(&self, p: &MipProblem, from: usize, cuts0: u64, site: &str) -> bool {
++        let r = super::lcg::lcg_creep()
++            && work_cuts() != cuts0
++            && self.stack.len() > from
++            && self.stack[from..].iter().all(|c| p.is_int[c.col] && !(self.lo[c.col].is_finite() && self.up[c.col].is_finite()));
++        if r && env_str!("ENOMOTO_MIP_LOG").is_some() {
++            eprintln!("MIP: LCGCREEP ({site}): only integer columns with an infinite side moved in a propagation cut by its work cap ({} changes)", self.stack.len());
++        }
++        r
++    }
++
++    /// `ENOMOTO_MIP_LCGCREEP` の `n` ([`super::lcg::lcg_creep_far`]): [`Self::creeping`] の「幅が無限」の代わりに、残りの周の見込みで決める。
++    /// 手間の上限で打ち切られ、`from` より後に動いた列が全部まだ固定されていない整数列で、固定までに要る周の数 (残りの幅 ÷ この周に縮んだ幅) が
++    /// どの列も行と列の数の和を超えるなら真 (行から列へ 1 度ずつ伝わる連鎖の長さの程度を超える)
++    pub fn creeping_far(&self, p: &MipProblem, from: usize, cuts0: u64) -> bool {
++        if !super::lcg::lcg_creep_far() || work_cuts() == cuts0 || self.stack.len() <= from {
++            return false;
++        }
++        let ch = &self.stack[from..];
++        if ch.iter().any(|c| !p.is_int[c.col] || self.lo[c.col] >= self.up[c.col]) {
++            return false;
++        }
++        let mut mv: std::collections::BTreeMap<usize, f64> = std::collections::BTreeMap::new();
++        for c in ch {
++            *mv.entry(c.col).or_default() += (c.new - c.old).abs();
++        }
++        let rounds = mv.iter().map(|(&j, &m)| if m.is_finite() { (self.up[j] - self.lo[j]) / m } else { 0.0 }).fold(f64::INFINITY, f64::min);
++        let r = rounds > (p.n + p.m) as f64;
++        if r && env_str!("ENOMOTO_MIP_LOG").is_some() {
++            eprintln!("MIP: LCGCREEP (search, far): {} integer columns need {rounds:.3e} more rounds of {} changes ({} rows + columns)", mv.len(), ch.len(), p.n + p.m);
++        }
++        r
++    }
++
+     /// 前回呼んでから記録が最も短くなったときの長さを返し、今の長さから数え直す。
+     pub fn take_low_water(&mut self) -> usize {
+         let l = self.low_water.min(self.stack.len());
+diff --git a/src/mip/lcg.rs b/src/mip/lcg.rs
+index fb8fe828af..e3044ede61 100644
+--- a/src/mip/lcg.rs
++++ b/src/mip/lcg.rs
+@@ -505,9 +505,14 @@ pub(crate) fn knuth_dives(p: &MipProblem, d0: &Domain, base: usize, pool0: &LitC
+         loop {
+             let s0 = d.stack_len();
+             d.set_external(false);
++            let wc0 = super::domain::work_cuts();
+             if d.propagate_stop(p, &mut || false) != Some(true) {
+                 return false;
+             }
++            // 見積もりだけなので、固定点の手前で次の決定へ進んでよい
++            if d.creeping(p, s0, wc0, "size estimate") {
++                return true;
++            }
+             if u.is_finite() && !obj.is_empty() {
+                 let cf = d.cont_step();
+                 if matches!(d.tighten_le_row(p, obj.iter().copied(), u, cf, false, |_| {}), LeRowTighten::Infeasible) {
+@@ -1686,6 +1691,9 @@ impl Engine {
+                 if full && super::domain::work_cuts() != wc0 {
+                     return Some(true);
+                 }
++                if d.creeping(p, s0, wc0, "probing") {
++                    return None;
++                }
+                 if pool.propagate_tag(p, d, pos.min(s0), None).is_err() {
+                     d.set_external(false);
+                     return Some(false);
+@@ -2841,7 +2849,19 @@ impl Engine {
+                         || (prm.deadline.is_none() && used() > prm.budget_ticks)
+                         || (nh & 255 == 0 && wall_net.get().is_some_and(|w| std::time::Instant::now() >= w))
+                 };
++                let wc0 = super::domain::work_cuts();
+                 match d.propagate_stop(p, &mut halt) {
++                    // `ENOMOTO_MIP_LCGCREEP` ([`lcg_creep`]): 上限のない整数列どうしの押し上げが終わらない。この回をやめ、記録を捨てる
++                    Some(true) if d.creeping(p, s0, wc0, "search") => {
++                        heap_reinsert(&mut heap, p, &d, base, &act);
++                        d.backtrack_to(p, base);
++                        let tlen = if lcgtbl { 0 } else { decs.first().map_or(table.len(), |&(_, t)| t) };
++                        decs.clear();
++                        table.truncate(tlen);
++                        prop_pos = base;
++                        out.end = End::Timeout;
++                        break 'main;
++                    }
+                     Some(true) => {}
+                     Some(false) => break 'prop Some(Start::Src),
+                     None => {
+@@ -3039,6 +3059,17 @@ impl Engine {
+                     }
+                 }
+                 prop_pos = s0;
++                // `ENOMOTO_MIP_LCGCREEP` の `n`: 押し上げは節の溜めの伝播の中でも起きるので、1 周の終わりで見る。この回をやめ、記録を捨てる
++                if d.creeping_far(p, s0, wc0) {
++                    heap_reinsert(&mut heap, p, &d, base, &act);
++                    d.backtrack_to(p, base);
++                    let tlen = if lcgtbl { 0 } else { decs.first().map_or(table.len(), |&(_, t)| t) };
++                    decs.clear();
++                    table.truncate(tlen);
++                    prop_pos = base;
++                    out.end = End::Timeout;
++                    break 'main;
++                }
+                 if d.stack_len() == s0 {
+                     // 試作 `LCGSYM`: 固定点で約束を伝播する (締めたら伝播を続ける)
+                     if let Some(s) = sym.as_deref().filter(|s| s.lex) {
+@@ -4419,6 +4450,21 @@ fn prog_line(p: &MipProblem, d: &Domain, base: usize, out: &Out, i: &mut usize,
+     );
+ }
+ 
++/// `ENOMOTO_MIP_LCGCREEP` (既定で入。`0`・`off` で前の形。analysis/wallclock_20261225 の 9 節): 上限のない整数列どうしが境界を 1 ずつ押し上げ合う問題では
++/// 伝播が固定点に着かず、記録だけが伸びる (7〜9 列の問題で 1 分に 1.9 億件・8 GB)。伝播をくり返す所で、押し上げと分かったら ([`Domain::creeping`])
++/// くり返しをやめる (答えには使わない)。LCG の探索はその回の決定だけ捨て、学んだ節は残す。片側の無限な整数列が動かなければ働かない。
++/// 既定では LCG の探索で、幅が有限でも残りの周の見込みが行と列の数の和を超えればやめる (`n`、[`Domain::creeping_far`])。`1` でこれだけを切る
++pub(crate) fn lcg_creep() -> bool {
++    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGCREEP").is_none_or(|v| v != "0" && v != "off"))
++}
++
++/// [`lcg_creep`] の `n`
++pub(crate) fn lcg_creep_far() -> bool {
++    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *V.get_or_init(|| lcg_creep() && env_str!("ENOMOTO_MIP_LCGCREEP").is_none_or(|v| v.contains('n')))
++}
++
+ /// `ENOMOTO_MIP_LCGOBJSTEP` (既定は `o`、2026-12-11 に既定化。analysis/savsched_oom_20261211): LCG の探索役の伝播で、連続列を行の伝播と同じ締め幅の決まり
+ /// ([`super::domain::Domain::cont_step`]) で締める。`0`・`off` は前の形 (締め幅の下限なし)。文字 (`1` は `o`、`l` は試作で既定は切):
+ /// - `o`: 目的の行 (savsched1 の 4T のメモリ不足の直し。1T の LCGBANK でも道筋が変わる: mik-250-20-75-4 のノード数)
+diff --git a/src/mip/logic.rs b/src/mip/logic.rs
+index 6e9e9638d9..bceb314fed 100644
+--- a/src/mip/logic.rs
++++ b/src/mip/logic.rs
+@@ -272,9 +272,13 @@ impl LogicView {
+                     }
+                 }
+             }
++            let (k0, wc0) = (dom.stack_len(), super::domain::work_cuts());
+             if !dom.propagate(p) {
+                 return Err(());
+             }
++            if dom.creeping(p, k0, wc0, "logic") {
++                break;
++            }
+         }
+         Ok(n)
+     }
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index a41f4afaa6..5037bfbad7 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -1613,6 +1613,15 @@ fn solve_mip_inner(
+         };
+         (r.nodes, r.lp_iterations) = (nodes, lp_iterations);
+     }
++    if !params.submip {
++        // 確かめる時間がなくて退けた点があれば、木を閉じていても「最適」「実行不能」とは言わない ([`origchk::late_min`])
++        if let Some(zl) = origchk::late_min(params.chain_id) {
++            if matches!(r.status, MipStatus::Optimal | MipStatus::Infeasible | MipStatus::InfeasibleOrUnbounded) {
++                r.status = MipStatus::TimeLimit;
++            }
++            r.best_bound = r.best_bound.min(zl);
++        }
++    }
+     // `ENOMOTO_MIP_BOUND_STEP` (試作、既定では使わない): 元の問題の目的値が刻みの格子 (`offset + k * step`) にしか乗らなければ、
+     // 報告の下界を格子の点に切り上げる (木の中の切り上げ [`solver::Solver::step_lb`] は前処理後の問題の刻みで行う。こちらは
+     // 前処理・後処理の修復・再スタートを通った後の値に、元の問題で確かな刻みを当てる)。切り上げた下界が暫定解の値に届けば最適
+@@ -3305,16 +3314,28 @@ fn portfolio_bound(params: &MipParams, z: f64) -> f64 {
+     if params.gap_given() { z - params.abs_gap.max(params.rel_gap * z.abs().max(1.0)) } else { z }
+ }
+ 
++/// 残りの秒 `left` から決まる求解の期限 ([`false_win`] の研磨の LP に渡す)。上限なしなら `None`
++fn chk_dl(left: f64) -> Option<std::time::Instant> {
++    left.is_finite().then(|| std::time::Instant::now() + std::time::Duration::from_secs_f64(left.clamp(0.0, 1e9)))
++}
++
+ /// 木の解 `x` (元の問題 `p` の点、値 `z`) が、別に知っている解の値 `u` に、行を破った分だけの偽の値で勝っているか。勝っていれば研磨した値を返す。
+ /// 木が受け取りの場 ([`origchk`]) で値を直しても、点は木の問題の点のままなので、返る値は点から計算し直した直す前の値に戻っている。そのまま
+ /// 比べると正しい解を捨てる (fuzz_smallcoef 種 1111 の 4 スレッド: 元の行を絶対 4.6e-4 破る −16.999 (研磨すると 99981) が、前処理と並走する
+ /// 解探しの見つけた正しい −12.999 に勝っていた。再スタートの戻りの `ENOMOTO_T_MIP_ORIGCHK_RST` と同じ形)。
+ /// 研磨するのは `u` に勝ち、破れが丸めを越える点だけ。研磨の LP が解けなければ今までどおり木の解を採る。`ENOMOTO_T_MIP_TPRE_RECHK=0` で前の形
+-fn false_win(p: &MipProblem, x: &[f64], z: f64, u: f64, tol: f64) -> Option<f64> {
++///
++/// 研磨の LP は求解の期限 `dl` までにする (期限なしで一から解いて、snp-02-004-104 の 4 スレッドで上限を 60 秒越えていた。
++/// analysis/snpover_20261226)。間に合わなければ、元の行を絶対の許容の内で守る点 ([`origchk::abs_ok`]) だけを採り、それも破る点は勝ちと
++/// 認めない (呼び出し側が、確かめてある解に戻す)。`ENOMOTO_T_MIP_CHK_DL=0` で期限なし (前の形)
++fn false_win(p: &MipProblem, x: &[f64], z: f64, u: f64, tol: f64, dl: Option<std::time::Instant>) -> Option<f64> {
+     if z >= u - tol || tunable!("ENOMOTO_T_MIP_TPRE_RECHK", 1usize, usize) == 0 || origchk::rel_viol(p, x) <= 4.0 * f64::EPSILON * (p.n.max(1) as f64).sqrt() {
+         return None;
+     }
+-    polish_in_problem(p, &mut x.to_vec(), z).filter(|&zn| zn > z + tol && zn >= u - tol)
++    match origchk::polish_until(p, &mut x.to_vec(), z, dl) {
++        origchk::Timed::Done(r) => r.filter(|&zn| zn > z + tol && zn >= u - tol),
++        origchk::Timed::Late => (!origchk::abs_ok(p, x)).then_some(z),
++    }
+ }
+ 
+ /// テスト用: 前処理の中の解を取り出す前に待つ時間 (並走する解探しが先に解を見つける順番を作る)
+@@ -4537,11 +4558,13 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
+         None => params,
+     };
+     // 結果に x_orig を当てはめる (木の解が U より悪いかなければ x_orig。実行不能・最適 (= U より良い解はない) なら最適、下界は U 以下に)
++    // 木から戻ったときに偽の勝ちでないと確かめた点 (同じ点の研磨の LP を `tpre_patch` でもう一度解かない。答えは同じ)
++    let win_ok: std::cell::RefCell<Option<Vec<f64>>> = std::cell::RefCell::new(None);
+     let tpre_patch = |mut r: solver::MipResult| -> solver::MipResult {
+         if let Some((u, x)) = tpre_orig.as_ref() {
+             // 前処理なしの解き直しでも、木が元の行を破る点を許容の内として受け取ることがある: 偽の値の勝ちなら捨て、証明も信じない
+             if let (false, Some(z), Some(y)) = (params.submip, r.objective, &r.x) {
+-                if false_win(p, y, z, *u, proof_tol(&params, z)).is_some() {
++                if win_ok.borrow().as_ref() != Some(y) && false_win(p, y, z, *u, proof_tol(&params, z), chk_dl(remaining(params).time_limit)).is_some() {
+                     (r.x, r.objective) = (None, None);
+                     if r.status == MipStatus::Optimal {
+                         r.status = MipStatus::NotSolved;
+@@ -5129,13 +5152,16 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
+             // 木の解が、前処理の中で知った解 (`tpre_orig`) に偽の値で勝っていないか ([`false_win`])。「最適」なら証明も怪しいので前処理なしで
+             // (丸めの余裕を数える慎重な形で) 解き直し、時間切れなどなら木の解を捨てる (どちらも、下の `tpre_patch` が前の解を予備の答えにする)
+             if let (true, false, Some((u, _)), Some(z), Some(x)) = (ok, params.submip, &tpre_orig, r.objective, &r.x) {
+-                if let Some(zn) = false_win(p, x, z, *u, proof_tol(&params, z)) {
++                if let Some(zn) = false_win(p, x, z, *u, proof_tol(&params, z), chk_dl(remaining(params).time_limit)) {
+                     if params.verbose {
+-                        eprintln!("MIP: TPRE_RECHK: the tree solution {z:.10e} is {zn:.10e} after polishing in the original problem and does not beat the known {u:.10e}");
++                        let how = if zn == z { " (could not be checked before the deadline)" } else { "" };
++                        eprintln!("MIP: TPRE_RECHK: the tree solution {z:.10e} is {zn:.10e} after polishing in the original problem and does not beat the known {u:.10e}{how}");
+                     }
+                     (r.x, r.objective) = (None, None);
+                     ok = r.status != MipStatus::Optimal;
+                     careful = (!ok).then(domain::Careful::new);
++                } else {
++                    *win_ok.borrow_mut() = Some(x.clone());
+                 }
+             }
+             if !ok && r.status == MipStatus::TimeLimit && remaining(params).time_limit <= 0.0 && env_def!("ENOMOTO_MIP_LATE_NO_RESOLVE", "1").is_some() {
+@@ -6163,7 +6189,8 @@ fn build_prestruct(mut p: MipProblem, _params: &MipParams) -> MipProblem {
+     // 試作 `ENOMOTO_MIP_DEPDROP=s` (analysis/nodewarm_20261129 の 14 節): 多品種フローの網 (根の最初の分離からここへ移した) とクリークのグラフを、
+     // 従属な等式を消す前 ([`solver::depdrop_struct`] の前) の行から作る
+     if solver::depdrop_struct_mode().is_some() {
+-        let (nets, _) = mcf::extract(&p);
++        // 網の検出の中でも前処理の期限を見る (期限を過ぎると網なしで抜ける。savsched1 で 10 秒前後かかる。analysis/snpover_20261226 の 8 節)
++        let (nets, _) = crate::cancel::with_deadline(PRESOLVE_DEADLINE.with(|d| d.get()).filter(|_| dlstrict('s')), || mcf::extract(&p));
+         if !nets.is_empty() {
+             s.mcf = Some(std::sync::Arc::new(mcf::McfPre { nets, aux: std::sync::Arc::new(Vec::new()), base_m: p.m }));
+         }
+@@ -7560,6 +7587,12 @@ pub(crate) fn presolve_stop() -> bool {
+     (crate::cancel::halted() || crate::ticks::over() || PRESOLVE_DEADLINE.with(|d| d.get()).is_some_and(|d| std::time::Instant::now() >= d)) && env_str!("ENOMOTO_MIP_NO_PRESOLVE_STOP").is_none()
+ }
+ 
++/// `ENOMOTO_MIP_DLSTRICT` の `s`: 止めの合図が来たか、前処理の期限を過ぎたか。[`presolve_stop`] と違い、手間の上限は見ない
++/// (期限の前の道筋を変えずに、重い段の途中で抜けるため)
++fn presolve_late() -> bool {
++    dlstrict('s') && (crate::cancel::halted() || PRESOLVE_DEADLINE.with(|d| d.get()).is_some_and(|d| std::time::Instant::now() >= d))
++}
++
+ /// `ENOMOTO_MIP_PRESOLVE_STOP_FINE` (analysis/objtarget_20261119/ の 10 節。**2026-11-20 に既定にした: `=0`・`off` で使わない (前の形)**): プロービングで止めの合図
+ /// ([`presolve_stop`]) を候補ごとに見て、`ENOMOTO_MIP_PREPAR` の窓 (rayon のスレッドで先の候補を試す) の中でも見る。
+ /// 前の形は 16 候補ごと、窓の中では見ない。rayon のスレッドは止めの合図・前処理の期限 (どちらもスレッドごと) を受け継がないので、
+@@ -9516,7 +9549,7 @@ fn orbpp_reprobe(prob: &mut MipProblem, orbs: &[symmetry::Orbitope]) -> [usize;
+         // (3) プロービング (固定だけ)
+         let f0 = count_fixed(&dom, prob);
+         for j in 0..prob.n {
+-            if dom.debug_work() - w0 > work_cap {
++            if dom.debug_work() - w0 > work_cap || presolve_late() {
+                 break;
+             }
+             if !bin(prob, j) || dom.lo[j] == dom.up[j] {
+@@ -9572,7 +9605,7 @@ fn orbpp_reprobe(prob: &mut MipProblem, orbs: &[symmetry::Orbitope]) -> [usize;
+             prob.col_lo[j] = prob.col_lo[j].max(dom.lo[j]);
+             prob.col_up[j] = prob.col_up[j].min(dom.up[j]);
+         }
+-        if count_fixed(&dom, prob) == before || dom.debug_work() - w0 > work_cap {
++        if count_fixed(&dom, prob) == before || dom.debug_work() - w0 > work_cap || presolve_late() {
+             break;
+         }
+     }
+@@ -18026,3 +18059,27 @@ impl Drop for DebugSolScope {
+ pub(crate) fn dualeq() -> Option<&'static str> {
+     env_def!("ENOMOTO_MIP_DUALEQ", "1")
+ }
++
++#[cfg(test)]
++mod tpre_tests {
++    use super::*;
++
++    /// 確かめの LP が期限に間に合わないとき ([`origchk::polish_until`]): 元の行を絶対の許容の内で守る点の勝ちは認め、許容を越えて破る点の
++    /// 勝ちは認めない (行の大きさに比例する許容の内でも)。期限の前なら LP で確かめる
++    #[test]
++    fn false_win_after_the_deadline_needs_the_absolute_tolerance() {
++        // x0 + x1 >= 1e6 (x0 は整数)、x1 の費用 1
++        let p = MipProblem::from_rows(vec![0.0, 0.0], vec![10.0, 1e7], vec![0.0, 1.0], 0.0, 1.0, vec![true, false], vec![vec![(0, 1.0), (1, 1.0)]], vec![1e6], vec![f64::INFINITY]);
++        let past = Some(std::time::Instant::now());
++        let far = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
++        let (ok, bad) = ([10.0, 999_990.0 - 5e-7], [10.0, 999_990.0 - 5e-4]);
++        assert!(p.is_feasible(&bad, domain::FEASTOL));
++        let u = 999_990.0;
++        // 知っている解に僅かに勝つ点 (値は破った分だけ低い)
++        assert!(false_win(&p, &ok, p.objective(&ok), u, 1e-8, past).is_none());
++        assert!(false_win(&p, &bad, p.objective(&bad), u, 1e-8, past).is_some());
++        assert!(false_win(&p, &bad, p.objective(&bad), u, 1e-8, far).is_some());
++        // 本当に勝っている点は、期限の前なら破っていても LP で確かめて認める
++        assert!(false_win(&p, &bad, p.objective(&bad), u + 1.0, 1e-8, far).is_none());
++    }
++}
+diff --git a/src/mip/origchk.rs b/src/mip/origchk.rs
+index a31640e629..6c6aba15cd 100644
+--- a/src/mip/origchk.rs
++++ b/src/mip/origchk.rs
+@@ -42,6 +42,19 @@ fn rejects() -> &'static Mutex<HashMap<u64, u64>> {
+ pub(crate) fn rejected(id: u64) -> bool {
+     id != 0 && rejects().lock().unwrap().get(&id).is_some_and(|&n| n > 0)
+ }
++/// 求解の番号ごとの、期限に間に合わず確かめられないまま暫定解にしなかった点の値の最小 (最小化形)。LP で「直らない」と分かって退けた点と違い、
++/// 本当に良い解かもしれない ([`late_min`])
++fn lates() -> &'static Mutex<HashMap<u64, f64>> {
++    static L: OnceLock<Mutex<HashMap<u64, f64>>> = OnceLock::new();
++    L.get_or_init(|| Mutex::new(HashMap::default()))
++}
++
++/// 求解 `id` で、確かめる時間がなくて退けた点の値の最小 (なければ `None`、控えは消える)。その点は木に戻らないので、これがある求解は
++/// 「最適」・「実行不能」と言えず、下界もこの値を越えられない
++pub(crate) fn late_min(id: u64) -> Option<f64> {
++    lates().lock().unwrap().remove(&id)
++}
++
+ fn chains() -> &'static Mutex<HashMap<u64, Vec<Link>>> {
+     static C: OnceLock<Mutex<HashMap<u64, Vec<Link>>>> = OnceLock::new();
+     C.get_or_init(|| Mutex::new(HashMap::new()))
+@@ -183,6 +196,7 @@ pub(super) fn rel_viol(p: &MipProblem, x: &[f64]) -> f64 {
+ /// 求解 `id` の控え (拒んだ数) を捨てる (内側の別の問題の求解が終わったとき)
+ pub(crate) fn forget(id: u64) {
+     rejects().lock().unwrap().remove(&id);
++    lates().lock().unwrap().remove(&id);
+ }
+ 
+ /// 確かめの結果
+@@ -196,12 +210,12 @@ pub(crate) enum Check {
+ }
+ 
+ /// 木の問題 `tp` の暫定解 `x` (目的値 `z`) を、求解の番号 `id` の鎖で元の問題に戻して確かめる
+-pub(crate) fn check(id: u64, tp: &MipProblem, x: &[f64], z: f64) -> Check {
++pub(crate) fn check(id: u64, tp: &MipProblem, x: &[f64], z: f64, dl: Option<std::time::Instant>) -> Check {
+     if id == 0 || !on() {
+         return Check::Ok;
+     }
+     let t = std::time::Instant::now();
+-    let r = check_inner(id, tp, x, z);
++    let r = check_inner(id, tp, x, z, dl);
+     if env_str!("ENOMOTO_DEBUG_ORIGCHK").is_some() {
+         if let Some((op, xo)) = to_orig(id, x) {
+             eprintln!("ORIGCHK: mapped: obj {:.10e} rel viol tree {:.3e} orig {:.3e} feasible {}", op.objective(&xo), rel_viol(tp, x), rel_viol(&op, &xo), op.is_feasible(&xo, super::domain::FEASTOL));
+@@ -213,7 +227,57 @@ pub(crate) fn check(id: u64, tp: &MipProblem, x: &[f64], z: f64) -> Check {
+     r
+ }
+ 
+-fn check_inner(id: u64, tp: &MipProblem, x: &[f64], z: f64) -> Check {
++/// 行の破れの最大: (絶対値、丸めの幅 `8ε Σ|a x|` を引いた残り)
++fn abs_viol(p: &MipProblem, x: &[f64]) -> (f64, f64) {
++    let (mut v, mut net) = (0.0f64, 0.0f64);
++    for i in 0..p.m {
++        let (mut a, mut mag) = (0.0f64, 0.0f64);
++        for &(j, c) in &p.rows[i] {
++            a += c * x[j];
++            mag += (c * x[j]).abs();
++        }
++        let d = (p.row_lo[i] - a).max(a - p.row_up[i]);
++        v = v.max(d);
++        net = net.max(d - 8.0 * f64::EPSILON * mag);
++    }
++    (v, net)
++}
++
++/// 元の問題 `p` の点 `x` が、行を絶対値の許容 ([`super::domain::FEASTOL`]、丸めの幅を除く) の内で守るか。研磨の LP で確かめる時間がないときの判定。
++/// 行の大きさに比例する許容 ([`MipProblem::is_feasible`]) より厳しい (fuzz_smallcoef 種 1111 の偽の値の点は、比例の許容の内で絶対 4.6e-4 破る)
++pub(crate) fn abs_ok(p: &MipProblem, x: &[f64]) -> bool {
++    p.is_feasible(x, super::domain::FEASTOL) && abs_viol(p, x).1 <= super::domain::FEASTOL
++}
++
++/// 期限までの研磨 ([`polish_until`]) の結果
++pub(crate) enum Timed {
++    /// 期限までに終わった (中身は [`super::polish_in_problem`] の戻り値)
++    Done(Option<f64>),
++    /// 期限に間に合わず、確かめていない
++    Late,
++}
++
++/// 期限に間に合わず確かめられなかった数 ([`polish_until`])
++static LATE: AtomicU64 = AtomicU64::new(0);
++
++/// [`super::polish_in_problem`] を求解の期限 `dl` までに限って解く (期限を過ぎていれば解かない)。`ENOMOTO_T_MIP_CHK_DL=0` で期限なし
++/// (前の形)、`2` は診断 (いつも「間に合わない」とみなす。確かめる時間がないときの道を fuzz で通すため)
++pub(crate) fn polish_until(p: &MipProblem, x: &mut Vec<f64>, z: f64, dl: Option<std::time::Instant>) -> Timed {
++    let mode = tunable!("ENOMOTO_T_MIP_CHK_DL", 1usize, usize);
++    let Some(dl) = dl.or((mode == 2).then(std::time::Instant::now)).filter(|_| mode != 0) else {
++        return Timed::Done(super::polish_in_problem(p, x, z));
++    };
++    if mode != 2 && std::time::Instant::now() < dl {
++        let r = crate::cancel::with_deadline(Some(dl), || super::polish_in_problem(p, x, z));
++        if r.is_some() || std::time::Instant::now() < dl {
++            return Timed::Done(r);
++        }
++    }
++    LATE.fetch_add(1, Ordering::Relaxed);
++    Timed::Late
++}
++
++fn check_inner(id: u64, tp: &MipProblem, x: &[f64], z: f64, dl: Option<std::time::Instant>) -> Check {
+     let Some((op, mut xo)) = to_orig(id, x) else {
+         STATS[4].fetch_add(1, Ordering::Relaxed);
+         return Check::Ok;
+@@ -238,7 +302,18 @@ fn check_inner(id: u64, tp: &MipProblem, x: &[f64], z: f64) -> Check {
+     STATS[1].fetch_add(1, Ordering::Relaxed);
+     // 元の問題で整数を固定して研磨する ([`super::polish_in_problem`]、取り替えの規則も同じ)
+     let before = xo.clone();
+-    let zn = super::polish_in_problem(&op, &mut xo, zo);
++    // 求解の期限までに終わらなければ、元の行を絶対の許容の内で守る点だけを受け取る ([`abs_ok`])
++    let zn = match polish_until(&op, &mut xo, zo, dl) {
++        Timed::Done(zn) => zn,
++        Timed::Late if abs_ok(&op, &before) => return Check::Ok,
++        Timed::Late => {
++            STATS[3].fetch_add(1, Ordering::Relaxed);
++            *rejects().lock().unwrap().entry(id).or_default() += 1;
++            let zl = zo.min(z);
++            lates().lock().unwrap().entry(id).and_modify(|v| *v = v.min(zl)).or_insert(zl);
++            return Check::Reject;
++        }
++    };
+     // 直った: 研磨の LP が解け (点が変わり)、元の問題で実行可能。LP の頂点の解の誤差は条件数による (丸めの量とは比べない)
+     if xo != before && op.is_feasible(&xo, super::domain::FEASTOL) {
+         STATS[2].fetch_add(1, Ordering::Relaxed);
+@@ -275,11 +350,12 @@ pub(crate) fn direct(id: u64, tp: &MipProblem, x: &[f64]) -> (bool, bool) {
+ pub(crate) fn stats_line() -> String {
+     let g = |k: usize| STATS[k].load(Ordering::Relaxed);
+     format!(
+-        "MIP: ORIGCHK: checked {} incumbents in the original problem, {} violated it beyond rounding, {} polished there (value replaced), {} rejected, {} not mappable, {:.3}s; integral node LPs branched instead of closed {}",
++        "MIP: ORIGCHK: checked {} incumbents in the original problem, {} violated it beyond rounding, {} polished there (value replaced), {} rejected, {} not checked before the deadline, {} not mappable, {:.3}s; integral node LPs branched instead of closed {}",
+         g(0),
+         g(1),
+         g(2),
+         g(3),
++        LATE.load(Ordering::Relaxed),
+         g(4),
+         g(5) as f64 / 1e9,
+         super::solver::INTNODE_BRANCH.load(Ordering::Relaxed)
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index 2f9524d174..e3cfadc76a 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -10673,7 +10673,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
+     /// `Infeasible` (信用する)。実行可能 (最適) なら、その基底を `self.lp` に移して解き直した状態を返す (それでも実行不能なら `Error`
+     /// = 結論なし)。それ以外 (時間・反復の上限など) は `Error`。温め始動・全論理変数基底の双対単体法が実行不能と判定した LP でも、
+     /// 一から作った LP は実行可能と出ることがある (analysis/wrong_widden_20261117 の 2 節)
+-    fn lpinf_fresh_check(&mut self, lim: &SolveLimits) -> LpStatus {
++    ///
++    /// 係数の範囲が広い問題で、一から作った LP の証明も際どいときの扱い (`ENOMOTO_T_MIP_NODEINF`、既定 3。analysis/widecoef_20261224 の 38 節):
++    /// - 0: 信用する (0.3.6 までの動き)。
++    /// - 1: 「実行不能」を確かめる慎重な解き直し ([`super::domain::Careful`]) の間だけ `Error` にする。
++    /// - 2: 常に `Error`。ノードの LP がほとんど際どい問題で、木を閉じられなくなる。
++    /// - 3: 1 に加えて、根の LP (`root`) なら `Error` にして後の安全網 (尺度を調整した二段解法) に回し、ノードの LP なら同じ解法で
++    ///   解き直して裁定する。4T の根の LP の同時実行で、丸めに埋もれた「実行不能」が先に着くと、一から作った LP も同じ結論になって
++    ///   信用していた (scripts/lp_fuzz_wide.py の MIP の種 1346)
++    fn lpinf_fresh_check(&mut self, lim: &SolveLimits, root: bool) -> LpStatus {
+         lpinf_count(0);
+         let n = self.p.n;
+         let m = self.lp.num_rows();
+@@ -10682,9 +10690,25 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         let (clo, cup): (Vec<f64>, Vec<f64>) = (0..n).map(|j| self.lp.col_bounds(j)).unzip();
+         let mut fresh = L::new(&clo, &cup, &self.lp.costs(), &rows, &rlo, &rup);
+         let it0 = fresh.total_iterations();
+-        let st = fresh.solve(&SolveLimits { iteration_limit: lim.iteration_limit, deadline: lim.deadline, ..Default::default() });
++        let mut st = fresh.solve(&SolveLimits { iteration_limit: lim.iteration_limit, deadline: lim.deadline, ..Default::default() });
++        let mut untrusted = false;
++        if st == LpStatus::Infeasible && super::domain::wide_range(self.p) && lp_farkas_marginal(&fresh, n) {
++            let mode = tunable!("ENOMOTO_T_MIP_NODEINF", 3usize, usize);
++            untrusted = super::domain::careful(mode.min(1)) || mode == 2 || mode >= 3 && root;
++            if !untrusted && mode >= 3 {
++                // 尺度を調整した写しで解き直して裁定する: 最適が出れば下でその基底から解き直し、結論が出なければ信用しない
++                match fresh.solve_scaled_rescue(&SolveLimits { iteration_limit: lim.iteration_limit, deadline: lim.deadline, ..Default::default() }) {
++                    Some(LpStatus::Infeasible) | None => {}
++                    Some(s) => st = s,
++                }
++            }
++        }
+         self.node_iters += fresh.total_iterations() - it0;
+         match st {
++            LpStatus::Infeasible if untrusted => {
++                lpinf_count(1);
++                LpStatus::Error
++            }
+             LpStatus::Infeasible => LpStatus::Infeasible,
+             LpStatus::Optimal => {
+                 lpinf_count(4);
+@@ -12551,7 +12575,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 // HIGHSFIX (analysis/highsfix_20261211、利用者の判断): 元の問題の空間で確かめる ([`super::origchk`])。前処理が許容の内で緩めた分だけ
+                 // 元の問題を破る解は、元の問題で研磨した値で比べ、直らなければ暫定解にしない (打ち切り値に使わず木を続ける)
+                 if !self.params.submip {
+-                    match super::origchk::check(self.params.chain_id, self.p, &x, z) {
++                    match super::origchk::check(self.params.chain_id, self.p, &x, z, self.deadline) {
+                         super::origchk::Check::Ok => {}
+                         super::origchk::Check::Raised(zo) => {
+                             z = zo;
+@@ -18256,7 +18280,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         // として下の安全網 (尺度を調整した二段解法・内点法) に回す (analysis/wrong_widden_20261117)
+         if self.lpinf_untrusted(root_st) && !self.time_up() {
+             lpinf_count(3);
+-            root_st = self.lpinf_fresh_check(&SolveLimits { deadline: self.deadline, ..Default::default() });
++            root_st = self.lpinf_fresh_check(&SolveLimits { deadline: self.deadline, ..Default::default() }, true);
+             if self.params.verbose {
+                 eprintln!("MIP: root LP marginally infeasible; checked with a fresh LP: {root_st:?}");
+             }
+@@ -22682,7 +22706,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 let mut lpinf_marg = false;
+                 if self.lpinf_untrusted(st) {
+                     lpinf_marg = true;
+-                    st = { let _g = det_l_guard(); self.lpinf_fresh_check(&capped(self, u64::MAX)) };
++                    st = { let _g = det_l_guard(); self.lpinf_fresh_check(&capped(self, u64::MAX), false) };
+                     if st == LpStatus::TimeLimit && !self.time_up() {
+                         st = LpStatus::Error;
+                     }
+@@ -36729,6 +36753,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             }
+             last = s0;
+             let s3p = s3propstat();
++            let wc0 = super::domain::work_cuts();
+             if !self.dom.propagate(self.p) {
+                 if s3p {
+                     S3PROP[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+@@ -36736,6 +36761,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 self.add_conflict();
+                 return false;
+             }
++            // 押し上げが終わらないなら、この周の残りの伝播だけして止める
++            let creep = self.dom.creeping(self.p, s0, wc0, "node");
+             if s3p {
+                 for (j, _, _) in self.dom.changes_since(s0) {
+                     S3PROP[if self.p.is_int[j] { 1 } else { 2 }].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+@@ -36796,7 +36823,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             if !self.orbital_fixing_checked(changes) {
+                 return false;
+             }
+-            if self.dom.stack_len() == s0 {
++            if creep || self.dom.stack_len() == s0 {
+                 break;
+             }
+         }
+@@ -40174,7 +40201,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         // 99981 を「最適」と返した)。勝つ前に元の問題で確かめ直す。`ENOMOTO_T_MIP_ORIGCHK_RST=0` で前の形
+         let robj = match (&r.x, r.objective, &self.incumbent) {
+             (Some(x2), Some(z2), Some((z, _))) if z2 < *z && !self.params.submip && tunable!("ENOMOTO_T_MIP_ORIGCHK_RST", 1usize, usize) != 0 => {
+-                let zo = match super::origchk::check(self.params.chain_id, p, x2, z2) {
++                let zo = match super::origchk::check(self.params.chain_id, p, x2, z2, self.deadline) {
+                     super::origchk::Check::Ok => z2,
+                     super::origchk::Check::Raised(zo) => zo,
+                     super::origchk::Check::Reject => f64::INFINITY,
+@@ -44937,11 +44964,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         let prev = super::UNB_CHECK.with(|f| f.replace(feas));
+         let r = crate::log::suspend(|| super::solve_problem(&sub, params, env_str!("ENOMOTO_MIP_NO_PRESOLVE").is_none()));
+         super::UNB_CHECK.with(|f| f.set(prev));
++        // 確かめる時間がなくて退けた点があれば、「実行不能」とは言えない ([`super::origchk::late_min`])
++        let status = if super::origchk::late_min(chain_id).is_some() && r.status == MipStatus::Infeasible { MipStatus::TimeLimit } else { r.status };
+         super::origchk::forget(chain_id);
+         if self.params.verbose {
+             eprintln!("MIP: intercept problem {:?} ({:.2}s)", r.status, self.start.elapsed().as_secs_f64());
+         }
+-        match r.status {
++        match status {
+             _ if r.x.is_some() => MipStatus::Unbounded,
+             MipStatus::Infeasible => MipStatus::Infeasible,
+             MipStatus::TimeLimit if capped => MipStatus::InfeasibleOrUnbounded,
+diff --git a/src/simplex/lpcheck.rs b/src/simplex/lpcheck.rs
+index 6a0795a158..f5befb3f08 100644
+--- a/src/simplex/lpcheck.rs
++++ b/src/simplex/lpcheck.rs
+@@ -396,6 +396,26 @@ mod tests {
+         }
+     }
+ 
++    fn check_mips_t(cases: &[(&str, f64)], threads: usize) {
++        for &(name, z) in cases {
++            let (vars, obj, cons) = load(name);
++            let set = MipSettings { rel_gap: Some(0.0), threads: Some(threads), ..Default::default() };
++            let r = crate::mip::solve_mip(&vars, &obj, &cons, crate::types::RootSolver::Simplex, LpOptions::default(), set);
++            assert_eq!(r.status, Status::Optimal, "{name}");
++            let got = value(&obj, &r.x.unwrap());
++            assert!((got - z).abs() <= 1e-6 * z.abs(), "{name}: {got} != {z}");
++        }
++    }
++
++    /// 4T の根の LP の同時実行で、丸めに埋もれた「実行不能」が先に着くと信用し、暫定解の 293728.299 を最適と返していた (約半分の割合。
++    /// `mip/solver.rs` の `lpinf_fresh_check`)
++    #[test]
++    fn marginal_root_infeasibility_is_not_trusted() {
++        for _ in 0..12 {
++            check_mips_t(&[("wide_mip_1346", 293721.41057)], 4);
++        }
++    }
++
+     /// 厳密な伝播は、余裕のある矛盾は証明し、丸めの大きさの矛盾 (1e11 級の行で 1e-6) は証明しない
+     #[test]
+     fn exact_propagation_proves_only_beyond_rounding() {
+diff --git a/tests/data/lp_bugs/wide_mip_1346.txt b/tests/data/lp_bugs/wide_mip_1346.txt
+new file mode 100644
+index 0000000000..ea2ea09c3d
+--- /dev/null
++++ b/tests/data/lp_bugs/wide_mip_1346.txt
+@@ -0,0 +1,55 @@
++27 27
++0.0 100.0 6.71
++0.0 1.0 -0.11 i
++0.0 1.0 -1.12 i
++0.0 13.0 4.23
++0.0 100.0 6.39
++0.0 10000.0 -1.64
++0.0 100000.0 -2.12
++0.0 1.0 -0.84 i
++0.0 17.0 6.94
++0.0 1.0 0.47 i
++0.0 11.0 1.05 i
++0.0 100000.0 3.73 i
++0.0 1.0 2.69 i
++0.0 8.0 0.34
++0.0 16.0 2.92 i
++0.0 100.0 6.78 i
++0.0 4.0 4.68
++0.0 10.0 -2.39
++0.0 1.0 -2.77 i
++0.0 2.0 2.77 i
++0.0 14.0 6.28
++0.0 10.0 -2.72
++0.0 10000.0 -0.32
++0.0 100000.0 5.59 i
++0.0 13.0 0.6
++0.0 100000.0 3.5
++0.0 1.0 2.7 i
++23616091.375 23616091.375 6 8 2485900.0 12 -6.0 17 7.0 18 -4.0 19 -3.0 24 -3.0
++-inf 32273.375 3 0 -2.0 4 3.0 22 4.0
++-inf -465044.625 8 2 -4.0 4 8.0 5 -4.0 13 -6.0 20 3.0 22 -2.0 24 -7.0 25 -9.0
++-97880.5 -97880.5 3 4 -2.0 9 3.0 25 -2.0
++-inf 352097.25 6 9 9.0 11 -1.0 15 6.0 16 3.0 25 8.0 26 -4.0
++-inf 213571.25 3 6 5.0 7 1.0 13 1.0
++-150.0 inf 3 10 -3.0 15 -3.0 18 -7.0
++51127.0 51127.0 3 19 7.0 23 4.0 26 8.0
++254590.75 254590.75 5 5 8.0 11 6.0 15 5.0 20 7.0 24 9.0
++-12417.875 -12417.875 8 2 2.0 4 -3.0 5 -3.0 14 5.0 16 7.0 18 -5.0 22 -7.0 23 4.0
++-inf 17.642625 2 21 1.0 24 8.0
++-inf -117.882 3 3 -5.0 17 -9.0 26 -4.0
++-inf 460192315.53125 8 0 -5.0 1 9.0 3 -487248.25 5 -9.0 6 10878.75 10 1.0 16 3.0 25 6.0
++-56533.875 inf 8 1 -1.0 2 -3.0 4 8.0 7 1.0 13 -4.0 15 -8.0 22 -7.0 24 -1.0
++-inf 236.5 6 7 -4.0 12 9.0 15 6.0 17 -2.0 19 -2.0 21 -8.0
++-299035.25 -299035.25 6 4 9.0 10 -4.0 11 -7.0 12 -2.0 22 -3.0 24 -1.0
++-8.25 -8.25 6 10 1.0 13 7.0 17 -8.0 18 6.0 19 6.0 24 7.0
++-695562.0 -695562.0 5 6 -8.0 11 -9.0 12 4.0 16 -5.0 24 -2.0
++-1608496.875 inf 7 4 -1.0 5 1.0 9 5.0 10 -3.0 16 5.0 19 -1610758.0 26 8.0
++-inf 384369.875 8 6 9.0 10 -1.0 13 1.0 14 -3.0 17 -1.0 18 -9.0 19 -1.0 20 1.0
++1317939.25 inf 4 3 -8.0 10 2.0 12 -1566436.25 26 1318003.25
++-609099.625 inf 8 0 -3.0 3 7.0 5 2.0 6 -7.0 10 -8.0 11 -8.0 14 6.0 18 -9.0
++-76.625 inf 3 12 -3.0 13 3.0 15 -2.0
++-170.0 -170.0 5 3 4.0 7 5.0 10 2.0 15 -5.0 19 -8.0
++126828484936.78125 inf 7 6 2968628.25 8 4.0 9 -4.0 10 -2366.0 13 -3.0 19 6.0 23 2162.125
++-211683.0 inf 8 2 -8.0 10 -3.0 11 -6.0 12 -5.0 18 -1.0 20 -2.0 21 4.0 22 3.0
++-274892.375 inf 6 3 6.0 9 5.0 11 -7.0 13 -5.0 15 7.0 17 -5.0
+-- 
+2.43.0
+
