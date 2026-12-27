@@ -119,6 +119,7 @@ mod params;
 mod phase_timing;
 mod presolve;
 mod simplex;
+mod solve_id;
 mod solver;
 mod solvestack;
 mod sparse;

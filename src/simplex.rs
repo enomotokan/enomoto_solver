@@ -2625,9 +2625,10 @@ fn solve_one_engine(std: &StdForm, opts: &crate::types::LpOptions) -> SimplexRes
             static POOL: std::sync::OnceLock<Option<rayon::ThreadPool>> = std::sync::OnceLock::new();
             if let Some(pool) = POOL.get_or_init(|| rayon::ThreadPoolBuilder::new().num_threads(1).build().ok()) {
                 let tr = lu::tiny_root();
+                let id = crate::solve_id::own();
                 return pool.install(|| {
                     let _tr = lu::TinyRoot::put(tr);
-                    solve_ipm_crossover_engine(std, opts)
+                    crate::solve_id::with(id, || solve_ipm_crossover_engine(std, opts))
                 });
             }
         }
@@ -3460,6 +3461,38 @@ mod tests {
             row(&[(0, 1.0), (1, 1.0)], RowSense::Eq, 5.0),
         ];
         assert_eq!(solve_lp_dual(&vars, &obj, &cons).status, Status::Infeasible);
+    }
+
+    /// 同じ列の 1 列だけの等式が前処理の同じ回に 2 本でき、値が食い違う問題 (x = 3 から y = 2.5 と y = 2)。0.3.7 は x = 3、y = 2 を
+    /// 「最適」と返していた (`presolve::rowsingleton`、analysis/intprobe_20261227)
+    #[test]
+    fn two_singleton_rows_with_different_values_are_infeasible() {
+        let vars = vec![var(0.0, 20.0), var(0.0, 8.0)];
+        let obj = Objective { expr: expr(&[(0, 3.0), (1, 4.0)]), sense: Sense::Minimize };
+        let cons = vec![
+            row(&[(0, -1.0), (1, 2.0)], RowSense::Eq, 2.0),
+            row(&[(0, 2.0), (1, -1.0)], RowSense::Eq, 4.0),
+            row(&[(0, -1.0)], RowSense::Eq, -3.0),
+        ];
+        assert_eq!(solve_lp_dual(&vars, &obj, &cons).status, Status::Infeasible);
+    }
+
+    /// 代入で打ち消した係数の丸めの残り (1e-16 ほど) を係数として残し、それで割って自由列を 1e16 ほどに固定すると、非有界の LP に「最適」と答える
+    /// (scripts/mip_fuzz_eqtri.py --kind free の種 1012393。`ENOMOTO_T_DOUBLETON_RESIDUE`)
+    #[test]
+    fn a_cancelled_coefficient_does_not_fix_a_free_column() {
+        let inf = f64::INFINITY;
+        let vars = vec![var(-inf, inf), var(0.0, inf), var(-inf, inf), var(0.0, inf)];
+        let obj = Objective { expr: expr(&[(0, 14.0), (1, -7.0), (3, 6.0)]), sense: Sense::Minimize };
+        let cons = vec![
+            row(&[(0, 1.0), (1, 1.0)], RowSense::Eq, 7.0),
+            row(&[(1, 2.0), (0, 2.0)], RowSense::Eq, 14.0),
+            row(&[(2, -1.0), (1, -3.0), (0, -3.0)], RowSense::Ge, -23.0),
+            row(&[(0, -1.0)], RowSense::Ge, -4.0),
+            row(&[(3, 2.0), (2, -1.0)], RowSense::Eq, -2.0),
+        ];
+        let st = solve_lp_dual(&vars, &obj, &cons).status;
+        assert!(matches!(st, Status::Unbounded | Status::InfeasibleOrUnbounded), "{st:?}");
     }
 
     /// 単一変数行 w>=10 が変数自身の上限 5 と矛盾する場合、伝播の整合性検査で実行不能とされること。
