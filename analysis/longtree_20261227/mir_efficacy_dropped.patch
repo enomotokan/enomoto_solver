@@ -1,0 +1,258 @@
+diff --git a/src/mip/cuts.rs b/src/mip/cuts.rs
+index 239fa3e573..159f268d9d 100644
+--- a/src/mip/cuts.rs
++++ b/src/mip/cuts.rs
+@@ -1493,8 +1493,12 @@ fn sep_fast() -> bool {
+ struct MirEval {
+     /// 整数の項の係数
+     int_a: Vec<f64>,
+-    /// LP 値が 0 でない整数の項の (`int_a` の位置, 係数, LP 値)
+-    sup: Vec<(u32, f64, f64)>,
++    /// LP 値が 0 でない整数の項の `int_a` の位置・係数・LP 値 (係数は束ねて割るので別の配列)
++    sup_p: Vec<u32>,
++    sup_a: Vec<f64>,
++    sup_yv: Vec<f64>,
++    /// 整数の項の |係数| の最大 (反転しても変わらない)
++    amax: f64,
+     cont_act: f64,
+     cont_sq: f64,
+ }
+@@ -1502,13 +1506,19 @@ struct MirEval {
+ impl MirEval {
+     fn build(&mut self, terms: &[Term]) {
+         self.int_a.clear();
+-        self.sup.clear();
+-        (self.cont_act, self.cont_sq) = (0.0, 0.0);
++        self.sup_p.clear();
++        self.sup_a.clear();
++        self.sup_yv.clear();
++        (self.cont_act, self.cont_sq, self.amax) = (0.0, 0.0, 0.0);
+         for t in terms {
+             if t.int {
+                 if t.yv != 0.0 {
+-                    self.sup.push((self.int_a.len() as u32, t.a, t.yv));
++                    self.sup_p.push(self.int_a.len() as u32);
++                    self.sup_a.push(t.a);
++                    self.sup_yv.push(t.yv);
+                 }
++                // (`max` は NaN を捨てるので、NaN があれば無限大にして束ねない側へ回す)
++                self.amax = self.amax.max(if t.a.is_nan() { f64::INFINITY } else { t.a.abs() });
+                 self.int_a.push(t.a);
+             } else {
+                 self.cont_act += t.a * t.yv;
+@@ -1517,45 +1527,79 @@ impl MirEval {
+         }
+     }
+ 
+-    /// δ の効き目。`min` を超えなければ `None` (`min` が負なら切るものは全部返す)
++    /// δ の効き目。`min` を超えなければ `None` (`min` が負なら切るものは全部返す)。係数 `cj` は 8 項ずつ束ねて計り ([`mir_cj8`])、
++    /// 足す順は 1 項ずつのときと同じ (値はビットで同じ。analysis/longtree_20261227)
+     fn efficacy(&self, beta: f64, delta: f64, min: f64) -> Option<f64> {
+-        self.eval(beta, delta, min, |_, a| mir_pre(a, delta), || self.int_a.iter().map(|&a| mir_pre(a, delta)))
++        // [`mir_cj_small`] の切り捨ては |a / δ| < 2^51 でだけ正しい (NaN もここで外れる)
++        if !(self.amax / delta.abs() < 1e15) {
++            let cj = |a: f64, f0: f64| mir_cj(mir_pre(a, delta), f0);
++            return self.eval(beta, delta, min, |f0, s| self.sup_a.iter().zip(&self.sup_yv).fold(s, |s, (&a, &yv)| mir_add(s, cj(a, f0), yv)), |f0, n| self.int_a.iter().fold(n, |n, &a| n + cj(a, f0) * cj(a, f0)));
++        }
++        self.eval(
++            beta,
++            delta,
++            min,
++            |f0, mut s| {
++                let (a, ar) = self.sup_a.as_chunks::<8>();
++                let (y, yr) = self.sup_yv.as_chunks::<8>();
++                for (a, y) in a.iter().zip(y) {
++                    let c = mir_cj8(a, delta, f0);
++                    for (c, y) in c.iter().zip(y) {
++                        s = mir_add(s, *c, *y);
++                    }
++                }
++                ar.iter().zip(yr).fold(s, |s, (&a, &yv)| mir_add(s, mir_cj_small(a, delta, f0), yv))
++            },
++            |f0, mut n| {
++                let (a, ar) = self.int_a.as_chunks::<8>();
++                for a in a {
++                    for c in mir_cj8(a, delta, f0) {
++                        n += c * c;
++                    }
++                }
++                ar.iter().fold(n, |n, &a| {
++                    let c = mir_cj_small(a, delta, f0);
++                    n + c * c
++                })
++            },
++        )
+     }
+ 
+     /// `ENOMOTO_MIP_EFFFIX` の `m`: [`Self::efficacy`] と同じ値を、整数の項ごとの `a / δ` の切り捨てと端数 (`pre`、同じ δ で先に計ったもの) から計る
+     /// (除算と切り捨てを省く。足す順と式は同じなので値はビットで同じ)
+     fn efficacy_pre(&self, pre: &[(f64, f64)], beta: f64, delta: f64, min: f64) -> Option<f64> {
+-        self.eval(beta, delta, min, |p, _| pre[p as usize], || pre.iter().copied())
++        self.eval(
++            beta,
++            delta,
++            min,
++            |f0, s| self.sup_p.iter().zip(&self.sup_yv).fold(s, |s, (&p, &yv)| mir_add(s, mir_cj(pre[p as usize], f0), yv)),
++            |f0, n| {
++                pre.iter().fold(n, |n, &p| {
++                    let c = mir_cj(p, f0);
++                    n + c * c
++                })
++            },
++        )
+     }
+ 
++    /// `sup` は LP 値が 0 でない整数の項を並びの順に (活動量, 2 乗ノルム) へ足し、`all` は全部の整数の項を 2 乗ノルムへ足す
+     #[inline(always)]
+-    fn eval<I: Iterator<Item = (f64, f64)>>(&self, beta: f64, delta: f64, min: f64, at: impl Fn(u32, f64) -> (f64, f64), all: impl Fn() -> I) -> Option<f64> {
++    fn eval(&self, beta: f64, delta: f64, min: f64, sup: impl Fn(f64, (f64, f64)) -> (f64, f64), all: impl Fn(f64, f64) -> f64) -> Option<f64> {
+         let b = beta / delta;
+-        let f0 = b - b.floor();
++        let rb = b.floor();
++        let f0 = b - rb;
+         if !f0_ok(f0, delta) || b.abs() > MAX_SCALE {
+             return None;
+         }
+-        let rb = b.floor();
+         let cs = 1.0 / (delta * (1.0 - f0));
+-        let mut act = cs * self.cont_act;
+         let norm0 = cs * cs * self.cont_sq;
+-        let mut lb = norm0;
+-        for &(p, a, yv) in &self.sup {
+-            let (fl, fj) = at(p, a);
+-            let cj = fl + (fj - f0).max(0.0) / (1.0 - f0);
+-            act += cj * yv;
+-            lb += cj * cj;
+-        }
++        let (act, lb) = sup(f0, (cs * self.cont_act, norm0));
+         let viol = act - rb;
+         // ノルムは `lb` (足す項が一部) 以上なので、これで `min` に届かなければ全部を足しても届かない (1e-9 は足す順の違いの丸めの余裕)
+         if viol <= 1e-6 || (min > 0.0 && viol <= min * lb.sqrt() * (1.0 - 1e-9)) {
+             return None;
+         }
+-        let mut norm = norm0;
+-        for (fl, fj) in all() {
+-            let cj = fl + (fj - f0).max(0.0) / (1.0 - f0);
+-            norm += cj * cj;
+-        }
++        let norm = all(f0, norm0);
+         if norm <= 0.0 {
+             return None;
+         }
+@@ -1563,6 +1607,45 @@ impl MirEval {
+     }
+ }
+ 
++/// 活動量と 2 乗ノルムに 1 項を足す
++#[inline(always)]
++fn mir_add((act, sq): (f64, f64), cj: f64, yv: f64) -> (f64, f64) {
++    (act + cj * yv, sq + cj * cj)
++}
++
++/// MIR の整数の項の係数 (`a / δ` の切り捨てと端数から)
++#[inline(always)]
++fn mir_cj((fl, fj): (f64, f64), f0: f64) -> f64 {
++    fl + (fj - f0).max(0.0) / (1.0 - f0)
++}
++
++/// [`mir_cj`] と同じ値を、切り捨ての命令・関数を使わずに計る (|a / δ| < 2^51 でだけ正しい)。1.5·2^52 を足して引くと最も近い整数になるので、
++/// 元の値を超えていれば 1 を引く。x86-64 の基本の命令には切り捨てがなく関数の呼び出しになるが、この形は加減算と比べだけなので束ねられる
++/// (x86-64-v3 の版には切り捨ての命令があるので、そちらを使う。値は同じ)
++#[inline(always)]
++fn mir_cj_small(a: f64, delta: f64, f0: f64) -> f64 {
++    const C: f64 = 6755399441055744.0;
++    let at = a / delta;
++    let fl = if cfg!(target_feature = "sse4.1") {
++        at.floor()
++    } else {
++        let r = (at + C) - C;
++        if r > at { r - 1.0 } else { r }
++    };
++    let g = (at - fl) - f0;
++    fl + (if g > 0.0 { g } else { 0.0 }) / (1.0 - f0)
++}
++
++/// 8 項分の [`mir_cj_small`]
++#[inline(always)]
++fn mir_cj8(a: &[f64; 8], delta: f64, f0: f64) -> [f64; 8] {
++    let mut c = [0.0; 8];
++    for (c, &a) in c.iter_mut().zip(a) {
++        *c = mir_cj_small(a, delta, f0);
++    }
++    c
++}
++
+ /// `a / δ` の切り捨てと端数 ([`MirEval::efficacy_pre`] の `pre` の 1 項)
+ fn mir_pre(a: f64, delta: f64) -> (f64, f64) {
+     let at = a / delta;
+@@ -1664,7 +1747,7 @@ fn cmir_terms_fast_ws(vars: &CutVars, terms: &mut [Term], beta: f64, ws: &mut Cm
+     if mfast {
+         pre.extend(ev.int_a.iter().map(|&a| mir_pre(a, delta)));
+     }
+-    // 反転を試すのは LP 値が正の整数の項だけなので、`ev.sup` を同じ順に進めて位置を知る
++    // 反転を試すのは LP 値が正の整数の項だけなので、`ev.sup_*` を同じ順に進めて位置を知る
+     let mut q = 0usize;
+     for idx in 0..terms.len() {
+         let t = terms[idx];
+@@ -1684,9 +1767,9 @@ fn cmir_terms_fast_ws(vars: &CutVars, terms: &mut [Term], beta: f64, ws: &mut Cm
+         t2.comp = !t.comp;
+         t2.yv = t.yu - t.yv;
+         let beta2 = beta - t.a * t.yu;
+-        let old = ev.sup[q - 1];
+-        let p = old.0 as usize;
+-        ev.sup[q - 1] = (old.0, t2.a, t2.yv);
++        let old = (ev.sup_a[q - 1], ev.sup_yv[q - 1]);
++        let p = ev.sup_p[q - 1] as usize;
++        (ev.sup_a[q - 1], ev.sup_yv[q - 1]) = (t2.a, t2.yv);
+         ev.int_a[p] = t2.a;
+         let (e2, old_pre) = if mfast {
+             let op = pre[p];
+@@ -1707,8 +1790,8 @@ fn cmir_terms_fast_ws(vars: &CutVars, terms: &mut [Term], beta: f64, ws: &mut Cm
+                 terms[idx] = t2;
+             }
+             None => {
+-                ev.sup[q - 1] = old;
+-                ev.int_a[p] = old.1;
++                (ev.sup_a[q - 1], ev.sup_yv[q - 1]) = old;
++                ev.int_a[p] = old.0;
+                 if let Some(op) = old_pre {
+                     pre[p] = op;
+                 }
+@@ -2059,6 +2142,37 @@ fn mir_efficacy(terms: &[Term], beta: f64, delta: f64) -> Option<f64> {
+ mod tests {
+     use super::*;
+ 
++    /// 束ねて計る係数 ([`mir_cj8`]) が、切り捨ての関数を使う形とビットで同じ
++    #[test]
++    fn mir_cj_small_bits() {
++        let mut x = 88172645463325252u64;
++        let mut rnd = || {
++            x ^= x << 13;
++            x ^= x >> 7;
++            x ^= x << 17;
++            x
++        };
++        for k in 0..200000 {
++            let d = [1.0, 0.1, 3.0, 7.5e-5, 1234.5][k % 5];
++            let f0 = ((rnd() % 999_998 + 1) as f64) / 1e6;
++            let a: [f64; 8] = std::array::from_fn(|i| {
++                let r = rnd();
++                let m = (r >> 12) as f64 / (1u64 << 52) as f64 - 0.5;
++                match (i + k) % 5 {
++                    0 => ((r % 2001) as f64 - 1000.0) * d,
++                    1 => m * 1e15 * d,
++                    2 => m * 1e-12,
++                    3 => (if r & 1 == 0 { 0.0 } else { -0.0 }) * m.abs(),
++                    _ => m * 100.0,
++                }
++            });
++            let c = mir_cj8(&a, d, f0);
++            for (c, &a) in c.iter().zip(&a) {
++                assert_eq!(c.to_bits(), mir_cj(mir_pre(a, d), f0).to_bits(), "a {a:e} d {d} f0 {f0}");
++            }
++        }
++    }
++
+     /// 係数 -9e-13 でも上限 1e12 なら値は -0.9。境界で右辺に移すので、CMIR は実行可能な整数点を切らない
+     /// [`base_rhs_noise`] が、最小の |係数| を畳んで [`sum_noise`] に渡す元の形と、ビットまで同じ値を返すこと (乱数の行、係数と点の桁は広く取る)
+     #[test]
