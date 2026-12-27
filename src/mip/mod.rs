@@ -4168,6 +4168,9 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     }
     // (成分の求解に渡る問題の境界は、もう伝播が緩めた後のもの。元のデータの端数は一番外でずらしてある)
     let real_frac = if outer && !compsplit::in_child() { problem::split_real_fractions(p) } else { None };
+    // 最後の確かめ ([`final_check`]) は、ずらす前の問題で行う。ずらした問題で確かめると、右辺 5e8 の行で 7e-6 (許容の幅の 5 倍) 破る点を通していた
+    // (fuzz_smallcoef の種 9108829 など。`ENOMOTO_T_FINALCHECK_ORIG=0` で以前の形。analysis/widecoef_20261224 の 56 節)
+    let p_check = if tunable!("ENOMOTO_T_FINALCHECK_ORIG", 1usize, usize) != 0 { p } else { real_frac.as_ref().unwrap_or(p) };
     let p = real_frac.as_ref().unwrap_or(p);
     let t0 = std::time::Instant::now();
     let tk_all = outer.then(|| tkscan::span("rest"));
@@ -4366,9 +4369,9 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     // 一番外の求解の終わりで、返す解を元の問題で確かめ直す ([`final_check`])。前処理なしの解き直しの道 (後処理で戻した解が元の問題で
     // 実行不能だったとき) と、前処理で何も縮まなかった道は、返す前に元の問題で確かめていなかった。ここで全部の返り道をまとめて確かめる
     if outer && final_check_on() {
-        pair_raised(p, &mut r, params.chain_id);
+        pair_raised(p_check, &mut r, params.chain_id);
         let z = r.objective.unwrap_or(0.0);
-        final_check(p, &mut r, proof_tol(gaps, z));
+        final_check(p_check, &mut r, proof_tol(gaps, z));
     }
     r
 }
@@ -9107,7 +9110,12 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
             let st0 = orbpp_reprobe(&mut q0, &orbs);
             let st = orbpp_reprobe(&mut q, &o2);
             let fixed = |p: &MipProblem, j: usize| p.col_lo[j] == p.col_up[j];
-            let mut new = (0..q.n).filter(|&j| q.is_int[j] && !sfix[j] && fixed(&q, j) && !fixed(&q0, j)).count();
+            let new = (0..q.n).filter(|&j| q.is_int[j] && !sfix[j] && fixed(&q, j) && !fixed(&q0, j)).count();
+            // 試作 `ENOMOTO_MIP_ORBPP=bal` (既定は `cond`、analysis/orbstat_20261227): 新しい固定が静的固定そのものの数 (`add`、オービトープの三角の分) を
+            // 超えるときだけ静的にする。三角の分は動的でも分枝した行から同じだけ固定できるので、行の順を根で決める損の目安に使う
+            let bal = env_str!("ENOMOTO_MIP_ORBPP") == Some("bal");
+            let enough = |new: usize, add: usize| new > if bal { add } else { 0 };
+            let mut stat = enough(new, add);
             if verbose {
                 eprintln!(
                     "MIP: symmetry: ORBPP cond: {k_new} orbitopes, static fixed {add}, REPROBE fixed {} (propagation {}, orbitopes {}, probing {}), without them {}, new {new} -> {} ({:.2}s)",
@@ -9116,7 +9124,7 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
                     st[2],
                     st[3],
                     st0[1] + st0[2] + st0[3],
-                    if new > 0 { "static" } else { "reverted to dynamic" },
+                    if stat { "static" } else { "reverted to dynamic" },
                     t0.elapsed().as_secs_f64()
                 );
             }
@@ -9142,8 +9150,8 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
                     let st3 = orbpp_reprobe(&mut q3, &o3);
                     let new3 = (0..q3.n).filter(|&j| q3.is_int[j] && !sfix3[j] && fixed(&q3, j) && !fixed(&q0, j)).count();
                     let free = |p: &MipProblem| (0..p.n).filter(|&j| p.is_int[j] && !fixed(p, j)).count();
-                    let (f_def, f3) = (free(if new > 0 { &q } else { &q0 }), free(&q3));
-                    take = new3 > 0 && (f3 < f_def || orbdir::always());
+                    let (f_def, f3) = (free(if stat { &q } else { &q0 }), free(&q3));
+                    take = enough(new3, sfix3.iter().filter(|&&b| b).count()) && (f3 < f_def || orbdir::always());
                     if verbose {
                         eprintln!(
                             "MIP: symmetry: ORBDIR: REPROBE fixed {} (propagation {}, orbitopes {}, probing {}), new {new3}, free integers {f_def} -> {f3}: {} ({:.2}s)",
@@ -9156,14 +9164,14 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
                         );
                     }
                     if take {
-                        (q, o2, new) = (q3, o3, new3);
+                        (q, o2, stat) = (q3, o3, true);
                     }
                 }
                 if !take {
                     meter.restore();
                 }
             }
-            if new > 0 {
+            if stat {
                 prob = q;
                 orbs = o2;
                 SYM_CUT_GENS.with(|t| *t.borrow_mut() = None);
@@ -10938,8 +10946,14 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     let (pre_a, pre_b) = (std::mem::replace(&mut pre.a, crate::sparse::csr_from_rows(&[], 0)), std::mem::take(&mut pre.b));
     let a_rows = crate::sparse::csr_rows(&pre_a);
     drop(pre_a);
+    // 項がすべて消えた行の食い違い (`0 = b`、`0 <= h < 0`)。縮約の回りの中では `foldfixed` が見るが、最後の回りの後の代入 (`freevar`) や
+    // 打ち切りの後に残ったものは誰も見ない。黙って捨てると実行不能を見落とすので、この縮約は使わず、縮約する前の問題で解く
+    let empty_bad = |v: f64| v > crate::params::presolve::EMPTY_ROW_FEAS_TOL;
     for (i, r) in a_rows.into_iter().enumerate() {
         if r.is_empty() {
+            if empty_bad(pre_b[i].abs()) {
+                return None;
+            }
             continue;
         }
         rows.push(r);
@@ -10948,6 +10962,9 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     }
     for (r, rhs) in std::mem::take(&mut pre.real_rows).into_iter().zip(std::mem::take(&mut pre.real_rhs)) {
         if r.is_empty() {
+            if empty_bad(-rhs) {
+                return None;
+            }
             continue;
         }
         rows.push(r);
