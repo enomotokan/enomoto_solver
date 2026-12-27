@@ -32498,19 +32498,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let u = b.last_used.max(f64::MIN_POSITIVE);
             if now - b.win_t >= f64::powi(2.0, b.r_le) * u {
                 // 待ちを戻すのは、前の測り直しからの窓で LCG の効率が木の効率以上だったときだけ (成果が少し増えただけでは戻さない)
+                // 試作 `z` (HEAD5 の案): LCG も木も成果 0 の窓なら倍々にしない (優劣がつかないので同じ手間を配る)
                 if b.r_lforced {
-                    b.r_le = if b.r_win_won(true) { 0 } else { b.r_le + 1 };
+                    b.r_le = if b.r_win_won(true) || (lcgbank_fix('z') && b.r_win_idle(true, lb)) { 0 } else { b.r_le + 1 };
                 }
                 b.r_lforced = true;
                 b.r_mark_l = [b.e_pl, b.e_tl, b.e_pt, b.e_tt];
+                b.r_mark_lb[0] = lb;
                 b.r_nl += 1;
                 force_l = Some(u);
             } else if b.spent - b.r_tspent >= f64::powi(2.0, b.r_te) * u {
                 if b.r_tforced {
-                    b.r_te = if b.r_win_won(false) { 0 } else { b.r_te + 1 };
+                    b.r_te = if b.r_win_won(false) || (lcgbank_fix('z') && b.r_win_idle(false, lb)) { 0 } else { b.r_te + 1 };
                 }
                 b.r_tforced = true;
                 b.r_mark_t = [b.e_pl, b.e_tl, b.e_pt, b.e_tt];
+                b.r_mark_lb[1] = lb;
                 b.r_tspent = b.spent;
                 b.r_nt += 1;
                 b.d_hold = now + u;
@@ -51172,7 +51175,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // (ran14x18-disj-8 の 4T で、同じ 3712 の解の 3712.00000004 と 3712.0000123 を比べて NotSolved を返した。analysis/closedgap_20261222)
         let raw_ret = x.as_ref().map_or(f64::INFINITY, |x| self.p.objective(x)).min(raw_pre);
         let sb_raw = self.shared.as_ref().map_or(f64::INFINITY, |s| s.best_raw());
-        let tol_w = rph_f_raise.map_or(0.0, |(_, _, (_, w))| w);
+        // `ENOMOTO_T_MIP_SHARED_W0` (既定 1、0 で前の形): 終わりの守り ([`shared_missed`]) の許容に、研磨の LP の許容の漏れの上界 W を使わない
+        // (広い係数の行では W が 2.9e6 にもなり、守りにならない。`ENOMOTO_T_MIP_RPH_KEEP` と同じ考え。analysis/midfuzz_20261225/wide_9000000_JJTM.md)
+        let tol_w = if tunable!("ENOMOTO_T_MIP_SHARED_W0", 1usize, usize) != 0 { 0.0 } else { rph_f_raise.map_or(0.0, |(_, _, (_, w))| w) };
         let missed = |sb: f64, z: f64| shared_missed(rawchk_on(), (sb, sb_raw), (z, raw_ret), warm_raise, tol_w);
         let (status, best_bound) = match (status, objective, self.shared.as_ref().map(|s| s.best())) {
             // `POLISH_FINAL` (`e` の形): 従は暫定解を研磨せずに共有の最良値に置くので、最良値は許容の中の違反の分だけ低く見えうる (W_mip の水準。
