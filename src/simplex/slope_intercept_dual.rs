@@ -3419,7 +3419,7 @@ fn shift_degenerate_costs(std: &StdForm, nb_status: &[Option<NbStatus>], base: f
         if std.lb[j] == std.ub[j] {
             continue;
         }
-        let s = (1.0 + super::perturb_random(j)) * (std.c[j].abs() + 1.0) * base;
+        let s = (1.0 + std.col_random(j)) * (std.c[j].abs() + 1.0) * base;
         if sign * d[j] < s {
             active_cost[j] += sign * s;
             d[j] += sign * s;
@@ -11097,7 +11097,7 @@ mod tests {
         assert_eq!(c.len(), n_total);
         assert_eq!(ub.len(), n_total);
         let cols = CscMat::from_rows(rows, n_total);
-        StdForm { n_total, n_rows, c, rows: CsrMat::from_rows(rows, n_total).into(), cols: cols.into(), b, lb, ub, b_tol: Vec::new() }
+        StdForm { n_total, n_rows, c, rows: CsrMat::from_rows(rows, n_total).into(), cols: cols.into(), b, lb, ub, b_tol: Vec::new(), tags: None }
     }
 
     /// 絶対誤差 `1e-6` 以内で等しいか(テスト用の近似比較)。
