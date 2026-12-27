@@ -16532,7 +16532,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.try_lp_solution_ex().0
     }
 
-    /// [`Self::try_lp_solution`] と同じ。返り値の 2 つ目は、LP の値が検査に落ちて連続列を解き直したか (試作 `ENOMOTO_MIP_DIVEINT` の手間の数え)
+    /// [`Self::try_lp_solution`] と同じ。返り値の 2 つ目は、LP の値が検査に落ちて連続列を解き直したか (`ENOMOTO_MIP_DIVEINT` の手間の数え)
     pub(super) fn try_lp_solution_ex(&mut self) -> (bool, bool) {
         if self.try_incumbent(self.lp.col_values()) {
             return (true, false);

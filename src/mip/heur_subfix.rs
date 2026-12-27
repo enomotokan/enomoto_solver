@@ -55,7 +55,7 @@ pub(crate) struct Shared {
     pub(crate) infeas: (f64, u32),
     pub(crate) root_x: Option<std::sync::Arc<Vec<f64>>>,
     /// ログの終わりの集計: [ダイブの回数, サブ MIP の回数, 解を受け入れた回数, 根で実行不能のやり直し, 固定率 < 0.1 で諦めた回数,
-    /// (試作 `ENOMOTO_MIP_DIVEINT`) ダイブの LP 解が整数だった回数, そのうち暫定解になった回数,
+    /// (`ENOMOTO_MIP_DIVEINT`) ダイブの LP 解が整数だった回数, そのうち暫定解になった回数,
     /// 整数の LP 解が検査に落ちて連続列を解き直した回数, その解き直しの時間 (µs), その解き直しの LP の反復]
     pub(crate) count: [u64; 10],
 }
@@ -103,11 +103,11 @@ pub(crate) fn summary() -> String {
     )
 }
 
-/// 試作 `ENOMOTO_MIP_DIVEINT` (既定は切、`1` で入): SUBFIX のダイブの各段の LP 解が整数なら [`Solver::try_lp_solution`] で暫定解として試す
+/// `ENOMOTO_MIP_DIVEINT` (既定で入。2026-12-27 に既定化、`0` で前の形): SUBFIX のダイブの各段の LP 解が整数なら [`Solver::try_lp_solution`] で暫定解として試す
 /// (HiGHS の RENS・RINS のダイブの `evaluateNode` と同じ。analysis/hloss_20261226/heur.md の qap10)
 pub(crate) fn diveint() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_DIVEINT").is_some_and(|v| v != "0"))
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_DIVEINT").is_none_or(|v| v != "0"))
 }
 
 impl<'a, L: MipLp> Solver<'a, L> {
@@ -248,7 +248,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     need_lp = false;
                     let cut = self.prune_limit();
                     let ok = st == LpStatus::Optimal && !(self.lp.objective() + p.offset >= cut - 1e-9 * cut.abs().max(1.0));
-                    // 試作 `ENOMOTO_MIP_DIVEINT` ([`diveint`]、既定は切): ダイブの LP 解が整数なら暫定解として試す (HiGHS の RENS・RINS は
+                    // `ENOMOTO_MIP_DIVEINT` ([`diveint`]、既定で入): ダイブの LP 解が整数なら暫定解として試す (HiGHS の RENS・RINS は
                     // ダイブの各段の `evaluateNode` で整数の LP 解を拾う (印 H)。qap10 は 386 → 340 をこれで出す。analysis/hloss_20261226/heur.md)。
                     // 固定の流れは変えない (この後の段の固定とサブ MIP はそのまま)
                     if ok && diveint() && self.fractional(&self.lp.col_values()).is_empty() {
