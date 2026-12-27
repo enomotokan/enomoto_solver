@@ -2,7 +2,7 @@
 //!
 //! 目的が連続の列 1 本 z だけの問題 (最小最大の形など) が対象 (`m` でそのほかも)。c x <= U − 定数項 は、U より良い解を 1 つも失わない。文字:
 //! - `a`: 前処理の終わりに解があれば、z の境界に U を入れて前処理をかけ直す (いつも)。再スタートに渡す問題にも入れる
-//! - `k`: `a` と同じだが、かけ直しは縮みの見積もり ([`estimate`]) が見合うときだけ
+//! - `k`: `a` と同じだが、かけ直しも再スタートに渡す境界も、縮みの見積もり ([`estimate`]) が見合うときだけ ([`lap_pays`]・[`restart_pays`])
 //! - `l`: z の境界を LP にも残す (文字がなければ LP からは外す)
 //! - `n`: ノードの伝播でも z の境界に打ち切り値を入れる
 //! - `c`: 解が良くなったら縮みを見積もり直し ([`new_shrink`])、再スタートの損得の式 (`Solver::rr2_value`) で見合えば再スタートする (`a`・`k` と合わせて使う)
@@ -83,6 +83,8 @@ thread_local! {
     static TK0: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
     /// 採らなかった見積もり・解探しの手間の合計 (ns、手間の時計から引いた分。[`unuse`])
     static UNUSED: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+    /// この求解でもう境界を入れたか (前処理のかけ直し・再スタート)。入れた後の再スタートは、見積もらずに新しい解の値を入れる
+    static WORKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 thread_local! {
@@ -159,8 +161,42 @@ pub(crate) fn lap_pays(f: f64, work: f64, est: f64) -> bool {
     f > 0.0 && f * w >= (1.0 - f) * (work + est)
 }
 
+/// 解の値を境界に入れた ([`WORKED`])
+pub(crate) fn worked() {
+    WORKED.with(|c| c.set(true));
+}
+
+/// 再スタートに渡す境界 `lo`・`up` (問題 `p` の列) に、解の値 `z` も入れるか (HEAD5 の指示 2026-12-27: 見積もりが見合うときだけ)。再スタート自体は
+/// もう決まっているので、`z` を入れたときと入れないときの縮みの差 f だけを見る。`cost` は再スタートの手間、`now` は今までの手間 (どちらも秒。後に続く
+/// 手間と見る) で、`c` と同じ式 f × now >= cost。`a` か、もう入れた後なら見積もらずに真。使わなければ手間の時計は戻す
+pub(crate) fn restart_pays(p: &MipProblem, lo: &[f64], up: &[f64], z: f64, now: f64, cost: f64, verbose: bool) -> bool {
+    if has('a') || WORKED.with(|c| c.get()) {
+        return true;
+    }
+    if !z.is_finite() || (sole(p).is_none() && !any_objective()) {
+        return false;
+    }
+    let (t, clk) = (std::time::Instant::now(), clock());
+    let mut q = p.clone();
+    q.col_lo.copy_from_slice(lo);
+    q.col_up.copy_from_slice(up);
+    let base = estimate(p, q.clone(), None).0;
+    let f = estimate(p, q, Some(z)).0 - base;
+    let go = f > 0.0 && f * now >= cost;
+    if verbose {
+        eprintln!("MIP: OBJUB: restart: the solution value {z:.10e} would reduce {f:.4} more of the nonzeros (estimate {:.3}s), work so far {now:.2}s, restart cost {cost:.2}s; {}", t.elapsed().as_secs_f64(), if go { "used" } else { "not used" });
+    }
+    if go {
+        worked();
+    } else {
+        unuse(clk);
+    }
+    go
+}
+
 /// 一番外の求解の始めに呼ぶ
 pub(crate) fn reset() {
+    WORKED.with(|c| c.set(false));
     LAST.with(|c| c.set((f64::INFINITY, 0.0)));
     FOUND.with(|c| *c.borrow_mut() = None);
 }
