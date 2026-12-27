@@ -24,6 +24,7 @@ FEAT = dict(
     lcgcarry=r'literal conflicts carried to the restart: [1-9]|learned conflicts carried|of \d+ literal conflicts from before the restart added',
     cutcarry=r'[1-9]\d* cuts from before the restart (put in the cut pool|added back)',
     merge=r'MERGEMAP:|merged \d+ parallel rows|twins as orbitopes',
+    submip=r'MIP:   sub-MIP: ',                                       # 副 MIP が走った回数 (SUBA_STOP=en の検査、Gkoa 12-27)
     comp=r'COMPSPLIT: [2-9]\d* components|COMPSPLIT: \d\d+ components|solving it separately',
     sym=r'MIP: symmetry: \d+ generators',
     orbitope=r'full orbitopes|ORBGRP: [1-9]',
@@ -108,7 +109,7 @@ for f in sys.argv[6:]:
     for kv in os.environ.get('MF_ENV', '').split():  # 子に渡す ENOMOTO_ 変数 (例 MF_ENV="ENOMOTO_MIP_ORBROWS_CHECK=1")
         k, v = kv.split('=', 1); env[k] = v
     if os.environ.get('MF_LOG') == '1': env['ENOMOTO_MIP_LOG'] = '1'  # 再スタート・ORBHIDE・MERGEMAP を通ったかを数える
-    tmp = f'/tmp/claude-0/s/181840682839/scratchpad/mf_{os.getpid()}.json'
+    tmp = os.path.join(os.environ.get('MF_TMPDIR', '/tmp/claude-0/s/181840682839/scratchpad'), f'mf_{os.getpid()}.json')  # MF_TMPDIR で置き場を変える (Gkoa 12-27)
     if os.path.exists(tmp): os.remove(tmp)
     try:
         p = subprocess.run([sys.executable, __file__, '--one', f, str(tl), th, tmp], env=env, capture_output=True, text=True, timeout=tl + 300, cwd='/')
