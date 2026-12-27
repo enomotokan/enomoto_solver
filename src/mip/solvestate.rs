@@ -93,7 +93,6 @@ pub(crate) fn begin() {
         left.push("propb");
     }
     super::linpre::reset();
-    super::solver::reset_carryover();
     if !left.is_empty() && env_str!("ENOMOTO_MIP_STATE_DIAG").is_some() {
         eprintln!("STATE_DIAG: left by the previous solve: {}", left.join(" "));
     }

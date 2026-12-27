@@ -7,7 +7,6 @@
 //! (対称性で除いた解に頼る知識を使わないための印。lrncut が読む)。
 //!
 //! - 区切り: [`reset`] (一番外の求解の始め、前処理の前。空にする)、[`begin`] (木の問題が決まったところで使い始める)。
-use std::sync::Mutex;
 
 #[derive(Default)]
 struct Carry {
@@ -17,7 +16,7 @@ struct Carry {
     sym_active: bool,
 }
 
-static CARRY: Mutex<Option<Carry>> = Mutex::new(None);
+static CARRY: crate::solve_id::Slots<Option<Carry>> = crate::solve_id::Slots::new(|| None);
 
 fn with<R>(f: impl FnOnce(&mut Carry) -> R) -> Option<R> {
     let mut g = CARRY.lock().unwrap_or_else(|e| e.into_inner());

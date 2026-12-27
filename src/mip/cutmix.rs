@@ -225,7 +225,6 @@ pub(super) fn log_types(p: &MipProblem, x: Option<&[f64]>, restarts: u32, fc: bo
 // [`reset`] で戻す。同じプロセスで同時に別の求解をすると混ざる: `ENOMOTO_MIP_CUTMIX` を付けたときだけ)
 // ---------------------------------------------------------------------------------------------
 
-use std::sync::Mutex;
 
 #[derive(Default)]
 struct State {
@@ -235,7 +234,7 @@ struct State {
     fc_prev: [Option<bool>; 2],
 }
 
-static STATE: Mutex<State> = Mutex::new(State { fracs: None, fc_prev: [None, None] });
+static STATE: crate::solve_id::Slots<State> = crate::solve_id::Slots::new(|| State { fracs: None, fc_prev: [None, None] });
 
 fn mode() -> Option<&'static str> {
     env_str!("ENOMOTO_MIP_CUTMIX")

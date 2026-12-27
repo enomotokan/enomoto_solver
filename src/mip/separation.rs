@@ -255,7 +255,7 @@ fn ho5_cutlp_gain() -> f64 {
 /// `ENOMOTO_MIP_CUTSTALL_GAP` の「カットで上げた分」の基準: 外側の最初の根のカットの前の LP の値 (前処理の定数項を足した元の問題の目的値)。
 /// 再スタートの後の根や裏のカットの写しも、この値からの伸びを尺度にする (再スタートの後の根の LP の値を基準にすると、伸びが小さい分だけ
 /// 少しの伸びでも停滞と数えなくなる。neos-3083819-nubu で再スタートの後の根が 25 ラウンドを延長して回った)。値がなければ NaN
-pub(super) static CUTSTALL_BASE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+pub(super) static CUTSTALL_BASE: crate::solve_id::Val<u64> = crate::solve_id::Val::new(|| u64::MAX);
 
 pub(super) fn cutstall_base() -> f64 {
     f64::from_bits(CUTSTALL_BASE.load(std::sync::atomic::Ordering::Relaxed))
@@ -863,7 +863,7 @@ struct Candidate {
 /// 根のループ (裏のループ・サブ MIP を除く) の終わりに、段階ごとの合計とラウンドあたりの時間、分離器ごとの候補と採った本数を出す
 /// `ENOMOTO_MIP_CUTSEL_PROBE` の根の比べの結果 (0 = まだ、1 = 既定、2 = POOL)。外側の最初の根で決め、背景のカットの求解 (別のスレッド) と
 /// 再スタートの後の根も同じ値を見る
-pub(super) static CUT_PROBE_CHOICE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+pub(super) static CUT_PROBE_CHOICE: crate::solve_id::PerSolve<u8> = crate::solve_id::PerSolve::new();
 
 /// 試作 `ENOMOTO_MIP_BIGMCYC` の `e` ([`super::bigmcyc_eff`]): 大 M の順序の節の候補の `sub` の印 (出どころは `SRC_EXTRA`)
 const SUB_BIGMCYC: u8 = 201;
@@ -3327,7 +3327,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// `ENOMOTO_MIP_CUTSEL_PROBE` (既定 `rate`、`0` で外す。計測 23 で既定化) で、根の 1 ラウンド目の比べで POOL の選び方が選ばれたか
     /// (外側の求解の中だけ。背景のカットの求解と再スタートの後の根も同じ選択に従う)。
     pub(super) fn probe_pool_on(&self) -> bool {
-        !self.params.submip && env_def!("ENOMOTO_MIP_CUTSEL_PROBE", "rate").is_some() && CUT_PROBE_CHOICE.load(std::sync::atomic::Ordering::Relaxed) == 2
+        !self.params.submip && env_def!("ENOMOTO_MIP_CUTSEL_PROBE", "rate").is_some() && CUT_PROBE_CHOICE.get().unwrap_or(0) == 2
     }
 
     /// `ENOMOTO_MIP_CUTSEL_HIGHS_GUARD` のもとで固定費用のネットワーク型か: そこでは根のカットのプールの選び直しの部品
@@ -3341,7 +3341,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 選び方の試し (`ENOMOTO_MIP_CUTSEL_PROBE`) が決めていない (根の LP が重くて飛ばした、`CUT_PROBE_CHOICE` が 0) か、固定費用のネットワーク型の
     /// ガード ([`Self::cutsel_guard_fc`]) にかかったとき
     fn cutsel_hscore_force(&self) -> bool {
-        !self.params.submip && cutsel_hscore() && (self.cutsel_guard_fc() || CUT_PROBE_CHOICE.load(std::sync::atomic::Ordering::Relaxed) == 0)
+        !self.params.submip && cutsel_hscore() && (self.cutsel_guard_fc() || CUT_PROBE_CHOICE.get().unwrap_or(0) == 0)
     }
 
     pub(super) fn root_cut_highs(&self) -> bool {
@@ -3455,7 +3455,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if !self.params.submip && self.snap.is_none() && self.params.restarts == 0 && self.sep.cut_cont.is_none() && env_def!("ENOMOTO_MIP_CUTSEL_PROBE", "rate").is_some()
             && !(CLIQUE_FB_SECOND.with(|c| c.get()) && env_str!("ENOMOTO_MIP_GAP2_PROBE1").is_some_and(|v| v != "0"))
         {
-            CUT_PROBE_CHOICE.store(0, std::sync::atomic::Ordering::Relaxed);
+            CUT_PROBE_CHOICE.update(|_| 0);
         }
         let n = p.n;
         let mut stall = 0;
@@ -3770,7 +3770,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_GAP2_PROBE1` (既定では使わない。analysis/gap2_rootcost_20261109.md): clique の fallback (と zerohalf の試し) で
         // 続ける 2 回目のループでは、カットの選び方の比べをやり直さず 1 回目の選択 (`CUT_PROBE_CHOICE`) をそのまま使う。
         // neos-960392 では 2 回目の比べに 5.9 秒 (1 ラウンドの分離が 2〜3 秒) かかり、選択は 1 回目と同じ (既定) だった
-        let probe_pending = probe_pending && !(CLIQUE_FB_SECOND.with(|c| c.get()) && env_str!("ENOMOTO_MIP_GAP2_PROBE1").is_some_and(|v| v != "0") && CUT_PROBE_CHOICE.load(std::sync::atomic::Ordering::Relaxed) != 0);
+        let probe_pending = probe_pending && !(CLIQUE_FB_SECOND.with(|c| c.get()) && env_str!("ENOMOTO_MIP_GAP2_PROBE1").is_some_and(|v| v != "0") && CUT_PROBE_CHOICE.get().unwrap_or(0) != 0);
         // 下の 2 つの判定の根の LP の秒: 1 スレッドの手間の時計 (`ENOMOTO_MIP_DET1T` の `k`、[`super::solver::rr2_det`]) では手間の秒で数える。
         // 壁時計の秒だと、根の LP の秒が予算の半分の際にある問題で走りごとに比べるかどうかが変わった (mzzv42z 1T、RR2=me の既定化の決定性の確かめ)
         let root_lp_secs_p = if super::solver::rr2_det() { self.root_lp_ticks * 1e-9 } else { self.root_lp_secs };
@@ -4638,7 +4638,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     Some("default") => false,
                     _ => pick_pool,
                 };
-                CUT_PROBE_CHOICE.store(if pick_pool { 2 } else { 1 }, std::sync::atomic::Ordering::Relaxed);
+                CUT_PROBE_CHOICE.update(|_| if pick_pool { 2 } else { 1 });
                 if super::dyncount::on() {
                     let h = |v: &[(f64, f64)]| v.iter().map(|&(g, t)| format!("[{g:.12e},{t:.6e}]")).collect::<Vec<_>>().join(",");
                     let (tk0, tkb) = self.sep.tls.probe_tk;
@@ -4733,13 +4733,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     CLIQUE_AUTO_FIRST.with(|c| c.set(Some(on)));
                 }
                 round_ctr += nr;
-            }
-            // 試作 `ENOMOTO_MIP_CENTRALLS` の `e` ([`Self::centralls_early`]): HiGHS と同じく 5 ラウンド目の後に内点からの丸めを回す
-            // (使った分はカットの時間の上限に数えない)
-            if round >= 5 && job.is_none() && !self.cls_done && super::heur_ipm::centralls('e') {
-                let c0 = cap_clock_sep();
-                self.centralls_early();
-                cap_base += cap_clock_sep() - c0;
             }
             let now = cap_clock_sep();
             let now = if env_str!("ENOMOTO_MIP_SEP_COUNT_CPU").is_some() { now + self.sstat.sep_par_cpu } else { now };

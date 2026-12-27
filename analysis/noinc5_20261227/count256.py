@@ -4,7 +4,7 @@ import json, os, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 D = Path(__file__).resolve().parent; MAIN = D.parents[1]; WT = Path(sys.argv[1]); OUT = Path(sys.argv[2]); ARM = sys.argv[3]
-LIST = Path(sys.argv[4]) if len(sys.argv) > 4 else MAIN / "analysis/errens_20261226/all256.txt"; TL = 60
+LIST = Path(sys.argv[4]) if len(sys.argv) > 4 else MAIN / "analysis/errens_20261226/all256.txt"; TL = int(os.environ.get("TL", "60"))
 sys.path.insert(0, str(WT / "scripts")); import run_miplib_benchmark as rb  # noqa: E402
 done = {(r["arm"], r["problem"]) for r in map(json.loads, open(OUT))} if OUT.exists() else set()
 env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
@@ -14,7 +14,7 @@ def one(p):
     if (ARM, p) in done: return
     try:
         mps = rb.fetch(p, MAIN / ".miplib_cache")
-        q = subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", str(TL), "--threads", "1"], env=env, capture_output=True, text=True, timeout=300, cwd="/")
+        q = subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", str(TL), "--threads", "1"], env=env, capture_output=True, text=True, timeout=TL * 1.5 + 200, cwd="/")
         res = next((json.loads(l) for l in reversed(q.stdout.splitlines()) if l.startswith("{")), {"status": "crash"}); z = q.stderr
     except Exception as e: res, z = {"status": f"error {type(e).__name__}"}, ""
     # 外側の木の行は最後のもの (サブ MIP の行が先に出る)
