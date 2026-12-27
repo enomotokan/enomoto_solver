@@ -333,12 +333,12 @@ pub fn eliminate_singleton_equalities_view(n: usize, a: &FaerCsr, b: &[f64], gv:
         // r_lo/r_hi: 項の箱から得られる r の値域。
         let (r_lo, r_hi) = if skip_implied_bound_rows() { terms_range(&terms, &lb, &ub) } else { (f64::NEG_INFINITY, f64::INFINITY) };
         if lo.is_finite() && !(r_hi <= rhs - lo + IMPLIED_TOL * (1.0 + (rhs - lo).abs())) {
+            extra_h.push(rhs - lo + super::rowerr::without_col(row, &terms, rhs, lo));
             extra_g_rows.push(terms.clone());
-            extra_h.push(rhs - lo);
         }
         if hi.is_finite() && !(r_lo >= rhs - hi - IMPLIED_TOL * (1.0 + (rhs - hi).abs())) {
             extra_g_rows.push(terms.iter().map(|&(k, v)| (k, -v)).collect());
-            extra_h.push(hi - rhs);
+            extra_h.push(hi - rhs + super::rowerr::without_col(row, &terms, rhs, hi));
         }
 
         // 診断 `ENOMOTO_MIP_INTSING_LOG` (analysis/slowm_20261119、振る舞いは変えない): INTSING で消した整数列の形を数える
