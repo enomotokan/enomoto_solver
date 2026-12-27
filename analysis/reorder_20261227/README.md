@@ -134,7 +134,7 @@ rr の結果をもとにした「近さで選ぶ形 (模し) 0.954」は、結�
 - ログ: 候補 2 本のうち 1 本を締めた単位節 1 本 (前処理を 2 回通り、2 回目でもう 1 本)。
 - ip_def の ×1 は ro_def と節点が同じ (39)。INTPROBE を足しても、既定 (札なし) の道筋は変わらない。
 
-## 診断の数え (dg_rf、res_dgrf_t1.jsonl・dgrf.py・dgrf.txt、作業木 es_dg、P58 の並びに敏感な 10 問 × ×1・q1・q2、1T・種 1・60 秒、18:36–19:05 UTC)
+## 診断の数え (dg_rf、res_dgrf_t1.jsonl・dgrf.py・dgrf.txt、作業木 es_dg、P58 の並びに敏感な 10 問 × ×1・q1・q2、1T・種 1・60 秒、18:36–18:54 UTC)
 
 診断 `ENOMOTO_MIP_DIAG_ROOTFRAC` (根の LP の小数の整数の列) と `ENOMOTO_MIP_DIAG_SB` (強分枝の子の伸び) を出して数えた。どちらも既定オフ。
 
