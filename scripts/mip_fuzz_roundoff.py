@@ -4,7 +4,9 @@
 数学的には同じ問題なので、正解は A を HiGHS で解いた値 (A は丸めの影響を受けない)。前処理の「許容つきで等しいと見て、打ち消しの残りを係数として
 残す」型の誤りを狙う (2026-12-26 の VUBAGG の誤答、analysis/viagg_20261226)。
 形: v = x <= y と Σ x <= M y、p = 平行な行 (不等式どうし・等式と不等式)、c = 平行な列・双子の列、d = 二項の等式 (鎖)、a = 集約の等式 z = Σ a x の代入で
-打ち消し合う行、b = 同じ形の塊の繰り返し (畳み・対称性)、g = 普通の行"""
+打ち消し合う行、b = 同じ形の塊の繰り返し (畳み・対称性)、g = 普通の行。
+n を足すと、数で計算した係数の残り ((0.1+0.2-0.3)*x など、数学では 0) を、行にない列の係数として混ぜる (|x| <= 1e5 の列だけ。N なら幅の広い列・上限のない列にも)。
+1e5 を越える列の残りは TINYCOEF でも外さないことがあるので、N の食い違いは既知の限界 (analysis/viagg_20261226/tinyrow.md)"""
 import os, random, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mip_fuzz_bigm as fb  # noqa: E402
@@ -105,7 +107,16 @@ def gen(seed, kinds="vpcdabg"):
     return lo, up, c, it, rows, rl, ru
 
 
-def noisy(lp, seed):
+def residue(g):
+    """数学では 0 の計算の残り"""
+    while True:
+        a, b = g.randint(1, 20) / 10, g.randint(1, 20) / 10
+        t = g.choice([a + b - round(a + b, 1), a * b - round(a * b, 2), a * 3 - round(a * 3, 1)])
+        if t:
+            return t
+
+
+def noisy(lp, seed, res=""):
     """同じ問題を、行ごとに半端な数を掛け、係数ごとに別の計算の仕方で書いたもの B"""
     g = random.Random(seed ^ 0x5EED)
     lo, up, c, it, rows, rl, ru = lp
@@ -130,15 +141,19 @@ def noisy(lp, seed):
     for r, l, u in zip(rows, rl, ru):
         s = g.choice(SC) if g.random() < 0.8 else 1.0
         R.append([(j, mul(s, a)) for j, a in r]); L.append(mul(s, l)); U.append(L[-1] if l == u else mul(s, u))
+        if res and g.random() < 0.5:
+            js = [j for j in range(len(lo)) if j not in dict(r) and (res == "N" or max(abs(lo[j]), abs(up[j])) <= 1e5)]
+            R[-1] += [(j, residue(g)) for j in g.sample(js, min(len(js), g.randint(1, 2)))]
     return lo, up, [float(v) for v in c], it, R, L, U
 
 
 if __name__ == "__main__":
     N = int(sys.argv[1]); start = int(sys.argv[2]) if len(sys.argv) > 2 else 0
     kinds = sys.argv[3] if len(sys.argv) > 3 else "vpcdabg"
+    res = "N" if "N" in kinds else "n" if "n" in kinds else ""; kinds = kinds.replace("n", "").replace("N", "") or "vpcdabg"
     bad, t0, stats = 0, time.time(), {}
     for seed in range(start, start + N):
-        A = gen(seed, kinds); B = noisy(A, seed)
+        A = gen(seed, kinds); B = noisy(A, seed, res)
         st, obj, _ = fb.highs(A)
         want = {"Optimal": "optimal", "Infeasible": "infeasible"}.get(st, st)
         if want not in ("optimal", "infeasible"):
