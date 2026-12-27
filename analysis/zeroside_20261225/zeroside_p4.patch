@@ -1,0 +1,152 @@
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index 1e0af2d714..007c48ae2c 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -4392,6 +4392,8 @@ pub(crate) struct WorkPool {
+     /// LCGTHREAD の `w`: 共有の待ち行列の開いた重み ([`PoolNodes::wsh_move`] が書く、f64 のビット)
+     wsh: std::sync::Arc<std::sync::atomic::AtomicU64>,
+     pub(super) lcgt_swing: std::sync::OnceLock<(std::sync::Arc<super::lcgthread::Shared>, u32)>,
++    /// `ENOMOTO_MIP_ZEROSIDE` の `p` ([`super::zeroside::park`]): 目的 0 の子が動いている印と、その間待つ木のスレッドの番号
++    zs_park: std::sync::OnceLock<(std::sync::Arc<std::sync::atomic::AtomicBool>, u32)>,
+     /// 試作 `ENOMOTO_MIP_LCGTHREAD` の `q`: LCG の葉の LP の待ち行列を持つ受け渡し箱 (木のスレッドがノードの区切りで補助として解く)
+     pub(super) lcgt_q: std::sync::OnceLock<std::sync::Arc<super::lcgthread::Shared>>,
+     /// 止める合図 (主が終わるときに立てる)。
+@@ -7958,6 +7960,11 @@ fn heur_role_count(threads: usize) -> usize {
+ }
+ 
+ impl WorkPool {
++    /// 木のスレッド `tid` が、目的 0 の子 (`ENOMOTO_MIP_ZEROSIDE` の `p`) の間待つスレッドで、子がまだ動いているか
++    fn zs_parked(&self, tid: u32) -> bool {
++        self.zs_park.get().is_some_and(|(r, t)| *t == tid && r.load(std::sync::atomic::Ordering::Acquire))
++    }
++
+     /// 主が従を止める合図 (`stop`・`halt`) が立ったか (従が局所探索の補助のスレッドを待つ間に見る、[`Solver::t1primal_run`])
+     pub(super) fn stop_requested(&self) -> bool {
+         self.stop.load(std::sync::atomic::Ordering::Relaxed) || self.halt.load(std::sync::atomic::Ordering::Relaxed)
+@@ -8021,6 +8028,7 @@ impl WorkPool {
+             wsh: nodes.wsh.clone(),
+             inner: std::sync::Mutex::new(PoolInner { nodes, busy: threads, done: false }),
+             lcgt_swing: std::sync::OnceLock::new(),
++            zs_park: std::sync::OnceLock::new(),
+             lcgt_q: std::sync::OnceLock::new(),
+             slots: (0..threads).map(|_| ThreadSlot { lb: std::sync::atomic::AtomicU64::new(f64::INFINITY.to_bits()), ..Default::default() }).collect(),
+             pool3_ms: std::sync::atomic::AtomicU64::new(0),
+@@ -23884,6 +23892,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                     }
+                 }
+             }
++            // `ENOMOTO_MIP_ZEROSIDE` の `p`: 子の間待つスレッドは、手元のノードを全部共有の待ち行列へ出して待つ ([`Self::pool_acquire`])
++            if (plunge.is_some() || !self.queue.is_empty()) && self.pool.as_ref().is_some_and(|pool| pool.zs_parked(self.pool_tid)) {
++                if let Some(n) = plunge.take() {
++                    self.queue.push(n);
++                }
++                self.pool_donate_n(self.queue.len());
++                continue;
++            }
+             // 試作 `ENOMOTO_MIP_LCGTHREAD` の `e`: 入れ替わりのスレッドは、役が LCG になったら手元のノード (潜りの子も) を全部共有の待ち行列へ出し、
+             // ノードを取らずに待つ ([`Self::pool_acquire`])
+             if let Some(pool) = self.pool.clone() {
+@@ -47397,6 +47413,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             let _ = pool.lcgt_swing.set((h.sh.clone(), (tt - 1) as u32));
+             h.sh.swing.store(true, std::sync::atomic::Ordering::Relaxed);
+         }
++        // `ENOMOTO_MIP_ZEROSIDE` の `p`: 子が動いている間、木のスレッドを 1 本待たせる (入れ替わりのスレッドがあればその手前の番号。主は待たせない)
++        if let Some(r) = super::zeroside::park().filter(|_| self.zeroside_here()) {
++            let t = tt as i64 - 1 - pool.lcgt_swing.get().is_some() as i64;
++            if t >= 1 {
++                let _ = pool.zs_park.set((r, t as u32));
++            }
++            if self.params.verbose {
++                eprintln!("MIP: ZEROSIDE: tree thread {} of {tt} waits while the child runs{}", t, if t >= 1 { "" } else { " (none to spare)" });
++            }
++        }
+         // 試作 `ENOMOTO_MIP_LCGTHREAD` の `q`: 木のスレッドに葉の LP の待ち行列を見せる
+         if let Some(h) = self.lcgt.as_ref().filter(|_| super::lcgthread::has('q')) {
+             let _ = pool.lcgt_q.set(h.sh.clone());
+@@ -49168,7 +49194,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 // 手元の待ち行列は空 (潜りの子もない) なので、知らせた重みは 0 (`ENOMOTO_MIP_TREE_RESTART`、[`WorkPool::wtree_shift`])
+                 pool.wtree_clear(self.pool_tid);
+                 // 試作 `ENOMOTO_MIP_LCGTHREAD` の `e`: 入れ替わりのスレッドは、役が LCG の間はノードを取らない (待っているスレッドとして数える)
+-                let parked = pool.lcgt_swing.get().is_some_and(|(sh, t)| *t == self.pool_tid && sh.role_lcg() && !sh.closed.load(Ordering::Relaxed));
++                let parked = pool.lcgt_swing.get().is_some_and(|(sh, t)| *t == self.pool_tid && sh.role_lcg() && !sh.closed.load(Ordering::Relaxed)) || pool.zs_parked(self.pool_tid);
+                 let got = if parked { None } else { g.nodes.pop_best() };
+                 if let Some(sn) = got {
+                     pool.wtree_shift(self.pool_tid, snap_weight(std::slice::from_ref(&sn)));
+@@ -49246,6 +49272,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             if self.time_up() {
+                 break Err(());
+             }
++            // `ENOMOTO_MIP_ZEROSIDE` の `p`: 子が使っている間は、待っている数 (`idle`、渡す目安と、遊んでいるコアで並列に解く本数の目安) から外して待つ。
++            // 探索の終わりは、最後まで動いていたスレッドが (ノードがなくなった所で) 印を立てる
++            if !self.pool_busy && pool.zs_parked(self.pool_tid) {
++                pool.idle.fetch_sub(1, Ordering::Relaxed);
++                while pool.zs_parked(self.pool_tid) && !self.time_up() && !pool.stop.load(Ordering::Relaxed) && !pool.fin.load(Ordering::Acquire) {
++                    std::thread::sleep(Duration::from_micros(200));
++                }
++                pool.idle.fetch_add(1, Ordering::Relaxed);
++                continue;
++            }
+             // 試作 `ENOMOTO_MIP_DWBOUND`: 列生成の役の従は、最初のノードを待っている間でも役に就く (wolgan は根の後、主がノードを渡さないまま潜り続ける)
+             if dwbound::on() && !self.pool_busy && self.dw_role_mine() {
+                 let _ = self.dw_role_run();
+diff --git a/src/mip/zeroside.rs b/src/mip/zeroside.rs
+index 7a0e8861b9..ccb8758a8b 100644
+--- a/src/mip/zeroside.rs
++++ b/src/mip/zeroside.rs
+@@ -9,7 +9,8 @@
+ //! - 1 スレッド: 本体と子は同時に動かない。本体の打ち切りの確かめ ([`crate::cancel::is_cancelled`]) の所で手間の時計を見て番を渡す ([`turn`])。
+ //!   子に許す手間は本体が使った手間と同じだけ (解がないまま進むほど延びる)。決め打ちの秒・ノード数は置かない。止めた子は続きから動くので、延ばしても
+ //!   解き直しの無駄はない。番は根の LP の途中・カットの周・根の解探し・木のどこでも来る。
+-//! - 2 スレッド以上 (文字 `p`): 子は止めずに 1 本で走る。
++//! - 3 スレッド以上 (試作、文字 `p`): 子は止めずに 1 本で走り、その間は木のスレッド 1 本がノードを共有の待ち行列へ返して待つ ([`park`])。スレッドの数は増えず、
++//!   子の取り分は全体の 1/スレッド数。子が終わる (解が出る・ほかが解を見つける・解なし) と、待っていたスレッドは木に戻る。
+ //! - 本体に暫定解ができたら (どこから来ても) 子を止める。
+ //!
+ //! - 始めるのは根の解探しが一巡しても暫定解がないときだけ。根の LP の前から始めると、本体の解探しがすぐ解を見つける問題 (swath1) では手間を取り、
+@@ -53,6 +54,8 @@ struct Share {
+     st: Mutex<St>,
+     cv: Condvar,
+     stop: Arc<AtomicBool>,
++    /// 子が動いている間だけ真 ([`park`])
++    run: Arc<AtomicBool>,
+ }
+ 
+ impl Share {
+@@ -141,7 +144,8 @@ pub(super) fn start(p: &MipProblem, lo: &[f64], up: &[f64], params: &MipParams,
+         return None;
+     }
+     // 2 スレッド以上では、文字 `p` のときだけ使う (4 スレッドは得が 25 問中 2 問だけで、値・証明が悪くなる問題があった)
+-    if params.threads >= 2 && !has('p') {
++    // (2 スレッドでは、主のほかの 1 本が LCG と入れ替わるスレッドなので、譲れる木のスレッドがない)
++    if params.threads == 2 || params.threads >= 3 && !has('p') {
+         return None;
+     }
+     // 解く写しを持てなければ使わない (持った分は子が終わるときに返す)
+@@ -158,6 +162,7 @@ pub(super) fn start(p: &MipProblem, lo: &[f64], up: &[f64], params: &MipParams,
+         st: Mutex::new(St { granted: if par { f64::INFINITY } else { 0.0 }, ..Default::default() }),
+         cv: Condvar::new(),
+         stop: Arc::new(AtomicBool::new(false)),
++        run: Arc::new(AtomicBool::new(true)),
+     });
+     // `tl_base` (割合で決める量の基準) は外側のまま。1 スレッドでは子の時間の上限も残りの秒でなく元の上限にする: 残りの秒から決める量
+     // (前処理の早い FJ・Local-MIP の手間の上限など) が走りごとに変わり、子の道筋が変わっていた (csched008)。期限では本体が子を止める
+@@ -184,6 +189,7 @@ pub(super) fn start(p: &MipProblem, lo: &[f64], up: &[f64], params: &MipParams,
+             impl Drop for Done {
+                 fn drop(&mut self) {
+                     CHILD_ON.with(|c| c.set(false));
++                    self.0.run.store(false, Ordering::Release);
+                     let mut g = self.0.lock();
+                     g.used = child_work();
+                     g.done = true;
+@@ -247,6 +253,11 @@ pub(super) fn end(why: &str) {
+     }
+ }
+ 
++/// 2 スレッド以上で子が動いていれば、その間だけ真の印。木の入り口で読み、木のスレッド 1 本がこれが真の間は待つ
++pub(super) fn park() -> Option<Arc<AtomicBool>> {
++    SIDE.with(|s| s.borrow().as_ref().filter(|s| s.par).map(|s| s.sh.run.clone())).filter(|r| r.load(Ordering::Acquire))
++}
++
+ /// 本体の受け取る所か (子がまだ動いているか、受け取っていない解がある)
+ #[inline]
+ pub(super) fn live() -> bool {
