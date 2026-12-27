@@ -4778,9 +4778,16 @@ fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolve
     };
     let start = solver::START_SOL.with(|s| s.borrow().clone()).filter(|_| plain).and_then(back);
     let best = [start.as_ref(), kept].into_iter().flatten().min_by(|a, b| a.0.total_cmp(&b.0)).cloned();
-    // `3`: 前処理の後の問題で Local-MIP を回して解を良くする。良くなった解は、かけ直さないときのために開始解にも置く
+    // `3`: 前処理の後の問題で Local-MIP を回して解を良くする。良くなった解は、かけ直さないときのために開始解にも置く。
+    // 手持ちの解だけで縮みが見合うなら、縮んでいない問題では探さずにすぐかけ直す
     let mut better = None;
     if objub::has('3') && plain {
+        if let Some((u, x)) = best.clone().filter(|_| !objub::AGAIN.with(|f| f.get())) {
+            let r = objub_again(p, params, presolved, u, x, secs);
+            if r.is_some() {
+                return r;
+            }
+        }
         let q = match presolved {
             Some(Presolved::Reduced { prob, .. }) => prob,
             _ => p,
@@ -4793,11 +4800,13 @@ fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolve
             }
         }
     }
-    // (2 周目からは、解が良くなったときだけ)
-    if better.is_none() && objub::AGAIN.with(|f| f.get()) {
-        return None;
-    }
-    let (u, x) = better.or(best)?;
+    // (`3` では手持ちの解を上でもう見た。2 周目からも、解が良くなったときだけ)
+    let (u, x) = if objub::has('3') && plain { better? } else { better.or(best)? };
+    objub_again(p, params, presolved, u, x, secs)
+}
+
+/// [`objub_problem`] の判定: 元の問題 `p` の目的の列に解 `x` の値 `u` を入れた問題を、かけ直すのが見合うなら返す
+fn objub_again(p: &MipProblem, params: &MipParams, presolved: &Option<Presolved>, u: f64, x: Vec<f64>, secs: f64) -> Option<(MipProblem, f64, Vec<f64>)> {
     if u > params.cutoff {
         return None;
     }
@@ -5662,7 +5671,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         r
     };
     // 試作 `ENOMOTO_MIP_OBJUB` の `a`・`k` ([`objub`]): 知っている一番良い解の値を目的の列の境界に入れて、前処理からやり直す
-    if objub::pre_on() && use_presolve && outer_first(&params) && (!objub::AGAIN.with(|f| f.get()) || objub::has('3')) && !UNB_CHECK.with(|f| f.get()) {
+    if objub::pre_on() && use_presolve && outer_first(&params) && (!objub::AGAIN.with(|f| f.get()) || (objub::has('3') && hnf_subst_map.is_empty())) && !UNB_CHECK.with(|f| f.get()) {
         if let Some((q, u, x)) = objub_problem(p, &params, &presolved, tpre_orig.as_ref(), hnf_subst_map.is_empty(), (t_pre.elapsed().as_secs_f64(), remaining(params).time_limit), crate::ticks::total() - tk_pre) {
             drop(presolved);
             drop(_prechain);
