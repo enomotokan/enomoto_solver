@@ -4105,8 +4105,9 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
         Some((q, u, x)) => {
             RESTART_SOL.with(|s| *s.borrow_mut() = Some(x.clone()));
             let left = (params.time_limit - t0.elapsed().as_secs_f64()).max(0.0);
+            let dl = chk_dl(left);
             let r = solve_problem_inner(&q, MipParams { time_limit: left, cutoff: params.cutoff.min(u), ..params }, use_presolve);
-            objub_patch(p, r, u, x, &params)
+            objub_patch(p, r, u, x, &params, dl)
         }
         None => solve_problem_inner(p, params, use_presolve),
     };
