@@ -5851,7 +5851,11 @@ impl TwoStageLp {
                     }
                 }
             }
+            let t_bf = env_str!("ENOMOTO_MIP_BINV_FACT_LOG").is_some().then(std::time::Instant::now);
             self.lu = super::basis_kernel::factorize_basis(&self.std, &pos, None).map(Arc::new);
+            if let Some(t) = t_bf {
+                eprintln!("BINV_FACT_SECS {:.4} m {m}", t.elapsed().as_secs_f64());
+            }
         }
     }
 
@@ -5908,7 +5912,11 @@ impl TwoStageLp {
                     }
                 }
             }
+            let t_bf = env_str!("ENOMOTO_MIP_BINV_FACT_LOG").is_some().then(std::time::Instant::now);
             self.lu = super::basis_kernel::factorize_basis(&self.std, &pos, None).map(Arc::new);
+            if let Some(t) = t_bf {
+                eprintln!("BINV_FACT_SECS {:.4} m {m}", t.elapsed().as_secs_f64());
+            }
         }
         let Some(lu) = &self.lu else { return vec![0.0; m] };
         // σ_i a_i x + s_i = b_i で s_i = b_i - σ_i r_i なので、重みは ρ_i σ_i
