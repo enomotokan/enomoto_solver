@@ -39,3 +39,29 @@ if q.exists():
     for r in map(json.loads, open(q)):
         a, b = r["result"], R["now", r["problem"], ""]; L.append(math.log(a["time"] / b["time"])); print(f"| {r['problem']} | {f(a)} | {f(b)} | {math.exp(L[-1]):.3f} |")
     print(f"幾何平均 {math.exp(sum(L) / len(L)):.3f}")
+
+# 台の速さをそろえた見方: 0.3.1 の秒を 5 問の比で割って GU3W の台の秒に直し、60 秒を越えたら時間切れとみなす
+if q.exists():
+    c = math.exp(sum(L) / len(L)); keep = dict(R)
+    for p in P:
+        for v in ("", "q1", "q2"):
+            r = dict(R["v031", p, v]); r["time"] /= c
+            if r["time"] > 60: r["status"] = "time_limit"
+            R["v031", p, v] = r
+    print(f"\n0.3.1 の秒を {c:.3f} で割った見方: q1 / ×1 {ci([lr('v031', p, 'q1', '') for p in P])}、q2 / ×1 {ci([lr('v031', p, 'q2', '') for p in P])}、平均 {ci([av('v031', p) for p in P])}、"
+          f"今 ÷ 0.3.1 の遅れの比 (平均) {ci([av('now', p) - av('v031', p) for p in P])}")
+    print("解けた数 (0.3.1)", [sum(ok(R["v031", p, v]) for p in P) for v in ("", "q1", "q2")], "、今 ÷ 0.3.1 の秒", ", ".join(f"{v or '×1'} {ci([math.log(sec(R['now', p, v]) / sec(R['v031', p, v])) for p in P])}" for v in ("", "q1", "q2")))
+    R.update(keep)
+X = {"10teams", "hypothyroid-k1", "graph20-20-1rand"}
+print("大きく崩れる 3 問を除いた平均の遅れ: 0.3.1", ci([av("v031", p) for p in P if p not in X]), "、今", ci([av("now", p) for p in P if p not in X]))
+for k in nm: print(nm[k], "平均の遅れが 5% より大きい問題", sum(av(k, p) > math.log(1.05) for p in P), "、5% より速い問題", sum(av(k, p) < -math.log(1.05) for p in P))
+
+# HiGHS 1.16.1 (GU3W の res_hg_t1.jsonl) を同じ数え方で並べる
+h = D / "res_hg_t1.jsonl"
+if h.exists():
+    for r in map(json.loads, open(h)):
+        p, _, v = r["problem"].partition("__"); x = dict(r["result"]); x["status"] = {"Optimal": "optimal"}.get(x["status"], x["status"]); R["hg", p, v] = x
+    print("\nHiGHS:", "、".join(f"{a} / {b or '×1'} {ci([lr('hg', p, a, b) for p in P])}" for a, b in (("q1", ""), ("q2", ""))), "、平均", ci([av("hg", p) for p in P]),
+          "、解けた数", [sum(ok(R["hg", p, v]) for p in P) for v in ("", "q1", "q2")], "、5% より遅い・速い", sum(av("hg", p) > math.log(1.05) for p in P), sum(av("hg", p) < -math.log(1.05) for p in P))
+    print("遅れの差 (平均): 0.3.1 ÷ HiGHS", ci([av("v031", p) - av("hg", p) for p in P]), "、今 ÷ HiGHS", ci([av("now", p) - av("hg", p) for p in P]))
+    print("状態:", {R["hg", p, v]["status"] for p in P for v in ("", "q1", "q2")})
