@@ -2,20 +2,11 @@ diff --git a/src/mip/mod.rs b/src/mip/mod.rs
 index 389aa679c..df49d8dd8 100644
 --- a/src/mip/mod.rs
 +++ b/src/mip/mod.rs
-@@ -1450,7 +1450,8 @@ fn solve_mip_inner(
-     // `ENOMOTO_MIP_FOLD` (2026-11-10 から既定、`0` で止める。analysis/drcr_20261110.md): 色の細分化で畳んで解き、元に戻す ([`fold`])
-     let dispatch_np = |q: &MipProblem, tl: f64| solve_problem(q, MipParams { time_limit: tl, ..params }, false);
-     // 試作 `ENOMOTO_MIP_ORDINV` の `c` ([`canonical_problem`]): 行・列を鍵の順に並べ直して解き、解を元の並びに戻す
+@@ -1453 +1453,2 @@ fn solve_mip_inner(
 -    let canon = crate::presolve::ordkey::ordinv('c').then(|| canonical_problem(&p));
 +    // 試作 `ENOMOTO_MIP_REORDER` ([`reorder_rcm`]、既定オフ): 中身から決めた順 (2 部グラフの逆 Cuthill–McKee) に並べ直して解き、解を元の並びに戻す
 +    let canon = if crate::presolve::ordkey::ordinv('c') { Some(canonical_problem(&p)) } else if !params.submip { reorder_rcm(&p, params.verbose) } else { None };
-     let pr = canon.as_ref().map_or(&p, |(q, _)| q);
-     // 診断用の開始解 (`ENOMOTO_MIP_START_FILE`) も並べ直す
-     if let Some((_, cp)) = &canon {
-@@ -3247,6 +3248,318 @@ fn canonical_problem(p: &MipProblem) -> (MipProblem, Vec<usize>) {
-     (reorder_problem(p, &cp, &rp), cp)
- }
- 
+@@ -3249,0 +3251,312 @@ fn canonical_problem(p: &MipProblem) -> (MipProblem, Vec<usize>) {
 +/// 試作 `ENOMOTO_MIP_REORDER` の文字 (既定オフ、analysis/reorder_20261227)。名前と入力の順に依らない、中身から決めた順に並べ直す
 +/// ([`rcm_orders`])。`a`: いつも並べ直す。`s`: 元の順と並べ直した順の近さ ([`order_spans`] の行の幅 + 列の幅) を比べ、
 +/// 元のほうが近い (以下) なら元のまま解く (道筋は既定と同じ)
@@ -328,6 +319,3 @@ index 389aa679c..df49d8dd8 100644
 +    out
 +}
 +
- /// 列を `cp` (新しい列 q は元の列 `cp[q]`)、行を `rp` の順に並べ直した同値な問題
- fn reorder_problem(p: &MipProblem, cp: &[usize], rp: &[usize]) -> MipProblem {
-     let mut inv = vec![0usize; p.n];
