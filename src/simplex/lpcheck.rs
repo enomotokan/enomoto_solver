@@ -552,6 +552,30 @@ mod tests {
         }
     }
 
+    /// 前処理で生じる目的の定数を測る点で、代入の値が境界へ丸められて定数が 6.64 ずれ、最適解を目的の上限で切っていた (`PostsolveStep::apply_affine`)
+    #[test]
+    fn objective_constant_is_measured_without_clamping() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_9065234", -24102.778327314332)], threads);
+        }
+    }
+
+    /// 3.4e10 どうしの引き算の残り 3.8e-6 を本物の破れとみて、整数列の下限を 1 に上げていた (`presolve::rowerr::note_moved_single`)
+    #[test]
+    fn moved_bounds_of_integer_columns_keep_the_size_of_the_row() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_9068276", -24868.124304319703)], threads);
+        }
+    }
+
+    /// 行の誤差の分だけ緩めた境界 8.9999993 を、強制される値 (正しくは 9) として 2 項等式にしていた (`mip::forceq_shifted`)
+    #[test]
+    fn relaxed_bounds_are_not_forced_values() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_9078172", 80446.69)], threads);
+        }
+    }
+
     fn check_mips(cases: &[(&str, f64)]) {
         check_mips_t(cases, 1);
     }
