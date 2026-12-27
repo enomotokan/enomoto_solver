@@ -4984,11 +4984,11 @@ fn objub_again(p: &MipProblem, params: &MipParams, presolved: &Option<Presolved>
         if !objub::has('q') || !objub::has('k') || objub::lap_pays(f, work, crate::ticks::total_with_wait() - ke) {
             return (f, c, r);
         }
-        let base = match presolved {
-            Some(Presolved::Reduced { prob, .. }) => objub::estimate(prob, p.clone(), None),
-            _ => objub::estimate(p, p.clone(), None),
-        };
-        let light = if base.0 < 1.0 { f.max(1.0 - (1.0 - f) / (1.0 - base.0)) } else { f };
+        let base = objub::base_estimate(match presolved {
+            Some(Presolved::Reduced { prob, .. }) => prob,
+            _ => p,
+        }, p);
+        let light = if base < 1.0 { f.max(1.0 - (1.0 - f) / (1.0 - base)) } else { f };
         // 軽い段で見合わなければ、全部の列のプロービングも入れた見積もり。ただし、その手間が全体に比べて軽いと見込めるときだけ
         // (supportcase20 はプロービングで初めて非零の 95% が消えるが、その手間はないに等しい)
         if objub::lap_pays(light, work, crate::ticks::total_with_wait() - ke) || !objub::probe_cheap() {
