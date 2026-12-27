@@ -463,7 +463,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         'outer: loop {
             steps += 1;
-            if steps % 64 == 0 && (self.time_up() || self.dom.debug_work() - work0 > work_cap) {
+            // 期限は 1 手ごとに見る (候補選びが重い問題では 64 手が長い)。ほかの上限は今までどおり 64 手ごと
+            if self.deadline.is_some_and(|d| Instant::now() >= d) || (steps % 64 == 0 && (self.time_up() || self.dom.debug_work() - work0 > work_cap)) {
                 ok = false;
                 break;
             }
