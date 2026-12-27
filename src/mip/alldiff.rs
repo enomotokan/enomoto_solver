@@ -557,7 +557,7 @@ pub(crate) fn diag(p: &MipProblem, restarts: u32, mode: &str) {
 }
 
 /// 木のノードの診断 (`ENOMOTO_MIP_ALLDIFF_DIAG` の値に `n`): 根の診断で見つけた構造 (列の数, 構造)。分枝切除法の全スレッドで共有する
-static NODE_ST: std::sync::Mutex<Option<(usize, std::sync::Arc<Vec<Assign>>)>> = std::sync::Mutex::new(None);
+static NODE_ST: crate::solve_id::Slots<Option<(usize, std::sync::Arc<Vec<Assign>>)>> = crate::solve_id::Slots::new(|| None);
 /// [ノード, 固定が増えたノード, 増えた固定 (0 へ), 増えた固定 (1 へ), 矛盾を見つけたノード, 構造の空いた列 (ノードの合計), 手間 (ナノ秒)]
 static NODE_CNT: [std::sync::atomic::AtomicU64; 7] = [const { std::sync::atomic::AtomicU64::new(0) }; 7];
 

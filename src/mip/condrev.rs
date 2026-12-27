@@ -15,9 +15,9 @@ use super::problem::MipProblem;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// sbt の束を切るか (外側の求解ごとに [`decide`] で決める)
-static SBT_OFF: AtomicBool = AtomicBool::new(false);
+static SBT_OFF: crate::solve_id::Val<bool> = crate::solve_id::Val::new(|| false);
 /// SUBFIX を切るか (同上)
-static SUBFIX_OFF: AtomicBool = AtomicBool::new(false);
+static SUBFIX_OFF: crate::solve_id::Val<bool> = crate::solve_id::Val::new(|| false);
 
 /// sbt の束をこの問題で切るか
 #[inline]
