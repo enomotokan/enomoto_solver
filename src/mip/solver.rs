@@ -155,6 +155,8 @@ pub struct MipParams {
     pub lost_nnz: usize,
     /// 試作 `ENOMOTO_MIP_OBJUB` の `k`: 解の値を境界に入れた問題を解いている ([`super::objub::in_use`]。木を分け合うスレッドへも渡る)
     pub(crate) objub_in: bool,
+    /// 試作 `ENOMOTO_MIP_NESTHS` の `k` ([`nesths`]): 外側に暫定解があるときに作ったサブ MIP (と中の入れ子) か。`n`・`c`・`p` を効かせない
+    pub(crate) nest_off: bool,
 }
 
 /// 種の既定値: 環境変数 `ENOMOTO_T_MIP_SEED` (計測の台本用) の値、なければ 0
@@ -193,6 +195,7 @@ impl MipParams {
             lost_cols: 0,
             lost_nnz: 0,
             objub_in: false,
+            nest_off: false,
         }
     }
 
@@ -536,7 +539,7 @@ fn light_root_heur(name: &str) -> bool {
 
 impl Default for MipParams {
     fn default() -> Self {
-        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0, sub_outer: false, wall_end: None, lost_cols: 0, lost_nnz: 0, objub_in: false }
+        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0, sub_outer: false, wall_end: None, lost_cols: 0, lost_nnz: 0, objub_in: false, nest_off: false }
     }
 }
 
@@ -7118,6 +7121,9 @@ pub(crate) fn heur1t(c: char) -> bool {
 /// - `c`: 打ち切り値のないサブ MIP の根のカットを、軽いサブ MIP と同じラウンド数 (`ENOMOTO_T_MIP_SUBMIP_CUT_ROUNDS`) までにする。
 /// - `r`: 外側の根に暫定解がない間だけ、根の被約費用のサブ MIP の手間の上限を根のヒューリスティクス 1 本の枠 (`ROOTCAP`) まで延ばし、
 ///   候補を根のカットの各回の LP からため (`HEUR1T` の `r`)、`P2RRC` の門で飛ばさない (HiGHS には、この門に当たるものがない)。
+/// - `k`: `n`・`c`・`p` を、外側に暫定解がない間に作ったサブ MIP (と中の入れ子) だけに効かせる ([`MipParams::nest_off`])。
+/// - `p`: `c` のラウンド数の代わりに、直前のラウンドの「LP の値の上がり ÷ 手間」がループの始めからの平均を下回ったら止める (値を置かない)。
+/// - `b`: `r` で延ばした枠の中で暫定解が出たら、枠を延ばす前の長さに戻す (もう過ぎていればそこで止める)。
 pub(crate) fn nesths(c: char) -> bool {
     env_str!("ENOMOTO_MIP_NESTHS").is_some_and(|v| v.contains(c))
 }
@@ -14786,6 +14792,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     crate::mip::dyncount_pre::rec(crate::mip::dyncount_pre::K::OUTCOME_LOST, false, d > k.max(t / 2), false, d > k);
                 }
                 self.last_improve_node = Some(self.nodes);
+                // 試作 `ENOMOTO_MIP_NESTHS` の `r`・`b`: 延ばした枠の中の深さ 1 のサブ MIP が解を出した
+                if self.params.submip {
+                    super::heuristics::nesths_found();
+                }
                 // 試作 `ENOMOTO_MIP_SUBOUTER` の外側の形の段: 成果が出たので手間の期限を延ばす (hsfast.md の 12.6 節)
                 if self.params.sub_outer {
                     super::heuristics::subouter_extend();
@@ -24192,7 +24202,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 試作 `ENOMOTO_MIP_OUTCOME_PRE` の `sub` ([`super::outcome_pre`]): 解を見つけたサブ MIP はノード数で止めず、成果連動の打ち切りに任せる
             let op_sub = self.outcome_sub();
             // 試作 `ENOMOTO_MIP_NESTHS` の `n` ([`nesths`]): 入れ子のサブ MIP が使ったノードも数える
-            let nest = if self.params.submip && nesths('n') { super::heuristics::NEST_NODES.with(|c| c.get()) } else { 0 };
+            let nest = if self.params.submip && self.nest_on('n') { super::heuristics::NEST_NODES.with(|c| c.get()) } else { 0 };
             if self.nodes.saturating_add(nest) >= self.params.node_limit && !(op_sub && self.last_improve_node.is_some()) && !(self.resume_hook.is_some() && self.resume_pause(plunge.as_ref())) && !self.subcont_go() {
                 self.dbg_submip_stop("node limit");
                 return self.finish_limit(MipStatus::NodeLimit, plunge.as_ref());
@@ -35727,6 +35737,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         }
         (nodes == 0 || self.nodes >= nodes) && (!frac_on || self.start.elapsed().as_secs_f64() >= frac * self.params.frac_tl())
+    }
+
+    /// 試作 `ENOMOTO_MIP_NESTHS` の文字 `c` が、この (サブ MIP の) 求解で効くか ([`nesths`]、`k` で外側に暫定解があるときのサブ MIP を外す)
+    pub(super) fn nest_on(&self, c: char) -> bool {
+        nesths(c) && !self.params.nest_off
     }
 
     fn dbg_submip_stop(&self, why: &str) {

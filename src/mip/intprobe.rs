@@ -186,7 +186,11 @@ pub(crate) fn pre(prob: &mut MipProblem, verbose: bool) -> Option<usize> {
         }
         return Some(0);
     }
-    super::premarg::record("intprobe", work, total);
+    // 記録の得は、ほかの段と同じ「外した非零」= 固定した列の非零だけ。幅が縮んだ分 (`total`) は、自分をやめる見込みにだけ使う。
+    // 記録に混ぜると、幅の 1 万分の 1 だけ縮んだ締めが 1e-10 の効率の記録になり、限界の効率 (成果のある記録の最小) がそこまで落ちて、
+    // かけ直しの門 (PREMARG の `g`) が素通しになった (piperout-08、1 スレッドで 10 → 17 秒)
+    let removed = (0..p.n).filter(|&k| p.is_int[k] && dom.lo[k] == dom.up[k] && base_lo[k] < base_up[k]).map(|k| p.cols[k].len() as f64).sum::<f64>();
+    super::premarg::record("intprobe", work, removed);
     let (lo, up) = (std::mem::take(&mut dom.lo), std::mem::take(&mut dom.up));
     for k in 0..prob.n {
         prob.col_lo[k] = prob.col_lo[k].max(lo[k]);
