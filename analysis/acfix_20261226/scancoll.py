@@ -27,7 +27,8 @@ done = {(r["problem"], r["perm"], r["arm"]) for r in map(json.loads, open(OUT))}
 (D / "logs_scoll").mkdir(exist_ok=True); lk = threading.Lock()
 PAT = re.compile(r"ACFIX=d: LP bounds global (\w+), dual (\w+), -L (\S+); fixed (\d+) .*? and (\d+) at .*?tightened (\d+)\+(\d+) \(newly fixed (\d+), .*?work ([\d.]+), ([\d.]+)s\)")
 FAIL = re.compile(r"ACFIX=d: the zero-cost IPM failed \(work ([\d.]+), (?:cap \S+, )?([\d.]+)s\)")
-TRJ = re.compile(r"ACFIX=k: best F (\d+) at it (\d+), final (\S+), iters (\d+); trajectory it:F:work (.*)")
+TRJ = re.compile(r"ACFIX=k: best F (\d+) at it (\d+), final (\S+), iters (\d+); trajectory it:F:work(?::q:g)? (.*)")
+NINF = re.compile(r"ACFIX=f: free structural columns with an infinite bound (\d+) \(integer (\d+)\)")
 CAP = re.compile(r"ACFIX=w: zrc (\S+), root LP work (\S+), cap (\S+), IPM work (\S+) \(stopped by the cap (\w+)\)")
 def go(job):
     (p, perm), arm = job
@@ -51,7 +52,7 @@ def go(job):
     fl = [{"work": float(a), "sec": float(b)} for a, b in FAIL.findall(t)]
     cap = [{"zrc": float(a[0]), "lp_work": float(a[1]), "cap": float(a[2]), "work": float(a[3]), "hit": a[4] == "true"} for a in CAP.findall(t)]
     zrc = re.findall(r"basic \+ zero reduced cost / rows ([\d.]+)", t)
-    row = {"problem": p, "perm": perm, "arm": arm, "status": res["status"], "time": res.get("time"), "root_lp_time": res.get("root_lp_time"), "center": c, "fail": fl, "cap": cap, "zrc_log": [float(z) for z in zrc[:1]], "traj": [{"best": int(a[0]), "at": int(a[1]), "final": a[2], "iters": int(a[3]), "tr": [[float(v) for v in x.split(":")] for x in a[4].split()]} for a in TRJ.findall(t)]}
+    row = {"problem": p, "perm": perm, "arm": arm, "status": res["status"], "time": res.get("time"), "root_lp_time": res.get("root_lp_time"), "center": c, "fail": fl, "cap": cap, "ninf": [[int(a), int(b)] for a, b in NINF.findall(t)], "zrc_log": [float(z) for z in zrc[:1]], "traj": [{"best": int(a[0]), "at": int(a[1]), "final": a[2], "iters": int(a[3]), "tr": [[float(v) for v in x.split(":")] for x in a[4].split()]} for a in TRJ.findall(t)]}
     with lk:
         with open(OUT, "a") as f: f.write(json.dumps(row) + "\n")
     print(tag, row["status"], row["time"], "中心", [(a["fixed"], a["tight"], a["sec"]) for a in c], "失敗", [a["sec"] for a in fl], "上限", [(a["cap"], a["work"], a["hit"]) for a in cap], "推移", [(a["best"], a["at"], a["iters"]) for a in row["traj"]], flush=True)
