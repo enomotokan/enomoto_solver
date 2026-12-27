@@ -1,5 +1,5 @@
 #!/bin/bash
-# OBJUB (WIDECOEF の試作) の腕を順に回す: bash ob.sh 腕... (腕: base / ib (ENOMOTO_MIP_IMPLBTOL=1) / dw (DWBOUND=1h) / acfix (HO4_ACFIX=d) / dstk (DUALSTACK=gica) / errens (ERRENS=ra + SUBSTOP=1) / dropc (DROPFIXED_CARRY=1) / pbaw・pbr・pbawr (POOLBACK=aw・r・awr) / sc・sct・scf・sctf (SYMCUT=1・1t、f は SYMFIXW=1 を足す) / acn / an / acnl / kcn / acnC。末尾の A は ENOMOTO_T_MIP_OBJUB_C_ALL=1 を足す (解が良くなるたびに再スタート))
+# OBJUB (WIDECOEF の試作) の腕を順に回す: bash ob.sh 腕... (腕: base / ib (ENOMOTO_MIP_IMPLBTOL=1) / dw (DWBOUND=1h) / acfix (HO4_ACFIX=d) / dstk (DUALSTACK=gica) / errens (ERRENS=ra + SUBSTOP=1) / dropc (DROPFIXED_CARRY=1) / pbaw・pbr・pbawr (POOLBACK=aw・r・awr) / sc・sct・scf・sctf (SYMCUT=1・1t、f は SYMFIXW=1 を足す) / tp0 (TICKPAR=0、既定 abc の前の形) / acn / an / acnl / kcn / acnC。末尾の A は ENOMOTO_T_MIP_OBJUB_C_ALL=1 を足す (解が良くなるたびに再スタート))
 # 問題: mmx 20・mmo 30 (/home/user/mf_mps4) と pcmax・rcmax 各 30 (/home/user/mf_mps)。4T、種 0、60 秒、ジッター 1,20
 D=$(cd "$(dirname "$0")" && pwd)
 P=$(ls /home/user/mf_mps4/*.mps /home/user/mf_mps/pcmax_*.mps /home/user/mf_mps/rcmax_*.mps); O=ob; TR=trueob
@@ -22,7 +22,7 @@ for a in "$@"; do
   b=$a; X=""; case $a in fbase|fsc|fsct|fscf|fsctf) b=${a#f}; X="$FR";; esac
   case $b in base) E="";; ib) E="ENOMOTO_MIP_IMPLBTOL=1 ENOMOTO_MIP_IMPLBTOL_LOG=1";;
     dw) E="ENOMOTO_MIP_DWBOUND=1h";; acfix) E="ENOMOTO_MIP_HO4_ACFIX=d";; dstk) E="ENOMOTO_MIP_DUALSTACK=gica";;
-    errens) E="ENOMOTO_MIP_ERRENS=ra ENOMOTO_MIP_SUBSTOP=1";; dropc) E="ENOMOTO_MIP_DROPFIXED_CARRY=1";; pb*) E="ENOMOTO_MIP_POOLBACK=${a#pb}";; sc) E="ENOMOTO_MIP_SYMCUT=1";; sct) E="ENOMOTO_MIP_SYMCUT=1t";; scf) E="ENOMOTO_MIP_SYMCUT=1 ENOMOTO_MIP_SYMFIXW=1";; sctf) E="ENOMOTO_MIP_SYMCUT=1t ENOMOTO_MIP_SYMFIXW=1";; *A) E="ENOMOTO_MIP_OBJUB=${a%A} ENOMOTO_T_MIP_OBJUB_C_ALL=1";; *) E="ENOMOTO_MIP_OBJUB=$a";; esac
+    errens) E="ENOMOTO_MIP_ERRENS=ra ENOMOTO_MIP_SUBSTOP=1";; dropc) E="ENOMOTO_MIP_DROPFIXED_CARRY=1";; pb*) E="ENOMOTO_MIP_POOLBACK=${a#pb}";; tp0) E="ENOMOTO_MIP_TICKPAR=0";; sc) E="ENOMOTO_MIP_SYMCUT=1";; sct) E="ENOMOTO_MIP_SYMCUT=1t";; scf) E="ENOMOTO_MIP_SYMCUT=1 ENOMOTO_MIP_SYMFIXW=1";; sctf) E="ENOMOTO_MIP_SYMCUT=1t ENOMOTO_MIP_SYMFIXW=1";; *A) E="ENOMOTO_MIP_OBJUB=${a%A} ENOMOTO_T_MIP_OBJUB_C_ALL=1";; *) E="ENOMOTO_MIP_OBJUB=$a";; esac
   E="$X $E"
   J="ENOMOTO_T_MIP_JITTER=1,20"; [ "$TH" = 1 ] && [ -n "$NOJIT1" ] && J=""  # NOJIT1=1 なら 1T は揺らぎ無し
   MF_ENV="$J $E" MF_LOG=1 OPENBLAS_NUM_THREADS=1 PYTHONPATH=${PYP:-/home/user/es_fx/python} \
