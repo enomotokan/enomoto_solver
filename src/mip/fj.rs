@@ -692,7 +692,7 @@ fn fj_build(p: &super::problem::MipProblem, lo: &[f64], up: &[f64], start: Optio
 /// [`fj2_search`] で、出発点を `start` にするもの (整数列は四捨五入、境界に収める。`None` なら各列の下限 (なければ上限、なければ 0))
 /// 試作 `ENOMOTO_MIP_ROOTLCGCORE` の `f` (analysis/worse_primal_20261211 7.9 節): 4T の根の LP の同時実行の間、FJ のスレッドの FJ・Local-MIP を
 /// 休ませて、そのコアを LCG の専用スレッドに回す。主が立てて下ろす。FJ のスレッド ([`FJ_THREAD`]) だけが [`hold_now`] で待つ
-pub(crate) static FJ_HOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) static FJ_HOLD: crate::solve_id::Val<bool> = crate::solve_id::Val::new(|| false);
 
 thread_local! {
     /// FJ のスレッドか ([`FJ_HOLD`] で待つのはこのスレッドだけ)
@@ -708,7 +708,7 @@ thread_local! {
 /// 出入りは主の流れの決まった所 (P の始めと終わりなど) で決まる
 pub(crate) static PAR_EXTRA: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 /// 求解のスレッドの数 (空きの数の元。[`set_threads`] で置く。0 なら口を使わない)
-static PAR_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static PAR_THREADS: crate::solve_id::Val<usize> = crate::solve_id::Val::new(|| 0);
 
 /// `ENOMOTO_MIP_PARHOLD=文字` (2026-12-13 から既定は `prc`、`=0`・`off` で前の形 (切)。analysis/combo_20261213、HEAD5 の依頼・利用者の承認。
 /// 根拠: PRBPAR・PRGROW と組んだ cmb の既定との秒の sgm 比 P58 1T 0.985・4T 0.954、lcgproof 1T 0.919・4T 1.095): どの並列の区間で解探しを休ませるか。`p` 前処理の並列の区間 (`PRBPAR` の P・`PARLCG` の裏の探索)、

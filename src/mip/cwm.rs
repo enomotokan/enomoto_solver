@@ -18,7 +18,7 @@
 //!   中心は次元ごとに 1 次元のガウス過程 (bayes) か SPSA で決める。今は衝突の重みの 1 次元だけ (分枝のスコアのほかの係数を後から足す)。
 //! - 決め方は観測の数 (仕事量) だけで、時刻は使わない。部分 MIP では使わない。状態はプロセスで 1 つ (主の求解の根で初めに戻す)。
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Mode {
@@ -108,7 +108,7 @@ struct Tuner {
     verbose: bool,
 }
 
-static TUNER: Mutex<Option<Tuner>> = Mutex::new(None);
+static TUNER: crate::solve_id::Slots<Option<Tuner>> = crate::solve_id::Slots::new(|| None);
 
 /// 主の求解の根で呼ぶ: 状態を戻す。
 pub(crate) fn reset(verbose: bool) {
