@@ -81,6 +81,8 @@ thread_local! {
 thread_local! {
     /// `3`: 求解の始めの手間 ([`begin`])
     static TK0: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+    /// 採らなかった見積もり・解探しの手間の合計 (ns、手間の時計から引いた分。[`unuse`])
+    static UNUSED: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
 }
 
 thread_local! {
@@ -126,6 +128,22 @@ pub(crate) fn take_again() -> bool {
 /// `3`: 一番外の求解の始め (`f` の解探しの前) の手間を記す
 pub(crate) fn begin() {
     TK0.with(|c| c.set(crate::ticks::total()));
+    UNUSED.with(|c| c.set(0.0));
+}
+
+/// 採らなかった見積もり・解探しの始めの手間の時計
+pub(crate) struct Clock(crate::ticks::Snap, f64);
+
+pub(crate) fn clock() -> Clock {
+    Clock(crate::ticks::snap(), crate::ticks::total())
+}
+
+/// 見積もり・解探しの結果を採らなかった: 手間の時計を `c` の時点に戻し、使った手間は `OBJUB` の勘定 ([`UNUSED`]) にだけ足す。時計に残すと、手間で決まる
+/// 後の段の予算が動き、何も働かない回でも道筋が変わる (HEAD5 の指示 2026-12-27)。実時間の期限は実時間で見るので、超えることはない
+pub(crate) fn unuse(c: Clock) {
+    let used = crate::ticks::total() - c.1;
+    crate::ticks::restore(&c.0);
+    UNUSED.with(|u| u.set(u.get() + used));
 }
 
 /// 前処理をもう 1 周かけ直すのが見合うか。縮みは `f`、直前の 1 周の手間は `work` (ns)。後に続く手間を今までと同じ w と見て、減る分 f w が、次の周の手間
@@ -137,7 +155,7 @@ pub(crate) fn lap_pays(f: f64, work: f64, est: f64) -> bool {
     if !has('3') {
         return f >= 1.0 - f;
     }
-    let w = (crate::ticks::total() - TK0.with(|c| c.get())).max(work);
+    let w = (crate::ticks::total() - TK0.with(|c| c.get()) + UNUSED.with(|c| c.get())).max(work);
     f > 0.0 && f * w >= (1.0 - f) * (work + est)
 }
 

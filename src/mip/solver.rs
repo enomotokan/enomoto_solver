@@ -43635,6 +43635,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         }
         let z = self.objub_z();
+        let clk = super::objub::clock();
         let (t0, k0, m0) = (std::time::Instant::now(), crate::ticks::total(), if self.params.verbose { rss_bytes() } else { None });
         let Some(((f, cols, rows), orig)) = Some(z).filter(|z| z.is_finite()).and_then(|z| super::objub::new_shrink(self.p, &self.dom.global_lo, &self.dom.global_up, z, || rr2_now().unwrap_or(0.0))) else { return false };
         if self.params.verbose {
@@ -43657,6 +43658,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 super::objub::ask_again();
                 return true;
             }
+        }
+        if !go {
+            super::objub::unuse(clk);
         }
         go
     }
