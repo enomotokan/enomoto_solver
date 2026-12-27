@@ -1,0 +1,2 @@
+S=/tmp/claude-0/s/879952414304/scratchpad; cd $S/r37; unset PYTHONPATH; rm -rf $S/dist_037
+MATURIN_ARGS="--features pyo3/abi3-py39" PY=python3.13 OUT=$S/dist_037 bash scripts/build_dist_wheel.sh > $S/wheel_037.log 2>&1; echo "wheel rc=$? $(date -u +%H:%M) $(git rev-parse HEAD)"; grep "hash mismatch" $S/wheel_037.log | cut -c1-120; ls -l $S/dist_037; sha256sum $S/dist_037/*; tail -1 $S/wheel_037.log; git status --short | head -3
