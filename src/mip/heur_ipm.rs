@@ -111,7 +111,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 回す。枠は根の解探しの枠 ([`Self::rootcap_begin`]) と同じ決め方で、使った手間は後の根の解探しの枠から引く。5 ラウンドに届かない
     /// 問題では今までどおり根の解探しの段で回る (HiGHS も同じ)
     pub(super) fn centralls_early(&mut self) {
-        if self.params.submip || self.snap.is_some() || self.pool_tid != 0 || self.params.restarts > 0 {
+        if self.params.submip || self.snap.is_some() || self.pool_tid != 0 || self.params.restarts > 0 || !self.centralls_open() {
             return;
         }
         let tk0 = crate::ticks::total();
@@ -129,12 +129,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
     }
 
+    /// 試作 `ENOMOTO_MIP_CENTRALLS` の形で回すか (`i` があれば暫定解がない間だけ)
+    fn centralls_open(&self) -> bool {
+        !centralls('i') || self.incumbent.is_none()
+    }
+
     /// 内点法の解からの丸め。`xlp` は根の LP の (単体法の) 解。
     pub(super) fn interior_rounding(&mut self, xlp: &[f64]) -> bool {
         let p = self.p;
         if self.params.submip || !p.is_int.iter().any(|&b| b) || self.cls_done {
             return false;
         }
+        // 試作 `ENOMOTO_MIP_CENTRALLS` の `i`: 暫定解があれば、ほかの文字も含めて前の形のまま回す
+        let act = self.centralls_open();
+        let centralls = |c: char| act && centralls(c);
         // 時間の上限: 全体の 5% (時間制限がなければ 10 秒)、残り時間の半分まで
         let frac = tunable!("ENOMOTO_T_MIP_IPM_TIME_FRAC", 0.05, f64);
         let mut budget = if self.params.frac_tl().is_finite() { frac * self.params.frac_tl() } else { 10.0 };
@@ -609,6 +617,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
 /// - `r`: 費用 0 の内点法を HiGHS の IPX に寄せる: 初期点、停止 (相補積の和で見て、達したらすぐ)、centring ([`crate::interior_point::boxed::with_centring`])
 /// - `n`: (HiGHS の写しではない) `a` の点で見つからなければ、1e-2 の間引きで飛ばした α も手間の期限まで全部試す
 /// - `e`: 時機を HiGHS と同じカットの 5 ラウンド目の後にする ([`Solver::centralls_early`])
+/// - `i`: 暫定解がない間だけ。暫定解があれば、ほかの文字も全部切 (前の形) にする ([`Solver::centralls_open`])
 /// - `t`: 丸めた点の試し方を tryRoundedPoint の写しにする ([`Solver::try_rounded_point`])
 pub(super) fn centralls(c: char) -> bool {
     centralls_val().contains(c)

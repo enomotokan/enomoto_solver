@@ -5,6 +5,7 @@
   - 列: 整数か、目的の係数、上下限、次数。行: 型、右辺、範囲、次数。
   - 色分けの繰り返し (Weisfeiler–Lehman 型) で、隣の色と係数の組を足した色にする。区別のつかない列だけが同点で残る。
 - rcm: 行と列の 2 部グラフの逆 Cuthill–McKee。
+- rp: 同じ BFS で、始点と隣の順をページランクの点の大きい順にした形 (同点は色。逆にしない)。
   - 成分ごとに、(次数, 色) の小さい列から 2 回の BFS で端に近い始点を選ぶ。
   - BFS で隣を並べる順は (次数, 色)。成分どうしは (大きさの大きい順, 始点の色)。
 - 目的の行は先頭のまま、整数の列は 1 列ずつ MARKER で囲み、RHS・BOUNDS などはそのまま写す (permute_mps.py と同じ作り)。
@@ -72,6 +73,34 @@ while rounds < 10:
 # 2 部グラフ: 列 0..nc-1、行 nc..nc+nr-1
 deg = [len(a) for a in cadj] + [len(a) for a in radj]; col = cc + rc
 key = lambda u: (deg[u], col[u])
+if meth == "rp":
+    # rp: 始点と隣の順を、行と列の 2 部グラフの出発点つきページランクの点 (prank.py と同じ式、戻る確率 0.15) の大きい順に。同点は色で崩す。
+    # 始点は成分の中で点の最大の列 (端を探さない)。並びは逆にしない (点の大きい列が前に来る)
+    import numpy as np
+    INF = float("inf")
+    L = np.array([lo.get(c, 0.0) for c in colorder]); U = np.array([up.get(c, INF) for c in colorder])
+    W = U - L; fin = np.isfinite(W); wmax = W[fin].max() if fin.any() and W[fin].max() > 0 else 1.0
+    W = np.maximum(np.where(fin, W, wmax), 0.0)
+    RR = np.array([i for j in range(nc) for i, _ in cadj[j]], dtype=np.int64); CC = np.array([j for j in range(nc) for _ in cadj[j]], dtype=np.int64)
+    AA = np.abs(np.array([v for j in range(nc) for _, v in cadj[j]], dtype=float))
+    E = AA * W[CC] if len(CC) else AA
+    rs = np.bincount(RR, weights=E, minlength=nr) if nr else np.zeros(0)
+    wgt = np.where(rs[RR] > 0, E / np.where(rs[RR] > 0, rs[RR], 1.0), 0.0) if len(RR) else E
+    cs_ = np.bincount(CC, weights=wgt, minlength=nc)
+    cw = np.abs(np.array(cobj)) * W
+    pers = cw / cw.sum() if cw.sum() > 0 else np.full(nc, 1.0 / max(nc, 1))
+    pr = pers.copy(); rv = np.zeros(nr)
+    for _ in range(200):
+        out = np.where(cs_ > 0, pr / np.where(cs_ > 0, cs_, 1.0), 0.0)
+        rv = np.bincount(RR, weights=wgt * out[CC], minlength=nr)
+        q = np.bincount(CC, weights=wgt * rv[RR], minlength=nc)
+        dead = pr[cs_ <= 0].sum()
+        q = 0.85 * q + (0.15 + 0.85 * dead) * pers
+        q /= q.sum()
+        if np.abs(q - pr).sum() < 1e-12: pr = q; break
+        pr = q
+    score = list(pr) + list(rv / max(rv.sum(), 1e-300))
+    key = lambda u: (-score[u], col[u])
 nb = lambda u: [nc + i for i, _ in cadj[u]] if u < nc else [j for j, _ in radj[u - nc]]
 seen = [False] * (nc + nr)
 def bfs(s, mark):
@@ -88,7 +117,7 @@ for s in sorted(range(nc + nr), key=key):
     for u in comp: seen[u] = True
     cs = [u for u in comp if u < nc] or comp
     st = min(cs, key=key)
-    for _ in range(2):  # 端に近い始点 (最後の段の (次数, 色) が最小の列)
+    for _ in range(0 if meth == "rp" else 2):  # 端に近い始点 (最後の段の (次数, 色) が最小の列)
         order, lv = bfs(st, None); m = max(lv.values())
         last = [u for u in order if lv[u] == m and u < nc] or [u for u in order if lv[u] == m]
         nst = min(last, key=key)
