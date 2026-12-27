@@ -634,6 +634,12 @@ pub fn raw() -> [u64; NK] {
     RAW.with(|r| std::array::from_fn(|k| r[k].get()))
 }
 
+/// 部分ごとの数 `d` ([`raw`] の差) の重み付きの和 (診断用)
+pub fn weigh(d: &[u64; NK]) -> f64 {
+    let w = weights();
+    (0..NK).map(|k| w[k] * d[k] as f64).sum()
+}
+
 /// 部分ごとの手間 `d` (別スレッドで測った [`raw`] の差) をこのスレッドに足す (別スレッドに任せて待った仕事の手間を呼び手に数える)。
 pub fn add_raw(d: &[u64; NK]) {
     RAW.with(|r| {
