@@ -1,0 +1,20 @@
+1500-3000 4T 誤り LP 0 MIP 0 (分けない形の誤り 0) 例 []
+0-1500 4T 誤り LP 0 MIP 0 (分けない形の誤り 0) 例 []
+unitcoef 1T bad 0 of 1500 {'optimal': 1084, 'infeasible': 416} ref_bad 0 time 30.9
+roundoff 1T bad 0 of 3000 {'optimal': 2452, 'infeasible': 548} time 62.3
+roundoff 4T bad 0 of 3000 {'optimal': 2452, 'infeasible': 548} time 77.6
+unitcoef 4T bad 0 of 1500 {'optimal': 1084, 'infeasible': 416} ref_bad 0 time 85.8
+roundoff500 v36b bad 0 of 3000 {'optimal': 2452, 'infeasible': 548} time 59.5
+roundoff500 v35f bad 2 of 3000 {'optimal': 2452, 'infeasible': 548} time 60.0
+5000-7000 4T 誤り 0
+0-5000 1T 誤り 0
+lp auto bad 0 of 1000 {}
+lp simplex bad 0 of 1000 {}
+lp interior bad 0 of 1000 {}
+lp ipm_crossover bad 0 of 1000 {}
+bad 0 of 3000 (HiGHS の確かめた点なし 2、当方の方が良い 3)
+fuzzall 1T 誤り 0 の本数 20、誤りか異常 0
+fuzzall 4T 誤り 0 の本数 20、誤りか異常 0
+smallcoef 1T 28 118 177 643 744 887 1045 1230 1424 1672 bad 10 unsolved 7 of 2000 time 39.2
+smallcoef 4T 28 118 177 633 643 744 887 1045 1230 1424 1672 bad 11 unsolved 10 of 2000 time 40.7
+FUZZC_END
