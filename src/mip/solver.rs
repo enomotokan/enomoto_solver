@@ -1594,8 +1594,6 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) pc: Pseudocost,
     /// 試作 `ENOMOTO_MIP_DUALSTACK` ([`super::dualstack`]): 列ごとの、いちばん強い双対の根拠
     pub(super) ds: super::dualstack::Store,
-    /// 試作 `ENOMOTO_MIP_RRPERM` ([`super::rrperm`])
-    pub(super) rrperm: super::rrperm::Stat,
     pub(super) incumbent: Option<(f64, Vec<f64>)>,
     pub(super) obj_step: Option<f64>,
     /// 試作 `ENOMOTO_MIP_OBJINT` の `c` ([`ObjLat`]): 目的値の取りうる範囲 `base + k s + [m, M]` と、整数部の列の印 (計算し直しに使う)
@@ -2087,6 +2085,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 試作 `ENOMOTO_MIP_LPFACE` の `r` ([`Self::lp_face_obj`]): 次に別スレッドで始めるサブ MIP の目的値の行の番号と、その行を外して
     /// 解き直すときの打ち切り値 ([`Self::spawn_submip`] に渡す)
     pub(super) submip_lpface_fb: Option<(usize, f64)>,
+    /// 試作 `ENOMOTO_MIP_INTPROBE` の `b` ([`super::intprobe`])
+    pub(super) intprobe: super::intprobe::Stat,
     /// 最初の根の LP の反復数 (丸め系のヒューリスティクスの連続部分の LP の反復上限に使う)
     pub(super) root_lp_iters: u64,
     /// 試作 `ENOMOTO_MIP_CENTRALRND` の `l` ([`super::heur_ipm::centralrnd`]): 0 でなければ、丸めの連続部分の LP の反復上限をこれ以上にする
@@ -10565,7 +10565,6 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
             |sn| sn.pc.clone(),
         ),
         ds: Default::default(),
-        rrperm: Default::default(),
         incumbent: None,
         obj_step,
         obj_lat,
@@ -10825,6 +10824,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         sublb_seen: std::cell::Cell::new(false),
         submip_same_obj: false,
         submip_lpface_fb: None,
+        intprobe: Default::default(),
         root_lp_iters: 0,
         rr_lp_iter_min: 0,
         cls_root: None,
@@ -39904,6 +39904,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.submip || self.snap.is_some() || self.dom.infeasible || self.time_up() {
             return;
         }
+        // 試作 `ENOMOTO_MIP_INTPROBE` の `b` ([`super::intprobe`]、既定は切)
+        self.intprobe_round(round);
         let p = self.p;
         let tl = if self.params.frac_tl().is_finite() { self.params.frac_tl() } else { 300.0 };
         let rel_gap = |s: &Self| -> f64 {
@@ -39914,8 +39916,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             (cut_z - lp_z).max(0.0) / cut_z.abs().max(lp_z.abs()).max(1.0)
         };
-        // 診断 `ENOMOTO_MIP_RRPERM_DIAG` ([`super::rrperm`])
-        self.rrperm_diag(round);
         // `h`: 軽いヒューリスティクスの束 (乱択丸めを含む、`r` の一般化)
         if v.contains('h') {
             self.objprobe_heur_bundle(round, tl);
@@ -39953,8 +39953,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         {
             self.objprobe_rr(round);
         }
-        // 試作 `ENOMOTO_MIP_RRPERM` ([`super::rrperm`]): 並びに頼らない順の乱択丸めを、見合う間だけ
-        self.rrperm_round(round);
         // C1: 被約費用による大域的な固定
         let every = tunable!("ENOMOTO_T_MIP_OBJPROBE_EVERY", 1usize, usize).max(1);
         let budget = tunable!("ENOMOTO_T_MIP_OBJPROBE_TIME_FRAC", 0.1, f64) * tl;
