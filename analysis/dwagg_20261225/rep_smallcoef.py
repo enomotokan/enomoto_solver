@@ -1,5 +1,6 @@
 """fuzz_smallcoef の 1 つの種を同じプロセスで何度も解き、4T でまれに出る誤答を数える: python3 rep_smallcoef.py 回数 種の始め 種の数 [秒の上限 5]
 例 (種 54 の誤答): ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 OPENBLAS_NUM_THREADS=1 PYTHONPATH=<版>/python python3 rep_smallcoef.py 1500 54 1 2>/dev/null
+**台が混んでいるときだけ出る誤りがある** (種 54: 同じ台で 4 本同時なら約 13%、1 本だけなら 300 回で 0)。4 コアの台で 4 本同時に回すこと。
 判定は fuzz_smallcoef.py の strict と同じ (作った点と、行を満たす HiGHS の解の良い方より悪い「最適」・行を満たさない解・「実行不能」が BAD)。
 1 種 1 行の JSON: 種、BAD の回数、結論なしの回数、値ごとの回数、BAD が最初に出た回、調べ済みの覚え書き。求解のログは標準エラーと標準出力に混じるので、行頭が {"seed" の行だけ拾う。"""
 import collections, json, sys
