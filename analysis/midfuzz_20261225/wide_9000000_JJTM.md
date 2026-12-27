@@ -390,3 +390,15 @@ BESTGUARD は先の「元の問題で確かめた良い点」と食い違うの�
    手持ちの正しい解は使わずに `solve returned NotSolved`。
 `ENOMOTO_T_ROWERR_LOGIC=0` で 1T・4T とも正答 (wstage_fix_JJTM.jsonl)。行の誤差を読むと、ROWCLEAN が「列の境界から成り立つ」とみる行が増え、落とした行を合わせた点が破る形に見える。
 COMPSPLIT・ROWCLEAN は 0.3.6 にもある。
+
+### BESTGUARD の直し (`ENOMOTO_T_MIP_BESTGUARD_STRICT`、既定 1) の確かめ (HEAD5 の手順、WIDECOEF の指摘で値で決める形)
+
+- 直し: `best_guard` が控えた点を、整数を決めて元の問題で磨き (`guard_polish`、行は 1e-9 + 丸めの幅で守るか見る)、守って値が返す値の近く (相対 1e-6) まで戻るなら
+  控えた点を捨てて返す結果をそのままにする。守って本当に良いなら磨いた点で守る。磨けない・守れないときは今までどおり控えた点で守る。
+- 後退 5 種 (1T・4T × 種 0〜2): 9045137 は 6 回とも正答、9046570 は 4T 3 回が正答 (1T は結論なしのまま)、9076769 は 6 回とも 0.3.6 と同じ −73757.28756 (最適と答える。厳密な最適 −73756.7975 より少し良い許容の境目の値)。
+  3 種のログは、どれも「磨くと厳しく守り、値は返す値と同じ」で控えた点を捨てる (`ENOMOTO_DEBUG_BESTGUARD=1` の `polishes to` の行)。9034706・9064360 は変わらない (別の訳)。
+- smallcoef 1111 (守りを入れた訳): `ENOMOTO_T_MIP_ORIGCHK_RST=0` にしても、守りを切っても (BESTGUARD=0)、4T 40 回とも正答 −12.999 で、もう誤答が出ないので守りの確かめにならない。
+- fuzz (直しを入れた版、`ENOMOTO_DEBUG_BESTGUARD=1`。種 7000〜、1T は各 60 問・4T は各 40 問。lp_fuzz_wide は種 9100000〜 2000 問):
+  - scripts/mip_fuzz_*.py 22 本 (tailbits は 7000〜7060): 1T・4T とも誤り 0、守りの発火 0。
+  - lp_fuzz_wide mip: 1T bad 1 (9100058)、4T bad 2 (9100058・9100761)。直しなしの版 (a6865ed7f4) でも 9100058 は同じ値。9100761 の 4T は直しなしで 30762.66 (誤り)、直しを入れた版の解き直しでは 30757.23 (HiGHS と一致。4T の揺れあり)。守りの発火 0。
+  - fuzz_smallcoef (analysis/highsfix_20261211) 400 問: 1T・4T とも bad 28 (Solve error 4・refbad 9)。直しなしの版でも `BESTGUARD_STRICT=0` でも同じ 28 で、直しと関係ない。守りの発火 0。

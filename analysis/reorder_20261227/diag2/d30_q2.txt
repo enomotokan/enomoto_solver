@@ -1,0 +1,16 @@
+PRELCGUNIT round 3 col 9218 conflict x<=29 => x>=30 (lo 29 up 116 cost 0)
+PRELCGUNIT round 3 col 95 conflict x<=62 => x>=63 (lo 62 up 154 cost 0)
+MIP: root LP 1.2363228631e2 (2004 iters, 0.60s)
+ROOTCOL col 13174 x 0.812295 lo -0 up 40 redcost 1.253442e-13 cost 100
+ROOTCOL col 14231 x 0.831427 lo -0 up 30 redcost 1.948441e-14 cost 51
+MIP: TIMEDEP c: probe work 2.027 of budget 5.0 (root LP 2004 iters)
+MIP: cut round 0: 25 cuts (of 436, sep 0.43s, LP 2730 iters), LP rows 478 (cut rows mean nnz 1262), obj 1.4002824211e2 (2.83s)
+MIP: cut round 1: 48 cuts (of 358, sep 0.39s, LP 506 iters), LP rows 511 (cut rows mean nnz 697), obj 1.4024221001e2 (3.38s)
+MIP: cut round 2: 16 cuts (of 226, sep 0.40s, LP 2200 iters), LP rows 494 (cut rows mean nnz 892), obj 1.4265980178e2 (4.17s)
+MIP: cut round 3: 53 cuts (of 371, sep 0.40s, LP 937 iters), LP rows 523 (cut rows mean nnz 902), obj 1.4303967296e2 (4.82s)
+MIP: cut loop done: 142 cuts added, 30 in LP, pool 307 cuts (140892 nonzeros), obj 1.2363228631e2 -> 1.4303967296e2
+MIP: ROOTCAP h: root heuristics budget 1.99s, 1.99s each (root LP 0.40s in ticks, weight 0.503, remaining 12.80s, 4.84s)
+MIP: ROOTLPP: probed 1 columns (1 LPs), fixed by the probing 0; integer columns fixed globally 0 (fractional in the root LP 0); root bound 1.4303967296e2 -> 1.4303967296e2; pseudocost observations (0, 0) -> (0, 0); 0.067s (restarts 0)
+MIP: restart check: newly fixed 0, integer columns 18380, free at the root 4511, threshold 183.8, root LP 0.42s
+MIP: restart check: newly fixed 1, integer columns 18380, free at the root 4511, threshold 183.8, root LP 0.42s
+MIP: ROOTRESTART2 tree work: 7.63s (root rate; root LP 1.236323e2, root bound 1.430397e2, incumbent 4.530000e2, cut loop 3.51s, left 7.63s)
