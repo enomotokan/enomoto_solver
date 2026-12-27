@@ -159,6 +159,8 @@ pub trait MipLp: Clone + Send + 'static {
     /// 今の LP を内点法で解いた点と、クロスオーバーの押し出しの頂点・基底 ([`TwoStageLp::interior_point`])。
     /// 基底は双対実行可能とは限らない。
     fn interior_point(&self, zero_cost: bool, want_vertex: bool, deadline: std::time::Instant) -> Option<InteriorPoint>;
+    /// 費用 0 の内点法の途中の双対から (下界, 被約費用) を作る ([`TwoStageLp::acdual_of`]、試作 `ENOMOTO_MIP_HO4_ACFIX` の `k`・`p`)
+    fn acdual_of(&self, y: &[f64]) -> Option<(f64, Vec<f64>)>;
     /// 直前の求解が非有界だったときの切片問題の境界 ([`TwoStageLp::intercept_bounds`])。
     fn intercept_bounds(&self) -> Option<(Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>)>;
     /// 基底を列番号 (構造列 j < n、行 n + i) で与える ([`TwoStageLp::set_basis_cols`])。
@@ -281,6 +283,9 @@ forward_impl!(
     },
     fn interior_point(&self, zero_cost: bool, want_vertex: bool, deadline: std::time::Instant) -> Option<InteriorPoint> {
         TwoStageLp::interior_point(self, zero_cost, want_vertex, deadline)
+    },
+    fn acdual_of(&self, y: &[f64]) -> Option<(f64, Vec<f64>)> {
+        TwoStageLp::acdual_of(self, y)
     },
     fn pdlrc_start(&self) -> Option<std::sync::Arc<crate::simplex::mip_lp::PdlrcJob>> {
         TwoStageLp::pdlrc_start(self)
