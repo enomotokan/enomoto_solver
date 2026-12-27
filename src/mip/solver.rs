@@ -43676,7 +43676,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 return true;
             }
         }
-        if !go {
+        if go {
+            super::objub::worked();
+        } else {
             super::objub::unuse(clk);
         }
         go
@@ -44206,7 +44208,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         // 試作 `ENOMOTO_MIP_OBJUB` の `a`・`k`: 解の値を目的の列の境界にして渡す (刈りの上限でなく解の値そのもの。暫定解を外さないため)
-        if super::objub::pre_on() && !self.params.submip {
+        if super::objub::pre_on() && !self.params.submip && super::objub::restart_pays(p, &glo, &gup, self.objub_z(), rr2_now().unwrap_or(0.0), self.rr2_restart_cost().0, self.params.verbose) {
             let z = self.objub_z();
             if super::objub::has('p') {
                 let k = super::objub::apply_to_restart(p, &mut glo, &mut gup, z, self.params.verbose);
