@@ -1266,6 +1266,12 @@ fn mapped(q: &MipProblem, x: &[f64]) -> Option<(f64, Vec<f64>)> {
     map_to(q, x).map(|y| (q.objective(&y), y))
 }
 
+/// [`pre1t_fj`] の枠 (秒): 元の制限時間 `base` の 0.05 倍・5 秒まで
+pub(super) fn pre1t_win(base: f64) -> f64 {
+    let max = tunable!("ENOMOTO_T_MIP_PRE1T_FJ_MAX", 5.0, f64);
+    if base.is_finite() { (tunable!("ENOMOTO_T_MIP_FJ_TIME_FRAC", 0.05, f64) * base).min(max) } else { max }
+}
+
 /// 手間の時計で `cap` 秒まで FJ + Local-MIP を回し、最初の解で止めて返す ([`pre1t_fj`] と、試作 `ENOMOTO_MIP_OBJUB` の `f`)
 pub(crate) fn fj_first(prob: &MipProblem, cap: f64, seed: u64) -> Option<Vec<f64>> {
     let stop = AtomicBool::new(false);
@@ -1294,7 +1300,7 @@ fn pre1t_fj(prob: &MipProblem) {
     }
     // 枠は元の制限時間 `base` の割合で決める。前は残りの壁時計の秒 `tl` の割合で、残りが 100 秒を切ると枠が走りごとに変わり、1 スレッドでも
     // 道筋が揺れた (physiciansched6-2 の 100 秒、analysis/memtree_20261224/clock.md)。残りの秒は制限時間を越えないための上限にだけ使う
-    let win = if base.is_finite() { (tunable!("ENOMOTO_T_MIP_FJ_TIME_FRAC", 0.05, f64) * base).min(tunable!("ENOMOTO_T_MIP_PRE1T_FJ_MAX", 5.0, f64)) } else { tunable!("ENOMOTO_T_MIP_PRE1T_FJ_MAX", 5.0, f64) };
+    let win = pre1t_win(base);
     let cap = if tl.is_finite() { win.min((tl - t0.elapsed().as_secs_f64()).max(0.0)) } else { win };
     if cap <= 0.0 {
         return;
