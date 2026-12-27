@@ -2261,6 +2261,14 @@ impl Domain {
             prev[k] = *l;
             *l = k;
         }
+        // `ENOMOTO_MIP_LCGTKX` (既定は入): 鎖を遡った歩数 (数の種類 13 walk)。1 回ごとに足すと重いので、この関数を抜けるときにまとめて足す
+        struct Walk(std::cell::Cell<u64>);
+        impl Drop for Walk {
+            fn drop(&mut self) {
+                crate::ticks::lcg_count_tkx(13, self.0.get());
+            }
+        }
+        let walk = Walk(std::cell::Cell::new(0));
         let latest_before = |j: usize, upper: bool, before: usize| -> Option<usize> {
             let mut k = if upper { last_up[j] } else { last_lo[j] };
             let mut steps = 1u64;
@@ -2268,8 +2276,7 @@ impl Domain {
                 k = prev[k];
                 steps += 1;
             }
-            // `ENOMOTO_MIP_LCGTKX` (既定は入): 鎖を遡った歩数 (数の種類 13 walk)
-            crate::ticks::lcg_count_tkx(13, steps);
+            walk.0.set(walk.0.get() + steps);
             if k == NONE { None } else { Some(k) }
         };
         // 試作 `ENOMOTO_MIP_LCG1` の `i`: 含意表の伝播による変更 `k` の説明。締めた 0-1 列 j の文字 (上限 0 なら x_j = 1 (文字 2j)、
@@ -3153,13 +3160,14 @@ impl Domain {
             return None;
         };
         // (列, 側) ごとの記録の位置 (昇順)
-        let mut hist: crate::fixhash::HashMap<(usize, bool), Vec<usize>> = crate::fixhash::HashMap::default();
+        // 鍵は 2 列 + 上限か。引くだけで回さないので軽いハッシュ (analysis/waste2_20261226 の 10 節)
+        let mut hist: crate::fixhash::U64Map<Vec<usize>> = crate::fixhash::U64Map::default();
         for (k, c) in self.stack.iter().enumerate() {
-            hist.entry((c.col, c.upper)).or_default().push(k);
+            hist.entry(2 * c.col as u64 + u64::from(c.upper)).or_default().push(k);
         }
         // 位置 `before` より前で (列, 側) を最後に変えた記録
         let latest_before = |j: usize, upper: bool, before: usize| -> Option<usize> {
-            let v = hist.get(&(j, upper))?;
+            let v = hist.get(&(2 * j as u64 + u64::from(upper)))?;
             let idx = v.partition_point(|&k| k < before);
             if idx == 0 { None } else { Some(v[idx - 1]) }
         };

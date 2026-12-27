@@ -16232,11 +16232,12 @@ fn merge_parallel_rows(rows: &mut Vec<Vec<(usize, f64)>>, row_lo: &mut Vec<f64>,
         let Some((k, s)) = key_of(&rows[i]) else { continue };
         // row_lo <= s (base x) <= row_up -> base x の範囲
         let (bl, bu) = if s > 0.0 { (row_lo[i] / s, row_up[i] / s) } else { (row_up[i] / s, row_lo[i] / s) };
-        match groups.get_mut(&k) {
-            None => {
-                groups.insert(k, (i, s, bl, bu));
+        match groups.entry(k) {
+            std::collections::hash_map::Entry::Vacant(v) => {
+                v.insert((i, s, bl, bu));
             }
-            Some(g) => {
+            std::collections::hash_map::Entry::Occupied(mut g) => {
+                let g = g.get_mut();
                 let (nl, nu) = (g.2.max(bl), g.3.min(bu));
                 if nl > nu + 1e-9 * (1.0 + nl.abs().max(nu.abs())) {
                     continue; // 実行不能な組はまとめない
