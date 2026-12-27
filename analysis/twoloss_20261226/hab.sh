@@ -3,7 +3,7 @@
 H=$1; W=$2; cd "$(dirname "$0")"; export OPENBLAS_NUM_THREADS=1; M=$PWD/../../.miplib_cache; mkdir -p $W/dump
 one() { a=$1; p=$2; s=$3; e=; o=
   case $a in base) e="HIGHS_ROOTLP_DUMP=$W/dump/${p}_s$s";; nosep) o=mip_allow_cut_separation_at_nodes=false;; vbrow2) e=HIGHS_VB_ROW2=1;; nolazy) e=HIGHS_NOLAZYPROBE=1;;
-    offpath) e=HIGHS_TREE_OFF=path;; offtab) e=HIGHS_TREE_OFF=tab;; every4) e=HIGHS_TREESEP_EVERY=4;; norst) o=mip_allow_restart=false;; nocutvb) e=HIGHS_NOCUTVB=1;; noprobvb) e=HIGHS_NOPROBVB=1;; row2tree) e=HIGHS_VB_ROW2=tree;; row2root) e=HIGHS_VB_ROW2=root;; esac
+    offpath) e=HIGHS_TREE_OFF=path;; offtab) e=HIGHS_TREE_OFF=tab;; every4) e=HIGHS_TREESEP_EVERY=4;; norst) o=mip_allow_restart=false;; nocutvb) e=HIGHS_NOCUTVB=1;; noprobvb) e=HIGHS_NOPROBVB=1;; nocutprob) e='HIGHS_NOCUTVB=1 HIGHS_NOPROBVB=1';; nocutlazy) e='HIGHS_NOCUTVB=1 HIGHS_NOLAZYPROBE=1';; row2tree) e=HIGHS_VB_ROW2=tree;; row2root) e=HIGHS_VB_ROW2=root;; esac
   L=logs/h_${a}_${p}_s$s.log; grep -q "^$a $p $s " hab.txt 2>/dev/null && return
   env HIGHS_TREEDIAG=1 $e $H $M/$p.mps random_seed=$s time_limit=1000 mip_rel_gap=0 $o > $L 2>&1; r=$(grep ^RESULT $L); echo "$a $p $s $r" >> hab.txt; gzip -f $L; }
 export -f one; export H W M
