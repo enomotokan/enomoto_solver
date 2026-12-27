@@ -1,6 +1,6 @@
 # 矛盾を起こしやすい列から先に固定する (試作 `ENOMOTO_MIP_CONFORDER`、既定は切、2026-12-27、HEAD5 の依頼)
 
-**結論: 根の終わりの解は良くならない。閉じるのを勧める (決めるのは HEAD5)。** 差分は `conforder.patch` に残し、src には入れていない。土台は差分を取った時の先端 4d3b48c5cd。
+**結論: 根の終わりの解は良くならない。閉じた (HEAD5 の決定、2026-12-27)。dive_fix・dive_hs へは進まない。** 差分は `conforder.patch` に残し、src には入れていない。土台は差分を取った時の先端 4d3b48c5cd。
 
 ## いまの形
 - Feasibility Pump の伝播つき丸めと乱数の丸め (randomized_rounding) は、整数に近い列から固定する (同点は番号の順)。RENS・RINS の潜り (dive_fix) は乱数の順。
