@@ -1268,7 +1268,23 @@ impl<L: MipLp> LcgHost<'_, '_, L> {
         let mut x: Vec<f64> = (0..p.n).map(|j| if p.is_int[j] { d.lo[j] } else { self.x0.get(j).copied().unwrap_or(d.lo[j]).clamp(d.lo[j], d.up[j]) }).collect();
         let mut z = p.objective(&x);
         self.s.resolve_continuous(&mut x, &mut z);
-        if p.is_feasible(&x, FEASTOL) {
+        let feas = p.is_feasible(&x, FEASTOL);
+        // ここへ来るのは葉の LP の答えを使えなかったとき (最適点が行の絶対値の確かめに通らない・実行不能の証明が際どい・LP が止まった)。
+        // `resolve_continuous` は良くできなければ渡した点のまま返すので、打ち切り値に届かない点は葉の最良とは限らない。
+        // 連続列をずれの LP で解き直し、良い点が出れば解、出なければ確かめられない葉とする ([`super::lcg::leaf_open`])。
+        // 解き直しの「実行不能」は、値が 1e14 ほどの行では始めの点しだいで誤るので (fuzz_smallcoef 種 1742)、葉を閉じる根拠にしない
+        if super::lcg::leaf_open() && !(feas && p.objective(&x) < self.s.prune_limit()) {
+            let r = if self.s.time_up() { super::Refined::Unknown } else { crate::cancel::with_deadline(self.s.deadline, || super::refine_fixed(p, &x)) };
+            let better = match r {
+                super::Refined::Feas(y) => (p.objective(&y) < self.s.prune_limit()).then_some(y),
+                _ => None,
+            };
+            if env_str!("ENOMOTO_DEBUG_FEASABS").is_some() {
+                eprintln!("FEASABS: LCG leaf without a usable LP answer: point feasible {feas}, refined to a better point {}", better.is_some());
+            }
+            return better.map_or(super::lcg::Leaf::Unknown, super::lcg::Leaf::Feasible);
+        }
+        if feas {
             super::lcg::Leaf::Feasible(x)
         } else {
             super::lcg::Leaf::Unknown

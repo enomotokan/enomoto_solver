@@ -293,6 +293,14 @@ pub(crate) fn taint_ana_noshare() -> bool {
 /// [大域の節とした, 局所の節とした (そこで tainted になった), 局所の節とした (もう tainted だった)]
 pub(crate) static NEG_COUNT: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 
+/// `ENOMOTO_T_LCG_LEAF_OPEN` (既定 1、0 で前の形): 打ち切り値を締めなかった解の葉を、良い解がない葉とみなさない。
+/// 葉の LP の最適点が行の絶対値の確かめに通らないと、始めの連続列の値のままの (最適でない) 点が解として返ることがあり、その目的値が
+/// 打ち切り値以上でも、同じ整数の組にもっと良い点が残る。前はこれを数えずに [`End::Closed`] を返し、最適な組を捨てていた
+/// (analysis/widecoef_20261224 の 42 節)
+pub(crate) fn leaf_open() -> bool {
+    tunable!("ENOMOTO_T_LCG_LEAF_OPEN", 1u32, u32) != 0
+}
+
 /// 葉 (整数列が全部決まった) の確かめの答え ([`search`] の `leaf`)
 pub enum Leaf {
     /// 実行可能な解 (元の問題の列の数の値)
@@ -4300,6 +4308,14 @@ impl Engine {
                         eprintln!("MIP: TAINTDIAG solution leaf without tightening: obj {:.10e} u {:.10e} limit {:.10e} cutoff {:.10e} root {} assum {} has_cont {}", p.objective(&x), u, host.limit(), cutoff, self.root, assum.len(), has_cont);
                     }
                 }
+                // 解は出たが打ち切りが締まらず、良い解がないとも示せていない葉 (受け取る側が捨てた解、連続列の値が最適でない点) は
+                // 確かめられない葉と同じ: この先は閉じない (lp_fuzz_wide の種 5000968、[`leaf_open`])
+                if leaf_sol && !bounded_leaf && leaf_open() {
+                    out.unknown_leaves += 1;
+                    if env_str!("ENOMOTO_DEBUG_FEASABS").is_some() {
+                        eprintln!("FEASABS: LCG leaf solution did not tighten the cutoff: left open");
+                    }
+                }
                 // 打ち切りが締まらない・確かめられない葉: 最後の決定を外して反対へ (ノードの中だけの節として決定の否定を学ぶ)
                 if decs.is_empty() {
                     // 決定なしの葉に良い解がないと示せた: ノードの範囲と打ち切りだけで閉じる
@@ -4593,6 +4609,32 @@ mod tests {
                 assert_eq!(h.calls, 0);
             }
         }
+    }
+
+    /// 打ち切り値に届かない点だけを返す葉 (連続列の値が最適とは限らない): 探索役はその葉を閉じたとみなさない ([`leaf_open`])
+    #[test]
+    fn poor_leaf_solutions_do_not_close() {
+        struct Poor;
+        impl Host for Poor {
+            fn limit(&self) -> f64 {
+                -1.0
+            }
+            fn on_solution(&mut self, _x: &[f64]) {}
+            fn leaf(&mut self, d: &Domain) -> Leaf {
+                Leaf::Feasible(d.lo.clone())
+            }
+        }
+        // min -x - y、x は 0-1、y ∈ [0, 10] は連続、x + y <= 5
+        let p = MipProblem::from_rows(vec![0.0; 2], vec![1.0, 10.0], vec![-1.0, -1.0], 0.0, 1.0, vec![true, false], vec![vec![(0, 1.0), (1, 1.0)]], vec![f64::NEG_INFINITY], vec![5.0]);
+        let mut dom = Domain::new(&p);
+        assert!(dom.propagate(&p));
+        let obj: Vec<(usize, f64)> = vec![(0, -1.0), (1, -1.0)];
+        let prm = Params { budget_ticks: 1e6, deadline: None, max_len: 100, obj: &obj, phase: vec![0.0; 2], stop: None, max_restarts: u64::MAX };
+        let mut e = Engine::new(&p, &dom, vec![0.0; 2], true);
+        let out = e.run(&p, None, &prm, &mut Poor);
+        assert_eq!(out.end, End::Timeout);
+        assert!(out.solutions > 0 && out.unknown_leaves > 0);
+        assert!(out.learned.is_empty());
     }
 
     #[test]
