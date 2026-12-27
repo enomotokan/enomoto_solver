@@ -914,8 +914,8 @@ mod tests {
     /// 既定が "0"・"off" の `env_def!` は、付けなければ `None` (付けて切るのと同じ)
     #[test]
     fn env_def_unset_off_is_none() {
-        assert_eq!(env_def!("ENOMOTO_TEST_ENV_DEF_UNSET_A", "0"), None);
-        assert_eq!(env_def!("ENOMOTO_TEST_ENV_DEF_UNSET_B", "off"), None);
+        assert!(!env_def!("ENOMOTO_TEST_ENV_DEF_UNSET_A", "0").is_some_and(|_| true));
+        assert!(!env_def!("ENOMOTO_TEST_ENV_DEF_UNSET_B", "off").is_some_and(|_| true));
         assert_eq!(env_def!("ENOMOTO_TEST_ENV_DEF_UNSET_C", "1"), Some("1"));
     }
 }
