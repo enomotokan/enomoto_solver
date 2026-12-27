@@ -27,16 +27,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let t0 = Instant::now();
         // 内点法の手間 (KKT の分解の演算数、[`crate::ticks::ipm_add`]) を、スレッドの手間の合計にも足す。丸めの内点法は合計に足さない
         // (既定の道が変わるため) が、こちらは札があるときだけの余分な手間なので、足さないと後の見積もり・予算の割合が狂う
+        // 試作 `ENOMOTO_MIP_HO4_ACFIX` の `w` (既定では使わない、analysis/acfix_20261226): 内点法の手間 (KKT の分解の演算数) を
+        // zrc × 根の LP の手間 (`ENOMOTO_T_MIP_HO4_ACFIX_WMULT` (既定 1) 倍、zrc は [`Solver::acfix_zrc`]) までにし、越えたら止める。
+        // 手間の時計で数えるので道筋は壁時計によらない (壁時計の期限は安全網のまま)。働かない問題 (固定 0) の中心の時間を削るため
+        let wcap = if acfix_w() { self.acfix_zrc.map(|z| tunable!("ENOMOTO_T_MIP_HO4_ACFIX_WMULT", 1.0, f64) * z * self.root_lp_ticks) } else { None };
         let (ip, wk) = {
             let _g = crate::ticks::ipm_work_guard();
             let w0 = crate::ticks::total_with_ipm() - crate::ticks::total();
+            // [`crate::ticks::ipm_over`] は (手間の合計 + 内点法の手間) を期限と比べるので、今の内点法の手間 `w0` の分を足しておく
+            let _b = wcap.map(|c| crate::ticks::budget_guard(w0 + c.max(0.0)));
             let ip = self.lp.interior_point(true, false, deadline);
             (ip, (crate::ticks::total_with_ipm() - crate::ticks::total() - w0).max(0.0))
         };
         crate::ticks::add(crate::ticks::HEUR, (wk / crate::ticks::weight(crate::ticks::HEUR)) as u64);
         let Some(ip) = ip else {
             if self.params.verbose {
-                eprintln!("MIP:   interior rounding: ENOMOTO_MIP_HO4_ACFIX=d: the zero-cost IPM failed (work {:.2}, {:.2}s)", wk * 1e-9, t0.elapsed().as_secs_f64());
+                eprintln!("MIP:   interior rounding: ENOMOTO_MIP_HO4_ACFIX=d: the zero-cost IPM failed (work {:.2}, cap {:.2}, {:.2}s)", wk * 1e-9, wcap.unwrap_or(f64::INFINITY) * 1e-9, t0.elapsed().as_secs_f64());
             }
             return;
         };
@@ -621,6 +627,11 @@ pub(super) fn centralls_on() -> bool {
 pub(super) fn centralrnd(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_CENTRALRND").unwrap_or_default().to_string()).contains(c)
+}
+
+/// 試作 `ENOMOTO_MIP_HO4_ACFIX` の `w` ([`Solver::acfix_dual`] の内点法を zrc × 根の LP の手間までにする)
+pub(super) fn acfix_w() -> bool {
+    env_str!("ENOMOTO_MIP_HO4_ACFIX").is_some_and(|v| v.contains('w'))
 }
 
 /// 試作 `ENOMOTO_MIP_HO4_ACFIX` の `d` ([`Solver::acfix_dual`])
