@@ -440,6 +440,23 @@ struct StdForm {
     /// (前処理の代入の誤差を含む)、MIP の LP ([`mip_lp`]) では丸めの分だけ。実行不能の証明 ([`slope_intercept_dual`] の
     /// `infeasibility_certified`) はこの分の余裕を求める (analysis/widecoef_20261224)
     b_tol: Vec<f64>,
+    /// 費用の揺らし ([`perturb_costs`]) を引く列の番号 ([`ColTags`])。空なら今の番号 (既定)
+    tags: ColTags,
+}
+
+/// 固定列を前もって落とした LP (`ENOMOTO_MIP_FINALDROP`) の、今の列 -> 落とす前の列の番号と、落とす前の列の数。費用の揺らしは列の番号の
+/// ハッシュなので、1 列でも落とすと後ろの列の揺らしが全部変わり、根の LP から道筋が分かれる (mc11 は 3040 列中 6 列で分かれた)。
+/// 落とす前の番号で引けば同じ揺らしになる
+pub(crate) type ColTags = Option<std::sync::Arc<(Vec<u32>, usize)>>;
+
+impl StdForm {
+    /// 列 `j` (構造列かスラック) の揺らし
+    fn col_random(&self, j: usize) -> f64 {
+        perturb_random(match self.tags.as_deref() {
+            Some((t, n0)) if t.len() + self.n_rows == self.n_total => t.get(j).map_or_else(|| j - t.len() + n0, |&k| k as usize),
+            _ => j,
+        })
+    }
 }
 
 /// 行リスト `rows` から [`StdForm`] 用の行形式/列形式の行列対を作る。
@@ -508,7 +525,7 @@ fn build_std_form(variables: &[VariableData], objective: &Objective, constraints
     }
 
     let (rows, cols) = freeze_std_matrices(&rows, n_total);
-    StdForm { n_total, n_rows, c, rows, cols, b, lb, ub, b_tol: Vec::new() }
+    StdForm { n_total, n_rows, c, rows, cols, b, lb, ub, b_tol: Vec::new(), tags: None }
 }
 
 /// [`build_std_form_presolved`] の戻り値: 前処理・圧縮済みの [`StdForm`] と、
@@ -741,7 +758,7 @@ fn build_std_form_presolved(
     let cols = rows.to_csc();
     let shift_of_kept: Vec<f64> = orig_of_kept.iter().map(|&j| shift[j]).collect();
     Ok(PresolvedForm {
-        std: StdForm { n_total, n_rows, c, rows: rows.into(), cols: cols.into(), b: b_out, lb: new_lb, ub: new_ub, b_tol },
+        std: StdForm { n_total, n_rows, c, rows: rows.into(), cols: cols.into(), b: b_out, lb: new_lb, ub: new_ub, b_tol, tags: None },
         scaling: pre.scaling,
         postsolve_log: pre.postsolve_log,
         orig_of_kept,
@@ -1039,7 +1056,7 @@ fn perturb_costs(std: &StdForm) -> Vec<f64> {
             continue;
         }
 
-        let r = perturb_random(j);
+        let r = std.col_random(j);
         let mut xpert = (1.0 + r) * (pc[j].abs() + 1.0) * base; // この列の摂動量
         // 作業 #8 対処 1: 列ごとの摂動は基準の大きさを割らない (摂動を縮める変更をするときもこの下限を守る。
         // 費用 0 の列の摂動を 0 にした案 E で pilot87 が誤って infeasible を返した)。
@@ -1658,6 +1675,7 @@ fn split_std_form(std: &StdForm, components: &[Vec<usize>]) -> Vec<StdForm> {
             lb: std::mem::take(&mut lb_acc[cid]),
             ub: std::mem::take(&mut ub_acc[cid]),
             b_tol: std::mem::take(&mut mag_acc[cid]),
+            tags: None,
         });
     }
     result
@@ -2590,7 +2608,7 @@ fn post_scale(std: &StdForm, mode: u8) -> Option<(StdForm, Vec<f64>)> {
         ub[ns + i] *= dr[i];
     }
     let b = (0..m).map(|i| std.b[i] * dr[i]).collect();
-    Some((StdForm { n_total: n, n_rows: m, c, rows: rows_m, cols: cols_m, b, lb, ub, b_tol: std.b_tol.iter().zip(&dr).map(|(g, r)| g * r).collect() }, dc))
+    Some((StdForm { n_total: n, n_rows: m, c, rows: rows_m, cols: cols_m, b, lb, ub, b_tol: std.b_tol.iter().zip(&dr).map(|(g, r)| g * r).collect(), tags: std.tags.clone() }, dc))
 }
 
 /// 前処理後の標準形を、`opts` で選ばれた 1 つのエンジンで解く (同時実行しない場合)。
@@ -2607,9 +2625,10 @@ fn solve_one_engine(std: &StdForm, opts: &crate::types::LpOptions) -> SimplexRes
             static POOL: std::sync::OnceLock<Option<rayon::ThreadPool>> = std::sync::OnceLock::new();
             if let Some(pool) = POOL.get_or_init(|| rayon::ThreadPoolBuilder::new().num_threads(1).build().ok()) {
                 let tr = lu::tiny_root();
+                let id = crate::solve_id::own();
                 return pool.install(|| {
                     let _tr = lu::TinyRoot::put(tr);
-                    solve_ipm_crossover_engine(std, opts)
+                    crate::solve_id::with(id, || solve_ipm_crossover_engine(std, opts))
                 });
             }
         }
@@ -3387,7 +3406,7 @@ mod tests {
         let lb = vec![0.0; n_total];
         let mut ub = vec![1.0; n_orig];
         ub.extend([f64::INFINITY, f64::INFINITY]);
-        StdForm { n_total, n_rows: 2, c, rows, cols, b: caps.to_vec(), lb, ub, b_tol: Vec::new() }
+        StdForm { n_total, n_rows: 2, c, rows, cols, b: caps.to_vec(), lb, ub, b_tol: Vec::new(), tags: None }
     }
 
     /// 各 250 変数の 2 ブロック (`PARALLEL_COMPONENT_MIN_VARS` 以上) を rayon 並列の傾き・切片二段解法で解くこと。
@@ -3442,6 +3461,38 @@ mod tests {
             row(&[(0, 1.0), (1, 1.0)], RowSense::Eq, 5.0),
         ];
         assert_eq!(solve_lp_dual(&vars, &obj, &cons).status, Status::Infeasible);
+    }
+
+    /// 同じ列の 1 列だけの等式が前処理の同じ回に 2 本でき、値が食い違う問題 (x = 3 から y = 2.5 と y = 2)。0.3.7 は x = 3、y = 2 を
+    /// 「最適」と返していた (`presolve::rowsingleton`、analysis/intprobe_20261227)
+    #[test]
+    fn two_singleton_rows_with_different_values_are_infeasible() {
+        let vars = vec![var(0.0, 20.0), var(0.0, 8.0)];
+        let obj = Objective { expr: expr(&[(0, 3.0), (1, 4.0)]), sense: Sense::Minimize };
+        let cons = vec![
+            row(&[(0, -1.0), (1, 2.0)], RowSense::Eq, 2.0),
+            row(&[(0, 2.0), (1, -1.0)], RowSense::Eq, 4.0),
+            row(&[(0, -1.0)], RowSense::Eq, -3.0),
+        ];
+        assert_eq!(solve_lp_dual(&vars, &obj, &cons).status, Status::Infeasible);
+    }
+
+    /// 代入で打ち消した係数の丸めの残り (1e-16 ほど) を係数として残し、それで割って自由列を 1e16 ほどに固定すると、非有界の LP に「最適」と答える
+    /// (scripts/mip_fuzz_eqtri.py --kind free の種 1012393。`ENOMOTO_T_DOUBLETON_RESIDUE`)
+    #[test]
+    fn a_cancelled_coefficient_does_not_fix_a_free_column() {
+        let inf = f64::INFINITY;
+        let vars = vec![var(-inf, inf), var(0.0, inf), var(-inf, inf), var(0.0, inf)];
+        let obj = Objective { expr: expr(&[(0, 14.0), (1, -7.0), (3, 6.0)]), sense: Sense::Minimize };
+        let cons = vec![
+            row(&[(0, 1.0), (1, 1.0)], RowSense::Eq, 7.0),
+            row(&[(1, 2.0), (0, 2.0)], RowSense::Eq, 14.0),
+            row(&[(2, -1.0), (1, -3.0), (0, -3.0)], RowSense::Ge, -23.0),
+            row(&[(0, -1.0)], RowSense::Ge, -4.0),
+            row(&[(3, 2.0), (2, -1.0)], RowSense::Eq, -2.0),
+        ];
+        let st = solve_lp_dual(&vars, &obj, &cons).status;
+        assert!(matches!(st, Status::Unbounded | Status::InfeasibleOrUnbounded), "{st:?}");
     }
 
     /// 単一変数行 w>=10 が変数自身の上限 5 と矛盾する場合、伝播の整合性検査で実行不能とされること。

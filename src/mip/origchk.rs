@@ -75,7 +75,7 @@ struct Capture {
     lift: Lifter,
     best: Option<(f64, Vec<f64>)>,
 }
-static CAPTURE: Mutex<Option<Capture>> = Mutex::new(None);
+static CAPTURE: crate::solve_id::Slots<Option<Capture>> = crate::solve_id::Slots::new(|| None);
 
 /// 畳み込み (`super::fold`) の安全網の控えを始める: これから外側の問題 `q` を解く求解が暫定解として受け取る解を、[`check`] が `q` の点に
 /// 戻したときに、`lift` で元の問題に戻して確かめ、戻して一番良いものを 1 つ持つ (`q` と大きさの合う点だけ)。整数の組で畳んだ問題は
@@ -282,6 +282,44 @@ fn keep_best(id: u64, op: &MipProblem, xo: &[f64], z: f64) {
     }
 }
 
+/// 求解の番号ごとの、受け取りの場で元の問題で研磨して値を直した (`Raised`) 解の、元の問題の点 (最小化形の値, 点)。`Raised` は値だけを直し、
+/// 暫定解の点は木の問題の点のまま持つので、返す解の点と値が別の解のものになりうる (前処理なしの解き直しの根の FJ の点。返す点が右辺の大きい行を
+/// 絶対 4.95e-6 破り、最後の確かめで落ちて「結論なし」。scripts/lp_fuzz_wide.py の MIP の種 9064360、analysis/midfuzz_20261225/wide_9000000_JJTM.md)。
+/// 返す所 ([`take_raised`]) で、値の合う研磨した点に替える。控えは求解ごとに値の良い順に [`RAISED_KEEP`] 個まで
+fn raised() -> &'static Mutex<HashMap<u64, Vec<(f64, Vec<f64>)>>> {
+    static R: OnceLock<Mutex<HashMap<u64, Vec<(f64, Vec<f64>)>>>> = OnceLock::new();
+    R.get_or_init(|| Mutex::new(HashMap::default()))
+}
+
+/// 求解ごとに控える研磨した点の数
+const RAISED_KEEP: usize = 8;
+
+/// `ENOMOTO_T_MIP_ORIGCHK_PAIR` (既定 1、0 で前の形): 研磨した点を控えて、返す所で値の合う点に替えるか
+pub(crate) fn pair_on() -> bool {
+    tunable!("ENOMOTO_T_MIP_ORIGCHK_PAIR", 1usize, usize) != 0
+}
+
+/// `Raised` で返す値 `z` の研磨した点 `xo` (元の問題で `is_feasible(FEASTOL)` を通るもの) を控える
+fn keep_raised(id: u64, z: f64, xo: &[f64]) {
+    if !pair_on() {
+        return;
+    }
+    let mut m = raised().lock().unwrap();
+    let v = m.entry(id).or_default();
+    if v.iter().any(|(zr, _)| (zr - z).abs() <= 1e-12 * z.abs().max(1.0)) {
+        return;
+    }
+    v.push((z, xo.to_vec()));
+    v.sort_by(|a, b| a.0.total_cmp(&b.0));
+    v.truncate(RAISED_KEEP);
+}
+
+/// 求解 `id` の研磨した点のうち、値が `z` に合う (相対 1e-9) ものを取り出す。控えは全部消える
+pub(crate) fn take_raised(id: u64, z: f64) -> Option<Vec<f64>> {
+    let v = raised().lock().unwrap().remove(&id)?;
+    v.into_iter().find(|(zr, _)| (zr - z).abs() <= 1e-9 * z.abs().max(1.0)).map(|(_, x)| x)
+}
+
 /// 求解 `id` で控えた一番良い解を取り出す (控えは消える)
 pub(crate) fn take_best(id: u64) -> Option<(f64, Vec<f64>)> {
     best().lock().unwrap().remove(&id)
@@ -291,6 +329,7 @@ pub(crate) fn take_best(id: u64) -> Option<(f64, Vec<f64>)> {
 pub(crate) fn forget(id: u64) {
     best().lock().unwrap().remove(&id);
     rejects().lock().unwrap().remove(&id);
+    raised().lock().unwrap().remove(&id);
     lates().lock().unwrap().remove(&id);
 }
 
@@ -465,6 +504,7 @@ fn check_inner(id: u64, tp: &MipProblem, x: &[f64], z: f64, dl: Option<std::time
     if xo != before && op.is_feasible(&xo, super::domain::FEASTOL) {
         STATS[2].fetch_add(1, Ordering::Relaxed);
         keep_best(id, &op, &xo, op.objective(&xo));
+        keep_raised(id, zn.unwrap_or(zo), &xo);
         return Check::Raised(zn.unwrap_or(zo));
     }
     // 直らない: 研磨の LP が解けないのは解がないからとは限らない (前処理つきの LP の失敗など、fuzz_smallcoef 種 28 で正しい解を拒んだ)。
