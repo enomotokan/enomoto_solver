@@ -3228,9 +3228,10 @@ pub fn verify_generators(p: &MipProblem, gens: &[Vec<usize>]) -> Vec<Vec<usize>>
 /// orbital fixing (`ENOMOTO_MIP_SYM_OF`、HiGHS の `StabilizerOrbits::orbitalFixing`) に使う生成元と前計算。
 /// ノードでは、分枝で 1 にした 0-1 列と分枝した一般整数列を動かさない生成元 (固定群の部分群) の軌道を求め、
 /// 軌道のどれかの列が固定されていれば軌道の 0-1 列を全て同じ値に固定する。
+#[derive(Clone)]
 pub struct OrbitalGens {
-    /// 生成元 (問題全体の置換 `perm[j] = σ(j)`)。
-    pub gens: Vec<Vec<usize>>,
+    /// 生成元ごとの長さ (問題の列の数)。置換そのものは持たない (1 本が列の数の長さで、木のスレッドごとに持つと大きい。要る所は [`Self::dense`])
+    lens: Vec<usize>,
     /// どれかの生成元が動かす列 (昇順)。
     cols: Vec<usize>,
     /// 生成元ごとに、動かす列の (`cols` の中の位置, 行き先の位置)。
@@ -3240,7 +3241,7 @@ pub struct OrbitalGens {
 }
 
 impl OrbitalGens {
-    pub fn new(gens: Vec<Vec<usize>>) -> Self {
+    pub fn new(gens: &[Vec<usize>]) -> Self {
         let mut cols: Vec<usize> = gens.iter().flat_map(|g| (0..g.len()).filter(move |&j| g[j] != j)).collect();
         cols.sort_unstable();
         cols.dedup();
@@ -3252,11 +3253,37 @@ impl OrbitalGens {
                 col_gens[a as usize].push(k as u32);
             }
         }
-        OrbitalGens { gens, cols, moves, col_gens }
+        OrbitalGens { lens: gens.iter().map(|g| g.len()).collect(), cols, moves, col_gens }
+    }
+
+    /// 生成元の数
+    pub fn len(&self) -> usize {
+        self.lens.len()
+    }
+
+    /// 生成元 `k` が動かす (列, 行き先)。列の昇順
+    pub fn moved(&self, k: usize) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.moves[k].iter().map(|&(a, b)| (self.cols[a as usize], self.cols[b as usize]))
+    }
+
+    /// 生成元 `k` を問題全体の置換 `perm[j] = σ(j)` にしたもの
+    pub fn dense(&self, k: usize) -> Vec<usize> {
+        let mut g: Vec<usize> = (0..self.lens[k]).collect();
+        self.moved(k).for_each(|(a, b)| g[a] = b);
+        g
+    }
+
+    /// 長さが `n` で何かを動かす生成元だけ (全部がそうなら同じものを共有する)
+    pub fn valid(s: &std::sync::Arc<Self>, n: usize) -> std::sync::Arc<Self> {
+        let ok = |k: usize| s.lens[k] == n && !s.moves[k].is_empty();
+        if (0..s.len()).all(ok) {
+            return s.clone();
+        }
+        std::sync::Arc::new(Self::new(&(0..s.len()).filter(|&k| ok(k)).map(|k| s.dense(k)).collect::<Vec<_>>()))
     }
 
     pub fn is_empty(&self) -> bool {
-        self.gens.is_empty()
+        self.lens.is_empty()
     }
 
     /// 列 `j` を動かす生成元 (動かすものがなければ空)。
@@ -3586,7 +3613,7 @@ mod tests {
         // 生成元 0: (0 1)(4 5)、生成元 1: (2 3)。列 4, 5 は 0-1 でないとして軌道から外す
         let g0 = vec![1, 0, 2, 3, 5, 4];
         let g1 = vec![0, 1, 3, 2, 4, 5];
-        let of = OrbitalGens::new(vec![g0, g1]);
+        let of = OrbitalGens::new(&[g0, g1]);
         assert_eq!(of.gens_moving(4), &[0]);
         assert_eq!(of.gens_moving(2), &[1]);
         assert!(of.gens_moving(6).is_empty());
