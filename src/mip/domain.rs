@@ -345,6 +345,19 @@ pub fn scan_work() -> u64 {
     DEBUG_WORK.with(|w| w.get())
 }
 
+/// このスレッドの手間の数 [[`ACT_WORK`], [`CHG_COUNT`], [`DEBUG_WORK`], [`WORK_CUTS`]]。[`set_work_counters`] で戻すと、その間の仕事を数えなかったことになる
+pub(super) fn work_counters() -> [u64; 4] {
+    [act_work(), chg_count(), scan_work(), work_cuts()]
+}
+
+/// [`work_counters`] で控えた値に戻す
+pub(super) fn set_work_counters(c: [u64; 4]) {
+    ACT_WORK.with(|w| w.set(c[0]));
+    CHG_COUNT.with(|w| w.set(c[1]));
+    DEBUG_WORK.with(|w| w.set(c[2]));
+    WORK_CUTS.with(|w| w.set(c[3]));
+}
+
 /// [`ACT_WORK`] の値。
 pub fn act_work() -> u64 {
     ACT_WORK.with(|w| w.get())
