@@ -1137,6 +1137,8 @@ struct LcgHost<'s, 'a, L: MipLp> {
     s: &'s mut Solver<'a, L>,
     /// 連続列の値の初め (葉の LP の始点)
     x0: Vec<f64>,
+    /// 直前の解を [`Solver::try_incumbent`] が断った
+    dropped: bool,
 }
 
 impl<L: MipLp> super::lcg::Host for LcgHost<'_, '_, L> {
@@ -1153,8 +1155,11 @@ impl<L: MipLp> super::lcg::Host for LcgHost<'_, '_, L> {
         if lab.is_empty() {
             INCSRC_TAG.with(|t| t.set("LCG"));
         }
-        let _ = self.s.try_incumbent(x.to_vec());
+        self.dropped = !self.s.try_incumbent(x.to_vec());
         INCSRC_TAG.with(|t| t.set(lab));
+    }
+    fn dropped(&self) -> bool {
+        self.dropped
     }
     /// 整数列を固めた LP で連続列を決める ([`Solver::resolve_continuous`])。実行可能になれば解、そうでなければ確かめられない。
     /// `ENOMOTO_MIP_LCGF` (既定で入、[`lcgf_on`]) なら、まず葉の LP を解き、実行不能なら Farkas の射線から、打ち切り値以上なら双対値から証明の行を作って
@@ -1268,7 +1273,23 @@ impl<L: MipLp> LcgHost<'_, '_, L> {
         let mut x: Vec<f64> = (0..p.n).map(|j| if p.is_int[j] { d.lo[j] } else { self.x0.get(j).copied().unwrap_or(d.lo[j]).clamp(d.lo[j], d.up[j]) }).collect();
         let mut z = p.objective(&x);
         self.s.resolve_continuous(&mut x, &mut z);
-        if p.is_feasible(&x, FEASTOL) {
+        let feas = p.is_feasible(&x, FEASTOL);
+        // ここへ来るのは葉の LP の答えを使えなかったとき (最適点が行の絶対値の確かめに通らない・実行不能の証明が際どい・LP が止まった)。
+        // `resolve_continuous` は良くできなければ渡した点のまま返すので、打ち切り値に届かない点は葉の最良とは限らない。
+        // 連続列をずれの LP で解き直し、良い点が出れば解、出なければ確かめられない葉とする ([`super::lcg::leaf_open`])。
+        // 解き直しの「実行不能」は、値が 1e14 ほどの行では始めの点しだいで誤るので (fuzz_smallcoef 種 1742)、葉を閉じる根拠にしない
+        if super::lcg::leaf_open() && !(feas && p.objective(&x) < self.s.prune_limit()) {
+            let r = if self.s.time_up() { super::Refined::Unknown } else { crate::cancel::with_deadline(self.s.deadline, || super::refine_fixed(p, &x)) };
+            let better = match r {
+                super::Refined::Feas(y) => (p.objective(&y) < self.s.prune_limit()).then_some(y),
+                _ => None,
+            };
+            if env_str!("ENOMOTO_DEBUG_FEASABS").is_some() {
+                eprintln!("FEASABS: LCG leaf without a usable LP answer: point feasible {feas}, refined to a better point {}", better.is_some());
+            }
+            return better.map_or(super::lcg::Leaf::Unknown, super::lcg::Leaf::Feasible);
+        }
+        if feas {
             super::lcg::Leaf::Feasible(x)
         } else {
             super::lcg::Leaf::Unknown
@@ -1292,7 +1313,10 @@ impl<L: MipLp> super::lcg::Host for CoreHost<'_, '_, L> {
             return;
         }
         let n = self.n0.min(x.len());
-        let _ = self.h.s.try_incumbent(x[..n].to_vec());
+        self.h.dropped = !self.h.s.try_incumbent(x[..n].to_vec());
+    }
+    fn dropped(&self) -> bool {
+        self.h.dropped
     }
     fn leaf(&mut self, d: &super::domain::Domain) -> super::lcg::Leaf {
         match self.h.leaf(d) {
@@ -14999,7 +15023,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let dl = Instant::now() + Duration::from_secs_f64(secs.clamp(0.0, 1e9));
         let deadline = Some(self.deadline.map_or(dl, |d| d.min(dl)));
         let (under, out) = {
-            let mut h = LcgHost { s: self, x0: phase.clone() };
+            let mut h = LcgHost { s: self, x0: phase.clone(), dropped: false };
             eng.solve_under(p, logic.as_mut(), &super::lcg::Params { budget_ticks, deadline, max_len, obj: &obj, phase: Vec::new(), stop: None, max_restarts }, &mut h, assum)
         };
         // 診断 `ENOMOTO_MIP_LCGWASTE`: 学んだ節の履歴
@@ -15830,7 +15854,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let x0 = self.lcg_phase();
         let n0 = r.n0();
         let out = {
-            let mut h = CoreHost { h: LcgHost { s: self, x0 }, n0 };
+            let mut h = CoreHost { h: LcgHost { s: self, x0, dropped: false }, n0 };
             r.pull(&mut h, deadline, max_len, &obj)
         };
         let b = r.bound();
@@ -38032,7 +38056,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let deadline = Some(Instant::now() + Duration::from_secs_f64(per));
                 let mut sols = 0u64;
                 let (u, out) = {
-                    let mut h = CubeDiagHost { h: LcgHost { s: self, x0: phase }, sols: &mut sols };
+                    let mut h = CubeDiagHost { h: LcgHost { s: self, x0: phase, dropped: false }, sols: &mut sols };
                     e.solve_under(p, logic.as_mut(), &super::lcg::Params { budget_ticks: f64::INFINITY, deadline, max_len, obj: &obj, phase: Vec::new(), stop: None, max_restarts: u64::MAX }, &mut h, assum)
                 };
                 let secs = t0.elapsed().as_secs_f64();
