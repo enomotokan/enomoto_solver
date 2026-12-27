@@ -14,6 +14,9 @@
 //! - `f`: 前処理の前に、元の問題で短く解を探し ([`first_solution`])、その値を境界に入れてから前処理する (`a`・`k` と合わせて使う)
 //! - `3`: `k` のかけ直しを 1 回で終えず、縮んだ問題での Local-MIP ([`improve`]) → 解が良くなり、縮みが見合えばまたかけ直す、をくり返す
 //!   (根の LP の前なので 1 周が軽い。analysis/objub_20261226 の 12 節)
+//! - `q`: 縮みの見積もりの中では、全部の 0-1 列を試す LCG のプロービングを飛ばす (早めの 64 本のプロービングは残す)。見積もりの手間のほとんどが
+//!   このプロービングだった (piperout-08 で 14 秒のうち 13 秒)。`k` のかけ直しの判定は、見合わなければ、解なしで同じ軽い前処理をした問題とも比べ、
+//!   それでも見合わず、プロービングが軽いと見込めれば ([`probe_cheap`])、プロービングも入れて見積もる
 //! - `s`: `c` の縮みを、決まる整数列 ÷ 自由な整数列でも測り、非零の割合と大きいほうを使う (既定の `ENOMOTO_MIP_RR2FIX` の `S` と同じ物差し。
 //!   残る列が密だと、mushroom-best のように整数列の 97% が決まっても非零の割合は 0.045 にしかならない)
 //! - `b`・`d`・`w` (`n` と使う、[`side`]): 目的の列に入れた打ち切り値が理由に入る矛盾の扱い。`b` は分枝の衝突の点数を上げない、`d` は衝突を
@@ -131,6 +134,7 @@ pub(crate) fn take_again() -> bool {
 pub(crate) fn begin() {
     TK0.with(|c| c.set(crate::ticks::total()));
     UNUSED.with(|c| c.set(0.0));
+    PROBE_WORK.with(|c| c.set((0.0, 0.0)));
 }
 
 /// 採らなかった見積もり・解探しの始めの手間の時計
@@ -164,6 +168,42 @@ pub(crate) fn lap_pays(f: f64, work: f64, est: f64) -> bool {
 /// 解の値を境界に入れた ([`WORKED`])
 pub(crate) fn worked() {
     WORKED.with(|c| c.set(true));
+}
+
+thread_local! {
+    /// `q`: 求解の始めから、全部の 0-1 列のプロービングに使った手間 (ns。本物の前処理の分, 見積もりの分)
+    static PROBE_WORK: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((0.0, 0.0)) };
+    /// `q`: 見積もりの中でもプロービングを回す ([`with_probe`])
+    static FULL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `q`: 見積もりの中の全部の 0-1 列のプロービングを飛ばすか
+pub(crate) fn skip_probe() -> bool {
+    has('q') && !FULL.with(|c| c.get())
+}
+
+/// `q`: 全部の 0-1 列のプロービングに使った手間を足す
+pub(crate) fn note_probe(ns: f64) {
+    let est = FULL.with(|c| c.get());
+    PROBE_WORK.with(|c| {
+        let (a, b) = c.get();
+        c.set(if est { (a, b + ns) } else { (a + ns, b) });
+    });
+}
+
+/// `q`: プロービングも入れた見積もりをしてよいか。手間は本物の前処理のプロービングと同じだけかかると見て、見積もりに使った分との合計が全体の
+/// 1/20 まで ([`new_shrink`] と同じ割合)
+pub(crate) fn probe_cheap() -> bool {
+    let (a, b) = PROBE_WORK.with(|c| c.get());
+    (a + b) * 20.0 <= crate::ticks::total() - TK0.with(|c| c.get()) + UNUSED.with(|c| c.get())
+}
+
+/// `q`: `f` の間だけ、見積もりの中でもプロービングを回す
+pub(crate) fn with_probe<T>(f: impl FnOnce() -> T) -> T {
+    FULL.with(|c| c.set(true));
+    let r = f();
+    FULL.with(|c| c.set(false));
+    r
 }
 
 /// 再スタートに渡す境界 `lo`・`up` (問題 `p` の列) に、解の値 `z` も入れるか (HEAD5 の指示 2026-12-27: 見積もりが見合うときだけ)。再スタート自体は
@@ -534,7 +574,21 @@ fn estimate_int(p: &MipProblem, mut q: MipProblem, z: Option<f64>, probe: bool) 
         let free = |c: &usize| d.lo[*c] < d.up[*c];
         Some((nnz, rows, (0..q.n).filter(free).count(), (0..q.n).filter(free).filter(|&c| q.is_int[c]).count()))
     };
+    // 診断 `ENOMOTO_MIP_DEBUG_ESTSTAGE`: 段ごとの縮みと手間 (実時間・手間の時計) を出す。数えの分は時計から戻す
+    let diag = env_str!("ENOMOTO_MIP_DEBUG_ESTSTAGE").is_some();
+    let mut mark = (std::time::Instant::now(), crate::ticks::total_with_wait());
+    let mut stage = |name: &str, a: usize, q: &MipProblem| {
+        if diag {
+            let (s, k) = (mark.0.elapsed().as_secs_f64(), (crate::ticks::total_with_wait() - mark.1) * 1e-9);
+            let c = crate::ticks::snap();
+            let f = live(q).map_or(1.0, |b| 1.0 - b.0 as f64 / a.max(1) as f64);
+            crate::ticks::restore(&c);
+            eprintln!("MIP: ESTSTAGE {name}: solution {}, reduction {f:.4}, {s:.3}s, {k:.3} tick-s ({} of {} nonzeros)", z.map_or("none".to_string(), |z| format!("{z:.6e}")), q.nnz, p.nnz);
+            mark = (std::time::Instant::now(), crate::ticks::total_with_wait());
+        }
+    };
     let Some(a) = live(p) else { return (1.0, p.n, p.m, 1.0) };
+    stage("count", a.0, &q);
     let share = |b: (usize, usize, usize, usize)| (1.0 - b.0 as f64 / a.0.max(1) as f64, a.2.saturating_sub(b.2), a.1.saturating_sub(b.1), a.3.saturating_sub(b.3) as f64 / a.3.max(1) as f64);
     // `p`: 実際に写す境界を求めて、再スタートのために取っておく
     if let (true, Some(z)) = (has('p') && probe, z) {
@@ -550,10 +604,13 @@ fn estimate_int(p: &MipProblem, mut q: MipProblem, z: Option<f64>, probe: bool) 
     if let Some(z) = z {
         put_kept(&mut q, z);
     }
+    stage("bound", a.0, &q);
     let Some(mut q) = super::light_presolve(q) else { return share((0, 0, 0, 0)) };
+    stage("light", a.0, &q);
     if super::quick_probe_fixings(&mut q, false, false).is_none() {
         return share((0, 0, 0, 0));
     }
+    stage("probe", a.0, &q);
     // (足した目的の行は数えない)
     let q = match z {
         Some(z) => drop_row(q, z, false),
