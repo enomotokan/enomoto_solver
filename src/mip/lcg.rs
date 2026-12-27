@@ -4286,7 +4286,6 @@ impl Engine {
                     }
                 };
                 let leaf_sol = x.is_some();
-                let mut poor = false;
                 if let Some(x) = x {
                     out.solutions += 1;
                     self.primal_frac = 1.0;
@@ -4304,7 +4303,6 @@ impl Engine {
                     if host.limit().min(cutoff) < u {
                         continue;
                     }
-                    poor = has_cont && u.is_finite() && prm.obj.iter().map(|&(j, c)| c * x[j]).sum::<f64>() >= u;
                     // `ENOMOTO_MIP_TAINTSOL` ([`taint_sol`]、既定は入): 連続列がなく点が全部決まった葉で、目的値が上限 `u` 以上なら良い解がない葉
                     if taint_sol() && !has_cont && u.is_finite() && prm.obj.iter().map(|&(j, c)| c * x[j]).sum::<f64>() >= u {
                         bounded_leaf = true;
@@ -4314,12 +4312,12 @@ impl Engine {
                         eprintln!("MIP: TAINTDIAG solution leaf without tightening: obj {:.10e} u {:.10e} limit {:.10e} cutoff {:.10e} root {} assum {} has_cont {}", p.objective(&x), u, host.limit(), cutoff, self.root, assum.len(), has_cont);
                     }
                 }
-                // 返された点が打ち切り値以上なのに良い解がないとは示されていない葉 (連続列の値が最適でない点) と、受け取る側が断った解の葉は、
-                // 確かめられない葉と同じ: この先は閉じない (lp_fuzz_wide の種 5000968、[`leaf_open`])
-                if leaf_sol && !bounded_leaf && (poor || host.dropped()) && leaf_open() {
+                // 受け取る側が断った解の葉は、確かめられない葉と同じ: この先は閉じない ([`leaf_open`])。
+                // 最適でない点が打ち切り値に届かない葉は、葉を解く側が [`Leaf::Unknown`] で返す
+                if leaf_sol && !bounded_leaf && host.dropped() && leaf_open() {
                     out.unknown_leaves += 1;
                     if env_str!("ENOMOTO_DEBUG_FEASABS").is_some() {
-                        eprintln!("FEASABS: LCG leaf left open: poor point {poor} dropped {}", host.dropped());
+                        eprintln!("FEASABS: LCG leaf left open: the solution was not accepted");
                     }
                 }
                 // 打ち切りが締まらない・確かめられない葉: 最後の決定を外して反対へ (ノードの中だけの節として決定の否定を学ぶ)
@@ -4617,15 +4615,18 @@ mod tests {
         }
     }
 
-    /// 打ち切り値に届かない点だけを返す葉 (連続列の値が最適とは限らない): 探索役はその葉を閉じたとみなさない ([`leaf_open`])
+    /// 解を渡しても受け取られない葉: 探索役はその葉を閉じたとみなさない ([`leaf_open`])
     #[test]
-    fn poor_leaf_solutions_do_not_close() {
-        struct Poor;
-        impl Host for Poor {
+    fn dropped_leaf_solutions_do_not_close() {
+        struct Drop;
+        impl Host for Drop {
             fn limit(&self) -> f64 {
                 -1.0
             }
             fn on_solution(&mut self, _x: &[f64]) {}
+            fn dropped(&self) -> bool {
+                true
+            }
             fn leaf(&mut self, d: &Domain) -> Leaf {
                 Leaf::Feasible(d.lo.clone())
             }
@@ -4637,7 +4638,7 @@ mod tests {
         let obj: Vec<(usize, f64)> = vec![(0, -1.0), (1, -1.0)];
         let prm = Params { budget_ticks: 1e6, deadline: None, max_len: 100, obj: &obj, phase: vec![0.0; 2], stop: None, max_restarts: u64::MAX };
         let mut e = Engine::new(&p, &dom, vec![0.0; 2], true);
-        let out = e.run(&p, None, &prm, &mut Poor);
+        let out = e.run(&p, None, &prm, &mut Drop);
         assert_eq!(out.end, End::Timeout);
         assert!(out.solutions > 0 && out.unknown_leaves > 0);
         assert!(out.learned.is_empty());
