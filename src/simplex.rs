@@ -3462,6 +3462,20 @@ mod tests {
         assert_eq!(solve_lp_dual(&vars, &obj, &cons).status, Status::Infeasible);
     }
 
+    /// 同じ列の 1 列だけの等式が前処理の同じ回に 2 本でき、値が食い違う問題 (x = 3 から y = 2.5 と y = 2)。0.3.7 は x = 3、y = 2 を
+    /// 「最適」と返していた (`presolve::rowsingleton`、analysis/intprobe_20261227)
+    #[test]
+    fn two_singleton_rows_with_different_values_are_infeasible() {
+        let vars = vec![var(0.0, 20.0), var(0.0, 8.0)];
+        let obj = Objective { expr: expr(&[(0, 3.0), (1, 4.0)]), sense: Sense::Minimize };
+        let cons = vec![
+            row(&[(0, -1.0), (1, 2.0)], RowSense::Eq, 2.0),
+            row(&[(0, 2.0), (1, -1.0)], RowSense::Eq, 4.0),
+            row(&[(0, -1.0)], RowSense::Eq, -3.0),
+        ];
+        assert_eq!(solve_lp_dual(&vars, &obj, &cons).status, Status::Infeasible);
+    }
+
     /// 単一変数行 w>=10 が変数自身の上限 5 と矛盾する場合、伝播の整合性検査で実行不能とされること。
     #[test]
     fn single_variable_ge_row_conflicting_with_own_bound_is_infeasible() {

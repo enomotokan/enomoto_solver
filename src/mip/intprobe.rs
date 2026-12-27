@@ -6,21 +6,17 @@
 //! 文字:
 //! - `a` (前処理、[`pre`]): 目的に効く一般の整数列を、目的に良い側の端に置いて伝播する。矛盾なら端を 1 つ動かせる。矛盾が続く間は幅を
 //!   倍にし (x ≤ 下限 + 1、+ 3、+ 7、…)、二分で最も遠い矛盾する幅を求める。元の問題だけから出る締め (打ち切り値を使わない) なので大域的に正しい
-//! - `b` (根の LP の後、[`Solver::intprobe_round`]): LP の値が小数の一般の整数列を、x ≤ ⌊x*⌋ と x ≥ ⌈x*⌉ に置いて伝播する。片方が矛盾なら
-//!   反対側に締め、両方とも残れば両側に共通の締め (整数列だけ) を取る。LP の値が上がる間くり返す
-//! - `z`: `a` で、目的に効かない一般の整数列も両端から試す (数え用)
-//! - `u`: 途中でやめない (数え用)
+//! - `u`: 途中でやめない (数え用)、`d`: 締めた列を 1 本ずつ出す (数え用)
 //!
-//! やめ方 (決め打ちの上限は置かない): `a` は、次の 1 本の見込みの得 (当たる見込みの Jeffreys の事後平均 × 当たり 1 回の得の平均) ÷ 1 本の
+//! 根の LP の後の形 (`b`) と、目的に効かない列も試す形 (`z`) は、効かなかったので消した (同 README)。
+//!
+//! やめ方 (決め打ちの上限は置かない): 次の 1 本の見込みの得 (当たる見込みの Jeffreys の事後平均 × 当たり 1 回の得の平均) ÷ 1 本の
 //! 手間の平均が、前処理のほかの段の限界の効率 ([`super::premarg::limit`]) を下回ったら。得は [`super::premarg`] と同じ単位 (外した非零) で、
-//! 固定なら列の非零、締めだけなら幅の縮んだ割合 × 列の非零。`b` は手間の取り分が当たる見込みを越えたら ([`super::outcome_pre::share_ok`])。
+//! 固定なら列の非零、締めだけなら幅の縮んだ割合 × 列の非零。
 //! 1 本も締まらなければ、境界を変えず、手間の時計も元に戻す (1 スレッド)。既定と同じ道筋になる。
 
 use super::domain::Domain;
-use super::lp::LpStatus;
-use super::lp_api::MipLp;
 use super::problem::MipProblem;
-use super::solver::Solver;
 
 pub(crate) fn has(c: char) -> bool {
     env_str!("ENOMOTO_MIP_INTPROBE").is_some_and(|v| v.contains(c))
@@ -123,8 +119,6 @@ pub(crate) fn pre(prob: &mut MipProblem, verbose: bool) -> Option<usize> {
     for j in (0..p.n).filter(|&j| general(p, dom.lo[j], dom.up[j], j)) {
         if p.cost[j] != 0.0 {
             cand.push((j, p.cost[j] > 0.0));
-        } else if has('z') {
-            cand.extend([(j, true), (j, false)]);
         }
     }
     cand.retain(|&(j, l)| if l { dom.lo[j].abs() <= MAX_ABS } else { dom.up[j].abs() <= MAX_ABS });
@@ -134,7 +128,7 @@ pub(crate) fn pre(prob: &mut MipProblem, verbose: bool) -> Option<usize> {
     let limit = super::premarg::limit(p.nnz).filter(|_| !has('u'));
     let (base_lo, base_up) = (dom.lo.clone(), dom.up.clone());
     let nnz_mean = cand.iter().map(|&(j, _)| p.cols[j].len() as f64).sum::<f64>() / ncol0.max(1) as f64;
-    let (mut n, mut hit, mut total, mut probes, mut units, mut stopped) = (0usize, [0usize; 2], 0.0f64, 0usize, 0.0f64, "");
+    let (mut n, mut hits, mut total, mut probes, mut units, mut stopped) = (0usize, 0usize, 0.0f64, 0usize, 0.0f64, "");
     let tk0 = crate::ticks::total();
     for &(j, lower) in &cand {
         if super::presolve_stop() {
@@ -143,7 +137,7 @@ pub(crate) fn pre(prob: &mut MipProblem, verbose: bool) -> Option<usize> {
         }
         if n > 0 {
             if let Some(l) = limit {
-                let h = (hit[0] + hit[1]) as f64;
+                let h = hits as f64;
                 let per_hit = if h > 0.0 { total / h } else { nnz_mean };
                 let cost = (crate::ticks::total() - tk0) / n as f64;
                 if (h + 0.5) / (n as f64 + 1.0) * per_hit < l * cost {
@@ -169,23 +163,20 @@ pub(crate) fn pre(prob: &mut MipProblem, verbose: bool) -> Option<usize> {
         if dom.infeasible || !dom.propagate(p) {
             return None;
         }
-        hit[(p.cost[j] == 0.0) as usize] += 1;
+        hits += 1;
         units += step;
         total += (0..p.n).filter(|&k| p.is_int[k]).map(|k| (k, (before.0[k], before.1[k]), (dom.lo[k], dom.up[k]))).filter(|e| e.1 != e.2).map(|(k, a, b)| gain(p, k, a, b)).sum::<f64>();
         if verbose && has('d') {
             eprintln!("MIP: INTPROBE a: column {j} (cost {}, {} nonzeros): [{}, {}] -> [{}, {}]", p.cost[j], p.cols[j].len(), before.0[j], before.1[j], dom.lo[j], dom.up[j]);
         }
     }
-    let hits = hit[0] + hit[1];
     let work = crate::ticks::total() - tk0;
     // 探りの前の伝播だけで締まる分は数えない
     let other = (0..p.n).filter(|&k| p.is_int[k] && (dom.lo[k] > base_lo[k] || dom.up[k] < base_up[k])).count();
     let fixed = (0..p.n).filter(|&k| p.is_int[k] && dom.lo[k] == dom.up[k] && base_lo[k] < base_up[k]).count();
     if verbose {
         eprintln!(
-            "MIP: INTPROBE a: {ncol0} candidates, {n} tried ({probes} probes), tightened {} with cost + {} without, {units} units; {other} integer columns tightened, {fixed} fixed, gain {total:.1} nnz, {work:.3e} ticks, limit {limit:?}{stopped} ({:.3}s)",
-            hit[0],
-            hit[1],
+            "MIP: INTPROBE a: {ncol0} candidates, {n} tried ({probes} probes), tightened {hits}, {units} units; {other} integer columns tightened, {fixed} fixed, gain {total:.1} nnz, {work:.3e} ticks, limit {limit:?}{stopped} ({:.3}s)",
             t0.elapsed().as_secs_f64()
         );
     }
@@ -202,120 +193,6 @@ pub(crate) fn pre(prob: &mut MipProblem, verbose: bool) -> Option<usize> {
         prob.col_up[k] = prob.col_up[k].min(up[k]);
     }
     Some(other)
-}
-
-/// 形 b の成績
-#[derive(Default)]
-pub(crate) struct Stat {
-    n: usize,
-    hit: usize,
-    secs: f64,
-}
-
-impl<'a, L: MipLp> Solver<'a, L> {
-    /// 形 b: 根のカットのループの 1 ラウンド (LP は最適)
-    pub(super) fn intprobe_round(&mut self, round: usize) {
-        if !has('b') {
-            return;
-        }
-        let p = self.p;
-        let det = super::solver::rr2_det();
-        let t0 = std::time::Instant::now();
-        let clk = || if det { crate::ticks::total() as f64 * 1e-9 } else { t0.elapsed().as_secs_f64() };
-        loop {
-            if self.dom.infeasible || self.time_up() {
-                return;
-            }
-            let x = self.lp.col_values();
-            let mut cand: Vec<usize> = (0..p.n)
-                .filter(|&j| p.is_int[j] && self.dom.up[j] > self.dom.lo[j] && !(self.dom.lo[j] >= 0.0 && self.dom.up[j] <= 1.0) && (x[j] - x[j].round()).abs() > 1e-6 && x[j].abs() <= MAX_ABS)
-                .collect();
-            if cand.is_empty() {
-                return;
-            }
-            // 試す順: |費用| × 動ける幅 × 小数の度合い。費用のない列どうしは小数の度合い、残りの同点は列の番号の順
-            let key = |j: usize| {
-                let f = (x[j] - x[j].round()).abs();
-                (score(p.cost[j], self.dom.up[j] - self.dom.lo[j]).0 * f, f)
-            };
-            cand.sort_by(|&a, &b| cmp_score(key(b), key(a)));
-            let snap = det.then(crate::ticks::snap);
-            let (c0, before) = (clk(), self.intprobe.secs);
-            let now0 = super::solver::rr2_now().unwrap_or(0.0);
-            let (mut one, mut both, mut hull, mut n) = (0usize, 0usize, 0usize, 0usize);
-            for &j in &cand {
-                if self.time_up() || !(has('u') || super::outcome_pre::share_ok(self.intprobe.n, self.intprobe.hit, self.intprobe.secs, now0)) {
-                    break;
-                }
-                let (fl, ce) = (x[j].floor(), x[j].ceil());
-                if fl < self.dom.lo[j] || ce > self.dom.up[j] {
-                    continue;
-                }
-                n += 1;
-                self.intprobe.n += 1;
-                let pos = self.dom.stack_len();
-                let side = |s: &mut Self, down: bool| {
-                    if down {
-                        s.dom.tighten_upper(p, j, fl);
-                    } else {
-                        s.dom.tighten_lower(p, j, ce);
-                    }
-                    let r = (!s.dom.infeasible && s.dom.propagate(p)).then(|| s.dom.changes_since(pos).collect::<Vec<_>>());
-                    s.dom.backtrack_to(p, pos);
-                    r
-                };
-                let (dn, up) = (side(self, true), side(self, false));
-                let tight = match (dn, up) {
-                    // 両側とも矛盾 (問題が実行不能): 証明には使わず、木に任せる
-                    (None, None) => {
-                        both += 1;
-                        Vec::new()
-                    }
-                    (None, Some(_)) => vec![(j, false, ce)],
-                    (Some(_), None) => vec![(j, true, fl)],
-                    (Some(a), Some(b)) => {
-                        let mut t = super::probe_hull_bounds(j, &a, &b, &self.dom.lo, &self.dom.up);
-                        t.retain(|e| p.is_int[e.0]);
-                        hull += t.len();
-                        t
-                    }
-                };
-                if !tight.is_empty() {
-                    one += (tight[0].0 == j) as usize;
-                    self.intprobe.hit += 1;
-                    for (k, upper, v) in tight {
-                        self.tighten_global_here(k, upper, v);
-                        if upper {
-                            self.dom.tighten_upper(p, k, v);
-                        } else {
-                            self.dom.tighten_lower(p, k, v);
-                        }
-                    }
-                    if self.dom.infeasible || !self.dom.propagate(p) {
-                        break;
-                    }
-                }
-                self.intprobe.secs = before + (clk() - c0);
-            }
-            self.intprobe.secs = before + (clk() - c0);
-            let z0 = self.lp.objective() + p.offset;
-            let changed = one + hull > 0;
-            let mut st = None;
-            if changed && !self.dom.infeasible {
-                self.sync_lp();
-                st = Some(self.lp.solve(&self.limits(u64::MAX)));
-            } else if let Some(s) = snap.as_ref().filter(|_| !changed) {
-                crate::ticks::restore(s);
-            }
-            let z1 = if changed && st == Some(LpStatus::Optimal) { self.lp.objective() + p.offset } else { z0 };
-            if self.params.verbose && n > 0 {
-                eprintln!("MIP: INTPROBE b: round {round}: {} fractional general integers, {n} tried, one side refuted {one}, both {both}, hull bounds {hull}, LP {z0:.10e} -> {z1:.10e} ({st:?}) ({:.3}s)", cand.len(), t0.elapsed().as_secs_f64());
-            }
-            if !(changed && st == Some(LpStatus::Optimal) && z1 > z0 + 1e-9 * z0.abs().max(1.0)) {
-                return;
-            }
-        }
-    }
 }
 
 #[cfg(test)]

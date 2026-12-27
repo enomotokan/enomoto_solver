@@ -51,6 +51,9 @@ pub fn fix_singleton_equalities(n: usize, a: &FaerCsr, b: &[f64], lb: &[f64], ub
     let mut new_b = Vec::with_capacity(b.len());
     let mut fixes = Vec::new();
     let mut bounds = Vec::new();
+    // この走査で先に固定した (境界を締めた) 列の境界。同じ列の 1 列だけの行が 2 本あるとき、後の行を先の行の値と比べる。
+    // 走査の前の境界とだけ比べると、`y = 1` と `y = 2` が両方とも通って後の値で上書きされ、実行不能を見落とす
+    let mut seen: std::collections::HashMap<usize, (f64, f64)> = std::collections::HashMap::new();
     let precision_on = scale.is_some() && tunable!("ENOMOTO_T_ROWSINGLETON_PRECISION", 1usize, usize) != 0;
 
     for i in 0..ar.nrows() {
@@ -59,19 +62,22 @@ pub fn fix_singleton_equalities(n: usize, a: &FaerCsr, b: &[f64], lb: &[f64], ub
             csr_row_iter(a, i).filter(|&(_, v)| v != 0.0).collect();
         if row.len() == 1 {
             let (j, coeff) = row[0];
+            let (lb_j, ub_j) = seen.get(&j).copied().unwrap_or((lb[j], ub[j]));
             let mut value = b[i] / coeff;
             // 前の書き換えから引き継いだ行の誤差 (MIP の前処理だけ。なければ 0)
             let row_err = super::rowerr::single(j, coeff);
             if precision_on || row_err > 0.0 {
                 let round = if precision_on { 4.0 * f64::EPSILON * (b[i].abs() + scale.and_then(|s| s.get(i)).copied().unwrap_or(0.0)) } else { 0.0 };
                 let delta = (round + row_err) / coeff.abs();
-                if delta > crate::params::presolve::PROPAGATE_EPS && value - delta <= ub[j] && value + delta >= lb[j] {
-                    bounds.push((j, lb[j].max(value - delta), ub[j].min(value + delta)));
+                if delta > crate::params::presolve::PROPAGATE_EPS && value - delta <= ub_j && value + delta >= lb_j {
+                    let (lo, up) = (lb_j.max(value - delta), ub_j.min(value + delta));
+                    seen.insert(j, (lo, up));
+                    bounds.push((j, lo, up));
                     continue;
                 }
             }
             // 境界からのはみ出し (境界内なら 0 以下)
-            let viol = (lb[j] - value).max(value - ub[j]);
+            let viol = (lb_j - value).max(value - ub_j);
             if viol > 0.0 {
                 // 丸めの範囲 (`TOL`、既定は値の大きさに対する相対形) なら値そのもの (行を厳密に満たす) で固定する。
                 // それを超えても実行可能性許容誤差 (`ROWSINGLETON_CLAMP_TOL * max(|値|, 1)`、単体法の基底変数の判定と同じ形) 以内なら境界へクランプ
@@ -88,12 +94,13 @@ pub fn fix_singleton_equalities(n: usize, a: &FaerCsr, b: &[f64], lb: &[f64], ub
                     // 他の行がその列に求める値 (幅の内側) を捨てるので、列は固定せず行だけを外す
                     // (fuzz_smallcoef 種 358: 係数 -1.1e-9 の行の値が 5e8 から 65 ずれ、下限 5e8-6.5e-6 に固定して実行不能。
                     // `ENOMOTO_T_ROWSINGLETON_NARROW_KEEP=0` で従来どおり固定)
-                    if ub[j] - lb[j] <= viol && tunable!("ENOMOTO_T_ROWSINGLETON_NARROW_KEEP", 1usize, usize) != 0 {
+                    if ub_j - lb_j <= viol && tunable!("ENOMOTO_T_ROWSINGLETON_NARROW_KEEP", 1usize, usize) != 0 {
                         continue;
                     }
-                    value = if value < lb[j] { lb[j] } else { ub[j] };
+                    value = if value < lb_j { lb_j } else { ub_j };
                 }
             }
+            seen.insert(j, (value, value));
             fixes.push((j, value));
             continue;
         }
@@ -130,6 +137,16 @@ mod tests {
         let ub = vec![10.0];
         let result = fix_singleton_equalities(1, &a, &b, &lb, &ub, None);
         assert!(result.infeasible);
+    }
+
+    /// 同じ列の 1 列だけの行が 2 本あり、値が食い違えば実行不能 (同じ値なら固定)
+    #[test]
+    fn two_singleton_rows_of_one_column_are_compared() {
+        let a = csr_from_rows(&[vec![(0, -1.0)], vec![(0, 1.0)]], 1);
+        let run = |b: [f64; 2]| fix_singleton_equalities(1, &a, &b, &[0.0], &[8.0], None);
+        assert!(run([-1.0, 2.0]).infeasible);
+        let ok = run([-2.0, 2.0]);
+        assert!(!ok.infeasible && ok.a.nrows() == 0 && ok.fixes.iter().all(|&f| f == (0, 2.0)));
     }
 
     /// ken-18 型: スケール後の大きな値 (3.5e5) で、伝播由来の下限が丸め・桁落ちで値より相対 4e-14
