@@ -1,0 +1,52 @@
+    Finished `release` profile [optimized] target(s) in 3m 23s
+dell OBJUB=kcno 種 1 CHECK=0 "status": "infeasible" 0 
+dell OBJUB=kcno 種 1 CHECK=1 "status": "infeasible" 1 MIP: cut round 0: CUTFAIL_CHECK: the LP without the cuts was Infeasible, checked: Infeasible (0.41s) 
+dell OBJUB=kcno 種 2 CHECK=0 "status": "not_solved" 0 
+dell OBJUB=kcno 種 2 CHECK=1 "status": "infeasible" 1 MIP: cut round 0: CUTFAIL_CHECK: the LP without the cuts was Infeasible, checked: Infeasible (0.39s) 
+dell OBJUB=kcno 種 3 CHECK=0 "status": "not_solved" 0 
+dell OBJUB=kcno 種 3 CHECK=1 "status": "infeasible" 1 MIP: cut round 0: CUTFAIL_CHECK: the LP without the cuts was Infeasible, checked: Infeasible (0.45s) 
+dell OBJUB=kcno 種 4 CHECK=0 "status": "not_solved" 0 
+dell OBJUB=kcno 種 4 CHECK=1 "status": "infeasible" 1 MIP: cut round 0: CUTFAIL_CHECK: the LP without the cuts was Infeasible, checked: Infeasible (0.44s) 
+dell OBJUB=kcno 種 5 CHECK=0 "status": "not_solved" 0 
+dell OBJUB=kcno 種 5 CHECK=1 "status": "infeasible" 1 MIP: cut round 0: CUTFAIL_CHECK: the LP without the cuts was Infeasible, checked: Infeasible (0.40s) 
+dell OBJUB=kcno 種 6 CHECK=0 "status": "not_solved" 0 
+dell OBJUB=kcno 種 6 CHECK=1 "status": "infeasible" 1 MIP: cut round 0: CUTFAIL_CHECK: the LP without the cuts was Infeasible, checked: Infeasible (0.42s) 
+dell OBJUB=kcno 種 7 CHECK=0 "status": "not_solved" 0 
+dell OBJUB=kcno 種 7 CHECK=1 "status": "infeasible" 1 MIP: cut round 0: CUTFAIL_CHECK: the LP without the cuts was Infeasible, checked: Infeasible (0.42s) 
+dell OBJUB=kcno 種 8 CHECK=0 "status": "not_solved" 0 
+dell OBJUB=kcno 種 8 CHECK=1 "status": "infeasible" 1 MIP: cut round 0: CUTFAIL_CHECK: the LP without the cuts was Infeasible, checked: Infeasible (0.46s) 
+dell OBJUB=kcno 種 9 CHECK=0 "status": "not_solved" 0 
+dell OBJUB=kcno 種 9 CHECK=1 "status": "infeasible" 1 MIP: cut round 0: CUTFAIL_CHECK: the LP without the cuts was Infeasible, checked: Infeasible (0.43s) 
+dell OBJUB=kcno 種 10 CHECK=0 "status": "not_solved" 0 
+dell OBJUB=kcno 種 10 CHECK=1 "status": "infeasible" 1 MIP: cut round 0: CUTFAIL_CHECK: the LP without the cuts was Infeasible, checked: Infeasible (0.41s) 
+dell OBJUB=kcno 種 11 CHECK=0 "status": "not_solved" 0 
+dell OBJUB=kcno 種 11 CHECK=1 "status": "infeasible" 1 MIP: cut round 0: CUTFAIL_CHECK: the LP without the cuts was Infeasible, checked: Infeasible (0.35s) 
+dell OBJUB=kcno 種 12 CHECK=0 "status": "not_solved" 0 
+dell OBJUB=kcno 種 12 CHECK=1 "status": "infeasible" 1 MIP: cut round 0: CUTFAIL_CHECK: the LP without the cuts was Infeasible, checked: Infeasible (0.42s) 
+dell 既定 種 1 CHECK=1 "status": "infeasible" 0 
+dell 既定 種 2 CHECK=1 "status": "infeasible" 0 
+dell 既定 種 3 CHECK=1 "status": "infeasible" 0 
+DELL_END
+fuzzall CHECK=t 1T 誤り 0 21
+mip_fuzz_tailbits.py rc=1 0s | 
+fuzzall CHECK=t 4T 誤り 0 21
+mip_fuzz_tailbits.py rc=1 0s | 
+fuzzall CHECK=1 1T 誤り 0 21
+mip_fuzz_tailbits.py rc=1 0s | 
+fuzzall CHECK=1 4T 誤り 0 21
+mip_fuzz_tailbits.py rc=1 0s | 
+wide 1T CHECK=0 bad 3 of 2000 (HiGHS の確かめた点なし 5、当方の方が良い 11) 種 76 1190 1789 
+wide 1T CHECK=t bad 3 of 2000 (HiGHS の確かめた点なし 5、当方の方が良い 11) 種 76 1190 1789 
+wide 1T CHECK=1 bad 3 of 2000 (HiGHS の確かめた点なし 5、当方の方が良い 11) 種 76 1190 1789 
+wide 4T CHECK=0 bad 3 of 2000 (HiGHS の確かめた点なし 5、当方の方が良い 10) 種 76 1190 1789 
+wide 4T CHECK=t bad 3 of 2000 (HiGHS の確かめた点なし 5、当方の方が良い 11) 種 76 1190 1789 
+wide 4T CHECK=1 bad 3 of 2000 (HiGHS の確かめた点なし 5、当方の方が良い 10) 種 76 1190 1789 
+smallcoef 1T CHECK=0 bad 9 unsolved 7 of 2000 time 44.6 種 28 118 224 744 835 887 1230 1424 1672  結論なし 177 199 442 469 643 787 1647 
+smallcoef 1T CHECK=t bad 9 unsolved 7 of 2000 time 42.1 種 28 118 224 744 835 887 1230 1424 1672  結論なし 177 199 442 469 643 787 1647 
+smallcoef 1T CHECK=1 bad 9 unsolved 7 of 2000 time 42.1 種 28 118 224 744 835 887 1230 1424 1672  結論なし 177 199 442 469 643 787 1647 
+smallcoef 4T CHECK=0 bad 9 unsolved 7 of 2000 time 47.7 種 28 118 224 744 835 887 1230 1424 1672  結論なし 177 199 442 469 643 787 1647 
+smallcoef 4T CHECK=t bad 9 unsolved 7 of 2000 time 46.4 種 28 118 224 744 835 887 1230 1424 1672  結論なし 177 199 442 469 643 787 1647 
+smallcoef 4T CHECK=1 bad 9 unsolved 7 of 2000 time 42.6 種 28 118 224 744 835 887 1230 1424 1672  結論なし 177 199 442 469 643 787 1647 
+K38_END
+
+[exited with code 0]
