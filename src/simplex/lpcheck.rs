@@ -576,6 +576,22 @@ mod tests {
         }
     }
 
+    /// 成分ごとの求解は桁落ちした行を緩めて解くのに、合わせた解を緩める前の行で確かめ、正しい最適解を捨てて「結論なし」にしていた (`mip::compsplit`)
+    #[test]
+    fn combined_component_solutions_are_checked_with_the_row_error() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_9034706", 548685.4786528571)], threads);
+        }
+    }
+
+    /// 許容 1e-6 のすき間を使って少しだけ良い点が、正しい最適の証明を取り消していた (`mip::best_guard` の LP の裁定)
+    #[test]
+    fn points_using_the_tolerance_do_not_cancel_the_proof() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_9045137", 162.5075), ("wide_mip_3305684", 187292.35608771042)], threads);
+        }
+    }
+
     fn check_mips(cases: &[(&str, f64)]) {
         check_mips_t(cases, 1);
     }
