@@ -18327,7 +18327,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let nnz: usize = self.p.rows.iter().map(|r| r.len()).sum();
         if env_str!("ENOMOTO_MIP_ROOTLP_DUMP_ONLY").is_some() {
             eprintln!("ROOTLP_SIMPLEX {{\"n\":{n},\"m\":{m},\"nnz\":{nnz},\"dump_only\":true,\"offset\":{:.17e}}}", self.p.offset);
-            return;
+            // 戻ると解の確かめ直し (前処理なし) が同じ名前で別の LP を書いてしまうので、ここで終える
+            std::process::exit(0);
         }
         let pool = rayon::ThreadPoolBuilder::new().num_threads(1).thread_name(|i| format!("enomoto-mip-diag-simplex-{i}")).build().unwrap();
         let lim = SolveLimits { deadline: self.deadline, ..Default::default() };
