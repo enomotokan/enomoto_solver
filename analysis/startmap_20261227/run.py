@@ -40,6 +40,8 @@ def run(p, v, arm):
 J = [(k, p, v) for k, (v, p) in enumerate((v, p) for v in sys.argv[6].split(",") for p in P)]
 def one(j):
     k, p, v = j; A = sys.argv[7].split(",")
+    while (out.parent / "pause").exists(): (out.parent / "paused").touch(); time.sleep(1)  # push の間だけ組の切れ目で待つ
+    (out.parent / "paused").unlink(missing_ok=True)
     try:
         for a in (A if k % 2 == 0 else A[::-1]): run(p, v, a)
     except Exception as e: print(p, v, repr(e)[:300], flush=True)

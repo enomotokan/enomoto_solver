@@ -37,7 +37,23 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // F の最大の反復の双対で固定する (止めた点は受け取りの許容に届かず `None` になりうるので、最大の双対を手元に持つ)
         let acf = env_str!("ENOMOTO_MIP_HO4_ACFIX").unwrap_or_default();
         let (obs_k, obs_p) = (acf.contains('k'), acf.contains('p'));
-        let mut traj: Vec<(usize, usize, f64)> = Vec::new();
+        // 試作 `ENOMOTO_MIP_HO4_ACFIX` の `f` (既定では使わない、analysis/acfix_20261226): LP に境界が無限の側を持つ自由な構造列があれば、
+        // 内点法を回さない。証明の下界 L(y) は、そういう列の被約費用がちょうど 0 でなければ -∞ になり (スラック列は射影で救うが、
+        // 構造列は救えない [`crate::simplex::mip_lp::TwoStageLp::acdual_of`])、内点法の双対ではまずちょうど 0 にならない
+        // (dk の走査で、L が初めから -∞ のままの 4 問 (physiciansched3-3・supportcase42・uccase9・turia) はどれも固定 0 本)。閾値は置かない
+        if obs_k || acf.contains('f') {
+            let ninf = (0..p.n).filter(|&j| {
+                let (l, u) = self.lp.col_bounds(j);
+                l < u && (!l.is_finite() || !u.is_finite())
+            }).count();
+            if self.params.verbose {
+                eprintln!("MIP:   interior rounding: ENOMOTO_MIP_HO4_ACFIX=f: free structural columns with an infinite bound {ninf} (integer {})", (0..p.n).filter(|&j| p.is_int[j] && { let (l, u) = self.lp.col_bounds(j); l < u && (!l.is_finite() || !u.is_finite()) }).count());
+            }
+            if ninf > 0 && acf.contains('f') {
+                return;
+            }
+        }
+        let mut traj: Vec<(usize, usize, f64, f64, f64)> = Vec::new();
         let mut best: (usize, usize, Option<(f64, Vec<f64>)>) = (0, 0, None);
         let (ip, wk) = {
             let _g = crate::ticks::ipm_work_guard();
@@ -52,9 +68,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if obs_p {
                         crate::ticks::ipm_add(8.0 * p.nnz as f64);
                     }
-                    let f = lp.acdual_of(y).map_or(0, |(l, d)| acfix_count(p, dom, lp, -l, &d));
+                    let ad = lp.acdual_of(y);
+                    let (f, q) = ad.as_ref().map_or((0, f64::INFINITY), |(l, d)| acfix_count_q(p, dom, lp, -l, d));
+                    let g = ad.as_ref().map_or(f64::NAN, |(l, _)| -l);
                     let wk_now = crate::ticks::total_with_ipm() - crate::ticks::total() - w0;
-                    traj.push((it, f, wk_now));
+                    traj.push((it, f, wk_now, q, g));
                     if f > best.0 {
                         best = (f, it, lp.acdual_of(y));
                     }
@@ -69,8 +87,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         crate::ticks::add(crate::ticks::HEUR, (wk / crate::ticks::weight(crate::ticks::HEUR)) as u64);
         if self.params.verbose && (obs_k || obs_p) {
             let fin = ip.as_ref().and_then(|ip| ip.acdual.as_ref()).map(|(l, d)| acfix_count(p, &self.dom, &self.lp, -l, d));
-            let tr: Vec<String> = traj.iter().map(|(it, f, w)| format!("{it}:{f}:{:.3}", w * 1e-9)).collect();
-            eprintln!("MIP:   interior rounding: ENOMOTO_MIP_HO4_ACFIX=k: best F {} at it {}, final {fin:?}, iters {}; trajectory it:F:work {}", best.0, best.1, traj.len(), tr.join(" "));
+            let tr: Vec<String> = traj.iter().map(|(it, f, w, q, g)| format!("{it}:{f}:{:.3}:{q:.3e}:{g:.3e}", w * 1e-9)).collect();
+            eprintln!("MIP:   interior rounding: ENOMOTO_MIP_HO4_ACFIX=k: best F {} at it {}, final {fin:?}, iters {}; trajectory it:F:work:q:g {}", best.0, best.1, traj.len(), tr.join(" "));
         }
         // `p`: 終わりの双対が最大の F より少なく示す (か点がない) なら、最大の反復の双対に置き換える
         let ip = if obs_p && best.2.is_some() {
@@ -418,10 +436,15 @@ pub(super) fn centralrnd(c: char) -> bool {
 /// 試作 `ENOMOTO_MIP_HO4_ACFIX` の `k`・`p` ([`Solver::acfix_dual`]): 下界 `-g` と被約費用 `d` の証明で、大域の境界のうち固定か締めのできる
 /// 整数列の数 (本体の固定と同じ式。LP の境界が大域の境界を含まなければ 0)
 fn acfix_count<L: MipLp>(p: &crate::mip::problem::MipProblem, dom: &super::domain::Domain, lp: &L, g: f64, d: &[f64]) -> usize {
+    acfix_count_q(p, dom, lp, g, d).0
+}
+
+/// [`acfix_count`] と、固定・締めにいちばん近い列の比 q = g / (|d_j| × 大域の幅) の最小 (1 未満なら締められる。`k` の記録用、なければ無限大)
+fn acfix_count_q<L: MipLp>(p: &crate::mip::problem::MipProblem, dom: &super::domain::Domain, lp: &L, g: f64, d: &[f64]) -> (usize, f64) {
     if !(g.is_finite() && g >= 0.0) {
-        return 0;
+        return (0, f64::INFINITY);
     }
-    let mut c = 0usize;
+    let (mut c, mut q) = (0usize, f64::INFINITY);
     for j in 0..p.n {
         let (lo, up) = (dom.global_lo[j], dom.global_up[j]);
         if !p.is_int[j] || lo >= up {
@@ -429,15 +452,17 @@ fn acfix_count<L: MipLp>(p: &crate::mip::problem::MipProblem, dom: &super::domai
         }
         let (llo, lup) = lp.col_bounds(j);
         if llo > lo || lup < up {
-            return 0;
+            return (0, f64::INFINITY);
         }
         if d[j] > 0.0 && llo.is_finite() {
             c += (llo + (g / d[j] * (1.0 + 1e-9) + 1e-9).floor() < up) as usize;
+            q = q.min(g / (d[j] * (up - llo)));
         } else if d[j] < 0.0 && lup.is_finite() {
             c += (lup - (g / -d[j] * (1.0 + 1e-9) + 1e-9).floor() > lo) as usize;
+            q = q.min(g / (-d[j] * (lup - lo)));
         }
     }
-    c
+    (c, q)
 }
 
 /// 試作 `ENOMOTO_MIP_HO4_ACFIX` の `w` ([`Solver::acfix_dual`] の内点法を zrc × 根の LP の手間までにする)

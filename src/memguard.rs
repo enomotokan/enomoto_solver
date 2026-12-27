@@ -487,6 +487,24 @@ pub fn set_copy(m: usize, n: usize, nnz: usize) {
     }
 }
 
+/// 写し 1 つの見積り ([`set_copy`] が置くもの) の控え。軽い前処理の空回し (`mip::EstimateGuard`) が元の問題の大きさで上書きしたまま
+/// 抜けると、4 スレッドでだけ、写しを持つ並列を許すかの判定が変わっていた
+pub struct CopySize(Option<[u64; 4]>, u64);
+
+/// 今の見積りを控える
+pub fn copy_size() -> CopySize {
+    let g = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    CopySize(g.as_ref().map(|st| [st.s, st.f, st.lo, st.s_formula]), COPY_SCALE.load(Ordering::Relaxed))
+}
+
+/// 控えた見積りに戻す (勘定がなければ何もしない)
+pub fn restore_copy_size(c: &CopySize) {
+    if let (Some(st), Some([s, f, lo, sf])) = (STATE.lock().unwrap_or_else(|e| e.into_inner()).as_mut(), c.0) {
+        (st.s, st.f, st.lo, st.s_formula) = (s, f, lo, sf);
+        COPY_SCALE.store(c.1, Ordering::Relaxed);
+    }
+}
+
 /// 外側の求解を終える
 pub fn end() {
     COPY_SCALE.store(1.0f64.to_bits(), Ordering::Relaxed);
