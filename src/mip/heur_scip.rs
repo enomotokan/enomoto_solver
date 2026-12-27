@@ -535,10 +535,32 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// LP の最適面に限ったサブ MIP を解く (そこで見つかる整数解は根の LP 値と同じ目的値なので最適)。
     /// LP は根の最適解の状態で呼ぶ。
     pub(super) fn lp_face(&mut self) -> bool {
-        let p = self.p;
         if self.params.submip {
             return false;
         }
+        let Some((lo, up, nfix, nint)) = self.lp_face_bounds() else { return false };
+        // 試作 `ENOMOTO_MIP_SUBCONT` ([`super::solver::subcont`]): 同じ問題の root reduced cost のサブ MIP が、この分の手間まで使って続けた
+        if self.sc_done.take().is_some_and(|(l, u)| l == lo && u == up) {
+            if self.params.verbose && self.nodes <= 1 {
+                eprintln!("MIP:   LP face: skipped (SUBCONT: the root reduced cost sub-MIP already spent its effort on the same problem)");
+            }
+            return false;
+        }
+        // 試作 `ENOMOTO_MIP_LPFACE` (既定では使わない、analysis/scip_rens_20261120): SCIP の heur_lpface の形
+        // (目的値 = LP の下界の等式を足し、面の上の実行可能解だけを探す)
+        if let Some(v) = env_str!("ENOMOTO_MIP_LPFACE").filter(|v| !v.is_empty() && *v != "0") {
+            return self.lp_face_obj(lo, up, nfix, nint, v);
+        }
+        let r = self.solve_submip(lo, up, 500);
+        if self.params.verbose && self.nodes <= 1 {
+            eprintln!("MIP:   LP face: {nfix} of {nint} integer columns fixed, found {r}");
+        }
+        r
+    }
+
+    /// [`Self::lp_face`] の固定の後の境界と、固定した整数列の数・自由だった整数列の数。固定が少なければ `None`
+    pub(super) fn lp_face_bounds(&mut self) -> Option<(Vec<f64>, Vec<f64>, usize, usize)> {
+        let p = self.p;
         let b = self.lp.basis();
         let d = self.lp.reduced_costs();
         let dmax = d.iter().fold(0.0f64, |m, v| m.max(v.abs())).max(1.0);
@@ -567,18 +589,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if self.params.verbose && self.nodes <= 1 {
                 eprintln!("MIP:   LP face: only {nfix} of {nint} integer columns fixed");
             }
-            return false;
+            return None;
         }
-        // 試作 `ENOMOTO_MIP_LPFACE` (既定では使わない、analysis/scip_rens_20261120): SCIP の heur_lpface の形
-        // (目的値 = LP の下界の等式を足し、面の上の実行可能解だけを探す)
-        if let Some(v) = env_str!("ENOMOTO_MIP_LPFACE").filter(|v| !v.is_empty() && *v != "0") {
-            return self.lp_face_obj(lo, up, nfix, nint, v);
-        }
-        let r = self.solve_submip(lo, up, 500);
-        if self.params.verbose && self.nodes <= 1 {
-            eprintln!("MIP:   LP face: {nfix} of {nint} integer columns fixed, found {r}");
-        }
-        r
+        Some((lo, up, nfix, nint))
     }
 
     /// 試作 `ENOMOTO_MIP_LPFACE=<文字の並び>` の LP face のサブ MIP。`lo`・`up` は面の固定の後の境界。
