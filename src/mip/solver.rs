@@ -1875,8 +1875,6 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) early_restart: bool,
     /// 試作 `ENOMOTO_MIP_OBJUB` の `c`: 根の途中の判定が通った (次の [`Self::maybe_restart`] で必ず再スタートする)
     pub(super) objub_due: bool,
-    /// 試作 `ENOMOTO_MIP_ERRENS` ([`errens`]): 早めの再スタートに入った後に、サブ MIP の解探しを先に回すかの判定 (この段で 1 回だけ決める) と、決めたときの暫定解
-    errens_dec: Option<bool>,
     /// 試作 `ENOMOTO_MIP_SUBSTOP` の `f` ([`substop_f`]): 解のないうちの木の重みの見本 (最初の見本の (手間, 重み)、前の見本の手間)。NaN ならまだ
     substop_phi: std::cell::Cell<(f64, f64, f64)>,
     /// 試作 `ENOMOTO_MIP_SUBSTOP`: 成分に分けた根のサブ MIP の 1 成分を解いているか ([`SUBSTOP_COMP`])。立っていれば
@@ -1886,7 +1884,6 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) substop_spent: f64,
     /// [`substop_n`]: 外したノードの上限 (次に作るサブ MIP の止め方の情報に渡す)
     pub(super) substop_nl: std::cell::Cell<u64>,
-    errens_z0: Option<f64>,
     /// 試作 `ENOMOTO_MIP_ERWAIT` ([`erwait`]) と診断 `ENOMOTO_MIP_ERWAIT_DIAG` ([`erwait_diag`]): 早めの再スタートを決めた時刻
     pub(super) er_at: Option<Instant>,
     /// `ENOMOTO_MIP_LOSE6_3_CUTRESTART` (試作): 根のカットのループを再スタートの判定で抜けた
@@ -8549,12 +8546,6 @@ pub(crate) fn rstloose(c: char) -> bool {
     rr2_letters(env_def!("ENOMOTO_MIP_RSTLOOSE", "pci"), c)
 }
 
-/// 再スタートに要る固定の割合 (場面によらず同じ)。初回だけの値だった `RESTART_FIRST_FAC` に、2 回目以降の `RESTART_FAC` 0.025・早めの
-/// `EARLY_RESTART_FRAC` 0.025・木の中の `TREE_RESTART_FRAC` 0.05・`TREE_RESTART_INC2_FRAC` 0.1 もそろえた (もとは RSTLOOSE の `t`。
-/// 2026-12-24 に前の形を消した。analysis/removeA_20261224)
-/// 試作 `ENOMOTO_MIP_ERRENS` (既定は切、analysis/losers_20261225/errens): 根の早めの再スタートに入った後でも、見込みが合えばサブ MIP の解探しを
-/// 先に回してから再スタートする ([`Solver::errens_allow`])。文字: `r` RENS を回す、`a` (`r` と合わせて) 根の被約費用のサブ MIP と LP face も回す。
-/// neos-4413714-turia では内点の丸めの暫定解 (差 47%・6%) のたびに再スタートし、RENS などを飛ばして根を 3 回やり直していた
 /// 試作 `ENOMOTO_MIP_SUBSTOP` (既定は切、analysis/losers_20261225/substop): 外側の根のサブ MIP を、決め打ちの時間の上限 (残り時間の 7%・6 秒) でなく、
 /// サブ MIP の中の手間と成果で止める ([`Solver::substop_up`])。時間の上限は残り時間にする ([`Solver::submip_time_limit`])。
 /// supportcase7 4T では SUBFIX の RENS のサブ MIP が 6 秒の手間の上限で根のカットの途中 (0 ノード) で止まり、続く並列の RENS は 123 秒回った
@@ -8608,17 +8599,9 @@ pub(crate) fn substop_m() -> bool {
     substop() && env_str!("ENOMOTO_MIP_SUBSTOP").is_some_and(|v| v.contains('m'))
 }
 
-pub(crate) fn errens(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_ERRENS").is_some_and(|v| v != "0" && v != "off" && v.contains(c))
-}
-
-/// [`errens`] で先に回したサブ MIP が暫定解を良くしなかった (外側の求解の始めに [`errens_reset`] で消す)
-pub(super) static ERRENS_FAIL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-pub(crate) fn errens_reset() {
-    ERRENS_FAIL.store(false, std::sync::atomic::Ordering::Relaxed);
-}
-
+/// 再スタートに要る固定の割合 (場面によらず同じ)。初回だけの値だった `RESTART_FIRST_FAC` に、2 回目以降の `RESTART_FAC` 0.025・早めの
+/// `EARLY_RESTART_FRAC` 0.025・木の中の `TREE_RESTART_FRAC` 0.05・`TREE_RESTART_INC2_FRAC` 0.1 もそろえた (もとは RSTLOOSE の `t`。
+/// 2026-12-24 に前の形を消した。analysis/removeA_20261224)
 fn restart_fac() -> f64 {
     tunable!("ENOMOTO_T_MIP_RESTART_FIRST_FAC", 0.01, f64)
 }
@@ -10701,12 +10684,10 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         tubr_lift_stats: [0; 2],
         early_restart: false,
         objub_due: false,
-        errens_dec: None,
         substop_phi: std::cell::Cell::new((f64::NAN, f64::NAN, f64::NAN)),
         substop_comp: params.submip && SUBSTOP_COMP.with(|c| c.get()),
         substop_spent: 0.0,
         substop_nl: std::cell::Cell::new(0),
-        errens_z0: None,
         er_at: None,
         l63_cut_left: false,
         rr2_m_left: false,
@@ -13350,6 +13331,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             || (self.iter_cap > 0 && self.lp.total_iterations() >= self.iter_cap)
             || crate::ticks::over()
             || self.heur_stop.is_some_and(|d| Instant::now() >= d)
+            // `ENOMOTO_MIP_ZEROSIDE` の子: 本体の止めの合図で木も止める (LP だけが止まると、子が期限まで空回りして本体を待たせていた)
+            || (super::zeroside::child_on() && crate::cancel::halted())
             || ((self.bg_watch.is_some() || self.root_submip.is_some()) && self.bg_proved())
             || super::lcgthread::watch_closed()
             || (self.incumbent.is_none() && self.root_submip.as_ref().is_some_and(|c| c.nosol_deadline.is_some_and(|d| Instant::now() >= d)))
@@ -13838,6 +13821,36 @@ impl<'a, L: MipLp> Solver<'a, L> {
             eprintln!("MIP: SUMCUT: {} rows added: obj {lb:.10e} -> {z:.10e}, {} iters ({:.2}s)", rows.len(), self.lp.total_iterations() - it0, t0.elapsed().as_secs_f64());
         }
         true
+    }
+
+    /// `ENOMOTO_MIP_ZEROSIDE` を使う求解か (一番外の求解の主だけ)
+    fn zeroside_here(&self) -> bool {
+        !self.params.submip && !self.params.sub_outer && self.snap.is_none() && self.watch.is_none() && self.pool_tid == 0 && !super::compsplit::in_child()
+    }
+
+    /// `ENOMOTO_MIP_ZEROSIDE`: 暫定解も打ち切り値もなければ、目的を 0 にした問題を横で解き始める
+    fn zeroside_start(&self) -> Option<super::zeroside::Guard> {
+        if !(self.zeroside_here() && self.incumbent.is_none() && self.ref_sol.is_none() && self.params.cutoff == f64::INFINITY && !proof_only()) {
+            return None;
+        }
+        super::zeroside::start(self.p, &self.dom.global_lo, &self.dom.global_up, &self.params, self.secs_left())
+    }
+
+    /// `ENOMOTO_MIP_ZEROSIDE` ([`super::zeroside`]): 暫定解ができていれば子を止め、なければ子の解を受け取る
+    pub(super) fn zeroside_poll(&mut self) {
+        if !super::zeroside::live() || !self.zeroside_here() {
+            return;
+        }
+        if self.incumbent.is_some() {
+            super::zeroside::end("the main solve has a solution");
+        } else if let Some(x) = super::zeroside::take() {
+            let label = std::mem::replace(&mut self.heur_label, "zero objective");
+            let ok = x.len() == self.p.n && self.try_incumbent(x);
+            self.heur_label = label;
+            if self.params.verbose {
+                eprintln!("MIP: ZEROSIDE: solution accepted {ok}, incumbent {:?} ({:.2}s)", self.incumbent.as_ref().map(|(z, _)| *z), self.start.elapsed().as_secs_f64());
+            }
+        }
     }
 
     /// 試作 `ENOMOTO_MIP_SUMCUT` ([`super::sumcut`]): 今の下界を折れ線に足す。子なら本体に渡す (暫定解の値で抑える)
@@ -20341,6 +20354,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.snap.is_none() && !self.params.submip {
             super::phase_inc("presolve_end", None);
         }
+        // `ENOMOTO_MIP_ZEROSIDE` ([`super::zeroside`]): 文字 `e` は根の LP の前から、`e` なしは根の解探しが一巡した後 (下) から始める
+        let mut _zeroside = if super::zeroside::early() { self.zeroside_start() } else { None };
         if self.params.verbose && self.snap.is_none() && !self.params.submip {
             eprintln!("MIP: solving the root LP ({:.2}s)", self.start.elapsed().as_secs_f64());
         }
@@ -21876,7 +21891,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             if self.params.verbose {
                                 eprintln!("MIP: root heuristic {}: skipped (STAGEEFF h)", $name);
                             }
-                        } else if self.early_restart && !self.errens_allow($name) {
+                        } else if self.early_restart {
                             if self.params.verbose {
                                 eprintln!("MIP: root heuristic {}: skipped (early restart)", $name);
                             }
@@ -21958,13 +21973,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             let hb_out = super::heurbal::Outside::enter(super::heurbal::Kind::Heur, self.heurbal_left());
                             let hb = self.heurbal_left().map(crate::ticks::push_budget);
                             let tk = super::tkscan::span($name);
-                            // 試作 `ENOMOTO_MIP_ERRENS`: 早めの再スタートの前に回すサブ MIP は、結果を待ってから再スタートするので主のスレッドで解く
-                            let er_par = (self.early_restart && self.errens_dec == Some(true)).then(|| std::mem::replace(&mut self.parallel_submips, false));
                             let found = $e;
-                            if let Some(par) = er_par {
-                                self.parallel_submips = par;
-                                self.errens_note($name);
-                            }
                             drop(tk);
                             if let Some(b) = hb {
                                 if self.params.verbose && (crate::ticks::over() || super::heurbal::outside_left() == Some(0.0)) {
@@ -22578,6 +22587,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.bg_watch = None;
         self.bg_proved_seen.set(false);
         self.join_submips(0);
+        // `ENOMOTO_MIP_ZEROSIDE` ([`super::zeroside`]): 根の解探しが一巡しても暫定解がなければ始める (この求解の終わりまで)
+        if _zeroside.is_none() && !super::zeroside::early() {
+            _zeroside = self.zeroside_start();
+        }
         drop(lcg_watch);
         if lcg_closed.as_ref().is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire)) && self.root_lcg_tick("in the root heuristics") {
             // 裏のカットは LP の途中でも止める (結果は使わない)
@@ -24053,6 +24066,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if self.board.is_some() {
                 self.lbboard_poll();
             }
+            self.zeroside_poll();
             // 試作 `ENOMOTO_MIP_SUMCUT` の子: 木の下界を渡す
             if super::sumcut::lossless() {
                 self.sumcut_note(self.global_lower_bound().min(plunge.as_ref().map_or(f64::INFINITY, |n| n.lower_bound)));
@@ -35649,6 +35663,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     fn finish_limit(&mut self, status: MipStatus, current: Option<&OpenNode>) -> MipResult {
+        // `ENOMOTO_MIP_ZEROSIDE`: 長い LP の間に子が見つけた解を、期限の後でも受け取る
+        self.zeroside_poll();
         // 木を分け合う従: 残ったノードを共有の待ち行列に返す (主がそれも含めて下界を出す)
         if let (Some(pool), true) = (self.pool.clone(), self.snap.is_some()) {
             // `ENOMOTO_MIP_G5FIN` (既定で使う。`=0` で従来の展開。analysis/vsscip_slow_20261118/g5/README.md): 時間切れで終わるときは、返すノードを主が下界を
@@ -43357,84 +43373,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         );
     }
 
-    /// 試作 `ENOMOTO_MIP_ROOTRESTART2` の判定: 縮む割合 `s` (新たに固定した列の非零 / 根の始めに自由だった列の非零) の分だけ次の段の手間
-    /// `w` 秒が軽くなる見込み `w s` と、再スタートの手間 `C` 秒 (前の再スタートで実際にかかった秒、初回は同じ量の見積もり = 前処理の秒
-    /// (外側の経過秒 − このソルバーの経過秒) + 根の LP の秒) を比べ、シグモイド σ(ln(w s / C)) が 1/2 以上 (w s >= C) なら真。
-    /// 初回を外側の経過秒にすると根のヒューリスティクス (satellites2-40 の RINS 174 秒) まで手間に入り、再スタートを見送る (cmp6)。
-    /// `C` には今の根のカットのループの秒も足す (次の根でやり直す仕事。前処理 + 根の LP だけだと、h80x6320d で固定 3〜5% の再スタートを
-    /// 重ねてカットの仕事を捨て、ノードが 3 → 193 に増えた。P の分担の集計、README の 7 節)
-    /// 試作 `ENOMOTO_MIP_ERRENS` ([`errens`]): 早めの再スタートに入った後でも、根のヒューリスティクス `name` (RENS、`a` なら根の被約費用と LP face も) を
-    /// 先に回すか。この段で最初に聞かれたときに [`Self::errens_decide`] で 1 回だけ決める
-    fn errens_allow(&mut self, name: &str) -> bool {
-        if !errens('r') || self.params.submip || self.snap.is_some() || ERRENS_FAIL.load(std::sync::atomic::Ordering::Relaxed) {
-            return false;
-        }
-        if !(name == "RENS" || (errens('a') && (name == "root reduced cost" || name == "LP face"))) {
-            return false;
-        }
-        if let Some(d) = self.errens_dec {
-            return d;
-        }
-        let d = self.errens_decide();
-        self.errens_dec = Some(d);
-        if d {
-            self.errens_z0 = self.incumbent.as_ref().map(|(z, _)| *z);
-        }
-        d
-    }
-
-    /// [`Self::errens_allow`] の判定 (見込みの比べで、決め打ちの割合は置かない):
-    /// - 固定の見込み: 根の被約費用の表 (`root_redcost`) で、まだ固定されていない整数列は、打ち切り値が根の下界まで下がればどれも固定できる。
-    ///   その本数が再スタートの判定の閾値 ([`Self::restart_expected`] と同じ `ENOMOTO_T_MIP_RESTART_FIRST_FAC` × 分母) 以上なら、
-    ///   今の暫定解で再スタートしても、良い解が出たときにもう一度再スタートする見込みがある。
-    /// - 手間の比べ: その「もう一度の再スタート」の手間 (ROOTRESTART2 の見積もり、[`Self::rr2_restart_cost`]) が、先に回すサブ MIP の手間の上限
-    ///   の見積もり (この根の手間を、自由な整数列のうち根の LP 解で分数の列の割合で縮めたもの。サブ MIP の時間の上限 [`Self::submip_time_limit`]
-    ///   で抑え、回す本数を掛ける) より大きいときだけ回す。
-    fn errens_decide(&self) -> bool {
-        let p = self.p;
-        let Some((_, list)) = &self.root_redcost else { return false };
-        let more = list.iter().filter(|&&(j, ..)| p.is_int[j] && self.dom.global_lo[j] < self.dom.global_up[j]).count();
-        let need = restart_fac() * self.restart_denom() as f64;
-        let k = if errens('a') { 3.0 } else { 1.0 };
-        let (c, measured) = self.rr2_restart_cost();
-        // サブ MIP の手間の見積もり: RENS は根の LP 解で整数値の整数列を固定し、分数の整数列だけを残す。サブ MIP の手間は主にその根なので、
-        // この根の手間 (再スタートの手間と同じ量) を自由な整数列のうち分数の列の割合で縮め、サブ MIP の時間の上限で抑える
-        let free = (0..p.n).filter(|&j| p.is_int[j] && self.dom.global_lo[j] < self.dom.global_up[j]).count().max(1);
-        let share = (self.noinc_root_frac as f64 / free as f64).min(1.0);
-        let b = k * self.submip_time_limit().0.min(c * share);
-        let d = more as f64 >= need && b < c;
-        if self.params.verbose {
-            eprintln!(
-                "MIP: ERRENS: early restart with {} newly fixed; {more} more integer columns fixable by the root reduced costs if the cutoff reached the root bound (restart threshold {need:.0}); sub-MIP cost {b:.2}s (fractional integer columns {} of {free} free) vs restart cost {c:.2}s{} -> {}",
-                self.newly_fixed_ints(),
-                self.noinc_root_frac,
-                if measured { " (measured)" } else { " (estimated)" },
-                if d { "run the sub-MIP heuristics first" } else { "restart now" }
-            );
-        }
-        d
-    }
-
-    /// [`Self::errens_allow`] で回した 1 本の後: RENS (先に回す中で最後のもの) が終わって、決めたときから暫定解が良くなっていなければ、
-    /// 以後の段では先に回さない (同じ形を繰り返さない)
-    fn errens_note(&mut self, name: &str) {
-        if name != "RENS" {
-            return;
-        }
-        let z = self.incumbent.as_ref().map(|(z, _)| *z);
-        let improved = match (z, self.errens_z0) {
-            (Some(a), Some(b)) => a < b,
-            (Some(_), None) => true,
-            _ => false,
-        };
-        if !improved {
-            ERRENS_FAIL.store(true, std::sync::atomic::Ordering::Relaxed);
-        }
-        if self.params.verbose {
-            eprintln!("MIP: ERRENS: the sub-MIP heuristics before the early restart {} the incumbent ({:?} -> {:?}){}", if improved { "improved" } else { "did not improve" }, self.errens_z0, z, if improved { "" } else { "; not used again in this solve" });
-        }
-    }
-
     /// [`Self::rr2_value`] の再スタートの手間 `C` 秒 (前の再スタートで実際にかかった秒 + 今の根のカットのループの秒。初回は前処理 + 根の LP + カットのループの見積もり)
     /// と、それが測った値か
     pub(super) fn rr2_restart_cost(&self) -> (f64, bool) {
@@ -43454,6 +43392,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         (c, last.is_finite() && last > 0.0)
     }
 
+    /// 試作 `ENOMOTO_MIP_ROOTRESTART2` の判定: 縮む割合 `s` (新たに固定した列の非零 / 根の始めに自由だった列の非零) の分だけ次の段の手間
+    /// `w` 秒が軽くなる見込み `w s` と、再スタートの手間 `C` 秒 (前の再スタートで実際にかかった秒、初回は同じ量の見積もり = 前処理の秒
+    /// (外側の経過秒 − このソルバーの経過秒) + 根の LP の秒) を比べ、シグモイド σ(ln(w s / C)) が 1/2 以上 (w s >= C) なら真。
+    /// 初回を外側の経過秒にすると根のヒューリスティクス (satellites2-40 の RINS 174 秒) まで手間に入り、再スタートを見送る (cmp6)。
+    /// `C` には今の根のカットのループの秒も足す (次の根でやり直す仕事。前処理 + 根の LP だけだと、h80x6320d で固定 3〜5% の再スタートを
+    /// 重ねてカットの仕事を捨て、ノードが 3 → 193 に増えた。P の分担の集計、README の 7 節)
     pub(super) fn rr2_value(&self, w: f64, s: f64, tag: &str) -> bool {
         let (_, last) = RR2_STATE.with(|c| c.get());
         let cut = RR2_CUT_SECS.with(|c| c.get());
@@ -45734,6 +45678,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// FJ のスレッドの Local-MIP の受け渡し箱の解を受け取る (待たない。別スレッドで回す試作 `ENOMOTO_MIP_LOCALMIP` は 2026-11-18 に削除)。
     pub(super) fn poll_lmip_thread(&mut self) {
+        self.zeroside_poll();
         self.rowfold_poll(false);
         // 試作 `ENOMOTO_MIP_TPRE` (p・pl、待たない形): 前処理の間に始めた PDLP の点からの FJ・Local-MIP の解が出来上がっていれば受け取る
         // (最初の回の外側の求解だけ。前処理後の問題で実行不能なら、その点から FJ を 1 回 (手間 2e8) 回して直す)
@@ -49628,6 +49573,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     fn finish(&mut self, status: MipStatus, best_bound: f64) -> MipResult {
+        // `ENOMOTO_MIP_ZEROSIDE`: 根の LP の途中で期限が来ても、子が見つけた解を捨てない (ns1644855 の 1 スレッド)
+        if matches!(status, MipStatus::TimeLimit | MipStatus::NodeLimit | MipStatus::NotSolved) {
+            self.zeroside_poll();
+        }
         // 終わりの守りで使う、返す前の研磨の前の暫定解の見積りのない目的値 (c^T x)
         let raw_pre = self.incumbent.as_ref().map_or(f64::INFINITY, |(_, x)| self.p.objective(x));
         // 試作 `ENOMOTO_MIP_GSHARE` の `s` ([`gshare`]): 木を分け合う従は、終わる前に自分の大域的な境界を共有の境界に書く

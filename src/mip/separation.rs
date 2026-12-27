@@ -9879,6 +9879,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
     }
 
+    /// 経路の集約を始点の途中でやめるか: 求解の期限と、`ENOMOTO_MIP_ZEROSIDE` の番・止めの合図
+    fn path_late(&self) -> bool {
+        super::zeroside::yield_now() || self.deadline.is_some_and(|d| std::time::Instant::now() >= d)
+    }
+
     /// 経路集約: 元の行を 1 本選び、集約行に残った連続変数のうち LP 値が境界 (変数上下限を含む) から
     /// 最も離れたものを、それを含む別の元の行で打ち消す、を最大 `PATH_MAX_LEN` 段繰り返し、各段で CMIR を試す
     /// (Marchand & Wolsey の集約ヒューリスティクス)。行 i の活動量を変数 `n + i` として
@@ -10005,6 +10010,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     None => (offset + sidx / if both_signs { 2 } else { 1 }) % m_start,
                 };
                 let sign = if both_signs && sidx % 2 == 1 { -1.0 } else { 1.0 };
+                // 1 始点に 0.1 秒を越える問題 (app1-2) では 64 始点ごとの確かめだけだと期限を 10 秒ほど過ぎるので、期限だけは始点ごとに見る
+                // (手間の上限は道筋を変えるので今までどおり 64 始点ごと)
+                if self.path_late() {
+                    break;
+                }
                 if starts >= max_starts || (sidx % 64 == 0 && self.time_up()) {
                     if fs_init.is_some() && !self.time_up() {
                         continue;
