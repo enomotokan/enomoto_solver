@@ -32,7 +32,7 @@ pub(crate) mod tcutlazy;
 /// 試作 `ENOMOTO_MIP_ALTROOT` (開いたノードを残して根のカットのループに戻る、analysis/alternate_20261225)
 #[path = "altroot.rs"]
 mod altroot;
-/// 試作 `ENOMOTO_MIP_DWBOUND` (同じ形のブロックの列生成の下界、analysis/dwagg_20261225)
+/// `ENOMOTO_MIP_DWBOUND` (同じ形のブロックの列生成の下界、既定 `1hcen`、analysis/dwagg_20261225)
 #[path = "dwbound.rs"]
 mod dwbound;
 
