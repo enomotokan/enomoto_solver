@@ -132,6 +132,32 @@ fn from_err(row: impl Iterator<Item = (usize, f64)> + Clone) -> f64 {
     TAB.with(f).max(SMALL.with(f))
 }
 
+/// `ENOMOTO_T_ROWERR_AMPL` (既定 1、0 で以前の動き): 小さいので表に入れなかった誤差があり、それを読むか。その行だけでは許容の内でも、
+/// 係数の大きいほかの行が同じ連続列を読むと広がる: 右辺 1.6e5 から出た誤差 8e-10 の行 `x >= 0.875 + 4.6e-11` を、`1.9e6 x <= 1650548.01` の行が
+/// 8.6e-5 の破れと見て、正しい枝を「解なし」とした (scripts/lp_fuzz_wide.py の MIP の種 3301421、analysis/widecoef_20261224 の 41 節)。
+/// 引き継ぎは [`carry_small`]、読むのは `mip::rowerr_sides`
+pub(crate) fn small_any() -> bool {
+    SMALL.with(|t| !t.borrow().is_empty()) && tunable!("ENOMOTO_T_ROWERR_AMPL", 1usize, usize) != 0
+}
+
+/// 小さいので表に入れなかった行の誤差 (なければ 0)
+pub(crate) fn small(row: &[(usize, f64)]) -> f64 {
+    let k = key(row.iter().copied());
+    SMALL.with(|t| t.borrow().get(&k).copied().unwrap_or(0.0))
+}
+
+/// 小さい誤差のある行を `new` に書き換えたとき、小さい誤差のまま引き継ぐ (表には入れない)
+pub(crate) fn carry_small(new: &[(usize, f64)], err: f64) {
+    if err > 0.0 && new.len() > 1 {
+        let k = key(new.iter().copied());
+        SMALL.with(|t| {
+            let mut t = t.borrow_mut();
+            let e = t.entry(k).or_insert(0.0);
+            *e = e.max(err);
+        });
+    }
+}
+
 /// 行の誤差を表に入れる。境界の候補への効き `err / min|a_j|` が [`PROPAGATE_EPS`] 以下の行は入れない (`relax_rounding` の
 /// 「見積もりが `PROPAGATE_EPS` 以下なら何もしない」と同じ決まり。ふつうの問題の 1e-13 ほどの桁落ちはここで落ちる)。
 /// ただし、元の行から引き継いだ誤差があるとき (`known`) は小さくても捨てない: 係数の比が 1e5 の次の行がその境界を読むと、6.8e-10 のずれが
@@ -255,7 +281,15 @@ pub(crate) fn rewritten(new: &[(usize, f64)], err: f64) -> f64 {
 /// 丸めも足す。[`super::parallelcols`] は併合した列の項を外すだけ)。`old` に誤差がなければ何もしない。返り値は [`put`] と同じ
 pub(crate) fn without_col(old: &[(usize, f64)], new: &[(usize, f64)], rhs: f64, side: f64) -> f64 {
     let err = logic(old);
-    if err > 0.0 { rewritten(new, err + f64::EPSILON * (rhs.abs() + side.abs())) } else { 0.0 }
+    let op = f64::EPSILON * (rhs.abs() + side.abs());
+    if err > 0.0 {
+        return rewritten(new, err + op);
+    }
+    if small_any() {
+        let e = small(old);
+        carry_small(new, if e > 0.0 { e + op } else { 0.0 });
+    }
+    0.0
 }
 
 /// 誤差が `err` と分かっている行 `new` を表に入れる (MIP 側の疎化 `mip::sparsify_rows_highs`)。返り値は [`put`] と同じ
