@@ -1,0 +1,22 @@
+PRELCGUNIT round 2 col 6840 conflict x<=29 => x>=30 (lo 29 up 116 cost 0)
+PRELCGUNIT round 3 col 1616 conflict x<=90 => x>=91 (lo 90 up 205 cost 0)
+PRELCGUNIT round 3 col 1616 conflict x<=91 => x>=92 (lo 90 up 205 cost 0)
+PRELCGUNIT round 3 col 1616 conflict x<=92 => x>=93 (lo 90 up 205 cost 0)
+PRELCGUNIT round 3 col 2728 conflict x<=103 => x>=104 (lo 103 up 190 cost 0)
+PRELCGUNIT round 3 col 2728 conflict x<=104 => x>=105 (lo 103 up 190 cost 0)
+PRELCGUNIT round 3 col 10754 conflict x<=85 => x>=86 (lo 83 up 170 cost 0)
+PRELCGUNIT round 3 col 6843 conflict x<=107 => x>=108 (lo 107 up 194 cost 0)
+PRELCGUNIT round 3 col 6843 conflict x<=108 => x>=109 (lo 107 up 194 cost 0)
+PRELCGUNIT round 3 col 10754 conflict x<=85 => x>=86 (lo 83 up 170 cost 0)
+PRELCGUNIT round 4 col 7595 conflict x<=127 => x>=128 (lo 119 up 208 cost 0)
+MIP: root LP 1.2362988938e2 (2249 iters, 0.44s)
+ROOTCOL col 17670 x 0.812305 lo -0 up 40 redcost -4.307665e-14 cost 100
+ROOTCOL col 6747 x 0.831361 lo -0 up 30 redcost 1.643130e-14 cost 51
+MIP: TIMEDEP c: probe work 1.996 of budget 5.0 (root LP 2249 iters)
+MIP: cut round 0: 28 cuts (of 437, sep 0.43s, LP 1843 iters), LP rows 482 (cut rows mean nnz 1636), obj 1.4070176951e2 (2.62s)
+MIP: cut round 1: 14 cuts (of 281, sep 0.37s, LP 794 iters), LP rows 479 (cut rows mean nnz 747), obj 1.4125123735e2 (3.18s)
+MIP: cut round 2: 19 cuts (of 254, sep 0.40s, LP 2527 iters), LP rows 490 (cut rows mean nnz 1215), obj 1.4265178883e2 (4.03s)
+MIP: cut loop done: 61 cuts added, 16 in LP, pool 140 cuts (89279 nonzeros), obj 1.2362988938e2 -> 1.4265178883e2
+MIP: ROOTCAP h: root heuristics budget 1.91s, 1.91s each (root LP 0.44s in ticks, weight 0.522, remaining 13.05s, 4.04s)
+MIP: ROOTLPP: probed 1 columns (1 LPs), fixed by the probing 0; integer columns fixed globally 0 (fractional in the root LP 0); root bound 1.4265178883e2 -> 1.4265178883e2; pseudocost observations (0, 0) -> (0, 0); 0.061s (restarts 0)
+MIP: restart check: newly fixed 0, integer columns 18380, free at the root 4526, threshold 183.8, root LP 0.32s
