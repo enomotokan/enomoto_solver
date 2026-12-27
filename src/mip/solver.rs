@@ -6318,6 +6318,17 @@ pub(super) fn tc_on(c: char) -> bool {
     env_def!("ENOMOTO_MIP_TC", "bs").is_some_and(|v| v.contains(c))
 }
 
+/// 一番外の求解の始め: 前の求解で測った秒・回数のうち、道筋を決めるのに使うものを 0 に戻す (analysis/crosssolve_20261227)。
+/// [`super::WARM_POLISH`] は、期限を過ぎた後の研磨の LP の上限 (平均の秒) に使う
+pub(super) fn reset_carryover() {
+    HO4_ROOT_LP_SECS.store(0, std::sync::atomic::Ordering::Relaxed);
+    TRNOFIX_PASSED.store(0, std::sync::atomic::Ordering::Relaxed);
+    *TRNOFIX_PREV.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    for a in &super::WARM_POLISH {
+        a.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 /// `ENOMOTO_MIP_TRNOFIX=1` (試作 SMALLFIX の D1、既定では使わない): 新たな固定のない木の中の再スタートを止める ([`Solver::tree_restart_guard_ok`] の `z`)。
 /// `ENOMOTO_T_MIP_TRNOFIX_ALLOW` で通した固定の少ない木の中の再スタートの数 (過程全体、試作)
 static TRNOFIX_PASSED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
