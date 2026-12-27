@@ -2526,13 +2526,13 @@ pub(super) fn solve_slope_intercept_dual_from_basis(std: &StdForm, opts: &crate:
 /// スラックに差し替えて残りの基底で warm start する ([`warm_start_basis`])。オフなら今まで通り全スラック基底から解く。
 /// 試作 `ENOMOTO_MIP_PROBE_BASIS_GUARD` の `h`・`H` (analysis/probe_basis_20261106.md「改良 (11-08)」): MIP の根の LP の求解の間だけ立て、
 /// [`warm_sing_repair`] を有効にする (特異な基底列だけをスラックに替えて warm start する)。全スレッドに効く
-pub(crate) static SING_REPAIR_GLOBAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) static SING_REPAIR_GLOBAL: crate::solve_id::PerSolve<bool> = crate::solve_id::PerSolve::new();
 
 pub(crate) fn warm_sing_repair() -> bool {
     if let Some(v) = SING_REPAIR_OVERRIDE.with(|o| o.get()) {
         return v;
     }
-    if SING_REPAIR_GLOBAL.load(std::sync::atomic::Ordering::Relaxed) {
+    if SING_REPAIR_GLOBAL.get().unwrap_or(false) {
         return true;
     }
     env_str!("ENOMOTO_SIMPLEX_WARM_SING_REPAIR").is_some_and(|v| v != "0")
@@ -3419,7 +3419,7 @@ fn shift_degenerate_costs(std: &StdForm, nb_status: &[Option<NbStatus>], base: f
         if std.lb[j] == std.ub[j] {
             continue;
         }
-        let s = (1.0 + super::perturb_random(j)) * (std.c[j].abs() + 1.0) * base;
+        let s = (1.0 + std.col_random(j)) * (std.c[j].abs() + 1.0) * base;
         if sign * d[j] < s {
             active_cost[j] += sign * s;
             d[j] += sign * s;
@@ -11097,7 +11097,7 @@ mod tests {
         assert_eq!(c.len(), n_total);
         assert_eq!(ub.len(), n_total);
         let cols = CscMat::from_rows(rows, n_total);
-        StdForm { n_total, n_rows, c, rows: CsrMat::from_rows(rows, n_total).into(), cols: cols.into(), b, lb, ub, b_tol: Vec::new() }
+        StdForm { n_total, n_rows, c, rows: CsrMat::from_rows(rows, n_total).into(), cols: cols.into(), b, lb, ub, b_tol: Vec::new(), tags: None }
     }
 
     /// 絶対誤差 `1e-6` 以内で等しいか(テスト用の近似比較)。
