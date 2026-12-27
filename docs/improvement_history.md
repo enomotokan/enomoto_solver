@@ -15637,3 +15637,11 @@ analysis/wrongans_20261224/README.md (直し 3・4、8be29760b)、analysis/inter
 - 対称性の後の探り直し (`orbpp_reprobe`)・網の検出 (`build_prestruct`)・FJ の専用の前処理の `LIFTSPP` が、期限や止めの合図の後も回り続けていた。
 - 効き (4T、上限 20 秒): neos-3555904-turama 32 → 20〜21 秒、savsched1 31〜32 → 21 秒、ns1116954 25.5 → 20〜21 秒。
 - 確かめ: 25 問で道筋が一致、fuzz は 1T・4T とも誤り 0、check_default 一致。
+
+## 2026-12-27: 期限を見ていない段の一覧と、上位 9 か所の直し
+
+記録: analysis/snpover_20261226/README.md の 9 節 (前処理・根・後始末の段ごとの「見ている・見ていない・要らない」の表)。
+- 前処理: 疎化の準備、LCG の探りの開始前。根と木: `refine_fixed`、局所探索 (`ENOMOTO_MIP_OVERRUN3` の `h` を既定に)、`shift_and_propagate`、`back.rs` の `surplus`。後始末: 解き直しの後の研磨、LP の前処理、下界の刻みへの切り上げ。
+- 効き (4T、上限 20 秒): supportcase19 22.9 → 21.0 秒、neos-2075418-temuka 22.0 → 20.6 秒、neos-5114902-kasavu 21.4 → 20.7 秒。
+- 残り: LU 分解の途中では止まらない。
+- 確かめ: 25 問で道筋が一致、fuzz は 1T・4T とも誤り 0、check_default 一致。
