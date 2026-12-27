@@ -265,7 +265,7 @@ impl Drop for LcgExtraGuard {
     }
 }
 
-fn weights() -> &'static [f64; NK] {
+pub fn weights() -> &'static [f64; NK] {
     static W: std::sync::OnceLock<[f64; NK]> = std::sync::OnceLock::new();
     W.get_or_init(|| {
         // 既定は 58 問の 1 スレッドの時間の規則のログ (analysis/timedep_20261114/tool/ticks_fit.py、cal4) で当てはめた重み x 1e9 (1 手間 ≒ 1 ns)

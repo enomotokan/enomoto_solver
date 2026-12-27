@@ -490,7 +490,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             let deadline = self.deadline;
             let stop = || deadline.is_some_and(|d| std::time::Instant::now() >= d);
-            let (bounds, all1, all2, log) = vb01_fix_dom(p, &mut dom, &order, tight, obj, &ints, &stop);
+            let (bounds, all1, all2, log) = vb01_fix_dom(p, &mut dom, &order, tight, obj, &ints, &stop, false);
             if self.params.verbose && self.nodes <= 1 {
                 eprintln!("MIP:   {log}");
             }
@@ -535,10 +535,32 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// LP の最適面に限ったサブ MIP を解く (そこで見つかる整数解は根の LP 値と同じ目的値なので最適)。
     /// LP は根の最適解の状態で呼ぶ。
     pub(super) fn lp_face(&mut self) -> bool {
-        let p = self.p;
         if self.params.submip {
             return false;
         }
+        let Some((lo, up, nfix, nint)) = self.lp_face_bounds() else { return false };
+        // 試作 `ENOMOTO_MIP_SUBCONT` ([`super::solver::subcont`]): 同じ問題の root reduced cost のサブ MIP が、この分の手間まで使って続けた
+        if self.sc_done.take().is_some_and(|(l, u)| l == lo && u == up) {
+            if self.params.verbose && self.nodes <= 1 {
+                eprintln!("MIP:   LP face: skipped (SUBCONT: the root reduced cost sub-MIP already spent its effort on the same problem)");
+            }
+            return false;
+        }
+        // 試作 `ENOMOTO_MIP_LPFACE` (既定では使わない、analysis/scip_rens_20261120): SCIP の heur_lpface の形
+        // (目的値 = LP の下界の等式を足し、面の上の実行可能解だけを探す)
+        if let Some(v) = env_str!("ENOMOTO_MIP_LPFACE").filter(|v| !v.is_empty() && *v != "0") {
+            return self.lp_face_obj(lo, up, nfix, nint, v);
+        }
+        let r = self.solve_submip(lo, up, 500);
+        if self.params.verbose && self.nodes <= 1 {
+            eprintln!("MIP:   LP face: {nfix} of {nint} integer columns fixed, found {r}");
+        }
+        r
+    }
+
+    /// [`Self::lp_face`] の固定の後の境界と、固定した整数列の数・自由だった整数列の数。固定が少なければ `None`
+    pub(super) fn lp_face_bounds(&mut self) -> Option<(Vec<f64>, Vec<f64>, usize, usize)> {
+        let p = self.p;
         let b = self.lp.basis();
         let d = self.lp.reduced_costs();
         let dmax = d.iter().fold(0.0f64, |m, v| m.max(v.abs())).max(1.0);
@@ -567,18 +589,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if self.params.verbose && self.nodes <= 1 {
                 eprintln!("MIP:   LP face: only {nfix} of {nint} integer columns fixed");
             }
-            return false;
+            return None;
         }
-        // 試作 `ENOMOTO_MIP_LPFACE` (既定では使わない、analysis/scip_rens_20261120): SCIP の heur_lpface の形
-        // (目的値 = LP の下界の等式を足し、面の上の実行可能解だけを探す)
-        if let Some(v) = env_str!("ENOMOTO_MIP_LPFACE").filter(|v| !v.is_empty() && *v != "0") {
-            return self.lp_face_obj(lo, up, nfix, nint, v);
-        }
-        let r = self.solve_submip(lo, up, 500);
-        if self.params.verbose && self.nodes <= 1 {
-            eprintln!("MIP:   LP face: {nfix} of {nint} integer columns fixed, found {r}");
-        }
-        r
+        Some((lo, up, nfix, nint))
     }
 
     /// 試作 `ENOMOTO_MIP_LPFACE=<文字の並び>` の LP face のサブ MIP。`lo`・`up` は面の固定の後の境界。
@@ -1021,16 +1034,132 @@ pub(super) fn vb01_order(g: &super::clique::CliqueGraph, fb: &[bool], cliques: &
     order
 }
 
+/// 試作 `ENOMOTO_MIP_VBTIE` (既定では使わない。analysis/perm_vbtie_20261227): [`vb01_order`] を、節点を番号の順でなく `rank` (文字 → 順位) の順に
+/// 見る形で回す。根にする順も、隣の文字を見る順も `rank` の順にする。隣の並べ直しは順位の順に配るので手間は辺の数に比例する。
+/// (並べた後の順, 触った辺の数)
+fn vb01_order_ranked(g: &super::clique::CliqueGraph, fb: &[bool], seq: &[u32]) -> (Vec<u32>, u64) {
+    let nl = 2 * fb.len();
+    let mut adj: Vec<Vec<u32>> = vec![Vec::new(); nl];
+    let mut touched = nl as u64;
+    for &a in seq {
+        let nb = g.neighbors(a);
+        touched += nb.len() as u64;
+        for &b in nb {
+            adj[b as usize].push(a);
+        }
+    }
+    let mut visited = vec![false; nl];
+    let mut order: Vec<u32> = Vec::new();
+    let mut stack: Vec<(u32, usize)> = Vec::new();
+    for &s0 in seq {
+        if visited[s0 as usize] || adj[(s0 ^ 1) as usize].is_empty() {
+            continue;
+        }
+        visited[s0 as usize] = true;
+        stack.push((s0, 0));
+        while let Some(top) = stack.last_mut() {
+            let nb = &adj[(top.0 ^ 1) as usize];
+            let a = top.0;
+            let mut next = None;
+            while top.1 < nb.len() {
+                let b = nb[top.1];
+                top.1 += 1;
+                if !visited[b as usize] {
+                    next = Some(b);
+                    break;
+                }
+            }
+            if let Some(b) = next {
+                visited[b as usize] = true;
+                stack.push((b, 0));
+            } else {
+                stack.pop();
+                order.push(a);
+            }
+        }
+    }
+    (order, 2 * touched)
+}
+
+/// [`vb01_order_ranked`] に渡す、自由な 0-1 列の文字の並び。列の内容の鍵 `ck` ([`crate::presolve::ordkey`]) と `salt` から作る乱数の順。内容の鍵まで同じ文字 (見分けられない列) だけは番号の順が残る
+fn vb01_seq(fb: &[bool], ck: &[u64], salt: u64) -> Vec<u32> {
+    let mix = crate::presolve::ordkey::mix;
+    let mut v: Vec<(u64, u32)> = (0..2 * fb.len() as u32)
+        .filter(|&l| fb[(l / 2) as usize])
+        .map(|l| (mix(ck[(l / 2) as usize] ^ mix(salt.wrapping_mul(2).wrapping_add((l % 2) as u64).wrapping_add(0x9e37_79b9))), l))
+        .collect();
+    v.sort_unstable();
+    v.into_iter().map(|e| e.1).collect()
+}
+
+/// 診断 `ENOMOTO_MIP_VBTIE_DIAG=<回数>` (求解の結果は変えない): 型ごとに、乱数を変えて潜りを何度も回し、
+/// 値・手間・その値で pseudoobj が固定できる列の数を 1 行ずつ出す
+fn vbtie_diag(p: &MipProblem, g: &super::clique::CliqueGraph, fb: &[bool], ints: &[usize], n_dives: u64, t_lim: f64, seed: u64) {
+    let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = (0..p.m).map(|i| (p.rows[i].clone(), p.row_lo[i], p.row_up[i])).collect();
+    let ck = crate::presolve::ordkey::column_keys(p.n, &rows, &p.cost, &p.col_lo, &p.col_up, &p.is_int);
+    let mut dom = Domain::new(p);
+    dom.add_implications(p.n, &p.conflict_edges);
+    if !dom.propagate(p) {
+        return;
+    }
+    let pf = |z: f64| {
+        let mut d = Domain::new(p);
+        d.add_implications(p.n, &p.conflict_edges);
+        d.propagate(p);
+        let o = super::vbclq::pseudoobj(p, &mut d, g, z - p.offset);
+        (o.fixed, o.slack0)
+    };
+    {
+        let mut u = ck.clone();
+        u.sort_unstable();
+        let fp = u.iter().fold(0u64, |h, &x| crate::presolve::ordkey::mix(h ^ x));
+        u.dedup();
+        let ne: usize = (0..2 * p.n as u32).map(|l| g.neighbors(l).len()).sum();
+        eprintln!("VBTIE-FP n {} m {} distinct {} fingerprint {fp:016x} edges {ne} conflict_edges {}", p.n, p.m, u.len(), p.conflict_edges.len());
+    }
+    for k in 0..n_dives {
+        let t0 = std::time::Instant::now();
+        let (order, touched) = vb01_order_ranked(g, fb, &vb01_seq(fb, &ck, k + 1));
+        let t_ord = t0.elapsed().as_secs_f64();
+        for (tight, obj) in VB01_VARIANTS {
+            let (t1, tk, w0, a0, c0) = (std::time::Instant::now(), crate::ticks::total(), dom.debug_work(), super::domain::act_work(), super::domain::chg_count());
+            let (bounds, _, _, log) = vb01_fix_dom(p, &mut dom, &order, tight, obj, ints, &|| false, true);
+            let (w1, t_fix, a1, c1) = (dom.debug_work() - w0, t1.elapsed().as_secs_f64(), super::domain::act_work() - a0, super::domain::chg_count() - c0);
+            let (mut z, mut st) = (f64::INFINITY, "nofix".to_string());
+            if let Some((lo, up)) = bounds {
+                let mut sub = p.clone();
+                sub.col_lo = lo;
+                sub.col_up = up;
+                let r = super::solve_problem(&sub, super::solver::MipParams::submip_base(t_lim, 500, seed), true);
+                st = format!("{:?}", r.status);
+                if let Some(x) = r.x {
+                    if p.is_feasible(&x, 1e-6) {
+                        z = p.objective(&x);
+                    }
+                }
+            }
+            let (nf, sl) = if z.is_finite() { pf(z) } else { (0, f64::NAN) };
+            eprintln!(
+                "VBTIE-DIAG {k} {} z {z:.8e} pf {nf} slack {sl:.4e} st {st} ticks {:.3e} work {w1} act {a1} chg {c1} touched {touched} t_ord {t_ord:.6} t_fix {t_fix:.6} t_all {:.4} | {log}",
+                vb01_label(tight, obj).replace(' ', "_"),
+                crate::ticks::total() - tk,
+                t1.elapsed().as_secs_f64()
+            );
+        }
+    }
+}
+
 /// VB01 の 1 つの型の固定・伝播 (SCIP の applyVboundsFixings): `order` の順に、締める型は節点の文字を真、緩める型は偽に固定して伝播する
 /// (目的で選ばない列は飛ばす。費用 >= 0 なら 0 が良い側)。矛盾したら直前の列を反対の値にし、それも矛盾すればやめる (反対にした回数が 10 を
 /// 超えたら固定をやめる)。整数列 (`ints`) の固定率と全列の固定率 (SCIP の minintfixingrate・minmipfixingrate) がともに 0.65 以上なら、
 /// 固定した後の境界を返す。(境界, 固定がすべて目的の良い側だったか, すべて悪い側だったか, ログの 1 行)。`dom` は戻す。
-/// 手間の上限は伝播で非零数 × 20 + 100 万 ([`Solver::fix_then_submip`] と同じ)。
-pub(super) fn vb01_fix_dom(p: &MipProblem, dom: &mut Domain, order: &[u32], tight: bool, obj: u8, ints: &[usize], stop: &dyn Fn() -> bool) -> (Option<(Vec<f64>, Vec<f64>)>, bool, bool, String) {
+/// 手間の上限は伝播で非零数 × 20 + 100 万 ([`Solver::fix_then_submip`] と同じ)。`nocap`: この上限を使わない (`ENOMOTO_MIP_VBTIE` の潜り。
+/// 残りの予算を `stop` で見る)
+pub(super) fn vb01_fix_dom(p: &MipProblem, dom: &mut Domain, order: &[u32], tight: bool, obj: u8, ints: &[usize], stop: &dyn Fn() -> bool, nocap: bool) -> (Option<(Vec<f64>, Vec<f64>)>, bool, bool, String) {
     let (mut all1, mut all2) = (true, true);
     let pos = dom.stack_len();
     let work0 = dom.debug_work();
-    let work_cap = crate::noconst_pre::or(crate::noconst_pre::Np::WcVb, u64::MAX, 20 * p.rows.iter().map(|r| r.len() as u64).sum::<u64>() + 1_000_000);
+    let work_cap = if nocap { u64::MAX } else { crate::noconst_pre::or(crate::noconst_pre::Np::WcVb, u64::MAX, 20 * p.rows.iter().map(|r| r.len() as u64).sum::<u64>() + 1_000_000) };
     let (mut nback, mut dead, mut nfix) = (0usize, false, 0usize);
     for (k, &a) in order.iter().enumerate() {
         if k % 64 == 0 && (stop() || dom.debug_work() - work0 > work_cap) {
@@ -1074,7 +1203,9 @@ pub(super) fn vb01_fix_dom(p: &MipProblem, dom: &mut Domain, order: &[u32], tigh
             break;
         }
     }
-    crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::WC_VB01, (dom.debug_work() - work0) as f64, work_cap as f64);
+    if !nocap {
+        crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::WC_VB01, (dom.debug_work() - work0) as f64, work_cap as f64);
+    }
     let nfree = ints.iter().filter(|&&j| dom.lo[j] < dom.up[j]).count();
     let fr = 1.0 - nfree as f64 / ints.len().max(1) as f64;
     // 全列の固定率は定義域で固定された列で数える (SCIP はサブ問題の前処理の後で数える)。連続列の多い問題 (neos-5188808-nattai) で、
@@ -1091,6 +1222,140 @@ pub(super) fn vb01_fix_dom(p: &MipProblem, dom: &mut Domain, order: &[u32], tigh
 /// neos-4532248-waihi は縮約の結果まで走りごとに分かれていた (analysis/prespeed_20261224 の 6 節)
 fn vb01_tick() -> bool {
     env_def!("ENOMOTO_MIP_VB01TICK", "1").is_some()
+}
+
+/// [`vbounds01_on_problem`] の 1 つの型のサブ MIP: 固定した境界 `lo`・`up` の問題を、それまでの最良 `best` の値を打ち切り値にして解き、良くなったら
+/// `best` に入れて真を返す。`tick_cap` は手間の上限への追加の上限 (`ENOMOTO_MIP_VBTIE` の残りの予算。`None` なら前の形)
+#[allow(clippy::too_many_arguments)]
+fn vb01_submip(p: &MipProblem, lo: Vec<f64>, up: Vec<f64>, best: &mut Option<(f64, Vec<f64>)>, time_limit: f64, tick_cap: Option<f64>, seed: u64, label: &str, verbose: bool) -> bool {
+    let mut sub = p.clone();
+    sub.col_lo = lo;
+    sub.col_up = up;
+    let left = super::presolve_secs_left().unwrap_or(f64::INFINITY);
+    let mut params = super::solver::MipParams { cutoff: best.as_ref().map_or(f64::INFINITY, |(z, _)| *z), ..super::solver::MipParams::submip_base(time_limit.min(left), 500, seed) };
+    // `ENOMOTO_MIP_VB01TICK` ([`vb01_tick`]): 上限を手間で数え、秒は番人 (全体の残りと、手間の予算の換算の 10 倍の短い方) だけにする
+    let tick = vb01_tick() && params.time_limit.is_finite();
+    let _budget = tick.then(|| {
+        let wall = left.min((10.0 * params.time_limit).clamp(1.0, 1e6));
+        params.wall_end = Some(std::time::Instant::now() + std::time::Duration::from_secs_f64(wall));
+        crate::ticks::budget_guard((params.time_limit * 1e9).min(tick_cap.unwrap_or(f64::INFINITY)))
+    });
+    let (t_sub, tk_sub) = (std::time::Instant::now(), crate::ticks::total());
+    let r = super::solve_problem(&sub, params, true);
+    if verbose {
+        // どの上限で止まったか (wall: 秒の上限・番人、ticks: 手間の上限、no: 上限の前に終わった)
+        let by = if crate::ticks::over() { "ticks" } else if t_sub.elapsed().as_secs_f64() >= params.wall_end.map_or(params.time_limit, |w| w.saturating_duration_since(t_sub).as_secs_f64()) { "wall" } else { "no" };
+        eprintln!("MIP:   {}: sub-MIP stopped by the limit: {by}, {:?}, {} nodes, {:.3e} ticks ({:.2}s)", label, r.status, r.nodes, crate::ticks::total() - tk_sub, t_sub.elapsed().as_secs_f64());
+    }
+    drop(_budget);
+    let mut hit = false;
+    if let Some(x) = r.x {
+        let z = p.objective(&x);
+        if p.is_feasible(&x, 1e-6) && best.as_ref().is_none_or(|(b, _)| z < *b) {
+            hit = true;
+            if verbose {
+                eprintln!("MIP:   {}: sub-MIP solution {z:.10e}", label);
+            }
+            *best = Some((z, x));
+        }
+    }
+    hit
+}
+
+/// 試作 `ENOMOTO_MIP_VBTIE=1` (既定では使わない。analysis/perm_vbtie_20261227、HEAD5 の依頼): VB01 の 5 つの型の後に、位相順の同点を列の番号でなく
+/// 内容から作る乱数 ([`vb01_seq`]) で崩した潜りを続ける。行・列の並びに頼った当たり (hypothyroid-k1) を減らす
+fn vbtie() -> bool {
+    env_str!("ENOMOTO_MIP_VBTIE").is_some_and(|v| v != "0" && v != "off")
+}
+
+/// [`vbtie`] の潜り。止めどきは回数でなく手間と見込みで決める:
+/// - n 回独立に引いた後の次の 1 回が新しい最良になる確率は、値の分布によらず 1/(n+1)。得の見込み B に対して B/(n+1) が 1 回の手間 c を越える間続ける
+///   ことは、これまでの潜りの手間の合計が B より小さい間続けることと同じ。
+/// - B = (求解の始めから VB01 の前までの手間) × (目的の上限で偽にできる文字のうち、今の最良の値ではまだ偽にできない割合)。最良の値がなければ割合は 1、
+///   目的の損のある文字がなければ 0 (値が良くなっても pseudoobj は何も固定しない)。良い解が出て固定できる文字が増えるほど早く止まる。
+/// - 型は、これまでの手間の合計が一番小さいものを次に回す (型ごとに同じ手間を配る。安い型ほど多く回る)。
+#[allow(clippy::too_many_arguments)]
+fn vbtie_dives(p: &MipProblem, g: &super::clique::CliqueGraph, fb: &[bool], ints: &[usize], dom: &mut Domain, best: &mut Option<(f64, Vec<f64>)>, skip: (bool, bool), time_limit: f64, seed: u64, verbose: bool) {
+    let t0 = std::time::Instant::now();
+    let nnz: usize = p.rows.iter().map(|r| r.len()).sum();
+    // 文字を真にしたときの目的の損 (自分 + 衝突して偽になる列。[`super::vbclq::pseudoobj`] と同じ数え方。同じ列の両側と衝突する分の無限大は見ない)
+    let (cost, cconst, _) = super::vbclq::spread_cost(p);
+    let side = |l: u32| if l % 2 == 0 { cost[(l / 2) as usize].max(0.0) } else { (-cost[(l / 2) as usize]).max(0.0) };
+    let mut loss: Vec<f64> = (0..2 * p.n as u32)
+        .filter(|&l| fb[(l / 2) as usize] && dom.lo[(l / 2) as usize] < dom.up[(l / 2) as usize])
+        .map(|l| side(l) + g.neighbors(l).iter().filter(|&&m| m / 2 != l / 2 && dom.lo[(m / 2) as usize] < dom.up[(m / 2) as usize]).map(|&m| side(m ^ 1)).sum::<f64>())
+        .filter(|&d| d > 1e-9)
+        .collect();
+    let minobj: f64 = cconst + (0..p.n).map(|j| if cost[j] > 0.0 { cost[j] * dom.lo[j] } else if cost[j] < 0.0 { cost[j] * dom.up[j] } else { 0.0 }).sum::<f64>();
+    if loss.is_empty() || !minobj.is_finite() {
+        if verbose {
+            eprintln!("MIP:   VBTIE: no literal can be fixed by an objective bound: not used");
+        }
+        return;
+    }
+    loss.sort_by(f64::total_cmp);
+    let nfix = |best: &Option<(f64, Vec<f64>)>| best.as_ref().map_or(0, |(z, _)| loss.len() - loss.partition_point(|&d| d <= z - p.offset - minobj + 1e-9 * z.abs().max(1.0)));
+    let spent = (crate::ticks::total() - super::solve_ticks0()).max(0.0);
+    let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = (0..p.m).map(|i| (p.rows[i].clone(), p.row_lo[i], p.row_up[i])).collect();
+    let ck = crate::presolve::ordkey::column_keys(p.n, &rows, &p.cost, &p.col_lo, &p.col_up, &p.is_int);
+    drop(rows);
+    let variants: Vec<(bool, u8)> = VB01_VARIANTS.into_iter().filter(|&(_, o)| !(o == 1 && skip.0 || o == 2 && skip.1)).collect();
+    let mut used_v = vec![0.0f64; variants.len()];
+    // 内容の鍵を作る手間 (行列を 3 往復)
+    let mut used = 6.0 * nnz as f64;
+    let (z0, f0) = (best.as_ref().map_or(f64::INFINITY, |b| b.0), nfix(best));
+    let (mut n, mut nhit) = (0u64, 0u64);
+    let w_act = tunable!("ENOMOTO_T_MIP_VBTIE_WACT", 6.0, f64);
+    let w_scan = tunable!("ENOMOTO_T_MIP_VBTIE_WSCAN", 1.0, f64);
+    let w_chg = tunable!("ENOMOTO_T_MIP_VBTIE_WCHG", 60.0, f64);
+    let w_edge = tunable!("ENOMOTO_T_MIP_VBTIE_WEDGE", 6.0, f64);
+    let mut why = "budget";
+    loop {
+        let limit = tunable!("ENOMOTO_T_MIP_VBTIE_MULT", 1.0, f64) * spent * (1.0 - nfix(best) as f64 / loss.len() as f64);
+        if used >= limit {
+            break;
+        }
+        if super::presolve_stop() {
+            why = "stop";
+            break;
+        }
+        let k = (0..variants.len()).min_by(|&a, &b| used_v[a].total_cmp(&used_v[b])).unwrap();
+        let (tight, obj) = variants[k];
+        let tk = crate::ticks::total();
+        n += 1;
+        let (order, touched) = vb01_order_ranked(g, fb, &vb01_seq(fb, &ck, crate::presolve::ordkey::mix(seed.wrapping_add(n << 20))));
+        // 固定の手間は、実際にした活動量の更新・境界の変更と、小さい重みの行の走査で数える (重みは P58 の 28 問の実時間に合わせた、README)。伝播の手間の時計 (`PROP`) は余裕で省いた行も走査したものとして数え、ここでは実時間の
+        // 10 倍以上になるので、固定の前に戻してこの数えを足す
+        let (snap, a0, c0, s0) = (crate::ticks::snap(), super::domain::act_work(), super::domain::chg_count(), dom.debug_work());
+        let fix_cost = |scan: u64| w_scan * (scan - s0) as f64 + w_act * (super::domain::act_work() - a0) as f64 + w_chg * (super::domain::chg_count() - c0) as f64;
+        let edge = w_edge * touched as f64;
+        let (bounds, _, _, _) = vb01_fix_dom(p, dom, &order, tight, obj, ints, &|| super::presolve_stop() || fix_cost(super::domain::scan_work()) + edge > limit - used, true);
+        let mut own = edge + fix_cost(dom.debug_work());
+        crate::ticks::restore(&snap);
+        if let Some((lo, up)) = bounds {
+            // 問題の写しの手間
+            own += nnz as f64;
+            if vb01_submip(p, lo, up, best, time_limit, Some(limit - used), seed, vb01_label(tight, obj), false) {
+                nhit += 1;
+                if verbose {
+                    eprintln!("MIP:   VBTIE: dive {n} {}: {:.10e}, {} of {} literals fixable ({:.2}s)", vb01_label(tight, obj), best.as_ref().map_or(0.0, |b| b.0), nfix(best), loss.len(), t0.elapsed().as_secs_f64());
+                }
+            }
+        }
+        let c = crate::ticks::total() - tk + own;
+        crate::ticks::add(crate::ticks::PROP, (own / crate::ticks::weights()[crate::ticks::PROP].max(1e-9)) as u64);
+        used += c;
+        used_v[k] += c;
+    }
+    if verbose {
+        eprintln!(
+            "MIP:   VBTIE: {n} dives, {nhit} improvements, {z0:.10e} -> {:.10e}, fixable literals {f0} -> {} of {}, {used:.3e} ticks (before VB01 {spent:.3e}), stopped by {why} ({:.2}s)",
+            best.as_ref().map_or(f64::INFINITY, |b| b.0),
+            nfix(best),
+            loss.len(),
+            t0.elapsed().as_secs_f64()
+        );
+    }
 }
 
 /// [`Solver::vbounds01_heur`] を Solver を作らずに問題 `p` (前処理の後) の上で回す (SCIP-GATE の `ENOMOTO_MIP_VBCLQ=e` が前処理の
@@ -1141,7 +1406,7 @@ pub(crate) fn vbounds01_on_problem(p: &MipProblem, verbose: bool, time_limit: f6
             }
             break;
         }
-        let (bounds, all1, all2, log) = vb01_fix_dom(p, &mut dom, &order, tight, obj, &ints, &stop);
+        let (bounds, all1, all2, log) = vb01_fix_dom(p, &mut dom, &order, tight, obj, &ints, &stop, false);
         if verbose {
             eprintln!("MIP:   {log}");
         }
@@ -1150,37 +1415,13 @@ pub(crate) fn vbounds01_on_problem(p: &MipProblem, verbose: bool, time_limit: f6
             skip2 = all2;
         }
         let Some((lo, up)) = bounds else { continue };
-        let mut sub = p.clone();
-        sub.col_lo = lo;
-        sub.col_up = up;
-        let left = super::presolve_secs_left().unwrap_or(f64::INFINITY);
-        let mut params = super::solver::MipParams { cutoff: best.as_ref().map_or(f64::INFINITY, |(z, _)| *z), ..super::solver::MipParams::submip_base(time_limit.min(left), 500, seed) };
-        // `ENOMOTO_MIP_VB01TICK` ([`vb01_tick`]): 上限を手間で数え、秒は番人 (全体の残りと、手間の予算の換算の 10 倍の短い方) だけにする
-        let tick = vb01_tick() && params.time_limit.is_finite();
-        let _budget = tick.then(|| {
-            let wall = left.min((10.0 * params.time_limit).clamp(1.0, 1e6));
-            params.wall_end = Some(std::time::Instant::now() + std::time::Duration::from_secs_f64(wall));
-            crate::ticks::budget_guard(params.time_limit * 1e9)
-        });
-        let (t_sub, tk_sub) = (std::time::Instant::now(), crate::ticks::total());
-        let r = super::solve_problem(&sub, params, true);
-        if verbose {
-            // どの上限で止まったか (wall: 秒の上限・番人、ticks: 手間の上限、no: 上限の前に終わった)
-            let by = if crate::ticks::over() { "ticks" } else if t_sub.elapsed().as_secs_f64() >= params.wall_end.map_or(params.time_limit, |w| w.saturating_duration_since(t_sub).as_secs_f64()) { "wall" } else { "no" };
-            eprintln!("MIP:   {}: sub-MIP stopped by the limit: {by}, {:?}, {} nodes, {:.3e} ticks ({:.2}s)", vb01_label(tight, obj), r.status, r.nodes, crate::ticks::total() - tk_sub, t_sub.elapsed().as_secs_f64());
-        }
-        drop(_budget);
-        last_hit = false;
-        if let Some(x) = r.x {
-            let z = p.objective(&x);
-            if p.is_feasible(&x, 1e-6) && best.as_ref().is_none_or(|(b, _)| z < *b) {
-                last_hit = true;
-                if verbose {
-                    eprintln!("MIP:   {}: sub-MIP solution {z:.10e}", vb01_label(tight, obj));
-                }
-                best = Some((z, x));
-            }
-        }
+        last_hit = vb01_submip(p, lo, up, &mut best, time_limit, None, seed, vb01_label(tight, obj), verbose);
+    }
+    if vbtie() && !super::presolve_stop() {
+        vbtie_dives(p, &g, &fb, &ints, &mut dom, &mut best, (skip1, skip2), time_limit, seed, verbose);
+    }
+    if let Some(k) = env_str!("ENOMOTO_MIP_VBTIE_DIAG").and_then(|v| v.parse::<u64>().ok()) {
+        vbtie_diag(p, &g, &fb, &ints, k, time_limit, seed);
     }
     if verbose {
         eprintln!("MIP: VB01 on the presolved problem: {} ({:.2}s)", best.as_ref().map_or("none".to_string(), |(z, _)| format!("{z:.10e}")), t0.elapsed().as_secs_f64());
@@ -1201,6 +1442,30 @@ mod tests {
         let (z, x) = vbounds01_on_problem(&p, false, 10.0, 0).expect("VB01 should find a solution");
         assert!(p.is_feasible(&x, 1e-9));
         assert!((p.objective(&x) - z).abs() <= 1e-9);
+    }
+
+    /// `ENOMOTO_MIP_VBTIE` の並び ([`vb01_seq`]・[`vb01_order_ranked`]): 列を並べ替えた同じ問題では、同じ列の並びになる
+    #[test]
+    fn vbtie_order_follows_the_columns_under_permutation() {
+        let inf = f64::INFINITY;
+        let (n, cost) = (6usize, [1.0, -2.0, 3.0, -4.0, 5.0, -6.0]);
+        let rows = [vec![(0, 1.0), (1, 1.0)], vec![(1, 1.0), (2, -1.0)], vec![(2, 1.0), (3, 1.0), (4, 1.0)], vec![(4, 1.0), (5, -1.0)], vec![(0, 1.0), (5, 1.0)]];
+        let up = [1.0, 0.0, 1.0, 0.0, 1.0];
+        let run = |perm: &[usize]| {
+            // 新しい列 q = 元の列 perm[q]
+            let mut inv = vec![0usize; n];
+            perm.iter().enumerate().for_each(|(q, &j)| inv[j] = q);
+            let r: Vec<Vec<(usize, f64)>> = rows.iter().map(|r| { let mut v: Vec<(usize, f64)> = r.iter().map(|&(j, a)| (inv[j], a)).collect(); v.sort_by_key(|e| e.0); v }).collect();
+            let c: Vec<f64> = perm.iter().map(|&j| cost[j]).collect();
+            let g = super::super::clique::CliqueGraph::build(n, &r, &[-inf; 5], &up, &[true; 6], &[0.0; 6], &[1.0; 6]);
+            let kr: Vec<(Vec<(usize, f64)>, f64, f64)> = r.iter().zip(up).map(|(r, u)| (r.clone(), -inf, u)).collect();
+            let ck = crate::presolve::ordkey::column_keys(n, &kr, &c, &[0.0; 6], &[1.0; 6], &[true; 6]);
+            let o = vb01_order_ranked(&g, &[true; 6], &vb01_seq(&[true; 6], &ck, 7)).0;
+            o.into_iter().map(|l| 2 * perm[(l / 2) as usize] as u32 + l % 2).collect::<Vec<u32>>()
+        };
+        let a = run(&[0, 1, 2, 3, 4, 5]);
+        assert!(a.len() >= 6);
+        assert_eq!(a, run(&[3, 5, 0, 2, 1, 4]));
     }
 }
 
