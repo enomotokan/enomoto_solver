@@ -1,0 +1,368 @@
+diff --git a/src/mip/conflict_pool.rs b/src/mip/conflict_pool.rs
+index a02ac11c6e..3d45c482c5 100644
+--- a/src/mip/conflict_pool.rs
++++ b/src/mip/conflict_pool.rs
+@@ -960,6 +960,22 @@ impl LitConflictPool {
+         self.slots.iter().filter(|s| s.is_some()).count()
+     }
+ 
++    /// 列ごとの、今ある衝突に出てくる数 (試作 `ENOMOTO_MIP_CONFORDER` の `b`)
++    pub fn col_counts(&self, n: usize) -> Vec<f64> {
++        let mut c = vec![0.0; n];
++        let mut k = 0;
++        for s in self.slots.iter().flatten() {
++            for (j, _, _) in s.iter() {
++                k += 1;
++                if j < n {
++                    c[j] += 1.0;
++                }
++            }
++        }
++        crate::ticks::add(crate::ticks::LUM, k);
++        c
++    }
++
+     /// 使われた、まだ知らせていない自前の衝突を取り出す。
+     pub fn take_used_unshared(&mut self) -> Vec<Vec<Lit>> {
+         std::mem::take(&mut self.used_buf)
+diff --git a/src/mip/conforder.rs b/src/mip/conforder.rs
+new file mode 100644
+index 0000000000..aa2193eed3
+--- /dev/null
++++ b/src/mip/conforder.rs
+@@ -0,0 +1,122 @@
++//! 試作 `ENOMOTO_MIP_CONFORDER` (既定は切、analysis/conforder_20261227、HEAD5 の依頼): Feasibility Pump の伝播つき丸めと乱数の丸めで、
++//! 矛盾を起こしやすい列から先に固定する (dom/wdeg の「失敗した所から」と同じ考え)。今の順 (整数に近い列から) は、重みの同じ列の間だけで使う。
++//! 値の向き (LP に近い側) は変えない。
++//! - `a`: この 2 つの丸めが矛盾したとき、衝突解析が説明に使った列 (解析を休んだ・できなかったときは、破れた行の丸めの前に自由だった列) の
++//!   重みを上げ、次の丸めから使う。矛盾がなければ重みは全部 0 で、道筋は既定と同じ。
++//! - `b`: 主の LCG の探索役の活動度 (1T は前処理の LCG から持ち越したもの) を重みに使う。なければ衝突のプールに出てくる数。
++//!   どちらもなければ今の順のまま。
++//!
++//! 重みの上げ方は LCG の VSIDS ([`super::lcg`]) と同じ (1 回の矛盾で説明の列に今の増分を足し、増分を減衰の値で割る。値も LCG のものを使う)。
++//! 診断 `ENOMOTO_MIP_DIAG_CONFORDER`: 丸めごとに 1 行 (`stop` なら外側の最初の木の入口で終える)。
++
++use super::problem::MipProblem;
++
++#[derive(Clone, Copy, PartialEq, Debug)]
++pub(crate) enum Mode {
++    Learn,
++    Known,
++}
++
++pub(crate) fn mode() -> Option<Mode> {
++    match env_str!("ENOMOTO_MIP_CONFORDER") {
++        Some("a") => Some(Mode::Learn),
++        Some("b") => Some(Mode::Known),
++        _ => None,
++    }
++}
++
++pub(crate) fn diag() -> bool {
++    env_str!("ENOMOTO_MIP_DIAG_CONFORDER").is_some()
++}
++
++pub(crate) fn stop() -> bool {
++    env_str!("ENOMOTO_MIP_DIAG_CONFORDER") == Some("stop")
++}
++
++/// 求解 1 回 (再スタートで作り直す) の間の重み
++#[derive(Default)]
++pub(crate) struct State {
++    /// `a` の重み (空 = まだ矛盾がない)
++    act: Vec<f64>,
++    inc: f64,
++    /// 丸めの間だけ真: 矛盾の説明の列を `hit` に集める
++    pub(crate) on: bool,
++    /// 直前の衝突解析が説明に使った列
++    pub(crate) hit: Vec<usize>,
++    /// 矛盾ごとの列 (丸めの終わりに重みに足す)
++    pub(crate) found: Vec<Vec<usize>>,
++}
++
++impl State {
++    /// 溜めた矛盾を重みに足す
++    pub(crate) fn flush(&mut self, p: &MipProblem) {
++        for c in std::mem::take(&mut self.found) {
++            self.bump(p, c);
++        }
++    }
++
++    fn bump(&mut self, p: &MipProblem, mut cols: Vec<usize>) {
++        cols.retain(|&j| p.is_int[j]);
++        cols.sort_unstable();
++        cols.dedup();
++        if cols.is_empty() {
++            return;
++        }
++        if self.act.is_empty() {
++            self.act = vec![0.0; p.n];
++            self.inc = 1.0;
++        }
++        for j in cols {
++            self.act[j] += self.inc;
++        }
++        self.inc /= tunable!("ENOMOTO_T_MIP_LCG_DECAY", 0.95, f64);
++        if self.inc > 1e100 {
++            self.act.iter_mut().for_each(|a| *a *= 1e-100);
++            self.inc *= 1e-100;
++        }
++    }
++
++    pub(crate) fn learned(&self) -> Option<&[f64]> {
++        (!self.act.is_empty()).then_some(&self.act[..])
++    }
++}
++
++/// `order` を重みの大きい順に並べ直す (安定なので、同じ重みの間は今の順)。変わったか
++pub(crate) fn apply(order: &mut [usize], w: &[f64]) -> bool {
++    if order.windows(2).all(|t| w[t[0]] >= w[t[1]]) {
++        return false;
++    }
++    order.sort_by(|&a, &b| w[b].total_cmp(&w[a]));
++    true
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn weights_come_first_and_ties_keep_the_order() {
++        let mut o = vec![3, 1, 0, 2];
++        assert!(!apply(&mut o, &[0.0; 4]));
++        assert_eq!(o, vec![3, 1, 0, 2]);
++        assert!(apply(&mut o, &[1.0, 0.0, 2.0, 0.0]));
++        assert_eq!(o, vec![2, 0, 3, 1]);
++    }
++
++    #[test]
++    fn later_failures_weigh_more() {
++        let p = MipProblem::from_rows(vec![0.0; 3], vec![1.0; 3], vec![0.0; 3], 0.0, 1.0, vec![true, true, false], vec![], vec![], vec![]);
++        let mut s = State::default();
++        assert!(s.learned().is_none());
++        s.found = vec![vec![0, 0, 2], vec![1]];
++        s.flush(&p);
++        let a = s.learned().unwrap();
++        // 続けて数えた列は 1 回分、連続列は数えない
++        assert_eq!(a[0], 1.0);
++        assert!(a[1] > a[0]);
++        assert_eq!(a[2], 0.0);
++        s.found = vec![vec![2]];
++        s.flush(&p);
++        assert_eq!(s.learned().unwrap()[2], 0.0);
++    }
++}
+diff --git a/src/mip/heuristics.rs b/src/mip/heuristics.rs
+index 62488a5a3f..72381c74c9 100644
+--- a/src/mip/heuristics.rs
++++ b/src/mip/heuristics.rs
+@@ -245,6 +245,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         }
+         all.extend((0..p.n).filter(|&j| p.is_int[j] && !in_order[j]));
+         PR_LAST.with(|c| c.set((0, 0)));
++        let co_free: Vec<usize> = if self.co.on { (0..p.n).filter(|&j| p.is_int[j] && !self.dom.is_fixed(j)).collect() } else { Vec::new() };
++        let mut co_fix: Option<usize> = None;
+         let work0 = self.dom.debug_work();
+         let wc_np = if self.objp.work_mult > 0 { crate::noconst_pre::Np::WcRo } else { crate::noconst_pre::Np::WcR };
+         let work_cap = crate::noconst_pre::or(wc_np, u64::MAX, if self.objp.work_mult > 0 { self.objp.work_mult } else { 20 } * p.rows.iter().map(|r| r.len() as u64).sum::<u64>() + 1_000_000);
+@@ -289,9 +291,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             // 丸めの固定 (決定) で伝播が矛盾したら衝突解析をする (`ENOMOTO_MIP_NO_HEUR_CONFLICTS` で無効。Feasibility Pump・
+             // 丸め系のヒューリスティクスの失敗から、全体で成り立つ衝突を学ぶ。ダイビングの `ENOMOTO_MIP_DIVE_CONFLICTS` と同じ。
+             // 40 問: 19 問 sgeomean 27.99 -> 19 問 27.83)
++            self.co_start(j);
+             if env_str!("ENOMOTO_MIP_NO_HEUR_CONFLICTS").is_none() {
+                 self.add_conflict();
+             }
++            self.co_take();
+             // 隣の値を試す
+             self.dom.backtrack_to(p, before);
+             let v2 = if t > v { v + 1.0 } else { v - 1.0 };
+@@ -304,11 +308,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                     }
+                     continue;
+                 }
++                self.co_start(j);
+                 if env_str!("ENOMOTO_MIP_NO_HEUR_CONFLICTS").is_none() {
+                     self.add_conflict();
+                 }
++                self.co_take();
+                 self.dom.backtrack_to(p, before);
+             }
++            if self.co.on && super::conforder::diag() {
++                co_fix = Some(co_free.iter().filter(|&&k| self.dom.is_fixed(k)).count());
++            }
+             ok = false;
+             PR_LAST.with(|c| c.set((1, (1000 * cnt / all.len().max(1)) as u64)));
+             if env_str!("ENOMOTO_MIP_DEBUG_RR").is_some() && rounded.is_none() {
+@@ -353,9 +362,80 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             }
+         }
+         self.dom.backtrack_to(p, pos);
++        if self.co.on {
++            // 定義域を戻したので、丸めの前に自由だった列が分かる (解析できなかった矛盾は、破れた行の列を溜めてある)
++            let dom = &self.dom;
++            self.co.found.iter_mut().for_each(|c| c.retain(|&j| !dom.is_fixed(j)));
++            let nc = self.co.found.len();
++            if super::conforder::mode() == Some(super::conforder::Mode::Learn) {
++                self.co.flush(p);
++            }
++            self.co.found.clear();
++            if super::conforder::diag() {
++                let how = PR_LAST.with(|c| c.get()).0;
++                let w = co_fix.map_or(1.0, |k| k as f64 / co_free.len().max(1) as f64);
++                eprintln!("CONFORD {} {} how {how} fixed {w:.4} of {} conflicts {nc} found {found}", if rounded.is_some() { "fp" } else { "rr" }, if self.params.submip { "sub" } else { "main" }, co_free.len());
++            }
++        }
+         found
+     }
+ 
++    /// 試作 `ENOMOTO_MIP_CONFORDER`: 矛盾の説明の列の控えを、破れた行の列 (解析の結果がなければそのまま使う) で始める
++    fn co_start(&mut self, j: usize) {
++        if self.co.on {
++            self.co.hit = match self.dom.conflict {
++                Some(super::domain::ConflictSrc::Row(i, _)) => {
++                    crate::ticks::add(crate::ticks::HEUR, self.p.rows[i].len() as u64);
++                    self.p.rows[i].iter().map(|e| e.0).collect()
++                }
++                Some(super::domain::ConflictSrc::Col(k)) => vec![k],
++                None => vec![j],
++            };
++        }
++    }
++
++    fn co_take(&mut self) {
++        if self.co.on {
++            let h = std::mem::take(&mut self.co.hit);
++            self.co.found.push(h);
++        }
++    }
++
++    /// 試作 `ENOMOTO_MIP_CONFORDER` ([`super::conforder`]): 丸めの順を、矛盾を起こしやすい列が先になるように並べ直す
++    fn co_order(&self, order: &mut [usize]) {
++        use super::conforder::{apply, mode, Mode};
++        let known;
++        let w: &[f64] = match mode() {
++            None => return,
++            Some(Mode::Learn) => match self.co.learned() {
++                Some(w) => w,
++                None => return,
++            },
++            Some(Mode::Known) => {
++                known = match self.lcgnbr_act() {
++                    Some(a) => a,
++                    None => self.lit_conflicts.col_counts(self.p.n),
++                };
++                &known
++            }
++        };
++        let ch = apply(order, w);
++        if ch {
++            crate::ticks::add(crate::ticks::HEUR, order.len() as u64);
++        }
++        if super::conforder::diag() {
++            eprintln!("CONFORDW {} weighted {} of {} changed {ch}", if self.params.submip { "sub" } else { "main" }, order.iter().filter(|&&j| w[j] > 0.0).count(), order.len());
++        }
++    }
++
++    /// [`Self::propagate_rounding`] を、矛盾の列を控えながら回す (`ENOMOTO_MIP_CONFORDER` と診断のときだけ控える)
++    fn co_rounding(&mut self, target: &[f64], order: &[usize], rounded: Option<&mut Vec<f64>>) -> bool {
++        self.co.on = super::conforder::mode() == Some(super::conforder::Mode::Learn) || super::conforder::diag();
++        let r = self.propagate_rounding(target, order, rounded);
++        self.co.on = false;
++        r
++    }
++
+     /// Shift-and-Propagate (SCIP の `heur_shiftandpropagate` の簡略版)。LP を使わず、各列を定義域の端の点
+     /// (下限、なければ上限、なければ 0) に置いた点から始め、違反している行の整数列のうち、その列の行の違反数を
+     /// 最も減らす値 (行を満たすのに要るずらし量から候補を作る) に固定して伝播する、を繰り返す。違反行が
+@@ -553,7 +633,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 let th = if t == 0 { 0.5 } else { 0.1 + 0.8 * self.rand() };
+                 target[j] = (x[j] + 1.0 - th).floor();
+             }
+-            let found = self.fix_and_propagate(&target, &order);
++            // 並べ直すのは固定の順だけ (しきい値の乱数を列に配る順は今のまま)
++            let mut ord = order.clone();
++            self.co_order(&mut ord);
++            let found = self.co_rounding(&target, &ord, None);
+             if env_str!("ENOMOTO_MIP_DEBUG_RR").is_some() {
+                 eprintln!("RR try {t}: {:.3}s found {found} prop_work {}", t0.elapsed().as_secs_f64(), self.dom.debug_work());
+             }
+@@ -1284,9 +1367,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             // 定義域の中で丸める。矛盾したらそこで伝播を止める。得た点を距離の目標にする。
+             let mut order = ints.clone();
+             order.sort_by(|&a, &b| (x[a] - r[a]).abs().total_cmp(&(x[b] - r[b]).abs()));
++            self.co_order(&mut order);
+             let mut rp = r.clone();
+             fp_stat(2, 1);
+-            let pr = self.propagate_rounding(&r, &order, Some(&mut rp));
++            let pr = self.co_rounding(&r, &order, Some(&mut rp));
+             let (how, at) = PR_LAST.with(|c| c.get());
+             match how {
+                 1 => {
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index e1f09963b9..d1636520e4 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -41,6 +41,8 @@ pub(crate) mod clrsym;
+ // 試作 `ENOMOTO_MIP_ROWFOLD` (行だけの色分けで畳んで対称な形の解を作る、analysis/rowfold_20261211)
+ pub(crate) mod rowfold;
+ mod sumfold;
++// 試作 `ENOMOTO_MIP_CONFORDER` (丸めで矛盾を起こしやすい列から先に固定する、analysis/conforder_20261227)
++pub(crate) mod conforder;
+ pub(crate) mod sumcut;
+ pub(crate) mod impcut;
+ /// `ENOMOTO_MIP_ZEROSIDE`: 暫定解がない間、目的を 0 にした根の問題を横で解いて最初の解を渡す
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index fe8c0b5067..96c1a638d6 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -2306,6 +2306,8 @@ pub(super) struct Solver<'a, L: MipLp> {
+     /// 確かめられない葉で根の中だけで正しい節を足すので、それを持ち込むと仮定の下の矛盾が正しくなくなる。ノードの中だけで正しい節を
+     /// 足した回の後は捨てて作り直す。`hy_lcg_node_z` はその好む値を置いたときの暫定解の値
+     hy_lcg_node: Option<super::lcg::Engine>,
++    /// 試作 `ENOMOTO_MIP_CONFORDER` ([`super::conforder`])
++    pub(super) co: super::conforder::State,
+     hy_lcg_node_z: Option<f64>,
+     /// 試作 `ENOMOTO_MIP_CORE` ([`super::corerole`]): core の役 (根の定義域から作って持ち続ける) と、作れなかった・終わった印
+     hy_core: Option<super::corerole::CoreRole>,
+@@ -10887,6 +10889,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
+         lcgt_z: None,
+         lcgt_gtight_lcg: 0.0,
+         hy_lcg_node: None,
++        co: Default::default(),
+         hy_lcg_node_z: None,
+         hy_core: None,
+         subnogoods: Vec::new(),
+@@ -23398,6 +23401,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         if !self.params.submip && self.snap.is_none() {
+             super::phase_inc("root_heur_end", None);
+         }
++        // 診断 `ENOMOTO_MIP_DIAG_CONFORDER=stop` ([`super::conforder`]): 木の入口 (根の発見法の後) で暫定解の値・手間を出して終える
++        if super::conforder::stop() && !self.params.submip && self.snap.is_none() {
++            let z = self.incumbent.as_ref().map(|(z, _)| *z);
++            eprintln!("CONFORDEND inc {z:?} bound {:.10e} ticks {:.6e} secs {:.3} restarts {}", root_obj + self.p.offset, crate::ticks::total(), self.start.elapsed().as_secs_f64(), self.params.restarts);
++            std::process::exit(0);
++        }
+         // 診断用 (`ENOMOTO_MIP_SUBMIP_VERBOSE`): 木の始まり (根の前処理・LP・カット・ヒューリスティクスの終わり) を道筋つきで出す
+         // (サブ MIP の時間のうち根の割合を見る。analysis/rens_resume_20261101.md)
+         if self.params.verbose && super::heuristics::submip_trace() && self.snap.is_none() {
+@@ -38303,7 +38312,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         let obj_start = oside.is_some_and(|(z, ..)| matches!(start, super::domain::ConflictStart::Proof(c, _) if c.len() == 1 && c[0].0 == z));
+         super::objub::CUT_SIDE.with(|c| c.set(oside));
+         super::objub::CUT_USED.with(|c| c.set(obj_start));
+-        let confs = self.dom.analyze_multi_bumps(self.p, start, max_len, reconv, (hcs || nl_on).then_some(&mut bumps), lk);
++        let co_on = self.co.on;
++        let confs = self.dom.analyze_multi_bumps(self.p, start, max_len, reconv, (hcs || nl_on || co_on).then_some(&mut bumps), lk);
++        if co_on {
++            // 説明が取れなければ、呼んだ側が置いた破れた行の列のまま
++            if !bumps.is_empty() {
++                self.co.hit = bumps.iter().map(|b| b.0).collect();
++            }
++            if !hcs && !nl_on {
++                bumps.clear();
++            }
++        }
+         super::objub::CUT_SIDE.with(|c| c.set(None));
+         let ohit = oside.is_some() && super::objub::CUT_USED.with(|c| c.get());
+         self.objub_hit |= ohit;
