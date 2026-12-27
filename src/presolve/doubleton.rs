@@ -320,19 +320,25 @@ fn eliminate_doubleton_equalities_full(n: usize, a: &FaerCsr, b: &[f64], gv: GVi
         };
         let tol = IMPLIED_TOL;
         let pivot = [(sub.var, sub.coeff), (var_keep, coeff_keep)];
+        // 残す列も同じパスで消える (下の `rewrite_row` で係数が変わる) か
+        let chained = by_var[var_keep].is_some();
         // coeff_keep * x_keep <= rhs - lo
         if lo.is_finite() && !(r_hi <= sub.rhs - lo + tol * (1.0 + (sub.rhs - lo).abs())) {
             let e = super::rowerr::bound_row(&pivot, sub.rhs, lo, &[(var_keep, coeff_keep)]);
             let (row1, rhs1) = rewrite_row(&mut accum, &[(var_keep, coeff_keep)], sub.rhs - lo + e, true, &subs, &by_var, lb, ub);
+            let e2 = if chained { super::rowerr::chained_bound_row(sub.rhs, lo, &row1) } else { 0.0 };
+            super::rowerr::note_moved_single(sub.rhs, lo, &row1);
             extra_g_rows.push(row1);
-            extra_h.push(rhs1);
+            extra_h.push(rhs1 + e2);
         }
         // -coeff_keep * x_keep <= hi - rhs
         if hi.is_finite() && !(r_lo >= sub.rhs - hi - tol * (1.0 + (sub.rhs - hi).abs())) {
             let e = super::rowerr::bound_row(&pivot, sub.rhs, hi, &[(var_keep, -coeff_keep)]);
             let (row2, rhs2) = rewrite_row(&mut accum, &[(var_keep, -coeff_keep)], hi - sub.rhs + e, true, &subs, &by_var, lb, ub);
+            let e2 = if chained { super::rowerr::chained_bound_row(sub.rhs, hi, &row2) } else { 0.0 };
+            super::rowerr::note_moved_single(sub.rhs, hi, &row2);
             extra_g_rows.push(row2);
-            extra_h.push(rhs2);
+            extra_h.push(rhs2 + e2);
         }
     }
 

@@ -527,6 +527,55 @@ mod tests {
         }
     }
 
+    /// LCG の線形の学習の割り算が、4e-13 ずれた右辺で 1.00000000000023 を 2 に切り上げ、解のある問題を実行不能としていた (`mip::linlearn` の `div_tol`)
+    #[test]
+    fn learned_rows_are_divided_with_a_margin() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_9035919", -32805.6025)], threads);
+        }
+    }
+
+    /// 列を消すとき境界の項を右辺へ移す引き算の丸めが、残った小さい係数の行で効き、最適解を切っていた
+    /// (`presolve::rowerr` の `chained_bound_row` は 9022950、`without_col` は 9048112)
+    #[test]
+    fn moved_bounds_keep_their_rounding_error() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_9022950", 3608.26375420472), ("wide_mip_9048112", -252499.14132316248)], threads);
+        }
+    }
+
+    /// 桁落ちした等式の行が 1 列だけになると誤差を忘れ、ずれた値で列を固定して最適解を切っていた (`presolve::rowerr::single`)
+    #[test]
+    fn cancelled_singleton_rows_do_not_fix_a_shifted_value() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_9030722", 941516.31146968), ("wide_mip_9040121", 303577.80375)], threads);
+        }
+    }
+
+    /// 前処理で生じる目的の定数を測る点で、代入の値が境界へ丸められて定数が 6.64 ずれ、最適解を目的の上限で切っていた (`PostsolveStep::apply_affine`)
+    #[test]
+    fn objective_constant_is_measured_without_clamping() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_9065234", -24102.778327314332)], threads);
+        }
+    }
+
+    /// 3.4e10 どうしの引き算の残り 3.8e-6 を本物の破れとみて、整数列の下限を 1 に上げていた (`presolve::rowerr::note_moved_single`)
+    #[test]
+    fn moved_bounds_of_integer_columns_keep_the_size_of_the_row() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_9068276", -24868.124304319703)], threads);
+        }
+    }
+
+    /// 行の誤差の分だけ緩めた境界 8.9999993 を、強制される値 (正しくは 9) として 2 項等式にしていた (`mip::forceq_shifted`)
+    #[test]
+    fn relaxed_bounds_are_not_forced_values() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_9078172", 80446.69)], threads);
+        }
+    }
+
     fn check_mips(cases: &[(&str, f64)]) {
         check_mips_t(cases, 1);
     }

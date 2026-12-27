@@ -24133,7 +24133,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let q = &self.queue;
                 let pd = self.pd.as_mut().unwrap();
                 pd.close(|id, g| q.lb_of(id, g), inf, obj, cutoff, glb);
-                if pd.active() { (Some(pd.decide(sib_ok, pn, hn)), sib_ok && pd.mode != 'l') } else { (None, false) }
+                if pd.active(!cutoff.is_finite()) { (Some(pd.decide(sib_ok, pn, hn)), false) } else { (None, false) }
             } else {
                 (None, false)
             };
@@ -27701,7 +27701,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // (兄弟へ戻っても戻らない) ので、通算で上限を越えると潜らなくなり、子は 2 つとも待ち行列に積まれる (treeclose 9.3 節)
             // 試作 `ENOMOTO_MIP_PLUNGEDEEP` ([`super::plunge`]): 潜りの途中ではノード数・深さで止めない (1 回の上限は HiGHS の 1 スレッドの
             // nodeLim と同じ `ENOMOTO_T_MIP_HGS_DIVE_NODES` (10000) だけ)
-            let pd_deep = self.pd.as_ref().is_some_and(|p| p.active());
+            let no_inc = !self.prune_limit().is_finite();
+            let pd_deep = self.pd.as_ref().is_some_and(|p| p.active(no_inc));
             let dfsbb_ok = if pd_deep {
                 self.pd.as_ref().unwrap().dive_nodes(self.nodes) < tunable!("ENOMOTO_T_MIP_HGS_DIVE_NODES", 10000u64, u64)
             } else {
@@ -32421,7 +32422,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `k` (既定に含めない、analysis/diveint_20261226、HEAD5 の依頼): 1 回の LCG に配る秒を、前の 1 回の秒 × max(2, 直前の窓の
         // LCG の効率 / 木の効率) までにする。直前の 1 回で何も進めなかったら前の倍まで。木が進まず LCG だけ進んだなら抑えない
         // (neos5 1T 種 4: 0.01 秒の 1 回の小さな成果で取り分が 0.91 に跳ね、貯え 77.22 秒を一度に渡して木が 75 秒止まった)
-        let secs = if lcgbank_fix('k') && b.first_used.is_some() { secs.min(b.last_used * b.k_ratio.max(2.0)) } else { secs };
+        // 試作 `h` (`k` と併せる、HEAD5 の依頼): 抑えるのは、最初の 1 回の秒 + 当たった回の秒の累計 (`t` の上限) を超える分だけ
+        // (k の 1 段目で、大きな 1 回で当たる回が遅れた: noswot_p2 は当たりが 1.8 秒 → 18.3 秒、timtab1_p2 は 5.67 秒の当たりが消えた)
+        let secs = match b.first_used {
+            Some(u1) if lcgbank_fix('k') => {
+                let cap = b.last_used * b.k_ratio.max(2.0);
+                secs.min(if lcgbank_fix('h') { cap.max(u1 + b.hit_secs) } else { cap })
+            }
+            _ => secs,
+        };
         if secs <= 0.0 {
             return false;
         }

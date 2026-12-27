@@ -128,7 +128,7 @@ pub(crate) fn report(m: usize, n: usize, nnz: usize, free: usize) {
     }
     let total = T0.with(|t| t.get()).map_or(0.0, |t| t.elapsed().as_secs_f64());
     let cpu = process_cpu() - CPU0.with(|c| c.get());
-    let mut s = format!("PRETIME total={total:.3} cores={:.2} m={m} n={n} nnz={nnz} free={free}", if total > 0.0 { cpu / total } else { 0.0 });
+    let mut s = format!("PRETIME total={total:.3} cores={:.2} m={m} n={n} nnz={nnz} free={free} ticks={:.4e}", if total > 0.0 { cpu / total } else { 0.0 }, crate::ticks::total() - super::solve_ticks0());
     TAB.with(|t| {
         for (k, v, c, u) in t.borrow().iter() {
             if *u > 0.0 && *v > 0.0 {
