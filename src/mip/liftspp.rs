@@ -84,8 +84,9 @@ fn implied_by_one(p: &MipProblem, k: usize) -> Vec<(usize, f64, f64)> {
         if r.len() < 2 {
             continue;
         }
-        // 下限側 (row_lo ≤ a x) と上限側 (a x ≤ row_up) の両方を見る
-        for (s, rhs) in [(1.0, p.row_up[i]), (-1.0, -p.row_lo[i])] {
+        // 下限側 (row_lo ≤ a x) と上限側 (a x ≤ row_up) の両方を見る。桁落ちした行は誤差の分だけ緩めて読む
+        let err = crate::presolve::rowerr::logic(r);
+        for (s, rhs) in [(1.0, p.row_up[i] + err), (-1.0, err - p.row_lo[i])] {
             if !rhs.is_finite() {
                 continue;
             }
@@ -152,11 +153,11 @@ fn compute(p: &MipProblem, verbose: bool) -> (Vec<(usize, Vec<(usize, f64)>)>, V
     let stopped = |what: &str| {
         crate::mip::overrun::guard();
         if verbose {
-            eprintln!("MIP: LIFTSPP: stopped {what} (past the time limit, {:.2}s); nothing lifted", t0.elapsed().as_secs_f64());
+            eprintln!("MIP: LIFTSPP: stopped {what} (past the time limit or the stop signal, {:.2}s); nothing lifted", t0.elapsed().as_secs_f64());
         }
         (Vec::new(), vec![false; m], 0, 0)
     };
-    if crate::mip::overrun::past_limit() {
+    if crate::mip::overrun::past_limit_or_halted() {
         return stopped("before the start");
     }
     // 集合詰めの行: 全部 0-1 列で係数が同じ正の c、row_up = c (Σ x ≤ 1)。係数が同じ負なら row_lo = c (−Σ x ≥ −1) も同じ
@@ -206,7 +207,7 @@ fn compute(p: &MipProblem, verbose: bool) -> (Vec<(usize, Vec<(usize, f64)>)>, V
             continue;
         }
         let Some(s) = side(p, i) else { continue };
-        if crate::mip::overrun::past_limit() {
+        if crate::mip::overrun::past_limit_or_halted() {
             return stopped(&format!("at row {i} of {m}"));
         }
         if minmax_only() && !is_minmax_row(p, i, s) {
@@ -214,6 +215,8 @@ fn compute(p: &MipProblem, verbose: bool) -> (Vec<(usize, Vec<(usize, f64)>)>, V
         }
         let b = if s > 0.0 { p.row_up[i] } else { -p.row_lo[i] };
         let r = &p.rows[i];
+        // 桁落ちした行の誤差: 右辺がその分小さいかもしれないとみて持ち上げる (書き換えた行へは [`lift`] が引き継ぐ)
+        let err = crate::presolve::rowerr::logic(r);
         // r の正の係数 (≤ の形) の 0-1 列のうち係数の大きい順に、集合詰めの行を持つ最初の列の、いちばん長い集合詰めの行
         let mut pos: Vec<(usize, f64)> = r.iter().map(|&(j, a)| (j, s * a)).filter(|&(j, a)| a > 0.0 && bin01(p, j) && !spp_of[j].is_empty()).collect();
         if pos.is_empty() {
@@ -248,6 +251,10 @@ fn compute(p: &MipProblem, verbose: bool) -> (Vec<(usize, Vec<(usize, f64)>)>, V
                 continue;
             }
             if cache[k].is_none() {
+                // 密な列では 1 列に時間がかかるので、行の途中でも見る
+                if crate::mip::overrun::past_limit_or_halted() {
+                    return stopped(&format!("in row {i} of {m}"));
+                }
                 let mut v = implied_by_one(p, k);
                 for &(c, upper, val) in &imp[k] {
                     let c = c as usize;
@@ -299,7 +306,7 @@ fn compute(p: &MipProblem, verbose: bool) -> (Vec<(usize, Vec<(usize, f64)>)>, V
             if bad || inf_left > 0 {
                 continue;
             }
-            let alpha = b - mx;
+            let alpha = b - err - mx;
             if alpha > 1e-7 * (1.0 + b.abs()) && alpha.is_finite() {
                 add.push((k, alpha));
             }
@@ -341,6 +348,8 @@ pub(crate) fn lift(p: &mut MipProblem, verbose: bool) -> (usize, usize) {
     let (n, m) = (p.n, p.rows.len());
     let dropped = drop_row.iter().filter(|&&d| d).count();
     for (i, nr) in new_rows {
+        // 持ち上げた行は 2 列以上なので、辺を緩める分は返らない
+        let _ = crate::presolve::rowerr::rewritten(&nr, crate::presolve::rowerr::logic(&p.rows[i]));
         p.rows[i] = nr;
     }
     if dropped > 0 {

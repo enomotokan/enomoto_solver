@@ -1,0 +1,472 @@
+From 62c71633855bb54646b7bc3271073f4b4d81ebdf Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 20:39:37 +0000
+Subject: [PATCH] =?UTF-8?q?=E7=89=88=200.3.6:=20=E4=BF=82=E6=95=B0?=
+ =?UTF-8?q?=E3=81=AE=E6=89=93=E3=81=A1=E6=B6=88=E3=81=97=E3=81=AE=E4=B8=B8?=
+ =?UTF-8?q?=E3=82=81=E3=81=AE=E6=AE=8B=E3=82=8A=E3=81=8C=E5=A4=89=E6=95=B0?=
+ =?UTF-8?q?=E3=82=92=E5=9B=BA=E5=AE=9A=E3=81=99=E3=82=8B=E8=AA=A4=E7=AD=94?=
+ =?UTF-8?q?=E3=81=AE=E7=9B=B4=E3=81=97?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+0.3.5 に直し 2 つだけを入れた版。内容は docs/improvement_history.md の「版 0.3.6」の節。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01HrNYnFgLfCeavbste4dCiH
+---
+ Cargo.lock                        |  2 +-
+ Cargo.toml                        |  2 +-
+ docs/improvement_history.md       | 18 ++++++++
+ python/enomoto_solver/function.py | 70 +++++++++++++++++++++++++------
+ scripts/mip_fuzz_tailbits.py      | 55 ++++++++++++++++++++++++
+ src/mip/mod.rs                    | 47 +++++++++++++++++++--
+ src/model.rs                      | 15 +++++--
+ tests/test_model.py               | 70 +++++++++++++++++++++++++++++++
+ 8 files changed, 256 insertions(+), 23 deletions(-)
+ create mode 100644 scripts/mip_fuzz_tailbits.py
+
+diff --git a/Cargo.lock b/Cargo.lock
+index 20c58b95eb..860abe9441 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -190,7 +190,7 @@ checksum = "252afb9ae5eaa683babdc6a068b3f5726eb19e05070c731f9b2a23a7c3e8ed34"
+ 
+ [[package]]
+ name = "enomoto_core"
+-version = "0.3.5"
++version = "0.3.6"
+ dependencies = [
+  "faer 0.20.2",
+  "faer 0.24.4",
+diff --git a/Cargo.toml b/Cargo.toml
+index 8f3ffb2727..89371ae4f8 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -1,6 +1,6 @@
+ [package]
+ name = "enomoto_core"
+-version = "0.3.5"
++version = "0.3.6"
+ edition = "2021"
+ license = "MIT"
+ authors = ["Kan Enomoto"]
+diff --git a/docs/improvement_history.md b/docs/improvement_history.md
+index f5fcccf631..ab235e1e36 100644
+--- a/docs/improvement_history.md
++++ b/docs/improvement_history.md
+@@ -14381,3 +14381,21 @@ analysis/wrongans_20261224/README.md (直し 3・4、8be29760b)、analysis/inter
+     上の 2 つの環境変数では避けられない。
+   - 種 804 は、既定の乱数の種では正しい値を返すが、乱数の種 (`seed`) を 0〜100 に振ると、1T の 4 つ (10・69・92・94) と 4T の 1 つで
+     最適でない値 (377772.004 か 377773.495、正しくは 377766.147) を返す。1T の 4 つは `ENOMOTO_MIP_NO_PRESOLVE=1` で正しい値になる。
++
++## 2026-12-26: 版 0.3.6。係数の打ち消しの丸めの残りが変数を固定する誤答の直し (0.3.5 にこの直し 2 つだけを入れた版)
++
++記録: 作業ブランチの analysis/infeas_20261224/release036/README.md、analysis/viagg_20261226/README.md。
++
++- 直し 1: 0-1 変数の `a x <= b y` の形の行 (x がこの行でしか抑えられず、目的も x を増やしたがるとき) で、a と b が末尾の桁だけ違う
++  (`0.1*3` と `0.3` など) と、最適でない値を「最適」と返すか、解があるのに「実行不能」と答えることがあった。例: 正しい −4 に対して 0。
++  - x を y に置き換える前処理 (双対の集約、`ENOMOTO_MIP_VUBAGG`) で、打ち消した係数の丸めの残り (5.6e-17) が行 `5.6e-17 y <= 0` になり、
++    y が 0 に固定されていた。残りが丸めの分にすぎなければ 0 とみなす (`src/mip/mod.rs` の `vubagg_residue`)。
++  - `scripts/mip_fuzz_tailbits.py` (総当たりの正解と比べる) の誤答: 0.3.5 は 5000 問で 178、直した後は 20000 問で 0 (4T の 5000 問も 0)。
++  - 0.3.5 までの避け方: `ENOMOTO_MIP_VUBAGG=0`。
++- 直し 2: Python の式で同じ変数を足し引きして係数が打ち消し合うと、丸めの残りが変数を 0 に固定することがあった (整数最適化でも LP でも)。
++  例: `0.1*x + 0.2*x - 0.3*x <= 0` の x の係数が 0 でなく 5.6e-17 になり、x = 0 に固定されていた。
++  - 式を足すたびに係数の丸めの誤差を見積もり、結果がその 2 倍以下か、足す前の大きいほうの 2^-45 (約 2.8e-14) 倍以下なら 0 にする
++    (`python/enomoto_solver/function.py` の `_add_terms`、`src/model.rs` の `to_linear_expr`)。1 度しか出ない係数は変えない。MPS から読む係数も変えない。
++- 残る点は「版 0.3.5」の節のものと、次の 1 つ (0.3.4・0.3.5 にもある):
++  - 係数の幅が広い問題を 4 スレッドで解くと、最適でない値を「最適」と返すことがある (lp_fuzz_wide.py の MIP の種 1346: 293728.299、正しくは 293721.411。
++    0.3.5 で 80 回中 42 回)。1 スレッドでは 40 回とも正しい。避け方: `threads=1`。
+diff --git a/python/enomoto_solver/function.py b/python/enomoto_solver/function.py
+index ea26749469..a56ceb62fd 100644
+--- a/python/enomoto_solver/function.py
++++ b/python/enomoto_solver/function.py
+@@ -25,6 +25,40 @@ _NONLINEAR_MSG = (
+ )
+ 
+ 
++# 丸めの単位 2^-53 (倍精度の 1 回の計算で生じる相対誤差の上限)
++_U = 2.0**-53
++# 式の外で積もった誤差の余裕: 利用者がループで足した数値 (``s += 0.1`` を N 回) を係数にすると、その誤差は式からは見えない。およそ 2^8 回分の
++# 丸めを見込む (0.1 など 9 種の数の N <= 1000 の和 8991 通りの残りがすべてこの線の下。1e6 の横で消えるのは 2.8e-8 以下)
++_OUTER = 256.0 * _U
++
++
++def _add_terms(coeffs: Dict[int, float], err: Dict[int, float] | None, other: "Function", sign: float) -> Dict[int, float] | None:
++    """``coeffs`` に ``sign * other`` (sign は ±1) の項を足し込み、誤差の見積もり ``err`` (なければ None) を更新して返す。
++
++    同じ変数の係数を足すたびに、見積もりに ``2^-53 * (|今の値| + |足す値|)`` (2 つの数の表現の誤差と和の丸め) を足し、結果の大きさが見積もりの 2 倍以下か、
++    足す前の 2 つの大きいほうの ``_OUTER`` 倍以下 (式の外で積もった誤差の余裕) なら、打ち消しの残りとみなして 0 にする。``0.1*x + 0.2*x - 0.3*x`` の x の係数は 5.6e-17 になり、残すと ``5.6e-17*x <= 0`` が x を 0 に
++    固定して最適解を失うため (2026-12-26、analysis/viagg_20261226)。見積もりを持つのは 2 回以上出た変数だけで、1 度しか出ない係数には触らない。"""
++    oerr = other._err
++    for j, c in other.coeffs.items():
++        old = coeffs.get(j)
++        if old is None:
++            coeffs[j] = sign * c
++            if oerr is not None and j in oerr:
++                if err is None:
++                    err = {}
++                err[j] = err.get(j, 0.0) + oerr[j]
++            continue
++        v = old + sign * c
++        if err is None:
++            err = {}
++        e = err.get(j, 0.0) + _U * (abs(old) + abs(c))
++        if oerr is not None:
++            e += oerr.get(j, 0.0)
++        err[j] = e
++        coeffs[j] = 0.0 if abs(v) <= max(2.0 * e, _OUTER * max(abs(old), abs(c))) else v
++    return err
++
++
+ class Function:
+     """線形式 ``sum(coeffs[j] * x_j) + constant``。
+ 
+@@ -35,15 +69,18 @@ class Function:
+         model: この式が属する Model。
+         coeffs: 変数番号 -> 係数 の dict。
+         constant: 定数項 (float)。
++
++    ``_err`` は 2 回以上足された係数の丸めの誤差の見積もり (変数番号 -> 大きさ、なければ None。:func:`_add_terms`)。
+     """
+ 
+-    __slots__ = ("model", "coeffs", "constant")
++    __slots__ = ("model", "coeffs", "constant", "_err")
+ 
+     def __init__(self, model: "Model", coeffs: Dict[int, float] | None = None, constant: float = 0.0):
+         """式を作る。``coeffs`` は複製して保持する (省略時は空)。"""
+         self.model = model
+         self.coeffs: Dict[int, float] = dict(coeffs) if coeffs else {}
+         self.constant = float(constant)
++        self._err: Dict[int, float] | None = None
+ 
+     # -- 補助関数 -----------------------------------------------------
+     def _same_model(self, other: "Function") -> None:
+@@ -72,9 +109,10 @@ class Function:
+         if rhs is None:
+             return NotImplemented
+         coeffs = dict(self.coeffs)
+-        for j, c in rhs.coeffs.items():
+-            coeffs[j] = coeffs.get(j, 0.0) + c
+-        return Function(self.model, coeffs, self.constant + rhs.constant)
++        f = Function(self.model, None, self.constant + rhs.constant)
++        f.coeffs = coeffs
++        f._err = _add_terms(coeffs, None if self._err is None else dict(self._err), rhs, 1.0)
++        return f
+ 
+     __radd__ = __add__
+ 
+@@ -85,9 +123,9 @@ class Function:
+         rhs = self._coerce(other)
+         if rhs is None:
+             return NotImplemented
+-        coeffs = self.coeffs
+-        for j, c in rhs.coeffs.items():
+-            coeffs[j] = coeffs.get(j, 0.0) + c
++        if rhs is self:
++            rhs = self + 0.0  # 自分自身を足す (``f += f``) ときは写しを足す
++        self._err = _add_terms(self.coeffs, self._err, rhs, 1.0)
+         self.constant += rhs.constant
+         return self
+ 
+@@ -96,15 +134,17 @@ class Function:
+         rhs = self._coerce(other)
+         if rhs is None:
+             return NotImplemented
+-        coeffs = self.coeffs
+-        for j, c in rhs.coeffs.items():
+-            coeffs[j] = coeffs.get(j, 0.0) - c
++        if rhs is self:
++            rhs = self + 0.0
++        self._err = _add_terms(self.coeffs, self._err, rhs, -1.0)
+         self.constant -= rhs.constant
+         return self
+ 
+     def __neg__(self):
+         """``-self``。"""
+-        return Function(self.model, {j: -c for j, c in self.coeffs.items()}, -self.constant)
++        f = Function(self.model, {j: -c for j, c in self.coeffs.items()}, -self.constant)
++        f._err = None if self._err is None else dict(self._err)
++        return f
+ 
+     def __sub__(self, other):
+         """``self - other``。"""
+@@ -127,7 +167,11 @@ class Function:
+         if not isinstance(other, Number) or isinstance(other, bool):
+             return NotImplemented
+         scalar = float(other)
+-        return Function(self.model, {j: c * scalar for j, c in self.coeffs.items()}, self.constant * scalar)
++        f = Function(self.model, {j: c * scalar for j, c in self.coeffs.items()}, self.constant * scalar)
++        if self._err is not None:
++            k = abs(scalar)
++            f._err = {j: e * k for j, e in self._err.items()}
++        return f
+ 
+     __rmul__ = __mul__
+ 
+@@ -199,7 +243,7 @@ def quicksum(terms) -> "Function | float":
+     for t in terms:
+         if isinstance(t, Function):
+             if acc is None:
+-                acc = Function(t.model, t.coeffs, t.constant)
++                acc = t + 0.0
+             else:
+                 acc += t
+         elif isinstance(t, Number) and not isinstance(t, bool):
+diff --git a/scripts/mip_fuzz_tailbits.py b/scripts/mip_fuzz_tailbits.py
+new file mode 100644
+index 0000000000..e8429bd005
+--- /dev/null
++++ b/scripts/mip_fuzz_tailbits.py
+@@ -0,0 +1,55 @@
++"""末尾の桁だけ違う係数を持つ小さな 0-1 問題の検査: python3 scripts/mip_fuzz_tailbits.py 始 終 スレッド数
++係数は 0.1 刻み。同じ値を 0.1*k・k/10・小さい項の和の 3 通りで作り、末尾の 1〜数 ulp だけ違わせる。
++正解は、係数を 10 倍した整数の行での総当たり (守る点と破る点は 0.1 以上離れている)。"""
++import itertools, random, sys
++from enomoto_solver import Model
++def num(r, k):
++    t = r.randrange(3)
++    if t == 0: return 0.1 * k
++    if t == 1: return k / 10
++    s = 0.0
++    for _ in range(abs(k)): s += 0.1 if k > 0 else -0.1
++    return s
++def make(seed):
++    r = random.Random(seed); n = r.randint(2, 9)
++    cost = [r.randint(-6, 3) for _ in range(n)]; rows = []
++    ys = r.sample(range(n), r.randint(1, max(1, n // 3)))
++    for j in range(n):          # x_j <= y の行 (1 本ずつか、まとめた形)
++        if j not in ys and r.random() < 0.7:
++            k = r.randint(1, 9); y = r.choice(ys); rows.append(([(j, k), (y, -k)], '<=', 0))
++    for y in ys:
++        if r.random() < 0.4:
++            xs = [j for j in range(n) if j not in ys and r.random() < 0.5]
++            if xs:
++                ks = [r.randint(1, 9) for _ in xs]; rows.append((list(zip(xs, ks)) + [(y, -sum(ks))], '<=', 0))
++    for _ in range(r.randint(0, 3)):   # 他の行 (右辺も 0.1 刻み)
++        xs = [j for j in range(n) if r.random() < 0.6]
++        if xs:
++            ks = [r.choice([-1, 1, 1]) * r.randint(1, 9) for _ in xs]
++            rows.append((list(zip(xs, ks)), r.choice(['<=', '>=', '>=', '=='] if r.random() < 0.2 else ['<=', '>=', '>=']), sum(k for k in ks if r.random() < 0.5)))
++    out = []
++    for t, s, b in rows:
++        if s != '==' and r.random() < 0.5: t = [(j, -k) for j, k in t]; b = -b; s = {'<=': '>=', '>=': '<='}[s]
++        out.append((t, s, b))
++    fl = [([(j, num(r, k)) for j, k in t], s, num(r, b)) for t, s, b in out]
++    return n, cost, out, fl
++def truth(n, c, rows):
++    best = None
++    for x in itertools.product((0, 1), repeat=n):
++        if all((v <= b if s == '<=' else v >= b if s == '>=' else v == b) for t, s, b in rows for v in [sum(k * x[j] for j, k in t)]):
++            o = sum(a * b for a, b in zip(c, x)); best = o if best is None else min(best, o)
++    return best
++def solve(n, c, fl, th):
++    m = Model(); v = [m.add_variable(int, 0, 1) for _ in range(n)]
++    m.set_objective(sum((a * x for a, x in zip(c, v)), 0 * v[0]))
++    for t, s, b in fl:
++        e = sum((a * v[j] for j, a in t), 0 * v[0]); m.add_constraint(e <= b if s == '<=' else e >= b if s == '>=' else e == b)
++    return m.solve(log=False, threads=th)
++if __name__ == "__main__":
++    a, b, th = map(int, sys.argv[1:4]); bad = []
++    for sd in range(a, b):
++        n, c, ex, fl = make(sd); t = truth(n, c, ex); m = solve(n, c, fl, th)
++        st = m.status; o = m.objective if st == 'optimal' else None
++        ok = (t is None and 'infeas' in st) or (t is not None and o is not None and abs(o - t) < 1e-6)
++        if not ok: bad.append(sd); print(sd, '正', t, '答', st, o, flush=True) if len(bad) <= 15 else None
++    print(f"{a}-{b} {th}T 誤り {len(bad)}")
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index a5163f5426..a41f4afaa6 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -9399,6 +9399,14 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
+     }
+ }
+ 
++/// 大きさ `w` の係数どうしの打ち消しの残りとみなす上限。[`vub_dual_agg_pairs`] が `Σ a_j ≤ M` とみなす余りと、[`vub_dual_agg_problem`] が落とす残りは
++/// 同じ線でなければならない: 前者が使った行の残り (`0.1*3` と `0.3` なら 5.6e-17) を後者で残すと、行 `5.6e-17 y ≤ 0` が前処理で y = 0 に固定され、
++/// 最適解を切る (scripts/mip_fuzz_tailbits.py)。y は 0-1 なので、落としても行の左辺はこの大きさしか変わらない。1e-9 の側に `min(1, w)` を掛けるのは、
++/// 係数がどれも 1e-9 より小さい行で、打ち消しでない本物の係数を落とさないため
++fn vubagg_residue(w: f64) -> f64 {
++    1e-12 * w + 1e-9 * w.min(1.0)
++}
++
+ /// `ENOMOTO_MIP_VUBAGG` (既定で使う) の双対の集約 (SCIP の setppc・linear の双対の前処理に当たる。neos-787933 で SCIP は 236376 列を 1764 列にして根で解く)。
+ /// 行 `Σ a_j x_j − M y ≤ 0` (≥ の形は符号を反転して同じ。右辺 0、y は 0-1、x_j は全て 0-1 で a_j > 0、`Σ a_j ≤ M`) は、y = 0 なら x = 0、
+ /// y = 1 なら冗長なので、`x_j ≤ y` (j ごと) と同じ。x_j の費用が 0 以下で、x_j を増やして苦しくなる行 (上向きの錠) がこの行だけなら、
+@@ -9438,7 +9446,7 @@ fn vub_dual_agg_pairs(prob: &MipProblem) -> Vec<(usize, usize, bool)> {
+             continue;
+         }
+         let sum: f64 = r.iter().filter(|&&(j, _)| j != y).map(|&(_, a)| sg * a).sum();
+-        if sum > m * (1.0 + 1e-12) + 1e-9 {
++        if sum > m + vubagg_residue(m) {
+             continue;
+         }
+         for &(j, _) in r {
+@@ -10206,11 +10214,14 @@ fn vub_dual_agg_problem(p: &MipProblem, pairs: &[(usize, usize, bool)]) -> MipPr
+         .rows
+         .iter()
+         .map(|r| {
+-            let mut m: std::collections::BTreeMap<usize, f64> = std::collections::BTreeMap::new();
++            // (係数の和, 係数の絶対値の和)。和が打ち消しの丸めの残りにすぎなければ 0 にする
++            let mut m: std::collections::BTreeMap<usize, (f64, f64)> = std::collections::BTreeMap::new();
+             for &(j, a) in r {
+-                *m.entry(rep[j]).or_insert(0.0) += a;
++                let e = m.entry(rep[j]).or_insert((0.0, 0.0));
++                e.0 += a;
++                e.1 += a.abs();
+             }
+-            m.into_iter().filter(|&(_, a)| a != 0.0).collect()
++            m.into_iter().filter(|&(_, (a, abs))| a.abs() > vubagg_residue(abs)).map(|(j, (a, _))| (j, a)).collect()
+         })
+         .collect();
+     MipProblem::from_rows(col_lo, col_up, cost, p.offset, p.sense_sign, p.is_int.clone(), rows, p.row_lo.clone(), p.row_up.clone())
+@@ -17794,6 +17805,34 @@ mod tests {
+         }
+     }
+ 
++    /// 双対の集約 ([`vub_dual_agg_pairs`]) の打ち消しの丸めの残り: `0.1*3 x − 0.3 y ≤ 0` の x を y に置き換えると `5.6e-17 y ≤ 0` が残り、
++    /// y = 0 に固定されて、正しい −4 (x = y = 1) の代わりに 0 を「最適」と答えていた。2 つ目は残りが別の行 (y ≤ x) に出る形
++    /// (y の費用は正。負だと y ≤ x からも組ができ、輪になるので両方捨てる)
++    #[test]
++    fn vub_dual_agg_drops_cancellation_residue() {
++        let inf = f64::INFINITY;
++        let noisy = 0.1 * 3.0;
++        assert!(noisy > 0.3);
++        for rows in [vec![vec![(0, noisy), (1, -0.3)]], vec![vec![(0, 1.0), (1, -1.0)], vec![(0, -0.3), (1, noisy)]]] {
++            let m = rows.len();
++            let p = MipProblem::from_rows(vec![0.0; 2], vec![1.0; 2], vec![-5.0, 1.0], 0.0, 1.0, vec![true; 2], rows, vec![-inf; m], vec![0.0; m]);
++            let pairs = vub_dual_agg_pairs(&p);
++            assert_eq!(pairs, vec![(0, 1, false)]);
++            assert!(vub_dual_agg_problem(&p, &pairs).rows.iter().all(|r| r.is_empty()));
++            let r = solve_problem(&p, MipParams { rel_gap: 1e-9, ..MipParams::default() }, true);
++            assert_eq!(r.status, MipStatus::Optimal);
++            assert!((r.objective.unwrap() + 4.0).abs() <= 1e-9, "{:?}", r.objective);
++        }
++        // 係数がどれも小さい行で、打ち消しでない和 (7e-10) は残す
++        let small = vec![(0, 4e-10), (1, 3e-10), (2, 5e-10)];
++        let rows = vec![vec![(0, noisy), (1, -0.3)], small.iter().map(|&(j, a)| (j, -a)).collect()];
++        let p = MipProblem::from_rows(vec![0.0; 3], vec![1.0; 3], vec![-1.0, 0.0, 0.0], 0.0, 1.0, vec![true; 3], rows, vec![-inf; 2], vec![0.0; 2]);
++        let pairs = vub_dual_agg_pairs(&p);
++        assert_eq!(pairs, vec![(0, 1, false)]);
++        let q = vub_dual_agg_problem(&p, &pairs);
++        assert!(q.rows[0].is_empty() && q.rows[1].len() == 2 && (q.rows[1][0].1 + 7e-10).abs() < 1e-20, "{:?}", q.rows);
++    }
++
+     /// すでに固定された列の項を右辺へ移した後の右辺で、等式の予算を測る (「不具合 (b)」の行): `10 x + 34 y − 47 z = −205` (z = 5 は固定済み、
+     /// 実際の右辺は 30) の y を 5e-9 ずらして固定してはいけない
+     #[test]
+diff --git a/src/model.rs b/src/model.rs
+index d437a11f5e..618995e60d 100644
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -31,18 +31,25 @@ pub struct PyModel {
+ 
+ /// FFI 境界から渡された `(変数番号, 係数)` の列 (Python の `Function.coeffs.items()`) を
+ /// `LinearExpr` (`BTreeMap` 形) に変換する。同じ番号の係数は合算し
+-/// (`x + x` と `2*x` が同じになる)、登録済み変数の範囲外の番号は `ValueError` にする。
++/// (`x + x` と `2*x` が同じになる)、合算の丸めの残りだけになったもの (誤差の見積もりの 2 倍以下か、
++/// 式の外で積もった誤差の余裕として大きいほうの 2^-45 倍以下。Python の `function._add_terms` と同じ) は 0 にする。登録済み変数の範囲外の番号は `ValueError` にする。
+ fn to_linear_expr(coeffs: Vec<(usize, f64)>, constant: f64, n_vars: usize) -> PyResult<LinearExpr> {
+-    let mut map: BTreeMap<usize, f64> = BTreeMap::new();
++    // 番号 -> (係数の和, 丸めの誤差の見積もり)
++    let mut map: BTreeMap<usize, (f64, f64)> = BTreeMap::new();
+     for (j, v) in coeffs {
+         if j >= n_vars {
+             return Err(PyValueError::new_err(format!(
+                 "variable index {j} out of range (model has {n_vars} variables)"
+             )));
+         }
+-        *map.entry(j).or_insert(0.0) += v;
++        map.entry(j)
++            .and_modify(|e| {
++                let (t, err) = (e.0 + v, e.1 + 0.5 * f64::EPSILON * (e.0.abs() + v.abs()));
++                *e = (if t.abs() <= (2.0 * err).max(128.0 * f64::EPSILON * e.0.abs().max(v.abs())) { 0.0 } else { t }, err);
++            })
++            .or_insert((v, 0.0));
+     }
+-    Ok(LinearExpr { coeffs: map, constant })
++    Ok(LinearExpr { coeffs: map.into_iter().map(|(j, (v, _))| (j, v)).collect(), constant })
+ }
+ 
+ #[pymethods]
+diff --git a/tests/test_model.py b/tests/test_model.py
+index 87e58af168..b04e661422 100644
+--- a/tests/test_model.py
++++ b/tests/test_model.py
+@@ -489,3 +489,73 @@ def test_quicksum_matches_sum():
+     M.set_objective(quicksum(xs), sense="maximize")
+     M.add_constraint(quicksum(w[i] * xs[i] for i in range(50)) <= 100)
+     assert M.solve(log=False).status == "optimal"
++
++
++def test_cancelled_coefficients_do_not_fix_variables():
++    """0.1x + 0.2x - 0.3x の丸めの残り (5.6e-17 x) が x を 0 に固定しない。"""
++    for vtype in (int, float):
++        for sense in ("<=", "=="):
++            m = Model()
++            x = m.add_variable(vtype, 0, 1)
++            y = m.add_variable(vtype, 0, 1)
++            m.set_objective(-1 * x - y)
++            e = 0.1 * x + 0.2 * x - 0.3 * x
++            m.add_constraint(e <= 0 if sense == "<=" else e == 0)
++            assert abs(m.solve().objective - (-2)) < 1e-6
++
++
++@pytest.mark.parametrize("terms, true", [
++    ([1e6, -1e6, 1e-7], 1e-7),
++    ([1e6, 1e-7, -1e6], 1e-7),
++    ([1e6, 1e-5, -1e6], 1e-5),
++    ([1e6, 0.1, -1e6, -0.1], 0.0),
++    ([1e3, 0.1, -1e3, -0.1], 0.0),
++    ([0.1] * 1000 + [-100], 0.0),
++    ([0.1] * 100000 + [-10000], 0.0),
++    ([0.1, 0.2, -0.3], 0.0),
++])
++def test_cancelled_coefficients_keep_genuine_ones(terms, true):
++    """打ち消しの残りは 0 になり、大きい項と打ち消し合った後に残る本物の小さい係数は消えない (quicksum・+=・-=・定数倍・両辺で同じ)。"""
++    m = Model()
++    x = m.add_variable(int, 0, 1)
++
++    def check(c, k=1.0):
++        assert c == 0.0 if true == 0.0 else abs(c - k * true) < 3e-3 * k * true
++
++    check(quicksum(t * x for t in terms).coeffs[0])
++    e, f = 0 * x, 0 * x
++    for t in terms:
++        e += t * x
++        f -= t * x
++    check(e.coeffs[0])
++    check(-f.coeffs[0])
++    # 途中までの式を定数倍・符号反転・移項しても見積もりが引き継がれる
++    head, tail = quicksum(t * x for t in terms[:-1]), terms[-1] * x
++    check((7 * head + 7 * tail).coeffs[0], 7.0)
++    check((-(-head) + tail).coeffs[0])
++    check((head / 3 - (-tail) / 3).coeffs[0], 1 / 3)
++    c = head <= -tail
++    check(c.coeffs.get(0, 0.0))
++
++
++def test_error_accumulated_outside_the_expression_is_dropped():
++    """利用者がループで足した数値を係数にしたとき (誤差は式から見えない) の残りも 0 になる。"""
++    m = Model()
++    x = m.add_variable(int, 0, 1)
++    for a in (0.1, 0.2, 0.3, 0.7, 1 / 3, 0.01, 1.1, 0.05, 0.15):
++        s = a
++        for n in range(2, 1001):
++            s += a
++            assert (s * x - a * n * x).coeffs[0] == 0.0
++
++
++def test_single_small_coefficients_are_kept():
++    m = Model()
++    x, y = m.add_variable(float, 0, 1), m.add_variable(float, 0, 1)
++    assert (1e-15 * x + 1e6 * y).coeffs == {0: 1e-15, 1: 1e6}
++    assert (1.0 * x - 0.999999 * x).coeffs[0] > 9e-7
++    f = x + y
++    f += f
++    assert f.coeffs == {0: 2.0, 1: 2.0}
++    f -= f
++    assert f.coeffs == {0: 0.0, 1: 0.0}
+-- 
+2.43.0
+
