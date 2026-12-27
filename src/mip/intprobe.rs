@@ -87,6 +87,15 @@ fn climb(p: &MipProblem, dom: &mut Domain, j: usize, lower: bool, probes: &mut u
     Some(bad + 1.0)
 }
 
+/// 試す順の点: |費用| × 動ける幅 (列が目的を動かせる量)。幅に限りがない列どうしは |費用| で比べる。同点は列の番号の順 (安定な並べ替え)
+fn score(cost: f64, width: f64) -> (f64, f64) {
+    (if cost == 0.0 { 0.0 } else { cost.abs() * width }, cost.abs())
+}
+
+fn cmp_score(a: (f64, f64), b: (f64, f64)) -> std::cmp::Ordering {
+    a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))
+}
+
 /// 締めの得 (外した非零の単位)。上限・下限のない幅は、動いた量 ÷ (動いた量 + 1) を割合とする
 fn gain(p: &MipProblem, j: usize, (l0, u0): (f64, f64), (l1, u1): (f64, f64)) -> f64 {
     let nnz = p.cols[j].len() as f64;
@@ -114,7 +123,7 @@ pub(crate) fn pre(prob: &mut MipProblem, verbose: bool) -> Option<usize> {
     if !dom.propagate(p) {
         return None;
     }
-    // (列, 下端からか)。目的に効く列は良い側だけ、|費用| の大きい順 (1 つ締まるごとの目的の動きの見積もり)
+    // (列, 下端からか)。目的に効く列は良い側だけ、|費用| × 動ける幅の大きい順 ([`score`])
     let mut cand: Vec<(usize, bool)> = Vec::new();
     for j in (0..p.n).filter(|&j| general(p, dom.lo[j], dom.up[j], j)) {
         if p.cost[j] != 0.0 {
@@ -124,7 +133,8 @@ pub(crate) fn pre(prob: &mut MipProblem, verbose: bool) -> Option<usize> {
         }
     }
     cand.retain(|&(j, l)| if l { dom.lo[j].abs() <= MAX_ABS } else { dom.up[j].abs() <= MAX_ABS });
-    cand.sort_by(|a, b| p.cost[b.0].abs().total_cmp(&p.cost[a.0].abs()));
+    let sc = |j: usize| score(p.cost[j], dom.up[j] - dom.lo[j]);
+    cand.sort_by(|a, b| cmp_score(sc(b.0), sc(a.0)));
     let ncol0 = cand.len();
     let limit = super::premarg::limit(p.nnz).filter(|_| !has('u'));
     let (base_lo, base_up) = (dom.lo.clone(), dom.up.clone());
@@ -222,12 +232,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 return;
             }
             let x = self.lp.col_values();
-            let cand: Vec<usize> = (0..p.n)
+            let mut cand: Vec<usize> = (0..p.n)
                 .filter(|&j| p.is_int[j] && self.dom.up[j] > self.dom.lo[j] && !(self.dom.lo[j] >= 0.0 && self.dom.up[j] <= 1.0) && (x[j] - x[j].round()).abs() > 1e-6 && x[j].abs() <= MAX_ABS)
                 .collect();
             if cand.is_empty() {
                 return;
             }
+            // 試す順: |費用| × 動ける幅 × 小数の度合い。費用のない列どうしは小数の度合い、残りの同点は列の番号の順
+            let key = |j: usize| {
+                let f = (x[j] - x[j].round()).abs();
+                (score(p.cost[j], self.dom.up[j] - self.dom.lo[j]).0 * f, f)
+            };
+            cand.sort_by(|&a, &b| cmp_score(key(b), key(a)));
             let snap = det.then(crate::ticks::snap);
             let (c0, before) = (clk(), self.intprobe.secs);
             let now0 = super::solver::rr2_now().unwrap_or(0.0);
@@ -304,5 +320,38 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 return;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn prob(rows: Vec<Vec<(usize, f64)>>, row_lo: Vec<f64>, row_up: Vec<f64>, up: Vec<f64>) -> MipProblem {
+        let n = up.len();
+        MipProblem::from_rows(vec![0.0; n], up, vec![1.0; n], 0.0, 1.0, vec![true; n], rows, row_lo, row_up)
+    }
+
+    /// 端から矛盾する幅 + 1 を、倍々と二分で過不足なく求める
+    #[test]
+    fn climb_finds_the_exact_step() {
+        // 2x >= 2k − 1 (実行可能なのは x >= k)。行だけなら伝播で締まるので、端の試しの答えを直に確かめる
+        for k in [0.0, 1.0, 2.0, 3.0, 5.0, 8.0, 13.0, 40.0] {
+            let p = prob(vec![vec![(0, 2.0)]], vec![2.0 * k - 1.0], vec![f64::INFINITY], vec![40.0]);
+            let mut dom = Domain::new(&p);
+            let mut probes = 0;
+            assert_eq!(climb(&p, &mut dom, 0, true, &mut probes), Some(k), "k {k}");
+            assert_eq!((dom.lo[0], dom.up[0]), (0.0, 40.0));
+        }
+        // 範囲の全部が矛盾する
+        let p = prob(vec![vec![(0, 2.0)]], vec![81.0], vec![f64::INFINITY], vec![40.0]);
+        assert_eq!(climb(&p, &mut Domain::new(&p), 0, true, &mut 0), None);
+    }
+
+    #[test]
+    fn score_orders_by_reach_then_cost() {
+        assert!(cmp_score(score(100.0, 40.0), score(51.0, 30.0)).is_gt());
+        assert!(cmp_score(score(2.0, f64::INFINITY), score(1.0, f64::INFINITY)).is_gt());
+        assert!(cmp_score(score(0.0, f64::INFINITY), score(1.0, 1.0)).is_lt());
     }
 }
