@@ -1,0 +1,22 @@
+0-3000 1T 誤り 0
+0-3000 4T 誤り 0
+scripts/mip_fuzz_vs_highs.py 300 CHECK=1: 
+scripts/mip_fuzz_vs_highs.py 300 CHECK=t:      35 Error, checked: Optimal;
+scripts/mip_fuzz_bigm.py 300 CHECK=1: 
+scripts/mip_fuzz_bigm.py 300 CHECK=t:     137 Error, checked: Optimal;
+scripts/lp_fuzz_wide.py 800 0 mip CHECK=1: 
+scripts/lp_fuzz_wide.py 800 0 mip CHECK=t:     358 Error, checked: Optimal;
+0.3.7 の 1T: bad 0 of 1 (HiGHS の確かめた点なし 0、当方の方が良い 1)
+bad 0 of 1 (HiGHS の確かめた点なし 0、当方の方が良い 0)
+seed 1190 ours time_limit -20189.547227205203 checked None highs [-20187.81686103542, -20187.81686103542]
+seed 1789 ours time_limit 91378.6575 checked None highs [91378.65749998593, 91378.65750000016]
+test result: ok. 680 passed; 0 failed; 22 ignored; 0 measured; 0 filtered out; finished in 40.80s
+test env_def_off_is_compared_by_value ... FAILED
+thread 'env_def_off_is_compared_by_value' (19126) panicked at tests/env_def_off.rs:48:5:
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+error: test failed, to rerun pass `--test env_def_off`
+4T: test result: ok. 321 passed; 0 failed; 3 ignored; 0 measured; 378 filtered out; finished in 20.01s
+CTEND
+/dev/vda        252G   66G  3.0G  96% /
+
+[exited with code 0]
