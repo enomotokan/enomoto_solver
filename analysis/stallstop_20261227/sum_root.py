@@ -4,7 +4,7 @@ R = {(r["p"], r["arm"]): r for r in map(json.loads, open("res_root.jsonl"))}
 base = lambda p: p.split("__")[0]
 # 最善の値 (内部の向き = 最小化。sense を掛けて直す)
 sense = {base(p): r["stop"]["sense"] for (p, a), r in R.items() if r.get("stop")}
-best = {}
+best = {}; SH = json.load(open("shift.json"))  # ログの値と利用者向けの値の、走ごとの定数のずれ (shift.py)
 def note(p, v):
     b = base(p)
     if v is not None and b in sense: v = v * sense[b]; best[b] = min(best.get(b, math.inf), v)
@@ -30,12 +30,12 @@ T, reasons, mism = [], {}, []
 for (p, a), r in R.items():
     if a == "D":
         k = r["stop"]["reason"] if r.get("stop") else "none"; reasons.setdefault(k, []).append(p); continue
-    if not r.get("stop"): continue
+    if not r.get("stop"): print("K にループの記録がない:", p, r["status"], "D:", R[p, "D"].get("stop") and R[p, "D"]["stop"]["reason"], len(r["log"])) if R[p, "D"].get("stop") else None; continue
     h, rd = parse(r); s = r["stop"]; d = R[p, "D"]
     dl = d.get("stop") and d["stop"]["reason"] in ("stall", "intobj_stall")
     if bool(h) != bool(dl) or h and abs(d["stop"]["obj1"] - h[2]) > 1e-7 * max(1, abs(h[2])): mism.append((p, h, d.get("stop") and (d["stop"]["reason"], d["stop"]["rounds"], d["stop"]["obj1"])))
     if not h: continue
-    b = best.get(base(p), math.inf); gap = b - s["obj0"]; d_obj = s["obj1"] - h[2]
+    b = best.get(base(p), math.inf) - s["sense"] * SH[p]["shift"]; gap = b - s["obj0"]; d_obj = s["obj1"] - h[2]
     if abs(d_obj) <= 1e-9 * max(1, abs(h[2])): d_obj = 0.0
     w = [rd[k] for k in range(max(0, h[0] - 4), h[0] + 1) if k in rd]; w0 = [rd[k] for k in range(max(0, h[0] - 9), h[0] - 4) if k in rd]
     nf = [x["nf"] for x in w if "nf" in x]
