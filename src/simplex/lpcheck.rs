@@ -527,6 +527,31 @@ mod tests {
         }
     }
 
+    /// LCG の線形の学習の割り算が、4e-13 ずれた右辺で 1.00000000000023 を 2 に切り上げ、解のある問題を実行不能としていた (`mip::linlearn` の `div_tol`)
+    #[test]
+    fn learned_rows_are_divided_with_a_margin() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_9035919", -32805.6025)], threads);
+        }
+    }
+
+    /// 列を消すとき境界の項を右辺へ移す引き算の丸めが、残った小さい係数の行で効き、最適解を切っていた
+    /// (`presolve::rowerr` の `chained_bound_row` は 9022950、`without_col` は 9048112)
+    #[test]
+    fn moved_bounds_keep_their_rounding_error() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_9022950", 3608.26375420472), ("wide_mip_9048112", -252499.14132316248)], threads);
+        }
+    }
+
+    /// 桁落ちした等式の行が 1 列だけになると誤差を忘れ、ずれた値で列を固定して最適解を切っていた (`presolve::rowerr::single`)
+    #[test]
+    fn cancelled_singleton_rows_do_not_fix_a_shifted_value() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_9030722", 941516.31146968), ("wide_mip_9040121", 303577.80375)], threads);
+        }
+    }
+
     fn check_mips(cases: &[(&str, f64)]) {
         check_mips_t(cases, 1);
     }
