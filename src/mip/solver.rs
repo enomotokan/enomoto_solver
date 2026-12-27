@@ -3027,8 +3027,6 @@ pub(super) struct Solver<'a, L: MipLp> {
     objub_hit: bool,
     objub_nobump: bool,
     objub_st: [u64; 8],
-    /// 試作 [`cutobs`]: [LP で打ち切り値に届いた子, 入れた観測, 入れた上がり幅の和, 入れる前の単位あたりの平均との比の対数の和, 比を取れた数, 比が 10 を超えた数]
-    cutobs_st: [f64; 6],
     /// 同じ試作: `pc.infeasible_leaves` に数えた葉のうち、`hy_obj_used` (広い) / `hy_obj_fail` (狭い) が立っていた葉の数
     hy_inf_obj_loose: u64,
     hy_inf_obj_strict: u64,
@@ -7155,15 +7153,6 @@ pub(crate) fn sb_prop_twin() -> bool {
     env_str!("ENOMOTO_MIP_SB_PROP_TWIN").is_some_and(|v| v != "0")
 }
 
-/// 試作 `ENOMOTO_MIP_CUTOBS=1` (既定は切、利用者の案、analysis/objub_20261226): ノードの最初の LP が打ち切り値に届いて止まった子の上がり幅を、
-/// 打ち切り値 − 親の LP の値として擬似費用の観測に入れる (今は打ち切りの回数だけで、よく効いた側が擬似費用の平均から抜ける)。
-/// 回数はそのまま数える。外側の求解だけ。強分枝の子には入れない。
-/// `=2`: 打ち切り値 − 親の値は本当の上がり幅の下限なので、単位あたりの値が今の見積もりより大きいときだけ入れる (小さい下限からは何も分からず、
-/// 入れるとよく効く側の平均を下げる)
-pub(crate) fn cutobs() -> bool {
-    env_str!("ENOMOTO_MIP_CUTOBS").is_some_and(|v| v != "0")
-}
-
 pub(crate) fn sb_prop_pskip() -> bool {
     env_str!("ENOMOTO_MIP_SB_PROP_PSKIP").is_some_and(|v| v != "0")
 }
@@ -7480,6 +7469,15 @@ impl StageEff {
         let share = e_s / (e_s + e_t);
         (t_s > share * (t_s + self.t_before), t_s, p_s)
     }
+}
+
+/// 試作 `ENOMOTO_MIP_HEURBUD` (既定は切、analysis/heurbudget_20261227): 1 スレッドで、根の解探しの 1 本の上限 ([`Solver::rootcap_left`]、手間) を、
+/// 掛かっていなかった解探しにも掛ける。`s`: サブ MIP を解くもの (RENS・RINS・根の被約費用・LP face・locks)、`l`: そのほか (丸めなど)。
+/// 既定では Feasibility Pump・ダイビング・局所探索にしか掛かっておらず、サブ MIP の時間の上限は `ENOMOTO_MIP_TICKS` の `u` の手間の期限
+/// に置き換わって効いていなかった
+pub(crate) fn heurbud(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_HEURBUD").map_or(String::new(), |v| v.to_string())).contains(c)
 }
 
 pub(crate) fn rootcap(c: char) -> bool {
@@ -11345,7 +11343,6 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         objub_hit: false,
         objub_nobump: false,
         objub_st: [0; 8],
-        cutobs_st: [0.0; 6],
         hy_inf_obj_loose: 0,
         hy_inf_obj_strict: 0,
         hy_inf_local: 0,
@@ -22016,8 +22013,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             let hb_t0 = crate::ticks::total_quiet();
                             let hb_out = super::heurbal::Outside::enter(super::heurbal::Kind::Heur, self.heurbal_left());
                             let hb = self.heurbal_left().map(crate::ticks::push_budget);
+                            let hbud = if self.rootcap_tk.is_some() && heurbud(if matches!($name, "RENS" | "RINS" | "RENS (LP before cuts)" | "root reduced cost" | "LP face" | "locks") { 's' } else { 'l' }) {
+                                self.rootcap_left().map(|l| crate::ticks::push_soft(l.max(tunable!("ENOMOTO_T_MIP_ROOTCAP_EACH_MIN", 1.0, f64)).min(1e6) * 1e9))
+                            } else {
+                                None
+                            };
                             let tk = super::tkscan::span($name);
                             let found = $e;
+                            if let Some(b) = hbud {
+                                if self.params.verbose && crate::ticks::over() {
+                                    eprintln!("MIP: root heuristic {}: stopped at its budget (HEURBUD)", $name);
+                                }
+                                crate::ticks::pop_soft(b);
+                            }
                             drop(tk);
                             // 診断 (道筋は変えない、analysis/heurbudget_20261227): 1 本の予算 (`rootcap_left`。掛けているかどうかに関わらず)・1 本の上限・手間・CPU 秒・秒
                             if let Some((l, each, k0, c0, w0)) = rh_bud {
@@ -25902,14 +25910,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 self.dbg_check_rows(&format!("node {} thread {} LP {st:?}", self.nodes, self.pool_tid));
                             }
                         }
-                        if let Some((j, up, v, po)) = node.branch {
+                        if let Some((j, up, _, _)) = node.branch {
                             self.pc.add_cutoff(j, up);
-                            if st == LpStatus::ObjectiveBound && !self.params.submip && cutobs() {
-                                self.cutobs_st[0] += 1.0;
-                                if resolves == 0 {
-                                    self.cutobs_add(j, up, v, po);
-                                }
-                            }
                         }
                         break None;
                     }
@@ -32498,19 +32500,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let u = b.last_used.max(f64::MIN_POSITIVE);
             if now - b.win_t >= f64::powi(2.0, b.r_le) * u {
                 // 待ちを戻すのは、前の測り直しからの窓で LCG の効率が木の効率以上だったときだけ (成果が少し増えただけでは戻さない)
+                // 試作 `z` (HEAD5 の案): LCG も木も成果 0 の窓なら倍々にしない (優劣がつかないので同じ手間を配る)
                 if b.r_lforced {
-                    b.r_le = if b.r_win_won(true) { 0 } else { b.r_le + 1 };
+                    b.r_le = if b.r_win_won(true) || (lcgbank_fix('z') && b.r_win_idle(true, lb)) { 0 } else { b.r_le + 1 };
                 }
                 b.r_lforced = true;
                 b.r_mark_l = [b.e_pl, b.e_tl, b.e_pt, b.e_tt];
+                b.r_mark_lb[0] = lb;
                 b.r_nl += 1;
                 force_l = Some(u);
             } else if b.spent - b.r_tspent >= f64::powi(2.0, b.r_te) * u {
                 if b.r_tforced {
-                    b.r_te = if b.r_win_won(false) { 0 } else { b.r_te + 1 };
+                    b.r_te = if b.r_win_won(false) || (lcgbank_fix('z') && b.r_win_idle(false, lb)) { 0 } else { b.r_te + 1 };
                 }
                 b.r_tforced = true;
                 b.r_mark_t = [b.e_pl, b.e_tl, b.e_pt, b.e_tt];
+                b.r_mark_lb[1] = lb;
                 b.r_tspent = b.spent;
                 b.r_nt += 1;
                 b.d_hold = now + u;
@@ -33123,33 +33128,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 試作 `LCGGAP` の `t`: これまでに解いた LP (根とノード) の双対退化の度合いの単純な平均 (まだなければ `None`)
     fn hy_deg_tree(&self) -> Option<f64> {
         (self.hy_deg_cnt > 0).then(|| self.hy_deg_sum / self.hy_deg_cnt as f64)
-    }
-
-    /// 試作 [`cutobs`]: 列 `j` を値 `v` から `up` の側へ分けた子の LP が打ち切り値に届いた。打ち切り値 − 親の LP の値 `po` を観測に入れる
-    fn cutobs_add(&mut self, j: usize, up: bool, v: f64, po: f64) {
-        let g = self.prune_limit() - po;
-        if !g.is_finite() || g <= 0.0 {
-            return;
-        }
-        let x = if up { v.ceil() } else { v.floor() };
-        let delta = self.hnfbr_obs_delta(j, up, x, v, (x - v).abs());
-        if delta <= 1e-9 {
-            return;
-        }
-        // 診断の数え: 入れる値が、その列・その向きの今の見積もり (観測の平均) の何倍か
-        let old = if up { self.pc.cost_up(j) } else { self.pc.cost_down(j) };
-        if g / delta <= old && env_str!("ENOMOTO_MIP_CUTOBS").is_some_and(|v| v == "2") {
-            return;
-        }
-        if old > 1e-9 {
-            let r = g / delta / old;
-            self.cutobs_st[3] += r.ln();
-            self.cutobs_st[4] += 1.0;
-            self.cutobs_st[5] += (r > 10.0) as u64 as f64;
-        }
-        self.pc.add_observation(j, up, delta, g);
-        self.cutobs_st[1] += 1.0;
-        self.cutobs_st[2] += g;
     }
 
     /// 試作 `LCGBANK` の c の数え分け: 実行不能で閉じた葉を数えたとき、このノードで目的・打ち切り値を使った推論が効いていたかを数える
@@ -50739,13 +50717,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: LEARN2: learned 2-literal 0-1 clauses {} ({} distinct, {} of them not implied by a single row or the probing pairs; ¬x ∨ ¬y {}, x ∨ y {}, mixed {}), conflict pool live {}", self.learned2.len(), d.len(), fresh, d.iter().filter(|&&(a, b)| a & 1 == 0 && b & 1 == 0).count(), d.iter().filter(|&&(a, b)| a & 1 == 1 && b & 1 == 1).count(), d.iter().filter(|&&(a, b)| (a ^ b) & 1 == 1).count(), self.lit_conflicts.len());
             }
             eprintln!("MIP: conflict analysis (HiGHS style): calls {}, conflicts {}, added {}, mean length {:.1}, max length {}, {:.2}s ({:.3} tick-s)", self.multi_stats[0], self.multi_stats[1], self.multi_stats[2], self.multi_stats[3] as f64 / self.multi_stats[1].max(1) as f64, self.conflict_max_len_multi(), self.multi_secs, self.multi_ticks * 1e-9);
-            if self.cutobs_st[0] > 0.0 {
-                let c = &self.cutobs_st;
-                eprintln!(
-                    "MIP: CUTOBS: children cut off by the LP bound {}, gains recorded {} (mean {:.6e}), ratio to the previous estimate: geometric mean {:.3} over {}, above 10 in {}, nodes {}",
-                    c[0], c[1], c[2] / c[1].max(1.0), (c[3] / c[4].max(1.0)).exp(), c[4], c[5], self.nodes
-                );
-            }
             if self.objub_side.is_some() {
                 let s = &self.objub_st;
                 eprintln!(
@@ -51172,7 +51143,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // (ran14x18-disj-8 の 4T で、同じ 3712 の解の 3712.00000004 と 3712.0000123 を比べて NotSolved を返した。analysis/closedgap_20261222)
         let raw_ret = x.as_ref().map_or(f64::INFINITY, |x| self.p.objective(x)).min(raw_pre);
         let sb_raw = self.shared.as_ref().map_or(f64::INFINITY, |s| s.best_raw());
-        let tol_w = rph_f_raise.map_or(0.0, |(_, _, (_, w))| w);
+        // `ENOMOTO_T_MIP_SHARED_W0` (既定 1、0 で前の形): 終わりの守り ([`shared_missed`]) の許容に、研磨の LP の許容の漏れの上界 W を使わない
+        // (広い係数の行では W が 2.9e6 にもなり、守りにならない。`ENOMOTO_T_MIP_RPH_KEEP` と同じ考え。analysis/midfuzz_20261225/wide_9000000_JJTM.md)
+        let tol_w = if tunable!("ENOMOTO_T_MIP_SHARED_W0", 1usize, usize) != 0 { 0.0 } else { rph_f_raise.map_or(0.0, |(_, _, (_, w))| w) };
         let missed = |sb: f64, z: f64| shared_missed(rawchk_on(), (sb, sb_raw), (z, raw_ret), warm_raise, tol_w);
         let (status, best_bound) = match (status, objective, self.shared.as_ref().map(|s| s.best())) {
             // `POLISH_FINAL` (`e` の形): 従は暫定解を研磨せずに共有の最良値に置くので、最良値は許容の中の違反の分だけ低く見えうる (W_mip の水準。
