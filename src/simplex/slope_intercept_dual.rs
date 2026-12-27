@@ -6504,7 +6504,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     for iter_idx in 0..max_iters {
         // 手間の単位 ([`crate::ticks`]): 1 反復 = 行の数 + 前の反復の BTRAN の非零 + 価格付けで触った数
         drop_watch.iter();
-        crate::ticks::add(crate::ticks::LP, (m + last_rho_nnz + last_price_entries) as u64);
+        crate::ticks::add(crate::ticks::LP, (if crate::ticks::sparse_true() { 0 } else { m } + last_rho_nnz + last_price_entries) as u64);
         crate::ticks::add(crate::ticks::LPIT, 1);
         if let Some(l) = &luclock_log {
             l.iters.set(iter_idx + 1);
