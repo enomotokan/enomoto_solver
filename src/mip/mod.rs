@@ -10409,6 +10409,10 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
         symkeep::stage(&format!("presolve call (depth {depth}{})", if restart_presolve_now() { ", restart" } else { "" }), p);
     }
     use crate::params::simplex::{PRESOLVE_ROUNDS, PROPAGATION_PASSES, ROWSINGLETON_COLSINGLETON_INNER_ROUNDS};
+    // 試作 `ENOMOTO_MIP_PRBORD` の `h` ([`prbord`]): 探りの数えは 1 回の前処理 (かけ直しを含む) の間だけ持つ
+    if depth == 0 && !submip && !PRESOLVE_IN_SUBMIP.with(|f| f.get()) {
+        prbord::reset_h();
+    }
     // 前処理の期限・止めの合図を過ぎていれば、前処理を (かけ直しも) 始めない。`None` は「変化なし」で、呼び手は今の問題をそのまま使う
     // (かけ直しは毎回核の前処理とプロービングを最初からやり直すので、期限の後に始めると長く越えていた。analysis/hybrid_20261202 35 節)
     if presolve_stop() {
