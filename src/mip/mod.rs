@@ -107,6 +107,7 @@ mod alns_cp;
 pub(crate) mod poolback;
 pub(crate) mod dyncount;
 pub(crate) mod dyncount_branch;
+pub(crate) mod rankdiag;
 pub(crate) mod rmb5;
 pub(crate) mod dyncount_cuts;
 pub(crate) mod dyncount_lp;
@@ -4825,15 +4826,21 @@ fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolve
             _ => p,
         };
         let z0 = best.as_ref().map(|(u, _)| *u);
+        let (clk, mut kept) = (objub::clock(), false);
         if let Some(y) = objub::improve(q, z0, params, work, left) {
             let gains = |z: f64, u: Option<f64>| u.is_none_or(|u| z < u - domain::FEASTOL * u.abs().max(1.0));
             if let Some((z, x)) = back(y.clone()).filter(|(z, _)| gains(*z, z0) && *z <= params.cutoff) {
                 solver::START_SOL.with(|s| *s.borrow_mut() = Some(y));
+                kept = true;
                 // 2 周目からは、前の周の解 (打ち切り値) より良くなったときだけ続ける。同じ値の解をまた見つけただけで続けると終わらない
                 // (decomp2 の目的の行の形では、最適解を見つけ直して 100 周していた)
                 let prev = Some(params.cutoff).filter(|u| u.is_finite() && objub::AGAIN.with(|f| f.get()));
                 better = gains(z, prev).then_some((z, x));
             }
+        }
+        // 解が良くならなかった解探しは、なかったことにする
+        if !kept {
+            objub::unuse(clk);
         }
     }
     // (`3` では手持ちの解を上でもう見た。2 周目からも、解が良くなったときだけ)
@@ -4854,14 +4861,15 @@ fn objub_again(p: &MipProblem, params: &MipParams, presolved: &Option<Presolved>
     }
     // 縮みの見積もり: かけ直すのと同じ、元の問題で測る。waihi では、前処理の後の問題からでは大 M の行をまとめ直せず、縮みが見えない
     // (元の問題からなら 84204 行 → 7455 行、前処理の後の問題からでは非零の 2% だけ)
-    let te = std::time::Instant::now();
+    let clk = objub::clock();
+    let (te, ke) = (std::time::Instant::now(), crate::ticks::total_with_wait());
     let est = match presolved {
         Some(Presolved::Reduced { prob, .. }) => Some(objub::estimate(prob, p.clone(), Some(u))),
         _ => Some(objub::estimate(p, p.clone(), Some(u))),
     };
     let te = te.elapsed().as_secs_f64();
     // `k`: これまでの手間 (前処理) と同じだけは後に続くと見て、減る分 (割合 f) がかけ直しの手間 (残る 1 − f) に見合うときだけ
-    let go = !objub::has('k') || est.is_some_and(|(f, ..)| objub::lap_pays(f, work));
+    let go = !objub::has('k') || est.is_some_and(|(f, ..)| objub::lap_pays(f, work, crate::ticks::total_with_wait() - ke));
     if params.verbose {
         eprintln!(
             "MIP: OBJUB: solution {u:.10e} after the presolve ({secs:.2}s); estimated reduction {} (estimate {te:.3}s); {}",
@@ -4873,8 +4881,12 @@ fn objub_again(p: &MipProblem, params: &MipParams, presolved: &Option<Presolved>
     if go && objub::has('p') {
         moved |= objub::tighten(&mut q, u, params.verbose);
         if !moved {
+            objub::unuse(clk);
             return None;
         }
+    }
+    if !go {
+        objub::unuse(clk);
     }
     go.then_some((q, u, x))
 }
@@ -5709,6 +5721,14 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         }
         r
     };
+    // 診断 `ENOMOTO_MIP_DEBUG_ESTLEAK`: 前処理の終わりに見積もりを空回しし、手間の時計だけ戻す。見積もりが状態を残さなければ、1 スレッドの道筋は空回しなしと同じ
+    if use_presolve && outer_first(&params) && !objub::AGAIN.with(|f| f.get()) && env_str!("ENOMOTO_MIP_DEBUG_ESTLEAK").is_some() {
+        let q = match &presolved {
+            Some(Presolved::Reduced { prob, .. }) => prob,
+            _ => p,
+        };
+        objub::estimate_dry(p, q, params.verbose);
+    }
     // 試作 `ENOMOTO_MIP_OBJUB` の `a`・`k` ([`objub`]): 知っている一番良い解の値を目的の列の境界に入れて、前処理からやり直す
     if objub::pre_on() && use_presolve && outer_first(&params) && (!objub::AGAIN.with(|f| f.get()) || (objub::has('3') && hnf_subst_map.is_empty())) && !UNB_CHECK.with(|f| f.get()) {
         if let Some((q, u, x)) = objub_problem(p, &params, &presolved, tpre_orig.as_ref(), hnf_subst_map.is_empty(), (t_pre.elapsed().as_secs_f64(), remaining(params).time_limit), crate::ticks::total() - tk_pre) {
@@ -9864,6 +9884,22 @@ fn forceq_negligible(a: f64, lo: f64, up: f64, tol: f64) -> bool {
     tunable!("ENOMOTO_T_FORCEQ_NEGLIGIBLE", 1usize, usize) != 0 && a.abs() * (up - lo) <= tol
 }
 
+/// [`tree2_forceq_rows`]・[`forceq_int_rows`] で、列の値が強制される値 (境界) からどれだけずれうるかを見る。行の活動と右辺の食い違い `gap` と、桁落ちした行の
+/// 誤差 `err` は、係数 `a` の列では `(gap + err) / |a|` の値のずれになる。一致は行の単位の 1e-9 で見るので、係数が小さいと境界が値を決めない: 係数 4.3e-5 の
+/// 連続列の下限 8.9999993 (行の誤差の分だけ緩めた境界で、行が決める値は 9) を強制された値として 2 項等式にし、最適解を切った (lp_fuzz_wide の
+/// 種 9078172、analysis/widecoef_20261224 の 48 節)。連続列は伝播の許容 1e-9、整数列は整数の丸めの余裕 1e-6 を越えるなら結ばない
+/// (元の行は残るので、作らないのは常に正しい)。`ENOMOTO_T_FORCEQ_SHIFT=0` で以前の動き (2026-12-27 から既定 1)
+fn forceq_shifted(a: f64, int: bool, gap: f64, err: f64) -> bool {
+    let e = gap + err;
+    e > 0.0 && e > if int { 1e-6 } else { 1e-9 } * a.abs() && tunable!("ENOMOTO_T_FORCEQ_SHIFT", 1usize, usize) != 0
+}
+
+/// 桁落ちした行の誤差 (表に入れなかった小さいものも)
+fn forceq_row_err(r: &[(usize, f64)]) -> f64 {
+    use crate::presolve::rowerr;
+    rowerr::logic(r).max(if rowerr::small_any() { rowerr::small(r) } else { 0.0 })
+}
+
 /// 試作 `ENOMOTO_MIP_TREE2_FORCEQ` (既定では使わない、analysis/tree_close2_20261104.md): 等式行 `Σ_{k≠y} a_k x_k + a_y y = b` で、
 /// `y` が 0-1 列 1 本、残りの列の活動の範囲 `[L, U]` について `y = 0` と `y = 1` の右辺 (`b` と `b - a_y`) が `L` と `U` の
 /// 一方ずつに一致するもの (強制行が `y` の値ごとに決まる) から、残りの列ごとに `x_k = v0_k + (v1_k - v0_k) y` の 2 項等式を作る
@@ -9933,8 +9969,10 @@ fn tree2_forceq_rows(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64],
         } else {
             continue;
         };
+        let gap = if low_at_0 { (r0 - lo).abs().max((r1 - hi).abs()) } else { (r0 - hi).abs().max((r1 - lo).abs()) };
+        let err = forceq_row_err(r);
         for &(j, a) in r {
-            if j == yj || a == 0.0 || forceq_negligible(a, col_lo[j], col_up[j], tol) || !seen.insert((j, yj)) {
+            if j == yj || a == 0.0 || forceq_negligible(a, col_lo[j], col_up[j], tol) || forceq_shifted(a, false, gap, err) || !seen.insert((j, yj)) {
                 continue;
             }
             // 行の活動が下側 (L) に強制されるとき x_j は a > 0 なら下限、a < 0 なら上限
@@ -9995,7 +10033,7 @@ fn forceq_int_rows(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], c
         if crate::presolve::rowerr::logic(r) > tol {
             continue;
         }
-        let mut pick: Option<(usize, bool)> = None;
+        let mut pick: Option<(usize, bool, f64)> = None;
         for &(yj, ay) in r {
             if ay == 0.0 || !is_int[yj] || col_lo[yj] != 0.0 || col_up[yj] != 1.0 {
                 continue;
@@ -10004,17 +10042,18 @@ fn forceq_int_rows(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], c
             let (l, h) = (lo - ay.min(0.0), hi - ay.max(0.0));
             let (r0, r1) = (b, b - ay);
             if (r0 - l).abs() <= tol && (r1 - h).abs() <= tol {
-                pick = Some((yj, true));
+                pick = Some((yj, true, (r0 - l).abs().max((r1 - h).abs())));
             } else if (r0 - h).abs() <= tol && (r1 - l).abs() <= tol {
-                pick = Some((yj, false));
+                pick = Some((yj, false, (r0 - h).abs().max((r1 - l).abs())));
             }
             if pick.is_some() {
                 break;
             }
         }
-        let Some((yj, low_at_0)) = pick else { continue };
+        let Some((yj, low_at_0, gap)) = pick else { continue };
+        let err = forceq_row_err(r);
         for &(j, a) in r {
-            if j == yj || a == 0.0 || forceq_negligible(a, col_lo[j], col_up[j], tol) || !seen.insert((j, yj)) {
+            if j == yj || a == 0.0 || forceq_negligible(a, col_lo[j], col_up[j], tol) || forceq_shifted(a, is_int[j], gap, err) || !seen.insert((j, yj)) {
                 continue;
             }
             seen.insert((yj, j));
@@ -10328,6 +10367,54 @@ thread_local! {
     static LIGHT_PROBE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// 縮みの見積もり ([`objub`]) の間に、前処理のスレッドごとの記憶を退避し、終わり (早い戻りを含む) に元へ戻す。見積もりは一時の写しにかける
+/// 前処理なので、結果のほかは何も残してはいけない (GGo5 の報告 2026-12-27: 列挙の記憶 [`ENUM_MEMO`] が書き換わり、「not used」で終わっても後の
+/// 前処理の道筋が変わっていた)。[`PRESOLVE_INFEAS`] は正しさにも効く: 写しの「U より良い解はない」が残ると、本体の「実行不能」の確かめ直しの
+/// 判定 ([`unproved_infeasible`]) が変わる。見積もりは記憶を今の中身のまま読む。手間の時計は戻さない (使った手間は数える)
+pub(super) struct EstimateGuard {
+    memo: crate::fixhash::HashSet<u64>,
+    infeas: u8,
+    dom: Option<PremargDom>,
+    probe: (usize, (usize, usize, usize), Vec<(usize, usize, bool)>, f64, bool),
+    prb_last: Option<prelcg::PrbLast>,
+    hnf: bool,
+    lifted: Vec<(Vec<(usize, f64)>, f64)>,
+    _pm: premarg::Pause,
+    _rowerr: crate::presolve::rowerr::Carried,
+}
+
+impl EstimateGuard {
+    pub(super) fn new() -> Self {
+        EstimateGuard {
+            memo: ENUM_MEMO.with(|m| m.borrow().clone()),
+            infeas: PRESOLVE_INFEAS.with(|f| f.get()),
+            dom: PREMARG_DOM.with(|c| c.borrow().clone()),
+            probe: (PROBE_FIXED.with(|f| f.get()), PROBE_GAIN.with(|g| g.get()), PROBE_EQUIV.with(|e| e.borrow().clone()), ENUM_LAST_GAIN_PW.with(|c| c.get()), PRBEXT_P_DONE.with(|c| c.get())),
+            prb_last: prelcg::prb_last_swap(None),
+            hnf: HNF_PENDING.with(|f| f.get()),
+            lifted: liftspp::take_raw(),
+            _pm: premarg::pause(),
+            _rowerr: crate::presolve::rowerr::Carried::enter(crate::presolve::rowerr::snapshot()),
+        }
+    }
+}
+
+impl Drop for EstimateGuard {
+    fn drop(&mut self) {
+        ENUM_MEMO.with(|m| *m.borrow_mut() = std::mem::take(&mut self.memo));
+        PRESOLVE_INFEAS.with(|f| f.set(self.infeas));
+        PREMARG_DOM.with(|c| *c.borrow_mut() = self.dom.take());
+        PROBE_FIXED.with(|f| f.set(self.probe.0));
+        PROBE_GAIN.with(|g| g.set(self.probe.1));
+        PROBE_EQUIV.with(|e| *e.borrow_mut() = std::mem::take(&mut self.probe.2));
+        ENUM_LAST_GAIN_PW.with(|c| c.set(self.probe.3));
+        PRBEXT_P_DONE.with(|c| c.set(self.probe.4));
+        prelcg::prb_last_swap(self.prb_last.take());
+        HNF_PENDING.with(|f| f.set(self.hnf));
+        liftspp::RAW.with(|s| *s.borrow_mut() = std::mem::take(&mut self.lifted));
+    }
+}
+
 /// [`objub::estimate`] 用: 軽い前処理 (プロービング・LP・解探しなし) を 1 回かけた問題 (何も減らなければ `q` のまま)。列の番号は変わらない。
 /// 実行不能なら `None`。手間は、前処理の巡の上限 × 非零で数える
 fn light_presolve(q: MipProblem) -> Option<MipProblem> {
@@ -10353,6 +10440,10 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
         symkeep::stage(&format!("presolve call (depth {depth}{})", if restart_presolve_now() { ", restart" } else { "" }), p);
     }
     use crate::params::simplex::{PRESOLVE_ROUNDS, PROPAGATION_PASSES, ROWSINGLETON_COLSINGLETON_INNER_ROUNDS};
+    // 試作 `ENOMOTO_MIP_PRBORD` の `h` ([`prbord`]): 探りの数えは 1 回の前処理 (かけ直しを含む) の間だけ持つ
+    if depth == 0 && !submip && !PRESOLVE_IN_SUBMIP.with(|f| f.get()) {
+        prbord::reset_h();
+    }
     // 前処理の期限・止めの合図を過ぎていれば、前処理を (かけ直しも) 始めない。`None` は「変化なし」で、呼び手は今の問題をそのまま使う
     // (かけ直しは毎回核の前処理とプロービングを最初からやり直すので、期限の後に始めると長く越えていた。analysis/hybrid_20261202 35 節)
     if presolve_stop() {
@@ -10608,10 +10699,11 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     // 代入消去で目的関数に生じた定数を offset に入れる (後処理は縮約後の点について
     // アフィンなので、任意の 1 点で元の目的値との差を測ればよい)。定数が抜けていると
     // 相対ギャップによる終了判定や目的値の刻みによる打ち切りが誤ったスケールで働く。
+    // 測る点は実行可能とは限らないので、値を境界へ丸めない後処理 (`apply_affine`) で戻す
     let x_red: Vec<f64> = (0..n).map(|j| 0.0f64.clamp(pre.lb[j].min(pre.ub[j]), pre.ub[j].max(pre.lb[j]))).collect();
     let mut x_orig = x_red.clone();
     for step in pre.postsolve_log.iter().rev() {
-        step.apply(&mut x_orig);
+        step.apply_affine(&mut x_orig);
     }
     let x_orig = crate::presolve::scaling::unscale_x(&pre.scaling, &x_orig);
     let shift = p.objective(&x_orig) - (pre.c.iter().zip(&x_red).map(|(c, x)| c * x).sum::<f64>() + p.offset);
@@ -10735,7 +10827,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     // プロービングと分け合う。立てた後にかけ直しの前処理がここを通ったら、縮んだ問題に乗り換えさせる ([`prechain::refresh`])
     // サブ MIP の前処理では呼ばない (根の後も連鎖が生きている `r`・`R` で、主のスレッドで解くサブ MIP の前処理がサブ MIP の問題を
     // 渡して連鎖を乗り換えさせていた。analysis/restchain_20261111.md)
-    if !submip && prechain::on() && !PRESOLVE_IN_SUBMIP.with(|f| f.get()) {
+    if !submip && prechain::on() && !PRESOLVE_IN_SUBMIP.with(|f| f.get()) && !LIGHT_PROBE.with(|f| f.get()) {
         if prechain::start(&prob).is_none() {
             prechain::refresh(&prob);
         }

@@ -1638,6 +1638,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) sb_degen_stats: [u64; 2],
     /// `ENOMOTO_MIP_DEGEN_BRANCH` ([`degen_branch_on`]): 分枝を選んだノードの LP の双対退化の度合い d の (和, 回数)
     pub(super) degen_hist: (f64, u64),
+    /// 診断 `ENOMOTO_MIP_RANKDIAG` ([`super::rankdiag`]): 予測の順と強分枝の成果の順の合い具合
+    pub(super) rankdiag: super::rankdiag::RankDiag,
     /// 数え `ENOMOTO_MIP_DYNCOUNT` ([`super::dyncount_branch`]): 衝突の重みの窓の影、被約費用の行の割合を半分・2 倍にした行
     pub(super) dcb_ramp: Option<Box<super::dyncount_branch::RampShadow>>,
     #[allow(clippy::type_complexity)]
@@ -10545,6 +10547,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         sb_lps: 0,
         sb_degen_stats: [0; 2],
         degen_hist: (0.0, 0),
+        rankdiag: Default::default(),
         feat: [0; 5],
         lcgp_next: 0.0,
         lcgp_last: [0; 40],
@@ -32422,7 +32425,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `k` (既定に含めない、analysis/diveint_20261226、HEAD5 の依頼): 1 回の LCG に配る秒を、前の 1 回の秒 × max(2, 直前の窓の
         // LCG の効率 / 木の効率) までにする。直前の 1 回で何も進めなかったら前の倍まで。木が進まず LCG だけ進んだなら抑えない
         // (neos5 1T 種 4: 0.01 秒の 1 回の小さな成果で取り分が 0.91 に跳ね、貯え 77.22 秒を一度に渡して木が 75 秒止まった)
-        let secs = if lcgbank_fix('k') && b.first_used.is_some() { secs.min(b.last_used * b.k_ratio.max(2.0)) } else { secs };
+        // 試作 `h` (`k` と併せる、HEAD5 の依頼): 抑えるのは、最初の 1 回の秒 + 当たった回の秒の累計 (`t` の上限) を超える分だけ
+        // (k の 1 段目で、大きな 1 回で当たる回が遅れた: noswot_p2 は当たりが 1.8 秒 → 18.3 秒、timtab1_p2 は 5.67 秒の当たりが消えた)
+        let secs = match b.first_used {
+            Some(u1) if lcgbank_fix('k') => {
+                let cap = b.last_used * b.k_ratio.max(2.0);
+                secs.min(if lcgbank_fix('h') { cap.max(u1 + b.hit_secs) } else { cap })
+            }
+            _ => secs,
+        };
         if secs <= 0.0 {
             return false;
         }
@@ -34063,6 +34074,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 子の RP を掛ける定義域の写し (と写したときのノードの定義域の積みの長さ)。本物の定義域で締めて戻すと、何も置かなくても
         // 戻しの副作用 (`low_water`・変更の印・待ち行列・活動量の差し引き) で経路が変わるので、写しの上で掛ける。ノードの定義域が伸びたら写し直す
         let mut sbproto_cl: Option<(super::domain::Domain, usize)> = None;
+        // 診断 `ENOMOTO_MIP_RANKDIAG`: 強分枝の前の予測を控える
+        let rankdiag = super::rankdiag::on() && !self.params.submip;
+        if rankdiag {
+            let pred: Vec<(usize, [f64; 3])> = cands.iter().map(|&(j, v, _)| (j, self.pc.rank_preds(j, self.bfr(j, v)))).collect();
+            self.rankdiag.begin(pred.into_iter());
+        }
         while ci < cands.len() {
             let (j, v, pscore) = cands[ci];
             ci += 1;
@@ -34904,6 +34921,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if dcq_x {
                     super::dyncount::add(super::dyncount::SBQ_X_CUT, cut[0] as u64 + cut[1] as u64);
                 }
+            }
+            if rankdiag {
+                self.rankdiag.push(j, gains, cut);
             }
             match (cut[0], cut[1]) {
                 (true, true) => return BranchAction::Prune,
@@ -43627,6 +43647,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         }
         let z = self.objub_z();
+        let clk = super::objub::clock();
         let (t0, k0, m0) = (std::time::Instant::now(), crate::ticks::total(), if self.params.verbose { rss_bytes() } else { None });
         let Some(((f, cols, rows), orig)) = Some(z).filter(|z| z.is_finite()).and_then(|z| super::objub::new_shrink(self.p, &self.dom.global_lo, &self.dom.global_up, z, || rr2_now().unwrap_or(0.0))) else { return false };
         if self.params.verbose {
@@ -43649,6 +43670,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 super::objub::ask_again();
                 return true;
             }
+        }
+        if !go {
+            super::objub::unuse(clk);
         }
         go
     }
@@ -50653,6 +50677,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if degen_branch_on() && !self.params.submip {
                 eprintln!("MIP: DEGEN_BRANCH (tid {}): node LPs measured {}, mean dual degeneracy {:.4}, weight {:.3e}", self.pool_tid, self.degen_hist.1, self.degen_hist.0 / self.degen_hist.1.max(1) as f64, self.pc.degen_w);
+            }
+            if super::rankdiag::on() && !self.params.submip {
+                let r = self.degen_hist.0 / self.degen_hist.1.max(1) as f64;
+                eprintln!("{}", self.rankdiag.clone().line(self.pool_tid as usize, self.params.restarts as usize, r));
             }
             if env_str!("ENOMOTO_MIP_RELPS").is_some() || env_str!("ENOMOTO_MIP_RELPS_DIAG").is_some() {
                 eprintln!(

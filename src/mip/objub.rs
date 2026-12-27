@@ -81,6 +81,8 @@ thread_local! {
 thread_local! {
     /// `3`: 求解の始めの手間 ([`begin`])
     static TK0: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+    /// 採らなかった見積もり・解探しの手間の合計 (ns、手間の時計から引いた分。[`unuse`])
+    static UNUSED: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
 }
 
 thread_local! {
@@ -126,18 +128,35 @@ pub(crate) fn take_again() -> bool {
 /// `3`: 一番外の求解の始め (`f` の解探しの前) の手間を記す
 pub(crate) fn begin() {
     TK0.with(|c| c.set(crate::ticks::total()));
+    UNUSED.with(|c| c.set(0.0));
+}
+
+/// 採らなかった見積もり・解探しの始めの手間の時計
+pub(crate) struct Clock(crate::ticks::Snap, f64);
+
+pub(crate) fn clock() -> Clock {
+    Clock(crate::ticks::snap(), crate::ticks::total())
+}
+
+/// 見積もり・解探しの結果を採らなかった: 手間の時計を `c` の時点に戻し、使った手間は `OBJUB` の勘定 ([`UNUSED`]) にだけ足す。時計に残すと、手間で決まる
+/// 後の段の予算が動き、何も働かない回でも道筋が変わる (HEAD5 の指示 2026-12-27)。実時間の期限は実時間で見るので、超えることはない
+pub(crate) fn unuse(c: Clock) {
+    let used = crate::ticks::total() - c.1;
+    crate::ticks::restore(&c.0);
+    UNUSED.with(|u| u.set(u.get() + used));
 }
 
 /// 前処理をもう 1 周かけ直すのが見合うか。縮みは `f`、直前の 1 周の手間は `work` (ns)。後に続く手間を今までと同じ w と見て、減る分 f w が、次の周の手間
 /// (縮んだ問題なので `work` × (1 − f)) 以上のとき。`3` では w を求解の始めからの手間の全部にする (2 周目からは 1 周が軽いので、直前の周だけを w と見ると、
 /// 縮みが半分ないと止まる: waihi の `f` の後は縮み 0.29〜0.34 で止まり、自由な列が 8 千まで減るところを 1.3〜1.5 万のまま解いていた)。
-/// `3` がなければ 1 周目だけなので w = `work`
-pub(crate) fn lap_pays(f: f64, work: f64) -> bool {
+/// 次の周の終わりにも見積もりが要るので、見積もりの手間 `est` (ns) も周の手間に数える (数えないと、前処理が数秒で見積もりが 6〜11 秒の piperout で
+/// 何周もしていた)。`3` がなければ 1 周目だけで、次の見積もりはないので w = `work`
+pub(crate) fn lap_pays(f: f64, work: f64, est: f64) -> bool {
     if !has('3') {
         return f >= 1.0 - f;
     }
-    let w = (crate::ticks::total() - TK0.with(|c| c.get())).max(work);
-    f > 0.0 && f * w >= (1.0 - f) * work
+    let w = (crate::ticks::total() - TK0.with(|c| c.get()) + UNUSED.with(|c| c.get())).max(work);
+    f > 0.0 && f * w >= (1.0 - f) * (work + est)
 }
 
 /// 一番外の求解の始めに呼ぶ
@@ -211,6 +230,7 @@ pub(crate) fn any_objective() -> bool {
 /// (打ち切り値を連続列の境界に言い直しただけのものは LP に入ると害がある: objprop_20261124 の mas76)。`z` を与えた解は残る。
 /// 目的の行を足せなければ `None`、`z` 以下の点がないと示せれば `Some(None)`
 pub(crate) fn bounds(p: &MipProblem, z: f64, verbose: bool) -> Option<Option<(Vec<f64>, Vec<f64>)>> {
+    let _keep = super::EstimateGuard::new();
     let mut q = p.clone();
     // (1 列の境界は、呼び出し側がもう入れていることがある)
     if !put(&mut q, z) && sole(p).is_none() {
@@ -449,7 +469,9 @@ pub(crate) fn estimate(p: &MipProblem, q: MipProblem, z: Option<f64>) -> (f64, u
 }
 
 /// [`estimate`] に、新しく決まる整数列 ÷ 今の問題の自由な整数列を足したもの。`probe` が偽なら `p` のプロービング ([`bounds`]) をしない
+/// 前処理の記憶は残さない ([`super::EstimateGuard`])
 fn estimate_int(p: &MipProblem, mut q: MipProblem, z: Option<f64>, probe: bool) -> (f64, usize, usize, f64) {
+    let _keep = super::EstimateGuard::new();
     // 今の境界で残る非零・行・列の数 (決まった列と、いつも成り立つ行を除く)
     let live = |q: &MipProblem| {
         let mut d = super::domain::Domain::new(q);
@@ -502,6 +524,17 @@ fn estimate_int(p: &MipProblem, mut q: MipProblem, z: Option<f64>, probe: bool) 
         None => q,
     };
     share(live(&q).unwrap_or((0, 0, 0, 0)))
+}
+
+/// 診断 `ENOMOTO_MIP_DEBUG_ESTLEAK`: 元の問題 `p` と前処理の後の問題 `q` で見積もりを空回しし、手間の時計を元へ戻す
+pub(crate) fn estimate_dry(p: &MipProblem, q: &MipProblem, verbose: bool) {
+    let t0 = std::time::Instant::now();
+    let clock = crate::ticks::snap();
+    let (a, b) = (estimate(q, p.clone(), None), estimate(q, q.clone(), None));
+    crate::ticks::restore(&clock);
+    if verbose {
+        eprintln!("MIP: ESTLEAK: dry estimates {:.4} and {:.4} ({:.3}s)", a.0, b.0, t0.elapsed().as_secs_f64());
+    }
 }
 
 #[cfg(test)]

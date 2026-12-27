@@ -112,7 +112,7 @@ pub fn extract_bounds(n: usize, g: &FaerCsr, h: &[f64]) -> (Vec<f64>, Vec<f64>, 
         if cols.len() == 1 {
             let (j, v) = (cols[0], gr.values_of_row(i)[0]);
             // v * x_j <= h_i を x_j の境界値に直したもの
-            let bound = int_inward(ints.as_deref(), j, h[i] / v, v > 0.0, h[i], v, 0.0, || 0.0);
+            let bound = int_inward(ints.as_deref(), j, h[i] / v, v > 0.0, h[i], v, super::rowerr::single(j, v), || 0.0);
             if v > 0.0 {
                 if bound < ub[j] {
                     ub[j] = bound;
@@ -138,7 +138,7 @@ pub fn extract_bounds_only(n: usize, g: &FaerCsr, h: &[f64]) -> (Vec<f64>, Vec<f
         let cols = gr.col_indices_of_row_raw(i);
         if cols.len() == 1 {
             let (j, v) = (cols[0], gr.values_of_row(i)[0]);
-            let bound = int_inward(ints.as_deref(), j, h[i] / v, v > 0.0, h[i], v, 0.0, || 0.0);
+            let bound = int_inward(ints.as_deref(), j, h[i] / v, v > 0.0, h[i], v, super::rowerr::single(j, v), || 0.0);
             if v > 0.0 {
                 if bound < ub[j] {
                     ub[j] = bound;
