@@ -98,3 +98,5 @@ widden では 5298 → 3854 列は代入だけで得られ、その後の探り�
 - check_default (`check_default.out`・`check_default_pge.out`): 既定・pge とも 6 問一致。
 - fuzz (`fuzz.py`、結果 `fuzz_t1.out`・`fuzz_t4.out`): プロービングでしか見えない同値の輪を必ず含む `scripts/mip_fuzz_equivprobe.py` を足した。早く戻る道を必ず通す設定で
   1T 4000 問 (pge が 1530 回働いた)・4T 1000 問 (366 回)、いつもの一式 1T 200 問・4T 80 問ずつ、誤答 0。
+- 差分 `default_on.patch` は `RMB5` の `t` を外した後の先端の上で作り、その上で check_default (6 問一致)・cargo test (1T 710・4T の mip:: 334 合格) を通した。
+  時間の計測と fuzz は、`t` を外す前の版のもの。
