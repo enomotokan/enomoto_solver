@@ -293,7 +293,7 @@ pub(crate) fn taint_ana_noshare() -> bool {
 /// [大域の節とした, 局所の節とした (そこで tainted になった), 局所の節とした (もう tainted だった)]
 pub(crate) static NEG_COUNT: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 
-/// `ENOMOTO_T_LCG_LEAF_OPEN` (既定 1、0 で前の形): 打ち切り値を締めなかった解の葉を、良い解がない葉とみなさない。
+/// `ENOMOTO_T_LCG_LEAF_OPEN` (既定 1、0 で前の形): 打ち切り値に届かない点・受け取られなかった解の葉を、良い解がない葉とみなさない。
 /// 葉の LP の最適点が行の絶対値の確かめに通らないと、始めの連続列の値のままの (最適でない) 点が解として返ることがあり、その目的値が
 /// 打ち切り値以上でも、同じ整数の組にもっと良い点が残る。前はこれを数えずに [`End::Closed`] を返し、最適な組を捨てていた
 /// (analysis/widecoef_20261224 の 42 節)
@@ -732,6 +732,10 @@ pub trait Host {
     fn limit(&self) -> f64;
     /// 見つけた解を渡す (暫定解にするかは呼び出し側が決める)
     fn on_solution(&mut self, x: &[f64]);
+    /// 直前の [`Self::on_solution`] の解を受け取らずに捨てたか (その葉にはまだ良い解が残りうる)。後で受け取る形なら偽
+    fn dropped(&self) -> bool {
+        false
+    }
     /// 連続列のある葉 (整数列が全部決まった定義域) の確かめ
     fn leaf(&mut self, d: &Domain) -> Leaf;
     /// 試作 `LCGFJ`: 0-1 列が全部決まった定義域 `d` (0-1 でない整数列・連続列は残る) で、残りの列を局所探索で探す (秒の上限 `cap`)。
@@ -4282,6 +4286,7 @@ impl Engine {
                     }
                 };
                 let leaf_sol = x.is_some();
+                let mut poor = false;
                 if let Some(x) = x {
                     out.solutions += 1;
                     self.primal_frac = 1.0;
@@ -4299,6 +4304,7 @@ impl Engine {
                     if host.limit().min(cutoff) < u {
                         continue;
                     }
+                    poor = has_cont && u.is_finite() && prm.obj.iter().map(|&(j, c)| c * x[j]).sum::<f64>() >= u;
                     // `ENOMOTO_MIP_TAINTSOL` ([`taint_sol`]、既定は入): 連続列がなく点が全部決まった葉で、目的値が上限 `u` 以上なら良い解がない葉
                     if taint_sol() && !has_cont && u.is_finite() && prm.obj.iter().map(|&(j, c)| c * x[j]).sum::<f64>() >= u {
                         bounded_leaf = true;
@@ -4308,12 +4314,12 @@ impl Engine {
                         eprintln!("MIP: TAINTDIAG solution leaf without tightening: obj {:.10e} u {:.10e} limit {:.10e} cutoff {:.10e} root {} assum {} has_cont {}", p.objective(&x), u, host.limit(), cutoff, self.root, assum.len(), has_cont);
                     }
                 }
-                // 解は出たが打ち切りが締まらず、良い解がないとも示せていない葉 (受け取る側が捨てた解、連続列の値が最適でない点) は
+                // 返された点が打ち切り値以上なのに良い解がないとは示されていない葉 (連続列の値が最適でない点) と、受け取る側が断った解の葉は、
                 // 確かめられない葉と同じ: この先は閉じない (lp_fuzz_wide の種 5000968、[`leaf_open`])
-                if leaf_sol && !bounded_leaf && leaf_open() {
+                if leaf_sol && !bounded_leaf && (poor || host.dropped()) && leaf_open() {
                     out.unknown_leaves += 1;
                     if env_str!("ENOMOTO_DEBUG_FEASABS").is_some() {
-                        eprintln!("FEASABS: LCG leaf solution did not tighten the cutoff: left open");
+                        eprintln!("FEASABS: LCG leaf left open: poor point {poor} dropped {}", host.dropped());
                     }
                 }
                 // 打ち切りが締まらない・確かめられない葉: 最後の決定を外して反対へ (ノードの中だけの節として決定の否定を学ぶ)

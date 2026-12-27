@@ -1137,6 +1137,8 @@ struct LcgHost<'s, 'a, L: MipLp> {
     s: &'s mut Solver<'a, L>,
     /// 連続列の値の初め (葉の LP の始点)
     x0: Vec<f64>,
+    /// 直前の解を [`Solver::try_incumbent`] が断った
+    dropped: bool,
 }
 
 impl<L: MipLp> super::lcg::Host for LcgHost<'_, '_, L> {
@@ -1153,8 +1155,11 @@ impl<L: MipLp> super::lcg::Host for LcgHost<'_, '_, L> {
         if lab.is_empty() {
             INCSRC_TAG.with(|t| t.set("LCG"));
         }
-        let _ = self.s.try_incumbent(x.to_vec());
+        self.dropped = !self.s.try_incumbent(x.to_vec());
         INCSRC_TAG.with(|t| t.set(lab));
+    }
+    fn dropped(&self) -> bool {
+        self.dropped
     }
     /// 整数列を固めた LP で連続列を決める ([`Solver::resolve_continuous`])。実行可能になれば解、そうでなければ確かめられない。
     /// `ENOMOTO_MIP_LCGF` (既定で入、[`lcgf_on`]) なら、まず葉の LP を解き、実行不能なら Farkas の射線から、打ち切り値以上なら双対値から証明の行を作って
@@ -1308,7 +1313,10 @@ impl<L: MipLp> super::lcg::Host for CoreHost<'_, '_, L> {
             return;
         }
         let n = self.n0.min(x.len());
-        let _ = self.h.s.try_incumbent(x[..n].to_vec());
+        self.h.dropped = !self.h.s.try_incumbent(x[..n].to_vec());
+    }
+    fn dropped(&self) -> bool {
+        self.h.dropped
     }
     fn leaf(&mut self, d: &super::domain::Domain) -> super::lcg::Leaf {
         match self.h.leaf(d) {
@@ -14952,7 +14960,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let dl = Instant::now() + Duration::from_secs_f64(secs.clamp(0.0, 1e9));
         let deadline = Some(self.deadline.map_or(dl, |d| d.min(dl)));
         let (under, out) = {
-            let mut h = LcgHost { s: self, x0: phase.clone() };
+            let mut h = LcgHost { s: self, x0: phase.clone(), dropped: false };
             eng.solve_under(p, logic.as_mut(), &super::lcg::Params { budget_ticks, deadline, max_len, obj: &obj, phase: Vec::new(), stop: None, max_restarts }, &mut h, assum)
         };
         // 診断 `ENOMOTO_MIP_LCGWASTE`: 学んだ節の履歴
@@ -15783,7 +15791,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let x0 = self.lcg_phase();
         let n0 = r.n0();
         let out = {
-            let mut h = CoreHost { h: LcgHost { s: self, x0 }, n0 };
+            let mut h = CoreHost { h: LcgHost { s: self, x0, dropped: false }, n0 };
             r.pull(&mut h, deadline, max_len, &obj)
         };
         let b = r.bound();
@@ -38005,7 +38013,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let deadline = Some(Instant::now() + Duration::from_secs_f64(per));
                 let mut sols = 0u64;
                 let (u, out) = {
-                    let mut h = CubeDiagHost { h: LcgHost { s: self, x0: phase }, sols: &mut sols };
+                    let mut h = CubeDiagHost { h: LcgHost { s: self, x0: phase, dropped: false }, sols: &mut sols };
                     e.solve_under(p, logic.as_mut(), &super::lcg::Params { budget_ticks: f64::INFINITY, deadline, max_len, obj: &obj, phase: Vec::new(), stop: None, max_restarts: u64::MAX }, &mut h, assum)
                 };
                 let secs = t0.elapsed().as_secs_f64();
