@@ -110,7 +110,8 @@ pub(crate) fn hint_on() -> bool {
 /// `ENOMOTO_MIP_ALNS_HINT` の回数 (サブ MIP の根で FJ2 を回した回数, 打ち切り値より良い解を受け入れた回数)。[`summary`] で出す
 pub(crate) static HINT_STATS: [std::sync::atomic::AtomicU64; 2] = [std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0)];
 
-/// `ENOMOTO_MIP_ALNS_ARMS` (2026-12-20 に利用者の判断で既定化: 既定は `0` (腕なし、既定の 3 本だけ、試しの段は番号順に 11 回ずつ)。
+/// `ENOMOTO_MIP_ALNS_ARMS` (2026-12-20 に利用者の判断で既定化: 既定は `0` (足す腕なし、いつもの 3 本だけ)。
+/// 試しの段 (呼んだ回数が 10 回以下の腕) は、文字によらずいつも巡回 ([`AlnsCp::pick_ok`])。
 /// 根拠は analysis/alnsarm_recheck_20261219/README.md (69 問 × 種 1・2 × 1T/4T で `0` / `cdp` の時間比 0.980、解けた数 223 → 224、
 /// neos-911970 が 1T で 2〜5 倍速い)。`cdp` などの文字を渡すと腕を使う。2026-12-14〜12-19 は既定 `cd`→`cdp` だった。
 /// analysis/alnsarm_20261213/README.md §4): 以前の木の大近傍探索の 6 本の腕のうち、コードはあるが使われていなかった近傍を、
@@ -132,13 +133,7 @@ pub(crate) static HINT_STATS: [std::sync::atomic::AtomicU64; 2] = [std::sync::at
 /// local branching・proximity search の近傍 (以前の `l`・`p`) は 90 問の計測でほぼ改善しなかったので消した
 /// (analysis/alnsarm_20261213/README.md §3)。
 pub(crate) fn arms_has(c: char) -> bool {
-    arms_val().is_some_and(|v| v.contains(c))
-}
-
-/// `ENOMOTO_MIP_ALNS_ARMS` の値 (2026-12-20 に利用者の判断で既定化: 既定は `0` で `None`。根拠は analysis/alnsarm_recheck_20261219/README.md。
-/// 前の既定は `cdp` (`p` (詰め込みの DP) は 2026-12-18 に足した)。`=0`・`off` なら `None`)
-pub(crate) fn arms_val() -> Option<&'static str> {
-    env_def!("ENOMOTO_MIP_ALNS_ARMS", "0")
+    env_def!("ENOMOTO_MIP_ALNS_ARMS", "0").is_some_and(|v| v.contains(c))
 }
 
 /// 近傍 `k` を使うか (0〜2 はいつも、3 は `xo`、4 は `guide`、5 は `rnd_cst`、6 は `graph_cst`、7〜9 は `ENOMOTO_MIP_ALNS_ARMS` の `c` `d` `m`、
@@ -288,14 +283,12 @@ pub(crate) fn summary() {
         fmt(s.d[..n].iter().map(|a| format!("{:.3}", a.value)).collect()),
         fmt(s.avg[..n].iter().map(|a| format!("{a:.2e}")).collect())
     );
-    // `ENOMOTO_MIP_ALNS_ARMS` ([`arms_has`]): 使った近傍ごとの 呼んだ回数/改善した回数/手間 (tick 秒) を 1 行で
-    if arms_val().is_some() || s.calls[17] > 0 {
-        let v: Vec<String> = (0..NARM).filter(|&k| arm_on(k) || s.calls[k] > 0).map(|k| format!("{} {}/{}/{:.2}", NAMES[k], s.calls[k], s.improved[k], s.work[k])).collect();
-        eprintln!("ALNS-CP arms (calls/improved/work): {}", v.join(", "));
-        if super::lcgnbr::on() {
-            let w: Vec<u64> = super::lcgnbr::WHY.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
-            eprintln!("MIP: LCGNBR: activity looked up {} times: 1T engine none {} tainted {} no conflicts {}, 4T copy none {}, usable {}", w.iter().sum::<u64>(), w[0], w[1], w[2], w[3], w[4]);
-        }
+    // 使った近傍ごとの 呼んだ回数/改善した回数/手間 (tick 秒) を 1 行で
+    let v: Vec<String> = (0..NARM).filter(|&k| arm_on(k) || s.calls[k] > 0).map(|k| format!("{} {}/{}/{:.2}", NAMES[k], s.calls[k], s.improved[k], s.work[k])).collect();
+    eprintln!("ALNS-CP arms (calls/improved/work): {}", v.join(", "));
+    if super::lcgnbr::on() {
+        let w: Vec<u64> = super::lcgnbr::WHY.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
+        eprintln!("MIP: LCGNBR: activity looked up {} times: 1T engine none {} tainted {} no conflicts {}, 4T copy none {}, usable {}", w.iter().sum::<u64>(), w[0], w[1], w[2], w[3], w[4]);
     }
     if hint_on() {
         let h: Vec<u64> = HINT_STATS.iter().map(|c| c.load(std::sync::atomic::Ordering::Relaxed)).collect();
@@ -345,19 +338,17 @@ impl AlnsCp {
     pub fn pick(&self) -> usize {
         self.pick_ok(true, false)
     }
-    /// `pack`: 詰め込みの腕 17 番を候補に入れ、試しの段を巡回にする (`ENOMOTO_MIP_PACKALNS`)
+    /// `pack`: 詰め込みの腕 17 番を候補に入れる (`ENOMOTO_MIP_PACKALNS`)
     pub fn pick_ok(&self, lcg_ok: bool, pack: bool) -> usize {
         let total: u64 = self.calls.iter().sum();
         // 0 (rins) はいつも候補に残す (作れない近傍だけになっても選ぶものがあるように)。試作 `LCGNBR` (10 番) は `lcg_ok` のときだけ
         let ok = |k: usize| (arm_on(k) || (pack && k == 17)) && (k == 0 || !self.off[k]) && (k != 10 || lcg_ok);
-        // `ENOMOTO_MIP_ALNS_ARMS` (2026-12-20 から既定は `0` で使わない) を使うときだけ: まだ 10 回以下の腕 (UCB が ∞) は番号順に 11 回ずつではなく、
-        // 呼んだ回数の一番少ない腕 (同じなら番号の小さい腕) から 1 回ずつ巡回で試す (短い求解でも後ろの番号の腕が選ばれるように)。
-        // `=0` では前の形 (番号順に 11 回ずつ) に戻る
-        if arms_val().is_some() || pack {
-            // 重み ([`AlnsCp::w`]、初めは 1) で割った回数の少ない腕から (重みが全部 1 なら前と同じ順)
-            if let Some(k) = (0..NARM).filter(|&k| ok(k) && self.calls[k] <= 10).min_by(|&a, &b| (self.calls[a] as f64 / self.w[a]).total_cmp(&(self.calls[b] as f64 / self.w[b])).then(a.cmp(&b))) {
-                return k;
-            }
+        // 試しの段: まだ 10 回以下の腕 (UCB が ∞) は、番号順に 11 回ずつではなく、呼んだ回数の一番少ない腕 (同じなら番号の小さい腕) から
+        // 1 回ずつ巡回で試す (短い求解でも後ろの番号の腕が選ばれるように)。2026-12-28 に利用者が正式な既定として承認した。
+        // 番号順の形とは 1T・4T とも差がなかった (analysis/alnsarms_20261226/README.md)
+        // 重み ([`AlnsCp::w`]、初めは 1) で割った回数の少ない腕から (重みが全部 1 なら前と同じ順)
+        if let Some(k) = (0..NARM).filter(|&k| ok(k) && self.calls[k] <= 10).min_by(|&a, &b| (self.calls[a] as f64 / self.w[a]).total_cmp(&(self.calls[b] as f64 / self.w[b])).then(a.cmp(&b))) {
+            return k;
         }
         let score = |k: usize| if self.w[k] == 1.0 { self.ucb(k, total) } else { self.w[k] * self.ucb(k, total) };
         (0..NARM).filter(|&k| ok(k)).max_by(|&a, &b| score(a).total_cmp(&score(b)).then(b.cmp(&a))).unwrap()
@@ -895,5 +886,36 @@ mod tests {
             e.increase();
         }
         assert!(e.value <= 1.0 && e.value > 0.9);
+    }
+
+    /// 試しの段は、番号順に 11 回ずつではなく、呼んだ回数の少ない腕から 1 回ずつの巡回 (2026-12-28 に正式な既定)。
+    /// 作れなかった腕 (`off`) は飛ばす。
+    #[test]
+    fn trial_stage_is_round_robin() {
+        let mut s = AlnsCp::new();
+        let mut order = Vec::new();
+        for _ in 0..33 {
+            let k = s.pick();
+            order.push(k);
+            s.add_gain(k, 0.0);
+        }
+        assert_eq!(order, (0..33).map(|i| i % 3).collect::<Vec<_>>());
+        let mut s = AlnsCp::new();
+        s.off[1] = true;
+        let mut order = Vec::new();
+        for _ in 0..4 {
+            let k = s.pick();
+            order.push(k);
+            s.add_gain(k, 0.0);
+        }
+        assert_eq!(order, [0, 2, 0, 2]);
+    }
+
+    /// 既定が "0"・"off" の `env_def!` は、付けなければ `None` (付けて切るのと同じ)
+    #[test]
+    fn env_def_unset_off_is_none() {
+        assert_eq!(env_def!("ENOMOTO_TEST_ENV_DEF_UNSET_A", "0"), None);
+        assert_eq!(env_def!("ENOMOTO_TEST_ENV_DEF_UNSET_B", "off"), None);
+        assert_eq!(env_def!("ENOMOTO_TEST_ENV_DEF_UNSET_C", "1"), Some("1"));
     }
 }
