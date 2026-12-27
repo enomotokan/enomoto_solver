@@ -2,7 +2,7 @@
 import collections, json, math, sys
 R = {}
 for l in open(sys.argv[1]): r = json.loads(l); R[r["lp"], r["arm"]] = r
-same = dict(l.split() for l in open(sys.argv[2])); P = list(dict.fromkeys(k.split("@")[0] for k in same)); A = ["def", "signf", "signb", "noproprow", "rdc", "rdcf"]
+same = dict(l.split() for l in open(sys.argv[2])); P = list(dict.fromkeys(k.split("@")[0] for k in same)); A = ["def", "signf", "signb", "noproprow", "rdc", "rdcf", "signu", "rdcu"]
 ok = lambda r: r and str(r.get("status")).lower() == "optimal"
 def get(k):
     k = same.get(k); o = R.get((k, "d:def")); h = [R.get((k, f"H:s{i}")) for i in (0, 1)]
