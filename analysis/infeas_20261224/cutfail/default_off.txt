@@ -1,0 +1,35 @@
+    r
+}
+
+/// 試作 `ENOMOTO_MIP_CUTFAIL_CHECK` (既定は切、analysis/infeas_20261224 の 16 節): 根のカットの LP が解けず、カットを外して解き直した LP も
+/// 最適にならないとき、根の LP と同じ確かめと安全網 ([`Solver::root_lp_recheck`]) を通す。最適ならカットなしで続け、実行不能と確かめられれば
+/// (解も打ち切り値もないときだけ) そう終える。前の形は確かめずに `NotSolved` で終える
+pub(super) fn cutfail_check() -> bool {
+    env_def!("ENOMOTO_MIP_CUTFAIL_CHECK", "0").is_some_and(|v| v != "0")
+}
+
+/// [`cutfail_check`] の試験用の値 `t`: カットの LP の失敗を装い、確かめの道を必ず通す (fuzz 用)
+pub(super) fn cutfail_test() -> bool {
+    env_def!("ENOMOTO_MIP_CUTFAIL_CHECK", "0").is_some_and(|v| v.contains('t'))
+}
+
+    Finished `release` profile [optimized] target(s) in 3m 37s
+"status": "not_solved" 札='' 種 2 確かめの行 0
+"status": "not_solved" 札='' 種 3 確かめの行 0
+"status": "not_solved" 札='' 種 4 確かめの行 0
+"status": "not_solved" 札='0' 種 2 確かめの行 0
+"status": "not_solved" 札='0' 種 3 確かめの行 0
+"status": "not_solved" 札='0' 種 4 確かめの行 0
+"status": "infeasible" 札='off' 種 2 確かめの行 0
+"status": "not_solved" 札='off' 種 3 確かめの行 0
+"status": "not_solved" 札='off' 種 4 確かめの行 0
+"status": "infeasible" 札='1' 種 2 確かめの行 1
+"status": "infeasible" 札='1' 種 3 確かめの行 1
+"status": "infeasible" 札='1' 種 4 確かめの行 1
+test result: ok. 680 passed; 0 failed; 22 ignored; 0 measured; 0 filtered out; finished in 40.81s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+4T: test result: ok. 321 passed; 0 failed; 3 ignored; 0 measured; 378 filtered out; finished in 20.03s
+CTEND
+
+[exited with code 0]
