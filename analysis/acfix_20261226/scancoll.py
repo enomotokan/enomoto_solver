@@ -27,7 +27,7 @@ done = {(r["problem"], r["perm"], r["arm"]) for r in map(json.loads, open(OUT))}
 (D / "logs_scoll").mkdir(exist_ok=True); lk = threading.Lock()
 PAT = re.compile(r"ACFIX=d: LP bounds global (\w+), dual (\w+), -L (\S+); fixed (\d+) .*? and (\d+) at .*?tightened (\d+)\+(\d+) \(newly fixed (\d+), .*?work ([\d.]+), ([\d.]+)s\)")
 FAIL = re.compile(r"ACFIX=d: the zero-cost IPM failed \(work ([\d.]+), (?:cap \S+, )?([\d.]+)s\)")
-TRJ = re.compile(r"ACFIX=k: best F (\d+) at it (\d+), final (\S+), iters (\d+); trajectory it:F:work (.*)")
+TRJ = re.compile(r"ACFIX=k: best F (\d+) at it (\d+), final (\S+), iters (\d+); trajectory it:F:work(?::q:g)? (.*)")
 CAP = re.compile(r"ACFIX=w: zrc (\S+), root LP work (\S+), cap (\S+), IPM work (\S+) \(stopped by the cap (\w+)\)")
 def go(job):
     (p, perm), arm = job
