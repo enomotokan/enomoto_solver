@@ -2998,11 +2998,11 @@ pub(super) struct Solver<'a, L: MipLp> {
     hy_obj_fail: bool,
     /// 試作 `ENOMOTO_MIP_OBJUB` の `b`・`d`・`w`: 見る境界 ([`super::objub::side`])、このノードの解析で打ち切り値の境界が理由に入ったか、
     /// `b` の解析の間か (衝突の点数を上げない)、数え [印の立った解析, 解析を休んだ回数, 上げなかった説明の長さの和, 足さなかった衝突の数, その長さの和,
-    /// 伝播で落ちた子, そのうち `w` の印のあるもの]
+    /// 伝播で落ちた子, そのうち `w` の印のあるもの, `e` で戻した境界の変更]
     objub_side: Option<(usize, bool, f64)>,
     objub_hit: bool,
     objub_nobump: bool,
-    objub_st: [u64; 7],
+    objub_st: [u64; 8],
     /// 同じ試作: `pc.infeasible_leaves` に数えた葉のうち、`hy_obj_used` (広い) / `hy_obj_fail` (狭い) が立っていた葉の数
     hy_inf_obj_loose: u64,
     hy_inf_obj_strict: u64,
@@ -11317,7 +11317,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         objub_side: if params.submip { None } else { super::objub::side(p) },
         objub_hit: false,
         objub_nobump: false,
-        objub_st: [0; 7],
+        objub_st: [0; 8],
         hy_inf_obj_loose: 0,
         hy_inf_obj_strict: 0,
         hy_inf_local: 0,
@@ -40656,8 +40656,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.objprop_umin = self.objprop_umin.min(u);
         }
         // 試作 `ENOMOTO_MIP_OBJUB` の `n`: 目的が連続の列 1 本なら、その列も締めて行へ伝える (LP には見せない: `TwoStageLp::hide_bound`)
-        let int_only = obj_prop_int() && !(super::objub::has('n') && !self.params.submip && obj.len() == 1);
-        self.propagate_le_row_tag(&obj, u, conflicts, int_only, tag)
+        let ncol = super::objub::has('n') && !self.params.submip && obj.len() == 1;
+        let int_only = obj_prop_int() && !ncol;
+        let pos = self.dom.stack_len();
+        let ok = self.propagate_le_row_tag(&obj, u, conflicts, int_only, tag);
+        // `e`: 矛盾しなければ、目的の列とそこから締まった境界を戻す
+        if ok && ncol && !p.is_int[obj[0].0] && super::objub::has('e') && self.dom.stack_len() > pos {
+            self.objub_st[7] += (self.dom.stack_len() - pos) as u64;
+            self.dom.backtrack_to(p, pos);
+        }
+        ok
     }
 
     /// [`prop_fixpoint`] の本体: ノードの伝播の各段を、境界の変更の記録が伸びなくなるまで回し直す。矛盾なら偽。
@@ -50641,8 +50649,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if self.objub_side.is_some() {
                 let s = &self.objub_st;
                 eprintln!(
-                    "MIP: OBJUB n: analyses with the cutoff in the reasons {} of {} (rested {}), bumps skipped {}, conflicts dropped {} (mean length {:.1}); nodes pruned by propagation {} ({} by the cutoff), leaves infeasible {} objlim {}, dual proofs pruned {}, nodes {}",
-                    s[0], self.hcs_diag[0], s[1], s[2], s[3], s[4] as f64 / s[3].max(1) as f64, s[5], s[6], self.pc.infeasible_leaves, self.pc.objlim_leaves, self.proof_prunes, self.nodes
+                    "MIP: OBJUB n: analyses with the cutoff in the reasons {} of {} (rested {}), bumps skipped {}, conflicts dropped {} (mean length {:.1}); nodes pruned by propagation {} ({} by the cutoff), leaves infeasible {} objlim {}, dual proofs pruned {}, bounds taken back {}, nodes {}",
+                    s[0], self.hcs_diag[0], s[1], s[2], s[3], s[4] as f64 / s[3].max(1) as f64, s[5], s[6], self.pc.infeasible_leaves, self.pc.objlim_leaves, self.proof_prunes, s[7], self.nodes
                 );
             }
             eprintln!("MIP: conflict score diag: analyses {}, bumped columns per analysis {:.2}, analyses without conflict {:.3}, lit reasons asked per analysis {:.2} (max {}), used {:.2}, analyses cut by the budget {:.3}", self.hcs_diag[0], self.hcs_diag[1] as f64 / self.hcs_diag[0].max(1) as f64, self.hcs_diag[2] as f64 / self.hcs_diag[0].max(1) as f64, self.hcs_diag[3] as f64 / self.hcs_diag[0].max(1) as f64, self.hcs_diag[5], self.hcs_diag[4] as f64 / self.hcs_diag[0].max(1) as f64, self.hcs_diag[6] as f64 / self.hcs_diag[0].max(1) as f64);
