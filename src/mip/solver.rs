@@ -2023,7 +2023,7 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) rens_spawn_node_limit: u64,
     /// `ENOMOTO_MIP_RENS_RESUME` ([`rens_resume_on`]): ノード上限で一時停止している直近の根の RENS のサブ MIP (呼び出し側)
     pub(super) rens_paused: Option<PausedSubmip>,
-    /// 試作 `ENOMOTO_MIP_SUBCONT` ([`subcont`]): 次に作るサブ MIP は LP face も同じ問題になるか
+    /// `ENOMOTO_MIP_SUBCONT` ([`subcont`]): 次に作るサブ MIP は LP face も同じ問題になるか
     pub(super) sc_twice: bool,
     /// [`subcont`]: 続けた root reduced cost のサブ MIP の境界 (同じ境界の LP face は省く)
     pub(super) sc_done: Option<(Vec<f64>, Vec<f64>)>,
@@ -7118,7 +7118,9 @@ pub(crate) fn sb_prop_twin() -> bool {
 
 /// 試作 `ENOMOTO_MIP_CUTOBS=1` (既定は切、利用者の案、analysis/objub_20261226): ノードの最初の LP が打ち切り値に届いて止まった子の上がり幅を、
 /// 打ち切り値 − 親の LP の値として擬似費用の観測に入れる (今は打ち切りの回数だけで、よく効いた側が擬似費用の平均から抜ける)。
-/// 回数はそのまま数える。外側の求解だけ。強分枝の子には入れない
+/// 回数はそのまま数える。外側の求解だけ。強分枝の子には入れない。
+/// `=2`: 打ち切り値 − 親の値は本当の上がり幅の下限なので、単位あたりの値が今の見積もりより大きいときだけ入れる (小さい下限からは何も分からず、
+/// 入れるとよく効く側の平均を下げる)
 pub(crate) fn cutobs() -> bool {
     env_str!("ENOMOTO_MIP_CUTOBS").is_some_and(|v| v != "0")
 }
@@ -8705,7 +8707,7 @@ pub(crate) struct SubmipCtl {
     pub(crate) cap_t: f64,
     /// 試作 `ENOMOTO_MIP_HEUR1T` の `n` ([`heur1t`]): 外側が 1 スレッドで、このサブ MIP を主のスレッドで解く
     pub(crate) outer_t1: bool,
-    /// 試作 `ENOMOTO_MIP_SUBCONT` ([`subcont`]): (サブ MIP の始めの手間の時計の値、1 本の手間の期限)。上限に着いたら 1 回だけ続ける
+    /// `ENOMOTO_MIP_SUBCONT` ([`subcont`]): (サブ MIP の始めの手間の時計の値、1 本の手間の期限)。上限に着いたら 1 回だけ続ける
     pub(crate) sc_twice: Option<(f64, f64)>,
     /// [`subcont`]: 続けたか
     pub(crate) sc_went: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -8778,7 +8780,7 @@ impl SubmipCtl {
     pub(crate) fn new(z: f64) -> Self {
         SubmipCtl { sc_twice: None, sc_went: Default::default(), outer_best: std::sync::atomic::AtomicU64::new(z.to_bits()), nosol_deadline: None, abort: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), abort_at: std::sync::atomic::AtomicU64::new(u64::MAX), outer_lb: None, cap_leaves: 0, cap_node_secs: 0.0, t0: Instant::now(), found_at: std::sync::atomic::AtomicU64::new(u64::MAX), cap_t: 0.0, outer_t1: false, fj_calls: Default::default() }
     }
-    /// 試作 `ENOMOTO_MIP_SUBCONT` を付ける
+    /// `ENOMOTO_MIP_SUBCONT` を付ける
     pub(crate) fn with_sc_twice(mut self, t: Option<(f64, f64)>, went: &std::sync::Arc<std::sync::atomic::AtomicBool>) -> Self {
         self.sc_twice = t;
         self.sc_went = went.clone();
@@ -8896,13 +8898,13 @@ pub(crate) struct ResumeCmd {
     pub(crate) tag: Option<String>,
 }
 
-/// 試作 `ENOMOTO_MIP_SUBCONT` (既定は切、`1` で入、analysis/perm_subcont_20261227) が入か。1 スレッドの外側の根で root reduced cost のサブ MIP を
+/// `ENOMOTO_MIP_SUBCONT` (2026-12-27 に利用者の承認で既定で入、`0` で切、analysis/perm_subcont_20261227) が入か。1 スレッドの外側の根で root reduced cost のサブ MIP を
 /// 作るとき、次の LP face が同じ問題になる (境界が全部同じ) と分かれば、解なしの上限・ノードの上限に着いてもその場で続け、着くまでに使ったのと
 /// 同じ手間 (= LP face が解き直しに使うはずの手間) を使ったら止める。続けたら LP face は省く。10teams の q1・q2 (行と列の並べ替え) では、2 本とも
 /// 同じ 250 ノードで解なしのまま止まっていた。当てはまらない問題の道筋は既定のまま。
 /// 閉じた SUBRETRY (最初から倍の枠で解き直す)・SUBSTOP (上限を外して手間と成果で止める。コードは消した) と違い、余分な手間を足さない
 pub(crate) fn subcont() -> bool {
-    env_str!("ENOMOTO_MIP_SUBCONT").is_some_and(|v| matches!(v, "1" | "a"))
+    env_str!("ENOMOTO_MIP_SUBCONT").is_none_or(|v| v != "0" && v != "off")
 }
 
 /// サブ MIP の求解がノード上限で呼ぶ一時停止の手続き: その時点の結果 (元の問題の空間に戻したもの) を渡し、継続の合図を待つ
@@ -24059,7 +24061,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.dbg_submip_stop("node limit");
                 return self.finish_limit(MipStatus::NodeLimit, plunge.as_ref());
             }
-            // 試作 `ENOMOTO_MIP_SUBCONT` ([`subcont`]): 続きの手間を使い切ったら止まる
+            // `ENOMOTO_MIP_SUBCONT` ([`subcont`]): 続きの手間を使い切ったら止まる
             if self.sc_until <= crate::ticks::total() {
                 self.dbg_submip_stop("continuation");
                 return self.finish_limit(MipStatus::NodeLimit, plunge.as_ref());
@@ -24088,7 +24090,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     && (self.root_submip.is_some() || env_str!("ENOMOTO_MIP_SUBMIP_NOSOL_CAP_ROOT").is_none())
                     && !(SUBMIP_IN_THREAD.with(|f| f.get()) && env_def!("ENOMOTO_MIP_SUBMIP_NOSOL_CAP_SERIAL", "1").is_some())
                     && !self.root_submip.as_ref().is_some_and(|c| c.outer_t1)
-                    // 試作 `ENOMOTO_MIP_SUBCONT` ([`subcont`]): 初めて上限に着いたら捨てずに続け、続きの途中は手間で止める
+                    // `ENOMOTO_MIP_SUBCONT` ([`subcont`]): 初めて上限に着いたら捨てずに続け、続きの途中は手間で止める
                     && self.sc_until.is_nan()
                     && !self.subcont_go()
                 {
@@ -33017,6 +33019,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 診断の数え: 入れる値が、その列・その向きの今の見積もり (観測の平均) の何倍か
         let old = if up { self.pc.cost_up(j) } else { self.pc.cost_down(j) };
+        if g / delta <= old && env_str!("ENOMOTO_MIP_CUTOBS").is_some_and(|v| v == "2") {
+            return;
+        }
         if old > 1e-9 {
             let r = g / delta / old;
             self.cutobs_st[3] += r.ln();
@@ -35665,7 +35670,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         true
     }
 
-    /// 試作 `ENOMOTO_MIP_SUBCONT` ([`subcont`]): 次の LP face が同じ問題の根のサブ MIP が、初めて上限に着いたら、LP face が使うはずだった手間
+    /// `ENOMOTO_MIP_SUBCONT` ([`subcont`]): 次の LP face が同じ問題の根のサブ MIP が、初めて上限に着いたら、LP face が使うはずだった手間
     /// (始めからここまでと同じ手間) だけその場で続ける。続けるなら真
     fn subcont_go(&mut self) -> bool {
         let Some((c, (t0, b))) = self.root_submip.as_ref().and_then(|c| c.sc_twice.map(|t| (c, t))) else { return false };
