@@ -585,6 +585,60 @@ pub(crate) fn report() -> String {
     format!("PRBORD: orders {} candidates {} moved_front {} moved_back {} prev_used {} lcg_used {}", v[0], v[1], v[2], v[3], v[4], v[5])
 }
 
+thread_local! {
+    /// [`order_changed`] の前の回の控え: 列の境界と、行 (両辺・係数) の指紋の集まり
+    static NBR_LAST: std::cell::RefCell<Option<(Vec<f64>, Vec<f64>, std::collections::HashSet<u64>)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// 診断 `ENOMOTO_MIP_DEBUG_PRBNBR` (既定は切、analysis/probeorder_20261227/perm.md): 主の求解の前処理の P の 2 回目以降で、前の回の後に変わった列
+/// (境界が変わった列と、中身の変わった行・新しい行に出る列)、その隣 (同じ行に出る列)、残りの順に並べる (同じ組の中は今の順)。
+/// `n` を含む値では、並べずに本数だけを出す
+pub(super) fn order_changed(p: &super::MipProblem, cols: &mut [usize], verbose: bool, tag: &str) {
+    use std::hash::{Hash, Hasher};
+    let Some(v) = env_str!("ENOMOTO_MIP_DEBUG_PRBNBR") else { return };
+    if super::PRESOLVE_IN_SUBMIP.with(|f| f.get()) {
+        return;
+    }
+    let keys: Vec<u64> = (0..p.m)
+        .map(|i| {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (p.row_lo[i].to_bits(), p.row_up[i].to_bits()).hash(&mut h);
+            for &(j, a) in &p.rows[i] {
+                (j, a.to_bits()).hash(&mut h);
+            }
+            h.finish()
+        })
+        .collect();
+    let last = NBR_LAST.with(|c| c.borrow_mut().replace((p.col_lo.clone(), p.col_up.clone(), keys.iter().copied().collect())));
+    let Some((lo, up, old)) = last.filter(|(lo, _, _)| lo.len() == p.n) else { return };
+    let mut class = vec![2u8; p.n];
+    for j in 0..p.n {
+        if lo[j] != p.col_lo[j] || up[j] != p.col_up[j] {
+            class[j] = 0;
+        }
+    }
+    let changed_rows = (0..p.m).filter(|&i| !old.contains(&keys[i])).collect::<Vec<_>>();
+    for &i in &changed_rows {
+        for &(j, _) in &p.rows[i] {
+            class[j] = 0;
+        }
+    }
+    for i in 0..p.m {
+        if p.rows[i].iter().any(|&(j, _)| class[j] == 0) {
+            for &(j, _) in &p.rows[i] {
+                class[j] = class[j].min(1);
+            }
+        }
+    }
+    if verbose {
+        let k = |c: u8| cols.iter().filter(|&&j| class[j] == c).count();
+        eprintln!("MIP: {tag}: PRBNBR: {} of {} rows changed; candidates changed {}, neighbors {}, others {}", changed_rows.len(), p.m, k(0), k(1), k(2));
+    }
+    if !v.contains('n') {
+        cols.sort_by_key(|&j| class[j]);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
