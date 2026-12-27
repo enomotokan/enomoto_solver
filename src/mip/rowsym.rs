@@ -95,7 +95,7 @@ fn perm_keeps_rows(p: &MipProblem, g: &[usize]) -> bool {
         && super::symmetry::rows_map_onto_rows(p, g)
 }
 
-static HEUR: std::sync::RwLock<Option<std::sync::Arc<Heur>>> = std::sync::RwLock::new(None);
+static HEUR: crate::solve_id::Slots<Option<std::sync::Arc<Heur>>> = crate::solve_id::Slots::new(|| None);
 
 /// [`heur`] の数え: [呼んだ回数, 良くなった回数, 塊の割当が効いた回数, 貪欲で当てた回数]
 static HEUR_N: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
@@ -428,7 +428,7 @@ type DepRow = (Vec<(usize, f64)>, f64, f64);
 
 /// G_row の検出の後に従属な等式として消した行 ([`note_dependent`])。検出のたびに空にする ([`heur_set`])。
 /// 1 件 = `depdrop_struct` の 1 回分の (消した行, そのとき残した等式の全部)
-static DEP_ROWS: std::sync::RwLock<Vec<(Vec<DepRow>, Vec<DepRow>)>> = std::sync::RwLock::new(Vec::new());
+static DEP_ROWS: crate::solve_id::Slots<Vec<(Vec<DepRow>, Vec<DepRow>)>> = crate::solve_id::Slots::new(Vec::new);
 
 /// `DEPDROP=sa` ([`super::solver::depdrop_struct`]) が問題 `p` から消す行 (`drop[i]`) と、残す等式を控える (消す行は右辺も含めて残す等式の一次結合)。
 /// G_row を検出した問題と列の数・目的・整数性が同じときだけ (別の問題の行を取り違えない)
