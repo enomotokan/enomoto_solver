@@ -99,3 +99,15 @@ base では速い (上端は 1 すれすれ)。v3 では点の値は 1 を下回
 bad 0・mismatches 0。cargo test は push のときに全部回す (`scripts/push_checked.sh`)。
 
 **判断: 1 と 3 を入れる。** 道筋が同じで命令数はどの問題でも減り、base の秒は 0.972。v3 の秒は差があると言えないが、遅くなった証拠もない。
+
+## 4. 写しとゼロ埋め (`memmove`・`memset`)、`cpp_apply_changes`
+
+- **`cpp_apply_changes` は見送り。** 平均で時間の 0.5%。3 つの配列 (min・ninf・mark) を束ねても 0.2% ほどが上限 (見積もり) で、測っても見えない。
+- L2 の外れは `memmove` (4.2 億) と `memset` (3.5 億) が関数の中で一番多い。そこで、呼び出し元ごとの回数とバイト数を採った
+  (`copysite.c` を LD_PRELOAD で差し込む。10 問 ×1、上限は 1 節と同じ、版 ef4。`copysite_table.py` で行に直す。表は `out/copysite.txt`)。
+  - 合計 108 GB (写し 66.5・ゼロ埋め 41.4)。時間では `memmove` 1.4%・`memset` 0.5%・確保時のゼロ埋め `_mi_page_malloc_zero` 1.1%。
+  - **8 割は LU と LP の側** (`lu.rs` 44.7 GB・`slope_intercept_dual.rs` 28.0・`mip_lp.rs` 7.8)。木の側 (`mip/` の下) は約 18 GB で、
+    バイト数で割ると時間の約 0.5%。いちばん多い `CmirWs` の出し入れ (`cuts.rs`、3300 万回・1 回 136 バイト) も、1 回 4 ns と見て 0.1 秒ほど。余地なし。
+  - 確保時のゼロ埋めは 1 か所に偏らない。LP を 1 回解くごと・分解 1 回ごとに、長さ m や n の作業配列を数十本、新しく取っている
+    (`slope_intercept_dual.rs` の 2676・5578・1668・1710・2757、`lu.rs` の 1797・1802・5013 の `EpochMarks::new` など)。使い回せば
+    時間の 1% 強が上限。LP の作業域なので MEMLP に渡す。
