@@ -340,6 +340,11 @@ pub fn chg_count() -> u64 {
     CHG_COUNT.with(|w| w.get())
 }
 
+/// [`DEBUG_WORK`] の値 ([`Domain::debug_work`] と同じ)。
+pub fn scan_work() -> u64 {
+    DEBUG_WORK.with(|w| w.get())
+}
+
 /// [`ACT_WORK`] の値。
 pub fn act_work() -> u64 {
     ACT_WORK.with(|w| w.get())
