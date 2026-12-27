@@ -103,6 +103,10 @@ pub struct MipProblem {
     /// 前処理の最後 (ROWCLEAN の後・対称性の検出の前) に作り、分枝切除法の全スレッドで共有する構造 ([`PreStruct`]、`super::build_prestruct`)。
     /// `from_rows` では空 (サブ MIP・再スタートの後の作り直しでは、また前処理の最後を通ったときに作る)
     pub(crate) pre: Option<std::sync::Arc<PreStruct>>,
+    /// 試作 `ENOMOTO_MIP_FINALDROP`: 今の列 -> 落とす前の列の番号 ([`crate::simplex::ColTags`])。LP の費用の揺らしだけが使う。`from_rows` では空
+    pub(crate) col_tags: crate::simplex::ColTags,
+    /// 同じ試作: 落とした固定列のうちの整数列の数 ([`Self::nint_full`])。`from_rows` では 0
+    pub(crate) lost_int: usize,
 }
 
 /// 前処理の最後 (ROWCLEAN の後・対称性の検出の前) に作り、分枝切除法の全スレッドで共有する構造 ([`MipProblem::pre`])。
@@ -123,6 +127,17 @@ pub(crate) struct PreStruct {
 }
 
 impl MipProblem {
+    /// 列の数で決まる線に使う列の数。解く直前に固定列を落とした問題 (`ENOMOTO_MIP_FINALDROP`) では落とす前の数、ほかは `n`。
+    /// 前処理は固定した列を番号ごと残し、線はその数で合わせてあるので、落としても同じ線にする
+    pub(crate) fn n_full(&self) -> usize {
+        self.col_tags.as_deref().map_or(self.n, |t| t.1)
+    }
+
+    /// 整数列の数で決まる線・固定率に使う整数列の数 ([`Self::n_full`] と同じ理由。固定率は落とした列を固定済みと数える)
+    pub(crate) fn nint_full(&self) -> usize {
+        self.nint + self.lost_int
+    }
+
     /// 前処理の最後の構造の MCF の欄 ([`PreStruct::mcf`])
     pub(crate) fn mcf_pre(&self) -> Option<&std::sync::Arc<super::mcf::McfPre>> {
         self.pre.as_ref()?.mcf.as_ref()
@@ -189,6 +204,8 @@ impl MipProblem {
             nnz: self.nnz,
             nint: self.nint,
             pre: self.pre.clone(),
+            col_tags: self.col_tags.clone(),
+            lost_int: self.lost_int,
         }
     }
 
@@ -366,7 +383,7 @@ impl MipProblem {
         let cols = Self::columns_of(n, &rows);
         let nnz = rows.iter().map(|r| r.len()).sum();
         let nint = is_int.iter().filter(|&&b| b).count();
-        MipProblem { n, m, col_lo, col_up, cost, offset, sense_sign, is_int, rows, row_lo, row_up, cols: cols.into(), conflict_edges: Vec::new(), implied_bounds: Vec::new(), nnz, nint, pre: None }
+        MipProblem { n, m, col_lo, col_up, cost, offset, sense_sign, is_int, rows, row_lo, row_up, cols: cols.into(), conflict_edges: Vec::new(), implied_bounds: Vec::new(), nnz, nint, pre: None, col_tags: None, lost_int: 0 }
     }
 
     /// 整数列と暗黙の整数列 (連続列だが、整数解では必ず整数値になるもの) の印。カット生成で整数として扱う
