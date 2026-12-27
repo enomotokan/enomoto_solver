@@ -4978,6 +4978,28 @@ fn objub_again(p: &MipProblem, params: &MipParams, presolved: &Option<Presolved>
         Some(Presolved::Reduced { prob, .. }) => Some(objub::estimate(prob, p.clone(), Some(u))),
         _ => Some(objub::estimate(p, p.clone(), Some(u))),
     };
+    // `q`: プロービングを飛ばした見積もりを、プロービング済みの問題と比べると縮みを小さく見るので、そのままで見合わないときは、同じ軽い前処理を
+    // 解なしでかけた問題と比べ直す (そのままで見合えば、2 つ目は要らない)
+    let est = est.map(|(f, c, r)| {
+        if !objub::has('q') || !objub::has('k') || objub::lap_pays(f, work, crate::ticks::total_with_wait() - ke) {
+            return (f, c, r);
+        }
+        let base = objub::base_estimate(match presolved {
+            Some(Presolved::Reduced { prob, .. }) => prob,
+            _ => p,
+        }, p);
+        let light = if base < 1.0 { f.max(1.0 - (1.0 - f) / (1.0 - base)) } else { f };
+        // 軽い段で見合わなければ、全部の列のプロービングも入れた見積もり。ただし、その手間が全体に比べて軽いと見込めるときだけ
+        // (supportcase20 はプロービングで初めて非零の 95% が消えるが、その手間はないに等しい)
+        if objub::lap_pays(light, work, crate::ticks::total_with_wait() - ke) || !objub::probe_cheap() {
+            return (light, c, r);
+        }
+        let full = objub::with_probe(|| match presolved {
+            Some(Presolved::Reduced { prob, .. }) => objub::estimate(prob, p.clone(), Some(u)),
+            _ => objub::estimate(p, p.clone(), Some(u)),
+        });
+        if full.0 > light { full } else { (light, c, r) }
+    });
     let te = te.elapsed().as_secs_f64();
     // `k`: これまでの手間 (前処理) と同じだけは後に続くと見て、減る分 (割合 f) がかけ直しの手間 (残る 1 − f) に見合うときだけ
     let go = !objub::has('k') || est.is_some_and(|(f, ..)| objub::lap_pays(f, work, crate::ticks::total_with_wait() - ke));
@@ -10770,7 +10792,8 @@ fn light_presolve(q: MipProblem) -> Option<MipProblem> {
     let size = (q.m, q.n, q.nnz);
     // 早めのプロービングは本物の前処理と同じ位置で通す (後から別にかけると、間の段で形が変わって何も決まらないことがある: waihi の解 167 で 0 列と 52360 列)
     let prev = LIGHT_PROBE.with(|f| f.replace(true));
-    let r = presolve_mip(&q, false, false, None);
+    // (診断 `ENOMOTO_MIP_DEBUG_ESTSTAGE=v`: 中の段のログも出す)
+    let r = presolve_mip(&q, env_str!("ENOMOTO_MIP_DEBUG_ESTSTAGE") == Some("v"), false, None);
     LIGHT_PROBE.with(|f| f.set(prev));
     crate::memguard::set_copy(size.0, size.1, size.2);
     match r {
@@ -13799,6 +13822,13 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
             }
             late
         };
+        // 試作 `ENOMOTO_MIP_OBJUB` の `q`: 縮みの見積もり ([`light_presolve`]) の中では、全部の列を試すこのプロービングを飛ばす (早めのプロービングは残る)
+        if LIGHT_PROBE.with(|f| f.get()) && objub::skip_probe() {
+            PROBE_EQUIV.with(|e| e.borrow_mut().clear());
+            PROBE_FIXED.with(|f| f.set(0));
+            PROBE_GAIN.with(|g| g.set((0, 0, 0)));
+            return None;
+        }
         if too_late() {
             return None;
         }
@@ -13822,7 +13852,9 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
                 return None;
             }
         }
+        let k0 = crate::ticks::total_with_wait();
         let (r, eq, fx, tg) = prelcg::probe_replace(prob, verbose);
+        objub::note_probe(crate::ticks::total_with_wait() - k0);
         overrun::late("PRELCG P");
         // `ENOMOTO_MIP_LIFTSPP` ([`liftspp::lift`]、既定 `m` = min-max の形の行だけ。`=0`・`off` で切): プロービングの含意と集合詰めの行で行を持ち上げ、そろった行を平行な行の併合で 1 本にする
         if liftspp::cut_mode() && r != Some(false) {
