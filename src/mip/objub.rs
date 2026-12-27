@@ -135,6 +135,7 @@ pub(crate) fn begin() {
     TK0.with(|c| c.set(crate::ticks::total()));
     UNUSED.with(|c| c.set(0.0));
     PROBE_WORK.with(|c| c.set((0.0, 0.0)));
+    BASE.with(|c| c.set(None));
 }
 
 /// 採らなかった見積もり・解探しの始めの手間の時計
@@ -173,6 +174,8 @@ pub(crate) fn worked() {
 thread_local! {
     /// `q`: 求解の始めから、全部の 0-1 列のプロービングに使った手間 (ns。本物の前処理の分, 見積もりの分)
     static PROBE_WORK: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((0.0, 0.0)) };
+    /// `q`: 前に求めた解なしの縮み ([`base_estimate`])
+    static BASE: std::cell::Cell<Option<(([usize; 6], [u64; 2]), f64)>> = const { std::cell::Cell::new(None) };
     /// `q`: 見積もりの中でもプロービングを回す ([`with_probe`])
     static FULL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -196,6 +199,21 @@ pub(crate) fn note_probe(ns: f64) {
 pub(crate) fn probe_cheap() -> bool {
     let (a, b) = PROBE_WORK.with(|c| c.get());
     (a + b) * 20.0 <= crate::ticks::total() - TK0.with(|c| c.get()) + UNUSED.with(|c| c.get())
+}
+
+/// `q`: 解の値を入れないときの縮み ([`estimate`] の割合)。前処理をかけ直す元の問題 `q` と今の問題 `p` が同じなら、前の値を使う
+/// (1 周に、手持ちの解と `3` の解で 2 回聞かれる。timok では 1 回 6 秒)
+pub(crate) fn base_estimate(p: &MipProblem, q: &MipProblem) -> f64 {
+    let b = sole(q).map_or((0.0, 0.0), |j| (q.col_lo[j], q.col_up[j]));
+    let key = ([p.n, p.m, p.nnz, q.n, q.m, q.nnz], [b.0.to_bits(), b.1.to_bits()]);
+    if let Some((k, f)) = BASE.with(|c| c.get()) {
+        if k == key {
+            return f;
+        }
+    }
+    let f = estimate(p, q.clone(), None).0;
+    BASE.with(|c| c.set(Some((key, f))));
+    f
 }
 
 /// `q`: `f` の間だけ、見積もりの中でもプロービングを回す
@@ -607,7 +625,8 @@ fn estimate_int(p: &MipProblem, mut q: MipProblem, z: Option<f64>, probe: bool) 
     stage("bound", a.0, &q);
     let Some(mut q) = super::light_presolve(q) else { return share((0, 0, 0, 0)) };
     stage("light", a.0, &q);
-    if super::quick_probe_fixings(&mut q, false, false).is_none() {
+    // (`q` では、軽い前処理の中でもうかけた早めのプロービングをくり返さない)
+    if !skip_probe() && super::quick_probe_fixings(&mut q, false, false).is_none() {
         return share((0, 0, 0, 0));
     }
     stage("probe", a.0, &q);

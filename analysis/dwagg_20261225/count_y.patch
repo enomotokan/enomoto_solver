@@ -1,0 +1,13 @@
+diff --git a/src/mip/dwbound.rs b/src/mip/dwbound.rs
+index a1511569ca..21c3e397bb 100644
+--- a/src/mip/dwbound.rs
++++ b/src/mip/dwbound.rs
+@@ -323,7 +323,7 @@ fn detect(p: &MipProblem, r: &Rows, cap: f64) -> Option<(u16, Split)> {
+         }
+         // 仲間がいて、下界が LP 緩和を越えうるブロックの非零の数が、つなぐ行の非零の数以上
+         let good = |b: &(Vec<usize>, Vec<usize>)| b.1.iter().any(|&j| p.is_int[j]) && (b.0.len() >= 2 || !easy(r.kind[b.0[0]]));
+-        let tw: usize = sp.blocks.iter().zip(&sig).filter(|(b, s)| (c[s] >= 2 || has('x')) && good(b)).map(|(b, _)| b.0.iter().map(|&i| r.rows[i].len()).sum::<usize>()).sum();
++        let tw: usize = sp.blocks.iter().zip(&sig).filter(|(b, s)| (c[s] >= 2 || has('x') || has('y')) && good(b)).map(|(b, _)| b.0.iter().map(|&i| r.rows[i].len()).sum::<usize>()).sum();
+         let ln: usize = sp.link.iter().map(|&i| r.rows[i].len()).sum();
+         if env_str!("ENOMOTO_MIP_DWBOUND_TRACE").is_some() {
+             // 診断: 分け方の候補ごとに、ブロックの (行・列・非零・印の頭) を大きい順に出す
