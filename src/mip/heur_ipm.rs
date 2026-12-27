@@ -40,6 +40,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             (ip, (crate::ticks::total_with_ipm() - crate::ticks::total() - w0).max(0.0))
         };
         crate::ticks::add(crate::ticks::HEUR, (wk / crate::ticks::weight(crate::ticks::HEUR)) as u64);
+        if let (true, Some(c)) = (self.params.verbose, wcap) {
+            eprintln!("MIP:   interior rounding: ENOMOTO_MIP_HO4_ACFIX=w: zrc {:.4}, root LP work {:.2}, cap {:.2}, IPM work {:.2} (stopped by the cap {})", self.acfix_zrc.unwrap_or(f64::NAN), self.root_lp_ticks * 1e-9, c * 1e-9, wk * 1e-9, wk >= c);
+        }
         let Some(ip) = ip else {
             if self.params.verbose {
                 eprintln!("MIP:   interior rounding: ENOMOTO_MIP_HO4_ACFIX=d: the zero-cost IPM failed (work {:.2}, cap {:.2}, {:.2}s)", wk * 1e-9, wcap.unwrap_or(f64::INFINITY) * 1e-9, t0.elapsed().as_secs_f64());
