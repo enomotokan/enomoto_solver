@@ -3,7 +3,7 @@ import json, os, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 W = "/home/user/es_b"; C = "/home/user/enomoto_solver/.miplib_cache"; P = json.load(open("problems.json")); A = P["sens"] + P["ctrl"]
 out, np, mode = sys.argv[1], int(sys.argv[2]), sys.argv[3]; lim = float(os.environ.get("S_LIM", 1e9)); t0 = time.time(); TL = os.environ.get("RV_TL", "60")
-J = {"small": [(p, s, k) for p in P["sens"][:8] for s in (1, 2, 3, 4, 5) for k in (("t0", "t1", "t2", "t3", "t4", "t5", "t99") if s < 3 else ("t0",))], "sel": [(p, s, k) for p in A for s in (1, 2) for k in ("t0", "t1", "t2", "t3", "t4", "t5", "t99")], "hold": [(p, 3, k) for p in A for k in ("t0", "t6", "t7", "t8", "t9", "t10", "t99")], "cut": [(p, 1, k) for p in P["sens"][:5] for k in ("c1", "c2", "c3", "c4", "c5")]}[mode]
+J = {"small": [(p, s, k) for p in P["sens"][:9] for s in (1, 2, 3, 4, 5) for k in (("t0", "t1", "t2", "t3", "t4", "t5", "t99") if s < 3 else ("t0",))], "sel": [(p, s, k) for p in A for s in (1, 2) for k in ("t0", "t1", "t2", "t3", "t4", "t5", "t99")], "hold": [(p, 3, k) for p in A for k in ("t0", "t6", "t7", "t8", "t9", "t10", "t99")], "cut": [(p, 1, k) for p in P["sens"][:5] for k in ("c1", "c2", "c3", "c4", "c5")]}[mode]
 done = {(r["p"], r["seed"], r["k"]) for r in map(json.loads, open(out))} if os.path.exists(out) else set()
 def one(j):
     p, s, k = j

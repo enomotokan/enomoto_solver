@@ -1,6 +1,6 @@
 """README 4 節の決めどおりの集計"""
 import json, math, random
-P = json.load(open("problems.json"))["sens"][:8]; R = {(r["p"], r["seed"], r["k"]): r for r in map(json.loads, open("res_small.jsonl"))}
+P = json.load(open("problems.json"))["sens"][1:9]; R = {(r["p"], r["seed"], r["k"]): r for r in map(json.loads, open("res_small.jsonl")) if r["p"] in P}
 mean = lambda v: sum(v) / len(v); var = lambda v: sum((a - mean(v)) ** 2 for a in v) / (len(v) - 1)
 Y = {"節点数": lambda r: math.log(r["nodes"] + 10), "秒": lambda r: math.log((r["time"] if r["status"] == "optimal" else 60) + 10)}
 def ci(d, q, n=4000):
