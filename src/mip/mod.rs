@@ -4928,6 +4928,7 @@ fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolve
     // `3`: 前処理の後の問題で Local-MIP を回して解を良くする。良くなった解は、かけ直さないときのために開始解にも置く。
     // 手持ちの解だけで縮みが見合うなら、縮んでいない問題では探さずにすぐかけ直す
     let mut better = None;
+    let mut undo = None;
     if objub::has('3') && plain {
         if let Some((u, x)) = best.clone().filter(|_| !objub::AGAIN.with(|f| f.get())) {
             let r = objub_again(p, params, presolved, u, x, secs, work);
@@ -4941,6 +4942,7 @@ fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolve
         };
         let z0 = best.as_ref().map(|(u, _)| *u);
         let (clk, mut kept) = (objub::clock(), false);
+        let old = solver::START_SOL.with(|s| s.borrow().clone());
         if let Some(y) = objub::improve(q, z0, params, work, left) {
             let gains = |z: f64, u: Option<f64>| u.is_none_or(|u| z < u - domain::FEASTOL * u.abs().max(1.0));
             if let Some((z, x)) = back(y.clone()).filter(|(z, _)| gains(*z, z0) && *z <= params.cutoff) {
@@ -4955,11 +4957,19 @@ fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolve
         // 解が良くならなかった解探しは、なかったことにする
         if !kept {
             objub::unuse(clk);
+        } else if objub::has('h') && !objub::AGAIN.with(|f| f.get()) {
+            undo = Some((clk, old));
         }
     }
     // (`3` では手持ちの解を上でもう見た。2 周目からも、解が良くなったときだけ)
     let (u, x) = if objub::has('3') && plain { better? } else { better.or(best)? };
-    objub_again(p, params, presolved, u, x, secs, work)
+    let r = objub_again(p, params, presolved, u, x, secs, work);
+    // `h`: かけ直さなければ、`3` で見つけた解と使った手間もなかったことにする
+    if let (None, Some((clk, old))) = (&r, undo) {
+        solver::START_SOL.with(|s| *s.borrow_mut() = old);
+        objub::unuse(clk);
+    }
+    r
 }
 
 /// [`objub_problem`] の判定: 元の問題 `p` の目的の列に解 `x` の値 `u` を入れた問題を、かけ直すのが見合うなら返す
@@ -4987,11 +4997,19 @@ fn objub_again(p: &MipProblem, params: &MipParams, presolved: &Option<Presolved>
         if !objub::has('q') || !objub::has('k') || objub::lap_pays(f, work, crate::ticks::total_with_wait() - ke) {
             return (f, c, r);
         }
-        let base = objub::base_estimate(match presolved {
+        let now = match presolved {
             Some(Presolved::Reduced { prob, .. }) => prob,
             _ => p,
-        }, p);
-        let light = if base < 1.0 { f.max(1.0 - (1.0 - f) / (1.0 - base)) } else { f };
+        };
+        // 比べ相手 (解なしの軽い前処理の後) の非零は元の問題より多くないと見て、元の問題と比べても見合わなければ、作らない
+        // (turia は元の問題も前処理の後も 76 万非零で縮みは変わらないのに、作るのに 3 秒かかっていた)
+        let most = 1.0 - (1.0 - f) * now.nnz as f64 / p.nnz.max(1) as f64;
+        let light = if objub::lap_pays(most, work, crate::ticks::total_with_wait() - ke) {
+            let base = objub::base_estimate(now, p);
+            if base < 1.0 { f.max(1.0 - (1.0 - f) / (1.0 - base)) } else { f }
+        } else {
+            f
+        };
         // 軽い段で見合わなければ、全部の列のプロービングも入れた見積もり。ただし、その手間が全体に比べて軽いと見込めるときだけ
         // (supportcase20 はプロービングで初めて非零の 95% が消えるが、その手間はないに等しい)
         if objub::lap_pays(light, work, crate::ticks::total_with_wait() - ke) || !objub::probe_cheap() {
