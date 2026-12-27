@@ -9,6 +9,7 @@
 
 #[macro_use]
 pub(crate) mod rmcut;
+mod orbdir;
 pub(crate) mod dropmap;
 pub(crate) mod finaldrop;
 pub(crate) mod clqstr;
@@ -8815,7 +8816,7 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
             let st0 = orbpp_reprobe(&mut q0, &orbs);
             let st = orbpp_reprobe(&mut q, &o2);
             let fixed = |p: &MipProblem, j: usize| p.col_lo[j] == p.col_up[j];
-            let new = (0..q.n).filter(|&j| q.is_int[j] && !sfix[j] && fixed(&q, j) && !fixed(&q0, j)).count();
+            let mut new = (0..q.n).filter(|&j| q.is_int[j] && !sfix[j] && fixed(&q, j) && !fixed(&q0, j)).count();
             if verbose {
                 eprintln!(
                     "MIP: symmetry: ORBPP cond: {k_new} orbitopes, static fixed {add}, REPROBE fixed {} (propagation {}, orbitopes {}, probing {}), without them {}, new {new} -> {} ({:.2}s)",
@@ -8827,6 +8828,49 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
                     if new > 0 { "static" } else { "reverted to dynamic" },
                     t0.elapsed().as_secs_f64()
                 );
+            }
+            // 試作 `ENOMOTO_MIP_ORBDIR` (既定は切。[`orbdir`]、analysis/perm_orbdir_20261227): 行の順を入力の並びでなく問題の中身で選び直した写しも作り、
+            // 自由な整数列が減るときだけそちらを採る。採らなければ数えを戻す (道筋は既定と同じ)
+            if orbdir::on() {
+                let td = std::time::Instant::now();
+                let meter = orbdir::Meter::new();
+                let mut o3 = o2.clone();
+                let pick: Vec<bool> = o2.iter().zip(&orbs).map(|(a, b)| a.static_pp && !b.static_pp).collect();
+                let mut take = false;
+                if orbdir::reorder(&prob, &mut o3, &pick, orbpp_reprobe_cap(&prob), verbose) {
+                    let mut q3 = prob.clone();
+                    let mut sfix3 = vec![false; q3.n];
+                    for (o, _) in o3.iter().zip(&pick).filter(|(_, &b)| b) {
+                        for (i, line) in o.vars.iter().enumerate() {
+                            for &j in line.iter().skip(i + 1).filter(|&&j| prob.col_up[j] > 0.0) {
+                                q3.col_up[j] = 0.0;
+                                sfix3[j] = true;
+                            }
+                        }
+                    }
+                    let st3 = orbpp_reprobe(&mut q3, &o3);
+                    let new3 = (0..q3.n).filter(|&j| q3.is_int[j] && !sfix3[j] && fixed(&q3, j) && !fixed(&q0, j)).count();
+                    let free = |p: &MipProblem| (0..p.n).filter(|&j| p.is_int[j] && !fixed(p, j)).count();
+                    let (f_def, f3) = (free(if new > 0 { &q } else { &q0 }), free(&q3));
+                    take = new3 > 0 && (f3 < f_def || orbdir::always());
+                    if verbose {
+                        eprintln!(
+                            "MIP: symmetry: ORBDIR: REPROBE fixed {} (propagation {}, orbitopes {}, probing {}), new {new3}, free integers {f_def} -> {f3}: {} ({:.2}s)",
+                            st3[1] + st3[2] + st3[3],
+                            st3[1],
+                            st3[2],
+                            st3[3],
+                            if take { "taken" } else { "not taken" },
+                            td.elapsed().as_secs_f64()
+                        );
+                    }
+                    if take {
+                        (q, o2, new) = (q3, o3, new3);
+                    }
+                }
+                if !take {
+                    meter.restore();
+                }
             }
             if new > 0 {
                 prob = q;
@@ -11152,6 +11196,11 @@ fn vub_dual_agg_pairs(prob: &MipProblem) -> Vec<(usize, usize, bool)> {
     out
 }
 
+/// [`orbpp_reprobe`] の手間の上限 (走査した行の長さの合計。試作 [`orbdir`] の行の順の数えにも使う)
+fn orbpp_reprobe_cap(prob: &MipProblem) -> u64 {
+    (tunable!("ENOMOTO_T_MIP_ORBPP_REPROBE_WORK", crate::noconst_pre::or(crate::noconst_pre::Np::RepW, f64::INFINITY, 200.0), f64) * prob.nnz.max(1) as f64) as u64
+}
+
 /// `ENOMOTO_MIP_VUBAGG` (既定で使う): 組 `x_j = y` ([`vub_dual_agg_pairs`]) で x_j を全ての行から y に置き換え、x_j の費用を y に足し、x_j を 0 に固定した問題。
 /// 解は `x_j = x_y` で戻す。列の番号は変えない。
 /// `ENOMOTO_MIP_ORBPP_REPROBE` (既定で使う。`=0` で使わない): 静的なオービトープ (`ENOMOTO_MIP_ORBPP`) の固定の後に、(1) 行の伝播、(2) 静的なオービトープの固定
@@ -11167,7 +11216,7 @@ fn orbpp_reprobe(prob: &mut MipProblem, orbs: &[symmetry::Orbitope]) -> [usize; 
     let mut st = [0usize; 6];
     st[4] = free_bin(prob);
     let rows_only = env_str!("ENOMOTO_MIP_ORBPP_REPROBE") == Some("r");
-    let work_cap = (tunable!("ENOMOTO_T_MIP_ORBPP_REPROBE_WORK", crate::noconst_pre::or(crate::noconst_pre::Np::RepW, f64::INFINITY, 200.0), f64) * prob.nnz.max(1) as f64) as u64;
+    let work_cap = orbpp_reprobe_cap(prob);
     let mut dom = domain::Domain::new(prob);
     let w0 = dom.debug_work();
     let count_fixed = |d: &domain::Domain, p: &MipProblem| (0..p.n).filter(|&j| bin(p, j) && d.lo[j] == d.up[j]).count();
