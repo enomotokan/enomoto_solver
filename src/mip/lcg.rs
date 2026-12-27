@@ -2104,7 +2104,7 @@ impl Engine {
             stamp = 0;
         }
         // 片側の含意の数の上限 ([`prbimpl_cap`]、HiGHS と同じ値。普通のプロービングで最も多い unitcal_7 の 50 万本より大きい)
-        let imp_cap = prbimpl_cap(p.n);
+        let imp_cap = prbimpl_cap(p.n_full());
         if let Some(c) = self.probe_cap.as_mut() {
             if c.start.0 == u64::MAX {
                 c.start = (d.debug_work(), super::domain::act_work(), super::domain::chg_count(), self.impl_edges.len());

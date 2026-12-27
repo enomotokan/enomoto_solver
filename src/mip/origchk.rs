@@ -75,7 +75,7 @@ struct Capture {
     lift: Lifter,
     best: Option<(f64, Vec<f64>)>,
 }
-static CAPTURE: Mutex<Option<Capture>> = Mutex::new(None);
+static CAPTURE: crate::solve_id::Slots<Option<Capture>> = crate::solve_id::Slots::new(|| None);
 
 /// 畳み込み (`super::fold`) の安全網の控えを始める: これから外側の問題 `q` を解く求解が暫定解として受け取る解を、[`check`] が `q` の点に
 /// 戻したときに、`lift` で元の問題に戻して確かめ、戻して一番良いものを 1 つ持つ (`q` と大きさの合う点だけ)。整数の組で畳んだ問題は

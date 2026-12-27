@@ -171,7 +171,7 @@ pub(crate) fn in_main() -> bool {
 }
 
 /// 主の求解のスレッドの数 ([`begin`] が置く。木のスレッドからも読むので thread_local にしない)
-static THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+static THREADS: crate::solve_id::Val<usize> = crate::solve_id::Val::new(|| 1);
 
 thread_local! {
     /// 主の求解の (最初の) 前処理の間か
@@ -3999,7 +3999,7 @@ fn par_run(p: &MipProblem, dom: &Domain, valid: &[Vec<Lit>], sol0: Option<Vec<f6
     // 大域的に正しい節 (tainted な探索役の作り直しに使う)
     let mut clean: Vec<Vec<Lit>> = valid.to_vec();
     let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
-    let max_len = super::solver::conflict_max_len_of(p.nint);
+    let max_len = super::solver::conflict_max_len_of(p.nint_full());
     let mut lim = lim0;
     let mut best: Option<Vec<f64>> = None;
     // `c`: cube の待ち行列 (閉じた cube は除く)。探索役 i は切れごとに次の開いた cube を取る

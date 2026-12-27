@@ -59,8 +59,8 @@ pub(super) fn p0(p: &MipProblem) -> f64 {
     if p.n == 0 {
         return 0.0;
     }
-    let nint = p.is_int.iter().filter(|&&b| b).count() as f64;
-    let share = nint / p.n as f64;
+    let nint = (p.is_int.iter().filter(|&&b| b).count() + p.lost_int) as f64;
+    let share = nint / p.n_full() as f64;
     let (ci, ca) = (0..p.n).fold((0.0, 0.0), |(ci, ca), j| {
         let a = p.cost[j].abs();
         if p.is_int[j] {
@@ -272,6 +272,9 @@ pub(super) fn lcgbank_reset_gain() -> bool {
 ///   LCG の効率 / 木の効率) までにする (固定の上限は置かない。成果のない間は倍々でしか伸びない)。貯えは捨てない
 /// - `h` (試作、`k` と併せる、既定に含めない、同上): `k` の上限を、最初の 1 回の秒 + 当たった回の秒の累計 (`t` の上限) より下げない
 ///   (当たったことのある長さの回は抑えない)。`ENOMOTO_MIP_LCGBANK_FIX=achk` で入れる
+/// - `z` (試作、既定に含めない、analysis/diveint_20261226、HEAD5 の案): LCGBANK の `R` の測り直しで、前の測り直しからの窓に LCG の成果も
+///   木の成果 (開いたノードの重みの減り・大域の下界の上がり) も 0 だったら、待ちを倍々にせず初め (1 区切り) に戻す。どちらも成果 0 なら優劣がつかないので、
+///   両者に同じ手間 (1 区切りずつ) を配る。どちらかに成果が出た窓では今の規則のまま。新しい固定値はない。`ENOMOTO_MIP_LCGBANK_FIX=acz` で入れる
 /// - `b` (不採用、2026-12-23 にコードを消した。analysis/lcgbankb_20261222・analysis/cleanup_20261223): 貯えを一度に使う形をやめる直し
 ///   (1 回の上限・当たりの率を掛ける・外れの後の貯えを捨てる)。`b` を付けても今は何もしない
 pub(super) fn lcgbank_fix(c: char) -> bool {
@@ -436,6 +439,8 @@ pub(super) struct LcgBank {
     /// 前の測り直しの時の [LCG の成果, LCG の秒, 木の成果, 木の秒]
     pub(super) r_mark_l: [f64; 4],
     pub(super) r_mark_t: [f64; 4],
+    /// 試作 `z`: 前の測り直しの時の大域の下界 [LCG の, 木の]
+    pub(super) r_mark_lb: [f64; 2],
     pub(super) r_lforced: bool,
     pub(super) r_tforced: bool,
     pub(super) r_tspent: f64,
@@ -474,6 +479,14 @@ impl LcgBank {
     /// LCG をまだ 1 回も回していないか、どちらの腕も成果がまだないときは、`prior` (`q` の文字なら今の q、なければ 1/2 = LCG に木と同じ秒)
     /// `R`: 前の測り直し (`lcg` なら LCG の、でなければ木の) からの窓で、その腕の効率 (成果の増え / 秒の増え) がもう一方の腕以上だったか
     /// (秒の増えがない腕は比べられないので負けとする)
+    /// 試作 `z` ([`lcgbank_fix`]): 前の測り直しからの窓で、LCG の成果も木の成果 (閉じた重み・大域の下界の上がり) も 0 だったか
+    /// (どちらも成果がなく優劣がつかない)。`lb` は今の大域の下界
+    pub(super) fn r_win_idle(&self, lcg: bool, lb: f64) -> bool {
+        let m = if lcg { self.r_mark_l } else { self.r_mark_t };
+        let lb0 = self.r_mark_lb[usize::from(!lcg)];
+        self.e_pl - m[0] <= 0.0 && self.e_pt - m[2] <= 0.0 && lb <= lb0
+    }
+
     pub(super) fn r_win_won(&self, lcg: bool) -> bool {
         let m = if lcg { self.r_mark_l } else { self.r_mark_t };
         let (dpl, dtl, dpt, dtt) = (self.e_pl - m[0], self.e_tl - m[1], self.e_pt - m[2], self.e_tt - m[3]);

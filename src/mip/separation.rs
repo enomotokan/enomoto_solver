@@ -255,7 +255,7 @@ fn ho5_cutlp_gain() -> f64 {
 /// `ENOMOTO_MIP_CUTSTALL_GAP` の「カットで上げた分」の基準: 外側の最初の根のカットの前の LP の値 (前処理の定数項を足した元の問題の目的値)。
 /// 再スタートの後の根や裏のカットの写しも、この値からの伸びを尺度にする (再スタートの後の根の LP の値を基準にすると、伸びが小さい分だけ
 /// 少しの伸びでも停滞と数えなくなる。neos-3083819-nubu で再スタートの後の根が 25 ラウンドを延長して回った)。値がなければ NaN
-pub(super) static CUTSTALL_BASE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+pub(super) static CUTSTALL_BASE: crate::solve_id::Val<u64> = crate::solve_id::Val::new(|| u64::MAX);
 
 pub(super) fn cutstall_base() -> f64 {
     f64::from_bits(CUTSTALL_BASE.load(std::sync::atomic::Ordering::Relaxed))
@@ -863,7 +863,7 @@ struct Candidate {
 /// 根のループ (裏のループ・サブ MIP を除く) の終わりに、段階ごとの合計とラウンドあたりの時間、分離器ごとの候補と採った本数を出す
 /// `ENOMOTO_MIP_CUTSEL_PROBE` の根の比べの結果 (0 = まだ、1 = 既定、2 = POOL)。外側の最初の根で決め、背景のカットの求解 (別のスレッド) と
 /// 再スタートの後の根も同じ値を見る
-pub(super) static CUT_PROBE_CHOICE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+pub(super) static CUT_PROBE_CHOICE: crate::solve_id::PerSolve<u8> = crate::solve_id::PerSolve::new();
 
 /// 試作 `ENOMOTO_MIP_BIGMCYC` の `e` ([`super::bigmcyc_eff`]): 大 M の順序の節の候補の `sub` の印 (出どころは `SRC_EXTRA`)
 const SUB_BIGMCYC: u8 = 201;
@@ -1841,7 +1841,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 木のノードの分離の影: 分離し直した候補を、長さの上限 ([`Self::node_cut_maxlen`]) と既定の選びに通して比べる
     fn dcc_node(&mut self, st: DccSt, x: &[f64], cands: &[Candidate], max_rows: usize) {
         use super::dyncount_cuts as d;
-        let maxlen = 50usize.max(self.p.n / 40);
+        let maxlen = 50usize.max(self.p.n_full() / 40);
         let any = |lo: usize, hi: usize| cands.iter().any(|c| c.coefs.len() > lo && c.coefs.len() <= hi);
         if !cands.is_empty() {
             let at = |a: usize, b: usize| a.max(self.p.n / b);
@@ -3327,7 +3327,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// `ENOMOTO_MIP_CUTSEL_PROBE` (既定 `rate`、`0` で外す。計測 23 で既定化) で、根の 1 ラウンド目の比べで POOL の選び方が選ばれたか
     /// (外側の求解の中だけ。背景のカットの求解と再スタートの後の根も同じ選択に従う)。
     pub(super) fn probe_pool_on(&self) -> bool {
-        !self.params.submip && env_def!("ENOMOTO_MIP_CUTSEL_PROBE", "rate").is_some() && CUT_PROBE_CHOICE.load(std::sync::atomic::Ordering::Relaxed) == 2
+        !self.params.submip && env_def!("ENOMOTO_MIP_CUTSEL_PROBE", "rate").is_some() && CUT_PROBE_CHOICE.get().unwrap_or(0) == 2
     }
 
     /// `ENOMOTO_MIP_CUTSEL_HIGHS_GUARD` のもとで固定費用のネットワーク型か: そこでは根のカットのプールの選び直しの部品
@@ -3341,7 +3341,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 選び方の試し (`ENOMOTO_MIP_CUTSEL_PROBE`) が決めていない (根の LP が重くて飛ばした、`CUT_PROBE_CHOICE` が 0) か、固定費用のネットワーク型の
     /// ガード ([`Self::cutsel_guard_fc`]) にかかったとき
     fn cutsel_hscore_force(&self) -> bool {
-        !self.params.submip && cutsel_hscore() && (self.cutsel_guard_fc() || CUT_PROBE_CHOICE.load(std::sync::atomic::Ordering::Relaxed) == 0)
+        !self.params.submip && cutsel_hscore() && (self.cutsel_guard_fc() || CUT_PROBE_CHOICE.get().unwrap_or(0) == 0)
     }
 
     pub(super) fn root_cut_highs(&self) -> bool {
@@ -3455,7 +3455,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if !self.params.submip && self.snap.is_none() && self.params.restarts == 0 && self.sep.cut_cont.is_none() && env_def!("ENOMOTO_MIP_CUTSEL_PROBE", "rate").is_some()
             && !(CLIQUE_FB_SECOND.with(|c| c.get()) && env_str!("ENOMOTO_MIP_GAP2_PROBE1").is_some_and(|v| v != "0"))
         {
-            CUT_PROBE_CHOICE.store(0, std::sync::atomic::Ordering::Relaxed);
+            CUT_PROBE_CHOICE.update(|_| 0);
         }
         let n = p.n;
         let mut stall = 0;
@@ -3770,7 +3770,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_GAP2_PROBE1` (既定では使わない。analysis/gap2_rootcost_20261109.md): clique の fallback (と zerohalf の試し) で
         // 続ける 2 回目のループでは、カットの選び方の比べをやり直さず 1 回目の選択 (`CUT_PROBE_CHOICE`) をそのまま使う。
         // neos-960392 では 2 回目の比べに 5.9 秒 (1 ラウンドの分離が 2〜3 秒) かかり、選択は 1 回目と同じ (既定) だった
-        let probe_pending = probe_pending && !(CLIQUE_FB_SECOND.with(|c| c.get()) && env_str!("ENOMOTO_MIP_GAP2_PROBE1").is_some_and(|v| v != "0") && CUT_PROBE_CHOICE.load(std::sync::atomic::Ordering::Relaxed) != 0);
+        let probe_pending = probe_pending && !(CLIQUE_FB_SECOND.with(|c| c.get()) && env_str!("ENOMOTO_MIP_GAP2_PROBE1").is_some_and(|v| v != "0") && CUT_PROBE_CHOICE.get().unwrap_or(0) != 0);
         // 下の 2 つの判定の根の LP の秒: 1 スレッドの手間の時計 (`ENOMOTO_MIP_DET1T` の `k`、[`super::solver::rr2_det`]) では手間の秒で数える。
         // 壁時計の秒だと、根の LP の秒が予算の半分の際にある問題で走りごとに比べるかどうかが変わった (mzzv42z 1T、RR2=me の既定化の決定性の確かめ)
         let root_lp_secs_p = if super::solver::rr2_det() { self.root_lp_ticks * 1e-9 } else { self.root_lp_secs };
@@ -4638,7 +4638,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     Some("default") => false,
                     _ => pick_pool,
                 };
-                CUT_PROBE_CHOICE.store(if pick_pool { 2 } else { 1 }, std::sync::atomic::Ordering::Relaxed);
+                CUT_PROBE_CHOICE.update(|_| if pick_pool { 2 } else { 1 });
                 if super::dyncount::on() {
                     let h = |v: &[(f64, f64)]| v.iter().map(|&(g, t)| format!("[{g:.12e},{t:.6e}]")).collect::<Vec<_>>().join(",");
                     let (tk0, tkb) = self.sep.tls.probe_tk;
@@ -8559,7 +8559,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if env_def!("ENOMOTO_MIP_NODE_CUT_MAXLEN", "1").is_none() {
             return;
         }
-        let maxlen = super::dyncount_cuts::val(super::dyncount_cuts::MAXLEN_MIN, tunable!("ENOMOTO_T_MIP_NODE_CUT_MAXLEN_MIN", 50usize, usize)).max(self.p.n / super::dyncount_cuts::val(super::dyncount_cuts::MAXLEN_DIV, tunable!("ENOMOTO_T_MIP_NODE_CUT_MAXLEN_DIV", 40usize, usize)).max(1));
+        let maxlen = super::dyncount_cuts::val(super::dyncount_cuts::MAXLEN_MIN, tunable!("ENOMOTO_T_MIP_NODE_CUT_MAXLEN_MIN", 50usize, usize)).max(self.p.n_full() / super::dyncount_cuts::val(super::dyncount_cuts::MAXLEN_DIV, tunable!("ENOMOTO_T_MIP_NODE_CUT_MAXLEN_DIV", 40usize, usize)).max(1));
         cands.retain(|c| c.coefs.len() <= maxlen);
     }
 
@@ -10827,7 +10827,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // `ENOMOTO_MIP_CUT_AGG` の `f` は、列が行の `ENOMOTO_T_MIP_CUT_AGG_F_MAX_COLS_PER_ROW` 倍 (既定 100) を超える問題では使わない:
         // nw04 (36 行・87482 列) は面の頂点のカットで根を 4 ラウンドで閉じ (8 秒)、止めると 8 ラウンドで 16776 止まり (22 秒)。
         // h80x6320d・drayage-100-23・10teams は止めると速くなる (analysis/cand9bisect_20261024.md)
-        let agg_face_off = self.cut_agg_has('f') && (self.p.n as f64) <= tunable!("ENOMOTO_T_MIP_CUT_AGG_F_MAX_COLS_PER_ROW", 100.0, f64) * self.p.m.max(1) as f64;
+        let agg_face_off = self.cut_agg_has('f') && (self.p.n_full() as f64) <= tunable!("ENOMOTO_T_MIP_CUT_AGG_F_MAX_COLS_PER_ROW", 100.0, f64) * self.p.m.max(1) as f64;
         if agg_face_off {
             return (self.separate(x, light), Vec::new());
         }
@@ -12235,7 +12235,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else if tab_root_off {
             0
         } else {
-            tunable!("ENOMOTO_T_MIP_TAB_ROWS_BASE", 200usize, usize) + (tunable!("ENOMOTO_T_MIP_TAB_ROWS_FRAC", 0.1, f64) * (mr.min(nint)) as f64) as usize
+            tunable!("ENOMOTO_T_MIP_TAB_ROWS_BASE", 200usize, usize) + (tunable!("ENOMOTO_T_MIP_TAB_ROWS_FRAC", 0.1, f64) * (mr.min(nint + self.p.lost_int)) as f64) as usize
         };
         // 試作 `ENOMOTO_MIP_SEPALLOC` の `a`: 飛ばすラウンドは 0 行、倍率は行の数の上限に掛ける
         let limit = if !alloc_run(sepprof::SRC_TAB) { 0 } else { alloc_scale(sepprof::SRC_TAB, limit) };
@@ -12887,8 +12887,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // HiGHS の fill の予算: 集約で増えた非零の 10 倍が 10000 + 列数 を超える行は使わない
                 // (`ENOMOTO_T_MIP_TAB_FILL_MULT` 倍に緩める。0 なら予算なし。30n20b8 では HiGHS と同じ予算だと全ての行が外れ、
                 // 根の下界が 151 -> 88.5 に下がった: HiGHS は mod-k など他の分離で下界を得るが、こちらは tableau 行に頼っている)
+                let n_full = self.p.n_full();
                 let fill_mult = if tab_nofill { 0.0 } else { tunable!("ENOMOTO_T_MIP_TAB_FILL_MULT", 1.0, f64) };
-                if tab_rules && fill_mult > 0.0 && 10.0 * base.len().saturating_sub(w_nnz) as f64 > fill_mult * (10_000 + n) as f64 {
+                if tab_rules && fill_mult > 0.0 && 10.0 * base.len().saturating_sub(w_nnz) as f64 > fill_mult * (10_000 + n_full) as f64 {
                     n_fill_skip += 1;
                     continue;
                 }

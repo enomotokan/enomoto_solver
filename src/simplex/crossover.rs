@@ -475,7 +475,7 @@ pub(super) struct XoOptions<'a> {
 /// MIP の求解が根の LP の前に置き ([`set_xo_int_hint`])、クロスオーバーは構造の列の数が合うときだけ使う ([`xo_int_hint`])。
 /// どのスレッドで内点法 + クロスオーバーを解いても同じに効くよう、スレッドごとでなくプロセスで 1 つ持つ (順の決め方にだけ使い、
 /// 合わない問題には使わないので、ほかの問題の LP に紛れても正しさは変わらない)
-static XO_INT_HINT: std::sync::RwLock<Option<std::sync::Arc<Vec<bool>>>> = std::sync::RwLock::new(None);
+static XO_INT_HINT: crate::solve_id::Slots<Option<std::sync::Arc<Vec<bool>>>> = crate::solve_id::Slots::new(|| None);
 
 /// [`XO_INT_HINT`] を置く (`None` で消す)。
 pub(crate) fn set_xo_int_hint(h: Option<std::sync::Arc<Vec<bool>>>) {
@@ -2920,6 +2920,7 @@ fn fix_and_resolve(std: &StdForm, ps: &[PStat], x: &[f64], x0: &[f64], y0: &[f64
         lb: keep.iter().map(|&j| std.lb[j]).collect(),
         ub: keep.iter().map(|&j| std.ub[j]).collect(),
         b_tol: Vec::new(),
+        tags: None,
     };
     let xr: Vec<f64> = keep.iter().map(|&j| x0[j]).collect();
     crate::phase_timing::record("xo_fix_cols", nfix as f64);
@@ -3192,6 +3193,7 @@ fn repair_vertex(
         lb: std.lb.clone(),
         ub: std.ub.clone(),
         b_tol: std.b_tol.clone(),
+        tags: std.tags.clone(),
     };
     set_cleanup_hint(nb_status, 1);
     use super::slope_intercept_dual::{ext_control, set_ext_control, ExtControl};
