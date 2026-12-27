@@ -6484,16 +6484,16 @@ pub(super) fn with_rise_resolve<R>(f: impl FnOnce() -> R) -> R {
     r
 }
 
-/// 試作 `ENOMOTO_MIP_CUTFAIL_CHECK` (既定は切、analysis/infeas_20261224 の 16 節): 根のカットの LP が解けず、カットを外して解き直した LP も
+/// `ENOMOTO_MIP_CUTFAIL_CHECK` (既定で入、`=0`・`off` で前の形。analysis/infeas_20261224 の 16 節): 根のカットの LP が解けず、カットを外して解き直した LP も
 /// 最適にならないとき、根の LP と同じ確かめと安全網 ([`Solver::root_lp_recheck`]) を通す。最適ならカットなしで続け、実行不能と確かめられれば
 /// (解も打ち切り値もないときだけ) そう終える。前の形は確かめずに `NotSolved` で終える
 pub(super) fn cutfail_check() -> bool {
-    env_def!("ENOMOTO_MIP_CUTFAIL_CHECK", "0").is_some_and(|v| v != "0")
+    env_def!("ENOMOTO_MIP_CUTFAIL_CHECK", "1").is_some()
 }
 
 /// [`cutfail_check`] の試験用の値 `t`: カットの LP の失敗を装い、確かめの道を必ず通す (fuzz 用)
 pub(super) fn cutfail_test() -> bool {
-    env_def!("ENOMOTO_MIP_CUTFAIL_CHECK", "0").is_some_and(|v| v.contains('t'))
+    env_def!("ENOMOTO_MIP_CUTFAIL_CHECK", "1").is_some_and(|v| v.contains('t'))
 }
 
 /// `ENOMOTO_MIP_CUTINF` (既定で入、`=0`・`off` で前の形。analysis/infeas_20261224): 根のカットの LP が実行不能になったとき、確かめて根を閉じるか
