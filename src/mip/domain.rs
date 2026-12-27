@@ -2467,7 +2467,13 @@ impl Domain {
                 }
             }
         };
+        // 試作 `ENOMOTO_MIP_OBJUB` の `b`・`d`・`w`: 説明に使った目的の列の境界が打ち切り値から出たものなら印を立てる (数えるだけ、説明は変えない)。
+        // 変更なら目的の伝播 (`set_external_tag(6)` = -8、[`OBJ_REASON`]) によるもの、大域の境界なら打ち切り値なしで出る境界よりきついもの
+        let cut_side = super::objub::CUT_SIDE.with(|c| c.get());
+        let cut_change = |k: usize| cut_side.is_some_and(|(z, up, _)| self.stack[k].col == z && self.stack[k].upper == up && matches!(self.stack[k].reason, -8 | OBJ_REASON));
+        let cut_global = |j: usize, upper: bool| cut_side.is_some_and(|(z, up, b)| j == z && upper == up && if up { gup(j) < b } else { glo(j) > b });
         let explain = |terms: &mut dyn Iterator<Item = (usize, f64)>, m_req: f64, before: usize, skip: usize, tol_cap: f64, err: f64| -> Option<Vec<usize>> {
+            let glob_used = std::cell::Cell::new(false);
             // 診断用 (デバッグ解): 項を写しておき、説明の後でデバッグ解で確かめる ([`Self::dbg_check_explain`])
             let dbg_terms: Option<Vec<(usize, f64)>> = self.dbg_sol.as_ref().map(|_| (&mut *terms).collect());
             let mut dbg_it = dbg_terms.iter().flatten().copied();
@@ -2505,6 +2511,9 @@ impl Domain {
                 }
                 let upper = a < 0.0;
                 let g = if upper { gup(j) } else { glo(j) };
+                if cut_side.is_some() && cut_global(j, upper) {
+                    glob_used.set(true);
+                }
                 match latest_before(j, upper, before) {
                     Some(k) => {
                         let l = self.stack[k].new;
@@ -2570,6 +2579,9 @@ impl Domain {
                 Some(all)
             }
             })();
+            if cut_side.is_some() && res.as_ref().is_some_and(|r| glob_used.get() || r.iter().any(|&k| cut_change(k))) {
+                super::objub::CUT_USED.with(|c| c.set(true));
+            }
             // 足りないときの「関わる変更を全部」は必要量を示さない (伝播したときの組そのもの) ので確かめない
             if let (Some(t), Some(r), true) = (&dbg_terms, &res, proved.get()) {
                 self.dbg_check_explain(p, t, m_req, before, skip, r, &glo, &gup);
@@ -2687,7 +2699,13 @@ impl Domain {
                     None => return Vec::new(),
                 }
             }
-            ConflictStart::Src(ConflictSrc::Col(j)) => latest_before(j, false, end).into_iter().chain(latest_before(j, true, end)).collect(),
+            ConflictStart::Src(ConflictSrc::Col(j)) => {
+                let v: Vec<usize> = latest_before(j, false, end).into_iter().chain(latest_before(j, true, end)).collect();
+                if cut_side.is_some_and(|(z, up, _)| z == j && (cut_global(j, up) || v.iter().any(|&k| cut_change(k)))) {
+                    super::objub::CUT_USED.with(|c| c.set(true));
+                }
+                v
+            }
             // 学んだ節: どの文字も大域的な境界では成り立たないはずなので、成り立たせた最後の変更を集める (大域的に成り立つ文字は説明が要らない)
             ConflictStart::Lits(lits) => {
                 let mut v = Vec::with_capacity(lits.len());
