@@ -89,6 +89,9 @@ thread_local! {
     /// 子のスレッドの側
     static CHILD: RefCell<Option<Arc<Share>>> = const { RefCell::new(None) };
     static CHILD_ON: Cell<bool> = const { Cell::new(false) };
+    /// 子の止めの旗。子が立てるスレッドにも [`super::domain::own`] が写す (手間の番は [`CHILD`] だけが守る)
+    static STOP: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
+    static STOP_ON: Cell<bool> = const { Cell::new(false) };
     /// 子の側の手間のうち、このスレッドの時計の外の分 (子が立てて待つ補助のスレッドの分、[`helper`])
     static EXTRA: Cell<f64> = const { Cell::new(0.0) };
 }
@@ -195,6 +198,7 @@ pub(super) fn start(p: &MipProblem, lo: &[f64], up: &[f64], params: &MipParams, 
             let _done = Done(sh2.clone());
             CHILD.with(|c| *c.borrow_mut() = Some(sh2.clone()));
             CHILD_ON.with(|c| c.set(true));
+            set_stop_flag(Some(sh2.stop.clone()));
             crate::cancel::install_halt(sh2.stop.clone());
             if pause() {
                 return;
@@ -331,11 +335,23 @@ pub(crate) fn child_on() -> bool {
     CHILD_ON.with(|c| c.get())
 }
 
-/// 子のスレッドで、本体の止めの合図が来ているか (番は待たない)。子が合図を見ない段 (前処理の後の準備・根の FJ・根の LP の合間の LCG) が、本体を期限の後も
-/// 待たせていた (supportcase22 1T 60 秒で +5.7〜9.1 秒、analysis/heurbudget_20261227 の 6 節)。合図は本体が期限に着いたか暫定解を得た後にだけ来る
+/// 子の求解の中で (子が立てたスレッドも)、本体の止めの合図が来ているか (番は待たない)。子が合図を見ない段 (前処理の後の準備・根の FJ・根の LP の合間の LCG)
+/// が、本体を期限の後も待たせていた (supportcase22 1T 60 秒で +5.7〜9.1 秒、analysis/heurbudget_20261227 の 6 節)。
+/// 止める合図 ([`crate::cancel::with_halt`]) は途中の段で別の旗に置き換わるので、ここで直に見る。合図は本体が期限に着いたか暫定解を得た後にだけ来る
 #[inline]
 pub(crate) fn stopped() -> bool {
-    child_on() && CHILD.with(|c| c.borrow().as_ref().is_some_and(|s| s.stop.load(Ordering::Relaxed)))
+    STOP_ON.with(|c| c.get()) && STOP.with(|s| s.borrow().as_ref().is_some_and(|a| a.load(Ordering::Relaxed)))
+}
+
+/// 今のスレッドの子の止めの旗 (子の求解の外では `None`)
+pub(super) fn stop_flag() -> Option<Arc<AtomicBool>> {
+    STOP.with(|s| s.borrow().clone())
+}
+
+/// 子の止めの旗を置き、前の旗を返す
+pub(super) fn set_stop_flag(f: Option<Arc<AtomicBool>>) -> Option<Arc<AtomicBool>> {
+    STOP_ON.with(|c| c.set(f.is_some()));
+    STOP.with(|s| s.replace(f))
 }
 
 /// 子: 許された手間に着いていたら、次の番まで止まって待つ。止めの合図なら真
