@@ -4321,7 +4321,10 @@ fn pair_raised(p: &MipProblem, r: &mut solver::MipResult, chain_id: u64) {
     }
     if let Some(xr) = origchk::take_raised(chain_id, z).filter(|xr| xr.len() == p.n && p.is_feasible(xr, 1e-6)) {
         eprintln!("MIP: ORIGCHK_PAIR: the returned point is infeasible in the original problem; returning the polished point of the same value {z:.10e}");
-        r.objective = Some(p.objective(&xr));
+        let zr = p.objective(&xr);
+        r.objective = Some(zr);
+        // 下界は返す値を越えない (最小化形)
+        r.best_bound = r.best_bound.min(zr);
         r.x = Some(xr);
     }
 }
