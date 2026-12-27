@@ -13350,6 +13350,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             || (self.iter_cap > 0 && self.lp.total_iterations() >= self.iter_cap)
             || crate::ticks::over()
             || self.heur_stop.is_some_and(|d| Instant::now() >= d)
+            // `ENOMOTO_MIP_ZEROSIDE` の子: 本体の止めの合図で木も止める (LP だけが止まると、子が期限まで空回りして本体を待たせていた)
+            || (super::zeroside::child_on() && crate::cancel::halted())
             || ((self.bg_watch.is_some() || self.root_submip.is_some()) && self.bg_proved())
             || super::lcgthread::watch_closed()
             || (self.incumbent.is_none() && self.root_submip.as_ref().is_some_and(|c| c.nosol_deadline.is_some_and(|d| Instant::now() >= d)))
@@ -13838,6 +13840,36 @@ impl<'a, L: MipLp> Solver<'a, L> {
             eprintln!("MIP: SUMCUT: {} rows added: obj {lb:.10e} -> {z:.10e}, {} iters ({:.2}s)", rows.len(), self.lp.total_iterations() - it0, t0.elapsed().as_secs_f64());
         }
         true
+    }
+
+    /// `ENOMOTO_MIP_ZEROSIDE` を使う求解か (一番外の求解の主だけ)
+    fn zeroside_here(&self) -> bool {
+        !self.params.submip && !self.params.sub_outer && self.snap.is_none() && self.watch.is_none() && self.pool_tid == 0 && !super::compsplit::in_child()
+    }
+
+    /// `ENOMOTO_MIP_ZEROSIDE`: 暫定解も打ち切り値もなければ、目的を 0 にした問題を横で解き始める
+    fn zeroside_start(&self) -> Option<super::zeroside::Guard> {
+        if !(self.zeroside_here() && self.incumbent.is_none() && self.ref_sol.is_none() && self.params.cutoff == f64::INFINITY && !proof_only()) {
+            return None;
+        }
+        super::zeroside::start(self.p, &self.dom.global_lo, &self.dom.global_up, &self.params, self.secs_left())
+    }
+
+    /// `ENOMOTO_MIP_ZEROSIDE` ([`super::zeroside`]): 暫定解ができていれば子を止め、なければ子の解を受け取る
+    pub(super) fn zeroside_poll(&mut self) {
+        if !super::zeroside::live() || !self.zeroside_here() {
+            return;
+        }
+        if self.incumbent.is_some() {
+            super::zeroside::end("the main solve has a solution");
+        } else if let Some(x) = super::zeroside::take() {
+            let label = std::mem::replace(&mut self.heur_label, "zero objective");
+            let ok = x.len() == self.p.n && self.try_incumbent(x);
+            self.heur_label = label;
+            if self.params.verbose {
+                eprintln!("MIP: ZEROSIDE: solution accepted {ok}, incumbent {:?} ({:.2}s)", self.incumbent.as_ref().map(|(z, _)| *z), self.start.elapsed().as_secs_f64());
+            }
+        }
     }
 
     /// 試作 `ENOMOTO_MIP_SUMCUT` ([`super::sumcut`]): 今の下界を折れ線に足す。子なら本体に渡す (暫定解の値で抑える)
@@ -20341,6 +20373,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.snap.is_none() && !self.params.submip {
             super::phase_inc("presolve_end", None);
         }
+        // `ENOMOTO_MIP_ZEROSIDE` ([`super::zeroside`]): 文字 `e` は根の LP の前から、`e` なしは根の解探しが一巡した後 (下) から始める
+        let mut _zeroside = if super::zeroside::early() { self.zeroside_start() } else { None };
         if self.params.verbose && self.snap.is_none() && !self.params.submip {
             eprintln!("MIP: solving the root LP ({:.2}s)", self.start.elapsed().as_secs_f64());
         }
@@ -22578,6 +22612,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.bg_watch = None;
         self.bg_proved_seen.set(false);
         self.join_submips(0);
+        // `ENOMOTO_MIP_ZEROSIDE` ([`super::zeroside`]): 根の解探しが一巡しても暫定解がなければ始める (この求解の終わりまで)
+        if _zeroside.is_none() && !super::zeroside::early() {
+            _zeroside = self.zeroside_start();
+        }
         drop(lcg_watch);
         if lcg_closed.as_ref().is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire)) && self.root_lcg_tick("in the root heuristics") {
             // 裏のカットは LP の途中でも止める (結果は使わない)
@@ -24053,6 +24091,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if self.board.is_some() {
                 self.lbboard_poll();
             }
+            self.zeroside_poll();
             // 試作 `ENOMOTO_MIP_SUMCUT` の子: 木の下界を渡す
             if super::sumcut::lossless() {
                 self.sumcut_note(self.global_lower_bound().min(plunge.as_ref().map_or(f64::INFINITY, |n| n.lower_bound)));
@@ -35649,6 +35688,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     fn finish_limit(&mut self, status: MipStatus, current: Option<&OpenNode>) -> MipResult {
+        // `ENOMOTO_MIP_ZEROSIDE`: 長い LP の間に子が見つけた解を、期限の後でも受け取る
+        self.zeroside_poll();
         // 木を分け合う従: 残ったノードを共有の待ち行列に返す (主がそれも含めて下界を出す)
         if let (Some(pool), true) = (self.pool.clone(), self.snap.is_some()) {
             // `ENOMOTO_MIP_G5FIN` (既定で使う。`=0` で従来の展開。analysis/vsscip_slow_20261118/g5/README.md): 時間切れで終わるときは、返すノードを主が下界を
@@ -45734,6 +45775,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// FJ のスレッドの Local-MIP の受け渡し箱の解を受け取る (待たない。別スレッドで回す試作 `ENOMOTO_MIP_LOCALMIP` は 2026-11-18 に削除)。
     pub(super) fn poll_lmip_thread(&mut self) {
+        self.zeroside_poll();
         self.rowfold_poll(false);
         // 試作 `ENOMOTO_MIP_TPRE` (p・pl、待たない形): 前処理の間に始めた PDLP の点からの FJ・Local-MIP の解が出来上がっていれば受け取る
         // (最初の回の外側の求解だけ。前処理後の問題で実行不能なら、その点から FJ を 1 回 (手間 2e8) 回して直す)
@@ -49628,6 +49670,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     fn finish(&mut self, status: MipStatus, best_bound: f64) -> MipResult {
+        // `ENOMOTO_MIP_ZEROSIDE`: 根の LP の途中で期限が来ても、子が見つけた解を捨てない (ns1644855 の 1 スレッド)
+        if matches!(status, MipStatus::TimeLimit | MipStatus::NodeLimit | MipStatus::NotSolved) {
+            self.zeroside_poll();
+        }
         // 終わりの守りで使う、返す前の研磨の前の暫定解の見積りのない目的値 (c^T x)
         let raw_pre = self.incumbent.as_ref().map_or(f64::INFINITY, |(_, x)| self.p.objective(x));
         // 試作 `ENOMOTO_MIP_GSHARE` の `s` ([`gshare`]): 木を分け合う従は、終わる前に自分の大域的な境界を共有の境界に書く
