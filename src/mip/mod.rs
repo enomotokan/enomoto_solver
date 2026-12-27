@@ -10938,8 +10938,14 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     let (pre_a, pre_b) = (std::mem::replace(&mut pre.a, crate::sparse::csr_from_rows(&[], 0)), std::mem::take(&mut pre.b));
     let a_rows = crate::sparse::csr_rows(&pre_a);
     drop(pre_a);
+    // 項がすべて消えた行の食い違い (`0 = b`、`0 <= h < 0`)。縮約の回りの中では `foldfixed` が見るが、最後の回りの後の代入 (`freevar`) や
+    // 打ち切りの後に残ったものは誰も見ない。黙って捨てると実行不能を見落とすので、この縮約は使わず、縮約する前の問題で解く
+    let empty_bad = |v: f64| v > crate::params::presolve::EMPTY_ROW_FEAS_TOL;
     for (i, r) in a_rows.into_iter().enumerate() {
         if r.is_empty() {
+            if empty_bad(pre_b[i].abs()) {
+                return None;
+            }
             continue;
         }
         rows.push(r);
@@ -10948,6 +10954,9 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     }
     for (r, rhs) in std::mem::take(&mut pre.real_rows).into_iter().zip(std::mem::take(&mut pre.real_rhs)) {
         if r.is_empty() {
+            if empty_bad(-rhs) {
+                return None;
+            }
             continue;
         }
         rows.push(r);
