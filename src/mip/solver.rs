@@ -50676,7 +50676,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if super::rankdiag::on() && !self.params.submip {
                 let r = self.degen_hist.0 / self.degen_hist.1.max(1) as f64;
-                eprintln!("{}", self.rankdiag.clone().line(self.pool_tid, self.params.restarts as usize, r));
+                eprintln!("{}", self.rankdiag.clone().line(self.pool_tid as usize, self.params.restarts as usize, r));
             }
             if env_str!("ENOMOTO_MIP_RELPS").is_some() || env_str!("ENOMOTO_MIP_RELPS_DIAG").is_some() {
                 eprintln!(
