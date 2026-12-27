@@ -153,6 +153,8 @@ pub struct MipParams {
     pub lost_cols: usize,
     /// 同じく、落とした固定列が行に持っていた非零の数。LP の大きさの線 ([`crate::simplex::mip_lp::TwoStageLp::set_lost`]) だけが足して使う
     pub lost_nnz: usize,
+    /// 試作 `ENOMOTO_MIP_OBJUB` の `k`: 解の値を境界に入れた問題を解いている ([`super::objub::in_use`]。木を分け合うスレッドへも渡る)
+    pub(crate) objub_in: bool,
 }
 
 /// 種の既定値: 環境変数 `ENOMOTO_T_MIP_SEED` (計測の台本用) の値、なければ 0
@@ -190,6 +192,7 @@ impl MipParams {
             wall_end: None,
             lost_cols: 0,
             lost_nnz: 0,
+            objub_in: false,
         }
     }
 
@@ -533,7 +536,7 @@ fn light_root_heur(name: &str) -> bool {
 
 impl Default for MipParams {
     fn default() -> Self {
-        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0, sub_outer: false, wall_end: None, lost_cols: 0, lost_nnz: 0 }
+        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0, sub_outer: false, wall_end: None, lost_cols: 0, lost_nnz: 0, objub_in: false }
     }
 }
 
@@ -10284,8 +10287,11 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
     // 試作 `ENOMOTO_MIP_FINALDROP`: LP の中の列の数・大きさで決まる線を、固定列を落とす前に合わせる
     lp.set_lost(params.lost_cols, params.lost_nnz);
     lp.set_col_tags(p.col_tags.clone());
-    // 試作 `ENOMOTO_MIP_OBJUB` ([`super::objub`]): 目的の列の境界に入れた解の値を LP から外す
-    let objub_hide = if params.submip || !super::objub::on() { None } else { super::objub::lp_hide(p, params.cutoff) };
+    // 試作 `ENOMOTO_MIP_OBJUB` ([`super::objub`]): 目的の列の境界に入れた解の値を LP から外す。`k` で境界をまだ入れていなければ、既定と同じ道筋に
+    // なるように何もしない
+    let mut params = params;
+    params.objub_in |= !params.submip && super::objub::in_use();
+    let objub_hide = if params.submip || !super::objub::on() || (super::objub::has('k') && !params.objub_in) { None } else { super::objub::lp_hide(p, params.cutoff) };
     // 打ち切り値で外せないときは、LP に入れた境界 (始めの伝播の後) のまま据える。問題の境界に戻すと LP が緩み、際どく実行不能な問題 (dell) で
     // 根の LP の判定が割れる
     let objub_hide = objub_hide.map(|(j, up, v)| (j, up, if v.is_infinite() && params.cutoff.is_infinite() { if up { dom.up[j] } else { dom.lo[j] } } else { v }));
