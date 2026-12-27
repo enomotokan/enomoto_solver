@@ -4928,6 +4928,7 @@ fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolve
     // `3`: 前処理の後の問題で Local-MIP を回して解を良くする。良くなった解は、かけ直さないときのために開始解にも置く。
     // 手持ちの解だけで縮みが見合うなら、縮んでいない問題では探さずにすぐかけ直す
     let mut better = None;
+    let mut undo = None;
     if objub::has('3') && plain {
         if let Some((u, x)) = best.clone().filter(|_| !objub::AGAIN.with(|f| f.get())) {
             let r = objub_again(p, params, presolved, u, x, secs, work);
@@ -4941,6 +4942,7 @@ fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolve
         };
         let z0 = best.as_ref().map(|(u, _)| *u);
         let (clk, mut kept) = (objub::clock(), false);
+        let old = solver::START_SOL.with(|s| s.borrow().clone());
         if let Some(y) = objub::improve(q, z0, params, work, left) {
             let gains = |z: f64, u: Option<f64>| u.is_none_or(|u| z < u - domain::FEASTOL * u.abs().max(1.0));
             if let Some((z, x)) = back(y.clone()).filter(|(z, _)| gains(*z, z0) && *z <= params.cutoff) {
@@ -4955,11 +4957,19 @@ fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolve
         // 解が良くならなかった解探しは、なかったことにする
         if !kept {
             objub::unuse(clk);
+        } else if objub::has('h') && !objub::AGAIN.with(|f| f.get()) {
+            undo = Some((clk, old));
         }
     }
     // (`3` では手持ちの解を上でもう見た。2 周目からも、解が良くなったときだけ)
     let (u, x) = if objub::has('3') && plain { better? } else { better.or(best)? };
-    objub_again(p, params, presolved, u, x, secs, work)
+    let r = objub_again(p, params, presolved, u, x, secs, work);
+    // `h`: かけ直さなければ、`3` で見つけた解と使った手間もなかったことにする
+    if let (None, Some((clk, old))) = (&r, undo) {
+        solver::START_SOL.with(|s| *s.borrow_mut() = old);
+        objub::unuse(clk);
+    }
+    r
 }
 
 /// [`objub_problem`] の判定: 元の問題 `p` の目的の列に解 `x` の値 `u` を入れた問題を、かけ直すのが見合うなら返す
@@ -4987,11 +4997,19 @@ fn objub_again(p: &MipProblem, params: &MipParams, presolved: &Option<Presolved>
         if !objub::has('q') || !objub::has('k') || objub::lap_pays(f, work, crate::ticks::total_with_wait() - ke) {
             return (f, c, r);
         }
-        let base = objub::base_estimate(match presolved {
+        let now = match presolved {
             Some(Presolved::Reduced { prob, .. }) => prob,
             _ => p,
-        }, p);
-        let light = if base < 1.0 { f.max(1.0 - (1.0 - f) / (1.0 - base)) } else { f };
+        };
+        // 比べ相手 (解なしの軽い前処理の後) の非零は元の問題より多くないと見て、元の問題と比べても見合わなければ、作らない
+        // (turia は元の問題も前処理の後も 76 万非零で縮みは変わらないのに、作るのに 3 秒かかっていた)
+        let most = 1.0 - (1.0 - f) * now.nnz as f64 / p.nnz.max(1) as f64;
+        let light = if objub::lap_pays(most, work, crate::ticks::total_with_wait() - ke) {
+            let base = objub::base_estimate(now, p);
+            if base < 1.0 { f.max(1.0 - (1.0 - f) / (1.0 - base)) } else { f }
+        } else {
+            f
+        };
         // 軽い段で見合わなければ、全部の列のプロービングも入れた見積もり。ただし、その手間が全体に比べて軽いと見込めるときだけ
         // (supportcase20 はプロービングで初めて非零の 95% が消えるが、その手間はないに等しい)
         if objub::lap_pays(light, work, crate::ticks::total_with_wait() - ke) || !objub::probe_cheap() {
@@ -9112,12 +9130,7 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
             let st0 = orbpp_reprobe(&mut q0, &orbs);
             let st = orbpp_reprobe(&mut q, &o2);
             let fixed = |p: &MipProblem, j: usize| p.col_lo[j] == p.col_up[j];
-            let new = (0..q.n).filter(|&j| q.is_int[j] && !sfix[j] && fixed(&q, j) && !fixed(&q0, j)).count();
-            // 試作 `ENOMOTO_MIP_ORBPP=bal` (既定は `cond`、analysis/orbstat_20261227): 新しい固定が静的固定そのものの数 (`add`、オービトープの三角の分) を
-            // 超えるときだけ静的にする。三角の分は動的でも分枝した行から同じだけ固定できるので、行の順を根で決める損の目安に使う
-            let bal = env_str!("ENOMOTO_MIP_ORBPP") == Some("bal");
-            let enough = |new: usize, add: usize| new > if bal { add } else { 0 };
-            let mut stat = enough(new, add);
+            let mut new = (0..q.n).filter(|&j| q.is_int[j] && !sfix[j] && fixed(&q, j) && !fixed(&q0, j)).count();
             if verbose {
                 eprintln!(
                     "MIP: symmetry: ORBPP cond: {k_new} orbitopes, static fixed {add}, REPROBE fixed {} (propagation {}, orbitopes {}, probing {}), without them {}, new {new} -> {} ({:.2}s)",
@@ -9126,7 +9139,7 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
                     st[2],
                     st[3],
                     st0[1] + st0[2] + st0[3],
-                    if stat { "static" } else { "reverted to dynamic" },
+                    if new > 0 { "static" } else { "reverted to dynamic" },
                     t0.elapsed().as_secs_f64()
                 );
             }
@@ -9152,8 +9165,8 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
                     let st3 = orbpp_reprobe(&mut q3, &o3);
                     let new3 = (0..q3.n).filter(|&j| q3.is_int[j] && !sfix3[j] && fixed(&q3, j) && !fixed(&q0, j)).count();
                     let free = |p: &MipProblem| (0..p.n).filter(|&j| p.is_int[j] && !fixed(p, j)).count();
-                    let (f_def, f3) = (free(if stat { &q } else { &q0 }), free(&q3));
-                    take = enough(new3, sfix3.iter().filter(|&&b| b).count()) && (f3 < f_def || orbdir::always());
+                    let (f_def, f3) = (free(if new > 0 { &q } else { &q0 }), free(&q3));
+                    take = new3 > 0 && (f3 < f_def || orbdir::always());
                     if verbose {
                         eprintln!(
                             "MIP: symmetry: ORBDIR: REPROBE fixed {} (propagation {}, orbitopes {}, probing {}), new {new3}, free integers {f_def} -> {f3}: {} ({:.2}s)",
@@ -9166,14 +9179,14 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
                         );
                     }
                     if take {
-                        (q, o2, stat) = (q3, o3, true);
+                        (q, o2, new) = (q3, o3, new3);
                     }
                 }
                 if !take {
                     meter.restore();
                 }
             }
-            if stat {
+            if new > 0 {
                 prob = q;
                 orbs = o2;
                 SYM_CUT_GENS.with(|t| *t.borrow_mut() = None);
@@ -9538,8 +9551,10 @@ fn drop_redundant_rows(prob: MipProblem, verbose: bool) -> MipProblem {
                 lo += if x.is_nan() { f64::NEG_INFINITY } else { x };
                 up += if y.is_nan() { f64::INFINITY } else { y };
             }
-            let ok_lo = prob.row_lo[i] == f64::NEG_INFINITY || (lo.is_finite() && lo >= prob.row_lo[i] - tol(prob.row_lo[i]));
-            let ok_up = prob.row_up[i] == f64::INFINITY || (up.is_finite() && up <= prob.row_up[i] + tol(prob.row_up[i]));
+            // 桁落ちした行は誤差の分だけ落としにくくする。全部の列が固定された行は、残しても決まることがない (LP が丸めの分を破れと見かねない) ので前のまま
+            let e = if lo < up { crate::presolve::rowerr::guard(&prob.rows[i]) } else { 0.0 };
+            let ok_lo = prob.row_lo[i] == f64::NEG_INFINITY || (lo.is_finite() && lo >= prob.row_lo[i] - tol(prob.row_lo[i]) + e);
+            let ok_up = prob.row_up[i] == f64::INFINITY || (up.is_finite() && up <= prob.row_up[i] + tol(prob.row_up[i]) - e);
             !(ok_lo && ok_up)
         })
         .collect();
@@ -10178,7 +10193,9 @@ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
                     int_ok = false;
                 }
             }
-            if is_int[j] && (!int_ok || !integral(rhs / a)) {
+            // 桁落ちした行の右辺の誤差 (x_j の尺度)。整数列では右辺が整数か見分けられないので選ばず、連続列でははみ出しの許容から引く
+            let row_err = crate::presolve::rowerr::guard(&rows[r]) / a.abs();
+            if is_int[j] && (!int_ok || !integral(rhs / a) || row_err > 1e-9) {
                 continue;
             }
             // 列シングルトン: 代入で j を消した後の目的に r のほかの列が整数列 (か整数値に固定) としてだけ入るときだけ (刻みは最後に見る)
@@ -10201,7 +10218,7 @@ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
                 } else {
                     1e-9 + 4.0 * f64::EPSILON * (rhs.abs() + smin.abs().max(smax.abs())) / a.abs()
                 };
-                if dir * (far - bound) > lim {
+                if dir * (far - bound) > lim - row_err {
                     continue;
                 }
             }
@@ -11752,7 +11769,7 @@ fn finclean(mut prob: MipProblem) -> (MipProblem, [usize; 6]) {
                     hi += a * l;
                 }
             }
-            let tol = 1e-9 * (1.0 + lo.abs().max(hi.abs()));
+            let tol = 1e-9 * (1.0 + lo.abs().max(hi.abs())) - crate::presolve::rowerr::guard(&p.rows[i]);
             lo.is_finite() && hi.is_finite() && lo >= p.row_lo[i] - tol && hi <= p.row_up[i] + tol
         };
         let drop: Vec<bool> = (0..prob.m).map(|i| !protect[i] && redundant(&prob, i)).collect();
@@ -16210,7 +16227,7 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
                     return false;
                 }
                 let act = mx[i] - ju - ku + fixed_act;
-                if act > prob.row_up[i] + domcol_worst_tol(prob.row_up[i], mx[i].abs().max(act.abs())) {
+                if act > prob.row_up[i] + domcol_worst_tol(prob.row_up[i], mx[i].abs().max(act.abs())) - crate::presolve::rowerr::guard(&prob.rows[i]) {
                     return false;
                 }
             }
@@ -16219,7 +16236,7 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
                     return false;
                 }
                 let act = mn[i] - jl - kl + fixed_act;
-                if act < prob.row_lo[i] - domcol_worst_tol(prob.row_lo[i], mn[i].abs().max(act.abs())) {
+                if act < prob.row_lo[i] - domcol_worst_tol(prob.row_lo[i], mn[i].abs().max(act.abs())) + crate::presolve::rowerr::guard(&prob.rows[i]) {
                     return false;
                 }
             }
