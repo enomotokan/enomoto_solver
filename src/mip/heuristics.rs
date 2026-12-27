@@ -386,7 +386,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let tol = |b: f64| 1e-6 * (1.0 + b.abs());
         let viol = |i: usize, a: f64| (a < p.row_lo[i] - tol(p.row_lo[i])) as u32 + (a > p.row_up[i] + tol(p.row_up[i])) as u32;
         let work0 = self.dom.debug_work();
-        let work_cap = 20 * p.rows.iter().map(|r| r.len() as u64).sum::<u64>() + 1_000_000;
+        let work_cap = crate::noconst_pre::or(crate::noconst_pre::Np::WcSp, u64::MAX, 20 * p.rows.iter().map(|r| r.len() as u64).sum::<u64>() + 1_000_000);
         // 後戻りの数の上限はなく、手間の上限 `work_cap` で止める (`ENOMOTO_T_MIP_SHIFTPROP_BACKTRACKS=20` で前の形。2026-12-24 利用者の承認、
         // analysis/dynparam_20261223/sweep_pre2.md)
         let max_bt = tunable!("ENOMOTO_T_MIP_SHIFTPROP_BACKTRACKS", usize::MAX, usize);
@@ -2820,6 +2820,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let tk1 = crate::ticks::raw();
             eprintln!("MIP:   sub-MIP: {nfree_all} free columns of {}, status {:?}, nodes {}, objective {:?}, bound {:.6e}, {:.2}s, {} LP iterations, TICKS cpu {:.3} {}{}", p.n, r.status, r.nodes, r.objective, r.best_bound, t_sub.elapsed().as_secs_f64(), r.lp_iterations, super::cap_clock() - cpu0, (0..crate::ticks::NK).map(|k| format!("{} {}", crate::ticks::NAMES[k], tk1[k] - tk0[k])).collect::<Vec<_>>().join(" "), if paused.is_some() { " (paused at the node limit)" } else { "" });
         }
+        // 診断 (道筋は変えない、analysis/heurbudget_20261227): サブ MIP 1 本の手間の期限・使った手間・CPU 秒・秒
+        if super::solver::rhstat_on() && !self.params.submip && self.snap.is_none() {
+            eprintln!("RHSUB\t{}\t{:?}\t{:.4}\t{:.4}\t{:.4}\t{}\t{:?}", self.heur_label, tk_u_budget.map(|b| b * 1e-9), (crate::ticks::total() - sc_t0) * 1e-9, super::cap_clock() - cpu0, t_sub.elapsed().as_secs_f64(), r.nodes, r.status);
+        }
         if let Some((h, nfi, z0)) = frag {
             eprintln!(
                 "FRAG: t {:.2} tid {} node {} label {:?} nfree_int {nfi} hash {h:08x} inc {z0} status {:?} nodes {} obj {:?} secs {:.2}",
@@ -3923,7 +3927,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let p = self.p;
         let mut lo = self.dom.lo.clone();
         let mut up = self.dom.up.clone();
-        let (mut nint, mut nfix) = (0usize, 0usize);
+        let (mut nint, mut nfix) = (p.lost_int, p.lost_int);
         for j in 0..p.n {
             if !p.is_int[j] {
                 continue;
@@ -4120,7 +4124,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return self.rins_highs(x, fixes);
         }
         let fill = env_str!("ENOMOTO_MIP_RINS_NO_FILL").is_none() && (self.nodes <= 1 || env_str!("ENOMOTO_MIP_RINS_FILL_TREE").is_some());
-        if (fixes.len() as f64) < 0.5 * nint as f64 {
+        // 前もって落とした固定列 (`ENOMOTO_MIP_FINALDROP`) は一致した列に数える
+        let (nint, lost) = (nint + p.lost_int, p.lost_int);
+        if ((fixes.len() + lost) as f64) < 0.5 * nint as f64 {
             if !fill {
                 return false;
             }
@@ -4131,7 +4137,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 .collect();
             extra.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
             fixes.sort_by_key(|&(_, v, _)| (v == 0.0) as u8);
-            for &(_, j) in extra.iter().take(want.saturating_sub(fixes.len())) {
+            for &(_, j) in extra.iter().take(want.saturating_sub(fixes.len() + lost)) {
                 fixes.push((j, inc[j], inc[j]));
             }
             let (lo, up, _) = self.propagated_fixings(&fixes);
@@ -4142,7 +4148,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.shuffle_fixes(&mut fixes);
             let (lo, up, fr) = self.capped_fixings(&fixes, target);
             if self.params.verbose && self.nodes <= 1 {
-                eprintln!("MIP:   RINS (capped): fixing rate {fr:.2} (target {target:.2}, agreeing {:.2})", fixes.len() as f64 / nint as f64);
+                eprintln!("MIP:   RINS (capped): fixing rate {fr:.2} (target {target:.2}, agreeing {:.2})", (fixes.len() + lost) as f64 / nint as f64);
             }
             self.submip_fix_rate = Some(fr);
             return self.solve_submip(lo, up, 500);
@@ -4738,7 +4744,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (lo, up) = (self.dom.lo.clone(), self.dom.up.clone());
         self.dom.backtrack_to(p, pos);
         // 伝播の後に自由に残る列 (整数・連続とも) の割合 (`ENOMOTO_MIP_P2RRC` の判定と、その洗い出しのログ用)
-        let free = (0..p.n).filter(|&j| lo[j] < up[j]).count() as f64 / p.n.max(1) as f64;
+        let free = (0..p.n).filter(|&j| lo[j] < up[j]).count() as f64 / p.n_full().max(1) as f64;
         if self.params.verbose && self.nodes <= 1 {
             eprintln!("MIP:   root reduced cost: {} lurking bounds, fixing rate {fr:.2}, free columns {free:.4}", lurking.len());
         }

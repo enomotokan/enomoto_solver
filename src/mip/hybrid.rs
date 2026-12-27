@@ -59,8 +59,8 @@ pub(super) fn p0(p: &MipProblem) -> f64 {
     if p.n == 0 {
         return 0.0;
     }
-    let nint = p.is_int.iter().filter(|&&b| b).count() as f64;
-    let share = nint / p.n as f64;
+    let nint = (p.is_int.iter().filter(|&&b| b).count() + p.lost_int) as f64;
+    let share = nint / p.n_full() as f64;
     let (ci, ca) = (0..p.n).fold((0.0, 0.0), |(ci, ca), j| {
         let a = p.cost[j].abs();
         if p.is_int[j] {

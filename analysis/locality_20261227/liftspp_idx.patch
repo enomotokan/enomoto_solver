@@ -1,0 +1,234 @@
+diff --git a/src/mip/liftspp.rs b/src/mip/liftspp.rs
+index 248e6cadd4..e1a7499740 100644
+--- a/src/mip/liftspp.rs
++++ b/src/mip/liftspp.rs
+@@ -138,6 +138,72 @@ fn implied_by_one(p: &MipProblem, k: usize) -> Vec<(usize, f64, f64)> {
+     out
+ }
+ 
++/// x_k = 1 の境界 (行の伝播と含意 `imp` を合わせた、列の昇順)
++fn bounds_by_one(p: &MipProblem, k: usize, imp: &[(u32, bool, f64)]) -> Vec<(usize, f64, f64)> {
++    let mut v = implied_by_one(p, k);
++    for &(c, upper, val) in imp {
++        let c = c as usize;
++        if upper {
++            v.push((c, p.col_lo[c], val));
++        } else {
++            v.push((c, val, p.col_up[c]));
++        }
++    }
++    // 同じ列は締まる方にまとめる
++    v.sort_by_key(|e| e.0);
++    let mut w: Vec<(usize, f64, f64)> = Vec::with_capacity(v.len());
++    for e in v {
++        match w.last_mut() {
++            Some(l) if l.0 == e.0 => {
++                l.1 = l.1.max(e.1);
++                l.2 = l.2.min(e.2);
++            }
++            _ => w.push(e),
++        }
++    }
++    w
++}
++
++/// 集合詰めの行 S の列の含意 (x_k = 1 の境界) を、締まる列 c から引く表 (試作 `ENOMOTO_T_MIP_LIFTSPP_IDX`、analysis/locality_20261227)。
++/// 持ち上げる行に入っている列の分だけを見るので、行ごとに S の全部の列の含意を読み通さずに済む。S の列への含意は入れない
++struct SppIndex {
++    /// 締まる列 (昇順) と、その含意の `ent` での始まり (長さは 1 つ多い)
++    cs: Vec<u32>,
++    beg: Vec<usize>,
++    /// (S の中の位置, 下限, 上限)。同じ列の中は位置の昇順
++    ent: Vec<(u32, f64, f64)>,
++}
++
++impl SppIndex {
++    fn new(sset: &[(usize, f64)], cache: &[Option<Vec<(usize, f64, f64)>>]) -> Self {
++        let mut all: Vec<(u32, u32, f64, f64)> = Vec::new();
++        for (q, &(k, _)) in sset.iter().enumerate() {
++            for &(c, nl, nu) in cache[k].iter().flatten() {
++                if sset.binary_search_by_key(&c, |&(j, _)| j).is_err() {
++                    all.push((c as u32, q as u32, nl, nu));
++                }
++            }
++        }
++        all.sort_by_key(|e| (e.0, e.1));
++        let (mut cs, mut beg) = (Vec::new(), Vec::new());
++        for (t, e) in all.iter().enumerate() {
++            if cs.last() != Some(&e.0) {
++                cs.push(e.0);
++                beg.push(t);
++            }
++        }
++        beg.push(all.len());
++        SppIndex { cs, beg, ent: all.into_iter().map(|e| (e.1, e.2, e.3)).collect() }
++    }
++
++    fn of(&self, c: usize) -> &[(u32, f64, f64)] {
++        match self.cs.binary_search(&(c as u32)) {
++            Ok(t) => &self.ent[self.beg[t]..self.beg[t + 1]],
++            Err(_) => &[],
++        }
++    }
++}
++
+ /// 持ち上げた行を求める (問題は変えない)。返り値は (書き換える行の番号と新しい行 (元の向きの係数), 消す行の印, 持ち上げた行の数, 足した非零)
+ #[allow(clippy::type_complexity)]
+ fn compute(p: &MipProblem, verbose: bool) -> (Vec<(usize, Vec<(usize, f64)>)>, Vec<bool>, usize, usize) {
+@@ -189,6 +255,21 @@ fn compute(p: &MipProblem, verbose: bool) -> (Vec<(usize, Vec<(usize, f64)>)>, V
+     }
+     // x_k = 1 の境界 (行の伝播と含意を合わせた、列の昇順) の写し
+     let mut cache: Vec<Option<Vec<(usize, f64, f64)>>> = vec![None; n];
++    // 試作 `ENOMOTO_T_MIP_LIFTSPP_IDX` (既定 0 = 切、1 = 入、2 = 入で前の計算とも比べる)
++    let idx_mode = tunable!("ENOMOTO_T_MIP_LIFTSPP_IDX", 0u8, u8);
++    let mut index: crate::fixhash::HashMap<usize, SppIndex> = crate::fixhash::HashMap::default();
++    // 表の要素の数の合計。元の非零の 4 倍 (小さい問題では 2^20) を超えたら全部捨てて作り直す (メモリの歯止め)
++    let mut index_len = 0usize;
++    let index_cap = (4 * nnz0).max(1 << 20);
++    // S ごとの、表を使わずに含意を読み通した列の数。S の長さに届いたら表を作る (届かないうちは、使わない列の含意まで作る手間の方が大きい。
++    // toguru では S の列がほとんど r に入っている)
++    let mut scanned: crate::fixhash::HashMap<usize, usize> = crate::fixhash::HashMap::default();
++    // 下の二分探索は行が列の昇順であることを使う。昇順でない行は表を使わず、前と同じ計算にする
++    let sorted = |r: &[(usize, f64)]| r.windows(2).all(|w| w[0].0 < w[1].0);
++    // S の中の位置ごとの (最大の和, 残りの無限の項の数, 実行不能か) と、この行で触った位置
++    let mut acc: Vec<(f64, usize, bool)> = Vec::new();
++    let mut state: Vec<u8> = Vec::new();
++    let mut touched: Vec<u32> = Vec::new();
+     let mut lifted_rows = 0usize;
+     let mut added = 0usize;
+     // 消した行の分を引いた正味の足した非零と、消した行の数
+@@ -246,37 +327,97 @@ fn compute(p: &MipProblem, verbose: bool) -> (Vec<(usize, Vec<(usize, f64)>)>, V
+             }
+         }
+         let mut add: Vec<(usize, f64)> = Vec::new();
+-        for &(k, _) in sset {
++        let use_index = idx_mode != 0 && scanned.get(&srow).is_some_and(|&c| c >= sset.len()) && sorted(r) && sorted(sset);
++        if use_index {
++            if !index.contains_key(&srow) {
++                for &(k, _) in sset {
++                    if cache[k].is_none() {
++                        if crate::mip::overrun::past_limit_or_halted() {
++                            return stopped(&format!("in row {i} of {m}"));
++                        }
++                        cache[k] = Some(bounds_by_one(p, k, &imp[k]));
++                    }
++                }
++                let t = SppIndex::new(sset, &cache);
++                if index_len + t.ent.len() > index_cap {
++                    index.clear();
++                    index_len = 0;
++                }
++                index_len += t.ent.len();
++                index.insert(srow, t);
++            }
++            let ix = &index[&srow];
++            let mx0 = base - s_in_r_max;
++            if acc.len() < sset.len() {
++                acc.resize(sset.len(), (0.0, 0, false));
++                state.resize(sset.len(), 0);
++            }
++            // state: 0 = 触っていない、1 = 触った、2 = r の列 (足さない)
++            touched.clear();
++            for &(c, a) in r {
++                if let Ok(q) = sset.binary_search_by_key(&c, |&(j, _)| j) {
++                    state[q] = 2;
++                    touched.push(q as u32);
++                }
++                let a = s * a;
++                let old = term_max(a, p.col_lo[c], p.col_up[c]);
++                for &(q, nl, nu) in ix.of(c) {
++                    let q = q as usize;
++                    if state[q] == 0 {
++                        state[q] = 1;
++                        acc[q] = (mx0, ninf, false);
++                        touched.push(q as u32);
++                    }
++                    let t = &mut acc[q];
++                    if nl > nu + 1e-9 {
++                        t.2 = true;
++                    }
++                    match (old, term_max(a, nl, nu)) {
++                        (Some(o), Some(nw)) => t.0 += nw - o,
++                        (None, Some(nw)) => {
++                            t.1 -= 1;
++                            t.0 += nw;
++                        }
++                        _ => {}
++                    }
++                }
++            }
++            let alpha_of = |mx: f64| {
++                let alpha = b - err - mx;
++                (alpha > 1e-7 * (1.0 + b.abs()) && alpha.is_finite()).then_some(alpha)
++            };
++            let mut push = |q: usize| {
++                let (mx, inf_left, bad) = if state[q] == 1 { acc[q] } else { (mx0, ninf, false) };
++                if state[q] != 2 && !bad && inf_left == 0 {
++                    if let Some(alpha) = alpha_of(mx) {
++                        add.push((sset[q].0, alpha));
++                    }
++                }
++            };
++            if ninf == 0 && alpha_of(mx0).is_some() {
++                (0..sset.len()).for_each(&mut push);
++            } else {
++                // 触っていない列は足せないので、触った列だけを S の順に見る
++                touched.sort_unstable();
++                touched.iter().for_each(|&q| push(q as usize));
++            }
++            for &q in &touched {
++                state[q as usize] = 0;
++            }
++        }
++        let add_new = (use_index && idx_mode == 2).then(|| std::mem::take(&mut add));
++        let mut nscan = 0usize;
++        for &(k, _) in if use_index && idx_mode == 1 { &[][..] } else { &sset[..] } {
+             if in_r(k).is_some() {
+                 continue;
+             }
++            nscan += 1;
+             if cache[k].is_none() {
+                 // 密な列では 1 列に時間がかかるので、行の途中でも見る
+                 if crate::mip::overrun::past_limit_or_halted() {
+                     return stopped(&format!("in row {i} of {m}"));
+                 }
+-                let mut v = implied_by_one(p, k);
+-                for &(c, upper, val) in &imp[k] {
+-                    let c = c as usize;
+-                    if upper {
+-                        v.push((c, p.col_lo[c], val));
+-                    } else {
+-                        v.push((c, val, p.col_up[c]));
+-                    }
+-                }
+-                // 同じ列は締まる方にまとめる
+-                v.sort_by_key(|e| e.0);
+-                let mut w: Vec<(usize, f64, f64)> = Vec::with_capacity(v.len());
+-                for e in v {
+-                    match w.last_mut() {
+-                        Some(l) if l.0 == e.0 => {
+-                            l.1 = l.1.max(e.1);
+-                            l.2 = l.2.min(e.2);
+-                        }
+-                        _ => w.push(e),
+-                    }
+-                }
+-                cache[k] = Some(w);
++                cache[k] = Some(bounds_by_one(p, k, &imp[k]));
+             }
+             // x_k = 1 のときの最大: S の r の列は 0 (0-1 の下限 0 の項)、含意で締まる列は締めた境界の項
+             let mut mx = base - s_in_r_max;
+@@ -311,6 +452,13 @@ fn compute(p: &MipProblem, verbose: bool) -> (Vec<(usize, Vec<(usize, f64)>)>, V
+                 add.push((k, alpha));
+             }
+         }
++        if idx_mode != 0 && !use_index {
++            *scanned.entry(srow).or_insert(0) += nscan;
++        }
++        if let Some(v) = add_new {
++            let bits = |v: &[(usize, f64)]| v.iter().map(|e| (e.0, e.1.to_bits())).collect::<Vec<_>>();
++            assert!(bits(&v) == bits(&add), "LIFTSPP_IDX: row {i} differs: {v:?} / {add:?}; r {r:?} S {:?}", &sset[..sset.len().min(12)]);
++        }
+         if add.is_empty() {
+             continue;
+         }
