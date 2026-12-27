@@ -3096,8 +3096,6 @@ pub(crate) fn lcg_probe(p0: &MipProblem, verbose: bool, tag: &str) -> LcgProbe {
     if super::prbord::on() {
         super::prbord::order(p0, &mut cols);
     }
-    // 試作 `ENOMOTO_MIP_PRBNBR` ([`super::prbord::order_changed`]): 前の回の後に変わった所を先に見る
-    super::prbord::order_changed(p0, &mut cols, verbose, tag);
     let mut out = ProbeOut::default();
     let mut passes = 0u32;
     let mut cut = false;
