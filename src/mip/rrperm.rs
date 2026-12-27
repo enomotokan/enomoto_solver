@@ -10,12 +10,64 @@
 //! 固定の順 (`Kind`): `Now` 今の形、`Tie` 今の形で同点と乱数だけ中身から、`Race` LP の値に比例した確率の順に台の列を先に固定し、
 //! 残りは被約費用の大きい順に下限へ落とす (同点は中身から)。`Rand` は `Race` の切り上げを端数の確率にしたもの。
 //!
+//! 試作 `ENOMOTO_MIP_RRPERM` (既定は切): `r` で `Race`、`p` で `Rand` を、根のカットの各ラウンドの今の乱択丸めの後に、見合う間だけ試す。
+//! `m` は `Tie`・`Race`・`Rand` から、試しごとに「良くなる見込み ÷ 1 回の手間の平均」の最も大きい順を選ぶ (まだ試していない順を先に)。
+//! 決め打ちの回数・時間は置かない。手間の秒は 1 スレッドなら手間の時計で、次のどちらも満たす間だけ続ける:
+//! 1. ここまでの試しの手間の取り分が、次の試しで暫定解が良くなる見込み (Jeffreys の事前の事後平均) 以下 ([`super::outcome_pre::share_ok`])
+//! 2. 良くなったことがあれば: 木の手間の見込み W × 見込み × (良くなった 1 回あたり新しく固定できる列の割合の平均) が、1 回の手間の平均以上。
+//!    固定できる列は、今の LP の被約費用と打ち切り値で数える
+//!
 //! 診断 `ENOMOTO_MIP_RRPERM_DIAG=<試しの数>`: ラウンドごとにそれぞれの順をその回数試して数える (解は採らず、衝突も学ばない)。
 
 use super::lp::LpStatus;
 use super::lp_api::MipLp;
 use super::problem::MipProblem;
 use super::solver::Solver;
+
+/// 試しの成績 (再スタートのたびに始めから)
+#[derive(Default)]
+pub(crate) struct Stat {
+    keys: Vec<u64>,
+    /// 順ごとの成績 ([`KINDS`] の並び)
+    arm: [Arm; 3],
+    /// 全部の順で使った秒 (手間の時計か壁時計)
+    secs: f64,
+}
+
+/// 1 つの順の成績
+#[derive(Default, Clone, Copy)]
+struct Arm {
+    n: usize,
+    /// 良くなった回数と、そのとき新しく固定できるようになった列の割合の和
+    hit: usize,
+    gain: f64,
+    secs: f64,
+}
+
+const KINDS: [Kind; 3] = [Kind::Race, Kind::Rand, Kind::Tie];
+
+impl Arm {
+    /// 次の試しで暫定解が良くなる見込み (Jeffreys の事前の事後平均)
+    fn p(&self) -> f64 {
+        (self.hit as f64 + 0.5) / (self.n as f64 + 1.0)
+    }
+}
+
+/// 使う順のうち、見込み ÷ 1 回の手間の平均が最も大きいもの (まだ試していない順が先)
+fn pick(arm: &[Arm; 3], used: &[bool; 3]) -> usize {
+    let score = |i: usize| if arm[i].n == 0 { f64::INFINITY } else { arm[i].p() * arm[i].n as f64 / arm[i].secs.max(1e-12) };
+    let mut best = usize::MAX;
+    for i in (0..3).filter(|&i| used[i]) {
+        if best == usize::MAX || score(i) > score(best) {
+            best = i;
+        }
+    }
+    best
+}
+
+fn on(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_RRPERM").is_some_and(|v| v.contains(c))
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Kind {
@@ -103,18 +155,25 @@ impl<'a, L: MipLp> Solver<'a, L> {
         (target, order)
     }
 
-    /// 診断用: 丸めて伝播し、解になれば目的値を返す ([`Solver::fix_and_propagate`] と同じ手順で、解を採らず衝突も学ばない)
-    fn rrperm_eval(&mut self, target: &[f64], order: &[usize]) -> Option<f64> {
+    /// 丸めて伝播し、解になれば (目的値, 解) を返す ([`Solver::fix_and_propagate`] と同じ手順で、解を採らず衝突も学ばない)
+    fn rrperm_eval(&mut self, target: &[f64], order: &[usize]) -> Option<(f64, Vec<f64>)> {
         let p = self.p;
         let pos = self.dom.stack_len();
         let mut ok = true;
-        for &j in order {
+        // 手間の上限は今のカットの途中の乱択丸めと同じ
+        let work0 = self.dom.debug_work();
+        let work_cap = tunable!("ENOMOTO_T_MIP_OBJPROBE_RR_WORK", 200u64, u64) * p.rows.iter().map(|r| r.len() as u64).sum::<u64>() + 1_000_000;
+        for (cnt, &j) in order.iter().enumerate() {
+            if cnt % 64 == 0 && (self.time_up() || self.dom.debug_work() - work0 > work_cap) {
+                ok = false;
+                break;
+            }
             if self.dom.is_fixed(j) {
                 continue;
             }
             let v = target[j].round().clamp(self.dom.lo[j], self.dom.up[j]);
             ok = false;
-            for v in [v, if target[j] > v { v + 1.0 } else { v - 1.0 }, v + 1.0] {
+            for v in [v, if target[j] > v || v <= self.dom.lo[j] { v + 1.0 } else { v - 1.0 }] {
                 if v < self.dom.lo[j] || v > self.dom.up[j] {
                     continue;
                 }
@@ -135,15 +194,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if ok {
             if p.is_int.iter().all(|&b| b) {
                 let x = self.dom.lo.clone();
-                z = p.is_feasible(&x, 1e-6).then(|| p.objective(&x));
+                z = p.is_feasible(&x, 1e-6).then(|| (p.objective(&x), x));
             } else {
                 let saved = self.lp.save_state();
                 for j in 0..p.n {
                     self.lp.set_col_bounds(j, self.dom.lo[j], self.dom.up[j]);
                 }
-                if self.lp.solve(&self.limits_k(10000, 2)) == LpStatus::Optimal {
+                if self.lp.solve(&self.limits_k((2 * self.avg_node_iters()).max(1000).max(self.rr_lp_iter_min), 2)) == LpStatus::Optimal {
                     let x = self.lp.col_values();
-                    z = p.is_feasible(&x, 1e-6).then(|| p.objective(&x));
+                    z = p.is_feasible(&x, 1e-6).then(|| (p.objective(&x), x));
                 }
                 self.lp.restore_state(&saved);
             }
@@ -158,6 +217,89 @@ impl<'a, L: MipLp> Solver<'a, L> {
         (0..self.p.n)
             .filter(|&j| self.p.is_int[j] && self.dom.lo[j] < self.dom.up[j] && d[j].abs() > 1e-7 && gap / d[j].abs() < self.dom.up[j] - self.dom.lo[j] && gap / d[j].abs() < 1.0 - 1e-6)
             .count()
+    }
+
+    /// 試作の本体: 根のカットのループの 1 ラウンド (LP は最適) で、見合う間だけ試して良い解を採る
+    pub(super) fn rrperm_round(&mut self, round: usize) {
+        let used = [on('r') || on('m'), on('p') || on('m'), on('m')];
+        if !used.contains(&true) {
+            return;
+        }
+        let x = self.lp.col_values();
+        if self.fractional(&x).is_empty() {
+            return;
+        }
+        let det = super::solver::rr2_det();
+        let t0 = std::time::Instant::now();
+        let clk = || if det { crate::ticks::total() as f64 * 1e-9 } else { t0.elapsed().as_secs_f64() };
+        let now0 = super::solver::rr2_now().unwrap_or(0.0);
+        let (c0, before) = (clk(), self.rrperm.secs);
+        // このラウンドの外で使った秒
+        let other = (now0 - before).max(0.0);
+        // 手間の取り分が、選んだ順の当たる見込み以下か
+        let ok = |s: &Stat| {
+            let a = &s.arm[pick(&s.arm, &used)];
+            super::outcome_pre::share_ok(a.n, a.hit, s.secs, other)
+        };
+        if !ok(&self.rrperm) {
+            return;
+        }
+        if self.rrperm.keys.is_empty() {
+            self.rrperm.keys = col_keys(self.p);
+        }
+        let keys = std::mem::take(&mut self.rrperm.keys);
+        let d = self.lp.reduced_costs();
+        let free = (0..self.p.n).filter(|&j| self.p.is_int[j] && self.dom.lo[j] < self.dom.up[j]).count().max(1) as f64;
+        let nfix = |s: &Self| {
+            let u = s.prune_limit();
+            if u.is_finite() { s.rrperm_nfix(u, &d) as f64 } else { 0.0 }
+        };
+        let (arm0, u0) = (self.rrperm.arm, self.incumbent.as_ref().map(|(z, _)| *z));
+        let mut fixed = nfix(self);
+        let f0 = fixed;
+        let salt = self.params.seed ^ mix(round as u64);
+        let mut feas = 0usize;
+        let mut w = f64::NAN;
+        while !self.time_up() && !self.dom.infeasible {
+            let k = pick(&self.rrperm.arm, &used);
+            let c1 = clk();
+            let (target, order) = self.rrperm_plan(KINDS[k], &x, &d, &keys, salt, self.rrperm.arm[k].n - arm0[k].n);
+            self.rrperm.arm[k].n += 1;
+            if let Some((z, y)) = self.rrperm_eval(&target, &order) {
+                feas += 1;
+                if z <= self.prune_limit() && self.try_incumbent(y) {
+                    let f = nfix(self);
+                    self.rrperm.arm[k].hit += 1;
+                    self.rrperm.arm[k].gain += (f - fixed).max(0.0) / free;
+                    fixed = f;
+                    w = f64::NAN;
+                }
+            }
+            let c2 = clk();
+            self.rrperm.arm[k].secs += c2 - c1;
+            self.rrperm.secs = before + (c2 - c0);
+            if !ok(&self.rrperm) {
+                break;
+            }
+            let a = self.rrperm.arm[pick(&self.rrperm.arm, &used)];
+            if a.hit > 0 {
+                if w.is_nan() {
+                    w = self.rr2_tree_work();
+                }
+                if w * a.p() * (a.gain / a.hit as f64) < a.secs / a.n as f64 {
+                    break;
+                }
+            }
+        }
+        self.rrperm.keys = keys;
+        if self.params.verbose {
+            eprintln!(
+                "MIP: RRPERM: round {round}: tries/improved {:?}, {feas} feasible, incumbent {u0:?} -> {:?}, fixable {f0} -> {fixed} of {free}, work {w:.2}s ({:.3}s of {other:.2}s)",
+                std::array::from_fn::<_, 3, _>(|i| (KINDS[i], self.rrperm.arm[i].n - arm0[i].n, self.rrperm.arm[i].hit - arm0[i].hit)),
+                self.incumbent.as_ref().map(|(z, _)| *z),
+                self.rrperm.secs - before
+            );
+        }
     }
 
     pub(super) fn rrperm_diag(&mut self, round: usize) {
@@ -180,7 +322,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let (mut n, mut z) = (0usize, Vec::new());
             while n < k && t1.elapsed().as_secs_f64() < 2.0 {
                 let (target, order) = self.rrperm_plan(kind, &x, &d, &keys, self.params.seed ^ mix(round as u64), n);
-                z.extend(self.rrperm_eval(&target, &order));
+                z.extend(self.rrperm_eval(&target, &order).map(|r| r.0));
                 n += 1;
             }
             self.rng = keep;
@@ -215,5 +357,17 @@ mod tests {
         let m = v.iter().sum::<f64>() / 1000.0;
         assert!((m - 0.5).abs() < 0.05);
         assert_ne!(unit(7, 1), unit(8, 1));
+    }
+
+    #[test]
+    fn pick_tries_each_then_prefers_yield() {
+        let mut a = [Arm::default(); 3];
+        assert_eq!(pick(&a, &[true; 3]), 0);
+        a[0] = Arm { n: 1, hit: 0, gain: 0.0, secs: 1.0 };
+        assert_eq!(pick(&a, &[true; 3]), 1);
+        a[1] = Arm { n: 1, hit: 1, gain: 0.0, secs: 1.0 };
+        a[2] = Arm { n: 1, hit: 0, gain: 0.0, secs: 1.0 };
+        assert_eq!(pick(&a, &[true; 3]), 1);
+        assert_eq!(pick(&a, &[true, false, false]), 0);
     }
 }
