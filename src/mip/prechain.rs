@@ -1266,6 +1266,31 @@ fn mapped(q: &MipProblem, x: &[f64]) -> Option<(f64, Vec<f64>)> {
     map_to(q, x).map(|y| (q.objective(&y), y))
 }
 
+/// [`pre1t_fj`] の枠 (秒): 元の制限時間 `base` の 0.05 倍・5 秒まで
+pub(super) fn pre1t_win(base: f64) -> f64 {
+    let max = tunable!("ENOMOTO_T_MIP_PRE1T_FJ_MAX", 5.0, f64);
+    if base.is_finite() { (tunable!("ENOMOTO_T_MIP_FJ_TIME_FRAC", 0.05, f64) * base).min(max) } else { max }
+}
+
+/// 手間の時計で `cap` 秒まで FJ + Local-MIP を回し、最初の解で止めて返す ([`pre1t_fj`] と、試作 `ENOMOTO_MIP_OBJUB` の `f`)
+pub(crate) fn fj_first(prob: &MipProblem, cap: f64, seed: u64) -> Option<Vec<f64>> {
+    let stop = AtomicBool::new(false);
+    let found: Mutex<Option<Vec<f64>>> = Mutex::new(None);
+    let on_sol = |x: &[f64]| {
+        *found.lock().unwrap() = Some(x.to_vec());
+        stop.store(true, Ordering::Relaxed);
+    };
+    let prev_stall = super::heuristics::MIX_STALL.with(|c| c.replace(0.0));
+    // 時計を手間にして回す (`ENOMOTO_MIP_HYBRID` の `k` の副の流れと同じ形): 壁時計の窓だと、窓の境目で解が見つかるかどうかが
+    // 走りごとに変わり、1 スレッドでも道筋がずれた (swath1 1T で 2350 / 9771 ノード、PRELCG の既定化の決定性の確かめ)
+    let vprev = crate::ticks::vclock();
+    crate::ticks::set_vclock(true);
+    let _ = super::heuristics::fj_lmip_mix(prob, &prob.col_lo, &prob.col_up, cap, seed ^ 0x5851_F42D_4C95_7F2D, &stop, &on_sol);
+    crate::ticks::set_vclock(vprev);
+    super::heuristics::MIX_STALL.with(|c| c.set(prev_stall));
+    found.into_inner().unwrap().filter(|x| prob.is_feasible(x, 1e-6))
+}
+
 /// 1 スレッドの `L`: 最初の LCG の回の前に FJ・Local-MIP を短く回す (ROOTFJ p の窓: 0.05 × 時間上限・5 秒まで。最初の解で止める)
 fn pre1t_fj(prob: &MipProblem) {
     let _tk = crate::mip::tkscan::span("pre1t_fj");
@@ -1275,7 +1300,7 @@ fn pre1t_fj(prob: &MipProblem) {
     }
     // 枠は元の制限時間 `base` の割合で決める。前は残りの壁時計の秒 `tl` の割合で、残りが 100 秒を切ると枠が走りごとに変わり、1 スレッドでも
     // 道筋が揺れた (physiciansched6-2 の 100 秒、analysis/memtree_20261224/clock.md)。残りの秒は制限時間を越えないための上限にだけ使う
-    let win = if base.is_finite() { (tunable!("ENOMOTO_T_MIP_FJ_TIME_FRAC", 0.05, f64) * base).min(tunable!("ENOMOTO_T_MIP_PRE1T_FJ_MAX", 5.0, f64)) } else { tunable!("ENOMOTO_T_MIP_PRE1T_FJ_MAX", 5.0, f64) };
+    let win = pre1t_win(base);
     let cap = if tl.is_finite() { win.min((tl - t0.elapsed().as_secs_f64()).max(0.0)) } else { win };
     if cap <= 0.0 {
         return;
@@ -1284,22 +1309,8 @@ fn pre1t_fj(prob: &MipProblem) {
     let bal = super::heurbal::left(super::heurbal::Kind::Fj).map(|t| t * 1e-9).filter(|&t| t < cap);
     let cap = bal.unwrap_or(cap);
     let bal_t0 = crate::ticks::total_quiet();
-    let stop = AtomicBool::new(false);
-    let found: Mutex<Option<Vec<f64>>> = Mutex::new(None);
-    let on_sol = |x: &[f64]| {
-        *found.lock().unwrap() = Some(x.to_vec());
-        stop.store(true, Ordering::Relaxed);
-    };
     let t = Instant::now();
-    let prev_stall = super::heuristics::MIX_STALL.with(|c| c.replace(0.0));
-    // 時計を手間にして回す (`ENOMOTO_MIP_HYBRID` の `k` の副の流れと同じ形): 壁時計の窓だと、窓の境目で解が見つかるかどうかが
-    // 走りごとに変わり、1 スレッドでも道筋がずれた (swath1 1T で 2350 / 9771 ノード、PRELCG の既定化の決定性の確かめ)
-    let vprev = crate::ticks::vclock();
-    crate::ticks::set_vclock(true);
-    let _ = super::heuristics::fj_lmip_mix(prob, &prob.col_lo, &prob.col_up, cap, seed ^ 0x5851_F42D_4C95_7F2D, &stop, &on_sol);
-    crate::ticks::set_vclock(vprev);
-    super::heuristics::MIX_STALL.with(|c| c.set(prev_stall));
-    let x = found.into_inner().unwrap().filter(|x| prob.is_feasible(x, 1e-6));
+    let x = fj_first(prob, cap, seed);
     super::heurbal::note(super::heurbal::Kind::Fj, bal_t0);
     super::heurbal::set_fj_cut(bal.is_some() && x.is_none());
     crate::mip::dyncount_pre::rec(crate::mip::dyncount_pre::K::PRE1T_FJ, x.is_none(), x.is_none() || t.elapsed().as_secs_f64() >= 0.5 * cap, x.is_none(), x.is_none());
@@ -1359,7 +1370,9 @@ fn pre1t_orig_on() -> bool {
 pub(crate) fn pre1t_at_presolve_end(prob: &MipProblem) {
     // 前処理の後に、決まっていない列を含む行がなければ、最適解は列ごとに境界で決まるので FJ は要らない
     // (ex9・ex10 1T で 2.3・2.4 秒を使い、解も使われなかった、analysis/ex9pre_20261225)
-    if (0..prob.n).all(|j| prob.col_lo[j] == prob.col_up[j] || prob.cols[j].is_empty()) {
+    // 試作 `ENOMOTO_MIP_OBJUB` の `3` の 2 周目からも省く (続けて回す Local-MIP だけが解を良くしていた、analysis/objub_20261226 の 12 節)
+    let objub_lap = super::objub::has('3') && super::objub::AGAIN.with(|f| f.get());
+    if objub_lap || (0..prob.n).all(|j| prob.col_lo[j] == prob.col_up[j] || prob.cols[j].is_empty()) {
         LCGX.with(|c| {
             let mut c = c.borrow_mut();
             c.pre1t = None;

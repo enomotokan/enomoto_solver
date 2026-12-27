@@ -735,6 +735,12 @@ pub fn run_extended(
             stop_reason = "deadline";
             break;
         }
+        // LP の前処理 (純 LP・整数を固定した研磨の LP) も、2 回り目からこのスレッドの期限・止めの合図を見る。前は見ていなかったので、
+        // 期限の後も回り続けた (analysis/snpover_20261226 の 9 節)
+        if round_idx > 0 && (crate::cancel::deadline_passed() || crate::cancel::halted()) {
+            stop_reason = "deadline";
+            break;
+        }
         rounds_done = round_idx + 1;
         let prop = timed_step!(
             "propagate",

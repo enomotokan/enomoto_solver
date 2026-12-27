@@ -21,6 +21,8 @@
 //!   `z ≥ c_i x_i` が 8 万本でき、x_i は等式 `y = Σ x_i` (y は 0-1) で 1 つまでしか 1 にならない。HiGHS の前処理はこの形で
 //!   82512 行を除き、LP が 7.5 になる。
 
+use crate::presolve::rowerr;
+
 /// 使うか (未設定は `lmg`、`=0`・`off` で切)
 pub(crate) fn on() -> bool {
     env_def!("ENOMOTO_MIP_VBLIFT", "lmg").is_some()
@@ -47,8 +49,9 @@ pub(crate) fn lift(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
         if rows[i].len() < 2 {
             continue;
         }
+        let err = rowerr::logic(&rows[i]);
         for sg in [1.0f64, -1.0] {
-            let b = if sg > 0.0 { row_up[i] } else { -row_lo[i] };
+            let b = if sg > 0.0 { row_up[i] } else { -row_lo[i] } + err;
             if !b.is_finite() {
                 continue;
             }
@@ -111,6 +114,8 @@ pub(crate) fn lift(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
             continue;
         };
         let mut b = if sg > 0.0 { u } else { -l };
+        // 桁落ちした行の誤差: 項を落とす判定は右辺がその分小さいかもしれないとみて、書き換えた行へ引き継ぐ
+        let err = rowerr::logic(&rows[i]);
         let mut changed = false;
         let mut k = 0;
         while k < rows[i].len() {
@@ -140,7 +145,7 @@ pub(crate) fn lift(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
                 m += a * v;
             }
             let tol = 1e-9 * (1.0 + b.abs()).max(m.abs());
-            if finite && nx > 0 && m <= b - ay + tol {
+            if finite && nx > 0 && m + err <= b - ay + tol {
                 rows[i].remove(k);
                 b -= ay;
                 nterms += 1;
@@ -151,6 +156,7 @@ pub(crate) fn lift(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
         }
         if changed {
             nrows += 1;
+            b += rowerr::rewritten(&rows[i], err);
             if sg > 0.0 {
                 row_up[i] = b;
             } else {
@@ -201,7 +207,7 @@ pub(crate) fn merge(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_up: 
     let nrows = rows.len();
     for i in 0..nrows {
         for sg in [1.0f64, -1.0] {
-            let b = if sg > 0.0 { row_up[i] } else { -row_lo[i] };
+            let b = if sg > 0.0 { row_up[i] } else { -row_lo[i] } + rowerr::logic(&rows[i]);
             if !b.is_finite() || rows[i].len() < 2 {
                 continue;
             }
@@ -244,7 +250,11 @@ pub(crate) fn merge(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_up: 
                 }
                 let r0 = g[0].1;
                 let mut row = vec![(z, -1.0)];
+                // x は 1 つしか 1 にならないので、まとめた行の誤差は元の行 (z の係数で割った形) の誤差の最大
+                let mut err = 0.0f64;
                 for &(x, r, c) in &g {
+                    let az = rows[r].iter().find(|t| t.0 == z).map_or(1.0, |t| t.1.abs());
+                    err = err.max(rowerr::logic(&rows[r]) / az);
                     row.push((x, c));
                     used[r] = true;
                     if r != r0 {
@@ -254,9 +264,9 @@ pub(crate) fn merge(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_up: 
                         ncleared += 1;
                     }
                 }
-                rows[r0] = row;
                 row_lo[r0] = f64::NEG_INFINITY;
-                row_up[r0] = 0.0;
+                row_up[r0] = rowerr::rewritten(&row, err);
+                rows[r0] = row;
                 nmerged += 1;
             }
         }

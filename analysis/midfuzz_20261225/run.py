@@ -24,6 +24,7 @@ FEAT = dict(
     lcgcarry=r'literal conflicts carried to the restart: [1-9]|learned conflicts carried|of \d+ literal conflicts from before the restart added',
     cutcarry=r'[1-9]\d* cuts from before the restart (put in the cut pool|added back)',
     merge=r'MERGEMAP:|merged \d+ parallel rows|twins as orbitopes',
+    submip=r'MIP:   sub-MIP: ',                                       # 副 MIP が走った回数 (SUBA_STOP=en の検査、Gkoa 12-27)
     comp=r'COMPSPLIT: [2-9]\d* components|COMPSPLIT: \d\d+ components|solving it separately',
     sym=r'MIP: symmetry: \d+ generators',
     orbitope=r'full orbitopes|ORBGRP: [1-9]',
@@ -56,6 +57,9 @@ FEAT = dict(
     pba=r'MIP: POOLBACK a: round \d+: \d+ pool cuts, obj',             # POOLBACK a: プールのカットが LP に残って働いた
     pbarm=r'MIP: POOLBACK a: round \d+: LP with \d+ pool cuts ended',  # POOLBACK a: 足して戻した回
     pbr=r'MIP: POOLBACK r: round \d+: \d+ violated pool cuts put first', # POOLBACK r: 破られたカットを先に入れた
+    tpa=r'MIP: TICKPAR waits a [1-9]',            # TICKPAR の a: 並列プロービングで別スレッドを待った手間が 0 でない
+    tpb=r'MIP: TICKPAR waits a \S+ b [1-9]',      # TICKPAR の b: 先回りの強分枝で待った手間が 0 でない
+    tpc=r'MIP: TICKPAR waits a \S+ b \S+ c [1-9]', # TICKPAR の c: 根の分離の並列で待った手間が 0 でない
     symcut=r'MIP: symmetry: SYMCUT: restart', # SYMCUT: 再スタートで生成元を確かめ直した
     symcutp=r'SYMCUT: restart \d+: (\d+) generators hold in the rows, (?!\1 with)\d+ with', # SYMCUT: カットを除けば残る生成元が増えた
     symfixw=r'MIP: SYMFIXW: restart \d+: [1-9]\d* bounds copied', # SYMFIXW: 軌道で写した締めが 1 個以上
@@ -108,7 +112,7 @@ for f in sys.argv[6:]:
     for kv in os.environ.get('MF_ENV', '').split():  # 子に渡す ENOMOTO_ 変数 (例 MF_ENV="ENOMOTO_MIP_ORBROWS_CHECK=1")
         k, v = kv.split('=', 1); env[k] = v
     if os.environ.get('MF_LOG') == '1': env['ENOMOTO_MIP_LOG'] = '1'  # 再スタート・ORBHIDE・MERGEMAP を通ったかを数える
-    tmp = f'/tmp/claude-0/s/181840682839/scratchpad/mf_{os.getpid()}.json'
+    tmp = os.path.join(os.environ.get('MF_TMPDIR', '/tmp/claude-0/s/181840682839/scratchpad'), f'mf_{os.getpid()}.json')  # MF_TMPDIR で置き場を変える (Gkoa 12-27)
     if os.path.exists(tmp): os.remove(tmp)
     try:
         p = subprocess.run([sys.executable, __file__, '--one', f, str(tl), th, tmp], env=env, capture_output=True, text=True, timeout=tl + 300, cwd='/')
