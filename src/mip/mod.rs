@@ -3931,10 +3931,16 @@ fn proof_tol(params: &MipParams, z: f64) -> f64 {
 /// 返す直前の守り: 途中で見つけて元の問題で確かめた一番良い解 ([`origchk::take_best`]) より悪い値を返さない。返す値がそれより悪ければ
 /// (解の引き継ぎや比べ方の誤り。fuzz_smallcoef 種 1111)、控えた解を返す。差がギャップの許容を越えるのに「最適」としていたら、その証明は
 /// 当てにならないので「結論なし」にする。実行不能としていたときも同じ。発火は `ENOMOTO_DEBUG_BESTGUARD` でも出す。
-/// `ENOMOTO_T_MIP_BESTGUARD=0` で使わない
+///
+/// ただし、控えた解が良いのは確かめの許容 1e-6 のすき間を使ったからかもしれない (係数の小さい行では、1e-6 が値を大きく動かす)。最適の証明を取り消す前に、
+/// 控えた解の整数列を固定した LP を元の問題で解き ([`repair_postsolved`])、その最適値が返す値より良くなければ、証明と食い違わないのでそのまま返す。
+/// LP でも良いまま、LP が解けない、または LP の値が返す値より 1e-6 を越えて悪い (返す値の方もすき間を使っている。fuzz_smallcoef 種 643: 3.99986、
+/// 厳密には 4) ときは「結論なし」にする (lp_fuzz_wide の種 9045137: 正しい最適 162.507497 を 162.506359 の点が
+/// 取り消していた。analysis/widecoef_20261224 の 49 節)。`ENOMOTO_T_MIP_BESTGUARD=0` で守りを使わない、1 で LP の裁定なし (2026-12-27 から既定 2)
 fn best_guard(p: &MipProblem, mut r: solver::MipResult, params: &MipParams) -> solver::MipResult {
     let Some((zb, xb)) = origchk::take_best(params.chain_id) else { return r };
-    if tunable!("ENOMOTO_T_MIP_BESTGUARD", 1usize, usize) == 0 || r.status == MipStatus::Unbounded || at_or_above(zb, params.cutoff) || xb.len() != p.n || !p.is_feasible(&xb, domain::FEASTOL) {
+    let mode = tunable!("ENOMOTO_T_MIP_BESTGUARD", 2usize, usize);
+    if mode == 0 || r.status == MipStatus::Unbounded || at_or_above(zb, params.cutoff) || xb.len() != p.n || !p.is_feasible(&xb, domain::FEASTOL) {
         return r;
     }
     let z = r.objective.unwrap_or(f64::INFINITY);
@@ -3945,6 +3951,16 @@ fn best_guard(p: &MipProblem, mut r: solver::MipResult, params: &MipParams) -> s
         eprintln!("MIP: BESTGUARD: returning {z:.10e} ({:?}), but {zb:.10e} was found and checked in the original problem", r.status);
     }
     let gap = params.abs_gap.max(params.rel_gap * zb.abs().max(1.0));
+    if mode >= 2 && r.status == MipStatus::Optimal && z - zb > gap {
+        // 時間は `repair_postsolved` の下限 (2 秒) だけ
+        let zn = repair_postsolved(p, &xb, MipParams { time_limit: 0.0, ..params.clone() }).map(|xn| p.objective(&xn));
+        if params.verbose || env_str!("ENOMOTO_DEBUG_BESTGUARD").is_some() {
+            eprintln!("MIP: BESTGUARD: the same integers give {zn:?} in the original LP");
+        }
+        if zn.is_some_and(|zn| zn >= z - gap.max(1e-9 * z.abs()) && zn <= z + proof_tol(params, z)) {
+            return r;
+        }
+    }
     if matches!(r.status, MipStatus::Infeasible | MipStatus::InfeasibleOrUnbounded) || (r.status == MipStatus::Optimal && z - zb > gap) {
         r.status = MipStatus::NotSolved;
         r.best_bound = f64::NEG_INFINITY;
@@ -4301,9 +4317,32 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     // 一番外の求解の終わりで、返す解を元の問題で確かめ直す ([`final_check`])。前処理なしの解き直しの道 (後処理で戻した解が元の問題で
     // 実行不能だったとき) と、前処理で何も縮まなかった道は、返す前に元の問題で確かめていなかった。ここで全部の返り道をまとめて確かめる
     if outer && final_check_on() {
+        pair_raised(p, &mut r, params.chain_id);
         final_check(p, &mut r);
     }
     r
+}
+
+/// 返す解の点と値を同じ解のものにする ([`origchk::take_raised`]、`ENOMOTO_T_MIP_ORIGCHK_PAIR`): 返す点が元の問題 `p` で最後の確かめに落ち、
+/// 受け取りの場で値を直した研磨した点のうち値の合うものがあれば、その点を返す (研磨した点も最後の確かめを通すので、通らなければ今までどおり落ちる)。
+/// 返す点が確かめを通るときは何もしない (普通の問題の道筋は変わらない)
+fn pair_raised(p: &MipProblem, r: &mut solver::MipResult, chain_id: u64) {
+    let (Some(x), Some(z)) = (r.x.as_ref(), r.objective) else {
+        origchk::take_raised(chain_id, f64::NAN);
+        return;
+    };
+    if !origchk::pair_on() || x.len() != p.n || p.is_feasible(x, 1e-6) {
+        origchk::take_raised(chain_id, f64::NAN);
+        return;
+    }
+    if let Some(xr) = origchk::take_raised(chain_id, z).filter(|xr| xr.len() == p.n && p.is_feasible(xr, 1e-6)) {
+        eprintln!("MIP: ORIGCHK_PAIR: the returned point is infeasible in the original problem; returning the polished point of the same value {z:.10e}");
+        let zr = p.objective(&xr);
+        r.objective = Some(zr);
+        // 下界は返す値を越えない (最小化形)
+        r.best_bound = r.best_bound.min(zr);
+        r.x = Some(xr);
+    }
 }
 
 /// `ENOMOTO_T_MIP_ROOTFAIL_NOPRE` (2026-12-24 から既定、`=0` で前の形): 前処理の後の根の LP が時間の上限の 5% までに失敗したら、LP なしの解探しに
@@ -4324,6 +4363,11 @@ fn relax_rowerr_rows(p: &mut MipProblem) {
     if let Some((lo, up)) = rowerr_sides(p) {
         (p.row_lo, p.row_up) = (lo, up);
     }
+}
+
+/// `p` の桁落ちした行を誤差の分だけ緩めた写し ([`relax_rowerr_rows`] と同じ)。緩める行がなければ `None`
+fn rowerr_relaxed(p: &MipProblem) -> Option<MipProblem> {
+    rowerr_sides(p).map(|(row_lo, row_up)| MipProblem { row_lo, row_up, ..p.clone() })
 }
 
 /// [`relax_rowerr_rows`] の両辺。緩める行がなければ (印が切・表が空) `None`
