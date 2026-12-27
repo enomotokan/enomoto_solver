@@ -314,6 +314,13 @@ pub(crate) fn note_moved_single(rhs: f64, side: f64, new: &[(usize, f64)]) {
     }
 }
 
+/// 「行はもう満たされる」と見て、行を落とす・列を固定する・等式にする判定で、余裕から引く誤差 (慎重な側)。読んでいなかった所の分だけを
+/// `ENOMOTO_T_ROWERR_GUARD=0` で以前の形 (0) に戻せる。analysis/widecoef_20261224 の 59 節
+#[inline]
+pub(crate) fn guard(row: &[(usize, f64)]) -> f64 {
+    if any() && tunable!("ENOMOTO_T_ROWERR_GUARD", 1usize, usize) != 0 { logic(row) } else { 0.0 }
+}
+
 /// 前処理の途中の行 `row` の辺から論理的な結論 (衝突の組・含意・支配) を引く所が、辺をこれだけ緩めて読む誤差 (表が空なら 0)。結論は木へそのまま渡り、
 /// 後で行を緩めても (`mip::relax_rowerr_rows`) 取り消せない: 右辺 1.6e10 から 6 に縮んだ行の誤差 1.9e-6 を許容 1e-9 で読み、
 /// `11 x + 3 (1 - z) <= 14` の右辺を 13.999998 とみて「x と 1 - z は同時に 1 にならない」とし、最適解を切っていた (scripts/lp_fuzz_wide.py の
