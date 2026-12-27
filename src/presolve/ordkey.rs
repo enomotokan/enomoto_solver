@@ -36,7 +36,7 @@ pub(crate) fn ordinv_any() -> bool {
 }
 
 #[inline]
-fn mix(mut h: u64) -> u64 {
+pub(crate) fn mix(mut h: u64) -> u64 {
     // splitmix64 の仕上げ
     h ^= h >> 30;
     h = h.wrapping_mul(0xbf58_476d_1ce4_e5b9);
