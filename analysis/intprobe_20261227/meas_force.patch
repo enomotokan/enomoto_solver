@@ -1,0 +1,32 @@
+diff --git a/src/mip/intprobe.rs b/src/mip/intprobe.rs
+index 0580e2105b..ca99ff01c3 100644
+--- a/src/mip/intprobe.rs
++++ b/src/mip/intprobe.rs
+@@ -186,7 +186,11 @@ pub(crate) fn pre(prob: &mut MipProblem, verbose: bool) -> Option<usize> {
+         }
+         return Some(0);
+     }
+-    super::premarg::record("intprobe", work, total);
++    // 記録の得は、ほかの段と同じ「外した非零」= 固定した列の非零だけ。幅が縮んだ分 (`total`) は、自分をやめる見込みにだけ使う。
++    // 記録に混ぜると、幅の 1 万分の 1 だけ縮んだ締めが 1e-10 の効率の記録になり、限界の効率 (成果のある記録の最小) がそこまで落ちて、
++    // かけ直しの門 (PREMARG の `g`) が素通しになった (piperout-08、1 スレッドで 10 → 17 秒)
++    let removed = (0..p.n).filter(|&k| p.is_int[k] && dom.lo[k] == dom.up[k] && base_lo[k] < base_up[k]).map(|k| p.cols[k].len() as f64).sum::<f64>();
++    super::premarg::record("intprobe", work, if has('m') { total } else { removed });
+     let (lo, up) = (std::mem::take(&mut dom.lo), std::mem::take(&mut dom.up));
+     for k in 0..prob.n {
+         prob.col_lo[k] = prob.col_lo[k].max(lo[k]);
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index 5d8c0d2333..988e97761e 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -12394,7 +12394,9 @@ fn represolve_after_probe(prob: MipProblem, mut postsolve: Vec<crate::presolve::
+     if depth >= 1 && premarg('g') && premarg::is_on() && !submip {
+         let cur = PM_REPRESOLVE.with(|c| c.borrow().last().map(|&m0| premarg_cost(m0)));
+         if let (Some(tk), Some((_, g)), Some(m)) = (cur, premarg::last_rec("probe_round").or(premarg::last_rec("probe")), premarg::marginal_except("represolve")) {
+-            if tk > 0.0 && g / tk < m {
++            // 計測用: 0 = いつも回さない、1 = いつも回す
++            let force = tunable!("ENOMOTO_T_PMG_FORCE", 2usize, usize);
++            if force == 0 || (force != 1 && tk > 0.0 && g / tk < m) {
+                 if verbose {
+                     eprintln!("MIP: presolve again after probing: PREMARG g: expected {g:.3e} nnz / {tk:.3e} ticks vs marginal {m:.3e} -> skip (round {})", depth + 1);
+                 }

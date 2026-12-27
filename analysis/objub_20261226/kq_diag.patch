@@ -1,0 +1,88 @@
+diff --git a/src/mip/localmip.rs b/src/mip/localmip.rs
+index b6f020891c..4a9912ba3d 100644
+--- a/src/mip/localmip.rs
++++ b/src/mip/localmip.rs
+@@ -654,6 +654,8 @@ impl<'a> LocalMip<'a> {
+         })
+     }
+ 
++    pub(super) fn dbg_no_clp(&mut self) { self.clp = None; }
++
+     /// 「整数を固定した LP」([`contlp`]) の行列を、同じ問題を探すほかの Local-MIP と共有する (解き方は変わらない)
+     pub(super) fn set_lp_share(&mut self, s: &std::sync::Arc<crate::simplex::mip_lp::LpShare>) {
+         if let Some(c) = self.clp.as_mut() {
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index 5d8c0d2333..f291ccec22 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -4943,7 +4943,14 @@ fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolve
+         let z0 = best.as_ref().map(|(u, _)| *u);
+         let (clk, mut kept) = (objub::clock(), false);
+         let old = solver::START_SOL.with(|s| s.borrow().clone());
+-        if let Some(y) = objub::improve(q, z0, params, work, left) {
++        let dbg = std::env::var("DBG_L").unwrap_or_default();
++        let found = objub::improve(q, z0, params, work, left);
++        if dbg == "c" && found.is_none() {
++            if let Some((_, x)) = best.clone() {
++                let _ = objub_again(p, params, presolved, 2.466147315e-1, x, secs, work);
++            }
++        }
++        if let Some(y) = found.filter(|_| dbg != "b") {
+             let gains = |z: f64, u: Option<f64>| u.is_none_or(|u| z < u - domain::FEASTOL * u.abs().max(1.0));
+             if let Some((z, x)) = back(y.clone()).filter(|(z, _)| gains(*z, z0) && *z <= params.cutoff) {
+                 solver::START_SOL.with(|s| *s.borrow_mut() = Some(y));
+@@ -4963,7 +4970,7 @@ fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolve
+     }
+     // (`3` では手持ちの解を上でもう見た。2 周目からも、解が良くなったときだけ)
+     let (u, x) = if objub::has('3') && plain { better? } else { better.or(best)? };
+-    let r = objub_again(p, params, presolved, u, x, secs, work);
++    let r = if std::env::var("DBG_L").is_ok_and(|v| v == "a") { None } else { objub_again(p, params, presolved, u, x, secs, work) };
+     // `h`: かけ直さなければ、`3` で見つけた解と使った手間もなかったことにする
+     if let (None, Some((clk, old))) = (&r, undo) {
+         solver::START_SOL.with(|s| *s.borrow_mut() = old);
+diff --git a/src/mip/objub.rs b/src/mip/objub.rs
+index ffa89fcf5e..e7e00eb4a1 100644
+--- a/src/mip/objub.rs
++++ b/src/mip/objub.rs
+@@ -301,10 +301,23 @@ pub(crate) fn improve(q: &MipProblem, z: Option<f64>, params: &super::solver::Mi
+     let vprev = crate::ticks::vclock();
+     crate::ticks::set_vclock(true);
+     let end = t + crate::cancel::secs(left.min(1e9));
+-    let x = super::localmip::LocalMip::new(&b, &b.col_lo, &b.col_up, params.seed ^ 0xA54F_F53A_5F1D_36F1, true).and_then(|mut lm| {
++    let dbg = std::env::var("DBG_L").unwrap_or_default();
++    let (br, seed) = (&b, params.seed);
++    let run = |noclp: bool| super::localmip::LocalMip::new(br, &br.col_lo, &br.col_up, seed ^ 0xA54F_F53A_5F1D_36F1, true).and_then(|mut lm| {
++        if noclp { lm.dbg_no_clp(); }
+         lm.run_work_until(budget, end, None, &|_| {});
+         lm.res.best.take()
+     });
++    let armed0 = crate::simplex::mip_lp::lpscale_armed();
++    let x = if dbg == "d" {
++        std::thread::scope(|sc| std::thread::Builder::new().stack_size(64 << 20).spawn_scoped(sc, || { crate::ticks::set_vclock(true); run(false) }).unwrap().join().unwrap())
++    } else {
++        run(dbg == "e")
++    };
++    eprintln!("MIP: DBG armed {armed0} -> {}", crate::simplex::mip_lp::lpscale_armed());
++    if dbg == "f" {
++        crate::simplex::mip_lp::lpscale_put(armed0);
++    }
+     crate::ticks::set_vclock(vprev);
+     let x = x.filter(|x| q.is_feasible(x, 1e-6));
+     if params.verbose {
+diff --git a/src/simplex/mip_lp.rs b/src/simplex/mip_lp.rs
+index 3bcfba55d9..1189244078 100644
+--- a/src/simplex/mip_lp.rs
++++ b/src/simplex/mip_lp.rs
+@@ -284,6 +284,12 @@ pub(crate) fn lpscale_report() {
+ /// 潜りの写しなど) は作るときに双子を持つ。外側の求解の始めに下ろす ([`lpscale_disarm`])
+ static LPSCALE_ARMED: crate::solve_id::Val<bool> = crate::solve_id::Val::new(|| false);
+ 
++pub(crate) fn lpscale_armed() -> bool {
++    LPSCALE_ARMED.load(std::sync::atomic::Ordering::Relaxed)
++}
++pub(crate) fn lpscale_put(v: bool) {
++    LPSCALE_ARMED.store(v, std::sync::atomic::Ordering::Relaxed);
++}
+ pub(crate) fn lpscale_disarm() {
+     LPSCALE_ARMED.store(false, std::sync::atomic::Ordering::Relaxed);
+ }

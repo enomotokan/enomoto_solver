@@ -224,6 +224,8 @@ exp-1-500-5-5 の 0 は前の基準 (1) と違うが、これは束の前から�
 上の 20 個だけを戻す指定は `0,b1,b2` から `0,b1,b2,b3,b4,b9` に変わる。
 2026-12-26 (利用者の承認「既定化」、analysis/comp07_20261225): `ENOMOTO_MIP_TAINTANA` を既定にした。mik-250-20-75-4 (4893 → 6327) のノード数が
 変わった (目的値は同じ) ので、`ref_default.json` を書き直した。ほかの 5 問は一致。`ENOMOTO_MIP_TAINTANA=0` で前の基準 (4893) と一致する。
+2026-12-28 (利用者の承認・HEAD5 の依頼、analysis/acfix_20261226): `ENOMOTO_MIP_RMB5` の既定から `t` を外した (`wtbsgcqe` → `wbsgcqe`)。mik-250-20-75-4 (6327 → 5849) の
+ノード数が変わった (目的値は同じ。3 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_MIP_RMB5=wtbsgcqe` を引数で渡すと前の基準と全部一致する。
 """
 import json, os, subprocess, sys
 from pathlib import Path

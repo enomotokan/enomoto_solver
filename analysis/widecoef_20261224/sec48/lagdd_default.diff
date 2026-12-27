@@ -1,0 +1,16 @@
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -6411,11 +6411,11 @@
+     4.0 * f64::EPSILON * s > 1e-6 * (lp.objective() + offset).abs().max(1.0)
+ }
+ 
+-/// 試作 `ENOMOTO_T_MIP_LAGDD` (既定 0 = 使わない。analysis/widecoef_20261224 の 50 節): ラグランジュの下界を倍々精度 ([`Dd`]) で計算し、足し算の
++/// `ENOMOTO_T_MIP_LAGDD` (既定 3、0 で使わない。analysis/widecoef_20261224 の 50 節): ラグランジュの下界を倍々精度 ([`Dd`]) で計算し、足し算の
+ /// 丸めの引きしろをなくす。1: 根の LP が解けないときの下界 ([`Solver::rootfail_rescue`])、2: 丸めに埋もれたノードの下界
+ /// ([`lp_bound_rounded`]) を刈りに使えるかの確かめ、3: 両方
+ fn lagdd(bit: usize) -> bool {
+-    tunable!("ENOMOTO_T_MIP_LAGDD", 0usize, usize) & bit != 0
++    tunable!("ENOMOTO_T_MIP_LAGDD", 3usize, usize) & bit != 0
+ }
+ 
+ /// `LAGDD` の数え: [丸めに埋もれたノードの下界を確かめた回数, 刈ってよいと分かった回数]
