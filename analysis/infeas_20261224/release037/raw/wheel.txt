@@ -1,0 +1,74 @@
+
+--- auto
+/enomoto_solver/__init__.py 版 0.3.7 0.3.7 本体 x86-64-v3
+optimal 17.0
+60 passed in 3.11s
+--- base
+/enomoto_solver/__init__.py 版 0.3.7 0.3.7 本体 base
+optimal 17.0
+60 passed in 3.11s
+--- v3
+/enomoto_solver/__init__.py 版 0.3.7 0.3.7 本体 x86-64-v3
+optimal 17.0
+60 passed in 3.07s
+log=False の出力の行: 0
+== base 1T
+bad 0 of 2 (当方の実行不能 0、CUTINF で根を閉じ
+1111 誤り 0/20
+bigm 8012 bad 0 of 1 {'optimal': 1} ref_bad 0 time 0.0
+bigm 11990 bad 0 of 1 {'infeasible': 1} ref_bad 0 time 0.0
+bigm 12761 bad 0 of 1 {'infeasible': 1} ref_bad 0 time 0.2
+wideeq 5155 bad 0 of 1 (HiGHS の確かめた点なし 0、当方の方�
+smallcoef 結論なし: 54 380 469 787 835 857 1539 / 不一致: 28:-2.0 118:-1.0 177:-46.99800270747403 643:3.9998562721483473 744:7.000099171632112 887:499881.62249398604 1045:16.0 1230:0.0004999776532024182 1424:-497.99999207474366 1672:-1055.0000000000425 
+== base 4T
+bad 0 of 2 (当方の実行不能 0、CUTINF で根を閉じ
+1111 誤り 0/20
+bigm 8012 bad 0 of 1 {'optimal': 1} ref_bad 0 time 0.0
+bigm 11990 bad 0 of 1 {'infeasible': 1} ref_bad 0 time 0.0
+bigm 12761 bad 0 of 1 {'infeasible': 1} ref_bad 0 time 3.1
+wideeq 5155 bad 0 of 1 (HiGHS の確かめた点なし 0、当方の方�
+smallcoef 結論なし: 54 373 469 787 822 835 857 1539 1564 1982 / 不一致: 28:-2.0 118:7.0 177:-46.99800270747403 633:501.0000000000002 643:3.999999999993919 744:7.000099171632112 887:499881.62249398604 1045:16.0 1230:0.0004999776532024182 1424:-497.99999207474366 1672:-1055.0000000000425 
+== v3 1T
+bad 0 of 2 (当方の実行不能 0、CUTINF で根を閉じ
+1111 誤り 0/20
+bigm 8012 bad 0 of 1 {'optimal': 1} ref_bad 0 time 0.0
+bigm 11990 bad 0 of 1 {'infeasible': 1} ref_bad 0 time 0.0
+bigm 12761 bad 0 of 1 {'infeasible': 1} ref_bad 0 time 0.2
+wideeq 5155 bad 0 of 1 (HiGHS の確かめた点なし 0、当方の方�
+smallcoef 結論なし: 54 380 469 787 835 857 1539 / 不一致: 28:-2.0 118:-1.0 177:-46.99800270747403 643:3.9998562721483473 744:7.000099171632112 887:499881.62249398604 1045:16.0 1230:0.0004999776532024182 1424:-497.99999207474366 1672:-1055.0000000000425 
+== v3 4T
+bad 0 of 2 (当方の実行不能 0、CUTINF で根を閉じ
+1111 誤り 0/20
+bigm 8012 bad 0 of 1 {'optimal': 1} ref_bad 0 time 0.0
+bigm 11990 bad 0 of 1 {'infeasible': 1} ref_bad 0 time 0.0
+bigm 12761 bad 0 of 1 {'infeasible': 1} ref_bad 0 time 3.0
+wideeq 5155 bad 0 of 1 (HiGHS の確かめた点なし 0、当方の方�
+smallcoef 結論なし: 54 373 469 787 822 835 857 1539 1564 1982 / 不一致: 28:-2.0 118:7.0 177:-46.99800270747403 633:501.0000000000002 643:3.999999999993919 744:7.000099171632112 887:499881.62249398604 1045:16.0 1230:0.0004999776532024182 1424:-497.99999207474366 1672:-1055.0000000000425 
+base interior bad 0 of 500 {}
+v3 interior bad 0 of 500 {}
+base 1346 4T 誤り 0/20
+base tailbits 1T 0-2000 1T 誤り 0
+base unb103 1T unbounded rc 0 24.5 秒 60 MB
+base tailbits 4T 0-2000 4T 誤り 0
+base unb103 4T unbounded rc 0 1.9 秒 68 MB
+base turama 上限20 "time": 20.088204403000418
+v3 1346 4T 誤り 0/20
+v3 tailbits 1T 0-2000 1T 誤り 0
+v3 unb103 1T unbounded rc 0 21.8 秒 59 MB
+v3 tailbits 4T 0-2000 4T 誤り 0
+v3 unb103 4T unbounded rc 0 1.9 秒 64 MB
+v3 turama 上限20 "time": 20.080469550999624
+WEND
+frac base 1T done 2500 開始 0 HNFPRE が動いた 2492 / 誤って実行不能: HNFPRE 0 [] 答え 0 [] / 最適値が悪い 0 [] / 結論なし 0 []
+gapbound mip_fuzz_components base 1T mip_fuzz_components T 1 問題 79 違反 {} 下界 < 値の回 217 返り {'optimal': 316} 最適以外で下界が有�
+gapbound mip_fuzz_vs_highs base 1T mip_fuzz_vs_highs T 1 問題 100 違反 {} 下界 < 値の回 286 返り {'optimal': 400} 最適以外で下界が有限
+frac base 4T done 2500 開始 0 HNFPRE が動いた 2492 / 誤って実行不能: HNFPRE 0 [] 答え 0 [] / 最適値が悪い 0 [] / 結論なし 0 []
+gapbound mip_fuzz_components base 4T mip_fuzz_components T 4 問題 79 違反 {} 下界 < 値の回 214 返り {'optimal': 316} 最適以外で下界が有�
+gapbound mip_fuzz_vs_highs base 4T mip_fuzz_vs_highs T 4 問題 100 違反 {} 下界 < 値の回 285 返り {'optimal': 400} 最適以外で下界が有限
+frac v3 1T done 2500 開始 0 HNFPRE が動いた 2492 / 誤って実行不能: HNFPRE 0 [] 答え 0 [] / 最適値が悪い 0 [] / 結論なし 0 []
+gapbound mip_fuzz_components v3 1T mip_fuzz_components T 1 問題 79 違反 {} 下界 < 値の回 217 返り {'optimal': 316} 最適以外で下界が有�
+gapbound mip_fuzz_vs_highs v3 1T mip_fuzz_vs_highs T 1 問題 100 違反 {} 下界 < 値の回 286 返り {'optimal': 400} 最適以外で下界が有限
+frac v3 4T done 2500 開始 0 HNFPRE が動いた 2492 / 誤って実行不能: HNFPRE 0 [] 答え 0 [] / 最適値が悪い 0 [] / 結論なし 0 []
+gapbound mip_fuzz_components v3 4T mip_fuzz_components T 4 問題 79 違反 {} 下界 < 値の回 215 返り {'optimal': 316} 最適以外で下界が有�
+gapbound mip_fuzz_vs_highs v3 4T mip_fuzz_vs_highs T 4 問題 100 違反 {} 下界 < 値の回 284 返り {'optimal': 400} 最適以外で下界が有限
+WEND2
