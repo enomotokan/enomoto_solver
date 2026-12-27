@@ -76,7 +76,7 @@ impl SideLcg {
         let phase: Vec<f64> = (0..p.n).map(|j| if d.lo[j].is_finite() { d.lo[j] } else if d.up[j].is_finite() { d.up[j] } else { 0.0 }).collect();
         let eng = Engine::new(p, &d, phase, true);
         let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
-        Some(SideLcg { eng, logic, obj, max_len: super::solver::conflict_max_len_of(p.nint), best: f64::INFINITY, sols: Vec::new(), closed: false, calls: 0, secs: 0.0, max_step: 0.0 })
+        Some(SideLcg { eng, logic, obj, max_len: super::solver::conflict_max_len_of(p.nint_full()), best: f64::INFINITY, sols: Vec::new(), closed: false, calls: 0, secs: 0.0, max_step: 0.0 })
     }
 
     /// `secs` 秒 (か `stop` の合図) まで続きから回す。戻り値は (使った秒, 当たり = 解が良くなったか閉じたか)

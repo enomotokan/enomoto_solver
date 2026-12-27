@@ -26,6 +26,8 @@ pub const NAMES: [&str; NK] = ["lp", "prop", "sep", "pre", "heur", "node", "lpit
 thread_local! {
     static RAW: [Cell<u64>; NK] = const { [const { Cell::new(0) }; NK] };
     static DEADLINE: Cell<f64> = const { Cell::new(f64::INFINITY) };
+    /// [`push_soft`]: 根の解探し 1 本の期限 ([`over`] だけが見る)
+    static SOFT: Cell<f64> = const { Cell::new(f64::INFINITY) };
     /// [`vclock`]: このスレッドの時計を手間にするか
     static VCLOCK: Cell<bool> = const { Cell::new(false) };
     /// [`Gate`]: このスレッドの手間の門 (あれば [`over`] の中で許された手間まで止まって待つ)
@@ -708,7 +710,20 @@ pub fn over() -> bool {
     if HAS_GATE.with(|g| g.get()) && gate_check(t) {
         return true;
     }
-    t >= DEADLINE.with(|d| d.get())
+    t >= DEADLINE.with(|d| d.get()) || t >= SOFT.with(|d| d.get())
+}
+
+/// 試作 `ENOMOTO_MIP_HEURBUD`: 今から `budget` (重み付き) を、[`over`] だけが見る期限にする (今の期限より早いときだけ縮める)。[`left`]・
+/// [`has_budget`]・[`deadline`] からは見えないので、期限に着かない限り、中のサブ MIP の配分も道筋も変わらない。戻り値は [`pop_soft`] に渡す
+pub fn push_soft(budget: f64) -> f64 {
+    let prev = SOFT.with(|d| d.get());
+    SOFT.with(|d| d.set(prev.min(total() + budget)));
+    prev
+}
+
+/// [`push_soft`] の前の期限に戻す
+pub fn pop_soft(prev: f64) {
+    SOFT.with(|d| d.set(prev));
 }
 
 /// 試作 `ENOMOTO_MIP_TICKS` の `j` (analysis/timedep_20261114.md の 12.5 節): このスレッドの時計を手間にするか ([`set_vclock`])。
@@ -877,8 +892,10 @@ pub fn with_budget<R>(budget: f64, f: impl FnOnce() -> R) -> R {
 /// (analysis/nattai_20261125 の 9 節)
 pub fn without_budget<R>(f: impl FnOnce() -> R) -> R {
     let prev = DEADLINE.with(|d| d.get());
+    let soft = SOFT.with(|d| d.replace(f64::INFINITY));
     DEADLINE.with(|d| d.set(f64::INFINITY));
     let r = f();
+    SOFT.with(|d| d.set(soft));
     DEADLINE.with(|d| d.set(prev));
     r
 }
