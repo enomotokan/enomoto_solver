@@ -478,6 +478,16 @@ impl PostsolveStep {
         }
     }
 
+    /// 目的の定数を 1 点の差で測るための後処理。代入の値を境界へ丸めない ([`colsingleton::Substitution::value_clamped`] の丸めは右辺に比例する許容で働き、
+    /// 測る点は実行可能とは限らないので、丸めるとアフィンでなくなる: 右辺 6.2e9 の代入で定数が 6.64 ずれ、最適解を目的の上限で切った。
+    /// lp_fuzz_wide の種 9065234、analysis/widecoef_20261224 の 48 節)。`ENOMOTO_T_OFFSET_AFFINE=0` で以前の動き (2026-12-27 から既定 1)
+    pub(crate) fn apply_affine(&self, x: &mut [f64]) {
+        match self {
+            PostsolveStep::Sub(sub) if tunable!("ENOMOTO_T_OFFSET_AFFINE", 1usize, usize) != 0 => x[sub.var] = sub.value(x),
+            _ => self.apply(x),
+        }
+    }
+
     /// 後処理を 1 段適用する (ログを逆順に適用する呼び出し側が使う)。
     pub fn apply(&self, x: &mut [f64]) {
         match self {
