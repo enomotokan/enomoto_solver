@@ -278,6 +278,9 @@ pub(super) fn lcgbank_reset_gain() -> bool {
 /// - `y` (試作、`z` と併せる、既定に含めない、同上、HEAD5 の案): `z` の「成果 0」を、窓の成果の速さのままでは残りの時間に終わらない
 ///   (閉じた重みの速さ × 残りの秒 < 残りの開いた重み、下界の上がりの速さ × 残りの秒 < 暫定解との差) まで広げる。net12 のように
 ///   木が少しずつしか進まない間も、LCG の待ちを倍々にしない。新しい固定値はない。`ENOMOTO_MIP_LCGBANK_FIX=aczy` で入れる
+/// - `i` (試作、`z` と併せる、既定に含めない、同上、HEAD5 の案 (b')): `z` で LCG の待ちを戻した後、戻した番からの窓に LCG の成果も
+///   LCG による暫定解の改善もなければ、次に `z` で戻すときの待ちを倍にする (初めではなく 2^回数 に戻す)。どちらかがあれば初めに戻す。
+///   暫定解の改善は、この戻しの判断にだけ数える (取り分の成果には入れない)。新しい固定値はない。`ENOMOTO_MIP_LCGBANK_FIX=aczi` で入れる
 /// - `b` (不採用、2026-12-23 にコードを消した。analysis/lcgbankb_20261222・analysis/cleanup_20261223): 貯えを一度に使う形をやめる直し
 ///   (1 回の上限・当たりの率を掛ける・外れの後の貯えを捨てる)。`b` を付けても今は何もしない
 pub(super) fn lcgbank_fix(c: char) -> bool {
@@ -444,6 +447,12 @@ pub(super) struct LcgBank {
     pub(super) r_mark_t: [f64; 4],
     /// 試作 `z`: 前の測り直しの時の大域の下界 [LCG の, 木の]
     pub(super) r_mark_lb: [f64; 2],
+    /// 試作 `i` (`z` と併せる): 暫定解を良くした LCG の回の数、前の測り直しの時のその数、z で戻した後の LCG の待ちの指数、
+    /// 前の LCG の測り直しで z が待ちを戻したか
+    pub(super) r_linc: u64,
+    pub(super) r_mark_linc: u64,
+    pub(super) r_zexp: i32,
+    pub(super) r_zback: bool,
     pub(super) r_lforced: bool,
     pub(super) r_tforced: bool,
     pub(super) r_tspent: f64,
