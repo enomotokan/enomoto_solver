@@ -15738,6 +15738,14 @@ analysis/wrongans_20261224/README.md (直し 3・4、8be29760b)、analysis/inter
   本物の `1e-15 x <= 0` で x を 0 以下にしたいモデルでは、x が縛られなくなる。
 - 確かめ: check_default 一致、fuzz 一式 1T・4T で新しい誤り 0、cargo test、Python のテスト。
 
+## 2026-12-27: ハッシュの表の熱い所の一掃 (道筋は変わらない)
+
+記録: analysis/waste2_20261226/README.md の 9・10 節。
+- 引くだけの表 5 つを軽いハッシュ (`U64Map`・`U64Set`) に替え、平行な行の併合の 2 重のハッシュを 1 回にし、衝突の解析の歩数の数えをまとめて足す。
+- 効き (1T): 命令数は germanrr 0.963・peg-solitaire-a3 0.979・neos-4413714-turia 0.983。peg-solitaire-a3 の 1 ノードあたりの秒は 0.89。
+- 入れなかったもの: 捨てた点の研磨を覚える案 (178 問で効くのが neos-5188808-nattai の 1 問だけ)。
+- 確かめ: 25 問で道筋が一致、fuzz は 1T・4T とも誤り 0、check_default 一致。
+
 ## 2026-12-27: LCG の葉で、最適でない点を「良い解がない」証拠にしない (`ENOMOTO_T_LCG_LEAF_OPEN`、既定 1、0 で以前の動き)
 
 記録: analysis/widecoef_20261224/README.md の 42 節。
