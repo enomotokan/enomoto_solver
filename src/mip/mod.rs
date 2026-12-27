@@ -4010,7 +4010,6 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     if outer {
         subb::reset();
         heur_subfix::reset();
-        solver::errens_reset();
         // 試作 `ENOMOTO_MIP_OBJSHAVE`: 下界の専任が示した下界の持ち越しを戻す
         solver::OBJSHAVE_CARRY.with(|c| c.set(f64::NEG_INFINITY));
         condrev::decide(p, params.verbose);
@@ -4323,12 +4322,31 @@ fn relax_rowerr_rows(p: &mut MipProblem) {
 /// [`relax_rowerr_rows`] の両辺。緩める行がなければ (印が切・表が空) `None`
 fn rowerr_sides(p: &MipProblem) -> Option<(Vec<f64>, Vec<f64>)> {
     use crate::presolve::rowerr;
-    if !rowerr::any() || tunable!("ENOMOTO_T_MIP_ROWERR_LP", 1usize, usize) == 0 {
+    let small = rowerr::small_any();
+    if !(rowerr::any() || small) || tunable!("ENOMOTO_T_MIP_ROWERR_LP", 1usize, usize) == 0 {
         return None;
     }
+    // 小さい誤差 ([`rowerr::small_any`]) は、行の連続列のどれかを動かす量 `誤差 / |a_ij|` が、その列のほかの行でノードの LP の許容を越える行だけ
+    // 読む (整数列の境界は整数に丸めるときの余裕が吸う)。固定列は動かないので数えない
+    let cmax: Vec<f64> = if small {
+        let mut c = vec![0.0f64; p.n];
+        for &(j, a) in p.rows.iter().flatten() {
+            c[j] = c[j].max(a.abs());
+        }
+        c
+    } else {
+        Vec::new()
+    };
+    let spreads = |i: usize, e: f64| p.rows[i].iter().any(|&(j, a)| a != 0.0 && !p.is_int[j] && p.col_lo[j] < p.col_up[j] && e * cmax[j] > crate::params::slope_intercept_dual::ROW_INFEAS_TOL * a.abs());
     let mut r: Option<(Vec<f64>, Vec<f64>)> = None;
     for i in 0..p.m {
-        let e = rowerr::get(p.rows[i].iter().copied());
+        let mut e = rowerr::get(p.rows[i].iter().copied());
+        if small && e == 0.0 {
+            e = rowerr::small(&p.rows[i]);
+            if e > 0.0 && !spreads(i, e) {
+                e = 0.0;
+            }
+        }
         if e > 0.0 {
             let (lo, up) = r.get_or_insert_with(|| (p.row_lo.clone(), p.row_up.clone()));
             if env_str!("ENOMOTO_DEBUG_ROWERR").is_some() {
@@ -13218,7 +13236,14 @@ fn sparsify_unit_rows(col_lo: &[f64], col_up: &[f64], is_int: &[bool], rows: &[V
                     return None;
                 }
                 if lo[j] > up[j] {
-                    up[j] = lo[j];
+                    // すれ違いは両方の端の丸めの誤差で、正しい値は両端の間のどこか。片端に固定すると、その誤差を係数の大きい行が読んで正しい点を
+                    // 切る (幅 2.2e-9 の列 × 係数 1001 の行で、正しい 0-1 の値を「不可能」とした。scripts/lp_fuzz_wide.py の MIP の種 5001538)。
+                    // 両端を入れ替えた狭い区間で残す (行を緩めた上での固定は [`fix_tiny_width_columns`])。`ENOMOTO_T_UNITROW_SWAP=0` で以前の形
+                    if !is_int[j] && tunable!("ENOMOTO_T_UNITROW_SWAP", 1usize, usize) != 0 {
+                        std::mem::swap(&mut lo[j], &mut up[j]);
+                    } else {
+                        up[j] = lo[j];
+                    }
                 }
                 keep[i] = false;
             }
@@ -14695,6 +14720,8 @@ fn tighten_coefficients(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_
         // 代入で桁落ちした行 ([`crate::presolve::rowerr`]) は、右辺を誤差の分だけ緩めた行とみなして縮める
         let row_err = crate::presolve::rowerr::get(rows[i].iter().copied());
         b += row_err;
+        // 小さい誤差は右辺に足さず、書き換えた行へ引き継ぐ (縮めても辺のずれは元の誤差を越えない)
+        let small_err = if row_err == 0.0 && crate::presolve::rowerr::small_any() { crate::presolve::rowerr::small(&rows[i]) } else { 0.0 };
         let tol = 1e-9 * (1.0 + b.abs()).max(maxact.abs());
         // 縮めた後の係数の大きさは `M - b` (残りの最大活動量が右辺を越える分)。これが許容誤差 (`1e-6 (1 + |b|)`) 以下の行は
         // 許容誤差の範囲で冗長なので縮めない (`ENOMOTO_MIP_COEF_TIGHTEN_TINY` で以前どおり縮める)。縮めると、許容誤差の範囲でしか
@@ -14742,6 +14769,7 @@ fn tighten_coefficients(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_
             if row_err > 0.0 {
                 crate::presolve::rowerr::count(4);
             }
+            crate::presolve::rowerr::carry_small(&rows[i], small_err);
             if sg > 0.0 {
                 row_up[i] = b;
             } else {
