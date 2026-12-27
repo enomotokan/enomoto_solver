@@ -1,0 +1,56 @@
+INTPROBE を既定にした版 (ee16e6b012 + intprobe_default.patch) の fuzz と cargo test
+bad 0 of 3000 | 型ごと: bad [0, 0, 0, 0] 解いた [750, 750, 750, 750] 実行不能 [209, 176, 293, 44] 探りが動いた [523, 543, 455, 486] 締まった [142, 134, 17, 204] | 148s
+bad 0 of 3000 | 型ごと: bad [0, 0, 0, 0] 解いた [750, 750, 750, 750] 実行不能 [189, 174, 273, 40] 探りが動いた [538, 551, 475, 520] 締まった [137, 136, 7, 246] | 146s
+bad 0 of 3000 | 型ごと: bad [0, 0, 0, 0] 解いた [750, 750, 750, 750] 実行不能 [192, 192, 278, 38] 探りが動いた [531, 537, 466, 503] 締まった [109, 144, 16, 232] | 144s
+bad 0 of 3000 | 型ごと: bad [0, 0, 0, 0] 解いた [750, 750, 750, 750] 実行不能 [164, 176, 263, 41] 探りが動いた [564, 545, 481, 472] 締まった [164, 149, 16, 206] | 151s
+bad 0 of 3000 | 型ごと: bad [0, 0, 0, 0] 解いた [750, 750, 750, 750] 実行不能 [170, 188, 271, 27] 探りが動いた [555, 532, 476, 491] 締まった [127, 141, 13, 242] | 114s
+== 一式 1T
+fuzz_tiny rc=0 panic 0 | bad 0 of 400 time 4.3 (strict 29: 値の一致だけの以前の判定) refbad 1
+fuzz_highs rc=0 panic 0 | bad 0 of 300 time 6.3
+fuzz_tiny2 rc=0 panic 0 | bad 0 of 400 time 4.7 (strict 30: 値の一致だけの以前の判定) refbad 1
+fuzz_slack rc=0 panic 0 | done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+fuzz_objint rc=0 panic 0 | bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 115 new step 109 new step and nodes>0 1 c range with width 31 c and nodes>0 0 time 66.7
+fuzz_objint2 rc=0 panic 0 | bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 109 new step 109 new step and nodes>0 1 c range with width 26 c and nodes>0 1 time 67.4
+fuzz_slack2 rc=0 panic 0 | done 1000 (seeds 5000..5999): mismatches 0, HiGHS statuses {'Infeasible': 655, 'Unbounded': 3, 'Primal infeasible or unbounded': 102, 'Optimal': 240}
+fuzz_rcbig rc=0 panic 0 | bad 0 of 1000 time 26.6
+fuzz_fixed_charge rc=0 panic 0 | bad 0 of 500 {'optimal': 363, 'infeasible': 137} time 16.0
+fuzz_clique rc=0 panic 0 | bad 0 of 500 time 24.2
+fuzz_symmetric rc=0 panic 0 | bad 0 of 200 time 5.2
+fuzz_bigbound rc=0 panic 0 | bad 0 of 2000 (problems with a 9.2e17 bound 1748 ) time 50.1
+fuzz_components rc=0 panic 0 | bad 0 of 200 statuses {'optimal': 150, 'infeasible': 50} time 14.5
+fuzz_mcf rc=0 panic 0 | bad 0 of 200 {'optimal': 189, 'infeasible': 11} time 27.1
+fuzz_genlazy rc=0 panic 0 | bad 0 of 500 time 45.5
+fuzz_eqtri rc=0 panic 0 | 4000 問 (1T)、点の破れの最大 6.2e-14、45 秒: 誤り 0
+fuzz_smallcoef rc=0 panic 0 | bad 7 unsolved 6 of 2000 time 54.6
+fuzz_eqtri_skip rc=0 panic 0 | 4000 問 (1T)、点の破れの最大 2.5e-14、45 秒: 誤り 0
+== 一式 4T
+fuzz_tiny rc=0 panic 0 | bad 0 of 400 time 4.0 (strict 29: 値の一致だけの以前の判定) refbad 1
+fuzz_highs rc=0 panic 0 | bad 0 of 300 time 5.3
+fuzz_objint rc=0 panic 0 | bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 33 new step 110 new step and nodes>0 0 c range with width 31 c and nodes>0 0 time 49.2
+fuzz_slack rc=0 panic 0 | done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+fuzz_tiny2 rc=0 panic 0 | bad 0 of 400 time 4.4 (strict 30: 値の一致だけの以前の判定) refbad 1
+fuzz_objint2 rc=0 panic 0 | bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 36 new step 107 new step and nodes>0 0 c range with width 26 c and nodes>0 0 time 50.3
+fuzz_slack2 rc=0 panic 0 | done 1000 (seeds 5000..5999): mismatches 0, HiGHS statuses {'Infeasible': 655, 'Unbounded': 3, 'Primal infeasible or unbounded': 102, 'Optimal': 240}
+fuzz_bigbound rc=0 panic 0 | bad 0 of 2000 (problems with a 9.2e17 bound 1748 ) time 32.7
+fuzz_rcbig rc=0 panic 0 | bad 0 of 1000 time 17.2
+fuzz_clique rc=0 panic 0 | bad 0 of 500 time 20.5
+fuzz_fixed_charge rc=0 panic 0 | bad 0 of 500 {'optimal': 363, 'infeasible': 137} time 9.9
+fuzz_genlazy rc=0 panic 0 | bad 0 of 500 time 33.1
+fuzz_symmetric rc=0 panic 0 | bad 0 of 200 time 7.3
+fuzz_components rc=0 panic 0 | bad 0 of 200 statuses {'optimal': 150, 'infeasible': 50} time 10.3
+fuzz_mcf rc=0 panic 0 | bad 0 of 200 {'optimal': 189, 'infeasible': 11} time 19.8
+fuzz_smallcoef rc=0 panic 0 | bad 7 unsolved 8 of 2000 time 50.9
+fuzz_eqtri rc=0 panic 0 | 4000 問 (4T)、点の破れの最大 6.2e-14、46 秒: 誤り 0
+fuzz_eqtri_skip rc=0 panic 0 | 4000 問 (4T)、点の破れの最大 2.5e-14、43 秒: 誤り 0
+rc 0
+rc4 0
+test result: ok. 710 passed; 0 failed; 22 ignored; 0 measured; 0 filtered out; finished in 40.96s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 334 passed; 0 failed; 3 ignored; 0 measured; 395 filtered out; finished in 30.01s
+ALLDONE
+
+[exited with code 0]
+== smallcoef、=0 で切った同じ版 (1T、4T)
+bad 7 unsolved 6 of 2000 time 38.4
+bad 7 unsolved 7 of 2000 time 46.5
