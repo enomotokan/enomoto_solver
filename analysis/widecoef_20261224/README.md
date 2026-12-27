@@ -1601,3 +1601,31 @@ smallcoef 1T で参照と食い違った「最適」28 問の型:
 - cargo test 失敗 0 (1T 690、4T `mip::` 331・`lpcheck` 25)、`check_default` 全部一致。足した試験: `a_leaf_with_a_poor_point_stays_open`、`dropped_leaf_solutions_do_not_close`。
 - P58 の 68 問 (`sec42/leaf58.py`・`leaf58.txt`、15 秒): この直しに当たったのは 1T の qiu の 3 回 (木が受け取りを断った解) だけ、4T は 0。
 - fuzz は回し直している。前の 2 つの形の版では、種 5000000〜5007999 の 1T (`WIDE_EQ` なし / all) と 3300000〜3307999 の 1T で誤答 0。
+
+## 43. 0.3.6 (main a002dd40d1) に載せる差分
+
+`sec42/on_0.3.6.diff` (`git apply` で当たる)。開発の枝の次の直しを移した。どれも環境変数で切れる。
+
+| 札 | 節 | 切る値 |
+|---|---|---|
+| `ENOMOTO_T_MIP_NODEINF` (3) | 30・39 | 1 |
+| `ENOMOTO_T_ROWERR_LOGIC` | 40 | 0 |
+| `ENOMOTO_T_UNITROW_SWAP` | 41 | 0 |
+| `ENOMOTO_T_LCG_LEAF_OPEN` | 42 | 0 |
+| `ENOMOTO_T_SMALL_TERM_RELAX`・`ENOMOTO_T_PATH_BASE_AMAX_FREE` | 28・29 | 0 |
+| `ENOMOTO_T_CUT_RHS_NOISE` (カットの側だけ) | 33 | 0 |
+
+差分の版で、上の札を切った形 (`PATH_BASE_AMAX_FREE` は入のまま) と全部入れた形の誤答の回数。4T は 40 回 (`sec42/on_0.3.6_40runs.txt`)、1T は 1〜3 回。
+
+| 種 | 1T 切 | 1T 入 | 4T 切 | 4T 入 | 効いた札 |
+|---|---|---|---|---|---|
+| 1346 | 0 | 0 | 19/40 | 0/40 | `MIP_NODEINF` |
+| 901383 | 誤答 | 0 | 10/40 | 0/40 | 1T はカットの 2 つ (`ROWERR_LOGIC` だけでは直らない) |
+| 5001538 | 0 | 0 | 25/40 | 0/40 | `UNITROW_SWAP` (単独で 0/40) |
+| 5000968 | 0 | 0 | 0/40 | 0/40 | 0.3.6 では出ない (予防) |
+| 3301421 | 誤答 | 誤答 | 0 | 0 | 直しの `ROWERR_AMPL` は、0.3.6 にない表に依るので載らない |
+
+- 5001538 を開発の枝だけの誤答と見ていたのは誤り。1T だけで確かめていた。
+- 3300883 の 1T (1086530.94) も残る。
+- cargo test: 1T 580、4T `mip::` 251 で失敗 0。4T `lpcheck` は `unresolved_solves_are_repeated_carefully` の smallcoef 1100 が 1 度落ちた。差分のない 0.3.5 でも同じ 2 通りの値に揺れる。
+- まだ確かめていないこと: 差分の版の fuzz、P58 の道筋と時間。
