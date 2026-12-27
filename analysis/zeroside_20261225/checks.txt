@@ -1,3 +1,24 @@
+# 4T の版 (文字 p、木のスレッド 1 本を子に譲る。zeroside_p4.patch、土台 3e995b9055、2026-12-27)。専用 fuzz は 400 問
+    Finished `release` profile [optimized] target(s) in 3m 32s
+p4def1 rc=0 05:46:56 test result: ok. 687 passed; 0 failed; 22 ignored; 0 measured; 0 filtered out; finished in 40.93s|test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s|test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s|
+p4 rc=0 05:47:26 test result: ok. 329 passed; 0 failed; 3 ignored; 0 measured; 377 filtered out; finished in 30.01s|
+p4e rc=0 05:47:56 test result: ok. 329 passed; 0 failed; 3 ignored; 0 measured; 377 filtered out; finished in 30.01s|
+=== fuzz 4 150 1p 05:47:56
+22
+=== fuzz 4 150 1ep 05:51:31
+22
+=== fuzz 3 100 1ep 05:55:34
+22
+=== fuzz 1 100 0 05:58:13
+22
+th=4 zeroside=1p: bad 0 of 400 飛ばした 0 {'optimal': 374, 'infeasible': 26} {'始め': 23, '子の解': 4, '受け取り': 0, '受け取らず': 0, '子が実行不能': 0} 06:01:48
+th=4 zeroside=1ep: bad 0 of 400 飛ばした 0 {'optimal': 374, 'infeasible': 26} {'始め': 329, '子の解': 190, '受け取り': 52, '受け取らず': 0, '子が実行不能': 8} 06:04:29
+th=3 zeroside=1ep: bad 0 of 400 飛ばした 0 {'optimal': 374, 'infeasible': 26} {'始め': 336, '子の解': 191, '受け取り': 56, '受け取らず': 0, '子が実行不能': 8} 06:07:21
+全部一致 (既定の道筋は基準と同じ)
+### 終わり 06:07:42
+
+[exited with code 0]
+
 # 1T だけ既定で入の版 (先端 5d00a15ef8、2026-12-27)。全部通過
 === cargo test
 def1 rc=0 05:11:29 test result: ok. 687 passed; 0 failed; 22 ignored; 0 measured; 0 filtered out; finished in 41.32s|test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s|test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s|

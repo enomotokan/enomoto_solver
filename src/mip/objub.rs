@@ -16,6 +16,9 @@
 //!   (根の LP の前なので 1 周が軽い。analysis/objub_20261226 の 12 節)
 //! - `s`: `c` の縮みを、決まる整数列 ÷ 自由な整数列でも測り、非零の割合と大きいほうを使う (既定の `ENOMOTO_MIP_RR2FIX` の `S` と同じ物差し。
 //!   残る列が密だと、mushroom-best のように整数列の 97% が決まっても非零の割合は 0.045 にしかならない)
+//! - `b`・`d`・`w` (`n` と使う、[`side`]): 目的の列に入れた打ち切り値が理由に入る矛盾の扱い。`b` は分枝の衝突の点数を上げない、`d` は衝突を
+//!   溜めに足さない (刈るだけ)、`w` はそれで落ちた子を、LP で打ち切り値に達した子と同じ葉 (`objlim_leaves`) に数える
+//! - `e` (`n` と使う): 目的の列の締めを矛盾の検出だけに使う。伝播して矛盾しなければ、締まった境界をその場で全部戻す (LP・分枝・子には渡さない)
 //! - `v`: 前の再スタートを決めた時より解が良くなり、見積もりの縮みも大きければ、`ENOMOTO_MIP_RSTPREV` で再スタートを止めない
 //!
 //! LP から外してよいのは z 自身の境界だけ (z から締まったほかの列の境界は、それを根拠に消えた行があるので残す)。外した LP の点が
@@ -34,6 +37,30 @@ pub(crate) fn has(c: char) -> bool {
 
 pub(crate) fn on() -> bool {
     mode().is_some()
+}
+
+/// `b`・`d`・`w` で見る境界 (目的の列, 上限か, 打ち切り値を使わずに問題の行の伝播だけで出る境界): `n` で、目的が連続の列 1 本のときだけ
+pub(crate) fn side(p: &MipProblem) -> Option<(usize, bool, f64)> {
+    if !has('n') {
+        return None;
+    }
+    let j = sole(p)?;
+    let upper = p.cost[j] > 0.0;
+    // 前処理・再スタートが U を入れた境界は、元の境界と区別できないので外してから伝播する (`a`・`k` のとき)
+    let mut q = p.clone();
+    if pre_on() {
+        if upper { q.col_up[j] = f64::INFINITY } else { q.col_lo[j] = f64::NEG_INFINITY }
+    }
+    let mut d = super::domain::Domain::new(&q);
+    d.propagate(&q);
+    Some((j, upper, if upper { d.up[j] } else { d.lo[j] }))
+}
+
+thread_local! {
+    /// 今の衝突の解析で見る境界 ([`side`])。解析の間だけ置く
+    pub(crate) static CUT_SIDE: std::cell::Cell<Option<(usize, bool, f64)>> = const { std::cell::Cell::new(None) };
+    /// 今の衝突の解析の説明に、打ち切り値から出た目的の列の境界が入った
+    pub(crate) static CUT_USED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// 前処理に U を入れるか (`a`・`k`)
