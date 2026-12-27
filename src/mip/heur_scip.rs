@@ -1268,6 +1268,11 @@ fn vbtie() -> bool {
     env_str!("ENOMOTO_MIP_VBTIE").is_some_and(|v| v != "0" && v != "off")
 }
 
+thread_local! {
+    /// (求解の始めの手間 [`super::solve_ticks0`], その求解の中で [`vbounds01_on_problem`] が使った手間)
+    static VB01_OWN: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((f64::NAN, 0.0)) };
+}
+
 /// [`vbtie`] の潜り。止めどきは回数でなく手間と見込みで決める:
 /// - n 回独立に引いた後の次の 1 回が新しい最良になる確率は、値の分布によらず 1/(n+1)。得の見込み B に対して B/(n+1) が 1 回の手間 c を越える間続ける
 ///   ことは、これまでの潜りの手間の合計が B より小さい間続けることと同じ。
@@ -1275,8 +1280,10 @@ fn vbtie() -> bool {
 ///   目的の損のある文字がなければ 0 (値が良くなっても pseudoobj は何も固定しない)。良い解が出て固定できる文字が増えるほど早く止まる。
 /// - 型は、これまでの手間の合計が一番小さいものを次に回す (型ごとに同じ手間を配る。安い型ほど多く回る)。
 #[allow(clippy::too_many_arguments)]
-fn vbtie_dives(p: &MipProblem, g: &super::clique::CliqueGraph, fb: &[bool], ints: &[usize], dom: &mut Domain, best: &mut Option<(f64, Vec<f64>)>, skip: (bool, bool), time_limit: f64, seed: u64, verbose: bool) {
+fn vbtie_dives(p: &MipProblem, g: &super::clique::CliqueGraph, fb: &[bool], ints: &[usize], dom: &mut Domain, best: &mut Option<(f64, Vec<f64>)>, skip: (bool, bool), spent: f64, time_limit: f64, seed: u64, verbose: bool) {
     let t0 = std::time::Instant::now();
+    // 良い解が 1 つも出なかったら、手間の時計をここに戻す (潜りの後の道筋を、潜りがないときと同じにする)
+    let entry = crate::ticks::snap();
     let nnz: usize = p.rows.iter().map(|r| r.len()).sum();
     // 文字を真にしたときの目的の損 (自分 + 衝突して偽になる列。[`super::vbclq::pseudoobj`] と同じ数え方。同じ列の両側と衝突する分の無限大は見ない)
     let (cost, cconst, _) = super::vbclq::spread_cost(p);
@@ -1295,7 +1302,6 @@ fn vbtie_dives(p: &MipProblem, g: &super::clique::CliqueGraph, fb: &[bool], ints
     }
     loss.sort_by(f64::total_cmp);
     let nfix = |best: &Option<(f64, Vec<f64>)>| best.as_ref().map_or(0, |(z, _)| loss.len() - loss.partition_point(|&d| d <= z - p.offset - minobj + 1e-9 * z.abs().max(1.0)));
-    let spent = (crate::ticks::total() - super::solve_ticks0()).max(0.0);
     let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = (0..p.m).map(|i| (p.rows[i].clone(), p.row_lo[i], p.row_up[i])).collect();
     let ck = crate::presolve::ordkey::column_keys(p.n, &rows, &p.cost, &p.col_lo, &p.col_up, &p.is_int);
     drop(rows);
@@ -1347,6 +1353,9 @@ fn vbtie_dives(p: &MipProblem, g: &super::clique::CliqueGraph, fb: &[bool], ints
         used += c;
         used_v[k] += c;
     }
+    if nhit == 0 {
+        crate::ticks::restore(&entry);
+    }
     if verbose {
         eprintln!(
             "MIP:   VBTIE: {n} dives, {nhit} improvements, {z0:.10e} -> {:.10e}, fixable literals {f0} -> {} of {}, {used:.3e} ticks (before VB01 {spent:.3e}), stopped by {why} ({:.2}s)",
@@ -1364,6 +1373,10 @@ fn vbtie_dives(p: &MipProblem, g: &super::clique::CliqueGraph, fb: &[bool], ints
 /// 見つけた最良の実行可能解 (目的値 (最小化形、定数項込み), `p` の列の空間の値) を返す。
 pub(crate) fn vbounds01_on_problem(p: &MipProblem, verbose: bool, time_limit: f64, seed: u64) -> Option<(f64, Vec<f64>)> {
     let t0 = std::time::Instant::now();
+    // [`vbtie_dives`] の予算: ここまでの手間から、同じ求解の前の回の VB01 (と潜り) の手間を除いたもの
+    let (tk0, solve0) = (crate::ticks::total(), super::solve_ticks0());
+    let own0 = VB01_OWN.with(|c| c.get());
+    let own0 = if own0.0 == solve0 { own0.1 } else { 0.0 };
     let binary: Vec<bool> = (0..p.n).map(|j| p.is_int[j] && p.col_lo[j] >= 0.0 && p.col_up[j] <= 1.0).collect();
     // 前処理の期限・止めの合図 ([`super::presolve_stop`]) を、グラフを作る途中・固定の途中・変種の間で見る。止めたらそこまでの解を返す
     // (サブ MIP の時間の上限も前処理の期限までの残りで切る。analysis/hybrid_20261202 35 節)
@@ -1418,8 +1431,9 @@ pub(crate) fn vbounds01_on_problem(p: &MipProblem, verbose: bool, time_limit: f6
         last_hit = vb01_submip(p, lo, up, &mut best, time_limit, None, seed, vb01_label(tight, obj), verbose);
     }
     if vbtie() && !super::presolve_stop() {
-        vbtie_dives(p, &g, &fb, &ints, &mut dom, &mut best, (skip1, skip2), time_limit, seed, verbose);
+        vbtie_dives(p, &g, &fb, &ints, &mut dom, &mut best, (skip1, skip2), (tk0 - solve0 - own0).max(0.0), time_limit, seed, verbose);
     }
+    VB01_OWN.with(|c| c.set((solve0, own0 + (crate::ticks::total() - tk0).max(0.0))));
     if let Some(k) = env_str!("ENOMOTO_MIP_VBTIE_DIAG").and_then(|v| v.parse::<u64>().ok()) {
         vbtie_diag(p, &g, &fb, &ints, k, time_limit, seed);
     }
