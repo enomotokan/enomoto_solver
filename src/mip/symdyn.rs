@@ -29,9 +29,6 @@ pub struct SignedGen {
 }
 
 impl SignedGen {
-    pub fn from_perm(g: &[usize]) -> SignedGen {
-        SignedGen { moves: (0..g.len()).filter(|&v| g[v] != v).map(|v| (v as u32, g[v] as u32, false)).collect() }
-    }
     fn inverse(&self) -> SignedGen {
         let mut moves: Vec<(u32, u32, bool)> = self.moves.iter().map(|&(v, b, r)| (b, v, r)).collect();
         moves.sort_unstable();

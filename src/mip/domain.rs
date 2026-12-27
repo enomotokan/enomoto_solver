@@ -345,6 +345,19 @@ pub fn scan_work() -> u64 {
     DEBUG_WORK.with(|w| w.get())
 }
 
+/// このスレッドの手間の数 [[`ACT_WORK`], [`CHG_COUNT`], [`DEBUG_WORK`], [`WORK_CUTS`]]。[`set_work_counters`] で戻すと、その間の仕事を数えなかったことになる
+pub(super) fn work_counters() -> [u64; 4] {
+    [act_work(), chg_count(), scan_work(), work_cuts()]
+}
+
+/// [`work_counters`] で控えた値に戻す
+pub(super) fn set_work_counters(c: [u64; 4]) {
+    ACT_WORK.with(|w| w.set(c[0]));
+    CHG_COUNT.with(|w| w.set(c[1]));
+    DEBUG_WORK.with(|w| w.set(c[2]));
+    WORK_CUTS.with(|w| w.set(c[3]));
+}
+
 /// [`ACT_WORK`] の値。
 pub fn act_work() -> u64 {
     ACT_WORK.with(|w| w.get())
@@ -381,6 +394,13 @@ pub(crate) static GA_RESET: [std::sync::atomic::AtomicU64; 6] = [const { std::sy
 /// [`globalaudit_on`] の数え (全スレッドの合計): [リテラルの衝突をプールに足した数, そのうち (大域的に成り立つリテラルを除いて) 長さ 1 のもの
 /// (= 大域的な固定だが、プールに入れるだけで大域的な境界には置かない), 長さ 1 のうち取り込み (ほかのスレッドから) のもの]
 pub(crate) static GA_CONF: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+
+/// [`Domain::tighten_le_row`] で導いた境界の丸めの誤差 `e` のうち、緩める量。`1e-9` 以下は列の許容誤差に十分収まるので 0
+/// (大きさのそろった問題の値を変えない)
+#[inline]
+fn lerow_slack(e: f64) -> f64 {
+    if e > 1e-9 { e } else { 0.0 }
+}
 
 /// [`Domain::tighten_le_row`] の結果
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1949,13 +1969,24 @@ impl Domain {
         if ninf >= 2 {
             return LeRowTighten::Skip;
         }
+        // 最小活動度の丸めの量 `8ε Σ |c b|` ([`MipProblem::is_feasible`] と同じ見積り)。上の許容 (右辺や境界の大きさに比例) は、大きい項が
+        // 打ち消し合う行の桁落ちを見ていないので、効くときだけこの分を足す。締めるときにだけ計算する (analysis/widecoef_20261224 の 52 節)
+        let on = tunable!("ENOMOTO_T_LEROW_ROUND", 1usize, usize) != 0;
+        let mag = |d: &Self| -> f64 {
+            let s: f64 = row.clone().map(|(j, c)| c * if c > 0.0 { d.lo[j] } else { d.up[j] }).filter(|t| act_fin(*t)).map(f64::abs).sum();
+            8.0 * f64::EPSILON * (s + u.abs())
+        };
+        let mut round = f64::NAN;
         if ninf == 0 && minact > u + 1e-6 * (1.0 + u.abs()) {
-            return LeRowTighten::Infeasible;
+            round = if on { mag(self) } else { 0.0 };
+            if minact > u + 1e-6 * (1.0 + u.abs()) + round {
+                return LeRowTighten::Infeasible;
+            }
         }
         before(self);
         let gap = u - minact;
         let mut n = 0usize;
-        for (j, c) in row {
+        for (j, c) in row.clone() {
             if (ninf == 1 && j != infj) || (int_only && !p.is_int[j]) {
                 continue;
             }
@@ -1970,10 +2001,22 @@ impl Domain {
             };
             let tight = if c > 0.0 {
                 let v = if ninf == 0 { lo + gap / c } else { gap / c };
-                v < up - need(up) && self.tighten_upper(p, j, v)
+                v < up - need(up) && {
+                    if round.is_nan() {
+                        round = if on { mag(self) } else { 0.0 };
+                    }
+                    let v = v + lerow_slack(round / c);
+                    v < up - need(up) && self.tighten_upper(p, j, v)
+                }
             } else {
                 let v = if ninf == 0 { up + gap / c } else { gap / c };
-                v > lo + need(lo) && self.tighten_lower(p, j, v)
+                v > lo + need(lo) && {
+                    if round.is_nan() {
+                        round = if on { mag(self) } else { 0.0 };
+                    }
+                    let v = v - lerow_slack(round / -c);
+                    v > lo + need(lo) && self.tighten_lower(p, j, v)
+                }
             };
             n += tight as usize;
             if self.infeasible {
@@ -2003,6 +2046,7 @@ impl Domain {
         if ninf > 1 {
             return Some(0);
         }
+        let mut round = f64::NAN;
         let mut n = 0usize;
         for &(j, c) in row {
             let b = if c > 0.0 { self.lo[j] } else { self.up[j] };
@@ -2016,6 +2060,15 @@ impl Domain {
             };
             let lim = (u - rest) / c;
             let slack = if p.is_int[j] && !int_slack { 0.0 } else { 1e-9 * (1.0 + lim.abs()) };
+            if if c > 0.0 { lim + slack >= self.up[j] } else { lim - slack <= self.lo[j] } {
+                continue;
+            }
+            // 最小活動度の桁落ちの分 ([`Self::tighten_le_row`] の `ENOMOTO_T_LEROW_ROUND` と同じ。締められるときにだけ 1 回計算する)
+            if round.is_nan() {
+                let s: f64 = row.iter().map(|&(j, c)| c * if c > 0.0 { self.lo[j] } else { self.up[j] }).filter(|t| act_fin(*t)).map(f64::abs).sum();
+                round = if tunable!("ENOMOTO_T_LEROW_ROUND", 1usize, usize) != 0 { 8.0 * f64::EPSILON * (s + u.abs()) } else { 0.0 };
+            }
+            let slack = slack + lerow_slack(round / c.abs());
             if c > 0.0 {
                 if lim + slack < self.up[j] && self.tighten_upper(p, j, lim + slack) {
                     n += 1;
@@ -3508,6 +3561,26 @@ fn row_tol(rhs: f64, act: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 大きい項が打ち消し合う行の最小活動度は、右辺 0.06 に対して 0.0073 の桁落ちを含む (倍精度の和 0.0625、正しい値 0.0552)。右辺の大きさに
+    /// 比例した許容だけだと、実行可能な行を矛盾とし、締めた境界が正しい点 y = 0.004 を切る (analysis/widecoef_20261224 の 52 節)
+    #[test]
+    fn tighten_le_row_allows_for_cancellation() {
+        let x = [7.555, 8.698, 5.562];
+        let row = [(0usize, 8029999999999.999), (1, 1300000000000.0), (2, -12940318230852.2), (3, 1.0)];
+        assert_eq!(row[..3].iter().map(|&(j, c)| c * x[j]).sum::<f64>(), 0.0625);
+        let up = |y: f64| vec![x[0], x[1], x[2], y];
+        let p = MipProblem::from_rows(vec![x[0], x[1], x[2], 0.0], up(100.0), vec![0.0; 4], 0.0, 1.0, vec![false; 4], vec![], vec![], vec![]);
+        for u in [0.06, 0.0635] {
+            let mut d = Domain::new(&p);
+            assert_eq!(d.tighten_le_row(&p, row.iter().copied(), u, 0.0, false, |_| {}), LeRowTighten::Done(1), "u = {u}");
+            // 正しい上限は u - 0.0552…。緩めても、丸めの見積り (0.3 ほど) までは締まる
+            assert!(d.up[3] >= u - 0.055216 && d.up[3] < 1.0, "u = {u}: {}", d.up[3]);
+            let mut d = Domain::new(&p);
+            assert_eq!(d.tighten_le_row_rest(&p, &row, u, false), Some(1), "u = {u}");
+            assert!(d.up[3] >= u - 0.055216 && d.up[3] < 1.0, "u = {u}: {}", d.up[3]);
+        }
+    }
 
     /// 足した含意は対偶の向きにも伝播する: `x0 = 1 => x2 = 0` (文字 0 と 4 の衝突) を足すと、x2 = 1 で x0 = 0
     #[test]

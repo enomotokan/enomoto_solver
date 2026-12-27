@@ -2,13 +2,18 @@
 |---|---|---|---|---|---|---|---|---|
 | def_t1 | germanrr | 1 | 0.3 | 47 | 54・52862301・MIP: new incumbent 5.2862300699e7 at node 2 (50.44s) [zero objective] | 47818537 | 46157550 | 6730 |
 | def_t1 | germanrr__p1 | 1 | 0.4 | 66 | 80・52454512・MIP: new incumbent 5.2454512184e7 at node 2 (76.59s) [zero objective] | 50119501 | 46216337 | 2696 |
+| def_t1 | germanrr__p2 | 1 | 0.6 | 71 | 91・52553892・MIP: new incumbent 5.2553891589e7 at node 2 (88.09s) [zero objective] | 48080070 | 46168642 | 5223 |
 | def_t1 | cmflsp50-24-8-8 | 1 | 0.8 | 93 | なし | - | 54779575 | 3401 |
 | def_t1 | cmflsp50-24-8-8__p1 | 1 | 0.9 | 106 | なし | - | 54712463 | 2017 |
+| def_t1 | cmflsp50-24-8-8__p2 | 1 | 0.9 | 111 | 251・58221402・MIP: new incumbent 5.8221401961e7 at node 966 (248.37s) [tree rounding] | 56037574 | 54931380 | 6729 |
 | def_t1 | irish-electricity | 1 | 104.9 | 276 | 485・6088113.3・MIP: new incumbent 6.0881133402e6 at node 2 (460.89s) [zero objective] | 6088113.3 | 3642596.1 | 3 |
 | def_t1 | irish-electricity__p1 | 1 | 89.7 | 289 | 541・6012646.9・MIP: new incumbent 6.0126468704e6 at node 3 (501.37s) [zero objective] | 6012646.9 | 3642456.7 | 25 |
+| def_t1 | irish-electricity__p2 | 1 | 86.1 | 243 | なし | - | 3642418.9 | 51 |
 | def_t1 | bab2 | 1 | 49.4 | 167 | なし | - | -363944.1 | 440 |
+| def_t1 | bab2__p1 | 1 | 69.3 | 273 | なし | - | -363863.74 | 195 |
 | def_t1 | csched007 | 1 | 0.3 | 18 | なし | - | 306 | 92277 |
 | def_t1 | csched007__p1 | 1 | 0.3 | 27 | なし | - | 309 | 102882 |
+| def_t1 | csched007__p2 | 1 | 0.4 | 41 | なし | - | 309 | 81400 |
 | highs_t1 | germanrr | 1 | - | 141 | 76・47842425・L | 47760818 | 46532456 | 708 |
 | highs_t1 | germanrr | 2 | - | 134 | 56・47843059・L | 47769709 | 46451878 | 845 |
 | highs_t1 | germanrr | 3 | - | 215 | 60・47862372・L | 47790115 | 46469268 | 768 |
@@ -26,12 +31,18 @@
 | highs_t1 | neos-2746589-doon | 3 | - | 324 | 369・2047.5・T | 2025.6 | 1999.1 | 1640 |
 | l_t1 | germanrr | 1 | 0.4 | 57 | 65・52862301・MIP: new incumbent 5.2862300699e7 at node 2 (62.02s) [zero objective] | 48287000 | 46163851 | 11159 |
 | l_t1 | germanrr__p1 | 1 | 0.5 | 79 | 96・52454512・MIP: new incumbent 5.2454512184e7 at node 2 (92.05s) [zero objective] | 51270438 | 46212974 | 3802 |
+| l_t1 | germanrr__p2 | 1 | 0.8 | 76 | 96・52553892・MIP: new incumbent 5.2553891589e7 at node 2 (90.88s) [zero objective] | 49510693 | 46178837 | 7017 |
 | l_t1 | cmflsp50-24-8-8 | 1 | 0.8 | 89 | なし | - | 54792337 | 3875 |
 | l_t1 | cmflsp50-24-8-8__p1 | 1 | 0.8 | 93 | なし | - | 54716079 | 2436 |
+| l_t1 | cmflsp50-24-8-8__p2 | 1 | 0.9 | 106 | なし | - | 54910232 | 2961 |
 | l_t1 | irish-electricity | 1 | 106.6 | 268 | 471・6088113.3・MIP: new incumbent 6.0881133402e6 at node 2 (445.68s) [zero objective] | 6088113.3 | 3642596.1 | 3 |
+| l_t1 | irish-electricity__p1 | 1 | 109.4 | 337 | なし | - | 3642456.7 | 3 |
+| l_t1 | irish-electricity__p2 | 1 | 116.1 | 314 | なし | - | 3642418.9 | 7 |
 | l_t1 | bab2 | 1 | 54.6 | 199 | なし | - | -364003.54 | 373 |
+| l_t1 | bab2__p1 | 1 | 73.4 | 299 | なし | - | -363906.81 | 210 |
 | l_t1 | csched007 | 1 | 0.3 | 18 | 162・431・MIP: new incumbent 4.3100000000e2 at node 36734 (160.29s) [tree] | 381 | 313 | 123961 |
 | l_t1 | csched007__p1 | 1 | 0.3 | 26 | 432・547・MIP: new incumbent 5.4700000000e2 at node 116512 (429.83s) [tree] | 392 | 306 | 136579 |
+| l_t1 | csched007__p2 | 1 | 0.4 | 40 | 516・467・MIP: new incumbent 4.6700000000e2 at node 101545 (512.26s) [tree] | 414 | 307 | 102967 |
 | now_t1 | germanrr | 2 | 0.3 | 45 | 53・53885790・MIP: new incumbent 5.3885790078e7 at node 2 (49.24s) [zero objective] | 47651884 | 46177150 | 7423 |
 | now_t1 | germanrr | 3 | 0.3 | 45 | 52・53265108・MIP: new incumbent 5.3265107884e7 at node 2 (48.47s) [zero objective] | 47830547 | 46159737 | 7160 |
 | ours_t1 | germanrr | 1 | 0.5 | 55 | なし | - | 46183512 | 9902 |
