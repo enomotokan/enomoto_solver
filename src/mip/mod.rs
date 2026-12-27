@@ -9,6 +9,7 @@
 
 #[macro_use]
 pub(crate) mod rmcut;
+mod orbdir;
 pub(crate) mod dropmap;
 pub(crate) mod finaldrop;
 pub(crate) mod clqstr;
@@ -184,8 +185,8 @@ pub(crate) mod prechain;
 pub(crate) mod rootstop;
 mod propagg;
 pub(crate) mod rcstrong;
+pub(crate) mod intprobe;
 pub(crate) mod dualstack;
-pub(crate) mod rrperm;
 pub(crate) mod fixmore;
 pub(crate) mod objagg;
 pub(crate) mod propcut;
@@ -1564,7 +1565,7 @@ fn solve_mip_inner(
         // 2 回目の結論を使う。それが前の回の解と食い違う (解が要るのに実行不能・悪い値の最適) か、結論がなければ、良い方の解を「結論なし」のまま返す
         let (z, z1) = (r.objective.unwrap_or(f64::INFINITY), r1.objective.unwrap_or(f64::INFINITY));
         let proved = match r1.status {
-            MipStatus::Optimal => z >= z1 - proof_tol(&params, z1),
+            MipStatus::Optimal => z >= z1 - proof_tol((params.abs_gap, params.rel_gap), z1),
             MipStatus::Infeasible => r.x.is_none(),
             _ => false,
         };
@@ -1793,7 +1794,7 @@ fn solve_mip_inner(
                 );
                 eprintln!("{}", origchk::stats_line());
             }
-            if r.status == MipStatus::Optimal && z - z_tree > proof_tol(&params, z_tree) {
+            if r.status == MipStatus::Optimal && z - z_tree > proof_tol((params.abs_gap, params.rel_gap), z_tree) {
                 risen = Some(z_tree);
             }
             // ギャップの指定があれば、最適でも下界は木が証明した値のまま ([`solver::Solver::closed_bound`])
@@ -1830,7 +1831,7 @@ fn solve_mip_inner(
             let dl = params.time_limit.is_finite().then(|| t_entry + std::time::Duration::from_secs_f64(params.time_limit.clamp(0.0, 1e9)));
             let past = || dl.is_some_and(|d| std::time::Instant::now() >= d);
             let z2 = if past() { zt2 } else { crate::cancel::with_deadline(dl, || polish_solution(variables, objective, constraints, &p, x, true)) };
-            proved &= !past() && z2 - zt2 <= proof_tol(&params, zt2) && p.is_feasible(x, domain::FEASTOL);
+            proved &= !past() && z2 - zt2 <= proof_tol((params.abs_gap, params.rel_gap), zt2) && p.is_feasible(x, domain::FEASTOL);
             r2.objective = Some(z2);
         }
         let better = |a: &Option<f64>, b: &Option<f64>| a.unwrap_or(f64::INFINITY) < b.unwrap_or(f64::INFINITY);
@@ -1839,7 +1840,7 @@ fn solve_mip_inner(
         // 解き直しの証明があり、前の解の方がそれより良いという矛盾もなければ、解き直しの答えを使う
         // (`FEASABS`: 前の解が元の行を絶対値で許容より大きく破る (丸めの幅の内で通った) なら、良く見えていても矛盾とみない)
         let beyond_tol = unproved && problem::feas_abs_on() && r.x.as_ref().is_some_and(|x| max_violation(&p, x) > domain::FEASTOL);
-        r = if proved && (beyond_tol || r.objective.unwrap_or(f64::INFINITY) >= r2.objective.unwrap_or(f64::NAN) - proof_tol(&params, r2.objective.unwrap_or(f64::NAN))) {
+        r = if proved && (beyond_tol || r.objective.unwrap_or(f64::INFINITY) >= r2.objective.unwrap_or(f64::NAN) - proof_tol((params.abs_gap, params.rel_gap), r2.objective.unwrap_or(f64::NAN))) {
             let z2 = r2.objective.unwrap();
             solver::MipResult { best_bound: if params.gap_given() { r2.best_bound.min(z2) } else { z2 }, ..r2 }
         } else {
@@ -2238,7 +2239,16 @@ pub(super) fn refine_fixed(p: &MipProblem, x: &[f64]) -> Refined {
                 }
             }
             // ずれの幅が LP の許容 (1e-9) より細いと、実行可能でも「実行不能」になる (fuzz_smallcoef 種 28: 幅 6.6e-10)。拡大した最後の回だけ信じる
-            (Status::Infeasible, _) if round == 2 => return Refined::Infeasible,
+            (Status::Infeasible, _) if round == 2 => match infeasible_certified(&q) {
+                Ok(()) => return Refined::Infeasible,
+                Err(None) => return Refined::Unknown,
+                Err(Some(d)) => {
+                    for (c, &j) in cont.iter().enumerate() {
+                        x[j] = (x[j] + d[c] / k).clamp(p.col_lo[j], p.col_up[j]);
+                    }
+                    return if p.is_feasible(&x, domain::FEASTOL) { Refined::Feas(x) } else { Refined::Unknown };
+                }
+            },
             (Status::Infeasible, _) => {}
             (st, _) => {
                 if env_str!("ENOMOTO_DEBUG_FEASABS").is_some() {
@@ -2260,6 +2270,31 @@ pub(super) fn refine_fixed(p: &MipProblem, x: &[f64]) -> Refined {
         eprintln!("FEASABS: refine: still infeasible after 3 rounds, rows {bad:?}");
     }
     Refined::Unknown
+}
+
+/// [`refine_fixed`] の「実行不能」を信じてよいか。前処理と単体法の答えは許容誤差つきなので、一から作った LP (前処理なし) を解き、
+/// その双対の射線が丸めを外向きに取っても証明になる ([`solver::farkas_gap_outward`]) ときだけ `Ok`。一から作った LP が点を見つけたら
+/// `Err(Some(点))`、どちらでもなければ `Err(None)` (葉は開いたまま)。`ENOMOTO_T_REFINE_CERT`: 1 (既定) で確かめる、0 で以前の形
+/// (そのまま信じる)、2 は射線が証明にならなくても、一から作った LP も実行不能なら信じる。analysis/widecoef_20261224 の 52 節
+fn infeasible_certified(q: &MipProblem) -> Result<(), Option<Vec<f64>>> {
+    let level = tunable!("ENOMOTO_T_REFINE_CERT", 1usize, usize);
+    if level == 0 {
+        return Ok(());
+    }
+    let mut lp = crate::simplex::mip_lp::TwoStageLp::new(&q.col_lo, &q.col_up, &q.cost, &q.rows, &q.row_lo, &q.row_up);
+    let st = lp.solve(&lp::SolveLimits { deadline: crate::cancel::deadline(), ..Default::default() });
+    let r = match st {
+        lp::LpStatus::Infeasible => {
+            let proof = lp.farkas_ray().and_then(|y| solver::farkas_gap_outward(&y, &|i| (q.rows.get(i).map_or(&[][..], |r| &r[..]), q.row_lo[i], q.row_up[i]), &q.col_lo, &q.col_up));
+            if proof.is_some() || level == 2 { Ok(()) } else { Err(None) }
+        }
+        lp::LpStatus::Optimal => Err(Some(lp.col_values())),
+        _ => Err(None),
+    };
+    if env_str!("ENOMOTO_DEBUG_REFINECERT").is_some() {
+        eprintln!("REFINECERT: {st:?} {}", match &r { Ok(()) => "trusted", Err(None) => "unknown", Err(Some(_)) => "point" });
+    }
+    r
 }
 
 /// `ENOMOTO_MIP_POLISH_STRICT=2` (試作): 暫定解 `x` (問題 `p` の空間、目的値 `z`) の整数列を固定した `p` を、B&B の LP とは別に
@@ -3145,7 +3180,11 @@ fn polish_solution(variables: &[VariableData], objective: &Objective, constraint
         let scale = z.abs().max(1.0);
         // `ENOMOTO_MIP_POLISH_STRICT` (試作): 違反が真に減るなら目的値の悪化の大きさによらず採る。違反は行ごとに許容誤差以下でも、
         // 多くの行で積もると目的値を許容誤差よりずっと大きく動かす (neos-5188808-nattai: 112 行 × 9.5e-7 で 1e-4)
-        if (vn <= vo.max(1e-9) && zn <= z + 1e-9 * scale) || (vn < vo && (polish_strict() || zn <= z + 1e-6 * scale)) {
+        // 違反の最大 (`max_violation`) は行の大きさを見ないので、右辺 2e11 の行の計算の丸め (1e-5 ほど) に隠れて、小さい行の本当の破れを見逃す。
+        // 最後の確かめ (`is_feasible`) を通っている点を、通らない点に置き換えない (lp_fuzz_wide の種 9064360: 右辺 5e4 の行を 4.9e-6 破る点に
+        // 替えていた。`ENOMOTO_T_MIP_POLISH_FEAS=0` で以前の形。analysis/widecoef_20261224 の 54 節)
+        let worse = |p: &MipProblem| tunable!("ENOMOTO_T_MIP_POLISH_FEAS", 1usize, usize) != 0 && !p.is_feasible(&xn, domain::FEASTOL) && p.is_feasible(x, domain::FEASTOL);
+        if ((vn <= vo.max(1e-9) && zn <= z + 1e-9 * scale) || (vn < vo && (polish_strict() || zn <= z + 1e-6 * scale))) && !worse(p) {
             *x = xn;
             return zn;
         }
@@ -3924,8 +3963,9 @@ thread_local! {
 }
 
 /// 「最適」の証明が崩れたとみる値の差: ギャップの許容と、相対 1e-6 の大きい方
-fn proof_tol(params: &MipParams, z: f64) -> f64 {
-    params.abs_gap.max(params.rel_gap.max(1e-6) * z.abs().max(1.0))
+/// (`gaps` はギャップの許容 (絶対, 相対))
+fn proof_tol(gaps: (f64, f64), z: f64) -> f64 {
+    gaps.0.max(gaps.1.max(1e-6) * z.abs().max(1.0))
 }
 
 /// 返す直前の守り: 途中で見つけて元の問題で確かめた一番良い解 ([`origchk::take_best`]) より悪い値を返さない。返す値がそれより悪ければ
@@ -3957,7 +3997,7 @@ fn best_guard(p: &MipProblem, mut r: solver::MipResult, params: &MipParams) -> s
         if params.verbose || env_str!("ENOMOTO_DEBUG_BESTGUARD").is_some() {
             eprintln!("MIP: BESTGUARD: the same integers give {zn:?} in the original LP");
         }
-        if zn.is_some_and(|zn| zn >= z - gap.max(1e-9 * z.abs()) && zn <= z + proof_tol(params, z)) {
+        if zn.is_some_and(|zn| zn >= z - gap.max(1e-9 * z.abs()) && zn <= z + proof_tol((params.abs_gap, params.rel_gap), z)) {
             return r;
         }
     }
@@ -4007,6 +4047,8 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     let _ys = params.submip.then(crate::cancel::suspend_yield);
     // 試作 `ENOMOTO_MIP_SUBOUTER` の外側の形のサブ MIP (`sub_outer`) も一番外の求解ではない (共有の状態を戻さない。hsfast.md の 12 節)
     let outer = !params.submip && !params.sub_outer && params.restarts == 0;
+    // 最後の確かめ ([`final_check`]) に渡すギャップの許容 (`params` は途中で手放す)
+    let gaps = (params.abs_gap, params.rel_gap);
     // `ENOMOTO_MIP_SUBB_SYM` (試作、既定では使わない): サブ MIP の求解の間は外側の対称性の表を退避し、サブ MIP が自分で検出した表を使う
     // (終わりに外側の表を戻す。[`subb::SymScope`])
     let _subb_sym = (params.submip && params.restarts == 0 && subb::sym_on()).then(subb::SymScope::enter);
@@ -4318,7 +4360,8 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     // 実行不能だったとき) と、前処理で何も縮まなかった道は、返す前に元の問題で確かめていなかった。ここで全部の返り道をまとめて確かめる
     if outer && final_check_on() {
         pair_raised(p, &mut r, params.chain_id);
-        final_check(p, &mut r);
+        let z = r.objective.unwrap_or(0.0);
+        final_check(p, &mut r, proof_tol(gaps, z));
     }
     r
 }
@@ -4425,10 +4468,28 @@ fn final_check_on() -> bool {
 
 /// 返す解が元の問題 `p` で実行可能かを確かめる (許容は後処理の後の確かめと同じ `p.is_feasible(x, 1e-6)`)。落ちたら解を返さず、
 /// 最適と言わない (`Optimal` なら `NotSolved`。下界はそのまま)。新しい閾値はない
-fn final_check(p: &MipProblem, r: &mut solver::MipResult) {
+///
+/// 捨てる前に、整数の値を固定して元の問題の連続列を解き直す ([`refine_fixed`]、2 秒まで)。実行可能な点になれば、それを返す。その値が元の値より
+/// `tol` (証明の許容 [`proof_tol`]) を越えて悪ければ、示した下界と合わないので「最適」とは言わない。`ENOMOTO_T_FINALCHECK_REFINE=0` で以前の形
+/// (すぐ捨てる)。analysis/widecoef_20261224 の 53 節
+fn final_check(p: &MipProblem, r: &mut solver::MipResult, tol: f64) {
     let Some(x) = r.x.as_ref() else { return };
     if x.len() == p.n && p.is_feasible(x, 1e-6) {
         return;
+    }
+    if x.len() == p.n && tunable!("ENOMOTO_T_FINALCHECK_REFINE", 1usize, usize) != 0 {
+        let dl = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        if let Refined::Feas(y) = crate::cancel::with_deadline(Some(dl), || refine_fixed(p, x)) {
+            let (z, zn) = (r.objective.unwrap_or(f64::NEG_INFINITY), p.objective(&y));
+            eprintln!("MIP: FINALCHECK: the solution to be returned (status {:?}, objective {z:e}) is infeasible in the original problem; re-solved with the same integers: objective {zn:e}", r.status);
+            if r.status == MipStatus::Optimal && !(zn <= z + tol) {
+                r.status = MipStatus::NotSolved;
+            }
+            r.best_bound = r.best_bound.min(zn);
+            r.objective = Some(zn);
+            r.x = Some(y);
+            return;
+        }
     }
     eprintln!(
         "MIP: FINALCHECK: the solution to be returned (status {:?}, objective {:?}) is infeasible in the original problem; returning it as not solved (bound {:e} kept)",
@@ -4940,7 +5001,7 @@ fn objub_again(p: &MipProblem, params: &MipParams, presolved: &Option<Presolved>
 /// 「`u` より良い解はない」なので最適。下界は `u` まで)
 fn objub_patch(p: &MipProblem, mut r: solver::MipResult, u: f64, x: Vec<f64>, params: &MipParams, dl: Option<std::time::Instant>) -> solver::MipResult {
     if let (Some(z), Some(y)) = (r.objective, &r.x) {
-        if false_win(p, y, z, u, proof_tol(params, z), dl).is_some() {
+        if false_win(p, y, z, u, proof_tol((params.abs_gap, params.rel_gap), z), dl).is_some() {
             (r.x, r.objective) = (None, None);
             if r.status == MipStatus::Optimal {
                 r.status = MipStatus::NotSolved;
@@ -5756,7 +5817,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         if let Some((u, x)) = tpre_orig.as_ref() {
             // 前処理なしの解き直しでも、木が元の行を破る点を許容の内として受け取ることがある: 偽の値の勝ちなら捨て、証明も信じない
             if let (false, Some(z), Some(y)) = (params.submip, r.objective, &r.x) {
-                if win_ok.borrow().as_ref() != Some(y) && false_win(p, y, z, *u, proof_tol(&params, z), chk_dl(remaining(params).time_limit)).is_some() {
+                if win_ok.borrow().as_ref() != Some(y) && false_win(p, y, z, *u, proof_tol((params.abs_gap, params.rel_gap), z), chk_dl(remaining(params).time_limit)).is_some() {
                     (r.x, r.objective) = (None, None);
                     if r.status == MipStatus::Optimal {
                         r.status = MipStatus::NotSolved;
@@ -6132,6 +6193,12 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             let prob = if dds.is_some_and(|m| !m.contains('a')) { solver::depdrop_struct(prob, &params) } else { prob };
             // `ENOMOTO_MIP_ROWDOM` (2026-12-03 から既定、analysis/rowdom_20261201): 構造の検出の後・対称性の検出の前に、ほかの行の側と列の境界から出る
             // 不等式の側を外す ([`rowdom`])。サブ MIP では使わない
+            // 試作 `ENOMOTO_MIP_ROWDOM_PRE=e`: 残っている行と集合分割の行の和から出る集合詰めの行を消す ([`drop_implied_cliques`])
+            let prob = match env_str!("ENOMOTO_MIP_ROWDOM_PRE") {
+                Some("e") if !early_sol && !params.submip => drop_implied_cliques(prob, false),
+                Some("en") if !early_sol && !params.submip => drop_implied_cliques(prob, true),
+                _ => prob,
+            };
             let prob = match rowdom_mode() {
                 Some(m) if !early_sol && !params.submip => rowdom(prob, m, params.verbose),
                 _ => prob,
@@ -6253,6 +6320,11 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             install_resume_hook(p, params, Some(ps.clone()));
             let _mem3 = Mem3Level::push(p, &params, Some(ps.clone()));
             // 試作 `ENOMOTO_MIP_FINALDROP` ([`finaldrop`]): 固定された列を取り除いた問題 (解く直前の 1 か所)
+            // 再スタートの前に落としていれば、落とす前の番号の表を引き継ぐ (前処理は列の番号を保つ)
+            if prob.col_tags.is_none() && prob.n == p.n {
+                prob.col_tags = p.col_tags.clone();
+                prob.lost_int = p.lost_int;
+            }
             let fin = if comp_r.is_none() && early.is_none() && _sumcut.is_none() { finaldrop::prepare(&prob, &params, &ps.1.d) } else { None };
             if fin.is_some() && outer_level && hnf_subst_map.is_empty() {
                 solver::set_thread_scale(fin.as_ref().map(|f| f.d().to_vec()));
@@ -6361,7 +6433,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                         Some(xn) => {
                             let z_orig = p.objective(&xn);
                             // 直して値が許容を越えて上がったら、木の証明は直す前の値に対するもの (種 664: 27625 -> 45853)。最適と言わず、外側の解き直しに任せる
-                            if problem::feas_abs_on() && !params.submip && r.status == MipStatus::Optimal && z_orig - p.objective(&x) > proof_tol(&params, p.objective(&x)) {
+                            if problem::feas_abs_on() && !params.submip && r.status == MipStatus::Optimal && z_orig - p.objective(&x) > proof_tol((params.abs_gap, params.rel_gap), p.objective(&x)) {
                                 r.status = MipStatus::NotSolved;
                             }
                             // 下界のずれは前処理後の問題と元の問題の目的値の定数の差で、後処理した (直す前の) 解 `x` で測る。
@@ -6435,7 +6507,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             // 木の解が、前処理の中で知った解 (`tpre_orig`) に偽の値で勝っていないか ([`false_win`])。「最適」なら証明も怪しいので前処理なしで
             // (丸めの余裕を数える慎重な形で) 解き直し、時間切れなどなら木の解を捨てる (どちらも、下の `tpre_patch` が前の解を予備の答えにする)
             if let (true, false, Some((u, _)), Some(z), Some(x)) = (ok, params.submip, &tpre_orig, r.objective, &r.x) {
-                if let Some(zn) = false_win(p, x, z, *u, proof_tol(&params, z), chk_dl(remaining(params).time_limit)) {
+                if let Some(zn) = false_win(p, x, z, *u, proof_tol((params.abs_gap, params.rel_gap), z), chk_dl(remaining(params).time_limit)) {
                     if params.verbose {
                         let how = if zn == z { " (could not be checked before the deadline)" } else { "" };
                         eprintln!("MIP: TPRE_RECHK: the tree solution {z:.10e} is {zn:.10e} after polishing in the original problem and does not beat the known {u:.10e}{how}");
@@ -7565,6 +7637,153 @@ fn drop_covered_cliques(prob: &mut MipProblem, count_only: bool) {
     if nd > 0 && !count_only {
         *prob = solver::drop_rows(prob.clone(), &drop, false);
     }
+}
+
+/// 試作 `ENOMOTO_MIP_ROWDOM_PRE=e` (analysis/bab6iter_20261226 の 11 節): `c` と違い PROPROW の書き換えの前では消さず、クリークの拡張の後 (構造の検出の後・
+/// ROWDOM の直前) に、残っている行だけから必ず出る集合詰めの行を消す。PROPROW は長い行に等式を足して短くするので、書き換えた行に、負の係数がいちばん多く
+/// 減る等式 (係数が全部 ±1 の 2 値の等式。集合分割・流れの釣り合い) を負の係数がなくなるまで足し戻し、できた和 (正の係数だけ、右辺 1) に含まれる行を消す。
+/// 足し戻した和は LP の行の和なので、整数の解だけでなく根の LP の値も変わらない。含む側に使う行は、その時点で残っている行だけ。
+/// 等式と網の行 ([`MipProblem::mcf_pre`]) は消さない。`en` (`count_only`) は数えるだけ
+fn drop_implied_cliques(p: MipProblem, count_only: bool) -> MipProblem {
+    if presolve_stop() {
+        return p;
+    }
+    let t0 = std::time::Instant::now();
+    let bin = |j: usize| p.is_int[j] && p.col_lo[j] == 0.0 && p.col_up[j] == 1.0;
+    let mut keep = vec![false; p.m];
+    if let Some(pre) = p.mcf_pre() {
+        for r in pre.nets.iter().flat_map(|g| g.rows_used()) {
+            if r < p.m {
+                keep[r] = true;
+            }
+        }
+    }
+    let mut work = 0u64;
+    // 係数が全部 ±1 倍の 2 値の行を、(列, ±1) と右辺 (<= の向き) に直す。`small` = 消す候補 (集合詰めの行) の文字 (列 × 2 + 負なら 1)
+    let mut unit: Vec<Option<(Vec<(u32, i32)>, i64, bool)>> = Vec::with_capacity(p.m);
+    let mut small: Vec<Vec<u32>> = vec![Vec::new(); p.m];
+    let mut eq_of: crate::fixhash::HashMap<u32, Vec<u32>> = crate::fixhash::HashMap::default();
+    let mut by_lit: crate::fixhash::HashMap<u32, Vec<u32>> = crate::fixhash::HashMap::default();
+    let lits = |v: &[(u32, i32)]| -> Vec<u32> { v.iter().map(|e| 2 * e.0 + (e.1 < 0) as u32).collect() };
+    for i in 0..p.m {
+        let (l, u, row) = (p.row_lo[i], p.row_up[i], &p.rows[i]);
+        work += row.len() as u64;
+        unit.push(None);
+        let eq = l == u;
+        if row.len() < 2 || !(eq || l.is_finite() != u.is_finite()) {
+            continue;
+        }
+        let a0 = row[0].1.abs();
+        if a0 == 0.0 || !row.iter().all(|e| e.1.abs() == a0 && bin(e.0)) {
+            continue;
+        }
+        let sg = if u.is_finite() { 1.0 } else { -1.0 };
+        let b = (if sg > 0.0 { u } else { -l }) / a0;
+        if b.fract() != 0.0 || b.abs() > row.len() as f64 {
+            continue;
+        }
+        let v: Vec<(u32, i32)> = row.iter().map(|e| (e.0 as u32, if sg * e.1 > 0.0 { 1 } else { -1 })).collect();
+        if eq {
+            for e in &v {
+                eq_of.entry(e.0).or_default().push(i as u32);
+            }
+        } else if b as i64 + v.iter().filter(|e| e.1 < 0).count() as i64 == 1 && !keep[i] {
+            small[i] = lits(&v);
+            for &x in &small[i] {
+                by_lit.entry(x).or_default().push(i as u32);
+            }
+        }
+        unit[i] = Some((v, b as i64, eq));
+    }
+    // 消した行は含む側に使わないので、どの順に見ても、消した行は最後に残った行から出る
+    let mut drop = vec![false; p.m];
+    let mut hit: Vec<u32> = vec![0; p.m];
+    let mut coef: Vec<i32> = vec![0; p.n];
+    let (mut n_plain, mut n_back) = (0usize, 0usize);
+    let mut stopped = false;
+    for k in 0..p.m {
+        if k % 64 == 0 && presolve_stop() {
+            stopped = true;
+            break;
+        }
+        let Some((v, b, eq)) = &unit[k] else { continue };
+        if drop[k] {
+            continue;
+        }
+        // 等式は <= と >= の両方の向きを見る
+        for sg in if *eq { &[1, -1][..] } else { &[1][..] } {
+            let mut cur: Vec<u32> = v.iter().map(|e| e.0).collect();
+            let mut b = *b * *sg as i64;
+            for e in v {
+                coef[e.0 as usize] = e.1 * sg;
+            }
+            let mut back = false;
+            loop {
+                cur.retain(|&j| coef[j as usize] != 0);
+                let neg: Vec<u32> = cur.iter().copied().filter(|&j| coef[j as usize] < 0).collect();
+                let deep = neg.iter().any(|&j| coef[j as usize] < -1);
+                if !deep && b + neg.len() as i64 == 1 && cur.len() >= 2 {
+                    let mut touched: Vec<u32> = Vec::new();
+                    for &j in &cur {
+                        for &i in by_lit.get(&(2 * j + (coef[j as usize] < 0) as u32)).map_or(&[][..], |v| &v[..]) {
+                            work += 1;
+                            if hit[i as usize] == 0 {
+                                touched.push(i);
+                            }
+                            hit[i as usize] += 1;
+                        }
+                    }
+                    for i in touched {
+                        let i = i as usize;
+                        if hit[i] as usize == small[i].len() && i != k && !drop[i] {
+                            drop[i] = true;
+                            if back { n_back += 1 } else { n_plain += 1 }
+                        }
+                        hit[i] = 0;
+                    }
+                }
+                if neg.is_empty() || *eq {
+                    break;
+                }
+                // 負の係数の和がいちばん減る等式と向き (同じなら先に見た方)。減らなければ終わる (毎回 1 以上減るので必ず止まる)
+                let mut best: Option<(i32, u32, i32)> = None;
+                for &j in &neg {
+                    for &e in eq_of.get(&j).map_or(&[][..], |v| &v[..]) {
+                        let w = &unit[e as usize].as_ref().unwrap().0;
+                        let s = w.iter().find(|t| t.0 == j).unwrap().1;
+                        let gain: i32 = w.iter().map(|t| coef[t.0 as usize].min(0).abs() - (coef[t.0 as usize] + s * t.1).min(0).abs()).sum();
+                        work += w.len() as u64;
+                        if gain > best.map_or(0, |b| b.0) {
+                            best = Some((gain, e, s));
+                        }
+                    }
+                }
+                let Some((_, e, s)) = best else { break };
+                let (w, r, _) = unit[e as usize].as_ref().unwrap();
+                for t in w {
+                    if coef[t.0 as usize] == 0 {
+                        cur.push(t.0);
+                    }
+                    coef[t.0 as usize] += s * t.1;
+                }
+                b += s as i64 * r;
+                back = true;
+            }
+            for &j in &cur {
+                coef[j as usize] = 0;
+            }
+        }
+    }
+    let nd = n_plain + n_back;
+    let nz: usize = (0..p.m).filter(|&i| drop[i]).map(|i| p.rows[i].len()).sum();
+    if nd > 0 && !count_only {
+        crate::ticks::pre_add(crate::ticks::PX_CLQEXT, work);
+    }
+    diag_log!("MIP: ROWDOM_PRE e: dropped {nd} implied clique rows of {} ({nz} nonzeros; {n_plain} by one row, {n_back} by a row plus equality rows{}, {:.3}s, work {work})", p.m, if stopped { ", stopped by the presolve stop" } else { "" }, t0.elapsed().as_secs_f64());
+    if nd == 0 || count_only {
+        return p;
+    }
+    solver::drop_rows(p, &drop, false)
 }
 
 /// 試作 `ENOMOTO_MIP_MCFCARRY` ([`mcf::carry_nets`]): 写した根の網の行を `p` の行に突き合わせる。行を最初の係数で割って並べた形が同じ
@@ -8859,7 +9078,7 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
             let st0 = orbpp_reprobe(&mut q0, &orbs);
             let st = orbpp_reprobe(&mut q, &o2);
             let fixed = |p: &MipProblem, j: usize| p.col_lo[j] == p.col_up[j];
-            let new = (0..q.n).filter(|&j| q.is_int[j] && !sfix[j] && fixed(&q, j) && !fixed(&q0, j)).count();
+            let mut new = (0..q.n).filter(|&j| q.is_int[j] && !sfix[j] && fixed(&q, j) && !fixed(&q0, j)).count();
             if verbose {
                 eprintln!(
                     "MIP: symmetry: ORBPP cond: {k_new} orbitopes, static fixed {add}, REPROBE fixed {} (propagation {}, orbitopes {}, probing {}), without them {}, new {new} -> {} ({:.2}s)",
@@ -8871,6 +9090,49 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
                     if new > 0 { "static" } else { "reverted to dynamic" },
                     t0.elapsed().as_secs_f64()
                 );
+            }
+            // 試作 `ENOMOTO_MIP_ORBDIR` (既定は切。[`orbdir`]、analysis/perm_orbdir_20261227): 行の順を入力の並びでなく問題の中身で選び直した写しも作り、
+            // 自由な整数列が減るときだけそちらを採る。採らなければ数えを戻す (道筋は既定と同じ)
+            if orbdir::on() {
+                let td = std::time::Instant::now();
+                let meter = orbdir::Meter::new();
+                let mut o3 = o2.clone();
+                let pick: Vec<bool> = o2.iter().zip(&orbs).map(|(a, b)| a.static_pp && !b.static_pp).collect();
+                let mut take = false;
+                if orbdir::reorder(&prob, &mut o3, &pick, orbpp_reprobe_cap(&prob), verbose) {
+                    let mut q3 = prob.clone();
+                    let mut sfix3 = vec![false; q3.n];
+                    for (o, _) in o3.iter().zip(&pick).filter(|(_, &b)| b) {
+                        for (i, line) in o.vars.iter().enumerate() {
+                            for &j in line.iter().skip(i + 1).filter(|&&j| prob.col_up[j] > 0.0) {
+                                q3.col_up[j] = 0.0;
+                                sfix3[j] = true;
+                            }
+                        }
+                    }
+                    let st3 = orbpp_reprobe(&mut q3, &o3);
+                    let new3 = (0..q3.n).filter(|&j| q3.is_int[j] && !sfix3[j] && fixed(&q3, j) && !fixed(&q0, j)).count();
+                    let free = |p: &MipProblem| (0..p.n).filter(|&j| p.is_int[j] && !fixed(p, j)).count();
+                    let (f_def, f3) = (free(if new > 0 { &q } else { &q0 }), free(&q3));
+                    take = new3 > 0 && (f3 < f_def || orbdir::always());
+                    if verbose {
+                        eprintln!(
+                            "MIP: symmetry: ORBDIR: REPROBE fixed {} (propagation {}, orbitopes {}, probing {}), new {new3}, free integers {f_def} -> {f3}: {} ({:.2}s)",
+                            st3[1] + st3[2] + st3[3],
+                            st3[1],
+                            st3[2],
+                            st3[3],
+                            if take { "taken" } else { "not taken" },
+                            td.elapsed().as_secs_f64()
+                        );
+                    }
+                    if take {
+                        (q, o2, new) = (q3, o3, new3);
+                    }
+                }
+                if !take {
+                    meter.restore();
+                }
             }
             if new > 0 {
                 prob = q;
@@ -10901,6 +11163,10 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
             Some(_) => {}
         }
     }
+    // 試作 `ENOMOTO_MIP_INTPROBE` の `a` ([`intprobe::pre`]、既定は切): 一般の整数列の試し固定。締めた境界は後の LCG・プロービングが使う
+    if !submip && !PRESOLVE_IN_SUBMIP.with(|f| f.get()) && pre_staged("intprobe", &mut prob, |q| intprobe::pre(q, verbose)).is_none() {
+        return Some(Presolved::Infeasible);
+    }
     // 試作 `ENOMOTO_MIP_PRECHAIN` ([`prechain::start`]): 軽い縮約 (行をまとめた後のかけ直し・早めのプロービングとかけ直しを含む) の後、
     // LP による固定・プロービングなどの重い前処理の前に、FJ・Local-MIP のスレッドを立てる (最初の求解で 1 回だけ)。`p` なら並列の
     // プロービングと分け合う。立てた後にかけ直しの前処理がここを通ったら、縮んだ問題に乗り換えさせる ([`prechain::refresh`])
@@ -11196,6 +11462,11 @@ fn vub_dual_agg_pairs(prob: &MipProblem) -> Vec<(usize, usize, bool)> {
     out
 }
 
+/// [`orbpp_reprobe`] の手間の上限 (走査した行の長さの合計。試作 [`orbdir`] の行の順の数えにも使う)
+fn orbpp_reprobe_cap(prob: &MipProblem) -> u64 {
+    (tunable!("ENOMOTO_T_MIP_ORBPP_REPROBE_WORK", crate::noconst_pre::or(crate::noconst_pre::Np::RepW, f64::INFINITY, 200.0), f64) * prob.nnz.max(1) as f64) as u64
+}
+
 /// `ENOMOTO_MIP_VUBAGG` (既定で使う): 組 `x_j = y` ([`vub_dual_agg_pairs`]) で x_j を全ての行から y に置き換え、x_j の費用を y に足し、x_j を 0 に固定した問題。
 /// 解は `x_j = x_y` で戻す。列の番号は変えない。
 /// `ENOMOTO_MIP_ORBPP_REPROBE` (既定で使う。`=0` で使わない): 静的なオービトープ (`ENOMOTO_MIP_ORBPP`) の固定の後に、(1) 行の伝播、(2) 静的なオービトープの固定
@@ -11211,7 +11482,7 @@ fn orbpp_reprobe(prob: &mut MipProblem, orbs: &[symmetry::Orbitope]) -> [usize; 
     let mut st = [0usize; 6];
     st[4] = free_bin(prob);
     let rows_only = env_str!("ENOMOTO_MIP_ORBPP_REPROBE") == Some("r");
-    let work_cap = (tunable!("ENOMOTO_T_MIP_ORBPP_REPROBE_WORK", crate::noconst_pre::or(crate::noconst_pre::Np::RepW, f64::INFINITY, 200.0), f64) * prob.nnz.max(1) as f64) as u64;
+    let work_cap = orbpp_reprobe_cap(prob);
     let mut dom = domain::Domain::new(prob);
     let w0 = dom.debug_work();
     let count_fixed = |d: &domain::Domain, p: &MipProblem| (0..p.n).filter(|&j| bin(p, j) && d.lo[j] == d.up[j]).count();
@@ -13532,7 +13803,7 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
             // 長い行を短くするので、後ろの段 (クリークの拡張・ROWDOM) では支配が見えなくなり、残った行の拡張で根の LP の反復が増える (bab6 で 2.5 倍)
             // `1` = ROWDOM をそのまま (bab6 では得の上限の判定で止まる)、`c` = ほかのクリーク行に含まれるクリーク行だけ ([`drop_covered_cliques`])
             match env_str!("ENOMOTO_MIP_ROWDOM_PRE") {
-                None | Some("0") | Some("off") => {}
+                None | Some("0") | Some("off") | Some("e") | Some("en") => {}
                 Some("c") => drop_covered_cliques(prob, false),
                 Some("cn") => drop_covered_cliques(prob, true),
                 Some(_) => *prob = rowdom(prob.clone(), "1", verbose),
@@ -16539,17 +16810,26 @@ mod tests {
         let p = MipProblem::from_rows(vec![0.0; 2], vec![1.0; 2], vec![1.0, 1.0], 0.0, 1.0, vec![true; 2], vec![vec![(0, 1.0), (1, -1.0)]], vec![f64::NEG_INFINITY], vec![0.0]);
         let r = |status, x: Vec<f64>| solver::MipResult { status, objective: Some(x.iter().sum()), x: Some(x), best_bound: 0.5, nodes: 0, lp_iterations: 0 };
         let mut a = r(MipStatus::Optimal, vec![1.0, 0.0]);
-        final_check(&p, &mut a);
+        final_check(&p, &mut a, 1e-6);
         assert_eq!(a.status, MipStatus::NotSolved);
         assert!(a.x.is_none() && a.objective.is_none() && a.best_bound == 0.5);
         let mut b = r(MipStatus::TimeLimit, vec![1.0, 0.0]);
-        final_check(&p, &mut b);
+        final_check(&p, &mut b, 1e-6);
         assert_eq!(b.status, MipStatus::TimeLimit);
         assert!(b.x.is_none());
         let mut c = r(MipStatus::Optimal, vec![1.0, 1.0]);
-        final_check(&p, &mut c);
+        final_check(&p, &mut c, 1e-6);
         assert_eq!(c.status, MipStatus::Optimal);
         assert_eq!(c.x, Some(vec![1.0, 1.0]));
+        // 連続列を解き直せば実行可能になる解 (n + y >= 1 を y = 0.5 で破る) は、直した点を返す。値が示した下界より悪くなるので「最適」は外す
+        let p = MipProblem::from_rows(vec![0.0; 2], vec![1.0; 2], vec![1.0, 1.0], 0.0, 1.0, vec![true, false], vec![vec![(0, 1.0), (1, 1.0)]], vec![1.0], vec![f64::INFINITY]);
+        let mut d = r(MipStatus::Optimal, vec![0.0, 0.5]);
+        final_check(&p, &mut d, 1e-6);
+        assert_eq!(d.status, MipStatus::NotSolved);
+        assert!((d.objective.unwrap() - 1.0).abs() < 1e-6 && d.best_bound == 0.5 && p.is_feasible(d.x.as_ref().unwrap(), 1e-6));
+        let mut e = r(MipStatus::Optimal, vec![0.0, 0.5]);
+        final_check(&p, &mut e, 0.6);
+        assert_eq!(e.status, MipStatus::Optimal);
     }
 
     /// 利用者の打ち切り値より良くない解は返さない ([`patch_user_cutoff`]、analysis/ti6_20261124 の再現: misc07 に打ち切り値 1000 を与えると
@@ -17377,6 +17657,37 @@ mod tests {
         let r = solve_problem(&p, MipParams { rel_gap: 1e-9, ..MipParams::default() }, false);
         assert_eq!(r.status, MipStatus::Infeasible);
         assert!(t.elapsed().as_secs_f64() < 30.0);
+    }
+
+    /// [`refine_fixed`] の「実行不能」は、一から作った LP の射線が厳密な証明になるときだけ信じる ([`infeasible_certified`])。実行可能なら点を返す
+    #[test]
+    fn refine_fixed_infeasible_needs_a_proof() {
+        let inf = f64::INFINITY;
+        // 3 n + y <= 4、n + y >= 3、n は整数、y >= 0: n = 1 は実行不能 (y <= 1、y >= 2)、n = 0 は実行可能
+        let p = MipProblem::from_rows(vec![0.0; 2], vec![5.0, 10.0], vec![0.0, 1.0], 0.0, 1.0, vec![true, false], vec![vec![(0, 3.0), (1, 1.0)], vec![(0, 1.0), (1, 1.0)]], vec![-inf, 3.0], vec![4.0, inf]);
+        assert!(matches!(refine_fixed(&p, &[1.0, 1.5]), Refined::Infeasible));
+        assert!(matches!(refine_fixed(&p, &[0.0, 1.5]), Refined::Feas(x) if (x[1] - 3.0).abs() < 1e-6));
+        // 列の境界を固定した LP の確かめ
+        let fixed = |n: f64| MipProblem::from_rows(vec![n, 0.0], vec![n, 10.0], vec![0.0, 1.0], 0.0, 1.0, vec![false; 2], p.rows.clone(), p.row_lo.clone(), p.row_up.clone());
+        assert!(infeasible_certified(&fixed(1.0)).is_ok());
+        assert!(matches!(infeasible_certified(&fixed(0.0)), Err(Some(x)) if (x[1] - 3.0).abs() < 1e-6));
+    }
+
+    /// 最後の研磨は、確かめを通っている点を通らない点に置き換えない。右辺 2e11 の行の破れ (計算の丸めの内) が、小さい行の 5e-6 の破れを隠していた形:
+    /// 研磨の LP に渡す行の右辺だけを 5e-6 ずらし、必ず小さい行を破る点を出させる
+    #[test]
+    fn polish_solution_keeps_a_feasible_point() {
+        let inf = f64::INFINITY;
+        // 4e6 y0 = 2e11 + 1e-5 相当 (丸めの内で破れる)、y1 >= 5e4
+        let p = MipProblem::from_rows(vec![0.0, 0.0, 0.0], vec![1.0, 1e6, 1e6], vec![0.0, 0.0, 1.0], 0.0, 1.0, vec![true, false, false], vec![vec![(1, 4e6)], vec![(2, 1.0)]], vec![2e11, 5e4], vec![2e11, inf]);
+        let mut q = p.clone();
+        q.row_lo[1] = 5e4 - 5e-6;
+        let vars: Vec<VariableData> = (0..3).map(|j| VariableData { vtype: if j == 0 { VarType::Integer } else { VarType::Continuous }, lb: p.col_lo[j], ub: p.col_up[j] }).collect();
+        // y0 の 1 刻みで、1 本目の行を 3e-5 破る (丸めの幅 1e-6 + 8ε·2e11 = 3.6e-4 の内)
+        let mut x = vec![0.0, 5e4 + 7.3e-12, 5e4];
+        assert!(max_violation(&p, &x) > 5e-6 && p.is_feasible(&x, 1e-6), "{:e}", max_violation(&p, &x));
+        let z = polish_solution(&vars, &min_objective(&p.cost, 0.0), &problem_constraints(&q), &p, &mut x, true);
+        assert!(p.is_feasible(&x, 1e-6) && z == 5e4, "x = {x:?}, z = {z}");
     }
 
     /// 幅が許容誤差以下の列の固定 ([`fix_tiny_width_columns`]): 区間の整数 (0) に固定し、整数がなければ下限。幅が許容誤差を
