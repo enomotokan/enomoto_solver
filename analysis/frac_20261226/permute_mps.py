@@ -1,7 +1,8 @@
 """MPS の行 (ROWS の順、目的の行は先頭のまま) と列 (COLUMNS の順) を乱数で並べ替えた、数学的に同じ問題を書く。
 
-使い方: python3 -I permute_mps.py 元.mps 先.mps 種 [r|c]
+使い方: python3 -I permute_mps.py 元.mps 先.mps 種 [r|c|n]
 - 終わりに r を付けると行だけ、c を付けると列だけを並べ替える (並びは、付けないときの行・列の並びと同じ)。
+- n を付けると並べ替えず、書き方だけを同じにする (書き直しだけで変わらないことの確かめ)。
 - 乱数は random.Random(f"{種}:{元のファイル名}") (問題ごとに決まった並べ替え)。
 - 列の中の非零の並びは、新しい行の順に並べ直す。
 - 整数の列は 1 列ずつ MARKER で囲む (元の MARKER の名前は使わない)。
@@ -42,13 +43,13 @@ with open(src) as f:
         elif sec is not None:
             (head if not rows and not cols else tail).append(line)
 rows0 = rows[:]; rng.shuffle(rows)
-if only == 'c':
+if only in ('c', 'n'):
     rows = rows0
 rank = {obj[1]: -1}
 for k, (_, r) in enumerate(rows):
     rank[r] = k
 order = colorder[:]; rng.shuffle(order)
-if only == 'r':
+if only in ('r', 'n'):
     order = colorder
 with open(dst + '.part', 'w') as g:
     for l in head:

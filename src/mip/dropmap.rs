@@ -1,28 +1,17 @@
-//! 試作 `ENOMOTO_MIP_DROPFIXED_CARRY` (既定は切、analysis/memtree_20261224 の 5.25 節): 再スタートで固定された列を落とす
-//! [`super::restart_drop_fixed`] は、擬似費用・含意・対称性の表のどれかを次の求解へ渡すときは見送っていた (既定の RSTLOOSE が前の 2 つを
-//! 渡すので、ほとんど働いていない)。それらを詰めた番号に写して渡し、見送らないようにする。文字:
-//! - `p`: 擬似費用 ([`super::pseudocost::Pseudocost::select`])
-//! - `i`: 含意。片側が固定で決まったものは残る整数列の境界にし、残る列どうしのものは番号だけ替える
-//! - `s`: 対称性の表。orbitope・lex-leader・SST の表が動かす列は、固定されていても落とさずに残す (番号を替えるだけで済み、表は何も失わない)。
+//! 固定された列を落とすときに、擬似費用・含意・対称性の表を詰めた番号に写す部品 ([`super::drop_fixed`] の `carry`)。写すもの:
+//! - 擬似費用 ([`super::pseudocost::Pseudocost::select`])
+//! - 含意。片側が固定で決まったものは残る整数列の境界にし、残る列どうしのものは番号だけ替える
+//! - 対称性の表。orbitope・lex-leader・SST の表が動かす列は、固定されていても落とさずに残す (番号を替えるだけで済み、表は何も失わない)。
 //!   orbital fixing の生成元は、固定された列を自由な列 (か値の違う固定) に写すものは再スタートの後の確かめ直しで必ず外れるので、
 //!   先に外す。残りは固定された列の中で閉じているので、残す列に触れるものだけ全部の列を残し、ほかは落とす列を除いて写す
 //!
-//! `1` は全部 (`n` は入らない)。`n` は写す物ではなく、落とした列の数を [`super::solver::MipParams::lost_cols`] に足して、列の数で決まる線 (証明の密度など) を
-//! 落とす前と同じにする。写す文字と一緒に置く (`pisn`)。
+//! 再スタートでも写して見送らない試作 `ENOMOTO_MIP_DROPFIXED_CARRY` は閉じた (分けておいた問題で得が確かめられなかった。
+//! analysis/memtree_20261224 の 5.25 節)。今使うのは [`super::finaldrop`] だけ
 use super::problem::MipProblem;
 use super::symdyn::SignedGen;
 use super::symmetry::{Orbitope, SstLevel};
 use super::*;
 use std::rc::Rc;
-
-pub(crate) fn has(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_DROPFIXED_CARRY").is_some_and(|v| v == "1" || v.contains(c))
-}
-
-/// 値に `n`: 列の数で決まる線を、列を落とす前と同じにする
-pub(crate) fn keep_lines() -> bool {
-    env_str!("ENOMOTO_MIP_DROPFIXED_CARRY").is_some_and(|v| v.contains('n'))
-}
 
 type Gens = Option<Rc<Vec<Vec<usize>>>>;
 

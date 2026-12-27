@@ -1638,6 +1638,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) sb_degen_stats: [u64; 2],
     /// `ENOMOTO_MIP_DEGEN_BRANCH` ([`degen_branch_on`]): 分枝を選んだノードの LP の双対退化の度合い d の (和, 回数)
     pub(super) degen_hist: (f64, u64),
+    /// 診断 `ENOMOTO_MIP_RANKDIAG` ([`super::rankdiag`]): 予測の順と強分枝の成果の順の合い具合
+    pub(super) rankdiag: super::rankdiag::RankDiag,
     /// 数え `ENOMOTO_MIP_DYNCOUNT` ([`super::dyncount_branch`]): 衝突の重みの窓の影、被約費用の行の割合を半分・2 倍にした行
     pub(super) dcb_ramp: Option<Box<super::dyncount_branch::RampShadow>>,
     #[allow(clippy::type_complexity)]
@@ -7116,7 +7118,9 @@ pub(crate) fn sb_prop_twin() -> bool {
 
 /// 試作 `ENOMOTO_MIP_CUTOBS=1` (既定は切、利用者の案、analysis/objub_20261226): ノードの最初の LP が打ち切り値に届いて止まった子の上がり幅を、
 /// 打ち切り値 − 親の LP の値として擬似費用の観測に入れる (今は打ち切りの回数だけで、よく効いた側が擬似費用の平均から抜ける)。
-/// 回数はそのまま数える。外側の求解だけ。強分枝の子には入れない
+/// 回数はそのまま数える。外側の求解だけ。強分枝の子には入れない。
+/// `=2`: 打ち切り値 − 親の値は本当の上がり幅の下限なので、単位あたりの値が今の見積もりより大きいときだけ入れる (小さい下限からは何も分からず、
+/// 入れるとよく効く側の平均を下げる)
 pub(crate) fn cutobs() -> bool {
     env_str!("ENOMOTO_MIP_CUTOBS").is_some_and(|v| v != "0")
 }
@@ -10545,6 +10549,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         sb_lps: 0,
         sb_degen_stats: [0; 2],
         degen_hist: (0.0, 0),
+        rankdiag: Default::default(),
         feat: [0; 5],
         lcgp_next: 0.0,
         lcgp_last: [0; 40],
@@ -33014,6 +33019,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 診断の数え: 入れる値が、その列・その向きの今の見積もり (観測の平均) の何倍か
         let old = if up { self.pc.cost_up(j) } else { self.pc.cost_down(j) };
+        if g / delta <= old && env_str!("ENOMOTO_MIP_CUTOBS").is_some_and(|v| v == "2") {
+            return;
+        }
         if old > 1e-9 {
             let r = g / delta / old;
             self.cutobs_st[3] += r.ln();
@@ -34071,6 +34079,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 子の RP を掛ける定義域の写し (と写したときのノードの定義域の積みの長さ)。本物の定義域で締めて戻すと、何も置かなくても
         // 戻しの副作用 (`low_water`・変更の印・待ち行列・活動量の差し引き) で経路が変わるので、写しの上で掛ける。ノードの定義域が伸びたら写し直す
         let mut sbproto_cl: Option<(super::domain::Domain, usize)> = None;
+        // 診断 `ENOMOTO_MIP_RANKDIAG`: 強分枝の前の予測を控える
+        let rankdiag = super::rankdiag::on() && !self.params.submip;
+        if rankdiag {
+            let pred: Vec<(usize, [f64; 3])> = cands.iter().map(|&(j, v, _)| (j, self.pc.rank_preds(j, self.bfr(j, v)))).collect();
+            self.rankdiag.begin(pred.into_iter());
+        }
         while ci < cands.len() {
             let (j, v, pscore) = cands[ci];
             ci += 1;
@@ -34912,6 +34926,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if dcq_x {
                     super::dyncount::add(super::dyncount::SBQ_X_CUT, cut[0] as u64 + cut[1] as u64);
                 }
+            }
+            if rankdiag {
+                self.rankdiag.push(j, gains, cut);
             }
             match (cut[0], cut[1]) {
                 (true, true) => return BranchAction::Prune,
@@ -43635,6 +43652,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         }
         let z = self.objub_z();
+        let clk = super::objub::clock();
         let (t0, k0, m0) = (std::time::Instant::now(), crate::ticks::total(), if self.params.verbose { rss_bytes() } else { None });
         let Some(((f, cols, rows), orig)) = Some(z).filter(|z| z.is_finite()).and_then(|z| super::objub::new_shrink(self.p, &self.dom.global_lo, &self.dom.global_up, z, || rr2_now().unwrap_or(0.0))) else { return false };
         if self.params.verbose {
@@ -43657,6 +43675,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 super::objub::ask_again();
                 return true;
             }
+        }
+        if go {
+            super::objub::worked();
+        } else {
+            super::objub::unuse(clk);
         }
         go
     }
@@ -44185,7 +44208,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         // 試作 `ENOMOTO_MIP_OBJUB` の `a`・`k`: 解の値を目的の列の境界にして渡す (刈りの上限でなく解の値そのもの。暫定解を外さないため)
-        if super::objub::pre_on() && !self.params.submip {
+        if super::objub::pre_on() && !self.params.submip && super::objub::restart_pays(p, &glo, &gup, self.objub_z(), rr2_now().unwrap_or(0.0), self.rr2_restart_cost().0, self.params.verbose) {
             let z = self.objub_z();
             if super::objub::has('p') {
                 let k = super::objub::apply_to_restart(p, &mut glo, &mut gup, z, self.params.verbose);
@@ -44501,9 +44524,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let _oc = if params.submip { super::origchk::Guard::none() } else { super::origchk::push_expand(params.chain_id, &df.base, df.keep()) };
                     let _rowerr = crate::presolve::rowerr::Carried::enter(df.rowerr.take());
                     // 試作 `ENOMOTO_MIP_FINALDROP`: 札がなければここで前処理の固定列もまとめて落ちるので、落とした数は持ち越さない
-                    // 試作 `ENOMOTO_MIP_DROPFIXED_CARRY` の `n`: 落とした数を足して、列の数で決まる線 ([`Self::n_line`]) を落とす前と同じにする
-                    let lost = if super::dropmap::keep_lines() { (params.lost_cols + (q.n - df.q.n), params.lost_nnz + q.nnz.saturating_sub(df.q.nnz)) } else { (0, 0) };
-                    super::solve_problem(&df.q, MipParams { lost_cols: lost.0, lost_nnz: lost.1, ..params }, true)
+                    super::solve_problem(&df.q, MipParams { lost_cols: 0, lost_nnz: 0, ..params }, true)
                 };
                 df.expand(r)
             }
@@ -50661,6 +50682,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if degen_branch_on() && !self.params.submip {
                 eprintln!("MIP: DEGEN_BRANCH (tid {}): node LPs measured {}, mean dual degeneracy {:.4}, weight {:.3e}", self.pool_tid, self.degen_hist.1, self.degen_hist.0 / self.degen_hist.1.max(1) as f64, self.pc.degen_w);
+            }
+            if super::rankdiag::on() && !self.params.submip {
+                let r = self.degen_hist.0 / self.degen_hist.1.max(1) as f64;
+                eprintln!("{}", self.rankdiag.clone().line(self.pool_tid as usize, self.params.restarts as usize, r));
             }
             if env_str!("ENOMOTO_MIP_RELPS").is_some() || env_str!("ENOMOTO_MIP_RELPS_DIAG").is_some() {
                 eprintln!(

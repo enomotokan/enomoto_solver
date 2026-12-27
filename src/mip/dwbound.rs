@@ -18,6 +18,7 @@
 //!   `h` = 1 スレッドの重みを 1 で抑える (木に半分以上を残す)。`g` = 重みを決める伸びに、暫定解の改善も数える。
 //!   `c` = 価格付け 1 回が手間の上限で打ち切られたら、列生成を終える (求解の時間切れや木の終わりによる打ち切りは別)。
 //!   `e` = 列生成と木の、それぞれの終わりまでの割合の進みで手間を分ける ([`DwRate`])。複数スレッドの役も、木の方が速く進む間は木に戻る。
+//!   `n` = 役に立つ下界までの手間の見積もり ([`forecast`]) が番の残りを越えたら番を終え、木がその分進むまで待つ (nursesched の害)。
 
 use super::{self as solver, MipParams, MipResult, MipStatus, Solver};
 use crate::mip::lp_api::MipLp;
@@ -324,6 +325,13 @@ fn detect(p: &MipProblem, r: &Rows, cap: f64) -> Option<(u16, Split)> {
         let good = |b: &(Vec<usize>, Vec<usize>)| b.1.iter().any(|&j| p.is_int[j]) && (b.0.len() >= 2 || !easy(r.kind[b.0[0]]));
         let tw: usize = sp.blocks.iter().zip(&sig).filter(|(b, s)| (c[s] >= 2 || has('x')) && good(b)).map(|(b, _)| b.0.iter().map(|&i| r.rows[i].len()).sum::<usize>()).sum();
         let ln: usize = sp.link.iter().map(|&i| r.rows[i].len()).sum();
+        if env_str!("ENOMOTO_MIP_DWBOUND_TRACE").is_some() {
+            // 診断: 分け方の候補ごとに、ブロックの (行・列・非零・印の頭) を大きい順に出す
+            let mut z: Vec<(usize, usize, usize, u64)> = sp.blocks.iter().zip(&sig).map(|(b, s)| (b.0.iter().map(|&i| r.rows[i].len()).sum::<usize>(), b.0.len(), b.1.len(), s >> 48)).collect();
+            z.sort_unstable_by(|a, b| b.cmp(a));
+            z.truncate(24);
+            eprintln!("DWSPLIT\tkeep {keep:#x}\tblocks {}\tshapes {}\tlink {} nnz {ln}\ttwin nnz {tw}\t{z:x?}", sp.blocks.len(), c.len(), sp.link.len());
+        }
         if tw > 0 && (tw >= ln || has('x')) {
             if has('v') {
                 eprintln!("MIP: DWBOUND: {tried} splits tried, {} kept, {} blocks, {} linking rows, {} master columns", cand.len(), sp.blocks.len(), sp.link.len(), sp.mcols.len());
@@ -430,6 +438,8 @@ pub(super) struct Dw {
     z: f64,
     gap: f64,
     miss: u32,
+    /// 文字 `n`: 一巡ごとの (それまでの手間, 主問題の値 − その π の下界)
+    trend: Vec<(f64, f64)>,
     pass: Option<Pass>,
     started: u8,
     pub(super) work: f64,
@@ -443,6 +453,54 @@ pub(super) struct Dw {
     /// 見つけた解の候補 (元の問題の列の並び)
     pub(super) out: Vec<Vec<f64>>,
     cand_best: f64,
+}
+
+/// ブロックの正準の並び: 色 ([`colors`] の `full`) を細分化し、同じ色の列が残れば色の値が一番小さい組の 1 つに印を付けて細分化し直す、を全部の列の色が分かれるまで続ける。
+/// 同じ色の列が互いに入れ替えられるなら、どれに印を付けても同じ形になるので、元の番号に頼らない。並べ直した行と列は [`same_block`] で 1 つずつ確かめる。
+/// 番号の順の突き合わせだけでは、列を並べ替えると同じブロックの組が割れた (cvs16r128-89 で 1 → 14 組)。
+/// 手間が `end` ([`crate::ticks::total`] の値) を越えたら途中の色のまま返す (組が割れるだけで、正しさは変わらない)
+fn canon(r: &Rows, b: &(Vec<usize>, Vec<usize>), cc: &[u64], rc: &[u64], end: f64) -> (Vec<usize>, Vec<usize>) {
+    let pos: crate::fixhash::HashMap<usize, usize> = b.1.iter().enumerate().map(|(t, &j)| (j, t)).collect();
+    let rows: Vec<Vec<(usize, u64)>> = b.0.iter().map(|&i| r.rows[i].iter().map(|&(j, a)| (pos[&j], fh(a))).collect()).collect();
+    let nnz: usize = rows.iter().map(|x| x.len()).sum();
+    let mut c: Vec<u64> = b.1.iter().map(|&j| cc[j]).collect();
+    let mut d: Vec<u64> = b.0.iter().map(|&i| rc[i]).collect();
+    let mut kinds = 0;
+    loop {
+        // 色の数が増えなくなるまで細分化する
+        let ord = loop {
+            let mut a = vec![0u64; c.len()];
+            for (x, d) in rows.iter().zip(d.iter_mut()) {
+                let mut s = 0u64;
+                for &(t, h) in x {
+                    a[t] = a[t].wrapping_add(mix(*d ^ h));
+                    s = s.wrapping_add(mix(c[t] ^ h ^ 77));
+                }
+                *d = mix(*d ^ s);
+            }
+            for (c, a) in c.iter_mut().zip(&a) {
+                *c = mix(*c ^ a);
+            }
+            let mut ord: Vec<usize> = (0..c.len()).collect();
+            ord.sort_unstable_by_key(|&t| (c[t], t));
+            crate::ticks::add(crate::ticks::HEUR, (2 * nnz + 2 * c.len()) as u64);
+            let k = ord.windows(2).filter(|w| c[w[0]] != c[w[1]]).count() + 1;
+            if k <= kinds || k >= c.len() {
+                kinds = kinds.max(k);
+                break ord;
+            }
+            kinds = k;
+        };
+        let tie = ord.windows(2).find(|w| c[w[0]] == c[w[1]]);
+        match tie {
+            Some(w) if crate::ticks::total() < end => c[w[0]] = mix(c[w[0]] ^ 0x5bd1e995),
+            _ => {
+                let mut i: Vec<usize> = (0..d.len()).collect();
+                i.sort_unstable_by_key(|&t| (d[t], t));
+                return (i.iter().map(|&t| b.0[t]).collect(), ord.iter().map(|&t| b.1[t]).collect());
+            }
+        }
+    }
 }
 
 /// `b2` を `b1` に写せるか (費用・境界・整数・係数・つなぐ行の係数が全部同じ)。写せれば `b2` の列の並び
@@ -487,19 +545,21 @@ impl Dw {
         let mut blocks: Vec<Block> = Vec::new();
         let mut reps: Vec<[(Vec<usize>, Vec<usize>); 2]> = Vec::new();
         let mut by: std::collections::BTreeMap<u64, Vec<usize>> = Default::default();
-        for b in sp.blocks {
-            let s = signature(&b, &cc, &rc);
-            // 並びは番号の順と色の順の 2 通りを試す
-            let mut b2 = b.clone();
-            b2.0.sort_by_key(|&i| (rc[i], i));
-            b2.1.sort_by_key(|&j| (cc[j], j));
+        let sig: Vec<u64> = sp.blocks.iter().map(|b| signature(b, &cc, &rc)).collect();
+        let mut num: std::collections::BTreeMap<u64, usize> = Default::default();
+        for &s in &sig {
+            *num.entry(s).or_default() += 1;
+        }
+        for (b, s) in sp.blocks.into_iter().zip(sig) {
+            // 並びは番号の順と正準の順の 2 通りを試す (仲間のないブロックは突き合わせないので、並べない)
+            let b2 = if num[&s] > 1 { canon(&r, &b, &cc, &rc, tk0 + cap) } else { b.clone() };
             let hit = by.get(&s).into_iter().flatten().find_map(|&k| {
                 let r1: &[(Vec<usize>, Vec<usize>); 2] = &reps[k];
                 if same_block(p, &r, &link, &r1[0], &b) {
                     return Some((k, b.1.clone()));
                 }
                 if same_block(p, &r, &link, &r1[1], &b2) {
-                    // 色の順の並びを、番号の順の代表の並びへ直す
+                    // 正準の順の並びを、番号の順の代表の並びへ直す
                     let pos: crate::fixhash::HashMap<usize, usize> = r1[1].1.iter().zip(&b2.1).map(|(&a, &c)| (a, c)).collect();
                     return Some((k, r1[0].1.iter().map(|j| pos[j]).collect()));
                 }
@@ -559,6 +619,7 @@ impl Dw {
             z: INF,
             gap: 5e-3,
             miss: 0,
+            trend: Vec::new(),
             pass: None,
             started: 0,
             work: 0.0,
@@ -609,6 +670,7 @@ impl Dw {
         self.big = if zero { 1.0 } else { 10.0 * self.center.iter().fold(cm, |a, &v| a.max(v.abs())) };
         (self.best, self.z, self.gap, self.miss, self.started) = (-INF, INF, 5e-3, 0, 0);
         self.best_pi = self.center.clone();
+        self.trend.clear();
         self.pass = None;
         let (nl, nb, nm) = (self.nl, self.blocks.len(), self.mcols.len());
         let n = 2 * nl + nb + nm;
@@ -840,6 +902,11 @@ impl Dw {
         self.pass = Some(Pass { pi, k: 0, sum: s.unwrap_or_default(), ok: s.is_some(), added: 0, cur, xs: vec![None; self.blocks.len()] });
     }
 
+    /// 次の番に要る手間の見込み: 価格付け 1 回の分と、文字 `n` では [`forecast`] の大きい方
+    fn ask(&self, glb: f64, lim: f64) -> f64 {
+        self.max_price.max(if has('n') && !self.zero && self.best < glb { forecast(&self.trend, lim - glb) } else { 0.0 })
+    }
+
     /// 番を回す: 手間 `budget` に着くか、全体の下界を越えるか、終わるまで。`glb` は全体の下界、`lim` は打ち切り値 (どちらも定数項こみ)
     pub(super) fn run(&mut self, budget: f64, glb: &dyn Fn() -> (f64, f64), deadline: Option<Instant>, stop: &dyn Fn() -> bool) -> Step {
         let tk0 = crate::ticks::total();
@@ -882,6 +949,11 @@ impl Dw {
                 // 暫定解 (打ち切り値) ができた: 実行不能の証明はやめ、費用のある形に移る
                 self.reset(false);
                 continue;
+            }
+            // 文字 `n`: 役に立つ下界までの見込みの手間が番の残り (役では、それまでに使った手間の方が大きければそれ) を越えたら、番を終える。
+            // 次の番は、木がその見込みの分だけ進んでから ([`Self::ask`])
+            if has('n') && self.ask(g, lim) > (budget - (self.work - w0)).max(if self.role { self.work } else { 0.0 }) {
+                break Step::More;
             }
             match self.master(g, lim, deadline) {
                 None => continue,
@@ -976,6 +1048,13 @@ impl Dw {
             self.best = l;
             self.center = ps.pi.clone();
             self.best_pi = ps.pi.clone();
+        }
+        // 診断 `ENOMOTO_MIP_DWBOUND_TRACE`: 一巡ごとの、通しの手間 (前の価格付けまで)・この π の下界・一番良い下界・主問題の値 (解き方は変えない)
+        if env_str!("ENOMOTO_MIP_DWBOUND_TRACE").is_some() {
+            eprintln!("DWPASS\t{}\t{}\t{l:e}\t{:e}\t{:e}\t{}\t{}", self.stats[4], self.work, self.bound(), self.limit_value(), ps.added, self.zero);
+        }
+        if ps.cur.is_some() && ps.ok && !self.zero && self.z.is_finite() {
+            self.trend.push((self.work, self.z - l));
         }
         if ps.cur.is_some() {
             if ps.added > 0 {
@@ -1181,6 +1260,20 @@ impl Dw {
 }
 
 // ---------------------------------------------------------------- 受け渡し
+
+/// 文字 `n`: 列生成が役に立つ下界を出すまでの、残りの手間の見積もり。`t` は一巡ごとの (それまでの手間, 主問題の値 − その π の下界 D)。
+/// D は列生成が終われば 0 になる。`gap` (打ち切り値 − 全体の下界) より大きい間は、主問題の値が打ち切り値を大きく越えているか、π の下界が木の下界に遠い。
+/// 直近の半分の手間で log D が減った速さのまま `gap` に届くまでの手間を返す。減っていなければ、もう同じだけ使ってみる分 (それまでの手間)。
+/// 一番良い下界そのものは、列生成の終わり近くまで動かないので、見込みの物差しに使えない (brazil3 は最後の 1 巡で 20 → 24)
+fn forecast(t: &[(f64, f64)], gap: f64) -> f64 {
+    let Some(&(w, d)) = t.last() else { return 0.0 };
+    let (w0, d0) = t[t.partition_point(|x| x.0 <= 0.5 * w).max(1) - 1];
+    if !(gap > 0.0 && gap.is_finite()) || d <= gap || w0 >= w {
+        return 0.0;
+    }
+    let rate = (d0.ln() - d.ln()) / (w - w0);
+    if rate > 0.0 { (d / gap).ln() / rate } else { w }
+}
 
 /// 木との受け渡し。1 スレッドでは主が持ち、複数スレッドでは役に就いた従が `dw` を取り出して回す
 pub(super) struct DwShared {
@@ -1406,7 +1499,7 @@ impl<L: MipLp> Solver<'_, L> {
         }
         let tk = crate::ticks::total();
         let mut slot = sh.dw.lock().unwrap();
-        let need = slot.as_ref()?.max_price;
+        let need = slot.as_ref()?.ask(self.global_lower_bound().max(self.bisect_lb), self.prune_limit());
         let mut left = self.dw_turn.as_ref()?.due(tk, need)?;
         let mut d = slot.take()?;
         let sn = crate::ticks::snap();
@@ -1518,7 +1611,7 @@ impl<L: MipLp> Solver<'_, L> {
         let glb = || look().0.max(sh.lb0);
         let mut last = f64::from_bits(sh.lb.load(Relaxed)).max(sh.lb0);
         let (mut b0, mut u0) = (glb(), d.work);
-        let mut left = if !ex { INF } else if first { d.root } else { d.max_price.max(f64::MIN_POSITIVE) }; // 正の値なら 1 歩は進む
+        let mut left = if !ex { INF } else if first { d.root } else { d.ask(look().0, look().1).max(f64::MIN_POSITIVE) }; // 正の値なら 1 歩は進む
         let end = loop {
             d.want_below(Some(best()));
             let w1 = d.work;
@@ -1555,7 +1648,7 @@ impl<L: MipLp> Solver<'_, L> {
                     if w < 1.0 {
                         let tk = crate::ticks::total();
                         // この番に使った手間 (次の価格付けの見込みの方が大きければそれ) を、重みで割った分だけ木に回す
-                        let rest = used.max(d.max_price) / w.max(f64::MIN_POSITIVE);
+                        let rest = used.max(d.ask(look().0, look().1)) / w.max(f64::MIN_POSITIVE);
                         sh.left_at.store(tk.to_bits(), Relaxed);
                         sh.resume_at.store((tk + rest).to_bits(), Relaxed);
                         if solver::log_env() {
@@ -1567,7 +1660,7 @@ impl<L: MipLp> Solver<'_, L> {
                         *sh.dw.lock().unwrap() = Some(d);
                         return;
                     }
-                    (tw, b0, u0, left) = (0.0, last, d.work, d.max_price.max(f64::MIN_POSITIVE));
+                    (tw, b0, u0, left) = (0.0, last, d.work, d.ask(look().0, look().1).max(f64::MIN_POSITIVE));
                 }
                 Step::More => break "stopped",
             }
@@ -1627,6 +1720,43 @@ mod tests {
         // 列生成が動かず木が進めば半分ずつ (隙間が決まらないときも同じ)
         let mut r = DwRate::default();
         assert_eq!(r.step(1.0, 10.0, 10.0, 0.9, (0.0, 5.0), INF), 0.5);
+    }
+
+    /// 列の色が全部同じブロック (5 角形の詰め込み) を、列と行の番号をばらばらにして 4 つ並べても、1 組にまとまる
+    #[test]
+    fn groups_do_not_depend_on_the_order() {
+        let place = |b: usize, t: usize| b + 4 * ([0, 1, 2, 3, 4, 2, 0, 4, 1, 3, 4, 3, 1, 0, 2, 1, 4, 0, 2, 3][5 * b + t]); // ブロック b の角 t の列番号
+        let mut rows: Vec<Vec<(usize, f64)>> = Vec::new();
+        for t in 0..5 {
+            for b in 0..4 {
+                let u = (t * (b + 1) + b) % 5;
+                let mut r = vec![(place(b, u), 1.0), (place(b, (u + 1) % 5), 1.0)];
+                r.sort_by_key(|e| e.0);
+                rows.push(r);
+            }
+        }
+        rows.push((0..20).map(|j| (j, 1.0)).collect());
+        let up = [vec![1.0; 20], vec![7.0]].concat();
+        let p = MipProblem::from_rows(vec![0.0; 20], vec![1.0; 20], vec![-1.0; 20], 0.0, 1.0, vec![true; 20], rows, vec![-INF; 21], up);
+        let d = Dw::new(&p, INF, None, false, 0).unwrap();
+        assert_eq!(d.shape(), (4, 1, 1, 0));
+        // 写しの列の並びは、代表の行をその写しの行へ移す
+        let edge = |b: usize, i: usize, j: usize| (0..5).any(|t| { let e = (place(b, t), place(b, (t + 1) % 5)); e == (i, j) || e == (j, i) });
+        for m in &d.blocks[0].members {
+            assert!(d.blocks[0].prob.rows.iter().all(|r| edge(m[0] % 4, m[r[0].0], m[r[1].0])));
+        }
+    }
+
+    /// 文字 `n` の見積もり
+    #[test]
+    fn forecast_follows_the_recent_half() {
+        assert_eq!(forecast(&[], 1.0), 0.0);
+        assert_eq!(forecast(&[(4.0, 100.0)], 1.0), 0.0); // 1 点では分からない
+        let t = [(2.0, 4096.0), (4.0, 1024.0), (8.0, 64.0)];
+        assert!((forecast(&t, 4.0) - 4.0).abs() < 1e-12); // 手間 4 で 1/16、あと 1/16
+        assert_eq!(forecast(&t, 64.0), 0.0); // もう届いている
+        assert_eq!(forecast(&t, INF), 0.0); // 打ち切り値がない
+        assert_eq!(forecast(&[(4.0, 8.0), (10.0, 9.0)], 1.0), 10.0); // 縮んでいない: もう同じだけ
     }
 
     /// 文字 `h` と `g`
