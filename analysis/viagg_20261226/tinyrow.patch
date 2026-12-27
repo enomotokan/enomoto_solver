@@ -1,0 +1,194 @@
+diff --git a/src/mip/domain.rs b/src/mip/domain.rs
+index 6dbef69f20..68fdda68f8 100644
+--- a/src/mip/domain.rs
++++ b/src/mip/domain.rs
+@@ -1655,6 +1655,11 @@ impl Domain {
+         for k in 0..row.len() {
+             let (j, a) = row[k];
+             let w = a.abs() * (self.up[j] - self.lo[j]);
++            // 試作 `ENOMOTO_PRESOLVE_TINYROW` (既定は切、[`crate::presolve::tinyrow`]): 行を許容の内でしか動かさない列は締めない
++            if crate::presolve::tinyrow::on() && !inf && plain && w <= crate::params::presolve::PROPAGATE_EPS && w <= slack + crate::params::presolve::PROPAGATE_EPS {
++                cap = cap.max(w);
++                continue;
++            }
+             if w <= slack
+                 && (quick || {
+                     let e = err + a.abs() * (self.lo[j].abs() + self.up[j].abs()) * 1e-15;
+diff --git a/src/presolve.rs b/src/presolve.rs
+index 804d24d85c..d47823256b 100644
+--- a/src/presolve.rs
++++ b/src/presolve.rs
+@@ -45,6 +45,7 @@ pub mod rowdominance;
+ pub(crate) mod rowerr;
+ pub mod rowsingleton;
+ pub mod scaling;
++pub(crate) mod tinyrow;
+ pub mod smallcoeff;
+ pub mod sparsify;
+ pub mod stuffing;
+@@ -585,6 +586,8 @@ pub fn run_extended(
+     // 前処理全体の開始時刻 (プロファイル表示用)。
+     let wall_t0 = std::time::Instant::now();
+ 
++    let tiny = if tinyrow::on() { timed_step!("tinyrow", tinyrow::drop_singletons(n, a, b, g, h)) } else { None };
++    let (a, b, g, h) = tiny.as_ref().map_or((a, b, g, h), |t| (&t.0, &t.1[..], &t.2, &t.3[..]));
+     let sc = timed_step!("scaling::compute", scaling::compute(n, a, g, c, ruiz_iters));
+     let (mut a, mut g, mut b, mut h, mut c) = timed_step!("scaling::apply", scaling::apply(&sc, a, g, b, h, c));
+ 
+diff --git a/src/presolve/propagate.rs b/src/presolve/propagate.rs
+index a9898c1c8c..0efc8f9aac 100644
+--- a/src/presolve/propagate.rs
++++ b/src/presolve/propagate.rs
+@@ -590,6 +590,10 @@ pub fn propagate_split(n: usize, mut lb: Vec<f64>, mut ub: Vec<f64>, mut rows: V
+                 let scale = abs_activity(row.iter().copied(), &lb, &ub, false).max(b.abs());
+                 let mut all = true;
+                 for &(j, v) in &row {
++                    // 試作 `ENOMOTO_PRESOLVE_TINYROW` (既定は切): 行を許容の内でしか動かさない項の列は固定しない (残しても行は外せる)
++                    if super::tinyrow::on() && super::tinyrow::negligible(v, lb[j], ub[j], row.len()) {
++                        continue;
++                    }
+                     if v > 0.0 {
+                         if forcing_fixes(slack, v, scale) {
+                             ub[j] = lb[j];
+@@ -1014,6 +1018,10 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
+                 res.infeasible = true;
+                 return res;
+             }
++            // 試作 `ENOMOTO_PRESOLVE_TINYROW` (既定は切、[`super::tinyrow`]): 列の範囲のどこでも許容の内で満たされる等式は使わない
++            if super::tinyrow::on() && min_activity >= bi - PROPAGATE_EPS && max_activity <= bi + PROPAGATE_EPS {
++                continue;
++            }
+             // 下側の強制: 全項が最小活動度側の境界にあるときだけ b に届く。上の判定を通っているので
+             // `finite_sum_inf > bi + PROPAGATE_EPS` は許容誤差内の違反 (相対形のときだけ起こる) で、これも強制とみなす
+             // (絶対形のときは従来の `|finite_sum_inf - bi| <= EPS` と同値)。上側も対称。
+@@ -1028,7 +1036,7 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
+                 let scale = abs_activity(csr_row_iter(a, i), lb, ub, false).max(bi.abs());
+                 let mut all = true;
+                 for (j, v) in csr_row_iter(a, i) {
+-                    if v == 0.0 {
++                    if v == 0.0 || (super::tinyrow::on() && super::tinyrow::negligible(v, lb[j], ub[j], csr_row_iter(a, i).count())) {
+                         continue;
+                     }
+                     if !forcing_fixes(slack, v, scale) {
+@@ -1060,7 +1068,7 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
+                 let scale = abs_activity(csr_row_iter(a, i), lb, ub, true).max(bi.abs());
+                 let mut all = true;
+                 for (j, v) in csr_row_iter(a, i) {
+-                    if v == 0.0 {
++                    if v == 0.0 || (super::tinyrow::on() && super::tinyrow::negligible(v, lb[j], ub[j], csr_row_iter(a, i).count())) {
+                         continue;
+                     }
+                     if !forcing_fixes(slack, v, scale) {
+diff --git a/src/presolve/rowsingleton.rs b/src/presolve/rowsingleton.rs
+index d677c09a9e..bb7ce9aabd 100644
+--- a/src/presolve/rowsingleton.rs
++++ b/src/presolve/rowsingleton.rs
+@@ -58,6 +58,10 @@ pub fn fix_singleton_equalities(n: usize, a: &FaerCsr, b: &[f64], lb: &[f64], ub
+             csr_row_iter(a, i).filter(|&(_, v)| v != 0.0).collect();
+         if row.len() == 1 {
+             let (j, coeff) = row[0];
++            // 試作 `ENOMOTO_PRESOLVE_TINYROW` (既定は切、[`super::tinyrow`]): 列の範囲のどこでも許容の内で満たされる行では固定しない
++            if super::tinyrow::on() && super::tinyrow::holds_everywhere(coeff, b[i], lb[j], ub[j]) {
++                continue;
++            }
+             let mut value = b[i] / coeff;
+             if precision_on {
+                 let sc = scale.and_then(|s| s.get(i)).copied().unwrap_or(0.0);
+diff --git a/src/presolve/tinyrow.rs b/src/presolve/tinyrow.rs
+new file mode 100644
+index 0000000000..83966cb7dd
+--- /dev/null
++++ b/src/presolve/tinyrow.rs
+@@ -0,0 +1,92 @@
++//! 試作 `ENOMOTO_PRESOLVE_TINYROW` (既定は切、analysis/viagg_20261226/tinyrow.md): 列の範囲のどこでも右辺を `PROPAGATE_EPS` (1e-9) までしか破らない行を、
++//! 境界の締め・固定に使わない。
++//!
++//! 打ち消しの残りの `5e-17 x <= 0` を字のとおりに割ると x = 0 に固定され、利用者の意図した最適解を失う。HiGHS (`computeSingletonRowBounds` の先頭の
++//! 冗長の判定)・SCIP (`tightenBounds` の `maxactdelta`) も、行の許容の内でしか動かない列をその行で縛らない。係数は捨てない: 幅の広い列・境界が無限の列の
++//! 小さい係数は今までどおり効く (HiGHS が入力で捨てる 1e-9 以下の係数も、幅が 1e12 なら活動は 1e3 になりうる)。
++//!
++//! 多項の不等式行の冗長の判定は伝播にもともとあるので、ここで足すのは、元の問題の 1 項の行 ([`drop_singletons`]、尺度を直すと係数の大きさが
++//! 分からなくなるので尺度の前)、等式行、強制行の中の小さい項 ([`negligible`])、MIP の節点の伝播。
++
++use crate::params::presolve::PROPAGATE_EPS;
++use crate::sparse::{FaerCsr, csr_from_rows, csr_row_vec};
++
++/// 試作を使うか
++#[inline]
++pub(crate) fn on() -> bool {
++    env_str!("ENOMOTO_PRESOLVE_TINYROW").is_some_and(|v| v != "0" && v != "off")
++}
++
++/// 長さ `len` の行の係数 `v` の項が、列の範囲 `[lo, up]` のどこでも行を許容の内 (行全体で `PROPAGATE_EPS`) でしか動かさないか
++#[inline]
++pub(crate) fn negligible(v: f64, lo: f64, up: f64, len: usize) -> bool {
++    v.abs() * (up - lo) * len as f64 <= PROPAGATE_EPS
++}
++
++/// 等式 `v x = b` を `[lo, up]` のどの x も `PROPAGATE_EPS` までしか破らないか
++#[inline]
++pub(crate) fn holds_everywhere(v: f64, b: f64, lo: f64, up: f64) -> bool {
++    (v * lo - b).abs() <= PROPAGATE_EPS && (v * up - b).abs() <= PROPAGATE_EPS
++}
++
++/// 元の問題の 1 項の行のうち、列の境界のどこでも右辺を `PROPAGATE_EPS` までしか破らないものを外す。外す行がなければ `None`。
++/// `G` には列の境界も 1 項の行として入っている ([`super::build_a_g`]、係数 ±1) ので、係数 ±1 の行を境界とみなし、それ以外の行だけを調べる
++#[allow(clippy::type_complexity)]
++pub(crate) fn drop_singletons(n: usize, a: &FaerCsr, b: &[f64], g: &FaerCsr, h: &[f64]) -> Option<(FaerCsr, Vec<f64>, FaerCsr, Vec<f64>)> {
++    let (ar, gr) = (a.as_ref(), g.as_ref());
++    let single = |m: &faer::sparse::SparseRowMatRef<'_, usize, f64>, i: usize| (m.col_indices_of_row_raw(i).len() == 1).then(|| (m.col_indices_of_row_raw(i)[0], m.values_of_row(i)[0]));
++    if !(0..ar.nrows()).any(|i| single(&ar, i).is_some()) && !(0..gr.nrows()).any(|i| single(&gr, i).is_some_and(|(_, v)| v.abs() != 1.0)) {
++        return None;
++    }
++    let (mut lo, mut up) = (vec![f64::NEG_INFINITY; n], vec![f64::INFINITY; n]);
++    for i in 0..gr.nrows() {
++        match single(&gr, i) {
++            Some((j, 1.0)) => up[j] = up[j].min(h[i]),
++            Some((j, -1.0)) => lo[j] = lo[j].max(-h[i]),
++            _ => {}
++        }
++    }
++    let da: Vec<bool> = (0..ar.nrows()).map(|i| single(&ar, i).is_some_and(|(j, v)| holds_everywhere(v, b[i], lo[j], up[j]))).collect();
++    let dg: Vec<bool> = (0..gr.nrows()).map(|i| single(&gr, i).is_some_and(|(j, v)| v.abs() != 1.0 && (v * lo[j]).max(v * up[j]) <= h[i] + PROPAGATE_EPS)).collect();
++    if !da.contains(&true) && !dg.contains(&true) {
++        return None;
++    }
++    let keep = |m: &FaerCsr, r: &[f64], d: &[bool]| {
++        let k: Vec<usize> = (0..d.len()).filter(|&i| !d[i]).collect();
++        let rows: Vec<Vec<(usize, f64)>> = k.iter().map(|&i| csr_row_vec(m, i)).collect();
++        (csr_from_rows(&rows, n), k.iter().map(|&i| r[i]).collect::<Vec<f64>>())
++    };
++    let ((a, b), (g, h)) = (keep(a, b, &da), keep(g, h, &dg));
++    Some((a, b, g, h))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// 許容の内でしか動かない 1 項の行だけが外れ、幅の広い列・上限なしの列・境界の行は残る
++    #[test]
++    fn only_rows_within_tolerance_are_dropped() {
++        let inf = f64::INFINITY;
++        let up = [1.0, 1e12, inf, 1.0, 1.0];
++        let mut rows = vec![vec![(0, 5e-17)], vec![(1, 1e-10)], vec![(2, 5e-17)], vec![(3, -1e-10)], vec![(4, 0.5)]];
++        let mut h = vec![0.0, 0.0, 0.0, -5e-11, 0.0];
++        for j in 0..5 {
++            rows.push(vec![(j, -1.0)]);
++            h.push(0.0);
++            if up[j] < inf {
++                rows.push(vec![(j, 1.0)]);
++                h.push(up[j]);
++            }
++        }
++        let g = csr_from_rows(&rows, 5);
++        let a = csr_from_rows(&[vec![(0, 5e-17)], vec![(0, 2.0)]], 5);
++        let (a2, b2, g2, h2) = drop_singletons(5, &a, &[0.0, 1.0], &g, &h).unwrap();
++        assert_eq!((a2.nrows(), b2), (1, vec![1.0]));
++        assert_eq!(g2.nrows(), g.nrows() - 2);
++        assert_eq!(csr_row_vec(&g2, 0), vec![(1, 1e-10)]);
++        assert_eq!(csr_row_vec(&g2, 1), vec![(2, 5e-17)]);
++        assert_eq!(csr_row_vec(&g2, 2), vec![(4, 0.5)]);
++        assert_eq!(h2.len(), g2.nrows());
++    }
++}
