@@ -234,14 +234,19 @@ pub(super) fn solve(variables: &[VariableData], objective: &Objective, constrain
         Status::NotSolved => !gated,
         _ => false,
     };
-    if !doubt || crate::cancel::is_cancelled() || tunable!("ENOMOTO_T_LPCHECK", 1usize, usize) == 0 {
+    if !doubt || tunable!("ENOMOTO_T_LPCHECK", 1usize, usize) == 0 {
         return first;
+    }
+    if crate::cancel::is_cancelled() {
+        return withhold(first, best);
     }
     if dbg {
         eprintln!("LPCHECK: doubtful {:?} (violation {best:.2e}, by presolve {by_presolve})", first.status);
     }
     user_log!("The {} answer fails the check on the original problem; solving again without presolve", first.status.as_str());
     let mut result = first;
+    // 解き直しが出した「有限の最適解がない」の結論 (前処理なしの道なので、前処理の誤りは入らない)
+    let mut none = None;
     for cols_too in [true, false] {
         let r = solve_exact(variables, objective, constraints, &opts, cols_too);
         let v = r.x.as_ref().map_or(f64::INFINITY, |x| row_violation(variables, constraints, x));
@@ -256,18 +261,31 @@ pub(super) fn solve(variables: &[VariableData], objective: &Objective, constrain
                     return result;
                 }
             }
-            Status::Infeasible | Status::Unbounded | Status::InfeasibleOrUnbounded if best == f64::INFINITY => return r,
+            Status::Infeasible | Status::Unbounded | Status::InfeasibleOrUnbounded => {
+                if best == f64::INFINITY {
+                    return r;
+                }
+                // 行を破る「最適」の点は、解がある証拠にならない。別の道が守る点を出さなければ、この結論を採る
+                none.get_or_insert(r);
+            }
             _ => {}
         }
         if crate::cancel::is_cancelled() {
             break;
         }
     }
-    // どの道でも確かめられなければ、破れの一番小さい最適解。解がなければ、余裕のない実行不能は結論にしない
-    if result.status == Status::Infeasible {
-        result.status = Status::NotSolved;
+    // どの道でも確かめられなければ、破れた点を最適とは言わない (0.3.7 までは破れの一番小さい点を「最適」と返し、前処理の 1 つの段の
+    // 誤りがそのまま誤答になった。analysis/intprobe_20261227)。余裕のない実行不能も結論にしない
+    none.unwrap_or_else(|| withhold(result, best))
+}
+
+/// 確かめを通らなかった答え: 許容を越えて破れた最適と、証明のない実行不能は「結論なし」にする
+fn withhold(r: SimplexResult, violation: f64) -> SimplexResult {
+    match r.status {
+        Status::Optimal if violation <= ROW_TOL => r,
+        Status::Optimal | Status::Infeasible => SimplexResult { status: Status::NotSolved, x: None },
+        _ => r,
     }
-    result
 }
 
 #[cfg(test)]
@@ -286,6 +304,15 @@ mod tests {
             }
         }
         (vars, obj, cons)
+    }
+
+    /// 許容を越えて破れた点は「最適」と言わない (許容の内なら変えない)
+    #[test]
+    fn a_violating_point_is_not_reported_optimal() {
+        let r = || SimplexResult { status: Status::Optimal, x: Some(vec![3.0, 2.0]) };
+        let bad = withhold(r(), 0.5);
+        assert!(bad.status == Status::NotSolved && bad.x.is_none());
+        assert_eq!(withhold(r(), 0.5 * ROW_TOL).status, Status::Optimal);
     }
 
     fn value(obj: &Objective, x: &[f64]) -> f64 {
@@ -388,6 +415,29 @@ mod tests {
     fn cuts_from_huge_rows_keep_the_solutions() {
         for threads in [1, 4] {
             check_mips_t(&[("smallcoef_mip_2606", -43.0), ("smallcoef_mip_5365", 100014.5)], threads);
+        }
+    }
+
+    /// 右辺の端数を取り違えないように 64ε だけ緩めた問題 (`split_real_fractions`) で最後の確かめをし、元の行を 1.4e-5 (許容の幅の 5 倍) 破る点を
+    /// 最適と返していた (fuzz_smallcoef.py の種 9108829。`ENOMOTO_T_FINALCHECK_ORIG`)
+    #[test]
+    fn final_check_uses_the_unshifted_right_hand_sides() {
+        for threads in [1, 4] {
+            let (vars, obj, cons) = load("smallcoef_mip_9108829");
+            let set = MipSettings { rel_gap: Some(1e-9), threads: Some(threads), ..Default::default() };
+            let r = crate::mip::solve_mip(&vars, &obj, &cons, crate::types::RootSolver::Simplex, LpOptions::default(), set);
+            assert_eq!(r.status, Status::Optimal);
+            let x = r.x.unwrap();
+            assert!((value(&obj, &x) + 416.999999).abs() <= 1e-6 * 417.0);
+            for c in &cons {
+                let (act, mag) = c.expr.coeffs.iter().fold((0.0f64, 0.0f64), |(s, m), (&j, a)| (s + a * x[j], m + (a * x[j]).abs()));
+                let viol = match c.sense {
+                    RowSense::Le => act - c.rhs,
+                    RowSense::Ge => c.rhs - act,
+                    RowSense::Eq => (act - c.rhs).abs(),
+                };
+                assert!(viol <= 1e-6 + 8.0 * f64::EPSILON * mag, "{viol:e}");
+            }
         }
     }
 
