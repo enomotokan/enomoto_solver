@@ -1599,5 +1599,5 @@ smallcoef 1T で参照と食い違った「最適」28 問の型:
 
 ### 確かめ
 - cargo test 失敗 0 (1T 690、4T `mip::` 331・`lpcheck` 25)、`check_default` 全部一致。足した試験: `a_leaf_with_a_poor_point_stays_open`、`dropped_leaf_solutions_do_not_close`。
-- P58 の 68 問 (`sec42/leaf58.py`、15 秒): 1T の途中まで、この直しに当たる葉は 0。
-- fuzz は回し直している。数えすぎの形の版では、種 5000000〜5007999 の 1T (`WIDE_EQ` なし / all) と 3300000〜3307999 の 1T で誤答 0。
+- P58 の 68 問 (`sec42/leaf58.py`・`leaf58.txt`、15 秒): この直しに当たったのは 1T の qiu の 3 回 (木が受け取りを断った解) だけ、4T は 0。
+- fuzz は回し直している。前の 2 つの形の版では、種 5000000〜5007999 の 1T (`WIDE_EQ` なし / all) と 3300000〜3307999 の 1T で誤答 0。
