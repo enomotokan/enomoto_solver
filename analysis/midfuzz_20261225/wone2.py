@@ -4,7 +4,7 @@
 import json, sys
 kind = sys.argv[1]
 Q = {'wide': '/home/user/enomoto_solver/scripts/lp_fuzz_wide.py', 'small': '/home/user/enomoto_solver/analysis/highsfix_20261211/fuzz_smallcoef.py'}[kind]
-g = {'__name__': 'x', '__file__': Q}; exec(compile(open(Q).read(), Q, 'exec'), g)
+g = {'__name__': 'x', '__file__': Q}; exec(compile(open(Q).read().split('\nif len(sys.argv) > 3:')[0], Q, 'exec'), g)  # fuzz_smallcoef は終わりの本体を __name__ で守っていないので切る
 for s in map(int, sys.argv[2:]):
     if kind == 'wide':
         st, ob, x = g['ours'](g['gen'](s, True))

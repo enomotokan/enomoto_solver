@@ -7,7 +7,7 @@ import json, os, subprocess, sys, time
 kind, s0, N, th = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
 D = os.path.dirname(os.path.abspath(__file__)); W = os.path.join(D, 'wone2.py')
 Q = {'wide': '/home/user/enomoto_solver/scripts/lp_fuzz_wide.py', 'small': '/home/user/enomoto_solver/analysis/highsfix_20261211/fuzz_smallcoef.py'}[kind]
-g = {'__name__': 'x', '__file__': Q}; exec(compile(open(Q).read(), Q, 'exec'), g)
+g = {'__name__': 'x', '__file__': Q}; exec(compile(open(Q).read().split('\nif len(sys.argv) > 3:')[0], Q, 'exec'), g)  # fuzz_smallcoef は終わりの本体を __name__ で守っていないので切る
 base = {k: v for k, v in os.environ.items() if not k.startswith('ENOMOTO_')}
 B = int(sys.argv[5]) if len(sys.argv) > 5 else 20
 env = {**base, 'ENOMOTO_MIP_THREADS': th, 'OPENBLAS_NUM_THREADS': '1', **({'ENOMOTO_MIP_REL_GAP': '1e-9'} if kind == 'small' else {})}
