@@ -340,7 +340,7 @@ pub fn merge_parallel_columns_if_any(n: usize, a: &FaerCsr, real_rows: &[Vec<(us
     let new_real_rows: Vec<Vec<(usize, f64)>> = real_rows.iter().map(|row| row.iter().copied().filter(|&(j, _)| !eliminated.contains(&j)).collect()).collect();
 
     // 桁落ちした行の誤差を引き継ぐ (併合する相手の列が残るので、列が 1 本だけになる行は同じ 2 列の行だけ。不等式の右辺はここでは持たないので緩めない)
-    if super::rowerr::any() {
+    if super::rowerr::any() || super::rowerr::small_any() {
         for (old, new) in csr_rows(a).iter().zip(&new_a_rows).chain(real_rows.iter().zip(&new_real_rows)) {
             if new.len() < old.len() {
                 let _ = super::rowerr::without_col(old, new, 0.0, 0.0);
