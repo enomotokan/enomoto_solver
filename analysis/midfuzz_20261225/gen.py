@@ -444,24 +444,15 @@ def ibe(g, f, v=None):
 
 # ---- ENOMOTO_MIP_SYMCUT・SYMFIXW の検査用 (HEAD5 の依頼、2026-12-26): 群が巡回 (輪) なのでオービトープにならず、根で再スタートする形
 def symr(g, f, v=None):
-    """K 個の同じ塊を、塊 i と i+1 にまたがる行で輪につなぐ (memtree の cxgen.py を大きくしたもの)。v は種 % 3 (__main__ で渡す):
-    0 = 集合被覆の塊 (費用 1〜3、隙間が小さく根で多く固定される) / 1 = 集合分割を混ぜた被覆 / 2 = ナップサックの塊 (2 値、輪の隣と同じ品を両方は取れない)"""
-    K = g.randint(5, 9); m = M('symr')
-    if v == 2:
-        n = g.randint(8, 14); w = [g.randint(3, 20) for _ in range(n)]; p = [g.randint(5, 30) for _ in range(n)]; cap = int(sum(w) * g.uniform(0.35, 0.55))
-        x = [[m.var(c=-p[j]) for j in range(n)] for _ in range(K)]; L = g.sample(range(n), n // 2)  # 輪の隣と取り合う品 (どの塊も同じ)
-        for i in range(K):
-            m.row([(x[i][j], w[j]) for j in range(n)], hi=cap)
-            for j in L: m.row([(x[i][j], 1), (x[(i + 1) % K][j], 1)], hi=1)
-        return m
-    n = g.randint(10, 18); u = g.random() < 0.6; c = [g.randint(1, 3) if u else g.randint(5, 20) for _ in range(n)]
-    x = [[m.var(c=c[j]) for j in range(n)] for _ in range(K)]
-    rows = [set(g.sample(range(n), g.randint(2, 5))) for _ in range(g.randint(n // 2, n))]
-    eq = [v == 1 and g.random() < 0.3 for _ in rows]
-    link = [({j for j in g.sample(range(n), g.randint(1, 3))}, {j for j in g.sample(range(n), g.randint(1, 3))}) for _ in range(g.randint(2, 5))]
+    """K 個の同じ多次元ナップサックの塊 (2 値) を、輪の隣の塊と同じ品を両方は取れない行でつなぐ。群は巡回 (輪) なのでオービトープにならない。
+    v は種 % 3 (__main__ で渡す): 行の数 R = v + 1、輪で取り合う品は n // (v + 2) 個。自然には再スタートがまれなので、検査は再スタートを強制して流す (ob.sh の f 腕)"""
+    K = g.randint(5, 8); m = M('symr')
+    n = g.randint(18, 28); R = v + 1; w = [[g.randint(5, 40) for _ in range(n)] for _ in range(R)]
+    p = [g.randint(10, 60) for _ in range(n)]; cap = [int(sum(w[i]) * g.uniform(0.3, 0.5)) for i in range(R)]
+    x = [[m.var(c=-p[j]) for j in range(n)] for _ in range(K)]; L = g.sample(range(n), n // (v + 2))  # 輪の隣と取り合う品 (どの塊も同じ)
     for i in range(K):
-        for S, e in zip(rows, eq): m.row([(x[i][j], 1) for j in S], 1, 1 if e else INF)
-        for A, B in link: m.row([(x[i][j], 1) for j in A] + [(x[(i + 1) % K][j], 1) for j in B], lo=1)
+        for r in range(R): m.row([(x[i][j], w[r][j]) for j in range(n)], hi=cap[r])
+        for j in L: m.row([(x[i][j], 1), (x[(i + 1) % K][j], 1)], hi=1)
     return m
 
 
