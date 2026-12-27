@@ -32,7 +32,6 @@ use super::domain::{Domain, FEASTOL};
 use super::lp::LpStatus;
 use super::lp_api::MipLp;
 use super::solver::{MipStatus, Solver};
-use std::sync::Mutex;
 
 /// `ENOMOTO_MIP_SUBFIX` の文字 `c` が入っているか (試作 `ENOMOTO_MIP_SUBFIX_OFF_NINT` で切った問題では入っていないとみなす、[`super::condrev`])
 pub(crate) fn on(c: char) -> bool {
@@ -60,7 +59,7 @@ pub(crate) struct Shared {
     pub(crate) count: [u64; 10],
 }
 
-pub(crate) static STATS: Mutex<Shared> = Mutex::new(Shared { succ: (0.0, 0), infeas: (0.0, 0), root_x: None, count: [0; 10] });
+pub(crate) static STATS: crate::solve_id::Slots<Shared> = crate::solve_id::Slots::new(|| Shared { succ: (0.0, 0), infeas: (0.0, 0), root_x: None, count: [0; 10] });
 
 /// 外側の求解の始めに記録を消す
 pub(crate) fn reset() {

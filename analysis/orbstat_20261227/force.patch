@@ -1,0 +1,15 @@
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index 589278933..9958c983d 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -9130,7 +9130,9 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
+                     meter.restore();
+                 }
+             }
+-            if new > 0 {
++            // 診断 (analysis/orbstat_20261227): 値が `static` なら固定が増えなくても静的に、`dyn` なら増えても動的に戻す
++            let force = env_str!("ENOMOTO_MIP_ORBPP");
++            if (new > 0 || force == Some("static")) && force != Some("dyn") {
+                 prob = q;
+                 orbs = o2;
+                 SYM_CUT_GENS.with(|t| *t.borrow_mut() = None);

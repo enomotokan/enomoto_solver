@@ -256,10 +256,11 @@ fn solve_race_small(std: Arc<StdForm>, opts: crate::types::LpOptions) -> Simplex
     {
         let (std, cancel, bound) = (std.clone(), cancel.clone(), bound.clone());
         let deadline = crate::cancel::deadline();
+        let id = crate::solve_id::own();
         pool.spawn(move || {
-            let r = crate::cancel::with_deadline(deadline, || {
+            let r = crate::solve_id::with(id, || crate::cancel::with_deadline(deadline, || {
                 crate::cancel::with_token(Some(cancel.clone()), || crate::cancel::with_bound(Some(bound), || crossover::solve_ipm_crossover(&std)))
-            });
+            }));
             // 結論が出たら先に立てて二段解法を止める (二段解法が先なら立っている)。
             let won = r.as_ref().is_some_and(|r| r.status != Status::NotSolved) && !cancel.swap(true, Ordering::SeqCst);
             let _ = tx.send(if won { r } else { None });

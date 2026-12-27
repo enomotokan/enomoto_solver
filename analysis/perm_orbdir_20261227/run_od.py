@@ -31,7 +31,7 @@ def go(j):
     except subprocess.TimeoutExpired as e:
         res = {"status": "hang"}; err = (e.stderr or b"").decode(errors="replace")
     vb = [l for l in err.splitlines() if "ORB" in l or "full orbitopes" in l]
-    with gzip.open(LOGS / f"{tag}_{p}_s{seed}.log.gz", "wt") as f: f.write(err)
+    with gzip.open(LOGS / f"{tag}_{p}_s{seed}_t{th}.log.gz", "wt") as f: f.write(err)
     with LK:
         open(OUT, "a").write(json.dumps({"tag": tag, "problem": p, "seed": seed, "tl": tl, "threads": int(th), "env": j[4], "src": SRC, "np": NP, "wall": round(time.time() - t0, 1), "result": res, "vb": vb}, ensure_ascii=False) + "\n")
         print(time.strftime("%H:%M:%S"), tag, p, seed, res.get("status"), res.get("nodes"), res.get("time"), flush=True)
