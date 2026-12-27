@@ -2390,6 +2390,30 @@ impl TwoStageLp {
         BASIS_NB_STATS[2].fetch_add(changed, Relaxed);
     }
 
+    /// 費用 0 の内点法の双対 `y` (標準形の行、縮尺は問わない) から、`ENOMOTO_MIP_HO4_ACFIX` の `d` の証明に使う (下界 L, 被約費用 d) を作る
+    /// ([`Self::interior_point`] の `acdual`。途中の反復の双対でも正しい: 試作 `ENOMOTO_MIP_HO4_ACFIX` の `k`・`p`)
+    pub fn acdual_of(&self, y: &[f64]) -> Option<(f64, Vec<f64>)> {
+        let n = self.n;
+        let acdual = Some(y).and_then(|y| {
+            let s = y.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+            (s > 0.0 && s.is_finite()).then(|| y.iter().map(|v| v / s).collect::<Vec<f64>>())
+        });
+        // 内点法の双対の向き (`c + A^T y` か `c - A^T y`) によらないよう、両方の符号で作って `-L` の小さい方を使う (どちらも正しい)
+        acdual.and_then(|y| {
+            let neg: Vec<f64> = y.iter().map(|v| -v).collect();
+            let a = lagrange_std_c(&self.std, n, &y, true);
+            let b = lagrange_std_c(&self.std, n, &neg, true);
+            match (a, b) {
+                (Some(a), Some(b)) => Some(if a.0 >= b.0 { a } else { b }),
+                (a, b) => a.or(b),
+            }
+            // 受け取りの許容 (行・列の境界を 1e-6 まで破る点も実行可能とみなす) の分だけ下界を下げる: そういう点の活動量のずれは
+            // 1e-6 × (Σ|y_i| + Σ|d_j|) を越えない。これがないと、`|d_j|` が許容と同じくらい小さい列で、受け取るはずの点を切りうる
+            // (satellites2-60-fs では余裕を足しても固定 13140 列のまま。analysis/acfix_20261226)
+            .map(|(l, d)| (l - 1e-6 * (y.iter().map(|v| v.abs()).sum::<f64>() + d.iter().map(|v| v.abs()).sum::<f64>()), d))
+        })
+    }
+
     /// 今の LP (行・列の境界・費用) を内点法で解いた点 (元の空間の構造列の値) を返す。`zero_cost` なら費用 0
     /// (実行可能領域の中心付近の点)。`want_vertex` なら、その点からクロスオーバーの押し出しだけで作った頂点と
     /// 基底 (標準形の列番号: 構造列 j < n、スラック n + i) も返す。この基底は**双対実行可能とは限らない**ので、
@@ -2427,24 +2451,7 @@ impl TwoStageLp {
         let vertex = r.vertex.map(|(b, xv)| (b, xv.map(|v| to_orig(&v))));
         // 標準形の目的は平行移動した列 `x' = x - shift` のもの: 元の単位は `c·shift` を足す (`xolazy_duals` と同じ)
         let lag = r.y.as_deref().and_then(|y| lagrange_std(&self.std, n, y)).map(|(l, d)| (l + (0..n).map(|j| self.std.c[j] * self.shift[j]).sum::<f64>(), d));
-        let acdual = r.y0.as_deref().and_then(|y| {
-            let s = y.iter().fold(0.0f64, |a, v| a.max(v.abs()));
-            (s > 0.0 && s.is_finite()).then(|| y.iter().map(|v| v / s).collect::<Vec<f64>>())
-        });
-        // 内点法の双対の向き (`c + A^T y` か `c - A^T y`) によらないよう、両方の符号で作って `-L` の小さい方を使う (どちらも正しい)
-        let acdual = acdual.and_then(|y| {
-            let neg: Vec<f64> = y.iter().map(|v| -v).collect();
-            let a = lagrange_std_c(&self.std, n, &y, true);
-            let b = lagrange_std_c(&self.std, n, &neg, true);
-            match (a, b) {
-                (Some(a), Some(b)) => Some(if a.0 >= b.0 { a } else { b }),
-                (a, b) => a.or(b),
-            }
-            // 受け取りの許容 (行・列の境界を 1e-6 まで破る点も実行可能とみなす) の分だけ下界を下げる: そういう点の活動量のずれは
-            // 1e-6 × (Σ|y_i| + Σ|d_j|) を越えない。これがないと、`|d_j|` が許容と同じくらい小さい列で、受け取るはずの点を切りうる
-            // (satellites2-60-fs では余裕を足しても固定 13140 列のまま。analysis/acfix_20261226)
-            .map(|(l, d)| (l - 1e-6 * (y.iter().map(|v| v.abs()).sum::<f64>() + d.iter().map(|v| v.abs()).sum::<f64>()), d))
-        });
+        let acdual = r.y0.as_deref().and_then(|y| self.acdual_of(y));
         let y = r.y.clone();
         Some(InteriorPoint { x, vertex, lag, acdual, y })
     }
