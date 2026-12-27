@@ -8,7 +8,7 @@ import run_miplib_benchmark as rb
 py, out, lim = sys.argv[1], Path(sys.argv[2]), sys.argv[3]
 done = {(d["p"], d["seed"], d["t"], d["arm"]) for d in map(json.loads, open(out))} if out.exists() else set()
 logd = out.parent / "log"; logd.mkdir(exist_ok=True)
-k = 0
+k = int(sys.argv[4][0]) + int(sys.argv[5][0])  # 呼び出しごとに先に回す腕を変える
 for th in sys.argv[4].split(","):
     for sd in sys.argv[5].split(","):
         for p in sys.argv[6:]:
