@@ -417,6 +417,15 @@ mod tests {
         }
     }
 
+    /// 右辺が 1.6e10 から 6 に縮んだ行の誤差 1.9e-6 を、前処理の終わりに作るクリークの表が読まず、同時に 1 になれる 2 列を「なれない」として
+    /// -115548.495 を最適と返していた (`presolve/rowerr.rs` の `logic`)
+    #[test]
+    fn clique_table_reads_the_row_errors() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_901383", -115563.53537108861)], threads);
+        }
+    }
+
     /// 解き直しの標準形の費用が小さすぎて、最適でない点が被約費用の許容を通っていた ([`exact_form`])
     #[test]
     fn small_costs_are_scaled_in_the_exact_form() {

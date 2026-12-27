@@ -137,7 +137,9 @@ pub fn eliminate_slack_columns(
             rec.rows.push((terms.clone(), real_rhs[i], coeff));
             // 行を x_j の項の最小値だけ緩める
             let mn = if coeff > 0.0 { coeff * lb[j] } else { coeff * ub[j] };
+            let err = super::rowerr::without_col(&real_rows[i], &terms, real_rhs[i], mn);
             real_rhs[i] -= mn;
+            real_rhs[i] += err;
             real_rows[i] = terms;
         }
         // 反転した組では両方の行から消したので、組の控えは同じまま使える (両方の行から同じ列が消えた)
