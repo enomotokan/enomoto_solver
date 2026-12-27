@@ -2086,8 +2086,6 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 試作 `ENOMOTO_MIP_LPFACE` の `r` ([`Self::lp_face_obj`]): 次に別スレッドで始めるサブ MIP の目的値の行の番号と、その行を外して
     /// 解き直すときの打ち切り値 ([`Self::spawn_submip`] に渡す)
     pub(super) submip_lpface_fb: Option<(usize, f64)>,
-    /// 試作 `ENOMOTO_MIP_INTPROBE` の `b` ([`super::intprobe`])
-    pub(super) intprobe: super::intprobe::Stat,
     /// 最初の根の LP の反復数 (丸め系のヒューリスティクスの連続部分の LP の反復上限に使う)
     pub(super) root_lp_iters: u64,
     /// 試作 `ENOMOTO_MIP_CENTRALRND` の `l` ([`super::heur_ipm::centralrnd`]): 0 でなければ、丸めの連続部分の LP の反復上限をこれ以上にする
@@ -10813,7 +10811,6 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         sublb_seen: std::cell::Cell::new(false),
         submip_same_obj: false,
         submip_lpface_fb: None,
-        intprobe: Default::default(),
         root_lp_iters: 0,
         rr_lp_iter_min: 0,
         cls_root: None,
@@ -23690,12 +23687,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.diag_rowtypes("mid", false);
             }
             // `ENOMOTO_MIP_TREE_RESTART` (試作、既定では使わない): HiGHS 式の木の中の再スタート ([`Self::tree_restart_due`])
+            // (`ENOMOTO_MIP_OBJUB` の `c` が決めた再スタートは、縮みと手間をもう比べてあるので見張り (guard) を通さない。見張りは新しい固定とカットの
+            // 数を見るが、解の値から出る縮みはそこに出ず、neos-5178119-nalagi では決めた 6 回を全部見送っていた)
             // 試作 `ENOMOTO_MIP_TREERENT` ([`tree_rent_on`]): 判定を木の手間 × 縮み ≥ 費用に替える。前の判定は、固定でなくカットを持ち込む再スタートだけに残す
             let tr_due = if tree_rent_on() {
                 self.tree_rent_due(plunge.as_ref())
-                    || (tree_restart_on() && self.tree_restart_due(plunge.as_ref()) && self.tree_rent_cuts() && self.tree_restart_guard_ok(plunge.as_ref(), "due"))
+                    || (tree_restart_on() && self.tree_restart_due(plunge.as_ref()) && (std::mem::take(&mut self.objub_due) || (self.tree_rent_cuts() && self.tree_restart_guard_ok(plunge.as_ref(), "due"))))
             } else {
-                tree_restart_on() && self.tree_restart_due(plunge.as_ref()) && self.tree_restart_guard_ok(plunge.as_ref(), "due")
+                tree_restart_on() && self.tree_restart_due(plunge.as_ref()) && (std::mem::take(&mut self.objub_due) || self.tree_restart_guard_ok(plunge.as_ref(), "due"))
             };
             if tr_due && tree_rent_on() {
                 let s = self.newly_fixed_ints() as f64 / self.p.nint.saturating_sub(self.root_fixed0).max(1) as f64;
@@ -39898,8 +39897,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.submip || self.snap.is_some() || self.dom.infeasible || self.time_up() {
             return;
         }
-        // 試作 `ENOMOTO_MIP_INTPROBE` の `b` ([`super::intprobe`]、既定は切)
-        self.intprobe_round(round);
         let p = self.p;
         let tl = if self.params.frac_tl().is_finite() { self.params.frac_tl() } else { 300.0 };
         let rel_gap = |s: &Self| -> f64 {
@@ -48855,6 +48852,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         }
         if self.objub_restart_due() {
+            self.objub_due = true;
             return true;
         }
         // 全体のノード数は錠を取らずに数える ([`Self::global_node_counts`] は共有の待ち行列の錠を取る。毎ノード取ると、ほかのスレッドの
