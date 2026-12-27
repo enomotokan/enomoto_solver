@@ -1,0 +1,121 @@
+wheel rc=0 mismatch 4
+total 19168
+drwxr-xr-x  2 root root     4096 Dec 27 00:51 .
+drwx------ 99 root root    20480 Dec 27 00:07 ..
+-rw-r--r--  1 root root 19598181 Dec 27 00:51 enomoto_solver-0.3.6-cp39-abi3-manylinux_2_39_x86_64.whl
+f8c0247a2bc7fe036e4a0d0431a746b0cf9c65dc33d38fe5680793c235aceb2b  /tmp/claude-0/s/879952414304/scratchpad/dist_036/enomoto_solver-0.3.6-cp39-abi3-manylinux_2_39_x86_64.whl
+WHEEL_END
+
+--- auto
+/enomoto_solver/__init__.py 版 0.3.6 0.3.6 本体 x86-64-v3
+optimal 17.0
+60 passed in 3.92s
+--- base
+/enomoto_solver/__init__.py 版 0.3.6 0.3.6 本体 base
+optimal 17.0
+60 passed in 4.89s
+--- v3
+/enomoto_solver/__init__.py 版 0.3.6 0.3.6 本体 x86-64-v3
+optimal 17.0
+60 passed in 4.79s
+log=False の出力の行: 0
+== base 1T
+bad 0 of 2 (当方の実行不能 0、CUTINF で根を閉じ
+1111 誤り 0/20
+bigm 8012 bad 0 of 1 {'optimal': 1} ref_bad 0 time 0.0
+bigm 11990 bad 0 of 1 {'infeasible': 1} ref_bad 0 time 0.0
+bigm 12761 bad 0 of 1 {'infeasible': 1} ref_bad 0 time 0.4
+wideeq 5155 bad 0 of 1 (HiGHS の確かめた点なし 0、当方の方�
+smallcoef 結論なし: 54 380 469 787 835 857 1539 / 不一致: 28:-2.0 118:-1.0 177:-46.99800270747403 643:3.9998562721483473 744:7.000099171632112 887:499881.62249398604 1045:16.0 1230:0.0004999776532024182 1424:-497.99999207474366 1672:-1055.0000000000425 
+== base 4T
+bad 0 of 2 (当方の実行不能 0、CUTINF で根を閉じ
+1111 誤り 0/20
+bigm 8012 bad 0 of 1 {'optimal': 1} ref_bad 0 time 0.0
+bigm 11990 bad 0 of 1 {'infeasible': 1} ref_bad 0 time 0.0
+bigm 12761 bad 0 of 1 {'infeasible': 1} ref_bad 0 time 5.8
+wideeq 5155 bad 0 of 1 (HiGHS の確かめた点なし 0、当方の方�
+smallcoef 結論なし: 54 373 469 787 822 835 857 1539 1564 1982 / 不一致: 28:-2.0 118:7.0 177:-46.99800270747403 633:501.0000000000002 643:3.999999999993919 744:7.000099171632112 887:499881.62249398604 1045:16.0 1230:0.0004999776532024182 1424:-497.99999207474366 1672:-1055.0000000000425 
+== v3 1T
+bad 0 of 2 (当方の実行不能 0、CUTINF で根を閉じ
+1111 誤り 0/20
+bigm 8012 bad 0 of 1 {'optimal': 1} ref_bad 0 time 0.0
+bigm 11990 bad 0 of 1 {'infeasible': 1} ref_bad 0 time 0.0
+bigm 12761 bad 0 of 1 {'infeasible': 1} ref_bad 0 time 0.2
+wideeq 5155 bad 0 of 1 (HiGHS の確かめた点なし 0、当方の方�
+smallcoef 結論なし: 54 380 469 787 835 857 1539 / 不一致: 28:-2.0 118:-1.0 177:-46.99800270747403 643:3.9998562721483473 744:7.000099171632112 887:499881.62249398604 1045:16.0 1230:0.0004999776532024182 1424:-497.99999207474366 1672:-1055.0000000000425 
+== v3 4T
+bad 0 of 2 (当方の実行不能 0、CUTINF で根を閉じ
+1111 誤り 0/20
+bigm 8012 bad 0 of 1 {'optimal': 1} ref_bad 0 time 0.0
+bigm 11990 bad 0 of 1 {'infeasible': 1} ref_bad 0 time 0.0
+bigm 12761 bad 0 of 1 {'infeasible': 1} ref_bad 0 time 3.4
+wideeq 5155 bad 0 of 1 (HiGHS の確かめた点なし 0、当方の方�
+smallcoef 結論なし: 54 373 469 787 822 835 857 1539 1564 1982 / 不一致: 28:-2.0 118:7.0 177:-46.99800270747403 633:501.0000000000002 643:3.999999999993919 744:7.000099171632112 887:499881.62249398604 1045:16.0 1230:0.0004999776532024182 1424:-497.99999207474366 1672:-1055.0000000000425 
+base interior bad 0 of 500 {}
+v3 interior bad 0 of 500 {}
+WEND
+frac base 1T done 2500 開始 0 HNFPRE が動いた 2492 / 誤って実行不能: HNFPRE 0 [] 答え 0 [] / 最適値が悪い 0 [] / 結論なし 0 []
+gapbound mip_fuzz_components base 1T mip_fuzz_components T 1 問題 79 違反 {} 下界 < 値の回 217 返り {'optimal': 316} 最適以外で下界が有�
+gapbound mip_fuzz_vs_highs base 1T mip_fuzz_vs_highs T 1 問題 100 違反 {} 下界 < 値の回 286 返り {'optimal': 400} 最適以外で下界が有限
+frac base 4T done 2500 開始 0 HNFPRE が動いた 2492 / 誤って実行不能: HNFPRE 0 [] 答え 0 [] / 最適値が悪い 0 [] / 結論なし 0 []
+gapbound mip_fuzz_components base 4T mip_fuzz_components T 4 問題 79 違反 {} 下界 < 値の回 213 返り {'optimal': 316} 最適以外で下界が有�
+gapbound mip_fuzz_vs_highs base 4T mip_fuzz_vs_highs T 4 問題 100 違反 {} 下界 < 値の回 282 返り {'optimal': 400} 最適以外で下界が有限
+frac v3 1T done 2500 開始 0 HNFPRE が動いた 2492 / 誤って実行不能: HNFPRE 0 [] 答え 0 [] / 最適値が悪い 0 [] / 結論なし 0 []
+gapbound mip_fuzz_components v3 1T mip_fuzz_components T 1 問題 79 違反 {} 下界 < 値の回 217 返り {'optimal': 316} 最適以外で下界が有�
+gapbound mip_fuzz_vs_highs v3 1T mip_fuzz_vs_highs T 1 問題 100 違反 {} 下界 < 値の回 286 返り {'optimal': 400} 最適以外で下界が有限
+frac v3 4T done 2500 開始 0 HNFPRE が動いた 2492 / 誤って実行不能: HNFPRE 0 [] 答え 0 [] / 最適値が悪い 0 [] / 結論なし 0 []
+gapbound mip_fuzz_components v3 4T mip_fuzz_components T 4 問題 79 違反 {} 下界 < 値の回 215 返り {'optimal': 316} 最適以外で下界が有�
+gapbound mip_fuzz_vs_highs v3 4T mip_fuzz_vs_highs T 4 問題 100 違反 {} 下界 < 値の回 283 返り {'optimal': 400} 最適以外で下界が有限
+WEND2
+WTEST_END
+違い mc11 ('optimal', 3700, 11689.0, 11689.0) 55.8 ('time_limit', 3628, 11689.0, 11665.0) 60.0
+VUBAGG neos8 16
+VUBAGG physiciansched6-2 2283
+問 58 解けて同じ 43 両方時間切れ 14 違い 1
+PATH_END
+neos8 1 v35f {'status': 'optimal', 'objective': -3719.0, 'bound': -3719.0, 'nodes': 0, 'time': 4.222115938999195}
+neos8 1 v36b {'status': 'optimal', 'objective': -3719.0, 'bound': -3719.0, 'nodes': 0, 'time': 4.447140722997574}
+neos8 2 v35f {'status': 'optimal', 'objective': -3719.0, 'bound': -3719.0, 'nodes': 0, 'time': 4.222233358999802}
+neos8 2 v36b {'status': 'optimal', 'objective': -3719.0, 'bound': -3719.0, 'nodes': 0, 'time': 4.36118761599937}
+neos8 3 v35f {'status': 'optimal', 'objective': -3719.0, 'bound': -3719.0, 'nodes': 0, 'time': 4.4498180159971525}
+neos8 3 v36b {'status': 'optimal', 'objective': -3719.0, 'bound': -3719.0, 'nodes': 0, 'time': 4.487386348002474}
+neos8 4 v35f {'status': 'optimal', 'objective': -3719.0, 'bound': -3719.0, 'nodes': 0, 'time': 4.425335167998128}
+neos8 4 v36b {'status': 'optimal', 'objective': -3719.0, 'bound': -3719.0, 'nodes': 0, 'time': 4.2883349349976925}
+neos8 5 v35f {'status': 'optimal', 'objective': -3719.0, 'bound': -3719.0, 'nodes': 0, 'time': 4.256707796997944}
+neos8 5 v36b {'status': 'optimal', 'objective': -3719.0, 'bound': -3719.0, 'nodes': 0, 'time': 4.15739370799929}
+neos8 6 v35f {'status': 'optimal', 'objective': -3719.0, 'bound': -3719.0, 'nodes': 0, 'time': 4.4761849399983475}
+neos8 6 v36b {'status': 'optimal', 'objective': -3719.0, 'bound': -3719.0, 'nodes': 0, 'time': 4.4237354889992275}
+neos8 7 v35f {'status': 'optimal', 'objective': -3719.0, 'bound': -3719.0, 'nodes': 0, 'time': 4.388798045001749}
+neos8 7 v36b {'status': 'optimal', 'objective': -3719.0, 'bound': -3719.0, 'nodes': 0, 'time': 4.266278457998851}
+neos8 8 v35f {'status': 'optimal', 'objective': -3719.0, 'bound': -3719.0, 'nodes': 0, 'time': 4.566767525000614}
+neos8 8 v36b {'status': 'optimal', 'objective': -3719.0, 'bound': -3719.0, 'nodes': 0, 'time': 4.3575661619979655}
+neos8 9 v35f {'status': 'optimal', 'objective': -3719.0, 'bound': -3719.0, 'nodes': 0, 'time': 4.2138717510024435}
+neos8 9 v36b {'status': 'optimal', 'objective': -3719.0, 'bound': -3719.0, 'nodes': 0, 'time': 4.321861270000227}
+neos8 10 v35f {'status': 'optimal', 'objective': -3719.0, 'bound': -3719.0, 'nodes': 0, 'time': 4.377217421999376}
+neos8 10 v36b {'status': 'optimal', 'objective': -3719.0, 'bound': -3719.0, 'nodes': 0, 'time': 4.246281530002307}
+physiciansched6-2 1 v35f {'status': 'optimal', 'objective': 49323.99999999999, 'bound': 49323.99999999999, 'nodes': 0, 'time': 28.287747498998215}
+physiciansched6-2 1 v36b {'status': 'optimal', 'objective': 49323.99999999999, 'bound': 49323.99999999999, 'nodes': 0, 'time': 13.783225359002245}
+physiciansched6-2 2 v35f {'status': 'optimal', 'objective': 49323.99999999999, 'bound': 49323.99999999999, 'nodes': 78, 'time': 17.66084269500061}
+physiciansched6-2 2 v36b {'status': 'optimal', 'objective': 49323.99999999999, 'bound': 49323.99999999999, 'nodes': 215, 'time': 17.9064051259993}
+physiciansched6-2 3 v35f {'status': 'optimal', 'objective': 49323.99999999999, 'bound': 49323.99999999999, 'nodes': 0, 'time': 17.22696864000318}
+physiciansched6-2 3 v36b {'status': 'optimal', 'objective': 49323.99999999999, 'bound': 49323.99999999999, 'nodes': 672, 'time': 23.97172101400065}
+physiciansched6-2 4 v35f {'status': 'optimal', 'objective': 49323.99999999999, 'bound': 49323.99999999999, 'nodes': 0, 'time': 14.35490791799748}
+physiciansched6-2 4 v36b {'status': 'optimal', 'objective': 49323.99999999999, 'bound': 49323.99999999999, 'nodes': 0, 'time': 19.43513860800158}
+physiciansched6-2 5 v35f {'status': 'optimal', 'objective': 49323.99999999999, 'bound': 49323.99999999999, 'nodes': 0, 'time': 12.594889869997132}
+physiciansched6-2 5 v36b {'status': 'optimal', 'objective': 49323.99999999999, 'bound': 49323.99999999999, 'nodes': 0, 'time': 11.851564884000254}
+physiciansched6-2 6 v35f {'status': 'optimal', 'objective': 49323.99999999999, 'bound': 49323.99999999999, 'nodes': 231, 'time': 19.52287590600099}
+physiciansched6-2 6 v36b {'status': 'optimal', 'objective': 49323.99999999999, 'bound': 49323.99999999999, 'nodes': 0, 'time': 22.001616122000996}
+physiciansched6-2 7 v35f {'status': 'optimal', 'objective': 49323.99999999999, 'bound': 49323.99999999999, 'nodes': 358, 'time': 29.924898474997462}
+physiciansched6-2 7 v36b {'status': 'optimal', 'objective': 49323.99999999999, 'bound': 49323.99999999999, 'nodes': 0, 'time': 16.478736829998525}
+physiciansched6-2 8 v35f {'status': 'optimal', 'objective': 49323.99999999999, 'bound': 49323.99999999999, 'nodes': 0, 'time': 9.94629163100035}
+physiciansched6-2 8 v36b {'status': 'optimal', 'objective': 49323.99999999999, 'bound': 49323.99999999999, 'nodes': 0, 'time': 14.509889544999169}
+physiciansched6-2 9 v35f {'status': 'optimal', 'objective': 49323.99999999999, 'bound': 49323.99999999999, 'nodes': 477, 'time': 30.3443701110009}
+physiciansched6-2 9 v36b {'status': 'optimal', 'objective': 49323.99999999999, 'bound': 49323.99999999999, 'nodes': 387, 'time': 21.18426497800101}
+physiciansched6-2 10 v35f {'status': 'optimal', 'objective': 49323.99999999999, 'bound': 49323.99999999999, 'nodes': 0, 'time': 14.31788274200153}
+physiciansched6-2 10 v36b {'status': 'optimal', 'objective': 49323.99999999999, 'bound': 49323.99999999999, 'nodes': 0, 'time': 14.041613503999542}
+PAIR_END
+smallcoef v35f 1T 28 118 177 643 744 887 1045 1230 1424 1672 bad 10 unsolved 7 of 2000 time 41.8
+smallcoef v36b 1T 28 118 177 643 744 887 1045 1230 1424 1672 bad 10 unsolved 7 of 2000 time 48.9
+smallcoef v35f 4T 28 118 177 633 643 744 887 1045 1230 1424 1672 bad 11 unsolved 11 of 2000 time 46.6
+smallcoef v36b 4T 28 118 177 633 643 744 887 1045 1230 1424 1672 bad 11 unsolved 10 of 2000 time 47.1
+SC_END
