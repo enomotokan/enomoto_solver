@@ -2073,6 +2073,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 試作 `ENOMOTO_MIP_CENTRALRND` の `l` ([`super::heur_ipm::centralrnd`]): 0 でなければ、丸めの連続部分の LP の反復上限をこれ以上にする
     /// (内点からの丸めの間だけ立てる)
     pub(super) rr_lp_iter_min: u64,
+    /// 試作 `ENOMOTO_MIP_CENTRALLS` ([`super::heur_ipm::centralls`]): カットの前の根の LP の解と最適基底 (既定では `None`)
+    pub(super) cls_root: Option<(Vec<f64>, Option<Vec<usize>>)>,
     /// 試作 `ENOMOTO_MIP_ROOTSB` の `f` で木の予算に数えなかった強分岐の反復
     pub(super) rootsb_iters: u64,
     /// 試作 `ENOMOTO_MIP_RELPS` の数え (analysis/relps_20261127): [強分枝をした選び, そのうち強分枝していない信頼できない列を選んだ数,
@@ -10804,6 +10806,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         submip_lpface_fb: None,
         root_lp_iters: 0,
         rr_lp_iter_min: 0,
+        cls_root: None,
         rootsb_iters: 0,
         relps_stats: [0; 4],
         rootsb_used: 0,
@@ -20952,6 +20955,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // カットを加える前の根の LP 解 (RENS の 2 つ目の近傍に使う)
         let x_root0 = self.lp.col_values();
+        // 試作 `ENOMOTO_MIP_CENTRALLS` ([`super::heur_ipm::centralls`]): 内点からの丸めの始点と、丸めた点の LP の始めの基底
+        if super::heur_ipm::centralls_on() && !self.params.submip {
+            self.cls_root = Some((x_root0.clone(), self.lp.basis_cols().filter(|b| b.len() == self.p.m)));
+        }
         // 試作 `ENOMOTO_MIP_ROOTLP_BOTH`: 2 つ目の頂点と比べる根の LP の基底
         let root_basis0 = if both_loser.is_some() { self.lp.basis_cols() } else { None };
         // 試作 `ENOMOTO_MIP_PENTIER` の根の部品 ([`super::pentier`]、既定では使わない): 罰金の列を費用の大きい段から下限に固定した短い試し (外側の最初の根で 1 回)
