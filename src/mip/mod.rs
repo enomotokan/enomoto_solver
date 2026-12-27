@@ -4110,6 +4110,9 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     if objub_o {
         objub::set_orig(Some(p));
     }
+    if objub::has('3') && outer && !compsplit::in_child() {
+        objub::begin();
+    }
     // 試作 `ENOMOTO_MIP_OBJUB` の `f`: 前処理の前に元の問題で短く解を探し、その値を目的の列の境界に入れてから前処理する (かけ直しが要らない)
     let first = if objub::has('f') && objub::pre_on() && use_presolve && outer && outer_first(&params) && !compsplit::in_child() { objub::first_solution(p, &params, t0) } else { None };
     let mut r = match first {
@@ -4162,6 +4165,7 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     if outer {
         drop(tk_all);
         tkscan::report();
+        crate::simplex::mip_lp::binv_keep_report();
     }
     // 試作 `ENOMOTO_MIP_LCGSHARE` の診断 (analysis/lcg_20261202 の 29 節): LCG の秒・当たりと、木から渡した数・LCG で効いた数
     if outer && hybrid::lcgshare_diag() {
@@ -4813,7 +4817,7 @@ fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolve
     let mut better = None;
     if objub::has('3') && plain {
         if let Some((u, x)) = best.clone().filter(|_| !objub::AGAIN.with(|f| f.get())) {
-            let r = objub_again(p, params, presolved, u, x, secs);
+            let r = objub_again(p, params, presolved, u, x, secs, work);
             if r.is_some() {
                 return r;
             }
@@ -4832,11 +4836,11 @@ fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolve
     }
     // (`3` では手持ちの解を上でもう見た。2 周目からも、解が良くなったときだけ)
     let (u, x) = if objub::has('3') && plain { better? } else { better.or(best)? };
-    objub_again(p, params, presolved, u, x, secs)
+    objub_again(p, params, presolved, u, x, secs, work)
 }
 
 /// [`objub_problem`] の判定: 元の問題 `p` の目的の列に解 `x` の値 `u` を入れた問題を、かけ直すのが見合うなら返す
-fn objub_again(p: &MipProblem, params: &MipParams, presolved: &Option<Presolved>, u: f64, x: Vec<f64>, secs: f64) -> Option<(MipProblem, f64, Vec<f64>)> {
+fn objub_again(p: &MipProblem, params: &MipParams, presolved: &Option<Presolved>, u: f64, x: Vec<f64>, secs: f64, work: f64) -> Option<(MipProblem, f64, Vec<f64>)> {
     if u > params.cutoff {
         return None;
     }
@@ -4855,7 +4859,7 @@ fn objub_again(p: &MipProblem, params: &MipParams, presolved: &Option<Presolved>
     };
     let te = te.elapsed().as_secs_f64();
     // `k`: これまでの手間 (前処理) と同じだけは後に続くと見て、減る分 (割合 f) がかけ直しの手間 (残る 1 − f) に見合うときだけ
-    let go = !objub::has('k') || est.is_some_and(|(f, ..)| f >= 1.0 - f);
+    let go = !objub::has('k') || est.is_some_and(|(f, ..)| objub::lap_pays(f, work));
     if params.verbose {
         eprintln!(
             "MIP: OBJUB: solution {u:.10e} after the presolve ({secs:.2}s); estimated reduction {} (estimate {te:.3}s); {}",
@@ -16308,11 +16312,12 @@ fn merge_parallel_rows(rows: &mut Vec<Vec<(usize, f64)>>, row_lo: &mut Vec<f64>,
         let Some((k, s)) = key_of(&rows[i]) else { continue };
         // row_lo <= s (base x) <= row_up -> base x の範囲
         let (bl, bu) = if s > 0.0 { (row_lo[i] / s, row_up[i] / s) } else { (row_up[i] / s, row_lo[i] / s) };
-        match groups.get_mut(&k) {
-            None => {
-                groups.insert(k, (i, s, bl, bu));
+        match groups.entry(k) {
+            std::collections::hash_map::Entry::Vacant(v) => {
+                v.insert((i, s, bl, bu));
             }
-            Some(g) => {
+            std::collections::hash_map::Entry::Occupied(mut g) => {
+                let g = g.get_mut();
                 let (nl, nu) = (g.2.max(bl), g.3.min(bu));
                 if nl > nu + 1e-9 * (1.0 + nl.abs().max(nu.abs())) {
                     continue; // 実行不能な組はまとめない

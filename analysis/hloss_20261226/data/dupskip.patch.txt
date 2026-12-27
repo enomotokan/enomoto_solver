@@ -1,0 +1,87 @@
+diff --git a/src/mip/separation.rs b/src/mip/separation.rs
+index eda2552985..54687e0f96 100644
+--- a/src/mip/separation.rs
++++ b/src/mip/separation.rs
+@@ -1940,14 +1940,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             sc.truncate(keep);
+         }
+         let mut chosen: Vec<(f64, Candidate)> = Vec::new();
+-        for (_, c) in sc {
++        let mut prev = PrevCut::new(maxpar);
++        for (score, c) in sc {
+             if chosen.len() >= max_cuts {
+                 break;
+             }
++            if prev.same(score, &c.coefs, &chosen) {
++                continue;
++            }
+             let nc = c.coefs.iter().map(|(_, v)| v * v).sum::<f64>().sqrt();
+             if chosen.iter().any(|(nd, d)| c.coefs.dot(&d.coefs).abs() > maxpar * nc * nd) {
++                prev.rejected(score, c.coefs);
+                 continue;
+             }
++            prev.chosen(score);
+             chosen.push((nc, c));
+         }
+         chosen.into_iter().map(|(_, c)| c).collect()
+@@ -14380,6 +14386,34 @@ fn dot_of<C: CoefSeq + ?Sized>(a: &C, b: &C) -> f64 {
+     dot
+ }
+ 
++/// 選抜で直前に見た候補。別の行から同じカットが何本も出るので、点数も係数もビットで同じ候補が続いたら、平行度を計らずに落とす
++/// (`ENOMOTO_MIP_CUTSEL_DUPSKIP`、既定 `1`、`0` で切)。直前のものが採られていれば平行度 1 で落ち、落ちていれば同じ相手で落ちるので、
++/// 選びは変わらない (analysis/hloss_20261226 の 12 節)
++struct PrevCut {
++    on: bool,
++    score: f64,
++    /// 落ちたものの係数。採ったなら `None` (採ったものの最後)
++    out: Option<Coefs>,
++}
++
++impl PrevCut {
++    /// `maxpar`: 平行度の上限のうち大きい方。1 に近いか越えるときは、採ったものと同じカットも残りうるので使わない
++    fn new(maxpar: f64) -> Self {
++        let on = maxpar < 0.999 && env_def!("ENOMOTO_MIP_CUTSEL_DUPSKIP", "1").is_some() && !crate::ticks::tickfill('h');
++        PrevCut { on, score: f64::NAN, out: None }
++    }
++    fn same(&self, score: f64, c: &Coefs, chosen: &[(f64, Candidate)]) -> bool {
++        // 始めは `score` が NaN なので当たらない
++        self.on && score == self.score && self.out.as_ref().or(chosen.last().map(|d| &d.1.coefs)).is_some_and(|p| p == c)
++    }
++    fn chosen(&mut self, score: f64) {
++        (self.score, self.out) = (score, None);
++    }
++    fn rejected(&mut self, score: f64, c: Coefs) {
++        (self.score, self.out) = (score, Some(c));
++    }
++}
++
+ /// `ENOMOTO_MIP_TICKFILL` の `h`: カットの選抜 (点数付け・平行度の総当たり)・プールへの写しの、見た非零の数を手間に足す
+ #[inline]
+ fn pick_ticks(kind: usize, nnz: usize) {
+@@ -14488,6 +14522,7 @@ fn select_cuts_hybrid_anchor(cands: Vec<Candidate>, max_cuts: usize, p: &MipProb
+     let mut n_par = 0usize;
+     let mut chosen: Vec<(f64, Candidate)> = Vec::new();
+     let mut rest: Vec<(f64, f64, Candidate)> = Vec::new();
++    let mut prev = PrevCut::new(maxpar.max(goodmaxpar));
+     for (k, (score, nc, c)) in scored.into_iter().enumerate() {
+         if chosen.len() >= max_cuts {
+             break;
+@@ -14499,11 +14534,17 @@ fn select_cuts_hybrid_anchor(cands: Vec<Candidate>, max_cuts: usize, p: &MipProb
+             }
+             break;
+         }
++        if prev.same(score, &c.coefs, &chosen) {
++            n_par += 1;
++            continue;
++        }
+         let limit = if score >= good { goodmaxpar } else { maxpar };
+         let parallel = chosen.iter().any(|(nd, d)| c.coefs.dot(&d.coefs).abs() > limit * nc * nd);
+         if !parallel {
++            prev.chosen(score);
+             chosen.push((nc, c));
+         } else {
++            prev.rejected(score, c.coefs);
+             n_par += 1;
+         }
+     }
