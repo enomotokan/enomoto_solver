@@ -293,6 +293,14 @@ pub(crate) fn taint_ana_noshare() -> bool {
 /// [大域の節とした, 局所の節とした (そこで tainted になった), 局所の節とした (もう tainted だった)]
 pub(crate) static NEG_COUNT: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 
+/// `ENOMOTO_T_LCG_LEAF_OPEN` (既定 1、0 で前の形): 打ち切り値に届かない点・受け取られなかった解の葉を、良い解がない葉とみなさない。
+/// 葉の LP の最適点が行の絶対値の確かめに通らないと、始めの連続列の値のままの (最適でない) 点が解として返ることがあり、その目的値が
+/// 打ち切り値以上でも、同じ整数の組にもっと良い点が残る。前はこれを数えずに [`End::Closed`] を返し、最適な組を捨てていた
+/// (analysis/widecoef_20261224 の 42 節)
+pub(crate) fn leaf_open() -> bool {
+    tunable!("ENOMOTO_T_LCG_LEAF_OPEN", 1u32, u32) != 0
+}
+
 /// 葉 (整数列が全部決まった) の確かめの答え ([`search`] の `leaf`)
 pub enum Leaf {
     /// 実行可能な解 (元の問題の列の数の値)
@@ -724,6 +732,10 @@ pub trait Host {
     fn limit(&self) -> f64;
     /// 見つけた解を渡す (暫定解にするかは呼び出し側が決める)
     fn on_solution(&mut self, x: &[f64]);
+    /// 直前の [`Self::on_solution`] の解を受け取らずに捨てたか (その葉にはまだ良い解が残りうる)。後で受け取る形なら偽
+    fn dropped(&self) -> bool {
+        false
+    }
     /// 連続列のある葉 (整数列が全部決まった定義域) の確かめ
     fn leaf(&mut self, d: &Domain) -> Leaf;
     /// 試作 `LCGFJ`: 0-1 列が全部決まった定義域 `d` (0-1 でない整数列・連続列は残る) で、残りの列を局所探索で探す (秒の上限 `cap`)。
@@ -3419,7 +3431,7 @@ impl Engine {
                     }
                 }
                 prop_pos = s0;
-                // 試作 `ENOMOTO_MIP_LCGCREEP` の `m`・`n`: 押し上げは節の溜めの伝播の中でも起きるので、1 周の終わりで見る。この回をやめ、記録を捨てる
+                // `ENOMOTO_MIP_LCGCREEP` の `n` (既定): 押し上げは節の溜めの伝播の中でも起きるので、1 周の終わりで見る。この回をやめ、記録を捨てる
                 if d.creeping_far(p, s0, wc0) {
                     heap_reinsert(&mut heap, p, &d, base, &act);
                     d.backtrack_to(p, base);
@@ -3428,17 +3440,6 @@ impl Engine {
                     table.truncate(tlen);
                     prop_pos = base;
                     out.end = End::Timeout;
-                    break 'main;
-                }
-                // 試作 `ENOMOTO_MIP_LCGPROPBUD` ([`lcg_prop_bud`]): 固定点に着く前でも、周の間で手間の予算を見る。伝播の途中で止めたとき
-                // と同じく、矛盾とも閉じたとも見ずに打ち切る (締めた境界は正しいまま)
-                if d.stack_len() != s0 && lcg_prop_bud() && used() > prm.budget_ticks {
-                    if env_str!("ENOMOTO_MIP_LOG").is_some() {
-                        eprintln!("MIP: LCGPROPBUD: search stopped between propagation rounds (used {:.3e}, budget {:.3e})", used(), prm.budget_ticks);
-                    }
-                    out.end = End::Timeout;
-                    out.prop_halts += 1;
-                    out.max_step = out.max_step.max(last.elapsed().as_secs_f64());
                     break 'main;
                 }
                 if d.stack_len() == s0 {
@@ -4300,6 +4301,14 @@ impl Engine {
                         eprintln!("MIP: TAINTDIAG solution leaf without tightening: obj {:.10e} u {:.10e} limit {:.10e} cutoff {:.10e} root {} assum {} has_cont {}", p.objective(&x), u, host.limit(), cutoff, self.root, assum.len(), has_cont);
                     }
                 }
+                // 受け取る側が断った解の葉は、確かめられない葉と同じ: この先は閉じない ([`leaf_open`])。
+                // 最適でない点が打ち切り値に届かない葉は、葉を解く側が [`Leaf::Unknown`] で返す
+                if leaf_sol && !bounded_leaf && host.dropped() && leaf_open() {
+                    out.unknown_leaves += 1;
+                    if env_str!("ENOMOTO_DEBUG_FEASABS").is_some() {
+                        eprintln!("FEASABS: LCG leaf left open: the solution was not accepted");
+                    }
+                }
                 // 打ち切りが締まらない・確かめられない葉: 最後の決定を外して反対へ (ノードの中だけの節として決定の否定を学ぶ)
                 if decs.is_empty() {
                     // 決定なしの葉に良い解がないと示せた: ノードの範囲と打ち切りだけで閉じる
@@ -4593,6 +4602,35 @@ mod tests {
                 assert_eq!(h.calls, 0);
             }
         }
+    }
+
+    /// 解を渡しても受け取られない葉: 探索役はその葉を閉じたとみなさない ([`leaf_open`])
+    #[test]
+    fn dropped_leaf_solutions_do_not_close() {
+        struct Drop;
+        impl Host for Drop {
+            fn limit(&self) -> f64 {
+                -1.0
+            }
+            fn on_solution(&mut self, _x: &[f64]) {}
+            fn dropped(&self) -> bool {
+                true
+            }
+            fn leaf(&mut self, d: &Domain) -> Leaf {
+                Leaf::Feasible(d.lo.clone())
+            }
+        }
+        // min -x - y、x は 0-1、y ∈ [0, 10] は連続、x + y <= 5
+        let p = MipProblem::from_rows(vec![0.0; 2], vec![1.0, 10.0], vec![-1.0, -1.0], 0.0, 1.0, vec![true, false], vec![vec![(0, 1.0), (1, 1.0)]], vec![f64::NEG_INFINITY], vec![5.0]);
+        let mut dom = Domain::new(&p);
+        assert!(dom.propagate(&p));
+        let obj: Vec<(usize, f64)> = vec![(0, -1.0), (1, -1.0)];
+        let prm = Params { budget_ticks: 1e6, deadline: None, max_len: 100, obj: &obj, phase: vec![0.0; 2], stop: None, max_restarts: u64::MAX };
+        let mut e = Engine::new(&p, &dom, vec![0.0; 2], true);
+        let out = e.run(&p, None, &prm, &mut Drop);
+        assert_eq!(out.end, End::Timeout);
+        assert!(out.solutions > 0 && out.unknown_leaves > 0);
+        assert!(out.learned.is_empty());
     }
 
     #[test]
@@ -5009,28 +5047,17 @@ impl RowSeen {
 /// `ENOMOTO_MIP_LCGCREEP` (既定で入。2026-12-27 に既定化、analysis/wallclock_20261225 の 9 節。`0`・`off` で前の形): 上限のない整数列どうしが境界を 1 ずつ押し上げ合う問題では
 /// 伝播が固定点に着かず、記録だけが伸びる (7〜9 列の問題で 1 分に 1.9 億件・8 GB)。伝播をくり返す所で、押し上げと分かったら ([`Domain::creeping`])
 /// くり返しをやめる (答えには使わない)。LCG の探索はその回の決定だけ捨て、学んだ節は残す。片側の無限な整数列が動かなければ働かない。
-/// `m` を足すと (例 `1m`)、LCG の探索では幅が有限でも、終わりまでの記録がメモリの上限を超える見込みならやめる ([`Domain::creeping_far`]、同じ 9.2 節)。
-/// **`m` の働く所は台に載せてあるメモリの量 (とコンテナの上限) で変わる** (答えは変わらないが、道筋は台ごとに違いうる)。`m` なしは台によらない。
-/// `n` は台によらない形: 終わりまでに要る周の数の見込みが、行と列の数の和を超えるならやめる (同じ 9.2.5 節)
+/// 既定では、LCG の探索で幅が有限でも、終わりまでに要る周の数の見込みが行と列の数の和を超えるならやめる ([`Domain::creeping_far`]、`n`、同じ 9.2.5 節)。
+/// `1` は `n` なし (幅が無限のときだけ)
 pub(crate) fn lcg_creep() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGCREEP").is_none_or(|v| v != "0" && v != "off"))
 }
 
-/// [`lcg_creep`] の (`m`, `n`)
-pub(crate) fn lcg_creep_far() -> (bool, bool) {
-    static V: std::sync::OnceLock<(bool, bool)> = std::sync::OnceLock::new();
-    *V.get_or_init(|| {
-        let v = env_str!("ENOMOTO_MIP_LCGCREEP").filter(|_| lcg_creep());
-        (v.is_some_and(|v| v.contains('m')), v.is_some_and(|v| v.contains('n')))
-    })
-}
-
-/// 試作 `ENOMOTO_MIP_LCGPROPBUD` (既定は切、analysis/wallclock_20261225 の 9.2.2 節): 期限のある LCG の探索でも、固定点までの伝播の周の間に手間の
-/// 予算を見る。前の形は決定ごとの頭でだけ見るので、固定点に着かない伝播が予算を大きく越えて回る (1T の 7〜9 列の問題で約 240 倍)
-fn lcg_prop_bud() -> bool {
+/// [`lcg_creep`] の `n` (既定で入。2026-12-27 に既定化): 札がないか、`n` を含むとき
+pub(crate) fn lcg_creep_far() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGPROPBUD").is_some_and(|v| v != "0" && v != "off"))
+    *V.get_or_init(|| lcg_creep() && env_str!("ENOMOTO_MIP_LCGCREEP").is_none_or(|v| v.contains('n')))
 }
 
 /// `ENOMOTO_MIP_LCGOBJSTEP` (既定は `og`。`o` は 2026-12-11 に既定化、analysis/savsched_oom_20261211。`g` は analysis/rootlp_20261224): LCG の探索役の伝播で、連続列を行の伝播と同じ締め幅の決まり
