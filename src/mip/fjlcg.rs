@@ -420,7 +420,7 @@ impl PLcg {
         let mut eng = Engine::new(p, &d, phase.clone(), true);
         eng.set_primal(p, true, Some(&phase));
         let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
-        Some(PLcg { eng, logic, obj, max_len: super::solver::conflict_max_len_of(p.nint), lp: None, x0: phase, phase_z: f64::INFINITY, closed: false, calls: 0, sols: 0, cores: 0 })
+        Some(PLcg { eng, logic, obj, max_len: super::solver::conflict_max_len_of(p.nint_full()), lp: None, x0: phase, phase_z: f64::INFINITY, closed: false, calls: 0, sols: 0, cores: 0 })
     }
 
     /// 仮定 `assum` の下で LCG を回す (`prop` なら伝播だけ: 自由な決定の前で止め、葉の LP を解かない)。打ち切り値は `u`
