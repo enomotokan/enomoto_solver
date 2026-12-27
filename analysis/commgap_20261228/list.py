@@ -4,7 +4,7 @@ python analysis/commgap_20261228/list.py > analysis/commgap_20261228/list.txt
 - Mittelmann: analysis/bench_pos_20261202/raw/modified.*.res (12 スレッド・7200 秒、Ryzen 9 5900X。秒はそのまま、橋の係数で直さない)。
 - 手元の HiGHS・SCIP: analysis/rel240d_20261209 の highs_t4 (HiGHS 1.16.1、4T)・scip_t1 (SCIP 10.0.2、1T)、600 秒。
 - 最適値: analysis/rel240c_20261204/solu.json。
-- 差の側: 主のずれ = |暫定解 − 最適| / max(1, |最適|)、双対のずれ = |最適 − 下界| / max(1, |最適|)。
+- 差の側: 主のずれ = |暫定解 − 最適| / |最適|、双対のずれ = |最適 − 下界| / |最適| (最適が 0 なら差そのもの)。最適が inf (実行不能) の問題は - 。
 - 根で閉じた割合 = (根の下界 − 根の LP の値) / (最適 − 根の LP の値)。"""
 import glob, json, math, sys
 from pathlib import Path
@@ -50,7 +50,7 @@ for p in out:
     r = F[(p, "def_t4")]; r1 = F.get((p, "def_t1")); x = r["result"]; s = SOLU.get(p, {})
     opt = s.get("value") if s.get("kind") == "opt" else None
     obj, bd = num(x.get("objective")), num(x.get("bound"))
-    sc = max(1.0, abs(opt)) if opt is not None else None
+    sc = (abs(opt) if abs(opt) > 1e-9 else 1.0) if opt is not None else None
     pg = abs(obj - opt) / sc if (obj is not None and opt is not None) else None
     dg = abs(opt - bd) / sc if (bd is not None and opt is not None) else None
     rb, rl = num(x.get("root_bound")), num(x.get("root_lp_value"))
