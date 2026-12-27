@@ -4826,15 +4826,21 @@ fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolve
             _ => p,
         };
         let z0 = best.as_ref().map(|(u, _)| *u);
+        let (clk, mut kept) = (objub::clock(), false);
         if let Some(y) = objub::improve(q, z0, params, work, left) {
             let gains = |z: f64, u: Option<f64>| u.is_none_or(|u| z < u - domain::FEASTOL * u.abs().max(1.0));
             if let Some((z, x)) = back(y.clone()).filter(|(z, _)| gains(*z, z0) && *z <= params.cutoff) {
                 solver::START_SOL.with(|s| *s.borrow_mut() = Some(y));
+                kept = true;
                 // 2 周目からは、前の周の解 (打ち切り値) より良くなったときだけ続ける。同じ値の解をまた見つけただけで続けると終わらない
                 // (decomp2 の目的の行の形では、最適解を見つけ直して 100 周していた)
                 let prev = Some(params.cutoff).filter(|u| u.is_finite() && objub::AGAIN.with(|f| f.get()));
                 better = gains(z, prev).then_some((z, x));
             }
+        }
+        // 解が良くならなかった解探しは、なかったことにする
+        if !kept {
+            objub::unuse(clk);
         }
     }
     // (`3` では手持ちの解を上でもう見た。2 周目からも、解が良くなったときだけ)
@@ -4855,6 +4861,7 @@ fn objub_again(p: &MipProblem, params: &MipParams, presolved: &Option<Presolved>
     }
     // 縮みの見積もり: かけ直すのと同じ、元の問題で測る。waihi では、前処理の後の問題からでは大 M の行をまとめ直せず、縮みが見えない
     // (元の問題からなら 84204 行 → 7455 行、前処理の後の問題からでは非零の 2% だけ)
+    let clk = objub::clock();
     let (te, ke) = (std::time::Instant::now(), crate::ticks::total_with_wait());
     let est = match presolved {
         Some(Presolved::Reduced { prob, .. }) => Some(objub::estimate(prob, p.clone(), Some(u))),
@@ -4874,8 +4881,12 @@ fn objub_again(p: &MipProblem, params: &MipParams, presolved: &Option<Presolved>
     if go && objub::has('p') {
         moved |= objub::tighten(&mut q, u, params.verbose);
         if !moved {
+            objub::unuse(clk);
             return None;
         }
+    }
+    if !go {
+        objub::unuse(clk);
     }
     go.then_some((q, u, x))
 }
