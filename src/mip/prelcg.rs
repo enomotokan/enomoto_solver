@@ -2599,10 +2599,11 @@ pub(crate) fn after_detect(mut prob: MipProblem, gens: &[Vec<usize>], main: bool
         let (mut ed0, mut ed1) = (0usize, 0usize);
         if orbedge() && !has('g') {
             let lit_ok = |l: u32| bin((l / 2) as usize);
-            let mut have: HashSet<(u32, u32)> = prob.conflict_edges.iter().map(|&(a, b)| (a.min(b), a.max(b))).collect();
+            let pk = |a: u32, b: u32| (u64::from(a.min(b)) << 32) | u64::from(a.max(b));
+            let mut have: crate::fixhash::U64Set = prob.conflict_edges.iter().map(|&(a, b)| pk(a, b)).collect();
             let mut eq2: Vec<(u32, u32)> = Vec::new();
             for &(a, b) in &s.edges {
-                if a / 2 != b / 2 && lit_ok(a) && lit_ok(b) && have.insert((a.min(b), a.max(b))) {
+                if a / 2 != b / 2 && lit_ok(a) && lit_ok(b) && have.insert(pk(a, b)) {
                     eq2.push((a.min(b), a.max(b)));
                 }
             }
@@ -2614,7 +2615,7 @@ pub(crate) fn after_detect(mut prob: MipProblem, gens: &[Vec<usize>], main: bool
                 i += 1;
                 for g in &gens {
                     let (ta, tb) = (img(g, a), img(g, b));
-                    if ta / 2 != tb / 2 && lit_ok(ta) && lit_ok(tb) && have.insert((ta.min(tb), ta.max(tb))) {
+                    if ta / 2 != tb / 2 && lit_ok(ta) && lit_ok(tb) && have.insert(pk(ta, tb)) {
                         eq2.push((ta.min(tb), ta.max(tb)));
                     }
                 }

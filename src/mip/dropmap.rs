@@ -7,7 +7,8 @@
 //!   orbital fixing の生成元は、固定された列を自由な列 (か値の違う固定) に写すものは再スタートの後の確かめ直しで必ず外れるので、
 //!   先に外す。残りは固定された列の中で閉じているので、残す列に触れるものだけ全部の列を残し、ほかは落とす列を除いて写す
 //!
-//! `1` は全部。
+//! `1` は全部 (`n` は入らない)。`n` は写す物ではなく、落とした列の数を [`super::solver::MipParams::lost_cols`] に足して、列の数で決まる線 (証明の密度など) を
+//! 落とす前と同じにする。写す文字と一緒に置く (`pisn`)。
 use super::problem::MipProblem;
 use super::symdyn::SignedGen;
 use super::symmetry::{Orbitope, SstLevel};
@@ -16,6 +17,11 @@ use std::rc::Rc;
 
 pub(crate) fn has(c: char) -> bool {
     env_str!("ENOMOTO_MIP_DROPFIXED_CARRY").is_some_and(|v| v == "1" || v.contains(c))
+}
+
+/// 値に `n`: 列の数で決まる線を、列を落とす前と同じにする
+pub(crate) fn keep_lines() -> bool {
+    env_str!("ENOMOTO_MIP_DROPFIXED_CARRY").is_some_and(|v| v.contains('n'))
 }
 
 type Gens = Option<Rc<Vec<Vec<usize>>>>;
