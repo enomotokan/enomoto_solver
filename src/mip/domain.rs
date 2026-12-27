@@ -570,12 +570,13 @@ impl Domain {
 
     /// 試作 `ENOMOTO_MIP_LCGCREEP` の `m` ([`super::lcg::lcg_creep`]): [`Self::creeping`] の「幅が無限」の代わりに、終わりまで続けたときの記録の
     /// 大きさで決める。手間の上限で打ち切られ、`from` より後に動いた列が全部まだ固定されていない整数列で、どの列も固定までに要る記録
-    /// (この周の変更の数 × 残りの幅 ÷ この周に縮んだ幅) がメモリの上限 ([`crate::memguard::limit`]) を超えるなら真
-    pub fn creeping_mem(&self, p: &MipProblem, from: usize, cuts0: u64) -> bool {
-        if !super::lcg::lcg_creep_mem() || work_cuts() == cuts0 || self.stack.len() <= from {
+    /// (この周の変更の数 × 残りの幅 ÷ この周に縮んだ幅) がメモリの上限 ([`crate::memguard::limit`]) を超えるなら真。
+    /// `n`: 台によらない形。固定までに要る周の数が、どの列も行と列の数の和を超えるなら真 (行から列へ 1 度ずつ伝わる連鎖の長さの程度を超える)
+    pub fn creeping_far(&self, p: &MipProblem, from: usize, cuts0: u64) -> bool {
+        let (by_mem, by_size) = super::lcg::lcg_creep_far();
+        if !(by_mem || by_size) || work_cuts() == cuts0 || self.stack.len() <= from {
             return false;
         }
-        let Some(lim) = crate::memguard::limit() else { return false };
         let ch = &self.stack[from..];
         if ch.iter().any(|c| !p.is_int[c.col] || self.lo[c.col] >= self.up[c.col]) {
             return false;
@@ -586,9 +587,11 @@ impl Domain {
             *mv.entry(c.col).or_default() += (c.new - c.old).abs();
         }
         let rounds = mv.iter().map(|(&j, &m)| if m.is_finite() { (self.up[j] - self.lo[j]) / m } else { 0.0 }).fold(f64::INFINITY, f64::min);
-        let r = rounds * ch.len() as f64 * std::mem::size_of::<Change>() as f64 > lim as f64;
+        let bytes = rounds * ch.len() as f64 * std::mem::size_of::<Change>() as f64;
+        let (hm, hn) = (by_mem && crate::memguard::limit().is_some_and(|l| bytes > l as f64), by_size && rounds > (p.n + p.m) as f64);
+        let r = hm || hn;
         if r && env_str!("ENOMOTO_MIP_LOG").is_some() {
-            eprintln!("MIP: LCGCREEP (search, memory): {} integer columns need {rounds:.3e} more rounds of {} changes", mv.len(), ch.len());
+            eprintln!("MIP: LCGCREEP (search, far{}{}): {} integer columns need {rounds:.3e} more rounds of {} changes ({} rows + columns)", if hm { " m" } else { "" }, if hn { " n" } else { "" }, mv.len(), ch.len(), p.n + p.m);
         }
         r
     }
