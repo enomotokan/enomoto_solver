@@ -44443,7 +44443,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let _oc = if params.submip { super::origchk::Guard::none() } else { super::origchk::push_expand(params.chain_id, &df.base, df.keep()) };
                     let _rowerr = crate::presolve::rowerr::Carried::enter(df.rowerr.take());
                     // 試作 `ENOMOTO_MIP_FINALDROP`: 札がなければここで前処理の固定列もまとめて落ちるので、落とした数は持ち越さない
-                    super::solve_problem(&df.q, MipParams { lost_cols: 0, lost_nnz: 0, ..params }, true)
+                    // 試作 `ENOMOTO_MIP_DROPFIXED_CARRY` の `n`: 落とした数を足して、列の数で決まる線 ([`Self::n_line`]) を落とす前と同じにする
+                    let lost = if super::dropmap::keep_lines() { (params.lost_cols + (q.n - df.q.n), params.lost_nnz + q.nnz.saturating_sub(df.q.nnz)) } else { (0, 0) };
+                    super::solve_problem(&df.q, MipParams { lost_cols: lost.0, lost_nnz: lost.1, ..params }, true)
                 };
                 df.expand(r)
             }
