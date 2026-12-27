@@ -2,7 +2,7 @@
 jobs.json は [[問題, 種, 秒, スレッド数, 札, {環境変数}], ...] (順に回す)。続きから回る。stderr は <ログの置き場>/<札>_<問題>_s<種>_t<T>.log.gz に残す。
 環境変数 STOP_SECS を置くと、その秒数を過ぎたら組 (同じ問題・種の切と入) の切れ目で止まる (合間に push するため。もう一度同じ呼び方で続きから)。
 並列数 1 のときは計測中の印 <git dir>/measuring を置く。並列数 > 1 は手間・割合・道筋を見る走り用 (秒は比べない)。"""
-import atexit, gzip, json, os, signal, subprocess, sys, threading, time
+import atexit, gzip, json, os, signal, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 R = Path(__file__).resolve().parents[2]
@@ -24,14 +24,18 @@ def one(j):
     if key(p, s, th, tag) in done: return
     env = dict(env0, ENOMOTO_T_MIP_SEED=str(s), ENOMOTO_MIP_THREADS=str(th), **ex); t0 = time.time()
     c = [sys.executable, str(W), "--worker-ours", str(R / f".miplib_cache/{p}.mps"), "--time-limit", str(tl), "--threads", str(th)]
-    try:
-        q = subprocess.run(c, env=env, capture_output=True, text=True, timeout=tl * 1.5 + 120, cwd="/"); out, err, rc = q.stdout, q.stderr, q.returncode
-    except subprocess.TimeoutExpired as e:
-        d = lambda b: b.decode() if isinstance(b, bytes) else (b or ""); out, err, rc = d(e.stdout), d(e.stderr), "timeout"
+    # 出力はファイルで受け、wait4 で子の最大メモリ (KB) を取る
+    with tempfile.TemporaryFile("w+") as fo, tempfile.TemporaryFile("w+") as fe:
+        q = subprocess.Popen(c, env=env, stdout=fo, stderr=fe, cwd="/"); late = []
+        T = threading.Timer(tl * 1.5 + 120, lambda: (late.append(1), q.kill())); T.start()
+        try: _, st, ru = os.wait4(q.pid, 0); q.returncode = os.waitstatus_to_exitcode(st)
+        except BaseException: q.kill(); raise
+        finally: T.cancel()
+        rc = "timeout" if late else q.returncode; fo.seek(0); fe.seek(0); out, err = fo.read(), fe.read()
     res = next((json.loads(l) for l in reversed(out.splitlines()) if l.startswith("{")), {"status": "crash", "rc": rc})
     with gzip.open(L / f"{tag}_{p}_s{s}_t{th}.log.gz", "wt") as f: f.write(err)
     with lock, open(OUT, "a") as f:
-        f.write(json.dumps({"tag": tag, "problem": p, "seed": s, "threads": th, "tl": tl, "env": ex, "par": K, "result": res, "wall": round(time.time() - t0, 1), "at": time.strftime("%m-%d %H:%M")}) + "\n")
+        f.write(json.dumps({"tag": tag, "problem": p, "seed": s, "threads": th, "tl": tl, "env": ex, "par": K, "rss_mb": round(ru.ru_maxrss / 1024), "result": res, "wall": round(time.time() - t0, 1), "at": time.strftime("%m-%d %H:%M")}) + "\n")
     print(tag, p, s, th, res.get("status"), res.get("objective"), round(res.get("time") or -1, 2), res.get("nodes"), flush=True)
 T0 = time.time(); STOP = float(os.environ.get("STOP_SECS", "inf")); prev = None
 if K == 1:
