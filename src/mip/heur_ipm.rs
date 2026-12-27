@@ -294,6 +294,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
         }
+        // 診断用 (`ENOMOTO_MIP_DEBUG_CENTRALLS_DUMP`・`_LOAD` = ファイル、`ENOMOTO_MIP_CENTRALLS` の `c` のときだけ): 解析的中心を 1 行 1 値で書き出す・
+        // 読んだ点に差し替える (中心の違いと伝播の違いを分ける。analysis/centralls_20261227)
+        if let (true, Some((_, xc))) = (cls_c, centers.last_mut()) {
+            if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_CENTRALLS_DUMP") {
+                let _ = std::fs::write(f, xc.iter().map(|v| format!("{v:.17e}\n")).collect::<String>());
+            }
+            if let Some(v) = env_str!("ENOMOTO_MIP_DEBUG_CENTRALLS_LOAD").and_then(|f| std::fs::read_to_string(f).ok()).map(|t| t.lines().filter_map(|l| l.trim().parse().ok()).collect::<Vec<f64>>()).filter(|v| v.len() == p.n) {
+                *xc = v;
+            }
+        }
         if self.params.verbose {
             eprintln!("MIP:   interior rounding: {} interior points, vertex {} ({:.2}s)", centers.len(), vertex.is_some(), t0.elapsed().as_secs_f64());
         }
