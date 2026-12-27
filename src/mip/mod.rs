@@ -44,6 +44,8 @@ pub(crate) mod rowfold;
 mod sumfold;
 pub(crate) mod sumcut;
 pub(crate) mod impcut;
+/// `ENOMOTO_MIP_ZEROSIDE`: 暫定解がない間、目的を 0 にした根の問題を横で解いて最初の解を渡す
+pub(crate) mod zeroside;
 pub(crate) mod structype;
 pub(crate) mod carry;
 pub(crate) mod rcrow;
@@ -960,8 +962,8 @@ const INC_CTX_SUB: u64 = u64::MAX;
 /// 試作 `ENOMOTO_MIP_SUBOUTER` が入っていて、サブ MIP の中か ([`record_root_bound`]・[`record_root_lp`]・[`record_root_heur_start`] は
 /// 記録しない。`submip` が偽のサブ MIP も入れ子の深さで外す)。試作が切なら今までどおり (既定の記録は変えない)
 fn in_submip() -> bool {
-    // 試作 `ENOMOTO_MIP_SUMCUT` の子の値も主の求解の値ではない
-    sumcut::lossless() || heuristics::subouter_on() && heuristics::SUBMIP_DEPTH.with(|d| d.get()) > 0
+    // `ENOMOTO_MIP_SUMCUT`・`ENOMOTO_MIP_ZEROSIDE` の子の値も主の求解の値ではない
+    sumcut::lossless() || zeroside::child_on() || heuristics::subouter_on() && heuristics::SUBMIP_DEPTH.with(|d| d.get()) > 0
 }
 
 pub(crate) static INC_TRACE: std::sync::Mutex<IncTrace> = std::sync::Mutex::new(IncTrace { best: f64::INFINITY, comp: None });
@@ -4010,7 +4012,6 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     if outer {
         subb::reset();
         heur_subfix::reset();
-        solver::errens_reset();
         // 試作 `ENOMOTO_MIP_OBJSHAVE`: 下界の専任が示した下界の持ち越しを戻す
         solver::OBJSHAVE_CARRY.with(|c| c.set(f64::NEG_INFINITY));
         condrev::decide(p, params.verbose);
@@ -5046,6 +5047,9 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     FEAS_FJ_EARLY.with(|c| {
         c.set((feas_fj_early_on() && lp_probe_secs.is_some() && !UNB_CHECK.with(|f| f.get())).then(|| {
             let cap = if params.time_limit.is_finite() { tunable!("ENOMOTO_T_MIP_FEAS_FJ_EARLY_FRAC", 0.1, f64) * params.time_limit } else { 10.0 };
+            // `ENOMOTO_MIP_ZEROSIDE` の子: 本体が同じ探しを根の前にもう回しているので、上限を本体の枠 (`prechain` の `pre1t_fj` の式) にそろえる
+            // (300 秒の 8 問で、この段で解が出たのは最初の 1 回で出る neos-1354092 だけ。ほかの 7 問は手間 30 秒を使い切って木が遅れた)
+            let cap = if zeroside::child_on() { cap.min(prechain::pre1t_win(params.time_limit)) } else { cap };
             (params.threads.max(1), cap)
         }))
     });
@@ -6996,12 +7000,18 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
         }
         stop.store(true, Ordering::Relaxed);
     };
-    let over = || stop.load(Ordering::Relaxed) || Instant::now() + Duration::from_millis(50) >= t_end || (tk_f && crate::ticks::over());
+    // `ENOMOTO_MIP_ZEROSIDE` ([`zeroside::helper`]): 子の中では、ここで立てるスレッドも本体と番を守る
+    let zs = if threads == 1 { zeroside::helper() } else { None };
+    let over = || (zs.is_some() && zeroside::pause()) || stop.load(Ordering::Relaxed) || Instant::now() + Duration::from_millis(50) >= t_end || (tk_f && crate::ticks::over());
     std::thread::scope(|s| {
+        let zs = &zs;
         let mut hs = Vec::with_capacity(threads);
         for t in 0..threads {
             let (fj_tries, lm_steps, done, over, stop, most) = (&fj_tries, &lm_steps, &done, &over, &stop, &most);
             hs.push(s.spawn(crate::mip::domain::own(move || {
+                if let Some(z) = zs {
+                    z.enter();
+                }
                 let tk_all0 = crate::ticks::total_quiet();
                 fj::SKIP_REPAIR_ON_STOP.with(|c| c.set(true));
                 let fj_seed = |k: u64| base.wrapping_add((t as u64 + k * n_fj as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
@@ -7125,6 +7135,9 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
                 }
                 fj::SKIP_REPAIR_ON_STOP.with(|c| c.set(false));
                 most.fetch_max((crate::ticks::total_quiet() - tk_all0) as u64, Ordering::Relaxed);
+                if let Some(z) = zs {
+                    z.leave();
+                }
             })));
         }
         // 根のヒューリスティクスの中なら、待つ間に LCG の専用スレッドが閉じたら止める
@@ -7138,6 +7151,9 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
             }
         }
     });
+    if let Some(z) = zs {
+        z.joined();
+    }
     let r = found.into_inner().unwrap();
     heurbal::note_outside(most.load(Ordering::Relaxed) as f64);
     // `ENOMOTO_MIP_FEAS_NORETRY` ([`feas_noretry_on`]): 最初の早めの探索 (`salt` = 0) が解なしで上限まで回ったか (`HEURBAL` で切ったなら上限までは
