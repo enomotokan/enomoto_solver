@@ -3025,6 +3025,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     objub_hit: bool,
     objub_nobump: bool,
     objub_st: [u64; 8],
+    /// 試作 [`cutobs`]: [LP で打ち切り値に届いた子, 入れた観測, 入れた上がり幅の和, 入れる前の単位あたりの平均との比の対数の和, 比を取れた数, 比が 10 を超えた数]
+    cutobs_st: [f64; 6],
     /// 同じ試作: `pc.infeasible_leaves` に数えた葉のうち、`hy_obj_used` (広い) / `hy_obj_fail` (狭い) が立っていた葉の数
     hy_inf_obj_loose: u64,
     hy_inf_obj_strict: u64,
@@ -6482,6 +6484,18 @@ pub(super) fn with_rise_resolve<R>(f: impl FnOnce() -> R) -> R {
     r
 }
 
+/// 試作 `ENOMOTO_MIP_CUTFAIL_CHECK` (既定は切、analysis/infeas_20261224 の 16 節): 根のカットの LP が解けず、カットを外して解き直した LP も
+/// 最適にならないとき、根の LP と同じ確かめと安全網 ([`Solver::root_lp_recheck`]) を通す。最適ならカットなしで続け、実行不能と確かめられれば
+/// (解も打ち切り値もないときだけ) そう終える。前の形は確かめずに `NotSolved` で終える
+pub(super) fn cutfail_check() -> bool {
+    env_def!("ENOMOTO_MIP_CUTFAIL_CHECK", "0").is_some_and(|v| v != "0")
+}
+
+/// [`cutfail_check`] の試験用の値 `t`: カットの LP の失敗を装い、確かめの道を必ず通す (fuzz 用)
+pub(super) fn cutfail_test() -> bool {
+    env_def!("ENOMOTO_MIP_CUTFAIL_CHECK", "0").is_some_and(|v| v.contains('t'))
+}
+
 /// `ENOMOTO_MIP_CUTINF` (既定で入、`=0`・`off` で前の形。analysis/infeas_20261224): 根のカットの LP が実行不能になったとき、確かめて根を閉じるか
 pub(super) fn cutinf_on() -> bool {
     env_def!("ENOMOTO_MIP_CUTINF", "1").is_some()
@@ -7098,6 +7112,13 @@ fn scipgate(c: char) -> bool {
 /// 診断 `ENOMOTO_MIP_SB_PROP_TWIN` (analysis/c2c1t_20261126 の 4 節): 伝播の境界つきで解いた強分枝の子を、境界なしでも解き直して伸びを並べて出す
 pub(crate) fn sb_prop_twin() -> bool {
     env_str!("ENOMOTO_MIP_SB_PROP_TWIN").is_some_and(|v| v != "0")
+}
+
+/// 試作 `ENOMOTO_MIP_CUTOBS=1` (既定は切、利用者の案、analysis/objub_20261226): ノードの最初の LP が打ち切り値に届いて止まった子の上がり幅を、
+/// 打ち切り値 − 親の LP の値として擬似費用の観測に入れる (今は打ち切りの回数だけで、よく効いた側が擬似費用の平均から抜ける)。
+/// 回数はそのまま数える。外側の求解だけ。強分枝の子には入れない
+pub(crate) fn cutobs() -> bool {
+    env_str!("ENOMOTO_MIP_CUTOBS").is_some_and(|v| v != "0")
 }
 
 pub(crate) fn sb_prop_pskip() -> bool {
@@ -11279,6 +11300,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         objub_hit: false,
         objub_nobump: false,
         objub_st: [0; 8],
+        cutobs_st: [0.0; 6],
         hy_inf_obj_loose: 0,
         hy_inf_obj_strict: 0,
         hy_inf_local: 0,
@@ -12204,6 +12226,53 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 直前の LP (`self.lp`) の実行不能の証明が際どいか ([`lp_farkas_marginal`])。
     fn lp_infeasible_marginal(&self) -> bool {
         lp_farkas_marginal(&self.lp, self.p.n)
+    }
+
+    /// 根の LP の状態 `root_st` を確かめ、結論がなければ安全網を順に試す。根の LP と、カットを外した後の LP
+    /// (`ENOMOTO_MIP_CUTFAIL_CHECK`、[`cutfail_check`]) が使う。`what` は表示の名
+    pub(super) fn root_lp_recheck(&mut self, mut root_st: LpStatus, what: &str) -> LpStatus {
+        // 根の LP が際どく実行不能 ([`lp_farkas_marginal`]) なら信用しない: 全論理変数基底から解き直し、それでも際どければ結論なし
+        // として下の安全網 (尺度を調整した二段解法・内点法) に回す (analysis/wrong_widden_20261117)
+        if self.lpinf_untrusted(root_st) && !self.time_up() {
+            lpinf_count(3);
+            root_st = self.lpinf_fresh_check(&SolveLimits { deadline: self.deadline, ..Default::default() }, true);
+            if self.params.verbose {
+                eprintln!("MIP: {what} marginally infeasible; checked with a fresh LP: {root_st:?}");
+            }
+        }
+        // 根の LP の安全網 (既定で使う。`ENOMOTO_MIP_ROOTLP_SCALE_RESCUE=0` で使わない、analysis/momentum1_rootlp_20261106.md):
+        // 結論を出せなかった (数値的な破綻など) ら、まず尺度を調整した写しを基底なしの二段解法で解いて元の LP を解き直す
+        // (係数の幅が 1e4 以上のときだけ)。それでも結論がなければ下の内点法 + クロスオーバー
+        if matches!(root_st, LpStatus::Error | LpStatus::IterationLimit) && !self.time_up() && env_def!("ENOMOTO_MIP_ROOTLP_SCALE_RESCUE", "1").is_some() {
+            let t_r = Instant::now();
+            if let Some(st) = self.lp.solve_scaled_rescue(&SolveLimits { deadline: self.deadline, ..Default::default() }) {
+                if self.params.verbose {
+                    eprintln!("MIP: {what} {root_st:?}, re-solved with the scaled two-phase method: {st:?} ({:.2}s)", t_r.elapsed().as_secs_f64());
+                }
+                root_st = st;
+            }
+        }
+        if matches!(root_st, LpStatus::Error | LpStatus::IterationLimit) && !self.time_up() {
+            // 結論を出せなかった (数値的な破綻など): 内点法 + クロスオーバーだけで解き直す
+            if self.params.verbose {
+                eprintln!("MIP: {what} {root_st:?} ({:.2}s), re-solving with the interior-point method + crossover", self.start.elapsed().as_secs_f64());
+            }
+            root_st = self.lp.solve_rescue(&SolveLimits { deadline: self.deadline, ..Default::default() });
+        }
+        // それでも結論がなければ、丸めの見積もり以下の違反を消しにいかない双対単体法で解く ([`TwoStageLp::solve_noise_rescue`]、
+        // 既定で使う。`ENOMOTO_MIP_ROOTLP_NOISE_RESCUE=0` で使わない、analysis/lpperiter_20261225/README.md 5 節)
+        if matches!(root_st, LpStatus::Error | LpStatus::IterationLimit) && !self.time_up() && env_def!("ENOMOTO_MIP_ROOTLP_NOISE_RESCUE", "1").is_some() {
+            let t_r = Instant::now();
+            let st = self.lp.solve_noise_rescue(&SolveLimits { deadline: self.deadline, ..Default::default() });
+            if self.params.verbose {
+                eprintln!("MIP: {what} {root_st:?}, re-solved treating row violations below the rounding error as feasible: {st:?} ({:.3}s)", t_r.elapsed().as_secs_f64());
+            }
+            // 際どい実行不能は、上と同じく信用しない
+            if let Some(st) = st.filter(|&st| !self.lpinf_untrusted(st)) {
+                root_st = st;
+            }
+        }
+        root_st
     }
 
     /// 際どく実行不能と出た LP (`self.lp`) を、同じ行・境界・費用で一から作った LP で確かめる。一から作った LP も実行不能なら
@@ -20633,47 +20702,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.verbose && self.snap.is_some() {
             eprintln!("MIP: [snapshot] root LP {root_st:?} ({} iters, {:.2}s)", self.lp.total_iterations(), self.start.elapsed().as_secs_f64());
         }
-        // 根の LP が際どく実行不能 ([`lp_farkas_marginal`]) なら信用しない: 全論理変数基底から解き直し、それでも際どければ結論なし
-        // として下の安全網 (尺度を調整した二段解法・内点法) に回す (analysis/wrong_widden_20261117)
-        if self.lpinf_untrusted(root_st) && !self.time_up() {
-            lpinf_count(3);
-            root_st = self.lpinf_fresh_check(&SolveLimits { deadline: self.deadline, ..Default::default() }, true);
-            if self.params.verbose {
-                eprintln!("MIP: root LP marginally infeasible; checked with a fresh LP: {root_st:?}");
-            }
-        }
-        // 根の LP の安全網 (既定で使う。`ENOMOTO_MIP_ROOTLP_SCALE_RESCUE=0` で使わない、analysis/momentum1_rootlp_20261106.md):
-        // 結論を出せなかった (数値的な破綻など) ら、まず尺度を調整した写しを基底なしの二段解法で解いて元の LP を解き直す
-        // (係数の幅が 1e4 以上のときだけ)。それでも結論がなければ下の内点法 + クロスオーバー
-        if matches!(root_st, LpStatus::Error | LpStatus::IterationLimit) && !self.time_up() && env_def!("ENOMOTO_MIP_ROOTLP_SCALE_RESCUE", "1").is_some() {
-            let t_r = Instant::now();
-            if let Some(st) = self.lp.solve_scaled_rescue(&SolveLimits { deadline: self.deadline, ..Default::default() }) {
-                if self.params.verbose {
-                    eprintln!("MIP: root LP {root_st:?}, re-solved with the scaled two-phase method: {st:?} ({:.2}s)", t_r.elapsed().as_secs_f64());
-                }
-                root_st = st;
-            }
-        }
-        if matches!(root_st, LpStatus::Error | LpStatus::IterationLimit) && !self.time_up() {
-            // 結論を出せなかった (数値的な破綻など): 内点法 + クロスオーバーだけで解き直す
-            if self.params.verbose {
-                eprintln!("MIP: root LP {root_st:?} ({:.2}s), re-solving with the interior-point method + crossover", self.start.elapsed().as_secs_f64());
-            }
-            root_st = self.lp.solve_rescue(&SolveLimits { deadline: self.deadline, ..Default::default() });
-        }
-        // それでも結論がなければ、丸めの見積もり以下の違反を消しにいかない双対単体法で解く ([`TwoStageLp::solve_noise_rescue`]、
-        // 既定で使う。`ENOMOTO_MIP_ROOTLP_NOISE_RESCUE=0` で使わない、analysis/lpperiter_20261225/README.md 5 節)
-        if matches!(root_st, LpStatus::Error | LpStatus::IterationLimit) && !self.time_up() && env_def!("ENOMOTO_MIP_ROOTLP_NOISE_RESCUE", "1").is_some() {
-            let t_r = Instant::now();
-            let st = self.lp.solve_noise_rescue(&SolveLimits { deadline: self.deadline, ..Default::default() });
-            if self.params.verbose {
-                eprintln!("MIP: root LP {root_st:?}, re-solved treating row violations below the rounding error as feasible: {st:?} ({:.3}s)", t_r.elapsed().as_secs_f64());
-            }
-            // 際どい実行不能は、上と同じく信用しない
-            if let Some(st) = st.filter(|&st| !self.lpinf_untrusted(st)) {
-                root_st = st;
-            }
-        }
+        root_st = self.root_lp_recheck(root_st, "root LP");
         // 試作 `ENOMOTO_MIP_ROOTFAIL` の `f` (試験用): 主の最初の求解の根の LP を解けなかったものとして扱う (下界の正しさの fuzz 用)
         if rootfail('f') && !self.params.submip && self.params.restarts == 0 && self.snap.is_none() {
             root_st = LpStatus::Error;
@@ -25749,8 +25778,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 self.dbg_check_rows(&format!("node {} thread {} LP {st:?}", self.nodes, self.pool_tid));
                             }
                         }
-                        if let Some((j, up, _, _)) = node.branch {
+                        if let Some((j, up, v, po)) = node.branch {
                             self.pc.add_cutoff(j, up);
+                            if st == LpStatus::ObjectiveBound && !self.params.submip && cutobs() {
+                                self.cutobs_st[0] += 1.0;
+                                if resolves == 0 {
+                                    self.cutobs_add(j, up, v, po);
+                                }
+                            }
                         }
                         break None;
                     }
@@ -32955,6 +32990,30 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 試作 `LCGGAP` の `t`: これまでに解いた LP (根とノード) の双対退化の度合いの単純な平均 (まだなければ `None`)
     fn hy_deg_tree(&self) -> Option<f64> {
         (self.hy_deg_cnt > 0).then(|| self.hy_deg_sum / self.hy_deg_cnt as f64)
+    }
+
+    /// 試作 [`cutobs`]: 列 `j` を値 `v` から `up` の側へ分けた子の LP が打ち切り値に届いた。打ち切り値 − 親の LP の値 `po` を観測に入れる
+    fn cutobs_add(&mut self, j: usize, up: bool, v: f64, po: f64) {
+        let g = self.prune_limit() - po;
+        if !g.is_finite() || g <= 0.0 {
+            return;
+        }
+        let x = if up { v.ceil() } else { v.floor() };
+        let delta = self.hnfbr_obs_delta(j, up, x, v, (x - v).abs());
+        if delta <= 1e-9 {
+            return;
+        }
+        // 診断の数え: 入れる値が、その列・その向きの今の見積もり (観測の平均) の何倍か
+        let old = if up { self.pc.cost_up(j) } else { self.pc.cost_down(j) };
+        if old > 1e-9 {
+            let r = g / delta / old;
+            self.cutobs_st[3] += r.ln();
+            self.cutobs_st[4] += 1.0;
+            self.cutobs_st[5] += (r > 10.0) as u64 as f64;
+        }
+        self.pc.add_observation(j, up, delta, g);
+        self.cutobs_st[1] += 1.0;
+        self.cutobs_st[2] += g;
     }
 
     /// 試作 `LCGBANK` の c の数え分け: 実行不能で閉じた葉を数えたとき、このノードで目的・打ち切り値を使った推論が効いていたかを数える
@@ -50520,6 +50579,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: LEARN2: learned 2-literal 0-1 clauses {} ({} distinct, {} of them not implied by a single row or the probing pairs; ¬x ∨ ¬y {}, x ∨ y {}, mixed {}), conflict pool live {}", self.learned2.len(), d.len(), fresh, d.iter().filter(|&&(a, b)| a & 1 == 0 && b & 1 == 0).count(), d.iter().filter(|&&(a, b)| a & 1 == 1 && b & 1 == 1).count(), d.iter().filter(|&&(a, b)| (a ^ b) & 1 == 1).count(), self.lit_conflicts.len());
             }
             eprintln!("MIP: conflict analysis (HiGHS style): calls {}, conflicts {}, added {}, mean length {:.1}, max length {}, {:.2}s ({:.3} tick-s)", self.multi_stats[0], self.multi_stats[1], self.multi_stats[2], self.multi_stats[3] as f64 / self.multi_stats[1].max(1) as f64, self.conflict_max_len_multi(), self.multi_secs, self.multi_ticks * 1e-9);
+            if self.cutobs_st[0] > 0.0 {
+                let c = &self.cutobs_st;
+                eprintln!(
+                    "MIP: CUTOBS: children cut off by the LP bound {}, gains recorded {} (mean {:.6e}), ratio to the previous estimate: geometric mean {:.3} over {}, above 10 in {}, nodes {}",
+                    c[0], c[1], c[2] / c[1].max(1.0), (c[3] / c[4].max(1.0)).exp(), c[4], c[5], self.nodes
+                );
+            }
             if self.objub_side.is_some() {
                 let s = &self.objub_st;
                 eprintln!(
