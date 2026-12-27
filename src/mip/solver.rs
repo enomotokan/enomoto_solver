@@ -2023,7 +2023,7 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) rens_spawn_node_limit: u64,
     /// `ENOMOTO_MIP_RENS_RESUME` ([`rens_resume_on`]): ノード上限で一時停止している直近の根の RENS のサブ MIP (呼び出し側)
     pub(super) rens_paused: Option<PausedSubmip>,
-    /// 試作 `ENOMOTO_MIP_SUBCONT` ([`subcont`]): 次に作るサブ MIP は LP face も同じ問題になるか
+    /// `ENOMOTO_MIP_SUBCONT` ([`subcont`]): 次に作るサブ MIP は LP face も同じ問題になるか
     pub(super) sc_twice: bool,
     /// [`subcont`]: 続けた root reduced cost のサブ MIP の境界 (同じ境界の LP face は省く)
     pub(super) sc_done: Option<(Vec<f64>, Vec<f64>)>,
@@ -6318,6 +6318,17 @@ pub(super) fn tc_on(c: char) -> bool {
     env_def!("ENOMOTO_MIP_TC", "bs").is_some_and(|v| v.contains(c))
 }
 
+/// 一番外の求解の始め: 前の求解で測った秒・回数のうち、道筋を決めるのに使うものを 0 に戻す (analysis/crosssolve_20261227)。
+/// [`super::WARM_POLISH`] は、期限を過ぎた後の研磨の LP の上限 (平均の秒) に使う
+pub(super) fn reset_carryover() {
+    HO4_ROOT_LP_SECS.store(0, std::sync::atomic::Ordering::Relaxed);
+    TRNOFIX_PASSED.store(0, std::sync::atomic::Ordering::Relaxed);
+    *TRNOFIX_PREV.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    for a in &super::WARM_POLISH {
+        a.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 /// `ENOMOTO_MIP_TRNOFIX=1` (試作 SMALLFIX の D1、既定では使わない): 新たな固定のない木の中の再スタートを止める ([`Solver::tree_restart_guard_ok`] の `z`)。
 /// `ENOMOTO_T_MIP_TRNOFIX_ALLOW` で通した固定の少ない木の中の再スタートの数 (過程全体、試作)
 static TRNOFIX_PASSED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -6417,6 +6428,36 @@ fn lp_bound_rounded<L: MipLp>(lp: &L, offset: f64) -> bool {
         }
     }
     4.0 * f64::EPSILON * s > 1e-6 * (lp.objective() + offset).abs().max(1.0)
+}
+
+/// 試作 `ENOMOTO_T_MIP_LAGDD` (既定 0 = 使わない。analysis/widecoef_20261224 の 50 節): ラグランジュの下界を倍々精度 ([`Dd`]) で計算し、足し算の
+/// 丸めの引きしろをなくす。1: 根の LP が解けないときの下界 ([`Solver::rootfail_rescue`])、2: 丸めに埋もれたノードの下界
+/// ([`lp_bound_rounded`]) を刈りに使えるかの確かめ、3: 両方
+fn lagdd(bit: usize) -> bool {
+    tunable!("ENOMOTO_T_MIP_LAGDD", 0usize, usize) & bit != 0
+}
+
+/// `LAGDD` の数え: [丸めに埋もれたノードの下界を確かめた回数, 刈ってよいと分かった回数]
+pub(crate) static LAGDD: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// 倍々精度の数 `0 + 1`。足し算・積の 1 回ごとの誤差は `8 ε² × (両辺の大きさの和)` 以下
+#[derive(Clone, Copy, Default)]
+struct Dd(f64, f64);
+
+impl Dd {
+    fn add(self, h: f64, l: f64) -> Dd {
+        let s = self.0 + h;
+        let b = s - self.0;
+        let e = (self.0 - (s - b)) + (h - b) + (self.1 + l);
+        let r = s + e;
+        Dd(r, e - (r - s))
+    }
+
+    /// `self + a b`
+    fn add_prod(self, a: f64, b: f64) -> Dd {
+        let p = a * b;
+        self.add(p, a.mul_add(b, -p))
+    }
 }
 
 /// 強分枝の子の LP の結論を信用しないか: 実行不能の証明が際どい ([`lp_farkas_marginal`]、`lpinf` のとき) か、値が丸めに埋もれている
@@ -8707,7 +8748,7 @@ pub(crate) struct SubmipCtl {
     pub(crate) cap_t: f64,
     /// 試作 `ENOMOTO_MIP_HEUR1T` の `n` ([`heur1t`]): 外側が 1 スレッドで、このサブ MIP を主のスレッドで解く
     pub(crate) outer_t1: bool,
-    /// 試作 `ENOMOTO_MIP_SUBCONT` ([`subcont`]): (サブ MIP の始めの手間の時計の値、1 本の手間の期限)。上限に着いたら 1 回だけ続ける
+    /// `ENOMOTO_MIP_SUBCONT` ([`subcont`]): (サブ MIP の始めの手間の時計の値、1 本の手間の期限)。上限に着いたら 1 回だけ続ける
     pub(crate) sc_twice: Option<(f64, f64)>,
     /// [`subcont`]: 続けたか
     pub(crate) sc_went: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -8780,7 +8821,7 @@ impl SubmipCtl {
     pub(crate) fn new(z: f64) -> Self {
         SubmipCtl { sc_twice: None, sc_went: Default::default(), outer_best: std::sync::atomic::AtomicU64::new(z.to_bits()), nosol_deadline: None, abort: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), abort_at: std::sync::atomic::AtomicU64::new(u64::MAX), outer_lb: None, cap_leaves: 0, cap_node_secs: 0.0, t0: Instant::now(), found_at: std::sync::atomic::AtomicU64::new(u64::MAX), cap_t: 0.0, outer_t1: false, fj_calls: Default::default() }
     }
-    /// 試作 `ENOMOTO_MIP_SUBCONT` を付ける
+    /// `ENOMOTO_MIP_SUBCONT` を付ける
     pub(crate) fn with_sc_twice(mut self, t: Option<(f64, f64)>, went: &std::sync::Arc<std::sync::atomic::AtomicBool>) -> Self {
         self.sc_twice = t;
         self.sc_went = went.clone();
@@ -8898,13 +8939,13 @@ pub(crate) struct ResumeCmd {
     pub(crate) tag: Option<String>,
 }
 
-/// 試作 `ENOMOTO_MIP_SUBCONT` (既定は切、`1` で入、analysis/perm_subcont_20261227) が入か。1 スレッドの外側の根で root reduced cost のサブ MIP を
+/// `ENOMOTO_MIP_SUBCONT` (2026-12-27 に利用者の承認で既定で入、`0` で切、analysis/perm_subcont_20261227) が入か。1 スレッドの外側の根で root reduced cost のサブ MIP を
 /// 作るとき、次の LP face が同じ問題になる (境界が全部同じ) と分かれば、解なしの上限・ノードの上限に着いてもその場で続け、着くまでに使ったのと
 /// 同じ手間 (= LP face が解き直しに使うはずの手間) を使ったら止める。続けたら LP face は省く。10teams の q1・q2 (行と列の並べ替え) では、2 本とも
 /// 同じ 250 ノードで解なしのまま止まっていた。当てはまらない問題の道筋は既定のまま。
 /// 閉じた SUBRETRY (最初から倍の枠で解き直す)・SUBSTOP (上限を外して手間と成果で止める。コードは消した) と違い、余分な手間を足さない
 pub(crate) fn subcont() -> bool {
-    env_str!("ENOMOTO_MIP_SUBCONT").is_some_and(|v| matches!(v, "1" | "a"))
+    env_str!("ENOMOTO_MIP_SUBCONT").is_none_or(|v| v != "0" && v != "off")
 }
 
 /// サブ MIP の求解がノード上限で呼ぶ一時停止の手続き: その時点の結果 (元の問題の空間に戻したもの) を渡し、継続の合図を待つ
@@ -12421,6 +12462,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
         bound_round_on()
             && (st == LpStatus::ObjectiveBound || st == LpStatus::Optimal && self.lp.objective() + self.p.offset >= self.prune_limit())
             && lp_bound_rounded(&self.lp, self.p.offset)
+    }
+
+    /// 直前の LP の双対値からの倍々精度の下界 ([`Self::lagrange_bound_dd`]) が打ち切り値に届くか (`LAGDD` の 2)
+    fn dd_bound_prunes(&self) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        LAGDD[0].fetch_add(1, Relaxed);
+        let (lag, off) = (self.lagrange_bound_dd(&self.lp.row_duals()), self.p.offset);
+        let ok = lag.is_finite() && lag + off - 2.0 * f64::EPSILON * (lag.abs() + off.abs()) >= self.prune_limit();
+        LAGDD[1].fetch_add(ok as u64, Relaxed);
+        ok
     }
 
     /// 整数列を今の定義域の値 (`x`) に固定した葉を [`super::refine_fixed`] で解き直して、開いたままか (真: 良い解がありうるのに受け取れない・
@@ -18111,6 +18162,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         for th in [0.0, 1e-12, 1e-10, 1e-8, 1e-6] {
             let y: Vec<f64> = pi.iter().map(|v| v * (1.0 - th)).collect();
             let z = self.lagrange_bound_safe_at(&y);
+            let z = if lagdd(1) { z.max(self.lagrange_bound_dd(&y)) } else { z };
             if z > best {
                 best = z;
             }
@@ -18119,6 +18171,56 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         best
+    }
+
+    /// [`Self::lagrange_bound_safe_at`] を倍々精度で計算した値 (`LAGDD`)。どの `pi` でも正しい下界で、丸めの引きしろは `ε²` の程度。
+    /// 境界が無限で被約費用の符号が決まらない列があれば -inf
+    fn lagrange_bound_dd(&self, pi: &[f64]) -> f64 {
+        let (n, m) = (self.p.n, self.lp.num_rows());
+        if pi.len() != m {
+            return f64::NEG_INFINITY;
+        }
+        let eps2 = 8.0 * f64::EPSILON * f64::EPSILON;
+        let (mut lb, mut mag, mut terms) = (Dd::default(), 0.0f64, 2.0f64);
+        let mut d: Vec<Dd> = self.lp.costs().iter().map(|&c| Dd(c, 0.0)).collect();
+        let mut dm: Vec<(f64, f64)> = d.iter().map(|c| (c.0.abs(), 2.0)).collect();
+        for i in 0..m {
+            let (lo, up) = self.lp.row_bounds(i);
+            let v = pi[i];
+            let b = if v > 0.0 { lo } else { up };
+            if v == 0.0 || !v.is_finite() || !b.is_finite() {
+                continue;
+            }
+            lb = lb.add_prod(v, b);
+            mag += (v * b).abs();
+            terms += 1.0;
+            for &(j, a) in self.lp.row_ref(i) {
+                d[j] = d[j].add_prod(-a, v);
+                dm[j].0 += (a * v).abs();
+                dm[j].1 += 1.0;
+            }
+        }
+        for j in 0..n {
+            let e = eps2 * dm[j].0 * dm[j].1;
+            let (l, u) = self.lp.col_bounds(j);
+            // 被約費用 d の符号の側の端の値に、誤差の分を引く: 符号が確か (|d| > 2e) なら `e |端|`、そうでなければ真の値は `|d| <= 3e` なので
+            // `d x` を足しても `5 e max(|l|, |u|)` を引けば足りる
+            let (h, r) = (d[j].0, d[j].1);
+            let x = if h > 0.0 { l } else { u };
+            if h == 0.0 && r == 0.0 && e == 0.0 {
+                continue;
+            }
+            let other = if h.abs() * 0.5 > e { x.abs() } else { 5.0 * l.abs().max(u.abs()) };
+            if !x.is_finite() || !other.is_finite() {
+                return f64::NEG_INFINITY;
+            }
+            lb = lb.add_prod(h, x).add_prod(r, x).add(-e * other, 0.0);
+            mag += (h * x).abs() + e * other;
+            terms += 3.0;
+        }
+        let z = lb.add(-eps2 * terms * mag, 0.0);
+        // 倍精度へ下向きに丸める
+        (z.0 + z.1).next_down()
     }
 
     /// [`Self::lagrange_bound_safe`] の 1 つの乗数での値
@@ -21902,12 +22004,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 }
                             }
                             // 試作 `ENOMOTO_MIP_HEURBAL` ([`super::heurbal`]): 解がない間は、証明の側の手間の残りをこの 1 本の手間の期限にする
+                            let rh_bud = (rhstat_on() && !self.params.submip && self.snap.is_none()).then(|| (self.rootcap_left(), self.rootcap_each, crate::ticks::total_quiet(), super::real_thread_cpu(), Instant::now()));
                             let hb_t0 = crate::ticks::total_quiet();
                             let hb_out = super::heurbal::Outside::enter(super::heurbal::Kind::Heur, self.heurbal_left());
                             let hb = self.heurbal_left().map(crate::ticks::push_budget);
                             let tk = super::tkscan::span($name);
                             let found = $e;
                             drop(tk);
+                            // 診断 (道筋は変えない、analysis/heurbudget_20261227): 1 本の予算 (`rootcap_left`。掛けているかどうかに関わらず)・1 本の上限・手間・CPU 秒・秒
+                            if let Some((l, each, k0, c0, w0)) = rh_bud {
+                                eprintln!("RHBUD\t{}\t{l:?}\t{each:.4}\t{:.4}\t{:.4}\t{:.4}\t{}", $name, (crate::ticks::total_quiet() - k0) * 1e-9, super::real_thread_cpu() - c0, w0.elapsed().as_secs_f64(), self.heur_stop.is_some() as u8);
+                            }
                             if let Some(b) = hb {
                                 if self.params.verbose && (crate::ticks::over() || super::heurbal::outside_left() == Some(0.0)) {
                                     eprintln!("MIP: root heuristic {}: stopped at the work of the proof side (HEURBAL)", $name);
@@ -24061,7 +24168,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.dbg_submip_stop("node limit");
                 return self.finish_limit(MipStatus::NodeLimit, plunge.as_ref());
             }
-            // 試作 `ENOMOTO_MIP_SUBCONT` ([`subcont`]): 続きの手間を使い切ったら止まる
+            // `ENOMOTO_MIP_SUBCONT` ([`subcont`]): 続きの手間を使い切ったら止まる
             if self.sc_until <= crate::ticks::total() {
                 self.dbg_submip_stop("continuation");
                 return self.finish_limit(MipStatus::NodeLimit, plunge.as_ref());
@@ -24090,7 +24197,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     && (self.root_submip.is_some() || env_str!("ENOMOTO_MIP_SUBMIP_NOSOL_CAP_ROOT").is_none())
                     && !(SUBMIP_IN_THREAD.with(|f| f.get()) && env_def!("ENOMOTO_MIP_SUBMIP_NOSOL_CAP_SERIAL", "1").is_some())
                     && !self.root_submip.as_ref().is_some_and(|c| c.outer_t1)
-                    // 試作 `ENOMOTO_MIP_SUBCONT` ([`subcont`]): 初めて上限に着いたら捨てずに続け、続きの途中は手間で止める
+                    // `ENOMOTO_MIP_SUBCONT` ([`subcont`]): 初めて上限に着いたら捨てずに続け、続きの途中は手間で止める
                     && self.sc_until.is_nan()
                     && !self.subcont_go()
                 {
@@ -25485,7 +25592,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // (LP 値なしで分枝する。`ENOMOTO_MIP_LPINF_LOOSE` なら解き直しの結果をそのまま使う)。温め始動の双対単体法が 1e-8 程度だけ実行不能な (許容誤差の範囲で実行可能な) LP を
                 // 実行不能と判定し、最適解を含むノードを刈っていた (neos-4722843-widden の誤答、analysis/wrong_widden_20261117)
                 let mut lpinf_marg = false;
-                if self.bound_untrusted(st) {
+                if self.bound_untrusted(st) && lagdd(2) && self.dd_bound_prunes() {
+                    // 倍々精度の下界が打ち切り値に届く: 刈ってよい。双対証明は倍精度なので作らない
+                    lpinf_marg = true;
+                    st = LpStatus::ObjectiveBound;
+                } else if self.bound_untrusted(st) {
                     // 下界が丸めに埋もれている: LP の値を使わずに分ける
                     BOUND_ROUND[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     st = LpStatus::Error;
@@ -35670,7 +35781,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         true
     }
 
-    /// 試作 `ENOMOTO_MIP_SUBCONT` ([`subcont`]): 次の LP face が同じ問題の根のサブ MIP が、初めて上限に着いたら、LP face が使うはずだった手間
+    /// `ENOMOTO_MIP_SUBCONT` ([`subcont`]): 次の LP face が同じ問題の根のサブ MIP が、初めて上限に着いたら、LP face が使うはずだった手間
     /// (始めからここまでと同じ手間) だけその場で続ける。続けるなら真
     fn subcont_go(&mut self) -> bool {
         let Some((c, (t0, b))) = self.root_submip.as_ref().and_then(|c| c.sc_twice.map(|t| (c, t))) else { return false };
@@ -50760,6 +50871,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     "MIP: POOL_CLOSE (tid {}): rounds {} pruned {} rows {} ticks {:.3e}; pool round gains n {} mean {:.4e}",
                     self.pool_tid, c[0], c[1], c[2], c[3], self.pc_gain[1], if self.pc_gain[1] > 0.0 { self.pc_gain[0] / self.pc_gain[1] } else { f64::NAN }
                 );
+            }
+            if lagdd(2) {
+                eprintln!("MIP: LAGDD: node bounds below the rounding checked in double-double {}, accepted {}", LAGDD[0].load(std::sync::atomic::Ordering::Relaxed), LAGDD[1].load(std::sync::atomic::Ordering::Relaxed));
             }
             eprintln!(
                 "MIP: marginal LP infeasibility (all threads, cumulative): checked with a fresh LP {} no conclusion {} strong branching children unknown {} root and LP probing {} fresh LP feasible {} LCG leaves left unknown {}",
