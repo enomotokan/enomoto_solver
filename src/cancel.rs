@@ -479,6 +479,12 @@ pub fn is_cancelled() -> bool {
     if crate::mip::sumcut::lossless() && crate::mip::sumcut::pause() {
         return true;
     }
+    // `ENOMOTO_MIP_ZEROSIDE` ([`crate::mip::zeroside`]): 同じ形の番の受け渡し
+    if crate::mip::zeroside::turn_on() {
+        crate::mip::zeroside::turn();
+    } else if crate::mip::zeroside::child_on() && crate::mip::zeroside::pause() {
+        return true;
+    }
     TOKEN.with(|t| t.borrow().as_ref().is_some_and(|a| a.load(Ordering::Relaxed))) || deadline_passed() || (HALT_CANCELS.with(|h| h.get()) && halted()) || lp_cap_over() || iter_race_over() || work_race_over()
 }
 
