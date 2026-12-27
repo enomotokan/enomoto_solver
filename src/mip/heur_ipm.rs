@@ -31,15 +31,65 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // zrc × 根の LP の手間 (`ENOMOTO_T_MIP_HO4_ACFIX_WMULT` (既定 1) 倍、zrc は [`Solver::acfix_zrc`]) までにし、越えたら止める。
         // 手間の時計で数えるので道筋は壁時計によらない (壁時計の期限は安全網のまま)。働かない問題 (固定 0) の中心の時間を削るため
         let wcap = if acfix_w() { self.acfix_zrc.map(|z| tunable!("ENOMOTO_T_MIP_HO4_ACFIX_WMULT", 1.0, f64) * z * self.root_lp_ticks) } else { None };
+        // 試作 `ENOMOTO_MIP_HO4_ACFIX` の `k` (記録だけ)・`p` (既定では使わない、analysis/acfix_20261226): 内点法の反復ごとに、その時点の双対で示せる
+        // 固定 + 締めの本数 F を数える ([`crate::interior_point::boxed::with_iter_observer`]、どの反復の双対でも証明は正しい)。`k` は
+        // 道筋を変えず F の推移を記録に出すだけ。`p` は、F の最大が `ENOMOTO_T_MIP_HO4_ACFIX_PLAT` (既定 5) 反復のあいだ増えなければ止め、
+        // F の最大の反復の双対で固定する (止めた点は受け取りの許容に届かず `None` になりうるので、最大の双対を手元に持つ)
+        let acf = env_str!("ENOMOTO_MIP_HO4_ACFIX").unwrap_or_default();
+        let (obs_k, obs_p) = (acf.contains('k'), acf.contains('p'));
+        let mut traj: Vec<(usize, usize, f64)> = Vec::new();
+        let mut best: (usize, usize, Option<(f64, Vec<f64>)>) = (0, 0, None);
         let (ip, wk) = {
             let _g = crate::ticks::ipm_work_guard();
             let w0 = crate::ticks::total_with_ipm() - crate::ticks::total();
             // [`crate::ticks::ipm_over`] は (手間の合計 + 内点法の手間) を期限と比べるので、今の内点法の手間 `w0` の分を足しておく
             let _b = wcap.map(|c| crate::ticks::budget_guard(w0 + c.max(0.0)));
-            let ip = self.lp.interior_point(true, false, deadline);
+            let ip = if obs_k || obs_p {
+                let (lp, dom, p) = (&self.lp, &self.dom, self.p);
+                let plat = tunable!("ENOMOTO_T_MIP_HO4_ACFIX_PLAT", 5usize, usize);
+                let mut obs = |it: usize, y: &[f64]| -> bool {
+                    // 見張りの手間 (双対から L と d を 2 つの符号で作る行列とベクトルの積): `p` のときだけ内点法の手間に足す
+                    if obs_p {
+                        crate::ticks::ipm_add(8.0 * p.nnz as f64);
+                    }
+                    let f = lp.acdual_of(y).map_or(0, |(l, d)| acfix_count(p, dom, lp, -l, &d));
+                    let wk_now = crate::ticks::total_with_ipm() - crate::ticks::total() - w0;
+                    traj.push((it, f, wk_now));
+                    if f > best.0 {
+                        best = (f, it, lp.acdual_of(y));
+                    }
+                    obs_p && it >= best.1 + plat
+                };
+                crate::interior_point::boxed::with_iter_observer(&mut obs, || self.lp.interior_point(true, false, deadline))
+            } else {
+                self.lp.interior_point(true, false, deadline)
+            };
             (ip, (crate::ticks::total_with_ipm() - crate::ticks::total() - w0).max(0.0))
         };
         crate::ticks::add(crate::ticks::HEUR, (wk / crate::ticks::weight(crate::ticks::HEUR)) as u64);
+        if self.params.verbose && (obs_k || obs_p) {
+            let fin = ip.as_ref().and_then(|ip| ip.acdual.as_ref()).map(|(l, d)| acfix_count(p, &self.dom, &self.lp, -l, d));
+            let tr: Vec<String> = traj.iter().map(|(it, f, w)| format!("{it}:{f}:{:.3}", w * 1e-9)).collect();
+            eprintln!("MIP:   interior rounding: ENOMOTO_MIP_HO4_ACFIX=k: best F {} at it {}, final {fin:?}, iters {}; trajectory it:F:work {}", best.0, best.1, traj.len(), tr.join(" "));
+        }
+        // `p`: 終わりの双対が最大の F より少なく示す (か点がない) なら、最大の反復の双対に置き換える
+        let ip = if obs_p && best.2.is_some() {
+            let fin = ip.as_ref().and_then(|ip| ip.acdual.as_ref()).map_or(0, |(l, d)| acfix_count(p, &self.dom, &self.lp, -l, d));
+            if fin < best.0 {
+                let ac = best.2.take();
+                match ip {
+                    Some(mut ip) => {
+                        ip.acdual = ac;
+                        Some(ip)
+                    }
+                    None => Some(crate::simplex::mip_lp::InteriorPoint { x: Vec::new(), vertex: None, lag: None, acdual: ac, y: None }),
+                }
+            } else {
+                ip
+            }
+        } else {
+            ip
+        };
         if let (true, Some(c)) = (self.params.verbose, wcap) {
             eprintln!("MIP:   interior rounding: ENOMOTO_MIP_HO4_ACFIX=w: zrc {:.4}, root LP work {:.2}, cap {:.2}, IPM work {:.2} (stopped by the cap {})", self.acfix_zrc.unwrap_or(f64::NAN), self.root_lp_ticks * 1e-9, c * 1e-9, wk * 1e-9, wk >= c);
         }
@@ -639,6 +689,31 @@ pub(super) fn centralls_on() -> bool {
 pub(super) fn centralrnd(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_CENTRALRND").unwrap_or_default().to_string()).contains(c)
+}
+
+/// 試作 `ENOMOTO_MIP_HO4_ACFIX` の `k`・`p` ([`Solver::acfix_dual`]): 下界 `-g` と被約費用 `d` の証明で、大域の境界のうち固定か締めのできる
+/// 整数列の数 (本体の固定と同じ式。LP の境界が大域の境界を含まなければ 0)
+fn acfix_count<L: MipLp>(p: &crate::mip::problem::MipProblem, dom: &super::domain::Domain, lp: &L, g: f64, d: &[f64]) -> usize {
+    if !(g.is_finite() && g >= 0.0) {
+        return 0;
+    }
+    let mut c = 0usize;
+    for j in 0..p.n {
+        let (lo, up) = (dom.global_lo[j], dom.global_up[j]);
+        if !p.is_int[j] || lo >= up {
+            continue;
+        }
+        let (llo, lup) = lp.col_bounds(j);
+        if llo > lo || lup < up {
+            return 0;
+        }
+        if d[j] > 0.0 && llo.is_finite() {
+            c += (llo + (g / d[j] * (1.0 + 1e-9) + 1e-9).floor() < up) as usize;
+        } else if d[j] < 0.0 && lup.is_finite() {
+            c += (lup - (g / -d[j] * (1.0 + 1e-9) + 1e-9).floor() > lo) as usize;
+        }
+    }
+    c
 }
 
 /// 試作 `ENOMOTO_MIP_HO4_ACFIX` の `w` ([`Solver::acfix_dual`] の内点法を zrc × 根の LP の手間までにする)

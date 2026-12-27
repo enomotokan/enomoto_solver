@@ -369,6 +369,38 @@ pub fn solve_box_lp_warm(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64]
     r
 }
 
+/// [`with_iter_observer`] の見張り (寿命を消した生のポインタ。[`with_iter_observer`] の中だけで有効)
+type IterObs = *mut (dyn FnMut(usize, &[f64]) -> bool + 'static);
+
+thread_local! {
+    static ITER_OBS: std::cell::Cell<Option<IterObs>> = const { std::cell::Cell::new(None) };
+}
+
+/// 試作 `ENOMOTO_MIP_HO4_ACFIX` の `k`・`p` (src/mip/heur_ipm.rs): `body` の間、このスレッドの内点法 ([`solve_box_lp_scaled`]) が
+/// 反復ごとに `obs(反復の番号, 今の双対 y)` を呼び、真が返れば止まる。入れ子の内点法には見せない (呼んでいる間は外しておく)
+pub fn with_iter_observer<R>(obs: &mut dyn FnMut(usize, &[f64]) -> bool, body: impl FnOnce() -> R) -> R {
+    struct Reset(Option<IterObs>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            ITER_OBS.with(|o| o.set(self.0));
+        }
+    }
+    // SAFETY: ポインタは `body` の間だけ置き、`Reset` で必ず前の値に戻す (`obs` はその間ずっと生きている)
+    let ptr: IterObs = unsafe { std::mem::transmute::<*mut (dyn FnMut(usize, &[f64]) -> bool + '_), IterObs>(obs as *mut _) };
+    let _r = Reset(ITER_OBS.with(|o| o.replace(Some(ptr))));
+    body()
+}
+
+fn iter_observe(it: usize, y: &[f64]) -> bool {
+    let Some(p) = ITER_OBS.with(|o| o.take()) else {
+        return false;
+    };
+    // SAFETY: [`with_iter_observer`] の中でだけ置かれる。呼ぶ間は外しておくので、同じ見張りを 2 重に借りない
+    let stop = unsafe { (*p)(it, y) };
+    ITER_OBS.with(|o| o.set(Some(p)));
+    stop
+}
+
 thread_local! {
     /// 試験用 (課題 PDLG): [`prebuild_kkt_flops`] が先に作った KKT 系 (行列の値の先頭番地・行数・列数で同じ行列か確かめる)。
     static PREBUILT_KKT: std::cell::RefCell<Option<(usize, usize, usize, IpmKkt)>> = const { std::cell::RefCell::new(None) };
@@ -1078,6 +1110,11 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
             if debug {
                 eprintln!("IPM it={it} corrector solves inaccurate; raising regularization to rho={rho:.1e} delta={delta:.1e} and recentering");
             }
+        }
+        // 試作 `ENOMOTO_MIP_HO4_ACFIX` の `k`・`p` ([`with_iter_observer`]): 反復ごとに今の双対 `y` (行の向き・縮尺は標準形の行の定数倍) を見せ、
+        // 真が返れば止める (止めた点は受け取りの許容に届かず捨てられうるので、見張りの側が自分で良い双対を持っておく)
+        if iter_observe(it, &y) {
+            break;
         }
         // ---- 右辺 ----
         // r_x = -(c + ρ(x - ξ) + A^T y - z_l + z_u) = -(dual_res + ρ(x - ξ))
