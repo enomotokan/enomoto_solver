@@ -32,7 +32,7 @@
 //!   破らないか確かめ、破れば表示して数える。
 
 use super::conflict_pool::Lit;
-use super::domain::{cut_reason_id, ConflictSrc, ConflictStart, Domain, OBJ_REASON};
+use super::domain::{cut_reason_id, ConflictSrc, ConflictStart, Domain, FEASTOL, OBJ_REASON};
 use super::problem::MipProblem;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -1330,7 +1330,7 @@ impl Work {
             }
         }
         let dq = dd / c;
-        let dq = dq - corr - near(dq);
+        let dq = dq - corr - near(dq) - div_tol();
         let rk = dq.ceil();
         if !(rk > 0.0) || !rk.is_finite() || out.is_empty() {
             return None;
@@ -1392,13 +1392,27 @@ impl Work {
     }
 }
 
+/// 線形の解析の割り算の丸め ([`Work::div_round`]) が、右辺を切り上げる前に引く余裕 (`ENOMOTO_T_LINLEARN_DIV_TOL`、2026-12-27 から既定で
+/// [`FEASTOL`]、0 で以前の形)。整数の丸めはどこでもこの余裕を置く (伝播の `propose_upper` など) のに、ここだけ計算の丸め 1e-15 しか見ておらず、
+/// 前処理を通って 4e-13 ずれた右辺で 1.00000000000023 を 2 に切り上げ、正しい解を切る行を学んで、解のある問題を実行不能としていた
+/// (lp_fuzz_wide の種 9035919、analysis/widecoef_20261224 の 45 節)。
+/// 0 でなければ、使う行の誤差 ([`Domain::row_err`]、伝播が緩めているのと同じ量) も右辺に足す
+fn div_tol() -> f64 {
+    tunable!("ENOMOTO_T_LINLEARN_DIV_TOL", FEASTOL, f64)
+}
+
+/// 学習に使う行 `i` の右辺に足す誤差 ([`div_tol`])
+fn used_row_err(d: &Domain, i: usize) -> f64 {
+    if div_tol() > 0.0 { d.row_err(i) } else { 0.0 }
+}
+
 fn binary(p: &MipProblem, j: usize) -> bool {
     p.is_int[j] && p.col_lo[j] >= 0.0 && p.col_up[j] <= 1.0
 }
 
 /// 変更 (列 `col`、上限か `upper`、理由 `reason`) の理由の行 `Σ r x <= e` (変更を起こす向き)。遡れなければ None。
 /// 節 (同時には成り立たない文字の組、係数 +1 は下限の文字、−1 は上限の文字) は、0-1 の列だけなら Σ (文字) <= 文字の数 − 1 の線形の形にする
-fn reason_row(p: &MipProblem, look: &dyn Fn(i32) -> Option<(Vec<(usize, f64)>, f64)>, col: usize, upper: bool, reason: i32) -> Option<(Vec<(usize, f64)>, f64)> {
+fn reason_row(p: &MipProblem, d: &Domain, look: &dyn Fn(i32) -> Option<(Vec<(usize, f64)>, f64)>, col: usize, upper: bool, reason: i32) -> Option<(Vec<(usize, f64)>, f64)> {
     let (rv, e) = if reason >= 0 {
         let r = reason as usize;
         let row = p.rows.get(r)?;
@@ -1406,7 +1420,7 @@ fn reason_row(p: &MipProblem, look: &dyn Fn(i32) -> Option<(Vec<(usize, f64)>, f
         crate::ticks::lcg_count(12, row.len() as u64);
         let rp = row.iter().find(|&&(j, _)| j == col)?.1;
         let sign = if upper == (rp > 0.0) { 1.0 } else { -1.0 };
-        let e = if sign > 0.0 { p.row_up[r] } else { -p.row_lo[r] };
+        let e = if sign > 0.0 { p.row_up[r] } else { -p.row_lo[r] } + used_row_err(d, r);
         (row.iter().map(|&(j, a)| (j, sign * a)).collect::<Vec<_>>(), e)
     } else if reason == OBJ_REASON || cut_reason_id(reason).is_some() {
         let (c, rhs) = look(reason)?;
@@ -1514,13 +1528,13 @@ fn run2(
             for &(j, a) in &p.rows[i] {
                 ws.add(j, a);
             }
-            p.row_up[i]
+            p.row_up[i] + used_row_err(d, i)
         }
         ConflictStart::Src(ConflictSrc::Row(i, false)) => {
             for &(j, a) in &p.rows[i] {
                 ws.add(j, -a);
             }
-            -p.row_lo[i]
+            -p.row_lo[i] + used_row_err(d, i)
         }
         ConflictStart::Src(ConflictSrc::Col(_)) => f64::NAN,
         ConflictStart::Proof(c, r) => {
@@ -1599,7 +1613,7 @@ fn run2(
             return None;
         }
         let (col, upper, _, reason) = d.trail_entry(kstar);
-        let Some((rv, e0)) = reason_row(p, look, col, upper, reason) else {
+        let Some((rv, e0)) = reason_row(p, d, look, col, upper, reason) else {
             ws.kept.insert(kept_key(col, upper), kstar);
             s2[s2::KEPT] += 1;
             continue;
