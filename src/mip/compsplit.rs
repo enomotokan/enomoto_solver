@@ -125,10 +125,14 @@ pub(crate) fn free_components(p: &MipProblem, free: impl Fn(usize) -> bool) -> V
 struct Comp {
     cols: Vec<usize>,
     sub: MipProblem,
+    /// 桁落ちした行の誤差の表 (成分の列の番号に付け替えたもの。[`crate::presolve::rowerr::renumbered`])
+    err: ErrTab,
 }
 
+type ErrTab = Option<crate::fixhash::HashMap<u64, f64>>;
+
 /// 成分 `cols` (列の番号の昇順) を取り出した問題。`fixed_act[i]` は行 `i` の固定された列の寄与
-fn extract(p: &MipProblem, cols: &[usize], rows: &[usize], loc: &[usize], fixed_act: &[f64]) -> MipProblem {
+fn extract(p: &MipProblem, cols: &[usize], rows: &[usize], loc: &[usize], fixed_act: &[f64]) -> (MipProblem, ErrTab) {
     let pick = |v: &Vec<f64>| cols.iter().map(|&j| v[j]).collect::<Vec<f64>>();
     let sub_rows: Vec<Vec<(usize, f64)>> = rows
         .iter()
@@ -138,6 +142,14 @@ fn extract(p: &MipProblem, cols: &[usize], rows: &[usize], loc: &[usize], fixed_
             r
         })
         .collect();
+    let (mut row_lo, mut row_up): (Vec<f64>, Vec<f64>) = rows.iter().map(|&i| (p.row_lo[i] - fixed_act[i], p.row_up[i] - fixed_act[i])).unzip();
+    // 指紋は列の番号を含むので、付け替えないと成分の中では誤差の表が引けず、桁落ちした行を本物とみる
+    let err = if crate::presolve::rowerr::any() {
+        let errs: Vec<f64> = rows.iter().map(|&i| crate::presolve::rowerr::logic(&p.rows[i])).collect();
+        crate::presolve::rowerr::renumbered(&sub_rows, &errs, &mut row_lo, &mut row_up, &pick(&p.col_lo), &pick(&p.col_up))
+    } else {
+        None
+    };
     let mut q = MipProblem::from_rows(
         pick(&p.col_lo),
         pick(&p.col_up),
@@ -146,15 +158,15 @@ fn extract(p: &MipProblem, cols: &[usize], rows: &[usize], loc: &[usize], fixed_
         p.sense_sign,
         cols.iter().map(|&j| p.is_int[j]).collect(),
         sub_rows,
-        rows.iter().map(|&i| p.row_lo[i] - fixed_act[i]).collect(),
-        rows.iter().map(|&i| p.row_up[i] - fixed_act[i]).collect(),
+        row_lo,
+        row_up,
     );
     // 両方の文字の列がこの成分にある含意だけを引き継ぐ (文字 `2j` は `x_j = 1`、`2j + 1` は `x_j = 0`)
     let inside = |j: usize| j < p.n && loc[j] != usize::MAX && cols.binary_search(&j).is_ok();
     let lit = |l: u32| -> u32 { 2 * loc[(l / 2) as usize] as u32 + (l % 2) };
     // 確かめ用: 値に `x` があれば、外側の前処理の衝突・含意の上下限を成分に引き継がない (analysis/components_20261201 の課題 3)
     if val().is_some_and(|v| v.contains('x')) {
-        return q;
+        return (q, err);
     }
     q.conflict_edges = p.conflict_edges.iter().filter(|&&(a, b)| inside((a / 2) as usize) && inside((b / 2) as usize)).map(|&(a, b)| (lit(a), lit(b))).collect();
     q.implied_bounds = p
@@ -163,7 +175,7 @@ fn extract(p: &MipProblem, cols: &[usize], rows: &[usize], loc: &[usize], fixed_
         .filter(|&&(j, _, k, _, _)| inside(j as usize) && inside(k as usize))
         .map(|&(j, v, k, u, b)| (loc[j as usize] as u32, v, loc[k as usize] as u32, u, b))
         .collect();
-    q
+    (q, err)
 }
 
 /// 成分の形のハッシュ (列の並びによらない): 列・行・非零の数、列の (費用, 境界, 整数性) の多重集合、行の (境界, 係数の多重集合) の多重集合。
@@ -421,7 +433,10 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
             comp_rows[comp_of[j]].push(i);
         }
     }
-    let comps: Vec<Comp> = groups.into_iter().zip(&comp_rows).map(|(cols, rows)| Comp { sub: extract(p, &cols, rows, &loc, &fixed_act), cols }).collect();
+    let comps: Vec<Comp> = groups.into_iter().zip(&comp_rows).map(|(cols, rows)| {
+        let (sub, err) = extract(p, &cols, rows, &loc, &fixed_act);
+        Comp { sub, err, cols }
+    }).collect();
     let k = comps.len();
     let iso = iso_classes(p, &comps, &comp_of, params.verbose);
     // 定数: 元の定数 + 固定された列の費用
@@ -577,7 +592,7 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
                 let prev = LpTls { race: 1, seq: crate::simplex::mip_lp::g5seq_on() }.install();
                 // 全体の暫定解の記録で、このスレッドの値がどの成分のものかを分かるようにする
                 super::trace_inc_thread_cur(*c);
-                let (r, used) = solve_child(&comps[*c].sub, off[*c], child, Some(*b), st.clone());
+                let (r, used) = solve_child(&comps[*c], off[*c], child, Some(*b), st.clone());
                 record_comp(&r, off[*c], params.submip);
                 super::trace_inc_thread_cur(usize::MAX);
                 prev.install();
@@ -606,7 +621,7 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
                 // (根の LP・カット・暫定解を持ったまま。解き直すと根の処理を繰り返す)
                 cur(c);
                 let (r, used) = if phase == 0 {
-                    let (h, link) = spawn_resumable(&comps[c].sub, child, st);
+                    let (h, link) = spawn_resumable(&comps[c], child, st);
                     match link.wait() {
                         Some(r) => {
                             paused[c] = Some(super::solver::PausedSubmip {
@@ -639,7 +654,7 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
                     let known = |d: usize| v.iter().rev().find(|t: &&(usize, MipResult, f64, f64)| t.0 == d).map(|t| &t.1).or(res[d].as_ref());
                     off[c] = scale.offset_by(c, known);
                     super::trace_inc_comp_off(c, off[c]);
-                    solve_child(&comps[c].sub, off[c], child, tk, st)
+                    solve_child(&comps[c], off[c], child, tk, st)
                 };
                 record_comp(&r, off[c], params.submip);
                 let stop = r.status == MipStatus::Infeasible;
@@ -718,7 +733,7 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
             let lb = z - (params.rel_gap * z.abs()).max(params.abs_gap).max(1e-9 * z.abs().max(1.0));
             let old = MipResult { status: MipStatus::TimeLimit, best_bound: old.best_bound.min(lb), ..old };
             res[c] = Some(if has_time() {
-                let (r, _) = solve_child(&comps[c].sub, o, child, tk, old.x.clone());
+                let (r, _) = solve_child(&comps[c], o, child, tk, old.x.clone());
                 record_comp(&r, o, params.submip);
                 merge(Some(old), r)
             } else {
@@ -754,7 +769,7 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
                 cur(c);
                 let (left, wall_end, tk) = give(left_now(), true);
                 let child = MipParams { time_limit: left, wall_end, tl_base: left, restarts: 0, cutoff: f64::INFINITY, rel_gap: 0.0, abs_gap: allow, ..params };
-                let (r, _) = solve_child(&comps[c].sub, off[c], child, tk, old.x.clone());
+                let (r, _) = solve_child(&comps[c], off[c], child, tk, old.x.clone());
                 record_comp(&r, off[c], params.submip);
                 merge(Some(old), r)
             } else {
@@ -785,7 +800,7 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
                     let (left, wall_end, tk) = give(left_now(), true);
                     let child = MipParams { time_limit: left, wall_end, tl_base: left, restarts: 0, cutoff: f64::INFINITY, chain_id: super::origchk::child_id(params.chain_id), ..params };
                     cur(d);
-                    rd = solve_child(&comps[d].sub, 0.0, child, tk, None).0;
+                    rd = solve_child(&comps[d], 0.0, child, tk, None).0;
                 }
             }
             res[d] = Some(rd);
@@ -877,8 +892,10 @@ thread_local! {
     static COMP_CTL: std::cell::RefCell<Option<std::sync::Arc<super::solver::SubmipCtl>>> = const { std::cell::RefCell::new(None) };
 }
 
-fn solve_child(sub: &MipProblem, off: f64, child: MipParams, ticks: Option<f64>, start: Option<Vec<f64>>) -> (MipResult, f64) {
+fn solve_child(comp: &Comp, off: f64, child: MipParams, ticks: Option<f64>, start: Option<Vec<f64>>) -> (MipResult, f64) {
     let _g = ChildScope::enter();
+    let _rowerr = crate::presolve::rowerr::Carried::enter(comp.err.clone());
+    let sub = &comp.sub;
     // SUBSTOP のときは成分ごとに止め方の情報を渡し直し、成分の印を立てる (抜けるときに戻す)。前の成分の「見つけた」は持ち越さない
     struct CompFlag(Option<bool>);
     impl Drop for CompFlag {
@@ -945,8 +962,8 @@ impl LpTls {
 /// 成分を一時停止できる形で別のスレッドで解き始める (根だけの段、[`super::solver::spawn_resumable_submip`] と同じ受け渡し)。
 /// ノードの上限で一時停止すると、呼び出し側の [`super::solver::ResumeParent::wait`] にその時点の結果 (成分の空間) が届く。
 /// 打ち切りのトークン・期限・止める合図と、今のスレッド数の rayon のプールを引き継ぐ (利用者向けのログはこのスレッドからは出ない)
-fn spawn_resumable(sub: &MipProblem, child: MipParams, start: Option<Vec<f64>>) -> (std::thread::JoinHandle<MipResult>, super::solver::ResumeParent) {
-    let sub = sub.clone();
+fn spawn_resumable(comp: &Comp, child: MipParams, start: Option<Vec<f64>>) -> (std::thread::JoinHandle<MipResult>, super::solver::ResumeParent) {
+    let (sub, err) = (comp.sub.clone(), comp.err.clone());
     let token = crate::cancel::current();
     let deadline = crate::cancel::deadline();
     let ih = crate::cancel::inherit();
@@ -967,6 +984,7 @@ fn spawn_resumable(sub: &MipProblem, child: MipParams, start: Option<Vec<f64>>) 
                         ih.run(|| {
                             let _g = ChildScope::enter();
                             let _h = HardScope::enter(hard);
+                            let _rowerr = crate::presolve::rowerr::Carried::enter(err);
                             lp_tls.install();
                             if let Some(x) = start {
                                 super::RESTART_SOL.with(|s| *s.borrow_mut() = Some(x));

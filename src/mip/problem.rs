@@ -698,9 +698,9 @@ impl MipProblem {
     }
 }
 
-/// 試作 `ENOMOTO_MIP_IMPLBTOL=1` (既定は切): 暗黙の整数の判定で、伝播がちょうど緩めた分だけずれた列の境界を整数とみなす ([`integral_bound`])
+/// `ENOMOTO_MIP_IMPLBTOL` (既定で入。2026-12-27 に既定化、analysis/objub_20261226 の 9 節。`0`・`off` で前の形): 暗黙の整数の判定で、伝播がちょうど緩めた分だけずれた列の境界を整数とみなす ([`integral_bound`])
 fn implbtol() -> bool {
-    env_str!("ENOMOTO_MIP_IMPLBTOL").is_some_and(|v| v != "0" && v != "off")
+    env_str!("ENOMOTO_MIP_IMPLBTOL").is_none_or(|v| v != "0" && v != "off")
 }
 
 /// [`implbtol`] のとき、元のデータの本物の端数が、伝播の緩める幅 (かその 2 倍: 緩めた後に一致する) と偶然同じ大きさ (999.000001 など) なら、丸め 64 個分

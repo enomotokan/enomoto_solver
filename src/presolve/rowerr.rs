@@ -238,6 +238,26 @@ pub(crate) fn bound_row(pivot: &[(usize, f64)], rhs: f64, side: f64, new: &[(usi
     put(new, err, true)
 }
 
+/// 前処理の途中の行 `row` の辺から論理的な結論 (衝突の組・含意・支配) を引く所が、辺をこれだけ緩めて読む誤差 (表が空なら 0)。結論は木へそのまま渡り、
+/// 後で行を緩めても (`mip::relax_rowerr_rows`) 取り消せない: 右辺 1.6e10 から 6 に縮んだ行の誤差 1.9e-6 を許容 1e-9 で読み、
+/// `11 x + 3 (1 - z) <= 14` の右辺を 13.999998 とみて「x と 1 - z は同時に 1 にならない」とし、最適解を切っていた (scripts/lp_fuzz_wide.py の
+/// MIP の種 901383、analysis/widecoef_20261224 の 40 節)。`ENOMOTO_T_ROWERR_LOGIC=0` で以前の動き (書き換えでの引き継ぎ [`rewritten`] も)
+pub(crate) fn logic(row: &[(usize, f64)]) -> f64 {
+    if any() && tunable!("ENOMOTO_T_ROWERR_LOGIC", 1usize, usize) != 0 { get(row.iter().copied()) } else { 0.0 }
+}
+
+/// 誤差が `err` ([`logic`]) の行を `new` に書き換えたとき、誤差を引き継ぐ。返り値は [`put`] と同じ (1 列だけなら呼び手が辺を緩める)
+pub(crate) fn rewritten(new: &[(usize, f64)], err: f64) -> f64 {
+    tag(new, err)
+}
+
+/// 行 `old` から列を外した行 `new` へ誤差を引き継ぐ ([`super::colsingleton`]・[`super::slackcol`] は外した項の境界 `side` を右辺 `rhs` に移すので、その引き算の
+/// 丸めも足す。[`super::parallelcols`] は併合した列の項を外すだけ)。`old` に誤差がなければ何もしない。返り値は [`put`] と同じ
+pub(crate) fn without_col(old: &[(usize, f64)], new: &[(usize, f64)], rhs: f64, side: f64) -> f64 {
+    let err = logic(old);
+    if err > 0.0 { rewritten(new, err + f64::EPSILON * (rhs.abs() + side.abs())) } else { 0.0 }
+}
+
 /// 誤差が `err` と分かっている行 `new` を表に入れる (MIP 側の疎化 `mip::sparsify_rows_highs`)。返り値は [`put`] と同じ
 pub(crate) fn tag(new: &[(usize, f64)], err: f64) -> f64 {
     if err > 0.0 { put(new, err, true) } else { 0.0 }
