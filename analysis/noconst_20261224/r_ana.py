@@ -13,7 +13,10 @@ def show(name, ps):
     rng = random.Random(1); b = sorted(e(rng.choices(w, k=len(w))) for _ in range(4000))
     s = [sum(T[p, t][1] == 'optimal' for p in ps) for t in ('n0', 'nR')]
     print(f'{name}: {len(ps)} 組 比 {e(w):.3f} [{b[100]:.3f}, {b[3899]:.3f}] 解けた {s[0]} → {s[1]}')
-show('×1', [p for p in P if '__' not in p]); show('q1', [p for p in P if '__' in p]); show('全部', P)
+for v in ('', 'q1', 'q2', 'q3'):
+    ps = [p for p in P if (p.split('__') + [''])[1] == v]
+    if ps: show(v or '×1', ps)
+show('全部', P); show('全部 (noswot を除く)', [p for p in P if not p.startswith('noswot')])
 for p in P:
     a, b = T[p, 'n0'], T[p, 'nR']
     if a[1] == b[1] == 'optimal' and abs(a[2] - b[2]) > 1e-6 * max(1, abs(a[2])): print('値の違い', p, a[2], b[2])
