@@ -9604,12 +9604,19 @@ impl Drop for SubOuterTls {
     }
 }
 
+/// `ENOMOTO_T_MIP_CAREFUL_RST`: 前処理なしの慎重な解き直し ([`super::domain::Careful`]) の中の再スタートの扱い (その外では 0)。
+/// 0: ふだんどおり (子の求解は前処理をかける)、1: 再スタートしない、2: 子の求解も前処理をかけない
+fn careful_rst() -> usize {
+    let mode = tunable!("ENOMOTO_T_MIP_CAREFUL_RST", 1usize, usize);
+    if mode != 0 && super::domain::careful(1) { mode } else { 0 }
+}
+
 /// 再スタートの回数の上限 (`ENOMOTO_T_MIP_MAX_RESTARTS`、既定 4。[`small1`] の `r` なら `ENOMOTO_T_MIP_SMALL1_RESTARTS`)。
 /// 試作 `ENOMOTO_MIP_SUBOUTER` の外側の形のサブ MIP (`sub_outer`) は再スタートしない (呼ぶ所で `sub_outer ||` を付けている。再スタートの
 /// 持ち越し (`RESTART_SOL` など) はスレッドごとの欄で、外側の求解の途中で使うと混ざる。hsfast.md の 12 節)
 /// 残りのスタックが少なければ 0 (再スタートは入れ子の呼び出し。[`crate::solvestack`])
 fn max_restarts(p: &MipProblem) -> u32 {
-    if !crate::solvestack::room() {
+    if !crate::solvestack::room() || careful_rst() == 1 {
         return 0;
     }
     if small1(p, 'r') {
@@ -44607,6 +44614,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if super::compsplit::in_child() {
             self.resume_hook = None;
         }
+        let presolve = careful_rst() != 2;
         let solve_child = |q: &MipProblem, params: MipParams| match super::restart_drop_fixed(q, self.params.verbose) {
             Some(mut df) => {
                 if super::scceq::on() && !self.params.submip {
@@ -44617,11 +44625,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let _oc = if params.submip { super::origchk::Guard::none() } else { super::origchk::push_expand(params.chain_id, &df.base, df.keep()) };
                     let _rowerr = crate::presolve::rowerr::Carried::enter(df.rowerr.take());
                     // 試作 `ENOMOTO_MIP_FINALDROP`: 札がなければここで前処理の固定列もまとめて落ちるので、落とした数は持ち越さない
-                    super::solve_problem(&df.q, MipParams { lost_cols: 0, lost_nnz: 0, ..params }, true)
+                    super::solve_problem(&df.q, MipParams { lost_cols: 0, lost_nnz: 0, ..params }, presolve)
                 };
                 df.expand(r)
             }
-            None => super::solve_problem(q, params, true),
+            None => super::solve_problem(q, params, presolve),
         };
         // 診断 `ENOMOTO_MIP_RSTINC_DIAG` (analysis/restartinc_20261222): 再スタートの問題 (前処理の前) で今の暫定解が外れているか
         if env_str!("ENOMOTO_MIP_RSTINC_DIAG").is_some() {
