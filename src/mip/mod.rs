@@ -4884,7 +4884,9 @@ fn objub_again(p: &MipProblem, params: &MipParams, presolved: &Option<Presolved>
             return None;
         }
     }
-    if !go {
+    if go {
+        objub::worked();
+    } else {
         objub::unuse(clk);
     }
     go.then_some((q, u, x))
