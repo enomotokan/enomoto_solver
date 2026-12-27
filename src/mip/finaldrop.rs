@@ -292,7 +292,7 @@ impl Final {
         let mut r = {
             let _oc = origchk::push_expand(params.chain_id, &self.df.base, self.df.keep());
             let _rowerr = crate::presolve::rowerr::Carried::enter(self.df.rowerr.take());
-            solver::solve(&self.df.q, MipParams { cutoff: params.cutoff + err, lost_cols: params.lost_cols + (p.n - self.df.q.n), ..params })
+            solver::solve(&self.df.q, MipParams { cutoff: params.cutoff + err, lost_cols: params.lost_cols + (p.n - self.df.q.n), lost_nnz: params.lost_nnz + p.nnz.saturating_sub(self.df.q.nnz), ..params })
         };
         r.best_bound -= err;
         let r = self.df.expand(r);
