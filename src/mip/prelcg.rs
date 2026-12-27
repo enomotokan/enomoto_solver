@@ -3100,6 +3100,8 @@ pub(crate) fn lcg_probe(p0: &MipProblem, verbose: bool, tag: &str) -> LcgProbe {
     if super::prbord::on() {
         super::prbord::order(p0, &mut cols);
     }
+    // 診断 `ENOMOTO_MIP_DEBUG_PRBNBR` ([`super::prbord::order_changed`]): 前の回の後に変わった所を先に見る
+    super::prbord::order_changed(p0, &mut cols, verbose, tag);
     // `h` (HiGHS の順): `u` なら列挙の後に並べる (下の巡)
     let h_resort = super::prbord::has('h') && super::prbord::has('u');
     let mut h_memo = super::prbord::HMemo::default();
