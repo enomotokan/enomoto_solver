@@ -123,6 +123,7 @@ mod solver;
 mod solvestack;
 mod sparse;
 mod ticks;
+mod tinycoef;
 mod types;
 
 use pyo3::prelude::*;
