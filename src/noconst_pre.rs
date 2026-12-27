@@ -44,6 +44,8 @@ items! {
     WcF "wcf",          // 固定を積む伝播の手間の上限なし (`WC_FIX`)
     WcRrc "wcrrc",      // 根の被約費用の固定の手間の上限なし (`WC_RRC`)
     WcVb "wcvb",        // vbounds の固定の手間の上限なし (`WC_VB01`)
+    WcSp "wcsp",        // Shift-and-Propagate の手間の上限なし (`WC_SHIFTPROP`。上界を見る札。束に入れない。analysis/perm_vbtie_20261227)
+    WcFs "wcfs",        // locks・clique・vbounds の固定の手間の上限なし (`WC_FIXSUB`。同)
     LmR "lmr",          // Local-MIP を行き詰まりでやり直さない (`LOCALMIP_RESTART`)
     Alns "alns",        // ALNS の腕の得を、回数によらずいつも平均で持つ (`ALNS_CALLS100`)
     OpT "opt",          // OBJPROBE の乱択丸めの時間の上限なし (`OBJPROBE_RR_TIME_FRAC`)
