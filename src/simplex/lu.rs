@@ -5514,6 +5514,26 @@ impl FtLu {
         crate::ticks::add(crate::ticks::LUM, n);
     }
 
+    /// `ENOMOTO_MIP_TICKFILL` の `y` ([`crate::ticks::sparse_true`]): 疎な道が密な道と同じだけ足した手間 (`lum`・`lu`) を引き戻し、
+    /// 触った数 `real` を足す。再分解の時計 (`tick`) は変えない
+    #[inline]
+    fn tick_real(&self, lum: u64, lu: u64, real: u64) {
+        if crate::ticks::sparse_true() {
+            crate::ticks::refund(crate::ticks::LUM, lum);
+            crate::ticks::refund(crate::ticks::LU, lu);
+            crate::ticks::add(crate::ticks::LU, real);
+        }
+    }
+
+    /// `ENOMOTO_MIP_TICKFILL` の `z` ([`crate::ticks::untwice`]): 超疎の `U` 段を試さずに全走査へ回るとき、再分解の時計と同じく
+    /// 手間の時計からも先に足した m を引き戻す (引き戻さないと、全走査の m と二重になる)
+    #[inline]
+    fn untick_twice(&self) {
+        if crate::ticks::untwice() {
+            crate::ticks::refund(crate::ticks::LUM, self.base.m as u64);
+        }
+    }
+
     /// 非ゼロ `rhs_nnz` 個の FTRAN 右辺が十分密で、[`Self::solve_sparse_into`] でなく
     /// 密な [`Self::solve_into`] を使うべきか (`rhs_nnz > DENSE_FRACTION * m`)。
     pub fn should_use_dense_solve(&self, rhs_nnz: usize) -> bool {
@@ -5901,6 +5921,7 @@ impl FtLu {
             self.add_tick(self.u_seq.nnz(k) as u64);
             self.u_seq.axpy(k, -xp, x);
         }
+        self.tick_real(self.base.m as u64, 0, gp.u_list.len() as u64);
         true
     }
 
@@ -5926,6 +5947,9 @@ impl FtLu {
         let limit = (hyper_density() * m as f64) as usize;
         if tunable!("ENOMOTO_T_U_HYPER_BITQUEUE", 1u8, u8) != 0 {
             let r = self.u_solve_hyper_queue(x, gp, limit);
+            if r == UHyper::Hyper {
+                self.tick_real(self.base.m as u64, 0, gp.u_list.len() as u64);
+            }
             if dcl::on() {
                 let n = gp.u_list.len();
                 dcl::add(dcl::UAB, 1);
@@ -5996,6 +6020,7 @@ impl FtLu {
                 return UHyper::Full;
             }
         }
+        self.tick_real(self.base.m as u64, 0, u_list.len() as u64);
         UHyper::Hyper
     }
 
@@ -6989,9 +7014,12 @@ impl FtLu {
         }
         // 処理した eta の数
         let mut done = 0usize;
+        // 内積を計算した eta の非零の数 (手間 `y` 用)
+        let mut seen = 0u64;
         while let Some(k) = heap.qpop() {
             let slot = self.r_etas.key[k] as usize;
             let dot = self.r_etas.dot(k, x);
+            seen += self.r_etas.nnz(k) as u64;
             x[slot] -= dot;
             done += 1;
             if dot != 0.0 {
@@ -7002,11 +7030,13 @@ impl FtLu {
                     for k2 in k + 1..n_r {
                         let slot = self.r_etas.key[k2] as usize;
                         let dot = self.r_etas.dot(k2, x);
+                        seen += self.r_etas.nnz(k2) as u64;
                         x[slot] -= dot;
                         if dot != 0.0 {
                             r_seeds.push(slot);
                         }
                     }
+                    self.tick_real(0, self.r_nnz_total as u64, seen);
                     return;
                 }
                 let mut e = self.r_head[slot];
@@ -7020,6 +7050,7 @@ impl FtLu {
                 }
             }
         }
+        self.tick_real(0, self.r_nnz_total as u64, seen);
     }
 
     /// `R` eta 適用後の `scratch_a` を `a_tilde_out` に記録する (FT 更新用)。
@@ -7226,6 +7257,9 @@ impl FtLu {
             let (ga, gb, t) = (gp_a.as_deref().unwrap(), gp_b.as_deref_mut().unwrap(), track.as_deref_mut().unwrap());
             let mut work = 0u64;
             b_partial = self.u_solve_partial(scratch_b, scratch_a, &ga.u_list, gb, &mut t.owners_tmp, &mut work);
+            if b_partial {
+                self.tick_real(self.base.m as u64, 0, gb.u_list.len() as u64);
+            }
         }
         let b_u = if b_partial { UHyper::Hyper } else { self.try_u_hyper(scratch_b, gp_b.as_deref_mut()) };
         // 融合走査に含めるか (超疎段を試さなかったベクトルだけ)
@@ -7412,7 +7446,10 @@ impl FtLu {
                     scratch.fill(0.0);
                     return nnz;
                 }
-                UHyper::NotTried => self.tick.set(self.tick.get() - self.base.m as u64),
+                UHyper::NotTried => {
+                    self.tick.set(self.tick.get() - self.base.m as u64);
+                    self.untick_twice();
+                }
             }
         }
         self.u_solve_into(scratch);
@@ -7463,7 +7500,10 @@ impl FtLu {
                     scratch.fill(0.0);
                     return nnz;
                 }
-                UHyper::NotTried => self.tick.set(self.tick.get() - self.base.m as u64),
+                UHyper::NotTried => {
+                    self.tick.set(self.tick.get() - self.base.m as u64);
+                    self.untick_twice();
+                }
             }
         }
         track.set_full();
@@ -7488,6 +7528,7 @@ impl FtLu {
         }
         self.add_tick(tk_batch);
         self.add_tick(m);
+        self.tick_real(0, tk_batch + m + if sparse { 0 } else { m }, 0);
     }
 
     /// [`Self::add_zero_rhs_solve_ticks`] の BTRAN 版: 右辺 0 のとき
@@ -7497,6 +7538,7 @@ impl FtLu {
         let m = self.base.m as u64;
         self.add_tick(m);
         self.add_tick(m);
+        self.tick_real(0, 2 * m, 0);
     }
 
     /// [`Self::solve_sparse_into`] と同じだが、`L`/`R` 適用後・`U` 適用前の中間値を
@@ -7531,6 +7573,7 @@ impl FtLu {
             }
             // `scratch` に触れる前に中断した: 既に加えた一律 tick を戻して全走査する。
             self.tick.set(self.tick.get() - self.base.m as u64);
+            self.untick_twice();
         }
         self.u_solve_into(scratch);
         let nnz = self.permute_out(scratch, out);
@@ -7592,6 +7635,7 @@ impl FtLu {
             }
             // `scratch` に触れる前に中断した: 既に加えた一律 tick を戻して全走査する。
             self.tick.set(self.tick.get() - self.base.m as u64);
+            self.untick_twice();
         }
         self.u_solve_into(scratch);
         track.alpha.set_full();
@@ -7918,6 +7962,9 @@ impl FtLu {
                 self.add_tick(if ok { touch.len() as u64 } else { m as u64 });
             }
             if ok {
+                if !unit_tick {
+                    self.tick_real(0, m as u64, touch.len() as u64);
+                }
                 *rows_valid = true;
                 prof_btran(3, 1);
                 record(rows.len() as f64 / m.max(1) as f64);
@@ -8021,6 +8068,7 @@ impl FtLu {
             }
         }
         self.add_tick(tk);
+        self.tick_real(0, if unit_tick { 0 } else { m as u64 }, touch.len() as u64);
         true
     }
 
