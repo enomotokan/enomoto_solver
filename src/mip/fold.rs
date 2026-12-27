@@ -179,11 +179,11 @@ pub fn try_fold_with(p: &MipProblem, verbose: bool, fl: &str) -> Option<MipFold>
                 // 組ごとに、打ち消しのあと残る行列 S の列 (組の和の行はまだ足さない) と打ち消しの有無。V_R の行が残る組は None
                 let group_s = |mem: &[u32]| -> Option<(bool, Vec<Vec<(usize, f64)>>)> {
                     // 行ごとの組の列の係数 (λ をかけて)
-                    let mut by_row: crate::fixhash::HashMap<usize, Vec<f64>> = crate::fixhash::HashMap::default();
+                    let mut by_row: crate::fixhash::U64Map<Vec<f64>> = crate::fixhash::U64Map::default();
                     for (k, &w) in mem.iter().enumerate() {
                         let lam = f1.col_sign[w as usize];
                         for &(i, a) in &p.cols[w as usize] {
-                            let e = by_row.entry(i).or_insert_with(|| vec![0.0; mem.len()]);
+                            let e = by_row.entry(i as u64).or_insert_with(|| vec![0.0; mem.len()]);
                             e[k] = a * lam;
                         }
                     }
@@ -192,6 +192,7 @@ pub fn try_fold_with(p: &MipProblem, verbose: bool, fl: &str) -> Option<MipFold>
                     let mut rows_sorted: Vec<_> = by_row.into_iter().collect();
                     rows_sorted.sort_by_key(|r| r.0);
                     for (i, vals) in rows_sorted {
+                        let i = i as usize;
                         let a0 = vals[0];
                         if a0 != 0.0 && vals.iter().all(|&v| (v - a0).abs() <= 1e-12 * a0.abs()) {
                             cancel = true;
@@ -322,14 +323,14 @@ pub fn try_fold_with(p: &MipProblem, verbose: bool, fl: &str) -> Option<MipFold>
                             }
                         }
                         trial.extend(s_cols.iter().cloned());
-                        let mut remap: crate::fixhash::HashMap<usize, usize> = crate::fixhash::HashMap::default();
+                        let mut remap: crate::fixhash::U64Map<usize> = crate::fixhash::U64Map::default();
                         let local: Vec<Vec<(usize, f64)>> = trial
                             .iter()
                             .map(|c| {
                                 c.iter()
                                     .map(|&(i, a)| {
                                         let k = remap.len();
-                                        (*remap.entry(i).or_insert(k), a)
+                                        (*remap.entry(i as u64).or_insert(k), a)
                                     })
                                     .collect()
                             })
