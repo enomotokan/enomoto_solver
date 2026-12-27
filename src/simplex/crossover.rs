@@ -2920,6 +2920,7 @@ fn fix_and_resolve(std: &StdForm, ps: &[PStat], x: &[f64], x0: &[f64], y0: &[f64
         lb: keep.iter().map(|&j| std.lb[j]).collect(),
         ub: keep.iter().map(|&j| std.ub[j]).collect(),
         b_tol: Vec::new(),
+        tags: None,
     };
     let xr: Vec<f64> = keep.iter().map(|&j| x0[j]).collect();
     crate::phase_timing::record("xo_fix_cols", nfix as f64);
@@ -3192,6 +3193,7 @@ fn repair_vertex(
         lb: std.lb.clone(),
         ub: std.ub.clone(),
         b_tol: std.b_tol.clone(),
+        tags: std.tags.clone(),
     };
     set_cleanup_hint(nb_status, 1);
     use super::slope_intercept_dual::{ext_control, set_ext_control, ExtControl};

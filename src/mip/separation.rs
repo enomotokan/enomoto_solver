@@ -1841,7 +1841,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 木のノードの分離の影: 分離し直した候補を、長さの上限 ([`Self::node_cut_maxlen`]) と既定の選びに通して比べる
     fn dcc_node(&mut self, st: DccSt, x: &[f64], cands: &[Candidate], max_rows: usize) {
         use super::dyncount_cuts as d;
-        let maxlen = 50usize.max(self.p.n / 40);
+        let maxlen = 50usize.max(self.p.n_full() / 40);
         let any = |lo: usize, hi: usize| cands.iter().any(|c| c.coefs.len() > lo && c.coefs.len() <= hi);
         if !cands.is_empty() {
             let at = |a: usize, b: usize| a.max(self.p.n / b);
@@ -8559,7 +8559,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if env_def!("ENOMOTO_MIP_NODE_CUT_MAXLEN", "1").is_none() {
             return;
         }
-        let maxlen = super::dyncount_cuts::val(super::dyncount_cuts::MAXLEN_MIN, tunable!("ENOMOTO_T_MIP_NODE_CUT_MAXLEN_MIN", 50usize, usize)).max(self.p.n / super::dyncount_cuts::val(super::dyncount_cuts::MAXLEN_DIV, tunable!("ENOMOTO_T_MIP_NODE_CUT_MAXLEN_DIV", 40usize, usize)).max(1));
+        let maxlen = super::dyncount_cuts::val(super::dyncount_cuts::MAXLEN_MIN, tunable!("ENOMOTO_T_MIP_NODE_CUT_MAXLEN_MIN", 50usize, usize)).max(self.p.n_full() / super::dyncount_cuts::val(super::dyncount_cuts::MAXLEN_DIV, tunable!("ENOMOTO_T_MIP_NODE_CUT_MAXLEN_DIV", 40usize, usize)).max(1));
         cands.retain(|c| c.coefs.len() <= maxlen);
     }
 
@@ -10827,7 +10827,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // `ENOMOTO_MIP_CUT_AGG` の `f` は、列が行の `ENOMOTO_T_MIP_CUT_AGG_F_MAX_COLS_PER_ROW` 倍 (既定 100) を超える問題では使わない:
         // nw04 (36 行・87482 列) は面の頂点のカットで根を 4 ラウンドで閉じ (8 秒)、止めると 8 ラウンドで 16776 止まり (22 秒)。
         // h80x6320d・drayage-100-23・10teams は止めると速くなる (analysis/cand9bisect_20261024.md)
-        let agg_face_off = self.cut_agg_has('f') && (self.p.n as f64) <= tunable!("ENOMOTO_T_MIP_CUT_AGG_F_MAX_COLS_PER_ROW", 100.0, f64) * self.p.m.max(1) as f64;
+        let agg_face_off = self.cut_agg_has('f') && (self.p.n_full() as f64) <= tunable!("ENOMOTO_T_MIP_CUT_AGG_F_MAX_COLS_PER_ROW", 100.0, f64) * self.p.m.max(1) as f64;
         if agg_face_off {
             return (self.separate(x, light), Vec::new());
         }
@@ -12235,7 +12235,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else if tab_root_off {
             0
         } else {
-            tunable!("ENOMOTO_T_MIP_TAB_ROWS_BASE", 200usize, usize) + (tunable!("ENOMOTO_T_MIP_TAB_ROWS_FRAC", 0.1, f64) * (mr.min(nint)) as f64) as usize
+            tunable!("ENOMOTO_T_MIP_TAB_ROWS_BASE", 200usize, usize) + (tunable!("ENOMOTO_T_MIP_TAB_ROWS_FRAC", 0.1, f64) * (mr.min(nint + self.p.lost_int)) as f64) as usize
         };
         // 試作 `ENOMOTO_MIP_SEPALLOC` の `a`: 飛ばすラウンドは 0 行、倍率は行の数の上限に掛ける
         let limit = if !alloc_run(sepprof::SRC_TAB) { 0 } else { alloc_scale(sepprof::SRC_TAB, limit) };
@@ -12887,8 +12887,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // HiGHS の fill の予算: 集約で増えた非零の 10 倍が 10000 + 列数 を超える行は使わない
                 // (`ENOMOTO_T_MIP_TAB_FILL_MULT` 倍に緩める。0 なら予算なし。30n20b8 では HiGHS と同じ予算だと全ての行が外れ、
                 // 根の下界が 151 -> 88.5 に下がった: HiGHS は mod-k など他の分離で下界を得るが、こちらは tableau 行に頼っている)
+                let n_full = self.p.n_full();
                 let fill_mult = if tab_nofill { 0.0 } else { tunable!("ENOMOTO_T_MIP_TAB_FILL_MULT", 1.0, f64) };
-                if tab_rules && fill_mult > 0.0 && 10.0 * base.len().saturating_sub(w_nnz) as f64 > fill_mult * (10_000 + n) as f64 {
+                if tab_rules && fill_mult > 0.0 && 10.0 * base.len().saturating_sub(w_nnz) as f64 > fill_mult * (10_000 + n_full) as f64 {
                     n_fill_skip += 1;
                     continue;
                 }
