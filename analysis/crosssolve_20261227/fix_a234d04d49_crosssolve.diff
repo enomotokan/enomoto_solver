@@ -1,0 +1,297 @@
+diff --git a/src/interior_point/kkt.rs b/src/interior_point/kkt.rs
+index 3b935c1b78..f8a2095158 100644
+--- a/src/interior_point/kkt.rs
++++ b/src/interior_point/kkt.rs
+@@ -2078,7 +2078,7 @@ impl IpmKkt {
+         let mut prev = f64::INFINITY;
+         let mut last_rel = 0.0f64;
+         let mut steps = 0usize;
+-        let refine = tunable!("ENOMOTO_T_IPM_REFINE_STEPS", refine, usize);
++        let refine = tunable_first!("ENOMOTO_T_IPM_REFINE_STEPS", refine, usize);
+         for _ in 0..refine {
+             // kx = K rhs
+             let t0 = ipm_prof_on().then(std::time::Instant::now);
+diff --git a/src/lib.rs b/src/lib.rs
+index 12261c3301..3d08680c1d 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -25,9 +25,35 @@
+ /// 再ビルドなしで閾値の A/B 比較をするためのもの。既定値は調整済みの値。
+ macro_rules! tunable {
+     ($name:literal, $default:expr, $t:ty) => {{
+-        // 呼び出し箇所ごとの値のキャッシュ
+-        static V: std::sync::OnceLock<$t> = std::sync::OnceLock::new();
+-        *V.get_or_init(|| std::env::var($name).ok().and_then(|s| s.parse::<$t>().ok()).unwrap_or($default))
++        // 呼び出し箇所ごとの、環境変数の値のキャッシュ。既定の値は覚えない: 引数や問題の大きさで決まる既定 (`tries`・`m / 50` など) を覚えると、
++        // プロセスで最初に解いた問題の値が次の問題に残る (analysis/crosssolve_20261227)
++        static V: std::sync::OnceLock<Option<$t>> = std::sync::OnceLock::new();
++        match *V.get_or_init(|| std::env::var($name).ok().and_then(|s| s.parse::<$t>().ok())) {
++            Some(v) => v,
++            None => $default,
++        }
++    }};
++}
++
++/// 一番外の求解の通し番号 ([`mip::solve_mip`] の始めに進める)。[`tunable_first!`] が前の求解の値を捨てるのに使う
++pub(crate) static SOLVE_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++
++/// [`tunable!`] と同じだが、既定が引数や問題の大きさで決まる所に使う: 環境変数がなければ、**この求解で最初に来た既定**を、この求解の終わりまで使う。
++/// `tunable!` が最初の既定をプロセスの終わりまで覚えていたときの、単独の求解の道筋をそのまま残し、次の求解へは持ち越さない
++/// (analysis/crosssolve_20261227)。何度も通る内側のループには置かないこと (錠を取る)
++macro_rules! tunable_first {
++    ($name:literal, $default:expr, $t:ty) => {{
++        static FIRST: std::sync::Mutex<Option<(u64, $t)>> = std::sync::Mutex::new(None);
++        let epoch = $crate::SOLVE_EPOCH.load(std::sync::atomic::Ordering::Relaxed);
++        let mut g = FIRST.lock().unwrap_or_else(|e| e.into_inner());
++        match *g {
++            Some((e, v)) if e == epoch => v,
++            _ => {
++                let v: $t = tunable!($name, $default, $t);
++                *g = Some((epoch, v));
++                v
++            }
++        }
+     }};
+ }
+ 
+@@ -260,3 +286,13 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
+     m.add_function(wrap_pyfunction!(build_cpu_level, m)?)?;
+     Ok(())
+ }
++
++#[cfg(test)]
++mod tunable_tests {
++    /// 引数で決まる既定を、最初の呼び出しの値のまま覚えない (続けて解いたとき、前の問題の値が残っていた)
++    #[test]
++    fn tunable_does_not_remember_a_runtime_default() {
++        let f = |d: usize| tunable!("ENOMOTO_T_TEST_RUNTIME_DEFAULT", d, usize);
++        assert_eq!((f(3), f(1), f(2)), (3, 1, 2));
++    }
++}
+diff --git a/src/mip/heuristics.rs b/src/mip/heuristics.rs
+index 4982236040..1291d5b230 100644
+--- a/src/mip/heuristics.rs
++++ b/src/mip/heuristics.rs
+@@ -519,7 +519,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             let fb = (x[b] - x[b].round()).abs();
+             fa.total_cmp(&fb)
+         });
+-        let tries = tunable!("ENOMOTO_T_MIP_RR_TRIES", tries, usize);
++        let tries = tunable_first!("ENOMOTO_T_MIP_RR_TRIES", tries, usize);
+         for t in 0..tries {
+             let t0 = std::time::Instant::now();
+             let mut target = x.to_vec();
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index 5037bfbad7..6d524fb168 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -1099,6 +1099,8 @@ pub fn solve_mip(
+     opts: LpOptions,
+     settings: MipSettings,
+ ) -> SolveResult {
++    // 前の求解で決まった既定を捨てる ([`tunable_first!`])。ここは一番外の求解だけが通る (サブ MIP は `solve_problem` から入る)
++    crate::SOLVE_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+     // 診断 `ENOMOTO_MIP_LPACCT`: 呼んだスレッド (主のスレッド) と全体の LP の回数・反復・秒
+     let acct = crate::simplex::mip_lp::lpacct_on();
+     if acct {
+@@ -1219,6 +1221,7 @@ fn solve_mip_inner(
+             // 前の求解の合同式・目的の格子を捨てる (引く側も前提を照らすので、残っていても誤答にはならない。道筋を求解の順によらなくするため)
+             hnf::clear();
+             HNF_PENDING.with(|f| f.set(false));
++            solver::reset_carryover();
+         }
+         // `ENOMOTO_MIP_MEMCAP` の段階 3 で止めたかの印を戻す (返す状態を `memory_limit` にするかに使う)
+         solver::MEMCAP_STOPPED.store(false, std::sync::atomic::Ordering::Relaxed);
+@@ -5731,7 +5734,7 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
+     // 既定の 2 本以上の形 (FJ 3 本 + Local-MIP 1 本、1 本ごとに `cap`) は、FJ と Local-MIP の手間の数えのずれ (Local-MIP の見当が
+     // 問題により実時間の 0〜19 倍) で、1 本のときと探索の配分が変わる (fhnw-binpack4-4: 1 本は 6.5 秒、4 本の FJ は 33 秒回る)
+     let mix = threads > 1 && env_str!("ENOMOTO_MIP_FEAS_EARLY_MIX").is_some_and(|v| v != "0");
+-    let n_fj = if threads == 1 { 1 } else if mix { threads } else { threads - tunable!("ENOMOTO_T_MIP_FEAS_EARLY_LMIP_THREADS", (threads / 4).max(1), usize).min(threads) };
++    let n_fj = if threads == 1 { 1 } else if mix { threads } else { threads - tunable_first!("ENOMOTO_T_MIP_FEAS_EARLY_LMIP_THREADS", (threads / 4).max(1), usize).min(threads) };
+     let stop = AtomicBool::new(false);
+     let (fj_tries, lm_steps) = (AtomicU64::new(0), AtomicU64::new(0));
+     // 見つけた解と、見つけた方 (1 = FJ、2 = Local-MIP) と時刻
+diff --git a/src/mip/separation.rs b/src/mip/separation.rs
+index 800f15c11b..ee0f1e1cf4 100644
+--- a/src/mip/separation.rs
++++ b/src/mip/separation.rs
+@@ -4140,7 +4140,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                     cands.push(Candidate { coefs: c.to_vec(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
+                 }
+             }
+-            if ((self.params.restarts > 0 && env_str!("ENOMOTO_MIP_RESTART_CUTS_TO_POOL").is_some()) || ((env_str!("ENOMOTO_MIP_CUTSEL_HIGHS_POOL").is_some() || self.pool_part('P')) && !self.cutsel_guard_fc())) && round < tunable!("ENOMOTO_T_MIP_ROOT_POOL_ROUNDS", if self.pool_part('P') { 1000usize } else { 5 }, usize) && env_str!("ENOMOTO_MIP_NO_ROOT_POOL").is_none() {
++            if ((self.params.restarts > 0 && env_str!("ENOMOTO_MIP_RESTART_CUTS_TO_POOL").is_some()) || ((env_str!("ENOMOTO_MIP_CUTSEL_HIGHS_POOL").is_some() || self.pool_part('P')) && !self.cutsel_guard_fc())) && round < tunable_first!("ENOMOTO_T_MIP_ROOT_POOL_ROUNDS", if self.pool_part('P') { 1000usize } else { 5 }, usize) && env_str!("ENOMOTO_MIP_NO_ROOT_POOL").is_none() {
+                 for (eff, k) in self.pool_violated(&x) {
+                     let (c, r, _) = &self.cut_pool[k];
+                     cands.push(Candidate { coefs: c.to_vec(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
+@@ -4166,7 +4166,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                     round > 0 && round % every == 0
+                 };
+                 if due {
+-                    let lim = tunable!("ENOMOTO_T_MIP_OPTFACE_SHARE_MAX", if share_gated { 5usize } else { 20 }, usize);
++                    let lim = tunable_first!("ENOMOTO_T_MIP_OPTFACE_SHARE_MAX", if share_gated { 5usize } else { 20 }, usize);
+                     let mut got: Vec<(f64, Vec<(usize, f64)>, f64)> = Vec::new();
+                     {
+                         let v = sh.cuts.lock().unwrap();
+@@ -4289,7 +4289,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 }
+             }
+             // 効き目の大きい順に、平行なものを除いて選ぶ
+-            let max_cuts = if self.rch_part('N') { tunable!("ENOMOTO_T_MIP_ROOT_CUT_HIGHS_MAX_CUTS", if self.pool_part('N') { 1000usize } else { 500 }, usize) } else { tunable!("ENOMOTO_T_MIP_ROOT_MAX_CUTS", 50usize, usize) }.min(p.m.max(50));
++            let max_cuts = if self.rch_part('N') { tunable_first!("ENOMOTO_T_MIP_ROOT_CUT_HIGHS_MAX_CUTS", if self.pool_part('N') { 1000usize } else { 500 }, usize) } else { tunable!("ENOMOTO_T_MIP_ROOT_MAX_CUTS", 50usize, usize) }.min(p.m.max(50));
+             let max_cuts = if adapt_max_cuts > 0 { adapt_max_cuts } else { max_cuts };
+             let max_cuts = max_cuts.min(lp_cap_cuts);
+             let (forced, cands): (Vec<Candidate>, Vec<Candidate>) = cands.into_iter().partition(|c| c.forced);
+@@ -5013,7 +5013,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                             let rate = secs_first / it_first.max(1) as f64;
+                             let chunked = mode.contains('c') && root_rate > 0.0;
+                             let cold_secs = tunable!("ENOMOTO_T_MIP_CUT0_RETRY_COLD", 1.0, f64) * self.root_lp_secs;
+-                            let chunk = if chunked { tunable!("ENOMOTO_T_MIP_CUT0_RETRY_CHUNK", (lim2 / 40).max(500), u64) } else { lim2 };
++                            let chunk = if chunked { tunable_first!("ENOMOTO_T_MIP_CUT0_RETRY_CHUNK", (lim2 / 40).max(500), u64) } else { lim2 };
+                             if mode.contains('w') && !chunked {
+                                 let w = (lim2 / 4).max(50) as usize;
+                                 let frac = tunable!("ENOMOTO_T_MIP_CUT0_RETRY_FRAC", 1e-3, f64);
+@@ -5980,7 +5980,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             // 効いていないカットを外す (論理変数が基底にあり、行が緩んでいるもの)。`ENOMOTO_T_MIP_CUT_REMOVE_EVERY` ラウンドごと
+             // `ENOMOTO_T_MIP_ROOT_CUT_AGE` > 0: HiGHS と同じく、効いていないラウンドが続いたカットだけを外す
+             // (HiGHS の mip_lp_age_limit = 10)
+-            let root_age = if self.cutsel_guard_fc() { 0 } else { tunable!("ENOMOTO_T_MIP_ROOT_CUT_AGE", if self.pool_part('G') { 10u32 } else { 0 }, u32) };
++            let root_age = if self.cutsel_guard_fc() { 0 } else { tunable_first!("ENOMOTO_T_MIP_ROOT_CUT_AGE", if self.pool_part('G') { 10u32 } else { 0 }, u32) };
+             let t_rm0 = std::time::Instant::now();
+             let rows_before = self.lp.num_rows();
+             if root_age > 0 {
+@@ -8687,7 +8687,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+     /// 入れ替えの上限は `ENOMOTO_T_MIP_OPTFACE_PIVOTS` (1000、安全網。`q` は局所最大で止まる)
+     fn cutvert_move(&mut self, round: usize) {
+         let Some(mode) = cutvert_mode() else { return };
+-        let cap = tunable!("ENOMOTO_T_MIP_MPSEP_MOVE_SECS", (0.25 * self.root_lp_secs).clamp(0.01, 0.1), f64);
++        let cap = tunable_first!("ENOMOTO_T_MIP_MPSEP_MOVE_SECS", (0.25 * self.root_lp_secs).clamp(0.01, 0.1), f64);
+         let k = tunable!("ENOMOTO_T_MIP_OPTFACE_PIVOTS", 1000usize, usize);
+         let nf0 = self.fractional(&self.lp.col_values()).len();
+         let (alt, _) = self.optface_alt_ext(&format!("CUTVERT round {round}"), mode, round as u64 + 1, cap, k, self.params.verbose);
+@@ -8753,7 +8753,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         let mut nmoved = 0usize;
+         if f.contains('o') {
+             let nv = tunable!("ENOMOTO_T_MIP_MPSEP_NV", 1usize, usize);
+-            let cap = tunable!("ENOMOTO_T_MIP_MPSEP_MOVE_SECS", (0.25 * self.root_lp_secs).clamp(0.01, 0.1), f64);
++            let cap = tunable_first!("ENOMOTO_T_MIP_MPSEP_MOVE_SECS", (0.25 * self.root_lp_secs).clamp(0.01, 0.1), f64);
+             let piv = tunable!("ENOMOTO_T_MIP_MPSEP_PIVOTS", 1000usize, usize);
+             // 試作 `ENOMOTO_MIP_TIMEDEP` の `m`: 入れ替えの数で止める (時間は安全網)。今の時間の上限 (0.25 x 根の LP の秒) では、1 回の移動は
+             // 10teams 20〜28、neos-960392 11〜17、neos-827175 14〜15、neos-3083819-nubu 13〜22 入れ替えで、根の LP の反復には比例しない
+@@ -8802,7 +8802,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             if center.is_none() && !*center_tried {
+                 *center_tried = true;
+                 let tl = if self.params.frac_tl().is_finite() { 0.03 * self.params.frac_tl() } else { 10.0 };
+-                let secs = tunable!("ENOMOTO_T_MIP_MPSEP_IPM_SECS", (3.0 * self.root_lp_secs).clamp(0.2, tl.max(0.2)), f64);
++                let secs = tunable_first!("ENOMOTO_T_MIP_MPSEP_IPM_SECS", (3.0 * self.root_lp_secs).clamp(0.2, tl.max(0.2)), f64);
+                 let t1 = std::time::Instant::now();
+                 let dl = std::time::Instant::now() + std::time::Duration::from_secs_f64(secs);
+                 let dl = self.deadline.map_or(dl, |g| g.min(dl));
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index e3cfadc76a..9b02584390 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -5448,6 +5448,19 @@ pub(super) fn tc_on(c: char) -> bool {
+     env_def!("ENOMOTO_MIP_TC", "bs").is_some_and(|v| v.contains(c))
+ }
+ 
++/// 一番外の求解の始め: 前の求解で測った秒・回数のうち、道筋を決めるのに使うものを 0 に戻す (analysis/crosssolve_20261227)。
++/// [`ROOTCAP_PROBE_SECS`] は既定の道筋で使い、LP による固定をしない問題では前の問題の秒が残っていた。[`super::WARM_POLISH`] は、期限を過ぎた後の研磨の LP の上限 (平均の秒) に使う
++pub(super) fn reset_carryover() {
++    ROOTCAP_PROBE_SECS.store(0, std::sync::atomic::Ordering::Relaxed);
++    SUBCAP_PROBE_SECS.store(0, std::sync::atomic::Ordering::Relaxed);
++    HO4_ROOT_LP_SECS.store(0, std::sync::atomic::Ordering::Relaxed);
++    TRNOFIX_PASSED.store(0, std::sync::atomic::Ordering::Relaxed);
++    *TRNOFIX_PREV.lock().unwrap_or_else(|e| e.into_inner()) = None;
++    for a in &super::WARM_POLISH {
++        a.store(0, std::sync::atomic::Ordering::Relaxed);
++    }
++}
++
+ /// `ENOMOTO_MIP_TRNOFIX=1` (試作 SMALLFIX の D1、既定では使わない): 新たな固定のない木の中の再スタートを止める ([`Solver::tree_restart_guard_ok`] の `z`)。
+ /// `ENOMOTO_T_MIP_TRNOFIX_ALLOW` で通した固定の少ない木の中の再スタートの数 (過程全体、試作)
+ static TRNOFIX_PASSED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+@@ -11129,7 +11142,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         let snap = self.make_snapshot(&Portfolio::new(), &mut None, false);
+         let remaining = self.secs_left();
+         // 分離のスレッド数は既定の写しと同じ式 (解探索のスレッドはまだ起こしていないので数えない)
+-        let mut threads = tunable!("ENOMOTO_T_MIP_BG_CUTS_THREADS", (self.params.threads - 1).max(1), usize);
++        let mut threads = tunable_first!("ENOMOTO_T_MIP_BG_CUTS_THREADS", (self.params.threads - 1).max(1), usize);
+         if thread_budget_on() {
+             let used = 1 + submip_par_limit() + (fj_poor_bg_rens() && self.fj_poor()) as usize;
+             threads = self.params.threads.saturating_sub(used).max(1);
+@@ -18925,7 +18938,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 let job = std::sync::Arc::new(CutJob::new(mode == "heavy", determ, self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z), self.lp.objective() + self.p.offset));
+                 let snap = self.make_snapshot(&Portfolio::new(), &mut None, false);
+                 let remaining = self.secs_left();
+-                let mut threads = tunable!("ENOMOTO_T_MIP_BG_CUTS_THREADS", (self.params.threads - 1).max(1), usize);
++                let mut threads = tunable_first!("ENOMOTO_T_MIP_BG_CUTS_THREADS", (self.params.threads - 1).max(1), usize);
+                 // 暫定解が質の悪い FJ の解だけなら (`ENOMOTO_MIP_NO_FJ_POOR_BG_RENS` で使わない)、背景のカットの分離のスレッドを 1 本減らし、
+                 // 空いた分で暫定解なし用のダイビング式 RENS のサブ MIP を別スレッドで解く ([`fj_poor_bg_rens`])
+                 if find_spawned && threads > 1 {
+@@ -41616,7 +41629,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         if q.n != x0.len() {
+             return;
+         }
+-        let k = tunable!("ENOMOTO_T_MIP_LMBOOST_THREADS", mip_threads().saturating_sub(2) as f64, f64).max(1.0) as usize;
++        let k = tunable_first!("ENOMOTO_T_MIP_LMBOOST_THREADS", mip_threads().saturating_sub(2) as f64, f64).max(1.0) as usize;
+         let stop = std::sync::Arc::new(AtomicBool::new(false));
+         let best: std::sync::Arc<std::sync::Mutex<(f64, Vec<f64>)>> = std::sync::Arc::new(std::sync::Mutex::new((q.objective(&x0), x0.clone())));
+         let mailbox = self.lmip_mailbox.clone().unwrap_or_default();
+diff --git a/src/mip/treefix.rs b/src/mip/treefix.rs
+index 16b1fbf975..e8daa12d73 100644
+--- a/src/mip/treefix.rs
++++ b/src/mip/treefix.rs
+@@ -175,7 +175,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                         }
+                         if on('u') && !self.time_up() {
+                             let tl = if self.params.time_limit.is_finite() { self.params.time_limit } else { 300.0 };
+-                            let tmax = tunable!("ENOMOTO_T_MIP_TREEFIX_PROBE_SECS", 0.02 * tl, f64);
++                            let tmax = tunable_first!("ENOMOTO_T_MIP_TREEFIX_PROBE_SECS", 0.02 * tl, f64);
+                             let max_gap = tunable!("ENOMOTO_T_MIP_TREEFIX_PROBE_MAX_GAP", 0.01, f64);
+                             let itlim = (tunable!("ENOMOTO_T_MIP_TREEFIX_PROBE_ITERMULT", 0.5, f64) * root_its as f64).max(100.0) as u64;
+                             probe = self.lp_probe_cutoff(tmax, max_gap, itlim, "TREEFIX u");
+diff --git a/src/presolve.rs b/src/presolve.rs
+index cf063b6c36..f0c500d594 100644
+--- a/src/presolve.rs
++++ b/src/presolve.rs
+@@ -1427,7 +1427,7 @@ pub fn run_extended(
+         // 構造 (A の行数, G の多変数行数, 固定列数, ログ長) が前ラウンドと同じなら、上下限の値の変化を無視して
+         // 打ち切る (不動点モードでは既定で有効 `ROUND_STRUCT_STOP_FIXPOINT`、従来モードでは `ROUND_STRUCT_STOP`)。
+         let struct_stop_default = if fixpoint_mode { ROUND_STRUCT_STOP_FIXPOINT } else { ROUND_STRUCT_STOP };
+-        let struct_stop = if tunable!("ENOMOTO_T_ROUND_STRUCT_STOP", struct_stop_default, usize) != 0 {
++        let struct_stop = if tunable_first!("ENOMOTO_T_ROUND_STRUCT_STOP", struct_stop_default, usize) != 0 {
+             let g_multi = if g_split {
+                 cur_real_rows.len()
+             } else {
+diff --git a/src/simplex/crossover.rs b/src/simplex/crossover.rs
+index 58c63ee524..740174f425 100644
+--- a/src/simplex/crossover.rs
++++ b/src/simplex/crossover.rs
+@@ -2417,7 +2417,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
+     // ピボットの照合を入れる前は、押し出しの途中で基底が特異になって諦めていた)。
+     if ipm_unconverged && !xo.vertex_only && tunable!("ENOMOTO_T_XO_UNCONVERGED_GIVEUP", 1u8, u8) != 0 {
+         let np = vertex_primal_infeasible_count(std, &basis_pos, &nb_status, &lu);
+-        if np > tunable!("ENOMOTO_T_XO_REPAIR_MAX", (m / 50).max(20), usize) {
++        if np > tunable_first!("ENOMOTO_T_XO_REPAIR_MAX", (m / 50).max(20), usize) {
+             crate::phase_timing::record("xo_unconverged_giveup", np as f64);
+             XO_GAVE_UP.with(|g| g.set(true));
+             if debug {
+@@ -3148,7 +3148,7 @@ fn repair_vertex(
+             np += 1;
+         }
+     }
+-    let max_np = tunable!("ENOMOTO_T_XO_REPAIR_MAX", (m / 50).max(20), usize);
++    let max_np = tunable_first!("ENOMOTO_T_XO_REPAIR_MAX", (m / 50).max(20), usize);
+     if debug {
+         eprintln!("CROSSOVER repair: start primal_infeas={np} (max {max_np})");
+     }
+@@ -4025,7 +4025,7 @@ fn megiddo_dual_push(
+     let fast = env_str!("ENOMOTO_XO_DUAL_PUSH_FAST").is_some_and(|v| v != "0");
+     if fast {
+         use rayon::prelude::*;
+-        let block = tunable!("ENOMOTO_T_XO_DUAL_PUSH_BLOCK", 2 * rayon::current_num_threads(), usize).max(1);
++        let block = tunable_first!("ENOMOTO_T_XO_DUAL_PUSH_BLOCK", 2 * rayon::current_num_threads(), usize).max(1);
+         let use_sparse = m >= sparse_lu::sparse_path_min_m();
+         // 先読みの枠ごとの作業領域 (一度だけ作って使い回す)
+         struct DualWs {
