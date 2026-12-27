@@ -48,3 +48,9 @@
 
 どちらも 15 本・計 10200 問で誤答 0。ただし `ra` が先に回したのは 1T の 3 問 (fuzz_fixed_charge 1・fuzz_genlazy 2) だけで、4T は 0 問 (判定だけは 1T 12 回)。
 小さい問題では働かないので、fuzz は `ra` の道筋の確かめとしては弱い。`ra` が働いたときの答えの確かめは、主に 2・3 節の実際の問題 (先に回した組で両方解けたものの答えが全部一致) による。
+
+## 5. コードを消した後の確かめ (`cmp_removed.py`、`res_cmp_removed.jsonl`)
+
+`errens*`・`ERRENS_FAIL` と呼び出しだけを消した。再スタートの手間の見積もり `rr2_restart_cost` は ROOTRESTART2・SUBSTOP も使うので残した。
+消す直前の版と比べて、P58 の 1T で解けた 47 問 + irp・neos-4413714-turia の 49 問 (1T 種 1、400 秒) で状態・ノード数・目的値・下界が全部一致。
+analysis/losers_20261225/errens/default.patch はもう当たらない (記録として残す)。
