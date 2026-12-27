@@ -201,7 +201,7 @@ impl MipParams {
     /// 割合で決める量 (時間の上限の x 倍) の基準。`ENOMOTO_MIP_TIMEDEP` の `b` (既定、analysis/timedep_20261114.md・det1t_20261120) なら外側の求解では
     /// 元の時間上限 `tl_base` (前処理・再スタートに使った壁時計の秒で変わらない)、それ以外は `time_limit` (残り時間)。期限は `time_limit` のまま
     pub fn frac_tl(&self) -> f64 {
-        if self.tl_base.is_finite() && ((!self.submip && super::timedep('b')) || (self.submip && substop())) {
+        if self.tl_base.is_finite() && !self.submip && super::timedep('b') {
             self.tl_base
         } else {
             self.time_limit
@@ -1061,9 +1061,6 @@ thread_local! {
     /// 次に始めるサブ MIP が根のサブ MIP なら、その成果連動の打ち切りの情報 ([`SubmipCtl`]、`ENOMOTO_MIP_SUBMIP_OUTCOME_STOP`)。
     /// サブ MIP の最初の求解が取り出す (入れ子のサブ MIP には渡らない)
     pub(crate) static ROOT_SUBMIP_CTL: std::cell::RefCell<Option<std::sync::Arc<SubmipCtl>>> = const { std::cell::RefCell::new(None) };
-    /// 試作 `ENOMOTO_MIP_SUBSTOP`: このスレッドで次に解くのが、成分に分けた根のサブ MIP の 1 成分か ([`super::compsplit`] の `solve_child` が立てる)。
-    /// 成分の目的値は外側の全体の上限と比べられないので、成分の中では「外側より良い解を見つけた」を記さない ([`Solver::substop_comp`])
-    pub(crate) static SUBSTOP_COMP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// `ENOMOTO_MIP_RENS_RESUME` (試作): このスレッドで次に解くサブ MIP を、ノード上限で一時停止できるものにする合図 ([`ResumeChild`])。
     /// サブ MIP のスレッドの [`super::solve_problem`] が取り出し、後処理を付けた一時停止の手続き ([`RESUME_HOOK`]) にする
     pub(crate) static RESUME_LINK: std::cell::RefCell<Option<ResumeChild>> = const { std::cell::RefCell::new(None) };
@@ -1901,15 +1898,6 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) early_restart: bool,
     /// 試作 `ENOMOTO_MIP_OBJUB` の `c`: 根の途中の判定が通った (次の [`Self::maybe_restart`] で必ず再スタートする)
     pub(super) objub_due: bool,
-    /// 試作 `ENOMOTO_MIP_SUBSTOP` の `f` ([`substop_f`]): 解のないうちの木の重みの見本 (最初の見本の (手間, 重み)、前の見本の手間)。NaN ならまだ
-    substop_phi: std::cell::Cell<(f64, f64, f64)>,
-    /// 試作 `ENOMOTO_MIP_SUBSTOP`: 成分に分けた根のサブ MIP の 1 成分を解いているか ([`SUBSTOP_COMP`])。立っていれば
-    /// `substop_found` を記さず、解のないうちの予算 (サブ MIP の始めから成分を通して数える) だけで止める
-    substop_comp: bool,
-    /// [`substop_c`]: 外側の暫定解が最後に良くなってから、外側の根の主のスレッドのサブ MIP が使った手間の通算 (thread ticks)
-    pub(super) substop_spent: f64,
-    /// [`substop_n`]: 外したノードの上限 (次に作るサブ MIP の止め方の情報に渡す)
-    pub(super) substop_nl: std::cell::Cell<u64>,
     /// 試作 `ENOMOTO_MIP_ERWAIT` ([`erwait`]) と診断 `ENOMOTO_MIP_ERWAIT_DIAG` ([`erwait_diag`]): 早めの再スタートを決めた時刻
     pub(super) er_at: Option<Instant>,
     /// `ENOMOTO_MIP_LOSE6_3_CUTRESTART` (試作): 根のカットのループを再スタートの判定で抜けた
@@ -2033,6 +2021,12 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) rens_spawn_node_limit: u64,
     /// `ENOMOTO_MIP_RENS_RESUME` ([`rens_resume_on`]): ノード上限で一時停止している直近の根の RENS のサブ MIP (呼び出し側)
     pub(super) rens_paused: Option<PausedSubmip>,
+    /// 試作 `ENOMOTO_MIP_SUBCONT` ([`subcont`]): 次に作るサブ MIP は LP face も同じ問題になるか
+    pub(super) sc_twice: bool,
+    /// [`subcont`]: 続けた root reduced cost のサブ MIP の境界 (同じ境界の LP face は省く)
+    pub(super) sc_done: Option<(Vec<f64>, Vec<f64>)>,
+    /// [`subcont`]: この求解 (サブ MIP) が続きの途中なら、止める手間の時計の値 ([`crate::ticks::total`])。NaN なら続きではない (サブ MIP の側)
+    sc_until: f64,
     /// `ENOMOTO_MIP_RENS_RESUME`: この求解 (サブ MIP) がノード上限で呼ぶ一時停止の手続き ([`RESUME_HOOK`]、サブ MIP の側)
     resume_hook: Option<ResumeHook>,
     /// RENS・RINS の固定を目標の固定率で止めるのを一時的に強制する ([`Self::fix_cap_on`]。`ENOMOTO_MIP_SUBA_RATE` の `n` の RENS の間だけ真)。
@@ -2382,6 +2376,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     hy_gsig0: (usize, usize, f64),
     /// 試作 `ENOMOTO_MIP_LCGGAP` の `d`・`m`: 根の LP の双対退化の度合い d ([`Self::dual_degeneracy`]、根の LP の直後に測る。再スタートの後は測り直す)
     hy_degen: Option<f64>,
+    /// 試作 `ENOMOTO_MIP_HO4_ACFIX` の `w` ([`Self::acfix_dual`]): 根の LP の直後の (基底列 + 被約費用 0 の非基底列) / 行数 ([`Self::dual_degeneracy`] の 2 つ目)
+    pub(super) acfix_zrc: Option<f64>,
     /// 試作 `LCGGAP` の指標: これまでに解いた LP (根とノード) の双対退化の度合いの和と数 (単純な平均が木の途中も含む d)
     hy_deg_sum: f64,
     hy_deg_cnt: u64,
@@ -2741,7 +2737,7 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 試作 `ENOMOTO_MIP_SYM_SST=x` の SST の段 ([`super::SYM_SST_CHAIN`]、[`super::symmetry::sst_canonicalize`])。空なら写さない
     sst_chain: Rc<Vec<super::symmetry::SstLevel>>,
     /// orbital fixing の生成元 ([`super::sym_of`]、[`super::SYM_OF_GENS`])。空なら使わない。
-    of_gens: Rc<super::symmetry::OrbitalGens>,
+    of_gens: std::sync::Arc<super::symmetry::OrbitalGens>,
     /// orbital fixing の軌道の控え (除いた生成元, 軌道)。同じ生成元を除くノードが続く (潜る) 間は作り直さない。
     of_cache: (Vec<u32>, Rc<Vec<Vec<usize>>>),
     /// このノードの orbital fixing で使った軌道 (`ENOMOTO_MIP_SB_OF` で強分岐の下の子に使う)。ノードの始めに `None` に戻す
@@ -3029,6 +3025,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     objub_hit: bool,
     objub_nobump: bool,
     objub_st: [u64; 8],
+    /// 試作 [`cutobs`]: [LP で打ち切り値に届いた子, 入れた観測, 入れた上がり幅の和, 入れる前の単位あたりの平均との比の対数の和, 比を取れた数, 比が 10 を超えた数]
+    cutobs_st: [f64; 6],
     /// 同じ試作: `pc.infeasible_leaves` に数えた葉のうち、`hy_obj_used` (広い) / `hy_obj_fail` (狭い) が立っていた葉の数
     hy_inf_obj_loose: u64,
     hy_inf_obj_strict: u64,
@@ -3226,7 +3224,7 @@ pub(crate) struct TreeSnapshot {
     orig: Option<std::sync::Arc<MipProblem>>,
     lex_gens: Vec<Vec<usize>>,
     sst_chain: Vec<super::symmetry::SstLevel>,
-    of_gens: Vec<Vec<usize>>,
+    of_gens: std::sync::Arc<super::symmetry::OrbitalGens>,
     /// 試作 `ENOMOTO_MIP_SYMREFL` の反転を含む生成元
     refl_gens: Vec<super::symdyn::SignedGen>,
     /// 写しを作ったときの LP の基底 (`ENOMOTO_MIP_TREE_ROOT_BASIS`、試作。列と、元の行 + `rows` の行)
@@ -6486,6 +6484,18 @@ pub(super) fn with_rise_resolve<R>(f: impl FnOnce() -> R) -> R {
     r
 }
 
+/// `ENOMOTO_MIP_CUTFAIL_CHECK` (既定で入、`=0`・`off` で前の形。analysis/infeas_20261224 の 16 節): 根のカットの LP が解けず、カットを外して解き直した LP も
+/// 最適にならないとき、根の LP と同じ確かめと安全網 ([`Solver::root_lp_recheck`]) を通す。最適ならカットなしで続け、実行不能と確かめられれば
+/// (解も打ち切り値もないときだけ) そう終える。前の形は確かめずに `NotSolved` で終える
+pub(super) fn cutfail_check() -> bool {
+    env_def!("ENOMOTO_MIP_CUTFAIL_CHECK", "1").is_some()
+}
+
+/// [`cutfail_check`] の試験用の値 `t`: カットの LP の失敗を装い、確かめの道を必ず通す (fuzz 用)
+pub(super) fn cutfail_test() -> bool {
+    env_def!("ENOMOTO_MIP_CUTFAIL_CHECK", "1").is_some_and(|v| v.contains('t'))
+}
+
 /// `ENOMOTO_MIP_CUTINF` (既定で入、`=0`・`off` で前の形。analysis/infeas_20261224): 根のカットの LP が実行不能になったとき、確かめて根を閉じるか
 pub(super) fn cutinf_on() -> bool {
     env_def!("ENOMOTO_MIP_CUTINF", "1").is_some()
@@ -7102,6 +7112,13 @@ fn scipgate(c: char) -> bool {
 /// 診断 `ENOMOTO_MIP_SB_PROP_TWIN` (analysis/c2c1t_20261126 の 4 節): 伝播の境界つきで解いた強分枝の子を、境界なしでも解き直して伸びを並べて出す
 pub(crate) fn sb_prop_twin() -> bool {
     env_str!("ENOMOTO_MIP_SB_PROP_TWIN").is_some_and(|v| v != "0")
+}
+
+/// 試作 `ENOMOTO_MIP_CUTOBS=1` (既定は切、利用者の案、analysis/objub_20261226): ノードの最初の LP が打ち切り値に届いて止まった子の上がり幅を、
+/// 打ち切り値 − 親の LP の値として擬似費用の観測に入れる (今は打ち切りの回数だけで、よく効いた側が擬似費用の平均から抜ける)。
+/// 回数はそのまま数える。外側の求解だけ。強分枝の子には入れない
+pub(crate) fn cutobs() -> bool {
+    env_str!("ENOMOTO_MIP_CUTOBS").is_some_and(|v| v != "0")
 }
 
 pub(crate) fn sb_prop_pskip() -> bool {
@@ -8585,59 +8602,6 @@ pub(crate) fn rstloose(c: char) -> bool {
     rr2_letters(env_def!("ENOMOTO_MIP_RSTLOOSE", "pci"), c)
 }
 
-/// 試作 `ENOMOTO_MIP_SUBSTOP` (既定は切、analysis/losers_20261225/substop): 外側の根のサブ MIP を、決め打ちの時間の上限 (残り時間の 7%・6 秒) でなく、
-/// サブ MIP の中の手間と成果で止める ([`Solver::substop_up`])。時間の上限は残り時間にする ([`Solver::submip_time_limit`])。
-/// supportcase7 4T では SUBFIX の RENS のサブ MIP が 6 秒の手間の上限で根のカットの途中 (0 ノード) で止まり、続く並列の RENS は 123 秒回った
-pub(crate) fn substop() -> bool {
-    env_str!("ENOMOTO_MIP_SUBSTOP").is_some_and(|v| v != "0" && v != "off")
-}
-
-/// [`substop`] の文字 `f` (HEAD5 12-26 の (a)): 解のないうちのサブ MIP を、木の重みの減りから片づかない見込みなら早くやめる ([`Solver::substop_phi_hopeless`])
-pub(crate) fn substop_f() -> bool {
-    substop() && env_str!("ENOMOTO_MIP_SUBSTOP").is_some_and(|v| v.contains('f'))
-}
-
-/// [`substop`] の文字 `c` (SWEEP-CUTS 12-26): 解のないうちの予算 (外側の根のやり直し 1 回分) を、サブ MIP 1 本ごとでなく、外側の暫定解が
-/// 最後に良くなってからの外側の根の (主のスレッドで解く) サブ MIP の手間の通算で数える ([`Solver::substop_spent`])。通算が予算に届いたら、
-/// 外側の暫定解が良くなるまで根の次のサブ MIP を始めない。外側の暫定解を良くしたサブ MIP の手間 (見つけた後の続きも) は通算に残らない
-/// (良くなった所で 0 に戻す)。k1mushroom 1T では root reduced cost と LP face が 86.7 秒ずつ回り、どちらも外側より良い解がなかった
-pub(crate) fn substop_c() -> bool {
-    substop() && env_str!("ENOMOTO_MIP_SUBSTOP").is_some_and(|v| v.contains('c'))
-}
-
-/// [`substop`] の文字 `m` (FMjE 12-26): 解のないうちの予算に、既定の根のサブ MIP の時間の上限 (残り時間の 7%・最大 6 秒) を下限として置く
-/// ([`Solver::substop_budget`])。外側の根のやり直しが軽い問題で、既定なら解けていたサブ MIP を既定より先に止めない。
-/// 10teams 1T では予算が 1.09 秒しかなく、`f` が根の被約費用のサブ MIP を 68 ノードで止めた (既定は 221 ノード・1.06 秒で最適解 924)。2.89 秒 → 132.5 秒
-/// [`substop`] の文字 `n` (FMjE 12-26 の (c)): `f` の見込みなしの判定 ([`Solver::substop_phi_hopeless`]) は、サブ MIP のノード数が作ったときの
-/// ノードの上限 (既定 500。SUBSTOP では上限を外すので [`SubmipCtl::substop_nodes`] に控える) に届くまで使わない (解のないうちの予算の止めは残す)。
-/// P58 1T 種 1 の `1f` の止め 50 回のうち 38 回が 500 ノード未満 (10teams は 68・68・203)、tree1 の 6 問の 24 回は全部 583 ノード以上
-pub(crate) fn substop_n() -> bool {
-    substop() && env_str!("ENOMOTO_MIP_SUBSTOP").is_some_and(|v| v.contains('n'))
-}
-
-/// [`substop`] の文字 `t` (HEAD5 12-26): 外側の根の SUBSTOP のサブ MIP の、時間の割合で決まる量 (根のカットの上限など) の基準 (`tl_base`、
-/// [`MipParams::frac_tl`]) を、外側の根のやり直しの手間でなく、既定ならこのサブ MIP を止めていた枠 (1 スレッドでは `TICKS` の `u` の手間の期限、
-/// 残りの 7% と 6 秒の小さい方。[`Solver::substop_default_frame`]) にする。
-/// (最初の形は `submip_time_limit` の値を使ったが、`SUBMIP_HIGHS` の `t` で根のサブ MIP の時間の上限は残り時間なので、何も変えていなかった)
-/// swath1 1T では基準が大きくなってサブ MIP の根のカットが長くなり (sep 369M → 523M)、0 ノードのまま解のないうちの予算で止まった
-/// (既定は 86 ノード・13.2 手間秒で 408)。v1 で基準を残り時間にしたときの supportcase7 4T の害 (根のカットが 76 手間秒) も、既定の枠なら起きない
-/// [`substop`] の文字 `g` (HEAD5 12-26): 外側の上限より良い解を見つけた後の続きを、外側の木の手間の見込みまでにする ([`Solver::substop_up`])。
-/// 見込みは外側の根のカットのループの速さ (ROOTRESTART2 の root rate と同じ、[`Solver::rr2_rate`]) で、ギャップをこのサブ MIP の一番良い解と
-/// 外側の根の下界の差として閉じる手間。最初に見つけてからの手間が、見込みと「最初に見つけるまでの手間 (根の LP の手間より小さければそれ)」の
-/// 小さい方を超えたら止める (見込みがないときは後者だけ)。改善が続いても止まる。supportcase7 1T では根の SUBFIX の RENS が 63〜70 秒回り
-/// (中で最適解を見つけて最適性まで示した)、既定は同じ解を木で約 25 秒で見つけていた。この形の見込みは 8.1 秒
-pub(crate) fn substop_g() -> bool {
-    substop() && env_str!("ENOMOTO_MIP_SUBSTOP").is_some_and(|v| v.contains('g'))
-}
-
-pub(crate) fn substop_t() -> bool {
-    substop() && env_str!("ENOMOTO_MIP_SUBSTOP").is_some_and(|v| v.contains('t'))
-}
-
-pub(crate) fn substop_m() -> bool {
-    substop() && env_str!("ENOMOTO_MIP_SUBSTOP").is_some_and(|v| v.contains('m'))
-}
-
 /// 再スタートに要る固定の割合 (場面によらず同じ)。初回だけの値だった `RESTART_FIRST_FAC` に、2 回目以降の `RESTART_FAC` 0.025・早めの
 /// `EARLY_RESTART_FRAC` 0.025・木の中の `TREE_RESTART_FRAC` 0.05・`TREE_RESTART_INC2_FRAC` 0.1 もそろえた (もとは RSTLOOSE の `t`。
 /// 2026-12-24 に前の形を消した。analysis/removeA_20261224)
@@ -8739,23 +8703,12 @@ pub(crate) struct SubmipCtl {
     pub(crate) cap_t: f64,
     /// 試作 `ENOMOTO_MIP_HEUR1T` の `n` ([`heur1t`]): 外側が 1 スレッドで、このサブ MIP を主のスレッドで解く
     pub(crate) outer_t1: bool,
+    /// 試作 `ENOMOTO_MIP_SUBCONT` ([`subcont`]): (サブ MIP の始めの手間の時計の値、1 本の手間の期限)。上限に着いたら 1 回だけ続ける
+    pub(crate) sc_twice: Option<(f64, f64)>,
+    /// [`subcont`]: 続けたか
+    pub(crate) sc_went: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// 試作 `ENOMOTO_MIP_HEUR1T` の `g`・`h`: 外側の求解を通した、サブ MIP の中の FJ の回数 (同じ問題を解き直すサブ MIP が同じ種を繰り返さないように)
     pub(crate) fj_calls: std::sync::Arc<std::sync::atomic::AtomicU64>,
-    /// 試作 `ENOMOTO_MIP_SUBSTOP` ([`substop`]): 解のないうちに使ってよい手間 (手間の単位、0 なら使わない)。外側の根をやり直す手間
-    /// ([`Solver::rr2_restart_cost`]) と同じ量
-    pub(crate) substop_nosol: f64,
-    /// [`substop`]: サブ MIP のスレッドの手間で数えた、始め・外側の上限より良い解を最後に見つけた時 (f64 のビット、NaN ならまだ)
-    pub(crate) substop_t0: std::sync::atomic::AtomicU64,
-    pub(crate) substop_found: std::sync::atomic::AtomicU64,
-    /// [`substop_n`]: このサブ MIP を作ったときのノードの上限 (SUBSTOP では上限を外すので、ここに控える)。0 なら使わない
-    pub(crate) substop_nodes: u64,
-    /// [`substop_g`]: 外側の根の木の手間の見込みの係数 (下界をギャップ 1 だけ伸ばす手間の秒、外側の根のカットのループの速さ) と、外側の根の下界。
-    /// NaN なら見込みなし
-    pub(crate) substop_rate: f64,
-    pub(crate) substop_lb: f64,
-    /// [`substop_g`]: 外側の上限より良い解を最初に見つけた手間と、見つけた中で一番良い目的値 (f64 のビット。NaN ならまだ)
-    pub(crate) substop_first: std::sync::atomic::AtomicU64,
-    pub(crate) substop_bestz: std::sync::atomic::AtomicU64,
 }
 
 /// `ENOMOTO_MIP_TREE3_JOINCAP` (試作、既定では使わない。analysis/tree_close3_20261104.md): 外側の根で並列のサブ MIP の終わりを全部待つ
@@ -8821,24 +8774,12 @@ pub(crate) fn erwait_diag() -> bool {
 
 impl SubmipCtl {
     pub(crate) fn new(z: f64) -> Self {
-        SubmipCtl { outer_best: std::sync::atomic::AtomicU64::new(z.to_bits()), nosol_deadline: None, abort: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), abort_at: std::sync::atomic::AtomicU64::new(u64::MAX), outer_lb: None, cap_leaves: 0, cap_node_secs: 0.0, t0: Instant::now(), found_at: std::sync::atomic::AtomicU64::new(u64::MAX), cap_t: 0.0, outer_t1: false, fj_calls: Default::default(), substop_nosol: 0.0, substop_t0: std::sync::atomic::AtomicU64::new(f64::NAN.to_bits()), substop_found: std::sync::atomic::AtomicU64::new(f64::NAN.to_bits()), substop_nodes: 0, substop_rate: f64::NAN, substop_lb: f64::NAN, substop_first: std::sync::atomic::AtomicU64::new(f64::NAN.to_bits()), substop_bestz: std::sync::atomic::AtomicU64::new(f64::NAN.to_bits()) }
+        SubmipCtl { sc_twice: None, sc_went: Default::default(), outer_best: std::sync::atomic::AtomicU64::new(z.to_bits()), nosol_deadline: None, abort: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), abort_at: std::sync::atomic::AtomicU64::new(u64::MAX), outer_lb: None, cap_leaves: 0, cap_node_secs: 0.0, t0: Instant::now(), found_at: std::sync::atomic::AtomicU64::new(u64::MAX), cap_t: 0.0, outer_t1: false, fj_calls: Default::default() }
     }
-    /// 試作 `ENOMOTO_MIP_SUBSTOP` の止め方を付ける (`nosol` は解のないうちに使ってよい手間、手間の単位)
-    /// [`substop_n`]: 作ったときのノードの上限を控える
-    /// [`substop_g`]: 外側の根の木の手間の見込みの係数と下界を渡す ([`Solver::rr2_rate`])
-    pub(crate) fn with_substop_rate(mut self, (rate, lb): (f64, f64)) -> Self {
-        self.substop_rate = rate;
-        self.substop_lb = lb;
-        self
-    }
-    pub(crate) fn with_substop_nodes(mut self, n: u64) -> Self {
-        self.substop_nodes = n;
-        self
-    }
-    pub(crate) fn with_substop(mut self, nosol: f64) -> Self {
-        if substop() && nosol.is_finite() && nosol > 0.0 {
-            self.substop_nosol = nosol;
-        }
+    /// 試作 `ENOMOTO_MIP_SUBCONT` を付ける
+    pub(crate) fn with_sc_twice(mut self, t: Option<(f64, f64)>, went: &std::sync::Arc<std::sync::atomic::AtomicBool>) -> Self {
+        self.sc_twice = t;
+        self.sc_went = went.clone();
         self
     }
     /// [`subcap`] の `n`・`w` の上限を付ける (`root_lp_secs` は外側の根の LP の秒)
@@ -8951,6 +8892,15 @@ pub(crate) struct ResumeCmd {
     pub(crate) iters: u64,
     /// 診断用 (`ENOMOTO_MIP_SUBMIP_VERBOSE`): 継続の間のこのスレッドの道筋 ([`super::heuristics::SUBMIP_TAG`])
     pub(crate) tag: Option<String>,
+}
+
+/// 試作 `ENOMOTO_MIP_SUBCONT` (既定は切、`1` で入、analysis/perm_subcont_20261227) が入か。1 スレッドの外側の根で root reduced cost のサブ MIP を
+/// 作るとき、次の LP face が同じ問題になる (境界が全部同じ) と分かれば、解なしの上限・ノードの上限に着いてもその場で続け、着くまでに使ったのと
+/// 同じ手間 (= LP face が解き直しに使うはずの手間) を使ったら止める。続けたら LP face は省く。10teams の q1・q2 (行と列の並べ替え) では、2 本とも
+/// 同じ 250 ノードで解なしのまま止まっていた。当てはまらない問題の道筋は既定のまま。
+/// 閉じた SUBRETRY (最初から倍の枠で解き直す)・SUBSTOP (上限を外して手間と成果で止める。コードは消した) と違い、余分な手間を足さない
+pub(crate) fn subcont() -> bool {
+    env_str!("ENOMOTO_MIP_SUBCONT").is_some_and(|v| matches!(v, "1" | "a"))
 }
 
 /// サブ MIP の求解がノード上限で呼ぶ一時停止の手続き: その時点の結果 (元の問題の空間に戻したもの) を渡し、継続の合図を待つ
@@ -10312,6 +10262,9 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
     lp.set_lost(params.lost_cols, params.lost_nnz);
     // 試作 `ENOMOTO_MIP_OBJUB` ([`super::objub`]): 目的の列の境界に入れた解の値を LP から外す
     let objub_hide = if params.submip || !super::objub::on() { None } else { super::objub::lp_hide(p, params.cutoff) };
+    // 打ち切り値で外せないときは、LP に入れた境界 (始めの伝播の後) のまま据える。問題の境界に戻すと LP が緩み、際どく実行不能な問題 (dell) で
+    // 根の LP の判定が割れる
+    let objub_hide = objub_hide.map(|(j, up, v)| (j, up, if v.is_infinite() && params.cutoff.is_infinite() { if up { dom.up[j] } else { dom.lo[j] } } else { v }));
     if let Some(h) = objub_hide {
         lp.hide_bound(h);
         if params.verbose {
@@ -10543,6 +10496,12 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         confcut_node_added: false,
         tls: Default::default(),
     };
+    // orbital fixing の生成元 (木のスレッドは写しのものを共有する)
+    let of_gens = match &snap {
+        Some(sn) => sn.of_gens.clone(),
+        None if params.submip && !super::subb::sub_tables() => std::sync::Arc::new(super::symmetry::OrbitalGens::new(&[])),
+        None => std::sync::Arc::new(super::symmetry::OrbitalGens::new(super::SYM_OF_GENS.with(|t| t.borrow().clone()).as_deref().map_or(&[][..], |g| &g[..]))),
+    };
     let mut s: Solver<L> = Solver {
         sep,
         smat,
@@ -10724,10 +10683,6 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         tubr_lift_stats: [0; 2],
         early_restart: false,
         objub_due: false,
-        substop_phi: std::cell::Cell::new((f64::NAN, f64::NAN, f64::NAN)),
-        substop_comp: params.submip && SUBSTOP_COMP.with(|c| c.get()),
-        substop_spent: 0.0,
-        substop_nl: std::cell::Cell::new(0),
         er_at: None,
         l63_cut_left: false,
         rr2_m_left: false,
@@ -10795,6 +10750,9 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         submip_full_nodes: false,
         rens_spawn_node_limit: 0,
         rens_paused: None,
+        sc_twice: false,
+        sc_done: None,
+        sc_until: f64::NAN,
         // 成分分解 (`ENOMOTO_MIP_COMPSPLIT` の `r`) の成分の求解も、根だけの段で一時停止させる ([`super::compsplit`])
         resume_hook: if (params.submip || super::compsplit::in_child()) && snap.is_none() && pool.is_none() { RESUME_HOOK.with(|s| s.borrow_mut().take()) } else { None },
         force_fix_cap: false,
@@ -10965,6 +10923,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         hy_lcg_flip: false,
         hy_gsig0: (0, 0, 0.0),
         hy_degen: None,
+        acfix_zrc: None,
         hy_deg_sum: 0.0,
         hy_deg_cnt: 0,
         lcgb: None,
@@ -11165,11 +11124,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
             None if params.submip && !super::subb::sub_tables() => Rc::new(Vec::new()),
             None => super::SYM_SST_CHAIN.with(|t| t.borrow().clone()).unwrap_or_default(),
         },
-        of_gens: Rc::new(super::symmetry::OrbitalGens::new(match &snap {
-            Some(sn) => sn.of_gens.clone(),
-            None if params.submip && !super::subb::sub_tables() => Vec::new(),
-            None => super::SYM_OF_GENS.with(|t| t.borrow().as_ref().map(|g| (**g).clone())).unwrap_or_default(),
-        })),
+        of_gens: of_gens.clone(),
         of_cache: (vec![u32::MAX], Rc::new(Vec::new())),
         of_node_orbits: None,
         of_stab_memo: crate::fixhash::HashMap::default(),
@@ -11183,7 +11138,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         } else {
             let (plain, refl) = match &snap {
                 Some(sn) => (sn.of_gens.clone(), sn.refl_gens.clone()),
-                None => (super::SYM_OF_GENS.with(|t| t.borrow().as_ref().map(|g| (**g).clone())).unwrap_or_default(), super::symdyn::refl_gens()),
+                None => (of_gens.clone(), super::symdyn::refl_gens()),
             };
             super::symdyn::DynSym::new(p, &plain, &refl).map(Rc::new)
         },
@@ -11345,6 +11300,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         objub_hit: false,
         objub_nobump: false,
         objub_st: [0; 8],
+        cutobs_st: [0.0; 6],
         hy_inf_obj_loose: 0,
         hy_inf_obj_strict: 0,
         hy_inf_local: 0,
@@ -12183,7 +12139,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 // orbital fixing・LexRed の生成元 (`ENOMOTO_MIP_DEBUG_TRACE` のとき) でも閉じる
                 if env_str!("ENOMOTO_MIP_DEBUG_TRACE").is_some() {
-                    for g in self.of_gens.gens.iter() {
+                    for g in (0..self.of_gens.len()).map(|k| self.of_gens.dense(k)) {
                         if g.len() != imgs[k].len() {
                             continue;
                         }
@@ -12270,6 +12226,53 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 直前の LP (`self.lp`) の実行不能の証明が際どいか ([`lp_farkas_marginal`])。
     fn lp_infeasible_marginal(&self) -> bool {
         lp_farkas_marginal(&self.lp, self.p.n)
+    }
+
+    /// 根の LP の状態 `root_st` を確かめ、結論がなければ安全網を順に試す。根の LP と、カットを外した後の LP
+    /// (`ENOMOTO_MIP_CUTFAIL_CHECK`、[`cutfail_check`]) が使う。`what` は表示の名
+    pub(super) fn root_lp_recheck(&mut self, mut root_st: LpStatus, what: &str) -> LpStatus {
+        // 根の LP が際どく実行不能 ([`lp_farkas_marginal`]) なら信用しない: 全論理変数基底から解き直し、それでも際どければ結論なし
+        // として下の安全網 (尺度を調整した二段解法・内点法) に回す (analysis/wrong_widden_20261117)
+        if self.lpinf_untrusted(root_st) && !self.time_up() {
+            lpinf_count(3);
+            root_st = self.lpinf_fresh_check(&SolveLimits { deadline: self.deadline, ..Default::default() }, true);
+            if self.params.verbose {
+                eprintln!("MIP: {what} marginally infeasible; checked with a fresh LP: {root_st:?}");
+            }
+        }
+        // 根の LP の安全網 (既定で使う。`ENOMOTO_MIP_ROOTLP_SCALE_RESCUE=0` で使わない、analysis/momentum1_rootlp_20261106.md):
+        // 結論を出せなかった (数値的な破綻など) ら、まず尺度を調整した写しを基底なしの二段解法で解いて元の LP を解き直す
+        // (係数の幅が 1e4 以上のときだけ)。それでも結論がなければ下の内点法 + クロスオーバー
+        if matches!(root_st, LpStatus::Error | LpStatus::IterationLimit) && !self.time_up() && env_def!("ENOMOTO_MIP_ROOTLP_SCALE_RESCUE", "1").is_some() {
+            let t_r = Instant::now();
+            if let Some(st) = self.lp.solve_scaled_rescue(&SolveLimits { deadline: self.deadline, ..Default::default() }) {
+                if self.params.verbose {
+                    eprintln!("MIP: {what} {root_st:?}, re-solved with the scaled two-phase method: {st:?} ({:.2}s)", t_r.elapsed().as_secs_f64());
+                }
+                root_st = st;
+            }
+        }
+        if matches!(root_st, LpStatus::Error | LpStatus::IterationLimit) && !self.time_up() {
+            // 結論を出せなかった (数値的な破綻など): 内点法 + クロスオーバーだけで解き直す
+            if self.params.verbose {
+                eprintln!("MIP: {what} {root_st:?} ({:.2}s), re-solving with the interior-point method + crossover", self.start.elapsed().as_secs_f64());
+            }
+            root_st = self.lp.solve_rescue(&SolveLimits { deadline: self.deadline, ..Default::default() });
+        }
+        // それでも結論がなければ、丸めの見積もり以下の違反を消しにいかない双対単体法で解く ([`TwoStageLp::solve_noise_rescue`]、
+        // 既定で使う。`ENOMOTO_MIP_ROOTLP_NOISE_RESCUE=0` で使わない、analysis/lpperiter_20261225/README.md 5 節)
+        if matches!(root_st, LpStatus::Error | LpStatus::IterationLimit) && !self.time_up() && env_def!("ENOMOTO_MIP_ROOTLP_NOISE_RESCUE", "1").is_some() {
+            let t_r = Instant::now();
+            let st = self.lp.solve_noise_rescue(&SolveLimits { deadline: self.deadline, ..Default::default() });
+            if self.params.verbose {
+                eprintln!("MIP: {what} {root_st:?}, re-solved treating row violations below the rounding error as feasible: {st:?} ({:.3}s)", t_r.elapsed().as_secs_f64());
+            }
+            // 際どい実行不能は、上と同じく信用しない
+            if let Some(st) = st.filter(|&st| !self.lpinf_untrusted(st)) {
+                root_st = st;
+            }
+        }
+        root_st
     }
 
     /// 際どく実行不能と出た LP (`self.lp`) を、同じ行・境界・費用で一から作った LP で確かめる。一から作った LP も実行不能なら
@@ -13055,90 +13058,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// [`subcap`] の `w`: 根のサブ MIP の 1 ノードが重すぎるか
     /// 改良 (11-08) の `T`: 根のサブ MIP が時間の上限を過ぎ、直近の上限の秒の中に良い解を見つけていないか
-    /// 試作 `ENOMOTO_MIP_SUBSTOP` ([`substop`]): 外側の根のサブ MIP を、秒でなく手間と成果で止める (サブ MIP の中で見る。手間はサブ MIP の
-    /// スレッドの手間なので、1 スレッドでは走るたびに同じ所で止まる):
-    /// - 外側の上限より良い解をまだ見つけていない: このサブ MIP の根の LP が解けた後で、使った手間が外側の根をやり直す手間を超えたら止める
-    ///   (根の LP が終わる前には止めない)
-    /// - 見つけた: 最後に見つけてからの手間が、始めから最後に見つけるまでの手間 (このサブ MIP の根の LP の手間より小さければそれ) を超えたら止める
-    fn substop_up(&self) -> bool {
-        let Some(c) = self.root_submip.as_ref() else { return false };
-        if c.substop_nosol <= 0.0 || !self.params.submip {
-            return false;
-        }
-        let now = crate::ticks::total();
-        let t0 = f64::from_bits(c.substop_t0.load(std::sync::atomic::Ordering::Relaxed));
-        let t0 = if t0.is_nan() {
-            c.substop_t0.store(now.to_bits(), std::sync::atomic::Ordering::Relaxed);
-            now
-        } else {
-            t0
-        };
-        if self.root_lp_ticks <= 0.0 {
-            return false;
-        }
-        let found = f64::from_bits(c.substop_found.load(std::sync::atomic::Ordering::Relaxed));
-        let (stop, why) = if found.is_nan() {
-            if now - t0 > c.substop_nosol {
-                (true, "no solution better than the outer bound")
-            } else if substop_f() && (!substop_n() || self.nodes >= c.substop_nodes) && self.substop_phi_hopeless(now, t0, c.substop_nosol) {
-                (true, "the tree weight does not shrink fast enough to finish within the no-solution budget")
-            } else {
-                (false, "")
-            }
-        } else if now - found > (found - t0).max(self.root_lp_ticks) {
-            (true, "no improvement")
-        } else if substop_g() {
-            let first = f64::from_bits(c.substop_first.load(std::sync::atomic::Ordering::Relaxed));
-            let bestz = f64::from_bits(c.substop_bestz.load(std::sync::atomic::Ordering::Relaxed));
-            let cap0 = (first - t0).max(self.root_lp_ticks);
-            let w = c.substop_rate * (bestz - c.substop_lb).max(0.0) * 1e9;
-            let cap = if w.is_finite() { w.min(cap0) } else { cap0 };
-            (first.is_finite() && now - first > cap, "the work after the first solution passed the outer tree estimate")
-        } else {
-            (false, "")
-        };
-        if stop && !c.abort_now() && env_str!("ENOMOTO_MIP_LOG").is_some() {
-            eprintln!(
-                "MIP: SUBSTOP: stopping a root sub-MIP ({why}): {:.3}s of work, last improvement at {}, nodes {}, root LP {:.3}s, no-solution budget {:.3}s",
-                (now - t0) * 1e-9,
-                if found.is_nan() { "-".to_string() } else { format!("{:.3}s", (found - t0) * 1e-9) },
-                self.nodes,
-                self.root_lp_ticks * 1e-9,
-                c.substop_nosol * 1e-9
-            );
-        }
-        stop
-    }
-
-    /// [`substop_f`] (HEAD5 12-26 の (a)、analysis/losers_20261225/substop の (a) の節): 解のないうちのサブ MIP の木の残りの重み Φ
-    /// (待ち行列の Σ 2^-深さ、[`super::queue::NodeQueue::weight_exact`]) の減りの速さから、解のないうちの予算の残りで木を片づけられるかを見込む。
-    /// 見本はこのサブ MIP の根の LP の手間ごとに取り、最初の見本からの減りの速さ (ΔΦ / Δ手間) で Φ を割った手間が予算の残りより大きく、
-    /// しかも最初の見本から見てきた手間が予算の残り以上になったら (残りと同じだけ見てから決める)、見込みなしとする。決め打ちの値は置かない。
-    /// neos-933966 4T の SUBFIX の RENS では、届く種は開いたノードが頭打ちになり (Δopen/Δnodes 0.35・0.64)、届かない種はほぼ全部が枝分かれする (0.97・1.0)
-    fn substop_phi_hopeless(&self, now: f64, t0: f64, budget: f64) -> bool {
-        if self.nodes < 1 || self.root_lp_ticks <= 0.0 {
-            return false;
-        }
-        let (tk_first, phi_first, tk_last) = self.substop_phi.get();
-        if !tk_last.is_nan() && now - tk_last < self.root_lp_ticks {
-            return false;
-        }
-        let phi = self.queue.weight_exact([]);
-        if tk_first.is_nan() {
-            self.substop_phi.set((now, phi, now));
-            return false;
-        }
-        self.substop_phi.set((tk_first, phi_first, now));
-        let watched = now - tk_first;
-        let left = budget - (now - t0);
-        if watched < left {
-            return false;
-        }
-        let rate = (phi_first - phi) / watched.max(1e-9);
-        let need = if rate > 0.0 { phi / rate } else { f64::INFINITY };
-        need > left
-    }
-
     fn subcap_t_up(&self) -> bool {
         let Some(c) = self.root_submip.as_ref() else { return false };
         if c.cap_t <= 0.0 {
@@ -13426,7 +13345,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             || self.root_submip.as_ref().is_some_and(|c| c.abort.load(std::sync::atomic::Ordering::Relaxed))
             || self.subcap_heavy()
             || self.subcap_t_up()
-            || self.substop_up()
             || self.sublb_reached()
             || crate::cancel::mem_halted()
             || (memcap_level() >= 3 && self.memcap_stop())
@@ -14766,8 +14684,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if !self.proof_first_z.is_finite() {
                 self.proof_first_z = z;
             }
-            // [`substop_c`]: 暫定解が良くなったので、解のないうちのサブ MIP の手間の通算を 0 に戻す
-            self.substop_spent = 0.0;
             // 診断用 (`ENOMOTO_MIP_MEM3_DEBUG_INC`、一時): 暫定解を各段の後処理で元の問題まで戻し、段ごとの違反を出す
             if !self.params.submip && self.snap.is_none() && super::mem3_debug_inc_on() {
                 super::mem3_debug_inc(self.p, &x, z, if self.heur_label.is_empty() { "tree" } else { self.heur_label }, self.nodes);
@@ -14783,17 +14699,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let lim = self.params.cutoff.min(c.best());
                 if !lim.is_finite() || better_obj(z, lim, lim) {
                     c.note_found();
-                    // 成分の中の z は成分だけの目的値で、全体の上限と比べると小さい成分でもほぼ必ず「良い」になる (netdiversion 1T で
-                    // 大きい成分が根の LP の直後に 0 ノードで止まった。SWEEP-CUTS の調べ)。成分の中では記さない
-                    if c.substop_nosol > 0.0 && !self.substop_comp {
-                        let now = crate::ticks::total();
-                        // [`substop_g`]: 最初に見つけた手間と、一番良い目的値
-                        if f64::from_bits(c.substop_first.load(std::sync::atomic::Ordering::Relaxed)).is_nan() {
-                            c.substop_first.store(now.to_bits(), std::sync::atomic::Ordering::Relaxed);
-                        }
-                        c.substop_bestz.store(z.to_bits(), std::sync::atomic::Ordering::Relaxed);
-                        c.substop_found.store(now.to_bits(), std::sync::atomic::Ordering::Relaxed);
-                    }
                 }
             }
             // 診断用 (`ENOMOTO_MIP_DEBUG_RHSTAT`): 外側の求解の暫定解の更新 (出どころの名前・時刻・ノード)
@@ -20797,47 +20702,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.verbose && self.snap.is_some() {
             eprintln!("MIP: [snapshot] root LP {root_st:?} ({} iters, {:.2}s)", self.lp.total_iterations(), self.start.elapsed().as_secs_f64());
         }
-        // 根の LP が際どく実行不能 ([`lp_farkas_marginal`]) なら信用しない: 全論理変数基底から解き直し、それでも際どければ結論なし
-        // として下の安全網 (尺度を調整した二段解法・内点法) に回す (analysis/wrong_widden_20261117)
-        if self.lpinf_untrusted(root_st) && !self.time_up() {
-            lpinf_count(3);
-            root_st = self.lpinf_fresh_check(&SolveLimits { deadline: self.deadline, ..Default::default() }, true);
-            if self.params.verbose {
-                eprintln!("MIP: root LP marginally infeasible; checked with a fresh LP: {root_st:?}");
-            }
-        }
-        // 根の LP の安全網 (既定で使う。`ENOMOTO_MIP_ROOTLP_SCALE_RESCUE=0` で使わない、analysis/momentum1_rootlp_20261106.md):
-        // 結論を出せなかった (数値的な破綻など) ら、まず尺度を調整した写しを基底なしの二段解法で解いて元の LP を解き直す
-        // (係数の幅が 1e4 以上のときだけ)。それでも結論がなければ下の内点法 + クロスオーバー
-        if matches!(root_st, LpStatus::Error | LpStatus::IterationLimit) && !self.time_up() && env_def!("ENOMOTO_MIP_ROOTLP_SCALE_RESCUE", "1").is_some() {
-            let t_r = Instant::now();
-            if let Some(st) = self.lp.solve_scaled_rescue(&SolveLimits { deadline: self.deadline, ..Default::default() }) {
-                if self.params.verbose {
-                    eprintln!("MIP: root LP {root_st:?}, re-solved with the scaled two-phase method: {st:?} ({:.2}s)", t_r.elapsed().as_secs_f64());
-                }
-                root_st = st;
-            }
-        }
-        if matches!(root_st, LpStatus::Error | LpStatus::IterationLimit) && !self.time_up() {
-            // 結論を出せなかった (数値的な破綻など): 内点法 + クロスオーバーだけで解き直す
-            if self.params.verbose {
-                eprintln!("MIP: root LP {root_st:?} ({:.2}s), re-solving with the interior-point method + crossover", self.start.elapsed().as_secs_f64());
-            }
-            root_st = self.lp.solve_rescue(&SolveLimits { deadline: self.deadline, ..Default::default() });
-        }
-        // それでも結論がなければ、丸めの見積もり以下の違反を消しにいかない双対単体法で解く ([`TwoStageLp::solve_noise_rescue`]、
-        // 既定で使う。`ENOMOTO_MIP_ROOTLP_NOISE_RESCUE=0` で使わない、analysis/lpperiter_20261225/README.md 5 節)
-        if matches!(root_st, LpStatus::Error | LpStatus::IterationLimit) && !self.time_up() && env_def!("ENOMOTO_MIP_ROOTLP_NOISE_RESCUE", "1").is_some() {
-            let t_r = Instant::now();
-            let st = self.lp.solve_noise_rescue(&SolveLimits { deadline: self.deadline, ..Default::default() });
-            if self.params.verbose {
-                eprintln!("MIP: root LP {root_st:?}, re-solved treating row violations below the rounding error as feasible: {st:?} ({:.3}s)", t_r.elapsed().as_secs_f64());
-            }
-            // 際どい実行不能は、上と同じく信用しない
-            if let Some(st) = st.filter(|&st| !self.lpinf_untrusted(st)) {
-                root_st = st;
-            }
-        }
+        root_st = self.root_lp_recheck(root_st, "root LP");
         // 試作 `ENOMOTO_MIP_ROOTFAIL` の `f` (試験用): 主の最初の求解の根の LP を解けなかったものとして扱う (下界の正しさの fuzz 用)
         if rootfail('f') && !self.params.submip && self.params.restarts == 0 && self.snap.is_none() {
             root_st = LpStatus::Error;
@@ -20984,6 +20849,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // (fuzz の小さい問題は根の内点法の丸めまで進まず、`d` が一度も働かない)
         if !self.params.submip && self.snap.is_none() && super::heur_ipm::acfix_d() && env_str!("ENOMOTO_MIP_HO4_ACFIX").is_some_and(|v| v.contains('e')) {
             self.acfix_dual(Instant::now() + std::time::Duration::from_secs(10));
+        }
+        // 試作 `ENOMOTO_MIP_HO4_ACFIX` の `w` ([`Self::acfix_dual`] の手間の上限): 根の LP の直後に (基底列 + 被約費用 0) / 行数 を測っておく
+        // (`LCGGAP` の記録と同じ時点・同じ式。analysis/acfix_20261226/budget_scan.py)
+        if !self.params.submip && self.snap.is_none() && super::heur_ipm::acfix_w() {
+            self.acfix_zrc = Some(self.dual_degeneracy().1);
         }
         if self.snap.is_none() && !self.params.submip {
             super::phase_inc("root_lp", None);
@@ -24182,8 +24052,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             // 試作 `ENOMOTO_MIP_OUTCOME_PRE` の `sub` ([`super::outcome_pre`]): 解を見つけたサブ MIP はノード数で止めず、成果連動の打ち切りに任せる
             let op_sub = self.outcome_sub();
-            if self.nodes >= self.params.node_limit && !(op_sub && self.last_improve_node.is_some()) && !(self.resume_hook.is_some() && self.resume_pause(plunge.as_ref())) {
+            if self.nodes >= self.params.node_limit && !(op_sub && self.last_improve_node.is_some()) && !(self.resume_hook.is_some() && self.resume_pause(plunge.as_ref())) && !self.subcont_go() {
                 self.dbg_submip_stop("node limit");
+                return self.finish_limit(MipStatus::NodeLimit, plunge.as_ref());
+            }
+            // 試作 `ENOMOTO_MIP_SUBCONT` ([`subcont`]): 続きの手間を使い切ったら止まる
+            if self.sc_until <= crate::ticks::total() {
+                self.dbg_submip_stop("continuation");
                 return self.finish_limit(MipStatus::NodeLimit, plunge.as_ref());
             }
             // 試作 `ENOMOTO_MIP_HEUR1T` の `h`: 解がないまま進む間、FJ の使える手間が前の 1 回分に戻るたびに種を変えてもう 1 回回す
@@ -24210,8 +24085,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     && (self.root_submip.is_some() || env_str!("ENOMOTO_MIP_SUBMIP_NOSOL_CAP_ROOT").is_none())
                     && !(SUBMIP_IN_THREAD.with(|f| f.get()) && env_def!("ENOMOTO_MIP_SUBMIP_NOSOL_CAP_SERIAL", "1").is_some())
                     && !self.root_submip.as_ref().is_some_and(|c| c.outer_t1)
-                    // 試作 `ENOMOTO_MIP_SUBSTOP` (v3): 外側の根のサブ MIP は、解のないうちも手間で止める ([`Self::substop_up`])
-                    && !self.root_submip.as_ref().is_some_and(|c| c.substop_nosol > 0.0)
+                    // 試作 `ENOMOTO_MIP_SUBCONT` ([`subcont`]): 初めて上限に着いたら捨てずに続け、続きの途中は手間で止める
+                    && self.sc_until.is_nan()
+                    && !self.subcont_go()
                 {
                     self.dbg_submip_stop("no solution");
                     return self.finish_limit(MipStatus::NodeLimit, plunge.as_ref());
@@ -24481,10 +24357,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             // 改善の見込みのないサブ MIP を早く切り、1 回の時間の上限を短くしなくて済むようにする)
                             // 成果連動の打ち切り ([`submip_outcome_stop`]): 根のサブ MIP は、解を見つけてから見つけるまでと同じだけ進めて良くならなければ止める
                             // `ENOMOTO_MIP_SUBA_STOP` の `o` ([`suba_stop`]): 成果連動の打ち切りを使わない
-                            // 試作 `ENOMOTO_MIP_SUBSTOP` (v3): 外側の根のサブ MIP はノードの数で止めず、手間と成果の判定 ([`Self::substop_up`]、外側の上限より
-                            // 良い解だけを成果に数える) に任せる。ここの数えは外側の上限より悪い解 (neos-933966 の 327102、外側 319) でも始まり、早く止めていた
-                            let substop_sub = self.root_submip.as_ref().is_some_and(|c| c.substop_nosol > 0.0);
-                            if let (true, Some(k), false, false) = (self.root_submip.is_some() || self.outcome_sub(), self.last_improve_node, suba_stop('o'), substop_sub) {
+                            if let (true, Some(k), false) = (self.root_submip.is_some() || self.outcome_sub(), self.last_improve_node, suba_stop('o')) {
                                 if crate::mip::dyncount_pre::on() {
                                     let (d, t) = (self.nodes.saturating_sub(k), tunable!("ENOMOTO_T_MIP_SUBMIP_OUTCOME_MIN_NODES", 50u64, u64));
                                     let hit = d >= k.max(t);
@@ -24512,7 +24385,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                     return self.finish_limit(MipStatus::NodeLimit, Some(&n));
                                 }
                             }
-                            let stall_lim = if self.params.submip && !self.exact_submip && !substop_sub { tunable!("ENOMOTO_T_MIP_SUBMIP_STALL", 12u64, u64) } else { 0 };
+                            let stall_lim = if self.params.submip && !self.exact_submip { tunable!("ENOMOTO_T_MIP_SUBMIP_STALL", 12u64, u64) } else { 0 };
                             // `ENOMOTO_MIP_SUBA_STOP` の `s` ([`suba_stop`]): 暫定解がなくても打ち切り値が有限なら数える (HiGHS)
                             if stall_lim > 0 && (self.incumbent.is_some() || (suba_stop('s') && self.params.cutoff.is_finite())) {
                                 if n.estimate >= self.prune_limit() {
@@ -25905,8 +25778,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 self.dbg_check_rows(&format!("node {} thread {} LP {st:?}", self.nodes, self.pool_tid));
                             }
                         }
-                        if let Some((j, up, _, _)) = node.branch {
+                        if let Some((j, up, v, po)) = node.branch {
                             self.pc.add_cutoff(j, up);
+                            if st == LpStatus::ObjectiveBound && !self.params.submip && cutobs() {
+                                self.cutobs_st[0] += 1.0;
+                                if resolves == 0 {
+                                    self.cutobs_add(j, up, v, po);
+                                }
+                            }
                         }
                         break None;
                     }
@@ -32539,6 +32418,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             Some(u1) if fix_t => secs.min(u1 + b.hit_secs),
             _ => secs,
         };
+        // 試作 `k` (既定に含めない、analysis/diveint_20261226、HEAD5 の依頼): 1 回の LCG に配る秒を、前の 1 回の秒 × max(2, 直前の窓の
+        // LCG の効率 / 木の効率) までにする。直前の 1 回で何も進めなかったら前の倍まで。木が進まず LCG だけ進んだなら抑えない
+        // (neos5 1T 種 4: 0.01 秒の 1 回の小さな成果で取り分が 0.91 に跳ね、貯え 77.22 秒を一度に渡して木が 75 秒止まった)
+        let secs = if lcgbank_fix('k') && b.first_used.is_some() { secs.min(b.last_used * b.k_ratio.max(2.0)) } else { secs };
         if secs <= 0.0 {
             return false;
         }
@@ -32663,6 +32546,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if b.e_n > 0.0 && b.e_tt <= 0.0 {
                     b.e_rt += tree_secs;
                 }
+                // 試作 `k`: 直前の窓の LCG の効率 / 木の効率 (次の 1 回の秒の伸びの上限に使う)
+                b.k_ratio = if pl <= 0.0 {
+                    0.0
+                } else if pt <= 0.0 || tree_secs <= 0.0 {
+                    f64::INFINITY
+                } else {
+                    (pl / used.max(f64::MIN_POSITIVE)) / (pt / tree_secs)
+                };
                 b.e_pt += pt;
                 b.e_pl += pl;
                 // `v`: 腕ごとの窓の標本 (成果, 秒)
@@ -33099,6 +32990,30 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 試作 `LCGGAP` の `t`: これまでに解いた LP (根とノード) の双対退化の度合いの単純な平均 (まだなければ `None`)
     fn hy_deg_tree(&self) -> Option<f64> {
         (self.hy_deg_cnt > 0).then(|| self.hy_deg_sum / self.hy_deg_cnt as f64)
+    }
+
+    /// 試作 [`cutobs`]: 列 `j` を値 `v` から `up` の側へ分けた子の LP が打ち切り値に届いた。打ち切り値 − 親の LP の値 `po` を観測に入れる
+    fn cutobs_add(&mut self, j: usize, up: bool, v: f64, po: f64) {
+        let g = self.prune_limit() - po;
+        if !g.is_finite() || g <= 0.0 {
+            return;
+        }
+        let x = if up { v.ceil() } else { v.floor() };
+        let delta = self.hnfbr_obs_delta(j, up, x, v, (x - v).abs());
+        if delta <= 1e-9 {
+            return;
+        }
+        // 診断の数え: 入れる値が、その列・その向きの今の見積もり (観測の平均) の何倍か
+        let old = if up { self.pc.cost_up(j) } else { self.pc.cost_down(j) };
+        if old > 1e-9 {
+            let r = g / delta / old;
+            self.cutobs_st[3] += r.ln();
+            self.cutobs_st[4] += 1.0;
+            self.cutobs_st[5] += (r > 10.0) as u64 as f64;
+        }
+        self.pc.add_observation(j, up, delta, g);
+        self.cutobs_st[1] += 1.0;
+        self.cutobs_st[2] += g;
     }
 
     /// 試作 `LCGBANK` の c の数え分け: 実行不能で閉じた葉を数えたとき、このノードで目的・打ち切り値を使った推論が効いていたかを数える
@@ -33601,7 +33516,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 診断 `ENOMOTO_MIP_DEGEN_BRANCH=m`: 測るだけで重みは使わない (測ることによる道筋の違いの切り分け)
             if !degen_branch_measure_only() {
                 let mid = tunable!("ENOMOTO_T_MIP_DEGEN_MID", 0.8, f64);
-                self.pc.degen_w = if super::rmb5::on('p') { tunable!("ENOMOTO_T_MIP_HY_INF_W", 1e-4, f64).max(0.0).powf(1.0 - r) } else if super::rmb5::on('t') { r } else if super::rmb5::on('d') { (r >= mid) as u8 as f64 } else { 1.0 / (1.0 + 10f64.powf(-10.0 * (r - mid))) };
+                self.pc.degen_w = if super::rmb5::on('p') { let w0 = tunable!("ENOMOTO_T_MIP_HY_INF_W", 1e-4, f64).clamp(0.0, 0.5); (w0.powf(1.0 - r) - w0) / (1.0 - w0) } else if super::rmb5::on('t') { r } else if super::rmb5::on('d') { (r >= mid) as u8 as f64 } else { 1.0 / (1.0 + 10f64.powf(-10.0 * (r - mid))) };
                 // `=l` (利用者の案、線形に混ぜる形、[`super::pseudocost::Pseudocost::degen_lin`])
                 self.pc.degen_lin = degen_branch_lin();
             }
@@ -35729,6 +35644,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
         true
     }
 
+    /// 試作 `ENOMOTO_MIP_SUBCONT` ([`subcont`]): 次の LP face が同じ問題の根のサブ MIP が、初めて上限に着いたら、LP face が使うはずだった手間
+    /// (始めからここまでと同じ手間) だけその場で続ける。続けるなら真
+    fn subcont_go(&mut self) -> bool {
+        let Some((c, (t0, b))) = self.root_submip.as_ref().and_then(|c| c.sc_twice.map(|t| (c, t))) else { return false };
+        if !self.sc_until.is_nan() {
+            return false;
+        }
+        let now = crate::ticks::total();
+        c.sc_went.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.sc_until = now + (now - t0);
+        self.params.node_limit = u64::MAX;
+        // 手間の期限も、LP face に渡すはずだった 1 本分にする
+        crate::ticks::raise_deadline(now + b);
+        true
+    }
+
     fn finish_limit(&mut self, status: MipStatus, current: Option<&OpenNode>) -> MipResult {
         // `ENOMOTO_MIP_ZEROSIDE`: 長い LP の間に子が見つけた解を、期限の後でも受け取る
         self.zeroside_poll();
@@ -36797,7 +36728,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.of_mem[0] = 0;
                 }
                 self.of_mem[2] = max_orbit as u64;
-                let max_gens = tunable!("ENOMOTO_T_MIP_SYM_OF_SCHREIER_GENS", 64usize, usize).max(of.gens.len());
+                let max_gens = tunable!("ENOMOTO_T_MIP_SYM_OF_SCHREIER_GENS", 64usize, usize).max(of.len());
                 let mut h: Rc<Vec<Rc<Vec<u32>>>> = self.of_stab_memo.entry(Vec::new()).or_insert_with(|| Rc::new(of.base_perms())).clone();
                 for i in 0..stab.len() {
                     if h.is_empty() {
@@ -36838,7 +36769,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             excl.sort_unstable();
             excl.dedup();
-            if excl.len() == of.gens.len() {
+            if excl.len() == of.len() {
                 self.of_node_orbits = Some(Rc::new(Vec::new()));
                 return true;
             }
@@ -42997,7 +42928,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let p = self.p;
         // 対称性の表があるときは使わない: 開いたノードは古い木の行の順で選んだ代表に寄っていて、
         // 別の順で始まる再スタートの後の木へ持ち越すと、その木の代表を切りうる (analysis/packalns_20261225/)
-        if !self.orbitopes.is_empty() || !self.of_gens.gens.is_empty() {
+        if !self.orbitopes.is_empty() || !self.of_gens.is_empty() {
             return 0;
         }
         let nodes: Vec<&OpenNode> = self.queue.iter().chain(plunge).collect();
@@ -43225,7 +43156,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let p = self.p;
         // 対称性の表があるときは使わない: 開いたノードは古い木の行の順で選んだ代表に寄っていて、
         // 別の順で始まる再スタートの後の木へ持ち越すと、その木の代表を切りうる (analysis/packalns_20261225/)
-        if !self.orbitopes.is_empty() || !self.of_gens.gens.is_empty() {
+        if !self.orbitopes.is_empty() || !self.of_gens.is_empty() {
             return false;
         }
         let u = self.prune_limit();
@@ -43582,19 +43513,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// (伸び Δ = 今の根の下界 − カットの前の根の LP の値、かかった秒 t = カットのループの秒) のまま、残りのギャップ G = 暫定解 − 根の下界を
     /// 閉じる秒 t·G/Δ とし、期限までの残りを上限にする。暫定解がない・Δ が 0 以下・t が測れないときは期限までの残り。G が 0 以下なら 0。
     /// 期限までの残りだけだと、1 秒で解ける木 (p0201) にも 60 秒の手間を見込み、固定 1 本でも再スタートしていた (README の 8 節)
-    /// [`substop_g`]: 根の木の手間の見込みの係数 (下界をギャップ 1 だけ伸ばす秒 = カットのループの秒 / 下界の伸び) と、今の根の下界。
-    /// 測れないときは (NaN, NaN)
-    pub(super) fn rr2_rate(&self) -> (f64, f64) {
-        let lb = self.root_lb;
-        let lp0 = RR2_LP0.with(|c| c.get());
-        let t = RR2_CUT_SECS.with(|c| c.get());
-        if lb.is_finite() && lp0.is_finite() && t.is_finite() && t > 0.0 && lb - lp0 > 0.0 {
-            (t / (lb - lp0), lb)
-        } else {
-            (f64::NAN, f64::NAN)
-        }
-    }
-
     pub(super) fn rr2_tree_work(&self) -> f64 {
         let left = if rr2_det() { (RR2_TK0.with(|c| c.get().1) - rr2_now().unwrap_or(0.0)).max(0.0) } else { self.secs_left().max(0.0) };
         let lb = self.root_lb;
@@ -44763,7 +44681,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let fg_l = findgate('l') && self.heur_label == "locks" && params.cutoff == f64::INFINITY;
         let ctl = (submip_outcome_stop() && !self.params.submip && self.snap.is_none() && !fg_l).then(|| {
             let c = SubmipCtl::new(self.prune_limit()).with_fj_calls(self.fj_calls.clone()).with_nosol(nosol).with_subcap(if self.nodes <= 1 { self.root_lp_secs } else { 0.0 }).with_subcap_t(if self.nodes <= 1 { self.params.frac_tl() } else { 0.0 });
-            let c = if self.nodes <= 1 { c.with_substop(self.substop_budget()).with_substop_nodes(self.substop_nl.get()).with_substop_rate(self.rr2_rate()) } else { c };
             // 試作 `ENOMOTO_MIP_LOSE6_2_SUBLB`: 目的関数を変えないサブ MIP に外側の下界を渡す
             let c = if lose6_2_sublb() && same_obj { c.with_outer_lb(self.root_lb_now(), self.bg_watch.clone()) } else { c };
             std::sync::Arc::new(c)
@@ -46717,7 +46634,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 除く含意がなければ写さない
         let orig = self.orig.as_ref().map(|o| if gap4('o') && !(o.conflict_edges.is_empty() && o.implied_bounds.is_empty()) { std::sync::Arc::new(o.clone_without_implications()) } else { o.clone() });
         let root_basis = if tree_root_basis() { Some(self.lp.basis()) } else { None };
-        let snap = TreeSnapshot { serial, p, lo: self.dom.global_lo.clone(), up: self.dom.global_up.clone(), rows, pool, pc: self.pc.clone(), nodes: snodes, valid_below: self.prune_limit(), hcm_auto: self.sep.hcm_auto, sep_node_off: self.sep.sep_adapt.node_off, vb_impl_rootx: self.smat.vb_impl_rootx.clone(), ls_root_x: self.ls_root_x.clone(), sepl: self.sep.sl.for_tree(), orbitopes: (*self.orbitopes).clone(), orig, lex_gens: (*self.lex_gens).clone(), sst_chain: (*self.sst_chain).clone(), of_gens: self.of_gens.gens.clone(), refl_gens: self.symdyn.as_ref().map(|d| d.refl()).unwrap_or_default(), root_basis, clq_lazy: self.clq_lazy.clone(), gen_lazy: self.gen_lazy.clone() };
+        let snap = TreeSnapshot { serial, p, lo: self.dom.global_lo.clone(), up: self.dom.global_up.clone(), rows, pool, pc: self.pc.clone(), nodes: snodes, valid_below: self.prune_limit(), hcm_auto: self.sep.hcm_auto, sep_node_off: self.sep.sep_adapt.node_off, vb_impl_rootx: self.smat.vb_impl_rootx.clone(), ls_root_x: self.ls_root_x.clone(), sepl: self.sep.sl.for_tree(), orbitopes: (*self.orbitopes).clone(), orig, lex_gens: (*self.lex_gens).clone(), sst_chain: (*self.sst_chain).clone(), of_gens: self.of_gens.clone(), refl_gens: self.symdyn.as_ref().map(|d| d.refl()).unwrap_or_default(), root_basis, clq_lazy: self.clq_lazy.clone(), gen_lazy: self.gen_lazy.clone() };
         if self.params.verbose && env_str!("ENOMOTO_MIP_BISECT_VERBOSE").is_some() {
             eprintln!("MIP: tree snapshot {serial}: {} nodes, {} cut rows, valid below {:.10e} ({:.1}s)", snap.nodes.len(), snap.rows.len(), snap.valid_below, self.start.elapsed().as_secs_f64());
         }
@@ -50662,6 +50579,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: LEARN2: learned 2-literal 0-1 clauses {} ({} distinct, {} of them not implied by a single row or the probing pairs; ¬x ∨ ¬y {}, x ∨ y {}, mixed {}), conflict pool live {}", self.learned2.len(), d.len(), fresh, d.iter().filter(|&&(a, b)| a & 1 == 0 && b & 1 == 0).count(), d.iter().filter(|&&(a, b)| a & 1 == 1 && b & 1 == 1).count(), d.iter().filter(|&&(a, b)| (a ^ b) & 1 == 1).count(), self.lit_conflicts.len());
             }
             eprintln!("MIP: conflict analysis (HiGHS style): calls {}, conflicts {}, added {}, mean length {:.1}, max length {}, {:.2}s ({:.3} tick-s)", self.multi_stats[0], self.multi_stats[1], self.multi_stats[2], self.multi_stats[3] as f64 / self.multi_stats[1].max(1) as f64, self.conflict_max_len_multi(), self.multi_secs, self.multi_ticks * 1e-9);
+            if self.cutobs_st[0] > 0.0 {
+                let c = &self.cutobs_st;
+                eprintln!(
+                    "MIP: CUTOBS: children cut off by the LP bound {}, gains recorded {} (mean {:.6e}), ratio to the previous estimate: geometric mean {:.3} over {}, above 10 in {}, nodes {}",
+                    c[0], c[1], c[2] / c[1].max(1.0), (c[3] / c[4].max(1.0)).exp(), c[4], c[5], self.nodes
+                );
+            }
             if self.objub_side.is_some() {
                 let s = &self.objub_st;
                 eprintln!(
@@ -50980,7 +50904,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: SYMDYN ({a} permutations, {b} reflections): tightened {} bounds at {} nodes, pruned {} nodes, strict {}", st[0], st[1], st[2], st[3]);
             }
             if (self.symdyn.is_none() || super::symdyn::symdyn_keep_of()) && !self.of_gens.is_empty() {
-                eprintln!("MIP: orbital fixing ({} generators): fixed {} bounds at {} nodes, pruned {} nodes", self.of_gens.gens.len(), self.of_stats[0], self.of_stats[1], self.of_stats[2]);
+                eprintln!("MIP: orbital fixing ({} generators): fixed {} bounds at {} nodes, pruned {} nodes", self.of_gens.len(), self.of_stats[0], self.of_stats[1], self.of_stats[2]);
                 let l = self.of_gens.support_len() as f64;
                 eprintln!(
                     "MIP: orbital fixing memory (ENOMOTO_MIP_SYM_OF_ORBIT_AUTO {}): orbit cap {}, largest orbit built {} (transversal {:.1} MB), stabilizer memo peak {:.1} MB, memo dropped for memory {} times",
