@@ -6476,6 +6476,18 @@ pub(super) fn with_rise_resolve<R>(f: impl FnOnce() -> R) -> R {
     r
 }
 
+/// 試作 `ENOMOTO_MIP_CUTFAIL_CHECK` (既定は切、analysis/infeas_20261224 の 16 節): 根のカットの LP が解けず、カットを外して解き直した LP も
+/// 最適にならないとき、根の LP と同じ確かめと安全網 ([`Solver::root_lp_recheck`]) を通す。最適ならカットなしで続け、実行不能と確かめられれば
+/// (解も打ち切り値もないときだけ) そう終える。前の形は確かめずに `NotSolved` で終える
+pub(super) fn cutfail_check() -> bool {
+    env_def!("ENOMOTO_MIP_CUTFAIL_CHECK", "0").is_some_and(|v| v != "0")
+}
+
+/// [`cutfail_check`] の試験用の値 `t`: カットの LP の失敗を装い、確かめの道を必ず通す (fuzz 用)
+pub(super) fn cutfail_test() -> bool {
+    env_def!("ENOMOTO_MIP_CUTFAIL_CHECK", "0").is_some_and(|v| v.contains('t'))
+}
+
 /// `ENOMOTO_MIP_CUTINF` (既定で入、`=0`・`off` で前の形。analysis/infeas_20261224): 根のカットの LP が実行不能になったとき、確かめて根を閉じるか
 pub(super) fn cutinf_on() -> bool {
     env_def!("ENOMOTO_MIP_CUTINF", "1").is_some()
@@ -12176,6 +12188,53 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 直前の LP (`self.lp`) の実行不能の証明が際どいか ([`lp_farkas_marginal`])。
     fn lp_infeasible_marginal(&self) -> bool {
         lp_farkas_marginal(&self.lp, self.p.n)
+    }
+
+    /// 根の LP の状態 `root_st` を確かめ、結論がなければ安全網を順に試す。根の LP と、カットを外した後の LP
+    /// (`ENOMOTO_MIP_CUTFAIL_CHECK`、[`cutfail_check`]) が使う。`what` は表示の名
+    pub(super) fn root_lp_recheck(&mut self, mut root_st: LpStatus, what: &str) -> LpStatus {
+        // 根の LP が際どく実行不能 ([`lp_farkas_marginal`]) なら信用しない: 全論理変数基底から解き直し、それでも際どければ結論なし
+        // として下の安全網 (尺度を調整した二段解法・内点法) に回す (analysis/wrong_widden_20261117)
+        if self.lpinf_untrusted(root_st) && !self.time_up() {
+            lpinf_count(3);
+            root_st = self.lpinf_fresh_check(&SolveLimits { deadline: self.deadline, ..Default::default() }, true);
+            if self.params.verbose {
+                eprintln!("MIP: {what} marginally infeasible; checked with a fresh LP: {root_st:?}");
+            }
+        }
+        // 根の LP の安全網 (既定で使う。`ENOMOTO_MIP_ROOTLP_SCALE_RESCUE=0` で使わない、analysis/momentum1_rootlp_20261106.md):
+        // 結論を出せなかった (数値的な破綻など) ら、まず尺度を調整した写しを基底なしの二段解法で解いて元の LP を解き直す
+        // (係数の幅が 1e4 以上のときだけ)。それでも結論がなければ下の内点法 + クロスオーバー
+        if matches!(root_st, LpStatus::Error | LpStatus::IterationLimit) && !self.time_up() && env_def!("ENOMOTO_MIP_ROOTLP_SCALE_RESCUE", "1").is_some() {
+            let t_r = Instant::now();
+            if let Some(st) = self.lp.solve_scaled_rescue(&SolveLimits { deadline: self.deadline, ..Default::default() }) {
+                if self.params.verbose {
+                    eprintln!("MIP: {what} {root_st:?}, re-solved with the scaled two-phase method: {st:?} ({:.2}s)", t_r.elapsed().as_secs_f64());
+                }
+                root_st = st;
+            }
+        }
+        if matches!(root_st, LpStatus::Error | LpStatus::IterationLimit) && !self.time_up() {
+            // 結論を出せなかった (数値的な破綻など): 内点法 + クロスオーバーだけで解き直す
+            if self.params.verbose {
+                eprintln!("MIP: {what} {root_st:?} ({:.2}s), re-solving with the interior-point method + crossover", self.start.elapsed().as_secs_f64());
+            }
+            root_st = self.lp.solve_rescue(&SolveLimits { deadline: self.deadline, ..Default::default() });
+        }
+        // それでも結論がなければ、丸めの見積もり以下の違反を消しにいかない双対単体法で解く ([`TwoStageLp::solve_noise_rescue`]、
+        // 既定で使う。`ENOMOTO_MIP_ROOTLP_NOISE_RESCUE=0` で使わない、analysis/lpperiter_20261225/README.md 5 節)
+        if matches!(root_st, LpStatus::Error | LpStatus::IterationLimit) && !self.time_up() && env_def!("ENOMOTO_MIP_ROOTLP_NOISE_RESCUE", "1").is_some() {
+            let t_r = Instant::now();
+            let st = self.lp.solve_noise_rescue(&SolveLimits { deadline: self.deadline, ..Default::default() });
+            if self.params.verbose {
+                eprintln!("MIP: {what} {root_st:?}, re-solved treating row violations below the rounding error as feasible: {st:?} ({:.3}s)", t_r.elapsed().as_secs_f64());
+            }
+            // 際どい実行不能は、上と同じく信用しない
+            if let Some(st) = st.filter(|&st| !self.lpinf_untrusted(st)) {
+                root_st = st;
+            }
+        }
+        root_st
     }
 
     /// 際どく実行不能と出た LP (`self.lp`) を、同じ行・境界・費用で一から作った LP で確かめる。一から作った LP も実行不能なら
@@ -20605,47 +20664,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.verbose && self.snap.is_some() {
             eprintln!("MIP: [snapshot] root LP {root_st:?} ({} iters, {:.2}s)", self.lp.total_iterations(), self.start.elapsed().as_secs_f64());
         }
-        // 根の LP が際どく実行不能 ([`lp_farkas_marginal`]) なら信用しない: 全論理変数基底から解き直し、それでも際どければ結論なし
-        // として下の安全網 (尺度を調整した二段解法・内点法) に回す (analysis/wrong_widden_20261117)
-        if self.lpinf_untrusted(root_st) && !self.time_up() {
-            lpinf_count(3);
-            root_st = self.lpinf_fresh_check(&SolveLimits { deadline: self.deadline, ..Default::default() }, true);
-            if self.params.verbose {
-                eprintln!("MIP: root LP marginally infeasible; checked with a fresh LP: {root_st:?}");
-            }
-        }
-        // 根の LP の安全網 (既定で使う。`ENOMOTO_MIP_ROOTLP_SCALE_RESCUE=0` で使わない、analysis/momentum1_rootlp_20261106.md):
-        // 結論を出せなかった (数値的な破綻など) ら、まず尺度を調整した写しを基底なしの二段解法で解いて元の LP を解き直す
-        // (係数の幅が 1e4 以上のときだけ)。それでも結論がなければ下の内点法 + クロスオーバー
-        if matches!(root_st, LpStatus::Error | LpStatus::IterationLimit) && !self.time_up() && env_def!("ENOMOTO_MIP_ROOTLP_SCALE_RESCUE", "1").is_some() {
-            let t_r = Instant::now();
-            if let Some(st) = self.lp.solve_scaled_rescue(&SolveLimits { deadline: self.deadline, ..Default::default() }) {
-                if self.params.verbose {
-                    eprintln!("MIP: root LP {root_st:?}, re-solved with the scaled two-phase method: {st:?} ({:.2}s)", t_r.elapsed().as_secs_f64());
-                }
-                root_st = st;
-            }
-        }
-        if matches!(root_st, LpStatus::Error | LpStatus::IterationLimit) && !self.time_up() {
-            // 結論を出せなかった (数値的な破綻など): 内点法 + クロスオーバーだけで解き直す
-            if self.params.verbose {
-                eprintln!("MIP: root LP {root_st:?} ({:.2}s), re-solving with the interior-point method + crossover", self.start.elapsed().as_secs_f64());
-            }
-            root_st = self.lp.solve_rescue(&SolveLimits { deadline: self.deadline, ..Default::default() });
-        }
-        // それでも結論がなければ、丸めの見積もり以下の違反を消しにいかない双対単体法で解く ([`TwoStageLp::solve_noise_rescue`]、
-        // 既定で使う。`ENOMOTO_MIP_ROOTLP_NOISE_RESCUE=0` で使わない、analysis/lpperiter_20261225/README.md 5 節)
-        if matches!(root_st, LpStatus::Error | LpStatus::IterationLimit) && !self.time_up() && env_def!("ENOMOTO_MIP_ROOTLP_NOISE_RESCUE", "1").is_some() {
-            let t_r = Instant::now();
-            let st = self.lp.solve_noise_rescue(&SolveLimits { deadline: self.deadline, ..Default::default() });
-            if self.params.verbose {
-                eprintln!("MIP: root LP {root_st:?}, re-solved treating row violations below the rounding error as feasible: {st:?} ({:.3}s)", t_r.elapsed().as_secs_f64());
-            }
-            // 際どい実行不能は、上と同じく信用しない
-            if let Some(st) = st.filter(|&st| !self.lpinf_untrusted(st)) {
-                root_st = st;
-            }
-        }
+        root_st = self.root_lp_recheck(root_st, "root LP");
         // 試作 `ENOMOTO_MIP_ROOTFAIL` の `f` (試験用): 主の最初の求解の根の LP を解けなかったものとして扱う (下界の正しさの fuzz 用)
         if rootfail('f') && !self.params.submip && self.params.restarts == 0 && self.snap.is_none() {
             root_st = LpStatus::Error;
