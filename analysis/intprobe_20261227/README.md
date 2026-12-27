@@ -109,7 +109,7 @@ flugpl の元の並びは 0.2 → 1.3 秒 (1 回、最新版でも 0.2 → 1.1)�
 
 既定にする差分 (`intprobe_default.patch`) を当てた版 (記録の直し入り、`fuzz_default.txt`):
 
-- fuzz_ip: 1T 12000 問 (締まったのは 1859 問)・4T 3000 問 (同 523 問) で誤答 0
+- fuzz_ip: 1T 12000 問 (締まったのは 2059 問)・4T 3000 問 (同 523 問) で誤答 0
 - `scripts/fuzz_all.sh` 1T・4T: 新しい誤り 0。smallcoef の bad 7 は調べ済みの種で、`=0` で切っても同じ 7
 - cargo test: 1T 713・4T mip 334 が通過 (失敗 0)
 
