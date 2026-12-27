@@ -3941,26 +3941,6 @@ fn best_guard(p: &MipProblem, mut r: solver::MipResult, params: &MipParams) -> s
     if zb >= z - 1e-6 * zb.abs().max(1.0) {
         return r;
     }
-    // `ENOMOTO_T_MIP_BESTGUARD_STRICT` (既定 1、0 で以前の形): 控えた点は許容 (`FEASTOL`) の内で確かめただけなので、整数を決めて元の問題で
-    // 磨き直す ([`guard_polish`]、行は丸めの幅だけ許した厳しい許容で守るか見る)。磨いた点が守り、値が返す値の近く (相対 1e-6) まで戻るなら、
-    // 許容の境目で得した見かけの良さなので控えた点を捨て、返す結果をそのままにする (許容の内で行を少し破る点が厳密な最適より良い値になり、
-    // 前処理なしで解き直した「最適」を「結論なし」に替えていた。scripts/lp_fuzz_wide.py の MIP の種 9045137・9076769・9046570、
-    // analysis/midfuzz_20261225/wide_9000000_JJTM.md)。磨いた点が守り、本当に良いなら磨いた点で守る。磨けない・厳しく守れないときは
-    // 今までどおり控えた点で守る (LP の点は正しくても行を 1e-9 より破ることがあるので、それで守りを外すと誤答が戻りうる)
-    let (zb, xb) = if tunable!("ENOMOTO_T_MIP_BESTGUARD_STRICT", 1usize, usize) == 0 {
-        (zb, xb)
-    } else {
-        match guard_polish(p, &xb) {
-            Some((zs, _)) if zs >= z - 1e-6 * zs.abs().max(1.0) => {
-                if params.verbose || env_str!("ENOMOTO_DEBUG_BESTGUARD").is_some() {
-                    eprintln!("MIP: BESTGUARD: {zb:.10e} found in the original problem polishes to {zs:.10e} under the strict check; returning {z:.10e} ({:?})", r.status);
-                }
-                return r;
-            }
-            Some((zs, xs)) => (zs, xs),
-            None => (zb, xb),
-        }
-    };
     if params.verbose || env_str!("ENOMOTO_DEBUG_BESTGUARD").is_some() {
         eprintln!("MIP: BESTGUARD: returning {z:.10e} ({:?}), but {zb:.10e} was found and checked in the original problem", r.status);
     }
@@ -3973,37 +3953,6 @@ fn best_guard(p: &MipProblem, mut r: solver::MipResult, params: &MipParams) -> s
     r.objective = Some(zb);
     r.x = Some(xb);
     r
-}
-
-/// [`best_guard`] の控えた点の磨きと厳しい確かめ: 整数列を `x` の丸めた値に決め、元の問題 `p` の連続列の LP を解き直す (期限 2 秒)。
-/// 列は境界の内に丸め、行は「1e-9 + 丸めの幅」で守るかを見る。丸めの幅は [`MipProblem::is_feasible`] と同じ `8 ε Σ|a x|` と、行の活動量の
-/// 丸めの見積もり ([`domain::row_round_err`]) の大きい方 (新しい許容の値は置かない)。守れば磨いた値と点、守れなければ `None`
-fn guard_polish(p: &MipProblem, x: &[f64]) -> Option<(f64, Vec<f64>)> {
-    const STRICT: f64 = 1e-9;
-    let (mut lo, mut up) = (p.col_lo.clone(), p.col_up.clone());
-    for j in 0..p.n {
-        if p.is_int[j] {
-            let v = x[j].round().clamp(p.col_lo[j], p.col_up[j]);
-            lo[j] = v;
-            up[j] = v;
-        }
-    }
-    let vars: Vec<VariableData> = (0..p.n).map(|j| VariableData { vtype: VarType::Continuous, lb: lo[j], ub: up[j] }).collect();
-    let deadline = std::time::Instant::now().checked_add(std::time::Duration::from_secs(2));
-    let r = crate::cancel::with_deadline(deadline, || solve_lp(&vars, &min_objective(&p.cost, 0.0), &problem_constraints(p), RootSolver::Simplex, LpOptions::default()));
-    let (Status::Optimal, Some(mut xs)) = (r.status, r.x) else { return None };
-    for j in 0..p.n {
-        xs[j] = if p.is_int[j] { lo[j] } else { xs[j].clamp(p.col_lo[j], p.col_up[j]) };
-    }
-    let re = domain::row_round_err(p);
-    for i in 0..p.m {
-        let (act, mag) = p.rows[i].iter().fold((0.0, 0.0), |(s, m), &(j, a)| (s + a * xs[j], m + (a * xs[j]).abs()));
-        let w = STRICT + (8.0 * f64::EPSILON * mag).max(re.as_ref().map_or(0.0, |e| e[i]));
-        if act < p.row_lo[i] - w || act > p.row_up[i] + w {
-            return None;
-        }
-    }
-    Some((p.objective(&xs), xs))
 }
 
 /// 一番外側の結果に利用者の打ち切り値 (`ENOMOTO_MIP_CUTOFF`、最小化形) を当てる: 打ち切り値は「これ以上の解は要らない」なので、返す解の値が
