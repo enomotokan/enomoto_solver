@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 D = Path(__file__).resolve().parent; MAIN = D.parents[1]; PD = os.environ.get("PERFDIR", "/home/user/perf_w2"); SO = os.environ["SLOWCLK_SO"]
 A, B, C = "/home/user/es_a", "/home/user/es_b", "/home/user/es_c"
-ARMS = {"colmag": (C, {}), "before": (B, {}), "after": (A, {}), "seen0": (A, {"ENOMOTO_MIP_LCGSEEN": "0"}), "skip0": (A, {"ENOMOTO_MIP_LBSCAN_SKIP": "0"})}
+ARMS = {"hbase": ("/home/user/es_vsA", {}), "hnew": ("/home/user/es_e", {}), "hseen0": ("/home/user/es_vsA", {"ENOMOTO_MIP_LCGSEEN": "0"}), "colmag": (C, {}), "before": (B, {}), "after": (A, {}), "seen0": (A, {"ENOMOTO_MIP_LCGSEEN": "0"}), "skip0": (A, {"ENOMOTO_MIP_LBSCAN_SKIP": "0"})}
 P, N = sys.argv[1], sys.argv[2]; LK = threading.Lock()
 def one(a):
     wt, ex = ARMS[a]; env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}; out = f"{PD}/cg_{P}_{N}_{a}.out"

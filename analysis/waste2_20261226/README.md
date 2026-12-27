@@ -143,7 +143,7 @@ perf (1T、`../tickgap_20261226`) では air05 の CPU の 10.1%、nursesched-sp
 - 試作 `ENOMOTO_MIP_POLISH_MEMO` (作業木だけ、まだ入れていない) の診断 `c` (覚えがあっても解いて照らす) では、nattai 1T で覚えのある点 151 回の全部で、
   研磨した目的値の差が最大 6.7e-16、捨てる判定の違いは 0。neos-873061 と lotsize の重複は 0 で、この直しは効かない (1 回の LP が重いだけ)。
 
-## 案 C (捨てた点の研磨を覚えて省く `ENOMOTO_MIP_POLISH_MEMO`): 本体には入れない (2026-12-27)
+## 9. 案 C (捨てた点の研磨を覚えて省く `ENOMOTO_MIP_POLISH_MEMO`): 本体には入れない (2026-12-27)
 
 受け取りの場で研磨して捨てた点と整数列の値が同じ点は、LP を解かずに捨てる。手間は前に解いた分を足し、道筋を保つ。差分は `polish_memo.patch` (983b8ac1c0 の土台)。
 
@@ -153,3 +153,31 @@ perf (1T、`../tickgap_20261226`) では air05 の CPU の 10.1%、nursesched-sp
   省けた秒の見積りは nattai が 4.6 秒 (60 秒中、重複 75/116)、binkar10_1・rocII-5-11・pk1 は 0.05 秒以下。neos-873061・lotsize の重複は 0。
 - 残りの 24 問は集計の行がない (時間切れ 23、メモリの上限 1 = supportcase19)。
 - 判断: 得が 1 問だけなので、70 行あまりを足す価値はないとみて入れない。同じ型の問題が増えたら差分から戻せる。
+
+## 10. ハッシュの表の熱い所の一掃 (2026-12-27)
+
+`hashhot.py` (178 問・1T・60 秒・種 1 の perf、CPU 5 秒以上の 165 問、直し 5 = `ColMag` の前の診断ビルド) → `hashsplit.py` で分け直した。
+`hashhot.py` の分類は `ticks.rs` の標本もハッシュに数えていた (平均 4.8%)。分け直すとハッシュは平均 2.8%、手間の数えは 1.7% (どちらも各問の上位 25 行だけの和)。
+
+- 最大は `add_col_mag` (平均 0.98%、31 問で 1% 以上) で、7 節で直し済み。
+- `lcg.rs` の `impl_seen` (平均 0.38%) はもう軽いハッシュ (`U64Set`)。残りは大きい表のメモリ待ちとみて直さない。
+- 直した所 (どれも引くか足すだけで、表を回す順を使わない。`fold.rs` の `by_row` は直後に行の番号で並べる):
+  `domain.rs` の `resolve_conflict` の履歴、`linlearn.rs` の `kept`、`prelcg.rs` の `have`、`fold.rs` の `remap`・`by_row` を `U64Map`・`U64Set` に。
+  `mod.rs` の `merge_parallel_rows` は行の形を 2 回ハッシュしていたのを `entry` で 1 回に。
+- `domain.rs` の衝突の解析の `latest_before` は、歩数 (`lcg_count_tkx`) を呼ぶたびに足していた。関数を抜けるときにまとめて足す (合計は同じ)。
+
+命令数 (`icount.py`、1T・ノード 1 まで。ノード数・LP の反復・目的値は前後で同じ):
+
+| 問題 | 直し後 / 前 |
+|---|---|
+| germanrr | 0.963 |
+| peg-solitaire-a3 | 0.979 |
+| neos-4413714-turia | 0.983 |
+| nw04 | 0.994 |
+
+秒 (1T・種 1、交互に 3 回、`res_hash3.jsonl`、中央値): neos-860300 22.1 → 21.5、qap10 71.9 → 71.8、nw04 11.4 → 11.4、mzzv42z 14.3 → 14.2。
+peg-solitaire-a3 は 250 秒で進んだノードが 815・775・781 → 862・887・878 (1 ノードあたり 0.89)。
+
+確かめ: 25 問 (`res_cmp_hash.jsonl`) で状態・ノード数・目的値が全部一致。fuzz 15 本と fuzz_timelimit は 1T・4T とも誤り 0。`check_default.py` 一致。
+
+`ENOMOTO_MIP_LCGSEEN` は残す: eilA101-2 (ノード 1) で切ると命令数が 1.057 倍。cost266-UUE では 0.07% しか効かない。
