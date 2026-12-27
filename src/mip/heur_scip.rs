@@ -1271,6 +1271,9 @@ fn vbtie() -> bool {
 thread_local! {
     /// (求解の始めの手間 [`super::solve_ticks0`], その求解の中で [`vbounds01_on_problem`] が使った手間)
     static VB01_OWN: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((f64::NAN, 0.0)) };
+    /// (同上, その求解の中で [`vbtie_dives`] が使った手間 (捨てて時計を戻した分も入る))。前処理のかけ直しで何度も呼ばれるとき、予算は呼び出しごとでなく
+    /// 求解の合計で見る (irish-electricity は 3 回の呼び出しのそれぞれで予算を使い切り、合わせて 14 秒を空振りしていた)
+    static VBTIE_USED: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((f64::NAN, 0.0)) };
 }
 
 /// [`vbtie`] の潜り。固定できる列が 1% 以上増えたときだけ解を残し、ほかは解も手間も元に戻す (後の道筋は札を切ったときと同じ)。止めどきは回数でなく手間と見込みで決める:
@@ -1312,7 +1315,8 @@ fn vbtie_dives(p: &MipProblem, g: &super::clique::CliqueGraph, fb: &[bool], ints
     let variants: Vec<(bool, u8)> = VB01_VARIANTS.into_iter().filter(|&(_, o)| !(o == 1 && skip.0 || o == 2 && skip.1)).collect();
     let mut used_v = vec![0.0f64; variants.len()];
     // 内容の鍵を作る手間 (行列を 3 往復)
-    let mut used = 6.0 * nnz as f64;
+    let solve0 = super::solve_ticks0();
+    let mut used = 6.0 * nnz as f64 + Some(VBTIE_USED.with(|c| c.get())).filter(|u| u.0 == solve0).map_or(0.0, |u| u.1);
     let (z0, f0) = (best.as_ref().map_or(f64::INFINITY, |b| b.0), nfix(best));
     let (mut n, mut nhit) = (0u64, 0u64);
     let w_act = tunable!("ENOMOTO_T_MIP_VBTIE_WACT", 6.0, f64);
@@ -1357,6 +1361,7 @@ fn vbtie_dives(p: &MipProblem, g: &super::clique::CliqueGraph, fb: &[bool], ints
         used += c;
         used_v[k] += c;
     }
+    VBTIE_USED.with(|c| c.set((solve0, used)));
     // 固定できる列が増えない (列の 1% 未満) 解は、上限だけ下がっても後の探索を速くせず、道筋を変えるだけだった
     // (misc07・drayage-25-23・neos-860300 の並べ替え 9 通りの平均で 1.05〜1.09 倍遅い、README)。解ごと捨てて元の道に戻す
     let (z1, f1) = (best.as_ref().map_or(f64::INFINITY, |b| b.0), nfix(best));
