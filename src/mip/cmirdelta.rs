@@ -11,8 +11,9 @@
 //!   短いベクトルの `q` を使う (Lagarias 1985 の同時近似)。変換行列は i64 で溢れを検査して持ち、`q` と残差は元の係数から計算し直して検算する。
 //!
 //! 値は `1` (= `gcl`) か、`g`・`c`・`l` の組み合わせ。候補の数 (`ENOMOTO_T_CMIRDELTA_K`、既定 8)・使う列の数 (`ENOMOTO_T_CMIRDELTA_N`、既定 8)・
-//! `q` の上限 (`ENOMOTO_T_CMIRDELTA_QMAX`、既定 64)・LLL の入れ替えの回数 (列の数の 20 倍) と、全体の時間 (`ENOMOTO_T_CMIRDELTA_SECS`、
-//! 既定 20 秒、全スレッドの合計) に上限がある。
+//! `q` の上限 (`ENOMOTO_T_CMIRDELTA_QMAX`、既定 64)・LLL の入れ替えの回数 (列の数の 20 倍) に上限がある。
+//! 全体は、時間 (`ENOMOTO_T_CMIRDELTA_SECS`、既定 20 秒、求解ごと) までで、`ENOMOTO_MIP_DET1T` の `Q` の 1 スレッドでは、成果 (勝った割合) と
+//! 求解の手間で決まる枠まで ([`over_budget`])。
 //!
 //! 診断: 新しい δ が既存の候補より効き目が大きかった回数、その δ で作ったカットが候補になった数・根で選ばれた数を数え、
 //! 根のカットのループの終わりに `SEP cmirdelta ...` の 1 行を出す (`ENOMOTO_MIP_LOG` のとき)。
@@ -65,20 +66,67 @@ static GAIN_LOG_MICRO: AtomicU64 = AtomicU64::new(0);
 static WINS_NOOLD: AtomicU64 = AtomicU64::new(0);
 static WIN_KIND: [AtomicU64; 3] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
 static TIME_NS: AtomicU64 = AtomicU64::new(0);
-/// この求解で使った時間 (ナノ秒。上限 `ENOMOTO_T_CMIRDELTA_SECS` の判定に使う)。プロセスの累計で判定すると、続けて解いた合計が上限を超えた後の
-/// 求解だけ新しい δ を作らず、道筋が前に解いた問題に依っていた (analysis/crosssolve_20261227)
-static SPENT: crate::solve_id::PerSolve<u64> = crate::solve_id::PerSolve::new();
-
-fn spend(ns: u64) {
-    TIME_NS.fetch_add(ns, Ordering::Relaxed);
-    SPENT.update(|v| v.unwrap_or(0) + ns);
+/// この求解で使った手間と成果 (続けるかの判定 [`over_budget`] に使う)。求解ごとに分ける (analysis/crosssolve_20261227)
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Spent {
+    /// 使った時間 (ナノ秒)
+    ns: u64,
+    /// 触った数
+    touched: u64,
+    /// 新しい δ を作って比べた回数
+    tried: u64,
+    /// 新しい δ が既存の最良に勝った回数
+    wins: u64,
 }
+static SPENT: crate::solve_id::PerSolve<Spent> = crate::solve_id::PerSolve::new();
+
+/// カットの値の影 ([`super::dyncount_cuts`]) の前後で控えて戻す
+pub(crate) fn spent() -> Spent {
+    SPENT.get().unwrap_or_default()
+}
+
+pub(crate) fn set_spent(v: Spent) {
+    // 時間で判定する形では、前と同じく影の分も数えたままにする
+    if super::solver::det1t_rcrow() {
+        SPENT.update(|_| v);
+    }
+}
+
+fn spend(t0: std::time::Instant, touched: usize, made: bool) {
+    let ns = t0.elapsed().as_nanos() as u64;
+    TIME_NS.fetch_add(ns, Ordering::Relaxed);
+    SPENT.update(|v| {
+        let v = v.unwrap_or_default();
+        Spent { ns: v.ns + ns, touched: v.touched + touched as u64, tried: v.tried + u64::from(made), ..v }
+    });
+}
+
+/// 連続分数 1 回の手間 (40 段までの小さいくり返し)
+const CF_WORK: usize = 40;
+
+/// LLL 1 回の手間の見積もり (入れ替えは列の数くらいと見る。1 回で n + 1 本 × n + 1 要素)
+fn lll_work(n: usize) -> usize {
+    n * (n + 1) * (n + 1)
+}
+
+/// 新しい δ を作るのをやめるか。既定では、この求解で使った時間が `ENOMOTO_T_CMIRDELTA_SECS` (壁時計) を超えたら以後は作らない。
+/// `ENOMOTO_MIP_DET1T` の `Q` の 1 スレッドでは、使った手間が、求解の手間 × (勝った回数 + 1) / (作って比べた回数 + 1) を超えている間。
+/// 勝たないほど枠が狭まり、勝つか求解の手間が進めばまた作る。手間の時計なので道筋は時刻に依らない
+fn over_budget() -> bool {
+    let v = spent();
+    if !super::solver::det1t_rcrow() {
+        return v.ns as f64 > tunable!("ENOMOTO_T_CMIRDELTA_SECS", 20.0, f64) * 1e9;
+    }
+    let Some(el) = super::solver::rr2_now() else { return false };
+    v.touched as f64 * crate::ticks::weights()[crate::ticks::SEP] * 1e-9 > el * (v.wins + 1) as f64 / (v.tried + 1) as f64
+}
+
 static CAND_NEW: AtomicU64 = AtomicU64::new(0);
 static CHOSEN_ALL: AtomicU64 = AtomicU64::new(0);
 static CHOSEN_NEW: AtomicU64 = AtomicU64::new(0);
 static EFF_ALL_MICRO: AtomicU64 = AtomicU64::new(0);
 static EFF_NEW_MICRO: AtomicU64 = AtomicU64::new(0);
-/// 集計の数 の写し。カットの値の影 ([`super::dyncount_cuts`]) の前後で戻す
+/// 集計の数の写し。カットの値の影 ([`super::dyncount_cuts`]) の前後で戻す
 pub(crate) fn counters() -> [&'static AtomicU64; 10] {
     [&CALLS, &CALLS_NEW, &NEW_DELTAS, &WINS, &GAIN_LOG_MICRO, &WINS_NOOLD, &WIN_KIND[0], &WIN_KIND[1], &WIN_KIND[2], &TIME_NS]
 }
@@ -140,6 +188,10 @@ pub(crate) fn note_chosen(coefs: &[(usize, f64)], rhs: f64, eff: f64) {
 /// δ を選んだ結果を数える。`kind` は勝った新しい δ の作り方 (0 = g, 1 = c, 2 = l)。`old_eff` は既存の候補の最良の効き目
 pub(crate) fn note_win(kind: usize, new_eff: f64, old_eff: Option<f64>) {
     WINS.fetch_add(1, Ordering::Relaxed);
+    SPENT.update(|v| {
+        let v = v.unwrap_or_default();
+        Spent { wins: v.wins + 1, ..v }
+    });
     WIN_KIND[kind.min(2)].fetch_add(1, Ordering::Relaxed);
     match old_eff {
         Some(o) if o > 0.0 => {
@@ -191,7 +243,7 @@ pub(crate) fn extra_is_empty(best_old: Option<f64>) -> bool {
     if m & 8 != 0 && best_old.is_none() {
         return true;
     }
-    SPENT.get().unwrap_or(0) as f64 > tunable!("ENOMOTO_T_CMIRDELTA_SECS", 20.0, f64) * 1e9
+    over_budget()
 }
 
 pub(crate) fn extra_deltas(ints: impl Iterator<Item = (f64, f64, f64)>, existing: &[f64], best_old: Option<f64>) -> Vec<(f64, usize)> {
@@ -203,10 +255,11 @@ pub(crate) fn extra_deltas(ints: impl Iterator<Item = (f64, f64, f64)>, existing
     if m & 8 != 0 {
         return narrow_deltas(ints, existing, best_old);
     }
-    let budget = tunable!("ENOMOTO_T_CMIRDELTA_SECS", 20.0, f64);
-    if SPENT.get().unwrap_or(0) as f64 > budget * 1e9 {
+    if over_budget() {
         return out;
     }
+    let touched = std::cell::Cell::new(0usize);
+    let touch = |n: usize| touched.set(touched.get() + n);
     let t0 = std::time::Instant::now();
     CALLS.fetch_add(1, Ordering::Relaxed);
     let kmax = tunable!("ENOMOTO_T_CMIRDELTA_K", 8usize, usize);
@@ -214,6 +267,7 @@ pub(crate) fn extra_deltas(ints: impl Iterator<Item = (f64, f64, f64)>, existing
     let qmax = tunable!("ENOMOTO_T_CMIRDELTA_QMAX", 64i64, i64).max(2);
     // 列: LP 値が境界の内側のものを先に、次に係数の大きい順。|a| の重複は除く
     let mut cols: Vec<(f64, bool)> = ints
+        .inspect(|_| touch(1))
         .filter(|&(a, _, _)| a.abs() > 1e-6 && a.is_finite())
         .map(|(a, yv, yu)| (a.abs(), yv > 1e-6 && yv < yu - 1e-6))
         .collect();
@@ -229,7 +283,7 @@ pub(crate) fn extra_deltas(ints: impl Iterator<Item = (f64, f64, f64)>, existing
         }
     }
     if vals.len() < 2 {
-        spend(t0.elapsed().as_nanos() as u64);
+        spend(t0, touched.get(), false);
         return out;
     }
     // 基準: 内側の列の係数 (最大 2 つ)。なければ最大の係数
@@ -266,6 +320,7 @@ pub(crate) fn extra_deltas(ints: impl Iterator<Item = (f64, f64, f64)>, existing
         // l: LLL
         if m & 4 != 0 && alphas.len() >= 2 {
             if r == refs[0] {
+                touch(lll_work(alphas.len()));
                 for q in lll_multipliers(&alphas, qmax, qmax) {
                     push(&mut out, r / q as f64, 2);
                 }
@@ -274,6 +329,7 @@ pub(crate) fn extra_deltas(ints: impl Iterator<Item = (f64, f64, f64)>, existing
         // c: 連続分数 (列ごと、最初の 4 列)
         if m & 2 != 0 {
             for &a in alphas.iter().take(4) {
+                touch(CF_WORK);
                 for q in convergent_denominators(a, qmax) {
                     if q >= 2 {
                         push(&mut out, r / q as f64, 1);
@@ -286,8 +342,7 @@ pub(crate) fn extra_deltas(ints: impl Iterator<Item = (f64, f64, f64)>, existing
         CALLS_NEW.fetch_add(1, Ordering::Relaxed);
         NEW_DELTAS.fetch_add(out.len() as u64, Ordering::Relaxed);
     }
-    let el = t0.elapsed().as_nanos() as u64;
-    spend(el);
+    spend(t0, touched.get(), !out.is_empty());
     out
 }
 
@@ -301,17 +356,18 @@ fn narrow_deltas(ints: impl Iterator<Item = (f64, f64, f64)>, existing: &[f64], 
     let Some(d0) = best_old else {
         return out;
     };
-    let budget = tunable!("ENOMOTO_T_CMIRDELTA_SECS", 20.0, f64);
-    if SPENT.get().unwrap_or(0) as f64 > budget * 1e9 {
+    if over_budget() {
         return out;
     }
+    let touched = std::cell::Cell::new(0usize);
+    let touch = |n: usize| touched.set(touched.get() + n);
     let t0 = std::time::Instant::now();
     CALLS.fetch_add(1, Ordering::Relaxed);
     let kmax = super::dyncount_cuts::val(super::dyncount_cuts::CD_NK, tunable!("ENOMOTO_T_CMIRDELTA_NK", 3usize, usize));
     let nmax = super::dyncount_cuts::val(super::dyncount_cuts::CD_N, tunable!("ENOMOTO_T_CMIRDELTA_N", 8usize, usize)).max(1);
     let qmax = super::dyncount_cuts::val(super::dyncount_cuts::CD_QMAX, tunable!("ENOMOTO_T_CMIRDELTA_QMAX", 64i64, i64)).max(2);
     // 内側の整数列の |a| (重複を除き、大きい順に nmax + 1 個まで)
-    let mut inner: Vec<f64> = ints.filter(|&(a, yv, yu)| a.abs() > 1e-6 && a.is_finite() && yv > 1e-6 && yv < yu - 1e-6).map(|t| t.0.abs()).collect();
+    let mut inner: Vec<f64> = ints.inspect(|_| touch(1)).filter(|&(a, yv, yu)| a.abs() > 1e-6 && a.is_finite() && yv > 1e-6 && yv < yu - 1e-6).map(|t| t.0.abs()).collect();
     let misaligned = inner.iter().any(|&a| {
         let v = a / d0;
         let f = v - v.floor();
@@ -322,7 +378,7 @@ fn narrow_deltas(ints: impl Iterator<Item = (f64, f64, f64)>, existing: &[f64], 
             CALLS_NEW.fetch_add(1, Ordering::Relaxed);
             NEW_DELTAS.fetch_add(out.len() as u64, Ordering::Relaxed);
         }
-        spend(t0.elapsed().as_nanos() as u64);
+        spend(t0, touched.get(), !out.is_empty());
         out
     };
     if !misaligned {
@@ -355,8 +411,10 @@ fn narrow_deltas(ints: impl Iterator<Item = (f64, f64, f64)>, existing: &[f64], 
     let mut cands: Vec<(usize, i64, f64, usize)> = Vec::new();
     for &r in vals.iter().take(2) {
         for &a in vals.iter().filter(|&&a| (a - r).abs() > 1e-9 * r).take(4) {
+            touch(CF_WORK);
             for q in convergent_denominators(a / r, qmax) {
                 if q >= 2 {
+                    touch(vals.len());
                     cands.push((score(r, q), -q, r / q as f64, 1));
                 }
             }
@@ -366,7 +424,9 @@ fn narrow_deltas(ints: impl Iterator<Item = (f64, f64, f64)>, existing: &[f64], 
     if vals.len() >= 4 && 2 * best_cf < vals.len() {
         let r = vals[0];
         let alphas: Vec<f64> = vals[1..].iter().map(|&a| a / r).collect();
+        touch(lll_work(alphas.len()));
         for q in lll_multipliers(&alphas, qmax, qmax) {
+            touch(vals.len());
             cands.push((score(r, q), -q, r / q as f64, 2));
         }
     }
