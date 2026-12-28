@@ -1311,6 +1311,9 @@ fn pre1t_fj(prob: &MipProblem) {
     let bal_t0 = crate::ticks::total_quiet();
     let t = Instant::now();
     let x = fj_first(prob, cap, seed);
+    if super::fjstall::on() && x.is_none() {
+        super::fjstall::note(super::fjstall::sig(prob, &prob.col_lo, &prob.col_up), (crate::ticks::total_quiet() - bal_t0) * 1e-9);
+    }
     super::heurbal::note(super::heurbal::Kind::Fj, bal_t0);
     super::heurbal::set_fj_cut(bal.is_some() && x.is_none());
     crate::mip::dyncount_pre::rec(crate::mip::dyncount_pre::K::PRE1T_FJ, x.is_none(), x.is_none() || t.elapsed().as_secs_f64() >= 0.5 * cap, x.is_none(), x.is_none());

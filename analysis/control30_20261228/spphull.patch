@@ -1,9 +1,9 @@
 diff --git a/src/mip/spphull.rs b/src/mip/spphull.rs
 new file mode 100644
-index 0000000000..f462f5f9a1
+index 0000000000..8597ced0d4
 --- /dev/null
 +++ b/src/mip/spphull.rs
-@@ -0,0 +1,156 @@
+@@ -0,0 +1,159 @@
 +//! 試作 `ENOMOTO_MIP_SPPHULL` (既定では使わない、analysis/control30_20261228): 前処理の先頭 (列の代入の前) で、場合分けの和集合で連続列の境界を締める。
 +//!
 +//! 前処理の代入が x_t = Σ_k v_{t,k} の形の列を消すと、「どれか 1 つの k だけが 0 でない」ことが区間の計算から見えなくなり、
@@ -147,6 +147,9 @@ index 0000000000..f462f5f9a1
 +            nt += 1;
 +            nf += usize::from(!(up - lo).is_finite() && (d.up[k] - d.lo[k]).is_finite());
 +            (q.col_lo[k], q.col_up[k]) = (d.lo[k].max(lo), d.up[k].min(up));
++            if verbose && has('d') {
++                eprintln!("SPPHULL col {k} [{lo:e}, {up:e}] -> [{:.17e}, {:.17e}]", q.col_lo[k], q.col_up[k]); // 診断: 締めた境界
++            }
 +        }
 +    }
 +    if verbose {
