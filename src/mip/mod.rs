@@ -1992,27 +1992,6 @@ fn max_violation(p: &MipProblem, x: &[f64]) -> f64 {
     v
 }
 
-/// [`max_violation`] と同じ。ただし行の違反から、その行の計算の丸め `4 ε (|右辺| + Σ|a_j x_j|)` ([`needs_polish`] と同じ目安) を引く
-fn max_violation_past_rounding(p: &MipProblem, x: &[f64]) -> f64 {
-    let upd = |v: f64, d: f64| if d.is_nan() { f64::INFINITY } else { v.max(d) };
-    let mut v = 0.0f64;
-    for j in 0..p.n {
-        v = upd(upd(v, p.col_lo[j] - x[j]), x[j] - p.col_up[j]);
-    }
-    for (i, row) in p.rows.iter().enumerate() {
-        let a = exact_sum(row.iter().map(|&(j, c)| c * x[j]));
-        let mag: f64 = row.iter().map(|&(j, c)| (c * x[j]).abs()).sum();
-        for (side, d) in [(p.row_lo[i], p.row_lo[i] - a), (p.row_up[i], a - p.row_up[i])] {
-            if side.is_finite() {
-                v = upd(v, d - 4.0 * f64::EPSILON * (side.abs() + mag));
-            } else {
-                v = upd(v, d);
-            }
-        }
-    }
-    v
-}
-
 /// 受け取る暫定解 `x` (漏れの見積り `est`) を、返す前の 1 回だけの研磨 (`ENOMOTO_MIP_POLISH_FINAL`) の既定でもこの場で研磨するか
 /// (HIGHSFIX、analysis/highsfix_20261211、利用者の判断 2026-12-11)。新しい閾値を置かず、丸めの量そのもので決める:
 /// 漏れの見積りが目的値の計算の丸め `4 ε (|定数| + Σ|c_j x_j|)` を越える、またはある行・境界の違反がその行の計算の丸め
@@ -3220,11 +3199,7 @@ fn polish_solution(variables: &[VariableData], objective: &Objective, constraint
         // 最後の確かめ (`is_feasible`) を通っている点を、通らない点に置き換えない (lp_fuzz_wide の種 9064360: 右辺 5e4 の行を 4.9e-6 破る点に
         // 替えていた。`ENOMOTO_T_MIP_POLISH_FEAS=0` で以前の形。analysis/widecoef_20261224 の 54 節)
         let worse = |p: &MipProblem| tunable!("ENOMOTO_T_MIP_POLISH_FEAS", 1usize, usize) != 0 && !p.is_feasible(&xn, domain::FEASTOL) && p.is_feasible(x, domain::FEASTOL);
-        // 大きい行 (1e13 級) では、どちらの点の違反も行の計算の丸めの内なのに、その大小で良い点を捨てていた (smallcoef の種 9319574: 目的値が
-        // 67 良い点を、行 9.5e12 の違反 2.0e-3 対 1.0e-3 で捨てる。丸めは 1.7e-2)。丸めの分を引いた違反で比べて増えていなければ採る
-        // (`ENOMOTO_T_MIP_POLISH_ROUND=0` で前の形。69 節)
-        let no_worse = vn <= vo.max(1e-9) || (tunable!("ENOMOTO_T_MIP_POLISH_ROUND", 1usize, usize) != 0 && max_violation_past_rounding(p, &xn) <= max_violation_past_rounding(p, x).max(1e-9));
-        if ((no_worse && zn <= z + 1e-9 * scale) || (vn < vo && (polish_strict() || zn <= z + 1e-6 * scale))) && !worse(p) {
+        if ((vn <= vo.max(1e-9) && zn <= z + 1e-9 * scale) || (vn < vo && (polish_strict() || zn <= z + 1e-6 * scale))) && !worse(p) {
             *x = xn;
             return zn;
         }
@@ -4402,10 +4377,8 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     // 一番外の求解の終わりで、返す解を元の問題で確かめ直す ([`final_check`])。前処理なしの解き直しの道 (後処理で戻した解が元の問題で
     // 実行不能だったとき) と、前処理で何も縮まなかった道は、返す前に元の問題で確かめていなかった。ここで全部の返り道をまとめて確かめる
     if outer && final_check_on() {
-        {
-            let z = r.objective.unwrap_or(0.0);
-            pair_raised(p_check, &mut r, params.chain_id, proof_tol((params.abs_gap, params.rel_gap), z));
-        }
+        let z = r.objective.unwrap_or(0.0);
+        pair_raised(p_check, &mut r, params.chain_id, proof_tol(gaps, z));
         let z = r.objective.unwrap_or(0.0);
         final_check(p_check, &mut r, proof_tol(gaps, z));
     }
