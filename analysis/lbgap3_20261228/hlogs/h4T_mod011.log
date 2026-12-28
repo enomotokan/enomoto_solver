@@ -1,0 +1,72 @@
+Running HiGHS 1.16.1 (git hash: ae2dc9e): Copyright (c) 2026 under MIT licence terms
+Includes third-party software components, see THIRD_PARTY_NOTICES.md for full details
+MIP mod011 has 4480 rows; 10958 cols; 22254 nonzeros; 96 integer variables (96 binary)
+Coefficient ranges:
+  Matrix  [1e-01, 4e+04]
+  Cost    [8e+00, 3e+06]
+  Bound   [1e+00, 4e+04] (continuous)
+  Bound   [1e+00, 1e+00] (non-continuous)
+  RHS     [1e+00, 1e+00]
+WARNING: Problem has some excessively large costs
+WARNING:    Consider scaling the objective by 1e-1, or setting the user_objective_scale option to -2
+WARNING: Problem is badly scaled, which may compromise the speed, accuracy and reliability of solvers in HiGHS
+Presolving model
+4480 rows, 10958 cols, 22254 nonzeros 0s
+2285 rows, 7586 cols, 15996 nonzeros 0s
+1536 rows, 6837 cols, 15008 nonzeros 0s
+1390 rows, 6681 cols, 14612 nonzeros 0s
+Presolve reductions: rows 1390(-3090); columns 6681(-4277); nonzeros 14612(-7642) 
+
+Solving MIP model with:
+   1390 rows
+   6681 cols (48 binary, 0 integer, 0 implied int., 6633 continuous, 0 domain fixed)
+   14612 nonzeros
+   Thread count: 4 available cores, 4 logical processors, using up to 4 workers across 4 threads.
+
+Src: B => Branching; C => Central rounding; F => Feasibility pump; H => Heuristic;
+     I => Shifting; J => Feasibility jump; L => Sub-MIP; P => Empty MIP; R => Randomized rounding;
+     S => Solve LP; T => Evaluate node; U => Unbounded; X => User solution; Y => HiGHS solution;
+     Z => ZI Round; l => Trivial lower; p => Trivial point; u => Trivial upper; z => Trivial zero
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+ J       0       0         0   0.00%   -inf            0                  Large        0      0      0         0     0.1s
+ R       0       0         0   0.00%   -61623325.88013 -20073763.32411  206.98%        0      0      0      1315     0.1s
+ L       0       0         0   0.00%   -57841014.10607 -53656254.10896    7.80%     1215    196      0      2113     1.4s
+ L       0       0         0   0.00%   -57841014.10607 -54194918.91778    6.73%     1215    196      0     12218     3.1s
+
+Symmetry detection completed in 0.0s
+No symmetry present
+
+ T     227       7       113  91.20%   -57158097.67766 -54231426.18466    5.40%     1301    243      0     84026     6.9s
+ T     477      15       232  92.52%   -56899216.84474 -54341997.32359    4.71%     1385    275    516     97054     7.5s
+ T     804      14       393  95.62%   -56837151.40305 -54558535.01423    4.18%     1507    260    820    116027     8.3s
+      1016       0       506 100.00%   -54558535.01423 -54558535.01423    0.00%     1580    309   1567    133280     9.6s
+
+Solving report
+  Model             mod011
+  Status            Optimal
+  Primal bound      -54558535.0142
+  Dual bound        -54558535.0142
+  Gap               0% (tolerance: 0.01%)
+  P-D integral      1.86
+  Solution status   feasible
+                    -54558535.0142 (objective)
+  Timing            9.65
+                    0.20 (Presolve)
+                        MIP    time [calls] = 0.07 [1]
+                        subMIP time [calls] = 0.14 [9]
+                    9.44 (Solve)
+                        MIP    time [calls] = 6.81 [1]
+                        subMIP time [calls] = 2.63 [9]
+                    0.00 (Postsolve)
+                        MIP    time [calls] = 0.00 [1]
+                        subMIP time [calls] = 0.00 [9]
+  Max sub-MIP depth 10
+  Nodes             1016
+  Repair LPs        0
+  LP iterations     133280
+                    39805 (strong br.)
+                    3100 (separation)
+                    25529 (heuristics)
