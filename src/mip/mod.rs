@@ -178,6 +178,7 @@ pub(crate) mod vbclq;
 pub(crate) mod objclq;
 pub(crate) mod objub;
 pub(crate) mod sms;
+pub(crate) mod dfprobe;
 pub(crate) mod lscut;
 pub(crate) mod pretime;
 pub(crate) mod tkscan;
@@ -1362,7 +1363,7 @@ fn solve_mip_inner(
     // (入れ子の深さ 1・1 スレッド・ギャップ 1e-4) で解く。打ち切り値は `ENOMOTO_MIP_CUTOFF` で与える
     let params = if env_str!("ENOMOTO_MIP_DEBUG_AS_SUBMIP").is_some() {
         heuristics::SUBMIP_DEPTH.with(|d| d.set(1));
-        MipParams { submip: true, threads: 1, rel_gap: params.rel_gap.max(1e-4), abs_gap: params.abs_gap.max(1e-6), ..params }
+        MipParams { submip: true, threads: 1, rel_gap: params.rel_gap.max(1e-4), abs_gap: params.abs_gap.max(1e-6), nest_off: false, ..params }
     } else {
         params
     };
@@ -1798,6 +1799,13 @@ fn solve_mip_inner(
                 );
                 eprintln!("{}", origchk::stats_line());
             }
+            // 診断: 木が返した値・下界と、返した点の値、研磨の後の値
+            if env_str!("ENOMOTO_DEBUG_BESTGUARD").is_some() && !params.submip {
+                eprintln!("FINALPOLISH: status {:?} tree objective {:?} bound {:.10e}, point {z_tree:.10e}, polished {z:.10e}", r.status, r.objective, r.best_bound);
+            }
+            // 木が枝を閉じたのは木の返した値 (受け取りの場で元の問題で直した値を含む)。返す点の値がそれより悪いときも、証明は崩れている
+            // ([`pair_raised`] で点を替えられなかった回。`ENOMOTO_T_MIP_PAIR_VALUE=0` で点の値だけを見る前の形)
+            let z_tree = if tunable!("ENOMOTO_T_MIP_PAIR_VALUE", 1usize, usize) != 0 { r.objective.map_or(z_tree, |v| v.min(z_tree)) } else { z_tree };
             if r.status == MipStatus::Optimal && z - z_tree > proof_tol((params.abs_gap, params.rel_gap), z_tree) {
                 risen = Some(z_tree);
             }
@@ -4372,7 +4380,8 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     // 一番外の求解の終わりで、返す解を元の問題で確かめ直す ([`final_check`])。前処理なしの解き直しの道 (後処理で戻した解が元の問題で
     // 実行不能だったとき) と、前処理で何も縮まなかった道は、返す前に元の問題で確かめていなかった。ここで全部の返り道をまとめて確かめる
     if outer && final_check_on() {
-        pair_raised(p_check, &mut r, params.chain_id);
+        let z = r.objective.unwrap_or(0.0);
+        pair_raised(p_check, &mut r, params.chain_id, proof_tol(gaps, z));
         let z = r.objective.unwrap_or(0.0);
         final_check(p_check, &mut r, proof_tol(gaps, z));
     }
@@ -4381,18 +4390,23 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
 
 /// 返す解の点と値を同じ解のものにする ([`origchk::take_raised`]、`ENOMOTO_T_MIP_ORIGCHK_PAIR`): 返す点が元の問題 `p` で最後の確かめに落ち、
 /// 受け取りの場で値を直した研磨した点のうち値の合うものがあれば、その点を返す (研磨した点も最後の確かめを通すので、通らなければ今までどおり落ちる)。
-/// 返す点が確かめを通るときは何もしない (普通の問題の道筋は変わらない)
-fn pair_raised(p: &MipProblem, r: &mut solver::MipResult, chain_id: u64) {
+/// 返す点が確かめを通り、値も木の値と合うときは何もしない (普通の問題の道筋は変わらない)。
+/// 点が実行可能でも、値が木の値より証明の許容 `tol` を越えて悪ければ替える (`ENOMOTO_T_MIP_PAIR_VALUE`、既定 1、0 で前の形): 木は直した値で枝を
+/// 閉じているので、悪い点を「最適」と返すと誤答になる (smallcoef の種 9333138: 研磨した点は -26.1、木の問題の点は 66.29、厳密な最適は 23.26。
+/// analysis/widecoef_20261224 の 69 節)
+fn pair_raised(p: &MipProblem, r: &mut solver::MipResult, chain_id: u64, tol: f64) {
     let (Some(x), Some(z)) = (r.x.as_ref(), r.objective) else {
         origchk::take_raised(chain_id, f64::NAN);
         return;
     };
-    if !origchk::pair_on() || x.len() != p.n || p.is_feasible(x, 1e-6) {
+    let worse = tunable!("ENOMOTO_T_MIP_PAIR_VALUE", 1usize, usize) != 0 && x.len() == p.n && p.objective(x) - z > tol;
+    if !origchk::pair_on() || x.len() != p.n || (p.is_feasible(x, 1e-6) && !worse) {
         origchk::take_raised(chain_id, f64::NAN);
         return;
     }
     if let Some(xr) = origchk::take_raised(chain_id, z).filter(|xr| xr.len() == p.n && p.is_feasible(xr, 1e-6)) {
-        eprintln!("MIP: ORIGCHK_PAIR: the returned point is infeasible in the original problem; returning the polished point of the same value {z:.10e}");
+        let why = if worse { "has a worse value than the search proved" } else { "is infeasible in the original problem" };
+        eprintln!("MIP: ORIGCHK_PAIR: the returned point {why}; returning the polished point of the same value {z:.10e}");
         let zr = p.objective(&xr);
         r.objective = Some(zr);
         // 下界は返す値を越えない (最小化形)
@@ -6206,6 +6220,15 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             // 前処理の最後に作り、全スレッドで共有する構造 ([`problem::PreStruct`]、[`build_prestruct`])。ROWCLEAN の後・対称性の検出の前に、
             // 対称性の行を足す前の行から作る ([`add_symmetry_rows`] は引き継ぐ)。サブ MIP は通らない
             // 診断 `ENOMOTO_MIP_DEBUG_ROWREV` (analysis/depdrop3_20261201): 構造を作る前に行の順を逆にする (行の順だけによる道筋の揺れを見る)
+            // 試作 `ENOMOTO_MIP_DFPROBE` ([`dfprobe`]、既定は切): probing の部分問題の中の双対の固定から 0-1 列の同値を見つけて等式の行で足す。
+            // 構造の作成・対称性の探索の前 (足した行を含めた問題で対称性を探す)。最初の求解だけ (再スタートの後・サブ MIP では使わない)
+            let prob = if dfprobe::on() && !early_sol && !params.submip && params.restarts == 0 {
+                let mut q = prob;
+                dfprobe::run(&mut q, params.verbose);
+                q
+            } else {
+                prob
+            };
             let prob = if !early_sol && !params.submip && env_str!("ENOMOTO_MIP_DEBUG_ROWREV").is_some() { reverse_rows(prob) } else { prob };
             let prob = if !early_sol && !params.submip && !late_skip(&params) { build_prestruct(prob, &params) } else { prob };
             // 診断 `ENOMOTO_MIP_HIDNET_COUNT` (analysis/hidnet_20261201): 前処理の後の問題で隠れた網の構造を数えて 1 行出す ([`hidnet::count_line`])。
@@ -7409,7 +7432,7 @@ thread_local! {
     static PROBE_EQUIV: std::cell::RefCell<Vec<(usize, usize, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// 同値な列による前処理のかけ直しの深さ。
     static PROBE_EQUIV_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// 試作 `ENOMOTO_MIP_PREGD` の `e` ([`prr_early_return`]): 代入のかけ直しの間、プロービングをしない
+    /// `ENOMOTO_MIP_PREGD` の `e` ([`prr_early_return`]、既定で使う): 代入のかけ直しの間、プロービングをしない
     static EQUIV_NOPROBE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// [`tighten_coefficients`] が許容誤差の範囲で冗長として縮めなかった係数の数 (ログ用)
     static COEF_TIGHTEN_SKIPPED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -12183,7 +12206,7 @@ fn substitute_probe_equiv(prob: &MipProblem, mut postsolve: Vec<crate::presolve:
     Err((postsolve, scaling))
 }
 
-/// 試作 `ENOMOTO_MIP_PREGD` の `e`: 同値な組 `equiv` を代入した後の問題 `q` (後処理 `post`) に、代入の前の問題 `p` のプロービングの組と片側の含意を引き継ぐ。
+/// `ENOMOTO_MIP_PREGD` の `e` (既定で使う): 同値な組 `equiv` を代入した後の問題 `q` (後処理 `post`) に、代入の前の問題 `p` のプロービングの組と片側の含意を引き継ぐ。
 /// `q` の解は `post` で `p` の解に戻り、後処理の段が触れない列の値はそのままなので、触れない列どうしの組・含意は `q` でも正しい。
 /// 代入で消えた列の文字は、同値な列のうち残ったものの文字に読み替える (同値は `p` の解の全部で成り立つ)
 fn carry_probe_knowledge(p: &MipProblem, equiv: &[(usize, usize, bool)], post: &[crate::presolve::PostsolveStep], q: &mut MipProblem, verbose: bool) {
@@ -12345,8 +12368,8 @@ fn prr_tight_gain(prev: &(Vec<f64>, Vec<f64>, usize, usize), p: &MipProblem) -> 
     g
 }
 
-/// [`represolve_after_probe`] がかけ直さずに戻るときの結果。試作 `ENOMOTO_MIP_PREGD` の `d` (既定オフ、analysis/pregd_20261128 の 4 節) なら、
-/// そのプロービングが見つけた同値な 0-1 列の組を捨てずに代入する ([`substitute_probe_equiv`])。既定では、プロービングが境界を締めて固定が 0 本だと
+/// [`represolve_after_probe`] がかけ直さずに戻るときの結果。`ENOMOTO_MIP_PREGD` の `e` (既定で使う) か `d` (試作、analysis/pregd_20261128 の 4 節) なら、
+/// そのプロービングが見つけた同値な 0-1 列の組を捨てずに代入する ([`substitute_probe_equiv`])。前の既定 (`pg`) では、プロービングが境界を締めて固定が 0 本だと
 /// かけ直しの判定で早く戻り、組を代入しないまま次のプロービングで消していた (rocI-4-11 を `ENOMOTO_MIP_TREE2_INTAGG=1` で解くと最後の 90 組が残り、
 /// HiGHS の前処理をかけると 1132 -> 1055 列になる)
 fn prr_early_return(prob: MipProblem, postsolve: Vec<crate::presolve::PostsolveStep>, scaling: crate::presolve::scaling::Scaling, verbose: bool, submip: bool) -> Option<Presolved> {
@@ -12354,7 +12377,7 @@ fn prr_early_return(prob: MipProblem, postsolve: Vec<crate::presolve::PostsolveS
         if verbose {
             eprintln!("MIP: presolve again after probing: substituting {} equivalent pairs before returning (ENOMOTO_MIP_PREGD d)", PROBE_EQUIV.with(|e| e.borrow().len()));
         }
-        // 試作の `e` (analysis/pregdtime_20261227): ここへ来たのは「もうプロービングしない」と決めたからなので、代入のかけ直しの中でもしない
+        // `e` (既定で使う、analysis/pregdtime_20261227): ここへ来たのは「もうプロービングしない」と決めたからなので、代入のかけ直しの中でもしない
         // (`d` は中でまたプロービングし、piperout-08 では 5 回・5.5e9 ticks で 26 列しか減らない)
         let prev = EQUIV_NOPROBE.with(|f| f.replace(pregd('e')));
         let r = substitute_probe_equiv(&prob, postsolve, scaling, verbose, submip);
@@ -15848,9 +15871,10 @@ fn dominated_binary_fixings(prob: &MipProblem) -> Vec<(usize, f64)> {
 
 /// `ENOMOTO_MIP_PREGD` (analysis/pregd_20261128) の形の文字 `c` が入っているか。既定は `pg` (2026-11-28 に既定にした。P で 1 スレッド 0.988・
 /// 4 スレッド 0.989、nw04 0.45〜0.53、seymour1 335 -> 167 秒、supportcase7 349 -> 235 秒)。`0`・`off` で使わない (前の形)。値を与えると既定を置き換える
-/// (`d` は試作で既定オフ。`pg` と合わせるには `pgd`。`e` は `d` のうちかけ直しの中でプロービングをしない形、これも試作)
+/// `e` (早く戻るときに同値な組を代入する。2026-12-28 に既定に足した、analysis/pregdtime_20261227) を外した前の既定は `pg`。
+/// `d` は `e` の代わりに代入のかけ直しの中でまたプロービングする形 (試作、既定オフ)
 fn pregd(c: char) -> bool {
-    env_def!("ENOMOTO_MIP_PREGD", "pg").is_some_and(|v| v.contains(c))
+    env_def!("ENOMOTO_MIP_PREGD", "pge").is_some_and(|v| v.contains(c))
 }
 
 /// `ENOMOTO_MIP_PREGD` の `p` (analysis/pregd_20261128): 係数が全く同じ列 (同じ型) の組で、費用の安い列 x_j が高い列 x_k を支配する
