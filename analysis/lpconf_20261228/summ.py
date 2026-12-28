@@ -24,8 +24,8 @@ for g, P in (("P58", P58), ("弱", WEAK)):
             if opt is not None and sg * (z - opt) > 1e-6 * max(1, abs(opt)) and k != "O": bad.append((p, k, z, opt))
             return 100 * min(sg * (z - o["z"]), gap) / gap if gap and gap > 1e-6 * max(1, abs(opt)) else 0.0
         c = {k: cl(k) for k in "MSAO"}; m = a.get("M", {}); tk = o["loop_tk"] / max(1, o["rounds"])
-        # 根で暫定解の打ち切り値に届いたものと、独立な部分の値が下界に入っていないものは数えない
-        if ((c["M"] or 0) >= 1 or (c["O"] or 0) >= 1) and o["stop"] != "gap_closed" and p != "mzzv42z": hit.setdefault(g, []).append(p)
+        # 根で暫定解の打ち切り値に届いたもの (gt2 は暫定解が最適で O が閉じただけ) と、独立な部分の値が下界に入っていないものは数えない
+        if ((c["M"] or 0) >= 1 or (c["O"] or 0) >= 1) and o["stop"] != "gap_closed" and p not in ("mzzv42z", "gt2"): hit.setdefault(g, []).append(p)
         f = lambda v: "–" if v is None else f"{v:.2f}%"
         cc = m.get("cuts", [0, 0])
         print(f"| {p} | {o['stop']} | {o['z']:.6g} | {opt if opt is None else format(opt, '.6g')} | {f(None if gap is None else 100 * gap / max(1, abs(opt)))} | {cc[1]} ({m.get('len2', [0, 0])[1]}) | {cc[0]} | {m.get('len', [0, 0])[1]:.0f} | {m.get('viol_per_len', [0, 0])[1]:.3f} | {f(c['M'])}{'*' if m.get('end') == 'time' or m.get('timeout') else ''} | {f(c['S'])} | {f(c['A'])} | {f(c['O'])} | {m.get('sep_tk', 0) / max(tk, 1):.1f} | {100 * o['last_gain'] / gap if gap else 0:.3f}% |")
