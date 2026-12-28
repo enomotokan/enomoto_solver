@@ -45098,8 +45098,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else {
             (0, None)
         };
+        // 試作 `ENOMOTO_MIP_NESTHS` の `n`: 入れ子が深くなるので、既定の 2 MB (10 段ほどで溢れた) より広いスタックで回す。
+        // 深さは [`super::heuristics`] の `rens_depth_ok` がスタックの残りで止める
+        let deep_stack = nesths('n');
+        let sub_builder = std::thread::Builder::new();
+        let sub_builder = if deep_stack { sub_builder.stack_size(64 << 20) } else { sub_builder };
         self.pending_submips.push_back((
-            std::thread::spawn(crate::mip::domain::own(move || {
+            sub_builder.spawn(crate::mip::domain::own(move || {
+                if deep_stack {
+                    crate::solvestack::enter(64 << 20);
+                }
                 let _mg_tok = mg_tok;
                 let t_thread = Instant::now();
                 if let Some(t) = &trace_tag {
@@ -45169,7 +45177,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     eprintln!("MIP: SMT end id={trace_id} status={:?} nodes={} objective={:?} secs={:.3} T={:.3}", r.status, r.nodes, r.objective, t_thread.elapsed().as_secs_f64(), super::heuristics::submip_trace_secs());
                 }
                 r
-            })),
+            })).expect("failed to spawn thread"),
             is_rens,
             label,
             Instant::now(),

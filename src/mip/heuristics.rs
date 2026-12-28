@@ -3269,7 +3269,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// (analysis/rens_depth3_20261101.md)
     pub(super) fn rens_depth_ok(&self) -> bool {
         let max = tunable!("ENOMOTO_MIP_RENS_MAX_DEPTH", 2, usize);
-        (SUBMIP_DEPTH.with(|d| d.get()) as usize) < max || (self.params.submip && self.params.cutoff.is_infinite() && self.nest_on('n'))
+        (SUBMIP_DEPTH.with(|d| d.get()) as usize) < max || (self.params.submip && self.params.cutoff.is_infinite() && self.nest_on('n') && crate::solvestack::room())
     }
 
     /// `ENOMOTO_MIP_SUBMIP_RENS_CUTOFF` (試作、既定では使わない): 打ち切り値が有限の (外側に暫定解がある) 深さ 1 のサブ MIP
