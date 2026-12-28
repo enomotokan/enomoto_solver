@@ -3368,6 +3368,61 @@ impl Domain {
         Some((leaf, rows))
     }
 
+    /// [`Self::explain_decisions`] の速い形 ([`super::lpconf`] の試作用)。`ex` に記録の索引を持ち越す。仮定 1 つの重さを `w` で測り、
+    /// 合計が `lim` 以上になったら途中でやめて `None` を返す (`true` なら重さで打ち切り)
+    pub(super) fn explain_light(&self, p: &MipProblem, at: Option<(usize, bool)>, ex: &mut Expl, w: impl Fn(usize, bool) -> f64, lim: f64) -> Result<Vec<(usize, bool)>, bool> {
+        ex.sync(self);
+        let end = self.stack.len();
+        let mut work = 0usize;
+        ex.gen += 1;
+        ex.heap.clear();
+        match (at, self.conflict) {
+            (Some((j, upper)), _) => ex.want(j, upper, end),
+            (None, Some(ConflictSrc::Row(i, min_side))) => {
+                work += p.rows[i].len();
+                for &(j, a) in &p.rows[i] {
+                    ex.want(j, if min_side { a < 0.0 } else { a > 0.0 }, end);
+                }
+            }
+            (None, Some(ConflictSrc::Col(j))) => {
+                ex.want(j, false, end);
+                ex.want(j, true, end);
+            }
+            (None, None) => return Err(false),
+        }
+        let mut leaf = Vec::new();
+        let mut sum = 0.0;
+        let mut res = Ok(());
+        while let Some(k) = ex.heap.pop() {
+            let k = k as usize;
+            let c = &self.stack[k];
+            work += 8;
+            if c.reason < 0 {
+                sum += w(c.col, c.upper);
+                if sum >= lim {
+                    res = Err(true);
+                    break;
+                }
+                leaf.push((c.col, c.upper));
+                continue;
+            }
+            let r = c.reason as usize;
+            work += p.rows[r].len();
+            let Some(a) = p.rows[r].iter().find(|t| t.0 == c.col).map(|t| t.1) else {
+                res = Err(false);
+                break;
+            };
+            let min_side = (a > 0.0) == c.upper;
+            for &(j, a) in &p.rows[r] {
+                if j != c.col {
+                    ex.want(j, if min_side { a < 0.0 } else { a > 0.0 }, k);
+                }
+            }
+        }
+        crate::ticks::add(crate::ticks::PROP, work as u64);
+        res.map(|()| leaf)
+    }
+
     /// 記録の位置 `k` の時点の境界 (`k` 以後の変更を戻した下限・上限。core の段 0 の [`super::lcg::Engine::rebuild`])
     pub fn bounds_at(&self, k: usize) -> (Vec<f64>, Vec<f64>) {
         let (mut lo, mut up) = (self.lo.clone(), self.up.clone());
@@ -3390,6 +3445,55 @@ impl Domain {
     /// 列 `j` が固定されているか。
     pub fn is_fixed(&self, j: usize) -> bool {
         self.lo[j] == self.up[j]
+    }
+}
+
+/// [`Domain::explain_light`] の索引: 境界ごとの最後の変更と、変更ごとの同じ境界の 1 つ前の変更 (記録の位置 + 1、0 はなし)
+#[derive(Default)]
+pub(super) struct Expl {
+    last: Vec<u32>,
+    prev: Vec<u32>,
+    key: Vec<u32>,
+    mark: Vec<u32>,
+    gen: u32,
+    heap: std::collections::BinaryHeap<u32>,
+}
+
+impl Expl {
+    /// 記録が `pos` まで戻される前に呼ぶ
+    pub(super) fn cut(&mut self, pos: usize) {
+        while self.key.len() > pos {
+            let k = self.key.pop().unwrap() as usize;
+            self.last[k] = self.prev.pop().unwrap();
+        }
+    }
+
+    fn sync(&mut self, d: &Domain) {
+        if self.last.len() < 2 * d.lo.len() {
+            self.last.resize(2 * d.lo.len(), 0);
+        }
+        for k in self.key.len()..d.stack.len() {
+            let c = &d.stack[k];
+            let q = 2 * c.col + usize::from(c.upper);
+            self.key.push(q as u32);
+            self.prev.push(self.last[q]);
+            self.last[q] = k as u32 + 1;
+        }
+        if self.mark.len() < d.stack.len() {
+            self.mark.resize(d.stack.len(), 0);
+        }
+    }
+
+    /// 境界 (列 `j`, 上限か) の、記録の位置 `b` より前の最後の変更を、まだなら待ちに入れる
+    fn want(&mut self, j: usize, upper: bool, b: usize) {
+        let mut k = self.last[2 * j + usize::from(upper)] as usize;
+        while k > b {
+            k = self.prev[k - 1] as usize;
+        }
+        if k > 0 && self.mark[k - 1] != self.gen {
+            self.mark[k - 1] = self.gen;
+            self.heap.push(k as u32 - 1);
+        }
     }
 }
 
