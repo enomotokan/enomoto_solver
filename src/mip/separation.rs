@@ -1170,6 +1170,8 @@ pub(super) struct SepState {
     pub(super) nc_path_forced: bool,
     /// 試作 `ENOMOTO_MIP_IBYLD` ([`super::ibyld`]): 根のカットのループで族ごとに数えた成果と implbd の採り方
     pub(super) ibyld: super::ibyld::IbYield,
+    /// 試作 `ENOMOTO_MIP_LPCUT` ([`super::lpcut`]): 根のカットのループ 1 回の間の手間と成果
+    pub(super) lpcut: super::lpcut::State,
     /// 同 `r`: 根のカットのループで採ったカットの指紋 (係数と右辺のハッシュ) → 経路集約から来たか
     pub(super) nc_root_fp: crate::fixhash::HashMap<u64, bool>,
     /// 試作 `ENOMOTO_MIP_CONFCUT`: 分離の候補にした衝突・証明のカットの指紋 (真なら証明)
@@ -4148,6 +4150,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 重ねても周は縮まず、写しと道筋の違いの分だけ損。analysis/cutpipe_20261213 の h80x6320d)
         let mut pipe_sl = (f64::INFINITY, 0.0f64);
         let mut pipe_r_round = false;
+        // 試作 `ENOMOTO_MIP_LPCUT` ([`super::lpcut`]): 主の根のループだけ
+        let lpcut_on = super::lpcut::on() && job.is_none() && !self.params.submip && self.snap.is_none();
+        let (lpcut_same, lpcut_q) = (lpcut_on && (super::lpcut::has('s') || super::lpcut::has('h')), super::lpcut::has('q') || super::lpcut::has('p'));
+        let mut lpcut_tk = 0.0f64;
+        let mut lpcut_new: Vec<bool> = Vec::new();
+        let mut max_cuts_last = usize::MAX;
+        self.sep.lpcut = Default::default();
+        if lpcut_on && self.params.restarts > 0 && super::lpcut::has('X') {
+            self.lpcut_exit("restart");
+        }
+        'lpcut: loop {
         loop {
             self.poll_fj_thread();
             if self.root_gap_closed() {
@@ -5049,6 +5062,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if super::ibyld::on() && !self.params.submip {
                 self.ibyld_observe();
             }
+            if lpcut_on {
+                lpcut_tk = crate::ticks::total() + sep_par_ticks();
+            }
             let t_sep = std::time::Instant::now();
             let t_round0 = t_sep;
             let cf_round = super::solver::LapClock::start(cf_det);
@@ -5312,6 +5328,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 super::linpre::note(offered, 0);
             }
+            // 試作 `ENOMOTO_MIP_LPCUT`: ここまでの分離の手間を数え、`s`・`h` なら LP の解を狙った矛盾の式を候補に足す (`q` は別の枠)
+            let mut lpcut_extra: Vec<Candidate> = Vec::new();
+            if lpcut_on {
+                self.sep.lpcut.credit(crate::ticks::total() + sep_par_ticks() - lpcut_tk, stall > 0 || intobj_stall > 0 || cands.is_empty());
+                if lpcut_same {
+                    let new = self.lpcut_cands(&x).into_iter().map(|(c, r, eff)| Candidate { coefs: c.into(), rhs: r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: super::lpcut::SUB, kind: 0 });
+                    if lpcut_q {
+                        lpcut_extra.extend(new);
+                    } else {
+                        cands.extend(new);
+                    }
+                }
+            }
             // 試作 `ENOMOTO_MIP_LRNCUT` ([`super::lrncut`]): 学んだ 0-1 の節で今の LP 解を切るものを候補に足す (主の根だけ)
             if super::lrncut::cut_on() && job.is_none() && !self.params.submip {
                 for (c, r, eff) in self.lrncut_cands(&x) {
@@ -5423,7 +5452,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 target.retain(|c| c.forced || c.efficacy > 1e-6);
             }
             let ncands = cands.len() + face_cands.len();
-            if ncands == 0 {
+            if ncands == 0 && lpcut_extra.is_empty() {
                 if self.params.verbose && job.is_some() {
                     eprintln!("MIP: cut round {round}: background cuts: no candidates; stop");
                 }
@@ -5496,6 +5525,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let max_cuts = if self.rch_part('N') { rmcut!("ENOMOTO_T_MIP_ROOT_CUT_HIGHS_MAX_CUTS", if self.pool_part('N') { 1000usize } else { 500 }, crate::mip::rmcut::NO_CAP, usize) } else { tunable!("ENOMOTO_T_MIP_ROOT_MAX_CUTS", 50usize, usize) }.min(p.m.max(50));
             let max_cuts = if adapt_max_cuts > 0 { adapt_max_cuts } else { max_cuts };
             let max_cuts = max_cuts.min(lp_cap_cuts);
+            max_cuts_last = max_cuts;
             if !self.params.submip {
                 super::dyncount::inc(super::dyncount::ROOTCUT_ROUND);
                 if cands.len() > max_cuts {
@@ -5640,7 +5670,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             };
             let chosen = match dcc_res.take() {
-                None => sel(self, cands, max_cuts),
+                None => {
+                    // 診断 (`ENOMOTO_MIP_LPCUT` の `d`): この式がなければ選ばれていた普通のカットのうち、選ばれなかった本数を数える
+                    let without = (lpcut_same && super::lpcut::has('d') && cands.iter().any(|c| c.sub == super::lpcut::SUB && c.src == sepprof::SRC_POOL)).then(|| {
+                        let normal: Vec<Candidate> = cands.iter().filter(|c| c.sub != super::lpcut::SUB || c.src != sepprof::SRC_POOL).cloned().collect();
+                        let best = self.sep.cutsel_best;
+                        let ch = sel(self, normal, max_cuts);
+                        self.sep.cutsel_best = best;
+                        ch
+                    });
+                    let ch = sel(self, cands, max_cuts);
+                    if let Some(w) = without {
+                        let lost = w.iter().filter(|c| !ch.iter().any(|d| d.rhs == c.rhs && d.coefs == c.coefs)).count();
+                        eprintln!("LPCUT {{\"displaced\": {lost}, \"normal\": {}, \"chosen_all\": {}}}", w.len(), ch.len());
+                    }
+                    ch
+                }
                 Some(res) => {
                     // `ENOMOTO_T_MIP_ROOT_CUT_HIGHS_MAX_CUTS` を m 倍にしたときの本数の上限 (このラウンドで使っていなければ同じ)
                     let hn = self.rch_part('N') && adapt_max_cuts == 0;
@@ -5697,6 +5742,27 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         fe_cur_tk,
                         if off { "face separation off for this loop" } else { "keep" }
                     );
+                }
+            }
+            if !lpcut_extra.is_empty() && super::lpcut::has('p') {
+                // `p`: 普通のカットは 1 本も減らさず、残りの本数の中で、選んだものとの平行度の判定だけを通す (上限は既定の選び方と同じ)
+                let maxpar = tunable!("ENOMOTO_T_CUTSEL_MAXPAR", 0.3, f64);
+                lpcut_extra.sort_by(|a, b| b.efficacy.total_cmp(&a.efficacy));
+                for c in std::mem::take(&mut lpcut_extra) {
+                    if chosen.len() >= max_cuts {
+                        break;
+                    }
+                    if !chosen.iter().any(|d| c.coefs.parallelism(&d.coefs) > maxpar) {
+                        chosen.push(c);
+                    }
+                }
+            }
+            if !lpcut_extra.is_empty() {
+                let k = self.sep.lpcut.share.map_or(max_cuts, |f| ((f * max_cuts as f64) as usize).max(1));
+                for c in select_cuts(lpcut_extra, k, p) {
+                    if !chosen.iter().any(|d| c.coefs.parallelism(&d.coefs) > 0.99) {
+                        chosen.push(c);
+                    }
                 }
             }
             if !clq_sep.is_empty() {
@@ -5876,6 +5942,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 数え `ENOMOTO_MIP_DYNCOUNT`: 足す tableau のカットがどの行の区切りから来たか (0 は tableau でない)
             let dc_segs: Option<Vec<u8>> =
                 (super::dyncount::on() && !self.params.submip && job.is_none()).then(|| chosen.iter().map(|c| if c.src % sepprof::SRC_FACE == sepprof::SRC_TAB { c.sub } else { 0 }).collect());
+            if lpcut_on {
+                lpcut_new = chosen.iter().map(|c| c.src == sepprof::SRC_POOL && c.sub == super::lpcut::SUB).collect();
+                self.sep.lpcut.round.3 = lpcut_new.iter().filter(|&&l| l).count();
+            }
             let mut rows: Vec<(Vec<(usize, f64)>, f64, f64)> = chosen.into_iter().map(|c| (c.coefs.to_vec(), f64::NEG_INFINITY, c.rhs)).collect();
             total_added += rows.len();
             // `x` (共有の置き場がないとき): 負けた写しから足したカットのうち選ばれた数を数える
@@ -6679,6 +6749,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             ok_lp_iters = ok_lp_iters.max(self.lp.total_iterations() - it0);
             cl_last_ok_cuts = rows.len();
             let obj = self.lp.objective();
+            if lpcut_on {
+                self.sep.lpcut.fixed0 = self.newly_fixed_ints();
+                self.lpcut_note(&rows, &lpcut_new, saved_rows, &x, obj - prev_obj, round_ctr as i64, obj);
+            }
             // 試作 `ENOMOTO_MIP_CUTSTOP_PERCUT` (利用者の案、HEAD5 の依頼 2026-12-13、既定は切): 今のラウンドの 1 本あたりの伸び (今 − 前) ÷ 今回の本数 が、
             // それまでの 1 本あたりの伸び (前 − カットの前の根の LP) ÷ それまでの本数 を下回ったら、今回のカットを外してループを終える (新しい閾値なし)
             if percut && !rows.is_empty() {
@@ -6905,6 +6979,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 試作 `ENOMOTO_MIP_OBJPROBE` ([`Solver::objprobe_round`]): 外側の主の根で、乱択丸め (`r`) と目的の上限つきプロービング (`p`)
             if job.is_none() && super::solver::objprobe_flags().is_some() {
                 self.objprobe_round(round);
+            }
+            if lpcut_on {
+                self.lpcut_outcome(prev_obj, obj);
             }
             // 試作 `ENOMOTO_MIP_ROOT_OBJCOL` ([`Solver::root_objcol`]): 打ち切り値から出る目的の整数列の境界を、次の回の分離に使う
             if job.is_none() && super::solver::root_objcol_on() {
@@ -7410,6 +7487,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 sepprof::add(sepprof::T_ROUND, t_round0.elapsed().as_secs_f64());
             }
         }
+        // 試作 `ENOMOTO_MIP_LPCUT` の `a`: 止まった後に LP の解を狙った式を足し、下界が動いたら普通のループに戻る
+        if lpcut_on && super::lpcut::has('a') && matches!(cutstop, "stall" | "intobj_stall" | "no_cands" | "no_chosen" | "round_limit") && self.lpcut_after(max_cuts_last, &mut prev_obj) {
+            stall = 0;
+            intobj_stall = 0;
+            continue 'lpcut;
+        }
+        break;
+        }
         if bc_eff {
             self.bigmcyc_in_root = false;
             super::bigmcyc_root_end(t_loop_wall.elapsed().as_secs_f64(), (self.lp.objective() - cut_lp0).max(0.0), self.params.verbose);
@@ -7452,6 +7537,25 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let loop_tk = crate::ticks::total() - loop_tk0;
         self.remove_inactive_cuts();
+        if lpcut_on {
+            eprintln!(
+                "LPCUT {{\"end\": \"{cutstop}\", \"restarts\": {}, \"rounds\": {round_ctr}, \"first\": {:.12e}, \"obj\": {:.12e}, \"loop_secs\": {:.3}, \"loop_tk\": {loop_tk:.4e}, \"lp_tk\": {loop_lp_tk:.4e}, \"limit\": \"{:.10e}\", {}}}",
+                self.params.restarts,
+                cut_lp0 + p.offset,
+                self.lp.objective() + p.offset,
+                t_loop_wall.elapsed().as_secs_f64(),
+                self.prune_limit(),
+                format!("{}, {}", self.sep.lpcut.json(), self.lpcut_fix_json())
+            );
+            if super::lpcut::has('x') && cutstop != "early_restart" {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                std::process::exit(0);
+            }
+        }
+        // 診断 `ENOMOTO_MIP_LPCONF` ([`super::lpconf`]): LP の解を狙った矛盾がカットになるかを数えて終える
+        if super::lpconf::on() && job.is_none() {
+            self.lpconf_run(cutstop, loop_tk, t_loop_wall.elapsed().as_secs_f64(), round_ctr, &round_obj);
+        }
         // 診断 `ENOMOTO_MIP_DEBUG_ROWDEG` ([`super::rowdeg`]): 根のループの終わり (最後の片づけの後) に LP に残ったカットの行の内訳
         if super::rowdeg::on() && !self.params.submip && job.is_none() {
             let c = self.rowdeg_count();
@@ -9316,6 +9420,97 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         true
     }
+
+    /// 試作 `ENOMOTO_MIP_LPCUT`: LP を解いた後の、新しい行の効きの記録
+    fn lpcut_note(&mut self, rows: &[(Vec<(usize, f64)>, f64, f64)], tag: &[bool], first: usize, x: &[f64], gain: f64, round: i64, obj: f64) {
+        self.lpcut_rc_union();
+        if rows.len() == tag.len() {
+            let y = self.lp.row_duals();
+            let new: Vec<(bool, f64)> = rows
+                .iter()
+                .zip(tag)
+                .enumerate()
+                .map(|(i, ((c, _, r), &l))| (l, y.get(first + i).map_or(0.0, |v| v.abs()) * (c.iter().map(|&(j, a)| a * x[j]).sum::<f64>() - r)))
+                .collect();
+            self.sep.lpcut.note_lp(&new, gain);
+        }
+        let r = self.sep.lpcut.round;
+        eprintln!(
+            "LPCUT {{\"round\": {round}, \"obj\": {:.10e}, \"rows\": {}, \"offered\": {}, \"chosen\": {}, \"tk_n\": {:.3e}, \"tk_l\": {:.3e}, \"share\": {:.3}}}",
+            obj + self.p.offset,
+            rows.len(),
+            r.2,
+            r.3,
+            r.0,
+            r.1,
+            self.sep.lpcut.share.unwrap_or(-1.0)
+        );
+    }
+
+    /// 試作 `ENOMOTO_MIP_LPCUT`: 被約費用の固定まで済んだ周の成果 (残りのギャップを閉じた割合 + 残りの整数列を固定した割合)。
+    /// 打ち切り値がない間は、伸びを目的値の大きさで割る (固定は起きない)
+    fn lpcut_outcome(&mut self, z0: f64, z1: f64) {
+        let gap = self.prune_limit() - self.p.offset - z0;
+        let dg = (z1 - z0).max(0.0) / if gap.is_finite() && gap > 0.0 { gap } else { stall_scale(z1, z0, self.p.offset, false) };
+        let nf = self.newly_fixed_ints();
+        let k = nf.saturating_sub(self.sep.lpcut.fixed0);
+        let left = self.p.nint.saturating_sub(self.root_fixed0 + self.sep.lpcut.fixed0).max(1);
+        self.sep.lpcut.note_outcome(dg + k as f64 / left as f64);
+    }
+
+    /// 試作 `ENOMOTO_MIP_LPCUT` の `a`: 下界が動く (停滞の判定と同じ相対 1e-4) まで式を足しては解き直す。動いたら真。
+    /// 式が出ない・手間を使い切った・動かない周が普通の停滞と同じ数続いたら偽
+    fn lpcut_after(&mut self, max_cuts: usize, prev_obj: &mut f64) -> bool {
+        let mut flat = 0usize;
+        while flat < tunable!("ENOMOTO_T_MIP_CUT_STALL", 10usize, usize) && !self.time_up() {
+            self.remove_inactive_cuts();
+            let x = self.lp.col_values();
+            self.sep.lpcut.round = (0.0, 0.0, 0, 0);
+            let c: Vec<Candidate> = self
+                .lpcut_cands(&x)
+                .into_iter()
+                .map(|(c, r, eff)| Candidate { coefs: c.into(), rhs: r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: super::lpcut::SUB, kind: 0 })
+                .collect();
+            let ch = select_cuts(c, max_cuts, self.p);
+            if ch.is_empty() {
+                return false;
+            }
+            self.sep.lpcut.round.3 = ch.len();
+            let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = ch.into_iter().map(|c| (c.coefs.to_vec(), f64::NEG_INFINITY, c.rhs)).collect();
+            for (c, _, r) in &rows {
+                self.add_to_pool(c, *r);
+            }
+            let (m0, save) = (self.lp.num_rows(), self.lp.save_state());
+            self.add_cut_rows(&rows);
+            if self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() }) != LpStatus::Optimal {
+                let mut rm = vec![false; self.lp.num_rows()];
+                rm[m0..].fill(true);
+                self.delete_lp_rows(&rm);
+                self.lp.restore_state(&save);
+                self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
+                return false;
+            }
+            let obj = self.lp.objective();
+            self.lpcut_note(&rows, &vec![true; rows.len()], m0, &x, obj - *prev_obj, -1, obj);
+            self.root_cut_lb = self.root_cut_lb.max(obj + self.p.offset);
+            self.note_root_proven(obj + self.p.offset);
+            // 普通の周と同じく、この LP の被約費用で固定・伝播・解き直し ([`Self::objprobe_round`] の `p`・`c`。乱択丸めは周の数の門で回らない)
+            self.objprobe_round(usize::MAX);
+            if self.root_gap_closed() {
+                return true;
+            }
+            let obj = self.lp.objective();
+            let up = (obj - *prev_obj) / stall_scale(obj, *prev_obj, self.p.offset, false) > 1e-4;
+            // 動かない周は、普通の停滞と同じく 2 回分に数える
+            flat += 2;
+            if up {
+                *prev_obj = obj;
+                return true;
+            }
+        }
+        false
+    }
+
 
     /// LP の行のうち、元の行より後ろ (カット) で論理変数が基底にあるものを外す。
     pub(super) fn remove_inactive_cuts(&mut self) {
