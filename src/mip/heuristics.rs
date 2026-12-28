@@ -124,6 +124,11 @@ thread_local! {
     pub(super) static SUBMIP_CHILD: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// このスレッドで解いているサブ MIP の入れ子の深さ (元の問題は 0。[`Solver::solve_submip_problem`] で 1 つ増やす)。
     pub(super) static SUBMIP_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// 試作 `ENOMOTO_MIP_NESTHS` の `n` ([`super::solver::nesths`]): 今解いているサブ MIP の中の入れ子が使ったノードの合計
+    /// (自由に残った列の割合を掛けたもの)。ノード上限の比べで親のノードに足す
+    pub(super) static NEST_NODES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// 試作 `ENOMOTO_MIP_NESTHS` の `r`: 枠を延ばした根の被約費用のサブ MIP の (始めの手間, 延ばす前の期限, 最初の解までの手間)。延ばしていなければ始めは 0
+    static NESTHS_EXT: std::cell::Cell<(f64, f64, f64)> = const { std::cell::Cell::new((0.0, 0.0, 0.0)) };
     /// 試作 `ENOMOTO_MIP_SUBOUTER` (hsfast.md の 12.6 節): 外側の形の段の (既定の形が同じサブ問題に使った手間 `E_d`, 段に入る前の手間の期限)。
     /// 外側の形の段が暫定解を良くするたびに、手間の期限を今 + `E_d` まで延ばす ([`subouter_extend`])。段の外では (0, ∞)
     static SUBOUTER_EXT: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((0.0, f64::INFINITY)) };
@@ -2004,10 +2009,10 @@ fn fj_search_old(p: &MipProblem, lo: &[f64], up: &[f64], effort: u64, time_cap: 
             } else if step % 256 == 0 && vc {
                 crate::ticks::add(crate::ticks::HEUR, work - work_last);
                 work_last = work;
-                if crate::ticks::over() || crate::ticks::total() >= tk_end || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) {
+                if crate::ticks::over() || crate::ticks::total() >= tk_end || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) || super::zeroside::stopped() {
                     break;
                 }
-            } else if step % 256 == 0 && (Instant::now() >= t_end || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed))) {
+            } else if step % 256 == 0 && (Instant::now() >= t_end || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) || super::zeroside::stopped()) {
                 break;
             }
             if vset.is_empty() {
@@ -2600,6 +2605,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 None => cap,
             };
+            // 試作 `ENOMOTO_MIP_NESTHS` の `r`: 暫定解のない外側の根の被約費用のサブ MIP は、根のヒューリスティクス 1 本の枠まで
+            let cap = match self.rootcap_left().filter(|_| self.heur_label == "root reduced cost" && self.nodes <= 1 && self.nesths_rrc()) {
+                Some(l) => {
+                    let now = crate::ticks::total();
+                    NESTHS_EXT.with(|c| c.set((now, now + cap.max(0.05) * 1e9, 0.0)));
+                    cap.max(l)
+                }
+                None => cap,
+            };
             // 試作 `ENOMOTO_MIP_SUBMIPBANK`: 貯えから回す 1 回は、貯えの全部を期限にする
             let cap = match self.smb.give {
                 Some(g) => g * 1e-9,
@@ -2657,6 +2671,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 } else {
                     tunable!("ENOMOTO_T_MIP_SUBMIP_NODES_MULT_TREE", 1.0, f64)
                 }) as u64;
+                // 試作 `ENOMOTO_MIP_NESTHS` の `n`: 入れ子は親の残りのノードまで
+                let nl = if self.params.submip && self.nest_on('n') {
+                    let left = self.params.node_limit.saturating_sub(self.nodes).saturating_sub(NEST_NODES.with(|c| c.get()));
+                    if left == 0 {
+                        return None;
+                    }
+                    nl.min(left)
+                } else {
+                    nl
+                };
                 if super::solver::subcap('n') && !self.params.submip && self.snap.is_none() && self.nodes <= 1 {
                     nl.min(tunable!("ENOMOTO_T_MIP_SUBCAP_NODES", 200u64, u64) + self.nodes / 20)
                 } else {
@@ -2682,6 +2706,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 cutoff.unwrap_or_else(|| self.prune_limit())
             },
             fc_submip: self.fc_submip,
+            nest_off: if self.params.submip { self.params.nest_off } else { super::solver::nesths('k') && self.incumbent.is_some() },
             // 時間・ノードの上限は上で与えた (土台の値は使わない)
             ..super::solver::MipParams::submip_base(time_limit, 0, self.params.seed)
         };
@@ -2716,6 +2741,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let fix_rate = self.submip_fix_rate.take();
         let depth = SUBMIP_DEPTH.with(|d| d.get());
         SUBMIP_DEPTH.with(|d| d.set(depth + 1));
+        let nest_prev = NEST_NODES.with(|c| c.replace(0));
         let hs_drop_prev = SUBMIP_HS_DROP.with(|f| f.replace(hs_drop));
         let r0_prev = SUBMIP_R0.with(|f| f.replace(r0));
         // 試作 `ENOMOTO_MIP_SUBOUTER` の 2 段では、外側の形の段にも同じ基底と pseudocost を渡す ([`Self::subouter_two_stage`])
@@ -2803,8 +2829,25 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP:   SUBCONT: the root sub-MIP of {} went on past its limit in place of the identical LP face: nodes {}, objective {:?}, {:.3} ticks in all", self.heur_label, r.nodes, r.objective, (crate::ticks::total() - sc_t0) * 1e-9);
             }
         }
+        // 試作 `ENOMOTO_MIP_NESTHS` の `r`: 延ばした枠の手間を、最初の解の前と後に分けて出す
+        if !self.params.submip {
+            let (t0, _, tf) = NESTHS_EXT.with(|c| c.replace((0.0, 0.0, 0.0)));
+            if t0 > 0.0 && self.params.verbose {
+                let all = (crate::ticks::total() - t0) * 1e-9;
+                let before = if tf > 0.0 { tf * 1e-9 } else { all };
+                eprintln!("MIP:   NESTHS r: root reduced cost sub-MIP: {all:.3} tick-s ({before:.3} before the first solution, {:.3} after)", all - before);
+            }
+        }
         self.submip_full_nodes = r.nodes >= node_limit;
         crate::mip::dyncount_pre::cap(if self.nodes <= 1 { crate::mip::dyncount_pre::K::SUBMIP_NODES_ROOT } else { crate::mip::dyncount_pre::K::SUBMIP_NODES_TREE }, r.nodes as f64, node_limit as f64);
+        // 入れ子のノードを親に数える: 固定の後に自由に残る列の割合を掛け、少なくとも 1 (HiGHS と同じ)
+        let nest_in = NEST_NODES.with(|c| c.replace(nest_prev));
+        if self.params.submip && self.nest_on('n') {
+            let nfree_par = (0..p.n).filter(|&j| self.dom.lo[j] < self.dom.up[j]).count().max(1);
+            let w = (nfree_all as f64 / nfree_par as f64).min(1.0);
+            let used = ((w * (r.nodes + nest_in) as f64) as u64).max(1);
+            NEST_NODES.with(|c| c.set(nest_prev + used));
+        }
         self.last_submip_nodes = r.nodes;
         self.last_submip_bound = r.best_bound;
         super::solver::ROOT_SUBMIP_CTL.with(|s| *s.borrow_mut() = None);
@@ -3117,6 +3160,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// ([`SUBMIP_DEPTH`]) が `ENOMOTO_T_MIP_SUBMIP_RENS_DEPTH` (既定 2。深さ 3 のサブ MIP まで作る) 以下のときだけ
     pub(super) fn nested_rens_ok(&self) -> bool {
         let d = SUBMIP_DEPTH.with(|d| d.get());
+        if d >= 1 && self.nest_on('n') {
+            return true;
+        }
         (env_str!("ENOMOTO_MIP_SUBMIP_RENS").is_some() || super::submip_highs('h')) && d >= 1 && d as usize <= tunable!("ENOMOTO_T_MIP_SUBMIP_RENS_DEPTH", 2usize, usize)
     }
 
@@ -3215,7 +3261,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// (analysis/rens_depth3_20261101.md)
     pub(super) fn rens_depth_ok(&self) -> bool {
         let max = tunable!("ENOMOTO_MIP_RENS_MAX_DEPTH", 2, usize);
-        (SUBMIP_DEPTH.with(|d| d.get()) as usize) < max
+        (SUBMIP_DEPTH.with(|d| d.get()) as usize) < max || (self.params.submip && self.params.cutoff.is_infinite() && self.nest_on('n'))
     }
 
     /// `ENOMOTO_MIP_SUBMIP_RENS_CUTOFF` (試作、既定では使わない): 打ち切り値が有限の (外側に暫定解がある) 深さ 1 のサブ MIP
@@ -3339,6 +3385,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.submip_node_mult *= tunable!("ENOMOTO_T_MIP_SUBMIP_RENS_NODES_MULT", 0.1, f64);
                 self.submip_time_frac = tunable!("ENOMOTO_T_MIP_SUBMIP_RENS_TIME_FRAC", 0.15, f64);
                 self.submip_time_max = tunable!("ENOMOTO_T_MIP_SUBMIP_RENS_TIME_MAX", 3.0, f64);
+                if self.params.cutoff.is_infinite() && self.nest_on('n') {
+                    self.submip_node_mult = keep.2;
+                    self.submip_time_frac = 1.0;
+                    self.submip_time_max = f64::INFINITY;
+                }
             }
             // 試作 `ENOMOTO_MIP_TREERENS` ([`super::solver::treerens_on`]): 2 回目以降の目標を 1 回目の結果から二分で決め ([`Self::trens_update`])、
             // 範囲を木の中の RENS に引き継ぐ。やり直しは 2 回まで (`ENOMOTO_T_MIP_NOINC_RENS_TRIES` を付ければその回数)
@@ -4644,6 +4695,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
     }
 
+    /// 試作 `ENOMOTO_MIP_NESTHS` の `r` ([`super::solver::nesths`]) が効くか: 外側の求解に暫定解も打ち切り値もないとき
+    fn nesths_rrc(&self) -> bool {
+        super::solver::nesths('r') && !self.params.submip && self.incumbent.is_none() && self.prune_limit_ex(false).is_infinite()
+    }
+
     fn root_reduced_cost_inner(&mut self) -> bool {
         let p = self.p;
         if self.params.submip {
@@ -4682,7 +4738,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         // 試作 `ENOMOTO_MIP_HEUR1T` の `r`: 根のカットの各回の LP からためた候補を足す (同じ列・向きは大きい方)
-        if super::solver::heur1t('r') && self.heur1t_lurk.len() == p.n && self.nodes <= 1 {
+        if (super::solver::heur1t('r') || self.nesths_rrc()) && self.heur1t_lurk.len() == p.n && self.nodes <= 1 {
             let z = self.lp.objective();
             let mut best: crate::fixhash::HashMap<(usize, bool), usize> = crate::fixhash::HashMap::default();
             for (k, t) in lurking.iter().enumerate() {
@@ -4755,7 +4811,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // サブ MIP はほぼ元の問題なので解かない (固定率は整数列だけで数えるので、連続列の多い問題では高くても元の問題と変わらない。
         // dano3_3 は整数列 25 本のうち 8 本の固定で固定率 0.32、13873 列のうち 13785 列が自由)。0.9 は固定率 ≥ 0.3 の問題の自由な列の割合の
         // 分布 (0.05〜0.82 と 0.94〜1.00) の空きに置いた値
-        if env_def!("ENOMOTO_MIP_P2RRC", "0.9").and_then(|v| v.parse::<f64>().ok()).is_some_and(|t| free >= t) {
+        if env_def!("ENOMOTO_MIP_P2RRC", "0.9").and_then(|v| v.parse::<f64>().ok()).is_some_and(|t| free >= t) && !self.nesths_rrc() {
             if self.params.verbose && self.nodes <= 1 {
                 eprintln!("MIP:   root reduced cost: skipped (P2RRC: free columns {free:.4})");
             }
@@ -5485,6 +5541,21 @@ pub(crate) fn infrins_on() -> bool {
 /// 値は `1` か文字の並び (`0` で切る)
 pub(crate) fn subouter_on() -> bool {
     env_str!("ENOMOTO_MIP_SUBOUTER").is_some_and(|v| v != "0")
+}
+
+/// 試作 `ENOMOTO_MIP_NESTHS` の `r`・`b` ([`super::solver::nesths`]): 枠を延ばした根の被約費用のサブ MIP (深さ 1) が解を出したときに呼ぶ。
+/// 最初の解までの手間を覚え、`b` なら期限を延ばす前に戻す (もう過ぎていれば今)。延ばした枠の外では何もしない
+pub(crate) fn nesths_found() {
+    let (t0, back, tf) = NESTHS_EXT.with(|c| c.get());
+    if t0 > 0.0 && SUBMIP_DEPTH.with(|d| d.get()) == 1 {
+        let now = crate::ticks::total();
+        if tf == 0.0 {
+            NESTHS_EXT.with(|c| c.set((t0, back, now - t0)));
+        }
+        if super::solver::nesths('b') {
+            crate::ticks::lower_deadline(back.max(now));
+        }
+    }
 }
 
 /// 試作 `ENOMOTO_MIP_SUBOUTER` (hsfast.md の 12.6 節): 外側の形の段で暫定解が良くなったら、手間の期限を今 + `E_d` まで延ばす

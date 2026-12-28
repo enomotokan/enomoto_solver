@@ -83,6 +83,7 @@ for seed in range(start, start + N):
     print("FUZZ seed", seed, file=sys.stderr, flush=True)
     lp = gen(seed); hs, ho = highs(lp)
     if hs not in ("Optimal", "Infeasible"): skip += 1; continue
+    print("FUZZ true", seed, hs, repr(ho), file=sys.stderr, flush=True)  # lbchk.py が、渡した下界と比べる
     st, oo = ours(lp); stats[st] = stats.get(st, 0) + 1
     if st != hs.lower() or (st == "optimal" and abs(ho - oo) > 1e-6 * (1 + abs(ho))):
         bad += 1; print("seed", seed, "highs", hs, ho, "ours", st, oo, flush=True)

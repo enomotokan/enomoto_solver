@@ -1,0 +1,18 @@
+--- a/src/mip/solver.rs	2026-12-27 23:31:28.257876182 +0000
++++ b/src/mip/solver.rs	2026-12-27 23:31:28.272308973 +0000
+@@ -7485,13 +7485,13 @@
+     }
+ }
+ 
+-/// 試作 `ENOMOTO_MIP_HEURBUD` (既定は切、analysis/heurbudget_20261227): 1 スレッドで、根の解探しの 1 本の上限 ([`Solver::rootcap_left`]、手間) を、
++/// `ENOMOTO_MIP_HEURBUD` (既定 `l`、`=0`・`off` で切、analysis/heurbudget_20261227): 1 スレッドで、根の解探しの 1 本の上限 ([`Solver::rootcap_left`]、手間) を、
+ /// 掛かっていなかった解探しにも掛ける。`s`: サブ MIP を解くもの (RENS・RINS・根の被約費用・LP face・locks)、`l`: そのほか (丸めなど)。
+ /// 既定では Feasibility Pump・ダイビング・局所探索にしか掛かっておらず、サブ MIP の時間の上限は `ENOMOTO_MIP_TICKS` の `u` の手間の期限
+ /// に置き換わって効いていなかった
+ pub(crate) fn heurbud(c: char) -> bool {
+     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+-    V.get_or_init(|| env_str!("ENOMOTO_MIP_HEURBUD").map_or(String::new(), |v| v.to_string())).contains(c)
++    V.get_or_init(|| env_def!("ENOMOTO_MIP_HEURBUD", "l").map_or(String::new(), |v| v.to_string())).contains(c)
+ }
+ 
+ pub(crate) fn rootcap(c: char) -> bool {

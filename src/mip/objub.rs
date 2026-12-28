@@ -17,6 +17,7 @@
 //! - `q`: 縮みの見積もりの中では、全部の 0-1 列を試す LCG のプロービングを飛ばす (早めの 64 本のプロービングは残す)。見積もりの手間のほとんどが
 //!   このプロービングだった (piperout-08 で 14 秒のうち 13 秒)。`k` のかけ直しの判定は、見合わなければ、解なしで同じ軽い前処理をした問題とも比べ、
 //!   それでも見合わず、プロービングが軽いと見込めれば ([`probe_cheap`])、プロービングも入れて見積もる
+//! - `h` (`3` と使う): `3` で見つけた解でかけ直さなければ、その解も捨てる (かけ直さない問題の道筋を既定と同じにする)
 //! - `s`: `c` の縮みを、決まる整数列 ÷ 自由な整数列でも測り、非零の割合と大きいほうを使う (既定の `ENOMOTO_MIP_RR2FIX` の `S` と同じ物差し。
 //!   残る列が密だと、mushroom-best のように整数列の 97% が決まっても非零の割合は 0.045 にしかならない)
 //! - `b`・`d`・`w` (`n` と使う、[`side`]): 目的の列に入れた打ち切り値が理由に入る矛盾の扱い。`b` は分枝の衝突の点数を上げない、`d` は衝突を
@@ -135,6 +136,7 @@ pub(crate) fn begin() {
     TK0.with(|c| c.set(crate::ticks::total()));
     UNUSED.with(|c| c.set(0.0));
     PROBE_WORK.with(|c| c.set((0.0, 0.0)));
+    BASE.with(|c| c.set(None));
 }
 
 /// 採らなかった見積もり・解探しの始めの手間の時計
@@ -165,6 +167,11 @@ pub(crate) fn lap_pays(f: f64, work: f64, est: f64) -> bool {
     f > 0.0 && f * w >= (1.0 - f) * (work + est)
 }
 
+/// この求解でもう境界を入れたか ([`WORKED`])
+pub(crate) fn in_use() -> bool {
+    on() && WORKED.with(|c| c.get())
+}
+
 /// 解の値を境界に入れた ([`WORKED`])
 pub(crate) fn worked() {
     WORKED.with(|c| c.set(true));
@@ -173,6 +180,8 @@ pub(crate) fn worked() {
 thread_local! {
     /// `q`: 求解の始めから、全部の 0-1 列のプロービングに使った手間 (ns。本物の前処理の分, 見積もりの分)
     static PROBE_WORK: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((0.0, 0.0)) };
+    /// `q`: 前に求めた解なしの縮み ([`base_estimate`])
+    static BASE: std::cell::Cell<Option<(([usize; 6], [u64; 2]), f64)>> = const { std::cell::Cell::new(None) };
     /// `q`: 見積もりの中でもプロービングを回す ([`with_probe`])
     static FULL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -196,6 +205,21 @@ pub(crate) fn note_probe(ns: f64) {
 pub(crate) fn probe_cheap() -> bool {
     let (a, b) = PROBE_WORK.with(|c| c.get());
     (a + b) * 20.0 <= crate::ticks::total() - TK0.with(|c| c.get()) + UNUSED.with(|c| c.get())
+}
+
+/// `q`: 解の値を入れないときの縮み ([`estimate`] の割合)。前処理をかけ直す元の問題 `q` と今の問題 `p` が同じなら、前の値を使う
+/// (1 周に、手持ちの解と `3` の解で 2 回聞かれる。timok では 1 回 6 秒)
+pub(crate) fn base_estimate(p: &MipProblem, q: &MipProblem) -> f64 {
+    let b = sole(q).map_or((0.0, 0.0), |j| (q.col_lo[j], q.col_up[j]));
+    let key = ([p.n, p.m, p.nnz, q.n, q.m, q.nnz], [b.0.to_bits(), b.1.to_bits()]);
+    if let Some((k, f)) = BASE.with(|c| c.get()) {
+        if k == key {
+            return f;
+        }
+    }
+    let f = estimate(p, q.clone(), None).0;
+    BASE.with(|c| c.set(Some((key, f))));
+    f
 }
 
 /// `q`: `f` の間だけ、見積もりの中でもプロービングを回す
@@ -607,7 +631,8 @@ fn estimate_int(p: &MipProblem, mut q: MipProblem, z: Option<f64>, probe: bool) 
     stage("bound", a.0, &q);
     let Some(mut q) = super::light_presolve(q) else { return share((0, 0, 0, 0)) };
     stage("light", a.0, &q);
-    if super::quick_probe_fixings(&mut q, false, false).is_none() {
+    // (`q` では、軽い前処理の中でもうかけた早めのプロービングをくり返さない)
+    if !skip_probe() && super::quick_probe_fixings(&mut q, false, false).is_none() {
         return share((0, 0, 0, 0));
     }
     stage("probe", a.0, &q);

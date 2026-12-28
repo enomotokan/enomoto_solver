@@ -986,8 +986,6 @@ pub struct ProbeCap {
     pub last_gain_pw: f64,
     /// ログ (`ENOMOTO_MIP_LOG`) で、列の探りが PRBEXT の延長で基準の上限を越えたことを出したか (1 回だけ出す)
     pub ext_logged: bool,
-    /// 試作 `ENOMOTO_MIP_PRBORD` の `hu`・`ht` ([`super::prbord::HCap`]): HiGHS の並べ直しの時機・打ち切りの条件
-    pub hcap: Option<super::prbord::HCap>,
     /// 始めの数え (行の走査, 活動の更新, 境界の変更, 含意の数)
     pub start: (u64, u64, u64, usize),
     /// 組の本数の上限 (成果 0 の間, 成果の後)。[`Self::with_edge_cap`]
@@ -1178,7 +1176,7 @@ fn clq_normal(st: &mut u64, mean: f64, sd: f64) -> f64 {
 impl ProbeCap {
     pub fn new(cands: usize) -> Self {
         let (w, cap0, cap1, mult, _) = super::probe_cap_values();
-        ProbeCap { w, cap0, cap1, contingent: mult * cands as f64, probed: 0, gained: false, stopped: false, last_gain_pw: 0.0, ext_logged: false, hcap: None, start: (u64::MAX, 0, 0, 0), edge_cap: (usize::MAX, usize::MAX), edge_drop: (0, 0), spp_of: None, clq_gain: 0, clq_win: None, spp_len: Vec::new(), spp_cnt: Vec::new(), spp_hit: Vec::new(), spp_seen: Default::default(), spp_rows: Default::default(), lp_x: None, spp_x: Default::default(), viol_base: (0.0, 0.0), clq_bal_at: None, clq_acc0: ClqAcc::default(), clq_accw: ClqAcc::default(), clq_rng: super::solver::default_seed() ^ 0x9e37_79b9_7f4a_7c15, clq_sample: 0, pre_eff: None, clq_bal: None }
+        ProbeCap { w, cap0, cap1, contingent: mult * cands as f64, probed: 0, gained: false, stopped: false, last_gain_pw: 0.0, ext_logged: false, start: (u64::MAX, 0, 0, 0), edge_cap: (usize::MAX, usize::MAX), edge_drop: (0, 0), spp_of: None, clq_gain: 0, clq_win: None, spp_len: Vec::new(), spp_cnt: Vec::new(), spp_hit: Vec::new(), spp_seen: Default::default(), spp_rows: Default::default(), lp_x: None, spp_x: Default::default(), viol_base: (0.0, 0.0), clq_bal_at: None, clq_acc0: ClqAcc::default(), clq_accw: ClqAcc::default(), clq_rng: super::solver::default_seed() ^ 0x9e37_79b9_7f4a_7c15, clq_sample: 0, pre_eff: None, clq_bal: None }
     }
 
     /// 組の本数の上限 (普通のプロービングと同じ: 成果が出るまでは含意を使わない形の `ENOMOTO_T_MIP_PROBE_EDGE_CAP_MULT` · 非零数 + 1 万、
@@ -2125,8 +2123,6 @@ impl Engine {
         // 試作 `ENOMOTO_MIP_PRBCLQ=2`: 窓の標本を前に出すので、列の順を手元に写して回す
         let mut order: Vec<usize> = cols.to_vec();
         let mut pos = 0usize;
-        // 試作 `ENOMOTO_MIP_PRBORD` の `h`: この列の調べで固定された列・同値で消える列
-        let mut h_fixed: Vec<usize> = Vec::new();
         while pos < order.len() {
             let mut j = order[pos];
             pos += 1;
@@ -2145,16 +2141,6 @@ impl Engine {
             }
             // `probe_cap`: 普通のプロービングと同じ上限で止める (普通と同じく 16 列ごとに見る)
             if let Some(c) = self.probe_cap.as_mut() {
-                // 試作 `ENOMOTO_MIP_PRBORD` の `hu`・`ht`: HiGHS の条件で切る (並べ直しなら呼び手が残りを並べて続ける。打ち切りなら巡も終える)
-                if let Some(h) = c.hcap.as_mut() {
-                    if h.skip(j) {
-                        continue;
-                    }
-                    if h.halt() {
-                        c.stopped |= h.why.is_some();
-                        break;
-                    }
-                }
                 if env_str!("ENOMOTO_MIP_PRBCMP_CAPDBG").is_some() && c.probed % 16 == 0 {
                     // PRBEXT の延長の様子 (analysis/det1tfg_20261222 の 9.2 節): 最後に得が出た時点の手間 `lg`・基準の上限 `base`・得の累計
                     // (この呼び出しの固定・連続の締め・同値・組) と前処理の期限までの残りの秒
@@ -2236,8 +2222,6 @@ impl Engine {
                 c.probed += 1;
             }
             done += 1;
-            let (h_eq0, h_edges0) = (out.equiv.len(), self.impl_edges.len());
-            let mut h_dropped = 0usize;
             // side[v]: x_j = v の後に変わった整数列の境界 (列, 下限, 上限)。None は矛盾
             let mut side: [Option<Vec<(usize, f64, f64)>>; 2] = [None, None];
             let mut halted = false;
@@ -2348,7 +2332,6 @@ impl Engine {
                                 }
                                 // `probe_cap` の組の上限に届いたら記録しない (普通のプロービングと同じ)
                                 if self.probe_cap.as_ref().is_some_and(|c| !c.edge_room(self.impl_edges.len() + new_pairs.len())) {
-                                    h_dropped += 1;
                                     if let Some(c) = self.probe_cap.as_mut() {
                                         if c.gained {
                                             c.edge_drop.1 += 1;
@@ -2479,16 +2462,8 @@ impl Engine {
                     None => break,
                     Some(true) => {}
                 }
-                h_fixed.extend(d.changes_since(lvl0).map(|(k, _, _)| k).filter(|&k| d.lo[k] == d.up[k]));
                 lvl0 = d.stack_len();
             }
-            if let Some(h) = self.probe_cap.as_mut().and_then(|c| c.hcap.as_mut()) {
-                // 同値 (j, k) は k が消える側と数える (HiGHS は番号の大きい方。数だけに使う)
-                h_fixed.extend(out.equiv[h_eq0..].iter().map(|&(_, k, _)| k));
-                let pairs = self.impl_edges.len() - h_edges0 + h_dropped;
-                h.note(j, units.len() + conts.len(), h_fixed.drain(..), pairs);
-            }
-            h_fixed.clear();
         }
         out.probed += done;
         out.ticks += crate::ticks::total() - t0;
@@ -2536,11 +2511,6 @@ impl Engine {
         self.d = Some(d);
         self.prop_pos = 0;
         done
-    }
-
-    /// 試作 `ENOMOTO_MIP_PRBORD` の `hu`: 最後の列の探りの終わりの根の境界と、今までの組 (始めの組を含む)
-    pub fn probe_view(&self) -> Option<(&[f64], &[f64], &[(u32, u32)])> {
-        self.probe_scratch.root.as_ref().map(|(l, u)| (l.as_slice(), u.as_slice(), self.impl_edges.as_slice()))
     }
 
     /// [`Self::probe_full`] の [`Self::probe_sweep`] の最後の呼び出しの終わりの根の境界 (下限, 上限) を取り出す
@@ -3171,10 +3141,11 @@ impl Engine {
             last = now;
             if used() > prm.budget_ticks
                 || prm.stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed))
+                || super::zeroside::stopped()
                 || prm.deadline.is_some_and(|dl| now >= dl)
                 || wall_net.get().is_some_and(|w| now >= w)
             {
-                wall_hit = !(used() > prm.budget_ticks) && !prm.stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed));
+                wall_hit = !(used() > prm.budget_ticks) && !prm.stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) && !super::zeroside::stopped();
                 out.end = End::Timeout;
                 break 'main;
             }
@@ -3202,6 +3173,7 @@ impl Engine {
                 let mut halt = || {
                     nh = nh.wrapping_add(1);
                     prm.stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed))
+                        || super::zeroside::stopped()
                         || (nh & 63 == 0 && prm.deadline.is_some_and(|dl| std::time::Instant::now() >= dl))
                         || (prm.deadline.is_none() && gate.over(prm.budget_ticks, &used))
                         || (nh & 255 == 0 && wall_net.get().is_some_and(|w| std::time::Instant::now() >= w))
