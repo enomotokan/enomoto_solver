@@ -1,6 +1,6 @@
 """根の LP の途中で、双対からの下界が打ち切り値にいつ届くかを数える (診断 ENOMOTO_MIP_ROOTLP_BDSTOP=log): python3 count.py run スレッド 上限秒 並列 [問題...] / sum [上限秒の下限]
-240 問 (rel240g) と P58。比べる秒ではなく LP の中の割合を見るので並列で回す。結果 count.jsonl (求解ごとの行をまとめて持つ)、ログは /home/user/losers_full/rootbd/。版は作業木 /home/user/es_cut。"""
-import json, os, re, subprocess, sys
+240 問 (rel240g) と P58。比べる秒ではなく LP の中の割合を見るので並列で回す。結果 count.jsonl (求解ごとの行をまとめて持つ)、ログは /home/user/losers_full/rootbd/。STOP=1 なら主の根の最初の LP の後で止める (status は crash になる)。版は作業木 /home/user/es_cut。"""
+import json, os, re, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 D = Path(__file__).resolve().parent; ROOT = D.parents[1]; W = Path("/home/user/es_cut"); OUT = D / "count.jsonl"; F = Path("/home/user/losers_full/rootbd"); F.mkdir(parents=True, exist_ok=True)
@@ -31,8 +31,13 @@ def one(p):
     e.update(OPENBLAS_NUM_THREADS="1", PYTHONPATH=str(W / "python"), ENOMOTO_MIP_THREADS=str(th), ENOMOTO_MIP_LOG="1", ENOMOTO_T_MIP_SEED="1", ENOMOTO_MIP_ROOTLP_BDSTOP="log")
     f = F / f"{p}_t{th}_tl{tl:g}.log"
     with open(f, "w") as o:
-        try: subprocess.run([sys.executable, str(W / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(s), "--time-limit", str(tl), "--threads", str(th)], env=e, cwd="/", stderr=o, stdout=o, timeout=2 * tl + 200)
-        except subprocess.TimeoutExpired: pass
+        q = subprocess.Popen([sys.executable, str(W / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(s), "--time-limit", str(tl), "--threads", str(th)], env=e, cwd="/", stderr=o, stdout=o); t0 = time.time()
+        # STOP=1: 主の根の最初の LP が終わったら止める (再スタートの根・サブ MIP は数えない)
+        while q.poll() is None and time.time() - t0 < 2 * tl + 200:
+            time.sleep(0.5)
+            if os.environ.get("STOP") and re.search(r"ROOTBD end id=\d+ submip=false", f.read_text(errors="replace")): break
+        if q.poll() is None: q.kill()
+        q.wait()
     H, L, js = {}, [], {}
     for l in open(f, errors="replace"):
         if l.startswith("{") and '"status"' in l: js = json.loads(l)
