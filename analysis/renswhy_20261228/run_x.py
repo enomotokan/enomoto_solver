@@ -1,11 +1,11 @@
 """7 節: 試作 `ENOMOTO_MIP_RENSWHY=x` の計測 (HEAD5 の 12-28 の依頼の (x))。1T・300 秒・種 1、×1 と q1 (permute_mps.py 種 1)。
-腕: def (既定)、x (RENSWHY=x)、xb (x + 候補に退化した双対: HEURGAP=d・HEUR1T=r。map の 2 問だけ)。版は /home/user/es_rw (VERSION)。
+腕: def (既定)、x (RENSWHY=x)、xl (x2: RENSWHY=xl、7.1 節、版は環境変数 W)、def2 (xl と同じ版の既定)、xb (x + 候補に退化した双対: HEURGAP=d・HEUR1T=r。map の 2 問だけ)。版は /home/user/es_rw (VERSION)。
 問題ごとに腕を順に回す。結果は res_x.jsonl、ログ (要る行だけ) は logs3/<問題>_p<並び>_<腕>.log.gz。LIMIT 秒 (既定 6000) で区切る。"""
 import gzip, json, os, subprocess, sys, time
-D = os.path.dirname(os.path.abspath(__file__)); W = "/home/user/es_rw"; C = "/home/user/enomoto_solver/.miplib_cache"; PM = "/home/user/perm_mps"
+D = os.path.dirname(os.path.abspath(__file__)); W = os.environ.get("W", "/home/user/es_rw"); C = "/home/user/enomoto_solver/.miplib_cache"; PM = "/home/user/perm_mps"
 TL = 300; LIMIT = float(os.environ.get("LIMIT", "6000"))
-PROBS = ["neos-941313", "map14860-20", "map18", "neos-595904", "neos-633273", "neos-3216931-puriri", "satellites2-40", "neos-848589", "germanrr", "csched008", "triptim1"]
-ARMS = {"def": {}, "x": {"ENOMOTO_MIP_RENSWHY": "x"}, "xb": {"ENOMOTO_MIP_RENSWHY": "x", "ENOMOTO_MIP_HEURGAP": "d", "ENOMOTO_MIP_HEUR1T": "r"}}
+PROBS = os.environ["PROBS"].split(",") if os.environ.get("PROBS") else ["neos-941313", "map14860-20", "map18", "neos-595904", "neos-633273", "neos-3216931-puriri", "satellites2-40", "neos-848589", "germanrr", "csched008", "triptim1"]
+ARMS = {"def": {}, "def2": {}, "x": {"ENOMOTO_MIP_RENSWHY": "x"}, "xl": {"ENOMOTO_MIP_RENSWHY": "xl"}, "xb": {"ENOMOTO_MIP_RENSWHY": "x", "ENOMOTO_MIP_HEURGAP": "d", "ENOMOTO_MIP_HEUR1T": "r"}}
 KEEP = ("RENSWHY", "TRSTAT: tree start", "MIP: new incumbent", "MIP: root heuristic", "{\"status\"")
 res = os.path.join(D, "res_x.jsonl"); done = set()
 if os.path.exists(res):
@@ -17,7 +17,7 @@ t0 = time.time(); ver = open(os.path.join(W, "VERSION")).read().strip().replace(
 try:
     for p in PROBS:
         for perm in (0, 1):
-            arms = ["def", "x"] + (["xb"] if p.startswith("map") else [])
+            arms = os.environ["ARMLIST"].split(",") if os.environ.get("ARMLIST") else ["def", "x"] + (["xb"] if p.startswith("map") else [])
             if perm == 1: arms = arms[::-1]
             for a in arms:
                 if (p, perm, a) in done: continue

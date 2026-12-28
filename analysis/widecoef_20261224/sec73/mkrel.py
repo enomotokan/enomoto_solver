@@ -30,13 +30,14 @@ wr(M,m[:a]+f+'\n'+grab(nm,'/// [`tighten_coefficients`] で縮めた行の係数
 m=rd(M); g=grab(nm,'/// [`tree2_forceq_rows`]・[`forceq_int_rows`] で、行の活動の端')
 k=before(m,m.index('fn forceq_row_err(')); m=m[:k]+g+'\n'+m[k:]
 s='        let err = forceq_row_err(r);\n'; m=sub(m,s,'        if forceq_inexact(gap, mag) {\n            continue;\n        }\n'+s,2); wr(M,m); ci('2: 強制行の 2 項等式 (FORCEQ_EXACT)')
-# 3 小さい項 (経路・網の集約)
-C=Q+'src/mip/cuts.rs'; c=rd(C); c=sub(c,'tunable!("ENOMOTO_T_SMALL_TERM_RELAX", 0usize, usize)','tunable!("ENOMOTO_T_SMALL_TERM_RELAX", 1usize, usize)')
+# 3 小さい項 (先端と同じ全部入り)
+C=Q+'src/mip/cuts.rs'; c=rd(C); c=sub(c,'tunable!("ENOMOTO_T_SMALL_TERM_RELAX", 0usize, usize)','tunable!("ENOMOTO_T_SMALL_TERM_RELAX", 63usize, usize)')
 i=c.index('/// 右辺を緩めずに小さい項を落とす所を直したか'); j=c.index('/// 1 = 経路・網の集約',i)
-c=c[:i]+'''/// 右辺を緩めずに小さい項を落とす所を直したか (analysis/widecoef_20261224 29 節)。`ENOMOTO_T_SMALL_TERM_RELAX` のビット (この版の既定は 1。経路・網の
-/// 集約が落とした項のカットが最適解を 1.3e-4 切り、big-M の問題で誤った値を最適と返した。ほかのビットは、誤答を直すと確かめた例がなく、
-/// ふつうの問題の道筋を変えるので入れない。開発の枝は 63 = 全部入り):
-'''+c[j:]; wr(C,c); ci('3: 経路・網の集約で小さい項を残す (SMALL_TERM_RELAX=1)')
+c=c[:i]+'''/// 右辺を緩めずに小さい項を落とす所を直したか (analysis/widecoef_20261224 29・73 節)。`ENOMOTO_T_SMALL_TERM_RELAX` のビット (既定は全部入り、0 で 0.3.8 の動き。
+/// 0 では、big-M の問題で 1・8・16 の所がそれぞれ最適解を切り、別の値を最適と返した):
+'''+c[j:]
+i=c.index('        // カットの側はこの版では既定で切 (`ENOMOTO_T_SMALL_TERM_RELAX=0`)'); j=c.index('            return;\n        }\n',i)+len('            return;\n        }\n'); c=c[:i]+c[j:]
+wr(C,c); ci('3: カットの計算で小さい項を右辺に移す (SMALL_TERM_RELAX=63)')
 # 4 葉の守り
 o=rd(Q+'src/mip/origchk.rs'); g=grab(rd(N+'src/mip/origchk.rs'),'/// `ENOMOTO_T_MIP_FEASABS`: 受け取られなかった葉の点').replace('ENOMOTO_T_MIP_FEASABS','ENOMOTO_T_MIP_LEAF_RECHECK')
 k=before(o,o.index('fn check_inner(')); wr(Q+'src/mip/origchk.rs',o[:k]+g+'\n'+o[k:])
