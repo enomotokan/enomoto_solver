@@ -1,0 +1,56 @@
+88 passed in 7.85s
+rc=0 ci_on_21 bad 0 of 1500 (当方の実行不能 460、CUTINF で根を閉じた 0、確かめられず 0、カットの LP の実行不能 44、INFCHK 176)
+rc=0 ci_on_01 bad 0 of 1500 (当方の実行不能 448、CUTINF で根を閉じた 0、確かめられず 0、カットの LP の実行不能 46、INFCHK 167)
+rc=0 ci_on_11 bad 0 of 1500 (当方の実行不能 454、CUTINF で根を閉じた 0、確かめられず 0、カットの LP の実行不能 66、INFCHK 185)
+rc=0 ci_on_31 bad 0 of 1500 (当方の実行不能 447、CUTINF で根を閉じた 0、確かめられず 0、カットの LP の実行不能 52、INFCHK 157)
+rc=0 wideeq_on_1 bad 1 of 600 (HiGHS の確かめた点なし 5、当方の方が良い 5)
+rc=0 wide_on_1 bad 3 of 800 (HiGHS の確かめた点なし 3、当方の方が良い 5)
+rc=0 sc_on_1 bad 9 unsolved 6 of 2000 time 74.5
+rc=0 symi_on_1 bad 0 of 600 infeasible 335 time 621.2
+rc=0 ci_on_04 bad 0 of 1500 (当方の実行不能 448、CUTINF で根を閉じた 0、確かめられず 0、カットの LP の実行不能 76、INFCHK 167)
+rc=0 ci_on_14 bad 0 of 1500 (当方の実行不能 454、CUTINF で根を閉じた 0、確かめられず 0、カットの LP の実行不能 98、INFCHK 185)
+rc=0 ci_on_24 bad 0 of 1500 (当方の実行不能 460、CUTINF で根を閉じた 0、確かめられず 0、カットの LP の実行不能 74、INFCHK 176)
+rc=0 ci_on_34 bad 0 of 1500 (当方の実行不能 447、CUTINF で根を閉じた 0、確かめられず 0、カットの LP の実行不能 83、INFCHK 157)
+rc=0 symi_on_4 bad 0 of 600 infeasible 335 time 21.0
+rc=0 wideeq_on_4 bad 1 of 600 (HiGHS の確かめた点なし 5、当方の方が良い 5)
+rc=0 wide_on_4 bad 4 of 800 (HiGHS の確かめた点なし 3、当方の方が良い 6)
+rc=0 sc_on_4 bad 10 unsolved 10 of 2000 time 58.3
+FZEND
+fuzzall 1T 誤り 0 22 誤りか異常 1
+fuzzall 4T 誤り 0 22 誤りか異常 1
+1500-3000 1T 誤り LP 0 MIP 0 (分けない形の誤り 0) 例 []
+0-1500 1T 誤り LP 0 MIP 0 (分けない形の誤り 0) 例 []
+1500-3000 4T 誤り LP 0 MIP 0 (分けない形の誤り 0) 例 []
+0-1500 4T 誤り LP 0 MIP 0 (分けない形の誤り 0) 例 []
+5000-7000 4T 誤り 0
+0-5000 1T 誤り 0
+scripts/mip_fuzz_roundoff.py 1T bad 0 of 3000 {'optimal': 2452, 'infeasible': 548} time 60.9
+scripts/mip_fuzz_unitcoef.py 1T bad 0 of 1500 {'optimal': 1084, 'infeasible': 416} ref_bad 0 time 30.1
+scripts/mip_fuzz_timelimit.py 1T bad 0 of 200 time 23.4
+scripts/mip_fuzz_roundoff.py 4T bad 0 of 3000 {'optimal': 2452, 'infeasible': 548} time 57.2
+scripts/mip_fuzz_unitcoef.py 4T bad 0 of 1500 {'optimal': 1084, 'infeasible': 416} ref_bad 0 time 74.7
+scripts/mip_fuzz_timelimit.py 4T bad 0 of 200 time 25.0
+CHK_DL=2 4T 誤り 0 22 誤りか異常 2
+lp simplex bad 0 of 1000 {}
+lp auto bad 0 of 1000 {}
+lp interior bad 0 of 1000 {}
+lp ipm_crossover bad 0 of 1000 {}
+frac 1T 0 done 5000 開始 0 HNFPRE が動いた 4989 / 誤って実行不能: HNFPRE 0 [] 答え 0 [] / 最適値が悪い 0 [] / 結論なし 0 []
+frac 1T 1 done 5000 開始 5000 HNFPRE が動いた 4987 / 誤って実行不能: HNFPRE 0 [] 答え 1 [8804] / 最適値が悪い 1 [9629] / 結論なし 3 [(5154, 'time_limit'), (5335, 'time_limit'), (8922, 'time_limit')]
+frac 4T 0 done 5000 開始 0 HNFPRE が動いた 4989 / 誤って実行不能: HNFPRE 0 [] 答え 0 [] / 最適値が悪い 0 [] / 結論なし 0 []
+frac 4T 1 done 5000 開始 5000 HNFPRE が動いた 4987 / 誤って実行不能: HNFPRE 0 [] 答え 1 [8804] / 最適値が悪い 1 [9629] / 結論なし 2 [(5154, 'time_limit'), (8922, 'time_limit')]
+wide 0 bad 4 of 1200 (HiGHS の確かめた点なし 3、当方の方が良い 9) 種 650 807 1438 1445 
+wide 1 bad 4 of 1200 (HiGHS の確かめた点なし 6、当方の方が良い 9) 種 1682 1806 2420 2496 
+wide 2 bad 4 of 1200 (HiGHS の確かめた点なし 2、当方の方が良い 13) 種 2895 2931 3048 3866 
+wide e bad 5 of 1000 (HiGHS の確かめた点なし 9、当方の方が良い 9) 種 5552 5814 5832 6217 6236 
+wide lp bad 0 of 5000 (HiGHS の確かめた点なし 5、当方の方が良い 6) 種 
+wide 4v37b bad 10 of 2000 (HiGHS の確かめた点なし 5、当方の方が良い 12) 種 76 121 386 457 639 650 807 1505 1682 1806 
+wide 4v38e bad 10 of 2000 (HiGHS の確かめた点なし 5、当方の方が良い 11) 種 76 121 386 457 639 650 807 1505 1682 1806 
+gapbound mip_fuzz_components 1T mip_fuzz_components T 1 問題 150 違反 {} 下界 < 値の回 412 返り {'optimal': 600} 最適以外で下界が有限 0 最適以外で値が最適値より悪い 0 21s
+gapbound mip_fuzz_vs_highs 1T mip_fuzz_vs_highs T 1 問題 200 違反 {} 下界 < 値の回 569 返り {'optimal': 800} 最適以外で下界が有限 0 最適以外で値が最適値より悪い 0 9s
+gapbound mip_fuzz_implint 1T mip_fuzz_implint T 1 問題 195 違反 {} 下界 < 値の回 304 返り {'optimal': 780} 最適以外で下界が有限 0 最適以外で値が最適値より悪い 0 6s
+gapbound mip_fuzz_components 4T mip_fuzz_components T 4 問題 150 違反 {} 下界 < 値の回 413 返り {'optimal': 600} 最適以外で下界が有限 0 最適以外で値が最適値より悪い 0 23s
+gapbound mip_fuzz_vs_highs 4T mip_fuzz_vs_highs T 4 問題 200 違反 {} 下界 < 値の回 564 返り {'optimal': 800} 最適以外で下界が有限 0 最適以外で値が最適値より悪い 0 10s
+gapbound mip_fuzz_implint 4T mip_fuzz_implint T 4 問題 195 違反 {} 下界 < 値の回 280 返り {'optimal': 780} 最適以外で下界が有限 0 最適以外で値が最適値より悪い 0 7s
+1346 4T 誤り 0/60
+D_END
