@@ -63,6 +63,8 @@ pub(crate) mod tubr;
 pub(crate) mod reflsym;
 pub(crate) mod lp_api;
 pub(crate) mod problem;
+#[cfg(test)]
+mod leaktest;
 pub(crate) mod domain;
 pub(crate) mod conflict_pool;
 pub(crate) mod logic;
