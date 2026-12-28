@@ -21,3 +21,5 @@
 | `CUTLP_COLD=1` (全スラック基底) | 15.7 秒 | 28395 |
 
 目的値はどれも -1.3936972060e4 で同じ (時間切れの走も)。gdb で 15 秒おきに見た場所は、どちらの LP も `pivot_makes_singular` と `refactorize` に集まる。
+
+続き (元と直し、SWEEP-LP の側): `stall.md`。

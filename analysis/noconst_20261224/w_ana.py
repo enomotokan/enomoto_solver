@@ -14,11 +14,16 @@ for f in sys.argv[1:]:
             s = gzip.open(f"../removeC_20261224/logs/{r['tag']}_{r['problem']}_s{r['seed']}.log.gz", 'rt', errors='replace').read()
             m = re.findall(r'^MIP: TICKS cpu \S+ total (\d+)', s, re.M)
         x['k'] = int(m[-1]) * 1e-9 if m else None; D[r['problem']][r['tag']] = x
+for v in D.values():
+    for a, b in (('x0', 'w0'), ('x1', 'w1')):
+        if a in v: v[b] = v.pop(a)
+D = {p: v for p, v in D.items() if len(v) == 2}
 ok = lambda x: x['status'] == 'optimal'
 bad = [(p, t, x['status'], x.get('objective'), sol.get(p.split('__')[0])) for p, v in D.items() for t, x in v.items() if x['status'] not in ('optimal', 'time_limit') or ok(x) and p.split('__')[0] in sol and abs(x['objective'] - sol[p.split('__')[0]]) > 1e-4 * max(1, abs(sol[p.split('__')[0]]))]
 bad += [(p, v['w0']['objective'], v['w1']['objective']) for p, v in D.items() if ok(v['w0']) and ok(v['w1']) and abs(v['w0']['objective'] - v['w1']['objective']) > 1e-6 * max(1, abs(v['w0']['objective']))]
 print('答えの違い', bad)
 def show(ks, n):
+    if not ks: return {}
     g = collections.defaultdict(list); ch = 0
     for p in ks:
         a, b = D[p]['w0'], D[p]['w1']
