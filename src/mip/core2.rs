@@ -11,7 +11,7 @@
 //!   新しい列 (core の違反の和) もすぐ同じ手で上げる (CP-SAT の cover の最適化に当たる)。
 //! - **目的の行**: `Σ w_t v_t ≤ U − LB` (v_t = 項の違反) を探索の問題の最後の行に置く。LB が上がるほど強くなり、隙間より重い項の固定
 //!   (hardening) を含む ([`Core2::push_obj_row`])。
-//! - **core の縮め**: 仮定の順を逆にして解き直す (小さくなる間)。
+//! - **core の縮め** ([`Core2::minimize`]): 仮定の順を逆にして解き直し、塊を外して解き直す。伝播だけの試しを先にする。
 //! - **層分け**: 1 つの層で行き詰まったら (区切りの衝突の数で) 次の層へ下り、一番下まで行き詰まったら区切りを倍にして上から見直す。
 //! - 根の LP を使わない。複数スレッドでは専用のスレッド ([`spawn`]) で根の LP を待たずに回す。
 //!
@@ -210,23 +210,35 @@ fn group(q: &mut MipProblem, o: &mut Obj, sets: &[(Vec<(usize, bool)>, bool)]) -
 }
 
 /// 問題の後ろに整数列 1 本 (境界 `lo`..`up`、番号は `q.n`) と等式の行 `row = rhs` を足す (`row` はその列の項を含む)
-fn push_row(q: &mut MipProblem, mut row: Vec<(usize, f64)>, rhs: f64, lo: f64, up: f64) {
-    let i = q.m;
+fn push_row(q: &mut MipProblem, row: Vec<(usize, f64)>, rhs: f64, lo: f64, up: f64) {
+    add_col(q, lo, up);
+    add_row(q, row, rhs, rhs);
+}
+
+/// 問題の後ろに整数列 1 本 (境界 `lo`..`up`、番号は足す前の `q.n`) を足す
+fn add_col(q: &mut MipProblem, lo: f64, up: f64) {
     q.col_lo.push(lo);
     q.col_up.push(up);
     q.cost.push(0.0);
     q.is_int.push(true);
-    row.sort_by_key(|e| e.0);
     q.cols.push(Vec::new());
+    (q.n, q.nint) = (q.n + 1, q.nint + 1);
+    // 列の数・行で決まる覚え書きは捨てる
+    q.pre = None;
+    q.col_tags = None;
+}
+
+/// 問題の後ろに行 `lo ≤ row ≤ up` を足す
+fn add_row(q: &mut MipProblem, mut row: Vec<(usize, f64)>, lo: f64, up: f64) {
+    row.sort_by_key(|e| e.0);
     for &(j, c) in &row {
-        q.cols[j].push((i, c));
+        q.cols[j].push((q.m, c));
     }
     q.nnz += row.len();
     q.rows.push(row);
-    q.row_lo.push(rhs);
-    q.row_up.push(rhs);
-    (q.n, q.m, q.nint) = (q.n + 1, q.m + 1, q.nint + 1);
-    // 列の数・行で決まる覚え書きは捨てる
+    q.row_lo.push(lo);
+    q.row_up.push(up);
+    q.m += 1;
     q.pre = None;
     q.col_tags = None;
 }
@@ -354,7 +366,7 @@ pub(crate) struct Core2 {
     tau: f64,
     /// 今の巡で見つけた core: (列, 向き) の並び、核を取ったときの Σ σa、重みの最小 w。重みは核を取った時点で引いてあるので、後で項の下限が
     /// 上がっても二重に数えない (新しい列 s = Σσx − Σσa は核を取ったときの下限から測る)
-    round: Vec<(Vec<(usize, f64)>, f64, f64)>,
+    round: Vec<(Vec<Lit>, f64)>,
     /// 探索役の根の境界の写し
     glo: Vec<f64>,
     gup: Vec<f64>,
@@ -668,25 +680,48 @@ impl Core2 {
         v
     }
 
-    /// 巡の終わり: core ごとに新しい列 s (違反の和、s ≥ 1) と行を足し、重みを付け直す。新しい項の番号の始めを返す
-    fn end_round(&mut self, u: f64) -> usize {
+    /// 巡の終わり: core ごとに新しい列 s (違反の和、s ≥ 1) と行を足し、重みを付け直す。新しい和の項の番号を返す
+    fn end_round(&mut self, u: f64) -> std::ops::Range<usize> {
         self.in_core.iter_mut().for_each(|b| *b = false);
         if self.round.is_empty() {
-            return self.terms.len();
+            return 0..0;
         }
         self.pop_obj_row();
         let q = &mut self.q;
         // 根の境界 (打ち切り値に頼る。`dep` に入れてある) を問題の境界にして、列と行を後ろに足す (行・列の表は写さずに足す)
         (q.col_lo, q.col_up) = self.eng.root_bounds();
         let mut new_terms = Vec::new();
-        for (mut row, rhs, w) in std::mem::take(&mut self.round) {
+        let mut rest = Vec::new();
+        for (ls, w) in std::mem::take(&mut self.round) {
+            // s = 核の項のうち違反が 1 以上のものの数。違反 v が 2 以上になりうる項は v = z + r (z = 1 か 0、r ≥ 1 なら z = 1) に分けて、
+            // 和には z だけを入れ、残り r は同じ重みの別の項にする (OLL の決まり)。v のまま足すと、核を取るたびに項が 1 つの和にまとまり、
+            // 互いに素な核が取れなくなる (splice1k1 は核 450 個で項が 1 つになっていた)
+            let (mut row, mut rhs, mut hi) = (Vec::with_capacity(ls.len() + 1), 0.0, 0.0);
+            for (j, up, a) in ls {
+                let sg = if up { 1.0 } else { -1.0 };
+                let h = if up { q.col_up[j] - a } else { a - q.col_lo[j] };
+                if h > 1.0 && h.is_finite() {
+                    let z = q.n;
+                    add_col(q, 0.0, 1.0);
+                    add_col(q, 0.0, h - 1.0);
+                    add_row(q, vec![(j, sg), (z, -1.0), (z + 1, -1.0)], sg * a, sg * a);
+                    add_row(q, vec![(z, -(h - 1.0)), (z + 1, 1.0)], f64::NEG_INFINITY, 0.0);
+                    rest.push(Term { col: z + 1, up: true, a: 0.0, w });
+                    row.push((z, 1.0));
+                    hi += 1.0;
+                } else {
+                    row.push((j, sg));
+                    rhs += sg * a;
+                    hi += h;
+                }
+            }
             let s = q.n;
-            // s = Σσx − rhs の上限
-            let hi: f64 = row.iter().map(|&(j, c)| if c > 0.0 { q.col_up[j] } else { -q.col_lo[j] }).sum::<f64>() - rhs;
             row.push((s, -1.0));
             push_row(q, row, rhs, 1.0, hi.max(1.0));
             new_terms.push(Term { col: s, up: true, a: 1.0, w });
         }
+        let ns = new_terms.len();
+        new_terms.append(&mut rest);
         let wmax = self.terms.iter().chain(&new_terms).map(|t| t.w).fold(0.0, f64::max);
         // 重みの引き算の残り (元の重みの丸めの程度) は 0 とみなして項を外す (違反は 0 以上なので下界は正しいまま。目的の行も弱くなるだけ)
         self.terms.retain(|t| t.w > 1e-12 * wmax.max(1.0));
@@ -695,7 +730,7 @@ impl Core2 {
         self.in_core = vec![false; self.terms.len()];
         self.push_obj_row(u);
         self.reload();
-        first
+        first..first + ns
     }
 
     fn free(&self, t: &Term) -> bool {
@@ -767,33 +802,26 @@ impl Core2 {
         // 重い項から置く (後の方の項ほど核に入りにくい)
         assum.sort_by(|a, b| b.0.total_cmp(&a.0));
         let assum: Vec<Lit> = assum.into_iter().map(|e| e.1).collect();
+        let nc = self.st.conflicts;
         let r = self.solve(host, obj, &assum, self.span, lim.ticks, lim);
         let cost = used();
+        let nc = self.st.conflicts - nc;
         match r {
             Under::Unsat { core, .. } if core.is_empty() => self.close(),
             Under::Unsat { mut core, .. } => {
-                // 縮め: 見つけるのに使った手間まで。順を逆にして解き直し、小さくならなくなったら、半分・4 分の 1 … の塊を外して解き直す
-                let (n0, mut chunk) = (core.len(), 0usize);
-                let mut at = 0usize;
-                while core.len() > 1 && used() < 2.0 * cost {
-                    let a: Vec<Lit> = if chunk == 0 { core.iter().rev().copied().collect() } else { core.iter().enumerate().filter(|(k, _)| *k < at || *k >= at + chunk).map(|e| *e.1).collect() };
-                    // 塊を外した試しは矛盾しないことが多いので、残りの手間を塊の数で割って使う
-                    let left = (2.0 * cost - used()).min(lim.ticks - used()).max(0.0);
-                    let t = if chunk == 0 { left } else { left * chunk as f64 / (core.len() - at) as f64 };
-                    match self.solve(host, obj, &a, u64::MAX, t, lim) {
-                        Under::Unsat { core: c, .. } if c.is_empty() => {
-                            self.close();
-                            return Step::Done;
-                        }
-                        Under::Unsat { core: c, .. } if c.len() < core.len() => core = c,
-                        _ if chunk == 0 => chunk = core.len().div_ceil(2),
-                        _ => at += chunk,
+                // 縮め: 見つけるのに使った手間まで。まず仮定を置いて伝播するだけの試し (自由な決定の前で止める) で縮め、探して見つけた核
+                // (衝突の数が核の長さより多い) だけは、残りの手間で探す試しもする
+                let n0 = core.len();
+                for search in [false, true] {
+                    if search && nc <= core.len() as u64 {
+                        break;
                     }
-                    if chunk > 0 && at >= core.len() {
-                        if chunk == 1 {
-                            break;
-                        }
-                        (at, chunk) = (0, chunk.div_ceil(2));
+                    self.eng.set_assume_only(!search);
+                    let end = self.minimize(host, obj, &mut core, 2.0 * cost, search, lim, &used);
+                    self.eng.set_assume_only(false);
+                    if end {
+                        self.close();
+                        return Step::Done;
                     }
                 }
                 if has('v') {
@@ -810,9 +838,7 @@ impl Core2 {
                     }
                     n => {
                         let w = ks.iter().map(|&i| self.terms[i].w).fold(f64::INFINITY, f64::min);
-                        let sg = |t: &Term| if t.up { 1.0 } else { -1.0 };
-                        let row: Vec<(usize, f64)> = ks.iter().map(|&i| (self.terms[i].col, sg(&self.terms[i]))).collect();
-                        let rhs: f64 = ks.iter().map(|&i| sg(&self.terms[i]) * self.terms[i].a).sum();
+                        let ls: Vec<Lit> = ks.iter().map(|&i| self.terms[i].lit()).collect();
                         for &i in &ks {
                             self.in_core[i] = true;
                             self.terms[i].w -= w;
@@ -821,7 +847,7 @@ impl Core2 {
                         self.mag += mag_of(&[w]) * (n + 1) as f64;
                         self.st.cores += 1;
                         self.st.core_len += n as u64;
-                        self.round.push((row, rhs, w));
+                        self.round.push((ls, w));
                     }
                 }
             }
@@ -859,13 +885,37 @@ impl Core2 {
         }
     }
 
+    /// 核 `core` を、この手番の手間が `top` に届くまで縮める: 順を逆にして解き直し、小さくならなくなったら、半分・4 分の 1 … の塊を外して解き直す。
+    /// `search` は自由に探す試し (塊を外した試しは矛盾しないことが多いので、残りの手間を塊の数で割って使う)。仮定なしで矛盾すれば `true`
+    fn minimize(&mut self, host: &mut dyn Host, obj: &[(usize, f64)], core: &mut Vec<Lit>, top: f64, search: bool, lim: &Limits, used: &dyn Fn() -> f64) -> bool {
+        let (mut at, mut chunk) = (0usize, 0usize);
+        while core.len() > 1 && used() < top {
+            let a: Vec<Lit> = if chunk == 0 { core.iter().rev().copied().collect() } else { core.iter().enumerate().filter(|(k, _)| *k < at || *k >= at + chunk).map(|e| *e.1).collect() };
+            let left = (top - used()).min(lim.ticks - used()).max(0.0);
+            let t = if chunk == 0 || !search { left } else { left * chunk as f64 / (core.len() - at) as f64 };
+            match self.solve(host, obj, &a, u64::MAX, t, lim) {
+                Under::Unsat { core: c, .. } if c.is_empty() => return true,
+                Under::Unsat { core: c, .. } if c.len() < core.len() => *core = c,
+                _ if chunk == 0 => chunk = core.len().div_ceil(2),
+                _ => at += chunk,
+            }
+            if chunk > 0 && at >= core.len() {
+                if chunk == 1 {
+                    break;
+                }
+                (at, chunk) = (0, chunk.div_ceil(2));
+            }
+        }
+        false
+    }
+
     /// 巡を終え、新しい列の下限を上げる (試しの手間は、その巡の後の 1 回の伝播に見合う分 = 作り直しの手間まで)
     fn finish_round(&mut self, host: &mut dyn Host, obj: &[(usize, f64)], lim: &Limits, used: &dyn Fn() -> f64) {
         let k0 = crate::ticks::total();
         let u = self.upper(host);
-        let first = self.end_round(u);
+        let new = self.end_round(u);
         let t = crate::ticks::total() - k0;
-        for i in first..self.terms.len() {
+        for i in new {
             if self.done || used() >= lim.ticks {
                 break;
             }
