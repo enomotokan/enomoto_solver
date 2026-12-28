@@ -1329,7 +1329,7 @@ impl DwShared {
 /// それぞれの直近の半分の手間での速さを比べる。下界の伸びだけで比べると、下界を上げずに節点を片付けて終わる木 (mcsched) の進みが見えず、
 /// 隙間の割合の対数で比べると、打ち切り値の間近での列生成のわずかな伸びが大きく見える。
 #[derive(Default)]
-struct DwRate {
+pub(in crate::mip) struct DwRate {
     /// 番ごとの累計: 木の手間、列生成の手間、閉じた重み、木の上げた下界、列生成の上げた下界
     h: Vec<[f64; 5]>,
 }
@@ -1339,7 +1339,7 @@ impl DwRate {
     /// (列生成だけ止まっていれば半分にし、どちらも止まっていれば 1 に戻す。
     /// 「伸びのないまま手間が 2 倍になるごとに半分」も試したが、mcsched の 1T の害が戻る (0.99 → 1.50 倍) ので採らない。
     /// 番ごとの半分では、番の短い 4 スレッドで重みが早く落ち、brazil3 の 20 → 24 が出ない)
-    fn step(&mut self, w: f64, tw: f64, used: f64, open: f64, up: (f64, f64), gap: f64) -> f64 {
+    pub(in crate::mip) fn step(&mut self, w: f64, tw: f64, used: f64, open: f64, up: (f64, f64), gap: f64) -> f64 {
         if self.h.is_empty() {
             self.h.push([0.0; 5]);
         }
@@ -1479,7 +1479,7 @@ impl<L: MipLp> Solver<'_, L> {
     }
 
     /// この求解の、木に入るまでの手間
-    fn dw_root_work(&self) -> f64 {
+    pub(super) fn dw_root_work(&self) -> f64 {
         crate::ticks::total() - self.ticks0
     }
 
