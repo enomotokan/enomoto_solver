@@ -336,11 +336,12 @@ fn int_inward(mask: Option<&Vec<bool>>, k: usize, c: f64, upper: bool, b: f64, a
     let out = if upper { c.ceil() } else { c.floor() };
     let d = (out - c).abs();
     // 内側の整数がすぐ隣 (1e-6 以内) なら、整数列なのでその整数にする。端数のまま残すと、強制行がその端数 (-9e-10) に固定し、係数 1e5 の行を
-    // 9e-5 破って実行不能と結論していた (scripts/mip_fuzz_wideint.py の種 1542)。丸めほどの差 (相対 1e-12) は動かさない
-    // (`ENOMOTO_T_PRESOLVE_INT_SNAP=0` で従来)
+    // 9e-5 破って実行不能と結論していた (scripts/mip_fuzz_wideint.py の種 1542)。整数列なら差がどれだけ小さくても解は切れない。
+    // 丸めほどの差 (相対 1e-12) を残すと、係数 9e5 の行では 1/9e5² = 1.2e-12 の本物の差が残り、9e5 倍の 1.1e-6 の交差で実行不能としていた
+    // (bigm_mip_snap2140)。`ENOMOTO_T_PRESOLVE_INT_SNAP=0` で従来、`ENOMOTO_T_PRESOLVE_INT_SNAP_REL` (既定 0) 以下の相対の差は動かさない
     let near = c.round();
     let e = if upper { c - near } else { near - c };
-    if e > 1e-12 * (1.0 + c.abs()) && e <= 1e-6 && tunable!("ENOMOTO_T_PRESOLVE_INT_SNAP", 1usize, usize) != 0 {
+    if e > tunable!("ENOMOTO_T_PRESOLVE_INT_SNAP_REL", 0.0, f64) * (1.0 + c.abs()) && e <= 1e-6 && tunable!("ENOMOTO_T_PRESOLVE_INT_SNAP", 1usize, usize) != 0 {
         return near;
     }
     // 外側の整数まで 1e-6 を越えるなら、後の丸めが内側にする
@@ -862,6 +863,11 @@ mod tests {
         // 連続列・ふつうの端数はそのまま
         assert_eq!(f(1, 0.999999358, true, 9999993.58, 1e7), 0.999999358);
         assert_eq!(f(0, 0.5, true, 5e6, 1e7), 0.5);
+        // 内側の整数のすぐ隣 (1e-6 以内) はその整数。連続列は動かさない
+        assert_eq!(f(0, -9e-10, false, 0.0, -1.0), 0.0);
+        assert_eq!(f(0, 3.0 + 1.1e-7, true, 3.0, 1.0), 3.0);
+        assert_eq!(f(0, 6.0 - 1.2e-12, false, -5399999.0, -900000.0), 6.0);
+        assert_eq!(f(1, -9e-10, false, 0.0, -1.0), -9e-10);
     }
 
     #[test]

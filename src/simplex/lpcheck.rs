@@ -545,7 +545,7 @@ mod tests {
     #[test]
     fn a_unit_in_billion_rows_is_kept() {
         for threads in [1, 4] {
-            check_mips_t(&[("intbound_snap_300000", 0.0), ("wideint_mip_6001531", 5.0), ("wideint_mip_1542", -7.0), ("wideint_mip_2000016", 3.0), ("wideint_mip_3006018", -8.0), ("wideint_mip_1007439", -32.0), ("wideint_mip_3010883", -32.0), ("wideint_mip_2009592", -9.0), ("wideint_mip_1009303", -11.0)], threads);
+            check_mips_t(&[("intbound_snap_300000", 0.0), ("bigm_mip_snap2140", -20.0), ("wideint_mip_6001531", 5.0), ("wideint_mip_1542", -7.0), ("wideint_mip_2000016", 3.0), ("wideint_mip_3006018", -8.0), ("wideint_mip_1007439", -32.0), ("wideint_mip_3010883", -32.0), ("wideint_mip_2009592", -9.0), ("wideint_mip_1009303", -11.0)], threads);
         }
     }
 
