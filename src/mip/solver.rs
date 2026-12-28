@@ -6462,7 +6462,7 @@ pub(crate) static LAGDD: [std::sync::atomic::AtomicU64; 2] = [const { std::sync:
 
 /// 倍々精度の数 `0 + 1`。足し算・積の 1 回ごとの誤差は `8 ε² × (両辺の大きさの和)` 以下
 #[derive(Clone, Copy, Default)]
-struct Dd(f64, f64);
+pub(super) struct Dd(pub(super) f64, pub(super) f64);
 
 impl Dd {
     fn add(self, h: f64, l: f64) -> Dd {
@@ -6474,7 +6474,7 @@ impl Dd {
     }
 
     /// `self + a b`
-    fn add_prod(self, a: f64, b: f64) -> Dd {
+    pub(super) fn add_prod(self, a: f64, b: f64) -> Dd {
         let p = a * b;
         self.add(p, a.mul_add(b, -p))
     }
@@ -14256,6 +14256,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_HEUR1T` の `g`: サブ MIP の中では、このサブ MIP がここまで使った手間と同じだけを上限にする (最低の 0.1 秒の門も使わない)
         let own = self.params.submip && (heur1t('g') || heur1t('h')) && !heur1t('f');
         let cap = if own { cap.min(self.sub_fj_credit()) } else { cap };
+        // 試作 `ENOMOTO_MIP_FJSTALL` ([`super::fjstall`]): 解がない間、違反が減らなくなっていれば回さない
+        let fs = (super::fjstall::on() && !self.params.submip && self.incumbent.is_none()).then(|| super::fjstall::sig(&self.p, &self.dom.lo, &self.dom.up));
+        let cap = fs.map_or(cap, |s| super::fjstall::cap(s, cap, self.params.verbose, "robust FJ"));
         self.sub_fj.1 = cap;
         crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::ROBUST_FJ_MIN, cap, 0.1);
         if cap <= if own { 0.0 } else { 0.1 } {
@@ -14274,6 +14277,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let t_dc = Instant::now();
         let r = super::with_presolve_deadline(deadline, || super::feas_fj_lmip_early_salt(&pc, self.params.threads.max(1), cap, self.params.verbose, salt));
         self.sub_fj.0 += (crate::ticks::total() - tk_fj) * 1e-9;
+        if let Some(s) = fs.filter(|_| r.is_none()) {
+            super::fjstall::note(s, super::fjstall::FEAS_WORK.with(|c| c.get()));
+        }
         crate::mip::dyncount_pre::rec(crate::mip::dyncount_pre::K::ROBUST_FJ, r.is_none(), r.is_none() || t_dc.elapsed().as_secs_f64() >= 0.5 * cap, r.is_none(), r.is_none());
         match r {
             Some(x) => self.try_incumbent(x),
