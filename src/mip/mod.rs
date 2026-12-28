@@ -5616,6 +5616,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     // 試作 `ENOMOTO_MIP_PRELCG` ([`prelcg`]): 主の求解の最初の前処理の間だけ有効にする
     let _prelcg = prelcg::begin(use_presolve && outer_solve(&params) && (params.restarts == 0 || prelcg::restart_on()), params.threads, params.restarts);
     prelcg::note_original(p);
+    // 試作 `ENOMOTO_MIP_DFPROBE`: 前の求解の呼び出しの記録を消す
+    dfprobe::reset();
     // 主の求解の終わりに前処理の LCG の集計を 1 行出す ([`prelcg::Summary`])
     // 試作 `ENOMOTO_MIP_SCCEQ` ([`scceq`]): 最上段の求解の始めに状態 (学んだ節・手数の勘定) を消し、終わりに合計を出す
     if scceq::on() && outer_first(&params) {
