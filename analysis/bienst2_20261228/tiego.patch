@@ -1,5 +1,5 @@
 diff --git a/src/mip/separation.rs b/src/mip/separation.rs
-index 52e0011672..1ef45a5dc0 100644
+index 52e0011672..f1e2221872 100644
 --- a/src/mip/separation.rs
 +++ b/src/mip/separation.rs
 @@ -340,6 +340,14 @@ pub(super) fn cutsel_hscore_union() -> bool {
@@ -85,10 +85,10 @@ index 52e0011672..1ef45a5dc0 100644
 +                    && res_p.is_some()
 +                    && !hd.is_empty()
 +                    && !hp.is_empty()
-+                    && !decisive(hd[0], hp[0])
-+                    && (cutsel_tiego('a') || cutsel_tiego('t') && gtie(hd[0].0, hp[0].0))
 +                    && !self.probe_tk_over()
-+                    && short(self);
++                    // 伸びのある同点は、伸び ÷ 手間の差で早く打ち切る (`decisive`) ときも続ける (打ち切っても、規則 `gain` は同じ伸びを比べて既定の側に決める)
++                    && (cutsel_tiego('a') && !decisive(hd[0], hp[0]) && short(self)
++                        || cutsel_tiego('t') && gtie(hd[0].0, hp[0].0) && hd[0].0.max(hp[0].0) > tol && (decisive(hd[0], hp[0]) || short(self)));
 +                if go {
 +                    // 根の LP の回数で数える予算は外し、全体の時間に対する割合の予算 (`SEPW`、手間の時計) だけで止める
 +                    self.sep.tls.probe_work.2 = f64::INFINITY;
@@ -107,7 +107,7 @@ index 52e0011672..1ef45a5dc0 100644
 +                            }
 +                        }
 +                        let m = hd.len().min(hp.len());
-+                        if m < r2 || !all && !gtie(hd[m - 1].0, hp[m - 1].0) || decisive(hd[m - 1], hp[m - 1]) {
++                        if m < r2 || !all && !gtie(hd[m - 1].0, hp[m - 1].0) || all && decisive(hd[m - 1], hp[m - 1]) {
 +                            break;
 +                        }
 +                    }
