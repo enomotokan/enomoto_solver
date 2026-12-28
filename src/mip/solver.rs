@@ -1176,6 +1176,9 @@ impl<L: MipLp> super::lcg::Host for LcgHost<'_, '_, L> {
     fn dropped(&self) -> bool {
         self.dropped
     }
+    fn leaf_cut(&mut self) -> bool {
+        std::mem::take(&mut self.s.lcg_leaf_cut.0)
+    }
     /// 整数列を固めた LP で連続列を決める ([`Solver::resolve_continuous`])。実行可能になれば解、そうでなければ確かめられない。
     /// `ENOMOTO_MIP_LCGF` (既定で入、[`lcgf_on`]) なら、まず葉の LP を解き、実行不能なら Farkas の射線から、打ち切り値以上なら双対値から証明の行を作って
     /// 返す (探索役はそこから解析を始めて、この葉を閉じる。[`Solver::lcg_leaf_lp`])
@@ -1282,6 +1285,9 @@ impl<L: MipLp> LcgHost<'_, '_, L> {
         if lcgf_on() {
             if let Some(l) = self.s.lcg_leaf_lp(d) {
                 return l;
+            }
+            if self.s.lcg_leaf_cut.0 {
+                return super::lcg::Leaf::Unknown;
             }
         }
         let p = self.s.p;
@@ -2358,6 +2364,10 @@ pub(super) struct Solver<'a, L: MipLp> {
     prelcg_pass: [u64; 2],
     hy_core_off: bool,
     hy_lcg_z: Option<f64>,
+    /// 試作 [`lcgleafcap`]: 直前の葉の LP を手間の上限で止めた印と、その葉に使った手間 (次に止めるまでの上限を倍にする元。解けたら 0)
+    lcg_leaf_cut: (bool, f64),
+    /// 試作 [`lcgleafcap`]: 今の回の LCG の手間の期限と、これまでに解けた葉の LP の最大の手間
+    lcg_leaf_lim: (f64, f64),
     /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `p`: LCG の 1 回で「矛盾なく決めきれた整数列の割合の最大」が伸びた分 (`LCGBANK` の LCG の腕の成果に足して下ろす)
     lcgp_dfrac: f64,
     /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `b`・`c` (腕 2・3) の状態 (1 スレッドの取り分の LCG の回をまたいで持つ)
@@ -3343,6 +3353,15 @@ fn print_nodelp_stats(tid: usize, st: &[[u64; 22]; 5]) {
             a[19] as f64 / n, a[20] as f64 / n, a[21] as f64 / n
         );
     }
+}
+
+/// 試作 `ENOMOTO_MIP_LCGLEAFCAP=1` (既定は切、analysis/objub_20261226 の 12.28 節): 1 スレッドの LCG の葉の LP ([`Solver::lcg_leaf_lp`]) が、この回の枠の残り・根の LP の
+/// 手間・これまでに解けた葉の LP の最大の手間のどれも超えたら、全スラック基底 (根の LP と同じ出発) から解き直す。それも、この葉に使った手間の 2 倍で終わらなければ、その回の LCG を予算切れとして終える
+/// (次に止まるまでの上限は倍々)。葉の LP は求解の期限しか見ないので、カットを積んだ基底からの LP が足踏みすると、15.8 秒の枠の LCG が
+/// 期限までの 443 手間秒を使っていた (neos-3656078-kumeu 1T)
+fn lcgleafcap() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGLEAFCAP").is_some_and(|v| v != "0" && v != "off"))
 }
 
 /// `ENOMOTO_MIP_NODELP_BFRT_GROUP` (analysis/lpwarm_20261118・lpwarm_20261211): 木のノードの LP だけ `ENOMOTO_SIMPLEX_BFRT_GROUP=gz` で解く。
@@ -11030,6 +11049,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         prelcg_pass: [0; 2],
         hy_core_off: false,
         hy_lcg_z: None,
+        lcg_leaf_cut: (false, 0.0),
+        lcg_leaf_lim: (0.0, 0.0),
         lcgp_dfrac: 0.0,
         lcgp_ar: None,
         lcg_heur_mark: false,
@@ -15105,6 +15126,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let t0 = Instant::now();
         let dl = Instant::now() + Duration::from_secs_f64(secs.clamp(0.0, 1e9));
         let deadline = Some(self.deadline.map_or(dl, |d| d.min(dl)));
+        self.lcg_leaf_lim.0 = crate::ticks::total() + budget_ticks;
         let (under, out) = {
             let mut h = LcgHost { s: self, x0: phase.clone(), dropped: false };
             eng.solve_under(p, logic.as_mut(), &super::lcg::Params { budget_ticks, deadline, max_len, obj: &obj, phase: Vec::new(), stop: None, max_restarts }, &mut h, assum)
@@ -16306,7 +16328,50 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.lp.set_col_bounds(j, d.lo[j], d.up[j]);
             }
         }
-        let st = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
+        let lim = SolveLimits { deadline: self.deadline, ..Default::default() };
+        // 枠が手間で決まっていない回 (無限大) では上限を置かない
+        let cap = self.root_lp_ticks.max(self.lcg_leaf_lim.0 - crate::ticks::total()).max(self.lcg_leaf_lim.1);
+        let st = if lcgleafcap() && self.root_lp_ticks > 0.0 && cap.is_finite() {
+            let tk0 = crate::ticks::total();
+            // 診断 `ENOMOTO_MIP_DEBUG_DUMP_LEAF_LP=ディレクトリ`: 上限に当たった葉の LP を、出発の基底・重みと一緒に書き出す
+            let dump = env_str!("ENOMOTO_MIP_DEBUG_DUMP_LEAF_LP").map(|dir| (dir, self.lp.basis_cols(), self.lp.dse_weights()));
+            let mut st = {
+                let _b = crate::ticks::budget_guard(cap);
+                self.lp.solve(&lim)
+            };
+            let hit = |s: &Self, st: LpStatus| st == LpStatus::TimeLimit && !s.time_up();
+            if hit(self, st) {
+                let (it1, tk1) = (self.lp.total_iterations(), crate::ticks::total());
+                if let Some((dir, b, w)) = &dump {
+                    let _ = self.lp.dump_lp(&format!("{dir}/leaflp_i{it0}"), b.as_deref(), w.as_deref());
+                }
+                let m = self.lp.num_rows();
+                self.lp.set_basis_cols(&(p.n..p.n + m).collect::<Vec<_>>(), Some(&vec![0.0; p.n]));
+                {
+                    let _b = crate::ticks::budget_guard(2.0 * (tk1 - tk0).max(self.lcg_leaf_cut.1));
+                    st = self.lp.solve(&lim);
+                }
+                self.lcg_leaf_cut.0 = hit(self, st);
+                if self.params.verbose {
+                    eprintln!(
+                        "MIP: LCGLEAFCAP: leaf LP past the cap {:.3e} after {} iters; from the slack basis: {st:?} after {} iters, work {:.3e} ({:.2}s)",
+                        cap,
+                        it1 - it0,
+                        self.lp.total_iterations() - it1,
+                        crate::ticks::total() - tk1,
+                        self.start.elapsed().as_secs_f64()
+                    );
+                }
+            }
+            let work = crate::ticks::total() - tk0;
+            self.lcg_leaf_cut.1 = if self.lcg_leaf_cut.0 { work } else { 0.0 };
+            if matches!(st, LpStatus::Optimal | LpStatus::Infeasible) {
+                self.lcg_leaf_lim.1 = self.lcg_leaf_lim.1.max(work);
+            }
+            st
+        } else {
+            self.lp.solve(&lim)
+        };
         let r = match st {
             LpStatus::Infeasible if leaf_farkas_marginal(&self.lp, p) => None,
             LpStatus::Infeasible => Some(super::lcg::Leaf::Infeasible(self.lp.farkas_ray().and_then(|y| {
