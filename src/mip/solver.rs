@@ -2368,6 +2368,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     lcg_leaf_cut: (bool, f64),
     /// 試作 [`lcgleafcap`]: 今の回の LCG の手間の期限と、これまでに解けた葉の LP の最大の手間
     lcg_leaf_lim: (f64, f64),
+    /// 診断 [`super::hybrid::leafover`]: 今の回に渡した手間の枠
+    lcg_leaf_bud: f64,
     /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `p`: LCG の 1 回で「矛盾なく決めきれた整数列の割合の最大」が伸びた分 (`LCGBANK` の LCG の腕の成果に足して下ろす)
     lcgp_dfrac: f64,
     /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `b`・`c` (腕 2・3) の状態 (1 スレッドの取り分の LCG の回をまたいで持つ)
@@ -11019,6 +11021,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         hy_lcg_z: None,
         lcg_leaf_cut: (false, 0.0),
         lcg_leaf_lim: (0.0, 0.0),
+            lcg_leaf_bud: 0.0,
         lcgp_dfrac: 0.0,
         lcgp_ar: None,
         lcg_heur_mark: false,
@@ -15094,6 +15097,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let dl = Instant::now() + Duration::from_secs_f64(secs.clamp(0.0, 1e9));
         let deadline = Some(self.deadline.map_or(dl, |d| d.min(dl)));
         self.lcg_leaf_lim.0 = crate::ticks::total() + budget_ticks;
+        self.lcg_leaf_bud = budget_ticks;
         let (under, out) = {
             let mut h = LcgHost { s: self, x0: phase.clone(), dropped: false };
             eng.solve_under(p, logic.as_mut(), &super::lcg::Params { budget_ticks, deadline, max_len, obj: &obj, phase: Vec::new(), stop: None, max_restarts }, &mut h, assum)
@@ -16297,6 +16301,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let lim = SolveLimits { deadline: self.deadline, ..Default::default() };
         // 枠が手間で決まっていない回 (無限大) では上限を置かない
+        let (ot, otk) = (Instant::now(), crate::ticks::total());
         let cap = self.root_lp_ticks.max(self.lcg_leaf_lim.0 - crate::ticks::total()).max(self.lcg_leaf_lim.1);
         let st = if lcgleafcap() && self.root_lp_ticks > 0.0 && cap.is_finite() {
             let tk0 = crate::ticks::total();
@@ -16339,6 +16344,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else {
             self.lp.solve(&lim)
         };
+        super::hybrid::leafover("tree", crate::ticks::total() - otk, self.lcg_leaf_bud, ot.elapsed().as_secs_f64(), &format!("{st:?}"));
         let r = match st {
             LpStatus::Infeasible if leaf_farkas_marginal(&self.lp, p) => None,
             LpStatus::Infeasible => Some(super::lcg::Leaf::Infeasible(self.lp.farkas_ray().and_then(|y| {
