@@ -747,6 +747,11 @@ pub fn push_soft(budget: f64) -> f64 {
     prev
 }
 
+/// [`push_soft`] の期限を `to` まで上げる (今の期限より遅いときだけ。試作 `ENOMOTO_MIP_RENSWHY` の `x`、analysis/renswhy_20261228)
+pub fn raise_soft(to: f64) {
+    SOFT.with(|d| d.set(d.get().max(to)));
+}
+
 /// [`push_soft`] の前の期限に戻す
 pub fn pop_soft(prev: f64) {
     SOFT.with(|d| d.set(prev));

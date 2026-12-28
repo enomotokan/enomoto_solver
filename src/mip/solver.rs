@@ -11715,6 +11715,21 @@ pub(crate) fn rr2_arm(time_limit: f64) {
 
 /// [`rr2_det`] (1 スレッドの手間の時計) なら、外側の時間の上限から外側の始めからの手間の秒を引いた残り (0 以上)。そうでなければ `None`。
 /// 時間の割合で決まる量の基準を、壁時計の残りの代わりにこれで決める ([`super::compsplit`] の逐次の成分の `tl_base`)
+/// 外側の求解の始めの手間 (`RR2_TK0`。試作 `ENOMOTO_MIP_RENSWHY` の `x` が、財布を求解ごとに分けるのに使う)
+pub(super) fn rr2_tk0() -> f64 {
+    RR2_TK0.with(|c| c.get().0)
+}
+
+/// 試作 `ENOMOTO_MIP_RENSWHY=<文字>` (既定では使わない、analysis/renswhy_20261228):
+/// - `x`: 1 スレッドの外側の根の被約費用・RENS のサブ MIP の手間の上限を、外側の根のここまでの手間 (財布。この求解で解を出さずに
+///   終わった延ばしたサブ MIP の手間を引く) まで延ばしてよいことにする。延ばすのは、サブ MIP が最初の上限に着いた時点で、サブ MIP の
+///   下界が打ち切り値に届いておらず、かつ根の LP がまだ解けていないか木に入っているときだけ (根のカット・発見法の途中なら延ばさない)。
+///   HiGHS は同じサブ MIP を時間で切らずノード数 (200 + 外側のノード / 20) と実行不能で止め、neos-941313 (41 秒)・map14860-20 (10 秒) で
+///   最適解を出す。当方は 6 秒の上限・根のヒューリスティクス 1 本の枠で 0〜22 ノードで止まっていた
+pub(crate) fn renswhy(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_RENSWHY").is_some_and(|v| v.contains(c))
+}
+
 pub(super) fn det1t_left() -> Option<f64> {
     if rr2_det() {
         let lim = RR2_TK0.with(|c| c.get().1);
@@ -13425,6 +13440,35 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.lcgt.as_ref().is_some_and(|h| h.sh.closed.load(std::sync::atomic::Ordering::Acquire))
     }
 
+    /// 試作 `ENOMOTO_MIP_RENSWHY` の `x` ([`renswhy`]): 仕込まれた外側の根のサブ MIP (深さ 1) が手間の上限に着いたとき、1 回だけ、
+    /// 下界が打ち切り値に届いておらず、根の LP がまだ解けていないか木に入っているなら、手間の期限を財布まで上げて真を返す
+    fn rw_extend(&self) -> bool {
+        if !self.params.submip || super::heuristics::SUBMIP_DEPTH.with(|d| d.get()) != 1 {
+            return false;
+        }
+        let (t0, end, armed) = super::heuristics::RW_EXT.with(|c| c.get());
+        if !armed || end <= crate::ticks::total() {
+            return false;
+        }
+        let lb = self.global_lower_bound();
+        let lim = self.prune_limit();
+        let open = !(lb >= lim - 1e-9 * lim.abs().max(1.0));
+        let moving = !self.root_lp_done || self.nodes > 0;
+        super::heuristics::RW_EXT.with(|c| c.set((t0, end, false)));
+        if !(open && moving) {
+            if self.params.verbose {
+                eprintln!("MIP: RENSWHY x: not extended at the first limit (nodes {}, root LP solved {}, lb {lb:.6e}, limit {lim:.6e})", self.nodes, self.root_lp_done);
+            }
+            return false;
+        }
+        crate::ticks::raise_deadline(end);
+        crate::ticks::raise_soft(end);
+        if self.params.verbose {
+            eprintln!("MIP: RENSWHY x: extended at the first limit to {:.3} tick-s from the start (nodes {}, root LP solved {}, lb {lb:.6e}, limit {lim:.6e})", (end - t0) * 1e-9, self.nodes, self.root_lp_done);
+        }
+        true
+    }
+
     pub(super) fn time_up(&self) -> bool {
         // `ENOMOTO_MIP_LCGTCLK` ([`super::lcgthread::tclk`]): 木のスレッドが自分の手間を、この求解の専用スレッドの受け渡し箱に書く
         // (サブ MIP・写しの外、複数スレッドのとき。主は自分の持つ箱、従は待ち行列に主が置いた箱)
@@ -13437,7 +13481,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.deadline.is_some_and(|d| Instant::now() >= d)
             || (self.work_counted() && WORK_BASE.load(std::sync::atomic::Ordering::Relaxed) + self.lp.total_iterations() + self.heur_iters >= work_limit().unwrap_or(u64::MAX))
             || (self.iter_cap > 0 && self.lp.total_iterations() >= self.iter_cap)
-            || crate::ticks::over()
+            || (crate::ticks::over() && !self.rw_extend())
             || self.heur_stop.is_some_and(|d| Instant::now() >= d)
             // `ENOMOTO_MIP_ZEROSIDE` の子: 本体の止めの合図で木も止める (LP だけが止まると、子が期限まで空回りして本体を待たせていた)
             || super::zeroside::stopped()
@@ -21924,7 +21968,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let tot = (tunable!("ENOMOTO_T_MIP_ROOTCAP_TOT_TL", 0.05, f64) * tl).max(tunable!("ENOMOTO_T_MIP_ROOTCAP_TOT", if rootcap('k') { 2.0 } else { 20.0 }, f64) * t_lp).min(f_rem * rem);
                     let (each, tot) = (each / rc_w, tot / rc_w);
                     let each = each.min(tot);
-                    self.rootcap_late = (tunable!("ENOMOTO_T_MIP_ROOTCAP_LATE", 1.0, f64) * t_lp / rc_w).clamp(tunable!("ENOMOTO_T_MIP_ROOTCAP_EACH_MIN", 1.0, f64), each.max(1.0));
+                    // 上限 (each) が下限 (`ROOTCAP_EACH_MIN`) より小さいときは大きい方にそろえる (clamp の min > max で落ちないように。既定の値では起きない、
+                    // analysis/renswhy_20261228 の 6 節)
+                    let late_lo = tunable!("ENOMOTO_T_MIP_ROOTCAP_EACH_MIN", 1.0, f64);
+                    self.rootcap_late = (tunable!("ENOMOTO_T_MIP_ROOTCAP_LATE", 1.0, f64) * t_lp / rc_w).clamp(late_lo, each.max(1.0).max(late_lo));
                     self.rootcap_each = each;
                     self.rootcap_until = Some(Instant::now() + std::time::Duration::from_secs_f64((if det { 10.0 * tot } else { tot }).min(1e6)));
                     self.rootcap_tk = det.then(|| crate::ticks::total() + tot.min(1e6) * 1e9);
