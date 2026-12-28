@@ -156,6 +156,16 @@ pub(crate) fn tclk() -> Option<char> {
     })
 }
 
+/// 試作 `ENOMOTO_T_MIP_LCGTCLK_LATE` (既定は切): 区切りの始めにどの木のスレッドもまだ手間を書いていなければ、その区切りの中で最初に書いた手間を
+/// 始めの手間にする ([`Tclk::post`])。
+/// これがないと、専用スレッドを起こした後の主の最初の [`Tclk::post`] より先に最初の区切りが始まったとき、始めの手間が全部 0 (= 数えない
+/// スレッド) になって [`Tclk::progress`] が 0 のまま変わらず、その区切りは木の手間では止まらない。LCG 自身の再スタートで終わるが、矛盾が
+/// 出ない問題では再スタートもなく、求解の終わりまで続いて、学んだ節が木に渡らず溜まり続ける (waihi 4T で 26 万本・4 GB。既定の 4T の 36 問では
+/// 20 問で競争が起き、多くは再スタートで終わっていた。analysis/objub_20261226 の README 12.26 節)
+fn tclk_late() -> bool {
+    tunable!("ENOMOTO_T_MIP_LCGTCLK_LATE", 0usize, usize) != 0
+}
+
 /// [`Tclk`] の欄の数 (木のスレッドの番号がこれ以上なら書かない。平均から外れるだけ)
 const TCLK_N: usize = 32;
 
@@ -200,9 +210,24 @@ impl Tclk {
         }
         self.now[tid].store(t.to_bits(), Ordering::Relaxed);
         let target = f64::from_bits(self.target.load(Ordering::Relaxed));
+        if target > 0.0 && tclk_late() {
+            self.adopt(tid, t);
+        }
         if target > 0.0 && !self.stop.load(Ordering::Relaxed) && self.progress() >= target {
             self.stop.store(true, Ordering::Relaxed);
         }
+    }
+
+    /// 今の区切りで数えるスレッドが 1 つもなければ、`tid` の手間 `t` を始めの手間にする ([`tclk_late`])
+    fn adopt(&self, tid: usize, t: f64) {
+        if self.unstarted() {
+            self.start[tid].store(t.to_bits(), Ordering::Relaxed);
+        }
+    }
+
+    /// 今の区切りの始めに手間を書いていた木のスレッドが 1 つもないか
+    fn unstarted(&self) -> bool {
+        self.start.iter().all(|a| a.load(Ordering::Relaxed) == 0)
     }
 
     /// 区切りを始める (始めの手間を写し、予算を置き、止める合図を下ろす)
@@ -212,6 +237,9 @@ impl Tclk {
         }
         self.stop.store(false, Ordering::Relaxed);
         self.target.store(budget.max(f64::MIN_POSITIVE).to_bits(), Ordering::Relaxed);
+        if super::hybrid::lcgmem() && self.unstarted() {
+            eprintln!("MIP: LCGMEM thread: a round began before any tree thread posted its clock (ENOMOTO_T_MIP_LCGTCLK_LATE=0: the tree clock never stops it)");
+        }
     }
 
     /// 区切りを終え、その間の木の手間の進みを返す
@@ -2208,5 +2236,23 @@ mod tclk_tests {
         // b の区切りは自分の木の進みで止まる
         b.tclk.post(0, 100.0 + 1e9);
         assert!(b.tclk.stop.load(Ordering::Relaxed));
+    }
+
+    /// 木の手間が 1 度も書かれないうちに始めた区切りは、最初に書いた手間を始めにすれば、そこから予算だけ進んで止まる ([`tclk_late`])。
+    /// 始めにしなければ、木がどれだけ進んでも進みは 0 のまま
+    #[test]
+    fn round_begun_before_the_first_post_starts_at_that_post() {
+        let a = Shared::default();
+        a.tclk.begin(50.0);
+        a.tclk.now[0].store(1e12f64.to_bits(), Ordering::Relaxed);
+        assert_eq!(a.tclk.progress(), 0.0);
+        a.tclk.adopt(0, 100.0);
+        // 2 つ目からは採らない
+        a.tclk.adopt(1, 7.0);
+        a.tclk.post(0, 120.0);
+        assert!(!a.tclk.stop.load(Ordering::Relaxed));
+        a.tclk.post(0, 151.0);
+        assert!(a.tclk.stop.load(Ordering::Relaxed));
+        assert_eq!(a.tclk.end(), 51.0);
     }
 }
