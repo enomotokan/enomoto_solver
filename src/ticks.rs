@@ -117,6 +117,11 @@ pub fn ipm_diag() -> f64 {
     IPM_DIAG.with(|e| e.get())
 }
 
+/// [`ipm_diag`] が `from` だったときからの内点法の手間 ([`ipm_add`] と同じ重み。試作 `ENOMOTO_XO_PUSH_TRIAL`)
+pub fn ipm_diag_weighted(from: f64) -> f64 {
+    weights()[HEUR] * (ipm_diag() - from)
+}
+
 /// このスレッドの手間の合計 ([`total`]) に内点法の手間 ([`ipm_add`]) も足したもの (試作 `ENOMOTO_MIP_G5SEQ_CONT` の交互の受け渡しの単位)
 pub fn total_with_ipm() -> f64 {
     total() + IPM_EXTRA.with(|e| e.get())
