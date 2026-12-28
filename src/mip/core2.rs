@@ -34,6 +34,7 @@ fn mag_of(v: &[f64]) -> f64 {
 
 /// 値の文字: `1` = 使う (複数スレッドは専用のスレッド、1 スレッドは手間の時計で木と分け合う)、`s` = 前処理の後にこの役だけを回す (診断)
 /// `v` = 詳しい表示、`e` = 番を終わりまでの割合の進みで配る ([`Turn`])、`c` = 1 スレッドで木の学んだ節を渡す、`t` = 最初の番を待たない (試験用)、
+/// `n` = 残りで木の下界に届かない見込みの間は番を取らない、`h` = 行き詰まった重い層へ成果の見込みで戻る ([`Core2::heavier`])、
 /// `l` = 核を LP のカットにする見込みの診断 (1 スレッドの木の始めで数えて求解を終える、[`super::solver::corecut`])
 fn val() -> &'static str {
     env_str!("ENOMOTO_MIP_CORE2").filter(|v| !matches!(*v, "" | "0" | "off")).unwrap_or("")
@@ -381,6 +382,8 @@ pub(crate) struct Stats {
     pub budgets: u64,
     pub conflicts: u64,
     pub rebuilds: u64,
+    /// 文字 `h`: 重い層へ戻った回数
+    pub backs: u64,
 }
 
 pub(crate) struct Core2 {
@@ -417,6 +420,13 @@ pub(crate) struct Core2 {
     obj_row: bool,
     /// 前に解が出たときの打ち切り値 (同じ値のまま解が続けば、受け手が解を断っている)
     sat_at: f64,
+    /// 文字 `h`: 重い層へ戻るか、使った手間と LB の記録、行き詰まった層 (閾値, 試した区切り, その手間)、戻っている間は (元の閾値, 層の番号)、最後に戻り終えた時の手間
+    heavy: bool,
+    work: f64,
+    hist: Hist,
+    stall: Vec<(f64, u64, f64)>,
+    back: Option<(f64, usize)>,
+    back_at: f64,
     pub st: Stats,
 }
 
@@ -555,6 +565,12 @@ impl Core2 {
             row_u: f64::INFINITY,
             obj_row: false,
             sat_at: f64::NAN,
+            heavy: has('h'),
+            work: 0.0,
+            hist: Hist::default(),
+            stall: Vec::new(),
+            back: None,
+            back_at: 0.0,
             st: Stats::default(),
         };
         r.top_tau();
@@ -823,7 +839,6 @@ impl Core2 {
         self.set_layer(m);
     }
 
-    /// core を 1 本取るか、層を 1 つ動かす。`obj` は元の問題の目的の項
     /// 木の学んだ節 (大域的に正しいもの。学んだ時の打ち切り値に頼りうる) を探索役に足す。列の番号は元の問題と同じ
     pub(crate) fn import(&mut self, cl: &[Vec<Lit>], limit: f64) -> usize {
         let k = self.eng.import_clauses(&self.q, cl);
@@ -833,7 +848,42 @@ impl Core2 {
         k
     }
 
+    /// 文字 `h`: 行き詰まった重い層のうち、戻って試し直すもの。軽い層の核は 1 個の上がりが小さいが尽きないので、下りたままだと重い項がいくつ要るかの
+    /// 証明に戻らない (puriri: 重み約 1 万の項が 7 つ要るのに、並びによって 4〜6 つで止まる)。「層の重み ÷ 次の試しの手間 (前の倍)」が、
+    /// 今の下界の伸びの速さ (使った手間の後ろ半分) を越える層のうち一番のもの。前に戻ってから、前の試しと同じ手間を今の層に使うまでは戻らない
+    fn heavier(&self) -> Option<usize> {
+        let rate = self.hist.forecast(self.work, 0.0).1;
+        let v = |e: &(f64, u64, f64)| e.0 / (2.0 * e.2).max(1.0);
+        let ok = |e: &(f64, u64, f64)| e.0 > self.tau && self.work - self.back_at >= e.2 && v(e) > rate;
+        (0..self.stall.len()).filter(|&i| ok(&self.stall[i])).max_by(|&a, &b| v(&self.stall[a]).total_cmp(&v(&self.stall[b])))
+    }
+
+    /// 戻った層を終える。`cost` があれば行き詰まり (次は倍の区切り)、なければその層は解が出た・項がなくなったので外す
+    fn leave(&mut self, cost: Option<f64>) {
+        if let Some((tau, i)) = self.back.take() {
+            match cost {
+                Some(c) => self.stall[i] = (self.stall[i].0, self.stall[i].1.saturating_mul(2), c),
+                None => {
+                    self.stall.swap_remove(i);
+                }
+            }
+            self.tau = tau;
+            self.back_at = self.work;
+        }
+    }
+
+    /// core を 1 本取るか、層を 1 つ動かす。`obj` は元の問題の目的の項
     pub(crate) fn step(&mut self, host: &mut dyn Host, obj: &[(usize, f64)], lim: &Limits) -> Step {
+        let k = crate::ticks::total();
+        let s = self.step_in(host, obj, lim);
+        self.work += crate::ticks::total() - k;
+        if self.heavy && self.lb.is_finite() {
+            self.hist.note(self.work, self.lb);
+        }
+        s
+    }
+
+    fn step_in(&mut self, host: &mut dyn Host, obj: &[(usize, f64)], lim: &Limits) -> Step {
         if self.done {
             return Step::Done;
         }
@@ -861,10 +911,19 @@ impl Core2 {
                 return Step::Done;
             }
         }
+        if self.heavy && self.back.is_none() && self.round.is_empty() {
+            if let Some(i) = self.heavier() {
+                self.back = Some((self.tau, i));
+                self.tau = self.stall[i].0;
+                self.st.backs += 1;
+            }
+        }
         let mut assum: Vec<(f64, Lit)> = (0..self.terms.len()).filter(|&i| !self.in_core[i] && self.terms[i].w >= self.tau && self.free(&self.terms[i])).map(|i| (self.terms[i].w, self.terms[i].lit())).collect();
         if assum.is_empty() {
             if !self.round.is_empty() {
                 self.finish_round(host, obj, lim, &used);
+            } else if self.back.is_some() {
+                self.leave(None);
             } else if !self.lower_tau() {
                 // 仮定にする項がない: 残るのは打ち切り値より良い解の探索だけで、下界の役の仕事は終わり
                 self.top_tau();
@@ -881,7 +940,8 @@ impl Core2 {
         assum.sort_by(|a, b| b.0.total_cmp(&a.0));
         let assum: Vec<Lit> = assum.into_iter().map(|e| e.1).collect();
         let nc = self.st.conflicts;
-        let r = self.solve(host, obj, &assum, self.span, lim.ticks, lim);
+        let span = self.back.map_or(self.span, |(_, i)| self.stall[i].1.saturating_mul(2));
+        let r = self.solve(host, obj, &assum, span, lim.ticks, lim);
         let cost = used();
         let nc = self.st.conflicts - nc;
         match r {
@@ -940,6 +1000,8 @@ impl Core2 {
                 let u = self.upper(host);
                 if !self.round.is_empty() {
                     self.finish_round(host, obj, lim, &used);
+                } else if self.back.is_some() {
+                    self.leave(None);
                 } else if !self.lower_tau() {
                     // 一番下の層で解が出た。打ち切り値が締まったなら同じ仮定で続ける (次は矛盾して核が出るか、閉じる)。締まらないなら終わり
                     if self.sat_at == u {
@@ -956,7 +1018,16 @@ impl Core2 {
                 }
                 if !self.round.is_empty() {
                     self.finish_round(host, obj, lim, &used);
-                } else if !self.lower_tau() {
+                } else if self.back.is_some() {
+                    self.leave(Some(cost));
+                } else {
+                    let tau = self.tau;
+                    if self.lower_tau() {
+                        let sp = self.stall.iter().filter(|e| e.0 == tau).map(|e| e.1).fold(self.span, u64::max);
+                        self.stall.retain(|e| e.0 != tau);
+                        self.stall.push((tau, sp, cost));
+                        return Step::More;
+                    }
                     self.span = self.span.saturating_mul(2);
                     self.top_tau();
                 }
@@ -1096,7 +1167,7 @@ impl Core2 {
     pub(crate) fn line(&self) -> String {
         let s = &self.st;
         format!(
-            "bound {:.10e} (lb {:.10e} dep {:.6e}) terms {} tau {:.4e} span {} calls {} units {} cores {} (avg len {:.1}) lifts {} sats {} budgets {} conflicts {} rebuilds {} columns +{} deccut {:?} tainted {} done {}",
+            "bound {:.10e} (lb {:.10e} dep {:.6e}) terms {} tau {:.4e} span {} calls {} units {} cores {} (avg len {:.1}) lifts {} sats {} budgets {} conflicts {} rebuilds {} backs {} columns +{} deccut {:?} tainted {} done {}",
             self.bound(),
             self.lb,
             self.dep,
@@ -1112,6 +1183,7 @@ impl Core2 {
             s.budgets,
             s.conflicts,
             s.rebuilds,
+            s.backs,
             self.q.n - self.n0,
             self.eng.dec_cut_n,
             self.eng.is_tainted(),
@@ -1564,26 +1636,33 @@ mod tests {
     }
 
     /// 役を終わりまで回す。途中のどの時点の下界も `opt` を越えないことを確かめる
-    fn drive(p: &MipProblem, opt: f64) -> Option<(Core2, f64)> {
+    fn drive(p: &MipProblem, opt: f64, heavy: bool) -> Option<(Core2, f64)> {
         let mut dom = Domain::new(p);
         if !dom.propagate(p) {
             assert!(opt.is_infinite());
             return None;
         }
         let mut r = Core2::new(p, &dom, p.col_lo.clone())?;
+        r.heavy = heavy;
         let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
         let mut h = H { p, best: f64::INFINITY };
         let dl = Instant::now() + std::time::Duration::from_secs(20);
         let lim = Limits { ticks: f64::INFINITY, deadline: Some(dl), stop: None, max_len: 100 };
         while r.step(&mut h, &obj, &lim) == Step::More {
             assert!(r.bound() <= opt + 1e-6, "bound {} > opt {opt}: {}", r.bound(), r.line());
+            // 小さな問題では区切りが切れないので、行き詰まった層があったことにして、重い層へ戻る動きを必ず通す
+            let top = r.terms.iter().map(|t| t.w).fold(0.0, f64::max);
+            if heavy && r.back.is_none() && r.st.backs < 50 && top > r.tau {
+                r.stall.retain(|e| e.0 != top);
+                r.stall.push((top, 1, 1e-9));
+            }
         }
         assert!(r.bound() <= opt + 1e-6, "bound {} > opt {opt}: {}", r.bound(), r.line());
         Some((r, h.best))
     }
 
     fn run(p: &MipProblem, opt: f64) -> (Core2, f64) {
-        drive(p, opt).expect("core role")
+        drive(p, opt, false).expect("core role")
     }
 
     /// 集合被覆: 3 つの要素 {0,1,2} を、集合 A={0,1}・B={1,2}・C={0,2}・D={0,1,2} (費用 1,1,1,3) で覆う。最適は 2 (A+B など)
@@ -1651,7 +1730,7 @@ mod tests {
             st ^= st << 17;
             st % k
         };
-        let (mut ran, mut cores, mut proved, mut n_cut) = (0, 0, 0, 0usize);
+        let (mut ran, mut cores, mut proved, mut n_cut, mut backs) = (0, 0, 0, 0usize, 0);
         for case in 0..1200 {
             let n = 3 + rnd(5) as usize;
             let m = 1 + rnd(6) as usize;
@@ -1747,6 +1826,7 @@ mod tests {
                     }
                 }
                 let Some(mut r) = Core2::new_with(&p, &dom, p.col_lo.clone(), rc.then_some((&d[..], off))) else { continue };
+                r.heavy = case % 8 < 4;
                 let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
                 let lim = Limits { ticks: f64::INFINITY, deadline: Some(Instant::now() + std::time::Duration::from_secs(20)), stop: None, max_len: 100 };
                 for _ in 0..200 {
@@ -1770,8 +1850,9 @@ mod tests {
                     }
                 }
             }
-            let Some((r, best)) = drive(&p, opt) else { continue };
+            let Some((r, best)) = drive(&p, opt, case % 8 < 4) else { continue };
             ran += 1;
+            backs += r.st.backs;
             cores += r.st.cores;
             if r.done && r.exact {
                 // 解を見つけたか、解を見つける前に下界が最適値に届いた (項が全部固定された) か
@@ -1780,7 +1861,7 @@ mod tests {
             }
         }
         // 空回りの試験になっていないこと
-        assert!(ran > 300 && cores > 100 && proved > 100 && n_cut > 1000, "ran {ran} cores {cores} proved {proved} cuts {n_cut}");
+        assert!(ran > 300 && cores > 100 && proved > 100 && n_cut > 1000 && backs > 100, "ran {ran} cores {cores} proved {proved} cuts {n_cut} backs {backs}");
     }
 
     /// 「ちょうど 1 つ」「高々 1 つ」の付け直しと、整数とみなす連続列
