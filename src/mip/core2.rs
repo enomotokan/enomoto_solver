@@ -60,13 +60,25 @@ pub(crate) struct Obj {
 pub(crate) fn expand(p: &MipProblem, lo: &[f64], up: &[f64]) -> Obj {
     let mut o = Obj { c: p.cost.clone(), base: p.offset, exact: true, n_exp: 0, mag: mag_of(&[p.offset]) };
     let mut tried = vec![false; p.n];
+    // 行も 1 回しか使わない (輪を作らず、手間が非零の数に比例する)
+    let mut used = vec![false; p.m];
     let mut queue: Vec<usize> = (0..p.n).filter(|&j| o.c[j] != 0.0).collect();
-    let nint = |o: &Obj, q: &[usize]| q.iter().filter(|&&j| o.c[j] != 0.0 && p.is_int[j] && lo[j] < up[j]).count();
-    while let Some(k) = {
-        let few = nint(&o, &queue) < 2;
-        queue.iter().position(|&j| !tried[j] && o.c[j] != 0.0 && lo[j] < up[j] && (few || !p.is_int[j]))
-    } {
-        let z = queue[k];
+    // 整数列の (固定されていない) 項の数。差分で持つ (毎回数え直すと列の数の二乗になり、連続列 55 万本の neos-848589 で終わらなかった)
+    let isint = |j: usize| p.is_int[j] && lo[j] < up[j];
+    let mut nint = queue.iter().filter(|&&j| isint(j)).count();
+    // 次に見る位置: どの列でもよい間のものと、連続列だけのもの。0 に戻った項が再び 0 でなくなれば後ろに足し直すので、飛ばした位置には戻らない
+    let (mut ka, mut kc) = (0usize, 0usize);
+    loop {
+        let few = nint < 2;
+        let k = if few { &mut ka } else { &mut kc };
+        let ok = |j: usize| !tried[j] && o.c[j] != 0.0 && lo[j] < up[j] && (few || !p.is_int[j]);
+        while *k < queue.len() && !ok(queue[*k]) {
+            *k += 1;
+        }
+        if *k >= queue.len() {
+            break;
+        }
+        let z = queue[*k];
         tried[z] = true;
         let cz = o.c[z];
         // 効く側の行: 等式を優先し、なければ効く側が 1 本だけのとき
@@ -87,7 +99,8 @@ pub(crate) fn expand(p: &MipProblem, lo: &[f64], up: &[f64]) -> Obj {
                 side = Some((i, b, eq));
             }
         }
-        let Some((i, b, eq)) = side.filter(|s| s.2 || n_side == 1) else { continue };
+        let Some((i, b, eq)) = side.filter(|s| (s.2 || n_side == 1) && !used[s.0]) else { continue };
+        used[i] = true;
         let az = p.rows[i].iter().find(|e| e.0 == z).map_or(0.0, |e| e.1);
         let r = cz / az;
         // 係数の打ち消しの残りは 0 にする (元の 2 つの大きさに比べて丸めの程度なら。落とした分は下で余裕に数える)
@@ -98,11 +111,14 @@ pub(crate) fn expand(p: &MipProblem, lo: &[f64], up: &[f64]) -> Obj {
         for (j, c) in new {
             let old = o.c[j].abs().max((c - o.c[j]).abs());
             o.mag += mag_of(&[o.c[j], c, r]) * (1.0 + lo[j].abs().max(up[j].abs()).min(1e15));
-            if o.c[j] == 0.0 && !queue.contains(&j) {
+            let c = if c.abs() <= 1e-12 * old { 0.0 } else { c };
+            if o.c[j] == 0.0 && c != 0.0 {
                 queue.push(j);
             }
-            o.c[j] = if c.abs() <= 1e-12 * old { 0.0 } else { c };
+            nint = nint + (isint(j) && c != 0.0) as usize - (isint(j) && o.c[j] != 0.0) as usize;
+            o.c[j] = c;
         }
+        nint -= isint(z) as usize;
         o.c[z] = 0.0;
         o.base += r * b;
         o.mag += mag_of(&[r, b, r * b]);
