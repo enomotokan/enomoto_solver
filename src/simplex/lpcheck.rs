@@ -441,6 +441,21 @@ mod tests {
         }
     }
 
+    /// 前処理なしの求解で、打ち切り値にした前処理中の解 (494682.537、許容の内) を返さず、それより悪い 494684.537 を最適と返していた
+    /// (fuzz_smallcoef.py の種 9301460。`ENOMOTO_T_MIP_TPRE_NOPRE`)。厳密な最適は 494683.53707690845。「結論なし」は誤りとしない
+    #[test]
+    fn the_cutoff_solution_survives_without_presolve() {
+        for threads in [1, 4] {
+            let (vars, obj, cons) = load("smallcoef_mip_9301460");
+            let set = MipSettings { rel_gap: Some(1e-9), threads: Some(threads), ..Default::default() };
+            let r = crate::mip::solve_mip(&vars, &obj, &cons, crate::types::RootSolver::Simplex, LpOptions::default(), set);
+            assert!(matches!(r.status, Status::Optimal | Status::NotSolved), "{:?}", r.status);
+            if r.status == Status::Optimal {
+                assert!(value(&obj, &r.x.unwrap()) <= 494683.53707690845 + 0.01);
+            }
+        }
+    }
+
     /// 2 項の等式の代入が行の誤差を引き継がず、整数列の下限を 3 から 4 に上げて -0.4 を最適と返していた (`presolve/rowerr.rs` の `bound_row`)
     #[test]
     fn bound_rows_inherit_the_error_of_the_equation() {
