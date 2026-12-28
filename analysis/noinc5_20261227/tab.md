@@ -113,6 +113,22 @@
 | ncreli_t1 | csched007__p2 | 2 | 0.2 | 53 | 493・565・MIP: new incumbent 5.6500000000e2 at node 113283 (490.49s) [tree] | 353 | 309 | 121686 |
 | now_t1 | germanrr | 2 | 0.3 | 45 | 53・53885790・MIP: new incumbent 5.3885790078e7 at node 2 (49.24s) [zero objective] | 47651884 | 46177150 | 7423 |
 | now_t1 | germanrr | 3 | 0.3 | 45 | 52・53265108・MIP: new incumbent 5.3265107884e7 at node 2 (48.47s) [zero objective] | 47830547 | 46159737 | 7160 |
+| nrpek_t1 | cmflsp50-24-8-8__p2 | 1 | 0.8 | 90 | 78・57759276・MIP: new incumbent 5.7759275841e7 at node 0 (75.42s) [root reduced cost] | 57377707 | 54840410 | 8051 |
+| nrpek_t1 | cmflsp50-24-8-8__p2 | 2 | 0.9 | 118 | 104・57743099・MIP: new incumbent 5.7743098818e7 at node 0 (100.07s) [root reduced cost] | 57623978 | 54920004 | 5772 |
+| nrpek_t1 | csched007 | 1 | 0.3 | 35 | なし | - | 308 | 114500 |
+| nrpek_t1 | csched007 | 2 | 0.3 | 39 | なし | - | 308 | 110481 |
+| nrpek_t1 | csched007__p1 | 1 | 0.3 | 47 | なし | - | 307 | 96332 |
+| nrpek_t1 | csched007__p1 | 2 | 0.4 | 48 | なし | - | 307 | 107164 |
+| nrpek_t1 | csched007__p2 | 1 | 0.3 | 54 | なし | - | 308 | 98538 |
+| nrpek_t1 | csched007__p2 | 2 | 0.3 | 48 | なし | - | 309 | 103460 |
+| nrpekli_t1 | cmflsp50-24-8-8__p2 | 1 | 0.8 | 95 | 82・57759276・MIP: new incumbent 5.7759275841e7 at node 0 (79.39s) [root reduced cost] | 57377707 | 54840410 | 7884 |
+| nrpekli_t1 | cmflsp50-24-8-8__p2 | 2 | 0.8 | 109 | 95・57743099・MIP: new incumbent 5.7743098818e7 at node 0 (92.70s) [root reduced cost] | 57623978 | 54920004 | 5975 |
+| nrpekli_t1 | csched007 | 1 | 0.3 | 35 | 349・392・MIP: new incumbent 3.9200000000e2 at node 94056 (347.65s) [tree] | 373 | 318 | 139675 |
+| nrpekli_t1 | csched007 | 2 | 0.3 | 41 | 213・788・MIP: new incumbent 7.8800000000e2 at node 57160 (210.61s) [zero objective] | 390 | 311 | 144747 |
+| nrpekli_t1 | csched007__p1 | 1 | 0.3 | 47 | 166・402・MIP: new incumbent 4.0200000000e2 at node 36002 (163.80s) [tree] | 387 | 315 | 151099 |
+| nrpekli_t1 | csched007__p1 | 2 | 0.3 | 54 | 452・526・MIP: new incumbent 5.2600000000e2 at node 91134 (449.60s) [tree] | 383 | 306 | 112773 |
+| nrpekli_t1 | csched007__p2 | 1 | 0.3 | 55 | 514・486・MIP: new incumbent 4.8600000000e2 at node 114494 (511.65s) [tree] | 385 | 308 | 120526 |
+| nrpekli_t1 | csched007__p2 | 2 | 0.3 | 53 | なし | - | 307 | 134944 |
 | ours_t1 | germanrr | 1 | 0.5 | 55 | なし | - | 46183512 | 9902 |
 | ours_t1 | germanrr | 2 | 0.3 | 45 | なし | - | 46181020 | 10319 |
 | ours_t1 | germanrr | 3 | 0.3 | 46 | なし | - | 46162444 | 9840 |
