@@ -1,0 +1,106 @@
+diff --git a/src/mip/cuts.rs b/src/mip/cuts.rs
+index 239fa3e573..4cefdadfbb 100644
+--- a/src/mip/cuts.rs
++++ b/src/mip/cuts.rs
+@@ -2496,7 +2496,8 @@ fn snf_relaxation_with(vars: &CutVars, base: &[(usize, f64)], rhs: f64, mark: &m
+     let mut b = rhs;
+     let mut items: Vec<SnfItem> = Vec::with_capacity(base.len());
+     // 先に連続変数 (変数上限で 0-1 変数を使うかを決める)
+-    let mut pending_bin: Vec<(usize, f64)> = Vec::new();
++    // 長さの上限が分かる配列は先に取る (伸ばし直しの確保と写しを省く。中身は同じ)
++    let mut pending_bin: Vec<(usize, f64)> = Vec::with_capacity(base.len());
+     for &(k, a) in base {
+         if a == 0.0 {
+             continue;
+@@ -2613,7 +2614,7 @@ fn lifted_flow_cover_impl(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Op
+     // 1. 被覆 (C1 ⊆ N1, C2 ⊆ N2): x* が整数の項は先に決め、残りをナップサックの貪欲解で決める
+     let mut in_cover = vec![false; n];
+     let mut cover_w = 0.0; // sum_{C1} u - sum_{C2} u
+-    let mut free: Vec<usize> = Vec::new();
++    let mut free: Vec<usize> = Vec::with_capacity(n);
+     let mut n1_free_w = 0.0;
+     for (i, it) in items.iter().enumerate() {
+         if it.u <= FEAS {
+@@ -2660,7 +2661,7 @@ fn lifted_flow_cover_impl(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Op
+         return None;
+     }
+     // 2. 持ち上げ関数のデータ (computeLiftingData)
+-    let mut m: Vec<f64> = Vec::new();
++    let mut m: Vec<f64> = Vec::with_capacity(n);
+     let (mut sum_n2mc2_le, mut sum_n2mc2_gt, mut sum_c1_le, mut sum_c2) = (0.0, 0.0, 0.0, 0.0);
+     let mut mp = f64::INFINITY;
+     for (i, it) in items.iter().enumerate() {
+@@ -2737,7 +2738,7 @@ fn lifted_flow_cover_impl(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Op
+         }
+     };
+     // 3. 切除平面 (generateLiftedFlowCoverCut)
+-    let mut coefs: Vec<(usize, f64)> = Vec::new();
++    let mut coefs: Vec<(usize, f64)> = Vec::with_capacity(2 * n);
+     let mut r_hs = d1;
+     for (i, it) in items.iter().enumerate() {
+         match (it.sign > 0.0, in_cover[i]) {
+diff --git a/src/mip/domain.rs b/src/mip/domain.rs
+index 2889e66c98..7041d15fd8 100644
+--- a/src/mip/domain.rs
++++ b/src/mip/domain.rs
+@@ -865,7 +865,9 @@ impl Domain {
+         for &j in &self.changed_c {
+             self.changed_c_mark[j] = false;
+         }
+-        std::mem::take(&mut self.changed_c)
++        // 次も同じくらいの数が入ると見て、先に長さを取る (空から伸ばし直さない。中身は同じ)
++        let cap = self.changed_c.len();
++        std::mem::replace(&mut self.changed_c, Vec::with_capacity(cap))
+     }
+ 
+     /// 前回呼んでから境界が変わった列を取り出す (双対証明の差分評価用)。
+@@ -873,7 +875,9 @@ impl Domain {
+         for &j in &self.changed_p {
+             self.changed_p_mark[j] = false;
+         }
+-        std::mem::take(&mut self.changed_p)
++        // 次も同じくらいの数が入ると見て、先に長さを取る (空から伸ばし直さない。中身は同じ)
++        let cap = self.changed_p.len();
++        std::mem::replace(&mut self.changed_p, Vec::with_capacity(cap))
+     }
+ 
+     /// 記録の位置 `pos` より後に境界が変わった列の行を、伝播の待ち行列に積み直す (プロービングの融合の段 2: 締めの規則を変えて
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index 747f0c3d26..f0ec4cce38 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -2941,6 +2941,8 @@ pub(super) struct Solver<'a, L: MipLp> {
+     pub(super) objp: ObjProbeState,
+     /// `ENOMOTO_MIP_ROOT_OBJCOL`: 前に締めたときの打ち切り値
+     objcol_lim: f64,
++    /// [`Self::proof_absorb`] の前の回の証明の数 (次の配列の長さの見込み)
++    proof_absorb_cap: usize,
+     /// 試作 `ENOMOTO_MIP_LAZYPROBE` ([`super::lazyprobe`]) の状態
+     pub(super) lzp: super::lazyprobe::LazyProbeState,
+     /// 試作の詰め込みの形 ([`super::binpack`]、求解ごとに 1 回探す。外側の `None` はまだ探していない)
+@@ -11350,6 +11352,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
+         objredo_g: [0; 3],
+         objp: ObjProbeState::default(),
+         objcol_lim: f64::INFINITY,
++        proof_absorb_cap: 0,
+         lzp: Default::default(),
+         bpk: None,
+         sb_prop_stats: [0; 10],
+@@ -42667,7 +42670,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
+     /// 証明を返す (`proof_touched` にも加える)。基準の境界より根の状態が締まっている列は作り直しのときにその差も
+     /// 入るので、見積もりは真の最小活動量以下のまま。
+     fn proof_absorb(&mut self, cols: &[usize]) -> Vec<usize> {
+-        let mut changed: Vec<usize> = Vec::new();
++        // 前の回の数だけ先に長さを取る (空から伸ばし直さない。中身は同じ)
++        let mut changed: Vec<usize> = Vec::with_capacity(self.proof_absorb_cap);
+         let tf_p = treefast('p') && env_str!("ENOMOTO_MIP_PROOF_FULL_SCAN").is_none();
+         self.proof_chg_stamp = self.proof_chg_stamp.wrapping_add(1);
+         if self.proof_chg_stamp == 0 {
+@@ -42748,6 +42752,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 }
+             }
+         }
++        self.proof_absorb_cap = changed.len();
+         changed
+     }
+ 
