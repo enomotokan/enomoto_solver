@@ -1,6 +1,9 @@
+diff --git a/src/mip/spphull.rs b/src/mip/spphull.rs
+new file mode 100644
+index 0000000000..63a50df798
 --- /dev/null
 +++ b/src/mip/spphull.rs
-@@ -0,0 +1,263 @@
+@@ -0,0 +1,293 @@
 +//! 試作 `ENOMOTO_MIP_SPPHULL` (既定では使わない、analysis/control30_20261228): 前処理の先頭 (列の代入の前) で、場合分けの和集合で連続列の境界を締める。
 +//!
 +//! 前処理の代入が x_t = Σ_k v_{t,k} の形の列を消すと、「どれか 1 つの k だけが 0 でない」ことが区間の計算から見えなくなり、
@@ -235,11 +238,41 @@
 +            }
 +        }
 +    }
++    // 診断 `ENOMOTO_T_MIP_SPPHULL_BLOCK` = i: 締まった列を、同じ行にあるものどうしで塊に分け、i 番目 (中の最小の列の順) の塊の締めだけを使う
++    let block = tunable!("ENOMOTO_T_MIP_SPPHULL_BLOCK", -1.0, f64);
++    let mut par: Vec<usize> = (0..p.n).collect();
++    fn root(par: &mut [usize], mut x: usize) -> usize {
++        while par[x] != x {
++            par[x] = par[par[x]];
++            x = par[x];
++        }
++        x
++    }
++    let mut bid = std::collections::HashMap::new();
++    if block >= 0.0 || has('b') {
++        let tight: Vec<bool> = (0..p.n).map(|k| !p.is_int[k] && (good(p.col_lo[k], snap(d.lo[k]) - p.col_lo[k]) || good(p.col_up[k], p.col_up[k] - snap(d.up[k])))).collect();
++        for r in &p.rows {
++            let mut first = None;
++            for &(j, _) in r.iter().filter(|&&(j, _)| tight[j]) {
++                let a = root(&mut par, j);
++                let b = *first.get_or_insert(a);
++                let b = root(&mut par, b);
++                par[a.max(b)] = a.min(b);
++            }
++        }
++        for k in (0..p.n).filter(|&k| tight[k]) {
++            let (r, n) = (root(&mut par, k), bid.len());
++            bid.entry(r).or_insert(n);
++        }
++        if verbose {
++            eprintln!("SPPHULL blocks {}", bid.len());
++        }
++    }
 +    let mut q = None;
 +    let (mut nt, mut nf) = (0usize, 0usize);
 +    for k in 0..p.n {
 +        let (lo, up) = (p.col_lo[k], p.col_up[k]);
-+        if p.is_int[k] {
++        if p.is_int[k] || (block >= 0.0 && bid.get(&root(&mut par, k)) != Some(&(block as usize))) {
 +            continue;
 +        }
 +        (d.lo[k], d.up[k]) = (snap(d.lo[k]), snap(d.up[k]));
