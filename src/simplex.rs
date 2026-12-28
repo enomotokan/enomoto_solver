@@ -2667,11 +2667,22 @@ fn solve_ipm_crossover_engine(std: &StdForm, opts: &crate::types::LpOptions) -> 
     {
         // 内点法 + クロスオーバー。内点法が収束しない・基底が作れないときは傾き・切片二段解法で解き直す
         // (独立な成分への分割は呼び出し側 ([`solve_presolved`]) で済んでいる)。
-        crossover::solve_ipm_crossover(std).unwrap_or_else(|| {
+        // 試作 `ENOMOTO_XO_PUSH_TRIAL` ([`crossover::push_trial_on`]): 押し出しの途中で二段解法を試すためのオプションを置く
+        let prev = crossover::push_trial_on().then(|| crossover::PUSH_TRIAL_OPTS.with(|p| p.replace(Some((*opts, crate::ticks::ipm_diag())))));
+        let r = crossover::solve_ipm_crossover(std);
+        if let Some(prev) = prev {
+            crossover::PUSH_TRIAL_OPTS.with(|p| p.set(prev));
+        }
+        r.unwrap_or_else(|| {
             crate::phase_timing::mark("crossover_fallback");
             solve_simplex_block(std, opts)
         })
     }
+}
+
+/// 内点法の手間を [`crate::ticks::ipm_diag_add`] に数えるか (試作 `ENOMOTO_XO_PUSH_TRIAL` のときだけ)
+pub(crate) fn push_trial_counts() -> bool {
+    crossover::push_trial_on()
 }
 
 /// 試作 `ENOMOTO_XO_PUSH_RACE` (既定オフ、analysis/ipmprof_20261204 の 8 節): 内点法 + クロスオーバーを解き、クロスオーバーが押し出しを
