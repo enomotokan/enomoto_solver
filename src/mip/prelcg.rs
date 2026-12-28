@@ -482,8 +482,9 @@ pub(crate) fn other_eff(prob: &MipProblem) -> Option<(f64, f64)> {
     })
 }
 
+/// 試作 `ENOMOTO_MIP_DFPROBE` ([`super::dfprobe`]) も、続けるかの判断の物差しに [`other_eff`] を使う
 pub(crate) fn note_original(p: &MipProblem) {
-    if (has('W') || super::lcg::prbclq_per_edge()) && MAIN.with(|m| m.get()) {
+    if (has('W') || super::lcg::prbclq_per_edge() || super::dfprobe::on()) && MAIN.with(|m| m.get()) {
         ORIG.with(|o| *o.borrow_mut() = Some((p.col_lo.clone(), p.col_up.clone(), p.conflict_edges.len())));
     }
 }
