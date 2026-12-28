@@ -19,7 +19,6 @@ items! {
     // B3 (前処理。束 `B3` の 4 個は既定で入る)
     DStk "dstk",        // 二項等式の消去を空振りで止めない (`DOUBLETON_STRIKES`)
     PStk "pstk",        // 平行な列を空振りで止めない (`PARALLELCOLS_STRIKES`)
-    EqR "eqr",          // 等式行の伝播の外側ラウンドの上限なし (`EQPROP_ROUNDS`)
     ClqEdge "clqedge",  // 衝突グラフの 1 行の辺の数の上限なし (`CLQ_ROW_EDGES`)
     ClqExt "clqext",    // クリーク行の拡張の 1 行の文字数の上限なし (`CLIQUE_EXTEND_MAX`)
     PEqR "peqr",        // 同値な列の代入のかけ直しの回数の上限なし (`PROBE_EQUIV_ROUNDS`)
@@ -49,7 +48,6 @@ items! {
     LmR "lmr",          // Local-MIP を行き詰まりでやり直さない (`LOCALMIP_RESTART`)
     Alns "alns",        // ALNS の腕の得を、回数によらずいつも平均で持つ (`ALNS_CALLS100`)
     OpT "opt",          // OBJPROBE の乱択丸めの時間の上限なし (`OBJPROBE_RR_TIME_FRAC`)
-    Gap1R "gap1r",      // 間隙 1 のプロービングの回りの上限なし (`GAP1_PROBE_ROUNDS`。固定が出なくなれば終わる)
     RopMin "ropmin",    // 根の目的のプロービングの候補の数の下限なし (`ROOT_OBJ_PROBE_MIN_CANDS`)
     RopKeep "ropkeep",  // 同、下限をなくし、学んだ含意は固定か証明が出たときだけ残す (どちらもなければ表を元に戻す)
     FpIt "fpit",        // Feasibility Pump の回数 100 の上限なし (LP の反復の予算と循環の検査は残る)
@@ -74,7 +72,6 @@ items! {
     HDiv "hdiv",        // 暫定解のないときの役の数を割らない (`TREE_HEUR_DIV_NOINC`)
     HPat "hpat",        // 解探し役をやめるまでの失敗の回数の上限なし (`HEUR_ROLE_PATIENCE`)
     // B9 (片側に固定・ほかの仕組みに含める)
-    Dens "dens",        // 等式の階数の判定をいつも疎な消去で行う (`DENSE_DENSITY_THRESHOLD`)
     RrOne "rrone",      // ランダム丸めは乱数なしの丸めを 1 回だけ試す (`RR_TRIES`、試しの数としきい値の乱数の幅をなくす)
     RstExp "rstexp",    // 裏のカットの再スタートの見込みを ROOTRESTART2 の式で決める (`restart_expected` の 0.01、4T だけ)
 }
@@ -142,7 +139,7 @@ mod tests {
         assert_eq!(parse("0"), 0);
         assert_eq!(parse("off"), 0);
         assert_eq!(parse("0,b1"), 0);
-        assert_eq!(parse("0,dens"), 1 << Np::Dens as u32);
+        assert_eq!(parse("0,s3gap"), 1 << Np::S3Gap as u32);
         assert_eq!(parse("0,b3-pstk"), parse("0,b3") & !parse("0,pstk"));
         assert_eq!(parse("0,b3,s3gap"), parse("0,b3") | parse("0,s3gap"));
     }
