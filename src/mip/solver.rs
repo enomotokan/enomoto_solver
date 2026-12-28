@@ -2882,7 +2882,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     proof_ref: std::collections::VecDeque<bool>,
     /// 列ごとの、その列を含む証明 (通し番号, 係数)。[0] は係数が正のもの (下限が変わると最小活動量が変わる)、[1] は
     /// それ以外 (上限が変わると変わる)。境界の変わった側だけをたどるように分けて持つ。
-    proof_col_index: [Vec<Vec<(u64, f64)>>; 2],
+    /// 捨てた証明の項目は取り直し ([`Self::apply_dual_proofs`]) まで残る。
+    proof_col_index: [Vec<Vec<ProofIdx>>; 2],
     /// [`Self::proof_absorb`] の呼び出しの番号 (証明ごとの印 [`ProofHot::mark`] と同じなら、その呼び出しで差分が変わった)。
     proof_chg_stamp: u32,
     proof_snap: Option<(Vec<f64>, Vec<f64>)>,
@@ -4934,6 +4935,28 @@ fn parsb_pipe_work<L: MipLp>(t: usize, base: L, sh: &ParsbPipeSh, wp: Option<&Wo
         sh.cv.notify_all();
     }
     (ts, tcl)
+}
+
+/// 列の索引 (`proof_col_index`) の 1 項目。証明の通し番号は下 32 ビットだけ持つ: 先頭の番号との差を 32 ビットで引くので、
+/// 40 億本を越えて回っても、生きている証明の位置は正しい (古い番号は大きな差になり、範囲の外)。索引は取り直しのたびに空にするので、
+/// 40 億本前の番号は残らない。16 バイトの組で持つと、密な証明の多い問題 (rail507 の 4T) で索引だけで 500 MB になった
+/// (analysis/railmem_20261228、秒は analysis/proofpurge_20261228 の 4 節)。
+#[derive(Clone, Copy)]
+#[repr(C, packed(4))]
+struct ProofIdx {
+    id: u32,
+    a: f64,
+}
+
+impl ProofIdx {
+    /// 末尾に加える。列ごとの配列が何万本もあるので、2 倍でなく 1.25 倍ずつ伸ばして余白を抑える。
+    #[inline]
+    fn push(v: &mut Vec<ProofIdx>, id: u64, a: f64) {
+        if v.len() == v.capacity() {
+            v.reserve_exact((v.len() / 4).max(4));
+        }
+        v.push(ProofIdx { id: id as u32, a });
+    }
 }
 
 /// 双対証明ごとの、差分の更新と走査でよく読み書きする値 ([`Solver::proof_absorb`])。
@@ -38104,7 +38127,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.proof_col_index = [vec![Vec::new(); p.n], vec![Vec::new(); p.n]];
         }
         for &(j, a) in &coefs {
-            self.proof_col_index[(a <= 0.0) as usize][j].push((id, a));
+            ProofIdx::push(&mut self.proof_col_index[(a <= 0.0) as usize][j], id, a);
         }
         let base = match &self.proof_snap {
             Some((lo, up)) => proof_min_activity(&coefs, lo, up),
@@ -42442,7 +42465,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             for (k, (c, _, _)) in self.dual_proofs.iter().enumerate() {
                 let id = self.proof_first_id + k as u64;
                 for &(j, a) in c {
-                    self.proof_col_index[(a <= 0.0) as usize][j].push((id, a));
+                    ProofIdx::push(&mut self.proof_col_index[(a <= 0.0) as usize][j], id, a);
                 }
             }
             crate::simplex::slope_intercept_dual::xcount("c_refresh");
@@ -42817,7 +42840,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.proof_chg_stamp = 1;
         }
         let stamp = self.proof_chg_stamp;
-        let (first, tp) = (self.proof_first_id, prof_tree_par());
+        let (first, tp) = (self.proof_first_id as u32, prof_tree_par());
         let hot = &mut self.proof_hot[..];
         for &j in cols {
             let idx = [&self.proof_col_index[0][j][..], &self.proof_col_index[1][j][..]];
@@ -42832,7 +42855,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let (old_v, new_v) = (old[side], new[side]);
                 if old_v == new_v {
                     if widen {
-                        for &(id, a) in idx[side] {
+                        for &ProofIdx { id, a } in idx[side] {
                             // (古い証明の番号は引き算で大きい数になり、範囲の外になる)
                             let Some(h) = hot.get_mut(id.wrapping_sub(first) as usize) else { continue };
                             let v = a.abs() * w;
@@ -42849,7 +42872,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.proof_val_lo[j] = new_v;
                 }
                 // この側の境界が最小活動量に効く証明だけをたどる (下限は係数が正、上限は係数が正でないもの)
-                for &(id, a) in idx[side] {
+                for &ProofIdx { id, a } in idx[side] {
                     let k = id.wrapping_sub(first) as usize;
                     let Some(h) = hot.get_mut(k) else { continue };
                     // 診断の数え (`ENOMOTO_PROF_TREE_PAR` のときだけ。証明の出どころを読むので、この輪では余計な読みになる。analysis/proofprop_20261123)
