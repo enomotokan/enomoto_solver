@@ -8829,6 +8829,14 @@ pub(crate) fn bghalt_proved() -> bool {
     env_def!("ENOMOTO_MIP_BGHALT_PROVED", "1").is_some()
 }
 
+/// 試作 `ENOMOTO_MIP_BGHALT_CAP` (既定は切、`=1` で使う。analysis/rootheavy_20261228): 裏のカットの待ちが秒の上限に着いたら、回っているラウンドの LP の
+/// 終わりを待たずに止める ([`bghalt_proved`] と同じ止め方。最後に終わったラウンドの行と基底で置き換え、1 つも終わっていなければ使わない)。
+/// 今までは上限の後の合図 ([`CutJob::stop`]) をラウンドの切れ目でしか見ないので、ns1644855 の 4T は上限 62 秒の後にさらに 49 秒、
+/// neos-2075418-temuka は 17 秒の後に 40 秒待ち、どちらも得るものがなかった。上限に着かない求解の道筋は変わらない
+pub(crate) fn bghalt_cap() -> bool {
+    env_str!("ENOMOTO_MIP_BGHALT_CAP").is_some_and(|v| v != "0" && v != "off")
+}
+
 pub(crate) fn erwait_diag() -> bool {
     env_str!("ENOMOTO_MIP_ERWAIT_DIAG").is_some_and(|v| v != "0")
 }
@@ -22837,6 +22845,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                 }
             }
+            // `ENOMOTO_MIP_BGHALT_CAP` ([`bghalt_cap`]): 待ちの上限に着いた後は、回っているラウンドを止める
+            let cap_halt = !er_halt && wait_why == "cap" && bghalt_cap() && erwait('b') && er_keep && !self.params.submip && bg.handle.as_ref().is_some_and(|h| !h.is_finished());
+            if cap_halt {
+                bg.job.halt.store(true, std::sync::atomic::Ordering::Relaxed);
+                bg.job.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                if self.params.verbose {
+                    eprintln!("MIP: BGHALT_CAP: halting the background cuts at the wait cap ({} rounds done, {:.2}s)", bg.job.prog.lock().unwrap().len(), self.start.elapsed().as_secs_f64());
+                }
+            }
+            let er_halt = er_halt || cap_halt;
             // 試作 `ENOMOTO_MIP_ROOTRACE`: 写しの記録 (ループの始めからの LP の反復) が主のループの手間に届くか、写しが自分で終わるまで待つ
             // (比べる時点の記録を時刻によらずそろえるため。期限までの安全網だけ)
             if let Some((it0, _, h)) = rr_main.as_ref().filter(|_| !er_halt) {
@@ -22870,7 +22888,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 return self.finish_root_gap("the LCG thread while waiting for the background cuts", self.prune_limit());
             }
+            let tj = Instant::now();
             let res = bg.finish();
+            if self.params.verbose && wait_why == "cap" {
+                eprintln!("MIP: background cuts: joined {:.2}s after the wait cap", tj.elapsed().as_secs_f64());
+            }
             super::overrun::mark("bg cuts joined");
             self.er_diag("background cuts joined");
             // `ERWAIT` の `b`: 止めた裏のカットの LP は最適とは限らないので行を置き換えない。終わったラウンドのカットの行 (妥当な不等式) は
