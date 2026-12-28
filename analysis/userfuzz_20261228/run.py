@@ -2,7 +2,7 @@
 200 種ごとに別のプロセス。落ちた種は st=crash として次へ進む。行: s 種、st 状態、o 目的値、x 解、t 秒"""
 import json, os, subprocess, sys, time
 S = os.environ.get("UF_DIR", "/tmp/claude-0/s/531903760888/scratchpad")
-ARMS = {"r038": ("py_u38", {}), "tip1": ("py_utip", {"ENOMOTO_T_COEF_TIGHTEN_EXACT": "1"}), "tip": ("py_utip", {}), "r039": ("py_u39", {}), "fix": ("py_ufix", {}), "highs": ("py_utip", {})}
+ARMS = {"r038": ("py_u38", {}), "tip1": ("py_utip", {"ENOMOTO_T_COEF_TIGHTEN_EXACT": "1"}), "tip": ("py_utip", {}), "r039": ("py_u39", {}), "fix": ("py_ufix", {}), "fix2": ("py_ufix2", {}), "highs": ("py_utip", {})}
 ARMS |= {k + "p": (d, e | {"ENOMOTO_MIP_PRECHAIN": "0"}) for k, (d, e) in list(ARMS.items()) if k != "highs"}
 inf = float("inf"); TL = 20.0
 def ours(lp, th):
