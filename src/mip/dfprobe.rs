@@ -563,8 +563,9 @@ pub(crate) fn run(p: &mut MipProblem, verbose: bool) -> usize {
 /// - それを倍々の窓 (1/8, 1/4, 1/2 の残り) に分け、窓を使い切ったとき、その窓で 1 対もなければやめる (伸びている間だけ続ける)。
 ///   成果 ÷ 手間を前処理のほかの仕事の平均と比べる形は、どの問題でも DFPROBE の方が 1〜2 桁低く、最初の窓で必ずやめていた
 ///   (analysis/lbgap3_20261228 の README 5.11)。当たりの位置を見ると、対の出る問題は最初の 1/8 の中で出始める
-/// - 全体の下限は `ENOMOTO_T_MIP_DFPROBE_FLOOR` (既定 100) × (非零 + 列)、下限で決まるときは窓 1 つ (前処理のほかの仕事が
-///   小さい問題で、最初の対まで届かずに終わらないように。mod011 は 96 本中 49 本目の probing で最初の対が出る)。
+/// - 全体の下限は手間 `ENOMOTO_T_MIP_DFPROBE_FLOOR` (既定 1e7、1 秒の 1/10 ほど)、下限で決まるときは窓 1 つ (前処理のほかの仕事が
+///   小さい問題で、最初の対まで届かずに終わらないように。mod011 は 96 本中 49 本目の probing (手間 3.6e5) で最初の対が出る)。
+///   下限を規模 (非零 + 列) に比べると大きな問題で下限が効いてしまう (100 × で supportcase19 が 5 秒、README 5.11)。
 struct Windows {
     fixed: bool,
     budget: u64,
@@ -587,7 +588,7 @@ impl Windows {
     fn new(p: &MipProblem, fixed: bool, budget: u64) -> Self {
         let wt = crate::ticks::weights()[crate::ticks::PROP];
         let other = super::prelcg::other_eff(p);
-        let floor = tunable!("ENOMOTO_T_MIP_DFPROBE_FLOOR", 100.0, f64) * (p.nnz + p.n) as f64;
+        let floor = tunable!("ENOMOTO_T_MIP_DFPROBE_FLOOR", 1e7, f64);
         let half = 0.5 * other.map_or(0.0, |o| o.1) / wt;
         let total = half.max(floor) as u64;
         // 下限で決まる (前処理のほかの仕事が小さい) ときは窓 1 つ

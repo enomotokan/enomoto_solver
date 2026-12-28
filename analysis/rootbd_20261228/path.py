@@ -9,8 +9,8 @@ if sys.argv[1] == "sum":
     for th in sorted({r["th"] for r in R}):
         T = {(r["p"], r["arm"]): r for r in R if r["th"] == th}; P = sorted({p for p, _ in T if (p, "r0") in T and (p, "bd") in T}); fire = [p for p in P if T[p, "bd"]["fire"]]; rest = [p for p in P if p not in fire]
         print(f"{th}T: {len(P)} 問、打ち切りが起きた {len(fire)}: {fire}"); ok = lambda r: r["status"] in ("optimal", "infeasible")  # noqa: E731
-        s = [p for p in rest if ok(T[p, "r0"]) and ok(T[p, "bd"])]; print(f"  起きない {len(rest)}: 両方解けた {len(s)}、うちノード数・根のカットの周とも一致 {sum(T[p, 'r0']['nodes'] == T[p, 'tg2']['nodes'] and T[p, 'r0']['cuts'] == T[p, 'tg2']['cuts'] for p in s)}")
-        u = [p for p in rest if p not in s]; print(f"  解けない {len(u)}: 根のカットの周の列 (短い方の長さまで) が一致 {sum(all(a == b for a, b in zip(T[p, 'r0']['cuts'], T[p, 'tg2']['cuts'])) for p in u)}")
+        s = [p for p in rest if ok(T[p, "r0"]) and ok(T[p, "bd"])]; print(f"  起きない {len(rest)}: 両方解けた {len(s)}、うちノード数・根のカットの周とも一致 {sum(T[p, 'r0']['nodes'] == T[p, 'bd']['nodes'] and T[p, 'r0']['cuts'] == T[p, 'bd']['cuts'] for p in s)}")
+        u = [p for p in rest if p not in s]; print(f"  解けない {len(u)}: 根のカットの周の列 (短い方の長さまで) が一致 {sum(all(a == b for a, b in zip(T[p, 'r0']['cuts'], T[p, 'bd']['cuts'])) for p in u)}")
         print("  違い:", [(p, T[p, "r0"]["nodes"], T[p, "bd"]["nodes"]) for p in s if T[p, "r0"]["nodes"] != T[p, "bd"]["nodes"]] + [p for p in rest if any(a != b for a, b in zip(T[p, "r0"]["cuts"], T[p, "bd"]["cuts"]))])
     sys.exit()
 sys.path.insert(0, str(ROOT / "scripts")); import run_miplib_benchmark as rb  # noqa: E402
