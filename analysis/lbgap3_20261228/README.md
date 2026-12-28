@@ -107,3 +107,19 @@ native-milp のコードは読まない (数字は HEAD5 の台の走りを受�
   - こうして得た固定から先の含意は「安全でない」(どの実行可能解でも成り立つわけではなく、最適な解の 1 つで成り立つ) として印をつける (`unsafeStackStart`)。2 値の列への含意は仮の clique (`recordTentativeCliques`) として控える。
 - 0 と 1 の両方の probing で x_k の値が x_i と同じ (または逆) に決まれば、x_k = x_i (または 1 − x_i) として片方を消す。mod011 の x(i+48) = x(i) はこれでできる。
 - 当方の probing (前処理の LCG の probing・PRELCG) は伝播だけで、部分問題の中の双対の固定 (ロックの数え) はしない。当方の双対の固定・支配列は全体の問題に一度かけるだけ。足りないのは「probing の部分問題の中の双対の固定」とみる。
+
+## 6. graphdraw-domain の組 (DFSBB=0 + 守りなし) の害と得の地図 (HEAD5 の依頼、2026-12-28)
+
+### 6.1 graphdraw と同じ型の問題の選び方 (`tools/pick_lbstall.py`、先に決めた)
+
+rel240f (当方 def_t1) と rel240d (HiGHS highs_t1) の 1T・600 秒・種 1 の記録から、次を全部満たすものを機械的に選ぶ:
+1. 当方が時間切れ。
+2. 当方の解が HiGHS 以上に良い (最小化の向きで、当方の解 ≤ HiGHS の解 + 1e-6 × 目的の大きさ)。
+3. 当方の下界が HiGHS より目的の大きさの 0.1% を越えて低い ((HiGHS の下界 − 当方の下界) / max(|当方の解|, |HiGHS の解|, 1) > 1e-3)。
+
+当てはまるのは 19 問 (`lbstall19.txt`、下界の負けの大きい順): traininstance2 k1mushroom graphdraw-domain thor50dday sorrell3 comp21-2idx neos-5107597-kakapo neos-1456979 neos-4763324-toguru var-smallemery-m6j6 atlanta-ip milo-v12-6-r2-40-1 rocII-5-11 blp-ar98 blp-ic98 seymour sp97ar mas74 gen-ip054。
+
+### 6.2 計測の形
+
+- P58 と 19 問を合わせた問題 (重なりは除く) × 既定 / 組 (`ENOMOTO_MIP_DFSBB=0 ENOMOTO_MIP_TREE_RESTART_GUARD=-`)、1T・×1・60 秒・種 1、版 8337328007。
+- 腕の順は問題ごとに入れ替える (`jobs_map.json`)。
