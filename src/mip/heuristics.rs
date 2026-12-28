@@ -130,8 +130,8 @@ thread_local! {
     /// 試作 `ENOMOTO_MIP_NESTHS` の `r`: 枠を延ばした根の被約費用のサブ MIP の (始めの手間, 延ばす前の期限, 最初の解までの手間)。延ばしていなければ始めは 0
     static NESTHS_EXT: std::cell::Cell<(f64, f64, f64)> = const { std::cell::Cell::new((0.0, 0.0, 0.0)) };
     /// 試作 `ENOMOTO_MIP_RENSWHY` の `x` ([`super::solver::renswhy`]): 外側の根の被約費用・RENS のサブ MIP (深さ 1) に仕込む
-    /// (始めの手間, 延ばしてよい期限, まだ延ばしていないか)。仕込んでいなければ期限は 0
-    pub(super) static RW_EXT: std::cell::Cell<(f64, f64, bool)> = const { std::cell::Cell::new((0.0, 0.0, false)) };
+    /// (始めの手間, 延ばしてよい期限, まだ延ばしていないか, 仕込んだときの手間の期限, 同じく SOFT の期限)。仕込んでいなければ期限は 0
+    pub(super) static RW_EXT: std::cell::Cell<(f64, f64, bool, f64, f64)> = const { std::cell::Cell::new((0.0, 0.0, false, 0.0, 0.0)) };
     /// 同じ `x`: (外側の求解の始めの手間, その求解で解を出さずに終わった延ばしたサブ MIP が使った手間の和)。財布から引く
     static RW_USED: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((f64::NAN, 0.0)) };
     /// 試作 `ENOMOTO_MIP_SUBOUTER` (hsfast.md の 12.6 節): 外側の形の段の (既定の形が同じサブ問題に使った手間 `E_d`, 段に入る前の手間の期限)。
@@ -2821,7 +2821,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let tk_prev = tk_u_budget.map(crate::ticks::push_budget);
         let rw_t0 = crate::ticks::total();
         if let Some(w) = rw_arm {
-            RW_EXT.with(|c| c.set((rw_t0, rw_t0 + w, true)));
+            RW_EXT.with(|c| c.set((rw_t0, rw_t0 + w, true, crate::ticks::deadline(), crate::ticks::soft())));
             if self.params.verbose {
                 eprintln!("MIP:   RENSWHY x: {} sub-MIP: limit {:.3} tick-s, wallet {:.3} tick-s (outer {:.3} so far)", self.heur_label, tk_u_budget.unwrap_or(0.0) * 1e-9, w * 1e-9, super::solver::rr2_now().unwrap_or(0.0));
             }
@@ -2852,7 +2852,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // `RENSWHY` の `x`: 延ばしたサブ MIP が解を出さずに終わったら、使った手間を財布から引く (解を出したら引かない)
         if rw_arm.is_some() {
-            let (_, _, left) = RW_EXT.with(|c| c.replace((0.0, 0.0, false)));
+            let (_, _, left, _, _) = RW_EXT.with(|c| c.replace((0.0, 0.0, false, 0.0, 0.0)));
+            crate::ticks::clear_extend();
             let improved = r.objective.is_some_and(|z| z < self.prune_limit_ex(false));
             let spent = crate::ticks::total() - rw_t0;
             if !left && !improved {

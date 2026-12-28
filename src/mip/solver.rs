@@ -13446,7 +13446,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if !self.params.submip || super::heuristics::SUBMIP_DEPTH.with(|d| d.get()) != 1 {
             return false;
         }
-        let (t0, end, armed) = super::heuristics::RW_EXT.with(|c| c.get());
+        let (t0, end, armed, bd, bs) = super::heuristics::RW_EXT.with(|c| c.get());
         if !armed || end <= crate::ticks::total() {
             return false;
         }
@@ -13454,15 +13454,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let lim = self.prune_limit();
         let open = !(lb >= lim - 1e-9 * lim.abs().max(1.0));
         let moving = !self.root_lp_done || self.nodes > 0;
-        super::heuristics::RW_EXT.with(|c| c.set((t0, end, false)));
+        super::heuristics::RW_EXT.with(|c| c.set((t0, end, false, bd, bs)));
         if !(open && moving) {
             if self.params.verbose {
                 eprintln!("MIP: RENSWHY x: not extended at the first limit (nodes {}, root LP solved {}, lb {lb:.6e}, limit {lim:.6e})", self.nodes, self.root_lp_done);
             }
             return false;
         }
-        crate::ticks::raise_deadline(end);
-        crate::ticks::raise_soft(end);
+        // 期限を直接上げると、中の手続きが積んだ期限を戻すときに元に戻されるので、仕込んだときの期限の値で見分けて延ばす
+        crate::ticks::extend_at(bd, bs, end);
         if self.params.verbose {
             eprintln!("MIP: RENSWHY x: extended at the first limit to {:.3} tick-s from the start (nodes {}, root LP solved {}, lb {lb:.6e}, limit {lim:.6e})", (end - t0) * 1e-9, self.nodes, self.root_lp_done);
         }
