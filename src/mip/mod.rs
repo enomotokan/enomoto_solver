@@ -6366,7 +6366,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             let _oc = if params.submip { origchk::Guard::none() } else { origchk::push_level(params.chain_id, p, Some((&ps.0, &ps.1)), if compsplit::in_child() && !origchk::child_on() { Some("component") } else { (!hnf_subst_map.is_empty()).then_some("hnf") }) };
             install_resume_hook(p, params, Some(ps.clone()));
             let _mem3 = Mem3Level::push(p, &params, Some(ps.clone()));
-            // 試作 `ENOMOTO_MIP_FINALDROP` ([`finaldrop`]): 固定された列を取り除いた問題 (解く直前の 1 か所)
+            // `ENOMOTO_MIP_FINALDROP` ([`finaldrop`]): 固定された列を取り除いた問題 (解く直前の 1 か所)
             // 再スタートの前に落としていれば、落とす前の番号の表を引き継ぐ (前処理は列の番号を保つ)
             if prob.col_tags.is_none() && prob.n == p.n {
                 prob.col_tags = p.col_tags.clone();
@@ -7166,7 +7166,8 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
     // 問題により実時間の 0〜19 倍) で、1 本のときと探索の配分が変わる (fhnw-binpack4-4: 1 本は 6.5 秒、4 本の FJ は 33 秒回る)
     let mix = threads > 1 && env_str!("ENOMOTO_MIP_FEAS_EARLY_MIX").is_some_and(|v| v != "0");
     let n_fj = if threads == 1 { 1 } else if mix { threads } else { threads - tunable!("ENOMOTO_T_MIP_FEAS_EARLY_LMIP_THREADS", (threads / 4).max(1), usize).min(threads) };
-    let stop = AtomicBool::new(false);
+    // `ENOMOTO_MIP_ZEROSIDE` の子が止められた後なら回さない (止めの後は下の `helper` の札が付かず、立てるスレッドから合図が見えない)
+    let stop = AtomicBool::new(zeroside::stopped());
     let (fj_tries, lm_steps) = (AtomicU64::new(0), AtomicU64::new(0));
     // 見つけた解と、見つけた方 (1 = FJ、2 = Local-MIP) と時刻
     let found: std::sync::Mutex<Option<(Vec<f64>, u8, f64)>> = std::sync::Mutex::new(None);
@@ -11013,7 +11014,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
             Some(_) => {}
         }
     }
-    // 試作 `ENOMOTO_MIP_INTPROBE` の `a` ([`intprobe::pre`]、既定は切): 一般の整数列の試し固定。締めた境界は後の LCG・プロービングが使う
+    // `ENOMOTO_MIP_INTPROBE` の `a` ([`intprobe::pre`]、既定で入): 一般の整数列の試し固定。締めた境界は後の LCG・プロービングが使う
     if !submip && !PRESOLVE_IN_SUBMIP.with(|f| f.get()) && pre_staged("intprobe", &mut prob, |q| intprobe::pre(q, verbose)).is_none() {
         return Some(Presolved::Infeasible);
     }

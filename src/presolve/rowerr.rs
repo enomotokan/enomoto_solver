@@ -314,11 +314,12 @@ pub(crate) fn note_moved_single(rhs: f64, side: f64, new: &[(usize, f64)]) {
     }
 }
 
-/// 「行はもう満たされる」と見て、行を落とす・列を固定する・等式にする判定で、余裕から引く誤差 (慎重な側)。読んでいなかった所の分だけを
-/// `ENOMOTO_T_ROWERR_GUARD=0` で以前の形 (0) に戻せる。analysis/widecoef_20261224 の 59 節
+/// 「行はもう満たされる」と見て、行を落とす・列を固定する・等式にする判定で、余裕から引く誤差 (慎重な側)。読んでいなかった所の分だけで、
+/// `ENOMOTO_T_ROWERR_GUARD=1` のときだけ引く。2026-12-27 に既定にしたが、台が混んだ 4T で fuzz_smallcoef の種 54 が約 13% 誤答になった
+/// (切ると 0) ので、既定を 0 に戻した。analysis/widecoef_20261224 の 59・66 節
 #[inline]
 pub(crate) fn guard(row: &[(usize, f64)]) -> f64 {
-    if any() && tunable!("ENOMOTO_T_ROWERR_GUARD", 1usize, usize) != 0 { logic(row) } else { 0.0 }
+    if any() && tunable!("ENOMOTO_T_ROWERR_GUARD", 0usize, usize) != 0 { logic(row) } else { 0.0 }
 }
 
 /// 前処理の途中の行 `row` の辺から論理的な結論 (衝突の組・含意・支配) を引く所が、辺をこれだけ緩めて読む誤差 (表が空なら 0)。結論は木へそのまま渡り、
