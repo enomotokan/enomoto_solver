@@ -1,19 +1,20 @@
-"""rel240g の分担を回す: python run.py K [--mins=80] [--phases=0,1,2,3] [--par1=1] [--try=問題,問題 --tl=60 --build=ハッシュ]  → res_sK.jsonl (続きから)
+"""rel240g の分担を回す: python run.py K [--mins=80] [--phases=0,1] [--par1=1] [--try=問題,問題 --tl=60 --build=ハッシュ]  → res_sK.jsonl (続きから)
 - 段 (cfg.PHASES) の順に、分担の問題を全部回してから次の段へ。1 つの (問題, 段) の中は ENOMOTO と HiGHS を続けて回し、どちらが先かは問題の番号と段で入れ替える。
 - どちらも相対ギャップ 1e-4 (gap 欄)。最適で終わって差が残った回だけ、すぐ後に 0 で回し直す (行がもう 1 つ、gap 0)。差が残らなければ 0 の時刻も同じとみる。
 - 途中の報告は終わった分担だけで (summ.py の型に res_sK.jsonl を渡す)。
 - --mins: この分を過ぎたら新しい (問題, 段) を始めない (1 組は長くて 45 分。背景の実行の上限 2 時間に収めるため)。--par1: 1T の段を何本並べるか (既定 1)。
-- ソルバーは版を固定した別の作業木 (環境変数 REL_SRC、既定は隣の es_rel240g。setup.sh が作る) のものを読む (本体の作業木は push のたびの merge で src が進むため)。
+- ソルバーは版を固定した別の作業木 (4T は隣の es_rel240g、1T は es_rel240g_t1。環境変数 REL_SRC で替えられる。setup.sh が作る) のものを読む (本体の作業木は push のたびの merge で src が進むため)。
 - 計測中の印 .git/measuring を置く。drop_caches は呼ばない。上限 + 300 秒で止めた回は killed。crash の行は次に回したときに 1 回だけやり直す。"""
 import atexit, json, os, signal, socket, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import cfg
-D = Path(__file__).resolve().parent; WT = D.parents[1]; SRC = Path(os.environ.get("REL_SRC", WT.parent / "es_rel240g")); sys.path.insert(0, str(WT / "scripts")); import run_miplib_benchmark as rb
+D = Path(__file__).resolve().parent; WT = D.parents[1]; sys.path.insert(0, str(WT / "scripts")); import run_miplib_benchmark as rb
 opt = dict(x[2:].split("=", 1) for x in sys.argv[1:] if x.startswith("--") and "=" in x); T0 = time.time()
-K = next((x for x in sys.argv[1:] if x.isdigit()), "0"); TRY = opt.get("try"); TL = int(opt.get("tl", cfg.TL)); BUILD = opt.get("build", cfg.BUILD); MINS = float(opt.get("mins", 80)); PAR1 = int(opt.get("par1", 1))
-PH = [int(x) for x in opt.get("phases", "0,1,2,3").split(",")]; ALL = json.loads((D / "problems.json").read_text())["all"]
-if BUILD == "PLACEHOLDER": sys.exit("cfg.BUILD が決まっていない")
+K = next((x for x in sys.argv[1:] if x.isdigit()), "0"); TRY = opt.get("try"); TL = int(opt.get("tl", cfg.TL)); MINS = float(opt.get("mins", 80)); PAR1 = int(opt.get("par1", 1))
+PH = [int(x) for x in opt.get("phases", "0,1").split(",")]; THS = {cfg.PHASES[i][0] for i in PH}; ALL = json.loads((D / "problems.json").read_text())["all"]
+if len(THS) != 1: sys.exit("4T と 1T は版が違うので、段は 0,1 か 2,3 のどちらかで呼ぶ")
+TH = THS.pop(); BUILD = opt.get("build", cfg.BUILDS[TH]); SRC = Path(os.environ.get("REL_SRC", WT.parent / cfg.DIRS[TH]))
 MINE = TRY.split(",") if TRY else json.loads((D / "shards.json").read_text())[int(K)]; O = D / ("res_try.jsonl" if TRY else f"res_s{K}.jsonl")
 os.environ["PYTHONPATH"] = str(SRC / "python"); sh = lambda *a: subprocess.run(a, capture_output=True, text=True)  # noqa: E731
 if sh("git", "-C", str(SRC), "diff", "--quiet", BUILD, "--", ":/src", ":/python", ":/Cargo.toml", ":/Cargo.lock", ":/pyproject.toml").returncode: sys.exit(f"src などが {BUILD[:10]} と違う")
