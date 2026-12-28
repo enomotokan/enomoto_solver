@@ -20764,6 +20764,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 閉じた打ち切り値が今と違うなどで根を閉じられなかった: 合図なしで続きを解く
             root_st = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
         }
+        // 試作 `ENOMOTO_MIP_RENSWHY` の `x` ([`renswhy`]): 仕込まれたサブ MIP の根の LP が手間の上限で止まり、ここで延ばした ([`Self::rw_extend`]、
+        // `time_up` の中) なら、続きを解く (LP は自分の中で手間の期限を見て止まるので、延ばすのは止まった後になる)
+        if root_st == LpStatus::TimeLimit && self.params.submip && renswhy('x') && !self.time_up() {
+            if self.params.verbose {
+                eprintln!("MIP: RENSWHY x: root LP stopped at the first limit; continuing it after the extension ({:.2}s)", self.start.elapsed().as_secs_f64());
+            }
+            root_st = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
+        }
         drop(tiny_root);
         self.rootlp3_after(root_kind, rootlp3, root_st, self.lp.total_iterations() - root_it0, t_root_lp);
         let race_d = if xolazy_log || ipmrc_u { crate::simplex::mip_lp::take_race_diag() } else { None };
