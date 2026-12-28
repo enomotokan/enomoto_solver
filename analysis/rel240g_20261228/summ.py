@@ -1,5 +1,5 @@
 """rel240g の集計: python summ.py [res の型=res_s*.jsonl] [1 回の上限の秒=600]
-比は (秒 + 10) の相乗平均の比 (ENOMOTO / HiGHS、1 より小さければ ENOMOTO が速い)、[ ] は問題ごとの log の比の 95% 区間。解けない回は上限の秒。
+比は (秒 + 10) の相乗平均の比 (ENOMOTO / HiGHS、1 より小さければ ENOMOTO が速い)、[ ] は問題ごとの log の比の 95% 区間。解けない回は上限の秒。異常終了 (crash・killed) も上限の秒で比に入れるが、「解けなかった」とは別の欄に数える (HEAD5 の指示)。
 0 の時刻は、0 で回し直した行があればその行、なければ (1e-4 の回が差 0 で終わった・終わらなかった) 1e-4 の行をそのまま使う。"""
 import collections, glob, json, math, sys
 from pathlib import Path
@@ -18,16 +18,17 @@ def ratio(ps, f, h):
     v = [math.log((sec(f(p)) + SH) / (sec(h(p)) + SH)) for p in ps]; n = len(v); m = sum(v) / n; se = (sum((x - m) ** 2 for x in v) / (n - 1) / n) ** .5 if n > 1 else float("nan")
     return f"{math.exp(m):.3f} [{math.exp(m - 1.96 * se):.3f}, {math.exp(m + 1.96 * se):.3f}]"
 print(f"行 {len(R)}、台 {dict(collections.Counter(r['host'] + ' / ' + r['cpu'] for r in R.values()))}、版 {dict(collections.Counter(r['ver'] for r in R.values()))}")
-odd = [(k, r["status"], r.get("rss_mb")) for k, r in R.items() if r["status"] not in ("optimal", "infeasible", "time_limit")]; print(f"そのほかの終わり方 {len(odd)} (解けない回として数える):", *odd, sep="\n  ")
+odd = [(k, r["status"], r.get("rss_mb")) for k, r in R.items() if r["status"] not in ("optimal", "infeasible", "time_limit")]; print(f"そのほかの終わり方 {len(odd)} (異常終了 = crash・killed、そのほかは解けない回):", *odd, sep="\n  ")
 print("0 で回し直した回:", dict(collections.Counter(f"{k[1]}T perm{k[2]} {k[3]}" for k in R if k[4] == 0.0)))
-print("\n| スレッド | 並び | ギャップ | 集合 | 問題 | 比 | 解けた数 E / H | E だけ | H だけ |\n|---|---|---|---|---|---|---|---|---|")
+print("\n| スレッド | 並び | ギャップ | 集合 | 問題 | 比 | 解けた数 E / H | E だけ | H だけ | 異常終了 E / H |\n|---|---|---|---|---|---|---|---|---|---|")
+bad_end = lambda r: r["status"] in ("crash", "killed")  # noqa: E731
 for th, q in PHASES:
     for g in (GAP, 0.0):
         for nm, S in SETS:
             ps = [p for p in sorted(S) if get(p, th, q, "ours", g) and get(p, th, q, "highs", g)]
             if len(ps) < 1: continue
             E, H = (lambda p: get(p, th, q, "ours", g)), (lambda p: get(p, th, q, "highs", g)); e = {p for p in ps if ok(E(p))}; h = {p for p in ps if ok(H(p))}
-            print(f"| {th}T | {'並べ替え' if q else '元'} | {g:g} | {nm} | {len(ps)} | {ratio(ps, E, H)} | {len(e)} / {len(h)} | {len(e - h)} | {len(h - e)} |")
+            print(f"| {th}T | {'並べ替え' if q else '元'} | {g:g} | {nm} | {len(ps)} | {ratio(ps, E, H)} | {len(e)} / {len(h)} | {len(e - h)} | {len(h - e)} | {sum(bad_end(E(p)) for p in ps)} / {sum(bad_end(H(p)) for p in ps)} |")
             if g == GAP and nm == "240 問": print(f"<!-- {th}T {q}: E だけ {sorted(e - h)} / H だけ {sorted(h - e)} -->")
 print("\n並べ替えでの遅れ (並べ替え / 元、同じソルバー・同じ台)\n| スレッド | ソルバー | 問題 | 比 | 解けた数 元 → 並べ替え | 片方だけ (元 / 並べ替え) | 比の log の標準偏差 |\n|---|---|---|---|---|---|---|")
 for th in (4, 1):

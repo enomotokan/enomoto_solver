@@ -21,3 +21,11 @@ for nt, q, s in sorted({(k[4], k[2], k[3]) for k in D}):
 for nt, n in ((1, 3), (4, 2), (4, 3)):
     K = [k for k in A if k[0] == nt]
     if len(K) >= n: C = set.intersection(*(set(A[k]) for k in K)); print(f"## {nt}T {len(K)} 通りの平均: {len(C)} 問 {ci([st.mean(A[k][p] for k in K) for p in C])}")
+print("## P58 全体 (候補の外の 42 問は比 1)")
+for nt in (1, 4):
+    K = [k for k in A if k[0] == nt and len(A[k]) == 16]
+    for k in K + [None]:
+        v = {p: (A[k][p] if k else st.mean(A[q][p] for q in K)) for p in A[K[0]]}
+        print(f"  {nt}T {k or f'{len(K)} 通りの平均'}: {ci(list(v.values()) + [0.] * 42)} | mc11・timtab1・noswot を除く {ci([x for p, x in v.items() if p not in X] + [0.] * 41)}")
+    if nt == 4:
+        for p, x in sorted(v.items(), key=lambda z: z[1]): print(f"   {p}", *(f"{math.exp(A[k][p]):.2f}" for k in K), f"平均 {math.exp(x):.2f}")
