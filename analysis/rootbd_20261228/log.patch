@@ -1,0 +1,138 @@
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index 7b827463b9..59096a3801 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -20763,6 +20763,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         let lcg_closed = self.lcgt.as_ref().map(|h| h.sh.closed.clone()).filter(|_| !self.params.submip && crate::cancel::inherit().flag().is_none());
+         // 試作 `ENOMOTO_LU_TINY_ROOT` ([`crate::simplex::lu::TinyRoot`]): 主の根の最初の LP の間だけ、FTRAN・BTRAN の 1e-14 以下の値を捨てる
+         let tiny_root = matches!(root_kind, Some(3) | Some(4)).then(|| crate::simplex::lu::TinyRoot::put(true));
++        // 診断 `ENOMOTO_MIP_ROOTLP_BDSTOP=log` ([`crate::simplex::slope_intercept_dual::rootbd_set`])
++        let rbd = env_str!("ENOMOTO_MIP_ROOTLP_BDSTOP").is_some_and(|v| v == "log").then(|| {
++            let lim = self.prune_limit();
++            let ok = lim.is_finite() && self.root_gap_closed_at(f64::INFINITY);
++            let id = crate::simplex::slope_intercept_dual::rootbd_set(ok.then(|| lim - self.p.offset));
++            (id, lim, ok, Instant::now(), self.start.elapsed().as_secs_f64())
++        });
+         let mut root_st = if let Some(st) = self.rootlp3_solve(rootlp3.as_ref()) {
+             st
+         } else if let Some(st) = self.rootlp_presolve_solve(root_kind) {
+@@ -20806,6 +20813,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         if let Some(p) = rootpert_prev {
+             crate::simplex::set_root_perturb_mult(p);
+         }
++        if let Some((id, lim, ok, t, at)) = rbd {
++            crate::simplex::slope_intercept_dual::rootbd_set(None);
++            let z = if root_st == LpStatus::Optimal { self.lp.objective() + self.p.offset } else { f64::NAN };
++            eprintln!(
++                "ROOTBD end id={id} submip={} restarts={} tid={} snap={} at={at:.3} secs={:.4} st={root_st:?} inc={:?} lim={lim:.10e} can={ok} obj={z:.10e} closed={} rows={} cols={} nnzbasis={:?}",
++                self.params.submip, self.params.restarts, self.pool_tid, self.snap.is_some(), t.elapsed().as_secs_f64(), self.incumbent.as_ref().map(|(z, _)| *z), ok && z >= lim, self.lp.num_rows(), self.p.n, root_kind
++            );
++        }
+         let safebd_lb = if safebd { crate::simplex::mip_lp::safebd_end().filter(|&(m, ..)| m == self.lp.num_rows()).map(|(_, v, e)| safebd_rounded(v, e, self.p.offset)) } else { None };
+         if root_st == LpStatus::TimeLimit && !self.time_up() && lcg_closed.is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire)) {
+             if xo_int {
+diff --git a/src/simplex/mip_lp.rs b/src/simplex/mip_lp.rs
+index e111642915..fe5d04d38e 100644
+--- a/src/simplex/mip_lp.rs
++++ b/src/simplex/mip_lp.rs
+@@ -5065,6 +5065,7 @@ impl TwoStageLp {
+         let it0 = sid::ext_iterations();
+         sid::xprof("between");
+         sid::set_ext_control(Some(ctrl));
++        sid::rootbd_enter(const_obj);
+         // `ENOMOTO_MIP_LP_RESUME` (試作、既定では使わない): 時間・反復の上限で止まった求解の基底・DSE 重み・非基底列の
+         // 置き場所を残し、次の求解をそこから始める (続きを解く)。従来は打ち切られた求解の進みを捨て、次の求解は前の最適
+         // 基底から単位重みでやり直していた (根のカットのループの「LP を続ける」がやり直しになっていた、
+diff --git a/src/simplex/slope_intercept_dual.rs b/src/simplex/slope_intercept_dual.rs
+index f99ec9f720..1c157fd69c 100644
+--- a/src/simplex/slope_intercept_dual.rs
++++ b/src/simplex/slope_intercept_dual.rs
+@@ -2409,6 +2409,31 @@ pub(crate) fn request_stop_duals(on: bool) {
+     WANT_STOP_DUALS.with(|w| w.set(on));
+ }
+ 
++/// 診断 `ENOMOTO_MIP_ROOTLP_BDSTOP=log` (既定は切、道筋は変えない。analysis/rootbd_20261228): 根の LP の途中で、双対からの下界が
++/// 打ち切り値にいつ届くかを数える。(打ち切り値 (LP の座標、LP の定数を含む), 始めの時刻, 番号)
++static ROOTBD: std::sync::Mutex<Option<(f64, std::time::Instant, u64)>> = std::sync::Mutex::new(None);
++static ROOTBD_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
++thread_local! {
++    /// [`ROOTBD`]: このスレッドの次の求解の (打ち切り値 (標準形の座標), 始めの時刻, 番号)
++    static ROOTBD_HERE: std::cell::Cell<Option<(f64, std::time::Instant, u64)>> = const { std::cell::Cell::new(None) };
++}
++
++/// [`ROOTBD`] を置く・外す。番号を返す
++pub(crate) fn rootbd_set(cut: Option<f64>) -> u64 {
++    static ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++    let id = ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++    *ROOTBD.lock().unwrap_or_else(|e| e.into_inner()) = cut.map(|c| (c, std::time::Instant::now(), id));
++    ROOTBD_ON.store(cut.is_some(), std::sync::atomic::Ordering::Release);
++    id
++}
++
++/// 求解の前に、このスレッドの打ち切り値を標準形の座標に直して置く
++pub(crate) fn rootbd_enter(const_obj: f64) {
++    let v = if ROOTBD_ON.load(std::sync::atomic::Ordering::Acquire) { *ROOTBD.lock().unwrap_or_else(|e| e.into_inner()) } else { None };
++    ROOTBD_HERE.with(|c| c.set(v.map(|(a, t, i)| (a - const_obj, t, i))));
++}
++
+ /// 外部の打ち切りで止まったときの状態を取り出す ([`request_stop_state`])。
+ pub(crate) fn take_stop_state() -> Option<(Vec<usize>, Vec<f64>, Vec<i8>)> {
+     LAST_STOP_STATE.with(|l| l.borrow_mut().take())
+@@ -6508,6 +6533,10 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
+     let lc_lag = dcl::lag_on();
+     let mut lc_lag_hit = false;
+     let lc_skip = dcl::skip_on().then(dcl::CutSkip::new);
++    let mut rbd = ROOTBD_HERE.with(|c| c.get());
++    // 下界を 1 回見る手間のうち、手間の時計に載らない列の走査の分
++    let rbd_scan = if rbd.is_some() { (0..std.n_total).map(|j| std.cols.col(j).len() as u64 + 1).sum::<u64>() } else { 0 };
++    let (mut rbd_mark, mut rbd_cost) = (if rbd.is_some() { crate::ticks::snap().lp_work() } else { 0 }, rbd_scan);
+     for iter_idx in 0..max_iters {
+         // 手間の単位 ([`crate::ticks`]): 1 反復 = 行の数 + 前の反復の BTRAN の非零 + 価格付けで触った数
+         drop_watch.iter();
+@@ -6645,6 +6674,27 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
+                 lc.add(dcl::LAG, 1);
+             }
+         }
++        // 診断 [`ROOTBD`]: 前に見てからの手間が、見る手間の 50 倍たまるごとに下界を見る (手間の時計・LU の時計は元に戻す)
++        if let Some((cut, t0, id)) = rbd {
++            let w = crate::ticks::snap().lp_work();
++            if w.saturating_sub(rbd_mark) >= 50 * rbd_cost {
++                let (tk, st) = (crate::ticks::snap(), lu.synth_tick());
++                // 今の基底解の目的値は下界以上 (弱双対): 届いていなければ BTRAN を省く
++                if x_b_slope.iter().any(|&s| s != 0.0) || cur_obj().is_none_or(|z| z >= cut) {
++                    let b = lower_bound_from_basis(std, &basis, &lu);
++                    rbd_cost = (crate::ticks::snap().lp_work() - w + rbd_scan).max(1);
++                    if b >= cut {
++                        eprintln!("ROOTBD hit id={id} t={:.4} iter={iter_idx} phase={phase:?} bound={b:.10e} cut={cut:.10e}", t0.elapsed().as_secs_f64());
++                        rbd = None;
++                    }
++                } else {
++                    rbd_cost = n_orig as u64 / 8 + 1;
++                }
++                crate::ticks::restore(&tk);
++                lu.restore_synth_tick(st);
++                rbd_mark = w;
++            }
++        }
+         if ext_check(iter_idx, phase == Phase::B, ext_bound) {
+             xprof("main_ext");
+             if profile_phases {
+diff --git a/src/ticks.rs b/src/ticks.rs
+index 068e50b4d6..432be6a02e 100644
+--- a/src/ticks.rs
++++ b/src/ticks.rs
+@@ -1044,6 +1044,13 @@ pub fn snap() -> Snap {
+     Snap(raw(), lcg_raw(), lcg_raw_all(), DIAG.with(|c| c.get()))
+ }
+ 
++impl Snap {
++    /// LP の反復と LU の手間 (生の数)
++    pub fn lp_work(&self) -> u64 {
++        self.0[LP] + self.0[LU]
++    }
++}
++
+ pub fn restore(s: &Snap) {
+     RAW.with(|r| (0..NK).for_each(|k| r[k].set(s.0[k])));
+     LX.with(|x| (0..LX_N).for_each(|k| x[k].set(s.1[k])));
