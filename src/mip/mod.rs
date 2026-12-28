@@ -9966,12 +9966,24 @@ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
                 // はみ出しの許容 (HIGHSFIX、analysis/highsfix_20261211): 絶対の 1e-9 と、x_j = (rhs - S) / a の計算の丸め誤差だけ。
                 // 従来の `1e-9 * (1 + |bound|)` は境界が 1e9 の整数列で 1 単位のはみ出しを通し、行を等式にして最適解を切った
                 // (x <= 1e9 と x + y <= 1e9 + 1 で y >= 1 を強いた)。`ENOMOTO_T_DUALEQ_ABS=0` で従来の判定
-                let lim = if tunable!("ENOMOTO_T_DUALEQ_ABS", 1usize, usize) == 0 {
-                    1e-9 * (1.0 + bound.abs())
-                } else {
-                    1e-9 + 4.0 * f64::EPSILON * (rhs.abs() + smin.abs().max(smax.abs())) / a.abs()
+                // 丸め誤差の分も許すと、右辺 7e14・係数 7e5 の行で本物のはみ出し 7.3e-7 (行の単位で 0.5) を見逃し、等式にして最適解を切った
+                // (fuzz_smallcoef の種 9310439)。`2` (既定) は、はみ出しを倍々精度で測り、丸め誤差の分は許さない (analysis/widecoef_20261224 の 68 節)
+                let mode = tunable!("ENOMOTO_T_DUALEQ_ABS", 2usize, usize);
+                let (over, lim) = match mode {
+                    0 => (dir * (far - bound), 1e-9 * (1.0 + bound.abs())),
+                    1 => (dir * (far - bound), 1e-9 + 4.0 * f64::EPSILON * (rhs.abs() + smin.abs().max(smax.abs())) / a.abs()),
+                    _ => {
+                        // はみ出し × |a|: 等式にした行で x_j が境界を越える向きの、ほかの列の活動の端から測る
+                        let mut s = solver::Dd::default().add_prod(rhs, 1.0).add_prod(-a, bound);
+                        for &(k, b) in &rows[r] {
+                            if k != j {
+                                s = s.add_prod(-b, if (b > 0.0) == upper { col_lo[k] } else { col_up[k] });
+                            }
+                        }
+                        (if upper { s.0 } else { -s.0 } / a.abs(), 1e-9)
+                    }
                 };
-                if dir * (far - bound) > lim - row_err {
+                if over > lim - row_err {
                     continue;
                 }
             }
@@ -15040,6 +15052,8 @@ fn tighten_coefficients(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_
             && (!bin_only || (up[j] - lo[j] - 1.0).abs() <= 1e-9)
     };
     let mut count = 0;
+    // 縮めた項の (行の中の位置, 元の係数)
+    let mut old: Vec<(usize, f64)> = Vec::new();
     for i in 0..rows.len() {
         let (l, u) = (row_lo[i], row_up[i]);
         // 片側の行だけ (等式・範囲制約は両側の条件が絡むので扱わない)
@@ -15083,7 +15097,9 @@ fn tighten_coefficients(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_
         // 誤った最適値を返した (analysis/equiv2_bug_20261022.md)
         let red_tol = if env_str!("ENOMOTO_MIP_COEF_TIGHTEN_TINY").is_some() { 0.0 } else { 1e-6 * (1.0 + b.abs()) };
         let mut changed = false;
-        for e in rows[i].iter_mut() {
+        let b0 = b;
+        old.clear();
+        for (t, e) in rows[i].iter_mut().enumerate() {
             let j = e.0;
             if !unit(j) {
                 continue;
@@ -15095,6 +15111,7 @@ fn tighten_coefficients(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_
                     COEF_TIGHTEN_SKIPPED.with(|c| c.set(c.get() + 1));
                 }
                 if d > tol && d < a - red_tol {
+                    old.push((t, e.1));
                     e.1 = sg * (a - d);
                     // 右辺は d u_j 減る (0-1 型なら u_j = l_j + 1)。最大活動量も x_j の上限での寄与の分 d u_j 減る
                     b -= d * up[j];
@@ -15108,6 +15125,7 @@ fn tighten_coefficients(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_
                     COEF_TIGHTEN_SKIPPED.with(|c| c.set(c.get() + 1));
                 }
                 if d > tol && d < -a - red_tol {
+                    old.push((t, e.1));
                     e.1 = sg * (a + d);
                     // 最大活動量は x_j の下限での寄与 a l_j が (a + d) l_j になる
                     maxact += d * lo[j];
@@ -15118,6 +15136,9 @@ fn tighten_coefficients(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_
             }
         }
         if changed {
+            if tunable!("ENOMOTO_T_COEF_TIGHTEN_EXACT", 1usize, usize) != 0 {
+                b = tightened_exactly(&mut rows[i], &old, sg, b0, b, lo, up);
+            }
             if row_err > 0.0 {
                 crate::presolve::rowerr::count(4);
             }
@@ -15130,6 +15151,42 @@ fn tighten_coefficients(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_
         }
     }
     count
+}
+
+/// [`tighten_coefficients`] で縮めた行の係数と右辺の桁落ちを直す (`ENOMOTO_T_COEF_TIGHTEN_EXACT`、既定 1、0 で直さない)。`old` は縮めた項の (位置, 元の
+/// 係数)、`b0`・`b` は縮める前と後の右辺 (`sg` を掛けた `<=` の向き)。直した右辺を返す。
+///
+/// 縮めた係数の大きさはどれも「縮める前の最大活動量 `M` − `b0`」に等しいが、`a ∓ d` で求めると元の係数の大きさの丸めが残る: 係数 -284335 を
+/// -0.999999 に縮めた行に 7.6e-12 の誤差が残り、同じ行の係数 5.3e-8 の列の境界が 1.4e-4 ずれて最適解を切った (fuzz_smallcoef の種 9319038、
+/// analysis/widecoef_20261224 の 68 節)。倍々精度で求め直し、ずれが行の一番小さい係数の列を 1e-9 を越えて動かすときだけ入れ替える
+/// (ふつうの行の値は変えない)
+fn tightened_exactly(row: &mut [(usize, f64)], old: &[(usize, f64)], sg: f64, b0: f64, b: f64, lo: &[f64], up: &[f64]) -> f64 {
+    let mut orig = old.iter().peekable();
+    let mut z = solver::Dd::default().add_prod(-1.0, b0);
+    for (t, &(j, v)) in row.iter().enumerate() {
+        let a = sg * orig.next_if(|o| o.0 == t).map_or(v, |o| o.1);
+        z = z.add_prod(a, if a > 0.0 { up[j] } else { lo[j] });
+    }
+    let z = z.0;
+    // 右辺: `x_j` が残る側の境界 (a > 0 なら上限、a < 0 なら下限) では元の行と同じ
+    let mut nb = solver::Dd::default().add_prod(1.0, b0);
+    let mut diff = 0.0f64;
+    for &(t, o) in old {
+        let (j, v) = row[t];
+        let a = sg * o;
+        let (n, x) = if a > 0.0 { (z, up[j]) } else { (-z, lo[j]) };
+        nb = nb.add_prod(-a, x).add_prod(n, x);
+        diff += (sg * v - n).abs() * lo[j].abs().max(up[j].abs());
+    }
+    diff += (nb.0 - b).abs();
+    let small = row.iter().filter(|e| e.1 != 0.0).fold(f64::INFINITY, |m, e| m.min(e.1.abs()));
+    if !(diff > 1e-9 * small) || !(z > 0.0) {
+        return b;
+    }
+    for &(t, o) in old {
+        row[t].1 = z.copysign(o);
+    }
+    nb.0
 }
 
 /// `ENOMOTO_MIP_FZ2_FIX` (2026-11-22 に既定化、`=0` で切る): 前処理の整数への丸めの余裕を許容誤差 (1e-6) に揃える
