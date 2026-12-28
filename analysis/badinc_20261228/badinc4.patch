@@ -1,0 +1,328 @@
+diff --git a/src/mip/heur_subfix.rs b/src/mip/heur_subfix.rs
+index 66990a5e94..47e499b84e 100644
+--- a/src/mip/heur_subfix.rs
++++ b/src/mip/heur_subfix.rs
+@@ -485,6 +485,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             if matches!(r, Some((MipStatus::Infeasible, false))) && nodes <= 1 {
+                 crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::SUBFIX_RETRY_MIN, 0.5 * fr, tunable!("ENOMOTO_T_MIP_SUBFIX_RETRY_MIN", crate::noconst_pre::or(crate::noconst_pre::Np::SfRetry, 0.0, 0.2), f64));
+             }
++            // 試作 `ENOMOTO_MIP_BADINC` の `h` ([`super::solver::badinc`]): 延ばしても解が出ず、財布が残っていれば固定率を下げる
++            let bad_h = super::solver::badinc('h')
++                && self.badinc_last
++                && matches!(r, Some((MipStatus::TimeLimit | MipStatus::NodeLimit, false)))
++                && {
++                    self.submip_fix_rate = Some(fr);
++                    let left = self.badinc_wallet(self.submip_time_max).is_some();
++                    self.submip_fix_rate = None;
++                    left
++                };
+             match r {
+                 Some((_, true)) => {
+                     count(2);
+@@ -492,7 +502,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                     break;
+                 }
+                 // `q`: 目標が `ENOMOTO_T_MIP_SUBFIX_RETRY_MIN` (0.2) 未満になるやり直しはしない
+-                Some((MipStatus::Infeasible, false)) if nodes <= 1 && fr < last_fr && !self.time_up() && !(on('q') && 0.5 * fr < tunable!("ENOMOTO_T_MIP_SUBFIX_RETRY_MIN", crate::noconst_pre::or(crate::noconst_pre::Np::SfRetry, 0.0, 0.2), f64)) => {
++                Some((MipStatus::Infeasible | MipStatus::TimeLimit | MipStatus::NodeLimit, false)) if (bad_h || (matches!(r, Some((MipStatus::Infeasible, _))) && nodes <= 1)) && fr < last_fr && !self.time_up() && !(on('q') && !bad_h && !(super::solver::badinc('l') && self.badinc_last) && 0.5 * fr < tunable!("ENOMOTO_T_MIP_SUBFIX_RETRY_MIN", crate::noconst_pre::or(crate::noconst_pre::Np::SfRetry, 0.0, 0.2), f64)) => {
+                     // 根で実行不能: 目標を達した固定率の半分にして、深さの半分まで戻ってやり直す
+                     let td = depth / 2;
+                     if td <= 1 {
+diff --git a/src/mip/heuristics.rs b/src/mip/heuristics.rs
+index eddbfab324..2b270b767c 100644
+--- a/src/mip/heuristics.rs
++++ b/src/mip/heuristics.rs
+@@ -2578,6 +2578,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         // 決めたもの以外) を、時間の規則と同じ量の手間 (割合 x (元の時間の上限 - 手間で数えた経過)、最大 `submip_time_max`) の期限で止め、
+         // 時間の上限は 10 倍の安全網にする。別スレッドで続きから解く RENS は使わない (手間はスレッドごとなので)
+         let tk_u = super::ticks_on('u') && !self.params.submip && self.snap.is_none() && !self.parallel_submips && !crate::ticks::has_budget();
++        // 試作 `ENOMOTO_MIP_BADINC` ([`super::solver::badinc`]): 財布が今の上限を超えるか (並列のサブ MIP は手間を足せないので、上限を先に払う)
++        let badinc_w = self.badinc_wallet(time_limit.min(self.submip_time_max));
++        let time_limit = match badinc_w {
++            Some(w) if super::solver::badinc('b') && !tk_u => w.min(self.secs_left()),
++            _ => time_limit,
++        };
++        self.badinc_last = badinc_w.is_some();
+         let tk_u_budget = if tk_u {
+             let el = (crate::ticks::total() - self.ticks0) * 1e-9;
+             let cap = (self.submip_time_frac * (self.params.frac_tl() - el)).min(self.submip_time_max);
+@@ -2614,6 +2621,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 }
+                 None => cap,
+             };
++            // 試作 `ENOMOTO_MIP_BADINC` の `b`: 財布まで延ばす
++            let cap = match badinc_w {
++                Some(w) if super::solver::badinc('b') => w,
++                _ => cap,
++            };
+             // 試作 `ENOMOTO_MIP_SUBMIPBANK`: 貯えから回す 1 回は、貯えの全部を期限にする
+             let cap = match self.smb.give {
+                 Some(g) => g * 1e-9,
+@@ -2707,6 +2719,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             },
+             fc_submip: self.fc_submip,
+             nest_off: if self.params.submip { self.params.nest_off } else { super::solver::nesths('k') && self.incumbent.is_some() },
++            badinc: if self.params.submip { self.params.badinc } else { badinc_w.is_some() },
+             // 時間・ノードの上限は上で与えた (土台の値は使わない)
+             ..super::solver::MipParams::submip_base(time_limit, 0, self.params.seed)
+         };
+@@ -2735,6 +2748,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             self.submip_r0 = r0;
+             self.submip_nosol = nosol;
+             self.submip_same_obj = cutoff.is_none();
++            if badinc_w.is_some() {
++                super::solver::badinc_used(time_limit);
++            }
+             self.spawn_submip(sub, params);
+             return Some((super::solver::MipStatus::NotSolved, false));
+         }
+@@ -2814,6 +2830,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         if let Some(prev) = tk_prev {
+             crate::ticks::pop_budget(prev);
+         }
++        if badinc_w.is_some() {
++            super::solver::badinc_used((crate::ticks::total() - sc_t0) * 1e-9);
++        }
+         super::wc_mark("after the sub-MIP (postsolve etc.)", false);
+         if u_set {
+             // 前処理だけで終わって求解が上限を受け取らなかったときに残さない
+@@ -3261,7 +3280,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+     /// (analysis/rens_depth3_20261101.md)
+     pub(super) fn rens_depth_ok(&self) -> bool {
+         let max = tunable!("ENOMOTO_MIP_RENS_MAX_DEPTH", 2, usize);
+-        (SUBMIP_DEPTH.with(|d| d.get()) as usize) < max || (self.params.submip && self.params.cutoff.is_infinite() && self.nest_on('n'))
++        (SUBMIP_DEPTH.with(|d| d.get()) as usize) < max || (self.params.submip && (self.params.cutoff.is_infinite() || self.badinc_in('n')) && self.nest_on('n'))
+     }
+ 
+     /// `ENOMOTO_MIP_SUBMIP_RENS_CUTOFF` (試作、既定では使わない): 打ち切り値が有限の (外側に暫定解がある) 深さ 1 のサブ MIP
+@@ -3322,7 +3341,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         // (根のカットを止めた回)。ENOMOTO は Local-MIP の暫定解が先にあるので、既定ではこの形に入らず、全部固定の RENS が実行不能で終わる
+         // (analysis/highstree_phys_20261024.md)
+         let rens_highs = env_str!("ENOMOTO_MIP_RENS_HIGHS").is_some() && !nested;
+-        if (((self.incumbent.is_none() && (self.prune_limit_ex(false).is_infinite() || rens_cut)) || self.fj_poor()) || rens_highs) && self.nodes <= 1 && !self.noinc_rens_done && env_str!("ENOMOTO_MIP_NO_NOINC_RENS").is_none() {
++        if (((self.incumbent.is_none() && (self.prune_limit_ex(false).is_infinite() || rens_cut || self.badinc_in('n'))) || self.fj_poor()) || rens_highs) && self.nodes <= 1 && !self.noinc_rens_done && env_str!("ENOMOTO_MIP_NO_NOINC_RENS").is_none() {
+             // 根の 2 回目の呼び出し (カット前の LP 解) はダイビング式では同じ LP から始めるので、この形は 1 回だけ
+             self.noinc_rens_done = true;
+             // 試作 `ENOMOTO_MIP_PRIMAL` の `h` (C5、[`primal`]、analysis/primal_20261117): 外側の根の暫定解なしの RENS を HiGHS の形にする。
+@@ -3385,7 +3404,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 self.submip_node_mult *= tunable!("ENOMOTO_T_MIP_SUBMIP_RENS_NODES_MULT", 0.1, f64);
+                 self.submip_time_frac = tunable!("ENOMOTO_T_MIP_SUBMIP_RENS_TIME_FRAC", 0.15, f64);
+                 self.submip_time_max = tunable!("ENOMOTO_T_MIP_SUBMIP_RENS_TIME_MAX", 3.0, f64);
+-                if self.params.cutoff.is_infinite() && self.nest_on('n') {
++                if (self.params.cutoff.is_infinite() || self.badinc_in('n')) && self.nest_on('n') {
+                     self.submip_node_mult = keep.2;
+                     self.submip_time_frac = 1.0;
+                     self.submip_time_max = f64::INFINITY;
+@@ -4575,7 +4594,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 }
+                 // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): サブ MIP の写しを持てなかったなら止める (手間を使わないので、続けると予算が尽きない)
+                 // 木が閉じた (`root_dead`: 打ち切り値より良い解がどこにもない) なら止める (近傍は全部すぐ実行不能になり、手間を使わない)
+-                if !split || ok || crate::ticks::left() <= 0.0 || crate::ticks::left() < self.lns_need || self.time_up() || self.incumbent.is_none() || crate::memguard::take_denied() || self.dom.root_dead {
++                // 試作 `ENOMOTO_MIP_BADINC` の `g` ([`super::solver::badinc`]): 改善したら止めずに続ける。期限が足りなければ近傍 1 回分だけ延ばす
++                let go = ok && split && super::solver::badinc('g');
++                if go {
++                    crate::ticks::raise_deadline(crate::ticks::total() + piece);
++                }
++                if !split || (ok && !go) || crate::ticks::left() <= 0.0 || crate::ticks::left() < self.lns_need || self.time_up() || self.incumbent.is_none() || crate::memguard::take_denied() || self.dom.root_dead {
+                     break;
+                 }
+             }
+@@ -4702,7 +4726,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
+ 
+     fn root_reduced_cost_inner(&mut self) -> bool {
+         let p = self.p;
+-        if self.params.submip {
++        let nest_r = self.badinc_in('r');
++        if self.params.submip && !nest_r {
+             return false;
+         }
+         let b = self.lp.basis();
+@@ -4820,6 +4845,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         // サブ MIP の時間の上限 (既定は通常と同じ残りの 7%。3% では 10teams のサブ MIP が解を見つける前に止まった)
+         let keep = self.submip_time_frac;
+         self.submip_time_frac = tunable!("ENOMOTO_T_MIP_RRC_TIME_FRAC", 0.07, f64);
++        // 試作 `ENOMOTO_MIP_BADINC` の `r`: 入れ子は親の手間の残りまで (ノードは `n` が親の残りで止める)
++        let keep_max = self.submip_time_max;
++        if nest_r {
++            self.submip_time_frac = 1.0;
++            self.submip_time_max = f64::INFINITY;
++        }
+         // `ENOMOTO_MIP_SUBFIX` の `c` (試作、[`super::heur_subfix`]): 固定率と結果を RENS・RINS と共通の記録に入れる
+         if super::heur_subfix::on('c') && !self.params.submip {
+             self.submip_fix_rate = Some(fr);
+@@ -4840,6 +4871,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         self.sc_twice = false;
+         crate::mip::dyncount_pre::res(crate::mip::dyncount_pre::K::RRC_RES, r, tk, (1000.0 * fr) as u64);
+         self.submip_time_frac = keep;
++        self.submip_time_max = keep_max;
+         // 試作 `ENOMOTO_MIP_FJLCG` の `r` ([`Self::rrc_polish`]): サブ MIP が解を出したら、その解から FJLCG の LCG と Local-MIP で磨く
+         if r && super::fjlcg::has('r') {
+             self.rrc_polish();
+diff --git a/src/mip/separation.rs b/src/mip/separation.rs
+index d6b95e3bcc..0c9ff5b439 100644
+--- a/src/mip/separation.rs
++++ b/src/mip/separation.rs
+@@ -3602,7 +3602,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         // サブ MIP の中 (physiciansched6-2 の根の RINS が速くなる) の両方を変えるので、その切り分け用 (analysis/neos960392_20261101.md の 3 節)
+         let mut max_rounds = if sub_hc { tunable!("ENOMOTO_T_MIP_SUBMIP_HC_CUT_ROUNDS", tunable!("ENOMOTO_T_MIP_CUT_ROUNDS", 25usize, usize), usize) } else if fc_sub { tunable!("ENOMOTO_T_MIP_FC_SUBMIP_CUT_ROUNDS", 25usize, usize) } else if sub_agg { tunable!("ENOMOTO_T_MIP_SUBMIP_CUT_AGG_ROUNDS", 25usize, usize) } else if self.params.submip { tunable!("ENOMOTO_T_MIP_SUBMIP_CUT_ROUNDS", 5usize, usize) } else { tunable!("ENOMOTO_T_MIP_CUT_ROUNDS", 25usize, usize) };
+         // 試作 `ENOMOTO_MIP_NESTHS` の `c` ([`super::solver::nesths`]): 打ち切り値のないサブ MIP は軽いサブ MIP と同じラウンド数まで
+-        if self.params.submip && self.params.cutoff.is_infinite() && self.nest_on('c') {
++        if self.params.submip && (self.params.cutoff.is_infinite() || self.badinc_in('c')) && self.nest_on('c') {
+             max_rounds = max_rounds.min(tunable!("ENOMOTO_T_MIP_SUBMIP_CUT_ROUNDS", 5usize, usize));
+         }
+         // `ENOMOTO_MIP_TREEEFF` の `s` (試作): 木の中の再スタートの後の根はカットのループを短くする (カットは行として持ち込んでいる)
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index 6fce19f467..80e121723e 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -157,6 +157,8 @@ pub struct MipParams {
+     pub(crate) objub_in: bool,
+     /// 試作 `ENOMOTO_MIP_NESTHS` の `k` ([`nesths`]): 外側に暫定解があるときに作ったサブ MIP (と中の入れ子) か。`n`・`c`・`p` を効かせない
+     pub(crate) nest_off: bool,
++    /// 試作 `ENOMOTO_MIP_BADINC` ([`badinc`]): 財布で延ばした根の SUBFIX のサブ MIP (と中の入れ子) か。`n`・`c` を効かせる
++    pub(crate) badinc: bool,
+ }
+ 
+ /// 種の既定値: 環境変数 `ENOMOTO_T_MIP_SEED` (計測の台本用) の値、なければ 0
+@@ -196,6 +198,7 @@ impl MipParams {
+             lost_nnz: 0,
+             objub_in: false,
+             nest_off: false,
++            badinc: false,
+         }
+     }
+ 
+@@ -539,7 +542,7 @@ fn light_root_heur(name: &str) -> bool {
+ 
+ impl Default for MipParams {
+     fn default() -> Self {
+-        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0, sub_outer: false, wall_end: None, lost_cols: 0, lost_nnz: 0, objub_in: false, nest_off: false }
++        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0, sub_outer: false, wall_end: None, lost_cols: 0, lost_nnz: 0, objub_in: false, nest_off: false, badinc: false }
+     }
+ }
+ 
+@@ -2150,6 +2153,8 @@ pub(super) struct Solver<'a, L: MipLp> {
+     pub(super) lc_gate_stats: [u64; 2],
+     /// 根の LP (カットのループの後は最後の LP) の目的値。`ENOMOTO_MIP_FJ_POOR_NOINC` の判定に使う (根の外では -inf)
+     pub(super) fj_poor_lb: f64,
++    /// 試作 `ENOMOTO_MIP_BADINC` ([`badinc`]): 直前のサブ MIP で財布が今の上限を超えていたか (`l` のやり直しが見る)
++    pub(super) badinc_last: bool,
+     /// 試作 `ENOMOTO_MIP_FINDGATE` の `s` ([`findgate`]): 根の LP を解いた時点の暫定解の値 (なければ +inf)
+     pub(super) findgate_z0: f64,
+     /// サブ MIP の停滞の数え上げ (`ENOMOTO_T_MIP_SUBMIP_STALL`)
+@@ -7114,6 +7119,40 @@ pub(crate) fn heur1t(c: char) -> bool {
+     env_str!("ENOMOTO_MIP_HEUR1T").is_some_and(|v| v.contains(c))
+ }
+ 
++/// 試作 `ENOMOTO_MIP_BADINC=<文字の並び>` (既定では使わない、analysis/badinc_20261228): 暫定解はあるが悪いとき、外側の根の SUBFIX の
++/// サブ MIP (RENS・RINS) を固定の 6 秒 (`SUBMIP_TIME_MAX`) で切らず、財布の分まで回す。財布 = g × (T − U) − U。
++/// g = (暫定解 − 下界) / max(|暫定解|, |下界|) (1 まで、まだ取り返せる目的値の割合)、T = この求解でここまでに使った手間、
++/// U = そのうち延ばしたサブ MIP に使った手間。しきい値はなく、暫定解が下界に近いほど財布は 0 に近づき、今の上限より小さければ何も変えない。
++/// - `b`: 手間の上限を財布まで延ばす (根のヒューリスティクス 1 本の枠 `ROOTCAP` まで)
++/// - `l`: 延ばせる間は、根で実行不能だった固定率のやり直しを 0.2 未満でも続ける (0.1 未満のダイブは今のまま解かない)
++/// - `h`: 延ばしたサブ MIP が解を出さずに上限で止まり、財布がまだ今の上限より多ければ、固定率を半分にしてやり直す
++///   (HiGHS が 1 ノードで実行不能と示す固定率を、こちらは示せずに上限まで回ることがある。satellites2-40)
++/// - `r`: 延ばしたサブ MIP とその入れ子の根でも、暫定解の有無によらず被約費用のサブ MIP ([`Solver::root_reduced_cost`]) を回す
++///   (HiGHS と同じ。nexp の根の RENS は、7 段の被約費用の入れ子の底で見つけた解が上がってきて 236 になる)。`n` と組で使う
++/// - `s`: 再スタートの後の根でも、財布が今の上限より多ければ RENS と被約費用のサブ MIP を飛ばさない (下界が強くなった後の固定で探す)
++/// - `g`: 1 スレッドの木の ALNS-CP が改善したら、木に戻らずその場で次の近傍を続ける (今は改善したら止めて 100 ノード先)。1 回の期限が
++///   尽きていても続け、超えた分は後の予算から引かれる ([`Solver::alns_bank`])。改善が途切れ、期限も尽きたら止める
++/// - `t`: 1 スレッドの木の ALNS-CP の割合の上限 0.25 (`HEUR_ROLE_FRAC`) を、財布と同じ式 U ≤ g × (T − U) の割合 g / (1 + g) まで広げる
++/// - `n`・`c`: 財布が今の上限を超えるサブ MIP とその入れ子で、[`nesths`] の同じ文字の動きを打ち切り値があっても効かせる
++pub(crate) fn badinc(c: char) -> bool {
++    env_str!("ENOMOTO_MIP_BADINC").is_some_and(|v| v.contains(c))
++}
++
++thread_local! {
++    /// [`badinc`] の U (秒に直した手間) と、それを数え始めた求解の始めの手間 ([`super::solve_ticks0`]。再スタートをまたいで足し、次の求解で 0 に戻す)
++    static BADINC_USED: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((f64::NAN, 0.0)) };
++}
++
++/// [`BADINC_USED`] に `secs` を足し、今の求解の合計を返す
++pub(super) fn badinc_used(secs: f64) -> f64 {
++    let t0 = super::solve_ticks0();
++    BADINC_USED.with(|c| {
++        let u = if c.get().0 == t0 { c.get().1 } else { 0.0 } + secs;
++        c.set((t0, u));
++        u
++    })
++}
++
+ /// 試作 `ENOMOTO_MIP_NESTHS=<文字の並び>` (既定では使わない、analysis/rootsubmip_20261227): サブ MIP の入れ子を HiGHS の勘定で回す。
+ /// - `n`: 暫定解のないサブ MIP の中の RENS を、深さの上限・入れ子だけの割合 (ノード 0.1 倍・残りの 15%・最大 3 秒) なしで、普通のサブ MIP と同じ
+ ///   ノード上限と親の残りの小さい方・親の残りの時間で回す。入れ子が使ったノードは、固定の後に自由に残る列の割合を掛けて親のノードに数える (HiGHS の `solveSubMip` の
+@@ -10876,6 +10915,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
+         lc_b: None,
+         lc_gate_stats: [0; 2],
+         fj_poor_lb: f64::NEG_INFINITY,
++        badinc_last: false,
+         findgate_z0: f64::INFINITY,
+         submip_stall: 0,
+         subcap_t1: None,
+@@ -21970,7 +22010,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                             if self.params.verbose {
+                                 eprintln!("MIP: root heuristic {}: skipped (ENOMOTO_MIP_DEBUG_SKIP_HEURS)", $name);
+                             }
+-                        } else if self.params.skip_heurs & bit != 0 && env_str!("ENOMOTO_MIP_RESTART_ALL_HEURS").is_none() && !(restart_light_heurs() && light_root_heur($name)) {
++                        } else if self.params.skip_heurs & bit != 0 && env_str!("ENOMOTO_MIP_RESTART_ALL_HEURS").is_none() && !(badinc('s') && !self.params.submip && self.snap.is_none() && matches!($name, "RENS" | "root reduced cost") && self.badinc_room(self.submip_time_max).is_some()) && !(restart_light_heurs() && light_root_heur($name)) {
+                             if self.params.verbose {
+                                 eprintln!("MIP: root heuristic {}: skipped (no solution before the restart)", $name);
+                             }
+@@ -35741,7 +35781,47 @@ impl<'a, L: MipLp> Solver<'a, L> {
+ 
+     /// 試作 `ENOMOTO_MIP_NESTHS` の文字 `c` が、この (サブ MIP の) 求解で効くか ([`nesths`]、`k` で外側に暫定解があるときのサブ MIP を外す)
+     pub(super) fn nest_on(&self, c: char) -> bool {
+-        nesths(c) && !self.params.nest_off
++        (nesths(c) && !self.params.nest_off) || self.badinc_in(c)
++    }
++
++    /// 試作 `ENOMOTO_MIP_BADINC` の `n`・`c` が効くサブ MIP の中か ([`badinc`])
++    pub(super) fn badinc_in(&self, c: char) -> bool {
++        self.params.submip && self.params.badinc && matches!(c, 'n' | 'c' | 'r') && badinc(c)
++    }
++
++    /// 試作 `ENOMOTO_MIP_BADINC` の財布 (秒に直した手間、[`badinc`])。今の上限 `base` より大きいときだけ返す
++    pub(super) fn badinc_wallet(&self, base: f64) -> Option<f64> {
++        if env_str!("ENOMOTO_MIP_BADINC").is_none() || self.params.submip || self.snap.is_some() || self.nodes > 1 || self.submip_fix_rate.is_none() {
++            return None;
++        }
++        self.badinc_room(base)
++    }
++
++    /// [`badinc`] の g を木の中で使う形 (下界は全体の下界)。暫定解か下界がなければ 0
++    fn badinc_gap(&self) -> f64 {
++        let Some((z, _)) = self.incumbent.as_ref() else { return 0.0 };
++        let lb = self.global_lower_bound();
++        let s = z.abs().max(lb.abs());
++        if lb.is_finite() && s > 0.0 { ((z - lb) / s).clamp(0.0, 1.0) } else { 0.0 }
++    }
++
++    /// [`Self::badinc_wallet`] の中身 (サブ MIP の種類は見ない)
++    pub(super) fn badinc_room(&self, base: f64) -> Option<f64> {
++        let z = self.incumbent.as_ref()?.0;
++        let lb = self.root_bound_now(self.fj_poor_lb);
++        let s = z.abs().max(lb.abs());
++        if !lb.is_finite() || !(s > 0.0) {
++            return None;
++        }
++        let g = ((z - lb) / s).clamp(0.0, 1.0);
++        let t = (crate::ticks::total() - super::solve_ticks0()) * 1e-9;
++        let u = badinc_used(0.0);
++        let w = g * (t - u).max(0.0) - u;
++        let w = self.rootcap_left().map_or(w, |l| w.min(l));
++        if self.params.verbose {
++            eprintln!("MIP: BADINC: wallet {w:.2} (gap share {g:.3}, effort {t:.2}, extended so far {u:.2}), plain limit {base:.2}");
++        }
++        (w > base).then_some(w)
+     }
+ 
+     fn dbg_submip_stop(&self, why: &str) {
+@@ -45400,6 +45480,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
+     pub(super) fn alns_budget_frac(&mut self, depth: usize) -> f64 {
+         let lo = tunable!("ENOMOTO_T_MIP_LNS_TIME_MIN", crate::noconst_pre::or(crate::noconst_pre::Np::LnsMin, 0.0, 0.02), f64);
+         let hi = tunable!("ENOMOTO_T_MIP_HEUR_ROLE_FRAC", 0.25, f64).max(lo);
++        // 試作 `ENOMOTO_MIP_BADINC` の `t` ([`badinc`])
++        let hi = if badinc('t') { hi.max({ let g = self.badinc_gap(); g / (1.0 + g) }) } else { hi };
+         let Some((r_lns, r_tree)) = self.alns_rates(depth) else { return lo };
+         // 試作 `ENOMOTO_MIP_ALNSSR`: 率が測れない間も成功の割合 (呼ぶ前は (0 + 1)/(0 + 2) = 0.5 で今と同じ)
+         let none = if super::alns_cp::sr_on() { self.alns_sr_frac() } else { 0.5 };

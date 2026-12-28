@@ -1,0 +1,162 @@
+diff --git a/src/mip/spphull.rs b/src/mip/spphull.rs
+new file mode 100644
+index 0000000000..f462f5f9a1
+--- /dev/null
++++ b/src/mip/spphull.rs
+@@ -0,0 +1,156 @@
++//! 試作 `ENOMOTO_MIP_SPPHULL` (既定では使わない、analysis/control30_20261228): 前処理の先頭 (列の代入の前) で、場合分けの和集合で連続列の境界を締める。
++//!
++//! 前処理の代入が x_t = Σ_k v_{t,k} の形の列を消すと、「どれか 1 つの k だけが 0 でない」ことが区間の計算から見えなくなり、
++//! 後の探り (PRELCG `P`) では x_t の締めが次の段へ伝わらない (control30-3-2-3: 下限 0.23 のはずの列が −1e6 のまま)。列が残っているうちに締める。
++//! - `g`: 「1 つだけ選ぶ」組 (係数が全部 1・右辺 1 の等式で、列が全部 0-1) の、どの列を 1 にするかの和集合
++//! - `p`: 0-1 列 1 本の両側の和集合 (`g` との比べ用)
++use super::domain::Domain;
++use super::problem::MipProblem;
++
++fn has(c: char) -> bool {
++    env_str!("ENOMOTO_MIP_SPPHULL").is_some_and(|v| v.contains(c))
++}
++
++/// 連続列の境界を締めた問題を返す。働かなければ `None` (道筋は変わらない)
++pub(crate) fn apply(p: &MipProblem, verbose: bool) -> Option<MipProblem> {
++    if !(has('g') || has('p')) || p.is_int.iter().all(|&b| b) {
++        return None;
++    }
++    let t0 = std::time::Instant::now();
++    let bin = |j: usize| p.is_int[j] && p.col_lo[j] == 0.0 && p.col_up[j] == 1.0;
++    // 連続列のある行に出る 0-1 列だけを見る
++    let mut near = vec![false; p.n];
++    for r in p.rows.iter().filter(|r| r.iter().any(|&(j, _)| !p.is_int[j])) {
++        r.iter().for_each(|&(j, _)| near[j] |= bin(j));
++    }
++    // 場合分け: `g` は組の列 (どれか 1 つが 1)、`p` は列 1 本 (0 か 1)
++    let mut groups: Vec<Vec<usize>> = Vec::new();
++    if has('g') {
++        groups.extend((0..p.m).filter_map(|i| {
++            let r = &p.rows[i];
++            (p.row_lo[i] == 1.0 && p.row_up[i] == 1.0 && (2..=64).contains(&r.len()) && r.iter().all(|&(j, a)| a == 1.0 && bin(j)) && r.iter().any(|&(j, _)| near[j])).then(|| r.iter().map(|&(j, _)| j).collect())
++        }));
++    }
++    let ng = groups.len();
++    if has('p') {
++        groups.extend((0..p.n).filter(|&j| near[j]).map(|j| vec![j]));
++    }
++    if groups.is_empty() {
++        return None;
++    }
++    let mut d = Domain::new(p);
++    if !d.propagate(p) {
++        return None;
++    }
++    // 手間の上限 (行の走査): 前処理の先頭で重くならないように、非零の数に比例した量で止める
++    let w0 = d.debug_work();
++    let cap = tunable!("ENOMOTO_T_MIP_SPPHULL_WORK", 100.0, f64) * p.nnz as f64 + 1e6;
++    let frac = super::domain::cont_step_frac();
++    let big = |lo: f64, up: f64, l: f64, u: f64| {
++        let w = up - lo;
++        (l > lo && (!w.is_finite() || l - lo > frac * w)) || (u < up && (!w.is_finite() || up - u > frac * w))
++    };
++    let (mut cnt, mut hl, mut hu, mut seen) = (vec![0u32; p.n], vec![0.0f64; p.n], vec![0.0f64; p.n], vec![u32::MAX; p.n]);
++    let (mut passes, mut stopped, mut stamp, mut fixed) = (0u32, false, 0u32, 0usize);
++    'all: loop {
++        passes += 1;
++        let mut gain = 0usize;
++        for g in &groups {
++            if (d.debug_work() - w0) as f64 > cap || super::presolve_stop() {
++                stopped = true;
++                break 'all;
++            }
++            // もう決まった組は見ない
++            if g.iter().any(|&j| d.lo[j] == 1.0) || (g.len() == 1 && d.up[g[0]] == 0.0) {
++                continue;
++            }
++            let cases: Vec<(usize, bool)> = if g.len() == 1 { vec![(g[0], false), (g[0], true)] } else { g.iter().filter(|&&j| d.up[j] == 1.0).map(|&j| (j, true)).collect() };
++            let mut touched: Vec<usize> = Vec::new();
++            let mut ok = 0u32;
++            let mut dead: Vec<(usize, bool)> = Vec::new();
++            for &(j, one) in &cases {
++                let mark = d.stack_len();
++                d.set_external(false);
++                if one {
++                    d.tighten_lower(p, j, 1.0);
++                } else {
++                    d.tighten_upper(p, j, 0.0);
++                }
++                if d.propagate(p) {
++                    ok += 1;
++                    stamp += 1;
++                    let ch: Vec<usize> = d.changes_since(mark).map(|(k, _, _)| k).collect();
++                    for k in ch {
++                        if p.is_int[k] || seen[k] == stamp {
++                            continue;
++                        }
++                        seen[k] = stamp;
++                        if cnt[k] == 0 {
++                            touched.push(k);
++                            (hl[k], hu[k]) = (d.lo[k], d.up[k]);
++                        } else {
++                            (hl[k], hu[k]) = (hl[k].min(d.lo[k]), hu[k].max(d.up[k]));
++                        }
++                        cnt[k] += 1;
++                    }
++                } else {
++                    dead.push((j, one));
++                }
++                d.backtrack_to(p, mark);
++                d.infeasible = false;
++                d.conflict = None;
++            }
++            if ok == 0 {
++                return None; // 実行不能は後の前処理が示す
++            }
++            let mut any = false;
++            for &(j, one) in &dead {
++                d.set_external(false);
++                any |= if one { d.tighten_upper(p, j, 0.0) } else { d.tighten_lower(p, j, 1.0) };
++                fixed += 1;
++            }
++            // どの場合でも変わった列だけが、和集合で今より締まる
++            for &k in &touched {
++                if std::mem::take(&mut cnt[k]) == ok {
++                    let s = |x: f64| 1e-9 * (1.0 + x.abs());
++                    let (l, u) = (hl[k] - s(hl[k]), hu[k] + s(hu[k]));
++                    if big(d.lo[k], d.up[k], l, u) {
++                        d.set_external(false);
++                        any |= l > d.lo[k] && d.tighten_lower(p, k, l);
++                        any |= u < d.up[k] && d.tighten_upper(p, k, u);
++                    }
++                }
++            }
++            if any {
++                gain += 1;
++                if !d.propagate(p) {
++                    return None;
++                }
++            }
++        }
++        if gain == 0 {
++            break;
++        }
++    }
++    let mut q = None;
++    let (mut nt, mut nf) = (0usize, 0usize);
++    for k in 0..p.n {
++        let (lo, up) = (p.col_lo[k], p.col_up[k]);
++        if !p.is_int[k] && big(lo, up, d.lo[k], d.up[k]) {
++            let q = q.get_or_insert_with(|| p.clone());
++            nt += 1;
++            nf += usize::from(!(up - lo).is_finite() && (d.up[k] - d.lo[k]).is_finite());
++            (q.col_lo[k], q.col_up[k]) = (d.lo[k].max(lo), d.up[k].min(up));
++        }
++    }
++    if verbose {
++        eprintln!(
++            "MIP: SPPHULL: {ng} set partitioning groups, {} single binaries; {passes} passes{}, {nt} continuous columns tightened ({nf} free or half-free made bounded), {fixed} cases impossible, work {:.3e} of {cap:.3e} ({:.3}s)",
++            groups.len() - ng,
++            if stopped { " (stopped by the cap)" } else { "" },
++            (d.debug_work() - w0) as f64,
++            t0.elapsed().as_secs_f64()
++        );
++    }
++    q
++}
