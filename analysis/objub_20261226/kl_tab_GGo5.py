@@ -1,4 +1,5 @@
-"""目的が連続の 1 列の 14 問 × ×1・q1・q2 の 既定 / kq / kq3 (02e4c73de4・1T・300 秒) の表と提案表 (HEAD5 の依頼 3、2026-12-27)。
+"""kql3h は h で、かけ直さないときは 3 の解を捨てるので、働いた = k のかけ直しだけと数える。
+目的が連続の 1 列の 14 問 × ×1・q1・q2 の 既定 / kq / kq3 (02e4c73de4・1T・300 秒) の表と提案表 (HEAD5 の依頼 3、2026-12-27)。
 res_kl_GGo5.jsonl を読む。既定は今の時間帯で取り直した kndef_1T。
 比は (秒+10) の幾何平均 (時間切れは 300 秒)、95% 信頼区間は組の再標本 (2 万回)。
 働いた = k の前処理のかけ直し・3 の Local-MIP が解を良くした のどちらか。解けた = 300 秒内に最適。
@@ -30,12 +31,12 @@ for q in Q:
     print(f"| {q} | {cell(a)} | {cell(b)} | {cell(c)} | {f(wb and (wb[0],))} | {f(wc)} |")
 random.seed(1)
 print("\n| 形 | 組 | 働いた組 | 解けた (既定→形) | (秒+10) 比 [95%CI] | 働いた組の比 | 解だけ変わった 良/悪 | 害 (比 >1.1 か解が悪い) |"); print("|---|---|---|---|---|---|---|---|")
-for tag, nm in [("klkq_1T", "kq"), ("klkq3_1T", "kq3")]:
+for tag, nm in [("klkq_1T", "kq"), ("klkq3_1T", "kq3"), ("klkql3h_1T", "kql3h")]:
     xs, xw, sa, sb, good, bad, harm = [], [], 0, 0, 0, 0, []
     for q in Q:
         a, b = R.get(("kndef_1T", q)), R.get((tag, q))
         if not a or not b: continue
-        w = work(tag, q); w = (w[0],) if nm == "kq" and w else w; wk = bool(w and any(w))
+        w = work(tag, q); w = (w[0],) if nm in ("kq", "kql3h") and w else w; wk = bool(w and any(w))
         x = math.log((sec(b) + 10) / (sec(a) + 10)); xs.append(x)
         if wk: xw.append(x)
         sa += a["result"]["status"] == "optimal"; sb += b["result"]["status"] == "optimal"
