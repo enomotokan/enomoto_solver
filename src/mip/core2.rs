@@ -6,10 +6,11 @@
 //!   c/a > 0 なら `c z ≥ (c/a)(lo − Σ aᵢxᵢ)` (下限の側)、c/a < 0 なら `c z ≥ (c/a)(up − Σ aᵢxᵢ)` (上限の側) が全ての実行可能解で成り立つ。
 //!   どちらも「目的値 ≥ 展開した式」なので、展開した式の下界は元の目的の下界である (等式なら同じ値)。効く側の行が 1 本だけの列と、
 //!   等式の行のある列だけを展開する (効く側が 2 本以上の min-max は、1 本で置き換えると弱くなる)。
+//! - **出発の下界**: 「ちょうど 1 つ」「高々 1 つ」の行で目的を付け直す ([`shift`])。整数とみなしてよい連続列は整数にして項にする ([`implied_ints`])。
 //! - **長さ 1 の core**: 新しい列を作らず、項の下限そのものを上げる (大域の境界の締め)。一般整数の項は幅を倍々にして上げる ([`Core2::lift`])。
 //!   新しい列 (core の違反の和) もすぐ同じ手で上げる (CP-SAT の cover の最適化に当たる)。
-//! - **目的の行**: `Σ w_t v_t ≤ U − LB` (v_t = 項の違反) を伝播の行に置く。LB が上がるほど強くなり、隙間より重い項の固定 (hardening) を含む。
-//!   列の境界は締めないので、作り直しは要らない。
+//! - **目的の行**: `Σ w_t v_t ≤ U − LB` (v_t = 項の違反) を探索の問題の最後の行に置く。LB が上がるほど強くなり、隙間より重い項の固定
+//!   (hardening) を含む ([`Core2::push_obj_row`])。
 //! - **core の縮め**: 仮定の順を逆にして解き直す (小さくなる間)。
 //! - **層分け**: 1 つの層で行き詰まったら (区切りの衝突の数で) 次の層へ下り、一番下まで行き詰まったら区切りを倍にして上から見直す。
 //! - 根の LP を使わない。複数スレッドでは専用のスレッド ([`spawn`]) で根の LP を待たずに回す。
@@ -25,6 +26,11 @@ use std::time::Instant;
 
 /// 浮動小数の余裕 (使った数の絶対値の和に掛ける相対の誤差)。双対証明の許容 (`ENOMOTO_T_MIP_PROOF_NUM_TOL`) と同じ値
 const EPS: f64 = 1e-9;
+
+/// 足し引き・掛け算に使った数 `v` の丸めの余裕の元: 全部が 2^50 未満の整数なら計算は厳密なので 0、ほかは絶対値の和
+fn mag_of(v: &[f64]) -> f64 {
+    if v.iter().all(|x| x.fract() == 0.0 && x.abs() < (1u64 << 50) as f64) { 0.0 } else { v.iter().map(|x| x.abs()).sum() }
+}
 
 /// 値の文字: `1` = 使う (複数スレッドは専用のスレッド、1 スレッドは手間の時計で木と分け合う)、`s` = 前処理の後にこの役だけを回す (診断)
 fn val() -> &'static str {
@@ -52,7 +58,7 @@ pub(crate) struct Obj {
 /// 目的を展開する (上の注の条件)。展開するのは、整数列の項が 2 つ未満の間はどの項も、2 つ以上になったら連続列の項だけ。
 /// 展開で向きの側の境界が無限の項ができるなら、その列は展開しない。同じ列は 1 回だけ展開する (輪を作らない)
 pub(crate) fn expand(p: &MipProblem, lo: &[f64], up: &[f64]) -> Obj {
-    let mut o = Obj { c: p.cost.clone(), base: p.offset, exact: true, n_exp: 0, mag: p.offset.abs() };
+    let mut o = Obj { c: p.cost.clone(), base: p.offset, exact: true, n_exp: 0, mag: mag_of(&[p.offset]) };
     let mut tried = vec![false; p.n];
     let mut queue: Vec<usize> = (0..p.n).filter(|&j| o.c[j] != 0.0).collect();
     let nint = |o: &Obj, q: &[usize]| q.iter().filter(|&&j| o.c[j] != 0.0 && p.is_int[j] && lo[j] < up[j]).count();
@@ -91,7 +97,7 @@ pub(crate) fn expand(p: &MipProblem, lo: &[f64], up: &[f64]) -> Obj {
         }
         for (j, c) in new {
             let old = o.c[j].abs().max((c - o.c[j]).abs());
-            o.mag += old * (1.0 + lo[j].abs().max(up[j].abs()).min(1e15));
+            o.mag += mag_of(&[o.c[j], c, r]) * (1.0 + lo[j].abs().max(up[j].abs()).min(1e15));
             if o.c[j] == 0.0 && !queue.contains(&j) {
                 queue.push(j);
             }
@@ -99,11 +105,205 @@ pub(crate) fn expand(p: &MipProblem, lo: &[f64], up: &[f64]) -> Obj {
         }
         o.c[z] = 0.0;
         o.base += r * b;
-        o.mag += (r * b).abs();
+        o.mag += mag_of(&[r, b, r * b]);
         o.exact &= eq;
         o.n_exp += 1;
     }
     o
+}
+
+/// 整数とみなしても最適値が変わらない連続列を整数にする。同じ行に出る連続列をつないだ組ごとに見る。
+///
+/// 組の費用がどれも ≤ 0 (大きいほど得) で、組の列が出るどの行も、≤ の形に直したとき正の係数の連続列が高々 1 本なら、整数列を決めた後の組の
+/// 実行可能な点は成分ごとの最大で閉じている (z, z' が行を満たせば max(z, z') も満たす) ので、一番大きい点が最良になる。その点は上限から始めて
+/// `z ← min(z, (右辺 − ほかの項) / 係数)` を繰り返した極限で、境界と、正の係数で割った行の係数・右辺が全部整数なら、整数のまま下がるので整数である。
+/// 費用がどれも ≥ 0 なら符号を裏返して同じ。この役が出すのは下界と、元の問題で確かめる解だけなので、最適値が同じなら正しい
+fn implied_ints(p: &MipProblem) -> Vec<bool> {
+    let int = |v: f64| v.is_infinite() || (v - v.round()).abs() <= 1e-9 && v.abs() < 1e15;
+    let mut out = p.is_int.clone();
+    let mut seen = vec![false; p.n];
+    let mut row_seen = vec![false; p.m];
+    for j0 in 0..p.n {
+        if out[j0] || seen[j0] {
+            continue;
+        }
+        seen[j0] = true;
+        let (mut comp, mut rows, mut k) = (vec![j0], Vec::new(), 0);
+        while k < comp.len() {
+            for &(i, a) in &p.cols[comp[k]] {
+                if a == 0.0 || std::mem::replace(&mut row_seen[i], true) {
+                    continue;
+                }
+                rows.push(i);
+                for &(j, c) in &p.rows[i] {
+                    if c != 0.0 && !p.is_int[j] && !std::mem::replace(&mut seen[j], true) {
+                        comp.push(j);
+                    }
+                }
+            }
+            k += 1;
+        }
+        if !comp.iter().all(|&j| int(p.col_lo[j]) && int(p.col_up[j])) {
+            continue;
+        }
+        // σ = 1: 大きいほど得 (z = x)、σ = −1: 小さいほど得 (z = −x)
+        let ok = [1.0f64, -1.0].iter().any(|&sg| {
+            comp.iter().all(|&j| sg * p.cost[j] <= 0.0 && (if sg > 0.0 { p.col_up[j] } else { p.col_lo[j] }).is_finite())
+                && rows.iter().all(|&i| {
+                    // ≤ の側はそのまま、≥ の側は −1 倍して ≤ に直す
+                    [(1.0, p.row_up[i]), (-1.0, p.row_lo[i])].iter().all(|&(t, b)| {
+                        if b.is_infinite() {
+                            return true;
+                        }
+                        let mut pos = p.rows[i].iter().filter(|e| !p.is_int[e.0] && sg * t * e.1 > 0.0);
+                        match (pos.next(), pos.next()) {
+                            (None, _) => true,
+                            (Some(&(_, a)), None) => int(b / a) && p.rows[i].iter().all(|e| int(e.1 / a)),
+                            _ => false,
+                        }
+                    })
+                })
+        });
+        if ok {
+            comp.iter().for_each(|&j| out[j] = true);
+        }
+    }
+    out
+}
+
+/// 「高々 1 つ」の組の中の、費用が正の整数の項を 1 本の整数の列 `y = Σ (c_l / g) l` (g は費用の最大公約数) にまとめ、項を `g y` 1 つにする。
+/// 仮定 `y ≤ 0` は組の全部の文字を一度に 0 にするので、核が項の数ではなく組の数の長さになる (CP-SAT の core が組ごとに数える amo に当たる)。
+/// y の値の刻みは、大域の境界を上げる試し ([`Core2::lift`]) が拾う。返すのは足した列の数
+fn group(q: &mut MipProblem, o: &mut Obj, sets: &[(Vec<(usize, bool)>, bool)]) -> usize {
+    let gcd = |mut a: f64, mut b: f64| {
+        while b > 0.0 {
+            (a, b) = (b, a % b);
+        }
+        a
+    };
+    let mut done = 0;
+    for (ls, _) in sets {
+        // 費用が正の文字 (負の列の文字は 1 − x なので、費用 −c が正のもの)
+        let t: Vec<(usize, bool, f64)> = ls.iter().filter(|l| q.col_lo[l.0] < q.col_up[l.0]).map(|&(j, p)| (j, p, if p { o.c[j] } else { -o.c[j] })).filter(|e| e.2 > 0.0).collect();
+        if t.len() < 2 || !t.iter().all(|e| e.2.fract() == 0.0 && e.2 < 1e9) {
+            continue;
+        }
+        let g = t.iter().fold(0.0, |a, e| gcd(e.2, a));
+        let y = q.n;
+        // y − Σ (c/g) l = 0。負の文字は l = 1 − x
+        let mut row: Vec<(usize, f64)> = vec![(y, 1.0)];
+        let (mut rhs, mut top) = (0.0, 0.0f64);
+        for &(j, p, c) in &t {
+            row.push((j, if p { -c / g } else { c / g }));
+            if !p {
+                rhs += c / g;
+                o.base += o.c[j];
+            }
+            top = top.max(c / g);
+            o.c[j] = 0.0;
+        }
+        push_row(q, row, rhs, 0.0, top);
+        o.c.push(g);
+        done += 1;
+    }
+    done
+}
+
+/// 問題の後ろに整数列 1 本 (境界 `lo`..`up`、番号は `q.n`) と等式の行 `row = rhs` を足す (`row` はその列の項を含む)
+fn push_row(q: &mut MipProblem, mut row: Vec<(usize, f64)>, rhs: f64, lo: f64, up: f64) {
+    let i = q.m;
+    q.col_lo.push(lo);
+    q.col_up.push(up);
+    q.cost.push(0.0);
+    q.is_int.push(true);
+    row.sort_by_key(|e| e.0);
+    q.cols.push(Vec::new());
+    for &(j, c) in &row {
+        q.cols[j].push((i, c));
+    }
+    q.nnz += row.len();
+    q.rows.push(row);
+    q.row_lo.push(rhs);
+    q.row_up.push(rhs);
+    (q.n, q.m, q.nint) = (q.n + 1, q.m + 1, q.nint + 1);
+    // 列の数・行で決まる覚え書きは捨てる
+    q.pre = None;
+    q.col_tags = None;
+}
+
+/// 「ちょうど 1 つ」「高々 1 つ」の行で目的を付け直し、出発の下界 (項の下限の和) を上げる (CP-SAT の PresolveObjectiveWithAtMostOne に当たる)。
+/// 行の文字 l (係数が正の 0-1 列は x、負の列は 1 − x) の費用を c_l とすると、
+/// - ちょうど 1 つ: Σ c_l l = δ + Σ (c_l − δ) l。δ = min c_l で、出発の下界は Σ min(c_l, 0) から min c_l に上がる。
+/// - 高々 1 つ: c_l < 0 の文字だけを取り、余り s = 1 − Σ l (0-1 の新しい列) を足せば「ちょうど 1 つ」になる。
+/// どちらも等式の書き換えなので、目的値は変わらない。行の長い順に回し、1 回りの上がりが平均を下回ったら終わる
+fn shift(q: &mut MipProblem, o: &mut Obj) -> (usize, usize) {
+    let m0 = q.m;
+    // (文字の列, 正か), ちょうどか
+    let mut sets: Vec<(Vec<(usize, bool)>, bool)> = Vec::new();
+    for i in 0..m0 {
+        let r = &q.rows[i];
+        let a = r.first().map_or(0.0, |e| e.1.abs());
+        if r.len() < 2 || a == 0.0 || !r.iter().all(|&(j, c)| c.abs() == a && q.is_int[j] && q.col_lo[j] >= 0.0 && q.col_up[j] <= 1.0) {
+            continue;
+        }
+        let neg = r.iter().filter(|e| e.1 < 0.0).count() as f64;
+        let k = r.len() as f64;
+        // Σ l = (行の値) / a + 負の数。向きを裏返した行 (Σ (1 − l) = k − Σ l) も見る
+        let (lo, up) = (q.row_lo[i] / a + neg, q.row_up[i] / a + neg);
+        let near = |v: f64, t: f64| (v - t).abs() <= 1e-9;
+        if near(up, 1.0) {
+            sets.push((r.iter().map(|e| (e.0, e.1 > 0.0)).collect(), near(lo, 1.0)));
+        } else if near(k - lo, 1.0) {
+            sets.push((r.iter().map(|e| (e.0, e.1 < 0.0)).collect(), near(k - up, 1.0)));
+        }
+    }
+    sets.sort_by_key(|e| std::cmp::Reverse(e.0.len()));
+    let (mut total, mut pass) = (0.0f64, 0.0f64);
+    loop {
+        let mut gain = 0.0;
+        for (ls, exact) in &sets {
+            let cl = |o: &Obj, l: &(usize, bool)| if l.1 { o.c[l.0] } else { -o.c[l.0] };
+            // 固定された列: 1 の文字があれば行は用済み、0 の文字は外す
+            let val = |l: &(usize, bool)| (q.col_lo[l.0] == q.col_up[l.0]).then(|| (q.col_lo[l.0] > 0.5) == l.1);
+            if ls.iter().any(|l| val(l) == Some(true)) {
+                continue;
+            }
+            let mut t: Vec<(usize, bool)> = ls.iter().filter(|l| val(l).is_none() && (*exact || cl(o, l) < 0.0)).copied().collect();
+            if t.len() < 2 {
+                continue;
+            }
+            let d = t.iter().map(|l| cl(o, l)).fold(f64::INFINITY, f64::min);
+            let g = d - t.iter().map(|l| cl(o, l).min(0.0)).sum::<f64>();
+            if g <= EPS * d.abs() {
+                continue;
+            }
+            let mut neg = t.iter().filter(|l| !l.1).count() as f64;
+            if !*exact {
+                let s = q.n;
+                let mut row: Vec<(usize, f64)> = t.iter().map(|&(j, p)| (j, if p { 1.0 } else { -1.0 })).collect();
+                row.push((s, 1.0));
+                push_row(q, row, 1.0 - neg, 0.0, 1.0);
+                o.c.push(0.0);
+                t.push((s, true));
+            }
+            for &(j, p) in &t {
+                let old = o.c[j];
+                let c = if p { old - d } else { old + d };
+                o.mag += mag_of(&[old, d]);
+                o.c[j] = if c.abs() <= 1e-12 * old.abs().max(d.abs()) { 0.0 } else { c };
+            }
+            neg = 1.0 - neg;
+            o.base += d * neg;
+            o.mag += mag_of(&[d * neg]);
+            gain += g;
+        }
+        total += gain;
+        pass += 1.0;
+        if gain <= 0.0 || gain < total / pass {
+            let ns = q.m - m0;
+            return (ns, group(q, o, &sets));
+        }
+    }
 }
 
 /// 項 (目的の整数列の項か、core の違反の和の新しい列)
@@ -162,8 +362,9 @@ pub(crate) struct Core2 {
     done: bool,
     /// 1 回の区切り (再スタートの数)。一番下の層まで行き詰まるたびに倍にする
     span: u64,
-    /// 最後に置いた目的の行の (U, LB)
-    row_at: (f64, f64),
+    /// 置いた目的の行の U と、置いてあるか (q の最後の行)
+    row_u: f64,
+    obj_row: bool,
     /// 前に解が出たときの打ち切り値 (同じ値のまま解が続けば、受け手が解を断っている)
     sat_at: f64,
     pub st: Stats,
@@ -191,10 +392,52 @@ pub(crate) struct Limits<'a> {
 impl Core2 {
     /// `dom` は根の定義域 (伝播済み)。展開しても仮定にする項が 2 つ未満なら作らない (CP-SAT と同じ条件)
     pub(crate) fn new(p: &MipProblem, dom: &Domain, mut phase: Vec<f64>) -> Option<Self> {
-        let o = expand(p, &dom.lo, &dom.up);
+        let mut q = p.clone();
+        q.is_int = implied_ints(p);
+        q.nint = q.is_int.iter().filter(|b| **b).count();
+        (q.col_lo, q.col_up) = (dom.lo.clone(), dom.up.clone());
+        if q.nint > p.nint {
+            // 列の種類が変わったので、行から作った覚え書きは作り直させる
+            q.pre = None;
+            for j in 0..p.n {
+                if q.is_int[j] && !p.is_int[j] {
+                    (q.col_lo[j], q.col_up[j]) = ((q.col_lo[j] - 1e-6).ceil(), (q.col_up[j] + 1e-6).floor());
+                }
+            }
+        }
+        let mut o = expand(&q, &q.col_lo, &q.col_up);
+        let nexp = (0..p.n).filter(|&j| o.c[j] != 0.0).count();
+        let (ns, ng) = shift(&mut q, &mut o);
+        if crate::mip::core2::has('v') {
+            let cnt = |f: &dyn Fn(usize) -> bool| (0..p.n).filter(|&j| p.cost[j] != 0.0 && f(j)).count();
+            eprintln!(
+                "MIP: CORE2: build: objective {} ({} integer, {} made integer), expanded {} columns to {} terms, {} rows added by the shift, {} groups, exact {}",
+                cnt(&|_| true),
+                cnt(&|j| p.is_int[j]),
+                cnt(&|j| q.is_int[j] && !p.is_int[j]),
+                o.n_exp,
+                nexp,
+                ns,
+                ng,
+                o.exact
+            );
+            // 整数とみなせなかった目的の列の例: 境界と行
+            for j in (0..p.n).filter(|&j| p.cost[j] != 0.0 && !q.is_int[j]).take(2) {
+                eprintln!("MIP: CORE2:   continuous column {j}: cost {} bounds [{}, {}]", p.cost[j], p.col_lo[j], p.col_up[j]);
+                for &(i, a) in p.cols[j].iter().take(4) {
+                    eprintln!("MIP: CORE2:     row {i}: coef {a} in [{}, {}], {} entries, {} continuous: {:?}", p.row_lo[i], p.row_up[i], p.rows[i].len(), p.rows[i].iter().filter(|e| !p.is_int[e.0]).count(), &p.rows[i][..p.rows[i].len().min(6)]);
+                }
+            }
+        }
+        phase.resize(q.n, 0.0);
+        let mut dom = Domain::new(&q);
+        if !dom.propagate(&q) {
+            return None;
+        }
+        dom.commit_root();
         let (mut lb, mut mag, mut exact) = (o.base, o.mag, o.exact);
         let mut terms = Vec::new();
-        for j in 0..p.n {
+        for j in 0..q.n {
             let c = o.c[j];
             if c == 0.0 {
                 continue;
@@ -204,13 +447,11 @@ impl Core2 {
                 return None;
             }
             lb += c * b;
-            mag += (c * b).abs();
+            mag += mag_of(&[c, b, c * b]);
             if dom.lo[j] < dom.up[j] {
-                if p.is_int[j] {
+                if q.is_int[j] {
                     terms.push(Term { col: j, up: c > 0.0, a: b, w: c.abs() });
-                    if j < phase.len() {
-                        phase[j] = b;
-                    }
+                    phase[j] = b;
                 } else {
                     // 仮定にしない連続列の項: 境界で LB に数えるだけなので、目的の行は元の目的より弱い
                     exact = false;
@@ -220,10 +461,10 @@ impl Core2 {
         if terms.len() < 2 || !lb.is_finite() {
             return None;
         }
-        let eng = Engine::new(p, dom, phase, true);
+        let eng = Engine::new(&q, &dom, phase, true);
         let nt = terms.len();
         let mut r = Core2 {
-            q: p.clone(),
+            q,
             n0: p.n,
             eng,
             terms,
@@ -238,7 +479,8 @@ impl Core2 {
             in_core: vec![false; nt],
             done: false,
             span: 1,
-            row_at: (f64::NAN, f64::NAN),
+            row_u: f64::INFINITY,
+            obj_row: false,
             sat_at: f64::NAN,
             st: Stats::default(),
         };
@@ -262,34 +504,78 @@ impl Core2 {
     /// 暫定解の値を好む値にする (目的の項は仮定の値を好むまま)
     pub(crate) fn set_phase(&mut self, x: &[f64]) {
         let q = &self.q;
-        self.eng.set_phase(q, x);
+        let mut x = x.to_vec();
+        x.extend_from_slice(&self.glo[x.len()..]);
+        self.eng.set_phase(q, &x);
     }
 
-    /// 目的の行 `Σ w σ x ≤ U − LB + Σ w σ a` を置き直す (U か LB が変わったとき)
-    fn put_row(&mut self, u: f64) {
-        if !u.is_finite() || self.row_at == (u, self.lb) {
+    /// 目的の行 `Σ w σ x ≤ U − LB + Σ w σ a` を問題 q の最後の行に置く (活動度が差分で更新され、仮定を置くたびに全部の項を読み直さない)。
+    /// 巡の途中で LB・重みが変わっても前の行は正しい (弱いだけ) ので、置き直すのは巡の終わりと、打ち切り値 U が変わったときだけ
+    fn push_obj_row(&mut self, u: f64) {
+        self.row_u = u;
+        if !u.is_finite() || self.terms.is_empty() {
             return;
         }
-        self.row_at = (u, self.lb);
         let mut rhs = u - self.lb;
+        let mut mag = self.mag + mag_of(&[u, self.lb]);
         let mut row: Vec<(usize, f64)> = Vec::with_capacity(self.terms.len());
-        let mut mag = self.mag + u.abs();
         for t in &self.terms {
             let c = if t.up { t.w } else { -t.w };
             row.push((t.col, c));
             rhs += c * t.a;
-            mag += (c * t.a).abs();
+            mag += mag_of(&[c, t.a, c * t.a]);
         }
+        let q = &mut self.q;
+        let i = q.m;
         row.sort_by_key(|e| e.0);
-        self.eng.set_rows(&self.q, vec![(row, rhs + EPS * mag, false)]);
+        for &(j, c) in &row {
+            q.cols[j].push((i, c));
+        }
+        q.nnz += row.len();
+        q.rows.push(row);
+        q.row_lo.push(f64::NEG_INFINITY);
+        q.row_up.push(rhs + EPS * mag);
+        q.m += 1;
+        q.pre = None;
+        self.obj_row = true;
+    }
+
+    /// 最後の行に置いた目的の行を外す
+    fn pop_obj_row(&mut self) {
+        if !std::mem::take(&mut self.obj_row) {
+            return;
+        }
+        let q = &mut self.q;
+        let row = q.rows.pop().unwrap();
+        for &(j, _) in &row {
+            // その行は列の表でも最後の項
+            q.cols[j].pop();
+        }
+        q.nnz -= row.len();
+        q.row_lo.pop();
+        q.row_up.pop();
+        q.m -= 1;
+        q.pre = None;
+    }
+
+    /// 問題 q を変えた後: 探索役の写しを作り直し、項の下限を取り込む
+    fn reload(&mut self) {
+        self.st.rebuilds += 1;
+        if !self.eng.extend(&self.q) {
+            if !(super::lcgprimal::taint_guard() && self.eng.is_tainted()) {
+                self.dep = self.dep.min(self.row_u);
+                self.close();
+            }
+        } else {
+            self.pull_bounds();
+        }
     }
 
     /// 仮定 `assum` で 1 回解く。tainted な探索役の核は捨てる。打ち切り値に頼った分を `dep` に入れる
     fn solve(&mut self, host: &mut dyn Host, obj: &[(usize, f64)], assum: &[Lit], restarts: u64, ticks: f64, lim: &Limits) -> Under {
         let u = self.upper(host);
-        self.put_row(u);
         // 置いた行が元の目的の制約と (許容の中で) 同じなら、元の目的の行を二重に見ない
-        let obj: &[(usize, f64)] = if self.exact && EPS * self.mag <= 1e-6 { &[] } else { obj };
+        let obj: &[(usize, f64)] = if self.exact && EPS * self.mag <= 1e-6 && (self.obj_row || !u.is_finite()) { &[] } else { obj };
         let prm = Params { budget_ticks: ticks, deadline: lim.deadline, max_len: lim.max_len, obj, phase: Vec::new(), stop: lim.stop, max_restarts: restarts };
         let (r, eo) = self.eng.solve_under(&self.q, None, &prm, host, assum);
         self.st.calls += 1;
@@ -317,7 +603,7 @@ impl Core2 {
             let v = if t.up { self.glo[t.col] - t.a } else { t.a - self.gup[t.col] };
             if v > 0.0 {
                 self.lb += t.w * v;
-                self.mag += t.w * v;
+                self.mag += mag_of(&[t.w, v]);
                 t.a = if t.up { self.glo[t.col] } else { self.gup[t.col] };
             }
         }
@@ -383,54 +669,32 @@ impl Core2 {
     }
 
     /// 巡の終わり: core ごとに新しい列 s (違反の和、s ≥ 1) と行を足し、重みを付け直す。新しい項の番号の始めを返す
-    fn end_round(&mut self) -> usize {
+    fn end_round(&mut self, u: f64) -> usize {
         self.in_core.iter_mut().for_each(|b| *b = false);
         if self.round.is_empty() {
             return self.terms.len();
         }
+        self.pop_obj_row();
         let q = &mut self.q;
         // 根の境界 (打ち切り値に頼る。`dep` に入れてある) を問題の境界にして、列と行を後ろに足す (行・列の表は写さずに足す)
         (q.col_lo, q.col_up) = self.eng.root_bounds();
         let mut new_terms = Vec::new();
         for (mut row, rhs, w) in std::mem::take(&mut self.round) {
-            let (s, i) = (q.n, q.m);
+            let s = q.n;
             // s = Σσx − rhs の上限
             let hi: f64 = row.iter().map(|&(j, c)| if c > 0.0 { q.col_up[j] } else { -q.col_lo[j] }).sum::<f64>() - rhs;
-            q.col_lo.push(1.0);
-            q.col_up.push(hi.max(1.0));
-            q.cost.push(0.0);
-            q.is_int.push(true);
             row.push((s, -1.0));
-            row.sort_by_key(|e| e.0);
-            q.cols.push(Vec::new());
-            for &(j, c) in &row {
-                q.cols[j].push((i, c));
-            }
-            q.nnz += row.len();
-            q.rows.push(row);
-            q.row_lo.push(rhs);
-            q.row_up.push(rhs);
-            (q.n, q.m, q.nint) = (q.n + 1, q.m + 1, q.nint + 1);
+            push_row(q, row, rhs, 1.0, hi.max(1.0));
             new_terms.push(Term { col: s, up: true, a: 1.0, w });
         }
-        // 列の数・行で決まる覚え書きは捨てる
-        q.pre = None;
-        q.col_tags = None;
         let wmax = self.terms.iter().chain(&new_terms).map(|t| t.w).fold(0.0, f64::max);
         // 重みの引き算の残り (元の重みの丸めの程度) は 0 とみなして項を外す (違反は 0 以上なので下界は正しいまま。目的の行も弱くなるだけ)
         self.terms.retain(|t| t.w > 1e-12 * wmax.max(1.0));
         let first = self.terms.len();
         self.terms.extend(new_terms);
         self.in_core = vec![false; self.terms.len()];
-        self.st.rebuilds += 1;
-        self.row_at = (f64::NAN, f64::NAN);
-        if !self.eng.extend(&self.q) {
-            if !(super::lcgprimal::taint_guard() && self.eng.is_tainted()) {
-                self.close();
-            }
-        } else {
-            self.pull_bounds();
-        }
+        self.push_obj_row(u);
+        self.reload();
         first
     }
 
@@ -476,7 +740,15 @@ impl Core2 {
         if self.eng.is_tainted() {
             // 確かめられない葉を諦めた節に頼る探索役の核は使えない: 溜めを空にして、外した葉も探す範囲に戻す
             self.eng.reset_pool(&self.q, &[]);
-            self.row_at = (f64::NAN, f64::NAN);
+        }
+        let u = self.upper(host);
+        if u != self.row_u && self.round.is_empty() {
+            self.pop_obj_row();
+            self.push_obj_row(u);
+            self.reload();
+            if self.done {
+                return Step::Done;
+            }
         }
         let mut assum: Vec<(f64, Lit)> = (0..self.terms.len()).filter(|&i| !self.in_core[i] && self.terms[i].w >= self.tau && self.free(&self.terms[i])).map(|i| (self.terms[i].w, self.terms[i].lit())).collect();
         if assum.is_empty() {
@@ -500,17 +772,32 @@ impl Core2 {
         match r {
             Under::Unsat { core, .. } if core.is_empty() => self.close(),
             Under::Unsat { mut core, .. } => {
-                // 縮め: 順を逆にして解き直す。見つけるのに使った手間まで、小さくなる間
+                // 縮め: 見つけるのに使った手間まで。順を逆にして解き直し、小さくならなくなったら、半分・4 分の 1 … の塊を外して解き直す
+                let (n0, mut chunk) = (core.len(), 0usize);
+                let mut at = 0usize;
                 while core.len() > 1 && used() < 2.0 * cost {
-                    let rev: Vec<Lit> = core.iter().rev().copied().collect();
-                    match self.solve(host, obj, &rev, u64::MAX, (2.0 * cost - used()).min(lim.ticks - used()).max(0.0), lim) {
+                    let a: Vec<Lit> = if chunk == 0 { core.iter().rev().copied().collect() } else { core.iter().enumerate().filter(|(k, _)| *k < at || *k >= at + chunk).map(|e| *e.1).collect() };
+                    // 塊を外した試しは矛盾しないことが多いので、残りの手間を塊の数で割って使う
+                    let left = (2.0 * cost - used()).min(lim.ticks - used()).max(0.0);
+                    let t = if chunk == 0 { left } else { left * chunk as f64 / (core.len() - at) as f64 };
+                    match self.solve(host, obj, &a, u64::MAX, t, lim) {
                         Under::Unsat { core: c, .. } if c.is_empty() => {
                             self.close();
                             return Step::Done;
                         }
                         Under::Unsat { core: c, .. } if c.len() < core.len() => core = c,
-                        _ => break,
+                        _ if chunk == 0 => chunk = core.len().div_ceil(2),
+                        _ => at += chunk,
                     }
+                    if chunk > 0 && at >= core.len() {
+                        if chunk == 1 {
+                            break;
+                        }
+                        (at, chunk) = (0, chunk.div_ceil(2));
+                    }
+                }
+                if has('v') {
+                    eprintln!("MIP: CORE2: core {} -> {} (lb {:.6e}, terms {}, conflicts {}, found in {:.3e} ticks, minimized in {:.3e})", n0, core.len(), self.lb, assum.len(), self.st.conflicts, cost, used() - cost);
                 }
                 let ks = self.core_terms(&core);
                 match ks.len() {
@@ -531,7 +818,7 @@ impl Core2 {
                             self.terms[i].w -= w;
                         }
                         self.lb += w;
-                        self.mag += w * (n + 1) as f64;
+                        self.mag += mag_of(&[w]) * (n + 1) as f64;
                         self.st.cores += 1;
                         self.st.core_len += n as u64;
                         self.round.push((row, rhs, w));
@@ -575,7 +862,8 @@ impl Core2 {
     /// 巡を終え、新しい列の下限を上げる (試しの手間は、その巡の後の 1 回の伝播に見合う分 = 作り直しの手間まで)
     fn finish_round(&mut self, host: &mut dyn Host, obj: &[(usize, f64)], lim: &Limits, used: &dyn Fn() -> f64) {
         let k0 = crate::ticks::total();
-        let first = self.end_round();
+        let u = self.upper(host);
+        let first = self.end_round(u);
         let t = crate::ticks::total() - k0;
         for i in first..self.terms.len() {
             if self.done || used() >= lim.ticks {
@@ -1015,7 +1303,19 @@ mod tests {
                     continue;
                 }
                 let k = row.len() as f64;
-                if rnd(3) > 0 {
+                let g = rnd(8);
+                if g < 2 {
+                    // 「高々 1 つ」(g = 1 なら「ちょうど 1 つ」)、文字の向きは乱数
+                    let row: Vec<(usize, f64)> = row.iter().filter(|e| up[e.0] == 1.0).map(|e| (e.0, if rnd(3) == 0 { -1.0 } else { 1.0 })).collect();
+                    let b = 1.0 - row.iter().filter(|e| e.1 < 0.0).count() as f64;
+                    if !row.is_empty() {
+                        rows.push(row);
+                        rup.push(b);
+                        rlo.push(if g == 1 { b } else { f64::NEG_INFINITY });
+                    }
+                    continue;
+                }
+                if g > 3 {
                     rlo.push((1 + rnd(3)) as f64);
                     rup.push(f64::INFINITY);
                 } else {
@@ -1069,12 +1369,34 @@ mod tests {
             ran += 1;
             cores += r.st.cores;
             if r.done && r.exact {
-                assert_eq!(best, opt, "case {case}: {}", r.line());
+                // 解を見つけたか、解を見つける前に下界が最適値に届いた (項が全部固定された) か
+                assert!(best == opt || r.bound() >= opt - 1e-6, "case {case} best {best} opt {opt}: {}", r.line());
                 proved += 1;
             }
         }
         // 空回りの試験になっていないこと
         assert!(ran > 300 && cores > 100 && proved > 100, "ran {ran} cores {cores} proved {proved}");
+    }
+
+    /// 「ちょうど 1 つ」「高々 1 つ」の付け直しと、整数とみなす連続列
+    #[test]
+    fn shift_and_implied() {
+        let inf = f64::INFINITY;
+        // x0 + x1 + x2 = 1、費用 5, 7, 9 → 出発の下界 5。y0 + y1 ≤ 1、費用 −3, −4 → −4 (前は −7)
+        let mut q = MipProblem::from_rows(vec![0.0; 5], vec![1.0; 5], vec![5.0, 7.0, 9.0, -3.0, -4.0], 0.0, 1.0, vec![true; 5], vec![vec![(0, 1.0), (1, 1.0), (2, 1.0)], vec![(3, 2.0), (4, 2.0)]], vec![1.0, -inf], vec![1.0, 2.0]);
+        let mut o = expand(&q, &q.col_lo, &q.col_up);
+        assert_eq!(shift(&mut q, &mut o), (1, 1));
+        // 付け直しの後の費用 0, 2, 4 は「ちょうど 1 つ」の組なので、y = x1 + 2 x2 (重み 2) にまとまる
+        assert_eq!((o.base, o.c), (1.0, vec![0.0, 0.0, 0.0, 1.0, 0.0, 4.0, 2.0]));
+        // max Σ y (y ≤ x0 + x1、y ≤ 1 は連続) は整数とみなせる。行に連続列が 2 本あればみなせない
+        let p = MipProblem::from_rows(vec![0.0; 4], vec![1.0; 4], vec![0.0, 0.0, -1.0, -1.0], 0.0, 1.0, vec![true, true, false, false], vec![vec![(0, -1.0), (1, -1.0), (2, 1.0)], vec![(0, -1.0), (3, 1.0)]], vec![-inf; 2], vec![0.0; 2]);
+        assert_eq!(implied_ints(&p), vec![true; 4]);
+        let p = MipProblem::from_rows(vec![0.0; 4], vec![1.0; 4], vec![0.0, 0.0, -1.0, -1.0], 0.0, 1.0, vec![true, true, false, false], vec![vec![(0, -1.0), (2, 1.0), (3, 1.0)]], vec![-inf], vec![0.0]);
+        assert_eq!(implied_ints(&p), vec![true, true, false, false]);
+        // 連続列の鎖 y2 ≤ y3 + x0、y3 ≤ x1 はみなせる (正の係数の連続列が行に 1 本)。費用の向きが混じればみなせない
+        let ch = |c3: f64| MipProblem::from_rows(vec![0.0; 4], vec![1.0; 4], vec![0.0, 0.0, -1.0, c3], 0.0, 1.0, vec![true, true, false, false], vec![vec![(0, -1.0), (2, 1.0), (3, -1.0)], vec![(1, -1.0), (3, 1.0)]], vec![-inf; 2], vec![0.0; 2]);
+        assert_eq!(implied_ints(&ch(0.0)), vec![true; 4]);
+        assert_eq!(implied_ints(&ch(1.0)), vec![true, true, false, false]);
     }
 
     /// 効く側の行が 2 本ある列 (min-max) は展開しない。連続列の定義も展開する

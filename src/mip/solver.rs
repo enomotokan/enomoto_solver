@@ -31258,13 +31258,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if let Some(x) = h.sh.take_sol() {
                 let _ = self.try_incumbent(x);
             }
-            let b = h.sh.lb();
-            if b.is_finite() {
-                self.bisect_lb = self.bisect_lb.max(b);
-                if let Some(bd) = &self.board {
-                    bd.publish("core2", b);
-                }
-            }
+            self.core2_bound(h.sh.lb());
             self.core2.off = true;
         }
         if let Some(s) = &self.shared {
@@ -47467,14 +47461,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             b
         };
-        // 暫定解がないのに +∞ (打ち切り値にも頼らず閉じた) なら実行不能: 下の `root_dead` で閉じる
-        if b.is_finite() {
-            self.bisect_lb = self.bisect_lb.max(b);
-            if let Some(bd) = &self.board {
-                bd.publish("core2", b);
-            }
-        }
-        let closed = b >= self.prune_limit();
+        let closed = self.core2_bound(b);
         if closed {
             if self.params.verbose {
                 eprintln!("MIP: CORE2: closed ({:.2}s) bound {b:.10e} limit {:.10e} at {}", self.start.elapsed().as_secs_f64(), self.prune_limit(), at.unwrap_or("a node"));
@@ -47482,6 +47469,26 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 木の中では、次の「`bisect_lb` が打ち切り値に届いた」の判定が閉じる
             if at.is_some() {
                 self.dom.root_dead = true;
+            }
+        }
+        closed
+    }
+
+    /// core の役が示した下界 `b` を `bisect_lb` と口に入れる。打ち切り値に届いたら真。暫定解がないのに +∞ (打ち切り値にも頼らず閉じた) は
+    /// 実行不能なので、値は入れない (根では呼び手が `root_dead` で閉じる)
+    fn core2_bound(&mut self, b: f64) -> bool {
+        // 役の打ち切り値は、役が見つけた解の値から取る。木が受け取るときに解を磨くと暫定解の値が丸めの程度だけ動き、打ち切り値もその分ずれる。
+        // 刈り込みの上限の余裕 (相対 1e-9、[`prune_limit_of`]) までのずれは、打ち切り値に届いたとみなす
+        let l = self.prune_limit();
+        let closed = b >= l - 1e-9 * l.abs().max(1.0) && b > f64::NEG_INFINITY;
+        if self.params.verbose && b >= l - 1e-6 * l.abs().max(1.0) {
+            eprintln!("MIP: CORE2: bound {b:.13e} against the prune limit {l:.13e} (closed {closed})");
+        }
+        let b = if closed { b.max(l) } else { b };
+        if b.is_finite() {
+            self.bisect_lb = self.bisect_lb.max(b);
+            if let Some(bd) = &self.board {
+                bd.publish("core2", b);
             }
         }
         closed
