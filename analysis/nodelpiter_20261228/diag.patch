@@ -1,0 +1,81 @@
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index 6a418f823f..7eba6d8c34 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -6132,6 +6132,15 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
+             if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED").filter(|_| !params.submip && params.restarts == 0) {
+                 dump_mps(&prob, &f);
+             }
++            // 診断 (nodelpiter_20261228): サブ MIP の前処理の後の問題を番号つきで書き、打ち切り値を出す
++            if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_DUMP_SUB").filter(|_| params.submip) {
++                static CNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
++                let k = CNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                if k < 12 {
++                    dump_mps(&prob, &format!("{f}_{k}.mps"));
++                }
++                eprintln!("DUMPSUB {k} rows {} cols {} int {} cutoff {:.12e} offset {:.12e} node_limit {} restarts {}", prob.m, prob.n, prob.is_int.iter().filter(|b| **b).count(), params.cutoff, prob.offset, params.node_limit, params.restarts);
++            }
+             // `ENOMOTO_MIP_FEAS_FJ_EARLY`: 前処理の中の早めの FJ が解を見つけていれば、クリーク行の拡張・対称性・木を飛ばす
+             let early = FEAS_FJ_SOL.with(|s| s.borrow_mut().take()).filter(|x| x.len() == prob.n && prob.is_feasible(x, 1e-6));
+             let early_sol = early.is_some();
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index 5c03853ab4..d94f295df1 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -3365,6 +3365,14 @@ fn nodelp_bfrt_group_heavy() -> bool {
+     *V.get_or_init(|| env_str!("ENOMOTO_MIP_NODELP_BFRT_GROUP").is_none_or(|v| v == "h"))
+ }
+ 
++/// 診断 (nodelpiter_20261228) の数え
++static NLSUB: [std::sync::atomic::AtomicU64; 12] = [const { std::sync::atomic::AtomicU64::new(0) }; 12];
++
++/// 試し (nodelpiter_20261228): `ENOMOTO_MIP_NODELP_BG_SUB=1` で、重いノードの LP の `gz` をサブ MIP の中でも使う
++fn nodelp_bg_sub() -> bool {
++    env_str!("ENOMOTO_MIP_NODELP_BG_SUB").is_some_and(|v| v == "1")
++}
++
+ fn ho4_diag() -> bool {
+     env_str!("ENOMOTO_MIP_HO4_DIAG").is_some()
+ }
+@@ -3393,6 +3401,10 @@ pub(crate) fn diag_cutprop() -> bool {
+ pub(crate) static CUTPROP_DIAG: [std::sync::atomic::AtomicU64; 9] = [const { std::sync::atomic::AtomicU64::new(0) }; 9];
+ 
+ fn print_basis_nb_diag() {
++    let v: Vec<u64> = NLSUB.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
++    for (k, nm) in ["main light", "main heavy", "sub light", "sub heavy"].iter().enumerate() {
++        eprintln!("NLSUB {nm} n {} iters {} secs {:.3}", v[3 * k], v[3 * k + 1], v[3 * k + 2] as f64 * 1e-6);
++    }
+     use std::sync::atomic::Ordering::Relaxed;
+     if diag_cutprop() {
+         let d: Vec<u64> = CUTPROP_DIAG.iter().map(|a| a.load(Relaxed)).collect();
+@@ -25509,13 +25521,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 // `g` なら、このスレッドのノードの LP の平均の反復が `ENOMOTO_T_MIP_NODELP_HEAVY` (既定 100) 以上のときだけ
+                 // `ENOMOTO_MIP_NODELP_BFRT_GROUP=h` (既定): 重いと分かったら (段は既定の `g` と同じ) 印を立てる
+                 // (ノードの LP が `ENOMOTO_T_MIP_NODELP_BG_MIN` (既定 16) 回に満たないうちは決めない。0 回の平均は 1000 と読まれるため)
+-                if nodelp_bfrt_group_heavy() && !self.nbg_heavy && node.depth > 0 && !self.params.submip
++                if nodelp_bfrt_group_heavy() && !self.nbg_heavy && node.depth > 0 && (!self.params.submip || nodelp_bg_sub())
+                     && self.node_lps >= tunable!("ENOMOTO_T_MIP_NODELP_BG_MIN", crate::noconst::or(crate::noconst::Nc::BgMin, 1, 16u64), u64)
+                     && self.avg_node_iters() as f64 >= tunable!("ENOMOTO_T_MIP_NODELP_HEAVY", crate::noconst::or(crate::noconst::Nc::Heavy, 0.0, 100.0), f64)
+                 {
+                     self.nbg_heavy = true;
+                 }
+-                let mut nbg_h = self.nbg_heavy && node.depth > 0 && !self.params.submip;
++                let mut nbg_h = self.nbg_heavy && node.depth > 0 && (!self.params.submip || nodelp_bg_sub());
+                 // 診断 `ENOMOTO_MIP_DYNCOUNT` (候補 U): 平均の反復の帯・重いの印・BG_MIN の窓 (数えるだけ)
+                 if node.depth > 0 && !self.params.submip && super::dyncount::on() {
+                     let a = self.avg_node_iters();
+@@ -25621,6 +25633,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 }
+                 drop(_nl_h2);
+                 drop(_nl_pert);
++                // 診断 (nodelpiter_20261228): 木のノードの LP を、サブ MIP の外・中 × 平均の反復が 100 未満・以上で数える
++                if crate::simplex::slope_intercept_dual::nodelp_diag() {
++                    let k = 2 * self.params.submip as usize + (self.node_lps >= 1 && self.avg_node_iters() >= 100) as usize;
++                    let o = std::sync::atomic::Ordering::Relaxed;
++                    NLSUB[3 * k].fetch_add(1, o);
++                    NLSUB[3 * k + 1].fetch_add(self.lp.total_iterations() - it0, o);
++                    NLSUB[3 * k + 2].fetch_add((t_lp.elapsed().as_secs_f64() * 1e6) as u64, o);
++                }
+                 if crate::simplex::slope_intercept_dual::nodelp_diag() && !self.params.submip {
+                     let rec = crate::simplex::slope_intercept_dual::NODELP_REC.with(|c| c.get());
+                     let k = if resolves > 0 { 3 } else if self.nodelp_sib && self.tp_kind == 0 { 4 } else { self.tp_kind.min(2) };
