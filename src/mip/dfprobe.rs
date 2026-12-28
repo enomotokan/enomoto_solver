@@ -16,7 +16,9 @@
 //!   (古い情報から 2 対を同時に当てない。双対の縮小どうしを重ねて最適な解を全部消さないため)。
 //! - 前処理の中、最初の PRELCG の回の後 (`src/mip/mod.rs` の `presolve_mip_depth`)。足したら前処理をかけ直し、2 列の等式の置き換えで
 //!   同値の列を消す。かけ直しの中では回さない。サブ MIP では使わない。再スタートの後の前処理でも回る (その時点の問題で正しい対だけを足す)。
-//! - 手間の上限: 行の要素・列の要素を見た回数の合計が `ENOMOTO_T_MIP_DFPROBE_WORK` (既定 200) × (非零の数 + 列) を
+//! - 続けるか (既定): 窓ごとに成果 ÷ 手間を前処理のほかの仕事と比べ、伸びている間だけ倍の窓で続ける ([`Windows`])。
+//!   試す順は、当たりの出た列の種類から ([`Order`])。この求解の前の呼び出しで 0 対なら回さない。手間は `ticks` の `PROP` に足す。
+//! - 札に `f` を付けると、前の固定の上限: 行の要素・列の要素を見た回数の合計が `ENOMOTO_T_MIP_DFPROBE_WORK` (既定 200) × (非零の数 + 列) を
 //!   `ENOMOTO_T_MIP_DFPROBE_WORKMIN` (既定 2e7)・`ENOMOTO_T_MIP_DFPROBE_WORKMAX` (既定 3e8) の間に収めた値を越えたら、probing の途中でも止める。上限の
 //!   `ENOMOTO_T_MIP_DFPROBE_BARREN` (既定 0.1) の割合を使って 1 対もなければやめる。前処理の期限 ([`super::presolve_stop`]) でも止める。
 //! - 行の活動は差分で直す ([`Dom::set`])。見送りの目安にだけ使い、行を締める・冗長と見る判断はその場で数え直す。
@@ -31,8 +33,15 @@ pub(crate) fn on() -> bool {
 }
 
 thread_local! {
+    /// この求解の前の呼び出しで足した対の数 ([`run`]、求解の始めに [`reset`] で消す)
+    static LAST_ADDED: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
     /// 同値の行を足した後の前処理のかけ直しの中か (かけ直しの中では回さない)
     static IN_REDO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// 求解の始め (`solve_problem_inner` の前処理の前) に、前の呼び出しの記録を消す
+pub(crate) fn reset() {
+    LAST_ADDED.with(|c| c.set(None));
 }
 
 /// 前処理のかけ直しの中か
@@ -382,6 +391,13 @@ fn is_bin(p: &MipProblem, j: usize) -> bool {
 /// 捨てた含意の列は次の周回で調べ直す (`ENOMOTO_T_MIP_DFPROBE_PASSES`、既定 100 周まで)。
 pub(crate) fn run(p: &mut MipProblem, verbose: bool) -> usize {
     use crate::fixhash::HashMap;
+    // この求解の前の呼び出し (前処理の中の後の段・再スタートの後の前処理) で 1 対もなければ回さない (伸びている間だけ続ける)
+    if LAST_ADDED.with(|c| c.get()) == Some(0) {
+        if verbose {
+            eprintln!("MIP: DFPROBE: skipped (no pairs in the previous call)");
+        }
+        return 0;
+    }
     let t0 = std::time::Instant::now();
     let check = env_str!("ENOMOTO_MIP_DFPROBE_CHECK").is_some();
     // 手間の上限: 規模に比例 (`ENOMOTO_T_MIP_DFPROBE_WORK` × (非零 + 列)) を下限 `..._WORKMIN` と上限 `..._WORKMAX` の間に収める。
@@ -391,10 +407,16 @@ pub(crate) fn run(p: &mut MipProblem, verbose: bool) -> usize {
         .min(tunable!("ENOMOTO_T_MIP_DFPROBE_WORKMAX", 3e8, f64))) as u64;
     let barren = (tunable!("ENOMOTO_T_MIP_DFPROBE_BARREN", 0.1, f64) * budget as f64) as u64;
     let max_pass = tunable!("ENOMOTO_T_MIP_DFPROBE_PASSES", 100usize, usize);
+    // 既定 (札に `f` がない): 窓ごとに成果 ÷ 手間を見て続けるか決める ([`Windows`])。`f` は上の固定の上限 (前の形)
+    let fixed = env_str!("ENOMOTO_MIP_DFPROBE").is_some_and(|v| v.contains('f'));
+    let mut win = Windows::new(p, fixed, budget);
     let mut work = 0u64;
+    let mut ticked = 0u64;
     let mut d = Dom::new(p);
     work += p.nnz as u64;
     let bins: Vec<usize> = (0..p.n).filter(|&j| is_bin(p, j)).collect();
+    // 試す順: 列の種類 (列の長さ, 費用の符号) ごとに、当たり (同値を見つけた probing) の割合の高い種類から
+    let mut order = Order::new(p, &bins);
     let mut red: Vec<(bool, bool)> = (0..p.m).map(|i| redundant(p, i, &d)).collect();
     let mut lk: Vec<(u32, u32)> = (0..p.n).map(|j| locks_of(p, &d, j, &red)).collect();
     let mut done = vec![false; p.n];
@@ -408,23 +430,31 @@ pub(crate) fn run(p: &mut MipProblem, verbose: bool) -> usize {
     'outer: while passes < max_pass {
         passes += 1;
         let mut any = false;
-        for &x in &bins {
+        order.start_pass();
+        while let Some((x, cls)) = order.next(&mut work) {
             if done[x] {
                 continue;
             }
-            if work > budget || (added == 0 && work > barren) || (probed % 32 == 0 && super::presolve_stop()) {
-                stopped = true;
-                break 'outer;
-            }
             if !(imp.contains_key(&(x, 0)) && imp.contains_key(&(x, 1))) {
-                probed += 1;
-                let r0 = probe(p, &mut d, &mut sc, &span, &red, &lk, x, 0.0, &mut work, budget);
-                let r1 = probe(p, &mut d, &mut sc, &span, &red, &lk, x, 1.0, &mut work, budget);
-                // 途中でやめた probing の結果は使わない
-                if work > budget {
-                    stopped = true;
-                    break 'outer;
-                }
+                // 窓の終わりなら続けるかを決める。probing が窓の終わりで途中でやめたら、続けるときは同じ列を試し直す
+                let (r0, r1) = loop {
+                    crate::ticks::add(crate::ticks::PROP, work - ticked);
+                    ticked = work;
+                    if (fixed && added == 0 && work > barren) || (probed % 32 == 0 && super::presolve_stop()) || !win.go_on(work) {
+                        stopped = true;
+                        break 'outer;
+                    }
+                    let lim = win.limit();
+                    probed += 1;
+                    let r0 = probe(p, &mut d, &mut sc, &span, &red, &lk, x, 0.0, &mut work, lim);
+                    let r1 = probe(p, &mut d, &mut sc, &span, &red, &lk, x, 1.0, &mut work, lim);
+                    if work <= lim {
+                        break (r0, r1);
+                    }
+                    // 途中でやめた probing の結果は使わない
+                    probed -= 1;
+                };
+                order.probed(cls);
                 let (Some(a0), Some(a1)) = (r0, r1) else { continue };
                 for (v, (a, mv)) in [(0u8, a0), (1u8, a1)] {
                     for &(y, _) in &a {
@@ -468,6 +498,8 @@ pub(crate) fn run(p: &mut MipProblem, verbose: bool) -> usize {
             sc.inq.push(false);
             span.push(2.0);
             added += 1;
+            win.gain += 1;
+            order.hit(cls);
             any = true;
             // 残す側は番号の小さい方、もう一方は以後調べない
             done[b] = true;
@@ -488,15 +520,178 @@ pub(crate) fn run(p: &mut MipProblem, verbose: bool) -> usize {
     }
     if verbose {
         eprintln!(
-            "MIP: DFPROBE: probed {probed} times ({} binaries, {passes} passes), added {added} equivalence rows{} (work {:.3e} of {:.3e}, {:.2}s)",
+            "MIP: DFPROBE: probed {probed} times ({} binaries, {passes} passes), added {added} equivalence rows{} (work {:.3e} of {:.3e}, {:.2}s); {}",
             bins.len(),
             if stopped { ", stopped by the work limit" } else { "" },
             work as f64,
-            budget as f64,
-            t0.elapsed().as_secs_f64()
+            win.limit() as f64,
+            t0.elapsed().as_secs_f64(),
+            win.describe(),
         );
     }
+    crate::ticks::add(crate::ticks::PROP, work - ticked);
+    LAST_ADDED.with(|c| c.set(Some(added)));
     added
+}
+
+/// 続けるかの判断 (既定)。前処理のほかの段と同じ物差しに乗せる: 成果は 1 対で消える列を 1/2 (境界を締めた列 1 本と同じ、
+/// [`super::prelcg::other_eff`])、手間は見た要素の数 × 伝播の手間の重み (`ticks` の `PROP`、この手間は `ticks` にも足す)。
+/// - 最初の窓の長さは、それまでの前処理のほかの仕事の手間の 1/2 (PRELCG の `B` の最初の取り分と同じ)。下限は 10 × (非零 + 列)。
+/// - 窓を使い切ったら、その窓の成果 ÷ 手間が前処理のほかの仕事の成果 ÷ 手間 (分からなければ 0) 以上で、窓の中に 1 対でもあれば、
+///   倍の長さの窓で続ける。でなければやめる (伸びている間だけ続ける)。
+struct Windows {
+    fixed: bool,
+    budget: u64,
+    /// 手間 1 つの ticks
+    wt: f64,
+    /// 前処理のほかの仕事の (成果, ticks)
+    other: Option<(f64, f64)>,
+    start: u64,
+    len: u64,
+    /// この窓で足した対の数
+    gain: usize,
+    windows: usize,
+    /// 最後に閉じた窓の (対, 手間)
+    last: Option<(usize, u64)>,
+}
+
+impl Windows {
+    fn new(p: &MipProblem, fixed: bool, budget: u64) -> Self {
+        let wt = crate::ticks::weights()[crate::ticks::PROP];
+        let other = super::prelcg::other_eff(p);
+        let floor = 10.0 * (p.nnz + p.n) as f64;
+        let len = if fixed { budget } else { (0.5 * other.map_or(0.0, |o| o.1) / wt).max(floor) as u64 };
+        Windows { fixed, budget, wt, other, start: 0, len, gain: 0, windows: 1, last: None }
+    }
+    /// 前処理のほかの仕事の成果 ÷ ticks
+    fn e_ref(&self) -> f64 {
+        self.other.filter(|o| o.1 > 0.0).map_or(0.0, |o| o.0 / o.1)
+    }
+    /// 今の窓の終わり (この手間を越えたら probing を途中でやめる)
+    fn limit(&self) -> u64 {
+        if self.fixed { self.budget } else { self.start.saturating_add(self.len) }
+    }
+    /// 続けるか。窓を使い切っていれば、続けるときは次の窓を開ける
+    fn go_on(&mut self, work: u64) -> bool {
+        if work < self.limit() {
+            return true;
+        }
+        if self.fixed {
+            return false;
+        }
+        let used = work - self.start;
+        self.last = Some((self.gain, used));
+        let eff = 0.5 * self.gain as f64 / (used as f64 * self.wt).max(1.0);
+        if self.gain == 0 || eff < self.e_ref() {
+            return false;
+        }
+        self.start = work;
+        self.len = self.len.saturating_mul(2);
+        self.gain = 0;
+        self.windows += 1;
+        true
+    }
+    fn describe(&self) -> String {
+        if self.fixed {
+            return "fixed limit".to_string();
+        }
+        let (g, u) = self.last.unwrap_or((self.gain, 0));
+        format!(
+            "windows {}, last closed window {} pairs in {:.3e} ticks, other presolve {} ({:.3e} per tick)",
+            self.windows,
+            g,
+            u as f64 * self.wt,
+            self.other.map_or("unknown".to_string(), |o| format!("gain {:.1} in {:.3e} ticks", o.0, o.1)),
+            self.e_ref()
+        )
+    }
+}
+
+/// 試す順 (既定): 0-1 列を種類 (列の長さ, 費用の符号) に分け、当たり (その列の probing で同値を見つけた) の割合
+/// (当たり + 1/2) / (probing + 1) の高い種類の列から試す (同じなら番号の小さい種類、種類の中は列の番号の順)。
+/// 当たりの出ない種類は試すほど後ろに回る。周回ごとに全部の列を 1 度ずつ出す
+struct Order {
+    classes: Vec<Vec<usize>>,
+    /// 種類ごとの (probing, 当たり)
+    stat: Vec<(u64, u64)>,
+    pos: Vec<usize>,
+    heap: std::collections::BinaryHeap<Score>,
+}
+
+#[derive(PartialEq, Eq)]
+struct Score {
+    hits: u64,
+    probes: u64,
+    cls: usize,
+}
+
+impl Ord for Score {
+    fn cmp(&self, o: &Self) -> std::cmp::Ordering {
+        // (2 当たり + 1) / (probing + 1) を掛け算で比べる。同じなら番号の小さい種類を先に
+        let a = (2 * self.hits + 1) as u128 * (o.probes + 1) as u128;
+        let b = (2 * o.hits + 1) as u128 * (self.probes + 1) as u128;
+        a.cmp(&b).then(o.cls.cmp(&self.cls))
+    }
+}
+impl PartialOrd for Score {
+    fn partial_cmp(&self, o: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(o))
+    }
+}
+
+impl Order {
+    fn new(p: &MipProblem, bins: &[usize]) -> Self {
+        let mut idx: crate::fixhash::HashMap<(usize, i8), usize> = crate::fixhash::HashMap::default();
+        let mut classes: Vec<Vec<usize>> = Vec::new();
+        for &j in bins {
+            let c = p.cost[j];
+            let key = (p.cols[j].len(), if c > 0.0 { 1 } else if c < 0.0 { -1 } else { 0 });
+            let k = *idx.entry(key).or_insert_with(|| {
+                classes.push(Vec::new());
+                classes.len() - 1
+            });
+            classes[k].push(j);
+        }
+        let n = classes.len();
+        Order { classes, stat: vec![(0, 0); n], pos: vec![0; n], heap: std::collections::BinaryHeap::new() }
+    }
+    fn start_pass(&mut self) {
+        self.pos.iter_mut().for_each(|p| *p = 0);
+        self.heap = (0..self.classes.len()).map(|c| Score { hits: self.stat[c].1, probes: self.stat[c].0, cls: c }).collect();
+    }
+    /// 次の列と種類
+    fn next(&mut self, work: &mut u64) -> Option<(usize, usize)> {
+        // 値の古い札 (後で種類の値が変わった) は捨てる。種類ごとに今の値の札がちょうど 1 枚ある
+        let c = loop {
+            let top = self.heap.pop()?;
+            *work += 1 + self.heap.len().max(1).ilog2() as u64;
+            let c = top.cls;
+            if (top.probes, top.hits) == self.stat[c] && self.pos[c] < self.classes[c].len() {
+                break c;
+            }
+        };
+        let x = self.classes[c][self.pos[c]];
+        self.pos[c] += 1;
+        if self.pos[c] < self.classes[c].len() {
+            self.heap.push(Score { hits: self.stat[c].1, probes: self.stat[c].0, cls: c });
+        }
+        Some((x, c))
+    }
+    /// 種類 c の列を probing した (次に出すときの順に効かせるため、山の中の種類の値を直す)
+    fn probed(&mut self, c: usize) {
+        self.stat[c].0 += 1;
+        self.refresh(c);
+    }
+    fn hit(&mut self, c: usize) {
+        self.stat[c].1 += 1;
+        self.refresh(c);
+    }
+    fn refresh(&mut self, c: usize) {
+        // 今の値の札を足す (前の札は next で捨てる)
+        if self.pos[c] < self.classes[c].len() {
+            self.heap.push(Score { hits: self.stat[c].1, probes: self.stat[c].0, cls: c });
+        }
+    }
 }
 
 /// 診断 `ENOMOTO_MIP_DFPROBE_CHECK`: 0-1 列が 20 本以下で連続列のない問題なら、全列挙で最適値を比べる
