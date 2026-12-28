@@ -54,4 +54,4 @@ while H and clock() < T and time.perf_counter() - w0 < 4 * T:
         S[s, j] += max(r[0] - v, 0) / (fr[j] if s == 0 else 1 - fr[j]); N[s, j] += 1
         if r[0] < cut: heapq.heappush(H, (max(r[0], v), c, l, u, r[1], None))
 bd = min(H[0][0] if H else np.inf, best, opt)
-print(json.dumps(dict(problem=Path(f).name.split(".mps")[0], how=how, lp=lp, opt=opt, bound=bd, closed=(bd - lp) / (opt - lp) if opt > lp else None, done=not H or H[0][0] >= cut, nodes=n, secs=clock(), wall=time.perf_counter() - w0, cuts=0 if how == "full" else M.ncut, trace=tr)))
+print(json.dumps(dict(problem=Path(f).name.split(".mps")[0], how=how, lp=lp, opt=opt, bound=bd, closed=(bd - lp) / (opt - lp) if opt > lp else None, done=bool(not H or H[0][0] >= cut), nodes=n, secs=clock(), wall=time.perf_counter() - w0, cuts=0 if how == "full" else M.ncut, trace=tr), default=float))
