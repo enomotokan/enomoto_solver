@@ -6,7 +6,7 @@ G = defaultdict(dict)
 for r in R: G[(r["set"], r["p"])][(r["arm"], r["th"], r["solver"])] = r
 low = lambda s: {"Optimal": "optimal", "Infeasible": "infeasible", "Unbounded": "unbounded", "Time limit reached": "time_limit", "Primal infeasible or unbounded": "infeasible_or_unbounded"}.get(s, s)
 rel = lambda a, b: abs(a - b) / max(1, abs(a), abs(b))
-arms = sorted({k for g in G.values() for k in g if k[0] != "highs"}, key=lambda k: (k[1], k[2], ["r037", "r037g", "tip"].index(k[0])))
+arms = sorted({k for g in G.values() for k in g if k[0] != "highs"}, key=lambda k: (k[1], k[2], ["r037", "r037g", "r037h", "tip"].index(k[0])))
 print(f"行 {len(R)} 問題 {len(G)}")
 print("\n== 状態の数")
 for s in dict.fromkeys(k[0] for k in G):

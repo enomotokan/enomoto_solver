@@ -815,7 +815,8 @@ impl<'a> LocalMip<'a> {
     fn run_to_net(&mut self, t_end: Instant, tk_end: Option<f64>, net: Option<Instant>, stop: Option<&std::sync::atomic::AtomicBool>, on_sol: &dyn Fn(&[f64])) {
         let _tk = crate::mip::tkscan::span("localmip");
         let lp_full = self.lp_full;
-        let past_end = || match tk_end { Some(e) => crate::ticks::total() >= e || net.is_some_and(|t| super::fj::hold_now() >= t), None => super::fj::hold_now() >= t_end };
+        let held0 = super::fj::held_base();
+        let past_end = || match tk_end { Some(e) => crate::ticks::total() >= e || net.is_some_and(|t| super::fj::hold_now(held0) >= t), None => super::fj::hold_now(held0) >= t_end };
         if self.done {
             return;
         }
@@ -1031,7 +1032,8 @@ impl<'a> LocalMip<'a> {
                             let left = (e - crate::ticks::total()).max(0.0);
                             (Instant::now() + std::time::Duration::from_secs_f64((10.0 * left * 1e-9).clamp(1.0, 1e6)), Some(crate::ticks::budget_guard(left)))
                         }
-                        None => (t_end, None),
+                        // 探索の終わりと同じく、休んだ分だけ後ろにずらす
+                        None => (t_end + super::fj::held_since(held0), None),
                     };
                     if c.polish(p, &s.lo, &s.up, &mut s.x, z, best_obj, lp_end) {
                         // `LSBOOST` の `r`: 点を手の外で変えたので、ここをチェックポイントにする (違反は最良と同じ 0)
