@@ -1,0 +1,16 @@
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index d907017ce..d4d0896dd 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -7722,7 +7722,11 @@ pub(super) fn solve_exact_isolated(p: &MipProblem, params: MipParams, use_presol
+     let d0 = super::heuristics::SUBMIP_DEPTH.with(|d| d.get());
+     super::heuristics::SUBMIP_DEPTH.with(|d| d.set(d0 + 1));
+     let e0 = NODEPRE_EXACT.with(|c| c.replace(Some(d0 + 1)));
++    // プロービングの使い回しの控えは行の違いを見ない。列の境界が同じで行だけ違うブロックを続けて解くと、前のブロックの含意で最適解を落とす
++    // (neos-911970 で下界が最適値を越えた。analysis/rootsubmip_20261227/dwbound_wrong)。外して解き、呼び手の控えに戻す
++    let prb = super::prelcg::prb_last_swap(None);
+     let r = crate::cancel::with_halt(None, || crate::log::suspend(|| super::solve_problem(p, params, use_presolve)));
++    super::prelcg::prb_last_swap(prb);
+     NODEPRE_EXACT.with(|c| c.set(e0));
+     super::heuristics::SUBMIP_DEPTH.with(|d| d.set(d0));
+     DEBUG_SOL.with(|d| *d.borrow_mut() = dbg);
