@@ -934,9 +934,13 @@ pub fn run_extended(
         // (再スタートの前処理では回さない、[`set_fmelim_allowed`]) の、費用 0 の連続列を
         // Fourier-Motzkin 消去で消す (HiGHS 1.16.0 の前処理の規則、[`fmelim`])。消した列は `[0, 0]` に固定し、後処理はスラック列と同じ形
         // `ENOMOTO_MIP_FMELIM=all` なら以前の形 (どの前処理の呼び出しでも回す。段 1 の計測の形)
+        // 試作 (analysis/renswhy_20261228 の 9 節): 値に `r` があれば、1 回り目だけでなく毎回り回す (ほかの段の消去の後で、費用 0 の連続列が
+        // 候補になる回りがある。map のサブ MIP では 1 回り目の候補は 15 列だけ)。値に `a` があれば、`all` と同じくどの前処理の呼び出しでも回す
         let fm_env = env_str!("ENOMOTO_MIP_FMELIM");
-        let fm_ok = fm_env.as_deref() == Some("all") || (fm_env.is_some() && FMELIM_ALLOWED.with(|c| c.get()));
-        if round_idx == 0 && int_mask().is_some() && fm_ok && !dbg_skip("fmelim") {
+        let fm_every_round = fm_env.as_deref().is_some_and(|v| v != "all" && v.contains('r'));
+        let fm_any_call = fm_env.as_deref().is_some_and(|v| v == "all" || v.contains('a'));
+        let fm_ok = fm_any_call || (fm_env.is_some() && FMELIM_ALLOWED.with(|c| c.get()));
+        if (round_idx == 0 || fm_every_round) && int_mask().is_some() && fm_ok && !dbg_skip("fmelim") {
             let mut in_eq = vec![false; n];
             for i in 0..a.nrows() {
                 for (j, v) in crate::sparse::csr_row_iter(&a, i) {

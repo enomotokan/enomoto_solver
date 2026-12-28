@@ -1,4 +1,4 @@
-"""bienst2 の根のカットを並び・種ごとに比べる: python3 run.py 一覧.json。一覧は [[問題, スレッド, 種, 並び(0=元), 上限秒, 腕の名, {環境変数}], ...]。
+"""bienst2 の根のカットを並び・種ごとに比べる: python3 run.py 一覧.json。一覧は [[問題, スレッド, 種, 並び(0=元、"3r"・"3c" は種 3 で行だけ・列だけ), 上限秒, 腕の名, {環境変数}], ...]。
 直列で一覧の順に回し、res.jsonl に足す (続きから)。ログの全体は /home/user/losers_full/bienst2/ に残す。版は /home/user/es_cut (VERSION)。
 計測中の印 <git dir>/measuring を置く。LIMIT 秒 (既定 6000) を過ぎたら次を始めない。"""
 import atexit, json, os, subprocess, sys, time
@@ -18,7 +18,7 @@ for p, th, seed, k, tl, arm, env1 in json.load(open(sys.argv[1])):
     s = Path(rb.fetch(p, ROOT / ".miplib_cache"))
     if k:
         q = PERM / f"{p}__q{k}.mps"
-        if not q.exists(): subprocess.run([sys.executable, "-I", str(ROOT / "analysis/frac_20261226/permute_mps.py"), str(s), str(q), str(k)], check=True)
+        if not q.exists(): subprocess.run([sys.executable, "-I", str(ROOT / "analysis/frac_20261226/permute_mps.py"), str(s), str(q), str(k).rstrip("rc"), *([str(k)[-1]] if str(k)[-1] in "rc" else [])], check=True)
         s = q
     e = {a: b for a, b in os.environ.items() if not a.startswith("ENOMOTO_")}
     e.update(OPENBLAS_NUM_THREADS="1", PYTHONPATH=str(W / "python"), ENOMOTO_MIP_THREADS=str(th), ENOMOTO_MIP_LOG="1", ENOMOTO_T_MIP_SEED=str(seed)); e.update(env1)
