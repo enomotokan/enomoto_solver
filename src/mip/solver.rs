@@ -13472,7 +13472,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let lb = self.global_lower_bound();
         let lim = self.prune_limit();
         let open = !(lb >= lim - 1e-9 * lim.abs().max(1.0));
-        let moving = !self.root_lp_done || self.nodes > 0;
+        // `l` (x2): 根の LP が最初の上限で解けていないときは延ばさない (木が進んでいるときだけ延ばす)
+        let moving = if renswhy('l') { self.nodes > 0 } else { !self.root_lp_done || self.nodes > 0 };
         super::heuristics::RW_EXT.with(|c| c.set((t0, end, false, bd, bs)));
         if !(open && moving) {
             if self.params.verbose {
