@@ -24,10 +24,10 @@ index 1fdffbe5a8..2428535085 100644
  license = "MIT"
  authors = ["Kan Enomoto"]
 diff --git a/docs/improvement_history.md b/docs/improvement_history.md
-index bd986736a5..2c1452a30e 100644
+index bd986736a5..1c1ec35ce6 100644
 --- a/docs/improvement_history.md
 +++ b/docs/improvement_history.md
-@@ -14445,3 +14445,23 @@ analysis/wrongans_20261224/README.md (直し 3・4、8be29760b)、analysis/inter
+@@ -14445,3 +14445,25 @@ analysis/wrongans_20261224/README.md (直し 3・4、8be29760b)、analysis/inter
    - 1 スレッドでも、台の混みで答えが変わりうる問題が残る (種 1505)。
    - 上限が 1e12 のような広い列の小さい項を、右辺を緩めずに落とす所が残り、正しい整数点を切るカットができうる。
    - noswot は 1 スレッドで 20.6 → 27.8 秒と遅くなった (P58 1 スレッド全体の (秒+10) の比は 1.0085、95% 0.996〜1.021。4 スレッドは 0.9945、95% 0.969〜1.021)。
@@ -50,7 +50,32 @@ index bd986736a5..2c1452a30e 100644
 +  下界が真の値を越えて最適解を含む子を刈ることがあった (`src/simplex/slope_intercept_dual.rs` の `lb_tiny`)。`ENOMOTO_T_LB_TINY_CAP=0` で前の形。
 +- 直し 10: 整数列の係数の比 1/1e9 を整数 0 とみなして行を等式にし、最適解を切ることがあった (4 行 4 列の例で、正しい -1 に対し 1 を「最適」と返す。1・4 スレッドとも。
 +  `src/mip/mod.rs` の `dual_row_equalities`)。`ENOMOTO_T_DUALEQ_INTROW=0` で前の形。整数だけの行の右辺が 1 ulp 小さいだけで、1 小さい整数に切り下げることもなくす (`ENOMOTO_T_NORMROW_ULP=0` で前の形)。
++- 直し 11: 相対ギャップを指定し、問題が成分に分かれるとき、成分ごとの差の合計が許容に収まるまでの解き直しが、差が縮まずに終わらないことがあった。縮まなければ止める (`src/mip/compsplit.rs`)。
++- 直し 12: 係数が 5 万以上の 2 行の小さな整数の問題で、解があるのに「実行不能」と返すことがあった。前処理が整数の変数の範囲を、整数のすぐ隣の端数のまま使っていた。その整数に寄せる (`src/presolve/propagate.rs`)。
 +- 残る点: 係数・上下限の幅が極端に広い小さな問題では、0.3.8 と同じ誤答が残る (上の記録に種の一覧)。1 スレッドで、答えを出せずに「結論なし」で終わる問題も 0.3.8 と同じく残る。
+diff --git a/src/mip/compsplit.rs b/src/mip/compsplit.rs
+index 24858b021b..a0d516f5ec 100644
+--- a/src/mip/compsplit.rs
++++ b/src/mip/compsplit.rs
+@@ -672,6 +672,7 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult>
+             let Some(c) = order.iter().copied().filter(|&c| !done[c] && gap(c) > 0.0).max_by(|&a, &b| gap(a).total_cmp(&gap(b))) else { break };
+             let allow = ((tol - (total - gap(c))) / mult(c)).max(1e-9);
+             done[c] = allow <= 1e-9;
++            let before = gap(c);
+             let left = wall_left(t0);
+             user_log!("Component {c}: the gaps of the components add up to {total:e} (allowed {tol:e}); solving again with the absolute gap {allow:e}");
+             let old = res[c].take().expect("checked above");
+@@ -685,6 +686,10 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult>
+             } else {
+                 old
+             });
++            // 解き直しても差が半分にもならない成分は、LP の許容の差が残っている (許容を狭めても縮まない)。繰り返すと終わらない
++            // (fuzz_switch の種 76554・91822・96752: 差 7e-7 のまま回り続けた。analysis/widecoef_20261224 の 75 節)
++            let after = res[c].as_ref().map_or(0.0, |r| mult(c) * (r.objective.unwrap_or(0.0) - r.best_bound).max(0.0));
++            done[c] |= after > 0.5 * before;
+         }
+     }
+     // 写しに代表の解を写す。写した解が写した先で実行可能でなければ、その成分を残りの時間で解く
 diff --git a/src/mip/cuts.rs b/src/mip/cuts.rs
 index 7ee73506c7..3cc4aafc57 100644
 --- a/src/mip/cuts.rs
@@ -1069,11 +1094,42 @@ index 1062a8728b..31483616ae 100644
                      if self.dbg_on {
                          let (fx, ox, oxr) = (self.p.is_feasible(&x, FEASTOL), self.p.objective(&x), self.p.objective(&xr));
                          let viol: Vec<(usize, f64, f64, f64)> = (0..self.p.m)
+diff --git a/src/presolve/propagate.rs b/src/presolve/propagate.rs
+index 5596453df9..d4599bebb5 100644
+--- a/src/presolve/propagate.rs
++++ b/src/presolve/propagate.rs
+@@ -311,6 +311,14 @@ fn int_inward(mask: Option<&Vec<bool>>, k: usize, c: f64, upper: bool, b: f64, a
+     }
+     let out = if upper { c.ceil() } else { c.floor() };
+     let d = (out - c).abs();
++    // 内側の整数がすぐ隣 (1e-6 以内) なら、整数列なのでその整数にする。端数のまま残すと、強制行がその端数 (-9e-10) に固定し、係数 1e5 の行を
++    // 9e-5 破って実行不能と結論していた (scripts/mip_fuzz_wideint.py の種 1542)。丸めほどの差 (相対 1e-12) は動かさない
++    // (`ENOMOTO_T_PRESOLVE_INT_SNAP=0` で従来)
++    let near = c.round();
++    let e = if upper { c - near } else { near - c };
++    if e > 1e-12 * (1.0 + c.abs()) && e <= 1e-6 && tunable!("ENOMOTO_T_PRESOLVE_INT_SNAP", 1usize, usize) != 0 {
++        return near;
++    }
+     // 外側の整数まで 1e-6 を越えるなら、後の丸めが内側にする
+     if d == 0.0 || d > 1e-6 || d * ak.abs() <= 1e-6 || tunable!("ENOMOTO_T_PRESOLVE_INT_INWARD", 1usize, usize) == 0 {
+         return c;
+@@ -809,6 +817,11 @@ mod tests {
+         // 連続列・ふつうの端数はそのまま
+         assert_eq!(f(1, 0.999999358, true, 9999993.58, 1e7), 0.999999358);
+         assert_eq!(f(0, 0.5, true, 5e6, 1e7), 0.5);
++        // 内側の整数のすぐ隣 (1e-6 以内) はその整数。丸めほどの差と、連続列は動かさない
++        assert_eq!(f(0, -9e-10, false, 0.0, -1.0), 0.0);
++        assert_eq!(f(0, 3.0 + 1.1e-7, true, 3.0, 1.0), 3.0);
++        assert_eq!(f(0, 3.0 + 4e-16, true, 3.0, 1.0), 3.0 + 4e-16);
++        assert_eq!(f(1, -9e-10, false, 0.0, -1.0), -9e-10);
+     }
+ 
+     /// 最小活動度が右辺に一致する強制行で、全変数が下限に固定され行が削除されることを確認。
 diff --git a/src/simplex/lpcheck.rs b/src/simplex/lpcheck.rs
-index f02cb49b8f..14225f0197 100644
+index f02cb49b8f..b1c398516c 100644
 --- a/src/simplex/lpcheck.rs
 +++ b/src/simplex/lpcheck.rs
-@@ -490,6 +490,70 @@ mod tests {
+@@ -490,6 +490,92 @@ mod tests {
          }
      }
  
@@ -1124,12 +1180,34 @@ index f02cb49b8f..14225f0197 100644
 +        }
 +    }
 +
++    /// 2 行 2 列、係数 3e5・5e4。伝播が整数列の境界を -9e-10 のような端数で残し、強制行がその端数に固定して、解のある問題を実行不能としていた
++    /// (1T・4T とも。`presolve::propagate::int_inward` の `ENOMOTO_T_PRESOLVE_INT_SNAP`)
++    #[test]
++    fn integer_bounds_next_to_an_integer_are_snapped() {
++        for threads in [1, 4] {
++            check_mips_t(&[("bigm_mip_snap299999", 0.0), ("bigm_mip_snap50000", 0.0)], threads);
++        }
++    }
++
 +    /// 64476・85703 は、1e7 どうしを引いたカットの右辺の丸め (1.9e-9) を見込まず (`ENOMOTO_T_CUT_NOISE_FIN`)、92489 は、双対が 1e9 を越える LP の下界で
 +    /// 本物の被約費用を 0 とみなし (`slope_intercept_dual::lb_tiny`)、最適解を失っていた (analysis/widecoef_20261224 の 74 節)
 +    #[test]
 +    fn big_m_switching_systems_keep_valid_bounds() {
 +        for threads in [1, 4] {
 +            check_mips_t(&[("bigm_mip_64476", 56.238242055543694), ("bigm_mip_85703", -6910.836021923362), ("bigm_mip_92489", -242962.82762589896)], threads);
++        }
++    }
++
++    /// 相対ギャップを指定すると、成分ごとの差の合計が許容に収まるまで解き直す。LP の許容の差 (7e-7) は許容を狭めても縮まず、終わらなかった
++    /// (`mip::compsplit`。直す前は時間の上限がなければ永久に回る)
++    #[test]
++    fn component_gap_rounds_stop_when_the_gap_does_not_shrink() {
++        for threads in [1, 4] {
++            let (vars, obj, cons) = load("bigm_mip_76554");
++            let set = MipSettings { rel_gap: Some(1e-9), time_limit: Some(60.0), threads: Some(threads), ..Default::default() };
++            let r = crate::mip::solve_mip(&vars, &obj, &cons, crate::types::RootSolver::Simplex, LpOptions::default(), set);
++            assert_eq!(r.status, Status::Optimal);
++            assert!((value(&obj, &r.x.unwrap()) + 3.10895374).abs() <= 1e-6);
 +        }
 +    }
 +
@@ -2607,6 +2685,69 @@ index 0000000000..92a0a6cf9a
 +0.0 inf 2 20 10000000.0 32 1.0
 +-inf 10000000.000000142 3 3 0.19 20 10000000.0 32 1.0
 +-10000000.000000142 inf 3 3 0.19 20 -10000000.0 32 1.0
+diff --git a/tests/data/lp_bugs/bigm_mip_76554.txt b/tests/data/lp_bugs/bigm_mip_76554.txt
+new file mode 100644
+index 0000000000..de85f2a8c6
+--- /dev/null
++++ b/tests/data/lp_bugs/bigm_mip_76554.txt
+@@ -0,0 +1,57 @@
++25 31
++-inf inf -0.0626
++-inf inf -53.7604
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.4891
++-inf inf 0.0
++-inf inf 0.1851
++0.0 1.0 -0.766
++0.0 1.0 -0.423
++0.0 1.0 0.406
++0.0 1.0 -0.582
++0.0 1.0 -0.443
++0.0 1.0 0.527
++0.0 1.0 0.0 i
++0.0 1.0 0.736 i
++0.0 1.0 0.0 i
++0.0 1.0 0.0 i
++0.0 1.0 0.0 i
++0.0 1.0 0.827 i
++0.0 1.0 0.745 i
++0.0 1.0 0.0 i
++0.0 1.0 0.0 i
++0.0 1.0 0.0 i
++0.0 1.0 0.0 i
++0.0 1.0 0.0 i
++-2.376 -2.376 1 0 1.0
++1.0 1.0 2 13 1.0 14 1.0
++-inf 10000000.0074 3 1 1.0 7 2.8758 13 10000000.0
++-9999999.9926 inf 3 1 1.0 7 2.8758 13 -10000000.0
++-inf 10000000.0 3 1 1.0 7 2.8758 14 10000000.0
++-10000000.0 inf 3 1 1.0 7 2.8758 14 -10000000.0
++1.0 1.0 2 15 1.0 16 1.0
++-inf 10000000.0074 3 2 1.0 8 2.8758 15 10000000.0
++-9999999.9926 inf 3 2 1.0 8 2.8758 15 -10000000.0
++-inf 10000000.0 3 2 1.0 8 2.8758 16 10000000.0
++-10000000.0 inf 3 2 1.0 8 2.8758 16 -10000000.0
++1.0 1.0 2 17 1.0 18 1.0
++-inf 10000000.0074 3 3 1.0 9 2.8758 17 10000000.0
++-9999999.9926 inf 3 3 1.0 9 2.8758 17 -10000000.0
++-inf 10000000.0 3 3 1.0 9 2.8758 18 10000000.0
++-10000000.0 inf 3 3 1.0 9 2.8758 18 -10000000.0
++1.0 1.0 2 19 1.0 20 1.0
++-inf 10000000.0074 3 4 1.0 10 2.8758 19 10000000.0
++-9999999.9926 inf 3 4 1.0 10 2.8758 19 -10000000.0
++-inf 10000000.0 3 4 1.0 10 2.8758 20 10000000.0
++-10000000.0 inf 3 4 1.0 10 2.8758 20 -10000000.0
++1.0 1.0 2 21 1.0 22 1.0
++-inf 10000000.0074 3 5 1.0 11 2.8758 21 10000000.0
++-9999999.9926 inf 3 5 1.0 11 2.8758 21 -10000000.0
++-inf 10000000.0 3 5 1.0 11 2.8758 22 10000000.0
++-10000000.0 inf 3 5 1.0 11 2.8758 22 -10000000.0
++1.0 1.0 2 23 1.0 24 1.0
++-inf 10000000.0074 3 6 1.0 12 2.8758 23 10000000.0
++-9999999.9926 inf 3 6 1.0 12 2.8758 23 -10000000.0
++-inf 10000000.0 3 6 1.0 12 2.8758 24 10000000.0
++-10000000.0 inf 3 6 1.0 12 2.8758 24 -10000000.0
 diff --git a/tests/data/lp_bugs/bigm_mip_79987.txt b/tests/data/lp_bugs/bigm_mip_79987.txt
 new file mode 100644
 index 0000000000..551d7ac643
@@ -2994,3 +3135,25 @@ index 0000000000..697f553035
 +-inf 0 2 3 1 5 -1500
 +-2 inf 2 2 -1.1 5 -1
 +1 inf 2 2 1 5 1
+diff --git a/tests/data/lp_bugs/bigm_mip_snap299999.txt b/tests/data/lp_bugs/bigm_mip_snap299999.txt
+new file mode 100644
+index 0000000000..180e8c9096
+--- /dev/null
++++ b/tests/data/lp_bugs/bigm_mip_snap299999.txt
+@@ -0,0 +1,5 @@
++2 2
++2 3 0 i
++0 1 0 i
++900000 inf 2 0 300000 1 1
++-inf 3 2 0 1 1 299999
+diff --git a/tests/data/lp_bugs/bigm_mip_snap50000.txt b/tests/data/lp_bugs/bigm_mip_snap50000.txt
+new file mode 100644
+index 0000000000..f326e37548
+--- /dev/null
++++ b/tests/data/lp_bugs/bigm_mip_snap50000.txt
+@@ -0,0 +1,5 @@
++2 2
++2 3 0 i
++0 1 0 i
++150000 inf 2 0 50000 1 1
++-inf 3 2 0 1 1 50000
