@@ -41,3 +41,28 @@ native-milp のコードは読まない (数字は HEAD5 の台の走りを受�
 つまり mod011 の負けは、次の 2 つが重なったもの。
 1. 前処理の双対の縮小 (2 値の列が半分になる) が当方にない。
 2. 同じ問題から始めても、根のカットが HiGHS より弱い。
+
+### 2.3 根のカットの種類 (当方、HiGHS の前処理の後の問題も)
+
+- 根の 25 巡の伸び (SEPLEARN、4T): path_highs 41%・path 33%・implbd 19%・rows_cmir 8%。tableau は 25 巡で候補 5 本・採用 0 本、flow cover・zerohalf・clique・mod-k・mcf は 0 本 (res_sp.jsonl、ENOMOTO_MIP_SEPSTAT=1・ENOMOTO_MIP_DEBUG_SEPPROF=1)。
+- tableau は 1 巡に分数の基底の整数列が 8〜13 本しかなく、集約行の非零が 1 本あたり約 1300 と密 (ENOMOTO_MIP_DEBUG_SEP=1)。
+- 試したつまみ (HiGHS の前処理の後の mod011、4T 20 秒、res_var.jsonl) は、どれも根の下界が -5.87e7〜-5.95e7 のままで HiGHS の -5.784e7 に届かない:
+  ENOMOTO_MIP_CUTSEL_HFAM=1・r、ENOMOTO_T_MIP_TAB_ROWS_BASE=1000、ENOMOTO_MIP_TAB_HIGHS_RULES=1、ENOMOTO_MIP_DEBUG_TAB_BASIC=1、ENOMOTO_MIP_IBYLD=0、ENOMOTO_MIP_PRBIMPL=1。
+- 「2 値の列 1 本 × U ≥ 連続の列の和」の行から y_j ≤ min(ub_j, U/a_j) x を全部足した LP は -6.162e7 → -6.108e7 (`tools/disagg_lp.py`)。含意の上界のカットだけでは届かない。
+- カットの強さの差の元はまだ分からない。
+
+## 3. graphdraw-domain
+
+- 根の下界は同じ: 当方 13023.9 (4T)、HiGHS 13016。差は木の中で生まれる。
+- HiGHS は木の中で 3 回再スタートする (問題は縮まず 865 行・254 列のまま)。1T では 5405 ノードまで 13016 のままで、再スタートの後に 13208 (9846 ノード)・13762 (19669 ノード) と伸び、60 秒で 14068。
+- 当方の 1T は 60 秒・51900 ノードで 13042。木の中の再スタートは、守りの `K` (新たな固定がなく、効いているカットが max(50, 0.1 × 行) = 86 本に足りない。効いているカットは 35〜40 本) で全部止まっている。
+  - `ENOMOTO_T_MIP_TREE_RESTART_GUARD_KCUTS=0`・`KFRAC=0` にすると、次の守り `R` で止まる (1T 13044、4T 13410)。
+  - 守りを全部外す (`ENOMOTO_MIP_TREE_RESTART_GUARD=-`) と、1T は 3 回・4T は 2 回以上再スタートし、下界は 1T 13042 → 13093、4T 13701 → 14089 (HiGHS 4T 14608)。
+  - 再スタートの後の根の下界は 13016 で、最初の根と同じ。
+- 強分枝の量は同じくらい (当方 1T 46036 反復、HiGHS 54217 反復)。
+- 4T では、1 本のスレッドの経過の行の下界 (53 秒で 14157) が、全体の下界 (60 秒で 13701) よりずっと高い。ほかのスレッドの開いたノードが全体の下界を下げている。
+
+## 4. cost266-UUE
+
+- HiGHS とはほぼ互角 (4T 当方 2.2675e7・2.2808e7・2.2993e7 / HiGHS 2.2742e7・2.2610e7・2.2973e7)。負けは native-milp (4T 2.2875e7) に対してだけ。
+- HiGHS の前処理の後の問題を当方で解いても、下界は 2.2527e7 で、元の問題の 2.2675e7 より低い (res_hp.jsonl)。
