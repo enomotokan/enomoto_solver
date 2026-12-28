@@ -1507,8 +1507,6 @@ struct MirEval {
     sup: Vec<(u32, f64, f64)>,
     cont_act: f64,
     cont_sq: f64,
-    /// 評価で読んだ項の数 ([`crate::ticks::mir_touch`])
-    read: std::cell::Cell<u64>,
 }
 
 impl MirEval {
@@ -1547,7 +1545,6 @@ impl MirEval {
         if !f0_ok(f0, delta) || b.abs() > MAX_SCALE {
             return None;
         }
-        self.read.set(self.read.get() + self.sup.len() as u64 + 1);
         let rb = b.floor();
         let cs = 1.0 / (delta * (1.0 - f0));
         let mut act = cs * self.cont_act;
@@ -1564,7 +1561,6 @@ impl MirEval {
         if viol <= 1e-6 || (min > 0.0 && viol <= min * lb.sqrt() * (1.0 - 1e-9)) {
             return None;
         }
-        self.read.set(self.read.get() + self.int_a.len() as u64);
         let mut norm = norm0;
         for (fl, fj) in all() {
             let cj = fl + (fj - f0).max(0.0) / (1.0 - f0);
@@ -1588,7 +1584,6 @@ fn cmir_terms_fast(vars: &CutVars, mut terms: Vec<Term>, beta: f64) -> Option<Ra
     // 入れ子で呼ばれても、内側は空の作業域になるだけ
     let mut ws = CMIR_WS.with(|c| c.take());
     let r = cmir_terms_fast_ws(vars, &mut terms, beta, &mut ws);
-    crate::ticks::mir_touch(ws.ev.read.take());
     CMIR_WS.with(|c| c.set(ws));
     terms_put(terms);
     r

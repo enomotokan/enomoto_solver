@@ -5,12 +5,14 @@
 - --fix=1: 測り直し。res_sK.jsonl の 4T の ENOMOTO の行のうち、memory_limit で止まった回と最大メモリが 3 GB を超えた回だけを、直しを載せた版 (cfg の mem) で回し、res_fix_sK.jsonl に書く (元の行はそのまま)。
 - --mins: この分を過ぎたら新しい (問題, 段) を始めない (1 組は長くて 45 分。背景の実行の上限 2 時間に収めるため)。--par1: 1T の段を何本並べるか (既定 1)。
 - ソルバーは版を固定した別の作業木 (4T は隣の es_rel240g、1T は es_rel240g_t1。環境変数 REL_SRC で替えられる。setup.sh が作る) のものを読む (本体の作業木は push のたびの merge で src が進むため)。
+- --moved=1: cfg.MOVED でほかの台から移された問題だけを回し、res_sKm.jsonl に書く (元の台はその問題を飛ばす)。--fix=1 も付けると、res_sKm.jsonl の行を測り直して res_fix_sKm.jsonl に書く。
 - 計測中の印 .git/measuring を置く。drop_caches は呼ばない。上限 + 300 秒で止めた回は killed。crash の行は次に回したときに 1 回だけやり直す。"""
 import atexit, json, os, signal, socket, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import cfg
 D = Path(__file__).resolve().parent; WT = D.parents[1]; sys.path.insert(0, str(WT / "scripts")); import run_miplib_benchmark as rb
+if not any(x.isdigit() for x in sys.argv[1:]) or "--help" in sys.argv: sys.exit(__doc__ or "分担の番号が要る")  # 番号なしで計測を始めない
 opt = dict(x[2:].split("=", 1) for x in sys.argv[1:] if x.startswith("--") and "=" in x); T0 = time.time()
 K = next((x for x in sys.argv[1:] if x.isdigit()), "0"); TRY = opt.get("try"); TL = int(opt.get("tl", cfg.TL)); MINS = float(opt.get("mins", 80)); PAR1 = int(opt.get("par1", 1))
 PH = [int(x) for x in opt.get("phases", "0,1").split(",")]; THS = {cfg.PHASES[i][0] for i in PH}; ALL = json.loads((D / "problems.json").read_text())["all"]
@@ -19,6 +21,10 @@ TH = THS.pop(); FIX = "fix" in opt
 if FIX and TH != 4: sys.exit("--fix は 4T だけ")
 VK = "mem" if FIX else TH; BUILD = opt.get("build", cfg.BUILDS[VK]); SRC = Path(os.environ.get("REL_SRC", WT.parent / cfg.DIRS[VK]))
 MINE = TRY.split(",") if TRY else json.loads((D / "shards.json").read_text())[int(K)]; O = D / ("res_try.jsonl" if TRY else f"res_fix_s{K}.jsonl" if FIX else f"res_s{K}.jsonl")
+MINE0 = MINE; MOVED = "moved" in opt  # --moved=1: ほかの台から移された問題だけを回す (cfg.MOVED)
+if MOVED:
+    if TRY: sys.exit("--moved は --try と一緒には使えない")
+    O = D / (f"res_fix_s{K}m.jsonl" if FIX else f"res_s{K}m.jsonl")
 os.environ["PYTHONPATH"] = str(SRC / "python"); sh = lambda *a: subprocess.run(a, capture_output=True, text=True)  # noqa: E731
 if sh("git", "-C", str(SRC), "diff", "--quiet", BUILD, "--", ":/src", ":/python", ":/Cargo.toml", ":/Cargo.lock", ":/pyproject.toml").returncode: sys.exit(f"src などが {BUILD[:10]} と違う")
 pf = sh("bash", str(SRC / "scripts/preflight.sh")); print(pf.stdout, flush=True)
@@ -32,6 +38,17 @@ done, crash, LOCK = {}, {}, threading.Lock()
 for r in rows:
     if r["status"] == "crash" and not crash.get(key(r)): crash[key(r)] = 1
     else: done[key(r)] = r
+SOLU = json.loads((D / "solu.json").read_text())
+def doubt(r):
+    """既知の答えと合わないか (全部最小化。くわしい照合は check.py)"""
+    s, o, b = SOLU.get(r["problem"]), r.get("objective"), r.get("bound")
+    if not s: return ""
+    if s["kind"] == "inf": return f"解なしの問題に解 {o}" if o is not None else ""
+    if s["kind"] != "opt": return ""
+    v = s["value"]; e = 1e-6 * max(1.0, abs(v))
+    if r["status"] == "infeasible": return f"最適値 {v} の問題を解なしと答えた"
+    if b is not None and b > v + e: return f"下界 {b} が最適値 {v} を越えた"
+    return f"解 {o} が最適値 {v} より良い" if o is not None and o < v - e else ""
 def left(r):
     """最適で終わったが差が残っているか (絶対 1e-6・相対 1e-9 までは 0 とみる)"""
     return r["status"] == "optimal" and None not in (r.get("objective"), r.get("bound")) and abs(r["objective"] - r["bound"]) > max(1e-6, 1e-9 * abs(r["objective"]))
@@ -52,6 +69,7 @@ def one(p, th, q, who, gap, mps):
     w = [l[:300] for l in err.splitlines() if "WARNING" in l][:10]
     r = dict(problem=p, th=th, perm=q, solver=who, gap=gap, seed=cfg.SEED, tl=TL, **res, wall=round(time.time() - t, 1), rss_mb=peak, at=time.strftime("%m-%d %H:%M:%S"), **INFO, **({"warn": w} if w else {}))
     with LOCK: open(O, "a").write(json.dumps(r, ensure_ascii=False) + "\n"); done[k] = r; print(r["at"], p, f"{th}T perm{q}", who, gap, r["status"], round(r.get("time") or -1, 1), r.get("objective"), r.get("bound"), flush=True)
+    if doubt(r): print("!!! 食い違い", p, f"{th}T perm{q}", who, doubt(r), flush=True)
     return r
 def mps_of(p, th, q):
     for i in range(5):
@@ -76,7 +94,7 @@ def unit(a):
     if q: mps.unlink(missing_ok=True)
 if FIX:
     U = {}
-    for r in map(json.loads, open(D / f"res_s{K}.jsonl")):
+    for r in map(json.loads, open(D / f"res_s{K}{'m' if MOVED else ''}.jsonl")):
         if r["solver"] == "ours" and r["th"] == 4 and (r["status"] == "memory_limit" or r["rss_mb"] > 3000) and [4, r["perm"]] in [list(cfg.PHASES[i]) for i in PH]: U.setdefault((r["problem"], r["perm"]), set()).add(r["gap"])
     print("測り直す回:", sum(map(len, U.values())), flush=True)
     for (p, q), gs in U.items():
@@ -89,5 +107,6 @@ if FIX:
         if q: mps.unlink(missing_ok=True)
     PH = []
 for ip in PH:
+    mv = cfg.MOVED.get((int(K), ip), []); MINE = mv if MOVED else [p for p in MINE0 if TRY or p not in mv]
     with ThreadPoolExecutor(PAR1 if cfg.PHASES[ip][0] == 1 else 1) as ex: list(ex.map(unit, [(p, ip) for p in MINE]))
 print("### 済み" if time.time() - T0 < MINS * 60 else "### 区切り (同じコマンドで続きから)", flush=True)

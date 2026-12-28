@@ -1,0 +1,118 @@
+diff --git a/src/mip/separation.rs b/src/mip/separation.rs
+index 52e0011672..f1e2221872 100644
+--- a/src/mip/separation.rs
++++ b/src/mip/separation.rs
+@@ -340,6 +340,14 @@ pub(super) fn cutsel_hscore_union() -> bool {
+     env_def!("ENOMOTO_MIP_CUTSEL_HSCORE", "au").is_some_and(|v| v.contains('u'))
+ }
+ 
++/// 試作 `ENOMOTO_MIP_CUTSEL_TIEGO` (既定は切、analysis/bienst2_20261228): 根のカットの選び方の比べ (`ENOMOTO_MIP_CUTSEL_PROBE`) が、手間の予算が
++/// 足りずに 1 ラウンド目の値で決まるとき、`t` = 両側の伸びが同じ間は比べを続ける、`a` = 同点でなくても続ける。bienst2 は根の LP が軽く (4 ミリ秒)、
++/// 根の LP の回数で数える予算が 1 ラウンドで尽き、同点のまま既定の側に決まって根の下界が 36 → 22 に落ちていた。続ける長さは今ある
++/// ラウンド数の上限と、全体の時間に対する割合の予算 (`SEPW`) だけで抑える (新しい固定の数は置かない)
++fn cutsel_tiego(c: char) -> bool {
++    env_str!("ENOMOTO_MIP_CUTSEL_TIEGO").is_some_and(|v| v != "0" && v.contains(c))
++}
++
+ /// 試作 `ENOMOTO_MIP_CUTSEL_PROBE_RESUME` (既定は切、analysis/cutgap_20261213 の 13 節、HEAD5 の依頼・利用者の方針): 根のカットの選び方の比べ
+ /// (`ENOMOTO_MIP_CUTSEL_PROBE`) で、勝った側の終わりの状態 (足した行・LP の基底・分離器の状態) からループを続け、比べのラウンドを
+ /// ループの始めでやり直さない (2026-11-18 に消した `CUTSEL_PROBE_KEEP` と同じ形。消した理由は 2026-11-02 の neos-3083819-nubu の遅れで、
+@@ -647,10 +655,13 @@ impl Drop for RaceReport {
+ /// (伸びと手間 `h0`・足した本数 `nadd`・手間 `w`・クリークの行の数 `clq`)
+ pub(super) struct ProbeResume<S> {
+     end: ProbeEnd<S>,
+-    h0: (f64, f64),
+-    nadd: usize,
++    /// そこまでのラウンドごとの記録 (伸び, 手間) と、足したカットの本数
++    hist: Vec<(f64, f64)>,
++    nadds: Vec<usize>,
+     w: f64,
+     clq: usize,
++    /// そこまでの手間・クリークの行の数を足し直さない (試作 `ENOMOTO_MIP_CUTSEL_TIEGO` の続き: もう数えてある)
++    counted: bool,
+ }
+ 
+ pub(super) struct ProbeEnd<S> {
+@@ -3025,16 +3036,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             (self.sep.cutsel_best, self.sep.cutsel_factor) = e.sel;
+             self.lp.set_total_iterations(e.iters);
+             self.probe_all_load(e.all);
+-            crate::ticks::add_raw(&e.tk0);
+             run.tk_round0 = e.tk0;
+-            self.sep.tls.probe_clique_rows += rs.clq;
+             run.w_side = rs.w;
+-            self.sep.tls.probe_work.1 += rs.w;
+-            run.nadd = rs.nadd;
+-            run.gain = rs.h0.0;
+-            run.hist.push(rs.h0);
+-            run.nadd_hist.push(rs.nadd);
+-            run.r = if stop(0, rs.h0.0, rs.h0.1) { k } else { 1 };
++            if !rs.counted {
++                crate::ticks::add_raw(&e.tk0);
++                self.sep.tls.probe_clique_rows += rs.clq;
++                self.sep.tls.probe_work.1 += rs.w;
++            }
++            run.nadd = rs.nadds.last().copied().unwrap_or(0);
++            let (r0, h) = (rs.hist.len() - 1, rs.hist[rs.hist.len() - 1]);
++            run.gain = h.0;
++            run.hist = rs.hist;
++            run.nadd_hist = rs.nadds;
++            run.r = if stop(r0, h.0, h.1) { k } else { r0 + 1 };
+         }
+         run.done = run.r >= k;
+         run
+@@ -4522,12 +4536,52 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 let (mut hp, mut np, ep) = self.probe_cut_mode(true, if ratio > 0.0 { 1 } else { k }, deadline, &never, reuse || presume);
+                 let q2 = clq_r(self);
+                 // 1 ラウンド目の手間は記録の値そのもの (手間で数えるときの記録の 2 つ目は、そのラウンドの手間 = 0 + w。差を引き算で取るとビットがずれる)
+-                let mk = |e: Option<ProbeEnd<L::State>>, h: &[(f64, f64)], n: usize, q: usize| e.filter(|_| h.len() == 1).map(|end| ProbeResume { end, h0: h[0], nadd: n, w: h[0].1, clq: q });
++                let mk = |e: Option<ProbeEnd<L::State>>, h: &[(f64, f64)], n: usize, q: usize| e.filter(|_| h.len() == 1).map(|end| ProbeResume { end, hist: h.to_vec(), nadds: vec![n], w: h[0].1, clq: q, counted: false });
+                 let mut res_d = mk(ed, &hd, nd, q1 - q0);
+                 let mut res_p = mk(ep, &hp, np, q2 - q1);
+                 // `ZEROKEEP` のためだけに残した状態は、k ラウンドの比べの続き (`EFFFIX` の `r`) には使わない (続きを使わないときの道筋を変えない)
+                 let mut zend: Option<ProbeEnd<L::State>> = if zkeep && !reuse { res_d.take().map(|r| r.end) } else { None };
+-                if ratio > 0.0 && k > 1 {
++                // 試作 `ENOMOTO_MIP_CUTSEL_TIEGO` ([`cutsel_tiego`]): 手間の予算 (根の LP の何回分) が足りないと見て 1 ラウンド目の値で決めるところを、続ける。
++                // `t` = 両側の伸びが同じ間だけ (差が付いたら決める)、`a` = 同点でなくても k ラウンドまで
++                let gtie = |a: f64, b: f64| (a - b).abs() <= tol + 1e-9 * a.abs().max(b.abs());
++                let short = |me: &Self| {
++                    probe_over(me) || env_def!("ENOMOTO_MIP_CUTSEL_PROBE_AFFORD", "1").is_some() && (hd[0].1 + hp[0].1) * k as f64 > (me.sep.tls.probe_work.2 - me.sep.tls.probe_work.1).max(0.0)
++                };
++                let go = td_c
++                    && ratio > 0.0
++                    && k > 1
++                    && res_d.is_some()
++                    && res_p.is_some()
++                    && !hd.is_empty()
++                    && !hp.is_empty()
++                    && !self.probe_tk_over()
++                    // 伸びのある同点は、伸び ÷ 手間の差で早く打ち切る (`decisive`) ときも続ける (打ち切っても、規則 `gain` は同じ伸びを比べて既定の側に決める)
++                    && (cutsel_tiego('a') && !decisive(hd[0], hp[0]) && short(self)
++                        || cutsel_tiego('t') && gtie(hd[0].0, hp[0].0) && hd[0].0.max(hp[0].0) > tol && (decisive(hd[0], hp[0]) || short(self)));
++                if go {
++                    // 根の LP の回数で数える予算は外し、全体の時間に対する割合の予算 (`SEPW`、手間の時計) だけで止める
++                    self.sep.tls.probe_work.2 = f64::INFINITY;
++                    let never = |_: usize, _: f64, _: f64| false;
++                    let all = cutsel_tiego('a');
++                    for r2 in 2..=k {
++                        for pool in [false, true] {
++                            let rs = if pool { res_p.take() } else { res_d.take() }.map(|r| ProbeResume { counted: true, ..r });
++                            let (h, n, e) = self.probe_cut_mode_r(pool, r2, deadline, &never, true, rs);
++                            let nadds = self.sep.tls.probe_nadd_hist[pool as usize].clone();
++                            let next = e.map(|end| ProbeResume { end, w: h.last().map_or(0.0, |x| x.1), hist: h.clone(), nadds, clq: 0, counted: true });
++                            if pool {
++                                (hp, np, res_p) = (h, n, next);
++                            } else {
++                                (hd, nd, res_d) = (h, n, next);
++                            }
++                        }
++                        let m = hd.len().min(hp.len());
++                        if m < r2 || !all && !gtie(hd[m - 1].0, hp[m - 1].0) || all && decisive(hd[m - 1], hp[m - 1]) {
++                            break;
++                        }
++                    }
++                    early = "tiego";
++                } else if ratio > 0.0 && k > 1 {
+                     let first_ok = !hd.is_empty() && !hp.is_empty();
+                     if first_ok && decisive(hd[0], hp[0]) {
+                         early = "after round 1";

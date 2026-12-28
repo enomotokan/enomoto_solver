@@ -1176,6 +1176,9 @@ impl<L: MipLp> super::lcg::Host for LcgHost<'_, '_, L> {
     fn dropped(&self) -> bool {
         self.dropped
     }
+    fn leaf_cut(&mut self) -> bool {
+        std::mem::take(&mut self.s.lcg_leaf_cut.0)
+    }
     /// 整数列を固めた LP で連続列を決める ([`Solver::resolve_continuous`])。実行可能になれば解、そうでなければ確かめられない。
     /// `ENOMOTO_MIP_LCGF` (既定で入、[`lcgf_on`]) なら、まず葉の LP を解き、実行不能なら Farkas の射線から、打ち切り値以上なら双対値から証明の行を作って
     /// 返す (探索役はそこから解析を始めて、この葉を閉じる。[`Solver::lcg_leaf_lp`])
@@ -1282,6 +1285,9 @@ impl<L: MipLp> LcgHost<'_, '_, L> {
         if lcgf_on() {
             if let Some(l) = self.s.lcg_leaf_lp(d) {
                 return l;
+            }
+            if self.s.lcg_leaf_cut.0 {
+                return super::lcg::Leaf::Unknown;
             }
         }
         let p = self.s.p;
@@ -2358,6 +2364,12 @@ pub(super) struct Solver<'a, L: MipLp> {
     prelcg_pass: [u64; 2],
     hy_core_off: bool,
     hy_lcg_z: Option<f64>,
+    /// 試作 [`lcgleafcap`]: 直前の葉の LP を手間の上限で止めた印と、その葉に使った手間 (次に止めるまでの上限を倍にする元。解けたら 0)
+    lcg_leaf_cut: (bool, f64),
+    /// 試作 [`lcgleafcap`]: 今の回の LCG の手間の期限と、これまでに解けた葉の LP の最大の手間
+    lcg_leaf_lim: (f64, f64),
+    /// 診断 [`super::hybrid::leafover`]: 今の回に渡した手間の枠
+    lcg_leaf_bud: f64,
     /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `p`: LCG の 1 回で「矛盾なく決めきれた整数列の割合の最大」が伸びた分 (`LCGBANK` の LCG の腕の成果に足して下ろす)
     lcgp_dfrac: f64,
     /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `b`・`c` (腕 2・3) の状態 (1 スレッドの取り分の LCG の回をまたいで持つ)
@@ -2870,7 +2882,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     proof_ref: std::collections::VecDeque<bool>,
     /// 列ごとの、その列を含む証明 (通し番号, 係数)。[0] は係数が正のもの (下限が変わると最小活動量が変わる)、[1] は
     /// それ以外 (上限が変わると変わる)。境界の変わった側だけをたどるように分けて持つ。
-    proof_col_index: [Vec<Vec<(u64, f64)>>; 2],
+    /// 捨てた証明の項目は取り直し ([`Self::apply_dual_proofs`]) まで残る。
+    proof_col_index: [Vec<Vec<ProofIdx>>; 2],
     /// [`Self::proof_absorb`] の呼び出しの番号 (証明ごとの印 [`ProofHot::mark`] と同じなら、その呼び出しで差分が変わった)。
     proof_chg_stamp: u32,
     proof_snap: Option<(Vec<f64>, Vec<f64>)>,
@@ -3341,6 +3354,15 @@ fn print_nodelp_stats(tid: usize, st: &[[u64; 22]; 5]) {
             a[19] as f64 / n, a[20] as f64 / n, a[21] as f64 / n
         );
     }
+}
+
+/// 試作 `ENOMOTO_MIP_LCGLEAFCAP=1` (既定は切、analysis/objub_20261226 の 12.28 節): 1 スレッドの LCG の葉の LP ([`Solver::lcg_leaf_lp`]) が、この回の枠の残り・根の LP の
+/// 手間・これまでに解けた葉の LP の最大の手間のどれも超えたら、全スラック基底 (根の LP と同じ出発) から解き直す。それも、この葉に使った手間の 2 倍で終わらなければ、その回の LCG を予算切れとして終える
+/// (次に止まるまでの上限は倍々)。葉の LP は求解の期限しか見ないので、カットを積んだ基底からの LP が足踏みすると、15.8 秒の枠の LCG が
+/// 期限までの 443 手間秒を使っていた (neos-3656078-kumeu 1T)
+fn lcgleafcap() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGLEAFCAP").is_some_and(|v| v != "0" && v != "off"))
 }
 
 /// `ENOMOTO_MIP_NODELP_BFRT_GROUP` (analysis/lpwarm_20261118・lpwarm_20261211): 木のノードの LP だけ `ENOMOTO_SIMPLEX_BFRT_GROUP=gz` で解く。
@@ -4913,6 +4935,28 @@ fn parsb_pipe_work<L: MipLp>(t: usize, base: L, sh: &ParsbPipeSh, wp: Option<&Wo
         sh.cv.notify_all();
     }
     (ts, tcl)
+}
+
+/// 列の索引 (`proof_col_index`) の 1 項目。証明の通し番号は下 32 ビットだけ持つ: 先頭の番号との差を 32 ビットで引くので、
+/// 40 億本を越えて回っても、生きている証明の位置は正しい (古い番号は大きな差になり、範囲の外)。索引は取り直しのたびに空にするので、
+/// 40 億本前の番号は残らない。16 バイトの組で持つと、密な証明の多い問題 (rail507 の 4T) で索引だけで 500 MB になった
+/// (analysis/railmem_20261228、秒は analysis/proofpurge_20261228 の 4 節)。
+#[derive(Clone, Copy)]
+#[repr(C, packed(4))]
+struct ProofIdx {
+    id: u32,
+    a: f64,
+}
+
+impl ProofIdx {
+    /// 末尾に加える。列ごとの配列が何万本もあるので、2 倍でなく 1.25 倍ずつ伸ばして余白を抑える。
+    #[inline]
+    fn push(v: &mut Vec<ProofIdx>, id: u64, a: f64) {
+        if v.len() == v.capacity() {
+            v.reserve_exact((v.len() / 4).max(4));
+        }
+        v.push(ProofIdx { id: id as u32, a });
+    }
 }
 
 /// 双対証明ごとの、差分の更新と走査でよく読み書きする値 ([`Solver::proof_absorb`])。
@@ -10998,6 +11042,9 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         prelcg_pass: [0; 2],
         hy_core_off: false,
         hy_lcg_z: None,
+        lcg_leaf_cut: (false, 0.0),
+        lcg_leaf_lim: (0.0, 0.0),
+            lcg_leaf_bud: 0.0,
         lcgp_dfrac: 0.0,
         lcgp_ar: None,
         lcg_heur_mark: false,
@@ -15072,6 +15119,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let t0 = Instant::now();
         let dl = Instant::now() + Duration::from_secs_f64(secs.clamp(0.0, 1e9));
         let deadline = Some(self.deadline.map_or(dl, |d| d.min(dl)));
+        self.lcg_leaf_lim.0 = crate::ticks::total() + budget_ticks;
+        self.lcg_leaf_bud = budget_ticks;
         let (under, out) = {
             let mut h = LcgHost { s: self, x0: phase.clone(), dropped: false };
             eng.solve_under(p, logic.as_mut(), &super::lcg::Params { budget_ticks, deadline, max_len, obj: &obj, phase: Vec::new(), stop: None, max_restarts }, &mut h, assum)
@@ -16273,7 +16322,52 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.lp.set_col_bounds(j, d.lo[j], d.up[j]);
             }
         }
-        let st = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
+        let lim = SolveLimits { deadline: self.deadline, ..Default::default() };
+        // 枠が手間で決まっていない回 (無限大) では上限を置かない
+        let (ot, otk) = (Instant::now(), crate::ticks::total());
+        let cap = self.root_lp_ticks.max(self.lcg_leaf_lim.0 - crate::ticks::total()).max(self.lcg_leaf_lim.1);
+        let st = if lcgleafcap() && self.root_lp_ticks > 0.0 && cap.is_finite() {
+            let tk0 = crate::ticks::total();
+            // 診断 `ENOMOTO_MIP_DEBUG_DUMP_LEAF_LP=ディレクトリ`: 上限に当たった葉の LP を、出発の基底・重みと一緒に書き出す
+            let dump = env_str!("ENOMOTO_MIP_DEBUG_DUMP_LEAF_LP").map(|dir| (dir, self.lp.basis_cols(), self.lp.dse_weights()));
+            let mut st = {
+                let _b = crate::ticks::budget_guard(cap);
+                self.lp.solve(&lim)
+            };
+            let hit = |s: &Self, st: LpStatus| st == LpStatus::TimeLimit && !s.time_up();
+            if hit(self, st) {
+                let (it1, tk1) = (self.lp.total_iterations(), crate::ticks::total());
+                if let Some((dir, b, w)) = &dump {
+                    let _ = self.lp.dump_lp(&format!("{dir}/leaflp_i{it0}"), b.as_deref(), w.as_deref());
+                }
+                let m = self.lp.num_rows();
+                self.lp.set_basis_cols(&(p.n..p.n + m).collect::<Vec<_>>(), Some(&vec![0.0; p.n]));
+                {
+                    let _b = crate::ticks::budget_guard(2.0 * (tk1 - tk0).max(self.lcg_leaf_cut.1));
+                    st = self.lp.solve(&lim);
+                }
+                self.lcg_leaf_cut.0 = hit(self, st);
+                if self.params.verbose {
+                    eprintln!(
+                        "MIP: LCGLEAFCAP: leaf LP past the cap {:.3e} after {} iters; from the slack basis: {st:?} after {} iters, work {:.3e} ({:.2}s)",
+                        cap,
+                        it1 - it0,
+                        self.lp.total_iterations() - it1,
+                        crate::ticks::total() - tk1,
+                        self.start.elapsed().as_secs_f64()
+                    );
+                }
+            }
+            let work = crate::ticks::total() - tk0;
+            self.lcg_leaf_cut.1 = if self.lcg_leaf_cut.0 { work } else { 0.0 };
+            if matches!(st, LpStatus::Optimal | LpStatus::Infeasible) {
+                self.lcg_leaf_lim.1 = self.lcg_leaf_lim.1.max(work);
+            }
+            st
+        } else {
+            self.lp.solve(&lim)
+        };
+        super::hybrid::leafover("tree", crate::ticks::total() - otk, self.lcg_leaf_bud, ot.elapsed().as_secs_f64(), &format!("{st:?}"));
         let r = match st {
             LpStatus::Infeasible if leaf_farkas_marginal(&self.lp, p) => None,
             LpStatus::Infeasible => Some(super::lcg::Leaf::Infeasible(self.lp.farkas_ray().and_then(|y| {
@@ -38033,7 +38127,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.proof_col_index = [vec![Vec::new(); p.n], vec![Vec::new(); p.n]];
         }
         for &(j, a) in &coefs {
-            self.proof_col_index[(a <= 0.0) as usize][j].push((id, a));
+            ProofIdx::push(&mut self.proof_col_index[(a <= 0.0) as usize][j], id, a);
         }
         let base = match &self.proof_snap {
             Some((lo, up)) => proof_min_activity(&coefs, lo, up),
@@ -42371,7 +42465,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             for (k, (c, _, _)) in self.dual_proofs.iter().enumerate() {
                 let id = self.proof_first_id + k as u64;
                 for &(j, a) in c {
-                    self.proof_col_index[(a <= 0.0) as usize][j].push((id, a));
+                    ProofIdx::push(&mut self.proof_col_index[(a <= 0.0) as usize][j], id, a);
                 }
             }
             crate::simplex::slope_intercept_dual::xcount("c_refresh");
@@ -42746,7 +42840,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.proof_chg_stamp = 1;
         }
         let stamp = self.proof_chg_stamp;
-        let (first, tp) = (self.proof_first_id, prof_tree_par());
+        let (first, tp) = (self.proof_first_id as u32, prof_tree_par());
         let hot = &mut self.proof_hot[..];
         for &j in cols {
             let idx = [&self.proof_col_index[0][j][..], &self.proof_col_index[1][j][..]];
@@ -42761,7 +42855,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let (old_v, new_v) = (old[side], new[side]);
                 if old_v == new_v {
                     if widen {
-                        for &(id, a) in idx[side] {
+                        for &ProofIdx { id, a } in idx[side] {
                             // (古い証明の番号は引き算で大きい数になり、範囲の外になる)
                             let Some(h) = hot.get_mut(id.wrapping_sub(first) as usize) else { continue };
                             let v = a.abs() * w;
@@ -42778,7 +42872,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.proof_val_lo[j] = new_v;
                 }
                 // この側の境界が最小活動量に効く証明だけをたどる (下限は係数が正、上限は係数が正でないもの)
-                for &(id, a) in idx[side] {
+                for &ProofIdx { id, a } in idx[side] {
                     let k = id.wrapping_sub(first) as usize;
                     let Some(h) = hot.get_mut(k) else { continue };
                     // 診断の数え (`ENOMOTO_PROF_TREE_PAR` のときだけ。証明の出どころを読むので、この輪では余計な読みになる。analysis/proofprop_20261123)
@@ -47541,7 +47635,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 試作 `ENOMOTO_MIP_CORE2` ([`super::core2`]): core の役の受け渡し (複数スレッド) か 1 回分 (1 スレッド)。根の呼び口 (`at`) と木のノードの
     /// 区切りで呼ぶ。示した下界は `bisect_lb` と口の出どころ `core2` に入れる。下界が打ち切り値に届いたら真 (暫定解が最適か、解がない)
     fn core2_tick(&mut self, at: Option<&str>, open: f64) -> bool {
-        if super::core2::has('l') || self.core2.off && self.core2.th.is_none() || self.params.submip || self.pool_tid != 0 || self.snap.is_some() || self.watch.is_some() || self.dom.root_dead || self.dom.infeasible || proof_only() {
+        if super::core2::has('l') || super::core2::has('4') && self.params.threads <= 1 || self.core2.off && self.core2.th.is_none() || self.params.submip || self.pool_tid != 0 || self.snap.is_some() || self.watch.is_some() || self.dom.root_dead || self.dom.infeasible || proof_only() {
             return false;
         }
         let p = self.p;

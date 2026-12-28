@@ -1,11 +1,12 @@
-"""python3 ab.py <出力> <スレッド> <問題,...> [上限の秒 300]: 元 (base1) と、索引の直し + PURGE (pidx) を続けて回し、始める側を入れ替える (種 1〜3、1 本ずつ)。続きから回る"""
+"""python3 ab.py <出力> <スレッド> <問題,...> [上限の秒 300]: 元 (pb2) と、索引の直し + PURGE (pp2) を続けて回し、始める側を入れ替える (種は SEEDS、既定 1〜3、1 本ずつ)。続きから回る"""
 import json, os, subprocess, sys
 V = "/home/user/es_v/"; C = "/home/user/enomoto_solver/.miplib_cache/"
 O, T, P = sys.argv[1], int(sys.argv[2]), sys.argv[3].split(","); TL = sys.argv[4] if len(sys.argv) > 4 else "300"
-A = {"base": ("base1", {}), "purge": ("pidx", {"ENOMOTO_MIP_PROOFIDX_PURGE": "1"})}
+# 版は同じ src から作ったものを使う (BASE・PURGE で変える。base1・pidx の組は src が違っていた)
+A = {"base": (os.environ.get("BASE", "pb2"), {}), "purge": (os.environ.get("PURGE", "pp2"), {"ENOMOTO_MIP_PROOFIDX_PURGE": "1"})}
 done = {tuple(json.loads(l)["key"]) for l in open(O)} if os.path.exists(O) else set()
 k = 0
-for s in (1, 2, 3):
+for s in map(int, os.environ.get("SEEDS", "1,2,3").split(",")):
     for p in P:
         k += 1
         for a in (("base", "purge") if k % 2 else ("purge", "base")):
