@@ -707,6 +707,15 @@ fn solve_folded_inner(p: &MipProblem, time_limit: f64, verbose: bool, solve: &dy
 /// [`solve_folded`] の本体 (畳んだ `mf` を受け取る)。
 fn solve_folded_mf(p: &MipProblem, mf: MipFold, time_limit: f64, verbose: bool, solve: &dyn Fn(&MipProblem, f64) -> MipResult) -> MipResult {
     let t0 = std::time::Instant::now();
+    // 診断 `ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2=ファイル`: 書き出す列は畳んだ後の番号なので、元の列 w ごとの `畳んだ列 λ δ 倍率` を `ファイル.fold` に書く
+    // (y_q = 倍率 × 組の λ (x − δ) の平均。双極の列の番号は 4294967295。analysis/presolcut_20261228)
+    if let Some(path) = env_str!("ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2").map(|f| format!("{f}.fold")).filter(|f| !std::path::Path::new(f).exists()) {
+        let f = &mf.fold;
+        let _ = std::fs::write(path, (0..f.col_red.len()).map(|w| {
+            let q = f.col_red[w];
+            format!("{q} {:e} {:e} {:e}\n", f.col_sign[w], f.col_off[w], if q == u32::MAX { 1.0 } else { f.red_scale[q as usize] })
+        }).collect::<String>());
+    }
     // 整数の組で畳んだ問題は元の問題の緩和になりうる: 木が暫定解を受け取るたびに元の問題へ戻して確かめ、戻して一番良いものを持つ
     // ([`super::origchk::capture_begin`])。最後の解を戻すと値が悪くなるときに、途中の解の方が良ければそれを使う。畳んだ値は元の値では
     // ないので診断 `MIP-INC` には出さず ([`super::FOLD_RELAX`])、戻した値を出す
