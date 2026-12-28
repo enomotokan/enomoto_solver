@@ -1010,7 +1010,7 @@ mod tests {
             let cost: Vec<f64> = (0..n).map(|_| (1 + rnd(4)) as f64 * if rnd(5) == 0 { -1.0 } else { 1.0 }).collect();
             let (mut rows, mut rlo, mut rup) = (Vec::new(), Vec::new(), Vec::new());
             for _ in 0..m {
-                let row: Vec<(usize, f64)> = (0..n).filter(|_| rnd(2) == 0).map(|j| (j, if rnd(6) == 0 { 2.0 } else { 1.0 })).collect();
+                let row: Vec<(usize, f64)> = (0..n).filter_map(|j| (rnd(2) == 0).then(|| (j, if rnd(6) == 0 { 2.0 } else { 1.0 }))).collect();
                 if row.is_empty() {
                     continue;
                 }
