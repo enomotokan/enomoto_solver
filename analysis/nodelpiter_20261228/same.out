@@ -1,0 +1,119 @@
+== logs/map14860-20_hp_highs_def.log
+  木 n 208 反復/LP 199.0 中央 95.5 最大 1225 ms 85.7 行 15674 深さ 11.3 実行不能の列 265.5 固定 1477/8061
+  解き直し n 55 反復/LP 0.1 中央 0 最大 4 ms 4.3 行 15674 深さ 13.4 実行不能の列 0.8 固定 1876/8061
+HDIAG status 16 obj -907 bound -962.375256165 nodes 200 time 40.91 iters 102541
+== logs/map14860-20_hp_highs_noheur.log
+  木 n 208 反復/LP 199.0 中央 95.5 最大 1225 ms 87.4 行 15674 深さ 11.3 実行不能の列 265.5 固定 1477/8061
+  解き直し n 55 反復/LP 0.1 中央 0 最大 4 ms 4.3 行 15674 深さ 13.4 実行不能の列 0.8 固定 1876/8061
+HDIAG status 16 obj -907 bound -962.375256165 nodes 200 time 41.17 iters 102541
+== logs/map14860-20_hp_ours_off.log
+MIP: nodelp tid 0 dive: n 104 iters 370.7/LP ms 136.583/LP rows 15651.3 cutrows 87.3 warm 104 prim_inf 110.1 dual_shift 0.00 refactor 0.70 dse unit/inh/exact 0/104/0 stageA 0 (0.0 it) opt/inf/cut/other 68/0/36/0 perturb 103 | total iters 38552 secs 14.20 | inf col/row/cut 82.3/27.7/0.2
+MIP: nodelp tid 0 queue: n 2 iters 384.5/LP ms 160.215/LP rows 15631.0 cutrows 67.0 warm 2 prim_inf 48.0 dual_shift 0.00 refactor 1.00 dse unit/inh/exact 0/2/0 stageA 0 (0.0 it) opt/inf/cut/other 2/0/0/0 perturb 1 | total iters 769 secs 0.32 | inf col/row/cut 48.0/0.0/0.0
+MIP: nodelp tid 0 resolve: n 13 iters 325.4/LP ms 112.440/LP rows 15653.7 cutrows 89.7 warm 13 prim_inf 7.6 dual_shift 0.00 refactor 0.54 dse unit/inh/exact 0/13/0 stageA 0 (0.0 it) opt/inf/cut/other 13/0/0/0 perturb 13 | total iters 4230 secs 1.46 | inf col/row/cut 4.5/0.0/3.1
+MIP: nodelp tid 0 sibling: n 94 iters 326.6/LP ms 123.967/LP rows 15650.5 cutrows 86.5 warm 94 prim_inf 166.2 dual_shift 0.00 refactor 0.70 dse unit/inh/exact 0/94/0 stageA 0 (0.0 it) opt/inf/cut/other 38/0/56/0 perturb 94 | total iters 30698 secs 11.65 | inf col/row/cut 116.9/48.8/0.4
+{"status": "node_limit", "objective": -922.0, "bound": -980.4694927310322, "nodes": 200, "time": 60.89571744199202, "root_bound": -987.1689559769143, "root_lp_value": -998.2094573983871, "root_lp_time": 0.963285319, "first_solution_time": 0.473001614, "first_solution_objective": -851.0, "warn": []}
+== logs/map14860-20_hp_ours_def.log
+MIP: nodelp tid 0 dive: n 105 iters 232.7/LP ms 81.725/LP rows 15649.1 cutrows 85.1 warm 105 prim_inf 147.9 dual_shift 0.00 refactor 0.34 dse unit/inh/exact 0/105/0 stageA 0 (0.0 it) opt/inf/cut/other 67/0/38/0 perturb 0 | total iters 24430 secs 8.58 | inf col/row/cut 107.1/40.5/0.3
+MIP: nodelp tid 0 queue: n 2 iters 273.0/LP ms 119.516/LP rows 15631.0 cutrows 67.0 warm 2 prim_inf 48.0 dual_shift 0.00 refactor 0.50 dse unit/inh/exact 0/2/0 stageA 0 (0.0 it) opt/inf/cut/other 2/0/0/0 perturb 0 | total iters 546 secs 0.24 | inf col/row/cut 48.0/0.0/0.0
+MIP: nodelp tid 0 resolve: n 8 iters 138.8/LP ms 62.156/LP rows 15656.9 cutrows 92.9 warm 8 prim_inf 15.1 dual_shift 0.00 refactor 0.12 dse unit/inh/exact 0/8/0 stageA 0 (0.0 it) opt/inf/cut/other 8/0/0/0 perturb 0 | total iters 1110 secs 0.50 | inf col/row/cut 10.5/0.0/4.6
+MIP: nodelp tid 0 sibling: n 92 iters 201.6/LP ms 71.904/LP rows 15649.1 cutrows 85.1 warm 92 prim_inf 125.3 dual_shift 0.00 refactor 0.40 dse unit/inh/exact 0/92/0 stageA 0 (0.0 it) opt/inf/cut/other 38/0/54/0 perturb 0 | total iters 18546 secs 6.62 | inf col/row/cut 75.2/49.9/0.2
+MIP: nodelp-bg tid 0 heavy 1 kind dive def n 0 ema 0.0000e0 sum 0.0000e0 gz n 0 ema 0.0000e0 sum 0.0000e0
+MIP: nodelp-bg tid 0 heavy 1 kind restored def n 0 ema 0.0000e0 sum 0.0000e0 gz n 0 ema 0.0000e0 sum 0.0000e0
+{"status": "node_limit", "objective": -922.0, "bound": -977.3838803465762, "nodes": 200, "time": 43.55958740199276, "root_bound": -987.1689559769143, "root_lp_value": -998.2094573983871, "root_lp_time": 0.97451951, "first_solution_time": 0.43633906, "first_solution_objective": -851.0, "warn": []}
+== logs/map14860-20_hp_ours_one.log
+MIP: nodelp tid 0 dive: n 105 iters 280.3/LP ms 93.834/LP rows 15650.4 cutrows 86.4 warm 105 prim_inf 59.2 dual_shift 0.00 refactor 0.46 dse unit/inh/exact 0/105/0 stageA 0 (0.0 it) opt/inf/cut/other 72/0/33/0 perturb 104 | total iters 29428 secs 9.85 | inf col/row/cut 47.4/11.7/0.1
+MIP: nodelp tid 0 queue: n 2 iters 375.0/LP ms 129.276/LP rows 15631.0 cutrows 67.0 warm 2 prim_inf 48.0 dual_shift 0.00 refactor 1.00 dse unit/inh/exact 0/2/0 stageA 0 (0.0 it) opt/inf/cut/other 2/0/0/0 perturb 1 | total iters 750 secs 0.26 | inf col/row/cut 48.0/0.0/0.0
+MIP: nodelp tid 0 resolve: n 11 iters 254.2/LP ms 85.468/LP rows 15653.2 cutrows 89.2 warm 11 prim_inf 35.0 dual_shift 0.00 refactor 0.27 dse unit/inh/exact 0/11/0 stageA 0 (0.0 it) opt/inf/cut/other 10/0/1/0 perturb 11 | total iters 2796 secs 0.94 | inf col/row/cut 31.5/0.0/3.5
+MIP: nodelp tid 0 sibling: n 91 iters 241.6/LP ms 84.376/LP rows 15649.4 cutrows 85.4 warm 91 prim_inf 113.7 dual_shift 0.00 refactor 0.44 dse unit/inh/exact 0/91/0 stageA 0 (0.0 it) opt/inf/cut/other 36/0/55/0 perturb 91 | total iters 21988 secs 7.68 | inf col/row/cut 87.1/26.3/0.3
+{"status": "node_limit", "objective": -922.0, "bound": -979.3949710499129, "nodes": 200, "time": 47.692499194003176, "root_bound": -987.1689559769143, "root_lp_value": -998.2094573983871, "root_lp_time": 1.008496127, "first_solution_time": 0.683828497, "first_solution_objective": -851.0, "warn": []}
+== logs/map14860-20_o_0_highs_def.log
+  木 n 209 反復/LP 391.0 中央 224 最大 3845 ms 234.3 行 20311 深さ 6.1 実行不能の列 523.0 固定 6444/18028
+  解き直し n 66 反復/LP 0.5 中央 0.0 最大 8 ms 9.2 行 20311 深さ 5.7 実行不能の列 0.0 固定 6860/18028
+  解探しの潜り n 13 反復/LP 155.2 中央 0 最大 484 ms 94.6 行 20239 深さ 17.5 実行不能の列 287.6 固定 5963/18028
+HDIAG status 7 obj -922.000002577 bound -922.000002577 nodes 177 time 89.73 iters 166452
+== logs/map14860-20_o_0_highs_noheur.log
+  木 n 209 反復/LP 391.0 中央 224 最大 3845 ms 233.9 行 20311 深さ 6.1 実行不能の列 523.0 固定 6444/18028
+  解き直し n 66 反復/LP 0.5 中央 0.0 最大 8 ms 9.2 行 20311 深さ 5.7 実行不能の列 0.0 固定 6860/18028
+  解探しの潜り n 13 反復/LP 155.2 中央 0 最大 484 ms 94.0 行 20239 深さ 17.5 実行不能の列 287.6 固定 5963/18028
+HDIAG status 7 obj -922.000002577 bound -922.000002577 nodes 177 time 89.49 iters 166452
+== logs/map14860-20_o_0_ours_off.log
+MIP: nodelp tid 0 dive: n 106 iters 590.9/LP ms 249.746/LP rows 20230.0 cutrows 72.0 warm 106 prim_inf 156.1 dual_shift 0.00 refactor 0.95 dse unit/inh/exact 0/105/1 stageA 0 (0.0 it) opt/inf/cut/other 73/0/33/0 perturb 104 | total iters 62640 secs 26.47 | inf col/row/cut 132.0/24.0/0.1
+MIP: nodelp tid 0 queue: n 3 iters 619.7/LP ms 284.861/LP rows 20222.3 cutrows 64.3 warm 3 prim_inf 5.3 dual_shift 0.00 refactor 1.33 dse unit/inh/exact 0/3/0 stageA 0 (0.0 it) opt/inf/cut/other 3/0/0/0 perturb 2 | total iters 1859 secs 0.85 | inf col/row/cut 0.7/0.0/4.7
+MIP: nodelp tid 0 resolve: n 13 iters 418.5/LP ms 197.249/LP rows 20231.3 cutrows 73.3 warm 13 prim_inf 45.1 dual_shift 0.00 refactor 0.69 dse unit/inh/exact 0/13/0 stageA 0 (0.0 it) opt/inf/cut/other 12/0/1/0 perturb 13 | total iters 5440 secs 2.56 | inf col/row/cut 39.8/2.7/2.6
+MIP: nodelp tid 0 sibling: n 89 iters 579.3/LP ms 244.047/LP rows 20228.6 cutrows 70.6 warm 89 prim_inf 179.6 dual_shift 0.00 refactor 0.91 dse unit/inh/exact 0/85/4 stageA 0 (0.0 it) opt/inf/cut/other 40/0/49/0 perturb 88 | total iters 51558 secs 21.72 | inf col/row/cut 160.6/18.8/0.2
+{"status": "node_limit", "objective": -922.0000006540012, "bound": -985.8284040054648, "nodes": 200, "time": 98.2859484290093, "root_bound": -989.4384259829872, "root_lp_value": -998.467323119562, "root_lp_time": 1.784661035, "first_solution_time": null, "first_solution_objective": null, "warn": []}
+== logs/map14860-20_o_0_ours_def.log
+MIP: nodelp tid 0 dive: n 107 iters 461.2/LP ms 224.372/LP rows 20230.7 cutrows 72.7 warm 107 prim_inf 148.2 dual_shift 0.00 refactor 0.75 dse unit/inh/exact 0/105/2 stageA 0 (0.0 it) opt/inf/cut/other 70/0/37/0 perturb 0 | total iters 49351 secs 24.01 | inf col/row/cut 126.0/22.1/0.1
+MIP: nodelp tid 0 queue: n 3 iters 502.3/LP ms 234.624/LP rows 20223.3 cutrows 65.3 warm 3 prim_inf 5.0 dual_shift 0.00 refactor 1.00 dse unit/inh/exact 0/3/0 stageA 0 (0.0 it) opt/inf/cut/other 3/0/0/0 perturb 0 | total iters 1507 secs 0.70 | inf col/row/cut 0.7/0.0/4.3
+MIP: nodelp tid 0 resolve: n 14 iters 368.2/LP ms 209.968/LP rows 20236.1 cutrows 78.1 warm 14 prim_inf 3.0 dual_shift 0.00 refactor 0.57 dse unit/inh/exact 0/14/0 stageA 0 (0.0 it) opt/inf/cut/other 14/0/0/0 perturb 0 | total iters 5155 secs 2.94 | inf col/row/cut 0.4/0.0/2.6
+MIP: nodelp tid 0 sibling: n 90 iters 520.6/LP ms 243.384/LP rows 20230.6 cutrows 72.6 warm 90 prim_inf 288.1 dual_shift 0.00 refactor 1.00 dse unit/inh/exact 0/89/1 stageA 0 (0.0 it) opt/inf/cut/other 41/0/49/0 perturb 0 | total iters 46858 secs 21.90 | inf col/row/cut 242.6/45.2/0.3
+MIP: nodelp-bg tid 0 heavy 1 kind dive def n 0 ema 0.0000e0 sum 0.0000e0 gz n 0 ema 0.0000e0 sum 0.0000e0
+MIP: nodelp-bg tid 0 heavy 1 kind restored def n 0 ema 0.0000e0 sum 0.0000e0 gz n 0 ema 0.0000e0 sum 0.0000e0
+{"status": "node_limit", "objective": -922.0000006540012, "bound": -985.8284040054648, "nodes": 200, "time": 95.69572580899694, "root_bound": -989.4384259829872, "root_lp_value": -998.467323119562, "root_lp_time": 1.7955178969999999, "first_solution_time": null, "first_solution_objective": null, "warn": []}
+== logs/map14860-20_o_0_ours_one.log
+MIP: nodelp tid 0 dive: n 103 iters 531.6/LP ms 229.486/LP rows 20231.0 cutrows 73.0 warm 103 prim_inf 149.0 dual_shift 0.00 refactor 0.81 dse unit/inh/exact 0/102/1 stageA 0 (0.0 it) opt/inf/cut/other 66/0/37/0 perturb 100 | total iters 54752 secs 23.64 | inf col/row/cut 120.2/28.8/0.1
+MIP: nodelp tid 0 queue: n 3 iters 752.0/LP ms 313.839/LP rows 20222.3 cutrows 64.3 warm 3 prim_inf 46.0 dual_shift 0.00 refactor 1.67 dse unit/inh/exact 0/3/0 stageA 0 (0.0 it) opt/inf/cut/other 3/0/0/0 perturb 2 | total iters 2256 secs 0.94 | inf col/row/cut 28.0/13.3/4.7
+MIP: nodelp tid 0 resolve: n 13 iters 327.8/LP ms 138.165/LP rows 20237.0 cutrows 79.0 warm 13 prim_inf 3.7 dual_shift 0.00 refactor 0.38 dse unit/inh/exact 0/13/0 stageA 0 (0.0 it) opt/inf/cut/other 13/0/0/0 perturb 13 | total iters 4262 secs 1.80 | inf col/row/cut 0.5/0.2/3.1
+MIP: nodelp tid 0 sibling: n 94 iters 565.0/LP ms 237.413/LP rows 20231.6 cutrows 73.6 warm 94 prim_inf 307.1 dual_shift 0.00 refactor 0.94 dse unit/inh/exact 0/93/1 stageA 0 (0.0 it) opt/inf/cut/other 42/0/52/0 perturb 94 | total iters 53106 secs 22.32 | inf col/row/cut 246.5/60.1/0.5
+{"status": "node_limit", "objective": -922.0000006540012, "bound": -985.8284040054648, "nodes": 200, "time": 94.72549312000046, "root_bound": -989.4384259829872, "root_lp_value": -998.467323119562, "root_lp_time": 1.76094416, "first_solution_time": null, "first_solution_objective": null, "warn": []}
+== logs/map18_hp_highs_def.log
+  木 n 213 反復/LP 242.4 中央 117 最大 2336 ms 105.1 行 13888 深さ 8.9 実行不能の列 402.2 固定 1303/7785
+  解き直し n 54 反復/LP 0.0 中央 0.0 最大 0 ms 3.9 行 13888 深さ 10.2 実行不能の列 0.0 固定 1752/7785
+  解探しの潜り n 14 反復/LP 96.2 中央 0.0 最大 779 ms 41.6 行 13806 深さ 17.2 実行不能の列 78.4 固定 774/7785
+HDIAG status 16 obj -847 bound -886.725275343 nodes 200 time 49.67 iters 135921
+== logs/map18_hp_highs_noheur.log
+  木 n 213 反復/LP 242.4 中央 117 最大 2336 ms 103.2 行 13888 深さ 8.9 実行不能の列 402.2 固定 1303/7785
+  解き直し n 54 反復/LP 0.0 中央 0.0 最大 0 ms 3.8 行 13888 深さ 10.2 実行不能の列 0.0 固定 1752/7785
+  解探しの潜り n 14 反復/LP 96.2 中央 0.0 最大 779 ms 42.9 行 13806 深さ 17.2 実行不能の列 78.4 固定 774/7785
+HDIAG status 16 obj -847 bound -886.725275343 nodes 200 time 49.96 iters 135921
+== logs/map18_hp_ours_off.log
+MIP: nodelp tid 0 dive: n 104 iters 399.8/LP ms 131.056/LP rows 13830.3 cutrows 149.3 warm 104 prim_inf 53.8 dual_shift 0.00 refactor 0.85 dse unit/inh/exact 0/104/0 stageA 0 (0.0 it) opt/inf/cut/other 68/0/36/0 perturb 102 | total iters 41577 secs 13.63 | inf col/row/cut 53.8/0.0/0.0
+MIP: nodelp tid 0 queue: n 2 iters 491.0/LP ms 158.054/LP rows 13823.0 cutrows 142.0 warm 2 prim_inf 41.0 dual_shift 0.00 refactor 1.50 dse unit/inh/exact 0/2/0 stageA 0 (0.0 it) opt/inf/cut/other 2/0/0/0 perturb 1 | total iters 982 secs 0.32 | inf col/row/cut 41.0/0.0/0.0
+MIP: nodelp tid 0 resolve: n 15 iters 298.8/LP ms 95.962/LP rows 13830.1 cutrows 149.1 warm 15 prim_inf 55.1 dual_shift 0.00 refactor 0.60 dse unit/inh/exact 0/15/0 stageA 0 (0.0 it) opt/inf/cut/other 13/0/2/0 perturb 15 | total iters 4482 secs 1.44 | inf col/row/cut 54.0/0.0/1.1
+MIP: nodelp tid 0 sibling: n 94 iters 420.4/LP ms 136.897/LP rows 13830.2 cutrows 149.2 warm 94 prim_inf 100.3 dual_shift 0.00 refactor 1.06 dse unit/inh/exact 0/94/0 stageA 0 (0.0 it) opt/inf/cut/other 40/0/54/0 perturb 94 | total iters 39518 secs 12.87 | inf col/row/cut 86.2/13.9/0.2
+{"status": "node_limit", "objective": -847.0, "bound": -912.4752152748896, "nodes": 200, "time": 62.38386237699888, "root_bound": -912.4833885275428, "root_lp_value": -931.5610864519988, "root_lp_time": 0.982995393, "first_solution_time": 0.300058438, "first_solution_objective": -751.0, "warn": []}
+== logs/map18_hp_ours_def.log
+MIP: nodelp tid 0 dive: n 108 iters 297.8/LP ms 101.654/LP rows 13825.9 cutrows 144.9 warm 108 prim_inf 55.6 dual_shift 0.00 refactor 0.62 dse unit/inh/exact 0/108/0 stageA 0 (0.0 it) opt/inf/cut/other 79/0/29/0 perturb 0 | total iters 32162 secs 10.98 | inf col/row/cut 55.6/0.0/0.0
+MIP: nodelp tid 0 queue: n 2 iters 376.5/LP ms 137.601/LP rows 13823.0 cutrows 142.0 warm 2 prim_inf 41.0 dual_shift 0.00 refactor 1.00 dse unit/inh/exact 0/2/0 stageA 0 (0.0 it) opt/inf/cut/other 2/0/0/0 perturb 0 | total iters 753 secs 0.28 | inf col/row/cut 41.0/0.0/0.0
+MIP: nodelp tid 0 resolve: n 9 iters 301.4/LP ms 97.495/LP rows 13827.6 cutrows 146.6 warm 9 prim_inf 59.2 dual_shift 0.00 refactor 0.56 dse unit/inh/exact 0/9/0 stageA 0 (0.0 it) opt/inf/cut/other 9/0/0/0 perturb 0 | total iters 2713 secs 0.88 | inf col/row/cut 58.3/0.0/0.9
+MIP: nodelp tid 0 sibling: n 90 iters 257.8/LP ms 89.247/LP rows 13825.8 cutrows 144.8 warm 90 prim_inf 83.9 dual_shift 0.00 refactor 0.61 dse unit/inh/exact 0/90/0 stageA 0 (0.0 it) opt/inf/cut/other 32/0/58/0 perturb 0 | total iters 23198 secs 8.03 | inf col/row/cut 73.3/10.5/0.1
+MIP: nodelp-bg tid 0 heavy 1 kind dive def n 0 ema 0.0000e0 sum 0.0000e0 gz n 0 ema 0.0000e0 sum 0.0000e0
+MIP: nodelp-bg tid 0 heavy 1 kind restored def n 0 ema 0.0000e0 sum 0.0000e0 gz n 0 ema 0.0000e0 sum 0.0000e0
+{"status": "node_limit", "objective": -847.0, "bound": -912.4752152748896, "nodes": 200, "time": 51.84131433299626, "root_bound": -912.4833885275428, "root_lp_value": -931.5610864519988, "root_lp_time": 0.927197215, "first_solution_time": 0.294486259, "first_solution_objective": -751.0, "warn": []}
+== logs/map18_hp_ours_one.log
+MIP: nodelp tid 0 dive: n 102 iters 387.4/LP ms 127.215/LP rows 13835.5 cutrows 154.5 warm 102 prim_inf 52.6 dual_shift 0.00 refactor 0.82 dse unit/inh/exact 0/102/0 stageA 0 (0.0 it) opt/inf/cut/other 71/0/31/0 perturb 100 | total iters 39518 secs 12.98 | inf col/row/cut 52.1/0.5/0.0
+MIP: nodelp tid 0 queue: n 2 iters 465.5/LP ms 149.861/LP rows 13823.0 cutrows 142.0 warm 2 prim_inf 41.0 dual_shift 0.00 refactor 1.50 dse unit/inh/exact 0/2/0 stageA 0 (0.0 it) opt/inf/cut/other 2/0/0/0 perturb 1 | total iters 931 secs 0.30 | inf col/row/cut 41.0/0.0/0.0
+MIP: nodelp tid 0 resolve: n 13 iters 227.5/LP ms 74.296/LP rows 13843.5 cutrows 162.5 warm 13 prim_inf 43.5 dual_shift 0.00 refactor 0.38 dse unit/inh/exact 0/13/0 stageA 0 (0.0 it) opt/inf/cut/other 13/0/0/0 perturb 13 | total iters 2958 secs 0.97 | inf col/row/cut 41.5/0.0/2.1
+MIP: nodelp tid 0 sibling: n 95 iters 376.7/LP ms 127.571/LP rows 13836.0 cutrows 155.0 warm 95 prim_inf 91.2 dual_shift 0.00 refactor 0.91 dse unit/inh/exact 0/95/0 stageA 0 (0.0 it) opt/inf/cut/other 39/0/56/0 perturb 95 | total iters 35790 secs 12.12 | inf col/row/cut 89.2/2.0/0.0
+{"status": "node_limit", "objective": -847.0, "bound": -912.4752152748896, "nodes": 200, "time": 59.94996741200157, "root_bound": -912.4833885275428, "root_lp_value": -931.5610864519988, "root_lp_time": 1.033555598, "first_solution_time": 0.299109269, "first_solution_objective": -751.0, "warn": []}
+== logs/map18_o_0_highs_def.log
+  木 n 218 反復/LP 375.1 中央 232.5 最大 1867 ms 228.4 行 19772 深さ 7.3 実行不能の列 625.1 固定 6092/18028
+  解き直し n 56 反復/LP 1.2 中央 0.0 最大 52 ms 9.3 行 19759 深さ 8.6 実行不能の列 2.0 固定 6744/18028
+  解探しの潜り n 12 反復/LP 224.8 中央 132.5 最大 854 ms 124.5 行 19683 深さ 17.0 実行不能の列 304.7 固定 5923/18028
+HDIAG status 7 obj -847.000003689 bound -847.000003689 nodes 200 time 91.55 iters 173330
+== logs/map18_o_0_highs_noheur.log
+  木 n 218 反復/LP 375.1 中央 232.5 最大 1867 ms 228.7 行 19772 深さ 7.3 実行不能の列 625.1 固定 6092/18028
+  解き直し n 56 反復/LP 1.2 中央 0.0 最大 52 ms 9.4 行 19759 深さ 8.6 実行不能の列 2.0 固定 6744/18028
+  解探しの潜り n 12 反復/LP 224.8 中央 132.5 最大 854 ms 124.8 行 19683 深さ 17.0 実行不能の列 304.7 固定 5923/18028
+HDIAG status 7 obj -847.000003689 bound -847.000003689 nodes 200 time 92.29 iters 173330
+== logs/map18_o_0_ours_off.log
+MIP: nodelp tid 0 dive: n 121 iters 419.6/LP ms 165.094/LP rows 19657.0 cutrows 89.0 warm 121 prim_inf 84.8 dual_shift 0.00 refactor 0.55 dse unit/inh/exact 0/115/6 stageA 0 (0.0 it) opt/inf/cut/other 121/0/0/0 perturb 117 | total iters 50769 secs 19.98 | inf col/row/cut 84.2/0.6/0.0
+MIP: nodelp tid 0 queue: n 2 iters 700.0/LP ms 337.402/LP rows 19651.0 cutrows 83.0 warm 2 prim_inf 0.5 dual_shift 0.00 refactor 1.50 dse unit/inh/exact 0/2/0 stageA 0 (0.0 it) opt/inf/cut/other 2/0/0/0 perturb 1 | total iters 1400 secs 0.67 | inf col/row/cut 0.5/0.0/0.0
+MIP: nodelp tid 0 resolve: n 14 iters 226.1/LP ms 70.646/LP rows 19660.2 cutrows 92.2 warm 14 prim_inf 234.4 dual_shift 0.00 refactor 0.21 dse unit/inh/exact 0/14/0 stageA 0 (0.0 it) opt/inf/cut/other 11/0/3/0 perturb 14 | total iters 3165 secs 0.99 | inf col/row/cut 215.9/17.1/1.4
+MIP: nodelp tid 0 sibling: n 24 iters 573.0/LP ms 162.965/LP rows 19657.0 cutrows 89.0 warm 24 prim_inf 172.1 dual_shift 0.00 refactor 0.54 dse unit/inh/exact 0/22/2 stageA 0 (0.0 it) opt/inf/cut/other 16/0/8/0 perturb 22 | total iters 13752 secs 3.91 | inf col/row/cut 166.6/5.3/0.1
+{"status": "node_limit", "objective": -795.0000011350012, "bound": -916.3375592468025, "nodes": 200, "time": 80.73046421000618, "root_bound": -916.5179039420117, "root_lp_value": -932.7016931444906, "root_lp_time": 1.876434303, "first_solution_time": null, "first_solution_objective": null, "warn": []}
+== logs/map18_o_0_ours_def.log
+MIP: nodelp tid 0 dive: n 117 iters 328.6/LP ms 133.753/LP rows 19655.3 cutrows 87.3 warm 117 prim_inf 89.8 dual_shift 0.02 refactor 0.35 dse unit/inh/exact 0/112/5 stageA 0 (0.0 it) opt/inf/cut/other 116/0/1/0 perturb 0 | total iters 38451 secs 15.65 | inf col/row/cut 87.5/2.3/0.0
+MIP: nodelp tid 0 queue: n 2 iters 404.0/LP ms 217.688/LP rows 19651.0 cutrows 83.0 warm 2 prim_inf 0.5 dual_shift 0.00 refactor 1.00 dse unit/inh/exact 0/2/0 stageA 0 (0.0 it) opt/inf/cut/other 2/0/0/0 perturb 0 | total iters 808 secs 0.44 | inf col/row/cut 0.5/0.0/0.0
+MIP: nodelp tid 0 resolve: n 17 iters 99.8/LP ms 34.210/LP rows 19655.2 cutrows 87.2 warm 17 prim_inf 244.6 dual_shift 0.00 refactor 0.00 dse unit/inh/exact 0/17/0 stageA 0 (0.0 it) opt/inf/cut/other 12/0/5/0 perturb 0 | total iters 1696 secs 0.58 | inf col/row/cut 234.8/8.9/0.9
+MIP: nodelp tid 0 sibling: n 44 iters 242.5/LP ms 76.971/LP rows 19653.4 cutrows 85.4 warm 44 prim_inf 262.7 dual_shift 0.00 refactor 0.27 dse unit/inh/exact 0/42/2 stageA 0 (0.0 it) opt/inf/cut/other 22/0/22/0 perturb 0 | total iters 10672 secs 3.39 | inf col/row/cut 235.5/26.9/0.3
+MIP: nodelp-bg tid 0 heavy 1 kind dive def n 0 ema 0.0000e0 sum 0.0000e0 gz n 0 ema 0.0000e0 sum 0.0000e0
+MIP: nodelp-bg tid 0 heavy 1 kind restored def n 0 ema 0.0000e0 sum 0.0000e0 gz n 0 ema 0.0000e0 sum 0.0000e0
+{"status": "node_limit", "objective": -776.0000035380035, "bound": -916.3375592468025, "nodes": 200, "time": 74.25451882599737, "root_bound": -916.5179039420117, "root_lp_value": -932.7016931444906, "root_lp_time": 1.870340357, "first_solution_time": null, "first_solution_objective": null, "warn": []}
+== logs/map18_o_0_ours_one.log
+MIP: nodelp tid 0 dive: n 129 iters 440.4/LP ms 166.022/LP rows 19662.0 cutrows 94.0 warm 129 prim_inf 79.5 dual_shift 0.00 refactor 0.52 dse unit/inh/exact 0/125/4 stageA 0 (0.0 it) opt/inf/cut/other 128/0/1/0 perturb 124 | total iters 56812 secs 21.42 | inf col/row/cut 79.1/0.4/0.0
+MIP: nodelp tid 0 queue: n 2 iters 690.0/LP ms 354.741/LP rows 19651.0 cutrows 83.0 warm 2 prim_inf 0.5 dual_shift 0.00 refactor 1.50 dse unit/inh/exact 0/2/0 stageA 0 (0.0 it) opt/inf/cut/other 2/0/0/0 perturb 1 | total iters 1380 secs 0.71 | inf col/row/cut 0.5/0.0/0.0
+MIP: nodelp tid 0 resolve: n 17 iters 197.1/LP ms 74.072/LP rows 19661.8 cutrows 93.8 warm 17 prim_inf 374.8 dual_shift 0.00 refactor 0.12 dse unit/inh/exact 0/16/1 stageA 0 (0.0 it) opt/inf/cut/other 13/0/4/0 perturb 16 | total iters 3351 secs 1.26 | inf col/row/cut 333.8/38.9/2.1
+MIP: nodelp tid 0 sibling: n 29 iters 458.8/LP ms 119.662/LP rows 19662.7 cutrows 94.7 warm 29 prim_inf 180.0 dual_shift 0.00 refactor 0.48 dse unit/inh/exact 0/29/0 stageA 0 (0.0 it) opt/inf/cut/other 19/0/10/0 perturb 29 | total iters 13304 secs 3.47 | inf col/row/cut 171.6/8.3/0.0
+{"status": "node_limit", "objective": -792.0000029200028, "bound": -916.3375592468019, "nodes": 200, "time": 82.41197881099652, "root_bound": -916.5179039420117, "root_lp_value": -932.7016931444906, "root_lp_time": 1.901237456, "first_solution_time": null, "first_solution_objective": null, "warn": []}
+SAME_DONE

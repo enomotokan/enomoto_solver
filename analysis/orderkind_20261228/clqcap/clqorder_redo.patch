@@ -1,0 +1,62 @@
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index f557605905..b97005d702 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -9730,6 +9730,13 @@ fn clqext_covered() -> Option<bool> {
+     env_def!("ENOMOTO_MIP_CLQEXT_COVERED", "1").map(|v| v != "n")
+ }
+ 
++/// 試作 `ENOMOTO_MIP_CLQEXT_ORDER=l` (既定は切、analysis/orderkind_20261228): クリーク行の拡張 ([`extend_clique_rows`]) が足す文字の上限
++/// ([`clqext_cap_on`]) に着いたら、始めの状態に戻し、元の行の長い順 (同点は番号の順) でやり直す。番号の順では、どの行を拡張するかが入力の並びで
++/// 決まり、nursesched の 5 問は並べ替えると拡張の後の LP が弱くなっていた。上限に着かない問題の道筋は変わらない
++fn clqext_long_on() -> bool {
++    env_str!("ENOMOTO_MIP_CLQEXT_ORDER").is_some_and(|v| v == "l")
++}
++
+ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
+     let _pt = pretime::guard("clqext");
+     g5clq_rss("start");
+@@ -9818,7 +9825,13 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
+     let covered_mode = if inc_dom { clqext_covered() } else { None };
+     // `CLQEXT_COVERED` の数え: クリーク行、含まれる行 (上限の前)、そのうち既定でも拡張の後に消える行、上限の後のクリーク行、そのうち含まれる行、拡張の秒、含まれる行の拡張の秒
+     let mut cov = (0usize, 0usize, 0usize, 0usize, 0usize, 0.0f64, 0.0f64);
+-    for i in 0..rows.len() {
++    // 試作 `ENOMOTO_MIP_CLQEXT_ORDER=l` (既定は切、[`clqext_long_on`]): 上限に着いたら始めの状態に戻し、元の行の長い順 (同点は番号の順) でやり直す
++    let mut redo_long = clqext_long_on();
++    let mut ext_order: Vec<usize> = (0..rows.len()).collect();
++    let mut pos = 0usize;
++    while pos < ext_order.len() {
++        let i = ext_order[pos];
++        pos += 1;
+         // `ENOMOTO_MIP_TICKFILL` の `p` (既定は切): 前の行の拡張の手間を足す (止めの合図の前に。期限の判定が拡張の手間を見るように)
+         crate::ticks::pre_add(crate::ticks::PX_CLQEXT, std::mem::take(&mut crow_mk.work));
+         // 期限・止めの合図を行ごとに見る (前は 64 行ごと。1 行の候補探しが重い問題で期限を越えていた、analysis/hybrid_20261202 34 節)
+@@ -9829,6 +9842,28 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
+         }
+         // 全体の上限に着いたら、残りの行は拡張しない (HiGHS も上限を越えたクリークの後で止める)。ここまでの拡張は使う
+         // (`CLQEXT_COVERED` では、含まれる行を消すためだけに残りの行も見る)
++        if redo_long && added.saturating_sub(removed) >= add_cap {
++            redo_long = false;
++            if verbose {
++                eprintln!("MIP: clique extension: CLQEXT_ORDER l: the cap was reached after {ext_rows} rows in the row order; starting over from the longest rows ({:.2}s)", t0.elapsed().as_secs_f64());
++            }
++            for (k, r, l, u) in std::mem::take(&mut undo).into_iter().rev() {
++                rows[k] = r;
++                row_lo[k] = l;
++                row_up[k] = u;
++            }
++            fix_lits.clear();
++            clique_rows.clear();
++            inc_by_lit.clear();
++            inc_first.clear();
++            inc_gone.clear();
++            undo_at.clear();
++            (ext_rows, added, removed, n_strong) = (0, 0, 0, 0);
++            cov = (0, 0, 0, 0, 0, cov.5, cov.6);
++            ext_order.sort_by_key(|&k| std::cmp::Reverse(rows[k].len()));
++            pos = 0;
++            continue;
++        }
+         if capped || added.saturating_sub(removed) >= add_cap {
+             capped = true;
+             if covered_mode.is_none() {
