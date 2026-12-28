@@ -127,6 +127,8 @@ thread_local! {
     /// 試作 `ENOMOTO_MIP_NESTHS` の `n` ([`super::solver::nesths`]): 今解いているサブ MIP の中の入れ子が使ったノードの合計
     /// (自由に残った列の割合を掛けたもの)。ノード上限の比べで親のノードに足す
     pub(super) static NEST_NODES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// 試作 `ENOMOTO_MIP_NESTHS` の `e`: 今解いているサブ MIP の中の入れ子が使った手間の合計 (入れ子の入れ子も含む)
+    static NEST_TICKS: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
     /// 試作 `ENOMOTO_MIP_NESTHS` の `r`: 枠を延ばした根の被約費用のサブ MIP の (始めの手間, 延ばす前の期限, 最初の解までの手間)。延ばしていなければ始めは 0
     static NESTHS_EXT: std::cell::Cell<(f64, f64, f64)> = const { std::cell::Cell::new((0.0, 0.0, 0.0)) };
     /// 試作 `ENOMOTO_MIP_SUBOUTER` (hsfast.md の 12.6 節): 外側の形の段の (既定の形が同じサブ問題に使った手間 `E_d`, 段に入る前の手間の期限)。
@@ -2626,6 +2628,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else {
             None
         };
+        // 試作 `ENOMOTO_MIP_NESTHS` の `e` ([`super::solver::nesths`]): 入れ子の手間の合計は、親のサブ MIP が自分で使った手間まで
+        let tk_u_budget = if self.params.submip && self.nest_on('e') {
+            let nested = NEST_TICKS.with(|c| c.get());
+            let left = crate::ticks::total() - self.ticks0 - 2.0 * nested;
+            if left <= 0.0 {
+                return None;
+            }
+            Some(tk_u_budget.unwrap_or(f64::INFINITY).min(left))
+        } else {
+            tk_u_budget
+        };
         let time_limit = match tk_u_budget {
             Some(b) => self.tick_net(b * 1e-9),
             None => time_limit,
@@ -2742,6 +2755,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let depth = SUBMIP_DEPTH.with(|d| d.get());
         SUBMIP_DEPTH.with(|d| d.set(depth + 1));
         let nest_prev = NEST_NODES.with(|c| c.replace(0));
+        let nest_tk_prev = NEST_TICKS.with(|c| c.replace(0.0));
         let hs_drop_prev = SUBMIP_HS_DROP.with(|f| f.replace(hs_drop));
         let r0_prev = SUBMIP_R0.with(|f| f.replace(r0));
         // 試作 `ENOMOTO_MIP_SUBOUTER` の 2 段では、外側の形の段にも同じ基底と pseudocost を渡す ([`Self::subouter_two_stage`])
@@ -2842,6 +2856,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         crate::mip::dyncount_pre::cap(if self.nodes <= 1 { crate::mip::dyncount_pre::K::SUBMIP_NODES_ROOT } else { crate::mip::dyncount_pre::K::SUBMIP_NODES_TREE }, r.nodes as f64, node_limit as f64);
         // 入れ子のノードを親に数える: 固定の後に自由に残る列の割合を掛け、少なくとも 1 (HiGHS と同じ)
         let nest_in = NEST_NODES.with(|c| c.replace(nest_prev));
+        NEST_TICKS.with(|c| c.set(nest_tk_prev + (crate::ticks::total() - sc_t0)));
         if self.params.submip && self.nest_on('n') {
             let nfree_par = (0..p.n).filter(|&j| self.dom.lo[j] < self.dom.up[j]).count().max(1);
             let w = (nfree_all as f64 / nfree_par as f64).min(1.0);
