@@ -456,6 +456,25 @@ mod tests {
         }
     }
 
+    /// 前処理が、行の単位では小さいずれを、同じ行の小さい係数の列では大きいずれになると見落とし、最適解を切っていた例 (fuzz_smallcoef.py の種。
+    /// 直す前は -14・-48.9999・-3・9・-33 を最適と返した。9316078 は `ENOMOTO_T_IMPLIED_ROUND=0` で -156。analysis/widecoef_20261224 の 68 節)
+    #[test]
+    fn small_row_shifts_are_measured_on_the_finest_column() {
+        for threads in [1, 4] {
+            check_mips_t(
+                &[
+                    ("smallcoef_mip_9310439", -18.0),
+                    ("smallcoef_mip_9316078", -164.0),
+                    ("smallcoef_mip_9316311", -52.99989998102005),
+                    ("smallcoef_mip_9316793", -4.000108978229984),
+                    ("smallcoef_mip_9317430", 8.0),
+                    ("smallcoef_mip_9319038", -36.0),
+                ],
+                threads,
+            );
+        }
+    }
+
     /// 2 項の等式の代入が行の誤差を引き継がず、整数列の下限を 3 から 4 に上げて -0.4 を最適と返していた (`presolve/rowerr.rs` の `bound_row`)
     #[test]
     fn bound_rows_inherit_the_error_of_the_equation() {

@@ -3424,8 +3424,10 @@ fn max_row_err(a: Option<std::sync::Arc<Vec<f64>>>, b: Option<std::sync::Arc<Vec
 /// ビット 4 (2026-12-27 から既定の 7 に入る) は、連続列の判定を整数の丸めの余裕でなく、連続列の候補に実際に置く緩め 1e-9 ([`Domain::propose_upper`]) に
 /// 合わせる: 3.4e8 級の行の丸めで連続列の上限が 7e-9 だけ切り込み、係数 3.8e-7 の整数列がある行がそれを 1e7 倍に増やして、解のある問題を
 /// 実行不能としていた (lp_fuzz_wide の種 9003893 の 4T、44 節)
+/// ビット 8 (既定の 15 に入る) は、固定済みの連続列の係数も数える: 伝播は固定済みの列の境界の候補も作るので、係数 2.7e-8 の固定列で丸め 1e-10 が
+/// 3.7e-3 の食い違いになり、解のある枝を実行不能としていた (fuzz_smallcoef の種 9316793、68 節)
 fn int_row_err(p: &MipProblem, tagged: Option<std::sync::Arc<Vec<f64>>>) -> Option<std::sync::Arc<Vec<f64>>> {
-    let mode = tunable!("ENOMOTO_T_MIP_INT_ROWERR", 7usize, usize);
+    let mode = tunable!("ENOMOTO_T_MIP_INT_ROWERR", 15usize, usize);
     if mode == 0 {
         return tagged;
     }
@@ -3444,7 +3446,7 @@ fn int_row_err(p: &MipProblem, tagged: Option<std::sync::Arc<Vec<f64>>>) -> Opti
             if act_fin(t) {
                 s += t;
             }
-            if a != 0.0 && p.col_lo[j] < p.col_up[j] {
+            if a != 0.0 && (p.col_lo[j] < p.col_up[j] || mode & 8 != 0 && !p.is_int[j]) {
                 if let Some(r) = if p.is_int[j] { Some(1.0) } else { cont } {
                     small = small.min(r * a.abs());
                 }
