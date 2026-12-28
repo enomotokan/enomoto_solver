@@ -47541,7 +47541,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 試作 `ENOMOTO_MIP_CORE2` ([`super::core2`]): core の役の受け渡し (複数スレッド) か 1 回分 (1 スレッド)。根の呼び口 (`at`) と木のノードの
     /// 区切りで呼ぶ。示した下界は `bisect_lb` と口の出どころ `core2` に入れる。下界が打ち切り値に届いたら真 (暫定解が最適か、解がない)
     fn core2_tick(&mut self, at: Option<&str>, open: f64) -> bool {
-        if super::core2::has('l') || self.core2.off && self.core2.th.is_none() || self.params.submip || self.pool_tid != 0 || self.snap.is_some() || self.watch.is_some() || self.dom.root_dead || self.dom.infeasible || proof_only() {
+        if super::core2::has('l') || super::core2::has('4') && self.params.threads <= 1 || self.core2.off && self.core2.th.is_none() || self.params.submip || self.pool_tid != 0 || self.snap.is_some() || self.watch.is_some() || self.dom.root_dead || self.dom.infeasible || proof_only() {
             return false;
         }
         let p = self.p;

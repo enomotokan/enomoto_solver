@@ -36,6 +36,7 @@ fn mag_of(v: &[f64]) -> f64 {
 /// `v` = 詳しい表示、`e` = 番を終わりまでの割合の進みで配る ([`Turn`])、`c` = 1 スレッドで木の学んだ節を渡す、`t` = 最初の番を待たない (試験用)、
 /// `n` = 残りで木の下界に届かない見込みの間は番を取らない、`h` = 行き詰まった重い層へ成果の見込みで戻る ([`Core2::heavier`])、
 /// `r` = 目的の列だけの一般の行の倍数で出発の下界を上げる、`R` = どの行でも ([`row_shift`])、
+/// `4` = 複数スレッドのときだけ使う (1 スレッドの道筋は既定と同じ)、
 /// `l` = 核を LP のカットにする見込みの診断 (1 スレッドの木の始めで数えて求解を終える、[`super::solver::corecut`])
 fn val() -> &'static str {
     env_str!("ENOMOTO_MIP_CORE2").filter(|v| !matches!(*v, "" | "0" | "off")).unwrap_or("")
@@ -267,11 +268,17 @@ fn add_row(q: &mut MipProblem, mut row: Vec<(usize, f64)>, lo: f64, up: f64) {
     q.col_tags = None;
 }
 
+/// 境界の中で目的の値が動ける幅 (丸めの余裕つき)。解があれば、付け直しで出発の下界が上がるのはこの幅まで
+fn spread(q: &MipProblem, o: &Obj) -> f64 {
+    (0..q.n).filter(|&j| o.c[j] != 0.0 && q.col_lo[j] < q.col_up[j]).map(|j| o.c[j].abs() * (q.col_up[j] - q.col_lo[j])).sum::<f64>() * (1.0 + 1e-6)
+}
+
 /// 「ちょうど 1 つ」「高々 1 つ」の行で目的を付け直し、出発の下界 (項の下限の和) を上げる (CP-SAT の PresolveObjectiveWithAtMostOne に当たる)。
 /// 行の文字 l (係数が正の 0-1 列は x、負の列は 1 − x) の費用を c_l とすると、
 /// - ちょうど 1 つ: Σ c_l l = δ + Σ (c_l − δ) l。δ = min c_l で、出発の下界は Σ min(c_l, 0) から min c_l に上がる。
 /// - 高々 1 つ: c_l < 0 の文字だけを取り、余り s = 1 − Σ l (0-1 の新しい列) を足せば「ちょうど 1 つ」になる。
-/// どちらも等式の書き換えなので、目的値は変わらない。行の長い順に回し、1 回りの上がりが平均を下回ったら終わる
+/// どちらも等式の書き換えなので、目的値は変わらない。行の長い順に回し、1 回りの上がりが平均以下になったら終わる
+/// (解のない問題では上がりに限りがなく、毎回り同じだけ上がり続けることがある。目的の動ける幅 ([`spread`]) を越えても終わる)
 fn shift(q: &mut MipProblem, o: &mut Obj, wide: Wide) -> (usize, usize) {
     let m0 = q.m;
     // (文字の列, 正か), ちょうどか
@@ -295,6 +302,7 @@ fn shift(q: &mut MipProblem, o: &mut Obj, wide: Wide) -> (usize, usize) {
     }
     sets.sort_by_key(|e| std::cmp::Reverse(e.0.len()));
     let (mut total, mut pass) = (0.0f64, 0.0f64);
+    let range = spread(q, o);
     loop {
         let mut gain = 0.0;
         for (ls, exact) in &sets {
@@ -335,7 +343,7 @@ fn shift(q: &mut MipProblem, o: &mut Obj, wide: Wide) -> (usize, usize) {
         }
         total += gain;
         pass += 1.0;
-        if gain <= 0.0 || gain < total / pass {
+        if gain <= 0.0 || pass > 1.0 && gain <= total / pass || total > range {
             if wide != Wide::Off {
                 row_shift(q, o, m0, wide);
             }
@@ -359,7 +367,7 @@ enum Wide {
 /// 変わらない。出発の下界 `L(t) = b t + Σ min (cⱼ − t aⱼ) xⱼ` (各項を都合のよい端に置いた和) は t の凹な折れ線で、折れ点は cⱼ / aⱼ なので、
 /// 傾きが正の間だけ折れ点を順にたどれば最大が求まる。平らなら、0 になる項の多い折れ点を選ぶ。L が上がらない行は使わない。
 /// 不等式は t の符号の合う側だけで、余り `s = Σ aⱼ xⱼ − b ≥ 0` を費用 t の整数列に足して等式の書き換えにする。余りが整数にならない・上限が
-/// 無限なら足さずに落とす (目的は元より弱くなる: `exact` を偽にする)。1 回りの上がりが平均を下回ったら終わる。
+/// 無限なら足さずに落とす (目的は元より弱くなる: `exact` を偽にする)。1 回りの上がりが平均以下になったら終わる。
 /// 返すのは (使った回数, 足した余りの列, 出発の下界の上がり)
 fn row_shift(q: &mut MipProblem, o: &mut Obj, m0: usize, wide: Wide) -> (usize, usize, f64) {
     let in_obj: Vec<bool> = (0..q.n).map(|j| o.c[j] != 0.0 || q.col_lo[j] == q.col_up[j]).collect();
@@ -370,10 +378,17 @@ fn row_shift(q: &mut MipProblem, o: &mut Obj, m0: usize, wide: Wide) -> (usize, 
     rows.sort_by_key(|&i| q.rows[i].len());
     let near_int = |v: f64| (v - v.round()).abs() <= 1e-9 && v.abs() < 1e9;
     let (mut total, mut pass, mut used, mut slacks) = (0.0f64, 0.0f64, 0usize, 0usize);
+    let range = spread(q, o);
     let mut brk: Vec<(f64, f64)> = Vec::new();
+    // 同じ行をまた使うのは、その手間の合計が非零の数までのとき ([`expand`] と同じ)。解のない問題では上がりに限りがない
+    let (mut seen, mut again, room) = (vec![false; rows.len()], 0usize, q.nnz);
     loop {
         let mut gain = 0.0;
-        for &i in &rows {
+        for k in 0..rows.len() {
+            let i = rows[k];
+            if seen[k] && again + q.rows[i].len() > room {
+                continue;
+            }
             let eq = q.row_lo[i] == q.row_up[i];
             // dir = 1: 行 ≥ 下限 (t > 0)、dir = −1: 行を裏返して ≥ −上限
             let mut best: Option<(f64, f64, f64)> = None;
@@ -451,6 +466,8 @@ fn row_shift(q: &mut MipProblem, o: &mut Obj, m0: usize, wide: Wide) -> (usize, 
                         row.push((s, -1.0));
                         push_row(q, row, (b / u).round(), 0.0, (top / u).round().max(0.0));
                         o.c.push(t.abs() * u);
+                        // 次からは余りの列を含む等式の方を使う (同じ行に余りの列を何本も足さない)
+                        rows[k] = q.m - 1;
                         slacks += 1;
                     }
                     None => o.exact = false,
@@ -463,12 +480,15 @@ fn row_shift(q: &mut MipProblem, o: &mut Obj, m0: usize, wide: Wide) -> (usize, 
             }
             o.base += t.abs() * b;
             o.mag += cost;
+            if std::mem::replace(&mut seen[k], true) {
+                again += q.rows[i].len();
+            }
             gain += g;
             used += 1;
         }
         total += gain;
         pass += 1.0;
-        if gain <= 0.0 || gain < total / pass {
+        if gain <= 0.0 || pass > 1.0 && gain <= total / pass || total > range {
             if has('v') {
                 eprintln!(
                     "MIP: CORE2: row shift: {} of {m0} rows considered, {used} used, {slacks} surplus columns, start bound +{total:.6e}, terms {terms0} -> {}, non-integer costs {frac0} -> {}, exact {}",
@@ -1877,7 +1897,7 @@ mod tests {
             st % k
         };
         let (mut ran, mut cores, mut proved, mut n_cut, mut backs) = (0, 0, 0, 0usize, 0);
-        for case in 0..1200 {
+        for case in 0..2400 {
             let n = 3 + rnd(5) as usize;
             let m = 1 + rnd(6) as usize;
             let up: Vec<f64> = (0..n).map(|_| if rnd(4) == 0 { 3.0 } else { 1.0 }).collect();
@@ -2021,6 +2041,10 @@ mod tests {
         assert_eq!(shift(&mut q, &mut o, Wide::Off), (1, 1));
         // 付け直しの後の費用 0, 2, 4 は「ちょうど 1 つ」の組なので、y = x1 + 2 x2 (重み 2) にまとまる
         assert_eq!((o.base, o.c), (1.0, vec![0.0, 0.0, 0.0, 1.0, 0.0, 4.0, 2.0]));
+        // 解のない問題 (x0 + x1 = 1、x0 − x1 = 1、x1 − x0 = 1) でも終わる
+        let mut q = MipProblem::from_rows(vec![0.0; 2], vec![1.0; 2], vec![1.0, 1.0], 0.0, 1.0, vec![true; 2], vec![vec![(0, 1.0), (1, 1.0)], vec![(0, 1.0), (1, -1.0)], vec![(0, -1.0), (1, 1.0)]], vec![1.0, 1.0, 1.0], vec![1.0, 1.0, 1.0]);
+        let mut o = expand(&q, &q.col_lo, &q.col_up);
+        shift(&mut q, &mut o, Wide::Off);
         // max Σ y (y ≤ x0 + x1、y ≤ 1 は連続) は整数とみなせる。行に連続列が 2 本あればみなせない
         let p = MipProblem::from_rows(vec![0.0; 4], vec![1.0; 4], vec![0.0, 0.0, -1.0, -1.0], 0.0, 1.0, vec![true, true, false, false], vec![vec![(0, -1.0), (1, -1.0), (2, 1.0)], vec![(0, -1.0), (3, 1.0)]], vec![-inf; 2], vec![0.0; 2]);
         assert_eq!(implied_ints(&p), vec![true; 4]);
