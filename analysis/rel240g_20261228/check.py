@@ -6,7 +6,7 @@
 import collections, json, subprocess, sys
 from pathlib import Path
 D = Path(__file__).resolve().parent; REF = next((a[6:] for a in sys.argv if a.startswith("--ref=")), None); G = lambda *a: subprocess.run(["git", "-C", str(D), *a], capture_output=True, text=True).stdout  # noqa: E731
-S = json.loads((D / "solu.json").read_text()); names = [f"res_{f}s{k}.jsonl" for f in ("", "fix_") for k in range(8)]; R = []
+S = json.loads((D / "solu.json").read_text()); names = [f"res_{f}s{k}.jsonl" for f in ("", "fix_") for k in range(8)] + [f"res_s{k}m.jsonl" for k in range(8)]; R = []
 for n in names:
     t = G("show", f"{REF}:./{n}") if REF else ((D / n).read_text() if (D / n).exists() else "")
     for i, l in enumerate(t.splitlines()):
