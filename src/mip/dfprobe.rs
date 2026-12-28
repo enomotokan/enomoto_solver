@@ -16,7 +16,10 @@
 //!   (古い情報から 2 対を同時に当てない。双対の縮小どうしを重ねて最適な解を全部消さないため)。
 //! - 前処理の中、最初の PRELCG の回の後 (`src/mip/mod.rs` の `presolve_mip_depth`)。足したら前処理をかけ直し、2 列の等式の置き換えで
 //!   同値の列を消す。かけ直しの中では回さない。サブ MIP では使わない。再スタートの後の前処理でも回る (その時点の問題で正しい対だけを足す)。
-//! - 手間の上限: 行の要素を見た回数の合計が `ENOMOTO_T_MIP_DFPROBE_WORK` (既定 500) × (非零の数 + 列) を越えたら止める。
+//! - 手間の上限: 行の要素・列の要素を見た回数の合計が `ENOMOTO_T_MIP_DFPROBE_WORK` (既定 200) × (非零の数 + 列) を
+//!   `ENOMOTO_T_MIP_DFPROBE_WORKMIN` (既定 2e7)・`ENOMOTO_T_MIP_DFPROBE_WORKMAX` (既定 3e8) の間に収めた値を越えたら、probing の途中でも止める。上限の
+//!   `ENOMOTO_T_MIP_DFPROBE_BARREN` (既定 0.1) の割合を使って 1 対もなければやめる。前処理の期限 ([`super::presolve_stop`]) でも止める。
+//! - 行の活動は差分で直す ([`Dom::set`])。見送りの目安にだけ使い、行を締める・冗長と見る判断はその場で数え直す。
 //! - 診断 `ENOMOTO_MIP_DFPROBE_CHECK=最適値`: 同値を 1 対足すたびに、足す前の問題と足した後の問題を小さな全列挙で解き比べる
 //!   ([`check_small`]、0-1 列が 20 本以下で連続列のない問題だけ)。食い違えば `MIP: DFPROBE CHECK: MISMATCH` を出す。
 
@@ -58,19 +61,58 @@ struct Dom {
     up: Vec<f64>,
     /// 変えた列と前の値 (戻すため)
     trail: Vec<(usize, f64, f64)>,
+    /// 行の活動の幅の差分更新: (下側の有限の和, 下側の無限の数, 上側の有限の和, 上側の無限の数)。
+    /// 足し引きの誤差が残るので、行を締める判断・冗長の判断はその場で数え直した値で行い、ここは見送りの目安にだけ使う
+    acts: Vec<(f64, u32, f64, u32)>,
+    /// 変えた行の活動と前の値 (戻すときは差分でなく前の値に戻すので、誤差は 1 回の probing の中にしか溜まらない)
+    atrail: Vec<(usize, (f64, u32, f64, u32))>,
+}
+
+/// 列 j が [l, u] にあるときの、係数 a の項の (下側, 上側)
+fn contrib(a: f64, l: f64, u: f64) -> (f64, f64) {
+    if a > 0.0 { (a * l, a * u) } else { (a * u, a * l) }
 }
 
 impl Dom {
-    fn set(&mut self, j: usize, lo: f64, up: f64) {
-        self.trail.push((j, self.lo[j], self.up[j]));
+    fn new(p: &MipProblem) -> Self {
+        let mut d = Dom { lo: p.col_lo.clone(), up: p.col_up.clone(), trail: Vec::new(), acts: Vec::new(), atrail: Vec::new() };
+        d.acts = (0..p.m).map(|i| act(&p.rows[i], &d)).map(|(a, b, c, e)| (a, b as u32, c, e as u32)).collect();
+        d
+    }
+    /// 行を足したとき (根の箱で、軌跡が空のとき)
+    fn push_row(&mut self, row: &[(usize, f64)]) {
+        let (a, b, c, e) = act(row, self);
+        self.acts.push((a, b as u32, c, e as u32));
+    }
+    /// 列 j の箱を [lo, up] にし、j の行の活動を差分で直す。`work` に列の長さを足す
+    fn set(&mut self, p: &MipProblem, j: usize, lo: f64, up: f64, work: &mut u64) {
+        let (ol, ou) = (self.lo[j], self.up[j]);
+        self.trail.push((j, ol, ou));
         self.lo[j] = lo;
         self.up[j] = up;
+        *work += 1 + p.cols[j].len() as u64;
+        for &(i, a) in &p.cols[j] {
+            let e = self.acts[i];
+            self.atrail.push((i, e));
+            let (o_lo, o_hi) = contrib(a, ol, ou);
+            let (n_lo, n_hi) = contrib(a, lo, up);
+            let (mut mn, mut mni, mut mx, mut mxi) = e;
+            if o_lo.is_finite() { mn -= o_lo } else { mni -= 1 }
+            if n_lo.is_finite() { mn += n_lo } else { mni += 1 }
+            if o_hi.is_finite() { mx -= o_hi } else { mxi -= 1 }
+            if n_hi.is_finite() { mx += n_hi } else { mxi += 1 }
+            self.acts[i] = (mn, mni, mx, mxi);
+        }
     }
-    fn undo(&mut self, mark: usize) {
+    fn undo(&mut self, mark: usize, amark: usize) {
         while self.trail.len() > mark {
             let (j, l, u) = self.trail.pop().unwrap();
             self.lo[j] = l;
             self.up[j] = u;
+        }
+        while self.atrail.len() > amark {
+            let (i, e) = self.atrail.pop().unwrap();
+            self.acts[i] = e;
         }
     }
 }
@@ -87,35 +129,60 @@ fn act(row: &[(usize, f64)], d: &Dom) -> (f64, usize, f64, usize) {
     (mn, mni, mx, mxi)
 }
 
-/// 行の側が箱の中でいつも満たされるか: (下限の側, 上限の側)
+/// 行の側が箱の中でいつも満たされるか: (下限の側, 上限の側)。その場で数え直す
 fn redundant(p: &MipProblem, i: usize, d: &Dom) -> (bool, bool) {
     let (mn, mni, mx, mxi) = act(&p.rows[i], d);
+    redundant_of(p, i, (mn, mni as u32, mx, mxi as u32), TOL)
+}
+
+/// 活動の幅から冗長の判断 (`tol` は相対の遊び。差分の活動での目安には大きめの遊びを渡す)
+fn redundant_of(p: &MipProblem, i: usize, (mn, mni, mx, mxi): (f64, u32, f64, u32), tol: f64) -> (bool, bool) {
     let (l, u) = (p.row_lo[i], p.row_up[i]);
-    let lr = l == f64::NEG_INFINITY || (mni == 0 && mn >= l - TOL * (1.0 + l.abs()));
-    let ur = u == f64::INFINITY || (mxi == 0 && mx <= u + TOL * (1.0 + u.abs()));
+    let lr = l == f64::NEG_INFINITY || (mni == 0 && mn >= l - tol * (1.0 + l.abs() + mn.abs()));
+    let ur = u == f64::INFINITY || (mxi == 0 && mx <= u + tol * (1.0 + u.abs() + mx.abs()));
     (lr, ur)
 }
 
-/// 行の幅で伝播する。実行不能なら false。`work` に見た要素の数を足す
+/// 行の幅で伝播する。実行不能か、手間が `limit` を越えたら false。`work` に見た要素の数を足す
 /// `span[i]`: 行 i の列ごとの |係数| × (上限 − 下限) の最大 (最初の箱で数える。箱は縮むだけなので上からの見積り)。
 /// 行の余裕 (上限 − 下側の和、下側の和の上 − 下限) がこれ以上なら、その側ではどの列の境界も締まらない
 fn spans(p: &MipProblem) -> Vec<f64> {
     (0..p.m).map(|i| p.rows[i].iter().map(|&(j, a)| a.abs() * (p.col_up[j] - p.col_lo[j])).fold(0.0f64, f64::max)).collect()
 }
 
-fn propagate(p: &MipProblem, d: &mut Dom, span: &[f64], queue: &mut Vec<usize>, inq: &mut [bool], work: &mut u64) -> bool {
+fn propagate(p: &MipProblem, d: &mut Dom, span: &[f64], queue: &mut Vec<usize>, inq: &mut [bool], work: &mut u64, limit: u64) -> bool {
     while let Some(i) = queue.pop() {
         inq[i] = false;
+        // 手間の上限を越えたら途中でやめる (呼び手は work で見分ける)
+        if *work > limit {
+            for k in queue.drain(..) {
+                inq[k] = false;
+            }
+            return false;
+        }
+        *work += 1;
+        let (l, u) = (p.row_lo[i], p.row_up[i]);
+        // 差分の活動で、どちらの側でも締まる見込みがなければ要素を見ない (余裕に誤差の分の遊びを持たせる)
+        let slack = |mn: f64, mni: u32, mx: f64, mxi: u32| {
+            let up_slack = if u.is_finite() && mni == 0 { u - mn } else if u.is_finite() && mni == 1 { 0.0 } else { f64::INFINITY };
+            let lo_slack = if l.is_finite() && mxi == 0 { mx - l } else if l.is_finite() && mxi == 1 { 0.0 } else { f64::INFINITY };
+            (up_slack, lo_slack)
+        };
+        {
+            let (mn, mni, mx, mxi) = d.acts[i];
+            let (us, ls) = slack(mn, mni, mx, mxi);
+            let pad = 1e-6 * (1.0 + span[i]) + 1e-9 * (mn.abs() + mx.abs());
+            if us >= span[i] + pad && ls >= span[i] + pad {
+                continue;
+            }
+        }
         let row = &p.rows[i];
         *work += row.len() as u64;
         let (mn, mni, mx, mxi) = act(row, d);
-        let (l, u) = (p.row_lo[i], p.row_up[i]);
         if (mni == 0 && mn > u + 1e-6 * (1.0 + u.abs())) || (mxi == 0 && mx < l - 1e-6 * (1.0 + l.abs())) {
             return false;
         }
-        // どちらの側でも締まる見込みがなければ要素を見ない
-        let up_slack = if u.is_finite() && mni == 0 { u - mn } else if u.is_finite() && mni == 1 { 0.0 } else { f64::INFINITY };
-        let lo_slack = if l.is_finite() && mxi == 0 { mx - l } else if l.is_finite() && mxi == 1 { 0.0 } else { f64::INFINITY };
+        let (up_slack, lo_slack) = slack(mn, mni as u32, mx, mxi as u32);
         if up_slack >= span[i] && lo_slack >= span[i] {
             continue;
         }
@@ -148,7 +215,7 @@ fn propagate(p: &MipProblem, d: &mut Dom, span: &[f64], queue: &mut Vec<usize>, 
                     return false;
                 }
                 let nu = nu.max(nl);
-                d.set(j, nl, nu);
+                d.set(p, j, nl, nu, work);
                 for &(k, _) in &p.cols[j] {
                     if !inq[k] {
                         inq[k] = true;
@@ -187,13 +254,14 @@ struct Scratch {
 
 /// x を v に置いた部分問題で、伝播と双対の固定を繰り返す。実行不能なら None、
 /// 実行可能なら (決まった 0-1 列の値, 双対の固定で動かした列) を返す
-fn probe(p: &MipProblem, d: &mut Dom, sc: &mut Scratch, span: &[f64], red0: &[(bool, bool)], lk0: &[(u32, u32)], x: usize, v: f64, work: &mut u64) -> Option<(Vec<(usize, f64)>, Vec<usize>)> {
+fn probe(p: &MipProblem, d: &mut Dom, sc: &mut Scratch, span: &[f64], red0: &[(bool, bool)], lk0: &[(u32, u32)], x: usize, v: f64, work: &mut u64, limit: u64) -> Option<(Vec<(usize, f64)>, Vec<usize>)> {
     let mark = d.trail.len();
+    let amark = d.atrail.len();
     *work += 1 + p.cols[x].len() as u64;
     sc.red.clear();
     sc.lk.clear();
     let mut queue: Vec<usize> = Vec::new();
-    d.set(x, v, v);
+    d.set(p, x, v, v, work);
     for &(k, _) in &p.cols[x] {
         if !sc.inq[k] {
             sc.inq[k] = true;
@@ -205,7 +273,7 @@ fn probe(p: &MipProblem, d: &mut Dom, sc: &mut Scratch, span: &[f64], red0: &[(b
     let mut ok = true;
     let mut seen_upto = mark;
     for _ in 0..50 {
-        if !propagate(p, d, span, &mut queue, &mut sc.inq, work) {
+        if !propagate(p, d, span, &mut queue, &mut sc.inq, work, limit) {
             for i in queue.drain(..) {
                 sc.inq[i] = false;
             }
@@ -215,6 +283,7 @@ fn probe(p: &MipProblem, d: &mut Dom, sc: &mut Scratch, span: &[f64], red0: &[(b
         // 新しく変わった列の行で、冗長になった側を数え、その側のロックを外す
         let mut rows: Vec<usize> = Vec::new();
         for &(j, _, _) in &d.trail[seen_upto..] {
+            *work += 1 + p.cols[j].len() as u64;
             for &(i, _) in &p.cols[j] {
                 rows.push(i);
             }
@@ -222,10 +291,19 @@ fn probe(p: &MipProblem, d: &mut Dom, sc: &mut Scratch, span: &[f64], red0: &[(b
         seen_upto = d.trail.len();
         rows.sort_unstable();
         rows.dedup();
+        *work += rows.len() as u64;
         for i in rows {
+            let (lr0, ur0) = *sc.red.get(&i).unwrap_or(&red0[i]);
+            if lr0 && ur0 {
+                continue;
+            }
+            // 差分の活動で新しく冗長になりそうな行だけ、数え直して確かめる
+            let (lq, uq) = redundant_of(p, i, d.acts[i], 1e-6);
+            if !((lq && !lr0) || (uq && !ur0)) {
+                continue;
+            }
             let (lr, ur) = redundant(p, i, d);
             *work += p.rows[i].len() as u64;
-            let (lr0, ur0) = *sc.red.get(&i).unwrap_or(&red0[i]);
             if (lr && !lr0) || (ur && !ur0) {
                 for &(j, a) in p.rows[i].iter() {
                     let e = sc.lk.entry(j).or_insert(lk0[j]);
@@ -237,6 +315,7 @@ fn probe(p: &MipProblem, d: &mut Dom, sc: &mut Scratch, span: &[f64], red0: &[(b
                     }
                     touched_cols.push(j);
                 }
+                *work += p.rows[i].len() as u64;
                 sc.red.insert(i, (lr || lr0, ur || ur0));
             }
         }
@@ -254,7 +333,7 @@ fn probe(p: &MipProblem, d: &mut Dom, sc: &mut Scratch, span: &[f64], red0: &[(b
             let to_up = !to_lo && c <= 0.0 && l.1 == 0 && d.up[j].is_finite();
             if to_lo || to_up {
                 let b = if to_lo { d.lo[j] } else { d.up[j] };
-                d.set(j, b, b);
+                d.set(p, j, b, b, work);
                 moved.push(j);
                 for &(k, _) in &p.cols[j] {
                     if !sc.inq[k] {
@@ -273,6 +352,7 @@ fn probe(p: &MipProblem, d: &mut Dom, sc: &mut Scratch, span: &[f64], red0: &[(b
     let out = ok.then(|| {
         let mut v: Vec<(usize, f64)> = Vec::new();
         let mut seen = crate::fixhash::HashSet::default();
+        *work += (d.trail.len() - mark) as u64;
         for &(j, _, _) in &d.trail[mark..] {
             if j != x && seen.insert(j) && is_bin(p, j) && d.lo[j] == d.up[j] {
                 v.push((j, d.lo[j]));
@@ -281,7 +361,7 @@ fn probe(p: &MipProblem, d: &mut Dom, sc: &mut Scratch, span: &[f64], red0: &[(b
         v.sort_unstable_by_key(|t| t.0);
         (v, moved)
     });
-    d.undo(mark);
+    d.undo(mark, amark);
     out
 }
 
@@ -304,10 +384,16 @@ pub(crate) fn run(p: &mut MipProblem, verbose: bool) -> usize {
     use crate::fixhash::HashMap;
     let t0 = std::time::Instant::now();
     let check = env_str!("ENOMOTO_MIP_DFPROBE_CHECK").is_some();
-    let budget = (tunable!("ENOMOTO_T_MIP_DFPROBE_WORK", 500.0, f64) * (p.nnz + p.n) as f64) as u64;
+    // 手間の上限: 規模に比例 (`ENOMOTO_T_MIP_DFPROBE_WORK` × (非零 + 列)) を下限 `..._WORKMIN` と上限 `..._WORKMAX` の間に収める。
+    // 上限の `ENOMOTO_T_MIP_DFPROBE_BARREN` の割合を使っても 1 対も見つからなければやめる (働かない問題で払う手間を抑える)
+    let budget = ((tunable!("ENOMOTO_T_MIP_DFPROBE_WORK", 200.0, f64) * (p.nnz + p.n) as f64)
+        .max(tunable!("ENOMOTO_T_MIP_DFPROBE_WORKMIN", 2e7, f64))
+        .min(tunable!("ENOMOTO_T_MIP_DFPROBE_WORKMAX", 3e8, f64))) as u64;
+    let barren = (tunable!("ENOMOTO_T_MIP_DFPROBE_BARREN", 0.1, f64) * budget as f64) as u64;
     let max_pass = tunable!("ENOMOTO_T_MIP_DFPROBE_PASSES", 100usize, usize);
     let mut work = 0u64;
-    let mut d = Dom { lo: p.col_lo.clone(), up: p.col_up.clone(), trail: Vec::new() };
+    let mut d = Dom::new(p);
+    work += p.nnz as u64;
     let bins: Vec<usize> = (0..p.n).filter(|&j| is_bin(p, j)).collect();
     let mut red: Vec<(bool, bool)> = (0..p.m).map(|i| redundant(p, i, &d)).collect();
     let mut lk: Vec<(u32, u32)> = (0..p.n).map(|j| locks_of(p, &d, j, &red)).collect();
@@ -326,14 +412,19 @@ pub(crate) fn run(p: &mut MipProblem, verbose: bool) -> usize {
             if done[x] {
                 continue;
             }
-            if work > budget {
+            if work > budget || (added == 0 && work > barren) || (probed % 32 == 0 && super::presolve_stop()) {
                 stopped = true;
                 break 'outer;
             }
             if !(imp.contains_key(&(x, 0)) && imp.contains_key(&(x, 1))) {
                 probed += 1;
-                let r0 = probe(p, &mut d, &mut sc, &span, &red, &lk, x, 0.0, &mut work);
-                let r1 = probe(p, &mut d, &mut sc, &span, &red, &lk, x, 1.0, &mut work);
+                let r0 = probe(p, &mut d, &mut sc, &span, &red, &lk, x, 0.0, &mut work, budget);
+                let r1 = probe(p, &mut d, &mut sc, &span, &red, &lk, x, 1.0, &mut work, budget);
+                // 途中でやめた probing の結果は使わない
+                if work > budget {
+                    stopped = true;
+                    break 'outer;
+                }
                 let (Some(a0), Some(a1)) = (r0, r1) else { continue };
                 for (v, (a, mv)) in [(0u8, a0), (1u8, a1)] {
                     for &(y, _) in &a {
@@ -381,6 +472,7 @@ pub(crate) fn run(p: &mut MipProblem, verbose: bool) -> usize {
             // 残す側は番号の小さい方、もう一方は以後調べない
             done[b] = true;
             // 足した行でロックと冗長の印を数え直し、x か y を動かした probing の含意を捨てる
+            d.push_row(&p.rows[ri]);
             red.push(redundant(p, ri, &d));
             for j in [x, y] {
                 lk[j] = locks_of(p, &d, j, &red);

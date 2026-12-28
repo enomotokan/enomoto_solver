@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 /// 数える物の数
-const N: usize = 86;
+const N: usize = 84;
 
 /// 数える物の名前 (出力の鍵。並びは [`C`] の添字)
 const NAMES: [&str; N] = [
@@ -33,9 +33,9 @@ const NAMES: [&str; N] = [
     // 双対証明の溜め: 足した回 / 本数の上限 (`PROOF_POOL` 2000・`_IMPORTED` 500・`_PER_COL` 4 × 列) で古いものを捨てた回
     "proof_adds", "proof_cap_evict",
     // 前処理 (MIP の前処理の中の線形の前処理、presolve.rs): doubleton を回した回 / 空振りの上限 (`DOUBLETON_STRIKES` 1) で止めた回、
-    // 平行な列も同じ (`PARALLELCOLS_STRIKES` 2)、等式の伝播を回したラウンド / ラウンドの上限 (`EQPROP_ROUNDS` 2) で回さなかったラウンド、
+    // 平行な列も同じ (`PARALLELCOLS_STRIKES` 2)、
     // 不動点の形の前処理の呼び出し / 手間の予算 (`PRESOLVE_WORK_BUDGET`) で止めた呼び出し
-    "pre_dbl_runs", "pre_dbl_latch", "pre_par_runs", "pre_par_latch", "pre_eqprop_rounds", "pre_eqprop_cap", "pre_calls_fix", "pre_work_cap",
+    "pre_dbl_runs", "pre_dbl_latch", "pre_par_runs", "pre_par_latch", "pre_calls_fix", "pre_work_cap",
     // 候補 U (木の中の LP の速さ、analysis/dynparam_20261223/lpspeed.md)。ノードの LP (主の木・深さ 1 以上) の、そのスレッドのノードの LP の
     // 平均の反復 (`avg_node_iters`) の帯 (`NODELP_HEAVY` 100 の半分・2 倍の境で分ける) / 重いの印 (`nbg_heavy`) が立った LP の数 /
     // ノードの LP の回数が `NODELP_BG_MIN` 16 の半分〜2 倍 (8〜31) で平均が 100 以上の LP の数 (BG_MIN を変えると印の立つ時期が変わる所)
@@ -107,57 +107,55 @@ pub(crate) const PRE_DBL_RUNS: usize = 28;
 pub(crate) const PRE_DBL_LATCH: usize = 29;
 pub(crate) const PRE_PAR_RUNS: usize = 30;
 pub(crate) const PRE_PAR_LATCH: usize = 31;
-pub(crate) const PRE_EQPROP_ROUNDS: usize = 32;
-pub(crate) const PRE_EQPROP_CAP: usize = 33;
-pub(crate) const PRE_CALLS_FIX: usize = 34;
-pub(crate) const PRE_WORK_CAP: usize = 35;
-pub(crate) const NL_AVG_LT50: usize = 36;
-pub(crate) const NL_HEAVY_ON: usize = 40;
-pub(crate) const NL_BGMIN_WIN: usize = 41;
-pub(crate) const LU_WARM: usize = 42;
-pub(crate) const LU_UPD_CAP: usize = 43;
-pub(crate) const LU_UPD_32_63: usize = 44;
-pub(crate) const LU_UPD_64_127: usize = 45;
-pub(crate) const REFAC_BAL: usize = 46;
-pub(crate) const SBQ_SEL: usize = 47;
-pub(crate) const SBQ_DEGEN: usize = 48;
-pub(crate) const SBQ_START: usize = 49;
-pub(crate) const SBQ_MID: usize = 50;
-pub(crate) const SBQ_HALF: usize = 51;
-pub(crate) const SBQ_DBL: usize = 52;
-pub(crate) const SBQ_NODE: usize = 53;
-pub(crate) const SBQ_CHG: usize = 54;
-pub(crate) const SBQ_TOP: usize = 55;
-pub(crate) const SBQ_LN: usize = 56;
-pub(crate) const SBQ_ITER: usize = 57;
-pub(crate) const SBQ_NODEITER: usize = 58;
-pub(crate) const SBQ_HALF_THR: usize = 59;
-pub(crate) const SBQ_DBL_THR: usize = 60;
-pub(crate) const SBQ_THR: usize = 61;
-pub(crate) const SBQ_X_NODE: usize = 62;
-pub(crate) const SBQ_X_CHG: usize = 63;
-pub(crate) const SBQ_X_LN: usize = 64;
-pub(crate) const SBQ_X_FRAC: usize = 65;
-pub(crate) const SBQ_X_CUT: usize = 66;
-pub(crate) const SBQ_X_ITER: usize = 67;
-pub(crate) const SBQ_FRAC: usize = 68;
-pub(crate) const SBQ_CUT: usize = 69;
-pub(crate) const NODECUT_ROUND: usize = 70;
-pub(crate) const NODECUT_CAND_OVER: usize = 71;
-pub(crate) const NODECUT_OVER_HALF: usize = 72;
-pub(crate) const NODECUT_AT_MAX: usize = 73;
-pub(crate) const NODECUT_BOUND: usize = 74;
-pub(crate) const NODECUT_SUM: usize = 75;
-pub(crate) const NODECUT_SUM_NOLIM: usize = 76;
-pub(crate) const HCMCUT_ROUND: usize = 77;
-pub(crate) const HCMCUT_AT_MAX: usize = 78;
-pub(crate) const PRE_MIP_CALLS: usize = 79;
-pub(crate) const PRE_ROWS_DEL: usize = 80;
-pub(crate) const PRE_COLS_DEL: usize = 81;
-pub(crate) const PRE_NNZ_DEL: usize = 82;
-pub(crate) const PRE_US: usize = 83;
-pub(crate) const EDGE_FIX: usize = 84;
-pub(crate) const EDGE_CONF: usize = 85;
+pub(crate) const PRE_CALLS_FIX: usize = 32;
+pub(crate) const PRE_WORK_CAP: usize = 33;
+pub(crate) const NL_AVG_LT50: usize = 34;
+pub(crate) const NL_HEAVY_ON: usize = 38;
+pub(crate) const NL_BGMIN_WIN: usize = 39;
+pub(crate) const LU_WARM: usize = 40;
+pub(crate) const LU_UPD_CAP: usize = 41;
+pub(crate) const LU_UPD_32_63: usize = 42;
+pub(crate) const LU_UPD_64_127: usize = 43;
+pub(crate) const REFAC_BAL: usize = 44;
+pub(crate) const SBQ_SEL: usize = 45;
+pub(crate) const SBQ_DEGEN: usize = 46;
+pub(crate) const SBQ_START: usize = 47;
+pub(crate) const SBQ_MID: usize = 48;
+pub(crate) const SBQ_HALF: usize = 49;
+pub(crate) const SBQ_DBL: usize = 50;
+pub(crate) const SBQ_NODE: usize = 51;
+pub(crate) const SBQ_CHG: usize = 52;
+pub(crate) const SBQ_TOP: usize = 53;
+pub(crate) const SBQ_LN: usize = 54;
+pub(crate) const SBQ_ITER: usize = 55;
+pub(crate) const SBQ_NODEITER: usize = 56;
+pub(crate) const SBQ_HALF_THR: usize = 57;
+pub(crate) const SBQ_DBL_THR: usize = 58;
+pub(crate) const SBQ_THR: usize = 59;
+pub(crate) const SBQ_X_NODE: usize = 60;
+pub(crate) const SBQ_X_CHG: usize = 61;
+pub(crate) const SBQ_X_LN: usize = 62;
+pub(crate) const SBQ_X_FRAC: usize = 63;
+pub(crate) const SBQ_X_CUT: usize = 64;
+pub(crate) const SBQ_X_ITER: usize = 65;
+pub(crate) const SBQ_FRAC: usize = 66;
+pub(crate) const SBQ_CUT: usize = 67;
+pub(crate) const NODECUT_ROUND: usize = 68;
+pub(crate) const NODECUT_CAND_OVER: usize = 69;
+pub(crate) const NODECUT_OVER_HALF: usize = 70;
+pub(crate) const NODECUT_AT_MAX: usize = 71;
+pub(crate) const NODECUT_BOUND: usize = 72;
+pub(crate) const NODECUT_SUM: usize = 73;
+pub(crate) const NODECUT_SUM_NOLIM: usize = 74;
+pub(crate) const HCMCUT_ROUND: usize = 75;
+pub(crate) const HCMCUT_AT_MAX: usize = 76;
+pub(crate) const PRE_MIP_CALLS: usize = 77;
+pub(crate) const PRE_ROWS_DEL: usize = 78;
+pub(crate) const PRE_COLS_DEL: usize = 79;
+pub(crate) const PRE_NNZ_DEL: usize = 80;
+pub(crate) const PRE_US: usize = 81;
+pub(crate) const EDGE_FIX: usize = 82;
+pub(crate) const EDGE_CONF: usize = 83;
 
 /// 数えるか (`ENOMOTO_MIP_DYNCOUNT` が空・`0` 以外)。カットの値の影 ([`super::dyncount_cuts`]) を回している間は数えない
 /// `lp`・`pred` は LP の領域だけを数える値なので、ここでは切 (ほかの領域の影の計算が重く、LP の秒の比べに使えないため。[`any_on`])

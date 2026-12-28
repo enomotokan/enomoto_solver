@@ -520,6 +520,15 @@ mod tests {
         }
     }
 
+    /// 同じ生成器の残りの種 (0.3.8 の 1T の誤答。analysis/widecoef_20261224 の 73 節)。51646 は仕上げで打ち消した残り、6215 は境界の置き換えが小さい項を右辺を緩めずに
+    /// 落とし (`mip::cuts::small_term_relax` の 16 と 8)、51234・55096・6524 は受け取れない葉をそのまま閉じていた。6215・6524 は `--wide` なし
+    #[test]
+    fn big_m_switching_systems_relax_the_dropped_terms() {
+        for threads in [1, 4] {
+            check_mips_t(&[("bigm_mip_51234", -2505.2862630647282), ("bigm_mip_51646", -41.63953153111041), ("bigm_mip_55096", -81673.44238263331), ("bigm_mip_6215", 1.1637867763886753), ("bigm_mip_6524", -5.310896877200664)], threads);
+        }
+    }
+
     /// 2 項の等式の代入が行の誤差を引き継がず、整数列の下限を 3 から 4 に上げて -0.4 を最適と返していた (`presolve/rowerr.rs` の `bound_row`)
     #[test]
     fn bound_rows_inherit_the_error_of_the_equation() {
