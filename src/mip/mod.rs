@@ -1798,6 +1798,13 @@ fn solve_mip_inner(
                 );
                 eprintln!("{}", origchk::stats_line());
             }
+            // 診断: 木が返した値・下界と、返した点の値、研磨の後の値
+            if env_str!("ENOMOTO_DEBUG_BESTGUARD").is_some() && !params.submip {
+                eprintln!("FINALPOLISH: status {:?} tree objective {:?} bound {:.10e}, point {z_tree:.10e}, polished {z:.10e}", r.status, r.objective, r.best_bound);
+            }
+            // 木が枝を閉じたのは木の返した値 (受け取りの場で元の問題で直した値を含む)。返す点の値がそれより悪いときも、証明は崩れている
+            // ([`pair_raised`] で点を替えられなかった回。`ENOMOTO_T_MIP_PAIR_VALUE=0` で点の値だけを見る前の形)
+            let z_tree = if tunable!("ENOMOTO_T_MIP_PAIR_VALUE", 1usize, usize) != 0 { r.objective.map_or(z_tree, |v| v.min(z_tree)) } else { z_tree };
             if r.status == MipStatus::Optimal && z - z_tree > proof_tol((params.abs_gap, params.rel_gap), z_tree) {
                 risen = Some(z_tree);
             }
@@ -4372,7 +4379,8 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     // 一番外の求解の終わりで、返す解を元の問題で確かめ直す ([`final_check`])。前処理なしの解き直しの道 (後処理で戻した解が元の問題で
     // 実行不能だったとき) と、前処理で何も縮まなかった道は、返す前に元の問題で確かめていなかった。ここで全部の返り道をまとめて確かめる
     if outer && final_check_on() {
-        pair_raised(p_check, &mut r, params.chain_id);
+        let z = r.objective.unwrap_or(0.0);
+        pair_raised(p_check, &mut r, params.chain_id, proof_tol(gaps, z));
         let z = r.objective.unwrap_or(0.0);
         final_check(p_check, &mut r, proof_tol(gaps, z));
     }
@@ -4381,18 +4389,23 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
 
 /// 返す解の点と値を同じ解のものにする ([`origchk::take_raised`]、`ENOMOTO_T_MIP_ORIGCHK_PAIR`): 返す点が元の問題 `p` で最後の確かめに落ち、
 /// 受け取りの場で値を直した研磨した点のうち値の合うものがあれば、その点を返す (研磨した点も最後の確かめを通すので、通らなければ今までどおり落ちる)。
-/// 返す点が確かめを通るときは何もしない (普通の問題の道筋は変わらない)
-fn pair_raised(p: &MipProblem, r: &mut solver::MipResult, chain_id: u64) {
+/// 返す点が確かめを通り、値も木の値と合うときは何もしない (普通の問題の道筋は変わらない)。
+/// 点が実行可能でも、値が木の値より証明の許容 `tol` を越えて悪ければ替える (`ENOMOTO_T_MIP_PAIR_VALUE`、既定 1、0 で前の形): 木は直した値で枝を
+/// 閉じているので、悪い点を「最適」と返すと誤答になる (smallcoef の種 9333138: 研磨した点は -26.1、木の問題の点は 66.29、厳密な最適は 23.26。
+/// analysis/widecoef_20261224 の 69 節)
+fn pair_raised(p: &MipProblem, r: &mut solver::MipResult, chain_id: u64, tol: f64) {
     let (Some(x), Some(z)) = (r.x.as_ref(), r.objective) else {
         origchk::take_raised(chain_id, f64::NAN);
         return;
     };
-    if !origchk::pair_on() || x.len() != p.n || p.is_feasible(x, 1e-6) {
+    let worse = tunable!("ENOMOTO_T_MIP_PAIR_VALUE", 1usize, usize) != 0 && x.len() == p.n && p.objective(x) - z > tol;
+    if !origchk::pair_on() || x.len() != p.n || (p.is_feasible(x, 1e-6) && !worse) {
         origchk::take_raised(chain_id, f64::NAN);
         return;
     }
     if let Some(xr) = origchk::take_raised(chain_id, z).filter(|xr| xr.len() == p.n && p.is_feasible(xr, 1e-6)) {
-        eprintln!("MIP: ORIGCHK_PAIR: the returned point is infeasible in the original problem; returning the polished point of the same value {z:.10e}");
+        let why = if worse { "has a worse value than the search proved" } else { "is infeasible in the original problem" };
+        eprintln!("MIP: ORIGCHK_PAIR: the returned point {why}; returning the polished point of the same value {z:.10e}");
         let zr = p.objective(&xr);
         r.objective = Some(zr);
         // 下界は返す値を越えない (最小化形)
