@@ -2417,7 +2417,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
     // ピボットの照合を入れる前は、押し出しの途中で基底が特異になって諦めていた)。
     if ipm_unconverged && !xo.vertex_only && tunable!("ENOMOTO_T_XO_UNCONVERGED_GIVEUP", 1u8, u8) != 0 {
         let np = vertex_primal_infeasible_count(std, &basis_pos, &nb_status, &lu);
-        if np > tunable!("ENOMOTO_T_XO_REPAIR_MAX", (m / 50).max(20), usize) {
+        if np > tunable_first!("ENOMOTO_T_XO_REPAIR_MAX", (m / 50).max(20), usize) {
             crate::phase_timing::record("xo_unconverged_giveup", np as f64);
             XO_GAVE_UP.with(|g| g.set(true));
             if debug {
@@ -3148,7 +3148,7 @@ fn repair_vertex(
             np += 1;
         }
     }
-    let max_np = tunable!("ENOMOTO_T_XO_REPAIR_MAX", (m / 50).max(20), usize);
+    let max_np = tunable_first!("ENOMOTO_T_XO_REPAIR_MAX", (m / 50).max(20), usize);
     if debug {
         eprintln!("CROSSOVER repair: start primal_infeas={np} (max {max_np})");
     }
@@ -4025,7 +4025,7 @@ fn megiddo_dual_push(
     let fast = env_str!("ENOMOTO_XO_DUAL_PUSH_FAST").is_some_and(|v| v != "0");
     if fast {
         use rayon::prelude::*;
-        let block = tunable!("ENOMOTO_T_XO_DUAL_PUSH_BLOCK", 2 * rayon::current_num_threads(), usize).max(1);
+        let block = tunable_first!("ENOMOTO_T_XO_DUAL_PUSH_BLOCK", 2 * rayon::current_num_threads(), usize).max(1);
         let use_sparse = m >= sparse_lu::sparse_path_min_m();
         // 先読みの枠ごとの作業領域 (一度だけ作って使い回す)
         struct DualWs {

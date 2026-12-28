@@ -96,6 +96,21 @@ fn inputs_pass_through_unchanged(n: usize, a: &FaerCsr, gv: GView<'_>) -> bool {
     i == m
 }
 
+/// [`rewrite_row`] で列 `j` に足し合わせた項の大きさの和 (丸めの残りの見分け用。微小な係数が残ったときだけ呼ぶ)
+fn summed_magnitude(row: &[(usize, f64)], subs: &[Substitution], by_var: &[Option<usize>], j: usize) -> f64 {
+    let mut queue: Vec<(usize, f64)> = row.to_vec();
+    let mut sum = 0.0f64;
+    while let Some((k, v)) = queue.pop() {
+        if let Some(idx) = by_var[k] {
+            let sub = &subs[idx];
+            queue.extend(sub.terms.iter().map(|&(t, tv)| (t, -v * tv / sub.coeff)));
+        } else if k == j {
+            sum += v.abs();
+        }
+    }
+    sum
+}
+
 /// 行 `row`/右辺 `rhs` 中の消去変数をすべて代入式で置き換えた新しい行と右辺を返す。
 ///
 /// `by_var[j]` は変数 `j` を消去した代入の `subs` 内の添字 (なければ `None`)。
@@ -141,7 +156,16 @@ fn rewrite_row(accum: &mut SparseAccum, row: &[(usize, f64)], rhs: f64, le: bool
             accum.add(j, v);
         }
     }
-    let out: Vec<(usize, f64)> = accum.take_sorted(0.0).into_iter().filter(|&(j, v)| keep(j, v)).collect();
+    // 打ち消しの残り (打ち消した項の大きさの数 ε 以下) は係数ではなく丸めなので落とす。残すと、境界が無限の列では等式の伝播がそれで割って
+    // 列を 1e16 ほどの値に固定し、実行不能・非有界の LP に「最適」と答えていた (scripts/mip_fuzz_eqtri.py --kind free の種 1016861 など。
+    // `axpy_row_safe` の等式行と同じ規則)。不等式の行の、境界が有限の列は従来どおり残す。`ENOMOTO_T_DOUBLETON_RESIDUE=0` で以前の動き
+    let residue = |j: usize, v: f64| -> bool {
+        v.abs() <= TOL
+            && !(le && lb[j].is_finite() && ub[j].is_finite())
+            && tunable!("ENOMOTO_T_DOUBLETON_RESIDUE", 1usize, usize) != 0
+            && v.abs() <= 8.0 * f64::EPSILON * summed_magnitude(row, subs, by_var, j)
+    };
+    let out: Vec<(usize, f64)> = accum.take_sorted(0.0).into_iter().filter(|&(j, v)| keep(j, v) && !residue(j, v)).collect();
     if super::rowerr::on() {
         // 使った代入の式を 1 本のピボット行とみなして誤差を付ける (何段も続いた代入は、元の行の項の分だけ数える)
         let rw = super::rowerr::Rewrite::new(row, rhs, &out, new_rhs, lb, ub);
@@ -313,19 +337,25 @@ fn eliminate_doubleton_equalities_full(n: usize, a: &FaerCsr, b: &[f64], gv: GVi
         };
         let tol = IMPLIED_TOL;
         let pivot = [(sub.var, sub.coeff), (var_keep, coeff_keep)];
+        // 残す列も同じパスで消える (下の `rewrite_row` で係数が変わる) か
+        let chained = by_var[var_keep].is_some();
         // coeff_keep * x_keep <= rhs - lo
         if lo.is_finite() && !(r_hi <= sub.rhs - lo + tol * (1.0 + (sub.rhs - lo).abs())) {
             let e = super::rowerr::bound_row(&pivot, sub.rhs, lo, &[(var_keep, coeff_keep)]);
             let (row1, rhs1) = rewrite_row(&mut accum, &[(var_keep, coeff_keep)], sub.rhs - lo + e, true, &subs, &by_var, lb, ub);
+            let e2 = if chained { super::rowerr::chained_bound_row(sub.rhs, lo, &row1) } else { 0.0 };
+            super::rowerr::note_moved_single(sub.rhs, lo, &row1);
             extra_g_rows.push(row1);
-            extra_h.push(rhs1);
+            extra_h.push(rhs1 + e2);
         }
         // -coeff_keep * x_keep <= hi - rhs
         if hi.is_finite() && !(r_lo >= sub.rhs - hi - tol * (1.0 + (sub.rhs - hi).abs())) {
             let e = super::rowerr::bound_row(&pivot, sub.rhs, hi, &[(var_keep, -coeff_keep)]);
             let (row2, rhs2) = rewrite_row(&mut accum, &[(var_keep, -coeff_keep)], hi - sub.rhs + e, true, &subs, &by_var, lb, ub);
+            let e2 = if chained { super::rowerr::chained_bound_row(sub.rhs, hi, &row2) } else { 0.0 };
+            super::rowerr::note_moved_single(sub.rhs, hi, &row2);
             extra_g_rows.push(row2);
-            extra_h.push(rhs2);
+            extra_h.push(rhs2 + e2);
         }
     }
 

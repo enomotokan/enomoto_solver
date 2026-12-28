@@ -83,8 +83,10 @@ impl CliqueGraph {
             if i % 64 == 0 && stop() {
                 return None;
             }
+            // 前処理の途中で作るとき、桁落ちした行は誤差の分だけ辺を緩めて読む ([`crate::presolve::rowerr::logic`])
+            let err = crate::presolve::rowerr::logic(r);
             // `sum a x <= b` の形 (>= は符号を反転) ごとに
-            for (sign, b) in [(1.0, row_up[i]), (-1.0, -row_lo[i])] {
+            for (sign, b) in [(1.0, row_up[i] + err), (-1.0, err - row_lo[i])] {
                 if !b.is_finite() {
                     continue;
                 }

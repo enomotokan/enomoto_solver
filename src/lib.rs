@@ -25,9 +25,24 @@
 /// 再ビルドなしで閾値の A/B 比較をするためのもの。既定値は調整済みの値。
 macro_rules! tunable {
     ($name:literal, $default:expr, $t:ty) => {{
-        // 呼び出し箇所ごとの値のキャッシュ
-        static V: std::sync::OnceLock<$t> = std::sync::OnceLock::new();
-        *V.get_or_init(|| std::env::var($name).ok().and_then(|s| s.parse::<$t>().ok()).unwrap_or($default))
+        // 呼び出し箇所ごとの、環境変数の値のキャッシュ。既定の値は覚えない: 引数や問題の大きさで決まる既定 (`tries`・`m / 50` など) を覚えると、
+        // プロセスで最初に解いた問題の値が次の問題に残る (analysis/crosssolve_20261227)
+        static V: std::sync::OnceLock<Option<$t>> = std::sync::OnceLock::new();
+        match *V.get_or_init(|| std::env::var($name).ok().and_then(|s| s.parse::<$t>().ok())) {
+            Some(v) => v,
+            None => $default,
+        }
+    }};
+}
+
+/// [`tunable!`] と同じだが、既定が引数や問題の大きさで決まる所に使う: 環境変数がなければ、**この求解で最初に来た既定**を、この求解の終わりまで使う。
+/// `tunable!` が最初の既定をプロセスの終わりまで覚えていたときの、単独の求解の道筋をそのまま残し、ほかの求解へは渡さない
+/// ([`solve_id::PerSolve`]、analysis/crosssolve_20261227)。何度も通る内側のループには置かないこと (錠を取る)
+macro_rules! tunable_first {
+    ($name:literal, $default:expr, $t:ty) => {{
+        static FIRST: $crate::solve_id::PerSolve<$t> = $crate::solve_id::PerSolve::new();
+        let d: $t = tunable!($name, $default, $t);
+        FIRST.update(|v| v.unwrap_or(d))
     }};
 }
 
@@ -113,8 +128,10 @@ mod phase_timing;
 mod presolve;
 mod simplex;
 mod solver;
+mod solve_id;
 mod sparse;
 mod ticks;
+mod tinycoef;
 mod types;
 
 use pyo3::prelude::*;
@@ -259,4 +276,14 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(cpu_x86_64_v3, m)?)?;
     m.add_function(wrap_pyfunction!(build_cpu_level, m)?)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tunable_tests {
+    /// 引数で決まる既定を、最初の呼び出しの値のまま覚えない (続けて解いたとき、前の問題の値が残っていた)
+    #[test]
+    fn tunable_does_not_remember_a_runtime_default() {
+        let f = |d: usize| tunable!("ENOMOTO_T_TEST_RUNTIME_DEFAULT", d, usize);
+        assert_eq!((f(3), f(1), f(2)), (3, 1, 2));
+    }
 }

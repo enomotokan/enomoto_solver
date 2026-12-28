@@ -232,6 +232,13 @@ pub(crate) fn taint_sol() -> bool {
     *V.get_or_init(|| !matches!(env_str!("ENOMOTO_MIP_TAINTSOL"), Some("0") | Some("off")))
 }
 
+/// `ENOMOTO_T_LCG_LEAF_OPEN` (既定 1、0 で前の形): 打ち切り値に届かない点・受け取られなかった解の葉を、良い解がない葉とみなさない。
+/// 葉の LP の最適点が行の絶対値の確かめに通らないと、始めの連続列の値のままの (最適でない) 点が解として返ることがあり、その目的値が
+/// 打ち切り値以上でも、同じ整数の組にもっと良い点が残る。前はこれを数えずに [`End::Closed`] を返し、最適な組を捨てていた
+pub(crate) fn leaf_open() -> bool {
+    tunable!("ENOMOTO_T_LCG_LEAF_OPEN", 1u32, u32) != 0
+}
+
 /// 葉 (整数列が全部決まった) の確かめの答え ([`search`] の `leaf`)
 pub enum Leaf {
     /// 実行可能な解 (元の問題の列の数の値)
@@ -641,6 +648,10 @@ pub trait Host {
     fn limit(&self) -> f64;
     /// 見つけた解を渡す (暫定解にするかは呼び出し側が決める)
     fn on_solution(&mut self, x: &[f64]);
+    /// 直前の [`Self::on_solution`] の解を受け取らずに捨てたか (その葉にはまだ良い解が残りうる)。後で受け取る形なら偽
+    fn dropped(&self) -> bool {
+        false
+    }
     /// 連続列のある葉 (整数列が全部決まった定義域) の確かめ
     fn leaf(&mut self, d: &Domain) -> Leaf;
     /// 試作 `LCGFJ`: 0-1 列が全部決まった定義域 `d` (0-1 でない整数列・連続列は残る) で、残りの列を局所探索で探す (秒の上限 `cap`)。
@@ -1916,6 +1927,12 @@ impl Engine {
         while pos < order.len() {
             let mut j = order[pos];
             pos += 1;
+            // 前処理の止めの合図 (期限・取り消し、[`super::presolve_stop`]) を列ごとに見る。呼び手 (`lcg_probe`) は 256 列の塊ごとにしか
+            // 見ないので、1 列が重い問題では期限を大きく越えていた (ns1760995 1T: 1 列 0.35 秒、塊 1 つで約 90 秒。600 秒の上限で 670 秒で返った、
+            // analysis/det1tfg_20261222 の 9 節)
+            if super::presolve_stop() {
+                break;
+            }
             let t_col = crate::ticks::total();
             if crate::ticks::total() - t0 > budget_ticks {
                 break;
@@ -3890,6 +3907,11 @@ impl Engine {
                         eprintln!("MIP: TAINTDIAG solution leaf without tightening: obj {:.10e} u {:.10e} limit {:.10e} cutoff {:.10e} root {} assum {} has_cont {}", p.objective(&x), u, host.limit(), cutoff, self.root, assum.len(), has_cont);
                     }
                 }
+                // 受け取る側が断った解の葉は、確かめられない葉と同じ: この先は閉じない ([`leaf_open`])。
+                // 最適でない点が打ち切り値に届かない葉は、葉を解く側が [`Leaf::Unknown`] で返す
+                if leaf_sol && !bounded_leaf && host.dropped() && leaf_open() {
+                    out.unknown_leaves += 1;
+                }
                 // 打ち切りが締まらない・確かめられない葉: 最後の決定を外して反対へ (ノードの中だけの節として決定の否定を学ぶ)
                 if decs.is_empty() {
                     // 決定なしの葉に良い解がないと示せた: ノードの範囲と打ち切りだけで閉じる
@@ -4162,6 +4184,35 @@ mod tests {
                 assert_eq!(h.calls, 0);
             }
         }
+    }
+
+    /// 解を渡しても受け取られない葉: 探索役はその葉を閉じたとみなさない ([`leaf_open`])
+    #[test]
+    fn dropped_leaf_solutions_do_not_close() {
+        struct Drop;
+        impl Host for Drop {
+            fn limit(&self) -> f64 {
+                -1.0
+            }
+            fn on_solution(&mut self, _x: &[f64]) {}
+            fn dropped(&self) -> bool {
+                true
+            }
+            fn leaf(&mut self, d: &Domain) -> Leaf {
+                Leaf::Feasible(d.lo.clone())
+            }
+        }
+        // min -x - y、x は 0-1、y ∈ [0, 10] は連続、x + y <= 5
+        let p = MipProblem::from_rows(vec![0.0; 2], vec![1.0, 10.0], vec![-1.0, -1.0], 0.0, 1.0, vec![true, false], vec![vec![(0, 1.0), (1, 1.0)]], vec![f64::NEG_INFINITY], vec![5.0]);
+        let mut dom = Domain::new(&p);
+        assert!(dom.propagate(&p));
+        let obj: Vec<(usize, f64)> = vec![(0, -1.0), (1, -1.0)];
+        let prm = Params { budget_ticks: 1e6, deadline: None, max_len: 100, obj: &obj, phase: vec![0.0; 2], stop: None, max_restarts: u64::MAX };
+        let mut e = Engine::new(&p, &dom, vec![0.0; 2], true);
+        let out = e.run(&p, None, &prm, &mut Drop);
+        assert_eq!(out.end, End::Timeout);
+        assert!(out.solutions > 0 && out.unknown_leaves > 0);
+        assert!(out.learned.is_empty());
     }
 
     #[test]

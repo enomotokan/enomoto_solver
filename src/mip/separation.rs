@@ -634,7 +634,7 @@ struct Candidate {
 /// 根のループ (裏のループ・サブ MIP を除く) の終わりに、段階ごとの合計とラウンドあたりの時間、分離器ごとの候補と採った本数を出す
 /// `ENOMOTO_MIP_CUTSEL_PROBE` の根の比べの結果 (0 = まだ、1 = 既定、2 = POOL)。外側の最初の根で決め、背景のカットの求解 (別のスレッド) と
 /// 再スタートの後の根も同じ値を見る
-pub(super) static CUT_PROBE_CHOICE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+pub(super) static CUT_PROBE_CHOICE: crate::solve_id::PerSolve<u8> = crate::solve_id::PerSolve::new();
 
 /// 試作 `ENOMOTO_MIP_BIGMCYC` の `e` ([`super::bigmcyc_eff`]): 大 M の順序の節の候補の `sub` の印 (出どころは `SRC_EXTRA`)
 const SUB_BIGMCYC: u8 = 201;
@@ -2325,7 +2325,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// `ENOMOTO_MIP_CUTSEL_PROBE` (既定 `rate`、`0` で外す。計測 23 で既定化) で、根の 1 ラウンド目の比べで POOL の選び方が選ばれたか
     /// (外側の求解の中だけ。背景のカットの求解と再スタートの後の根も同じ選択に従う)。
     pub(super) fn probe_pool_on(&self) -> bool {
-        !self.params.submip && env_def!("ENOMOTO_MIP_CUTSEL_PROBE", "rate").is_some() && CUT_PROBE_CHOICE.load(std::sync::atomic::Ordering::Relaxed) == 2
+        !self.params.submip && env_def!("ENOMOTO_MIP_CUTSEL_PROBE", "rate").is_some() && CUT_PROBE_CHOICE.get().unwrap_or(0) == 2
     }
 
     /// `ENOMOTO_MIP_CUTSEL_HIGHS_GUARD` のもとで固定費用のネットワーク型か: そこでは根のカットのプールの選び直しの部品
@@ -2339,7 +2339,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 選び方の試し (`ENOMOTO_MIP_CUTSEL_PROBE`) が決めていない (根の LP が重くて飛ばした、`CUT_PROBE_CHOICE` が 0) か、固定費用のネットワーク型の
     /// ガード ([`Self::cutsel_guard_fc`]) にかかったとき
     fn cutsel_hscore_force(&self) -> bool {
-        !self.params.submip && cutsel_hscore() && (self.cutsel_guard_fc() || CUT_PROBE_CHOICE.load(std::sync::atomic::Ordering::Relaxed) == 0)
+        !self.params.submip && cutsel_hscore() && (self.cutsel_guard_fc() || CUT_PROBE_CHOICE.get().unwrap_or(0) == 0)
     }
 
     pub(super) fn root_cut_highs(&self) -> bool {
@@ -2425,7 +2425,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if !self.params.submip && self.snap.is_none() && self.params.restarts == 0 && self.sep.cut_cont.is_none() && env_def!("ENOMOTO_MIP_CUTSEL_PROBE", "rate").is_some()
             && !(CLIQUE_FB_SECOND.with(|c| c.get()) && env_str!("ENOMOTO_MIP_GAP2_PROBE1").is_some_and(|v| v != "0"))
         {
-            CUT_PROBE_CHOICE.store(0, std::sync::atomic::Ordering::Relaxed);
+            CUT_PROBE_CHOICE.update(|_| 0);
         }
         let n = p.n;
         let mut stall = 0;
@@ -2723,7 +2723,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_GAP2_PROBE1` (既定では使わない。analysis/gap2_rootcost_20261109.md): clique の fallback (と zerohalf の試し) で
         // 続ける 2 回目のループでは、カットの選び方の比べをやり直さず 1 回目の選択 (`CUT_PROBE_CHOICE`) をそのまま使う。
         // neos-960392 では 2 回目の比べに 5.9 秒 (1 ラウンドの分離が 2〜3 秒) かかり、選択は 1 回目と同じ (既定) だった
-        let probe_pending = probe_pending && !(CLIQUE_FB_SECOND.with(|c| c.get()) && env_str!("ENOMOTO_MIP_GAP2_PROBE1").is_some_and(|v| v != "0") && CUT_PROBE_CHOICE.load(std::sync::atomic::Ordering::Relaxed) != 0);
+        let probe_pending = probe_pending && !(CLIQUE_FB_SECOND.with(|c| c.get()) && env_str!("ENOMOTO_MIP_GAP2_PROBE1").is_some_and(|v| v != "0") && CUT_PROBE_CHOICE.get().unwrap_or(0) != 0);
         // 下の 2 つの判定の根の LP の秒: 1 スレッドの手間の時計 (`ENOMOTO_MIP_DET1T` の `k`、[`super::solver::rr2_det`]) では手間の秒で数える。
         // 壁時計の秒だと、根の LP の秒が予算の半分の際にある問題で走りごとに比べるかどうかが変わった (mzzv42z 1T、RR2=me の既定化の決定性の確かめ)
         let root_lp_secs_p = if super::solver::rr2_det() { self.root_lp_ticks * 1e-9 } else { self.root_lp_secs };
@@ -3569,7 +3569,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         eprintln!("DET_DIAG ticks after the cut selection probe: {:?}", crate::ticks::raw());
                     }
                 }
-                CUT_PROBE_CHOICE.store(if pick_pool { 2 } else { 1 }, std::sync::atomic::Ordering::Relaxed);
+                CUT_PROBE_CHOICE.update(|_| if pick_pool { 2 } else { 1 });
                 if td_c && self.params.verbose {
                     eprintln!("MIP: TIMEDEP c: probe work {:.3} of budget {:.1} (root LP {} iters)", self.sep.tls.probe_work.1, self.sep.tls.probe_work.2, self.root_lp_iters);
                 }
@@ -4140,7 +4140,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     cands.push(Candidate { coefs: c.to_vec(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
                 }
             }
-            if ((self.params.restarts > 0 && env_str!("ENOMOTO_MIP_RESTART_CUTS_TO_POOL").is_some()) || ((env_str!("ENOMOTO_MIP_CUTSEL_HIGHS_POOL").is_some() || self.pool_part('P')) && !self.cutsel_guard_fc())) && round < tunable!("ENOMOTO_T_MIP_ROOT_POOL_ROUNDS", if self.pool_part('P') { 1000usize } else { 5 }, usize) && env_str!("ENOMOTO_MIP_NO_ROOT_POOL").is_none() {
+            if ((self.params.restarts > 0 && env_str!("ENOMOTO_MIP_RESTART_CUTS_TO_POOL").is_some()) || ((env_str!("ENOMOTO_MIP_CUTSEL_HIGHS_POOL").is_some() || self.pool_part('P')) && !self.cutsel_guard_fc())) && round < tunable_first!("ENOMOTO_T_MIP_ROOT_POOL_ROUNDS", if self.pool_part('P') { 1000usize } else { 5 }, usize) && env_str!("ENOMOTO_MIP_NO_ROOT_POOL").is_none() {
                 for (eff, k) in self.pool_violated(&x) {
                     let (c, r, _) = &self.cut_pool[k];
                     cands.push(Candidate { coefs: c.to_vec(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
@@ -4166,7 +4166,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     round > 0 && round % every == 0
                 };
                 if due {
-                    let lim = tunable!("ENOMOTO_T_MIP_OPTFACE_SHARE_MAX", if share_gated { 5usize } else { 20 }, usize);
+                    let lim = tunable_first!("ENOMOTO_T_MIP_OPTFACE_SHARE_MAX", if share_gated { 5usize } else { 20 }, usize);
                     let mut got: Vec<(f64, Vec<(usize, f64)>, f64)> = Vec::new();
                     {
                         let v = sh.cuts.lock().unwrap();
@@ -4289,7 +4289,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
             // 効き目の大きい順に、平行なものを除いて選ぶ
-            let max_cuts = if self.rch_part('N') { tunable!("ENOMOTO_T_MIP_ROOT_CUT_HIGHS_MAX_CUTS", if self.pool_part('N') { 1000usize } else { 500 }, usize) } else { tunable!("ENOMOTO_T_MIP_ROOT_MAX_CUTS", 50usize, usize) }.min(p.m.max(50));
+            let max_cuts = if self.rch_part('N') { tunable_first!("ENOMOTO_T_MIP_ROOT_CUT_HIGHS_MAX_CUTS", if self.pool_part('N') { 1000usize } else { 500 }, usize) } else { tunable!("ENOMOTO_T_MIP_ROOT_MAX_CUTS", 50usize, usize) }.min(p.m.max(50));
             let max_cuts = if adapt_max_cuts > 0 { adapt_max_cuts } else { max_cuts };
             let max_cuts = max_cuts.min(lp_cap_cuts);
             let (forced, cands): (Vec<Candidate>, Vec<Candidate>) = cands.into_iter().partition(|c| c.forced);
@@ -4483,7 +4483,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // max(`ENOMOTO_T_MIP_ROOTCAP_DENSE_FRAC` (0.05) x 元の行列の非零, 1000) までにする (選んだ順に、最初の 1 本は必ず残す)。
             // neos-873061 はカットの行の平均非零が 2700〜4400 (元の行は 3.8) で、1 ラウンドの LP が 17〜37 秒かかっていた
             if super::solver::rootcap('d') && !self.params.submip && chosen.len() > 1 {
-                let t_lp = self.root_lp_secs.max(f64::from_bits(super::solver::ROOTCAP_PROBE_SECS.load(std::sync::atomic::Ordering::Relaxed)));
+                let t_lp = self.root_lp_secs.max(super::solver::ROOTCAP_PROBE_SECS.get().unwrap_or(0.0));
                 if t_lp >= tunable!("ENOMOTO_T_MIP_ROOTCAP_DENSE_LP", 2.0, f64) {
                     let cap = (tunable!("ENOMOTO_T_MIP_ROOTCAP_DENSE_FRAC", 0.05, f64) * p.nnz as f64).max(1000.0);
                     let n0 = chosen.len();
@@ -5013,7 +5013,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             let rate = secs_first / it_first.max(1) as f64;
                             let chunked = mode.contains('c') && root_rate > 0.0;
                             let cold_secs = tunable!("ENOMOTO_T_MIP_CUT0_RETRY_COLD", 1.0, f64) * self.root_lp_secs;
-                            let chunk = if chunked { tunable!("ENOMOTO_T_MIP_CUT0_RETRY_CHUNK", (lim2 / 40).max(500), u64) } else { lim2 };
+                            let chunk = if chunked { tunable_first!("ENOMOTO_T_MIP_CUT0_RETRY_CHUNK", (lim2 / 40).max(500), u64) } else { lim2 };
                             if mode.contains('w') && !chunked {
                                 let w = (lim2 / 4).max(50) as usize;
                                 let frac = tunable!("ENOMOTO_T_MIP_CUT0_RETRY_FRAC", 1e-3, f64);
@@ -5980,7 +5980,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 効いていないカットを外す (論理変数が基底にあり、行が緩んでいるもの)。`ENOMOTO_T_MIP_CUT_REMOVE_EVERY` ラウンドごと
             // `ENOMOTO_T_MIP_ROOT_CUT_AGE` > 0: HiGHS と同じく、効いていないラウンドが続いたカットだけを外す
             // (HiGHS の mip_lp_age_limit = 10)
-            let root_age = if self.cutsel_guard_fc() { 0 } else { tunable!("ENOMOTO_T_MIP_ROOT_CUT_AGE", if self.pool_part('G') { 10u32 } else { 0 }, u32) };
+            let root_age = if self.cutsel_guard_fc() { 0 } else { tunable_first!("ENOMOTO_T_MIP_ROOT_CUT_AGE", if self.pool_part('G') { 10u32 } else { 0 }, u32) };
             let t_rm0 = std::time::Instant::now();
             let rows_before = self.lp.num_rows();
             if root_age > 0 {
@@ -7740,8 +7740,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     // カットを作る (集約行と、その符号を反転したもの)
                     let n_before = cands.len();
-                    let amax = touched.iter().fold(0.0f64, |mx, &k| mx.max(agg[k].abs()));
-                    let base: Vec<(usize, f64)> = touched.iter().filter(|&&k| base_term_keep(agg[k], k, n, vars, 1e-9 * amax.max(1.0)) || k >= n && agg[k] != 0.0).map(|&k| (k, agg[k])).collect();
+                    let base = base_terms(&touched, &agg, n, vars, |g| touched.iter().filter(|&&k| k >= n && agg[k] != 0.0).for_each(|&k| add_col_mag(g, agg[k], &lp_rows[k - n])));
                     if super::lassoagg::log_on() {
                         super::lassoagg::note(0, base.iter().filter(|&&(k, _)| k < n && !vars.is_int[k] && bound_dist(k) > 0.0).count(), path.len());
                     }
@@ -8036,8 +8035,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 agg[n + i] -= wt;
             }
-            let amax = touched.iter().fold(0.0f64, |mx, &k| mx.max(agg[k].abs()));
-            let base: Vec<(usize, f64)> = touched.iter().filter(|&&k| base_term_keep(agg[k], k, n, vars, 1e-9 * amax.max(1.0)) || k >= n && agg[k] != 0.0).map(|&k| (k, agg[k])).collect();
+            let base = base_terms(&touched, &agg, n, vars, |g| touched.iter().filter(|&&k| k >= n && agg[k] != 0.0).for_each(|&k| add_col_mag(g, agg[k], &lp_rows[k - n])));
             if log {
                 la::note(2, base.iter().filter(|&&(k, _)| k < n && bdd[k] > 0.0).count(), sup.len());
             }
@@ -8211,13 +8209,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             for step in 0..PATH_MAX_LEN {
                 if step > 0 || extra {
                     let n_before = cands.len();
-                    let mut base: Vec<(usize, f64)> = Vec::with_capacity(touched.len() + weights.len());
-                    let amax = touched.iter().fold(0.0f64, |mx, &j| mx.max(agg[j].abs()));
-                    for &j in &touched {
-                        if base_term_keep(agg[j], j, n, vars, 1e-9 * amax.max(1.0)) {
-                            base.push((j, agg[j]));
-                        }
-                    }
+                    let mut base = base_terms(&touched, &agg, n, vars, |g| weights.iter().for_each(|&(i, w)| add_col_mag(g, w, &lp_rows[i])));
                     for &(i, w) in &weights {
                         base.push((n + i, -w));
                     }
@@ -8687,7 +8679,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 入れ替えの上限は `ENOMOTO_T_MIP_OPTFACE_PIVOTS` (1000、安全網。`q` は局所最大で止まる)
     fn cutvert_move(&mut self, round: usize) {
         let Some(mode) = cutvert_mode() else { return };
-        let cap = tunable!("ENOMOTO_T_MIP_MPSEP_MOVE_SECS", (0.25 * self.root_lp_secs).clamp(0.01, 0.1), f64);
+        let cap = tunable_first!("ENOMOTO_T_MIP_MPSEP_MOVE_SECS", (0.25 * self.root_lp_secs).clamp(0.01, 0.1), f64);
         let k = tunable!("ENOMOTO_T_MIP_OPTFACE_PIVOTS", 1000usize, usize);
         let nf0 = self.fractional(&self.lp.col_values()).len();
         let (alt, _) = self.optface_alt_ext(&format!("CUTVERT round {round}"), mode, round as u64 + 1, cap, k, self.params.verbose);
@@ -8753,7 +8745,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut nmoved = 0usize;
         if f.contains('o') {
             let nv = tunable!("ENOMOTO_T_MIP_MPSEP_NV", 1usize, usize);
-            let cap = tunable!("ENOMOTO_T_MIP_MPSEP_MOVE_SECS", (0.25 * self.root_lp_secs).clamp(0.01, 0.1), f64);
+            let cap = tunable_first!("ENOMOTO_T_MIP_MPSEP_MOVE_SECS", (0.25 * self.root_lp_secs).clamp(0.01, 0.1), f64);
             let piv = tunable!("ENOMOTO_T_MIP_MPSEP_PIVOTS", 1000usize, usize);
             // 試作 `ENOMOTO_MIP_TIMEDEP` の `m`: 入れ替えの数で止める (時間は安全網)。今の時間の上限 (0.25 x 根の LP の秒) では、1 回の移動は
             // 10teams 20〜28、neos-960392 11〜17、neos-827175 14〜15、neos-3083819-nubu 13〜22 入れ替えで、根の LP の反復には比例しない
@@ -8802,7 +8794,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if center.is_none() && !*center_tried {
                 *center_tried = true;
                 let tl = if self.params.frac_tl().is_finite() { 0.03 * self.params.frac_tl() } else { 10.0 };
-                let secs = tunable!("ENOMOTO_T_MIP_MPSEP_IPM_SECS", (3.0 * self.root_lp_secs).clamp(0.2, tl.max(0.2)), f64);
+                let secs = tunable_first!("ENOMOTO_T_MIP_MPSEP_IPM_SECS", (3.0 * self.root_lp_secs).clamp(0.2, tl.max(0.2)), f64);
                 let t1 = std::time::Instant::now();
                 let dl = std::time::Instant::now() + std::time::Duration::from_secs_f64(secs);
                 let dl = self.deadline.map_or(dl, |g| g.min(dl));
@@ -10153,8 +10145,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                     }
                     touched.sort_unstable();
-                    let amax = touched.iter().fold(0.0f64, |mx, &j| mx.max(agg[j].abs()));
-                    let mut base: Vec<(usize, f64)> = touched.iter().filter(|&&j| base_term_keep(agg[j], j, n, &vars, 1e-9 * amax.max(1.0))).map(|&j| (j, agg[j])).collect();
+                    let mut base = base_terms(&touched, &agg, n, &vars, |g| wts.iter().for_each(|&(i, w)| add_col_mag(g, w, &agg_rows[i])));
                     let mut slk: Vec<(usize, f64)> = wts.iter().filter(|&&(i, _)| aux.is_none() || i < m0).map(|&(i, w)| (n + i, -w)).collect();
                     slk.sort_unstable_by_key(|&(k, _)| k);
                     base.extend(slk);
@@ -10570,6 +10561,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let wmin_keep = 1e-9 * wmax;
                     let mut touched: Vec<usize> = Vec::new();
                     let mut base: Vec<(usize, f64)> = Vec::new();
+                    let mut tiny: Vec<(usize, f64)> = Vec::new();
                     let mut wnz_min = f64::INFINITY;
                     for i in 0..mr {
                         let wi = w[i];
@@ -10593,9 +10585,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         let v = agg[j];
                         if v.abs() > 1e-11 && ok {
                             base.push((j, v));
+                        } else if ok && v.abs() > 1e-300 {
+                            tiny.push((j, v));
                         }
                         agg[j] = 0.0;
                     }
+                    keep_tiny_terms(&mut base, &mut tiny, n, &vars, |g| tab_col_mag(g, &w, wmin_keep, lp_rows));
                     if !ok {
                         continue;
                     }
@@ -10750,6 +10745,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 集約: sum_i w_i (a_i x - r_i) = 0
                 let mut touched: Vec<usize> = Vec::new();
                 let mut base: Vec<(usize, f64)> = Vec::new();
+                let mut tiny: Vec<(usize, f64)> = Vec::new();
                 let mut ok = true;
                 let mut wnz_min = f64::INFINITY;
                 for i in 0..mr {
@@ -10777,9 +10773,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let v = agg[j];
                     if v.abs() > 1e-11 && ok {
                         base.push((j, v));
+                    } else if ok && v.abs() > 1e-300 {
+                        tiny.push((j, v));
                     }
                     agg[j] = 0.0;
                 }
+                keep_tiny_terms(&mut base, &mut tiny, n, &vars, |g| tab_col_mag(g, &w, wmin_keep, lp_rows));
                 let w_nnz = w.iter().filter(|v| v.abs() > wmin_keep).count();
                 // 診断 `ENOMOTO_MIP_DEBUG_TAB_BASIC` (振る舞いは変えない、analysis/worse_dual2_20261212 の 26 節): 集約行のうち基底の構造列
                 // (単体表の行では、行の基底変数を除き係数がちょうど 0 のはずの列) の本数と係数の大きさを出す
@@ -11107,7 +11106,7 @@ pub(crate) fn mush_agg_cuts(vars: &CutVars, p: &MipProblem, x: &[f64], mode: u8)
         let (wp, wq) = (sp / ap, sq / -aq);
         let rhs_p = if sp > 0.0 { p.row_up[ip] } else { p.row_lo[ip] };
         let rhs_q = if sq > 0.0 { p.row_up[iq] } else { p.row_lo[iq] };
-        let rhs = wp * rhs_p + wq * rhs_q;
+        let mut rhs = wp * rhs_p + wq * rhs_q;
         for &(i, w) in &[(ip, wp), (iq, wq)] {
             for &(k, c) in &p.rows[i] {
                 if acc[k] == 0.0 {
@@ -11124,6 +11123,13 @@ pub(crate) fn mush_agg_cuts(vars: &CutVars, p: &MipProblem, x: &[f64], mode: u8)
             let v = acc[k];
             if k != j && v.abs() > 1e-9 {
                 base.push((k, v));
+            } else if k != j && v.abs() > 1e-300 && super::cuts::small_term_relax(4) {
+                // 小さい項は境界で右辺に移す。境界が無限なら残す
+                let mag = |w: f64, i: usize| p.rows[i].iter().filter(|t| t.0 == k).map(|t| (w * t.1).abs()).sum::<f64>();
+                match super::cuts::small_term_min(v, vars.lo[k], vars.up[k], super::cuts::NOISE_REL * (mag(wp, ip) + mag(wq, iq))) {
+                    Some(m) => rhs -= m,
+                    None => base.push((k, v)),
+                }
             }
             acc[k] = 0.0;
         }
@@ -11743,6 +11749,7 @@ fn finish_cut_impl_ws(
             }
         }
     }
+    let xmag: f64 = mag.iter().map(|&(j, m)| (m * x[j]).abs()).sum();
     if crate::ticks::submip_ticks('c') {
         crate::ticks::add(crate::ticks::SEP, fin_work + touched.len() as u64);
     }
@@ -11756,6 +11763,7 @@ fn finish_cut_impl_ws(
     }
     let small_rel = tunable!("ENOMOTO_T_MIP_CUT_SMALL_REL", 1e-4, f64);
     let small_floor = if env_def!("ENOMOTO_MIP_CUT_SMALL_FLOOR", "1").is_some() { tunable!("ENOMOTO_T_MIP_CUT_SMALL_FLOOR", 1e-3, f64) } else { 0.0 };
+    let mut rhs0 = raw.rhs;
     if cancel && !mag.is_empty() {
         // 打ち消した後の係数が、その列の打ち消す前の大きさの 1e-9 倍以下なら打ち消しの残りとみなす (既存の「cmax の 1e-9 倍以下は捨てる」と同じ尺度)。
         // 残りがすべて下の小さい係数の吸収 (下限つき) で消えるなら何もしない (既定の動きを変えない)。消えない残りが 1 つでもあれば、残りを全部 0 にする
@@ -11786,7 +11794,15 @@ fn finish_cut_impl_ws(
             if not_floor > 0 {
                 CANCEL_STATS[2].fetch_add(not_floor, Relaxed);
                 CANCEL_STATS[3].fetch_add(1, Relaxed);
+                // 残りを消す分だけ右辺を緩める。その側の境界が無限なら、丸めの誤差の幅のものだけ 0 とみなし、ほかは残す
                 for &t in &resid {
+                    let (j, v) = dense[t];
+                    if super::cuts::small_term_relax(16) {
+                        match super::cuts::small_term_min(v, lo[j], up[j], super::cuts::NOISE_REL * mag.iter().filter(|q| q.0 == dense[t].0).map(|q| q.1).sum::<f64>()) {
+                            Some(m) => rhs0 -= m,
+                            None => continue,
+                        }
+                    }
                     dense[t].1 = 0.0;
                 }
                 dense.retain(|&(_, v)| v != 0.0);
@@ -11796,7 +11812,12 @@ fn finish_cut_impl_ws(
             }
         }
     }
-    let mut rhs = raw.rhs;
+    // 論理変数を行に戻すと、右辺も係数 × 行の境界の足し合わせになる。1e13 級の行では打ち消した後に丸めが残るので、その幅だけ緩める
+    // (生のカットの側の右辺は [`super::cuts::sum_noise`] で緩めてある。analysis/widecoef_20261224 の 33 節)
+    if super::cuts::rhs_noise_on(2) && raw.coefs.iter().any(|t| t.0 >= n) {
+        rhs0 += super::cuts::sum_noise(xmag, || dense.iter().fold(0.0f64, |m, t| m.max(t.1.abs())));
+    }
+    let mut rhs = rhs0;
     let cmax = dense.iter().fold(0.0f64, |m, &(_, v)| m.max(v.abs()));
     if cmax <= 0.0 || !rhs.is_finite() {
         return None;
@@ -12981,6 +13002,83 @@ pub(super) fn g0_adjacent(p: &super::problem::MipProblem, dom: &super::domain::D
         }
     }
     false
+}
+
+/// 集約した行 (`Σ a_k x_k = 0`) に残す項。小さい項 ([`base_term_keep`] が偽) は、落としてもカットに効かないとき ([`keep_tiny_terms`]) だけ落とす。
+/// 行の余裕 (k >= n) は 0 でなければ残す
+fn base_terms(touched: &[usize], agg: &[f64], n: usize, vars: &super::cuts::CutVars, mags: impl FnOnce(&mut ColMag)) -> Vec<(usize, f64)> {
+    let thr = 1e-9 * base_amax(touched, agg, vars).max(1.0);
+    let mut base = Vec::with_capacity(touched.len());
+    let mut tiny = Vec::new();
+    for &k in touched {
+        let a = agg[k];
+        if base_term_keep(a, k, n, vars, thr) || k >= n && a != 0.0 {
+            base.push((k, a));
+        } else if a.abs() > 1e-300 {
+            tiny.push((k, a));
+        }
+    }
+    if super::cuts::small_term_relax(1) {
+        keep_tiny(&mut base, &mut tiny, n, vars, mags);
+    }
+    base
+}
+
+/// tableau の行の [`keep_tiny`]
+fn keep_tiny_terms(base: &mut Vec<(usize, f64)>, tiny: &mut Vec<(usize, f64)>, n: usize, vars: &super::cuts::CutVars, mags: impl FnOnce(&mut ColMag)) {
+    if super::cuts::small_term_relax(2) {
+        keep_tiny(base, tiny, n, vars, mags);
+    }
+}
+
+/// 落とそうとしている小さい項 `tiny` のうち、落とすとカットが有効でなくなりうるものを `base` に戻す。戻した項は、カットの仕上げが境界で右辺を
+/// 緩めて吸収する。集約した行は符号を反転して両向きに使うので、ここで右辺に移すより残す方が簡単で、カットも弱くならない。
+/// カットのずれは落とす項の値の和 / δ で、δ は残す係数から選ぶ (1e-6 より大きいもの) ので、値の和が残す係数の最小の 1e-9 倍以下なら効かない。
+/// 打ち消しの丸めの誤差 (打ち消す前の大きさの [`super::cuts::NOISE_REL`] 倍以下) の項は係数 0 とみなして落とす。打ち消す前の大きさは、
+/// 効きうる項があるときだけ `mags` で計る
+fn keep_tiny(base: &mut Vec<(usize, f64)>, tiny: &mut Vec<(usize, f64)>, n: usize, vars: &super::cuts::CutVars, mags: impl FnOnce(&mut ColMag)) {
+    if tiny.is_empty() {
+        return;
+    }
+    let amin = base.iter().filter(|&&(k, a)| k < n && vars.lo[k] != vars.up[k] && a.abs() > 1e-6).fold(f64::INFINITY, |m, &(_, a)| m.min(a.abs()));
+    if amin == f64::INFINITY {
+        return;
+    }
+    let cap = 1e-9 * amin / tiny.len() as f64;
+    tiny.retain(|&(k, a)| !(a.abs() * vars.lo[k].abs().max(vars.up[k].abs()) <= cap));
+    if tiny.is_empty() {
+        return;
+    }
+    let mut mag: ColMag = tiny.iter().map(|&(k, _)| (k, 0.0)).collect();
+    mags(&mut mag);
+    base.extend(tiny.iter().filter(|&&(k, a)| a.abs() > super::cuts::NOISE_REL * mag[&k]));
+}
+
+/// 列 → 打ち消す前の大きさ `Σ |w_i a_ij|` (求める列だけを 0 で入れておく)
+type ColMag = std::collections::HashMap<usize, f64>;
+
+fn add_col_mag(mag: &mut ColMag, w: f64, row: &[(usize, f64)]) {
+    for &(j, a) in row {
+        if let Some(m) = mag.get_mut(&j) {
+            *m += (w * a).abs();
+        }
+    }
+}
+
+/// tableau の行の [`ColMag`]
+fn tab_col_mag(mag: &mut ColMag, w: &[f64], wmin: f64, lp_rows: &[Vec<(usize, f64)>]) {
+    for (&wi, r) in w.iter().zip(lp_rows).filter(|(wi, _)| wi.abs() > wmin) {
+        add_col_mag(mag, wi, r);
+    }
+}
+
+/// [`base_term_keep`] の閾値に使う最大の |係数|。固定された列 (lo = up) は数えない: 固定の列は定数として右辺に入り、カットの大きさ (δ) を
+/// 決めないので、その係数が大きいと閾値だけが大きくなり、カットの係数に比べて小さくない項を右辺を緩めずに落とす。lp_fuzz_wide mip 種 2864:
+/// 0 に固定した列の係数 9.0e13 で閾値が 9.0e4 になり、値が数百の項を落として、δ = 1.05e8 のカットが最適解を 8.5e-6 切った
+/// (analysis/widecoef_20261224 28 節)。`ENOMOTO_T_PATH_BASE_AMAX_FREE=0` で従来どおり固定の列も数える
+fn base_amax(touched: &[usize], agg: &[f64], vars: &super::cuts::CutVars) -> f64 {
+    let free = tunable!("ENOMOTO_T_PATH_BASE_AMAX_FREE", 1usize, usize) != 0;
+    touched.iter().filter(|&&k| !free || vars.lo[k] != vars.up[k]).fold(0.0f64, |mx, &k| mx.max(agg[k].abs()))
 }
 
 /// 集約した基底の行 (`Σ a_k x_k - Σ w_i s_i = 0`、右辺 0 のまま CMIR などに渡す) に項 `a x_k` を残すか (HIGHSFIX、analysis/highsfix_20261211)。

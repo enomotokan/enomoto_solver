@@ -519,7 +519,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let fb = (x[b] - x[b].round()).abs();
             fa.total_cmp(&fb)
         });
-        let tries = tunable!("ENOMOTO_T_MIP_RR_TRIES", tries, usize);
+        let tries = tunable_first!("ENOMOTO_T_MIP_RR_TRIES", tries, usize);
         for t in 0..tries {
             let t0 = std::time::Instant::now();
             let mut target = x.to_vec();

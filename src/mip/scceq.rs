@@ -146,7 +146,8 @@ impl G {
 fn add_rows(p: &MipProblem, lo: &[f64], up: &[f64], free: &[bool], g: &mut G) {
     let mut lits: Vec<(f64, u32)> = Vec::new();
     for (i, r) in p.rows.iter().enumerate() {
-        for (sign, b) in [(1.0, p.row_up[i]), (-1.0, -p.row_lo[i])] {
+        let err = crate::presolve::rowerr::logic(r);
+        for (sign, b) in [(1.0, p.row_up[i] + err), (-1.0, err - p.row_lo[i])] {
             if !b.is_finite() {
                 continue;
             }

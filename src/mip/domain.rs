@@ -1477,8 +1477,9 @@ impl Domain {
         (up_side, lo_side)
     }
 
+    /// 行 `i` の誤差の上界 (付いていなければ 0)。行を伝播の外で使う所 ([`super::linlearn`]) も、この分だけ緩める
     #[inline]
-    fn row_err(&self, i: usize) -> f64 {
+    pub(crate) fn row_err(&self, i: usize) -> f64 {
         self.round_err.as_ref().map_or(0.0, |v| v[i])
     }
 
@@ -3074,14 +3075,24 @@ fn max_row_err(a: Option<std::sync::Arc<Vec<f64>>>, b: Option<std::sync::Arc<Vec
     }
 }
 
-/// 活動量の丸めだけで、列の境界の候補が [`FEASTOL`] を越えてずれうる行に、その丸めの上界を付ける (`tagged` があれば行ごとに大きい方)。ほかの行は 0 で、
-/// 1 本もなければ `tagged` のまま (ふつうの問題は変わらない)。`ENOMOTO_T_MIP_INT_ROWERR` (既定 3、`=0` で切): ビット 1 = 整数列だけ
-/// (scripts/lp_fuzz_wide.py の MIP の種 3545)、ビット 2 = 連続列も (fuzz_smallcoef.py の種 2734)
+/// `ENOMOTO_T_MIP_INT_ROWERR` (2026-12-24 から既定、`=0` で切。種 3545): 活動量の丸めだけで、整数列の境界の候補が整数の丸めの余裕 [`FEASTOL`] を越えてずれうる行に、その丸めの
+/// 上界を付ける (`tagged` があれば行ごとに大きい方)。ほかの行は 0 で、1 本もなければ `tagged` のまま (ふつうの問題は変わらない)。
+/// `=3` で連続列の境界の候補も見る (2026-12-26 から既定、`=1` で整数列だけ。smallcoef の種 2734 の誤答が直る代わりに、丸めだけで答えが変わる
+/// 442・2294・1759 が結論なしになる。analysis/widecoef_20261224 の 34 節)。
+/// ビット 4 (2026-12-27 から既定の 7 に入る) は、連続列の判定を整数の丸めの余裕でなく、連続列の候補に実際に置く緩め 1e-9 ([`Domain::propose_upper`]) に
+/// 合わせる: 3.4e8 級の行の丸めで連続列の上限が 7e-9 だけ切り込み、係数 3.8e-7 の整数列がある行がそれを 1e7 倍に増やして、解のある問題を
+/// 実行不能としていた (lp_fuzz_wide の種 9003893 の 4T、44 節)
 fn int_row_err(p: &MipProblem, tagged: Option<std::sync::Arc<Vec<f64>>>) -> Option<std::sync::Arc<Vec<f64>>> {
-    if tunable!("ENOMOTO_T_MIP_INT_ROWERR", 3usize, usize) == 0 {
+    let mode = tunable!("ENOMOTO_T_MIP_INT_ROWERR", 7usize, usize);
+    if mode == 0 {
         return tagged;
     }
-    let cont = tunable!("ENOMOTO_T_MIP_INT_ROWERR", 3usize, usize) & 2 != 0;
+    // 連続列の係数に掛ける、候補の余裕の [`FEASTOL`] に対する比
+    let cont = match mode & 6 {
+        0 => None,
+        2 => Some(1.0),
+        _ => Some(1e-9 / FEASTOL),
+    };
     let fin = |b: f64| if b.is_finite() { b.abs() } else { 0.0 };
     let mut out: Vec<f64> = Vec::new();
     for i in 0..p.m {
@@ -3091,8 +3102,10 @@ fn int_row_err(p: &MipProblem, tagged: Option<std::sync::Arc<Vec<f64>>>) -> Opti
             if act_fin(t) {
                 s += t;
             }
-            if a != 0.0 && (p.is_int[j] || cont) && p.col_lo[j] < p.col_up[j] {
-                small = small.min(a.abs());
+            if a != 0.0 && p.col_lo[j] < p.col_up[j] {
+                if let Some(r) = if p.is_int[j] { Some(1.0) } else { cont } {
+                    small = small.min(r * a.abs());
+                }
             }
         }
         let e = f64::EPSILON * s;
@@ -3118,29 +3131,33 @@ fn tagged_row_err(p: &MipProblem) -> Option<std::sync::Arc<Vec<f64>>> {
 
 /// 慎重な解き直しの中にいる呼び出しの数 ([`Careful`])
 static CAREFUL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// [`CAREFUL`] の、求解ごとの数 (全体の数が 0 でないときだけ見る)
+static CAREFUL_OWN: crate::solve_id::PerSolve<usize> = crate::solve_id::PerSolve::new();
 
 /// 慎重な解き直しの印 (作ってから落とすまで)。証明できない「実行不能」を前処理なしで解き直す間 ([`super::solve_mip_inner`] の INFCHK) だけ、
 /// 行の伝播の丸め ([`row_round_err`]) と葉の LP の証明の余裕 (`leaf_farkas_marginal`) を確かめる。ふだんから効かせると、係数の範囲の広い
 /// 普通の問題 (P58 の ran14x18-disj-8、係数 3e-9〜264) の道筋が変わるため。前処理の途中や再スタートで作り直した問題・手伝いのスレッドにも
-/// 届くよう、問題の欄でなくプロセスで 1 つの数にする (同時に別の問題を解いていれば、範囲の広いものだけがその間慎重になる)
+/// 届くよう、問題の欄でなく求解ごとの数にする ([`crate::solve_id`])
 pub(crate) struct Careful;
 
 impl Careful {
     pub(crate) fn new() -> Self {
         CAREFUL.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        CAREFUL_OWN.update(|v| v.unwrap_or(0) + 1);
         Careful
     }
 }
 
 impl Drop for Careful {
     fn drop(&mut self) {
+        CAREFUL_OWN.update(|v| v.unwrap_or(0).saturating_sub(1));
         CAREFUL.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
 /// 印の値 `mode` (0 使わない、1 解き直しの間だけ、2 常に) で、慎重な確かめを今するか
 pub(crate) fn careful(mode: usize) -> bool {
-    mode >= 2 || mode == 1 && CAREFUL.load(std::sync::atomic::Ordering::SeqCst) > 0
+    mode >= 2 || mode == 1 && CAREFUL.load(std::sync::atomic::Ordering::SeqCst) > 0 && CAREFUL_OWN.get().unwrap_or(0) > 0
 }
 
 /// 係数の範囲が広い問題か: 1 つの列の許容 [`FEASTOL`] の誤差が、行の連鎖でほかの列を 1 以上動かしうる (問題全体の係数の比が 1e6 以上)、
@@ -3174,6 +3191,19 @@ mod tests {
         d.tighten_lower(&p, 0, 1.0);
         assert!(d.propagate(&p));
         assert_eq!(d.up[2], 0.0);
+    }
+
+    /// 活動量の丸め (3.4e8 級の行で 1e-7) を係数で割った値が、連続列の候補に置く緩め 1e-9 を越える行にも、丸めの上界が付く
+    /// (lp_fuzz_wide の種 9003893 の行: x0 の上限 7.25 が 7e-9 だけ切り込んでいた)。桁の広くない行には付かない
+    #[test]
+    fn continuous_columns_get_the_rounding_error_of_wide_rows() {
+        let row = |u: f64, c: f64| {
+            let p = MipProblem::from_rows(vec![0.0; 3], vec![10.0, 12.0, 54860.0], vec![0.0; 3], 0.0, 1.0, vec![false, true, true], vec![vec![(0, 4.0), (1, -2.0), (2, c)]], vec![f64::NEG_INFINITY], vec![u]);
+            int_row_err(&p, None).map(|e| e[0])
+        };
+        let e = row(3.39473687e8, 6188.0).unwrap();
+        assert!(e > 1e-7 && e < 2e-7, "{e}");
+        assert_eq!(row(54900.0, 1.0), None);
     }
 
     fn knap() -> MipProblem {

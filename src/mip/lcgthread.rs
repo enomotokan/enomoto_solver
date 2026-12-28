@@ -932,6 +932,8 @@ pub(crate) enum LeafLp {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn solve_leaf(lp_slot: &mut Option<crate::simplex::mip_lp::TwoStageLp>, p: &MipProblem, lo: &[f64], up: &[f64], x0: &[f64], limit: f64, deadline: Option<Instant>, lp_stats: Option<&Shared>, fp: bool) -> LeafLp {
     let mut x: Vec<f64> = (0..p.n).map(|j| if p.is_int[j] { lo[j] } else { x0.get(j).copied().unwrap_or(lo[j]).clamp(lo[j], up[j]) }).collect();
+    // 連続列の値が葉の LP の最適か (LP が最適で終わらなかったときの `x` は始めの点のまま)
+    let mut opt = true;
     if !p.is_int.iter().all(|&b| b) {
         let lp = lp_slot.get_or_insert_with(|| crate::simplex::mip_lp::TwoStageLp::new(&p.col_lo, &p.col_up, &p.cost, &p.rows, &p.row_lo, &p.row_up));
         // `f`: 連続列も葉の定義域の範囲にする (証明の行が葉の境界で破れるように。試作 `LCGF` と同じ)。`f` なしは元の境界
@@ -952,6 +954,7 @@ pub(crate) fn solve_leaf(lp_slot: &mut Option<crate::simplex::mip_lp::TwoStageLp
             sh.stats[8].fetch_add(1, Ordering::Relaxed);
             sh.stats[9].fetch_add(t.elapsed().as_micros() as u64, Ordering::Relaxed);
         }
+        opt = st == LpStatus::Optimal;
         match st {
             LpStatus::Optimal => {
                 let y = lp.col_values();
@@ -976,7 +979,8 @@ pub(crate) fn solve_leaf(lp_slot: &mut Option<crate::simplex::mip_lp::TwoStageLp
             _ => {}
         }
     }
-    if p.is_feasible(&x, FEASTOL) {
+    // 最適でない点が打ち切り値に届かなくても、良い解がないとは言えない ([`super::lcg::leaf_open`])
+    if p.is_feasible(&x, FEASTOL) && (opt || p.objective(&x) - p.offset < limit || !super::lcg::leaf_open()) {
         LeafLp::Feas(x)
     } else {
         LeafLp::Unk

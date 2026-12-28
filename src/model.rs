@@ -251,7 +251,10 @@ impl PyModel {
         let opts = LpOptions { distinguish_infeasible_unbounded, threads, ..Default::default() };
         let sink = if log { Some(py.import_bound("sys")?.getattr("stdout")?.unbind()) } else { None };
         let result = py.allow_threads(move || {
-            let run = || crate::log::with_sink(sink, || solve_mip(&self.variables, objective, &self.constraints, root_solver, opts, settings));
+            // 数で計算した係数の丸めの残り (`(0.1*3 - 0.3) * x`) を外す ([`crate::tinycoef`])。外すものがなければ元の行のまま
+            let cleaned = crate::tinycoef::clean(&self.variables, &self.constraints);
+            let constraints = cleaned.as_deref().unwrap_or(&self.constraints);
+            let run = || crate::log::with_sink(sink, || solve_mip(&self.variables, objective, constraints, root_solver, opts, settings));
             // 前処理・成分の並列求解などの rayon の並列区間も `threads` 本に収める
             match rayon::ThreadPoolBuilder::new().num_threads(threads).thread_name(|i| format!("enomoto-{i}")).build() {
                 Ok(pool) => pool.install(run),

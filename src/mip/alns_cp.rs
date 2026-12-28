@@ -225,7 +225,7 @@ pub(crate) fn bigm_rows(p: &super::problem::MipProblem) -> (Vec<(usize, usize)>,
 }
 
 /// 共有の状態 (プロセスに 1 つ。求解の始めに [`reset`] で初めに戻す)
-static STATE: std::sync::Mutex<AlnsCp> = std::sync::Mutex::new(AlnsCp::new());
+static STATE: std::sync::Mutex<Vec<(u64, AlnsCp)>> = std::sync::Mutex::new(Vec::new());
 
 /// 次に使う近傍 (CP-SAT の UCB1)
 pub(crate) fn pick() -> usize {
@@ -269,16 +269,42 @@ pub(crate) fn summary() {
 
 /// 外側の求解の始めに呼ぶ (サブ MIP の中では呼ばない)
 pub(crate) fn reset() {
-    if let Ok(mut s) = STATE.lock() {
-        *s = AlnsCp::new();
-    }
+    *state() = AlnsCp::new();
     for c in &HINT_STATS {
         c.store(0, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
-fn state() -> std::sync::MutexGuard<'static, AlnsCp> {
-    STATE.lock().unwrap_or_else(|e| e.into_inner())
+/// この求解の状態の錠 ([`state`])
+struct StateGuard {
+    g: std::sync::MutexGuard<'static, Vec<(u64, AlnsCp)>>,
+    i: usize,
+}
+
+impl std::ops::Deref for StateGuard {
+    type Target = AlnsCp;
+    fn deref(&self) -> &AlnsCp {
+        &self.g[self.i].1
+    }
+}
+
+impl std::ops::DerefMut for StateGuard {
+    fn deref_mut(&mut self) -> &mut AlnsCp {
+        &mut self.g[self.i].1
+    }
+}
+
+/// この求解の状態 (求解ごとに 1 つ。[`crate::solve_id`]。どの求解か分からないスレッドは番号 0 の欄を使う)
+fn state() -> StateGuard {
+    let id = crate::solve_id::current().unwrap_or(0);
+    let mut g = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    let i = g.iter().position(|e| e.0 == id).unwrap_or_else(|| {
+        let live = crate::solve_id::active().clone();
+        g.retain(|e| live.contains(&e.0));
+        g.push((id, AlnsCp::new()));
+        g.len() - 1
+    });
+    StateGuard { g, i }
 }
 
 /// 近傍ごとの状態。CP-SAT と同じく、外側の求解の全スレッド・再スタートの後の求解で 1 つを共有する ([`STATE`])

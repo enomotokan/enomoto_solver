@@ -2294,13 +2294,13 @@ pub(super) fn solve_slope_intercept_dual_from_basis(std: &StdForm, opts: &crate:
 /// スラックに差し替えて残りの基底で warm start する ([`warm_start_basis`])。オフなら今まで通り全スラック基底から解く。
 /// 試作 `ENOMOTO_MIP_PROBE_BASIS_GUARD` の `h`・`H` (analysis/probe_basis_20261106.md「改良 (11-08)」): MIP の根の LP の求解の間だけ立て、
 /// [`warm_sing_repair`] を有効にする (特異な基底列だけをスラックに替えて warm start する)。全スレッドに効く
-pub(crate) static SING_REPAIR_GLOBAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) static SING_REPAIR_GLOBAL: crate::solve_id::PerSolve<bool> = crate::solve_id::PerSolve::new();
 
 fn warm_sing_repair() -> bool {
     if let Some(v) = SING_REPAIR_OVERRIDE.with(|o| o.get()) {
         return v;
     }
-    if SING_REPAIR_GLOBAL.load(std::sync::atomic::Ordering::Relaxed) {
+    if SING_REPAIR_GLOBAL.get().unwrap_or(false) {
         return true;
     }
     env_str!("ENOMOTO_SIMPLEX_WARM_SING_REPAIR").is_some_and(|v| v != "0")
@@ -9391,13 +9391,16 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
             }
             // A2 (`range_check`、上の宣言を参照): 許容 (`dual_tol`) の内でも、幅いっぱいに動かすと目的が `TOL` を越えて良くなる列
             if true_dual_feasible && range_check && range_rounds < HANDOFF_MAX_ROUNDS {
+                // 基底の列の被約費用 (真の値は 0) の残差の最大を丸めの雑音の大きさとし、その 16 倍までの列は反転しない。雑音の列を反転すると
+                // 最適の点から離れて戻れなくなる (Kennington の pds-20 が 3 秒 → 時間切れ。analysis/lpguardcheck_20261227)
+                let residual_noise = 16.0 * basis.iter().fold(0.0f64, |a, &bv| a.max(true_d[bv].abs()));
                 let range_flips: Vec<usize> = (0..n_total)
                     .filter(|&j| {
                         let (lo, hi) = (std.lb[j], std.ub[j]);
                         if !(lo.is_finite() && hi.is_finite()) || lo == hi {
                             return false;
                         }
-                        let noise = round_k * d_mag[j];
+                        let noise = (round_k * d_mag[j]).max(residual_noise);
                         match nb_status[j] {
                             Some(NbStatus::Lower) => true_d[j] < -noise && -true_d[j] * (hi - lo) > TOL,
                             Some(NbStatus::Upper) => true_d[j] > noise && true_d[j] * (hi - lo) > TOL,

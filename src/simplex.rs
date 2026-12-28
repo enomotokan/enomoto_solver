@@ -2687,7 +2687,8 @@ fn solve_one_engine(std: &StdForm, opts: &crate::types::LpOptions) -> SimplexRes
         if std.cols.nnz() < serial_nnz && rayon::current_num_threads() > 1 {
             static POOL: std::sync::OnceLock<Option<rayon::ThreadPool>> = std::sync::OnceLock::new();
             if let Some(pool) = POOL.get_or_init(|| rayon::ThreadPoolBuilder::new().num_threads(1).build().ok()) {
-                return pool.install(|| solve_ipm_crossover_engine(std, opts));
+                let id = crate::solve_id::own();
+                return pool.install(|| crate::solve_id::with(id, || solve_ipm_crossover_engine(std, opts)));
             }
         }
         solve_ipm_crossover_engine(std, opts)

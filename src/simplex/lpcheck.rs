@@ -215,14 +215,19 @@ pub(super) fn solve(variables: &[VariableData], objective: &Objective, constrain
         Status::NotSolved => !gated,
         _ => false,
     };
-    if !doubt || crate::cancel::is_cancelled() || tunable!("ENOMOTO_T_LPCHECK", 1usize, usize) == 0 {
+    if !doubt || tunable!("ENOMOTO_T_LPCHECK", 1usize, usize) == 0 {
         return first;
+    }
+    if crate::cancel::is_cancelled() {
+        return withhold(first, best);
     }
     if dbg {
         eprintln!("LPCHECK: doubtful {:?} (violation {best:.2e}, by presolve {by_presolve})", first.status);
     }
     user_log!("The {} answer fails the check on the original problem; solving again without presolve", first.status.as_str());
     let mut result = first;
+    // 解き直しが出した「有限の最適解がない」の結論 (前処理なしの道なので、前処理の誤りは入らない)
+    let mut none = None;
     for cols_too in [true, false] {
         let r = solve_exact(variables, objective, constraints, &opts, cols_too);
         let v = r.x.as_ref().map_or(f64::INFINITY, |x| row_violation(variables, constraints, x));
@@ -237,18 +242,31 @@ pub(super) fn solve(variables: &[VariableData], objective: &Objective, constrain
                     return result;
                 }
             }
-            Status::Infeasible | Status::Unbounded | Status::InfeasibleOrUnbounded if best == f64::INFINITY => return r,
+            Status::Infeasible | Status::Unbounded | Status::InfeasibleOrUnbounded => {
+                if best == f64::INFINITY {
+                    return r;
+                }
+                // 行を破る「最適」の点は、解がある証拠にならない。別の道が守る点を出さなければ、この結論を採る
+                none.get_or_insert(r);
+            }
             _ => {}
         }
         if crate::cancel::is_cancelled() {
             break;
         }
     }
-    // どの道でも確かめられなければ、破れの一番小さい最適解。解がなければ、余裕のない実行不能は結論にしない
-    if result.status == Status::Infeasible {
-        result.status = Status::NotSolved;
+    // どの道でも確かめられなければ、破れた点を最適とは言わない (0.3.7 までは破れの一番小さい点を「最適」と返し、前処理の 1 つの段の
+    // 誤りがそのまま誤答になった。analysis/intprobe_20261227)。余裕のない実行不能も結論にしない
+    none.unwrap_or_else(|| withhold(result, best))
+}
+
+/// 確かめを通らなかった答え: 許容を越えて破れた最適と、証明のない実行不能は「結論なし」にする
+fn withhold(r: SimplexResult, violation: f64) -> SimplexResult {
+    match r.status {
+        Status::Optimal if violation <= ROW_TOL => r,
+        Status::Optimal | Status::Infeasible => SimplexResult { status: Status::NotSolved, x: None },
+        _ => r,
     }
-    result
 }
 
 #[cfg(test)]
@@ -354,6 +372,33 @@ mod tests {
         }
     }
 
+    /// 右辺が 1.6e10 から 6 に縮んだ行の誤差 1.9e-6 を、前処理の終わりに作るクリークの表が読まず、同時に 1 になれる 2 列を「なれない」として
+    /// -115548.495 を最適と返していた (`presolve/rowerr.rs` の `logic`)
+    #[test]
+    fn clique_table_reads_the_row_errors() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_901383", -115563.53537108861)], threads);
+        }
+    }
+
+    /// 疎化で 1 列だけになった 2 本の行の境界が 2.2e-9 すれ違い、連続列を片端に固定して係数 1001 の行を 1.1e-6 破らせ、正しい 0-1 の値を
+    /// 切って 31044.68 を最適と返していた (`mip::sparsify_unit_rows`)
+    #[test]
+    fn crossing_unit_rows_keep_the_interval() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_5001538", 30995.34625)], threads);
+        }
+    }
+
+    /// 葉の LP の最適点が行の絶対値の確かめに通らず、LCG の探索役が代わりの (最適でない) 点をその葉の最良とみなして正しい組を捨て、
+    /// 220865.857 を最適と返していた (`mip::lcg::leaf_open`)
+    #[test]
+    fn a_leaf_with_a_poor_point_stays_open() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_5000968", 220865.47866)], threads);
+        }
+    }
+
     /// 2 項の等式の代入で桁落ちした行 (誤差 0.037) から整数列の下限を 3 でなく 4 に上げ、-0.4 を最適と返していた (`presolve/rowerr.rs`、
     /// fuzz_smallcoef.py の種 3749)
     #[test]
@@ -426,5 +471,45 @@ mod tests {
         // 整数列は境界を丸める: x1 = 0.5 しか残らない
         assert!(!proves_infeasible(&lb, &ub, &|_| false, &row(1e11 + 0.5)));
         assert!(proves_infeasible(&lb, &ub, &|j| j == 1, &row(1e11 + 0.5)));
+    }
+
+    /// LCG の線形の学習の割り算が、4e-13 ずれた右辺で 1.00000000000023 を 2 に切り上げ、解のある問題を実行不能としていた (`mip::linlearn` の `div_tol`)
+    #[test]
+    fn learned_rows_are_divided_with_a_margin() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_9035919", -32805.6025)], threads);
+        }
+    }
+
+    /// 列を消すとき境界の項を右辺へ移す引き算の丸めが、残った小さい係数の行で効き、最適解を切っていた
+    /// (`presolve::rowerr` の `chained_bound_row` は 9022950、`without_col` は 9048112)
+    #[test]
+    fn moved_bounds_keep_their_rounding_error() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_9022950", 3608.26375420472), ("wide_mip_9048112", -252499.14132316248)], threads);
+        }
+    }
+
+    /// 前処理で生じる目的の定数を測る点で、代入の値が境界へ丸められて定数が 6.64 ずれ、最適解を目的の上限で切っていた (`PostsolveStep::apply_affine`)
+    #[test]
+    fn objective_constant_is_measured_without_clamping() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_9065234", -24102.778327314332)], threads);
+        }
+    }
+
+    /// 3.4e10 どうしの引き算の残り 3.8e-6 を本物の破れとみて、整数列の下限を 1 に上げていた (`presolve::rowerr::note_moved_single`)
+    #[test]
+    fn moved_bounds_of_integer_columns_keep_the_size_of_the_row() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_9068276", -24868.124304319703)], threads);
+        }
+    }
+
+    /// 行の誤差の分だけ緩めた境界 8.9999993 を、強制される値 (正しくは 9) として 2 項等式にしていた (`mip::forceq_shifted`)
+    #[test]
+    fn relaxed_bounds_are_not_forced_values() {
+        // 4 スレッドでは、小さい行の誤差を運ぶ仕組みがこの版にないため、別の経路の誤答が残る
+        check_mips_t(&[("wide_mip_9078172", 80446.69)], 1);
     }
 }

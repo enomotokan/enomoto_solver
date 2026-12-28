@@ -2078,7 +2078,7 @@ impl IpmKkt {
         let mut prev = f64::INFINITY;
         let mut last_rel = 0.0f64;
         let mut steps = 0usize;
-        let refine = tunable!("ENOMOTO_T_IPM_REFINE_STEPS", refine, usize);
+        let refine = tunable_first!("ENOMOTO_T_IPM_REFINE_STEPS", refine, usize);
         for _ in 0..refine {
             // kx = K rhs
             let t0 = ipm_prof_on().then(std::time::Instant::now);

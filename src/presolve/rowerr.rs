@@ -15,6 +15,8 @@ use std::collections::HashMap;
 
 thread_local! {
     static TAB: RefCell<HashMap<u64, f64>> = RefCell::new(HashMap::new());
+    /// 境界の項を右辺へ移して 1 列だけになった整数列の行の、引き算の丸め ([`note_moved_single`]・[`single`])
+    static SINGLE: RefCell<HashMap<u64, f64>> = RefCell::new(HashMap::new());
     /// 表が空でないか
     static ANY: Cell<bool> = const { Cell::new(false) };
     /// 入れ子の求解の深さ ([`Scope`])
@@ -29,6 +31,7 @@ pub(crate) fn on() -> bool {
 
 /// 表を空にする
 fn reset() {
+    SINGLE.with(|t| t.borrow_mut().clear());
     if ANY.with(|a| a.replace(false)) {
         TAB.with(|t| t.borrow_mut().clear());
     }
@@ -143,6 +146,73 @@ pub(crate) fn bound_row(pivot: &[(usize, f64)], rhs: f64, side: f64, new: &[(usi
         return 0.0;
     }
     put(new, from + f64::EPSILON * (rhs.abs() + side.abs()), true)
+}
+
+/// [`bound_row`] の不等式が、続く代入 (残す列も同じパスで消える) で `new` に書き換わったときの、引き算 (`rhs - side`) の丸めの分。引き算の直後の行では
+/// 境界の候補への効きが小さくても、代入で係数が縮むと広がる: 2.4e8 どうしの引き算の丸め 3e-8 が、係数 9 の行では無害でも、代入で係数が 7.6e-6 になった行では
+/// 整数列の下限を 0 から 5.8e-4 に上げ、それが 1 に丸まって最適解を切った (lp_fuzz_wide の種 9022950、analysis/widecoef_20261224 の 46 節)。
+/// 効くかは書き換えた後の係数で決める ([`put`]。返り値も同じ)。`ENOMOTO_T_ROWERR_BOUNDROW` のビット 2。ビット 4 は [`without_col`] の同じ丸め
+/// (2026-12-27 から既定 7、1 で以前の動き)
+pub(crate) fn chained_bound_row(rhs: f64, side: f64, new: &[(usize, f64)]) -> f64 {
+    if tunable!("ENOMOTO_T_ROWERR_BOUNDROW", 7usize, usize) & 2 == 0 || !on() {
+        return 0.0;
+    }
+    put(new, f64::EPSILON * (rhs.abs() + side.abs()), false)
+}
+
+/// 列の境界の項を右辺へ移して (`rhs - side`) 1 列だけになった不等式 `new` の、引き算の丸めを覚える ([`single`]。右辺は動かさない)。整数列の境界の行を
+/// 外側の整数にすると行を 1e-6 より大きく破るかを見る所 (`propagate::int_inward`) は、右辺の今の大きさしか知らず、3.4e10 どうしの引き算の残り 3.8e-6 を
+/// 本物の破れとみて、整数列の下限を 0 から 1 にしていた (lp_fuzz_wide の種 9068276、analysis/widecoef_20261224 の 48 節)。効きうるのは丸めが
+/// 許容 1e-6 に近い行だけなので、それより小さい丸めは覚えない (ふつうの問題では何もしない)。`ENOMOTO_T_ROWERR_SINGLE=0` で以前の動き
+pub(crate) fn note_moved_single(rhs: f64, side: f64, new: &[(usize, f64)]) {
+    let op = f64::EPSILON * (rhs.abs() + side.abs());
+    if op > 1e-7 && new.len() == 1 && on() && super::is_int_col(new[0].0) {
+        let k = key(new);
+        SINGLE.with(|t| {
+            let mut t = t.borrow_mut();
+            let e = t.entry(k).or_insert(0.0);
+            *e = e.max(op);
+        });
+    }
+}
+
+/// 1 列だけの行 `coeff x_j` について覚えた丸め ([`note_moved_single`]。なければ 0)
+pub(crate) fn single(j: usize, coeff: f64) -> f64 {
+    if SINGLE.with(|t| t.borrow().is_empty()) || tunable!("ENOMOTO_T_ROWERR_SINGLE", 1usize, usize) == 0 {
+        return 0.0;
+    }
+    SINGLE.with(|t| t.borrow().get(&key(&[(j, coeff)])).copied().unwrap_or(0.0))
+}
+
+/// 前処理の途中の行 `row` の辺から論理的な結論 (衝突の組・含意・支配) を引く所が、辺をこれだけ緩めて読む誤差 (表が空なら 0)。結論は木へそのまま渡り、
+/// 後で行を緩めても (`mip::relax_rowerr_rows`) 取り消せない: 右辺 1.6e10 から 6 に縮んだ行の誤差 1.9e-6 を許容 1e-9 で読み、
+/// `11 x + 3 (1 - z) <= 14` の右辺を 13.999998 とみて「x と 1 - z は同時に 1 にならない」とし、最適解を切っていた (scripts/lp_fuzz_wide.py の
+/// MIP の種 901383、analysis/widecoef_20261224 の 40 節)。`ENOMOTO_T_ROWERR_LOGIC=0` で以前の動き (書き換えでの引き継ぎ [`rewritten`] も)
+pub(crate) fn logic(row: &[(usize, f64)]) -> f64 {
+    if any() && tunable!("ENOMOTO_T_ROWERR_LOGIC", 1usize, usize) != 0 { get(row) } else { 0.0 }
+}
+
+/// 誤差が `err` ([`logic`]) の行を `new` に書き換えたとき、誤差を引き継ぐ。返り値は [`put`] と同じ (1 列だけなら呼び手が辺を緩める)
+pub(crate) fn rewritten(new: &[(usize, f64)], err: f64) -> f64 {
+    tag(new, err)
+}
+
+/// 行 `old` から列を外した行 `new` へ誤差を引き継ぐ ([`super::colsingleton`]・[`super::slackcol`] は外した項の境界 `side` を右辺 `rhs` に移すので、その引き算の
+/// 丸めも足す。[`super::parallelcols`] は併合した列の項を外すだけ)。`old` に誤差がなければ、引き算の丸めだけを見る。返り値は [`put`] と同じ
+pub(crate) fn without_col(old: &[(usize, f64)], new: &[(usize, f64)], rhs: f64, side: f64) -> f64 {
+    let err = logic(old);
+    note_moved_single(rhs, side, new);
+    let op = f64::EPSILON * (rhs.abs() + side.abs());
+    if err > 0.0 {
+        return rewritten(new, err + op);
+    }
+    // 誤差のない行でも、項の境界を移す引き算の丸めが残りの係数に対して効く大きさなら付ける (lp_fuzz_wide の種 9048112、analysis/widecoef_20261224 の 46 節)
+    if op > 0.0 && on() && tunable!("ENOMOTO_T_ROWERR_BOUNDROW", 7usize, usize) & 4 != 0 { put(new, op, false) } else { 0.0 }
+}
+
+/// 誤差が `err` と分かっている行 `new` を表に入れる (MIP 側の疎化 `mip::sparsify_rows_highs`)。返り値は [`put`] と同じ
+pub(crate) fn tag(new: &[(usize, f64)], err: f64) -> f64 {
+    if err > 0.0 { put(new, err, true) } else { 0.0 }
 }
 
 /// 誤差のある行 `old` を `new` に書き換えた (固定列を外した) とき、誤差を引き継ぐ。返り値は [`put`] と同じ
