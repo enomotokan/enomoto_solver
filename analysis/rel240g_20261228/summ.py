@@ -1,0 +1,56 @@
+"""rel240g の集計: python summ.py [res の型=res_s*.jsonl] [1 回の上限の秒=600]
+比は (秒 + 10) の相乗平均の比 (ENOMOTO / HiGHS、1 より小さければ ENOMOTO が速い)、[ ] は問題ごとの log の比の 95% 区間。解けない回は上限の秒。
+0 の時刻は、0 で回し直した行があればその行、なければ (1e-4 の回が差 0 で終わった・終わらなかった) 1e-4 の行をそのまま使う。"""
+import collections, glob, json, math, sys
+from pathlib import Path
+from cfg import GAP, PHASES, PERM
+D = Path(__file__).resolve().parent; PAT = sys.argv[1] if len(sys.argv) > 1 else "res_s*.jsonl"; TL = float(sys.argv[2]) if len(sys.argv) > 2 else 600.0; SH = 10.0
+R = {}
+for f in sorted(glob.glob(str(D / PAT))):
+    for r in map(json.loads, open(f)): R[r["problem"], r["th"], r["perm"], r["solver"], r["gap"]] = r
+PJ = json.loads((D / "problems.json").read_text()); SOLU = json.loads((D / "solu.json").read_text()); SETS = [("240 問", set(PJ["all"])), ("M 186 問", set(PJ["M"]))]
+ok = lambda r: r["status"] in ("optimal", "infeasible")  # noqa: E731
+sec = lambda r: min(r["time"], TL) if ok(r) else TL  # noqa: E731
+same = lambda a, b, e: abs(a - b) <= e * max(1.0, abs(a), abs(b))  # noqa: E731
+def get(p, th, q, w, g):
+    a = R.get((p, th, q, w, GAP)); return (R.get((p, th, q, w, 0.0)) or a) if a and g == 0.0 else a
+def ratio(ps, f, h):
+    v = [math.log((sec(f(p)) + SH) / (sec(h(p)) + SH)) for p in ps]; n = len(v); m = sum(v) / n; se = (sum((x - m) ** 2 for x in v) / (n - 1) / n) ** .5 if n > 1 else float("nan")
+    return f"{math.exp(m):.3f} [{math.exp(m - 1.96 * se):.3f}, {math.exp(m + 1.96 * se):.3f}]"
+print(f"行 {len(R)}、台 {dict(collections.Counter(r['host'] + ' / ' + r['cpu'] for r in R.values()))}、版 {dict(collections.Counter(r['ver'] for r in R.values()))}")
+odd = [(k, r["status"], r.get("rss_mb")) for k, r in R.items() if r["status"] not in ("optimal", "infeasible", "time_limit")]; print(f"そのほかの終わり方 {len(odd)} (解けない回として数える):", *odd, sep="\n  ")
+print("0 で回し直した回:", dict(collections.Counter(f"{k[1]}T perm{k[2]} {k[3]}" for k in R if k[4] == 0.0)))
+print("\n| スレッド | 並び | ギャップ | 集合 | 問題 | 比 | 解けた数 E / H | E だけ | H だけ |\n|---|---|---|---|---|---|---|---|---|")
+for th, q in PHASES:
+    for g in (GAP, 0.0):
+        for nm, S in SETS:
+            ps = [p for p in sorted(S) if get(p, th, q, "ours", g) and get(p, th, q, "highs", g)]
+            if len(ps) < 1: continue
+            E, H = (lambda p: get(p, th, q, "ours", g)), (lambda p: get(p, th, q, "highs", g)); e = {p for p in ps if ok(E(p))}; h = {p for p in ps if ok(H(p))}
+            print(f"| {th}T | {'並べ替え' if q else '元'} | {g:g} | {nm} | {len(ps)} | {ratio(ps, E, H)} | {len(e)} / {len(h)} | {len(e - h)} | {len(h - e)} |")
+            if g == GAP and nm == "240 問": print(f"<!-- {th}T {q}: E だけ {sorted(e - h)} / H だけ {sorted(h - e)} -->")
+print("\n並べ替えでの遅れ (並べ替え / 元、同じソルバー・同じ台)\n| スレッド | ソルバー | 問題 | 比 | 解けた数 元 → 並べ替え | 片方だけ (元 / 並べ替え) | 比の log の標準偏差 |\n|---|---|---|---|---|---|---|")
+for th in (4, 1):
+    for w in ("ours", "highs"):
+        ps = [p for p in PJ["all"] if get(p, th, 0, w, GAP) and get(p, th, PERM, w, GAP)]
+        if len(ps) < 2: continue
+        A, B = (lambda p: get(p, th, 0, w, GAP)), (lambda p: get(p, th, PERM, w, GAP)); v = [math.log((sec(B(p)) + SH) / (sec(A(p)) + SH)) for p in ps]; m = sum(v) / len(v)
+        print(f"| {th}T | {w} | {len(ps)} | {ratio(ps, B, A)} | {sum(ok(A(p)) for p in ps)} → {sum(ok(B(p)) for p in ps)} | {sum(ok(A(p)) and not ok(B(p)) for p in ps)} / {sum(ok(B(p)) and not ok(A(p)) for p in ps)} | {(sum((x - m) ** 2 for x in v) / (len(v) - 1)) ** .5:.3f} |")
+bad = []
+for k, r in R.items():
+    p, o, s = k[0], r.get("objective"), SOLU.get(k[0]); e = 1e-6 + 1.01 * k[4]
+    if not s: continue
+    if s["kind"] == "inf" and r["status"] == "optimal" or s["kind"] == "opt" and r["status"] == "infeasible": bad.append((k, r["status"], s))
+    if s["kind"] == "opt" and r["status"] == "optimal" and o is not None and not same(o, s["value"], e): bad.append((k, o, s))
+    if s["kind"] == "opt" and r.get("bound") is not None and r["bound"] > s["value"] + 1e-6 * max(1, abs(s["value"])) and r["status"] != "infeasible": bad.append((k, "下界", r["bound"], s))
+print(f"\n既知の答えとの食い違い {len(bad)} 件", *bad, sep="\n  ")
+sys.path.insert(0, str(D.parent / "bench_pos_20261202")); import pos; pos.D = D; M, V = pos.read_mitt()
+print("\nMittelmann (2026-12-18 版、12 スレッド・7200 秒) の中での位置の見積もり。橋は手元の HiGHS 1.16.1 (4T) と Mittelmann の HiGHS (12 スレッド)")
+for th, q in PHASES:
+    ps = [p for p in PJ["all"] if p in M["highs"] and all(get(p, t, q, w, GAP) for t, w in ((4, "highs"), (th, "ours")))]
+    if len(ps) < 150: print(f"  {th}T perm{q}: {len(ps)} 問しかそろっていないので出さない"); continue
+    tgt = pos.sgm([sec(get(p, 4, q, "highs", GAP)) for p in ps]); at = lambda s, F: [min(M[s][p][0] / F, TL) if M[s][p][1] else TL for p in ps]; lo, hi = .01, 100.  # noqa: E731
+    for _ in range(80):
+        F = math.sqrt(lo * hi); lo, hi = (F, hi) if pos.sgm(at("highs", F)) > tgt else (lo, F)
+    T = [(pos.sgm(at(s, F)), V[s], sum(t < TL for t in at(s, F))) for s in M] + [(pos.sgm([sec(get(p, t, q, w, GAP)) for p in ps]), f"手元 {w} {t}T", sum(ok(get(p, t, q, w, GAP)) for p in ps)) for t, w in {(4, "highs"), (th, "ours")}]; T.sort()
+    print(f"\n{th}T {'並べ替え' if q else '元の並び'} ({len(ps)} 問、F = {F:.2f})\n| ソルバー | SGM | COPT 比 | 解けた (600 秒相当) |\n|---|---|---|---|"); [print(f"| {n} | {g:.1f} | {g / T[0][0]:.2f} | {c} |") for g, n, c in T]

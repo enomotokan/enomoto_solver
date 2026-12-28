@@ -11026,7 +11026,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
             Some(_) => {}
         }
     }
-    // 試作 `ENOMOTO_MIP_INTPROBE` の `a` ([`intprobe::pre`]、既定は切): 一般の整数列の試し固定。締めた境界は後の LCG・プロービングが使う
+    // `ENOMOTO_MIP_INTPROBE` の `a` ([`intprobe::pre`]、既定で入): 一般の整数列の試し固定。締めた境界は後の LCG・プロービングが使う
     if !submip && !PRESOLVE_IN_SUBMIP.with(|f| f.get()) && pre_staged("intprobe", &mut prob, |q| intprobe::pre(q, verbose)).is_none() {
         return Some(Presolved::Infeasible);
     }
