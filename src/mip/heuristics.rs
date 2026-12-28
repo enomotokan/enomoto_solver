@@ -129,6 +129,9 @@ thread_local! {
     pub(super) static NEST_NODES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// 試作 `ENOMOTO_MIP_NESTHS` の `r`: 枠を延ばした根の被約費用のサブ MIP の (始めの手間, 延ばす前の期限, 最初の解までの手間)。延ばしていなければ始めは 0
     static NESTHS_EXT: std::cell::Cell<(f64, f64, f64)> = const { std::cell::Cell::new((0.0, 0.0, 0.0)) };
+    /// 試作 `ENOMOTO_MIP_NESTHS` の `n` と `e`: 並列のサブ MIP (手間の期限がない) の中で、深さの上限を超える RENS を新しく始めてよい時刻の終わり。
+    /// 始まりから、外側の求解がそれまでに使った時間まで。並列のサブ MIP のスレッドのほかでは `None`
+    pub(super) static NESTHS_DL: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
     /// 試作 `ENOMOTO_MIP_RENSWHY` の `x` ([`super::solver::renswhy`]): 外側の根の被約費用・RENS のサブ MIP (深さ 1) に仕込む
     /// (始めの手間, 延ばしてよい期限, まだ延ばしていないか, 仕込んだときの手間の期限, 同じく SOFT の期限)。仕込んでいなければ期限は 0
     pub(super) static RW_EXT: std::cell::Cell<(f64, f64, bool, f64, f64)> = const { std::cell::Cell::new((0.0, 0.0, false, 0.0, 0.0)) };
@@ -3310,7 +3313,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// (analysis/rens_depth3_20261101.md)
     pub(super) fn rens_depth_ok(&self) -> bool {
         let max = tunable!("ENOMOTO_MIP_RENS_MAX_DEPTH", 2, usize);
-        (SUBMIP_DEPTH.with(|d| d.get()) as usize) < max || (self.params.submip && self.params.cutoff.is_infinite() && self.nest_on('n') && crate::solvestack::room())
+        (SUBMIP_DEPTH.with(|d| d.get()) as usize) < max || (self.params.submip && self.params.cutoff.is_infinite() && self.nest_on('n') && crate::solvestack::room() && NESTHS_DL.with(|c| c.get()).is_none_or(|t| std::time::Instant::now() < t))
     }
 
     /// `ENOMOTO_MIP_SUBMIP_RENS_CUTOFF` (試作、既定では使わない): 打ち切り値が有限の (外側に暫定解がある) 深さ 1 のサブ MIP
@@ -4602,7 +4605,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.alns_reward[ka] += if ok && z1 < z0 { 1.0 + ((z0 - z1) / z0.abs().max(1.0)).min(1.0) } else { 0.0 };
                 any |= ok;
                 // 試作 `ENOMOTO_MIP_ALNSSR` ([`super::alns_cp::sr_on`]): 成功の割合の数え (呼んだ回, 改善した回)
-                if super::alns_cp::sr_on() || super::alns_cp::win('w') {
+                if super::alns_cp::sr_on() {
                     self.alns_sr.0 += 1;
                     self.alns_sr.1 += (z1 < z0) as u32;
                 }
