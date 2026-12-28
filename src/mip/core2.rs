@@ -35,6 +35,7 @@ fn mag_of(v: &[f64]) -> f64 {
 /// 値の文字: `1` = 使う (複数スレッドは専用のスレッド、1 スレッドは手間の時計で木と分け合う)、`s` = 前処理の後にこの役だけを回す (診断)
 /// `v` = 詳しい表示、`e` = 番を終わりまでの割合の進みで配る ([`Turn`])、`c` = 1 スレッドで木の学んだ節を渡す、`t` = 最初の番を待たない (試験用)、
 /// `n` = 残りで木の下界に届かない見込みの間は番を取らない、`h` = 行き詰まった重い層へ成果の見込みで戻る ([`Core2::heavier`])、
+/// `r` = 目的の列だけの一般の行の倍数で出発の下界を上げる、`R` = どの行でも ([`row_shift`])、
 /// `l` = 核を LP のカットにする見込みの診断 (1 スレッドの木の始めで数えて求解を終える、[`super::solver::corecut`])
 fn val() -> &'static str {
     env_str!("ENOMOTO_MIP_CORE2").filter(|v| !matches!(*v, "" | "0" | "off")).unwrap_or("")
@@ -271,7 +272,7 @@ fn add_row(q: &mut MipProblem, mut row: Vec<(usize, f64)>, lo: f64, up: f64) {
 /// - ちょうど 1 つ: Σ c_l l = δ + Σ (c_l − δ) l。δ = min c_l で、出発の下界は Σ min(c_l, 0) から min c_l に上がる。
 /// - 高々 1 つ: c_l < 0 の文字だけを取り、余り s = 1 − Σ l (0-1 の新しい列) を足せば「ちょうど 1 つ」になる。
 /// どちらも等式の書き換えなので、目的値は変わらない。行の長い順に回し、1 回りの上がりが平均を下回ったら終わる
-fn shift(q: &mut MipProblem, o: &mut Obj) -> (usize, usize) {
+fn shift(q: &mut MipProblem, o: &mut Obj, wide: Wide) -> (usize, usize) {
     let m0 = q.m;
     // (文字の列, 正か), ちょうどか
     let mut sets: Vec<(Vec<(usize, bool)>, bool)> = Vec::new();
@@ -335,8 +336,149 @@ fn shift(q: &mut MipProblem, o: &mut Obj) -> (usize, usize) {
         total += gain;
         pass += 1.0;
         if gain <= 0.0 || gain < total / pass {
+            if wide != Wide::Off {
+                row_shift(q, o, m0, wide);
+            }
             let ns = q.m - m0;
             return (ns, group(q, o, &sets));
+        }
+    }
+}
+
+/// [`row_shift`] の範囲
+#[derive(Clone, Copy, PartialEq)]
+enum Wide {
+    Off,
+    /// 文字 `r`: 目的にある列 (と固定された列) だけの行
+    Obj,
+    /// 文字 `R`: どの行でも (目的にない列の項が増えうる)
+    All,
+}
+
+/// 係数・境界が一般の行の倍数で目的を付け直す ([`shift`] の一般の形)。行 `Σ aⱼ xⱼ = b` の t 倍を引いて b t を定数に足しても、実行可能解の目的値は
+/// 変わらない。出発の下界 `L(t) = b t + Σ min (cⱼ − t aⱼ) xⱼ` (各項を都合のよい端に置いた和) は t の凹な折れ線で、折れ点は cⱼ / aⱼ なので、
+/// 傾きが正の間だけ折れ点を順にたどれば最大が求まる。平らなら、0 になる項の多い折れ点を選ぶ。L が上がらない行は使わない。
+/// 不等式は t の符号の合う側だけで、余り `s = Σ aⱼ xⱼ − b ≥ 0` を費用 t の整数列に足して等式の書き換えにする。余りが整数にならない・上限が
+/// 無限なら足さずに落とす (目的は元より弱くなる: `exact` を偽にする)。1 回りの上がりが平均を下回ったら終わる。
+/// 返すのは (使った回数, 足した余りの列, 出発の下界の上がり)
+fn row_shift(q: &mut MipProblem, o: &mut Obj, m0: usize, wide: Wide) -> (usize, usize, f64) {
+    let in_obj: Vec<bool> = (0..q.n).map(|j| o.c[j] != 0.0 || q.col_lo[j] == q.col_up[j]).collect();
+    let frac = |c: &[f64]| c.iter().filter(|v| (**v - v.round()).abs() > 1e-9).count();
+    let (terms0, frac0) = (o.c.iter().filter(|c| **c != 0.0).count(), frac(&o.c));
+    let mut rows: Vec<usize> = (0..m0).filter(|&i| q.rows[i].len() >= 2 && (wide == Wide::All || q.rows[i].iter().all(|e| in_obj[e.0]))).collect();
+    // 短い行から (長い行は 1 回の上がりで多くの項の費用を使う)
+    rows.sort_by_key(|&i| q.rows[i].len());
+    let near_int = |v: f64| (v - v.round()).abs() <= 1e-9 && v.abs() < 1e9;
+    let (mut total, mut pass, mut used, mut slacks) = (0.0f64, 0.0f64, 0usize, 0usize);
+    let mut brk: Vec<(f64, f64)> = Vec::new();
+    loop {
+        let mut gain = 0.0;
+        for &i in &rows {
+            let eq = q.row_lo[i] == q.row_up[i];
+            // dir = 1: 行 ≥ 下限 (t > 0)、dir = −1: 行を裏返して ≥ −上限
+            let mut best: Option<(f64, f64, f64)> = None;
+            for dir in [1.0, -1.0] {
+                let b = dir * if dir > 0.0 { q.row_lo[i] } else { q.row_up[i] };
+                if !b.is_finite() {
+                    continue;
+                }
+                let mut slope = b;
+                let mut size = b.abs();
+                brk.clear();
+                for &(j, a) in &q.rows[i] {
+                    let (a, c, l, u) = (dir * a, o.c[j], q.col_lo[j], q.col_up[j]);
+                    if a == 0.0 {
+                        continue;
+                    }
+                    // t = 0+ で c − t a が正なら下限、負なら上限
+                    let at_lo = c > 0.0 || (c == 0.0 && a < 0.0);
+                    let x = if at_lo { l } else { u };
+                    slope -= a * x;
+                    size += (a * x).abs();
+                    if l < u && c / a > 0.0 {
+                        brk.push((c / a, a.abs() * (u - l)));
+                    }
+                }
+                // どちらの端も丸めの程度の傾きは 0 とみなす
+                if !(slope.is_finite() && slope > 1e-9 * size.max(1.0)) {
+                    continue;
+                }
+                brk.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let (mut g, mut t, mut k) = (0.0, 0.0, 0);
+                // (折れ点, その点までの上がり, 0 になる項)
+                let mut pick: Option<(f64, f64, usize)> = None;
+                while k < brk.len() {
+                    let t1 = brk[k].0;
+                    g += slope * (t1 - t);
+                    t = t1;
+                    let k0 = k;
+                    while k < brk.len() && brk[k].0 <= t1 * (1.0 + 1e-12) {
+                        slope -= brk[k].1;
+                        k += 1;
+                    }
+                    if pick.is_none_or(|p| g > p.1 * (1.0 + 1e-12) || k - k0 > p.2) {
+                        pick = Some((t, g, k - k0));
+                    }
+                    if !(slope >= -1e-9 * size.max(1.0)) {
+                        break;
+                    }
+                }
+                // 傾きが最後まで正なら行は満たせない (探索役が見つける) ので触らない
+                if !(slope <= 1e-9 * size.max(1.0)) {
+                    continue;
+                }
+                if let Some((t, g, _)) = pick.filter(|p| best.is_none_or(|b| p.1 > b.1)) {
+                    best = Some((dir * t, g, b));
+                }
+            }
+            let Some((t, g, b)) = best else { continue };
+            // 丸めの余裕 (下の mag の足し分) を越える上がりだけ
+            let cost: f64 = q.rows[i].iter().map(|&(j, a)| mag_of(&[o.c[j], t * a]) * (1.0 + q.col_lo[j].abs().max(q.col_up[j].abs()).min(1e15))).sum::<f64>() + mag_of(&[t * b]);
+            if !(g > EPS * cost && t.is_finite()) {
+                continue;
+            }
+            if !eq {
+                // 余りの列: 係数を 1 つの係数の大きさで割った形も見て、全部整数なら整数列
+                let dir = t.signum();
+                let unit = q.rows[i].iter().map(|e| e.1.abs()).filter(|a| *a > 0.0).fold(f64::INFINITY, f64::min);
+                let ints = |u: f64| near_int(b / u) && q.rows[i].iter().all(|e| q.is_int[e.0] && near_int(e.1 / u));
+                let top = q.rows[i].iter().map(|&(j, a)| (dir * a * q.col_lo[j]).max(dir * a * q.col_up[j])).sum::<f64>() - b;
+                match [1.0, unit].into_iter().find(|&u| ints(u)).filter(|&u| top.is_finite() && top / u < 1e9) {
+                    Some(u) => {
+                        // Σ (dir aⱼ / u) xⱼ − s = b / u
+                        let s = q.n;
+                        let mut row: Vec<(usize, f64)> = q.rows[i].iter().map(|&(j, a)| (j, (dir * a / u).round())).collect();
+                        row.push((s, -1.0));
+                        push_row(q, row, (b / u).round(), 0.0, (top / u).round().max(0.0));
+                        o.c.push(t.abs() * u);
+                        slacks += 1;
+                    }
+                    None => o.exact = false,
+                }
+            }
+            for &(j, a) in &q.rows[i] {
+                let old = o.c[j];
+                let c = old - t * a;
+                o.c[j] = if c.abs() <= 1e-12 * old.abs().max((t * a).abs()) { 0.0 } else { c };
+            }
+            o.base += t.abs() * b;
+            o.mag += cost;
+            gain += g;
+            used += 1;
+        }
+        total += gain;
+        pass += 1.0;
+        if gain <= 0.0 || gain < total / pass {
+            if has('v') {
+                eprintln!(
+                    "MIP: CORE2: row shift: {} of {m0} rows considered, {used} used, {slacks} surplus columns, start bound +{total:.6e}, terms {terms0} -> {}, non-integer costs {frac0} -> {}, exact {}",
+                    rows.len(),
+                    o.c.iter().filter(|c| **c != 0.0).count(),
+                    frac(&o.c),
+                    o.exact
+                );
+            }
+            return (used, slacks, total);
         }
     }
 }
@@ -457,7 +599,11 @@ impl Core2 {
 
     /// `rc` があれば、目的を「どの実行可能解でも元の目的以下」の別の式 `Σ dⱼ xⱼ + 定数` (LP の被約費用) に替えて作る (診断 `l`、[`super::solver::corecut`])。
     /// 整数とみなす列は元の目的で決める: 元の問題の最適解の 1 つがその列で整数で、その解の新しい目的値は最適値以下なので、下界は正しい
-    pub(crate) fn new_with(p: &MipProblem, dom: &Domain, mut phase: Vec<f64>, rc: Option<(&[f64], f64)>) -> Option<Self> {
+    pub(crate) fn new_with(p: &MipProblem, dom: &Domain, phase: Vec<f64>, rc: Option<(&[f64], f64)>) -> Option<Self> {
+        Self::build(p, dom, phase, rc, if has('R') { Wide::All } else if has('r') { Wide::Obj } else { Wide::Off })
+    }
+
+    fn build(p: &MipProblem, dom: &Domain, mut phase: Vec<f64>, rc: Option<(&[f64], f64)>, wide: Wide) -> Option<Self> {
         let mut q = p.clone();
         q.is_int = implied_ints(p);
         if let Some((d, off)) = rc {
@@ -485,7 +631,7 @@ impl Core2 {
             }
         }
         let nexp = (0..p.n).filter(|&j| o.c[j] != 0.0).count();
-        let (ns, ng) = shift(&mut q, &mut o);
+        let (ns, ng) = shift(&mut q, &mut o, wide);
         if crate::mip::core2::has('v') {
             let cnt = |f: &dyn Fn(usize) -> bool| (0..p.n).filter(|&j| p.cost[j] != 0.0 && f(j)).count();
             eprintln!(
@@ -1636,13 +1782,13 @@ mod tests {
     }
 
     /// 役を終わりまで回す。途中のどの時点の下界も `opt` を越えないことを確かめる
-    fn drive(p: &MipProblem, opt: f64, heavy: bool) -> Option<(Core2, f64)> {
+    fn drive(p: &MipProblem, opt: f64, heavy: bool, wide: Wide) -> Option<(Core2, f64)> {
         let mut dom = Domain::new(p);
         if !dom.propagate(p) {
             assert!(opt.is_infinite());
             return None;
         }
-        let mut r = Core2::new(p, &dom, p.col_lo.clone())?;
+        let mut r = Core2::build(p, &dom, p.col_lo.clone(), None, wide)?;
         r.heavy = heavy;
         let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
         let mut h = H { p, best: f64::INFINITY };
@@ -1662,7 +1808,7 @@ mod tests {
     }
 
     fn run(p: &MipProblem, opt: f64) -> (Core2, f64) {
-        drive(p, opt, false).expect("core role")
+        drive(p, opt, false, Wide::Off).expect("core role")
     }
 
     /// 集合被覆: 3 つの要素 {0,1,2} を、集合 A={0,1}・B={1,2}・C={0,2}・D={0,1,2} (費用 1,1,1,3) で覆う。最適は 2 (A+B など)
@@ -1810,6 +1956,7 @@ mod tests {
             };
             // 核から作った行 ([`Core2::cuts`]) は、どの実行可能解も切らない。打ち切り値を使わない受け手で、途中の全部の時点で見る。
             // 目的を LP の双対の形の弱い式 (元の目的 − 行の余裕の y 倍) に替えても、下界は最適値を越えず、行も正しい
+            let wide = [Wide::Off, Wide::Obj, Wide::All][case / 8 % 3];
             for rc in [false, true] {
                 let mut dom = Domain::new(&p);
                 if !dom.propagate(&p) {
@@ -1825,7 +1972,7 @@ mod tests {
                         }
                     }
                 }
-                let Some(mut r) = Core2::new_with(&p, &dom, p.col_lo.clone(), rc.then_some((&d[..], off))) else { continue };
+                let Some(mut r) = Core2::build(&p, &dom, p.col_lo.clone(), rc.then_some((&d[..], off)), wide) else { continue };
                 r.heavy = case % 8 < 4;
                 let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
                 let lim = Limits { ticks: f64::INFINITY, deadline: Some(Instant::now() + std::time::Duration::from_secs(20)), stop: None, max_len: 100 };
@@ -1850,7 +1997,7 @@ mod tests {
                     }
                 }
             }
-            let Some((r, best)) = drive(&p, opt, case % 8 < 4) else { continue };
+            let Some((r, best)) = drive(&p, opt, case % 8 < 4, wide) else { continue };
             ran += 1;
             backs += r.st.backs;
             cores += r.st.cores;
@@ -1871,7 +2018,7 @@ mod tests {
         // x0 + x1 + x2 = 1、費用 5, 7, 9 → 出発の下界 5。y0 + y1 ≤ 1、費用 −3, −4 → −4 (前は −7)
         let mut q = MipProblem::from_rows(vec![0.0; 5], vec![1.0; 5], vec![5.0, 7.0, 9.0, -3.0, -4.0], 0.0, 1.0, vec![true; 5], vec![vec![(0, 1.0), (1, 1.0), (2, 1.0)], vec![(3, 2.0), (4, 2.0)]], vec![1.0, -inf], vec![1.0, 2.0]);
         let mut o = expand(&q, &q.col_lo, &q.col_up);
-        assert_eq!(shift(&mut q, &mut o), (1, 1));
+        assert_eq!(shift(&mut q, &mut o, Wide::Off), (1, 1));
         // 付け直しの後の費用 0, 2, 4 は「ちょうど 1 つ」の組なので、y = x1 + 2 x2 (重み 2) にまとまる
         assert_eq!((o.base, o.c), (1.0, vec![0.0, 0.0, 0.0, 1.0, 0.0, 4.0, 2.0]));
         // max Σ y (y ≤ x0 + x1、y ≤ 1 は連続) は整数とみなせる。行に連続列が 2 本あればみなせない
@@ -1883,6 +2030,67 @@ mod tests {
         let ch = |c3: f64| MipProblem::from_rows(vec![0.0; 4], vec![1.0; 4], vec![0.0, 0.0, -1.0, c3], 0.0, 1.0, vec![true, true, false, false], vec![vec![(0, -1.0), (2, 1.0), (3, -1.0)], vec![(1, -1.0), (3, 1.0)]], vec![-inf; 2], vec![0.0; 2]);
         assert_eq!(implied_ints(&ch(0.0)), vec![true; 4]);
         assert_eq!(implied_ints(&ch(1.0)), vec![true, true, false, false]);
+    }
+
+    /// 一般の行の倍数での付け直し: 等式・不等式・一般の係数、書き換えの後も全部の実行可能解で目的値が同じ (落としたときは以下) こと
+    #[test]
+    fn row_shift_bounds() {
+        let inf = f64::INFINITY;
+        // 2 x0 + 3 x1 + 4 x2 = 6 (0 ≤ x ≤ 3)、費用 4, 6, 9 → t = 2 で費用 0, 0, 1、定数 12
+        let mut q = MipProblem::from_rows(vec![0.0; 3], vec![3.0; 3], vec![4.0, 6.0, 9.0], 0.0, 1.0, vec![true; 3], vec![vec![(0, 2.0), (1, 3.0), (2, 4.0)]], vec![6.0], vec![6.0]);
+        let mut o = Obj { c: q.cost.clone(), base: 0.0, exact: true, n_exp: 0, mag: 0.0 };
+        assert_eq!(row_shift(&mut q, &mut o, 1, Wide::Obj), (1, 0, 12.0));
+        assert_eq!((o.c, o.base, o.exact), (vec![0.0, 0.0, 1.0], 12.0, true));
+        // 2 x0 + 2 x1 ≥ 4 (0 ≤ x ≤ 2)、費用 1, 3 → t = 0.5 で上がり 2 (費用 0, 2)、t = 1.5 (費用 −2, 0) も 2 で同点。余りの列の費用は 1
+        let mut q = MipProblem::from_rows(vec![0.0; 2], vec![2.0; 2], vec![1.0, 3.0], 0.0, 1.0, vec![true; 2], vec![vec![(0, 2.0), (1, 2.0)]], vec![4.0], vec![inf]);
+        let mut o = Obj { c: q.cost.clone(), base: 0.0, exact: true, n_exp: 0, mag: 0.0 };
+        assert_eq!(row_shift(&mut q, &mut o, 1, Wide::Obj), (1, 1, 2.0));
+        assert_eq!((o.c.clone(), o.base, o.exact, q.n, q.m), (vec![0.0, 2.0, 0.5], 2.0, true, 3, 2));
+        // 目的にない列のある行は、どの行でもの範囲でだけ使う
+        let mk = || MipProblem::from_rows(vec![0.0; 2], vec![1.0; 2], vec![1.0, 0.0], 0.0, 1.0, vec![true; 2], vec![vec![(0, 1.0), (1, 1.0)]], vec![2.0], vec![inf]);
+        let ob = || Obj { c: vec![1.0, 0.0], base: 0.0, exact: true, n_exp: 0, mag: 0.0 };
+        assert_eq!(row_shift(&mut mk(), &mut ob(), 1, Wide::Obj), (0, 0, 0.0));
+        // 乱数の行と費用: 書き換えの後の目的値は、行を満たす全部の点で元と同じ
+        let mut st = 99u64;
+        let mut rnd = |k: u64| {
+            st ^= st << 13;
+            st ^= st >> 7;
+            st ^= st << 17;
+            (st % k) as f64
+        };
+        let mut n_used = 0;
+        for _ in 0..500 {
+            let up: Vec<f64> = (0..4).map(|_| 1.0 + rnd(3)).collect();
+            let c: Vec<f64> = (0..4).map(|_| rnd(9) - 2.0).collect();
+            let rows: Vec<Vec<(usize, f64)>> = (0..3).map(|_| (0..4).map(|j| (j, rnd(7) - 2.0)).filter(|e| e.1 != 0.0).collect()).collect();
+            let lo: Vec<f64> = (0..3).map(|_| rnd(6) - 1.0).collect();
+            let hi: Vec<f64> = lo.iter().map(|&l| if rnd(3) == 0.0 { l } else if rnd(2) == 0.0 { l + 2.0 } else { inf }).collect();
+            let mut q = MipProblem::from_rows(vec![0.0; 4], up.clone(), c.clone(), 0.0, 1.0, vec![true; 4], rows.clone(), lo.clone(), hi.clone());
+            let mut o = Obj { c: c.clone(), base: 0.0, exact: true, n_exp: 0, mag: 0.0 };
+            let start = |c: &[f64], q: &MipProblem| c.iter().enumerate().map(|(j, c)| if *c > 0.0 { c * q.col_lo[j] } else if *c < 0.0 { c * q.col_up[j] } else { 0.0 }).sum::<f64>();
+            let s0 = start(&o.c, &q);
+            let (used, _, gain) = row_shift(&mut q, &mut o, 3, Wide::All);
+            n_used += used;
+            assert!((o.base + start(&o.c, &q) - s0 - gain).abs() < 1e-6 && gain >= 0.0);
+            for k in 0..256usize {
+                let mut x: Vec<f64> = (0..4).map(|j| (k >> (2 * j) & 3) as f64).collect();
+                let val = |r: &[(usize, f64)], x: &[f64]| r.iter().map(|&(j, a)| a * x[j]).sum::<f64>();
+                if (0..4).any(|j| x[j] > up[j]) || (0..3).any(|i| val(&rows[i], &x) < lo[i] || val(&rows[i], &x) > hi[i]) {
+                    continue;
+                }
+                let z = (0..4).map(|j| c[j] * x[j]).sum::<f64>();
+                for i in 3..q.m {
+                    let &(s, a) = q.rows[i].last().unwrap();
+                    assert_eq!((s, a), (x.len(), -1.0));
+                    let v = val(&q.rows[i][..q.rows[i].len() - 1], &x) - q.row_lo[i];
+                    assert!(v >= 0.0 && v <= q.col_up[s], "surplus {v}");
+                    x.push(v);
+                }
+                let y = o.base + o.c.iter().zip(&x).map(|(c, x)| c * x).sum::<f64>();
+                assert!(if o.exact { (y - z).abs() < 1e-6 } else { y <= z + 1e-6 }, "{y} {z}");
+            }
+        }
+        assert!(n_used > 300, "{n_used}");
     }
 
     /// 効く側の行が 2 本ある列 (min-max) は展開しない。連続列の定義も展開する
