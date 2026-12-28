@@ -66,6 +66,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut traj: Vec<(usize, usize, f64, f64, f64)> = Vec::new();
         let mut best: (usize, usize, Option<(f64, Vec<f64>)>) = (0, 0, None);
         let mut last_y: Vec<f64> = Vec::new();
+        // k3: 下界が有限だった (無限の側を向く被約費用の列がない) いちばん後の反復の双対
+        let (mut mid_y, mut mid_it): (Vec<f64>, usize) = (Vec::new(), 0);
         let (ip, wk) = {
             let _g = crate::ticks::ipm_work_guard();
             let w0 = crate::ticks::total_with_ipm() - crate::ticks::total();
@@ -86,6 +88,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let ad = lp.acdual_of(y);
                     let (f, q) = ad.as_ref().map_or((0, f64::INFINITY), |(l, d)| acfix_count_q(p, dom, lp, -l, d));
                     let g = ad.as_ref().map_or(f64::NAN, |(l, _)| -l);
+                    if obs_k && g.is_finite() {
+                        mid_y.clear();
+                        mid_y.extend_from_slice(y);
+                        mid_it = it;
+                    }
                     let wk_now = crate::ticks::total_with_ipm() - crate::ticks::total() - w0;
                     traj.push((it, f, wk_now, q, g));
                     if f > best.0 {
@@ -116,6 +123,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     })
                 };
                 eprintln!("MIP:   interior rounding: ENOMOTO_MIP_HO4_ACFIX=k2: last iterate: LP bounds: {}; with the derived bounds: {}", show(&base), show(&alt));
+                // k3: 終わりの下界が -∞ なら、下界が有限だったいちばん後の反復の双対と混ぜて、逆に出た列を正しい向きに戻す
+                if base.as_ref().is_some_and(|b| !b.0.is_finite()) {
+                    let msg = if mid_y.is_empty() {
+                        "no iterate with a finite bound".to_string()
+                    } else {
+                        let at_mid = self.lp.acdual_of(&mid_y).map(|(l, d)| (l, acfix_count(p, &self.dom, &self.lp, -l, &d)));
+                        let mix = self.lp.acdual_mix(&last_y, &mid_y).map(|(t, l, d)| {
+                            let (f, q) = acfix_count_q(p, &self.dom, &self.lp, -l, &d);
+                            format!("t {t:.3e} L {l:.3e} F {f} q {q:.3e}")
+                        });
+                        format!("mid it {mid_it} (L, F) {at_mid:?}; mix {}", mix.unwrap_or_else(|| "none".to_string()))
+                    };
+                    eprintln!("MIP:   interior rounding: ENOMOTO_MIP_HO4_ACFIX=k3: {msg}");
+                }
             }
         }
         // `p`: 終わりの双対が最大の F より少なく示す (か点がない) なら、最大の反復の双対に置き換える
