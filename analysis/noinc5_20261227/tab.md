@@ -95,6 +95,16 @@
 | li_t1 | peg-solitaire-a3 | 1 | 2.3 | 22 | なし | - | 1 | 366 |
 | li_t1 | physiciansched3-3 | 1 | 33.0 | 179 | なし | - | 2586757.7 | 167 |
 | li_t1 | bab6 | 1 | 183.0 | 317 | なし | - | -290314.44 | 225 |
+| ncre_t1 | cmflsp50-24-8-8__p2 | 1 | 0.8 | 97 | 84・57726817・MIP: new incumbent 5.7726817466e7 at node 0 (81.73s) [root reduced cost] | 56683852 | 54874671 | 7299 |
+| ncre_t1 | cmflsp50-24-8-8__p2 | 2 | 0.8 | 104 | 89・57877630・MIP: new incumbent 5.7877630424e7 at node 0 (86.11s) [root reduced cost] | 57877630 | 54939426 | 7996 |
+| ncre_t1 | csched007 | 1 | 0.2 | 39 | なし | - | 308 | 111832 |
+| ncre_t1 | csched007__p1 | 1 | 0.3 | 54 | なし | - | 307 | 103215 |
+| ncre_t1 | csched007__p2 | 1 | 0.2 | 56 | なし | - | 308 | 93103 |
+| ncreli_t1 | cmflsp50-24-8-8__p2 | 1 | 0.8 | 95 | 83・57726817・MIP: new incumbent 5.7726817466e7 at node 0 (80.84s) [root reduced cost] | 56683852 | 54876195 | 7599 |
+| ncreli_t1 | cmflsp50-24-8-8__p2 | 2 | 0.8 | 103 | 87・57877630・MIP: new incumbent 5.7877630424e7 at node 0 (84.96s) [root reduced cost] | 57877630 | 54939426 | 8003 |
+| ncreli_t1 | csched007 | 1 | 0.3 | 39 | なし | - | 308 | 146338 |
+| ncreli_t1 | csched007__p1 | 1 | 0.3 | 54 | 236・480・MIP: new incumbent 4.8000000000e2 at node 50821 (233.42s) [tree] | 413 | 312 | 154496 |
+| ncreli_t1 | csched007__p2 | 1 | 0.3 | 59 | なし | - | 308 | 126129 |
 | now_t1 | germanrr | 2 | 0.3 | 45 | 53・53885790・MIP: new incumbent 5.3885790078e7 at node 2 (49.24s) [zero objective] | 47651884 | 46177150 | 7423 |
 | now_t1 | germanrr | 3 | 0.3 | 45 | 52・53265108・MIP: new incumbent 5.3265107884e7 at node 2 (48.47s) [zero objective] | 47830547 | 46159737 | 7160 |
 | ours_t1 | germanrr | 1 | 0.5 | 55 | なし | - | 46183512 | 9902 |
