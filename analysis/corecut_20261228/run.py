@@ -12,7 +12,7 @@ def one(name):
         return
     p, _, q = name.partition("@"); f = WT / ".miplib_cache" / (f"perm/{p}_{q}.mps" if q else f"{p}.mps")
     env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
-    env.update(OPENBLAS_NUM_THREADS="1", ENOMOTO_MIP_THREADS="1", ENOMOTO_T_MIP_SEED="1", ENOMOTO_MIP_LOG="1", ENOMOTO_MIP_CORE2="1l")
+    env.update(OPENBLAS_NUM_THREADS="1", ENOMOTO_MIP_THREADS="1", ENOMOTO_T_MIP_SEED="1", ENOMOTO_MIP_LOG="1", ENOMOTO_MIP_CORE2="1l", ENOMOTO_MIP_REORDER="0")  # 並べ直しを切る: 既定だと元の並びと @q1 が同じ並びになる
     try:
         r = subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(f), "--time-limit", str(tl), "--threads", "1"], cwd=WT, env=env, capture_output=True, text=True, timeout=2 * tl + 300)
         out = r.stdout + "\n" + r.stderr
