@@ -95,7 +95,6 @@ pub(crate) fn set_spent(v: Spent) {
 fn spend(t0: std::time::Instant, touched: usize, made: bool) {
     let ns = t0.elapsed().as_nanos() as u64;
     TIME_NS.fetch_add(ns, Ordering::Relaxed);
-    crate::ticks::mir_touch(touched as u64);
     SPENT.update(|v| {
         let v = v.unwrap_or_default();
         Spent { ns: v.ns + ns, touched: v.touched + touched as u64, tried: v.tried + u64::from(made), ..v }
