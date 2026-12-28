@@ -1,5 +1,5 @@
 """P58 の標準の組 (×1・q1・q2 の 174 本、1T・種 1・60 秒、1 本ずつ) を既定と pge で交互に解く: python3 std58.py <版 (fire58.py と同じ計測用)>。済みは飛ばす (結果 std58.jsonl)。
-集計だけ: python3 std58.py tab。環境変数で組を変える: OUT (結果のファイル)・TH (スレッド)・TL (秒)・QS (並び、×1 は空)・SEEDS・PS (問題)。比は (秒+10) の幾何平均で、道筋が同じ (状態・節点数・目的値が一致し、どちらも打ち切りでない) 組と、pge が 1 回も働かない組は 1 と置く"""
+集計だけ: python3 std58.py tab。環境変数で組を変える: OUT (結果のファイル)・TH (スレッド)・TL (秒)・QS (並び、×1 は空)・SEEDS・PS (問題)・FIRED=1 (先に pge で解き、働いた組だけ続けて既定を解く。働かない組は 1 と置く)。比は (秒+10) の幾何平均で、道筋が同じ (状態・節点数・目的値が一致し、どちらも打ち切りでない) 組と、pge が 1 回も働かない組は 1 と置く"""
 import json, math, os, random, subprocess, sys
 from pathlib import Path
 D = Path(__file__).resolve().parent; M = D.parents[1]; O = D / os.environ.get("OUT", "std58.jsonl")
@@ -17,6 +17,8 @@ def one(p, a, sd):
 def gm(x): return math.exp(sum(x) / len(x))
 def tab():
     ok = lambda r: r["status"] in ("optimal", "infeasible"); t = lambda r: (r["time"] if ok(r) else float(TL)) + 10
+    for (p, a), e in list(R.items()):
+        if a == "pge" and e["fired"] == 0: R.setdefault((p, "pg"), e)  # 働かない組は道筋が同じなので既定を解いていない (FIRED=1)
     K = [(p, q) for p in P for q in Q if (p + q, "pg") in R and (p + q, "pge") in R]; lr = {}; raw = {}; ch = []
     for p, q in K:
         d, e = R[p + q, "pg"], R[p + q, "pge"]; raw[p, q] = math.log(t(e) / t(d))
@@ -36,5 +38,10 @@ else:
     miss = [p + q for p in P for q in Q if not (M / f".miplib_cache/{p}{q}.mps").exists()]
     if miss: sys.exit("無い: " + " ".join(miss))
     for i, (sd, p) in enumerate((sd, p + q) for sd in SEEDS for p in P for q in Q):
+        if os.environ.get("FIRED"):
+            (M / f".miplib_cache/{p}.mps").read_bytes()  # いつも pge が先なので、ファイルの読み込みの遅れを pge に負わせない
+            one(p, "pge", sd); e = next(r for r in map(json.loads, open(O)) if (r["p"], r["s"], r["a"]) == (p, sd, "pge"))
+            if e["fired"]: one(p, "pg", sd)
+            continue
         for a in (("pg", "pge") if i % 2 == 0 else ("pge", "pg")): one(p, a, sd)
     print("終わり")

@@ -1,0 +1,177 @@
+diff --git a/src/mip/fj.rs b/src/mip/fj.rs
+index 5d390fe374..fe18a3fbc1 100644
+--- a/src/mip/fj.rs
++++ b/src/mip/fj.rs
+@@ -850,6 +850,11 @@ pub(crate) fn hold_now() -> Instant {
+     Instant::now()
+ }
+ 
++/// このスレッドが [`hold_now`] で休んだ秒の合計
++pub(crate) fn held() -> std::time::Duration {
++    HELD.with(|h| h.get())
++}
++
+ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[f64], start: Option<&[f64]>, time_cap: f64, seed: u64, stop: Option<&std::sync::atomic::AtomicBool>) -> Option<Vec<f64>> {
+     fj2_search_shared(p, lo, up, start, time_cap, seed, stop, None)
+ }
+diff --git a/src/mip/localmip.rs b/src/mip/localmip.rs
+index e3daabdc1f..ccabf7657b 100644
+--- a/src/mip/localmip.rs
++++ b/src/mip/localmip.rs
+@@ -760,7 +760,10 @@ impl<'a> LocalMip<'a> {
+     }
+ 
+     /// `t_end` まで (か `stop` が立つまで) 探す。`on_sol` は実行可能解が良くなるたびに呼ぶ。
++    #[track_caller]
+     pub(super) fn run(&mut self, t_end: Instant, stop: Option<&std::sync::atomic::AtomicBool>, on_sol: &dyn Fn(&[f64])) {
++        let loc = std::panic::Location::caller().line();
++        contlp::DIAG_LOC.with(|c| c.set(loc));
+         // 試作 `ENOMOTO_MIP_TICKS` の `j` ([`crate::ticks::vclock`]): 終わりを手間で数える (`t_end` までの秒を同じ量の手間にする)
+         let tk_end = crate::ticks::vclock().then(|| crate::ticks::total() + t_end.saturating_duration_since(Instant::now()).as_secs_f64() * 1e9);
+         self.run_to(t_end, tk_end, stop, on_sol);
+@@ -768,7 +771,10 @@ impl<'a> LocalMip<'a> {
+ 
+     /// `secs` 秒 (か `stop` が立つまで) 探す。[`crate::ticks::vclock`] なら `secs` をそのまま手間 (× 1e9) にする (壁時計を挟まないので、
+     /// 止まる点が手間だけで決まる。試作 `ENOMOTO_MIP_HYBRID` の `k`)
++    #[track_caller]
+     pub(super) fn run_secs(&mut self, secs: f64, stop: Option<&std::sync::atomic::AtomicBool>, on_sol: &dyn Fn(&[f64])) {
++        let loc = std::panic::Location::caller().line();
++        contlp::DIAG_LOC.with(|c| c.set(loc));
+         let secs = secs.clamp(0.0, 1e9);
+         let tk_end = crate::ticks::vclock().then(|| crate::ticks::total() + secs * 1e9);
+         self.run_to(Instant::now() + std::time::Duration::from_secs_f64(secs), tk_end, stop, on_sol);
+@@ -776,21 +782,30 @@ impl<'a> LocalMip<'a> {
+ 
+     /// 試作 `ENOMOTO_MIP_LSUNIFY` の `r` ([`super::lsunify`]): 手間 ([`crate::ticks::total`]) を `work` だけ使うまで (か `stop` まで) 探す。
+     /// 壁時計を見ないので、止まる点は手間だけで決まる (1 スレッドの決定性を保つ)
++    #[track_caller]
+     pub(super) fn run_work(&mut self, work: f64, stop: Option<&std::sync::atomic::AtomicBool>, on_sol: &dyn Fn(&[f64])) {
++        let loc = std::panic::Location::caller().line();
++        contlp::DIAG_LOC.with(|c| c.set(loc));
+         let tk_end = crate::ticks::total() + work.max(0.0);
+         self.run_to(Instant::now() + std::time::Duration::from_secs(86_400), Some(tk_end), stop, on_sol);
+     }
+ 
+     /// [`Self::run_work`] に壁時計の安全網 `t_end` を足したもの (手間の数え方が実時間より遅い問題で、手間の予算が求解の時間の上限を
+     /// 越えて回らないように。試作 `LCGPRIMAL` の腕 4 (RUINLM) の直し)
++    #[track_caller]
+     pub(super) fn run_work_until(&mut self, work: f64, t_end: Instant, stop: Option<&std::sync::atomic::AtomicBool>, on_sol: &dyn Fn(&[f64])) {
++        let loc = std::panic::Location::caller().line();
++        contlp::DIAG_LOC.with(|c| c.set(loc));
+         let tk_end = crate::ticks::total() + work.max(0.0);
+         self.run_to_net(t_end, Some(tk_end), Some(t_end), stop, on_sol);
+     }
+ 
+     /// 試作 `ENOMOTO_MIP_LMSLICE_TK` (既定は切、analysis/wallclock_20261225 の 5 節): 切れは手間 `work` で数え、連続の列の LP は始めたら最後まで
+     /// 解く (求解の期限 `t_end` と止めの合図 `halt` では止まる)。越えた分は呼ぶ側の持ち分の数えで返る
++    #[track_caller]
+     pub(super) fn run_slice_full_lp(&mut self, work: f64, t_end: Instant, halt: std::sync::Arc<std::sync::atomic::AtomicBool>) {
++        let loc = std::panic::Location::caller().line();
++        contlp::DIAG_LOC.with(|c| c.set(loc));
+         self.lp_full = true;
+         let h = halt.clone();
+         crate::cancel::with_halt(Some(h), || {
+@@ -809,6 +824,8 @@ impl<'a> LocalMip<'a> {
+     fn run_to_net(&mut self, t_end: Instant, tk_end: Option<f64>, net: Option<Instant>, stop: Option<&std::sync::atomic::AtomicBool>, on_sol: &dyn Fn(&[f64])) {
+         let _tk = crate::mip::tkscan::span("localmip");
+         let lp_full = self.lp_full;
++        // `ENOMOTO_MIP_CONTLP_HOLD`: `s` = 期限を過ぎた LP を省く、`m` = LP の期限も休んだ分だけずらす
++        let contlp_hold = env_str!("ENOMOTO_MIP_CONTLP_HOLD").and_then(|v| v.chars().next()).unwrap_or('0');
+         let past_end = || match tk_end { Some(e) => crate::ticks::total() >= e || net.is_some_and(|t| super::fj::hold_now() >= t), None => super::fj::hold_now() >= t_end };
+         if self.done {
+             return;
+@@ -1025,8 +1042,10 @@ impl<'a> LocalMip<'a> {
+                             let left = (e - crate::ticks::total()).max(0.0);
+                             (Instant::now() + std::time::Duration::from_secs_f64((10.0 * left * 1e-9).clamp(1.0, 1e6)), Some(crate::ticks::budget_guard(left)))
+                         }
++                        None if contlp_hold == 'm' => (t_end + super::fj::held(), None),
+                         None => (t_end, None),
+                     };
++                    contlp::DIAG_KIND.with(|k| k.set(if lp_full { 'f' } else if tk_end.is_some() { 't' } else { 'w' }));
+                     if c.polish(p, &s.lo, &s.up, &mut s.x, z, best_obj, lp_end) {
+                         // `LSBOOST` の `r`: 点を手の外で変えたので、ここをチェックポイントにする (違反は最良と同じ 0)
+                         s.undo.clear();
+@@ -1568,6 +1587,7 @@ impl<'a> LocalMip<'a> {
+ 
+ /// [`local_mip`] で、連鎖の手を使うかを `chain` で決めるもの。
+ #[allow(clippy::too_many_arguments)]
++#[track_caller]
+ pub(super) fn local_mip_opts(p: &MipProblem, lo: &[f64], up: &[f64], time_cap: f64, seed: u64, stop: Option<&std::sync::atomic::AtomicBool>, on_sol: &dyn Fn(&[f64]), chain: bool) -> LocalMipResult {
+     let t_end = Instant::now() + crate::cancel::secs(time_cap);
+     let Some(mut lm) = LocalMip::new(p, lo, up, seed, chain) else {
+diff --git a/src/mip/localmip/contlp.rs b/src/mip/localmip/contlp.rs
+index e73053dfb3..53d091aa48 100644
+--- a/src/mip/localmip/contlp.rs
++++ b/src/mip/localmip/contlp.rs
+@@ -85,6 +85,11 @@ pub(super) struct ContLp {
+     last_val: Option<f64>,
+ }
+ 
++thread_local! {
++    pub(super) static DIAG_LOC: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
++    pub(super) static DIAG_KIND: std::cell::Cell<char> = const { std::cell::Cell::new('?') };
++}
++
+ impl ContLp {
+     pub(super) fn new(p: &MipProblem, lo: &[f64], up: &[f64]) -> Option<Self> {
+         let v = mode()?;
+@@ -112,6 +117,10 @@ impl ContLp {
+             self.skipped += 1;
+             return false;
+         }
++        if Instant::now() >= t_end && env_str!("ENOMOTO_MIP_CONTLP_HOLD").is_some_and(|v| v == "s") {
++            self.skipped += 1;
++            return false;
++        }
+         self.calls += 1;
+         let r = if self.use_pdlp && best.is_finite() {
+             let t = Instant::now();
+@@ -130,7 +139,7 @@ impl ContLp {
+                 // 正確な値に直す単体法は、局所探索の切れ目を PDLP が使い切っていても、PDLP に使ったのと同じ秒までは回す
+                 let pd = t.elapsed();
+                 let dl = if go { t_end.max(Instant::now() + pd) } else { t_end.max(Instant::now() + std::time::Duration::from_secs(3600)) };
+-                let ok = self.simplex_eval(p, lo, up, &mut y, z, dl);
++                let ok = self.simplex_eval(p, lo, up, &mut y, z, best, dl);
+                 let improves_best = ok && (0..p.n).map(|j| p.cost[j] * y[j]).sum::<f64>() < best;
+                 if self.check {
+                     let zy: f64 = (0..p.n).map(|j| p.cost[j] * y[j]).sum();
+@@ -150,7 +159,7 @@ impl ContLp {
+                 false
+             }
+         } else {
+-            self.simplex_eval(p, lo, up, x, z, t_end)
++            self.simplex_eval(p, lo, up, x, z, best, t_end)
+         };
+         self.cost += crate::ticks::total() - now;
+         r
+@@ -233,12 +242,17 @@ impl ContLp {
+     }
+ 
+     /// 双対単体法 (温かい再開) で連続の列の LP を解き、`z` より良ければ `x` を置き換えて真
+-    fn simplex_eval(&mut self, p: &MipProblem, lo: &[f64], up: &[f64], x: &mut [f64], z: f64, t_end: Instant) -> bool {
++    fn simplex_eval(&mut self, p: &MipProblem, lo: &[f64], up: &[f64], x: &mut [f64], z: f64, best: f64, t_end: Instant) -> bool {
+         let t = Instant::now();
+         self.simplex_calls += 1;
++        let past = t >= t_end;
+         let r = self.simplex_eval0(p, lo, up, x, z, t_end);
+         self.simplex_secs += t.elapsed().as_secs_f64();
+         let us = t.elapsed().as_micros() as u64;
++        eprintln!(
++            "CONTLPQ {} {} {} {} {} {} {us} {}",
++            if crate::mip::fj::FJ_THREAD.with(|f| f.get()) { "FJ" } else { "other" }, DIAG_LOC.with(|c| c.get()), DIAG_KIND.with(|c| c.get()), past as u8, r as u8, (r && self.last_val.is_some_and(|v| v < best)) as u8, crate::mip::fj::held().as_millis()
++        );
+         crate::mip::dyncount_pre::raw(crate::mip::dyncount_pre::K::LMSLICE_LP, [r as u64, us, 0], us);
+         r
+     }
+diff --git a/src/mip/prechain.rs b/src/mip/prechain.rs
+index 55ecbc8aa0..5ea7d8dcb0 100644
+--- a/src/mip/prechain.rs
++++ b/src/mip/prechain.rs
+@@ -1040,6 +1040,7 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
+                 } else {
+                     l.run((t + Duration::from_secs_f64(sl)).min(t_end), Some(&*sh.wstop[id]), &|_| {});
+                 }
++                eprintln!("SLICEQ {:.4} {:.4} {:.4}", sl.min(t_end.saturating_duration_since(t).as_secs_f64()), el(), super::fj::held().as_secs_f64());
+                 t_lm += el();
+                 {
+                     let ov = ((el() - sl).max(0.0) * 1e6) as u64;

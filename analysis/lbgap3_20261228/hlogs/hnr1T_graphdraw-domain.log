@@ -1,0 +1,87 @@
+Running HiGHS 1.16.1 (git hash: ae2dc9e): Copyright (c) 2026 under MIT licence terms
+Includes third-party software components, see THIRD_PARTY_NOTICES.md for full details
+MIP graphdraw-domain has 865 rows; 254 cols; 2600 nonzeros; 200 integer variables (180 binary)
+Coefficient ranges:
+  Matrix  [1e+00, 6e+01]
+  Cost    [1e+00, 9e+01]
+  Bound   [4e+01, 4e+01] (continuous)
+  Bound   [1e+00, 4e+01] (non-continuous)
+  RHS     [5e-01, 4e+01]
+Presolving model
+865 rows, 254 cols, 2600 nonzeros 0s
+865 rows, 254 cols, 2600 nonzeros 0s
+Presolve reductions: rows 865(-0); columns 254(-0); nonzeros 2600(-0) - Not reduced
+
+Solving MIP model with:
+   865 rows
+   254 cols (180 binary, 20 integer, 0 implied int., 54 continuous, 0 domain fixed)
+   2600 nonzeros
+   Thread count: 4 available cores, 4 logical processors, using up to 1 workers across 1 threads.
+
+Src: B => Branching; C => Central rounding; F => Feasibility pump; H => Heuristic;
+     I => Shifting; J => Feasibility jump; L => Sub-MIP; P => Empty MIP; R => Randomized rounding;
+     S => Solve LP; T => Evaluate node; U => Unbounded; X => User solution; Y => HiGHS solution;
+     Z => ZI Round; l => Trivial lower; p => Trivial point; u => Trivial upper; z => Trivial zero
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+         0       0         0   0.00%   -323            inf                  inf        0      0      0         0     0.0s
+         0       0         0   0.00%   12672           inf                  inf        0      0      1       214     0.0s
+ L       0       0         0   0.00%   13016           26207             50.33%     1303    127     63      1546     0.3s
+ L       0       0         0   0.00%   13016           24489             46.85%     1471     69     63      2220     0.6s
+ L     527      68       210   0.04%   13016           23376             44.32%     3129    170   2154     62561     5.2s
+ L     771     124       293   0.04%   13016           23118             43.70%     3452    153   2596     78663     6.2s
+ L     973     144       373   0.04%   13016           22948             43.28%     3856    153   3162     87556     7.0s
+ L    1073     160       413   0.05%   13016           22948             43.28%     3659    229   3470     92965     7.4s
+ L    1175     167       445   0.05%   13016           22253             41.51%     3623    199   3687     95912     7.7s
+ L    1276     175       483   0.15%   13016           22250             41.50%     4094    160   3920     99307     7.9s
+ L    1477     190       569   0.16%   13016           22250             41.50%     3599    134   4368    105850     8.5s
+      2592     309      1014   0.47%   13016           22250             41.50%     2645    185   6862    166975    13.8s
+      3407     412      1337   0.58%   13016           22250             41.50%     3315    236   8638    219893    18.8s
+ L    3497     394      1374   0.58%   13016           21576             39.67%     3304    158   8881    222054    20.0s
+ L    3599     390      1416   0.59%   13016           21488             39.43%     3197    213   9148    231484    20.2s
+ L    3802     407      1500   0.66%   13025.117887    21488             39.38%     2819    167   9515    246737    22.8s
+ L    4908     488      1971   1.15%   13078.790522    21314             38.64%     3049    159   9986    282575    25.3s
+ L    5108     498      2060   1.22%   13078.790522    21314             38.64%     2806    215   9759    290165    26.8s
+      6892     644      2822   2.04%   13132.141367    21314             38.39%     2541    228   9703    355239    31.9s
+      9360     819      3907   3.21%   13240.169193    21314             37.88%     2948    194   9727    407937    36.9s
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+ T   10155     793      4257   3.45%   13265.047765    20899             36.53%     2710    199   9813    423810    38.8s
+ T   10163     791      4261   3.45%   13265.047765    20888             36.49%     2713    199   9820    423842    38.8s
+     12305     947      5196   4.42%   13341.013744    20888             36.13%     2953    271   9748    476238    43.8s
+     14613    1073      6227   4.90%   13380.268611    20888             35.94%     3106    149   9958    531985    48.8s
+     16925    1201      7269   5.21%   13411.592189    20888             35.79%     3321    210   9976    585306    53.8s
+     19269    1335      8314   5.85%   13486.801226    20888             35.43%     2492    142   9885    638779    58.8s
+     19838    1375      8578   5.89%   13492.086368    20888             35.41%     2046    197   9760    651187    60.0s
+
+Solving report
+  Model             graphdraw-domain
+  Status            Time limit reached
+  Primal bound      20888
+  Dual bound        13492.0863677
+  Gap               35.41% (tolerance: 0.01%)
+  P-D integral      23.67
+  Solution status   feasible
+                    20888 (objective)
+                    7.1054273576e-15 (integrality violation)
+  Timing            60.00
+                    0.90 (Presolve)
+                        MIP    time [calls] = 0.00 [1]
+                        subMIP time [calls] = 0.89 [238]
+                    59.09 (Solve)
+                        MIP    time [calls] = 46.57 [1]
+                        subMIP time [calls] = 12.52 [189]
+                    0.00 (Postsolve)
+                        MIP    time [calls] = 0.00 [1]
+                        subMIP time [calls] = 0.00 [238]
+  Max sub-MIP depth 8
+  Nodes             19838
+  Repair LPs        0
+  LP iterations     651187
+                    46870 (strong br.)
+                    55577 (separation)
+                    175453 (heuristics)
