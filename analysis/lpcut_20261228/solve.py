@@ -1,10 +1,12 @@
 """(2) 解くまでの秒: python solve.py <版> <結果.jsonl> [腕...]。直列、1T・120 秒。同じ (問題, 種) の腕は続けて (順は乱数)。済みは飛ばす。
 ×1 種 1 → q1 種 1 → q2 種 1 → ×1 種 2 → ×1 種 3 の順。×1 種 1 でどの腕も解けなかった問題は、q1 まで"""
-import json, os, random, subprocess, sys, tempfile
+import json, os, random, subprocess, sys, tempfile, time
 from pathlib import Path
 from root import CTL, HIT, M
 
 ver, out, arms = sys.argv[1], Path(sys.argv[2]), sys.argv[3:] or ["0", "s", "a"]
+while os.environ.get("SOLVE_WAIT") and not Path(os.environ["SOLVE_WAIT"]).exists():  # 根だけの測定が済むまで待つ
+    time.sleep(5)
 R = {(r["p"], r["q"], r["s"], r["arm"]): r for r in map(json.loads, out.open())} if out.exists() else {}
 D = Path(tempfile.gettempdir()) / "lpcut_q"
 D.mkdir(exist_ok=True)
