@@ -4,7 +4,7 @@ from root import S
 R = {}
 for r in map(json.loads, open(sys.argv[1])):
     R.setdefault((r["p"], r["q"], r["s"]), {})[r["arm"]] = r
-arms = sorted({a for v in R.values() for a in v} - {"0"}, reverse=True)
+arms = sorted({a for v in R.values() for a in v} - {"n"}, reverse=True)
 L, G, B = {a: {} for a in arms}, {a: {} for a in arms}, []
 print("| 問題 | 組 | 切 | " + " | ".join(arms) + " |\n|---|---|---|" + "---|" * len(arms))
 for (p, q, s), v in sorted(R.items()):
@@ -12,9 +12,9 @@ for (p, q, s), v in sorted(R.items()):
     for a, r in v.items():
         if r["status"] == "optimal" and abs(r["objective"] - S[p]) > 1e-4 * max(1, abs(S[p])):
             B.append((p, q, s, a, r["objective"], S[p]))
-    if "0" not in v or any(a not in v for a in arms):
+    if "n" not in v or any(a not in v for a in arms):
         continue
-    z = v["0"]
+    z = v["n"]
     for a in arms:
         r = v[a]
         if "optimal" in (z["status"], r["status"]):
