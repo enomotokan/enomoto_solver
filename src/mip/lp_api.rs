@@ -302,22 +302,23 @@ forward_impl!(
         TwoStageLp::pdlrc_start(self)
     },
     fn solve_rescue(&mut self, lim: &SolveLimits) -> LpStatus {
-        TwoStageLp::solve_ipm_rescue(self, lim)
+        let st = TwoStageLp::solve_ipm_rescue(self, lim);
+        self.prunechk(st, lim, false)
     },
     fn solve_noise_rescue(&mut self, lim: &SolveLimits) -> Option<LpStatus> {
-        TwoStageLp::solve_noise_rescue(self, lim)
+        TwoStageLp::solve_noise_rescue(self, lim).map(|st| self.prunechk(st, lim, false))
     },
     fn solve_scaled_rescue(&mut self, lim: &SolveLimits) -> Option<LpStatus> {
-        TwoStageLp::solve_scaled_rescue(self, lim)
+        TwoStageLp::solve_scaled_rescue(self, lim).map(|st| self.prunechk(st, lim, false))
     },
     fn solve_from_point(&mut self, xo: &[f64], lim: &SolveLimits) -> Option<LpStatus> {
-        TwoStageLp::solve_from_point(self, xo, lim)
+        TwoStageLp::solve_from_point(self, xo, lim).map(|st| self.prunechk(st, lim, false))
     },
     fn crash_singletons(&mut self, after: f64) -> usize {
         TwoStageLp::crash_singletons(self, after)
     },
     fn solve_from_primal_dual(&mut self, xo: &[f64], pi: &[f64], lim: &SolveLimits) -> Option<LpStatus> {
-        TwoStageLp::solve_from_primal_dual(self, xo, pi, lim)
+        TwoStageLp::solve_from_primal_dual(self, xo, pi, lim).map(|st| self.prunechk(st, lim, false))
     },
     fn request_scale_once(&mut self) {
         TwoStageLp::request_scale_once(self)
@@ -326,7 +327,8 @@ forward_impl!(
         TwoStageLp::drop_basis(self)
     },
     fn solve_race_warm(&mut self, lim: &SolveLimits, threads: usize) -> LpStatus {
-        TwoStageLp::solve_race_warm(self, lim, threads)
+        let st = TwoStageLp::solve_race_warm(self, lim, threads);
+        self.prunechk(st, lim, false)
     },
     fn basis_start_info(&self, col: &[VarStatus]) -> Option<(usize, f64)> {
         TwoStageLp::basis_start_info(self, col)
