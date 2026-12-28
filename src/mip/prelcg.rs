@@ -2417,7 +2417,7 @@ pub(crate) fn take_for_solver(p: &MipProblem, dom: &Domain, verbose: bool) -> Op
     Some((eng, cl))
 }
 
-/// 試作 `ENOMOTO_MIP_FINALDROP` ([`super::finaldrop`]): 求解へ渡す前の状態を、列を詰めた問題 `q` の番号へ写す (`p` は詰める前の問題)。
+/// `ENOMOTO_MIP_FINALDROP` ([`super::finaldrop`]): 求解へ渡す前の状態を、列を詰めた問題 `q` の番号へ写す (`p` は詰める前の問題)。
 /// [`take_for_solver`] が捨てる節 (前処理の間に固定・代入で消えた列に触れるもの) はここで捨て、初めから固定の列の文字は固定の値で決める
 pub(crate) fn renumber(p: &MipProblem, q: &MipProblem, c: &super::finaldrop::Cols, verbose: bool) {
     if !on() {
