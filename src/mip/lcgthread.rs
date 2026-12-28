@@ -166,7 +166,7 @@ fn tclk_late() -> bool {
     tunable!("ENOMOTO_T_MIP_LCGTCLK_LATE", 0usize, usize) != 0
 }
 
-/// 試作 `ENOMOTO_MIP_LCGSEGFRUIT=1` (既定は切、4T の専用スレッド。analysis/objub_20261226 の README 12.30 節): 役の入れ替え
+/// 試作 `ENOMOTO_MIP_LCGSEGFRUIT=1` (既定は切、4T の専用スレッド。analysis/objub_20261226 の README 12.31 節): 役の入れ替え
 /// ([`Eff::tree_better`]) は区切りの終わりでしか決めないので、矛盾の出ない長い区切り (waihi 4T の始めの区切りは 253 秒) の間は成果が 0 でも
 /// 抜けられない。区切りの途中でも、0 番のスレッドが成果を測るたび ([`Shared::account`]) に、今の区切りの分 (学んだ節の重み (1/2)^長さ・秒) を
 /// 足した効率を木の効率と比べ、木が高ければ区切りを止める (役はいつもの決まりで区切りの終わりに決まる)。始めの揺れで止めないよう、最後の

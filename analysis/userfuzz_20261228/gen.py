@@ -159,9 +159,51 @@ def unit(s):
             yp, pp = y, p
     for t in range(T):
         d = s.q(20, int(sum(cap) * .95)); t_ = P[t] + ([(s.v(0, inf, False, s.cost(300, 999)), 1)] if g.random() < .4 else []); (s.eq if g.random() < .6 else s.ge)(t_, d)
+def times(s):
+    """時刻の窓つきの訪問・配船 (kumeu8 の仕組みを利用者の言葉で): 整数の時刻 (下限がずれている)、残り時間 = 締切 - 時刻 の等式、選んだら時刻を決める big-M、積み荷 <= 容量 × 台数"""
+    g = s.g; n = g.randint(1, 4); M = s.M0 if s.M0 >= 300 else 9999.0; L = []; cap = float(g.choice([100, 114, 500, 1000, 1500, 2500])); co = lambda: g.choice([1.0, 1.0, 1.0, 1.1, 1.5, 0.5, 2.0, round(g.uniform(.1, 3), 1), round(g.uniform(.1, 3), 2)])
+    for i in range(n):
+        a, b = float(g.randint(0, 120)), 0.0; b = a + g.randint(20, 200); it = g.random() < .8
+        t = s.v(a, b, it, s.cost(-9, 9)); y = s.b(s.cost(-60, 60)); z = y; r = t; k = g.randrange(4)
+        if k == 0: z = s.neg(y)
+        elif k == 1: z = s.b(s.cost(-9, 9)); s.eq([(y, 1), (z, -1)], 0)
+        if g.random() < .7: r = s.v(0, b - a if g.random() < .5 else (b if g.random() < .5 else inf), g.random() < .8, s.cost(-9, 9)); e = co() if g.random() < .3 else 1.0; s.eq([(t, 1), (r, e)], b)
+        for _ in range(g.randint(1, 3)):
+            k = g.randrange(6); w = g.choice([y, z])
+            if k == 0: s.le([(t, 1), (w, M)], a + M)
+            elif k == 1: s.ge([(t, 1), (w, M)], b)
+            elif k == 2: s.le([(t, 1), (w, M)], b * M if g.random() < .3 else b + M)
+            elif k == 3: s.le([(r, 1), (w, -M)], 0)
+            elif k == 4: s.le([(t, co()), (r, co()), (w, M)], M + b)
+            else: s.ge([(t, 1), (w, -M)], b - M)
+        q = s.v(0, float(g.randint(20, 200)), g.random() < .7, s.cost(-5, 9)); v = s.v(0, 1 if g.random() < .7 else 5, True, s.cost(0, 40)); s.le([(q, 1), (v, -cap)], 0)
+        if g.random() < .6: s.ge([(q, co()), (r, co())], s.q(5, 60))
+        if g.random() < .5: s.ge([(v, 1), (w, co())], g.choice([0.5, 1.0, 1.0, -2.0, 2.0]))
+        L.append((t, r, y, z, q, v, a, b))
+    for i in range(n - 1):
+        p, u = L[i], L[i + 1]; k = g.randrange(5)
+        if k == 0: s.le([(p[0], 1), (u[0], -1), (p[2], M)], M - s.q(0, 30))
+        elif k == 1: s.eq([(p[3], 1), (u[2], 1)], 1)
+        elif k == 2: s.ge([(p[2], 1), (u[3], 1)], 1)
+        elif k == 3: s.eq([(p[1], 1), (u[1], 1), (s.v(0, inf, False, s.cost(0, 5)), 1)], s.q(int(p[7]), int(p[7] + u[7])))
+        else: s.ge([(p[4], co()), (u[4], co()), (p[5], M)], s.q(5, 90))
+    s.le([(x[4], 1) for x in L], s.q(20, 150 * n))
+def joint(s):
+    """2〜3 個の小さなモデルを、二択の列の約束と共通の資源でつないだもの"""
+    g = s.g; H = []
+    for f in g.sample([facility, lot, sched, product, choice, unit, times, times], g.randint(2, 3)): a = len(s.lo); f(s); H.append((a, len(s.lo)))
+    B_ = [[j for j in range(a, b) if s.it[j] and s.up[j] == 1] for a, b in H]; X = [[j for j in range(a, b) if not (s.it[j] and s.up[j] == 1)] for a, b in H]
+    for i in range(len(H) - 1):
+        if B_[i] and B_[i + 1]:
+            p, q = g.choice(B_[i]), g.choice(B_[i + 1]); k = g.randrange(4)
+            if k == 0: s.eq([(p, 1), (q, -1)], 0)
+            elif k == 1: s.eq([(p, 1), (q, 1)], 1)
+            else: s.row([(p, 1), (q, -1 if k == 2 else 1)], -inf if k == 2 else 1, 0 if k == 2 else inf)
+        if X[i] and B_[i + 1] and g.random() < .5: s.le([(g.choice(X[i]), 1), (g.choice(B_[i + 1]), -s.M(500))], 0)
 KIND = [facility, flow, lot, gap, sched, product, choice, cover, staff, unit]
+KIND2 = [times, times, joint, choice]  # 種 1000 万から
 def gen(seed, perm=0):
-    g = random.Random(seed * 7919 + 13); f = KIND[seed % len(KIND)]; s = B(g); f(s); n = len(s.lo); r = g.random()
+    g = random.Random(seed * 7919 + 13); K = KIND2 if seed >= 10**7 else KIND; f = K[seed % len(K)]; s = B(g); f(s); n = len(s.lo); r = g.random()
     if r < .05:  # 約束を厳しくする (多くは実行不能)
         i = g.randrange(len(s.rows)); k = g.uniform(1.2, 3)
         if s.rup[i] < inf and s.rlo[i] == -inf: s.rup[i] = float(int(s.rup[i] / k - 1))
