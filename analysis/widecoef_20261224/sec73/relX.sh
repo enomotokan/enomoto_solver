@@ -1,0 +1,27 @@
+# 最終の候補 (libX = 0.3.8 + 直し 9 つ) と、先端 + 直し 2 つ (libM) の確かめ: 試験 → P58 1T の道筋 → 生成器 → fuzz → P58 4T の秒 (直列)
+export S=/tmp/claude-0/s/690987479085/scratchpad; B=$S/bf; export PATH=$S/venv/bin:$PATH OPENBLAS_NUM_THREADS=1 TMPD=$S; L=$B/relX.txt
+sed 's/libS/libX/g' $B/ctS.sh > $B/ctX.sh; sed 's/libN/libM/g' $B/ctN.sh > $B/ctM.sh
+bash $B/ctX.sh > $B/ctX.txt 2>&1; echo ctX >> $L; bash $B/ctM.sh > $B/ctM.txt 2>&1; echo ctM >> $L; cd /
+sed 's/^OFF=.*/OFF=dict(ENOMOTO_T_SMALL_TERM_ALL="0",ENOMOTO_T_MIP_TAB_CUT_AMP="0")/' $B/path58k.py > $B/path58m.py
+sed 's/^OFF=.*/OFF=dict(ENOMOTO_T_COEF_TIGHTEN_EXACT="0",ENOMOTO_T_FORCEQ_EXACT="0",ENOMOTO_T_SMALL_TERM_RELAX="0",ENOMOTO_T_MIP_LEAF_RECHECK="0",ENOMOTO_T_MIP_PRBLAST_SCOPE="0",ENOMOTO_T_SMALL_TERM_ALL="0",ENOMOTO_T_MIP_TAB_CUT_AMP="0")/' $B/path58k.py > $B/path58x.py
+python3 $B/path58m.py $S/libM/python 4 > $B/path58m_x1.txt 2>&1; echo pathM >> $L
+python3 $B/path58x.py $S/libX/python 4 > $B/path58x_x1.txt 2>&1; echo pathX >> $L
+for q in q1 q2; do CACHE=$B/c_$q python3 $B/path58x.py $S/libX/python 4 > $B/path58x_$q.txt 2>&1; echo pathX$q >> $L; done
+mkdir -p $B/sw6 $B/fzX; cd $S/wtn/analysis/control30_20261228
+one() { [ $5 = - ] && W= || W=$5; ENOMOTO_MIP_THREADS=$4 PYTHONPATH=$S/$6/python timeout 1500 python3 fuzz_switch.py $2 $3 $W 2>/dev/null </dev/null | grep -a "^bad" > $S/bf/sw6/$1_$6_$3.txt; echo "$* rc=${PIPESTATUS[0]}" >> $S/bf/sw6/log.txt; }; export -f one
+(for a in $(seq 80000 250 99750); do for v in libX libR libM; do echo w1 250 $a 1 --wide $v; done; done
+ for a in $(seq 20000 250 24750); do for v in libX libR libM; do echo n1 250 $a 1 - $v; done; done
+ for a in $(seq 26750 250 27750) $(seq 40000 250 47750) $(seq 50000 250 79750); do echo w1 250 $a 1 --wide libX; done
+ for a in $(seq 5000 250 6750) $(seq 10000 250 19750); do echo n1 250 $a 1 - libX; done
+ for a in $(seq 41000 250 43750) $(seq 60000 250 62750); do for v in libX libM; do echo w4 250 $a 4 --wide $v; done; done) | xargs -P 4 -L1 bash -c 'one "$@"' _
+echo sw >> $L; cd /
+two() { V=(libR libX libN libM); PYTHONPATH=$S/${V[$1]}/python python3 $TMPD/wtn/analysis/midfuzz_20261225/wfz.py $2 $3 1000 $4 > $TMPD/bf/fzX/$1_$2_$4_$3.jsonl 2>/dev/null </dev/null; echo "$* rc=$?" >> $TMPD/bf/fzX/log.txt; }; export -f two
+for a in 9310000 9311000 9340000 9341000; do for k in small wide; do for t in 1 4; do for v in 0 1 2 3; do echo $v $k $a $t; done; done; done; done | xargs -P 4 -L1 bash -c 'two "$@"' _
+sed 's/fzU/fzX/g' $B/c_fzU.py > $B/c_fzX.py; python3 $B/c_fzX.py > $B/c_fzX.txt 2>&1
+sed 's/fzU/fzX/g; s/L(0,k,t),L(1,k,t)/L(2,k,t),L(3,k,t)/' $B/c_fzU.py > $B/c_fzM.py; python3 $B/c_fzM.py > $B/c_fzM.txt 2>&1; echo fz >> $L
+until [ ! -e $B/hold ]; do sleep 10; done
+sed 's/libW/libX/g' $B/p58t38.py > $B/p58t39.py
+python3 $B/p58t39.py $B/p58t39_x1.jsonl > $B/p58t39.out 2>&1; echo t4x1 >> $L
+python3 $B/p58t39.py $B/p58t39_q1.jsonl $B/c_q1 >> $B/p58t39.out 2>&1; echo t4q1 >> $L
+sed 's/^OFF=.*/OFF=dict(ENOMOTO_T_SMALL_TERM_ALL="0",ENOMOTO_T_MIP_TAB_CUT_AMP="0")/' $B/p58t4b.py > $B/p58t4m.py; python3 $B/p58t4m.py $S/libM/python $B/p58t4m.jsonl > $B/p58t4m.out 2>&1; echo t4M >> $L
+echo end >> $L
