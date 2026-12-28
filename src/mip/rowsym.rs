@@ -122,7 +122,7 @@ fn heur_set(p: &MipProblem, gens: Vec<Vec<usize>>) {
     }
 }
 
-/// 試作 `ENOMOTO_MIP_FINALDROP` ([`super::finaldrop`]): 置換の表と控えた従属な等式を、列を詰めた問題 `q` の番号で作り直す。
+/// `ENOMOTO_MIP_FINALDROP` ([`super::finaldrop`]): 置換の表と控えた従属な等式を、列を詰めた問題 `q` の番号で作り直す。
 /// 置換は残す列に制限し、残す列と落とす列を入れ替えるものは捨てる
 pub(crate) fn renumber(q: &MipProblem, c: &super::finaldrop::Cols) {
     if HEUR.read().map_or(true, |h| h.as_ref().is_none_or(|h| h.n != c.map.len())) {
