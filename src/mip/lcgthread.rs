@@ -1637,6 +1637,7 @@ pub(crate) fn spawn(
                 }
                 // `LCGTCLK`: 予算も同じ木の時計 (この区切りの間の木の手間の進み) で決める
                 let dtt = tc_prog.take().unwrap_or_else(|| sh.tree_ticks() - tt0);
+                let bud0 = budget;
                 if dtt > 0.0 {
                     budget = dtt;
                 }
@@ -1730,6 +1731,17 @@ pub(crate) fn spawn(
                     g.push(out.learned, lb, ku);
                     let lb: Vec<u32> = out.learned_img.iter().map(|c| c.len() as u32).collect();
                     g.push(out.learned_img, lb, ku);
+                }
+                // 診断 `ENOMOTO_MIP_LCGMEM`: 区切りごとの予算 (木の手間) と、その間の木の手間・秒・矛盾・再スタート
+                if super::hybrid::lcgmem() {
+                    eprintln!(
+                        "MIP: LCGMEM thread budget {bud0:.3e} tree {dtt:.3e} own {:.3e} secs {secs:.3} conflicts {} restarts {} end {:?} at {:.1}s",
+                        crate::ticks::total() - k0,
+                        out.conflicts,
+                        out.restarts,
+                        out.end,
+                        start.elapsed().as_secs_f64()
+                    );
                 }
                 // 診断 `ENOMOTO_MIP_LCGMEM` (analysis/savsched_oom_20261211): 区切りごとに RSS・探索役の溜め・受け渡し箱の大きさを出す
                 if super::hybrid::lcgmem() {
