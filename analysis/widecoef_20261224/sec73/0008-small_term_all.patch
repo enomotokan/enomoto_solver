@@ -1,0 +1,133 @@
+From 55b75a9944718010322672bd4848cfbe5e86e17b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 28 Dec 2026 15:01:52 +0000
+Subject: [PATCH 08/10] =?UTF-8?q?8:=20=E9=9B=86=E7=B4=84=E3=81=AE=E5=B0=8F?=
+ =?UTF-8?q?=E3=81=95=E3=81=84=E9=A0=85=E3=82=92=E3=80=81=E6=AE=8B=E3=81=99?=
+ =?UTF-8?q?=E4=BF=82=E6=95=B0=E3=81=99=E3=81=B9=E3=81=A6=E3=81=A8=E6=AF=94?=
+ =?UTF-8?q?=E3=81=B9=E3=81=A6=E8=90=BD=E3=81=A8=E3=81=99=20(SMALL=5FTERM?=
+ =?UTF-8?q?=5FALL)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ src/mip/cuts.rs       | 10 +++++++++-
+ src/mip/separation.rs | 22 +++++++++++++---------
+ 2 files changed, 22 insertions(+), 10 deletions(-)
+
+diff --git a/src/mip/cuts.rs b/src/mip/cuts.rs
+index ca9aca09ee..3cc4aafc57 100644
+--- a/src/mip/cuts.rs
++++ b/src/mip/cuts.rs
+@@ -557,6 +557,13 @@ pub(crate) fn small_term_relax(bit: usize) -> bool {
+     tunable!("ENOMOTO_T_SMALL_TERM_RELAX", 63usize, usize) & bit != 0
+ }
+ 
++/// 集約した行の小さい項を落としてよいかを、1e-6 以下の係数と行の余裕も含めた「残す係数」の最小と比べるか (既定 1、0 で以前の動き: 1e-6 より大きい構造列の
++/// 係数とだけ比べる)。big-M の行 (1e7) を 1e-7 倍した集約で、7.28e-12 x を落とした後に整数列の係数が打ち消し合い、残った 1e-7 を 1 に広げて
++/// カットが最適解を 7.3e-5 切っていた (fuzz_switch の種 79987。analysis/widecoef_20261224 の 73 節)
++pub(crate) fn small_term_all() -> bool {
++    tunable!("ENOMOTO_T_SMALL_TERM_ALL", 1usize, usize) != 0
++}
++
+ /// 列の打ち消しの残りを丸めの誤差とみなす幅 (打ち消す前の大きさに対する相対)
+ pub(crate) const NOISE_REL: f64 = 64.0 * f64::EPSILON;
+ 
+@@ -608,7 +615,8 @@ fn row_noise(base: &[(usize, f64)]) -> f64 {
+ /// 項 `a x` (`l <= x <= u`) の値が、行に残る係数 (1e-6 より大きいもの。カットの δ はここから選ぶ) の最小の 1e-9 倍以下で、右辺を緩めずに
+ /// 落としてもカットに効かないか
+ fn negligible_term(a: f64, l: f64, u: f64, row: &[(usize, f64)]) -> bool {
+-    let amin = row.iter().filter(|t| t.1.abs() > 1e-6).fold(f64::INFINITY, |m, t| m.min(t.1.abs()));
++    let lim = if small_term_all() { 1e-12 } else { 1e-6 };
++    let amin = row.iter().filter(|t| t.1.abs() > lim).fold(f64::INFINITY, |m, t| m.min(t.1.abs()));
+     amin < f64::INFINITY && a.abs() * l.abs().max(u.abs()) <= 1e-9 * amin
+ }
+ 
+diff --git a/src/mip/separation.rs b/src/mip/separation.rs
+index 26ab1982fb..494417badb 100644
+--- a/src/mip/separation.rs
++++ b/src/mip/separation.rs
+@@ -7740,7 +7740,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                     }
+                     // カットを作る (集約行と、その符号を反転したもの)
+                     let n_before = cands.len();
+-                    let base = base_terms(&touched, &agg, n, vars, |g| touched.iter().filter(|&&k| k >= n && agg[k] != 0.0).for_each(|&k| add_col_mag(g, agg[k], &lp_rows[k - n])));
++                    let base = base_terms(&touched, &agg, n, f64::INFINITY, vars, |g| touched.iter().filter(|&&k| k >= n && agg[k] != 0.0).for_each(|&k| add_col_mag(g, agg[k], &lp_rows[k - n])));
+                     if super::lassoagg::log_on() {
+                         super::lassoagg::note(0, base.iter().filter(|&&(k, _)| k < n && !vars.is_int[k] && bound_dist(k) > 0.0).count(), path.len());
+                     }
+@@ -8035,7 +8035,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 }
+                 agg[n + i] -= wt;
+             }
+-            let base = base_terms(&touched, &agg, n, vars, |g| touched.iter().filter(|&&k| k >= n && agg[k] != 0.0).for_each(|&k| add_col_mag(g, agg[k], &lp_rows[k - n])));
++            let base = base_terms(&touched, &agg, n, f64::INFINITY, vars, |g| touched.iter().filter(|&&k| k >= n && agg[k] != 0.0).for_each(|&k| add_col_mag(g, agg[k], &lp_rows[k - n])));
+             if log {
+                 la::note(2, base.iter().filter(|&&(k, _)| k < n && bdd[k] > 0.0).count(), sup.len());
+             }
+@@ -8209,7 +8209,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             for step in 0..PATH_MAX_LEN {
+                 if step > 0 || extra {
+                     let n_before = cands.len();
+-                    let mut base = base_terms(&touched, &agg, n, vars, |g| weights.iter().for_each(|&(i, w)| add_col_mag(g, w, &lp_rows[i])));
++                    let mut base = base_terms(&touched, &agg, n, weights.iter().fold(f64::INFINITY, |m, t| m.min(t.1.abs())), vars, |g| weights.iter().for_each(|&(i, w)| add_col_mag(g, w, &lp_rows[i])));
+                     for &(i, w) in &weights {
+                         base.push((n + i, -w));
+                     }
+@@ -10145,7 +10145,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                         }
+                     }
+                     touched.sort_unstable();
+-                    let mut base = base_terms(&touched, &agg, n, &vars, |g| wts.iter().for_each(|&(i, w)| add_col_mag(g, w, &agg_rows[i])));
++                    let mut base = base_terms(&touched, &agg, n, wts.iter().fold(f64::INFINITY, |m, t| m.min(t.1.abs())), &vars, |g| wts.iter().for_each(|&(i, w)| add_col_mag(g, w, &agg_rows[i])));
+                     let mut slk: Vec<(usize, f64)> = wts.iter().filter(|&&(i, _)| aux.is_none() || i < m0).map(|&(i, w)| (n + i, -w)).collect();
+                     slk.sort_unstable_by_key(|&(k, _)| k);
+                     base.extend(slk);
+@@ -13006,7 +13006,7 @@ pub(super) fn g0_adjacent(p: &super::problem::MipProblem, dom: &super::domain::D
+ 
+ /// 集約した行 (`Σ a_k x_k = 0`) に残す項。小さい項 ([`base_term_keep`] が偽) は、落としてもカットに効かないとき ([`keep_tiny_terms`]) だけ落とす。
+ /// 行の余裕 (k >= n) は 0 でなければ残す
+-fn base_terms(touched: &[usize], agg: &[f64], n: usize, vars: &super::cuts::CutVars, mags: impl FnOnce(&mut ColMag)) -> Vec<(usize, f64)> {
++fn base_terms(touched: &[usize], agg: &[f64], n: usize, wmin: f64, vars: &super::cuts::CutVars, mags: impl FnOnce(&mut ColMag)) -> Vec<(usize, f64)> {
+     let thr = 1e-9 * base_amax(touched, agg, vars).max(1.0);
+     let mut base = Vec::with_capacity(touched.len());
+     let mut tiny = Vec::new();
+@@ -13019,7 +13019,7 @@ fn base_terms(touched: &[usize], agg: &[f64], n: usize, vars: &super::cuts::CutV
+         }
+     }
+     if super::cuts::small_term_relax(1) {
+-        keep_tiny(&mut base, &mut tiny, n, vars, mags);
++        keep_tiny(&mut base, &mut tiny, n, wmin, vars, mags);
+     }
+     base
+ }
+@@ -13027,7 +13027,7 @@ fn base_terms(touched: &[usize], agg: &[f64], n: usize, vars: &super::cuts::CutV
+ /// tableau の行の [`keep_tiny`]
+ fn keep_tiny_terms(base: &mut Vec<(usize, f64)>, tiny: &mut Vec<(usize, f64)>, n: usize, vars: &super::cuts::CutVars, mags: impl FnOnce(&mut ColMag)) {
+     if super::cuts::small_term_relax(2) {
+-        keep_tiny(base, tiny, n, vars, mags);
++        keep_tiny(base, tiny, n, f64::INFINITY, vars, mags);
+     }
+ }
+ 
+@@ -13036,11 +13036,15 @@ fn keep_tiny_terms(base: &mut Vec<(usize, f64)>, tiny: &mut Vec<(usize, f64)>, n
+ /// カットのずれは落とす項の値の和 / δ で、δ は残す係数から選ぶ (1e-6 より大きいもの) ので、値の和が残す係数の最小の 1e-9 倍以下なら効かない。
+ /// 打ち消しの丸めの誤差 (打ち消す前の大きさの [`super::cuts::NOISE_REL`] 倍以下) の項は係数 0 とみなして落とす。打ち消す前の大きさは、
+ /// 効きうる項があるときだけ `mags` で計る
+-fn keep_tiny(base: &mut Vec<(usize, f64)>, tiny: &mut Vec<(usize, f64)>, n: usize, vars: &super::cuts::CutVars, mags: impl FnOnce(&mut ColMag)) {
++/// 「残す係数」には行の余裕と 1e-6 以下の係数も入れる ([`super::cuts::small_term_all`])。整数列の係数がカットの中で打ち消し合うと小さい係数だけが
++/// 残り、仕上げが最大係数を 1 に広げるので、大きい係数だけと比べて落とした項が効いてしまう。`wmin` は、この後で足す行の余裕の |係数| の最小
++fn keep_tiny(base: &mut Vec<(usize, f64)>, tiny: &mut Vec<(usize, f64)>, n: usize, wmin: f64, vars: &super::cuts::CutVars, mags: impl FnOnce(&mut ColMag)) {
+     if tiny.is_empty() {
+         return;
+     }
+-    let amin = base.iter().filter(|&&(k, a)| k < n && vars.lo[k] != vars.up[k] && a.abs() > 1e-6).fold(f64::INFINITY, |m, &(_, a)| m.min(a.abs()));
++    let all = super::cuts::small_term_all();
++    let keep = |k: usize, a: f64| vars.lo[k] != vars.up[k] && if all { a != 0.0 } else { k < n && a.abs() > 1e-6 };
++    let amin = base.iter().filter(|&&(k, a)| keep(k, a)).fold(if all { wmin } else { f64::INFINITY }, |m, &(_, a)| m.min(a.abs()));
+     if amin == f64::INFINITY {
+         return;
+     }
+-- 
+2.43.0
+
