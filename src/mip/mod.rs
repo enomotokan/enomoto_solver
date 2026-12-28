@@ -1461,6 +1461,10 @@ fn solve_mip_inner(
     // `ENOMOTO_MIP_REORDER` ([`reorder_rcm`]、既定は `h`): 混ぜた並びに近い入力を、中身から決めた順に並べ直して解き、解を元の並びに戻す
     let canon = if crate::presolve::ordkey::ordinv('c') { Some(canonical_problem(&p)) } else if !params.submip { reorder_rcm(&p, params.verbose) } else { None };
     let pr = canon.as_ref().map_or(&p, |(q, _)| q);
+    // 診断 `ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2=ファイル`: 書き出す列は並べ直した後の番号なので、入力の列の番号を `ファイル.perm` に書く
+    if let (Some((_, cp)), Some(f)) = (&canon, env_str!("ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2").filter(|_| !params.submip)) {
+        let _ = std::fs::write(format!("{f}.perm"), cp.iter().map(|j| format!("{j}\n")).collect::<String>());
+    }
     // 診断用の開始解 (`ENOMOTO_MIP_START_FILE`) も並べ直す
     if let Some((_, cp)) = &canon {
         RESTART_SOL.with(|s| {
@@ -6492,6 +6496,11 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             // 成分分解の子の問題 ([`compsplit::in_child`]) では書かない: 子が外側の問題の書き出しを上書きしていた (seymour1、analysis/lpstrong_20261218)
             if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2").filter(|_| !params.submip && params.restarts == 0 && !compsplit::in_child()) {
                 dump_mps(&prob, &f);
+                // `ENOMOTO_MIP_DEBUG_STOP_PRESOLVED=2`: ここ (対称性の行・成分分解の前) で終える (analysis/presolcut_20261228)
+                if env_str!("ENOMOTO_MIP_DEBUG_STOP_PRESOLVED") == Some("2") {
+                    eprintln!("MIP: stopped after the presolve (ENOMOTO_MIP_DEBUG_STOP_PRESOLVED=2, {:.3}s, offset {})", t_pre.elapsed().as_secs_f64(), prob.offset);
+                    std::process::exit(0);
+                }
             }
             // `ENOMOTO_MIP_SMS` の `p` (既定、[`sms`]、analysis/deep_murg_20261203): 単一機械スケジューリングの位置の行を足す (検出されなければ何もしない)
             // 根の再スタートの後の求解では足さない: 前の求解で足した行は再スタートの問題に残っていて、再スタートの後の前処理で形が変わる
