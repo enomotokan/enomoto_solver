@@ -182,7 +182,7 @@ pub(crate) struct Final {
 
 /// 前処理の後の問題 `p` (列の尺度 `d`) から固定された列を落とす。落とす列がない・落とせない (含意と矛盾する) なら `None` で、何も変えない
 pub(crate) fn prepare(p: &MipProblem, params: &MipParams, d: &[f64]) -> Option<Final> {
-    if !on() || params.submip || params.sub_outer || objub::on() || (0..p.n).all(|j| p.col_lo[j] < p.col_up[j]) || (0..p.n).all(|j| p.col_lo[j] == p.col_up[j]) {
+    if !on() || params.submip || params.sub_outer || objub::keeps_columns() || (0..p.n).all(|j| p.col_lo[j] < p.col_up[j]) || (0..p.n).all(|j| p.col_lo[j] == p.col_up[j]) {
         return None;
     }
     // 固定が壊れている問題は、今の道に判定させる

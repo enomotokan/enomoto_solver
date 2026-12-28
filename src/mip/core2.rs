@@ -473,7 +473,8 @@ impl Core2 {
         if terms.len() < 2 || !lb.is_finite() {
             return None;
         }
-        let eng = Engine::new(&q, &dom, phase, true);
+        let mut eng = Engine::new(&q, &dom, phase, true);
+        eng.set_dec_cut(true);
         let nt = terms.len();
         let mut r = Core2 {
             q,
@@ -805,6 +806,8 @@ impl Core2 {
             return Step::More;
         }
         // 重い項から置く (後の方の項ほど核に入りにくい)
+        // 同じ重みでは新しい項 (核から作った和) を先に置く: 核が和の列を含み、短いまま続く (splice1k1 で 200 秒の下界が -1157 → -1046)
+        assum.reverse();
         assum.sort_by(|a, b| b.0.total_cmp(&a.0));
         let assum: Vec<Lit> = assum.into_iter().map(|e| e.1).collect();
         let nc = self.st.conflicts;
@@ -814,15 +817,17 @@ impl Core2 {
         match r {
             Under::Unsat { core, .. } if core.is_empty() => self.close(),
             Under::Unsat { mut core, .. } => {
-                // 縮め: 見つけるのに使った手間まで。まず仮定を置いて伝播するだけの試し (自由な決定の前で止める) で縮め、探して見つけた核
-                // (衝突の数が核の長さより多い) だけは、残りの手間で探す試しもする
+                // 縮め: まず仮定を置いて伝播するだけの試し (自由な決定の前で止める) で縮める。手間に上限は置かず、どの文字を
+                // 外しても伝播で矛盾しない所まで縮める (1 回の試しは再スタート 1 回まで)。見つけた手間・ほかの手間の累計で抑えると、長い核ほど
+                // 縮め足りずに項を一度に使い切り、splice1k1 は核 440 個で行き詰まった。
+                // 探して見つけた核 (衝突の数が核の長さより多い) だけは、見つけた手間に届くまで、探す試しもする
                 let n0 = core.len();
                 for search in [false, true] {
                     if search && nc <= core.len() as u64 {
                         break;
                     }
                     self.eng.set_assume_only(!search);
-                    let end = self.minimize(host, obj, &mut core, 2.0 * cost, search, lim, &used);
+                    let end = self.minimize(host, obj, &mut core, if search { 2.0 * cost } else { f64::INFINITY }, search, lim, &used);
                     self.eng.set_assume_only(false);
                     if end {
                         self.close();
@@ -853,6 +858,10 @@ impl Core2 {
                         self.st.cores += 1;
                         self.st.core_len += n as u64;
                         self.round.push((ls, w));
+                        // 巡は核が 1 割増えるごとに切る (少なくとも 16 個): 互いに素な核を取り尽くすまで待つと、和を使う短い核を取り損なう
+                        if self.round.len() as u64 * 10 >= self.st.cores.max(160) {
+                            self.finish_round(host, obj, lim, &used);
+                        }
                     }
                 }
             }
@@ -898,7 +907,7 @@ impl Core2 {
             let a: Vec<Lit> = if chunk == 0 { core.iter().rev().copied().collect() } else { core.iter().enumerate().filter(|(k, _)| *k < at || *k >= at + chunk).map(|e| *e.1).collect() };
             let left = (top - used()).min(lim.ticks - used()).max(0.0);
             let t = if chunk == 0 || !search { left } else { left * chunk as f64 / (core.len() - at) as f64 };
-            match self.solve(host, obj, &a, u64::MAX, t, lim) {
+            match self.solve(host, obj, &a, if search { u64::MAX } else { 1 }, t, lim) {
                 Under::Unsat { core: c, .. } if c.is_empty() => return true,
                 Under::Unsat { core: c, .. } if c.len() < core.len() => *core = c,
                 _ if chunk == 0 => chunk = core.len().div_ceil(2),
@@ -936,7 +945,7 @@ impl Core2 {
     pub(crate) fn line(&self) -> String {
         let s = &self.st;
         format!(
-            "bound {:.10e} (lb {:.10e} dep {:.6e}) terms {} tau {:.4e} span {} calls {} units {} cores {} (avg len {:.1}) lifts {} sats {} budgets {} conflicts {} rebuilds {} columns +{} tainted {} done {}",
+            "bound {:.10e} (lb {:.10e} dep {:.6e}) terms {} tau {:.4e} span {} calls {} units {} cores {} (avg len {:.1}) lifts {} sats {} budgets {} conflicts {} rebuilds {} columns +{} deccut {:?} tainted {} done {}",
             self.bound(),
             self.lb,
             self.dep,
@@ -953,6 +962,7 @@ impl Core2 {
             s.conflicts,
             s.rebuilds,
             self.q.n - self.n0,
+            self.eng.dec_cut_n,
             self.eng.is_tainted(),
             self.done
         )
