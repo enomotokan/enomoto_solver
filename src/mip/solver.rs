@@ -51473,6 +51473,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if lagdd(2) {
                 eprintln!("MIP: LAGDD: node bounds below the rounding checked in double-double {}, accepted {}", LAGDD[0].load(std::sync::atomic::Ordering::Relaxed), LAGDD[1].load(std::sync::atomic::Ordering::Relaxed));
             }
+            if crate::simplex::prunechk::mode() != 0 {
+                crate::simplex::prunechk::report();
+            }
             eprintln!(
                 "MIP: marginal LP infeasibility (all threads, cumulative): checked with a fresh LP {} no conclusion {} strong branching children unknown {} root and LP probing {} fresh LP feasible {} LCG leaves left unknown {}",
                 LPINF_RETRY[0].load(std::sync::atomic::Ordering::Relaxed),
