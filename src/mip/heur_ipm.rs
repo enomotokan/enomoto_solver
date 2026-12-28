@@ -67,13 +67,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 下回ったら止める ([`super::solver::StageEff`] と同じ取り分の規則)。成果は固定 F 本 (それまでの最大) による W の減り
         // p_S = ln(free / (free - F)) (W = gap × 自由な整数列の割合、[`Solver::stage_w`]。F は gap を変えない)、根の効率は
         // e_T = p_before / t_before (段の前の成果 ÷ 秒)。F = 0 のまま k 反復なら、次の反復が固定を出す見込みを Jeffreys の事前の事後平均
-        // ½ / (k + 1)、成果を固定 1 本分 p₁ として e_S = p₁ · ½ / (k + 1) ÷ (t_S / k) (`ENOMOTO_MIP_ROOTLPP_EARLY` と同じ)。
+        // ½ / (k + 1) とし (`ENOMOTO_MIP_ROOTLPP_EARLY` と同じ)、その成果を今の双対の固定の見込み E = Σ_j min(1, 1 / q_j) ([`acfix_count_qc`]) 本の
+        // W の減り p_E = ln(free / (free - E)) として e_S = p_E · ½ / (k + 1) ÷ (t_S / k)。固定 1 本分 (p₁) にすると、証明の固定はまとめて
+        // 出るのに見込みが小さすぎ、働く問題でも反復 1 で止まった (satellites2-40 の 12355 本を失う)。
         // t_S > e_S / (e_S + e_T) × (t_S + t_before) で止め、最大の F の反復の双対で固定する。秒は 1 スレッドでは手間 (内点法の分を含む)、
         // それ以外は壁時計。回数・割合の値は置かない
         let stage_e = if obs_e { self.stage_begin("a", self.root_lb_now()) } else { None };
         let free_e = (0..p.n).filter(|&j| p.is_int[j] && self.dom.global_up[j] > self.dom.global_lo[j]).count() as f64;
         let mut stop_e: Option<(usize, f64, f64)> = None;
-        let mut traj: Vec<(usize, usize, f64, f64, f64)> = Vec::new();
+        let mut traj: Vec<(usize, usize, f64, f64, f64, f64)> = Vec::new();
         let mut best: (usize, usize, Option<(f64, Vec<f64>)>) = (0, 0, None);
         let mut last_y: Vec<f64> = Vec::new();
         // k3: 下界が有限だった (無限の側を向く被約費用の列がない) いちばん後の反復の双対
@@ -96,7 +98,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         last_y.extend_from_slice(y);
                     }
                     let ad = lp.acdual_of(y);
-                    let (f, q) = ad.as_ref().map_or((0, f64::INFINITY), |(l, d)| acfix_count_q(p, dom, lp, -l, d));
+                    let (f, q, cand) = ad.as_ref().map_or((0, f64::INFINITY, 0.0), |(l, d)| acfix_count_qc(p, dom, lp, -l, d));
                     let g = ad.as_ref().map_or(f64::NAN, |(l, _)| -l);
                     if obs_k && g.is_finite() {
                         mid_y.clear();
@@ -104,7 +106,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         mid_it = it;
                     }
                     let wk_now = crate::ticks::total_with_ipm() - crate::ticks::total() - w0;
-                    traj.push((it, f, wk_now, q, g));
+                    traj.push((it, f, wk_now, q, g, cand));
                     if f > best.0 {
                         best = (f, it, lp.acdual_of(y));
                     }
@@ -118,7 +120,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             let e_s = if best.0 > 0 {
                                 (free_e / (free_e - best.0 as f64)).ln() / t_s
                             } else {
-                                (free_e / (free_e - 1.0)).ln() * 0.5 / (k + 1.0) / (t_s / k)
+                                (free_e / (free_e - cand)).ln() * 0.5 / (k + 1.0) / (t_s / k)
                             };
                             let e_t = st.p_before / st.t_before;
                             let share = if e_s.is_finite() { e_s / (e_s + e_t) } else { 1.0 };
@@ -138,8 +140,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         crate::ticks::add(crate::ticks::HEUR, (wk / crate::ticks::weight(crate::ticks::HEUR)) as u64);
         if self.params.verbose && (obs_k || obs_p) {
             let fin = ip.as_ref().and_then(|ip| ip.acdual.as_ref()).map(|(l, d)| acfix_count(p, &self.dom, &self.lp, -l, d));
-            let tr: Vec<String> = traj.iter().map(|(it, f, w, q, g)| format!("{it}:{f}:{:.3}:{q:.3e}:{g:.3e}", w * 1e-9)).collect();
-            eprintln!("MIP:   interior rounding: ENOMOTO_MIP_HO4_ACFIX=k: best F {} at it {}, final {fin:?}, iters {}; trajectory it:F:work:q:g {}", best.0, best.1, traj.len(), tr.join(" "));
+            let tr: Vec<String> = traj.iter().map(|(it, f, w, q, g, e)| format!("{it}:{f}:{:.3}:{q:.3e}:{g:.3e}:{e:.3e}", w * 1e-9)).collect();
+            eprintln!("MIP:   interior rounding: ENOMOTO_MIP_HO4_ACFIX=k: best F {} at it {}, final {fin:?}, iters {}; trajectory it:F:work:q:g:E {}", best.0, best.1, traj.len(), tr.join(" "));
             // 最後の反復の双対で、無限の境界を持つ構造列の内訳と、無限の側に導いた境界を入れた下界・固定の本数 (机上の確かめ、道筋は変えない)
             if let (Some((alo, aup)), false) = (derived.as_ref(), last_y.is_empty()) {
                 let inf = (vec![f64::NEG_INFINITY; p.n], vec![f64::INFINITY; p.n]);
@@ -563,10 +565,17 @@ fn acfix_count<L: MipLp>(p: &crate::mip::problem::MipProblem, dom: &super::domai
 
 /// [`acfix_count`] と、固定・締めにいちばん近い列の比 q = g / (|d_j| × 大域の幅) の最小 (1 未満なら締められる。`k` の記録用、なければ無限大)
 fn acfix_count_q<L: MipLp>(p: &crate::mip::problem::MipProblem, dom: &super::domain::Domain, lp: &L, g: f64, d: &[f64]) -> (usize, f64) {
+    let (c, q, _) = acfix_count_qc(p, dom, lp, g, d);
+    (c, q)
+}
+
+/// [`acfix_count_q`] と、固定・締めの本数の見込み Σ_j min(1, 1 / q_j) (q_j = g / (|d_j| × 幅) は、列 j を固定するのに g が縮まねばならない倍率。
+/// 止め方 `e` の成果の見込み。q_j < 1 の列 (今の証明で固定できる列) は 1 本に数える)
+fn acfix_count_qc<L: MipLp>(p: &crate::mip::problem::MipProblem, dom: &super::domain::Domain, lp: &L, g: f64, d: &[f64]) -> (usize, f64, f64) {
     if !(g.is_finite() && g >= 0.0) {
-        return (0, f64::INFINITY);
+        return (0, f64::INFINITY, 0.0);
     }
-    let (mut c, mut q) = (0usize, f64::INFINITY);
+    let (mut c, mut q, mut cand) = (0usize, f64::INFINITY, 0.0f64);
     for j in 0..p.n {
         let (lo, up) = (dom.global_lo[j], dom.global_up[j]);
         if !p.is_int[j] || lo >= up {
@@ -574,17 +583,21 @@ fn acfix_count_q<L: MipLp>(p: &crate::mip::problem::MipProblem, dom: &super::dom
         }
         let (llo, lup) = lp.col_bounds(j);
         if llo > lo || lup < up {
-            return (0, f64::INFINITY);
+            return (0, f64::INFINITY, 0.0);
         }
         if d[j] > 0.0 && llo.is_finite() {
             c += (llo + (g / d[j] * (1.0 + 1e-9) + 1e-9).floor() < up) as usize;
-            q = q.min(g / (d[j] * (up - llo)));
+            let qj = g / (d[j] * (up - llo));
+            q = q.min(qj);
+            cand += (1.0 / qj).min(1.0);
         } else if d[j] < 0.0 && lup.is_finite() {
             c += (lup - (g / -d[j] * (1.0 + 1e-9) + 1e-9).floor() > lo) as usize;
-            q = q.min(g / (-d[j] * (lup - lo)));
+            let qj = g / (-d[j] * (lup - lo));
+            q = q.min(qj);
+            cand += (1.0 / qj).min(1.0);
         }
     }
-    (c, q)
+    (c, q, cand)
 }
 
 /// 試作 `ENOMOTO_MIP_HO4_ACFIX` の `w` ([`Solver::acfix_dual`] の内点法を zrc × 根の LP の手間までにする)
