@@ -268,7 +268,7 @@ fn best() -> &'static Mutex<HashMap<u64, (f64, Vec<f64>)>> {
 
 /// 元の問題 `op` の点 `xo` (値 `z`) を、今までで一番良く、列の境界と整数を厳密に守り、行の破れが丸めの幅 `8ε Σ|a x|` の内なら控える。
 /// 許容の内でも丸めを越えて破る点は、許容を使って良く見えているだけかもしれない (種 1111 の −16.999) ので控えない
-fn keep_best(id: u64, op: &MipProblem, xo: &[f64], z: f64) {
+pub(super) fn keep_best(id: u64, op: &MipProblem, xo: &[f64], z: f64) {
     if best().lock().unwrap().get(&id).is_some_and(|b| z >= b.0) {
         return;
     }

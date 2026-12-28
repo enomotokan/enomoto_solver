@@ -968,7 +968,7 @@ impl<'a> LocalMip<'a> {
                 // `LMIP_SCORE_TICKS`: 仕事の上限 `work_cap` も、手間の数えと同じく列の走査で実際に見た非零を足して判定する
                 // (見当 `step_work` だけでは、密な列のある問題で上限より何倍も回る。analysis/workcount_20261125)
                 let work_now = step.saturating_mul(step_work).saturating_add(s.lift_work).saturating_add(if score_ticks { s.col_work.get() } else { 0 });
-                if crate::ticks::over() || past_end() || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) || step >= step_cap || work_now >= work_cap {
+                if crate::ticks::over() || past_end() || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) || super::zeroside::stopped() || step >= step_cap || work_now >= work_cap {
                     break;
                 }
             }
@@ -987,7 +987,7 @@ impl<'a> LocalMip<'a> {
                     let mut sweeps = 0u32;
                     while s.lift_sweep(lift_order, step) > 0 {
                         sweeps += 1;
-                        if sweeps >= 1000 || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) || s.lift_work >= work_cap {
+                        if sweeps >= 1000 || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) || super::zeroside::stopped() || s.lift_work >= work_cap {
                             if debug || env_str!("ENOMOTO_MIP_FJ_DEBUG").is_some() {
                                 eprintln!("MIP:   [localmip] lift sweeps stopped after {sweeps} sweeps (step {step})");
                             }
@@ -1392,7 +1392,7 @@ impl<'a> LocalMip<'a> {
                     if tk_end.is_some() && crate::ticks::over() {
                         return true;
                     }
-                    past_end() || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed))
+                    past_end() || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) || super::zeroside::stopped()
                 };
                 let tc = debug.then(Instant::now);
                 let cm = s.chain_move(i, chain_depth, sample_cols, &set_of, &abort);

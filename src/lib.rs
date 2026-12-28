@@ -66,7 +66,9 @@ macro_rules! env_str {
 }
 
 /// 既定で入っている切り替えの環境変数を読む ([`env_str!`] と同じくキャッシュする)。付けていなければ `$default`、
-/// `0` か `off` なら `None` (切る)、それ以外ならその値。既定にした切り替え (fix9pe、2026-10-24。
+/// `0` か `off` なら `None` (切る)、それ以外ならその値。既定が `0`・`off` のときも、付けなければ `None` (付けて切るのと同じ)。
+/// 2026-12-28 より前は、既定が `0` でも付けなければ `Some("0")` を返していて、承認した形と違う動きになることがあった
+/// (`ENOMOTO_MIP_ALNS_ARMS`、analysis/alnsarms_20261226/README.md)。既定にした切り替え (fix9pe、2026-10-24。
 /// analysis/heur_ls_20261023/bench10_results.md) に使う
 macro_rules! env_def {
     ($name:literal, $default:literal) => {{
@@ -74,6 +76,7 @@ macro_rules! env_def {
         V.get_or_init(|| match std::env::var($name) {
             Ok(v) if v == "0" || v == "off" => None,
             Ok(v) => Some(v),
+            Err(_) if $default == "0" || $default == "off" => None,
             Err(_) => Some($default.to_string()),
         })
         .as_deref()

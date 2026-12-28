@@ -1220,7 +1220,7 @@ struct DccSave {
     rng: u64,
     iters: u64,
     lu: [Option<u64>; 2],
-    full: Option<(SepMats, crate::ticks::Snap, [u64; 10])>,
+    full: Option<(SepMats, crate::ticks::Snap, [u64; 10], super::cmirdelta::Spent)>,
 }
 
 /// 本物の分離 1 回の始めの記録 (`save` は影を回すラウンドだけ)
@@ -1626,7 +1626,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             rng: self.rng,
             iters: self.lp.total_iterations(),
             lu: self.lp.lu_ticks(),
-            full: full.then(|| (self.smat.clone(), crate::ticks::snap(), super::cmirdelta::counters().map(|c| c.load(std::sync::atomic::Ordering::Relaxed)))),
+            full: full.then(|| (self.smat.clone(), crate::ticks::snap(), super::cmirdelta::counters().map(|c| c.load(std::sync::atomic::Ordering::Relaxed)), super::cmirdelta::spent())),
         })
     }
 
@@ -1636,7 +1636,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.rng = s.rng;
         self.lp.set_total_iterations(s.iters);
         self.lp.restore_lu_ticks(s.lu);
-        if let Some((smat, tk, cd)) = &s.full {
+        if let Some((smat, tk, cd, sp)) = &s.full {
+            super::cmirdelta::set_spent(*sp);
             self.smat = smat.clone();
             crate::ticks::restore(tk);
             for (c, &v) in super::cmirdelta::counters().iter().zip(cd) {
