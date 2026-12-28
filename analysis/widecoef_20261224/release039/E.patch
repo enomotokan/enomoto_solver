@@ -24,7 +24,7 @@ index 1fdffbe5a8..2428535085 100644
  license = "MIT"
  authors = ["Kan Enomoto"]
 diff --git a/docs/improvement_history.md b/docs/improvement_history.md
-index bd986736a5..e2f7093cd3 100644
+index bd986736a5..2c1452a30e 100644
 --- a/docs/improvement_history.md
 +++ b/docs/improvement_history.md
 @@ -14445,3 +14445,23 @@ analysis/wrongans_20261224/README.md (直し 3・4、8be29760b)、analysis/inter
@@ -50,7 +50,7 @@ index bd986736a5..e2f7093cd3 100644
 +  下界が真の値を越えて最適解を含む子を刈ることがあった (`src/simplex/slope_intercept_dual.rs` の `lb_tiny`)。`ENOMOTO_T_LB_TINY_CAP=0` で前の形。
 +- 直し 10: 整数列の係数の比 1/1e9 を整数 0 とみなして行を等式にし、最適解を切ることがあった (4 行 4 列の例で、正しい -1 に対し 1 を「最適」と返す。1・4 スレッドとも。
 +  `src/mip/mod.rs` の `dual_row_equalities`)。`ENOMOTO_T_DUALEQ_INTROW=0` で前の形。整数だけの行の右辺が 1 ulp 小さいだけで、1 小さい整数に切り下げることもなくす (`ENOMOTO_T_NORMROW_ULP=0` で前の形)。
-+- 残る点: 係数・上下限の幅が極端に広い小さな問題では、0.3.8 と同じ誤答が残る (上の記録に種の一覧)。noswot は 4 スレッドで 4.8 → 13.4 秒 (1 回ずつ)。
++- 残る点: 係数・上下限の幅が極端に広い小さな問題では、0.3.8 と同じ誤答が残る (上の記録に種の一覧)。1 スレッドで、答えを出せずに「結論なし」で終わる問題も 0.3.8 と同じく残る。
 diff --git a/src/mip/cuts.rs b/src/mip/cuts.rs
 index 7ee73506c7..3cc4aafc57 100644
 --- a/src/mip/cuts.rs
