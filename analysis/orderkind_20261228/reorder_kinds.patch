@@ -1,0 +1,442 @@
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index 389aa679c..d1bf59cd9 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -1453 +1453,2 @@ fn solve_mip_inner(
+-    let canon = crate::presolve::ordkey::ordinv('c').then(|| canonical_problem(&p));
++    // 試作 `ENOMOTO_MIP_REORDER` ([`reorder_rcm`]、既定オフ): 中身から決めた順 (2 部グラフの逆 Cuthill–McKee) に並べ直して解き、解を元の並びに戻す
++    let canon = if crate::presolve::ordkey::ordinv('c') { Some(canonical_problem(&p)) } else if !params.submip { reorder_rcm(&p, params.verbose) } else { None };
+@@ -3249,0 +3251,347 @@ fn canonical_problem(p: &MipProblem) -> (MipProblem, Vec<usize>) {
++/// 診断 `ENOMOTO_MIP_DIAG_PRESIG` ([`crate::presolve::ordkey::presig`]): 外側の求解の前処理の段の境で、並びに依らない問題の印を出す
++fn presig(stage: &str, p: &MipProblem, submip: bool) {
++    if !submip && crate::presolve::ordkey::presig_on() && !PRESOLVE_IN_SUBMIP.with(|f| f.get()) {
++        let r: Vec<(Vec<(usize, f64)>, f64, f64)> = (0..p.m).map(|i| (p.rows[i].clone(), p.row_lo[i], p.row_up[i])).collect();
++        crate::presolve::ordkey::presig(stage, p.n, &r, &p.cost, &p.col_lo, &p.col_up, &p.is_int);
++    }
++}
++
++/// 試作 `ENOMOTO_MIP_REORDER` の文字 (既定オフ、analysis/reorder_20261227)。名前と入力の順に依らない、中身から決めた順に並べ直す
++/// ([`rcm_orders`])。`a`: いつも並べ直す。`s`: 元の順と並べ直した順の近さ ([`order_spans`] の行の幅 + 列の幅) を比べ、
++/// 元のほうが近い (以下) なら元のまま解く (道筋は既定と同じ)
++fn reorder_mode() -> Option<char> {
++    env_str!("ENOMOTO_MIP_REORDER").and_then(|v| v.chars().next()).filter(|c| matches!(c, 'a' | 's' | 'k' | 'g' | 'h'))
++}
++
++/// 列と行の「種類」 (名前も番号も使わない粗い組、analysis/orderkind_20261228 の `permkind.py` と同じ分け方)。
++/// 列: (整数か, 上下限の形, 次数の round(log2), 費用の符号)。行: (型, 次数の round(log2), 係数の形)。
++/// 返すのは頂点 (列 0..n、行 n..n+m) ごとの種類の番号 (組の小さい順、列が先)
++fn vertex_kinds(p: &MipProblem) -> Vec<u32> {
++    let lg = |d: usize| if d == 0 { -1i32 } else { (d as f64).log2().round() as i32 };
++    let inf = |v: f64| v.abs() >= 1e20;
++    let mut t: Vec<(u8, u8, i32, u8)> = Vec::with_capacity(p.n + p.m);
++    for j in 0..p.n {
++        let (l, u) = (p.col_lo[j], p.col_up[j]);
++        let b = if l == u {
++            0
++        } else if l == 0.0 && u == 1.0 {
++            1
++        } else {
++            2 + 2 * (if l == 0.0 { 0 } else if inf(l) { 1 } else { 2 }) + inf(u) as u8
++        };
++        let c = p.cost[j];
++        t.push((p.is_int[j] as u8, b, lg(p.cols[j].len()), if c > 0.0 { 2 } else { (c < 0.0) as u8 }));
++    }
++    for i in 0..p.m {
++        let (l, u) = (p.row_lo[i], p.row_up[i]);
++        let ty = if l == u { 0 } else if inf(l) { 1 } else if inf(u) { 2 } else { 3 };
++        let r = &p.rows[i];
++        let a0 = r.first().map_or(0.0, |e| e.1.abs());
++        let same_abs = r.iter().all(|e| e.1.abs() == a0);
++        let same_sign = r.iter().all(|e| (e.1 > 0.0) == (r[0].1 > 0.0));
++        let s = 2 * (if !same_abs { 2 } else { (a0 != 1.0) as u8 }) + same_sign as u8;
++        t.push((10 + ty, 0, lg(r.len()), s));
++    }
++    let mut u = t.clone();
++    u.sort_unstable();
++    u.dedup();
++    t.iter().map(|x| u.binary_search(x).unwrap() as u32).collect()
++}
++
++/// 並べ直し `k`: 行と列の 2 部グラフを幅優先でたどり (隣は (種類, 入力の番号) の順)、たどった順を保ったまま種類ごとに固める。
++/// 種類の中の順が、別の種類との対応でそろう (x_ij の塊と y_j の塊が同じ j の順になる)。同点は入力の番号で崩すので、
++/// 作り手の並びの入力では、その順がなるべく残る。始点は成分の (次数, 番号) の最小の列から 2 回たどった端
++fn kind_orders(p: &MipProblem, kind: &[u32]) -> (Vec<usize>, Vec<usize>) {
++    let (n, tot) = (p.n, p.n + p.m);
++    let deg = |u: usize| if u < n { p.cols[u].len() } else { p.rows[u - n].len() };
++    let mut mark = vec![0u32; tot];
++    let mut lvl = vec![0u32; tot];
++    let mut stamp = 0u32;
++    let mut nb: Vec<usize> = Vec::new();
++    let mut bfs = |s: usize, mark: &mut Vec<u32>, lvl: &mut Vec<u32>| -> Vec<usize> {
++        stamp += 1;
++        let mut out = vec![s];
++        mark[s] = stamp;
++        lvl[s] = 0;
++        let mut h = 0;
++        while h < out.len() {
++            let u = out[h];
++            h += 1;
++            nb.clear();
++            if u < n {
++                nb.extend(p.cols[u].iter().map(|&(i, _)| n + i).filter(|&w| mark[w] != stamp));
++            } else {
++                nb.extend(p.rows[u - n].iter().map(|&(j, _)| j).filter(|&w| mark[w] != stamp));
++            }
++            nb.sort_unstable_by_key(|&w| (kind[w], w));
++            nb.dedup();
++            for &w in nb.iter() {
++                mark[w] = stamp;
++                lvl[w] = lvl[u] + 1;
++                out.push(w);
++            }
++        }
++        out
++    };
++    let mut seen = vec![false; tot];
++    let mut comps: Vec<(usize, usize, Vec<usize>)> = Vec::new();
++    for s in 0..tot {
++        if seen[s] {
++            continue;
++        }
++        let comp = bfs(s, &mut mark, &mut lvl);
++        for &u in &comp {
++            seen[u] = true;
++        }
++        let mut st = comp.iter().copied().filter(|&u| u < n).min_by_key(|&u| (deg(u), u)).unwrap_or(s);
++        for _ in 0..2 {
++            let o = bfs(st, &mut mark, &mut lvl);
++            let top = o.iter().map(|&u| lvl[u]).max().unwrap_or(0);
++            let nst = o.iter().copied().filter(|&u| lvl[u] == top).min_by_key(|&u| (u >= n, deg(u), u)).unwrap_or(st);
++            if nst == st {
++                break;
++            }
++            st = nst;
++        }
++        let o = bfs(st, &mut mark, &mut lvl);
++        comps.push((usize::MAX - o.len(), s, o));
++    }
++    comps.sort_unstable_by_key(|x| (x.0, x.1));
++    let order: Vec<usize> = comps.into_iter().flat_map(|c| c.2).collect();
++    // 種類の塊の順は、たどって初めて出た順
++    let mut first = vec![usize::MAX; tot];
++    for (k, &u) in order.iter().enumerate() {
++        let f = &mut first[kind[u] as usize];
++        *f = (*f).min(k);
++    }
++    let mut cp: Vec<usize> = order.iter().copied().filter(|&u| u < n).collect();
++    let mut rp: Vec<usize> = order.iter().copied().filter(|&u| u >= n).collect();
++    cp.sort_by_key(|&u| first[kind[u] as usize]);
++    rp.sort_by_key(|&u| first[kind[u] as usize]);
++    rp.iter_mut().for_each(|u| *u -= n);
++    (cp, rp)
++}
++
++/// 並びの乱れ: 行ごと・列ごとに、つながる相手を種類ごとに分け、種類の中の順位の隣どうしの間隔が 1 つ前の間隔と違う割合 (行と列を合わせて数える)。
++/// 添字の輪で作った並びでは間隔が一定なので 0 に近く、混ぜた並びでは 1 に近い。種類の順や混ざり方には依らない
++fn order_breaks(p: &MipProblem, kind: &[u32], cp: &[usize], rp: &[usize]) -> f64 {
++    let n = p.n;
++    let mut cnt = vec![0i64; kind.iter().map(|&k| k as usize + 1).max().unwrap_or(0)];
++    let mut rank = vec![0i64; n + p.m];
++    for u in cp.iter().copied().chain(rp.iter().map(|&i| n + i)) {
++        let c = &mut cnt[kind[u] as usize];
++        rank[u] = *c;
++        *c += 1;
++    }
++    let (mut bad, mut all) = (0u64, 0u64);
++    let mut v: Vec<(u32, i64)> = Vec::new();
++    for (lists, base) in [(&p.rows, 0usize), (&p.cols, n)] {
++        for l in lists.iter() {
++            v.clear();
++            v.extend(l.iter().map(|&(w, _)| (kind[base + w], rank[base + w])));
++            v.sort_unstable();
++            for w in v.windows(3) {
++                if w[0].0 == w[2].0 {
++                    all += 1;
++                    bad += (w[2].1 - w[1].1 != w[1].1 - w[0].1) as u64;
++                }
++            }
++        }
++    }
++    bad as f64 / all.max(1) as f64
++}
++
++/// `ENOMOTO_MIP_REORDER=h` の門: 元の並びの乱れ ([`order_breaks`]) が、[`kind_orders`] の順の乱れと、決まった乱数で混ぜた順の乱れの真ん中より大きい
++/// (= 整えた並びより混ぜた並びに近い) か。元の乱れが整えた順の乱れ以下なら閉じる
++fn shuffled_like(p: &MipProblem, verbose: bool) -> bool {
++    let t0 = std::time::Instant::now();
++    let kind = vertex_kinds(p);
++    let id_c: Vec<usize> = (0..p.n).collect();
++    let id_r: Vec<usize> = (0..p.m).collect();
++    let b0 = order_breaks(p, &kind, &id_c, &id_r);
++    let (cp, rp) = kind_orders(p, &kind);
++    let b1 = order_breaks(p, &kind, &cp, &rp);
++    let shuffled = |len: usize, salt: u64| {
++        let mut v: Vec<usize> = (0..len).collect();
++        v.sort_unstable_by_key(|&j| (crate::presolve::ordkey::mix((j as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ salt), j));
++        v
++    };
++    let br = order_breaks(p, &kind, &shuffled(p.n, 1), &shuffled(p.m, 2));
++    let open = b0 > b1 && b0 > 0.5 * (b1 + br);
++    if verbose {
++        eprintln!("MIP: REORDER h gate: order breaks original {b0:.4} arranged {b1:.4} shuffled {br:.4}; {} ({:.3}s)", if open { "open" } else { "closed" }, t0.elapsed().as_secs_f64());
++    }
++    open
++}
++
++/// 試作 `ENOMOTO_MIP_REORDER` の `k`・`g` (既定オフ、analysis/orderkind_20261228): `k` はいつも [`kind_orders`] で並べ直す。
++/// `g` は元の順の乱れ ([`order_breaks`]) が並べ直した順の乱れ以下なら元のまま解く (道筋は既定と同じ)
++fn reorder_kinds(p: &MipProblem, mode: char, verbose: bool) -> Option<(MipProblem, Vec<usize>)> {
++    let t0 = std::time::Instant::now();
++    let kind = vertex_kinds(p);
++    let (cp, rp) = kind_orders(p, &kind);
++    let id_c: Vec<usize> = (0..p.n).collect();
++    let id_r: Vec<usize> = (0..p.m).collect();
++    let (b0, b1) = (order_breaks(p, &kind, &id_c, &id_r), order_breaks(p, &kind, &cp, &rp));
++    let keep = mode == 'g' && b0 <= b1;
++    let out = (!keep).then(|| (reorder_problem(p, &cp, &rp), cp));
++    if verbose {
++        eprintln!(
++            "MIP: REORDER {mode}: rows {} cols {} nnz {}; order breaks original {b0:.4} reordered {b1:.4}; use {} (total {:.3}s)",
++            p.m,
++            p.n,
++            p.nnz,
++            if keep { "original" } else { "reordered" },
++            t0.elapsed().as_secs_f64()
++        );
++    }
++    out
++}
++
++/// 並びの近さ: (行の幅, 列の幅)。行の幅は、非零が 2 つ以上の行ごとの (列の位置の最大 − 最小) / (n − 1) の平均。
++/// 列の幅は同じものを列ごとに行の位置で (/ (m − 1))。`cpos[j]` は列 j の位置、`rpos[i]` は行 i の位置
++fn order_spans(p: &MipProblem, cpos: &[usize], rpos: &[usize]) -> (f64, f64) {
++    let span = |lists: &Vec<Vec<(usize, f64)>>, pos: &[usize], len: usize| {
++        let (mut s, mut k) = (0.0f64, 0usize);
++        for l in lists.iter() {
++            if l.len() < 2 {
++                continue;
++            }
++            let (mut lo, mut hi) = (usize::MAX, 0usize);
++            for &(j, _) in l {
++                lo = lo.min(pos[j]);
++                hi = hi.max(pos[j]);
++            }
++            s += (hi - lo) as f64 / (len.max(2) - 1) as f64;
++            k += 1;
++        }
++        s / k.max(1) as f64
++    };
++    (span(&p.rows, cpos, p.n), span(&p.cols, rpos, p.m))
++}
++
++/// 中身から決めた列の順と行の順 (新しい列 q は元の列 `cp[q]`、新しい行 k は元の行 `rp[k]`)。行と列の 2 部グラフの逆 Cuthill–McKee:
++/// - 頂点の鍵は (次数, 色)。色は [`crate::presolve::ordkey::row_and_column_keys`] (係数・費用・境界・整数性からの色の精密化 8 回)。
++///   鍵が同じ頂点の間だけ入力の番号で崩す
++/// - 成分ごとに、鍵の最小の列から BFS を 2 回して端に近い始点 (最後の段の鍵の最小の列) を選び、そこからの BFS (隣は鍵の順) を逆にする
++/// - 成分どうしは (大きい順, 始点の色)
++fn rcm_orders(p: &MipProblem) -> (Vec<usize>, Vec<usize>) {
++    let (n, m) = (p.n, p.m);
++    let rr: Vec<(Vec<(usize, f64)>, f64, f64)> = (0..m).map(|i| (p.rows[i].clone(), p.row_lo[i], p.row_up[i])).collect();
++    let (rk, ck) = crate::presolve::ordkey::row_and_column_keys(n, &rr, &p.cost, &p.col_lo, &p.col_up, &p.is_int, 0, 8);
++    drop(rr);
++    let tot = n + m;
++    let deg = |u: usize| if u < n { p.cols[u].len() } else { p.rows[u - n].len() };
++    let key = |u: usize| (deg(u), if u < n { ck[u] } else { rk[u - n] }, u);
++    let mut mark = vec![0u32; tot];
++    let mut lvl = vec![0u32; tot];
++    let mut stamp = 0u32;
++    let mut nb: Vec<usize> = Vec::new();
++    let mut bfs = |s: usize, mark: &mut Vec<u32>, lvl: &mut Vec<u32>| -> Vec<usize> {
++        stamp += 1;
++        let mut out = vec![s];
++        mark[s] = stamp;
++        lvl[s] = 0;
++        let mut h = 0;
++        while h < out.len() {
++            let u = out[h];
++            h += 1;
++            nb.clear();
++            if u < n {
++                nb.extend(p.cols[u].iter().map(|&(i, _)| n + i).filter(|&w| mark[w] != stamp));
++            } else {
++                nb.extend(p.rows[u - n].iter().map(|&(j, _)| j).filter(|&w| mark[w] != stamp));
++            }
++            nb.sort_unstable_by_key(|&w| key(w));
++            nb.dedup();
++            for &w in nb.iter() {
++                mark[w] = stamp;
++                lvl[w] = lvl[u] + 1;
++                out.push(w);
++            }
++        }
++        out
++    };
++    let mut start: Vec<usize> = (0..tot).collect();
++    start.sort_unstable_by_key(|&u| key(u));
++    let mut seen = vec![false; tot];
++    let mut comps: Vec<(usize, u64, Vec<usize>)> = Vec::new();
++    for &s in &start {
++        if seen[s] {
++            continue;
++        }
++        let comp = bfs(s, &mut mark, &mut lvl);
++        for &u in &comp {
++            seen[u] = true;
++        }
++        let mut st = comp.iter().copied().filter(|&u| u < n).min_by_key(|&u| key(u)).unwrap_or(s);
++        let mut order = comp;
++        for _ in 0..2 {
++            order = bfs(st, &mut mark, &mut lvl);
++            let top = order.iter().map(|&u| lvl[u]).max().unwrap_or(0);
++            let last = |only_cols: bool| order.iter().copied().filter(|&u| lvl[u] == top && (!only_cols || u < n)).min_by_key(|&u| key(u));
++            let nst = last(true).or_else(|| last(false)).unwrap_or(st);
++            if nst == st {
++                break;
++            }
++            st = nst;
++        }
++        let mut order = bfs(st, &mut mark, &mut lvl);
++        order.reverse();
++        let c = key(st).1;
++        comps.push((usize::MAX - order.len(), c, order));
++    }
++    comps.sort_unstable_by_key(|x| (x.0, x.1));
++    let mut cp = Vec::with_capacity(n);
++    let mut rp = Vec::with_capacity(m);
++    for (_, _, o) in comps {
++        for u in o {
++            if u < n {
++                cp.push(u);
++            } else {
++                rp.push(u - n);
++            }
++        }
++    }
++    (cp, rp)
++}
++
++/// 試作 `ENOMOTO_MIP_REORDER` の入口: 並べ直すなら (並べ直した問題, 列の対応) を返す。`s` で元のほうが近ければ `None` (既定と同じ道筋)
++fn reorder_rcm(p: &MipProblem, verbose: bool) -> Option<(MipProblem, Vec<usize>)> {
++    let mode = reorder_mode()?;
++    if matches!(mode, 'k' | 'g') {
++        return reorder_kinds(p, mode, verbose);
++    }
++    // `h`: 門 ([`shuffled_like`]) が開いたときだけ `s` と同じ形で並べ直す
++    if mode == 'h' && !shuffled_like(p, verbose) {
++        return None;
++    }
++    let t0 = std::time::Instant::now();
++    let (cp, rp) = rcm_orders(p);
++    let t_order = t0.elapsed().as_secs_f64();
++    let pos = |o: &[usize], len: usize| {
++        let mut v = vec![0usize; len];
++        for (k, &j) in o.iter().enumerate() {
++            v[j] = k;
++        }
++        v
++    };
++    let id_c: Vec<usize> = (0..p.n).collect();
++    let id_r: Vec<usize> = (0..p.m).collect();
++    let (r0, c0) = order_spans(p, &id_c, &id_r);
++    let (r1, c1) = order_spans(p, &pos(&cp, p.n), &pos(&rp, p.m));
++    let keep = matches!(mode, 's' | 'h') && r0 + c0 <= r1 + c1;
++    let out = (!keep).then(|| (reorder_problem(p, &cp, &rp), cp));
++    if verbose {
++        eprintln!(
++            "MIP: REORDER {mode}: rows {} cols {} nnz {}; spans (row, column) original ({r0:.4}, {c0:.4}) reordered ({r1:.4}, {c1:.4}); use {} (order {t_order:.3}s, total {:.3}s)",
++            p.m,
++            p.n,
++            p.nnz,
++            if keep { "original" } else { "reordered" },
++            t0.elapsed().as_secs_f64()
++        );
++    }
++    out
++}
++
+@@ -6144,0 +6493 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
++            presig("クリークの延長の前", &prob, params.submip);
+@@ -6146,0 +6496 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
++            presig("クリークの延長の後", &prob, params.submip);
+@@ -6242,0 +6593 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
++            presig("冗長な行の掃除・構造の検出の後", &prob, params.submip);
+@@ -6305,0 +6657 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
++            presig("対称性の行などの後", &prob, params.submip);
+@@ -6306,0 +6659 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
++            presig("従属な等式の除去の後", &prob, params.submip);
+@@ -10626,0 +10980 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
++    presig("前処理の呼び出しの入口", p, submip);
+@@ -10895,0 +11250 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
++    presig("係数の締め・平行な行の併合の後", &prob, submip);
+@@ -11151,0 +11507 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
++    presig("探りの前 (intprobe・VBCLQ・早い FJ などの後)", &prob, submip);
+@@ -11160,0 +11517 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
++    presig("探りの後", &prob, submip);
+@@ -11234,0 +11592 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
++    presig("支配される列の固定の後", &prob, submip);
+diff --git a/src/presolve.rs b/src/presolve.rs
+index 30a9cb925..22973cc67 100644
+--- a/src/presolve.rs
++++ b/src/presolve.rs
+@@ -587,0 +588,15 @@ pub fn run_extended(
++    // 診断 `ENOMOTO_MIP_DIAG_PRESIG` ([`ordkey::presig`]): 段の前の問題の印 (等式は `a`・`b`、不等式は渡された行)
++    let psig = mip && ordkey::presig_on();
++    macro_rules! psig {
++        ($label:expr, $a:expr, $b:expr, $c:expr, $lb:expr, $ub:expr, $g:expr) => {
++            if psig {
++                let g: Option<(&Vec<Vec<(usize, f64)>>, &Vec<f64>)> = $g;
++                let mut r: Vec<(Vec<(usize, f64)>, f64, f64)> = csr_rows(&$a).into_iter().zip($b.iter()).map(|(r, &v)| (r, v, v)).collect();
++                if let Some((g, h)) = g {
++                    r.extend(g.iter().cloned().zip(h.iter()).map(|(r, &v)| (r, f64::NEG_INFINITY, v)));
++                }
++                let m = int_mask().map(|v| v.to_vec()).unwrap_or_else(|| vec![false; n]);
++                ordkey::presig($label, n, &r, &$c, &$lb, &$ub, &m);
++            }
++        };
++    }
+@@ -870,0 +886 @@ pub fn run_extended(
++        psig!("伝播の後", a, b, c, lb, ub, Some((&cur_real_rows, &cur_real_rhs)));
+@@ -1112,0 +1129 @@ pub fn run_extended(
++            psig!("双対の固定・固定列の畳み出しの後", a, b, c, lb, ub, Some((&cur_real_rows, &cur_real_rhs)));
+@@ -1139,0 +1157 @@ pub fn run_extended(
++                psig!("行シングルトンの後", a, b, c, lb, ub, None);
+@@ -1171,0 +1190 @@ pub fn run_extended(
++            psig!("二項等式の代入の後 (等式だけ)", a, b, c, lb, ub, None);
+@@ -1372,0 +1392 @@ pub fn run_extended(
++        psig!("列シングルトンの後", a, b, c, lb, ub, Some((&cur_real_rows, &cur_real_rhs)));
+@@ -1411,0 +1432 @@ pub fn run_extended(
++        psig!("集約の後", a, b, c, lb, ub, Some((&cur_real_rows, &cur_real_rhs)));
+@@ -1441,0 +1463 @@ pub fn run_extended(
++        psig!("平行な列の併合の後", a, b, c, lb, ub, Some((&cur_real_rows, &cur_real_rhs)));
+diff --git a/src/presolve/ordkey.rs b/src/presolve/ordkey.rs
+index 02b5fedda..30162c4b0 100644
+--- a/src/presolve/ordkey.rs
++++ b/src/presolve/ordkey.rs
+@@ -170,0 +171,27 @@ mod tests {
++
++/// 診断 `ENOMOTO_MIP_DIAG_PRESIG` (既定オフ、道筋は変えない、analysis/orderkind_20261228): 前処理の段の境で、行・列の並びに依らない問題の印を出す。
++/// 並べ替えた入力どうしで、最初に印が違う段を探す
++pub(crate) fn presig_on() -> bool {
++    env_str!("ENOMOTO_MIP_DIAG_PRESIG").is_some()
++}
++
++/// [`presig_on`] の印を 1 行出す。空の行と、非零も費用もない列・固定された列だけの違いは印に入れない (固定された列は、行に残っていれば行の側に入る)
++#[allow(clippy::too_many_arguments)]
++pub(crate) fn presig(stage: &str, n: usize, rows: &[(Vec<(usize, f64)>, f64, f64)], c: &[f64], lb: &[f64], ub: &[f64], is_int: &[bool]) {
++    let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = rows.iter().filter(|r| !r.0.is_empty()).cloned().collect();
++    let (rk, ck) = row_and_column_keys(n, &rows, c, lb, ub, is_int, 0, 4);
++    let mut nnz_col = vec![false; n];
++    for (r, _, _) in &rows {
++        r.iter().for_each(|e| nnz_col[e.0] = true);
++    }
++    let (mut s, mut free) = (0u64, 0usize);
++    for j in 0..n {
++        if lb[j] < ub[j] && (nnz_col[j] || c[j] != 0.0) {
++            free += 1;
++            s = s.wrapping_add(mix(ck[j]));
++        }
++    }
++    let t = rk.iter().fold(0u64, |t, &k| t.wrapping_add(mix(k ^ 0x51)));
++    let nnz: usize = rows.iter().map(|r| r.0.len()).sum();
++    eprintln!("PRESIG {stage} rows {} cols {free} nnz {nnz} sig {:016x}", rows.len(), mix(s ^ t.rotate_left(7)));
++}

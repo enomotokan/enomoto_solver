@@ -1,4 +1,4 @@
-//! 試作 `ENOMOTO_MIP_FINALDROP` (既定は切、利用者の承認した試作。analysis/finaldrop_20261226): 前処理の終わりに、固定された列 (下限 = 上限) を
+//! `ENOMOTO_MIP_FINALDROP` (既定で入、`0` で切。analysis/finaldrop_20261226): 前処理の終わりに、固定された列 (下限 = 上限) を
 //! 取り除いて列の番号を詰めた問題を解き、解を元の番号へ戻す。
 //!
 //! 前処理は列の番号を保つので、固定・代入で消えた列が LP・列の表・定義域に残ったまま木へ入る (250 問中 45 問で 5 割以上、memtree 5.23 節)。
@@ -19,7 +19,7 @@ use super::*;
 use std::sync::Arc;
 
 pub(crate) fn on() -> bool {
-    env_str!("ENOMOTO_MIP_FINALDROP").is_some_and(|v| !v.is_empty() && v != "0" && v != "off")
+    !env_str!("ENOMOTO_MIP_FINALDROP").is_some_and(|v| v == "0" || v == "off")
 }
 
 /// 詰めた列の対応 (`keep`: 新しい列 -> 元の列、`map`: 元の列 -> 新しい列か `usize::MAX`、`base`: 落とした列の値)
@@ -317,12 +317,26 @@ impl Final {
             solver::solve(&self.df.q, MipParams { cutoff: params.cutoff + err, lost_cols: params.lost_cols + (p.n - self.df.q.n), lost_nnz: params.lost_nnz + p.nnz.saturating_sub(self.df.q.nnz), ..params })
         };
         r.best_bound -= err;
+        let y = env_str!("ENOMOTO_MIP_FINALDROP_LOG").and_then(|_| r.x.clone());
         let r = self.df.expand(r);
         solver::DEBUG_SOL.with(|s| *s.borrow_mut() = self.debug_sol.take());
         // 診断 `ENOMOTO_MIP_FINALDROP_LOG`: 戻した解が詰める前の問題で実行可能で、目的値が合うかの照合 (違反は `BAD`)
         if env_str!("ENOMOTO_MIP_FINALDROP_LOG").is_some() {
             let ok = r.x.as_ref().is_none_or(|x| x.len() == p.n && p.is_feasible(x, 1.0001e-6) && r.objective.is_none_or(|z| (p.objective(x) - z).abs() <= 1e-6 * z.abs().max(1.0)));
-            eprintln!("FINALDROP_CHECK: {} status {:?} objective {:?} bound {}", if ok { "ok" } else { "BAD" }, r.status, r.objective, r.best_bound);
+            // 破れの大きさ (境界・整数・行の最大) を、詰めた問題の解と戻した解で並べる。詰めた問題の側も同じだけ破れていれば写しの誤りではない (`BADQ`)
+            let z_ret = r.objective;
+            let vio = |p: &MipProblem, x: &[f64]| {
+                let b = |v: f64, l: f64, u: f64| (l - v).max(v - u).max(0.0);
+                let c = (0..p.n).map(|j| b(x[j], p.col_lo[j], p.col_up[j]).max(if p.is_int[j] { (x[j] - x[j].round()).abs() } else { 0.0 })).fold(0.0, f64::max);
+                let r = (0..p.m).map(|i| b(p.rows[i].iter().map(|&(j, a)| a * x[j]).sum(), p.row_lo[i], p.row_up[i])).fold(0.0, f64::max);
+                // 目的値の差と、目的値の項の絶対値の和 (打ち消しが大きいと、差は丸めの幅まで開く)
+                let (z, a) = (0..p.n).fold((p.offset, p.offset.abs()), |(z, a), j| (z + p.cost[j] * x[j], a + (p.cost[j] * x[j]).abs()));
+                (c, r, z_ret.map_or(0.0, |v| v - z), a)
+            };
+            let (vp, vq) = (r.x.as_ref().map(|x| vio(p, x)), y.as_ref().map(|y| vio(&self.df.q, y)));
+            let zq_bad = |y: &Vec<f64>| z_ret.is_some_and(|z| (self.df.q.objective(y) - z).abs() > 1e-6 * z.abs().max(1.0));
+            let bad = if !ok && y.as_ref().is_some_and(|y| !self.df.q.is_feasible(y, 1.0001e-6) || zq_bad(y)) { "BADQ" } else { "BAD" };
+            eprintln!("FINALDROP_CHECK: {} status {:?} objective {:?} bound {}, violation (columns, rows, objective difference, sum of absolute objective terms) {vp:?}, before the expansion {vq:?}", if ok { "ok" } else { bad }, r.status, r.objective, r.best_bound);
         }
         r
     }

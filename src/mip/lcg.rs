@@ -3215,10 +3215,11 @@ impl Engine {
             last = now;
             if used() > prm.budget_ticks
                 || prm.stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed))
+                || super::zeroside::stopped()
                 || prm.deadline.is_some_and(|dl| now >= dl)
                 || wall_net.get().is_some_and(|w| now >= w)
             {
-                wall_hit = !(used() > prm.budget_ticks) && !prm.stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed));
+                wall_hit = !(used() > prm.budget_ticks) && !prm.stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) && !super::zeroside::stopped();
                 out.end = End::Timeout;
                 break 'main;
             }
@@ -3246,6 +3247,7 @@ impl Engine {
                 let mut halt = || {
                     nh = nh.wrapping_add(1);
                     prm.stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed))
+                        || super::zeroside::stopped()
                         || (nh & 63 == 0 && prm.deadline.is_some_and(|dl| std::time::Instant::now() >= dl))
                         || (prm.deadline.is_none() && gate.over(prm.budget_ticks, &used))
                         || (nh & 255 == 0 && wall_net.get().is_some_and(|w| std::time::Instant::now() >= w))

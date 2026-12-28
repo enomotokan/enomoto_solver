@@ -2009,10 +2009,10 @@ fn fj_search_old(p: &MipProblem, lo: &[f64], up: &[f64], effort: u64, time_cap: 
             } else if step % 256 == 0 && vc {
                 crate::ticks::add(crate::ticks::HEUR, work - work_last);
                 work_last = work;
-                if crate::ticks::over() || crate::ticks::total() >= tk_end || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) {
+                if crate::ticks::over() || crate::ticks::total() >= tk_end || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) || super::zeroside::stopped() {
                     break;
                 }
-            } else if step % 256 == 0 && (Instant::now() >= t_end || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed))) {
+            } else if step % 256 == 0 && (Instant::now() >= t_end || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) || super::zeroside::stopped()) {
                 break;
             }
             if vset.is_empty() {
@@ -2608,6 +2608,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 試作 `ENOMOTO_MIP_NESTHS` の `r`: 暫定解のない外側の根の被約費用のサブ MIP は、根のヒューリスティクス 1 本の枠まで
             let cap = match self.rootcap_left().filter(|_| self.heur_label == "root reduced cost" && self.nodes <= 1 && self.nesths_rrc()) {
                 Some(l) => {
+                    // `e`: 延ばす枠は、外側の求解がここまでに使った手間 (前処理を含む) まで
+                    let l = if super::solver::nesths('e') { super::solver::det1t_left().map_or(l, |r| l.min((self.params.frac_tl() - r).max(0.0))) } else { l };
                     let now = crate::ticks::total();
                     NESTHS_EXT.with(|c| c.set((now, now + cap.max(0.05) * 1e9, 0.0)));
                     cap.max(l)

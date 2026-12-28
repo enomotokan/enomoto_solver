@@ -5850,6 +5850,9 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     let tpre_orig: Option<(f64, Vec<f64>)> = tpre_x_orig
         .filter(|x| x.len() == p.n && p.is_feasible(x, 1e-6) && solver::START_SOL.with(|s| s.borrow().is_none()))
         .or(prechain_orig)
+        // 前処理なしの慎重な解き直しでは、許容のすき間を使って良く見えている値を打ち切り値にしない: 整数の組を固定した LP を解いた点に替える
+        // (替えないと、木は「その値より良い解はない」しか示せず、最後の研磨で値が上がって「結論なし」になる。fuzz_smallcoef 種 9313285・9315651)
+        .and_then(|x| if !use_presolve && !params.submip && domain::careful(tunable!("ENOMOTO_T_MIP_TPRE_NOPRE", 1usize, usize).min(1)) { repair_postsolved(p, &x, remaining(params)) } else { Some(x) })
         .map(|x| (p.objective(&x), x))
         .filter(|(u, _)| !(*u >= params.cutoff - 1e-9 * params.cutoff.abs().max(1.0)));
     let params = match &tpre_orig {
@@ -6364,7 +6367,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             let _oc = if params.submip { origchk::Guard::none() } else { origchk::push_level(params.chain_id, p, Some((&ps.0, &ps.1)), if compsplit::in_child() && !origchk::child_on() { Some("component") } else { (!hnf_subst_map.is_empty()).then_some("hnf") }) };
             install_resume_hook(p, params, Some(ps.clone()));
             let _mem3 = Mem3Level::push(p, &params, Some(ps.clone()));
-            // 試作 `ENOMOTO_MIP_FINALDROP` ([`finaldrop`]): 固定された列を取り除いた問題 (解く直前の 1 か所)
+            // `ENOMOTO_MIP_FINALDROP` ([`finaldrop`]): 固定された列を取り除いた問題 (解く直前の 1 か所)
             // 再スタートの前に落としていれば、落とす前の番号の表を引き継ぐ (前処理は列の番号を保つ)
             if prob.col_tags.is_none() && prob.n == p.n {
                 prob.col_tags = p.col_tags.clone();
@@ -6633,7 +6636,14 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             }
             let r = solver::solve(p, remaining(params));
             solver::RESUME_HOOK.with(|s| *s.borrow_mut() = None);
-            r
+            // 前処理が何も縮めなくても、上で `tpre_orig` の値を打ち切り値にしている。木の「最適」は「それより良い解はない」の意味なので、
+            // ここでも当てはめる (前は落ちていて、打ち切り値より 2.0 悪い手元の解を「最適」と返していた。fuzz_smallcoef 種 9301460、
+            // analysis/widecoef_20261224 の 62 節)。`ENOMOTO_T_MIP_TPRE_NOPRE=0` で前の形
+            if tunable!("ENOMOTO_T_MIP_TPRE_NOPRE", 1usize, usize) != 0 {
+                tpre_patch(r)
+            } else {
+                r
+            }
         }
     }
 }
@@ -7157,7 +7167,8 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
     // 問題により実時間の 0〜19 倍) で、1 本のときと探索の配分が変わる (fhnw-binpack4-4: 1 本は 6.5 秒、4 本の FJ は 33 秒回る)
     let mix = threads > 1 && env_str!("ENOMOTO_MIP_FEAS_EARLY_MIX").is_some_and(|v| v != "0");
     let n_fj = if threads == 1 { 1 } else if mix { threads } else { threads - tunable!("ENOMOTO_T_MIP_FEAS_EARLY_LMIP_THREADS", (threads / 4).max(1), usize).min(threads) };
-    let stop = AtomicBool::new(false);
+    // `ENOMOTO_MIP_ZEROSIDE` の子が止められた後なら回さない (止めの後は下の `helper` の札が付かず、立てるスレッドから合図が見えない)
+    let stop = AtomicBool::new(zeroside::stopped());
     let (fj_tries, lm_steps) = (AtomicU64::new(0), AtomicU64::new(0));
     // 見つけた解と、見つけた方 (1 = FJ、2 = Local-MIP) と時刻
     let found: std::sync::Mutex<Option<(Vec<f64>, u8, f64)>> = std::sync::Mutex::new(None);
@@ -10554,6 +10565,7 @@ pub(super) struct EstimateGuard {
     lifted: Vec<(Vec<(usize, f64)>, f64)>,
     _pm: premarg::Pause,
     _rowerr: crate::presolve::rowerr::Carried,
+    copy: crate::memguard::CopySize,
 }
 
 impl EstimateGuard {
@@ -10568,6 +10580,7 @@ impl EstimateGuard {
             lifted: liftspp::take_raw(),
             _pm: premarg::pause(),
             _rowerr: crate::presolve::rowerr::Carried::enter(crate::presolve::rowerr::snapshot()),
+            copy: crate::memguard::copy_size(),
         }
     }
 }
@@ -10585,6 +10598,7 @@ impl Drop for EstimateGuard {
         prelcg::prb_last_swap(self.prb_last.take());
         HNF_PENDING.with(|f| f.set(self.hnf));
         liftspp::RAW.with(|s| *s.borrow_mut() = std::mem::take(&mut self.lifted));
+        crate::memguard::restore_copy_size(&self.copy);
     }
 }
 
@@ -11001,7 +11015,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
             Some(_) => {}
         }
     }
-    // 試作 `ENOMOTO_MIP_INTPROBE` の `a` ([`intprobe::pre`]、既定は切): 一般の整数列の試し固定。締めた境界は後の LCG・プロービングが使う
+    // `ENOMOTO_MIP_INTPROBE` の `a` ([`intprobe::pre`]、既定で入): 一般の整数列の試し固定。締めた境界は後の LCG・プロービングが使う
     if !submip && !PRESOLVE_IN_SUBMIP.with(|f| f.get()) && pre_staged("intprobe", &mut prob, |q| intprobe::pre(q, verbose)).is_none() {
         return Some(Presolved::Infeasible);
     }
@@ -16750,6 +16764,33 @@ mod tests {
         let mut e = r(MipStatus::Optimal, vec![0.0, 0.5]);
         final_check(&p, &mut e, 0.6);
         assert_eq!(e.status, MipStatus::Optimal);
+    }
+
+    /// 返す直前の守り ([`best_guard`]): 控えた解が本当に良ければ「最適」を取り消し、大きい値の打ち消しの丸めの幅を使って良く見えているだけなら
+    /// 取り消さない。問題は min y, u - v + 0.01 y >= 0.01, u <= v (0 <= u, v <= 1e8, 0 <= y <= 10、ほかに 0-1 の列が 1 本)、最適は y = 1
+    #[test]
+    fn best_guard_cancels_only_wrong_proofs() {
+        let inf = f64::INFINITY;
+        let rows = vec![vec![(1, 1.0), (2, -1.0), (3, 0.01)], vec![(1, 1.0), (2, -1.0)]];
+        let is_int = vec![true, false, false, false];
+        let p = MipProblem::from_rows(vec![0.0; 4], vec![1.0, 1e8, 1e8, 10.0], vec![0.0, 0.0, 0.0, 1.0], 0.0, 1.0, is_int, rows, vec![0.01, -inf], vec![inf, 0.0]);
+        let guard = |id: u64, y: f64, kept: &[f64]| {
+            let params = MipParams { chain_id: id, ..Default::default() };
+            origchk::keep_best(id, &p, kept, kept[3]);
+            let r = solver::MipResult { status: MipStatus::Optimal, x: Some(vec![0.0, 0.0, 0.0, y]), objective: Some(y), best_bound: y, nodes: 0, lp_iterations: 0 };
+            let r = best_guard(&p, r, &params);
+            assert!(origchk::take_best(id).is_none());
+            r
+        };
+        // 控えのほうが本当に良い: 結論なしにして、控えた点を返す
+        let kept = [1.0, 0.0, 0.0, 1.0];
+        let a = guard(u64::MAX - 1, 2.0, &kept);
+        assert_eq!((a.status, a.objective, a.x), (MipStatus::NotSolved, Some(1.0), Some(kept.to_vec())));
+        assert!(a.best_bound <= 1.0);
+        // 控えは行を 2e-7 破る (許容 1e-6 と丸めの幅 3.6e-7 の内) ので良く見えるだけ: 元のまま (`BESTGUARD=1` では取り消していた)
+        let b = guard(u64::MAX - 2, 1.0, &[1.0, 1e8, 1e8, 1.0 - 2e-5]);
+        assert_eq!((b.status, b.objective, b.best_bound), (MipStatus::Optimal, Some(1.0), 1.0));
+        assert_eq!(b.x, Some(vec![0.0, 0.0, 0.0, 1.0]));
     }
 
     /// 利用者の打ち切り値より良くない解は返さない ([`patch_user_cutoff`]、analysis/ti6_20261124 の再現: misc07 に打ち切り値 1000 を与えると
