@@ -1362,7 +1362,7 @@ fn solve_mip_inner(
     // (入れ子の深さ 1・1 スレッド・ギャップ 1e-4) で解く。打ち切り値は `ENOMOTO_MIP_CUTOFF` で与える
     let params = if env_str!("ENOMOTO_MIP_DEBUG_AS_SUBMIP").is_some() {
         heuristics::SUBMIP_DEPTH.with(|d| d.set(1));
-        MipParams { submip: true, threads: 1, rel_gap: params.rel_gap.max(1e-4), abs_gap: params.abs_gap.max(1e-6), ..params }
+        MipParams { submip: true, threads: 1, rel_gap: params.rel_gap.max(1e-4), abs_gap: params.abs_gap.max(1e-6), nest_off: false, ..params }
     } else {
         params
     };

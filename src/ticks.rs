@@ -28,6 +28,8 @@ thread_local! {
     static DEADLINE: Cell<f64> = const { Cell::new(f64::INFINITY) };
     /// [`push_soft`]: 根の解探し 1 本の期限 ([`over`] だけが見る)
     static SOFT: Cell<f64> = const { Cell::new(f64::INFINITY) };
+    /// [`extend_at`] の (延ばす期限, 延ばす SOFT の期限, 延長の終わり)
+    static EXT: std::cell::Cell<(f64, f64, f64)> = const { std::cell::Cell::new((f64::NAN, f64::NAN, 0.0)) };
     /// [`vclock`]: このスレッドの時計を手間にするか
     static VCLOCK: Cell<bool> = const { Cell::new(false) };
     /// [`Gate`]: このスレッドの手間の門 (あれば [`over`] の中で許された手間まで止まって待つ)
@@ -736,7 +738,29 @@ pub fn over() -> bool {
     if HAS_GATE.with(|g| g.get()) && gate_check(t) {
         return true;
     }
-    t >= DEADLINE.with(|d| d.get()) || t >= SOFT.with(|d| d.get())
+    let (d, s) = (DEADLINE.with(|d| d.get()), SOFT.with(|d| d.get()));
+    // 試作 `ENOMOTO_MIP_RENSWHY` の `x` ([`extend_at`]): 延ばした期限と同じ値の期限は、延長の終わりまでとみなす
+    let (bd, bs, until) = EXT.with(|e| e.get());
+    let d = if d == bd && until > d { until } else { d };
+    let s = if s == bs && until > s { until } else { s };
+    t >= d || t >= s
+}
+
+/// 試作 `ENOMOTO_MIP_RENSWHY` の `x` (analysis/renswhy_20261228): 手間の期限が `base_d` (SOFT は `base_s`) のままの間は、[`over`] が
+/// 期限を `until` とみなす。期限を直接上げると、中の手続きが積んだ期限を戻すとき (`pop_budget`) に元の期限に戻されるので、
+/// 期限の値で見分ける (中のサブ MIP が積んだ、より早い期限は延びない)。[`left`]・[`deadline`] からは見えない
+pub fn extend_at(base_d: f64, base_s: f64, until: f64) {
+    EXT.with(|e| e.set((base_d, base_s, until)));
+}
+
+/// [`extend_at`] を取り消す
+pub fn clear_extend() {
+    EXT.with(|e| e.set((f64::NAN, f64::NAN, 0.0)));
+}
+
+/// 今の SOFT の期限 ([`push_soft`])
+pub fn soft() -> f64 {
+    SOFT.with(|d| d.get())
 }
 
 /// 試作 `ENOMOTO_MIP_HEURBUD`: 今から `budget` (重み付き) を、[`over`] だけが見る期限にする (今の期限より早いときだけ縮める)。[`left`]・
