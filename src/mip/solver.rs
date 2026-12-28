@@ -45188,6 +45188,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_NESTHS` の `n`: 入れ子が深くなるので、既定の 2 MB (10 段ほどで溢れた) より広いスタックで回す。
         // 深さは [`super::heuristics`] の `rens_depth_ok` がスタックの残りで止める
         let deep_stack = nesths('n');
+        // `e`: 並列のサブ MIP には手間の期限がないので、深い入れ子は外側がここまでに使った時間まで
+        let nest_secs = if deep_stack && nesths('e') { super::outer_elapsed() } else { None };
         let sub_builder = std::thread::Builder::new();
         let sub_builder = if deep_stack { sub_builder.stack_size(64 << 20) } else { sub_builder };
         self.pending_submips.push_back((
@@ -45197,6 +45199,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 let _mg_tok = mg_tok;
                 let t_thread = Instant::now();
+                if let Some(l) = nest_secs {
+                    super::heuristics::NESTHS_DL.with(|c| c.set(Some(t_thread + Duration::from_secs_f64(l))));
+                }
                 if let Some(t) = &trace_tag {
                     super::heuristics::SUBMIP_TAG.with(|s| *s.borrow_mut() = t.clone());
                 }
