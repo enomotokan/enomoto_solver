@@ -12,18 +12,16 @@
 //!     完全一致またはスカラー倍である行を落とす。ハッシュ比較のみで
 //!     線形代数は使わない。逐次走査なのは、どちらの行が残るかを実行ごとに
 //!     決定的にするため。
-//!  2. **ランク判定による一次従属行の除去**: 行密度に応じて
-//!     [`reduce_equalities`] が次のどちらかを選ぶ。
-//!     - 密な列ピボット付き QR ([`drop_linearly_dependent`])
-//!     - 疎な消去 ([`drop_linearly_dependent_sparse_w`]。LU 分解と同じ Markowitz 消去
+//!  2. **ランク判定による一次従属行の除去**: 疎な消去 ([`drop_linearly_dependent_sparse_w`]。LU 分解と同じ Markowitz 消去
 //!       `crate::simplex::lu::independent_rows` で、fill-in を抑えるピボットの順は消去が決める)。
+//!       行密度 3% を境に密な列ピボット付き QR と使い分けていたが、いつも疎な消去にした (analysis/noconst_20261224/next.md)。
 //!       以前は Dulmage-Mendelsohn 型ブロック分解で小問題に分けてから独自の疎消去をしていたが、
 //!       「単独ブロックの行は従属になりえない」は行の少ない長方形の系では成り立たず (ns1644855 の
 //!       等式 300 本は 297 ブロックに分かれ、従属な 1 本を見落とした)、LU の消去なら分けなくても
 //!       速い (同じ 300 本で 0.013 秒) ので、分解はやめた (analysis/nodewarm_20261129 の 11 節)。
 //!
-//!     どちらも「既に残した行で消去した後の残差が、その行自身の元の
-//!     ノルムに比べて無視できる行は他の行の一次結合である」という同じ
+//!     「既に残した行で消去した後の残差が、その行自身の元の
+//!     ノルムに比べて無視できる行は他の行の一次結合である」という
 //!     判定を行う。右辺を追加の列として扱うので、係数だけ従属で右辺が
 //!     矛盾する行(実行不能)は落とさずに残す。
 
@@ -31,14 +29,10 @@
 use std::collections::BTreeMap;
 #[cfg(test)]
 use crate::fixhash::HashMap;
-use crate::params::presolve::{DENSE_DENSITY_THRESHOLD, DEP_TOL, REDEQ_QR_RANK_TOL};
+use crate::params::presolve::DEP_TOL;
 #[cfg(test)]
 use crate::fixhash::HashSet;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-
-use faer::dyn_stack::{GlobalPodBuffer, PodStack};
-use faer::linalg::qr::col_pivoting::compute as colpiv_qr;
-use faer::{Mat, Parallelism};
 
 use crate::sparse::{FaerCsr, CsrRowBuilder, csr_from_rows, csr_is_canonical, csr_row_iter, csr_row_vec};
 /// 計測用カウンタ: [`drop_linearly_dependent_sparse`] が実行したピボット
@@ -52,10 +46,8 @@ pub(crate) static PROF_TRIVIAL_STEPS: AtomicUsize = AtomicUsize::new(0);
 
 /// 等式制約 `(A, b)` から重複行と一次従属行を取り除いた `(A', b')` を返す。
 ///
-/// 重複除去 ([`dedupe_rows`]) の後、行密度が
-/// [`DENSE_DENSITY_THRESHOLD`] を超えれば密 QR ([`drop_linearly_dependent`])、
-/// そうでなければ疎な消去 ([`drop_linearly_dependent_sparse_w`])
-/// でランク判定する ([`independent_rows_routed`])。`n` は変数(列)数。
+/// 重複除去 ([`dedupe_rows`]) の後、疎な消去 ([`drop_linearly_dependent_sparse_w`])
+/// でランク判定する。`n` は変数(列)数。
 pub fn reduce_equalities(a: &FaerCsr, b: &[f64], n: usize) -> (FaerCsr, Vec<f64>) {
     // 等式行数
     let p = a.nrows();
@@ -73,7 +65,7 @@ pub fn reduce_equalities(a: &FaerCsr, b: &[f64], n: usize) -> (FaerCsr, Vec<f64>
 
     let deduped = dedupe_rows(rows);
     // 残す行の(deduped 内)インデックス
-    let keep = independent_rows_routed(&deduped, n, &AtomicU64::new(0));
+    let keep = drop_linearly_dependent_sparse_w(&deduped, n, &AtomicU64::new(0));
 
     let mut new_rows = Vec::with_capacity(keep.len());
     let mut new_b = Vec::with_capacity(keep.len());
@@ -84,54 +76,20 @@ pub fn reduce_equalities(a: &FaerCsr, b: &[f64], n: usize) -> (FaerCsr, Vec<f64>
     (csr_from_rows(&new_rows, n), new_b)
 }
 
-/// 等式の組 `rows` (行の疎係数と右辺) から、一次独立な行の極大な組の添字(昇順)を選ぶ。[`reduce_equalities`] の階数判定の本体で、
-/// 行密度(非零数 / (行数 × 列数))が [`DENSE_DENSITY_THRESHOLD`] を超えれば密 QR ([`drop_linearly_dependent`])、そうでなければ
-/// 疎な消去 ([`drop_linearly_dependent_sparse_w`]: LU と同じ Markowitz 消去)。`work` に手間を足す
-/// (密 QR は `(列 + 1) × 行 × min(行, 列 + 1)`、疎な消去は消去で触れた要素の数)。
-fn independent_rows_routed(rows: &[(Vec<(usize, f64)>, f64)], n: usize, work: &AtomicU64) -> Vec<usize> {
-    if rows.is_empty() {
-        return Vec::new();
-    }
-    let nnz: usize = rows.iter().map(|(row, _)| row.len()).sum();
-    let density = nnz as f64 / (rows.len() as f64 * n.max(1) as f64);
-    crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::DENSE_DENSITY, density, tunable!("ENOMOTO_T_DENSE_DENSITY_THRESHOLD", crate::noconst_pre::or(crate::noconst_pre::Np::Dens, f64::INFINITY, DENSE_DENSITY_THRESHOLD), f64));
-    if density > tunable!("ENOMOTO_T_DENSE_DENSITY_THRESHOLD", crate::noconst_pre::or(crate::noconst_pre::Np::Dens, f64::INFINITY, DENSE_DENSITY_THRESHOLD), f64) {
-        let p = rows.len() as u64;
-        let c = n as u64 + 1;
-        work.fetch_add(c * p * p.min(c), Ordering::Relaxed);
-        drop_linearly_dependent(rows, n)
-    } else {
-        drop_linearly_dependent_sparse_w(rows, n, work)
-    }
-}
-
-/// MIP の前処理の試作 `ENOMOTO_MIP_PRESOLVE_DEPEQ` (`crate::mip`) が使う、LP の前処理と同じ階数判定 ([`independent_rows_routed`]、
+/// MIP の前処理の試作 `ENOMOTO_MIP_PRESOLVE_DEPEQ` (`crate::mip`) が使う、LP の前処理と同じ階数判定 ([`drop_linearly_dependent_sparse_w`]、
 /// 判定・許容・分解とも共通)。`rows` は等式の組 (行の疎係数と右辺)、`n` は列の数。
 /// 残す行の添字 (昇順) と手間を返す。
 pub(crate) fn independent_equality_rows(rows: &[(Vec<(usize, f64)>, f64)], n: usize) -> (Vec<usize>, u64) {
     let work = AtomicU64::new(0);
-    let keep = independent_rows_routed(rows, n, &work);
+    let keep = drop_linearly_dependent_sparse_w(rows, n, &work);
     (keep, work.into_inner())
 }
 
 /// [`independent_equality_rows`] の、止めの合図 `stop` を見る版 (MIP の `ENOMOTO_MIP_DEPDROP`、analysis/candabl_20261202 5 節)。
-/// `stop` には手間を渡す: 密 QR ([`drop_linearly_dependent`]、途中で止められない) は始める前に一度だけ、その見込みの手間 (始めから決まる) を渡す。
-/// 疎な消去は、ピボットを 1 つ取るごとに、それまでの手間を渡す。`true` が返れば判定をやめ、`None` と、それまでに払った手間を返す。
+/// ピボットを 1 つ取るごとに、それまでの手間を `stop` に渡す。`true` が返れば判定をやめ、`None` と、それまでに払った手間を返す。
 pub(crate) fn independent_equality_rows_until(rows: &[(Vec<(usize, f64)>, f64)], n: usize, stop: &mut dyn FnMut(u64) -> bool) -> (Option<Vec<usize>>, u64) {
     if rows.is_empty() {
         return (Some(Vec::new()), 0);
-    }
-    let nnz: usize = rows.iter().map(|(row, _)| row.len()).sum();
-    let density = nnz as f64 / (rows.len() as f64 * n.max(1) as f64);
-    crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::DENSE_DENSITY, density, tunable!("ENOMOTO_T_DENSE_DENSITY_THRESHOLD", crate::noconst_pre::or(crate::noconst_pre::Np::Dens, f64::INFINITY, DENSE_DENSITY_THRESHOLD), f64));
-    if density > tunable!("ENOMOTO_T_DENSE_DENSITY_THRESHOLD", crate::noconst_pre::or(crate::noconst_pre::Np::Dens, f64::INFINITY, DENSE_DENSITY_THRESHOLD), f64) {
-        let p = rows.len() as u64;
-        let c = n as u64 + 1;
-        let w = c * p * p.min(c);
-        if stop(w) {
-            return (None, 0);
-        }
-        return (Some(drop_linearly_dependent(rows, n)), w);
     }
     let rows: Vec<Vec<(usize, f64)>> = rows
         .iter()
@@ -256,96 +214,13 @@ fn dedupe_rows_reference(rows: Vec<(Vec<(usize, f64)>, f64)>) -> Vec<(Vec<(usize
     kept
 }
 
-/// 密な列ピボット付き QR によるランク判定。`rows` のうち極大な一次独立
-/// 部分集合の添字(昇順)を返す。
-///
-/// 各行を列とした `(n+1) x p` の密行列(最後の行 `n` は右辺)を QR 分解し、
-/// `|R[k,k]|`(それ以前のピボットを射影で除いた残差ノルム)がその行自身の
-/// 元のノルムの [`REDEQ_QR_RANK_TOL`] 倍以下なら従属とみなす。コストは
-/// 密度に関係なく `O((n+1) * p^2)`。行密度が [`DENSE_DENSITY_THRESHOLD`]
-/// を超えるときに [`reduce_equalities`] がこちらを選ぶ。
-fn drop_linearly_dependent(rows: &[(Vec<(usize, f64)>, f64)], n: usize) -> Vec<usize> {
-    let p = rows.len();
-    if p == 0 {
-        return Vec::new();
-    }
-
-    // 列は [行の係数 ; 右辺] の n+1 成分。係数は従属でも右辺が矛盾する行は
-    // (冗長ではなく実行不能なので)拡大した意味で独立となり、QR で残る。
-    // その報告は下流の Farkas 判定が行う。
-    let aug_n = n + 1;
-    // 拡大係数行列(列 i = 行 i)。QR 後は上三角部分に R が入る
-    let mut m = Mat::<f64>::zeros(aug_n, p);
-    for (i, (row, rhs)) in rows.iter().enumerate() {
-        for &(j, v) in row {
-            m[(j, i)] = v;
-        }
-        m[(n, i)] = *rhs;
-    }
-
-    // 列ピボット付き QR をその場で、明示的に逐次 (`Parallelism::None`) で
-    // 実行する(並列版はこの規模では得がなく、縮約順序で結果が実行ごとに
-    // 揺れるため)。以下で使うのは R の対角と列置換だけ。
-    // R の対角長 = 判定できる最大ランク
-    let size = aug_n.min(p);
-    let blocksize = colpiv_qr::recommended_blocksize::<f64>(aug_n, p);
-    // Householder 係数の作業領域
-    let mut householder = Mat::<f64>::zeros(blocksize, size);
-    // col_perm[k] = ピボット位置 k に来た元の列(=元の行)番号
-    let mut col_perm = vec![0usize; p];
-    // その逆置換(未使用だが faer の API が要求する)
-    let mut col_perm_inv = vec![0usize; p];
-    let params = Default::default();
-    colpiv_qr::qr_in_place(
-        m.as_mut(),
-        householder.as_mut(),
-        &mut col_perm,
-        &mut col_perm_inv,
-        Parallelism::None,
-        PodStack::new(&mut GlobalPodBuffer::new(
-            colpiv_qr::qr_in_place_req::<usize, f64>(aug_n, p, blocksize, Parallelism::None, params).unwrap(),
-        )),
-        params,
-    );
-    let r = &m; // 上三角部分が R
-    // ピボット位置 -> 元の行番号
-    let pivot_to_row = &col_perm;
-
-    // 対角成分を持つピボット位置の数
-    let rank_dim = size;
-
-    // 従属判定は行ごとに、その行自身のノルムに対する相対値で行う:
-    // `|R[k,k]|` はピボット列 k から先行ピボットを射影で除いた残差ノルム。
-    // 1e-300 は完全な零行でのゼロ除算相当を避ける下限。
-    // 行 i の拡大ノルム ||[係数; 右辺]||_2
-    let col_norm = |i: usize| -> f64 {
-        let (row, rhs) = &rows[i];
-        (row.iter().map(|&(_, v)| v * v).sum::<f64>() + rhs * rhs).sqrt()
-    };
-    // keep[i] = 行 i を残すか
-    let mut keep = vec![true; p];
-    for k in 0..rank_dim {
-        let orig = pivot_to_row[k];
-        if r[(k, k)].abs() <= tunable!("ENOMOTO_T_REDEQ_QR_RANK_TOL", REDEQ_QR_RANK_TOL, f64) * col_norm(orig).max(1e-300) {
-            keep[orig] = false;
-        }
-    }
-    // p > aug_n のとき独立な行は高々 aug_n 本: rank_dim 以降のピボット位置は
-    // 対角成分を持たないので、その行は必ず従属。
-    for &orig in &pivot_to_row[rank_dim..] {
-        keep[orig] = false;
-    }
-
-    (0..p).filter(|&i| keep[i]).collect()
-}
-
 /// 疎な消去によるランク判定。`rows_in` のうち極大な一次独立部分集合の添字(昇順)を返す。
 ///
 /// 各行を `n+1` 列上の疎行として扱い(列 `n` は右辺を表す仮想列)、LU 分解と同じ Markowitz 消去
 /// ([`crate::simplex::lu::independent_rows`]、閾値ピボット)で、消去の残りがすべてその行の元の(拡大)ノルムの
 /// [`DEP_TOL`] 倍以下になった行を従属とみなして落とす。右辺を拡大列に含めるので、係数だけ従属で右辺が矛盾する行は
 /// 独立とみなされて残る(実行不能の報告は下流の Farkas 判定が行う)。コストは実際の fill-in に比例するので疎な問題向き。
-/// 密な問題では [`drop_linearly_dependent`] が使われる。`work` に消去の手間(触れた要素の数)を足す。
+/// `work` に消去の手間(触れた要素の数)を足す。
 fn drop_linearly_dependent_sparse_w(rows_in: &[(Vec<(usize, f64)>, f64)], n: usize, work: &AtomicU64) -> Vec<usize> {
     let rows: Vec<Vec<(usize, f64)>> = rows_in
         .iter()
@@ -523,28 +398,10 @@ mod tests {
         }
     }
 
-    /// 密 QR がピボット位置 -> 元の行の対応に faer の 2 つの置換配列のうち正しい方を使っていることを確認する。
-    ///
-    /// 行 0, 2, 3 が従属集合 (`r3 = r0 + r2`)、行 1 は独立。列ノルムによりピボット順が
-    /// `r1, r3, ...`(自己逆でない置換)となるので、誤った配列を使うと行 1 が落ちる。
-    #[test]
-    fn drop_linearly_dependent_maps_pivot_positions_to_the_right_rows() {
-        let rows: Vec<(Vec<(usize, f64)>, f64)> = vec![
-            (vec![(0, 3.0)], 3.0),
-            (vec![(1, 10.0)], 10.0),
-            (vec![(2, 5.0)], 5.0),
-            (vec![(0, 3.0), (2, 5.0)], 8.0),
-        ];
-        let keep = drop_linearly_dependent(&rows, 3);
-        assert_eq!(keep.len(), 3, "keep={keep:?}");
-        assert!(keep.contains(&1), "independent row 1 must survive; keep={keep:?}");
-        assert_eq!(keep.iter().filter(|&&i| i != 1).count(), 2, "keep={keep:?}");
-    }
-
-    /// 上と同じ例を疎版で確認する。従属集合のどの 2 行が残るかはピボット順次第なので、
+    /// 行 0, 2, 3 が従属集合 (`r3 = r0 + r2`)、行 1 は独立。従属集合のどの 2 行が残るかはピボット順次第なので、
     /// 残る行数と行 1 が残ることだけを確認する。
     #[test]
-    fn drop_linearly_dependent_sparse_matches_dense_on_the_same_case() {
+    fn drop_linearly_dependent_sparse_drops_one_row_of_a_dependent_set() {
         let rows: Vec<(Vec<(usize, f64)>, f64)> = vec![
             (vec![(0, 3.0)], 3.0),
             (vec![(1, 10.0)], 10.0),
@@ -555,21 +412,6 @@ mod tests {
         assert_eq!(keep.len(), 3, "keep={keep:?}");
         assert!(keep.contains(&1), "independent row 1 must survive; keep={keep:?}");
         assert_eq!(keep.iter().filter(|&&i| i != 1).count(), 2, "keep={keep:?}");
-    }
-
-    /// 実インスタンスの `(n, p, nnz)` 形状について、[`reduce_equalities`] の密度計算が
-    /// [`DENSE_DENSITY_THRESHOLD`] に照らして期待どおり密/疎経路を選ぶことを確認する。
-    #[test]
-    fn dense_density_threshold_routes_known_instances_correctly() {
-        let density = |n: usize, p: usize, nnz: usize| nnz as f64 / (p as f64 * n as f64);
-        // wood1p: p=243, n=2594, nnz=70214 (密度 11.1%) -- 密経路になるべき
-        assert!(density(2594, 243, 70214) > DENSE_DENSITY_THRESHOLD);
-        // standmps: p=268, n=1075, nnz=2776 (密度 0.96%) -- 疎経路のままであるべき
-        assert!(density(1075, 268, 2776) <= DENSE_DENSITY_THRESHOLD);
-        // fffff800: p=350, n=854, nnz=4775 (密度 1.6%) -- 疎経路のままであるべき
-        assert!(density(854, 350, 4775) <= DENSE_DENSITY_THRESHOLD);
-        // ganges: p=1284, n=1681, nnz=6612 (密度 0.31%) -- 疎経路のままであるべき
-        assert!(density(1681, 1284, 6612) <= DENSE_DENSITY_THRESHOLD);
     }
 
     /// 係数は一次結合だが右辺が矛盾する行(実行不能であって冗長ではない)を疎版が落とさないことを確認する。
