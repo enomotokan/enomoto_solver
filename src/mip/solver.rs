@@ -7129,7 +7129,9 @@ pub(crate) fn heur1t(c: char) -> bool {
 /// - `r`: 外側の根に暫定解がない間だけ、根の被約費用のサブ MIP の手間の上限を根のヒューリスティクス 1 本の枠 (`ROOTCAP`) まで延ばし、
 ///   候補を根のカットの各回の LP からため (`HEUR1T` の `r`)、`P2RRC` の門で飛ばさない (HiGHS には、この門に当たるものがない)。
 /// - `k`: `n`・`c`・`p` を、外側に暫定解がない間に作ったサブ MIP (と中の入れ子) だけに効かせる ([`MipParams::nest_off`])。
-/// - `p`: `c` のラウンド数の代わりに、直前のラウンドの「LP の値の上がり ÷ 手間」がループの始めからの平均を下回ったら止める (値を置かない)。
+/// - `p`: `c` のラウンド数の代わりに、直前のラウンドの「LP の値の上がり ÷ 手間」が、根の LP までの支度の手間も含めた平均を下回ったら止める (値を置かない)。
+/// - `e`: `r` で延ばす枠を、外側の求解がそこまでに使った手間 (前処理を含む) までにする。根の LP の軽い問題では `ROOTCAP` の枠がほぼ無制限で、
+///   空振りが根を大きく延ばした (germanrr の並べ替え q1: 枠 389・使った手間 181 tick-s、入れ子なしは 10)。
 /// - `b`: `r` で延ばした枠の中で暫定解が出たら、枠を延ばす前の長さに戻す (もう過ぎていればそこで止める)。
 pub(crate) fn nesths(c: char) -> bool {
     env_str!("ENOMOTO_MIP_NESTHS").is_some_and(|v| v.contains(c))
@@ -7498,13 +7500,13 @@ impl StageEff {
     }
 }
 
-/// 試作 `ENOMOTO_MIP_HEURBUD` (既定は切、analysis/heurbudget_20261227): 1 スレッドで、根の解探しの 1 本の上限 ([`Solver::rootcap_left`]、手間) を、
+/// `ENOMOTO_MIP_HEURBUD` (既定 `l`、`=0`・`off` で切、analysis/heurbudget_20261227): 1 スレッドで、根の解探しの 1 本の上限 ([`Solver::rootcap_left`]、手間) を、
 /// 掛かっていなかった解探しにも掛ける。`s`: サブ MIP を解くもの (RENS・RINS・根の被約費用・LP face・locks)、`l`: そのほか (丸めなど)。
 /// 既定では Feasibility Pump・ダイビング・局所探索にしか掛かっておらず、サブ MIP の時間の上限は `ENOMOTO_MIP_TICKS` の `u` の手間の期限
 /// に置き換わって効いていなかった
 pub(crate) fn heurbud(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    V.get_or_init(|| env_str!("ENOMOTO_MIP_HEURBUD").map_or(String::new(), |v| v.to_string())).contains(c)
+    V.get_or_init(|| env_def!("ENOMOTO_MIP_HEURBUD", "l").map_or(String::new(), |v| v.to_string())).contains(c)
 }
 
 pub(crate) fn rootcap(c: char) -> bool {
@@ -8834,6 +8836,14 @@ pub(crate) fn submip_halt() -> bool {
 /// (analysis/v031cmp_20261221/neos-1367061.md、HEAD5 の依頼)
 pub(crate) fn bghalt_proved() -> bool {
     env_def!("ENOMOTO_MIP_BGHALT_PROVED", "1").is_some()
+}
+
+/// 試作 `ENOMOTO_MIP_BGHALT_CAP` (既定は切、`=1` で使う。analysis/rootheavy_20261228): 裏のカットの待ちが秒の上限に着いたら、回っているラウンドの LP の
+/// 終わりを待たずに止める ([`bghalt_proved`] と同じ止め方。最後に終わったラウンドの行と基底で置き換え、1 つも終わっていなければ使わない)。
+/// 今までは上限の後の合図 ([`CutJob::stop`]) をラウンドの切れ目でしか見ないので、ns1644855 の 4T は上限 62 秒の後にさらに 49 秒、
+/// neos-2075418-temuka は 17 秒の後に 40 秒待ち、どちらも得るものがなかった。上限に着かない求解の道筋は変わらない
+pub(crate) fn bghalt_cap() -> bool {
+    env_str!("ENOMOTO_MIP_BGHALT_CAP").is_some_and(|v| v != "0" && v != "off")
 }
 
 pub(crate) fn erwait_diag() -> bool {
@@ -14815,7 +14825,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 self.last_improve_node = Some(self.nodes);
                 // 試作 `ENOMOTO_MIP_NESTHS` の `r`・`b`: 延ばした枠の中の深さ 1 のサブ MIP が解を出した
-                if self.params.submip {
+                // (前処理が切り出した行のない成分の解は数えない)
+                if self.params.submip && self.p.m > 0 {
                     super::heuristics::nesths_found();
                 }
                 // 試作 `ENOMOTO_MIP_SUBOUTER` の外側の形の段: 成果が出たので手間の期限を延ばす (hsfast.md の 12.6 節)
@@ -22850,6 +22861,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                 }
             }
+            // `ENOMOTO_MIP_BGHALT_CAP` ([`bghalt_cap`]): 待ちの上限に着いた後は、回っているラウンドを止める
+            let cap_halt = !er_halt && wait_why == "cap" && bghalt_cap() && erwait('b') && er_keep && !self.params.submip && bg.handle.as_ref().is_some_and(|h| !h.is_finished());
+            if cap_halt {
+                bg.job.halt.store(true, std::sync::atomic::Ordering::Relaxed);
+                bg.job.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                if self.params.verbose {
+                    eprintln!("MIP: BGHALT_CAP: halting the background cuts at the wait cap ({} rounds done, {:.2}s)", bg.job.prog.lock().unwrap().len(), self.start.elapsed().as_secs_f64());
+                }
+            }
+            let er_halt = er_halt || cap_halt;
             // 試作 `ENOMOTO_MIP_ROOTRACE`: 写しの記録 (ループの始めからの LP の反復) が主のループの手間に届くか、写しが自分で終わるまで待つ
             // (比べる時点の記録を時刻によらずそろえるため。期限までの安全網だけ)
             if let Some((it0, _, h)) = rr_main.as_ref().filter(|_| !er_halt) {
@@ -22883,7 +22904,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 return self.finish_root_gap("the LCG thread while waiting for the background cuts", self.prune_limit());
             }
+            let tj = Instant::now();
             let res = bg.finish();
+            if self.params.verbose && wait_why == "cap" {
+                eprintln!("MIP: background cuts: joined {:.2}s after the wait cap", tj.elapsed().as_secs_f64());
+            }
             super::overrun::mark("bg cuts joined");
             self.er_diag("background cuts joined");
             // `ERWAIT` の `b`: 止めた裏のカットの LP は最適とは限らないので行を置き換えない。終わったラウンドのカットの行 (妥当な不等式) は
