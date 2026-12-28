@@ -27,6 +27,7 @@ pub(crate) mod premarg;
 pub(crate) mod prbord;
 pub(crate) mod lrncut;
 pub(crate) mod lpconf;
+pub(crate) mod lpcut;
 // 試作 `ENOMOTO_MIP_PRELCG` (既定は切、analysis/prelcg_20261206): 前処理の回の区切りで全体の LCG を回し、前処理と教え合う
 pub(crate) mod prelcg;
 pub(crate) mod liftspp;
