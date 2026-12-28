@@ -21088,7 +21088,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_HO4_ACFIX` の `e` (確かめ用、analysis/highsonly_20261123): 根の LP の直後に必ず [`Self::acfix_dual`] を回す
         // (fuzz の小さい問題は根の内点法の丸めまで進まず、`d` が一度も働かない)
         if !self.params.submip && self.snap.is_none() && super::heur_ipm::acfix_d() && env_str!("ENOMOTO_MIP_HO4_ACFIX").is_some_and(|v| v.contains('e')) {
-            self.acfix_dual(Instant::now() + std::time::Duration::from_secs(10));
+            self.acfix_dual(Instant::now() + std::time::Duration::from_secs(10), None);
         }
         // 試作 `ENOMOTO_MIP_HO4_ACFIX` の `w` ([`Self::acfix_dual`] の手間の上限): 根の LP の直後に (基底列 + 被約費用 0) / 行数 を測っておく
         // (`LCGGAP` の記録と同じ時点・同じ式。analysis/acfix_20261226/budget_scan.py)
