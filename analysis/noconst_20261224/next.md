@@ -826,3 +826,31 @@ T = eqr・gap1r・dens・lit・gap1。札 `nT`。csched008 の 4T では `eqr` �
 
 速さの得はなく、狙いは決め打ちの値を減らすことだけ。外した値 (今のまま残す): `TAB_ROWS_BASE` (P58 の外)、`CUT_AGE_LIMIT`・`CUT_AGE_PER_ROW` (csched008 4T)、`ropkeep`・`probe`・`objr` (前の区間)。
 mushroom-best 4T は T では測っていない。計測の版は 6de0e56d53 で、先端はその後に動いているので、承認の後に先端で一致を確かめる。
+
+### 6.24 5 値の既定化 (利用者の承認 12-28「5個とも既定化」、HEAD5 経由) と、rentacar の遅れの元
+
+**既定化**: 先端 1f6d22d233 (PrbLastScope の直しの後) に載せ、値と、その値へ戻す札 (`eqr`・`gap1r`・`dens`・`gap1`、`ENOMOTO_T_*`、`LIT_EXPLAIN_SROUND`) を消した。比べ用の札も残さない。
+
+- 道筋の一致 (`jobs_v_old.json` = 消す前の版に T の環境変数、`jobs_v_new.json` = 消した版の既定、`v_ana.py`): P58 の 58 問 ×1 と rentacar・ran12x21・nh97_tension・beasleyC3・neos-555884 q1・csched008 の
+  64 問で、状態・ノード数・目的値・手間の内訳が全部一致 (時間切れの問題はノード数で止めて揃えた。mas74 は 500,000 ノードで比べ直して一致)。
+- check_default 6 問とも基準と一致 (2 回)、pytest 119 件。fuzz 一式 1T・4T: 新しい誤りなし。`fuzz_smallcoef` の bad 7 (調べ済みの同じ 7 問) と `fuzz_repeat 0` の FLIP 2 は消す前の先端でも同じ。
+
+**rentacar 1.42 倍の元**: 値ではなく前からの不具合。`lp_probe_cutoff` は固定を伝播した後に根へ確定 (`commit_root`) していなかった。伝播で変更の記録が積まれると、次の回りの
+`tighten_global` は保留 (`pending_global`) に回るだけで今の範囲に効かず、同じ列が候補に残り続ける。rentacar (整数列 22 本) は 6527 回り・13056 本「固定」・20 秒
+(STAGEEFF が止める)。消す前は 20 回りの上限で 0.2 秒だった。khb05250・exp-1-500-5-5・dcmulti・beavma でも空回りするが 1 秒未満。
+同じ形は `rlppu_round`・`rlpp_take` (どちらも既定で動く。後者は 4T だけ、取り込んだ後に `rcloop_round`・`rlpp_round` が入り口で帰る) と、試作の `par4_apply_fixes`・`lazyprobe_round`・`treefix_job` にもある。
+直しは動きが変わるので、5 値とは分けて測ってから入れる。
+
+5 値の既定化は 9f1352c621 で push した (cargo test 1T 733 + 2 + 1・4T の mip:: 352 合格)。
+
+### 6.25 根に確定する直し (走らせる前に決めた、13:55 UTC)
+
+直し: `root_commit_after` を足し、`lp_probe_cutoff`・`rlppu_round`・`rlpp_take` と試作の `par4_apply_fixes`・`lazyprobe_round`・`treefix_job` で、固定を伝播し切った後に呼ぶ。
+腕: `w0` = 9f1352c621、`w1` = その上に直し。q の並びは両腕とも `ENOMOTO_MIP_REORDER=0`。
+
+1. 1T・300 秒・4 並列・種 1: P58 と、rentacar・ran12x21・nh97_tension・beasleyC3・acc-tight5・neos-555884 の ×1・q1・q2 (`jobs_w_1t_*.json`、384 走)。
+   rentacar・khb05250・exp-1-500-5-5・dcmulti・beavma で「固定した数」が自由な整数列の数を越えないこと (空回りが消えたこと) を記録で確かめる。ran12x21 は `dens` が元なので変わらない見込み。
+2. P58 4T・300 秒・直列・種 1・×1/q1/q2。
+線: P58 (noswot を除く、両方解けた組) の比が 1T で 1.01 以下・4T で 1.02 以下、解けた数の減りがどちらも 2 つ未満なら push する。越えれば、または並び 3 つの平均で 1.2 倍以上の問題が 2 問以上あれば、push の前に HEAD5 に知らせる。
+P58 の外の 6 問は別に示す (線には入れない。rentacar で良くなるのは直しの対象だから当たり前)。
+答え: 両腕で目的値が違う、または最適値 (miplib2017-v31.solu) と違うものが 1 つでもあれば止める。fuzz 一式 1T・4T で、今の先端になかった誤りが 0。
