@@ -840,3 +840,17 @@ mushroom-best 4T は T では測っていない。計測の版は 6de0e56d53 で
 (STAGEEFF が止める)。消す前は 20 回りの上限で 0.2 秒だった。khb05250・exp-1-500-5-5・dcmulti・beavma でも空回りするが 1 秒未満。
 同じ形は `rlppu_round`・`rlpp_take` (どちらも既定で動く。後者は 4T だけ、取り込んだ後に `rcloop_round`・`rlpp_round` が入り口で帰る) と、試作の `par4_apply_fixes`・`lazyprobe_round`・`treefix_job` にもある。
 直しは動きが変わるので、5 値とは分けて測ってから入れる。
+
+5 値の既定化は 9f1352c621 で push した (cargo test 1T 733 + 2 + 1・4T の mip:: 352 合格)。
+
+### 6.25 根に確定する直し (走らせる前に決めた、13:55 UTC)
+
+直し: `root_commit_after` を足し、`lp_probe_cutoff`・`rlppu_round`・`rlpp_take` と試作の `par4_apply_fixes`・`lazyprobe_round`・`treefix_job` で、固定を伝播し切った後に呼ぶ。
+腕: `w0` = 9f1352c621、`w1` = その上に直し。q の並びは両腕とも `ENOMOTO_MIP_REORDER=0`。
+
+1. 1T・300 秒・4 並列・種 1: P58 と、rentacar・ran12x21・nh97_tension・beasleyC3・acc-tight5・neos-555884 の ×1・q1・q2 (`jobs_w_1t_*.json`、384 走)。
+   rentacar・khb05250・exp-1-500-5-5・dcmulti・beavma で「固定した数」が自由な整数列の数を越えないこと (空回りが消えたこと) を記録で確かめる。ran12x21 は `dens` が元なので変わらない見込み。
+2. P58 4T・300 秒・直列・種 1・×1/q1/q2。
+線: P58 (noswot を除く、両方解けた組) の比が 1T で 1.01 以下・4T で 1.02 以下、解けた数の減りがどちらも 2 つ未満なら push する。越えれば、または並び 3 つの平均で 1.2 倍以上の問題が 2 問以上あれば、push の前に HEAD5 に知らせる。
+P58 の外の 6 問は別に示す (線には入れない。rentacar で良くなるのは直しの対象だから当たり前)。
+答え: 両腕で目的値が違う、または最適値 (miplib2017-v31.solu) と違うものが 1 つでもあれば止める。fuzz 一式 1T・4T で、今の先端になかった誤りが 0。
