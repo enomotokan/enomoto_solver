@@ -144,7 +144,7 @@ pub struct TwoStageLp {
     /// [`sid::last_dse_age`])。外から当てはめた重み ([`Self::set_dse_vars`]・[`Self::adopt_lu_snapshot`]) は分からないので 0
     dse_age: u64,
     n: usize,
-    /// 試作 `ENOMOTO_MIP_FINALDROP` が前もって落とした固定列の (数, 非零の数)。列の数・大きさで決まる線だけが足して使う (既定は 0)
+    /// `ENOMOTO_MIP_FINALDROP` が前もって落とした固定列の (数, 非零の数)。列の数・大きさで決まる線だけが足して使う (既定は 0)
     lost: (usize, usize),
     /// 元の行 (列番号の昇順) と行の境界。
     rows: Arc<Vec<Vec<(usize, f64)>>>,
