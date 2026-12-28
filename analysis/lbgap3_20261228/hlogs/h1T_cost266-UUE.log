@@ -1,0 +1,66 @@
+MIP cost266-UUE has 1446 rows; 4161 cols; 12312 nonzeros; 171 integer variables (171 binary)
+Coefficient ranges:
+  Matrix  [1e+00, 1e+05]
+  Cost    [2e+00, 2e+06]
+  Bound   [0e+00, 0e+00] (continuous)
+  Bound   [1e+00, 1e+00] (non-continuous)
+  RHS     [1e+00, 7e+04]
+WARNING: Problem has some excessively large costs
+WARNING:    Consider scaling the objective by 1e-1, or setting the user_objective_scale option to -1
+WARNING: Problem is badly scaled, which may compromise the speed, accuracy and reliability of solvers in HiGHS
+Presolving model
+1446 rows, 4161 cols, 12312 nonzeros 0s
+1429 rows, 4136 cols, 12251 nonzeros 0s
+Presolve reductions: rows 1429(-17); columns 4136(-25); nonzeros 12251(-61) 
+
+Solving MIP model with:
+   1429 rows
+   4136 cols (171 binary, 0 integer, 0 implied int., 3965 continuous, 0 domain fixed)
+   12251 nonzeros
+   Thread count: 4 available cores, 4 logical processors, using up to 1 workers across 1 threads.
+
+Src: B => Branching; C => Central rounding; F => Feasibility pump; H => Heuristic;
+     I => Shifting; J => Feasibility jump; L => Sub-MIP; P => Empty MIP; R => Randomized rounding;
+     S => Solve LP; T => Evaluate node; U => Unbounded; X => User solution; Y => HiGHS solution;
+     Z => ZI Round; l => Trivial lower; p => Trivial point; u => Trivial upper; z => Trivial zero
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+         0       0         0   0.00%   623327.62       inf                  inf        0      0      0         0     0.1s
+         0       0         0   0.00%   20161515.66393  inf                  inf        0      0      4      1479     0.1s
+ C       0       0         0   0.00%   21026868.46607  37323719.92       43.66%     4326    138     99      1817     0.5s
+ L       0       0         0   0.00%   21884477.00784  29607771.34       26.09%    10053    573    106      3786     7.4s
+        12       0         1   0.05%   21884477.00784  29607771.34       26.09%    10056    357    110     46892    13.3s
+ L     205      31        83   0.05%   21916377.37229  28422553.18       22.89%     9810    708    679     65829    24.6s
+ L     408      44       166   0.11%   21916377.37229  26976597.05       18.76%    10349    558   1188    108213    34.1s
+ L     508      45       212   0.21%   21916377.37229  26490616.11       17.27%    10630    583   1446    132793    41.7s
+       712      81       297   0.23%   21916377.37229  26490616.11       17.27%     9969    705   1999    203803    60.0s
+       712      81       297   0.23%   21916377.37229  26490616.11       17.27%     9969    705   1999    203803    60.0s
+
+Solving report
+  Model             cost266-UUE
+  Status            Time limit reached
+  Primal bound      26490616.11
+  Dual bound        21916377.3723
+  Gap               17.27% (tolerance: 0.01%)
+  P-D integral      14.59
+  Solution status   feasible
+                    26490616.11 (objective)
+  Timing            60.01
+                    0.67 (Presolve)
+                        MIP    time [calls] = 0.03 [1]
+                        subMIP time [calls] = 0.64 [27]
+                    59.33 (Solve)
+                        MIP    time [calls] = 24.24 [1]
+                        subMIP time [calls] = 35.09 [27]
+                    0.00 (Postsolve)
+                        MIP    time [calls] = 0.00 [1]
+                        subMIP time [calls] = 0.00 [27]
+  Max sub-MIP depth 10
+  Nodes             712
+  Repair LPs        0
+  LP iterations     203803
+                    30405 (strong br.)
+                    6049 (separation)
+                    122178 (heuristics)

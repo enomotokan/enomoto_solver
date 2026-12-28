@@ -1,0 +1,73 @@
+MIP mod011__q2 has 4480 rows; 10958 cols; 22254 nonzeros; 96 integer variables (96 binary)
+Coefficient ranges:
+  Matrix  [1e-01, 4e+04]
+  Cost    [8e+00, 3e+06]
+  Bound   [1e+00, 4e+04] (continuous)
+  Bound   [1e+00, 1e+00] (non-continuous)
+  RHS     [1e+00, 1e+00]
+WARNING: Problem has some excessively large costs
+WARNING:    Consider scaling the objective by 1e-1, or setting the user_objective_scale option to -2
+WARNING: Problem is badly scaled, which may compromise the speed, accuracy and reliability of solvers in HiGHS
+Presolving model
+4480 rows, 10958 cols, 22254 nonzeros 0s
+2393 rows, 7694 cols, 16440 nonzeros 0s
+1536 rows, 6837 cols, 15008 nonzeros 0s
+1390 rows, 6681 cols, 14612 nonzeros 0s
+Presolve reductions: rows 1390(-3090); columns 6681(-4277); nonzeros 14612(-7642) 
+
+Solving MIP model with:
+   1390 rows
+   6681 cols (48 binary, 0 integer, 0 implied int., 6633 continuous, 0 domain fixed)
+   14612 nonzeros
+   Thread count: 4 available cores, 4 logical processors, using up to 1 workers across 1 threads.
+
+Src: B => Branching; C => Central rounding; F => Feasibility pump; H => Heuristic;
+     I => Shifting; J => Feasibility jump; L => Sub-MIP; P => Empty MIP; R => Randomized rounding;
+     S => Solve LP; T => Evaluate node; U => Unbounded; X => User solution; Y => HiGHS solution;
+     Z => ZI Round; l => Trivial lower; p => Trivial point; u => Trivial upper; z => Trivial zero
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+ J       0       0         0   0.00%   -inf            0                  Large        0      0      0         0     0.1s
+ R       0       0         0   0.00%   -61623325.88013 -27258114.90787  126.07%        0      0      0      1318     0.1s
+ L       0       0         0   0.00%   -57818067.46353 -53656254.10896    7.76%     1216    201      0      2151     1.9s
+
+Symmetry detection completed in 0.0s
+No symmetry present
+
+ T      19       0         8  36.33%   -57818067.46353 -53879471.04627    7.31%     1268    152     64     24714     3.1s
+ B      26       0        11  36.82%   -57818067.46353 -54231426.18466    6.61%     1282    152     79     26347     3.3s
+ T     167       5        74  76.65%   -57068069.78923 -54341997.32359    5.02%     3540    279    298     49245     6.5s
+ T     354      10       165  88.37%   -56915493.45291 -54353428.06085    4.71%     5606    300    538     62511     8.8s
+ T     586      20       274  95.07%   -56562409.97883 -54422236.85128    3.93%     7690    338    814     81031    11.4s
+ T     611      18       286  95.08%   -56562409.97883 -54558535.01423    3.67%     7702    338    843     82076    11.5s
+      1076      26       516  97.90%   -56257510.88484 -54558535.01423    3.11%     9747    272   1481    111915    16.5s
+      1378       0       681 100.00%   -54562246.42051 -54558535.01423    0.01%    10440    354   1889    141292    21.2s
+
+Solving report
+  Model             mod011__q2
+  Status            Optimal
+  Primal bound      -54558535.0142
+  Dual bound        -54562246.4205
+  Gap               0.0068% (tolerance: 0.01%)
+  P-D integral      2.71
+  Solution status   feasible
+                    -54558535.0142 (objective)
+  Timing            21.19
+                    0.15 (Presolve)
+                        MIP    time [calls] = 0.06 [1]
+                        subMIP time [calls] = 0.08 [5]
+                    21.04 (Solve)
+                        MIP    time [calls] = 19.65 [1]
+                        subMIP time [calls] = 1.39 [5]
+                    0.00 (Postsolve)
+                        MIP    time [calls] = 0.00 [1]
+                        subMIP time [calls] = 0.00 [5]
+  Max sub-MIP depth 8
+  Nodes             1378
+  Repair LPs        0
+  LP iterations     141292
+                    28382 (strong br.)
+                    4076 (separation)
+                    12204 (heuristics)
