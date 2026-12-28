@@ -11670,9 +11670,9 @@ pub(super) fn det1t_fj() -> bool {
     det1t('J') && rr2_det()
 }
 
-/// `ENOMOTO_MIP_DET1T` の `Q` (試作、既定で切。analysis/crosssolve_20261227): 1 スレッドで、LCG に渡す被約費用の行の取り分
+/// `ENOMOTO_MIP_DET1T` の `Q` (2026-12-28 に既定化、`=onilkWPFGRJ` で前の形。analysis/crosssolve_20261227): 1 スレッドで、LCG に渡す被約費用の行の取り分
 /// ([`Solver::rcrow_push`]) を、壁時計の秒でなく手間の秒で数える。壁時計だと、台の混みで渡す行の数が変わり道筋が分かれる (graph20-20-1rand)。
-/// ほかに 1 スレッドに残っていた壁時計の判断の 2 か所も手間にする: cMIR の δ の全体の上限 ([`super::cmirdelta`]) と、非有界の根の後の
+/// ほかに 1 スレッドに残っていた壁時計の判断の 3 か所も手間にする: サブ MIP の中の木の大近傍探索の予算 (`tk_n`、noswot の道筋が混みで変わる原因)、cMIR の δ の全体の上限 ([`super::cmirdelta`]) と、非有界の根の後の
 /// 実行可能性の問題の壁時計の番人 ([`Solver::resolve_unbounded_root`]。手間の上限だけを残す)
 pub(super) fn det1t_rcrow() -> bool {
     det1t('Q') && rr2_det()
@@ -52277,8 +52277,8 @@ pub(super) fn inf_all() -> bool {
 }
 
 /// `ENOMOTO_MIP_DET1T` の文字 (analysis/det1t_20261120): 1 スレッドで同じ種の結果を再現させるため、時間で決めている所を手間で決める。
-/// 既定 `onilkWPFG` (`F`・`G` は 2026-12-22 に既定化 (利用者の承認、analysis/det1tfg_20261222)、`P` は 2026-12-13 に既定化 (決定性の直し、HEAD5 経由)、`onil` は 2026-11-21 に既定化、`k` は 2026-12-08 に既定化 (親の依頼・利用者の承認)、`W` は 2026-12-09 に既定化 (利用者の承認))。
-/// `=onil` で `k` の前の形、`=onilk` で `W` の前の形、`=onilkWP` で `F`・`G` の前の形、`=0` で以前の形。
+/// 既定 `onilkWPFGRJQ` (`Q` は 2026-12-28 に既定化 (決定性の直し、利用者の承認、analysis/crosssolve_20261227)、`R`・`J` は 2026-12-25 に既定化、`F`・`G` は 2026-12-22 に既定化 (利用者の承認、analysis/det1tfg_20261222)、`P` は 2026-12-13 に既定化 (決定性の直し、HEAD5 経由)、`onil` は 2026-11-21 に既定化、`k` は 2026-12-08 に既定化 (親の依頼・利用者の承認)、`W` は 2026-12-09 に既定化 (利用者の承認))。
+/// `=onil` で `k` の前の形、`=onilk` で `W` の前の形、`=onilkWP` で `F`・`G` の前の形、`=onilkWPFGRJ` で `Q` の前の形、`=0` で以前の形。
 /// `w` は 2026-12-09 に既定に入れたが、既定の LINLEARN の門を止めてしまった (節の側の手間がほぼ 0 に数えられた) ので既定から外し、
 /// 区間ごとの重さを掛ける直しの後も 4T で約 3% 遅かった (線形の解析を絞りすぎる。重さが問題ごとにずれる。analysis/det1t_20261208 の 7 版目の追い調べ) ので、
 /// 1 スレッドのときだけ効かせる `W` を既定にした (`=onilkw` で全スレッド数に入る)。
@@ -52296,11 +52296,12 @@ pub(super) fn inf_all() -> bool {
 /// `G` (2026-12-22 に既定化): 木の中の再スタートのガード KR の木の秒・根の秒を 1 スレッドで手間の秒で数える ([`det1t_guard`])。
 /// `R` (analysis/rootlp_20261224 の 14 節で既定化): 根のヒューリスティクスの枠 (`ENOMOTO_MIP_ROOTCAP` の `h`) を 1 スレッドで手間の秒で数える ([`det1t_rootcap`])。
 /// `J` (2026-12-25、決定性の直し、HEAD5 の依頼): 根の FJ の時間の上限を 1 スレッドで手間の秒で数える ([`det1t_fj`])。
+/// `Q` (2026-12-28 に既定化): 1 スレッドに残っていた壁時計の判断 4 か所を手間で数える ([`det1t_rcrow`])。
 /// `w` (試作、既定から外した。analysis/det1t_20261208 の 6 版目): `ENOMOTO_MIP_LINLEARN` の門と溜めの判定の時間 (`us[0..3]`) を、壁時計のマイクロ秒でなく
 /// 手間の時計 ([`crate::ticks::work_clock`]) で数える ([`super::linlearn::LinClock`])。これがないと graph20-20-1rand が 1 スレッドで分かれた。
 /// 今の形では節の解析の手間がほぼ 0 に数えられ、LINLEARN の線形の解析がほぼ止まる (misc07 4T で 1514 → 1 回、H7if の知らせ)
 pub(super) fn det1t(c: char) -> bool {
-    env_def!("ENOMOTO_MIP_DET1T", "onilkWPFGRJ").is_some_and(|v| v.contains(c))
+    env_def!("ENOMOTO_MIP_DET1T", "onilkWPFGRJQ").is_some_and(|v| v.contains(c))
 }
 
 /// 試作 (`ENOMOTO_MIP_LCGBANK` の `H`・`K`・`3`、analysis/lcgbank1t_20261210。HEAD5 の依頼・利用者の案): ノード単位で、閉じたノードの重み 0.5^深さ を
