@@ -1,62 +1,3 @@
-From 93b30747f06603e9ed189718a3df6ab6cfedf483 Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
-Date: Mon, 28 Dec 2026 18:37:38 +0000
-Subject: [PATCH] =?UTF-8?q?=E7=89=88=200.3.9:=20big-M=20=E3=81=AE=E8=A1=8C?=
- =?UTF-8?q?=E3=81=8C=E3=81=82=E3=82=8B=20MIP=20=E3=81=A7=E3=80=81=E6=9C=80?=
- =?UTF-8?q?=E9=81=A9=E3=81=A7=E3=81=AA=E3=81=84=E5=80=A4=E3=82=92=E3=80=8C?=
- =?UTF-8?q?=E6=9C=80=E9=81=A9=E3=80=8D=E3=81=A8=E8=BF=94=E3=81=99=E8=AA=A4?=
- =?UTF-8?q?=E7=AD=94=E3=81=AE=E7=9B=B4=E3=81=97?=
-MIME-Version: 1.0
-Content-Type: text/plain; charset=UTF-8
-Content-Transfer-Encoding: 8bit
-
-0.3.8 に直しだけを入れた版。内容は docs/improvement_history.md の「版 0.3.9」の節。
-
-Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01HrNYnGpTqoTHWTdTvWJwbT
----
- Cargo.lock                             |   2 +-
- Cargo.toml                             |   2 +-
- docs/improvement_history.md            |  15 ++
- src/mip/cuts.rs                        |  21 +-
- src/mip/leaktest.rs                    | 131 ++++++++++++
- src/mip/mod.rs                         | 269 ++++++++++++++++++++++++-
- src/mip/origchk.rs                     |   9 +
- src/mip/prelcg.rs                      |  21 +-
- src/mip/separation.rs                  |  35 +++-
- src/mip/solver.rs                      | 142 +++++++++++--
- src/simplex/lpcheck.rs                 |  47 +++++
- tests/data/lp_bugs/bigm_mip_11518.txt  | 122 +++++++++++
- tests/data/lp_bugs/bigm_mip_25837.txt  | 173 ++++++++++++++++
- tests/data/lp_bugs/bigm_mip_27022.txt  |  69 +++++++
- tests/data/lp_bugs/bigm_mip_29720.txt  |  99 +++++++++
- tests/data/lp_bugs/bigm_mip_42688.txt  | 121 +++++++++++
- tests/data/lp_bugs/bigm_mip_43915.txt  |  75 +++++++
- tests/data/lp_bugs/bigm_mip_51234.txt  | 121 +++++++++++
- tests/data/lp_bugs/bigm_mip_51646.txt  |  67 ++++++
- tests/data/lp_bugs/bigm_mip_55096.txt  |  57 ++++++
- tests/data/lp_bugs/bigm_mip_6215.txt   |  89 ++++++++
- tests/data/lp_bugs/bigm_mip_6524.txt   | 115 +++++++++++
- tests/data/lp_bugs/bigm_mip_76486.txt  |  91 +++++++++
- tests/data/lp_bugs/bigm_mip_79987.txt  |  51 +++++
- tests/data/lp_bugs/bigm_mip_kumeu8.txt |  15 ++
- 25 files changed, 1923 insertions(+), 36 deletions(-)
- create mode 100644 src/mip/leaktest.rs
- create mode 100644 tests/data/lp_bugs/bigm_mip_11518.txt
- create mode 100644 tests/data/lp_bugs/bigm_mip_25837.txt
- create mode 100644 tests/data/lp_bugs/bigm_mip_27022.txt
- create mode 100644 tests/data/lp_bugs/bigm_mip_29720.txt
- create mode 100644 tests/data/lp_bugs/bigm_mip_42688.txt
- create mode 100644 tests/data/lp_bugs/bigm_mip_43915.txt
- create mode 100644 tests/data/lp_bugs/bigm_mip_51234.txt
- create mode 100644 tests/data/lp_bugs/bigm_mip_51646.txt
- create mode 100644 tests/data/lp_bugs/bigm_mip_55096.txt
- create mode 100644 tests/data/lp_bugs/bigm_mip_6215.txt
- create mode 100644 tests/data/lp_bugs/bigm_mip_6524.txt
- create mode 100644 tests/data/lp_bugs/bigm_mip_76486.txt
- create mode 100644 tests/data/lp_bugs/bigm_mip_79987.txt
- create mode 100644 tests/data/lp_bugs/bigm_mip_kumeu8.txt
-
 diff --git a/Cargo.lock b/Cargo.lock
 index 3989d01be9..9df1562bc3 100644
 --- a/Cargo.lock
@@ -83,10 +24,10 @@ index 1fdffbe5a8..2428535085 100644
  license = "MIT"
  authors = ["Kan Enomoto"]
 diff --git a/docs/improvement_history.md b/docs/improvement_history.md
-index bd986736a5..108e8b7364 100644
+index bd986736a5..2c1452a30e 100644
 --- a/docs/improvement_history.md
 +++ b/docs/improvement_history.md
-@@ -14445,3 +14445,18 @@ analysis/wrongans_20261224/README.md (直し 3・4、8be29760b)、analysis/inter
+@@ -14445,3 +14445,23 @@ analysis/wrongans_20261224/README.md (直し 3・4、8be29760b)、analysis/inter
    - 1 スレッドでも、台の混みで答えが変わりうる問題が残る (種 1505)。
    - 上限が 1e12 のような広い列の小さい項を、右辺を緩めずに落とす所が残り、正しい整数点を切るカットができうる。
    - noswot は 1 スレッドで 20.6 → 27.8 秒と遅くなった (P58 1 スレッド全体の (秒+10) の比は 1.0085、95% 0.996〜1.021。4 スレッドは 0.9945、95% 0.969〜1.021)。
@@ -104,7 +45,12 @@ index bd986736a5..108e8b7364 100644
 +- 直し 5: 受け取れなかった葉の解は、解き直して確かめてから葉を閉じる。`ENOMOTO_T_MIP_LEAF_RECHECK=0` で前の形。
 +- 直し 6: 部分問題 (サブ MIP) に、別の問題のプロービングの控えを使わない。`ENOMOTO_T_MIP_PRBLAST_SCOPE=0` で前の形。
 +- 直し 7: 使えるメモリの見積もりを直す。
-+- 残る点: 係数・上下限の幅が極端に広い小さな問題では、0.3.8 と同じ誤答が残る (上の記録に種の一覧)。noswot は 4 スレッドで 4.8 → 13.4 秒 (1 回ずつ)。
++- 直し 8: カットの右辺を足し合わせで作るとき、丸めの幅が残す係数の 1e-9 倍を越えれば右辺をその幅だけ緩める (前は 1e-7 倍を越えるときだけ)。`ENOMOTO_T_CUT_NOISE_FIN=0` で前の形。
++- 直し 9: LP の双対の下界で、境界が無限の列の被約費用を 0 とみなす幅に上限 1e-6 を付ける。前は双対の最大の 1e-9 倍だけで、big-M の行では 1 を越え、
++  下界が真の値を越えて最適解を含む子を刈ることがあった (`src/simplex/slope_intercept_dual.rs` の `lb_tiny`)。`ENOMOTO_T_LB_TINY_CAP=0` で前の形。
++- 直し 10: 整数列の係数の比 1/1e9 を整数 0 とみなして行を等式にし、最適解を切ることがあった (4 行 4 列の例で、正しい -1 に対し 1 を「最適」と返す。1・4 スレッドとも。
++  `src/mip/mod.rs` の `dual_row_equalities`)。`ENOMOTO_T_DUALEQ_INTROW=0` で前の形。整数だけの行の右辺が 1 ulp 小さいだけで、1 小さい整数に切り下げることもなくす (`ENOMOTO_T_NORMROW_ULP=0` で前の形)。
++- 残る点: 係数・上下限の幅が極端に広い小さな問題では、0.3.8 と同じ誤答が残る (上の記録に種の一覧)。1 スレッドで、答えを出せずに「結論なし」で終わる問題も 0.3.8 と同じく残る。
 diff --git a/src/mip/cuts.rs b/src/mip/cuts.rs
 index 7ee73506c7..3cc4aafc57 100644
 --- a/src/mip/cuts.rs
@@ -291,7 +237,7 @@ index 0000000000..14efa41261
 +    assert_eq!(run(2, 300, 0x5851f42d4c957f2d), 0);
 +}
 diff --git a/src/mip/mod.rs b/src/mip/mod.rs
-index 9dd045e193..c717ee9f19 100644
+index 9dd045e193..c994f8c03c 100644
 --- a/src/mip/mod.rs
 +++ b/src/mip/mod.rs
 @@ -8,6 +8,8 @@
@@ -465,7 +411,33 @@ index 9dd045e193..c717ee9f19 100644
      // `ENOMOTO_MIP_SUBB_SYM` (試作、既定では使わない): サブ MIP の求解の間は外側の対称性の表を退避し、サブ MIP が自分で検出した表を使う
      // (終わりに外側の表を戻す。[`subb::SymScope`])
      let _subb_sym = (params.submip && params.restarts == 0 && subb::sym_on()).then(subb::SymScope::enter);
-@@ -8317,6 +8467,15 @@ fn forceq_shifted(a: f64, int: bool, gap: f64, err: f64) -> bool {
+@@ -8181,6 +8331,9 @@ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
+     let m = rows.len();
+     let n = cols.len().min(cost.len());
+     let integral = |v: f64| (v - v.round()).abs() <= (1e-9 * v.abs().max(1.0)).min(1e-6);
++    // 整数列どうしの係数の比と右辺の比を、行の単位でのずれで確かめる (`ENOMOTO_T_DUALEQ_INTROW`、既定 1、0 で前の動き)。前は比 1/1e9 を整数 0 とみなし、
++    // 1e9 x0 + x3 <= 57e9 を等式にして最適解を切っていた (tests/data/lp_bugs/bigm_mip_dualeq4.txt: 真の -1 が 1)
++    let introw = tunable!("ENOMOTO_T_DUALEQ_INTROW", 1usize, usize) != 0;
+     // 等式にした行と、選んだ列が現れる行 (後で選ぶ行はこれらを含まない)
+     let mut used_row = vec![false; m];
+     let mut blocked_row = vec![false; m];
+@@ -8256,6 +8409,15 @@ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
+                 if is_int[j] && (!is_int[k] || !integral(b / a)) {
+                     int_ok = false;
+                 }
++                if introw && is_int[j] && b != 0.0 {
++                    let q = (b / a).round();
++                    if q == 0.0 || q.mul_add(-a, b).abs() * lo.abs().max(up.abs()).max(1.0) > 1e-9 {
++                        int_ok = false;
++                    }
++                }
++            }
++            if introw && is_int[j] && (rhs / a).round().mul_add(-a, rhs).abs() > 1e-9 {
++                continue;
+             }
+             if is_int[j] && (!int_ok || !integral(rhs / a)) {
+                 continue;
+@@ -8317,6 +8479,15 @@ fn forceq_shifted(a: f64, int: bool, gap: f64, err: f64) -> bool {
      e > 0.0 && e > if int { 1e-6 } else { 1e-9 } * a.abs() && tunable!("ENOMOTO_T_FORCEQ_SHIFT", 1usize, usize) != 0
  }
  
@@ -481,7 +453,7 @@ index 9dd045e193..c717ee9f19 100644
  /// 桁落ちした行の誤差
  fn forceq_row_err(r: &[(usize, f64)]) -> f64 {
      crate::presolve::rowerr::logic(r)
-@@ -8389,6 +8548,9 @@ fn tree2_forceq_rows(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64],
+@@ -8389,6 +8560,9 @@ fn tree2_forceq_rows(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64],
              continue;
          };
          let gap = if low_at_0 { (r0 - lo).abs().max((r1 - hi).abs()) } else { (r0 - hi).abs().max((r1 - lo).abs()) };
@@ -491,7 +463,7 @@ index 9dd045e193..c717ee9f19 100644
          let err = forceq_row_err(r);
          for &(j, a) in r {
              if j == yj || a == 0.0 || forceq_negligible(a, col_lo[j], col_up[j], tol) || forceq_shifted(a, false, gap, err) || !seen.insert((j, yj)) {
-@@ -8470,6 +8632,9 @@ fn forceq_int_rows(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], c
+@@ -8470,6 +8644,9 @@ fn forceq_int_rows(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], c
              }
          }
          let Some((yj, low_at_0, gap)) = pick else { continue };
@@ -501,7 +473,7 @@ index 9dd045e193..c717ee9f19 100644
          let err = forceq_row_err(r);
          for &(j, a) in r {
              if j == yj || a == 0.0 || forceq_negligible(a, col_lo[j], col_up[j], tol) || forceq_shifted(a, is_int[j], gap, err) || !seen.insert((j, yj)) {
-@@ -15613,6 +15778,8 @@ fn tighten_coefficients(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_
+@@ -15613,6 +15790,8 @@ fn tighten_coefficients(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_
              && (!bin_only || (up[j] - lo[j] - 1.0).abs() <= 1e-9)
      };
      let mut count = 0;
@@ -510,7 +482,7 @@ index 9dd045e193..c717ee9f19 100644
      for i in 0..rows.len() {
          let (l, u) = (row_lo[i], row_up[i]);
          // 片側の行だけ (等式・範囲制約は両側の条件が絡むので扱わない)
-@@ -15653,7 +15820,9 @@ fn tighten_coefficients(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_
+@@ -15653,7 +15832,9 @@ fn tighten_coefficients(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_
          // 誤った最適値を返した (analysis/equiv2_bug_20261022.md)
          let red_tol = if env_str!("ENOMOTO_MIP_COEF_TIGHTEN_TINY").is_some() { 0.0 } else { 1e-6 * (1.0 + b.abs()) };
          let mut changed = false;
@@ -521,7 +493,7 @@ index 9dd045e193..c717ee9f19 100644
              let j = e.0;
              if !unit(j) {
                  continue;
-@@ -15665,6 +15834,7 @@ fn tighten_coefficients(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_
+@@ -15665,6 +15846,7 @@ fn tighten_coefficients(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_
                      COEF_TIGHTEN_SKIPPED.with(|c| c.set(c.get() + 1));
                  }
                  if d > tol && d < a - red_tol {
@@ -529,7 +501,7 @@ index 9dd045e193..c717ee9f19 100644
                      e.1 = sg * (a - d);
                      // 右辺は d u_j 減る (0-1 型なら u_j = l_j + 1)。最大活動量も x_j の上限での寄与の分 d u_j 減る
                      b -= d * up[j];
-@@ -15678,6 +15848,7 @@ fn tighten_coefficients(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_
+@@ -15678,6 +15860,7 @@ fn tighten_coefficients(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_
                      COEF_TIGHTEN_SKIPPED.with(|c| c.set(c.get() + 1));
                  }
                  if d > tol && d < -a - red_tol {
@@ -537,7 +509,7 @@ index 9dd045e193..c717ee9f19 100644
                      e.1 = sg * (a + d);
                      // 最大活動量は x_j の下限での寄与 a l_j が (a + d) l_j になる
                      maxact += d * lo[j];
-@@ -15688,6 +15859,10 @@ fn tighten_coefficients(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_
+@@ -15688,6 +15871,10 @@ fn tighten_coefficients(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_
              }
          }
          if changed {
@@ -548,7 +520,7 @@ index 9dd045e193..c717ee9f19 100644
              if sg > 0.0 {
                  row_up[i] = b;
              } else {
-@@ -15698,6 +15873,51 @@ fn tighten_coefficients(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_
+@@ -15698,6 +15885,51 @@ fn tighten_coefficients(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_
      count
  }
  
@@ -600,10 +572,28 @@ index 9dd045e193..c717ee9f19 100644
  /// `ENOMOTO_MIP_FZ2_FIX` (2026-11-22 に既定化、`=0` で切る): 前処理の整数への丸めの余裕を許容誤差 (1e-6) に揃える
  /// (analysis/fuzz_tiny_worse_20261103.md、analysis/shelved_20261122)
  /// 既定 (未指定) と値 `1` は全部、文字の並びならその部分だけ: `n` 整数行の正規化 ([`normalize_integer_rows`])、`m` 併合した整数列の上限
-@@ -17072,6 +17292,36 @@ fn merge_parallel_rows(rows: &mut Vec<Vec<(usize, f64)>>, row_lo: &mut Vec<f64>,
+@@ -15732,6 +15964,8 @@ fn normalize_integer_rows(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], ro
+         // 違反 1e-9 は通し 2e-9 は切る不揃いになる。analysis/fuzz_tiny_worse_20261103.md)
+         let rt = if fz2_fix('n') { 1e-6 } else { 1e-9 };
+         let rt = rt + crate::presolve::rowerr::get(&rows[i]) / g;
++        // 右辺の丸め (1 ulp の減り) の分を足す: 右辺が 1e10 級だと 1 ulp が 1e-6 を越え、1 小さい整数に切り下がる (`ENOMOTO_T_NORMROW_ULP`、既定 4、0 で前の動き)
++        let rt = rt + tunable!("ENOMOTO_T_NORMROW_ULP", 4.0f64, f64) * f64::EPSILON * if u.is_finite() { u.abs() } else { l.abs() } / g;
+         let (nl, nu) = if u.is_finite() { (l, (u / g + rt).floor()) } else { ((l / g - rt).ceil(), u) };
+         if g > 1.0 || (u.is_finite() && nu != u) || (l.is_finite() && nl != l) {
+             for e in rows[i].iter_mut() {
+@@ -17072,6 +17306,45 @@ fn merge_parallel_rows(rows: &mut Vec<Vec<(usize, f64)>>, row_lo: &mut Vec<f64>,
  
  #[cfg(test)]
  mod tests {
++    /// 整数行の右辺が 1 ulp 小さいだけなら、1 小さい整数に切り下げない (1 ulp = 7.6e-6 は丸めの余裕 1e-6 より大きい)
++    #[test]
++    fn integer_row_rhs_survives_one_ulp() {
++        let mut rows = vec![vec![(0, 647840000.0), (1, -1.0)]];
++        let (mut lo, mut up) = (vec![f64::NEG_INFINITY], vec![64783999998.99999]);
++        super::normalize_integer_rows(&mut rows, &mut lo, &mut up, &[true, true]);
++        assert_eq!(up[0], 64783999999.0);
++    }
++
 +    /// 列・境界が同じで行だけ違うサブ MIP を同じスレッドで続けて解いても、前の問題のプロービングの結果が混ざらない ([`super::prelcg::PrbLastScope`])。
 +    /// 答えは 0-1 の全部の組と比べる
 +    #[test]
@@ -637,7 +627,7 @@ index 9dd045e193..c717ee9f19 100644
      /// [`super::half_pow`] (表引き) が `0.5f64.powi(n)` とビットで同じ (表の全部・表の外・負の n)
      #[test]
      fn half_pow_matches_powi() {
-@@ -17364,6 +17614,23 @@ mod tests {
+@@ -17364,6 +17637,23 @@ mod tests {
          assert_eq!(u2[0], 2.0);
      }
  
@@ -721,7 +711,7 @@ index cfc3b95fba..a9f84970eb 100644
  pub(crate) fn reset_probe_last() {
      PRB_LAST.with(|c| *c.borrow_mut() = None);
 diff --git a/src/mip/separation.rs b/src/mip/separation.rs
-index 26ab1982fb..73bab008aa 100644
+index 26ab1982fb..0f01c06bdf 100644
 --- a/src/mip/separation.rs
 +++ b/src/mip/separation.rs
 @@ -7740,7 +7740,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
@@ -778,7 +768,21 @@ index 26ab1982fb..73bab008aa 100644
                      ok = false;
                  }
                  for &j in &touched {
-@@ -13006,7 +13006,7 @@ pub(super) fn g0_adjacent(p: &super::problem::MipProblem, dom: &super::domain::D
+@@ -11815,7 +11815,12 @@ fn finish_cut_impl_ws(
+     // 論理変数を行に戻すと、右辺も係数 × 行の境界の足し合わせになる。1e13 級の行では打ち消した後に丸めが残るので、その幅だけ緩める
+     // (生のカットの側の右辺は [`super::cuts::sum_noise`] で緩めてある。analysis/widecoef_20261224 の 33 節)
+     if super::cuts::rhs_noise_on(2) && raw.coefs.iter().any(|t| t.0 >= n) {
+-        rhs0 += super::cuts::sum_noise(xmag, || dense.iter().fold(0.0f64, |m, t| m.max(t.1.abs())));
++        let amax = dense.iter().fold(0.0f64, |m, t| m.max(t.1.abs()));
++        // 丸めの幅が残す係数の `ENOMOTO_T_CUT_NOISE_FIN` (既定 1e-9、0 で前の 1e-7) 倍を越えるなら緩める。1e7 どうしを引いた右辺に残る 1.9e-9 を見込まないと、
++        // LP の下界が大きく跳ねて最適解を失うことがある (fuzz_switch の種 64476・85703。analysis/widecoef_20261224 の 74 節)
++        let e = 4.0 * f64::EPSILON * xmag;
++        let r = tunable!("ENOMOTO_T_CUT_NOISE_FIN", 1e-9, f64);
++        rhs0 += if r > 0.0 && e.is_finite() && e > r * amax { e } else { super::cuts::sum_noise(xmag, || amax) };
+     }
+     let mut rhs = rhs0;
+     let cmax = dense.iter().fold(0.0f64, |m, &(_, v)| m.max(v.abs()));
+@@ -13006,7 +13011,7 @@ pub(super) fn g0_adjacent(p: &super::problem::MipProblem, dom: &super::domain::D
  
  /// 集約した行 (`Σ a_k x_k = 0`) に残す項。小さい項 ([`base_term_keep`] が偽) は、落としてもカットに効かないとき ([`keep_tiny_terms`]) だけ落とす。
  /// 行の余裕 (k >= n) は 0 でなければ残す
@@ -787,7 +791,7 @@ index 26ab1982fb..73bab008aa 100644
      let thr = 1e-9 * base_amax(touched, agg, vars).max(1.0);
      let mut base = Vec::with_capacity(touched.len());
      let mut tiny = Vec::new();
-@@ -13019,15 +13019,24 @@ fn base_terms(touched: &[usize], agg: &[f64], n: usize, vars: &super::cuts::CutV
+@@ -13019,15 +13024,24 @@ fn base_terms(touched: &[usize], agg: &[f64], n: usize, vars: &super::cuts::CutV
          }
      }
      if super::cuts::small_term_relax(1) {
@@ -814,7 +818,7 @@ index 26ab1982fb..73bab008aa 100644
      }
  }
  
-@@ -13036,11 +13045,15 @@ fn keep_tiny_terms(base: &mut Vec<(usize, f64)>, tiny: &mut Vec<(usize, f64)>, n
+@@ -13036,11 +13050,15 @@ fn keep_tiny_terms(base: &mut Vec<(usize, f64)>, tiny: &mut Vec<(usize, f64)>, n
  /// カットのずれは落とす項の値の和 / δ で、δ は残す係数から選ぶ (1e-6 より大きいもの) ので、値の和が残す係数の最小の 1e-9 倍以下なら効かない。
  /// 打ち消しの丸めの誤差 (打ち消す前の大きさの [`super::cuts::NOISE_REL`] 倍以下) の項は係数 0 とみなして落とす。打ち消す前の大きさは、
  /// 効きうる項があるときだけ `mags` で計る
@@ -833,7 +837,7 @@ index 26ab1982fb..73bab008aa 100644
          return;
      }
 diff --git a/src/mip/solver.rs b/src/mip/solver.rs
-index 1062a8728b..f3e9b5e0fa 100644
+index 1062a8728b..31483616ae 100644
 --- a/src/mip/solver.rs
 +++ b/src/mip/solver.rs
 @@ -4598,8 +4598,10 @@ fn cgroup_avail() -> Option<f64> {
@@ -998,6 +1002,15 @@ index 1062a8728b..f3e9b5e0fa 100644
  fn farkas_ratio<L: MipLp>(lp: &L, n: usize, fixed_exact: bool) -> f64 {
      let Some(y) = lp.farkas_ray() else { return f64::NAN };
      let m = lp.num_rows().min(y.len());
+@@ -5578,7 +5652,7 @@ fn farkas_ratio<L: MipLp>(lp: &L, n: usize, fixed_exact: bool) -> f64 {
+         rlo += a;
+         rhi += b;
+     }
+-    let tiny = 1e-9 * (1.0 + ymax);
++    let tiny = crate::simplex::slope_intercept_dual::lb_tiny(ymax);
+     let (mut zlo, mut zhi, mut zsum) = (0.0f64, 0.0f64, 0.0f64);
+     for (j, &zj) in z.iter().enumerate() {
+         if zj.abs() <= tiny {
 @@ -10777,6 +10851,38 @@ impl<'a, L: MipLp> Solver<'a, L> {
          st == LpStatus::Infeasible && lpinf_check_on() && self.lp_infeasible_marginal()
      }
@@ -1057,10 +1070,10 @@ index 1062a8728b..f3e9b5e0fa 100644
                          let (fx, ox, oxr) = (self.p.is_feasible(&x, FEASTOL), self.p.objective(&x), self.p.objective(&xr));
                          let viol: Vec<(usize, f64, f64, f64)> = (0..self.p.m)
 diff --git a/src/simplex/lpcheck.rs b/src/simplex/lpcheck.rs
-index f02cb49b8f..9ba1225b75 100644
+index f02cb49b8f..14225f0197 100644
 --- a/src/simplex/lpcheck.rs
 +++ b/src/simplex/lpcheck.rs
-@@ -490,6 +490,53 @@ mod tests {
+@@ -490,6 +490,70 @@ mod tests {
          }
      }
  
@@ -1111,9 +1124,90 @@ index f02cb49b8f..9ba1225b75 100644
 +        }
 +    }
 +
++    /// 64476・85703 は、1e7 どうしを引いたカットの右辺の丸め (1.9e-9) を見込まず (`ENOMOTO_T_CUT_NOISE_FIN`)、92489 は、双対が 1e9 を越える LP の下界で
++    /// 本物の被約費用を 0 とみなし (`slope_intercept_dual::lb_tiny`)、最適解を失っていた (analysis/widecoef_20261224 の 74 節)
++    #[test]
++    fn big_m_switching_systems_keep_valid_bounds() {
++        for threads in [1, 4] {
++            check_mips_t(&[("bigm_mip_64476", 56.238242055543694), ("bigm_mip_85703", -6910.836021923362), ("bigm_mip_92489", -242962.82762589896)], threads);
++        }
++    }
++
++    /// 整数列の係数の比 1/1e9 を整数 0 とみなして行を等式にし、最適解を切っていた (`mip::dual_row_equalities` の `ENOMOTO_T_DUALEQ_INTROW`)
++    #[test]
++    fn tiny_integer_coefficient_ratios_are_not_zero() {
++        for threads in [1, 4] {
++            check_mips_t(&[("bigm_mip_dualeq4", -1.0)], threads);
++        }
++    }
++
      /// 前処理で生じる目的の定数を測る点で、代入の値が境界へ丸められて定数が 6.64 ずれ、最適解を目的の上限で切っていた (`PostsolveStep::apply_affine`)
      #[test]
      fn objective_constant_is_measured_without_clamping() {
+diff --git a/src/simplex/mip_lp.rs b/src/simplex/mip_lp.rs
+index 4969454578..a31ff59747 100644
+--- a/src/simplex/mip_lp.rs
++++ b/src/simplex/mip_lp.rs
+@@ -2716,7 +2716,7 @@ impl TwoStageLp {
+     fn std_lower_bound(&self, y: &[f64]) -> f64 {
+         let std = &self.std;
+         let ymax = y.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+-        let tiny = 1e-9 * (1.0 + ymax);
++        let tiny = sid::lb_tiny(ymax);
+         let mut lb: f64 = std.b.iter().zip(y).map(|(b, y)| b * y).sum();
+         for j in 0..std.n_total {
+             let mut d = std.c[j];
+@@ -2751,7 +2751,7 @@ impl TwoStageLp {
+         }
+         let eps = f64::EPSILON;
+         let ymax = y.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+-        let tiny = 1e-9 * (1.0 + ymax);
++        let tiny = sid::lb_tiny(ymax);
+         let mut lb = 0.0f64;
+         let mut mag = 0.0f64;
+         let mut terms = 0usize;
+@@ -2802,7 +2802,7 @@ impl TwoStageLp {
+         if !(ymax > 0.0) || !ymax.is_finite() {
+             return false;
+         }
+-        let tiny = 1e-9 * (1.0 + ymax);
++        let tiny = sid::lb_tiny(ymax);
+         let yb: f64 = std.b.iter().zip(y).map(|(b, y)| b * y).sum();
+         let (mut zlo, mut zhi, mut mag) = (0.0f64, 0.0f64, yb.abs());
+         let (mut lo_inf, mut hi_inf) = (false, false);
+diff --git a/src/simplex/slope_intercept_dual.rs b/src/simplex/slope_intercept_dual.rs
+index 62a2c62ce2..0d15853f1a 100644
+--- a/src/simplex/slope_intercept_dual.rs
++++ b/src/simplex/slope_intercept_dual.rs
+@@ -2792,6 +2792,19 @@ impl Drop for LuClockLog {
+     }
+ }
+ 
++/// 双対の下界で、境界が無限の向きの被約費用を 0 とみなす大きさ。双対の最大 `ymax` の 1e-9 倍だが、`ENOMOTO_T_LB_TINY_CAP` (既定 1e-6、0 で上限なし) までにする
++/// (丸めの大きさ 1e-14 (1 + ymax) は下回らない)。big-M の行の双対は 1e9 を越え、上限がないと 1 を越える本物の被約費用まで捨てて、下界が真の値より大きくなる
++/// (fuzz_switch の種 92489: 最適解を含む強分枝の子を「打ち切りに達した」と刈っていた。analysis/widecoef_20261224 の 74 節)
++pub(crate) fn lb_tiny(ymax: f64) -> f64 {
++    let t = 1e-9 * (1.0 + ymax);
++    let cap = tunable!("ENOMOTO_T_LB_TINY_CAP", 1e-6, f64);
++    if cap > 0.0 {
++        t.min(cap.max(1e-14 * (1.0 + ymax)))
++    } else {
++        t
++    }
++}
++
+ /// 今の基底の双対 `y = B^{-T} c_B` (真の費用) から、元の問題の最適値の下界
+ /// `L(y) = b·y + Σ_j min_{l_j <= x_j <= u_j} (c - A^T y)_j x_j` を計算する。どの `y` でも正しい下界で、
+ /// 無限の境界の向きに有意な被約費用がある列があれば `-inf` (使えない)。
+@@ -2826,7 +2839,7 @@ fn lower_bound_from_basis(std: &StdForm, basis: &[usize], lu: &sparse_lu::FtLu)
+     // 打ち切りで止めたときに双対証明に使えるよう、この双対を残す
+     BOUND_DUALS.with(|b| b.borrow_mut().clone_from(&y));
+     let ymax = y.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+-    let tiny = 1e-9 * (1.0 + ymax);
++    let tiny = lb_tiny(ymax);
+     let mut lb: f64 = std.b.iter().zip(&y).map(|(b, y)| b * y).sum();
+     // 診断 `ENOMOTO_MIP_NODECUT_STAT` ([`ExtLive`] を付けた求解): 下界が -inf になる列 (境界が無限で被約費用の符号が逆) を
+     // 飛ばした値 (正しい下界ではない) を [`LB_RELAXED`] に残す (その列がなければ途中で止まっていた反復の見積もり用)
 diff --git a/tests/data/lp_bugs/bigm_mip_11518.txt b/tests/data/lp_bugs/bigm_mip_11518.txt
 new file mode 100644
 index 0000000000..b3d8b45cda
@@ -2167,6 +2261,134 @@ index 0000000000..dfa1cbed62
 +-1000000.0 inf 5 10 -0.094 11 0.597 13 1.0 19 0.6454 30 -1000000.0
 +-inf 1000001.9967 5 10 0.17 11 -0.607 13 1.0 19 0.6454 31 1000000.0
 +-999998.0033 inf 5 10 0.17 11 -0.607 13 1.0 19 0.6454 31 -1000000.0
+diff --git a/tests/data/lp_bugs/bigm_mip_64476.txt b/tests/data/lp_bugs/bigm_mip_64476.txt
+new file mode 100644
+index 0000000000..0a1e99352f
+--- /dev/null
++++ b/tests/data/lp_bugs/bigm_mip_64476.txt
+@@ -0,0 +1,122 @@
++38 83
++-inf inf -0.0004
++-inf inf 0.0
++-inf inf 0.0108
++-inf inf 0.1591
++-inf inf -28.6461
++-inf inf 0.0
++-inf inf -0.0044
++-inf inf -0.1997
++0.0 1.0 0.904
++0.0 1.0 0.93
++0.0 1.0 0.262
++0.0 1.0 0.0 i
++0.0 1.0 0.0 i
++0.0 1.0 0.0 i
++0.0 1.0 0.0 i
++0.0 1.0 0.0 i
++0.0 1.0 0.0 i
++0.0 1.0 0.0 i
++0.0 1.0 0.681 i
++0.0 1.0 0.0 i
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-2.324 -2.324 1 0 1.0
++-2.936 -2.936 1 1 1.0
++1.0 1.0 3 11 1.0 12 1.0 13 1.0
++0.0 0.0 4 2 1.0 20 -1.0 22 -1.0 24 -1.0
++-inf 0.0 2 11 -10000000.0 20 1.0
++0.0 inf 2 11 10000000.0 20 1.0
++-inf 10000000.0 4 0 -1.141 1 0.378 11 10000000.0 20 1.0
++-10000000.0 inf 4 0 -1.141 1 0.378 11 -10000000.0 20 1.0
++-inf 0.0 2 12 -10000000.0 22 1.0
++0.0 inf 2 12 10000000.0 22 1.0
++-inf 10000000.0 4 0 -1.135 1 0.352 12 10000000.0 22 1.0
++-10000000.0 inf 4 0 -1.135 1 0.352 12 -10000000.0 22 1.0
++-inf 0.0 2 13 -10000000.0 24 1.0
++0.0 inf 2 13 10000000.0 24 1.0
++-inf 9999115.9691 4 0 -0.49 1 0.08 13 10000000.0 24 1.0
++-10000884.0309 inf 4 0 -0.49 1 0.08 13 -10000000.0 24 1.0
++0.0 0.0 4 3 1.0 21 -1.0 23 -1.0 25 -1.0
++-inf 0.0 2 11 -10000000.0 21 1.0
++0.0 inf 2 11 10000000.0 21 1.0
++-inf 10000000.0 3 0 0.703 11 10000000.0 21 1.0
++-10000000.0 inf 3 0 0.703 11 -10000000.0 21 1.0
++-inf 0.0 2 12 -10000000.0 23 1.0
++0.0 inf 2 12 10000000.0 23 1.0
++-inf 9999999.6361 3 1 0.269 12 10000000.0 23 1.0
++-10000000.3639 inf 3 1 0.269 12 -10000000.0 23 1.0
++-inf 0.0 2 13 -10000000.0 25 1.0
++0.0 inf 2 13 10000000.0 25 1.0
++-inf 10000000.0065 4 0 -0.065 1 -0.263 13 10000000.0 25 1.0
++-9999999.9935 inf 4 0 -0.065 1 -0.263 13 -10000000.0 25 1.0
++1.0 1.0 3 14 1.0 15 1.0 16 1.0
++0.0 0.0 4 4 1.0 26 -1.0 28 -1.0 30 -1.0
++-inf 0.0 2 14 -10000000.0 26 1.0
++0.0 inf 2 14 10000000.0 26 1.0
++-inf 10000000.0 4 2 -1.141 3 0.378 14 10000000.0 26 1.0
++-10000000.0 inf 4 2 -1.141 3 0.378 14 -10000000.0 26 1.0
++-inf 0.0 2 15 -10000000.0 28 1.0
++0.0 inf 2 15 10000000.0 28 1.0
++-inf 10000000.0 4 2 -1.135 3 0.352 15 10000000.0 28 1.0
++-10000000.0 inf 4 2 -1.135 3 0.352 15 -10000000.0 28 1.0
++-inf 0.0 2 16 -10000000.0 30 1.0
++0.0 inf 2 16 10000000.0 30 1.0
++-inf 9999115.9691 4 2 -0.49 3 0.08 16 10000000.0 30 1.0
++-10000884.0309 inf 4 2 -0.49 3 0.08 16 -10000000.0 30 1.0
++0.0 0.0 4 5 1.0 27 -1.0 29 -1.0 31 -1.0
++-inf 0.0 2 14 -10000000.0 27 1.0
++0.0 inf 2 14 10000000.0 27 1.0
++-inf 10000000.0 3 2 0.703 14 10000000.0 27 1.0
++-10000000.0 inf 3 2 0.703 14 -10000000.0 27 1.0
++-inf 0.0 2 15 -10000000.0 29 1.0
++0.0 inf 2 15 10000000.0 29 1.0
++-inf 9999999.6361 3 3 0.269 15 10000000.0 29 1.0
++-10000000.3639 inf 3 3 0.269 15 -10000000.0 29 1.0
++-inf 0.0 2 16 -10000000.0 31 1.0
++0.0 inf 2 16 10000000.0 31 1.0
++-inf 10000000.0065 4 2 -0.065 3 -0.263 16 10000000.0 31 1.0
++-9999999.9935 inf 4 2 -0.065 3 -0.263 16 -10000000.0 31 1.0
++1.0 1.0 3 17 1.0 18 1.0 19 1.0
++0.0 0.0 4 6 1.0 32 -1.0 34 -1.0 36 -1.0
++-inf 0.0 2 17 -10000000.0 32 1.0
++0.0 inf 2 17 10000000.0 32 1.0
++-inf 10000000.0 4 4 -1.141 5 0.378 17 10000000.0 32 1.0
++-10000000.0 inf 4 4 -1.141 5 0.378 17 -10000000.0 32 1.0
++-inf 0.0 2 18 -10000000.0 34 1.0
++0.0 inf 2 18 10000000.0 34 1.0
++-inf 10000000.0 4 4 -1.135 5 0.352 18 10000000.0 34 1.0
++-10000000.0 inf 4 4 -1.135 5 0.352 18 -10000000.0 34 1.0
++-inf 0.0 2 19 -10000000.0 36 1.0
++0.0 inf 2 19 10000000.0 36 1.0
++-inf 9999115.9691 4 4 -0.49 5 0.08 19 10000000.0 36 1.0
++-10000884.0309 inf 4 4 -0.49 5 0.08 19 -10000000.0 36 1.0
++0.0 0.0 4 7 1.0 33 -1.0 35 -1.0 37 -1.0
++-inf 0.0 2 17 -10000000.0 33 1.0
++0.0 inf 2 17 10000000.0 33 1.0
++-inf 10000000.0 3 4 0.703 17 10000000.0 33 1.0
++-10000000.0 inf 3 4 0.703 17 -10000000.0 33 1.0
++-inf 0.0 2 18 -10000000.0 35 1.0
++0.0 inf 2 18 10000000.0 35 1.0
++-inf 9999999.6361 3 5 0.269 18 10000000.0 35 1.0
++-10000000.3639 inf 3 5 0.269 18 -10000000.0 35 1.0
++-inf 0.0 2 19 -10000000.0 37 1.0
++0.0 inf 2 19 10000000.0 37 1.0
++-inf 10000000.0065 4 4 -0.065 5 -0.263 19 10000000.0 37 1.0
++-9999999.9935 inf 4 4 -0.065 5 -0.263 19 -10000000.0 37 1.0
 diff --git a/tests/data/lp_bugs/bigm_mip_6524.txt b/tests/data/lp_bugs/bigm_mip_6524.txt
 new file mode 100644
 index 0000000000..d944709b91
@@ -2442,6 +2664,315 @@ index 0000000000..551d7ac643
 +0.0 inf 2 12 10000000.0 18 1.0
 +-inf 10000000.6343 3 2 0.728 12 10000000.0 18 1.0
 +-9999999.3657 inf 3 2 0.728 12 -10000000.0 18 1.0
+diff --git a/tests/data/lp_bugs/bigm_mip_85703.txt b/tests/data/lp_bugs/bigm_mip_85703.txt
+new file mode 100644
+index 0000000000..194f4a4e08
+--- /dev/null
++++ b/tests/data/lp_bugs/bigm_mip_85703.txt
+@@ -0,0 +1,161 @@
++50 110
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf -0.0758
++-inf inf 0.0
++-inf inf -0.0199
++-inf inf -0.0076
++-inf inf 324.9894
++-inf inf 0.0009
++-inf inf 0.0077
++0.0 1.0 0.062
++0.0 1.0 -0.661
++0.0 1.0 -0.972
++0.0 1.0 0.709
++0.0 1.0 0.98 i
++0.0 1.0 0.055 i
++0.0 1.0 0.757 i
++0.0 1.0 0.001 i
++0.0 1.0 0.443 i
++0.0 1.0 0.0 i
++0.0 1.0 0.759 i
++0.0 1.0 0.73 i
++0.0 1.0 0.0 i
++0.0 1.0 0.325 i
++0.0 1.0 0.557 i
++0.0 1.0 0.0 i
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-0.642 -0.642 1 0 1.0
++-0.698 -0.698 1 1 1.0
++1.0 1.0 3 14 1.0 15 1.0 16 1.0
++0.0 0.0 5 2 1.0 10 0.0983 26 -1.0 28 -1.0 30 -1.0
++-inf 0.0 2 14 -10000000.0 26 1.0
++0.0 inf 2 14 10000000.0 26 1.0
++-inf 9999999.5665 4 0 -0.708 1 -0.094 14 10000000.0 26 1.0
++-10000000.4335 inf 4 0 -0.708 1 -0.094 14 -10000000.0 26 1.0
++-inf 0.0 2 15 -10000000.0 28 1.0
++0.0 inf 2 15 10000000.0 28 1.0
++-inf 10000000.2119 3 0 0.454 15 10000000.0 28 1.0
++-9999999.7881 inf 3 0 0.454 15 -10000000.0 28 1.0
++-inf 0.0 2 16 -10000000.0 30 1.0
++0.0 inf 2 16 10000000.0 30 1.0
++-inf 10000000.0 4 0 -1.024 1 -0.808 16 10000000.0 30 1.0
++-10000000.0 inf 4 0 -1.024 1 -0.808 16 -10000000.0 30 1.0
++0.0 0.0 4 3 1.0 27 -1.0 29 -1.0 31 -1.0
++-inf 0.0 2 14 -10000000.0 27 1.0
++0.0 inf 2 14 10000000.0 27 1.0
++-inf 10000000.0 3 0 0.404 14 10000000.0 27 1.0
++-10000000.0 inf 3 0 0.404 14 -10000000.0 27 1.0
++-inf 0.0 2 15 -10000000.0 29 1.0
++0.0 inf 2 15 10000000.0 29 1.0
++-inf 9999980.6385 4 0 -0.881 1 0.695 15 10000000.0 29 1.0
++-10000019.3615 inf 4 0 -0.881 1 0.695 15 -10000000.0 29 1.0
++-inf 0.0 2 16 -10000000.0 31 1.0
++0.0 inf 2 16 10000000.0 31 1.0
++-inf 9999999.6355 4 0 0.155 1 -1.016 16 10000000.0 31 1.0
++-10000000.3645 inf 4 0 0.155 1 -1.016 16 -10000000.0 31 1.0
++1.0 1.0 3 17 1.0 18 1.0 19 1.0
++0.0 0.0 5 4 1.0 11 0.0983 32 -1.0 34 -1.0 36 -1.0
++-inf 0.0 2 17 -10000000.0 32 1.0
++0.0 inf 2 17 10000000.0 32 1.0
++-inf 9999999.5665 4 2 -0.708 3 -0.094 17 10000000.0 32 1.0
++-10000000.4335 inf 4 2 -0.708 3 -0.094 17 -10000000.0 32 1.0
++-inf 0.0 2 18 -10000000.0 34 1.0
++0.0 inf 2 18 10000000.0 34 1.0
++-inf 10000000.2119 3 2 0.454 18 10000000.0 34 1.0
++-9999999.7881 inf 3 2 0.454 18 -10000000.0 34 1.0
++-inf 0.0 2 19 -10000000.0 36 1.0
++0.0 inf 2 19 10000000.0 36 1.0
++-inf 10000000.0 4 2 -1.024 3 -0.808 19 10000000.0 36 1.0
++-10000000.0 inf 4 2 -1.024 3 -0.808 19 -10000000.0 36 1.0
++0.0 0.0 4 5 1.0 33 -1.0 35 -1.0 37 -1.0
++-inf 0.0 2 17 -10000000.0 33 1.0
++0.0 inf 2 17 10000000.0 33 1.0
++-inf 10000000.0 3 2 0.404 17 10000000.0 33 1.0
++-10000000.0 inf 3 2 0.404 17 -10000000.0 33 1.0
++-inf 0.0 2 18 -10000000.0 35 1.0
++0.0 inf 2 18 10000000.0 35 1.0
++-inf 9999980.6385 4 2 -0.881 3 0.695 18 10000000.0 35 1.0
++-10000019.3615 inf 4 2 -0.881 3 0.695 18 -10000000.0 35 1.0
++-inf 0.0 2 19 -10000000.0 37 1.0
++0.0 inf 2 19 10000000.0 37 1.0
++-inf 9999999.6355 4 2 0.155 3 -1.016 19 10000000.0 37 1.0
++-10000000.3645 inf 4 2 0.155 3 -1.016 19 -10000000.0 37 1.0
++1.0 1.0 3 20 1.0 21 1.0 22 1.0
++0.0 0.0 5 6 1.0 12 0.0983 38 -1.0 40 -1.0 42 -1.0
++-inf 0.0 2 20 -10000000.0 38 1.0
++0.0 inf 2 20 10000000.0 38 1.0
++-inf 9999999.5665 4 4 -0.708 5 -0.094 20 10000000.0 38 1.0
++-10000000.4335 inf 4 4 -0.708 5 -0.094 20 -10000000.0 38 1.0
++-inf 0.0 2 21 -10000000.0 40 1.0
++0.0 inf 2 21 10000000.0 40 1.0
++-inf 10000000.2119 3 4 0.454 21 10000000.0 40 1.0
++-9999999.7881 inf 3 4 0.454 21 -10000000.0 40 1.0
++-inf 0.0 2 22 -10000000.0 42 1.0
++0.0 inf 2 22 10000000.0 42 1.0
++-inf 10000000.0 4 4 -1.024 5 -0.808 22 10000000.0 42 1.0
++-10000000.0 inf 4 4 -1.024 5 -0.808 22 -10000000.0 42 1.0
++0.0 0.0 4 7 1.0 39 -1.0 41 -1.0 43 -1.0
++-inf 0.0 2 20 -10000000.0 39 1.0
++0.0 inf 2 20 10000000.0 39 1.0
++-inf 10000000.0 3 4 0.404 20 10000000.0 39 1.0
++-10000000.0 inf 3 4 0.404 20 -10000000.0 39 1.0
++-inf 0.0 2 21 -10000000.0 41 1.0
++0.0 inf 2 21 10000000.0 41 1.0
++-inf 9999980.6385 4 4 -0.881 5 0.695 21 10000000.0 41 1.0
++-10000019.3615 inf 4 4 -0.881 5 0.695 21 -10000000.0 41 1.0
++-inf 0.0 2 22 -10000000.0 43 1.0
++0.0 inf 2 22 10000000.0 43 1.0
++-inf 9999999.6355 4 4 0.155 5 -1.016 22 10000000.0 43 1.0
++-10000000.3645 inf 4 4 0.155 5 -1.016 22 -10000000.0 43 1.0
++1.0 1.0 3 23 1.0 24 1.0 25 1.0
++0.0 0.0 5 8 1.0 13 0.0983 44 -1.0 46 -1.0 48 -1.0
++-inf 0.0 2 23 -10000000.0 44 1.0
++0.0 inf 2 23 10000000.0 44 1.0
++-inf 9999999.5665 4 6 -0.708 7 -0.094 23 10000000.0 44 1.0
++-10000000.4335 inf 4 6 -0.708 7 -0.094 23 -10000000.0 44 1.0
++-inf 0.0 2 24 -10000000.0 46 1.0
++0.0 inf 2 24 10000000.0 46 1.0
++-inf 10000000.2119 3 6 0.454 24 10000000.0 46 1.0
++-9999999.7881 inf 3 6 0.454 24 -10000000.0 46 1.0
++-inf 0.0 2 25 -10000000.0 48 1.0
++0.0 inf 2 25 10000000.0 48 1.0
++-inf 10000000.0 4 6 -1.024 7 -0.808 25 10000000.0 48 1.0
++-10000000.0 inf 4 6 -1.024 7 -0.808 25 -10000000.0 48 1.0
++0.0 0.0 4 9 1.0 45 -1.0 47 -1.0 49 -1.0
++-inf 0.0 2 23 -10000000.0 45 1.0
++0.0 inf 2 23 10000000.0 45 1.0
++-inf 10000000.0 3 6 0.404 23 10000000.0 45 1.0
++-10000000.0 inf 3 6 0.404 23 -10000000.0 45 1.0
++-inf 0.0 2 24 -10000000.0 47 1.0
++0.0 inf 2 24 10000000.0 47 1.0
++-inf 9999980.6385 4 6 -0.881 7 0.695 24 10000000.0 47 1.0
++-10000019.3615 inf 4 6 -0.881 7 0.695 24 -10000000.0 47 1.0
++-inf 0.0 2 25 -10000000.0 49 1.0
++0.0 inf 2 25 10000000.0 49 1.0
++-inf 9999999.6355 4 6 0.155 7 -1.016 25 10000000.0 49 1.0
++-10000000.3645 inf 4 6 0.155 7 -1.016 25 -10000000.0 49 1.0
+diff --git a/tests/data/lp_bugs/bigm_mip_92489.txt b/tests/data/lp_bugs/bigm_mip_92489.txt
+new file mode 100644
+index 0000000000..3f1d150d55
+--- /dev/null
++++ b/tests/data/lp_bugs/bigm_mip_92489.txt
+@@ -0,0 +1,121 @@
++50 70
++-inf inf -6.2749
++-inf inf 311.6085
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.1957
++-inf inf 0.6057
++-inf inf 0.0
++-inf inf -1.4792
++-inf 0.49 -32.3735
++-inf 3.37 330.6316
++0.0 1.0 0.628
++0.0 1.0 -0.069
++0.0 1.0 0.551
++0.0 1.0 -0.762
++0.0 1.0 0.052 i
++0.0 1.0 0.0 i
++0.0 1.0 0.087 i
++0.0 1.0 0.0 i
++0.0 1.0 0.049 i
++0.0 1.0 0.0 i
++0.0 1.0 0.275 i
++0.0 1.0 0.917 i
++0.0 1.0 0.0 i
++0.0 1.0 0.0 i
++0.0 1.0 0.0 i
++0.0 1.0 0.0 i
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.0
++1.235 1.235 1 0 1.0
++-1.837 -1.837 1 1 1.0
++1.0 1.0 3 14 1.0 15 1.0 16 1.0
++0.0 0.0 4 0 1.0 26 -1.0 28 -1.0 30 -1.0
++0.0 0.0 7 2 1.0 14 -0.0303 16 -0.0012 27 0.676 29 -0.441 30 0.559 31 -1.071
++-inf 0.0 2 14 -10000000.0 26 1.0
++0.0 inf 2 14 10000000.0 26 1.0
++-inf 0.0 2 15 -10000000.0 28 1.0
++0.0 inf 2 15 10000000.0 28 1.0
++-inf 0.0 2 16 -10000000.0 30 1.0
++0.0 inf 2 16 10000000.0 30 1.0
++0.0 0.0 4 1 1.0 27 -1.0 29 -1.0 31 -1.0
++0.0 0.0 8 3 1.0 14 493.4174 15 0.131 16 -479.6781 26 0.433 28 -1.012 29 0.257 31 -1.082
++-inf 0.0 2 14 -10000000.0 27 1.0
++0.0 inf 2 14 10000000.0 27 1.0
++-inf 0.0 2 15 -10000000.0 29 1.0
++0.0 inf 2 15 10000000.0 29 1.0
++-inf 0.0 2 16 -10000000.0 31 1.0
++0.0 inf 2 16 10000000.0 31 1.0
++1.0 1.0 3 17 1.0 18 1.0 19 1.0
++0.0 0.0 4 2 1.0 32 -1.0 34 -1.0 36 -1.0
++0.0 0.0 7 4 1.0 17 -0.0303 19 -0.0012 33 0.676 35 -0.441 36 0.559 37 -1.071
++-inf 0.0 2 17 -10000000.0 32 1.0
++0.0 inf 2 17 10000000.0 32 1.0
++-inf 0.0 2 18 -10000000.0 34 1.0
++0.0 inf 2 18 10000000.0 34 1.0
++-inf 0.0 2 19 -10000000.0 36 1.0
++0.0 inf 2 19 10000000.0 36 1.0
++0.0 0.0 4 3 1.0 33 -1.0 35 -1.0 37 -1.0
++0.0 0.0 8 5 1.0 17 493.4174 18 0.131 19 -479.6781 32 0.433 34 -1.012 35 0.257 37 -1.082
++-inf 0.0 2 17 -10000000.0 33 1.0
++0.0 inf 2 17 10000000.0 33 1.0
++-inf 0.0 2 18 -10000000.0 35 1.0
++0.0 inf 2 18 10000000.0 35 1.0
++-inf 0.0 2 19 -10000000.0 37 1.0
++0.0 inf 2 19 10000000.0 37 1.0
++1.0 1.0 3 20 1.0 21 1.0 22 1.0
++0.0 0.0 4 4 1.0 38 -1.0 40 -1.0 42 -1.0
++0.0 0.0 7 6 1.0 20 -0.0303 22 -0.0012 39 0.676 41 -0.441 42 0.559 43 -1.071
++-inf 0.0 2 20 -10000000.0 38 1.0
++0.0 inf 2 20 10000000.0 38 1.0
++-inf 0.0 2 21 -10000000.0 40 1.0
++0.0 inf 2 21 10000000.0 40 1.0
++-inf 0.0 2 22 -10000000.0 42 1.0
++0.0 inf 2 22 10000000.0 42 1.0
++0.0 0.0 4 5 1.0 39 -1.0 41 -1.0 43 -1.0
++0.0 0.0 8 7 1.0 20 493.4174 21 0.131 22 -479.6781 38 0.433 40 -1.012 41 0.257 43 -1.082
++-inf 0.0 2 20 -10000000.0 39 1.0
++0.0 inf 2 20 10000000.0 39 1.0
++-inf 0.0 2 21 -10000000.0 41 1.0
++0.0 inf 2 21 10000000.0 41 1.0
++-inf 0.0 2 22 -10000000.0 43 1.0
++0.0 inf 2 22 10000000.0 43 1.0
++1.0 1.0 3 23 1.0 24 1.0 25 1.0
++0.0 0.0 4 6 1.0 44 -1.0 46 -1.0 48 -1.0
++0.0 0.0 7 8 1.0 23 -0.0303 25 -0.0012 45 0.676 47 -0.441 48 0.559 49 -1.071
++-inf 0.0 2 23 -10000000.0 44 1.0
++0.0 inf 2 23 10000000.0 44 1.0
++-inf 0.0 2 24 -10000000.0 46 1.0
++0.0 inf 2 24 10000000.0 46 1.0
++-inf 0.0 2 25 -10000000.0 48 1.0
++0.0 inf 2 25 10000000.0 48 1.0
++0.0 0.0 4 7 1.0 45 -1.0 47 -1.0 49 -1.0
++0.0 0.0 8 9 1.0 23 493.4174 24 0.131 25 -479.6781 44 0.433 46 -1.012 47 0.257 49 -1.082
++-inf 0.0 2 23 -10000000.0 45 1.0
++0.0 inf 2 23 10000000.0 45 1.0
++-inf 0.0 2 24 -10000000.0 47 1.0
++0.0 inf 2 24 10000000.0 47 1.0
++-inf 0.0 2 25 -10000000.0 49 1.0
++0.0 inf 2 25 10000000.0 49 1.0
+diff --git a/tests/data/lp_bugs/bigm_mip_dualeq4.txt b/tests/data/lp_bugs/bigm_mip_dualeq4.txt
+new file mode 100644
+index 0000000000..0385b935b2
+--- /dev/null
++++ b/tests/data/lp_bugs/bigm_mip_dualeq4.txt
+@@ -0,0 +1,9 @@
++4 4
++0.0 57.0 0.0 i
++0.0 57.0 0.0 i
++0.0 1.0 1.0 i
++0.0 1.0 -1.0 i
++57.0 57.0 2 0 1.0 1 1.0
++1.0 inf 2 2 1.0 3 1.0
++-inf 0.0 2 1 1.0 3 -57.0
++-inf 57000000000.0 2 0 1000000000.0 3 1.0
 diff --git a/tests/data/lp_bugs/bigm_mip_kumeu8.txt b/tests/data/lp_bugs/bigm_mip_kumeu8.txt
 new file mode 100644
 index 0000000000..697f553035
@@ -2463,6 +2994,3 @@ index 0000000000..697f553035
 +-inf 0 2 3 1 5 -1500
 +-2 inf 2 2 -1.1 5 -1
 +1 inf 2 2 1 5 1
--- 
-2.43.0
-
