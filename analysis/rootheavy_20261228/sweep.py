@@ -17,7 +17,7 @@ h = highspy.Highs(); h.setOptionValue("output_flag", False); h.readModel(sys.arg
 '''
 env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_") or SUF}; env.update(OPENBLAS_NUM_THREADS="1", PYTHONPATH=str(R / "python"), ENOMOTO_DEBUG_IPM="1", ENOMOTO_DEBUG_CROSSOVER="1")
 KEEP = re.compile(r"^(IpmKkt|AugKkt|NormalKkt|IPM kkt|IPM factor too|IPM factor brea|CROSSOVER (push trial|ipm|m=|basis|leftover|megiddo|dual_push|vertex obj))")
-END = re.compile(r"giving up the crossover|not retrying|CROSSOVER megiddo pivots"); FULL = os.environ.get("FULL") == "1"
+END = re.compile(r"giving up the crossover|push trial: \d+ superbasics|not retrying|CROSSOVER megiddo pivots"); FULL = os.environ.get("FULL") == "1"
 def one(p):
     f = W / f"{p}.mps"; t0 = time.time()
     if kind == "miplib": subprocess.run([sys.executable, "-c", REL, str(R / f".miplib_cache/{p}.mps"), str(f)], timeout=900)
