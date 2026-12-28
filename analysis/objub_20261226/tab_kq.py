@@ -5,7 +5,7 @@ F,H,*A=sys.argv[1:]; T=300.; R={}
 for l in open(F):
     r=json.loads(l); a=r['tag'].split('_')[0][len(H):]; R[r['problem'],r['seed']-(10 if a=='defb' else 0),a]=r
 g=lambda r,k:r['result'].get(k); ok=lambda r:g(r,'status') in('optimal','infeasible'); tm=lambda r:min(g(r,'time'),T) if ok(r) else T
-print('本数',len(R),'版',{r['src'] for r in R.values()}); q={5:2.571,4:2.776,3:3.182,2:4.303,1:12.71}
+print('本数',len(R),'版',{r['src'] for r in R.values()}); q={9:2.262,5:2.571,4:2.776,3:3.182,2:4.303,1:12.71}
 for p in sorted({k[0] for k in R}):
     S=sorted({k[1] for k in R if k[0]==p and all((p,k[1],a) in R for a in A)}); print('\n##',p,'種',S)
     oo=[g(R[p,s,a],'objective') for s in S for a in A if g(R[p,s,a],'status')=='optimal']
