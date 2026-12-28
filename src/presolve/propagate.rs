@@ -335,6 +335,14 @@ fn int_inward(mask: Option<&Vec<bool>>, k: usize, c: f64, upper: bool, b: f64, a
     }
     let out = if upper { c.ceil() } else { c.floor() };
     let d = (out - c).abs();
+    // 内側の整数がすぐ隣 (1e-6 以内) なら、整数列なのでその整数にする。端数のまま残すと、強制行がその端数 (-9e-10) に固定し、係数 1e5 の行を
+    // 9e-5 破って実行不能と結論していた (scripts/mip_fuzz_wideint.py の種 1542)。丸めほどの差 (相対 1e-12) は動かさない
+    // (`ENOMOTO_T_PRESOLVE_INT_SNAP=0` で従来)
+    let near = c.round();
+    let e = if upper { c - near } else { near - c };
+    if e > 1e-12 * (1.0 + c.abs()) && e <= 1e-6 && tunable!("ENOMOTO_T_PRESOLVE_INT_SNAP", 1usize, usize) != 0 {
+        return near;
+    }
     // 外側の整数まで 1e-6 を越えるなら、後の丸めが内側にする
     if d == 0.0 || d > 1e-6 || d * ak.abs() <= 1e-6 || tunable!("ENOMOTO_T_PRESOLVE_INT_INWARD", 1usize, usize) == 0 {
         return c;
