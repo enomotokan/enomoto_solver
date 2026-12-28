@@ -88,6 +88,11 @@ fn combine(p: &Row, ps: f64, m: &Row, ms: f64, mark: &mut [usize]) -> Row {
 
 /// 費用 0 の連続列を Fourier-Motzkin 消去で消す。`real_rows`/`real_rhs` (`G` の多変数行、`<=`) を書き換え、消した列の
 /// 後処理の記録を消した順に返す。消した列の上下限は呼び出し側で `[0, 0]` に固定すること。
+/// 試作の `h` ([`eliminate`] の消すかどうか): `ENOMOTO_MIP_FMELIM` の値 (`all` 以外) に `h` があるか
+fn rows_up_ok() -> bool {
+    env_str!("ENOMOTO_MIP_FMELIM").is_some_and(|v| v != "all" && v.contains('h'))
+}
+
 pub fn eliminate(
     n: usize,
     in_equality: &[bool],
@@ -206,8 +211,10 @@ pub fn eliminate(
         if infeasible {
             continue;
         }
-        // 非零も行も増やさず、どちらかを減らすときだけ消す
-        let reduces = nnz_new <= nnz_old && new_rows.len() <= n_old_rows && (nnz_new < nnz_old || new_rows.len() < n_old_rows);
+        // 非零も行も増やさず、どちらかを減らすときだけ消す。試作 (`ENOMOTO_MIP_FMELIM` の値に `h`、analysis/renswhy_20261228 の 9 節):
+        // 非零が増えなければ、行が `ENOMOTO_T_MIP_FMELIM_ROWS_UP` (既定 2) 本まで増えても消す (HiGHS の `isReduction` の非零の減りに近い形)
+        let rows_up = if rows_up_ok() { tunable!("ENOMOTO_T_MIP_FMELIM_ROWS_UP", 2usize, usize) } else { 0 };
+        let reduces = nnz_new <= nnz_old && new_rows.len() <= n_old_rows + rows_up && (nnz_new < nnz_old || new_rows.len() < n_old_rows);
         if !reduces {
             continue;
         }
