@@ -16,8 +16,8 @@ import sys, highspy
 h = highspy.Highs(); h.setOptionValue("output_flag", False); h.readModel(sys.argv[1]); a = h.getLp(); a.integrality_ = []; h.passModel(a); h.writeModel(sys.argv[2])
 '''
 env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_") or SUF}; env.update(OPENBLAS_NUM_THREADS="1", PYTHONPATH=str(R / "python"), ENOMOTO_DEBUG_IPM="1", ENOMOTO_DEBUG_CROSSOVER="1")
-KEEP = re.compile(r"^(IpmKkt|AugKkt|NormalKkt|IPM kkt|IPM factor too|IPM factor brea|CROSSOVER (ipm|m=|basis|leftover|megiddo|dual_push|vertex obj))")
-END = re.compile(r"giving up the crossover|not retrying|CROSSOVER megiddo pivots"); FULL = os.environ.get("FULL") == "1"
+KEEP = re.compile(r"^(IpmKkt|AugKkt|NormalKkt|IPM kkt|IPM factor too|IPM factor brea|CROSSOVER (push trial|ipm|m=|basis|leftover|megiddo|dual_push|vertex obj))")
+END = re.compile(r"giving up the crossover|push trial: \d+ superbasics|not retrying|CROSSOVER megiddo pivots"); FULL = os.environ.get("FULL") == "1"
 def one(p):
     f = W / f"{p}.mps"; t0 = time.time()
     if kind == "miplib": subprocess.run([sys.executable, "-c", REL, str(R / f".miplib_cache/{p}.mps"), str(f)], timeout=900)
@@ -25,6 +25,7 @@ def one(p):
         d = W.parent / "mittlp"; b = d / f"{p}.mps.bz2"
         if b.exists(): subprocess.run(["bash", "-c", f"bzcat '{b}' > '{f}'"])
         else: subprocess.run(["bash", "-c", f"bzcat '{d}/{p}.bz2' > '{f}.e' && '{d}/emps' '{f}.e' > '{f}'; rm -f '{f}.e'"])
+    if os.environ.get("PERM"): subprocess.run([sys.executable, "-I", str(R / "analysis/frac_20261226/permute_mps.py"), str(f), str(f) + ".p", os.environ["PERM"]], check=True); os.replace(str(f) + ".p", f)
     q = subprocess.Popen([sys.executable, "-c", C, str(f), str(TL)], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace"); L = []; r = {"p": p, "suf": SUF, "end": "終わり"}; t0 = None
     tm = threading.Timer(TL + 300, q.kill); tm.start()
     for l in q.stderr:

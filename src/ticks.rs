@@ -135,6 +135,11 @@ pub fn ipm_diag() -> f64 {
     IPM_DIAG.with(|e| e.get())
 }
 
+/// [`ipm_diag`] が `from` だったときからの内点法の手間 ([`ipm_add`] と同じ重み。試作 `ENOMOTO_XO_PUSH_TRIAL`)
+pub fn ipm_diag_weighted(from: f64) -> f64 {
+    weights()[HEUR] * (ipm_diag() - from)
+}
+
 /// このスレッドの手間の合計 ([`total`]) に内点法の手間 ([`ipm_add`]) も足したもの (試作 `ENOMOTO_MIP_G5SEQ_CONT` の交互の受け渡しの単位)
 pub fn total_with_ipm() -> f64 {
     total() + IPM_EXTRA.with(|e| e.get())
@@ -321,6 +326,12 @@ pub fn weights() -> &'static [f64; NK] {
         }
         w
     })
+}
+
+/// 伝播の数 (`PROP`) 1 つが LCG の探索役の間に数えられる手間 (既存の重み + 上乗せの数 6)
+/// ([`crate::mip::lcg::lcgtkx`] のとき)
+pub fn lcg_prop_weight() -> f64 {
+    weights()[PROP] + lx_weights()[6]
 }
 
 /// 部分 `k` の手間を `n` 足す。
@@ -767,7 +778,7 @@ pub fn over() -> bool {
 
 /// 試作 `ENOMOTO_MIP_RENSWHY` の `x` (analysis/renswhy_20261228): 手間の期限が `base_d` (SOFT は `base_s`) のままの間は、[`over`] が
 /// 期限を `until` とみなす。期限を直接上げると、中の手続きが積んだ期限を戻すとき (`pop_budget`) に元の期限に戻されるので、
-/// 期限の値で見分ける (中のサブ MIP が積んだ、より早い期限は延びない)。[`left`]・[`deadline`] からは見えない
+/// 期限の値で見分ける (中のサブ MIP が積んだ、より早い期限は延びない)。[`left`] も同じく延ばす ([`deadline`] は延ばさない)
 pub fn extend_at(base_d: f64, base_s: f64, until: f64) {
     EXT.with(|e| e.set((base_d, base_s, until)));
 }
@@ -944,7 +955,11 @@ fn gate_check(t: f64) -> bool {
 
 /// このスレッドの手間の期限までの残り (重み付き、期限がなければ +inf)。
 pub fn left() -> f64 {
-    (DEADLINE.with(|d| d.get()) - total()).max(0.0)
+    // 試作 `ENOMOTO_MIP_RENSWHY` の `x` ([`extend_at`]): 延ばした期限は延長の終わりまで (サブ MIP の残り時間・LP の時間の上限もこれで決まる)
+    let d = DEADLINE.with(|d| d.get());
+    let (bd, _, until) = EXT.with(|e| e.get());
+    let d = if d == bd && until > d { until } else { d };
+    (d - total()).max(0.0)
 }
 
 /// 今から `budget` (重み付き) を手間の期限にして `f` を実行し、元に戻す (今の期限より早いときだけ縮める)。

@@ -33,6 +33,8 @@ fn mag_of(v: &[f64]) -> f64 {
 }
 
 /// 値の文字: `1` = 使う (複数スレッドは専用のスレッド、1 スレッドは手間の時計で木と分け合う)、`s` = 前処理の後にこの役だけを回す (診断)
+/// `v` = 詳しい表示、`e` = 番を終わりまでの割合の進みで配る ([`Turn`])、`c` = 1 スレッドで木の学んだ節を渡す、`t` = 最初の番を待たない (試験用)、
+/// `l` = 核を LP のカットにする見込みの診断 (1 スレッドの木の始めで数えて求解を終える、[`super::solver::corecut`])
 fn val() -> &'static str {
     env_str!("ENOMOTO_MIP_CORE2").filter(|v| !matches!(*v, "" | "0" | "off")).unwrap_or("")
 }
@@ -60,13 +62,26 @@ pub(crate) struct Obj {
 pub(crate) fn expand(p: &MipProblem, lo: &[f64], up: &[f64]) -> Obj {
     let mut o = Obj { c: p.cost.clone(), base: p.offset, exact: true, n_exp: 0, mag: mag_of(&[p.offset]) };
     let mut tried = vec![false; p.n];
+    // 同じ行を別の列でまた使うのは、その手間の合計が全体の非零の数までのとき (手間が非零の数に比例する)
+    let mut used = vec![false; p.m];
+    let mut again = 0usize;
     let mut queue: Vec<usize> = (0..p.n).filter(|&j| o.c[j] != 0.0).collect();
-    let nint = |o: &Obj, q: &[usize]| q.iter().filter(|&&j| o.c[j] != 0.0 && p.is_int[j] && lo[j] < up[j]).count();
-    while let Some(k) = {
-        let few = nint(&o, &queue) < 2;
-        queue.iter().position(|&j| !tried[j] && o.c[j] != 0.0 && lo[j] < up[j] && (few || !p.is_int[j]))
-    } {
-        let z = queue[k];
+    // 整数列の (固定されていない) 項の数。差分で持つ (毎回数え直すと列の数の二乗になり、連続列 55 万本の neos-848589 で終わらなかった)
+    let isint = |j: usize| p.is_int[j] && lo[j] < up[j];
+    let mut nint = queue.iter().filter(|&&j| isint(j)).count();
+    // 次に見る位置: どの列でもよい間のものと、連続列だけのもの。0 に戻った項が再び 0 でなくなれば後ろに足し直すので、飛ばした位置には戻らない
+    let (mut ka, mut kc) = (0usize, 0usize);
+    loop {
+        let few = nint < 2;
+        let k = if few { &mut ka } else { &mut kc };
+        let ok = |j: usize| !tried[j] && o.c[j] != 0.0 && lo[j] < up[j] && (few || !p.is_int[j]);
+        while *k < queue.len() && !ok(queue[*k]) {
+            *k += 1;
+        }
+        if *k >= queue.len() {
+            break;
+        }
+        let z = queue[*k];
         tried[z] = true;
         let cz = o.c[z];
         // 効く側の行: 等式を優先し、なければ効く側が 1 本だけのとき
@@ -87,7 +102,11 @@ pub(crate) fn expand(p: &MipProblem, lo: &[f64], up: &[f64]) -> Obj {
                 side = Some((i, b, eq));
             }
         }
-        let Some((i, b, eq)) = side.filter(|s| s.2 || n_side == 1) else { continue };
+        let Some((i, b, eq)) = side.filter(|s| (s.2 || n_side == 1) && (!used[s.0] || again + p.rows[s.0].len() <= p.nnz)) else { continue };
+        if used[i] {
+            again += p.rows[i].len();
+        }
+        used[i] = true;
         let az = p.rows[i].iter().find(|e| e.0 == z).map_or(0.0, |e| e.1);
         let r = cz / az;
         // 係数の打ち消しの残りは 0 にする (元の 2 つの大きさに比べて丸めの程度なら。落とした分は下で余裕に数える)
@@ -98,11 +117,14 @@ pub(crate) fn expand(p: &MipProblem, lo: &[f64], up: &[f64]) -> Obj {
         for (j, c) in new {
             let old = o.c[j].abs().max((c - o.c[j]).abs());
             o.mag += mag_of(&[o.c[j], c, r]) * (1.0 + lo[j].abs().max(up[j].abs()).min(1e15));
-            if o.c[j] == 0.0 && !queue.contains(&j) {
+            let c = if c.abs() <= 1e-12 * old { 0.0 } else { c };
+            if o.c[j] == 0.0 && c != 0.0 {
                 queue.push(j);
             }
-            o.c[j] = if c.abs() <= 1e-12 * old { 0.0 } else { c };
+            nint = nint + (isint(j) && c != 0.0) as usize - (isint(j) && o.c[j] != 0.0) as usize;
+            o.c[j] = c;
         }
+        nint -= isint(z) as usize;
         o.c[z] = 0.0;
         o.base += r * b;
         o.mag += mag_of(&[r, b, r * b]);
@@ -338,6 +360,16 @@ impl Term {
     }
 }
 
+/// 核から作った、元の列の行 `row ≥ lo` ([`Core2::cuts`])
+pub(crate) struct CutRow {
+    pub row: Vec<(usize, f64)>,
+    pub lo: f64,
+    /// 弱めずに書けたか
+    pub exact: bool,
+    /// 打ち切り値に頼るか (今の打ち切り値の間だけ正しい)
+    pub dep: bool,
+}
+
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct Stats {
     pub calls: u64,
@@ -354,6 +386,12 @@ pub(crate) struct Stats {
 pub(crate) struct Core2 {
     q: MipProblem,
     n0: usize,
+    /// 元の問題の目的の定数項
+    off: f64,
+    /// 違反を z + r に分けたときの z の列 (r は次の番号)
+    zcols: Vec<usize>,
+    /// 診断 `l`: 足した列ごとの、最後に見た大域の下限と、その時に頼っていた打ち切り値
+    dep_of: Vec<(f64, f64)>,
     eng: Engine,
     terms: Vec<Term>,
     /// 不変式の LB (定数項込み、余裕を引く前)
@@ -403,9 +441,19 @@ pub(crate) struct Limits<'a> {
 
 impl Core2 {
     /// `dom` は根の定義域 (伝播済み)。展開しても仮定にする項が 2 つ未満なら作らない (CP-SAT と同じ条件)
-    pub(crate) fn new(p: &MipProblem, dom: &Domain, mut phase: Vec<f64>) -> Option<Self> {
+    pub(crate) fn new(p: &MipProblem, dom: &Domain, phase: Vec<f64>) -> Option<Self> {
+        Self::new_with(p, dom, phase, None)
+    }
+
+    /// `rc` があれば、目的を「どの実行可能解でも元の目的以下」の別の式 `Σ dⱼ xⱼ + 定数` (LP の被約費用) に替えて作る (診断 `l`、[`super::solver::corecut`])。
+    /// 整数とみなす列は元の目的で決める: 元の問題の最適解の 1 つがその列で整数で、その解の新しい目的値は最適値以下なので、下界は正しい
+    pub(crate) fn new_with(p: &MipProblem, dom: &Domain, mut phase: Vec<f64>, rc: Option<(&[f64], f64)>) -> Option<Self> {
         let mut q = p.clone();
         q.is_int = implied_ints(p);
+        if let Some((d, off)) = rc {
+            q.cost = d.to_vec();
+            q.offset = off;
+        }
         q.nint = q.is_int.iter().filter(|b| **b).count();
         (q.col_lo, q.col_up) = (dom.lo.clone(), dom.up.clone());
         if q.nint > p.nint {
@@ -418,6 +466,14 @@ impl Core2 {
             }
         }
         let mut o = expand(&q, &q.col_lo, &q.col_up);
+        if rc.is_some() && o.n_exp > 0 {
+            // 替えた目的の始めの下界は LP の値。展開で、列そのものの境界から来た分が落ちるなら展開しない (traininstance2 で 1104 → 0 に落ちた)
+            let start = |c: &[f64], b: f64| b + (0..p.n).filter(|&j| c[j] != 0.0).map(|j| c[j] * if c[j] > 0.0 { q.col_lo[j] } else { q.col_up[j] }).sum::<f64>();
+            let a = start(&q.cost, q.offset);
+            if !(start(&o.c, o.base) >= a - 1e-9 * a.abs().max(1.0)) {
+                o = Obj { c: q.cost.clone(), base: q.offset, exact: true, n_exp: 0, mag: mag_of(&[q.offset]) };
+            }
+        }
         let nexp = (0..p.n).filter(|&j| o.c[j] != 0.0).count();
         let (ns, ng) = shift(&mut q, &mut o);
         if crate::mip::core2::has('v') {
@@ -447,7 +503,8 @@ impl Core2 {
             return None;
         }
         dom.commit_root();
-        let (mut lb, mut mag, mut exact) = (o.base, o.mag, o.exact);
+        // 替えた目的は元の目的より弱いので、元の目的の行も見る
+        let (mut lb, mut mag, mut exact) = (o.base, o.mag, o.exact && rc.is_none());
         let mut terms = Vec::new();
         for j in 0..q.n {
             let c = o.c[j];
@@ -479,6 +536,9 @@ impl Core2 {
         let mut r = Core2 {
             q,
             n0: p.n,
+            off: p.offset,
+            zcols: Vec::new(),
+            dep_of: Vec::new(),
             eng,
             terms,
             lb,
@@ -511,7 +571,7 @@ impl Core2 {
     }
 
     pub(crate) fn upper(&self, host: &dyn Host) -> f64 {
-        host.limit() + self.q.offset
+        host.limit() + self.off
     }
 
     /// 暫定解の値を好む値にする (目的の項は仮定の値を好むまま)
@@ -599,7 +659,7 @@ impl Core2 {
         if let Under::Unsat { cutoff, .. } = &r {
             // 行も学んだ節も、これまでに使った打ち切り値 (締まるだけ) に頼りうる
             if u.is_finite() || cutoff.is_some() {
-                self.dep = self.dep.min(u).min(cutoff.map_or(f64::INFINITY, |c| c + self.q.offset));
+                self.dep = self.dep.min(u).min(cutoff.map_or(f64::INFINITY, |c| c + self.off));
             }
         }
         r
@@ -708,6 +768,7 @@ impl Core2 {
                 let h = if up { q.col_up[j] - a } else { a - q.col_lo[j] };
                 if h > 1.0 && h.is_finite() {
                     let z = q.n;
+                    self.zcols.push(z);
                     add_col(q, 0.0, 1.0);
                     add_col(q, 0.0, h - 1.0);
                     add_row(q, vec![(j, sg), (z, -1.0), (z + 1, -1.0)], sg * a, sg * a);
@@ -763,6 +824,15 @@ impl Core2 {
     }
 
     /// core を 1 本取るか、層を 1 つ動かす。`obj` は元の問題の目的の項
+    /// 木の学んだ節 (大域的に正しいもの。学んだ時の打ち切り値に頼りうる) を探索役に足す。列の番号は元の問題と同じ
+    pub(crate) fn import(&mut self, cl: &[Vec<Lit>], limit: f64) -> usize {
+        let k = self.eng.import_clauses(&self.q, cl);
+        if k > 0 {
+            self.dep = self.dep.min(limit);
+        }
+        k
+    }
+
     pub(crate) fn step(&mut self, host: &mut dyn Host, obj: &[(usize, f64)], lim: &Limits) -> Step {
         if self.done {
             return Step::Done;
@@ -942,6 +1012,87 @@ impl Core2 {
         }
     }
 
+    /// 診断 `l` (CORECUT の段 1): 核の結果を元の列の行 `Σ c x ≥ b` にして返す。
+    /// 足した列 s はどれも定義の等式の行を持つ (和 s = Σ 違反、「高々 1 つ」の余り、組の和) ので、s を元の列の式 E に置き換えた `E ≥ (s の大域の下限)` が、
+    /// 核 (s ≥ 1) も持ち上げた核も表す。z (違反 v = z + r の 0-1 の側) だけは等しい式がないので、上から押さえる v で書く (z ≤ v)、
+    /// r も、v の上限を h として r ≤ v (h − 1) / h で書く (どちらも弱めた印を付ける)。負の向きで入る z・r は書けないので、それを含む式は捨てて数える。戻り値は行と、捨てた数
+    pub(crate) fn cuts(&mut self) -> (Vec<CutRow>, usize) {
+        let (q, n0) = (&self.q, self.n0);
+        let na = q.n - n0;
+        self.dep_of.resize(na, (f64::NEG_INFINITY, f64::INFINITY));
+        let isz: crate::fixhash::HashSet<usize> = self.zcols.iter().copied().collect();
+        // 式 (元の列の係数, 定数, ちょうどか)
+        let mut e: Vec<Option<(Vec<(usize, f64)>, f64, bool)>> = Vec::with_capacity(na);
+        let (mut out, mut lost) = (Vec::new(), 0usize);
+        let mut acc = vec![0.0f64; n0];
+        for c in n0..q.n {
+            let r = isz.contains(&(c - 1)) && c > n0;
+            let i = q.cols[c][0].0;
+            let row = &q.rows[i];
+            let ac = row.iter().find(|x| x.0 == c).map_or(0.0, |x| x.1);
+            let z = isz.contains(&c);
+            let mut touched: Vec<usize> = Vec::new();
+            let (mut k, mut exact, mut ok) = (q.row_lo[i] / ac, !z && !r, ac != 0.0 && q.row_lo[i] == q.row_up[i]);
+            // r の 2 本目の行 `r − (h − 1) z ≤ 0` から h − 1 を読む
+            let hr = if r { q.cols[c].get(1).and_then(|x| q.rows[x.0].iter().find(|y| y.0 == c - 1)).map_or(0.0, |y| -y.1) } else { 0.0 };
+            if ok {
+                for &(j, a) in row {
+                    // z・r の行は v − z − r = 0: もう片方を落として z ≤ v、r ≤ v
+                    if j == c || z && j == c + 1 || r && j == c - 1 {
+                        continue;
+                    }
+                    let f = -a / ac;
+                    if j < n0 {
+                        acc[j] += f;
+                        touched.push(j);
+                    } else {
+                        match &e[j - n0] {
+                            Some((v, b, ex)) if *ex || f > 0.0 => {
+                                for &(l, g) in v {
+                                    acc[l] += f * g;
+                                    touched.push(l);
+                                }
+                                k += f * b;
+                                exact &= ex;
+                            }
+                            _ => {
+                                ok = false;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            touched.sort_unstable();
+            touched.dedup();
+            let sc = if r { hr / (hr + 1.0) } else { 1.0 };
+            k *= sc;
+            let v: Vec<(usize, f64)> = touched.iter().map(|&j| (j, sc * std::mem::take(&mut acc[j]))).filter(|x| x.1 != 0.0).collect();
+            let g = self.glo[c];
+            let d = &mut self.dep_of[c - n0];
+            if g > d.0 {
+                *d = (g, self.dep);
+            }
+            if !ok {
+                lost += 1;
+                e.push(None);
+                continue;
+            }
+            // 箱だけから言える下限なら、行にしても何も言わない
+            let triv: f64 = k + v.iter().map(|&(j, a)| if a > 0.0 { a * self.glo[j] } else { a * self.gup[j] }).sum::<f64>();
+            if !z && !r && !(triv.is_finite() && g <= triv + 1e-9 * triv.abs().max(1.0)) {
+                out.push(CutRow { row: v.clone(), lo: g - k, exact, dep: d.1.is_finite() });
+            }
+            e.push(Some((v, k, exact)));
+        }
+        (out, lost)
+    }
+
+    /// 元の列の大域の境界 (単独の核の結果)
+    pub(crate) fn root_box(&self) -> (&[f64], &[f64]) {
+        (&self.glo[..self.n0], &self.gup[..self.n0])
+    }
+
     pub(crate) fn line(&self) -> String {
         let s = &self.st;
         format!(
@@ -1009,6 +1160,8 @@ pub(crate) struct Alloc {
     /// 休んでいるなら、試し直す経過
     rest: Option<f64>,
     pub rests: u64,
+    /// 文字 `n`: 最後に回した時点で、残りの時間では木の今の下界に届かない見込みだった ([`Alloc::reach`])
+    pub late: bool,
 }
 
 impl Alloc {
@@ -1019,6 +1172,18 @@ impl Alloc {
     /// 今、役を回すか
     pub(crate) fn want(&self, elapsed: f64) -> bool {
         self.rest.is_none_or(|r| elapsed >= r)
+    }
+
+    /// 役の下界が `to` に届くまでの手間の見積もり: 使った時計の後ろ半分の伸びのまま進むとする (もう届いていれば 0、伸びていなければ無限)
+    fn reach(&self, to: f64) -> f64 {
+        let (v, r) = (self.core.at(self.used), self.core.forecast(self.used, 0.0).1);
+        if !(to > v) || !v.is_finite() {
+            0.0
+        } else if r > 0.0 {
+            (to - v) / r
+        } else {
+            f64::INFINITY
+        }
     }
 
     /// 1 回回した後: 使った時計 `dt`・示した下界 `lb` を記し、続けるかを決める。`cap` は打ち切り値 (これ以上の下界は同じ)、`left` は残り
@@ -1035,8 +1200,77 @@ impl Alloc {
         } else {
             fc > ft
         };
+        self.late = self.reach(vt) > left;
         self.rest = if go { None } else { Some(2.0 * elapsed) };
         self.rests += !go as u64;
+    }
+}
+
+/// 役の番の間だけの手間の時計 (文字 `e` の 1 スレッドの配分)。[`crate::ticks::total`] の伝播の分は、余裕が足りて走査を省いた行の長さも数えるので
+/// (`Domain::propagate_stop`)、目的の行や長い列の多い問題で実時間より大きく膨らむ (splice1k1 で 49〜60 倍。ほかは 0.9〜3 倍)。伝播の分を
+/// 「更新の長さ × 2 + 更新の回数 × 100」に置き換える (役だけの 11 問・1 スレッド・25 秒の「手間 ÷ 壁時計」の対数の絶対値の和を最小にする格子の値。
+/// 置き換えた後は 0.70〜1.79。analysis/core2_20261228)。差だけを使う
+pub(crate) fn clock() -> f64 {
+    let [act, chg, ..] = super::domain::work_counters();
+    let w = if super::lcg::lcgtkx() { crate::ticks::lcg_prop_weight() } else { crate::ticks::weights()[crate::ticks::PROP] };
+    crate::ticks::total() - w * crate::ticks::raw_one(crate::ticks::PROP) as f64 + 2.0 * act as f64 + 100.0 * chg as f64
+}
+
+/// 文字 `e`: 1 スレッドの番の決め ([`super::solver::dwbound::DwRate`] と同じ物差し)。根までの手間だけ木が進んでから始め、番の貯えは「木の手間 × w」
+/// (w ≤ 1 なので木に半分以上が残る)。w は、木の終わりまでの割合の進み (閉じた重み + 下界の伸び ÷ 始めの隙間) と、この役の終わりまでの割合の進み
+/// (自分の下界の伸び ÷ 自分の始めの隙間) を手間あたりで比べて決める。この役の下界は木よりずっと下から始まりうるので、全体の下界の伸びではなく
+/// 自分の下界で測る (全体で測ると、追い付くまでの進みが見えない)
+pub(crate) struct Turn {
+    rate: super::solver::dwbound::DwRate,
+    w: f64,
+    credit: f64,
+    /// 前の番の終わりの時計と木の下界
+    tree0: (f64, f64),
+    /// 始めの木の下界・この役の下界
+    lb0: f64,
+    own0: f64,
+    /// 前の番の核 1 個に使った手間の一番大きいもの (貯えがこれに満たなければ番を始めない)
+    need: f64,
+    /// 最初の番を始めるまでに木が使う手間 (作った時点までの、根の手間)
+    first: f64,
+    pub turns: u64,
+}
+
+impl Turn {
+    pub(crate) fn new(now: f64, tree: f64, own: f64, first: f64) -> Turn {
+        Turn { rate: Default::default(), w: 1.0, credit: 0.0, tree0: (now, tree), lb0: tree, own0: own, need: 0.0, first, turns: 0 }
+    }
+
+    /// 番の手間 (始めないなら `None`)
+    pub(crate) fn due(&self, now: f64) -> Option<f64> {
+        let c = self.credit + self.w * (now - self.tree0.0);
+        (c > 0.0 && c >= self.need && (self.turns > 0 || c >= self.first)).then_some(c)
+    }
+
+    /// 複数スレッド: 役の見込みが木を越えていて続けた分は、番の借りにしない (越えなくなった後も、番は木の側の時間 × w で回る)
+    pub(crate) fn forgive(&mut self) {
+        self.credit = self.credit.max(0.0);
+    }
+
+    /// 番の後: `t` は番の始めと終わりの時計、`used` は番の手間 (1 スレッドは [`clock`])、`tree` は番の前の木の下界、`own` は番の前と後のこの役の下界、`open` は木の残りの重み、
+    /// `lim` は打ち切り値、`need` は番の中の 1 回の手間の最大
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn settle(&mut self, t: (f64, f64), used: f64, tree: f64, own: (f64, f64), open: f64, lim: f64, need: f64) {
+        let tw = t.0 - self.tree0.0;
+        self.credit += self.w * tw - used;
+        let gap = lim - self.lb0;
+        let gain = |a: f64, b: f64| if b > a && a.is_finite() { b - a } else { 0.0 };
+        // この役の進みは、自分の始めの隙間の割合を木の隙間の物差しに直して渡す
+        let og = lim - self.own0;
+        let up = if og > 0.0 && og.is_finite() && gap.is_finite() { gain(own.0, own.1.min(lim)) / og * gap } else { 0.0 };
+        self.w = self.rate.step(self.w, tw, used, open, (gain(self.tree0.1, tree), up), gap);
+        self.tree0 = (t.1, tree);
+        self.need = need;
+        self.turns += 1;
+    }
+
+    pub(crate) fn weight(&self) -> f64 {
+        self.w
     }
 }
 
@@ -1048,12 +1282,16 @@ use std::sync::{Arc, Mutex};
 /// 専用のスレッドと主の間の受け渡し箱 (値は定数項を除いた目的の空間の打ち切り値と、定数項込みの下界)
 pub(crate) struct Share {
     stop: AtomicBool,
+    /// 下界が打ち切り値に届いて終わった (主の待ちをやめさせる)
+    pub closed: Arc<AtomicBool>,
     halt: Arc<AtomicBool>,
     limit: AtomicU64,
     /// 示した下界 (定数項込み)
     lb: AtomicU64,
     /// 主が書く全体の下界 (定数項込み)
     tree_lb: AtomicU64,
+    /// 主が書く木の残りの重み (文字 `e`)
+    open: AtomicU64,
     sol: Mutex<Option<(f64, Vec<f64>)>>,
     phase: Mutex<Option<Vec<f64>>>,
     /// LCG の専用スレッドの受け渡し箱 (打ち切り値を木と同じ速さで読み、木の段では枠を借りる)
@@ -1064,7 +1302,8 @@ impl Share {
     pub(crate) fn lb(&self) -> f64 {
         f64::from_bits(self.lb.load(Ordering::Acquire))
     }
-    pub(crate) fn post(&self, limit: f64, tree_lb: f64) {
+    pub(crate) fn post(&self, limit: f64, tree_lb: f64, open: f64) {
+        self.open.store(open.to_bits(), Ordering::Relaxed);
         self.limit.store(limit.to_bits(), Ordering::Relaxed);
         self.tree_lb.store(tree_lb.to_bits(), Ordering::Relaxed);
     }
@@ -1158,10 +1397,12 @@ pub(crate) fn spawn(p: Arc<MipProblem>, dom: Domain, phase: Vec<f64>, max_len: u
     };
     let sh = Arc::new(Share {
         stop: AtomicBool::new(false),
+        closed: Default::default(),
         halt: Default::default(),
         limit: AtomicU64::new(limit.to_bits()),
         lb: AtomicU64::new(f64::NEG_INFINITY.to_bits()),
         tree_lb: AtomicU64::new(f64::NEG_INFINITY.to_bits()),
+        open: AtomicU64::new(1.0f64.to_bits()),
         sol: Mutex::new(None),
         phase: Mutex::new(None),
         lcg: Mutex::new(None),
@@ -1173,6 +1414,8 @@ pub(crate) fn spawn(p: Arc<MipProblem>, dom: Domain, phase: Vec<f64>, max_len: u
             crate::cancel::with_deadline(deadline, move || {
                 crate::cancel::install_halt(sh2.halt.clone());
                 run(&p, dom, phase, max_len, &sh2, deadline, start, verbose);
+                // 役の写しと学んだ節を OS に返す (返さないと主の見張り MEMCAP の勘定に残る)
+                crate::memguard::trim();
                 if let Some(l) = sh2.lcg.lock().unwrap().as_ref() {
                     l.core_busy.store(false, Ordering::Release);
                 }
@@ -1201,12 +1444,48 @@ fn run(p: &MipProblem, dom: Domain, phase: Vec<f64>, max_len: usize, sh: &Share,
     // 1 回の手間の上限: これまでに使った手間 (最初は 1 区切り)
     let mut spent = 0.0f64;
     let mut logged = 0.0f64;
+    // 文字 `e`: 見込みが木を越えない間は、休み切らずに LCG の枠の半分までを番で借りる ([`Turn`]。時計は秒)。番の途中なら (始め・木の下界・
+    // 自分の下界・番の長さ・見込みが木を越えて続けたか・1 回の最大)
+    let own0 = r.bound();
+    let mut turn: Option<Turn> = None;
+    let mut cur: Option<(f64, f64, f64, f64, bool, f64)> = None;
     let stopped = || sh.stop.load(Ordering::Relaxed) || deadline.is_some_and(|d| Instant::now() >= d);
     while !stopped() {
         h.lcg = sh.lcg.lock().unwrap().clone();
         let now = start.elapsed().as_secs_f64();
-        al.note_tree(now, f64::from_bits(sh.tree_lb.load(Ordering::Relaxed)));
-        if !al.want(now) {
+        let tree = f64::from_bits(sh.tree_lb.load(Ordering::Relaxed));
+        al.note_tree(now, tree);
+        // 番の数えは、木の下界が出てから (それまでは枠を借りず、前の規則だけで回る)
+        if has('e') && turn.is_none() && tree.is_finite() {
+            turn = Some(Turn::new(now, tree, own0, 0.0));
+        }
+        let lead = al.want(now);
+        let mut go = lead;
+        if let Some(t) = &mut turn {
+            if let Some((t0, tr, o, b, l, need)) = cur {
+                if !lead && now - t0 >= b {
+                    t.settle((t0, now), now - t0, tr, (o, r.bound()), f64::from_bits(sh.open.load(Ordering::Relaxed)), r.upper(&h), need.min(b));
+                    if l {
+                        t.forgive();
+                    }
+                    if verbose && now >= 1.1 * logged {
+                        eprintln!("MIP: CORE2: turn {} at {now:.2}s: {:.2}s, next weight {:.4}", t.turns, now - t0, t.weight());
+                    }
+                    cur = None;
+                }
+            }
+            if cur.is_none() {
+                // 文字 `n`: 残りで木の下界に届かない見込みの間は番を取らない (休みの明けの 1 回の試し直しだけ)
+                let due = t.due(now).filter(|_| !(has('n') && al.late));
+                if lead || due.is_some() {
+                    cur = Some((now, tree, r.bound(), due.unwrap_or(0.0), lead, 0.0));
+                }
+            } else if let Some(c) = cur.as_mut() {
+                c.4 |= lead;
+            }
+            go = cur.is_some();
+        }
+        if !go {
             if let Some(l) = &h.lcg {
                 l.core_busy.store(false, Ordering::Release);
             }
@@ -1233,11 +1512,16 @@ fn run(p: &MipProblem, dom: Domain, phase: Vec<f64>, max_len: usize, sh: &Share,
         let now = start.elapsed().as_secs_f64();
         let left = deadline.map_or(f64::INFINITY, |d| d.saturating_duration_since(Instant::now()).as_secs_f64());
         al.after(t.elapsed().as_secs_f64(), b, now, left, r.upper(&h));
+        if let Some(c) = cur.as_mut() {
+            c.5 = c.5.max(t.elapsed().as_secs_f64());
+        }
         if verbose && now >= 1.1 * logged {
             logged = now;
             eprintln!("MIP: CORE2: {now:.2}s used {:.2}s rests {} tree {:.10e} {}", al.used, al.rests, f64::from_bits(sh.tree_lb.load(Ordering::Relaxed)), r.line());
         }
         if s == Step::Done {
+            let u = r.upper(&h);
+            sh.closed.store(b >= u - 1e-9 * u.abs().max(1.0), Ordering::Release);
             break;
         }
     }
@@ -1262,6 +1546,18 @@ mod tests {
             let z = (0..self.p.n).map(|j| self.p.cost[j] * x[j]).sum::<f64>();
             self.best = self.best.min(z);
         }
+        fn leaf(&mut self, _d: &Domain) -> Leaf {
+            Leaf::Unknown
+        }
+    }
+
+    /// 打ち切り値を持たない受け手 (解を受け取らない)
+    struct Free;
+    impl Host for Free {
+        fn limit(&self) -> f64 {
+            f64::INFINITY
+        }
+        fn on_solution(&mut self, _x: &[f64]) {}
         fn leaf(&mut self, _d: &Domain) -> Leaf {
             Leaf::Unknown
         }
@@ -1355,7 +1651,7 @@ mod tests {
             st ^= st << 17;
             st % k
         };
-        let (mut ran, mut cores, mut proved) = (0, 0, 0);
+        let (mut ran, mut cores, mut proved, mut n_cut) = (0, 0, 0, 0usize);
         for case in 0..1200 {
             let n = 3 + rnd(5) as usize;
             let m = 1 + rnd(6) as usize;
@@ -1391,6 +1687,7 @@ mod tests {
             }
             // 全探索
             let mut opt = f64::INFINITY;
+            let mut pts: Vec<Vec<f64>> = Vec::new();
             let mut x = vec![0.0; n];
             'all: loop {
                 let ok = rows.iter().enumerate().all(|(r, row)| {
@@ -1398,6 +1695,7 @@ mod tests {
                     a >= rlo[r] - 1e-9 && a <= rup[r] + 1e-9
                 });
                 if ok {
+                    pts.push(x.clone());
                     opt = opt.min((0..n).map(|j| cost[j] * x[j]).sum());
                 }
                 for j in 0..n {
@@ -1410,6 +1708,7 @@ mod tests {
                 break;
             }
             let form = case % 4;
+            let zc: Vec<f64> = cost.clone();
             let p = if form == 0 {
                 MipProblem::from_rows(vec![0.0; n], up, cost, 0.0, 1.0, vec![true; n], rows, rlo, rup)
             } else {
@@ -1430,6 +1729,47 @@ mod tests {
                 assert!((0..n).all(|j| o.c[j] == cost[j]), "{:?} {cost:?}", o.c);
                 p
             };
+            // 核から作った行 ([`Core2::cuts`]) は、どの実行可能解も切らない。打ち切り値を使わない受け手で、途中の全部の時点で見る。
+            // 目的を LP の双対の形の弱い式 (元の目的 − 行の余裕の y 倍) に替えても、下界は最適値を越えず、行も正しい
+            for rc in [false, true] {
+                let mut dom = Domain::new(&p);
+                if !dom.propagate(&p) {
+                    break;
+                }
+                let (mut d, mut off) = (p.cost.clone(), 0.0);
+                if rc {
+                    for i in 0..p.m {
+                        if p.row_lo[i].is_finite() && rnd(2) == 0 {
+                            let y = (1 + rnd(3)) as f64 * 0.25;
+                            p.rows[i].iter().for_each(|&(j, a)| d[j] -= y * a);
+                            off += y * p.row_lo[i];
+                        }
+                    }
+                }
+                let Some(mut r) = Core2::new_with(&p, &dom, p.col_lo.clone(), rc.then_some((&d[..], off))) else { continue };
+                let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
+                let lim = Limits { ticks: f64::INFINITY, deadline: Some(Instant::now() + std::time::Duration::from_secs(20)), stop: None, max_len: 100 };
+                for _ in 0..200 {
+                    let end = r.step(&mut Free, &obj, &lim) != Step::More;
+                    assert!(r.bound() <= opt + 1e-6, "case {case} rc {rc} bound {} > opt {opt}: {}", r.bound(), r.line());
+                    if r.bound().is_finite() {
+                        let (cuts, _) = r.cuts();
+                        n_cut += cuts.len();
+                        for x in &pts {
+                            // 目的を 1 本の列に持つ形では、その列は Σ c x (符号つき)
+                            let z = (0..n).map(|j| zc[j] * x[j]).sum::<f64>() * if form == 3 { -1.0 } else { 1.0 };
+                            let val = |j: usize| if j < n { x[j] } else { z };
+                            for c in &cuts {
+                                let a: f64 = c.row.iter().map(|&(j, v)| v * val(j)).sum();
+                                assert!(a >= c.lo - 1e-6, "case {case} rc {rc} cut {:?} >= {} cuts {x:?} ({a})", c.row, c.lo);
+                            }
+                        }
+                    }
+                    if end {
+                        break;
+                    }
+                }
+            }
             let Some((r, best)) = drive(&p, opt) else { continue };
             ran += 1;
             cores += r.st.cores;
@@ -1440,7 +1780,7 @@ mod tests {
             }
         }
         // 空回りの試験になっていないこと
-        assert!(ran > 300 && cores > 100 && proved > 100, "ran {ran} cores {cores} proved {proved}");
+        assert!(ran > 300 && cores > 100 && proved > 100 && n_cut > 1000, "ran {ran} cores {cores} proved {proved} cuts {n_cut}");
     }
 
     /// 「ちょうど 1 つ」「高々 1 つ」の付け直しと、整数とみなす連続列
@@ -1491,5 +1831,18 @@ mod tests {
             a.after(1.0, t as f64, t as f64, 1000.0, f64::INFINITY);
             assert!(a.want(t as f64));
         }
+        // 届くまでの見積もり: 1 単位に 1 ずつ伸びて 9、木は 109 なら残り 100
+        let run = |tree: f64, left: f64| {
+            let mut a = Alloc::default();
+            a.note_tree(0.5, tree);
+            (1..10).for_each(|t| a.after(1.0, t as f64, t as f64, left, f64::INFINITY));
+            a.late
+        };
+        assert!(!run(5.0, 1.0) && !run(100.0, 100.0) && run(1000.0, 100.0));
+        // 伸びていない役は、どれだけ残っていても届かない
+        let mut a = Alloc::default();
+        a.note_tree(0.5, 10.0);
+        (1..10).for_each(|t| a.after(1.0, 3.0, t as f64, 1e9, f64::INFINITY));
+        assert!(a.late);
     }
 }

@@ -113,6 +113,22 @@
 | ncreli_t1 | csched007__p2 | 2 | 0.2 | 53 | 493・565・MIP: new incumbent 5.6500000000e2 at node 113283 (490.49s) [tree] | 353 | 309 | 121686 |
 | now_t1 | germanrr | 2 | 0.3 | 45 | 53・53885790・MIP: new incumbent 5.3885790078e7 at node 2 (49.24s) [zero objective] | 47651884 | 46177150 | 7423 |
 | now_t1 | germanrr | 3 | 0.3 | 45 | 52・53265108・MIP: new incumbent 5.3265107884e7 at node 2 (48.47s) [zero objective] | 47830547 | 46159737 | 7160 |
+| nrpek_t1 | cmflsp50-24-8-8__p2 | 1 | 0.8 | 90 | 78・57759276・MIP: new incumbent 5.7759275841e7 at node 0 (75.42s) [root reduced cost] | 57377707 | 54840410 | 8051 |
+| nrpek_t1 | cmflsp50-24-8-8__p2 | 2 | 0.9 | 118 | 104・57743099・MIP: new incumbent 5.7743098818e7 at node 0 (100.07s) [root reduced cost] | 57623978 | 54920004 | 5772 |
+| nrpek_t1 | csched007 | 1 | 0.3 | 35 | なし | - | 308 | 114500 |
+| nrpek_t1 | csched007 | 2 | 0.3 | 39 | なし | - | 308 | 110481 |
+| nrpek_t1 | csched007__p1 | 1 | 0.3 | 47 | なし | - | 307 | 96332 |
+| nrpek_t1 | csched007__p1 | 2 | 0.4 | 48 | なし | - | 307 | 107164 |
+| nrpek_t1 | csched007__p2 | 1 | 0.3 | 54 | なし | - | 308 | 98538 |
+| nrpek_t1 | csched007__p2 | 2 | 0.3 | 48 | なし | - | 309 | 103460 |
+| nrpekli_t1 | cmflsp50-24-8-8__p2 | 1 | 0.8 | 95 | 82・57759276・MIP: new incumbent 5.7759275841e7 at node 0 (79.39s) [root reduced cost] | 57377707 | 54840410 | 7884 |
+| nrpekli_t1 | cmflsp50-24-8-8__p2 | 2 | 0.8 | 109 | 95・57743099・MIP: new incumbent 5.7743098818e7 at node 0 (92.70s) [root reduced cost] | 57623978 | 54920004 | 5975 |
+| nrpekli_t1 | csched007 | 1 | 0.3 | 35 | 349・392・MIP: new incumbent 3.9200000000e2 at node 94056 (347.65s) [tree] | 373 | 318 | 139675 |
+| nrpekli_t1 | csched007 | 2 | 0.3 | 41 | 213・788・MIP: new incumbent 7.8800000000e2 at node 57160 (210.61s) [zero objective] | 390 | 311 | 144747 |
+| nrpekli_t1 | csched007__p1 | 1 | 0.3 | 47 | 166・402・MIP: new incumbent 4.0200000000e2 at node 36002 (163.80s) [tree] | 387 | 315 | 151099 |
+| nrpekli_t1 | csched007__p1 | 2 | 0.3 | 54 | 452・526・MIP: new incumbent 5.2600000000e2 at node 91134 (449.60s) [tree] | 383 | 306 | 112773 |
+| nrpekli_t1 | csched007__p2 | 1 | 0.3 | 55 | 514・486・MIP: new incumbent 4.8600000000e2 at node 114494 (511.65s) [tree] | 385 | 308 | 120526 |
+| nrpekli_t1 | csched007__p2 | 2 | 0.3 | 53 | なし | - | 307 | 134944 |
 | ours_t1 | germanrr | 1 | 0.5 | 55 | なし | - | 46183512 | 9902 |
 | ours_t1 | germanrr | 2 | 0.3 | 45 | なし | - | 46181020 | 10319 |
 | ours_t1 | germanrr | 3 | 0.3 | 46 | なし | - | 46162444 | 9840 |
@@ -138,3 +154,26 @@
 | ours_t4 | bab2 | 2 | 9.6 | 109 | なし | - | -364058.45 | 5389 |
 | ours_t4 | neos-2746589-doon | 1 | 3.0 | 112 | なし | - | 1988.5 | 17340 |
 | ours_t4 | neos-2746589-doon | 2 | 4.2 | 72 | 19・3454.6・MIP: new incumbent 3.4546000000e3 at node 0 (10.21s) [Local-MIP] | 2009.9 | 1988.5 | 18936 |
+| zdef_t1 | irish-electricity | 1 | 112.1 | 260 | なし | - | 3641568.5 | 1 |
+| zdef_t1 | neos-2746589-doon | 1 | 15.5 | 96 | なし | - | 1988.5 | 731 |
+| zdef_t1 | lotsize | 1 | 0.0 | 29 | 18・1901013・MIP: new incumbent 1.9010130000e6 at node 0 (16.49s) [randomized rounding] | 1501028 | 1415027.2 | 3303 |
+| zdef_t1 | map10 | 1 | 7.4 | 56 | 3・-1.884e-06・MIP: PRELCG: the solution found in the presolve is feasible (the start solution) in the presolved problem | -429 | -582.01777 | 203 |
+| zdef_t1 | momentum1 | 1 | 3.4 | 81 | 9・533875.09・MIP: new incumbent 5.3387509306e5 at node 0 (0.21s) [tree] | 481882.94 | 96285.916 | 104 |
+| zdef_t1 | neos-3656078-kumeu | 1 | 3.4 | 123 | 60・-2225.1・MIP: new incumbent -2.2251000000e3 at node 0 (54.78s) [tree (LCG)] | -9989.6 | -14463.6 | 114 |
+| zdef_t1 | neos-5093327-huahum | 1 | 0.1 | 59 | 50・9224・MIP: new incumbent 9.2240000000e3 at node 0 (46.11s) [repair] | 7056 | 4977.8616 | 1016 |
+| zdef_t1 | net12 | 1 | 1.1 | 31 | 0・296・MIP: PRELCG: the solution found in the presolve is feasible (the start solution) in the presolved problem | 255 | 131 | 6 |
+| zdef_t1 | sct2 | 1 | 0.1 | 10 | 0・705.31696・MIP: PRECHAIN L: 1-thread FJ + Local-MIP before the first presolve LCG round 0.09s (cap 5.00s): solution -2.12 | -230.98916 | -231.04739 | 29042 |
+| zdef_t1 | uccase12 | 1 | 4.3 | 27 | 18・11507.905・MIP: new incumbent 1.1469103804e4 at node 0 (7.32s) [tree] | 11507.41 | 11507.37 | 38 |
+| zdef_t1 | uccase9 | 1 | 10.9 | 106 | 2・2342658.4・MIP: PRECHAIN L: 1-thread FJ + Local-MIP before the first presolve LCG round 0.53s (cap 5.00s): solution 2.342 | 12953.093 | 10887.718 | 4 |
+| zt_t1 | irish-electricity | 1 | 119.9 | 223 | なし | - | 3641836.1 | 2 |
+| zt_t1 | neos-2746589-doon | 1 | 15.6 | 97 | なし | - | 1988.5 | 901 |
+| zt_t1 | lotsize | 1 | 0.0 | 26 | 16・1901013・MIP: new incumbent 1.9010130000e6 at node 0 (14.03s) [randomized rounding] | 1501002 | 1415086.1 | 3404 |
+| zt_t1 | map10 | 1 | 7.3 | 55 | 3・-1.884e-06・MIP: PRELCG: the solution found in the presolve is feasible (the start solution) in the presolved problem | -429 | -582.01777 | 211 |
+| zt_t1 | momentum1 | 1 | 3.4 | 64 | 9・533875.09・MIP: new incumbent 5.3387509306e5 at node 0 (0.21s) [tree] | 481882.94 | 96285.916 | 146 |
+| zt_t1 | neos-3656078-kumeu | 1 | 3.4 | 124 | 60・-2225.1・MIP: new incumbent -2.2251000000e3 at node 0 (54.77s) [tree (LCG)] | -11296.4 | -14463.6 | 166 |
+| zt_t1 | neos-5093327-huahum | 1 | 0.1 | 61 | 52・9224・MIP: new incumbent 9.2240000000e3 at node 0 (47.55s) [repair] | 7108 | 4998.157 | 1315 |
+| zt_t1 | neos-5195221-niemur | 1 | 0.4 | 43 | 6・0.17662418・MIP: PRECHAIN L: 1-thread FJ + Local-MIP before the first presolve LCG round 2.63s (cap 5.00s): solution 1.766 | 0.006887781 | 0.0020520972 | 901 |
+| zt_t1 | net12 | 1 | 1.1 | 31 | 0・296・MIP: PRELCG: the solution found in the presolve is feasible (the start solution) in the presolved problem | 255 | 131 | 6 |
+| zt_t1 | sct2 | 1 | 0.1 | 10 | 0・705.31696・MIP: PRECHAIN L: 1-thread FJ + Local-MIP before the first presolve LCG round 0.09s (cap 5.00s): solution -2.12 | -230.98916 | -231.04739 | 43320 |
+| zt_t1 | uccase12 | 1 | 4.2 | 27 | 17・11507.905・MIP: new incumbent 1.1469103804e4 at node 0 (7.20s) [tree] | 11507.41 | 11507.37 | 101 |
+| zt_t1 | uccase9 | 1 | 11.0 | 97 | 2・2342658.4・MIP: PRECHAIN L: 1-thread FJ + Local-MIP before the first presolve LCG round 0.51s (cap 5.00s): solution 2.342 | 11357.811 | 10887.956 | 358 |

@@ -1397,7 +1397,7 @@ impl Engine {
         d.int_uip = matches!(lcgcont_mode(), 4..=6);
         d.rec_min = matches!(lcgcont_mode(), 5 | 6);
         d.rec_min_post = lcgcont_mode() == 6;
-        d.cut_reason_budget = u64::MAX;
+        d.cut_reason_leaf = false;
         d.proof_reason_budget = u64::MAX;
         add_engine_knowledge(p, &mut d);
         let base = d.stack_len();
@@ -2537,7 +2537,7 @@ impl Engine {
         d.int_uip = old.int_uip;
         d.rec_min = old.rec_min;
         d.rec_min_post = old.rec_min_post;
-        d.cut_reason_budget = old.cut_reason_budget;
+        d.cut_reason_leaf = old.cut_reason_leaf;
         d.proof_reason_budget = old.proof_reason_budget;
         self.base = d.stack_len();
         self.probe_scratch.root = None;
@@ -2926,7 +2926,7 @@ impl Engine {
         self.ipool = LitConflictPool::new_with(p.n, 10_000, true, true);
         let (lo0, up0) = old.bounds_at(self.base);
         let mut d = Domain::new(p);
-        d.cut_reason_budget = old.cut_reason_budget;
+        d.cut_reason_leaf = old.cut_reason_leaf;
         d.proof_reason_budget = old.proof_reason_budget;
         d.minimize = old.minimize;
         d.int_uip = old.int_uip;
@@ -3065,9 +3065,10 @@ impl Engine {
     ///   ふだん数えない仕事 (衝突解析の索引・説明の項・節の足し・付け直し・走査・行の締め・LINLEARN の解析、[`crate::ticks::lcg_count`]) を
     ///   手間に数える (今は DET1T の `k` の LCGBANK・ROOTLCG と PRELCG の `w`・サブ MIP の前段の間だけ)。
     /// - `ENOMOTO_MIP_LCGTK_DIAG=2`: 1 回ごとに `LCGTK2:` の行 (回したスレッドの名前 (専用スレッドは `lcg`)・壁時計の秒・手間の増え・数えたか・衝突の数・学んだ節の文字の数・
-    ///   部分ごとの生の数の増え・LCG の数 (いつも数える方) の増え) を標準エラーに出す (重みの当てはめ用)
+    ///   部分ごとの生の数の増え・LCG の数 (いつも数える方) の増え・定義域の数 (更新の長さ・更新の回数・走査・打ち切り) の増え) を標準エラーに出す (重みの当てはめ用)
     fn run_under(&mut self, p: &MipProblem, logic: Option<&mut LogicView>, prm: &Params, host: &mut dyn Host, assum: &[Lit]) -> (Out, Under) {
         let _lx = crate::ticks::lcg_extra_guard(crate::ticks::lcg_extra() || lcgtkx());
+        let d0 = super::domain::work_counters();
         let (w0, t0, r0, x0) = (std::time::Instant::now(), crate::ticks::total(), crate::ticks::raw_parts(), crate::ticks::lcg_raw_all());
         let r = self.run_under_inner(p, logic, prm, host, assum);
         let r1 = crate::ticks::raw_parts();
@@ -3083,7 +3084,7 @@ impl Engine {
         let dx: Vec<u64> = (0..crate::ticks::LX_N).map(|k| x1[k].wrapping_sub(x0[k])).collect();
         let lits: usize = r.0.learned.iter().map(|c| c.len()).sum();
         eprintln!(
-            "LCGTK2: thr {} wall {:.6} ticks {:.0} extra {} conflicts {} learned {} lits {} raw {:?} lx {:?}",
+            "LCGTK2: thr {} wall {:.6} ticks {:.0} extra {} conflicts {} learned {} lits {} raw {:?} lx {:?} dom {:?}",
             std::thread::current().name().unwrap_or("-"),
             w0.elapsed().as_secs_f64(),
             crate::ticks::total() - t0,
@@ -3092,7 +3093,8 @@ impl Engine {
             r.0.learned.len(),
             lits,
             dr,
-            dx
+            dx,
+            super::domain::work_counters().iter().zip(&d0).map(|(a, b)| a.wrapping_sub(*b)).collect::<Vec<_>>()
         );
         r
     }

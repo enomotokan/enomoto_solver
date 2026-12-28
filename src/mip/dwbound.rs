@@ -1329,7 +1329,7 @@ impl DwShared {
 /// それぞれの直近の半分の手間での速さを比べる。下界の伸びだけで比べると、下界を上げずに節点を片付けて終わる木 (mcsched) の進みが見えず、
 /// 隙間の割合の対数で比べると、打ち切り値の間近での列生成のわずかな伸びが大きく見える。
 #[derive(Default)]
-struct DwRate {
+pub(in crate::mip) struct DwRate {
     /// 番ごとの累計: 木の手間、列生成の手間、閉じた重み、木の上げた下界、列生成の上げた下界
     h: Vec<[f64; 5]>,
 }
@@ -1339,7 +1339,7 @@ impl DwRate {
     /// (列生成だけ止まっていれば半分にし、どちらも止まっていれば 1 に戻す。
     /// 「伸びのないまま手間が 2 倍になるごとに半分」も試したが、mcsched の 1T の害が戻る (0.99 → 1.50 倍) ので採らない。
     /// 番ごとの半分では、番の短い 4 スレッドで重みが早く落ち、brazil3 の 20 → 24 が出ない)
-    fn step(&mut self, w: f64, tw: f64, used: f64, open: f64, up: (f64, f64), gap: f64) -> f64 {
+    pub(in crate::mip) fn step(&mut self, w: f64, tw: f64, used: f64, open: f64, up: (f64, f64), gap: f64) -> f64 {
         if self.h.is_empty() {
             self.h.push([0.0; 5]);
         }
@@ -1479,7 +1479,7 @@ impl<L: MipLp> Solver<'_, L> {
     }
 
     /// この求解の、木に入るまでの手間
-    fn dw_root_work(&self) -> f64 {
+    pub(super) fn dw_root_work(&self) -> f64 {
         crate::ticks::total() - self.ticks0
     }
 
@@ -1794,6 +1794,30 @@ mod tests {
         assert_eq!((t.w, t.credit, t.turns), (1.0, 6.0, 1));
         t.settle_e(20.0, 0.0, 5.0, INF, 16.0, 0.9, 100.0, false); // 列生成 5/100 ÷ 20、木 0.1 ÷ 20
         assert!((t.w - 0.5).abs() < 1e-12 && t.carry == [0.0; 4]);
+    }
+
+    /// 列・境界が同じで行だけ違う問題を同じスレッドで続けて解いても、前の問題のプロービングの結果が混ざらない
+    #[test]
+    fn prices_do_not_reuse_probing_of_another_block() {
+        let n = 10;
+        let mut s = 1u64;
+        let mut rnd = |m: u64| {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (s >> 33) % m
+        };
+        for it in 0..300 {
+            let mut w = |m| (0..n).map(|j| (j, 1.0 + rnd(m) as f64)).collect::<Vec<(usize, f64)>>();
+            let rows = vec![w(50), w(9)];
+            let cap: Vec<f64> = rows.iter().map(|r| (r.iter().map(|e| e.1).sum::<f64>() * 0.25).round()).collect();
+            let cost: Vec<f64> = w(20).iter().map(|e| -e.1).collect();
+            let best = (0u32..1 << n)
+                .filter(|m| rows.iter().zip(&cap).all(|(r, &c)| r.iter().filter(|e| m >> e.0 & 1 == 1).map(|e| e.1).sum::<f64>() <= c))
+                .map(|m| (0..n).filter(|j| m >> j & 1 == 1).map(|j| cost[j]).sum::<f64>())
+                .fold(0.0f64, f64::min);
+            let p = MipProblem::from_rows(vec![0.0; n], vec![1.0; n], cost, 0.0, 1.0, vec![true; n], rows, vec![-INF; 2], cap);
+            let r = solver::solve_exact_isolated(&p, MipParams { rel_gap: 0.0, ..MipParams::submip_base(INF, u64::MAX, 1) }, true);
+            assert!((r.objective.unwrap() - best).abs() < 1e-6, "{it}: {:?} {best}", r.objective);
+        }
     }
 
     /// 文字 `h` と `g`

@@ -221,9 +221,9 @@ pub struct Domain {
     pub conflict: Option<ConflictSrc>,
     /// 今伝播している行 (境界の変更の理由として記録する。伝播の外では `-1`)。
     cur_reason: i32,
-    /// 試作 `ENOMOTO_MIP_LIT_EXPLAIN=sig` (p2inf_20261119): 衝突解析 1 回で遡ってよいカットの写しの表の理由 (`CUT_REASON_BASE` 以下) の変更の数。
-    /// 超えた分は理由のない外からの変更と同じ葉として扱う (遡れる変更に数えない)。既定は無制限
-    pub cut_reason_budget: u64,
+    /// `ENOMOTO_MIP_LIT_EXPLAIN=sig` (p2inf_20261119): 衝突解析で、カットの写しの表の理由 (`CUT_REASON_BASE` 以下) の変更を、
+    /// 理由のない外からの変更と同じ葉として扱う (遡れる変更に数えない)。既定の偽では遡る
+    pub cut_reason_leaf: bool,
     /// 試作 `LCGSYM` の葉の形・二本立て ([`super::lcg`]): カットの写しの表の理由で、解析の行の引き (`proofs`) が `None` を返す変更を、
     /// 遡れない葉として扱う (既定の偽では遡れる変更に数え、引けなければ解析を打ち切る)。LCG の探索役の写しの定義域でだけ立てる
     pub cut_none_leaf: bool,
@@ -454,7 +454,7 @@ impl Domain {
             infeasible: false,
             conflict: None,
             cur_reason: -1,
-            cut_reason_budget: u64::MAX,
+            cut_reason_leaf: false,
             cut_none_leaf: false,
             conf_src: 0,
             proof_reason_budget: u64::MAX,
@@ -2235,9 +2235,6 @@ impl Domain {
     /// (HiGHS `conflictAnalysis` と `resolveDepth(.., increaseConflictScore = true)`。再収束の衝突の分は数えない)。
     pub fn analyze_multi_bumps(&self, p: &MipProblem, start: ConflictStart, max_len: usize, reconv: bool, mut bumps: Option<&mut Vec<(usize, bool)>>, proofs: Option<ProofLookup>) -> Vec<Vec<(usize, bool, f64)>> {
         // 遡れる変更: 行の伝播 (`>= 0`)、試作では双対証明の締め付け (通し番号つき) も
-        // カットの写しの表の理由は `cut_reason_budget` 個まで (遡ると決めた変更を覚え、同じ変更は数え直さない)
-        let cut_ok = std::cell::RefCell::new(crate::fixhash::HashSet::<usize>::default());
-        let cut_refused = std::cell::Cell::new(false);
         let proof_ok = std::cell::RefCell::new(crate::fixhash::HashSet::<usize>::default());
         let resolvable = |k: usize| -> bool {
             let r = self.stack[k].reason;
@@ -2272,29 +2269,7 @@ impl Domain {
             if self.cut_none_leaf && proofs.is_some_and(|f| f(r).is_none()) {
                 return false;
             }
-            if self.cut_reason_budget == u64::MAX {
-                return true;
-            }
-            let mut ok = cut_ok.borrow_mut();
-            if ok.contains(&k) {
-                return true;
-            }
-            // 数え: 予算の半分を越えたか (既定で取れる分のうち)・使い切って断ったか (解析 1 回に 1 度、判定は 1 つ目の理由で数える)
-            if (ok.len() as u64) < self.cut_reason_budget {
-                ok.insert(k);
-                if ok.len() as u64 == self.cut_reason_budget / 2 + 1 {
-                    super::dyncount_branch::rec_main(super::dyncount_branch::K::LitBudget, true, false);
-                } else if ok.len() == 1 {
-                    super::dyncount_branch::rec_main(super::dyncount_branch::K::LitBudget, false, false);
-                }
-                CUT_BUDGET[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                return true;
-            }
-            if !cut_refused.replace(true) {
-                super::dyncount_branch::rec_main(super::dyncount_branch::K::LitBudget, false, self.cut_reason_budget > 0);
-                CUT_BUDGET[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            }
-            false
+            !self.cut_reason_leaf
         };
         let end = self.stack.len();
         let dec: Vec<usize> = (0..end).filter(|&k| self.stack[k].reason == -1).collect();
@@ -3317,6 +3292,112 @@ impl Domain {
         Some(set.iter().map(|&k| (self.stack[k].col, self.stack[k].upper, self.stack[k].new)).collect())
     }
 
+    /// 診断 `ENOMOTO_MIP_LPCONF` ([`super::lpconf`]): 直前の伝播の矛盾 (`at` が `None`)、または今の境界 `(列, 上限か)` を、理由のない変更 (仮定) だけに戻す。
+    /// 戻り値は (仮定の境界の組, たどるのに使った行)。引けない理由があれば `None`
+    pub(super) fn explain_decisions(&self, p: &MipProblem, at: Option<(usize, bool)>) -> Option<(Vec<(usize, bool, f64)>, Vec<usize>)> {
+        let mut hist: crate::fixhash::U64Map<Vec<usize>> = crate::fixhash::U64Map::default();
+        for (k, c) in self.stack.iter().enumerate() {
+            hist.entry(2 * c.col as u64 + u64::from(c.upper)).or_default().push(k);
+        }
+        let before = |j: usize, upper: bool, b: usize| -> Option<usize> {
+            let v = hist.get(&(2 * j as u64 + u64::from(upper)))?;
+            let i = v.partition_point(|&k| k < b);
+            (i > 0).then(|| v[i - 1])
+        };
+        let row = |i: usize, min_side: bool, b: usize, skip: usize, set: &mut std::collections::BTreeSet<usize>| {
+            for &(j, a) in &p.rows[i] {
+                if j != skip {
+                    set.extend(before(j, if min_side { a < 0.0 } else { a > 0.0 }, b));
+                }
+            }
+        };
+        let end = self.stack.len();
+        let mut set = std::collections::BTreeSet::new();
+        let mut rows: Vec<usize> = Vec::new();
+        match (at, self.conflict) {
+            (Some((j, upper)), _) => set.extend(before(j, upper, end)),
+            (None, Some(ConflictSrc::Row(i, min_side))) => {
+                rows.push(i);
+                row(i, min_side, end, usize::MAX, &mut set);
+            }
+            (None, Some(ConflictSrc::Col(j))) => {
+                set.extend(before(j, false, end));
+                set.extend(before(j, true, end));
+            }
+            (None, None) => return None,
+        }
+        let mut leaf = Vec::new();
+        while let Some(k) = set.pop_last() {
+            let c = &self.stack[k];
+            if c.reason < 0 {
+                leaf.push((c.col, c.upper, c.new));
+                continue;
+            }
+            let r = c.reason as usize;
+            let a = p.rows[r].iter().find(|t| t.0 == c.col)?.1;
+            rows.push(r);
+            row(r, (a > 0.0) == c.upper, k, c.col, &mut set);
+        }
+        rows.sort_unstable();
+        rows.dedup();
+        Some((leaf, rows))
+    }
+
+    /// [`Self::explain_decisions`] の速い形 ([`super::lpconf`] の試作用)。`ex` に記録の索引を持ち越す。仮定 1 つの重さを `w` で測り、
+    /// 合計が `lim` 以上になったら途中でやめて `None` を返す (`true` なら重さで打ち切り)
+    pub(super) fn explain_light(&self, p: &MipProblem, at: Option<(usize, bool)>, ex: &mut Expl, w: impl Fn(usize, bool) -> f64, lim: f64) -> Result<Vec<(usize, bool)>, bool> {
+        ex.sync(self);
+        let end = self.stack.len();
+        let mut work = 0usize;
+        ex.gen += 1;
+        ex.heap.clear();
+        match (at, self.conflict) {
+            (Some((j, upper)), _) => ex.want(j, upper, end),
+            (None, Some(ConflictSrc::Row(i, min_side))) => {
+                work += p.rows[i].len();
+                for &(j, a) in &p.rows[i] {
+                    ex.want(j, if min_side { a < 0.0 } else { a > 0.0 }, end);
+                }
+            }
+            (None, Some(ConflictSrc::Col(j))) => {
+                ex.want(j, false, end);
+                ex.want(j, true, end);
+            }
+            (None, None) => return Err(false),
+        }
+        let mut leaf = Vec::new();
+        let mut sum = 0.0;
+        let mut res = Ok(());
+        while let Some(k) = ex.heap.pop() {
+            let k = k as usize;
+            let c = &self.stack[k];
+            work += 8;
+            if c.reason < 0 {
+                sum += w(c.col, c.upper);
+                if sum >= lim {
+                    res = Err(true);
+                    break;
+                }
+                leaf.push((c.col, c.upper));
+                continue;
+            }
+            let r = c.reason as usize;
+            work += p.rows[r].len();
+            let Some(a) = p.rows[r].iter().find(|t| t.0 == c.col).map(|t| t.1) else {
+                res = Err(false);
+                break;
+            };
+            let min_side = (a > 0.0) == c.upper;
+            for &(j, a) in &p.rows[r] {
+                if j != c.col {
+                    ex.want(j, if min_side { a < 0.0 } else { a > 0.0 }, k);
+                }
+            }
+        }
+        crate::ticks::add(crate::ticks::PROP, work as u64);
+        res.map(|()| leaf)
+    }
+
     /// 記録の位置 `k` の時点の境界 (`k` 以後の変更を戻した下限・上限。core の段 0 の [`super::lcg::Engine::rebuild`])
     pub fn bounds_at(&self, k: usize) -> (Vec<f64>, Vec<f64>) {
         let (mut lo, mut up) = (self.lo.clone(), self.up.clone());
@@ -3342,9 +3423,56 @@ impl Domain {
     }
 }
 
+/// [`Domain::explain_light`] の索引: 境界ごとの最後の変更と、変更ごとの同じ境界の 1 つ前の変更 (記録の位置 + 1、0 はなし)
+#[derive(Default)]
+pub(super) struct Expl {
+    last: Vec<u32>,
+    prev: Vec<u32>,
+    key: Vec<u32>,
+    mark: Vec<u32>,
+    gen: u32,
+    heap: std::collections::BinaryHeap<u32>,
+}
+
+impl Expl {
+    /// 記録が `pos` まで戻される前に呼ぶ
+    pub(super) fn cut(&mut self, pos: usize) {
+        while self.key.len() > pos {
+            let k = self.key.pop().unwrap() as usize;
+            self.last[k] = self.prev.pop().unwrap();
+        }
+    }
+
+    fn sync(&mut self, d: &Domain) {
+        if self.last.len() < 2 * d.lo.len() {
+            self.last.resize(2 * d.lo.len(), 0);
+        }
+        for k in self.key.len()..d.stack.len() {
+            let c = &d.stack[k];
+            let q = 2 * c.col + usize::from(c.upper);
+            self.key.push(q as u32);
+            self.prev.push(self.last[q]);
+            self.last[q] = k as u32 + 1;
+        }
+        if self.mark.len() < d.stack.len() {
+            self.mark.resize(d.stack.len(), 0);
+        }
+    }
+
+    /// 境界 (列 `j`, 上限か) の、記録の位置 `b` より前の最後の変更を、まだなら待ちに入れる
+    fn want(&mut self, j: usize, upper: bool, b: usize) {
+        let mut k = self.last[2 * j + usize::from(upper)] as usize;
+        while k > b {
+            k = self.prev[k - 1] as usize;
+        }
+        if k > 0 && self.mark[k - 1] != self.gen {
+            self.mark[k - 1] = self.gen;
+            self.heap.push(k as u32 - 1);
+        }
+    }
+}
+
 /// 診断用: 衝突解析が失敗した理由の回数 [決定なし, 途中で長すぎ, 理由の行に列がない, 空, 最後に長すぎ, その長さの和]
-/// 診断 (`ENOMOTO_MIP_LIT_EXPLAIN=sig`): [予算の内で遡ると決めたカットの写しの表の理由の変更の数, 予算で遡れなかった変更のあった解析の数]
-pub static CUT_BUDGET: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 pub static CONFLICT_FAIL: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
 /// 診断 `ENOMOTO_MIP_CONFLICT_LEV_DIAG` の数: [調べた深さ, 1-UIP まで解けた深さ, 解けずに 2 つ以上残った深さ, そのうち行でない理由
 /// (決定以外) の変更が残った深さ, 残った変更の理由ごとの数 (-1 決定, -2 外から, -3 局所の被約費用, -4 強分岐, -5 orbitope,
