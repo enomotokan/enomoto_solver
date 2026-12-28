@@ -2,7 +2,7 @@
 import json,math,random,sys
 R={}
 for f in sys.argv[1:]:
-    for l in open(f): r=json.loads(l); R[r['problem'],r['seed'],r['tag'].split('_')[0],r['threads']]=r
+    for l in open(f): r=json.loads(l); R[r['problem'],r['seed'],{'pdef':'fdef','pfs':'ffs'}.get(k:=r['tag'].split('_')[0],k),r['threads']]=r
 gm=lambda x: math.exp(sum(map(math.log,x))/len(x))
 t=lambda r: min(r['result'].get('time') or r['wall'],r['tl'])
 random.seed(1)
