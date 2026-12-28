@@ -1,13 +1,21 @@
-"""rel240g の集計: python summ.py [res の型=res_s*.jsonl] [1 回の上限の秒=600]
-比は (秒 + 10) の相乗平均の比 (ENOMOTO / HiGHS、1 より小さければ ENOMOTO が速い)、[ ] は問題ごとの log の比の 95% 区間。解けない回は上限の秒。異常終了 (crash・killed) も上限の秒で比に入れるが、「解けなかった」とは別の欄に数える (HEAD5 の指示)。
+"""rel240g の集計: python summ.py [res の型=res_s*.jsonl] [1 回の上限の秒=600] [--fix = 測り直しの行で差し替える]
+比は (秒 + 10) の相乗平均の比 (ENOMOTO / HiGHS、1 より小さければ ENOMOTO が速い)、[ ] は問題ごとの log の比の 95% 区間。解けない回は上限の秒。異常終了 (crash) も上限の秒で比に入れるが、「解けなかった」とは別の欄に数える (HEAD5 の指示)。killed は上限 + 300 秒を過ぎても止まらず run.py が打ち切った回で、解けない回に数える。
 0 の時刻は、0 で回し直した行があればその行、なければ (1e-4 の回が差 0 で終わった・終わらなかった) 1e-4 の行をそのまま使う。"""
 import collections, glob, json, math, sys
 from pathlib import Path
 from cfg import GAP, PHASES, PERM
-D = Path(__file__).resolve().parent; PAT = sys.argv[1] if len(sys.argv) > 1 else "res_s*.jsonl"; TL = float(sys.argv[2]) if len(sys.argv) > 2 else 600.0; SH = 10.0
+ARGV = [a for a in sys.argv if a != "--fix"]
+D = Path(__file__).resolve().parent; PAT = ARGV[1] if len(ARGV) > 1 else "res_s*.jsonl"; TL = float(ARGV[2]) if len(ARGV) > 2 else 600.0; SH = 10.0
 R = {}
 for f in sorted(glob.glob(str(D / PAT))):
     for r in map(json.loads, open(f)): R[r["problem"], r["th"], r["perm"], r["solver"], r["gap"]] = r
+FIXED = {}
+if "--fix" in sys.argv:  # 測り直し (res_fix_s*.jsonl) の行で差し替える
+    for f in sorted(glob.glob(str(D / "res_fix_s*.jsonl"))):
+        for r in map(json.loads, open(f)): FIXED[r["problem"], r["th"], r["perm"], r["solver"], r["gap"]] = r
+    print("差し替えた回 (元 → 測り直し):"); [print(" ", k, *[(x["status"], round(x.get("time") or -1, 1), x.get("objective"), x.get("bound"), x["rss_mb"]) if x else None for x in (R.get(k), r)]) for k, r in sorted(FIXED.items())]
+    # 測り直しの 1e-4 が差 0 で終わったら、元の 0 の行は使わない
+    [R.pop(k[:4] + (0.0,), None) for k in FIXED if k[4] == GAP and k[:4] + (0.0,) not in FIXED]; R.update(FIXED)
 PJ = json.loads((D / "problems.json").read_text()); SOLU = json.loads((D / "solu.json").read_text()); SETS = [("240 問", set(PJ["all"])), ("M 186 問", set(PJ["M"]))]
 ok = lambda r: r["status"] in ("optimal", "infeasible")  # noqa: E731
 sec = lambda r: min(r["time"], TL) if ok(r) else TL  # noqa: E731
@@ -18,10 +26,10 @@ def ratio(ps, f, h):
     v = [math.log((sec(f(p)) + SH) / (sec(h(p)) + SH)) for p in ps]; n = len(v); m = sum(v) / n; se = (sum((x - m) ** 2 for x in v) / (n - 1) / n) ** .5 if n > 1 else float("nan")
     return f"{math.exp(m):.3f} [{math.exp(m - 1.96 * se):.3f}, {math.exp(m + 1.96 * se):.3f}]"
 print(f"行 {len(R)}、台 {dict(collections.Counter(r['host'] + ' / ' + r['cpu'] for r in R.values()))}、版 {dict(collections.Counter(r['ver'] for r in R.values()))}")
-odd = [(k, r["status"], r.get("rss_mb")) for k, r in R.items() if r["status"] not in ("optimal", "infeasible", "time_limit")]; print(f"そのほかの終わり方 {len(odd)} (異常終了 = crash・killed、そのほかは解けない回):", *odd, sep="\n  ")
+odd = [(k, r["status"], r.get("rss_mb")) for k, r in R.items() if r["status"] not in ("optimal", "infeasible", "time_limit")]; print(f"そのほかの終わり方 {len(odd)} (crash = 異常終了、killed = 上限 + 300 秒で打ち切り。どちらも比には上限の秒):", *odd, sep="\n  ")
 print("0 で回し直した回:", dict(collections.Counter(f"{k[1]}T perm{k[2]} {k[3]}" for k in R if k[4] == 0.0)))
 print("\n| スレッド | 並び | ギャップ | 集合 | 問題 | 比 | 解けた数 E / H | E だけ | H だけ | 異常終了 E / H |\n|---|---|---|---|---|---|---|---|---|---|")
-bad_end = lambda r: r["status"] in ("crash", "killed")  # noqa: E731
+bad_end = lambda r: r["status"] == "crash"  # noqa: E731
 for th, q in PHASES:
     for g in (GAP, 0.0):
         for nm, S in SETS:

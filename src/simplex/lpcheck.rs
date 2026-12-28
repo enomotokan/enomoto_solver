@@ -500,6 +500,16 @@ mod tests {
         }
     }
 
+    /// 「1 つだけ選ぶ」組で切り替わる線形の系を big-M (1e6〜1e7) で書いた問題 (`analysis/control30_20261228/fuzz_switch.py --wide`)。27022 は、強制行から作った
+    /// 2 項等式 (`mip/mod.rs` の `tree2_forceq_rows`) が、余裕 1e-9 だけ広がった境界を値に取り、元の行と引き合って 0-1 列を固定していた。残りの 3 種は、係数を
+    /// 縮める引き算の桁落ち (`tightened_exactly`) で最適解を切っていた (11518 は連続列の境界を締めた形)。analysis/widecoef_20261224 の 71・72 節
+    #[test]
+    fn big_m_switching_systems_keep_the_optimum() {
+        for threads in [1, 4] {
+            check_mips_t(&[("bigm_mip_27022", -629.8703259400921), ("bigm_mip_29720", -141.343871377), ("bigm_mip_25837", 328.24609672011013), ("bigm_mip_11518", -16.472218998843722)], threads);
+        }
+    }
+
     /// 2 項の等式の代入が行の誤差を引き継がず、整数列の下限を 3 から 4 に上げて -0.4 を最適と返していた (`presolve/rowerr.rs` の `bound_row`)
     #[test]
     fn bound_rows_inherit_the_error_of_the_equation() {
