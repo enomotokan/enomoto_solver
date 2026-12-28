@@ -3,7 +3,7 @@
 import json,os,re,subprocess,sys
 from concurrent.futures import ThreadPoolExecutor
 R="/home/user/enomoto_solver"; LIB=sys.argv[1]; ns=[]
-OFF=dict(ENOMOTO_T_DUAL_RANGE_ONESIDED="0",ENOMOTO_T_MIP_POLISH_ROUND="0",ENOMOTO_T_MIP_PAIR_VALUE="0")
+OFF=dict(ENOMOTO_T_DUAL_RANGE_ONESIDED="0",ENOMOTO_T_MIP_PAIR_VALUE="0")
 C=os.environ.get("CACHE",R+"/.miplib_cache")
 for x in json.load(open(R+"/analysis/turia_20261225/jobs5.json"))[:68]:
     if x[0] not in ns: ns.append(x[0])
