@@ -1079,6 +1079,8 @@ pub(crate) enum ExtStop {
     IterationLimit,
     ObjectiveBound,
     TimeLimit,
+    /// 止める合図 ([`crate::cancel::is_cancelled`]: 同時実行の相手が先に結論を出した・スレッドの期限など)。LP の数値の破綻ではない
+    Cancelled,
 }
 
 thread_local! {
@@ -1200,6 +1202,11 @@ pub(crate) fn set_ext_control(c: Option<ExtControl>) {
 /// 今の打ち切り条件。
 pub(crate) fn ext_control() -> Option<ExtControl> {
     EXT_CTRL.with(|x| x.get())
+}
+
+/// 求解を止める合図で結論なしに戻るときに呼ぶ ([`ExtStop::Cancelled`])。
+pub(crate) fn note_cancelled() {
+    EXT_STOP.with(|x| x.set(ExtStop::Cancelled));
 }
 
 /// 直近の求解が [`ExtControl`] で打ち切られた理由。
@@ -6510,6 +6517,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             l.iters.set(iter_idx + 1);
         }
         if iter_idx & 63 == 0 && crate::cancel::is_cancelled() {
+            note_cancelled();
             return None; // 同時実行の相手が先に結論を出した
         }
         if progress && iter_idx % 1000 == 0 {
@@ -9948,6 +9956,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
     let max_iters = super::max_iters_for(m, n_total);
     for iter_idx in 0..max_iters {
         if iter_idx & 63 == 0 && crate::cancel::is_cancelled() {
+            note_cancelled();
             return None; // 同時実行の相手が先に結論を出した
         }
         drop_watch.iter();

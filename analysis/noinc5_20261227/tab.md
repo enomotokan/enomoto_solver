@@ -6,6 +6,7 @@
 | def_t1 | cmflsp50-24-8-8 | 1 | 0.8 | 93 | なし | - | 54779575 | 3401 |
 | def_t1 | cmflsp50-24-8-8__p1 | 1 | 0.9 | 106 | なし | - | 54712463 | 2017 |
 | def_t1 | cmflsp50-24-8-8__p2 | 1 | 0.9 | 111 | 251・58221402・MIP: new incumbent 5.8221401961e7 at node 966 (248.37s) [tree rounding] | 56037574 | 54931380 | 6729 |
+| def_t1 | cmflsp50-24-8-8__p2 | 2 | 0.8 | 91 | 207・58221402・MIP: new incumbent 5.8221401961e7 at node 966 (204.77s) [tree rounding] | 56688708 | 54948348 | 8431 |
 | def_t1 | irish-electricity | 1 | 104.9 | 276 | 485・6088113.3・MIP: new incumbent 6.0881133402e6 at node 2 (460.89s) [zero objective] | 6088113.3 | 3642596.1 | 3 |
 | def_t1 | irish-electricity__p1 | 1 | 89.7 | 289 | 541・6012646.9・MIP: new incumbent 6.0126468704e6 at node 3 (501.37s) [zero objective] | 6012646.9 | 3642456.7 | 25 |
 | def_t1 | irish-electricity__p2 | 1 | 86.1 | 243 | なし | - | 3642418.9 | 51 |
@@ -13,9 +14,13 @@
 | def_t1 | bab2__p1 | 1 | 69.3 | 273 | なし | - | -363863.74 | 195 |
 | def_t1 | bab2__p2 | 1 | 54.0 | 215 | なし | - | -363568.79 | 501 |
 | def_t1 | neos-2746589-doon | 1 | 19.9 | 112 | なし | - | 1988.5 | 617 |
+| def_t1 | neos-2746589-doon | 2 | 16.5 | 111 | なし | - | 1988.5 | 606 |
 | def_t1 | csched007 | 1 | 0.3 | 18 | なし | - | 306 | 92277 |
+| def_t1 | csched007 | 2 | 0.3 | 17 | 238・821・MIP: new incumbent 8.2100000000e2 at node 41713 (236.08s) [zero objective] | 355 | 315 | 105241 |
 | def_t1 | csched007__p1 | 1 | 0.3 | 27 | なし | - | 309 | 102882 |
+| def_t1 | csched007__p1 | 2 | 0.3 | 26 | なし | - | 309 | 117234 |
 | def_t1 | csched007__p2 | 1 | 0.4 | 41 | なし | - | 309 | 81400 |
+| def_t1 | csched007__p2 | 2 | 0.3 | 27 | なし | - | 309 | 98554 |
 | def_t1 | csched008 | 1 | 0.2 | 11 | 71・189・MIP: new incumbent 1.8900000000e2 at node 11252 (69.23s) [zero objective] | 173 | 173 | 48234 |
 | def_t1 | csched008__p1 | 1 | 0.2 | 12 | 36・187・MIP: new incumbent 1.8700000000e2 at node 3401 (34.00s) [zero objective] | 175 | 171 | 36301 |
 | def_t1 | csched008__p2 | 1 | 0.2 | 14 | 89・188・MIP: new incumbent 1.8800000000e2 at node 8720 (86.09s) [zero objective] | 174 | 171 | 49610 |
@@ -24,6 +29,7 @@
 | def_t1 | rd-rplusc-21__p2 | 1 | 0.2 | 36 | 224・166988.71・MIP: new incumbent 1.6698871132e5 at node 1500 (206.86s) [zero objective] | 165896.89 | 100 | 12902 |
 | def_t1 | dws008-01 | 1 | 0.0 | 32 | 83・67587.248・MIP: new incumbent 6.7587247889e4 at node 708 (77.93s) [zero objective] | 44025.278 | 14828.986 | 30203 |
 | def_t1 | dws008-01__p1 | 1 | 0.0 | 40 | 227・86687.617・MIP: new incumbent 8.6687616662e4 at node 10012 (221.29s) [zero objective] | 42423.588 | 13742.262 | 31414 |
+| def_t1 | dws008-01__p2 | 1 | 0.0 | 42 | 145・57319.403・MIP: new incumbent 5.7319402736e4 at node 6903 (139.58s) [tree] | 41140.879 | 16095.156 | 34215 |
 | def_t1 | app1-2 | 1 | 1.1 | 129 | なし | - | -197 | 1819 |
 | def_t1 | ns1952667 | 1 | 0.2 | 46 | なし | - | 0 | 8269 |
 | def_t1 | neos859080 | 1 | 0.0 | 7 | なし | - | inf | 4563 |
@@ -60,14 +66,20 @@
 | l_t1 | csched007 | 1 | 0.3 | 18 | 162・431・MIP: new incumbent 4.3100000000e2 at node 36734 (160.29s) [tree] | 381 | 313 | 123961 |
 | l_t1 | csched007__p1 | 1 | 0.3 | 26 | 432・547・MIP: new incumbent 5.4700000000e2 at node 116512 (429.83s) [tree] | 392 | 306 | 136579 |
 | l_t1 | csched007__p2 | 1 | 0.4 | 40 | 516・467・MIP: new incumbent 4.6700000000e2 at node 101545 (512.26s) [tree] | 414 | 307 | 102967 |
+| lazy_t1 | neos-2746589-doon | 1 | 15.7 | 97 | なし | - | 1988.5 | 1503 |
+| lazy_t1 | neos-2746589-doon | 2 | 15.6 | 105 | なし | - | 1988.5 | 1526 |
 | li_t1 | germanrr | 1 | 0.4 | 48 | 55・52862301・MIP: new incumbent 5.2862300699e7 at node 2 (51.30s) [zero objective] | 47818537 | 46157550 | 6633 |
 | li_t1 | cmflsp50-24-8-8 | 1 | 0.8 | 88 | なし | - | 54792337 | 3841 |
 | li_t1 | cmflsp50-24-8-8__p1 | 1 | 0.7 | 78 | 565・64899074・MIP: new incumbent 6.4899074259e7 at node 2659 (562.20s) [zero objective] | 64590270 | 54769516 | 2941 |
 | li_t1 | cmflsp50-24-8-8__p2 | 1 | 0.8 | 103 | なし | - | 54921709 | 3317 |
+| li_t1 | cmflsp50-24-8-8__p2 | 2 | 0.8 | 92 | なし | - | 54921709 | 3391 |
 | li_t1 | neos-2746589-doon | 1 | 15.6 | 100 | なし | - | 1988.5 | 1203 |
 | li_t1 | csched007 | 1 | 0.3 | 19 | 188・479・MIP: new incumbent 4.7900000000e2 at node 42902 (185.46s) [tree] | 378 | 313 | 129775 |
+| li_t1 | csched007 | 2 | 0.3 | 17 | 381・420・MIP: new incumbent 4.2000000000e2 at node 93882 (379.37s) [tree] | 374 | 313 | 125617 |
 | li_t1 | csched007__p1 | 1 | 0.3 | 22 | 397・499・MIP: new incumbent 4.9900000000e2 at node 120230 (394.34s) [tree] | 359 | 311 | 151891 |
+| li_t1 | csched007__p1 | 2 | 0.3 | 24 | 250・483・MIP: new incumbent 4.8300000000e2 at node 73167 (248.13s) [tree] | 354 | 318 | 133081 |
 | li_t1 | csched007__p2 | 1 | 0.3 | 27 | 217・490・MIP: new incumbent 4.9000000000e2 at node 60740 (214.54s) [tree] | 424 | 309 | 137477 |
+| li_t1 | csched007__p2 | 2 | 0.3 | 31 | 231・466・MIP: new incumbent 4.6600000000e2 at node 54178 (227.00s) [tree] | 393 | 313 | 120440 |
 | li_t1 | csched008 | 1 | 0.2 | 9 | 58・184・MIP: new incumbent 1.8400000000e2 at node 10235 (56.16s) [tree] | 173 | 172 | 48098 |
 | li_t1 | csched008__p1 | 1 | 0.2 | 12 | 39・187・MIP: new incumbent 1.8700000000e2 at node 6159 (36.45s) [zero objective] | 174 | 172 | 53109 |
 | li_t1 | csched008__p2 | 1 | 0.2 | 11 | 81・188・MIP: new incumbent 1.8800000000e2 at node 12186 (78.49s) [zero objective] | 173 | 171 | 52681 |
@@ -100,3 +112,13 @@
 | ours_t1 | neos-2746589-doon | 1 | 16.1 | 99 | なし | - | 1988.5 | 1983 |
 | ours_t1 | neos-2746589-doon | 2 | 16.2 | 105 | なし | - | 1988.5 | 1445 |
 | ours_t1 | neos-2746589-doon | 3 | 15.9 | 69 | なし | - | 1988.5 | 2135 |
+| ours_t4 | germanrr | 1 | 0.7 | 42 | 6・54435177・MIP: new incumbent 5.4435177252e7 at node 0 (8.49s) [Local-MIP] | 49509775 | 46203826 | 51237 |
+| ours_t4 | germanrr | 2 | 0.5 | 59 | 6・55055260・MIP: new incumbent 5.5055259907e7 at node 0 (8.20s) [Local-MIP] | 47828690 | 46197589 | 41323 |
+| ours_t4 | cmflsp50-24-8-8 | 1 | 1.0 | 190 | 70・60164757・MIP: new incumbent 6.0164757373e7 at node 0 (68.97s) [vector length diving] | 56255818 | 54836447 | 23555 |
+| ours_t4 | cmflsp50-24-8-8 | 2 | 0.9 | 255 | 65・58164557・MIP: new incumbent 5.8164556624e7 at node 0 (64.72s) [fractional diving] | 56488993 | 54907649 | 25735 |
+| ours_t4 | irish-electricity | 1 | 76.9 | 261 | 102・6309307.8・MIP: new incumbent 6.3093078266e6 at node 0 (84.07s) [tree (LCG thread)] | 6309307.8 | 3643074.8 | 185 |
+| ours_t4 | irish-electricity | 2 | 78.7 | 245 | 104・6309307.8・MIP: new incumbent 6.3093078266e6 at node 0 (85.89s) [tree (LCG thread)] | 6309307.8 | 3642277.5 | 199 |
+| ours_t4 | bab2 | 1 | 9.4 | 110 | なし | - | -364058.97 | 5584 |
+| ours_t4 | bab2 | 2 | 9.6 | 109 | なし | - | -364058.45 | 5389 |
+| ours_t4 | neos-2746589-doon | 1 | 3.0 | 112 | なし | - | 1988.5 | 17340 |
+| ours_t4 | neos-2746589-doon | 2 | 4.2 | 72 | 19・3454.6・MIP: new incumbent 3.4546000000e3 at node 0 (10.21s) [Local-MIP] | 2009.9 | 1988.5 | 18936 |
