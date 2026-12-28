@@ -15715,8 +15715,9 @@ fn tighten_coefficients(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_
             }
         }
         if changed {
-            if tunable!("ENOMOTO_T_COEF_TIGHTEN_EXACT", 1usize, usize) != 0 {
-                b = tightened_exactly(&mut rows[i], &old, sg, b0, b, lo, up);
+            let exact = tunable!("ENOMOTO_T_COEF_TIGHTEN_EXACT", 1usize, usize);
+            if exact != 0 {
+                b = tightened_exactly(&mut rows[i], &old, sg, b0, b, lo, up, exact >= 2);
             }
             if row_err > 0.0 {
                 crate::presolve::rowerr::count(4);
@@ -15738,8 +15739,13 @@ fn tighten_coefficients(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_
 /// 縮めた係数の大きさはどれも「縮める前の最大活動量 `M` − `b0`」に等しいが、`a ∓ d` で求めると元の係数の大きさの丸めが残る: 係数 -284335 を
 /// -0.999999 に縮めた行に 7.6e-12 の誤差が残り、同じ行の係数 5.3e-8 の列の境界が 1.4e-4 ずれて最適解を切った (fuzz_smallcoef の種 9319038、
 /// analysis/widecoef_20261224 の 68 節)。倍々精度で求め直し、ずれが行の一番小さい係数の列を 1e-9 を越えて動かすときだけ入れ替える
-/// (ふつうの行の値は変えない)
-fn tightened_exactly(row: &mut [(usize, f64)], old: &[(usize, f64)], sg: f64, b0: f64, b: f64, lo: &[f64], up: &[f64]) -> f64 {
+/// (ふつうの行の値は変えない)。
+///
+/// `rounding` (`ENOMOTO_T_COEF_TIGHTEN_EXACT=2`、試作): ずれが縮めた後の行の大きさでの丸めを越えたら、いつも入れ替える。1e-9 だけで見ると、
+/// 誤差 1.76e-9 だけ緩めた `x + 1139886 z >= 1` を縮めた行に係数と右辺の食い違い 1e-10 が残り、後の代入 `z = 1 - x` で係数が 1.9e-9 に縮んで
+/// `x >= 0.054`、整数に切り上げて `x = 1` となり、最適解を切った (neos-3656078-kumeu の並べ替え、analysis/kumeu_cut_20261228)
+#[allow(clippy::too_many_arguments)]
+fn tightened_exactly(row: &mut [(usize, f64)], old: &[(usize, f64)], sg: f64, b0: f64, b: f64, lo: &[f64], up: &[f64], rounding: bool) -> f64 {
     let mut orig = old.iter().peekable();
     let mut z = solver::Dd::default().add_prod(-1.0, b0);
     for (t, &(j, v)) in row.iter().enumerate() {
@@ -15759,7 +15765,11 @@ fn tightened_exactly(row: &mut [(usize, f64)], old: &[(usize, f64)], sg: f64, b0
     }
     diff += (nb.0 - b).abs();
     let small = row.iter().filter(|e| e.1 != 0.0).fold(f64::INFINITY, |m, e| m.min(e.1.abs()));
-    if !(diff > 1e-9 * small) || !(z > 0.0) {
+    let mut allow = 1e-9 * small;
+    if rounding {
+        allow = allow.min(4.0 * f64::EPSILON * row.iter().fold(b.abs(), |m, &(j, v)| m.max(v.abs() * lo[j].abs().max(up[j].abs()).max(1.0))));
+    }
+    if !(diff > allow) || !(z > 0.0) {
         return b;
     }
     for &(t, o) in old {
@@ -17659,6 +17669,23 @@ mod tests {
         assert_eq!(normalize_integer_rows(&mut r2, &mut l2, &mut u2, &[true; 2]), 1);
         assert_eq!(r2[0], vec![(0, 1.0), (1, 2.0)]);
         assert_eq!(u2[0], 2.0);
+    }
+
+    /// neos-3656078-kumeu の並べ替えの行: 誤差 1.76e-9 だけ緩めた `x + 1139886 z >= 1` を縮めた係数と右辺が 1e-10 食い違い、後の代入 `z = 1 - x` で
+    /// `x >= 0.054` になって x = 0 の最適解を切った。`rounding` なら係数と右辺が揃い、x = 0 が残る (切のときは前の動きのまま)
+    #[test]
+    fn tightened_row_survives_a_later_substitution() {
+        let b0 = -(1.0 - 1.762858081733043e-9);
+        let (lo, up) = ([0.0; 2], [1.0; 2]);
+        let d = b0 - (0.0 + -1139886.0);
+        let run = |rounding| {
+            let mut row = vec![(0, -1.0), (1, -1139886.0 + d)];
+            let b = tightened_exactly(&mut row, &[(1, -1139886.0)], 1.0, b0, b0, &lo, &up, rounding);
+            // z = 1 - x を代入した行 `(a0 - a1) x <= b - a1` の、x = 0 での破れ
+            -(b - row[1].1)
+        };
+        assert!(run(false) > 9e-11);
+        assert!(run(true) <= 0.0);
     }
 
     /// 許容誤差の範囲で冗長な行 (縮めた後の係数 `M - b` が許容誤差以下) は縮めない。uccase12 の再スタート後の問題の
