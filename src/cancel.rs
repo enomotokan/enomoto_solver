@@ -456,7 +456,7 @@ pub fn set_mem_halt(v: bool) {
 /// 期限に達したのと同じに扱う (状態は `TimeLimit`)。トークン ([`is_cancelled`]) と違い、同時実行の負けの扱いにはならない。
 #[inline]
 pub fn halted() -> bool {
-    mem_halted() || HALT.with(|h| h.borrow().as_ref().is_some_and(|a| a.load(Ordering::Relaxed)))
+    mem_halted() || crate::mip::zeroside::stopped() || HALT.with(|h| h.borrow().as_ref().is_some_and(|a| a.load(Ordering::Relaxed)))
 }
 
 /// `flag` をこのスレッドの止める合図にして `f` を実行し、元に戻す (木の探索の従のスレッドが主の止める合図を LP にも伝えるのに使う)。
