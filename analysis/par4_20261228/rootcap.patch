@@ -1,0 +1,122 @@
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index 4326bada6c..4f007734ca 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -2689,6 +2689,8 @@ pub(super) struct Solver<'a, L: MipLp> {
+     fb_seen: u64,
+     inbox_seen: u64,
+     snap_stats: [u64; 3],
++    /// 主の根の LP の前と後の、このスレッドの LP の手間 ([`crate::ticks::lp_work`])。[`TreeSnapshot`] の `root_work` に使う
++    root_lpw: [f64; 2],
+     /// 木の探索を分け合う共有の待ち行列 ([`WorkPool`])、自分が待っていない側に数えられているか、主が始めた従のスレッド、
+     /// 従の結果の合計 (ノード数, LP の反復数)、[ここへ渡したノード, ここから取ったノード]
+     pub(super) pool: Option<std::sync::Arc<WorkPool>>,
+@@ -3259,6 +3261,9 @@ pub(crate) struct TreeSnapshot {
+     refl_gens: Vec<super::symdyn::SignedGen>,
+     /// 写しを作ったときの LP の基底 (`ENOMOTO_MIP_TREE_ROOT_BASIS`、試作。列と、元の行 + `rows` の行)
+     root_basis: Option<super::lp::Basis>,
++    /// `ENOMOTO_MIP_TREE_ROOT_BASIS` の `c`: 主がこの写しまでに自分のスレッドで使った LP の手間 ([`crate::ticks::lp_work`]):
++    /// [最初の根の LP, 根の LP の始めから写しまで, スレッドの始めから写しまで]
++    root_work: [f64; 3],
+     /// 試作 `ENOMOTO_MIP_CLQ_LAZY`: 写しを作ったときに LP で外していた元の行 (番号) と、その行の文字
+     clq_lazy: Vec<(usize, Vec<u32>)>,
+     /// 試作 `ENOMOTO_MIP_GEN_LAZY`: 写しを作ったときに LP で外していた一般の行
+@@ -3380,6 +3385,13 @@ fn tree_root_basis() -> bool {
+     env_str!("ENOMOTO_MIP_TREE_ROOT_BASIS").is_some()
+ }
+ 
++/// `ENOMOTO_MIP_TREE_ROOT_BASIS` の文字: `c` は従がまず今までどおり基底なしで根の LP を解き、手間が主の手間 ([`TreeSnapshot`] の `root_work`) を
++/// 超えたら打ち切って主の基底から解く (analysis/par4_20261228 の 7 節)。主の手間は根の LP の始めから木に入るまで、`cr` なら最初の根の LP だけ。`n` は主の基底を使わず、手間を印字するだけ (診断)。
++/// どちらもなければ、いつも主の基底から始める
++fn tree_root_basis_has(c: char) -> bool {
++    env_str!("ENOMOTO_MIP_TREE_ROOT_BASIS").is_some_and(|v| v.contains(c))
++}
++
+ /// 診断 (試作 `ENOMOTO_MIP_BASIS_NB` の計測): 根の LP の種類ごと (0 サブ MIP、1 裏のカットの写し、2 解探索のスレッド、
+ /// 3 再スタートの後の主、4 最初の主) の (回数、反復、マイクロ秒)。プロセス全体で数える
+ pub(crate) static BASIS_NB_ROOT: [std::sync::atomic::AtomicU64; 15] = [const { std::sync::atomic::AtomicU64::new(0) }; 15];
+@@ -11199,6 +11211,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
+         fb_seen: 0,
+         inbox_seen: 0,
+         snap_stats: [0; 3],
++        root_lpw: [0.0; 2],
+         pool_busy: pool.is_some(),
+         heur_role_retired: None,
+         heur_role_entries: 0,
+@@ -20513,7 +20526,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             }
+         }
+         // `ENOMOTO_MIP_TREE_ROOT_BASIS` (試作): 木を分け合う従は主の LP の基底から解き始める
+-        if self.pool.is_some() && tree_root_basis() {
++        if self.pool.is_some() && tree_root_basis() && !tree_root_basis_has('c') && !tree_root_basis_has('n') {
+             if let Some(b) = self.snap.as_ref().and_then(|s| s.root_basis.clone()) {
+                 if b.col.len() == self.p.n && b.row.len() == self.lp.num_rows() {
+                     crate::simplex::nb_diag::tag(crate::simplex::nb_diag::TREE_ROOT);
+@@ -20627,6 +20640,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             return self.finish(MipStatus::NotSolved, f64::NEG_INFINITY);
+         }
+         let root_it0 = self.lp.total_iterations();
++        self.root_lpw[0] = crate::ticks::lp_work();
+         // 試作 `ENOMOTO_MIP_ROOTLP_BOTH` (既定では使わない、analysis/rootlp_both_20261105.md): 主の最初の根の LP の同時実行で、
+         // 勝った側の後も負けた側を裏で続け (勝った側の時間の `ENOMOTO_T_MIP_ROOTLP_BOTH_RATIO` 倍 (既定 1)、多くとも
+         // `ENOMOTO_T_MIP_ROOTLP_BOTH_SECS` (既定 3) 秒と時間の上限の 5% の小さい方、少なくとも `..._MIN` (既定 0.05) 秒)、
+@@ -20748,6 +20762,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         } else if super::hybrid::has('p') && mip_threads() == 1 && root_kind == Some(4) && !proof_only() && self.fj_thread.is_none() {
+             // 試作 `ENOMOTO_MIP_HYBRID` の `p` ([`Self::with_root_lp_ls`]): 1 スレッドの根の LP の反復の合間に局所探索を時分けで回す
+             self.with_root_lp_ls(|s| s.lp.solve(&SolveLimits { deadline: s.deadline, ..Default::default() }))
++        } else if self.pool.is_some() && (tree_root_basis_has('c') || tree_root_basis_has('n')) {
++            self.tree_root_capped()
+         } else if let Some(c) = &lcg_closed {
+             crate::cancel::with_halt(Some(c.clone()), || self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() }))
+         } else {
+@@ -20790,6 +20806,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             root_st = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
+         }
+         drop(tiny_root);
++        self.root_lpw[1] = crate::ticks::lp_work();
+         self.rootlp3_after(root_kind, rootlp3, root_st, self.lp.total_iterations() - root_it0, t_root_lp);
+         let race_d = if xolazy_log || ipmrc_u { crate::simplex::mip_lp::take_race_diag() } else { None };
+         if ipmrc_u && root_st == LpStatus::Optimal {
+@@ -47094,6 +47111,33 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         [n, skip]
+     }
+ 
++    /// `ENOMOTO_MIP_TREE_ROOT_BASIS` の `c`・`n` ([`tree_root_basis_has`]): 木を分け合う従の根の LP
++    fn tree_root_capped(&mut self) -> LpStatus {
++        let lim = SolveLimits { deadline: self.deadline, ..Default::default() };
++        let (rw, b) = self.snap.as_ref().map_or(([0.0; 3], None), |s| (s.root_work, s.root_basis.clone()));
++        let b = b.filter(|b| tree_root_basis_has('c') && b.col.len() == self.p.n && b.row.len() == self.lp.num_rows());
++        let cap = if b.is_some() { rw[if tree_root_basis_has('r') { 0 } else { 1 }] } else { f64::INFINITY };
++        let (w0, it0, t0) = (crate::ticks::lp_work(), self.lp.total_iterations(), Instant::now());
++        let (mut st, hit) = crate::cancel::with_lp_work_cap(cap, || self.lp.solve(&lim));
++        let (w1, it1, t1) = (crate::ticks::lp_work(), self.lp.total_iterations(), Instant::now());
++        // 上限で止まった LP は `TimeLimit` のほか `Error` でも返る。結論が出ていなければ解き直す
++        let first = st;
++        let again = hit && !matches!(st, LpStatus::Optimal | LpStatus::Infeasible) && !self.time_up();
++        if let Some(b) = b.filter(|_| again) {
++            crate::simplex::nb_diag::tag(crate::simplex::nb_diag::TREE_ROOT);
++            self.lp.set_basis(&b);
++            st = self.lp.solve(&lim);
++        }
++        // 従は `verbose` が切なので、環境変数を直に見る
++        if env_str!("ENOMOTO_MIP_LOG").is_some() {
++            eprintln!(
++                "MIP: TREEROOT tid {}: main work root LP {:.3e}, since root LP {:.3e}, all {:.3e}; cold work {:.3e} iters {} ({:.2}s) hit {again}; cap {hit} {first:?}; then work {:.3e} iters {} ({:.2}s) {st:?}",
++                self.pool_tid, rw[0], rw[1], rw[2], w1 - w0, it1 - it0, (t1 - t0).as_secs_f64(), crate::ticks::lp_work() - w1, self.lp.total_iterations() - it1, t1.elapsed().as_secs_f64()
++            );
++        }
++        st
++    }
++
+     fn make_snapshot(&mut self, s: &Portfolio, plunge: &mut Option<OpenNode>, with_nodes: bool) -> std::sync::Arc<TreeSnapshot> {
+         use std::sync::atomic::Ordering;
+         let serial = s.snap_serial.fetch_add(1, Ordering::AcqRel) + 1;
+@@ -47140,7 +47184,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         // 除く含意がなければ写さない
+         let orig = self.orig.as_ref().map(|o| if gap4('o') && !(o.conflict_edges.is_empty() && o.implied_bounds.is_empty()) { std::sync::Arc::new(o.clone_without_implications()) } else { o.clone() });
+         let root_basis = if tree_root_basis() { Some(self.lp.basis()) } else { None };
+-        let snap = TreeSnapshot { serial, p, lo: self.dom.global_lo.clone(), up: self.dom.global_up.clone(), rows, pool, pc: self.pc.clone(), nodes: snodes, valid_below: self.prune_limit(), hcm_auto: self.sep.hcm_auto, sep_node_off: self.sep.sep_adapt.node_off, vb_impl_rootx: self.smat.vb_impl_rootx.clone(), ls_root_x: self.ls_root_x.clone(), sepl: self.sep.sl.for_tree(), orbitopes: (*self.orbitopes).clone(), orig, lex_gens: (*self.lex_gens).clone(), sst_chain: (*self.sst_chain).clone(), of_gens: self.of_gens.clone(), refl_gens: self.symdyn.as_ref().map(|d| d.refl()).unwrap_or_default(), root_basis, clq_lazy: self.clq_lazy.clone(), gen_lazy: self.gen_lazy.clone() };
++        let snap = TreeSnapshot { serial, p, lo: self.dom.global_lo.clone(), up: self.dom.global_up.clone(), rows, pool, pc: self.pc.clone(), nodes: snodes, valid_below: self.prune_limit(), hcm_auto: self.sep.hcm_auto, sep_node_off: self.sep.sep_adapt.node_off, vb_impl_rootx: self.smat.vb_impl_rootx.clone(), ls_root_x: self.ls_root_x.clone(), sepl: self.sep.sl.for_tree(), orbitopes: (*self.orbitopes).clone(), orig, lex_gens: (*self.lex_gens).clone(), sst_chain: (*self.sst_chain).clone(), of_gens: self.of_gens.clone(), refl_gens: self.symdyn.as_ref().map(|d| d.refl()).unwrap_or_default(), root_basis, root_work: { let w = crate::ticks::lp_work(); [self.root_lpw[1] - self.root_lpw[0], w - self.root_lpw[0], w] }, clq_lazy: self.clq_lazy.clone(), gen_lazy: self.gen_lazy.clone() };
+         if self.params.verbose && env_str!("ENOMOTO_MIP_BISECT_VERBOSE").is_some() {
+             eprintln!("MIP: tree snapshot {serial}: {} nodes, {} cut rows, valid below {:.10e} ({:.1}s)", snap.nodes.len(), snap.rows.len(), snap.valid_below, self.start.elapsed().as_secs_f64());
+         }
