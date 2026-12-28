@@ -1750,6 +1750,28 @@ impl TwoStageLp {
         self.set_col_bounds(h.0, lo, up);
     }
 
+    /// 列 `j` のずらしを `d` だけ動かした丸めの誤差が `fresh` を越えうる行の右辺を、足し引きの続きでなく今のずらしから計算し直す。
+    /// 無限の境界を持つ列の下限が伝播で一度 3e16 に置かれて戻ると、`b -= v d` の往復で右辺の桁が落ち (−46.67 が −49.6)、LP の下界が
+    /// 最適値を越えて最適解を切った (fuzz_genlazy 種 988 の 1T、analysis/kumeu_cut_20261228)。`ENOMOTO_T_LP_SHIFT_FRESH=inf` で従来
+    #[cold]
+    fn refresh_rhs(&mut self, j: usize, d: f64, fresh: f64) {
+        for &(i, v) in self.std.cols.col(j) {
+            if RHS_ROUND * (v * d).abs() <= fresh {
+                continue;
+            }
+            // 右辺の採り方は [`Self::build_std`] と同じ
+            let (l, u, sg) = (self.row_lo[i], self.row_up[i], self.sigma[i]);
+            let mut rhs = if u.is_finite() { u } else if l.is_finite() { -l } else { 0.0 };
+            let mut mag = rhs.abs();
+            for &(k, a) in &self.rows[i] {
+                rhs -= sg * a * self.shift[k];
+                mag = mag.max((a * self.shift[k]).abs());
+            }
+            self.std.b[i] = rhs;
+            self.std.b_tol[i] = RHS_ROUND * mag;
+        }
+    }
+
     pub fn set_col_bounds(&mut self, j: usize, lo: f64, up: f64) {
         let (lo, up) = match self.hide {
             Some((k, true, v)) if k == j => (lo, v),
@@ -1764,12 +1786,18 @@ impl TwoStageLp {
         let ns = shift_of(lo, up);
         let d = ns - self.shift[j];
         if d != 0.0 {
+            let fresh = tunable!("ENOMOTO_T_LP_SHIFT_FRESH", 1e-7, f64);
+            let mut lost = false;
             for &(i, v) in self.std.cols.col(j) {
                 self.std.b[i] -= v * d;
                 // 桁落ちの後も丸めの誤差は動かした量の大きさのまま残る ([`StdForm::b_tol`])
                 self.std.b_tol[i] = self.std.b_tol[i].max(RHS_ROUND * (v * d).abs());
+                lost |= RHS_ROUND * (v * d).abs() > fresh;
             }
             self.shift[j] = ns;
+            if lost {
+                self.refresh_rhs(j, d, fresh);
+            }
         }
         self.std.lb[j] = lo - ns;
         self.std.ub[j] = up - ns;
@@ -6397,6 +6425,22 @@ impl TwoStageLp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 無限の上限を持つ列の下限が 3e16 に置かれて戻っても、標準形の右辺が作り直した値のまま (`refresh_rhs`、fuzz_genlazy 種 988)
+    #[test]
+    fn rhs_survives_a_huge_column_shift() {
+        let inf = f64::INFINITY;
+        let rows = vec![vec![(0, -3.3), (1, -2.4)], vec![(0, 1.7), (1, 3.1)], vec![(0, 1.0), (1, -0.7)]];
+        let (lo, up) = ([1.3, 0.0], [5.8, inf]);
+        let mut lp = TwoStageLp::new(&lo, &up, &[1.0, 1.0], &rows, &[-inf, 2.2, 0.1], &[-46.66897134481797, inf, 7.3]);
+        lp.set_col_bounds(1, 3.0481657777618188e16, inf);
+        lp.set_col_bounds(1, 0.0, inf);
+        lp.set_col_bounds(0, 2.1, 5.8);
+        let (f, _) = TwoStageLp::build_std(lp.n, &lp.rows, &lp.row_lo, &lp.row_up, &lp.cost, &lp.lo, &lp.up, &lp.shift, None);
+        for (a, b) in f.b.iter().zip(&lp.std.b) {
+            assert!((a - b).abs() <= 1e-12 * (1.0 + a.abs()), "{a} {b}");
+        }
+    }
 
     /// 書き出したカットの LP (`ENOMOTO_MIP_DEBUG_DUMP_CUT_LP`) をここだけで解き直す道具 (検査ではない。analysis/tickscan_20261224 の 3 節):
     /// `ENOMOTO_REPLAY_LP=<.mps/.bas の前の部分>`、`ENOMOTO_REPLAY_MODE` = `warm` (書き出した基底・重み)・`warm:<e>/<種>` (重みを相対 1e-e で揺らす)・`nodse` (重みなし)・`slack` (全スラック基底)、

@@ -26456,7 +26456,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // [`Self::fractional`] は固定済みとして見ないので整数解に見える。暫定解にならずにノードを閉じて最適解を失っていた
                     // (fuzz_symdyn の種 91、analysis/wrong_widden_20261117 の 13 節)。外れた列の LP の境界を定義域に合わせて解き直す
                     let stale: Vec<usize> = (0..self.p.n).filter(|&j| self.p.is_int[j] && (x[j] < self.dom.lo[j] - FEASTOL || x[j] > self.dom.up[j] + FEASTOL)).collect();
-                    if !stale.is_empty() && env_str!("ENOMOTO_MIP_NO_STALE_LP_CHECK").is_none() {
+                    // LP の境界が定義域ともう同じなら、外れは追いつき遅れでなく LP の数値の誤差 (係数 1e9 の行など)。解き直しても同じ解が出て
+                    // 終わらないので、下の整数解の扱い (受け取り・分枝・未解決) に進む (scripts/mip_fuzz_wideint.py の種 818)
+                    let behind = stale.iter().any(|&j| self.lp.col_bounds(j) != (self.dom.lo[j], self.dom.up[j]));
+                    if behind && env_str!("ENOMOTO_MIP_NO_STALE_LP_CHECK").is_none() {
                         STALE_LP_BOUNDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         for j in stale {
                             self.lp.set_col_bounds(j, self.dom.lo[j], self.dom.up[j]);

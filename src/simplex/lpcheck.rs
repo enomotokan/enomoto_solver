@@ -520,6 +520,24 @@ mod tests {
         }
     }
 
+    /// 係数 1e9 の行の LP の解が列の境界を 1e-6 より越えると、境界の追いつき遅れと読んで同じ LP を解き直し続け、1T が終わらなかった
+    /// (`mip::solver` の stale の輪、scripts/mip_fuzz_wideint.py の種 818)
+    #[test]
+    fn stale_bound_check_does_not_loop_on_lp_noise() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wideint_mip_818", -28.0)], threads);
+        }
+    }
+
+    /// 支配の判定が係数 1e9 と 1e9 - 1 (行を割った後は 1 と 1 - 1e-9) を同じとみなし、支配されない列を固定して最適解を切っていた
+    /// (`mip::dominated_binary_fixings_b`、0.3.8 も。scripts/mip_fuzz_wideint.py の種 13194・3009371)
+    #[test]
+    fn dominance_sees_a_unit_in_billion_coefficients() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wideint_mip_13194", -4.0), ("wideint_mip_3009371", -2.0)], threads);
+        }
+    }
+
     /// 整数列の係数の比 1 / 1e9 を整数 0 とみなすと、等式にした行 `1e9 x0 + x3 = 57e9` が x3 = 0 を強いて最適解を切り、1 を最適と返していた
     /// (0.3.1〜0.3.8、`mip::dual_row_equalities`。analysis/kumeu_cut_20261228)。12 行の方は整数行の正規化の丸め (既定では発見法が先に解を見つける)
     #[test]
