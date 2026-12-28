@@ -8,7 +8,7 @@ KIND = [("LCG", r"mip::lcg"), ("対称性", r"symmetr|orbit|mip::sym|automorph|r
         ("証明・節", r"apply_dual_proofs|proof_|conflict_pool|analyze|conflict"), ("伝播", r"mip::domain|propagate|tighten"),
         ("ヒューリスティクス", r"mip::fj|localmip|heurist|zi_round|round|alns|mip::fp"), ("内点法", r"interior_point|multifrontal|faer|gemm|metis|amd"),
         ("LP", r"simplex|slope_intercept|lu::|price")]
-def kind(s): return next((k for k, r in KIND if re.search(r, s, re.I)), "他")
+def kind(s): s = re.sub(r"\d+", "::", s); return next((k for k, r in KIND if re.search(r, s, re.I)), "他")  # 名前は v0 の生の形 (3mip6domain…)
 def one(x):
     p, (P, O, TL) = x; f = f"{O}/{p}"
     if os.path.exists(f + ".txt"): return

@@ -3469,9 +3469,9 @@ fn shuffled_like(p: &MipProblem, verbose: bool) -> bool {
         let (cp, rp) = kind_orders(p, &kind);
         order_breaks(p, &kind, &cp, &rp)
     };
-    // 試作 `ENOMOTO_MIP_REORDER_TIDY=1` (既定は切、analysis/orderkind_20261228): 整えた順が混ぜた順より乱れていれば (b1 >= br) 開かない。
+    // 整えた順が混ぜた順より乱れていれば (b1 >= br) 開かない (`ENOMOTO_MIP_REORDER_TIDY=0` で見ない、analysis/orderkind_20261228)。
     // 3 つの乱れがほぼ同じ問題 (mas76: 0.1123・0.1119・0.1090) では、上の 2 つの条件だけだと並べ直しても整わないのに開く
-    let tidy = env_str!("ENOMOTO_MIP_REORDER_TIDY").is_none_or(|v| v != "1") || b1 < br;
+    let tidy = env_str!("ENOMOTO_MIP_REORDER_TIDY").is_some_and(|v| v == "0") || b1 < br;
     let open = !b1.is_nan() && b0 > b1 && b0 > 0.5 * (b1 + br) && tidy;
     if verbose {
         eprintln!("MIP: REORDER h gate: order breaks original {b0:.4} arranged {b1:.4} shuffled {br:.4}; {} ({:.3}s)", if open { "open" } else { "closed" }, t0.elapsed().as_secs_f64());
@@ -9748,12 +9748,13 @@ fn clqext_covered() -> Option<bool> {
     env_def!("ENOMOTO_MIP_CLQEXT_COVERED", "1").map(|v| v != "n")
 }
 
-/// 試作 `ENOMOTO_MIP_CLQEXT_ORDER=l` (既定は切、analysis/orderkind_20261228): クリーク行の拡張 ([`extend_clique_rows`]) が足す文字の上限
+/// `ENOMOTO_MIP_CLQEXT_ORDER` (既定は `r`、`0` で切、analysis/orderkind_20261228): 値 `l` は、クリーク行の拡張 ([`extend_clique_rows`]) が足す文字の上限
 /// ([`clqext_cap_on`]) に着いたら、始めの状態に戻し、元の行の長い順 (同点は番号の順) でやり直す。番号の順では、どの行を拡張するかが入力の並びで
 /// 決まり、nursesched の 5 問は並べ替えると拡張の後の LP が弱くなっていた。上限に着かない問題の道筋は変わらない。
 /// 値 `r` は、`ENOMOTO_MIP_REORDER` が入力を並べ直した求解 ([`Reordered`]) の中だけ `l` と同じに働く (元の並びのまま解く問題の道筋は変わらない)
 fn clqext_long_on() -> bool {
-    env_str!("ENOMOTO_MIP_CLQEXT_ORDER").is_some_and(|v| v == "l" || v == "r" && REORDERED.with(|c| c.get()))
+    let v = env_str!("ENOMOTO_MIP_CLQEXT_ORDER").unwrap_or("r");
+    v == "l" || v == "r" && REORDERED.with(|c| c.get())
 }
 
 thread_local! {
@@ -9864,7 +9865,7 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
     let covered_mode = if inc_dom { clqext_covered() } else { None };
     // `CLQEXT_COVERED` の数え: クリーク行、含まれる行 (上限の前)、そのうち既定でも拡張の後に消える行、上限の後のクリーク行、そのうち含まれる行、拡張の秒、含まれる行の拡張の秒
     let mut cov = (0usize, 0usize, 0usize, 0usize, 0usize, 0.0f64, 0.0f64);
-    // 試作 `ENOMOTO_MIP_CLQEXT_ORDER=l` (既定は切、[`clqext_long_on`]): 上限に着いたら始めの状態に戻し、元の行の長い順 (同点は番号の順) でやり直す
+    // `ENOMOTO_MIP_CLQEXT_ORDER` ([`clqext_long_on`]): 上限に着いたら始めの状態に戻し、元の行の長い順 (同点は番号の順) でやり直す
     let mut redo_long = clqext_long_on();
     let mut ext_order: Vec<usize> = (0..rows.len()).collect();
     let mut pos = 0usize;
