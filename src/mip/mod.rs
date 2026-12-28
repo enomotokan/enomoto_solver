@@ -178,6 +178,7 @@ pub(crate) mod vbclq;
 pub(crate) mod objclq;
 pub(crate) mod objub;
 pub(crate) mod sms;
+pub(crate) mod dfprobe;
 pub(crate) mod lscut;
 pub(crate) mod pretime;
 pub(crate) mod tkscan;
@@ -6219,6 +6220,15 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             // 前処理の最後に作り、全スレッドで共有する構造 ([`problem::PreStruct`]、[`build_prestruct`])。ROWCLEAN の後・対称性の検出の前に、
             // 対称性の行を足す前の行から作る ([`add_symmetry_rows`] は引き継ぐ)。サブ MIP は通らない
             // 診断 `ENOMOTO_MIP_DEBUG_ROWREV` (analysis/depdrop3_20261201): 構造を作る前に行の順を逆にする (行の順だけによる道筋の揺れを見る)
+            // 試作 `ENOMOTO_MIP_DFPROBE` ([`dfprobe`]、既定は切): probing の部分問題の中の双対の固定から 0-1 列の同値を見つけて等式の行で足す。
+            // 構造の作成・対称性の探索の前 (足した行を含めた問題で対称性を探す)。最初の求解だけ (再スタートの後・サブ MIP では使わない)
+            let prob = if dfprobe::on() && !early_sol && !params.submip && params.restarts == 0 {
+                let mut q = prob;
+                dfprobe::run(&mut q, params.verbose);
+                q
+            } else {
+                prob
+            };
             let prob = if !early_sol && !params.submip && env_str!("ENOMOTO_MIP_DEBUG_ROWREV").is_some() { reverse_rows(prob) } else { prob };
             let prob = if !early_sol && !params.submip && !late_skip(&params) { build_prestruct(prob, &params) } else { prob };
             // 診断 `ENOMOTO_MIP_HIDNET_COUNT` (analysis/hidnet_20261201): 前処理の後の問題で隠れた網の構造を数えて 1 行出す ([`hidnet::count_line`])。
