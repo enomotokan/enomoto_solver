@@ -529,6 +529,24 @@ mod tests {
         }
     }
 
+    /// 79987 は、1e7 の行を 1e-7 倍した集約で小さい項を落とし (`mip::cuts::small_term_all`)、76486 は、右辺が丸めの分だけ厳しいカットを表の行が 1e8 倍で使って
+    /// (`mip/separation.rs` の `cut_rows_amplified`)、最適解を切っていた (0.3.8 の 1T。analysis/widecoef_20261224 の 73 節)
+    #[test]
+    fn big_m_switching_systems_survive_the_tableau_scaling() {
+        for threads in [1, 4] {
+            check_mips_t(&[("bigm_mip_76486", -48040.43476421337), ("bigm_mip_79987", -273.41055040614305)], threads);
+        }
+    }
+
+    /// 64476・85703 は、1e7 どうしを引いたカットの右辺の丸め (1.9e-9) を見込まず (`ENOMOTO_T_CUT_NOISE_FIN`)、92489 は、双対が 1e9 を越える LP の下界で
+    /// 本物の被約費用を 0 とみなし (`slope_intercept_dual::lb_tiny`)、最適解を失っていた (analysis/widecoef_20261224 の 74 節)
+    #[test]
+    fn big_m_switching_systems_keep_valid_bounds() {
+        for threads in [1, 4] {
+            check_mips_t(&[("bigm_mip_64476", 56.238242055543694), ("bigm_mip_85703", -6910.836021923362), ("bigm_mip_92489", -242962.82762589896)], threads);
+        }
+    }
+
     /// 2 項の等式の代入が行の誤差を引き継がず、整数列の下限を 3 から 4 に上げて -0.4 を最適と返していた (`presolve/rowerr.rs` の `bound_row`)
     #[test]
     fn bound_rows_inherit_the_error_of_the_equation() {
