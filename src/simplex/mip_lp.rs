@@ -130,6 +130,25 @@ pub(crate) struct LpShare {
     scaled: std::sync::Mutex<Option<(Vec<f64>, Vec<f64>, LpMats)>>,
 }
 
+/// LP を作るときの行の渡し方 ([`TwoStageLp::new_shared`]): 写すもの・共有できるもの
+#[derive(Clone, Copy)]
+pub(crate) enum RowsOf<'a> {
+    Slice(&'a [Vec<(usize, f64)>]),
+    Arc(&'a Arc<Vec<Vec<(usize, f64)>>>),
+}
+
+/// 生きている LP の行列の控え。同じ問題 (同じ行の実体・同じ列の数・行の両側の形) から LP を作るとき、組み立て直さずに共有する。
+/// 弱い参照なので、使う LP がなくなれば行列は放される (analysis/bohlemem_20261228)
+struct LiveMats {
+    n: usize,
+    sides: Vec<u8>,
+    rows: std::sync::Weak<Vec<Vec<(usize, f64)>>>,
+    std_rows: std::sync::Weak<CsrMat>,
+    std_cols: std::sync::Weak<CscMat>,
+}
+
+static LIVE_MATS: std::sync::Mutex<Vec<LiveMats>> = std::sync::Mutex::new(Vec::new());
+
 /// 二段解法を使う MIP 用の LP。
 #[derive(Clone)]
 pub struct TwoStageLp {
@@ -1427,13 +1446,18 @@ const RHS_ROUND: f64 = 16.0 * f64::EPSILON;
 impl TwoStageLp {
     /// MIP の LP を作る。試作 `ENOMOTO_MIP_LPSCALE=1` で条件 ([`Self::attach_tw`]) に当たれば、尺度をかけた双子も持つ。
     pub fn new(col_lo: &[f64], col_up: &[f64], cost: &[f64], rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64]) -> Self {
-        Self::new_shared(col_lo, col_up, cost, rows, row_lo, row_up, None)
+        Self::new_shared(col_lo, col_up, cost, RowsOf::Slice(rows), row_lo, row_up, None)
+    }
+
+    /// [`Self::new`] と同じ LP を、問題の行を写さずに持って作る ([`Self::new_raw_arc`])
+    pub fn new_arc(col_lo: &[f64], col_up: &[f64], cost: &[f64], rows: &Arc<Vec<Vec<(usize, f64)>>>, row_lo: &[f64], row_up: &[f64]) -> Self {
+        Self::new_shared(col_lo, col_up, cost, RowsOf::Arc(rows), row_lo, row_up, None)
     }
 
     /// [`Self::new`] と同じ LP を、行列を `share` のほかの LP と共有して作る。`share` は同じ `rows`・`row_lo`・`row_up` にだけ使う
-    pub(crate) fn new_shared(col_lo: &[f64], col_up: &[f64], cost: &[f64], rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], share: Option<Arc<LpShare>>) -> Self {
+    pub(crate) fn new_shared(col_lo: &[f64], col_up: &[f64], cost: &[f64], rows: RowsOf<'_>, row_lo: &[f64], row_up: &[f64], share: Option<Arc<LpShare>>) -> Self {
         let mut lp = match &share {
-            None => Self::new_raw(col_lo, col_up, cost, rows, row_lo, row_up),
+            None => Self::new_raw_of(col_lo, col_up, cost, rows, row_lo, row_up),
             Some(s) => {
                 let mut g = s.plain.lock().unwrap_or_else(|e| e.into_inner());
                 match g.clone() {
@@ -1442,7 +1466,7 @@ impl TwoStageLp {
                         Self::new_mats(col_lo, col_up, cost, m.rows.clone(), row_lo, row_up, Some(&m))
                     }
                     None => {
-                        let lp = Self::new_raw(col_lo, col_up, cost, rows, row_lo, row_up);
+                        let lp = Self::new_raw_of(col_lo, col_up, cost, rows, row_lo, row_up);
                         *g = Some(lp.mats());
                         lp
                     }
@@ -1507,6 +1531,47 @@ impl TwoStageLp {
             out
         }).collect();
         Self::new_mats(col_lo, col_up, cost, Arc::new(sorted), row_lo, row_up, None)
+    }
+
+    fn new_raw_of(col_lo: &[f64], col_up: &[f64], cost: &[f64], rows: RowsOf<'_>, row_lo: &[f64], row_up: &[f64]) -> Self {
+        match rows {
+            RowsOf::Slice(r) => Self::new_raw(col_lo, col_up, cost, r, row_lo, row_up),
+            RowsOf::Arc(r) => Self::new_raw_arc(col_lo, col_up, cost, r, row_lo, row_up),
+        }
+    }
+
+    /// [`Self::new_raw`] と同じ LP。行がもう正規の形 (列の昇順・重複なし・0 なし) なら写さずに共有し、同じ行から作った LP が
+    /// 生きていれば標準形の行列も共有する ([`LiveMats`])。行を変えるときは分かれる (`Arc::make_mut`) ので、解き方は変わらない
+    fn new_raw_arc(col_lo: &[f64], col_up: &[f64], cost: &[f64], rows: &Arc<Vec<Vec<(usize, f64)>>>, row_lo: &[f64], row_up: &[f64]) -> Self {
+        if !rows.iter().all(|r| r.iter().all(|e| e.1 != 0.0) && r.windows(2).all(|w| w[0].0 < w[1].0)) {
+            return Self::new_raw(col_lo, col_up, cost, rows, row_lo, row_up);
+        }
+        // 標準形の行列は、行・列の数と、行のどちら側が有限かだけで決まる ([`Self::build_std`])
+        let n = col_lo.len();
+        let sides: Vec<u8> = row_lo.iter().zip(row_up).map(|(l, u)| u.is_finite() as u8 * 2 + (l.is_finite() && !u.is_finite()) as u8).collect();
+        let hit = {
+            let mut g = LIVE_MATS.lock().unwrap_or_else(|e| e.into_inner());
+            g.retain(|e| e.std_cols.strong_count() > 0 && e.std_rows.strong_count() > 0 && e.rows.strong_count() > 0);
+            g.iter()
+                .filter(|e| std::ptr::eq(e.rows.as_ptr(), Arc::as_ptr(rows)) && e.n == n && e.sides == sides)
+                .find_map(|e| Some(LpMats { rows: rows.clone(), std_rows: e.std_rows.upgrade()?, std_cols: e.std_cols.upgrade()? }))
+        };
+        let lp = Self::new_mats(col_lo, col_up, cost, rows.clone(), row_lo, row_up, hit.as_ref());
+        if hit.is_none() {
+            let m = LiveMats { n, sides, rows: Arc::downgrade(rows), std_rows: Arc::downgrade(&lp.std.rows), std_cols: Arc::downgrade(&lp.std.cols) };
+            LIVE_MATS.lock().unwrap_or_else(|e| e.into_inner()).push(m);
+        }
+        if crate::mip::rowshare_diag() {
+            let f = Self::new_raw(col_lo, col_up, cost, rows, row_lo, row_up);
+            let same = *f.rows == *lp.rows
+                && (0..f.std.n_rows).all(|i| f.std.rows.row(i) == lp.std.rows.row(i))
+                && (0..f.std.n_total).all(|j| f.std.cols.col(j) == lp.std.cols.col(j))
+                && f.std.b == lp.std.b
+                && f.sigma == lp.sigma;
+            assert!(same, "ROWSHARE: the shared LP matrix differs");
+            eprintln!("ROWSHARE: LP rows shared, standard form {}", if hit.is_some() { "shared" } else { "built" });
+        }
+        lp
     }
 
     /// ほかの LP と共有できる行列
