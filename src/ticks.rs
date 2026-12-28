@@ -50,13 +50,15 @@ pub fn ipm_add(n: f64) {
 /// 双対単体法で触った数のうち、[`LP`] の「行の数 + ρ の非零 + 価格付けの要素」に入っていないもの ([`lp_touch`]、analysis/ticksec_20261225)。
 /// 0 ratio: 比のテストで見た列 (触れた列の一覧と、密な結果のときの全列)、1 dupd: 被約費用の更新で触った列、
 /// 2 row: `x_B` の更新・離基行の選択・DSE 重みの更新で見た行、3 chk: 残差の確かめと、右辺・被約費用の作り直しで見た非零・行・列、
-/// 4 setup: 求解 1 回ごとの用意と後始末で見た列・行・非零
-pub const LT_N: usize = 5;
+/// 4 setup: 求解 1 回ごとの用意と後始末で見た列・行・非零、
+/// 5 mir: (双対ではないが同じ表に並べる) c-MIR の δ の候補と補変数の反転の評価で読んだ項と、δ の候補づくりの手間 ([`mir_touch`])
+pub const LT_N: usize = 6;
 pub const LT_RATIO: usize = 0;
 pub const LT_DUPD: usize = 1;
 pub const LT_ROW: usize = 2;
 pub const LT_CHK: usize = 3;
 pub const LT_SETUP: usize = 4;
+pub const LT_MIR: usize = 5;
 
 thread_local! {
     static LT: [Cell<u64>; LT_N] = const { [const { Cell::new(0) }; LT_N] };
@@ -98,6 +100,20 @@ pub fn lp_touch(k: usize, n: usize) {
     if k == LT_ROW && md < 2 && sparse_true() {
         // 反復ごとの「行の数」の代わりに、実際に見た行を数える
         add(LP, n as u64);
+    }
+}
+
+/// c-MIR の δ の候補・補変数の反転の評価で読んだ項の数を `n` 足す (診断 `ENOMOTO_MIP_TKSCAN=2` か [`tickfill`] の `m` のときだけ)。
+/// `m` なら [`diag_add`] と同じ所 (1 個の重みは `ENOMOTO_T_TICKS_W_DIAG`) に足す
+#[inline]
+pub fn mir_touch(n: u64) {
+    static V: std::sync::OnceLock<(bool, bool)> = std::sync::OnceLock::new();
+    let (cnt, fill) = *V.get_or_init(|| (crate::mip::tkscan::on2(), tickfill('m')));
+    if cnt {
+        LT.with(|x| x[LT_MIR].set(x[LT_MIR].get().wrapping_add(n)));
+    }
+    if fill {
+        diag_add(n);
     }
 }
 
@@ -405,6 +421,9 @@ pub fn submip_ticks(c: char) -> bool {
 ///   右辺 0 で省いた求解) で、密な道と同じ数 (行の数 m・`R` の全部の非零) の代わりに、実際に触った数だけを足す。1 反復ごとの m も、
 ///   見た行の数に替える。重みは変えない。再分解の時計 (`FtLu` の `tick`) は変えない
 /// - `z` (試作、既定に入れない。同じ 5 節): 超疎の `U` 段を試さずに全走査へ回るときの、m の二重数え (4 か所) を引き戻す
+/// - `m` (試作、既定に入れない。analysis/smallnode_20261228): c-MIR の δ の候補 (最大 8 × 4 と追加分) と補変数の反転 (最大 50) の評価で読んだ項と、
+///   追加の δ の候補づくりの手間を、診断用の手間と同じ重みで足す ([`mir_touch`])。今は 1 本の行につき項の数を 1 回だけ数えていて、
+///   行の短い小さなサブ MIP では分離の実時間が手間の 1.4〜1.9 倍になっていた
 pub fn tickfill(c: char) -> bool {
     env_def!("ENOMOTO_MIP_TICKFILL", "csd").is_some_and(|v| v.contains(c) || v.contains('1'))
 }
