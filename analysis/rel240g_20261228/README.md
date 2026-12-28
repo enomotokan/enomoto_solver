@@ -106,7 +106,7 @@ HEAD5 の依頼。rel240f は別の台・別の日の HiGHS と比べたので�
 
 - uccase12・4T・元の並び・ギャップ 0 で ENOMOTO が panic で落ちる (分担 5、SWEEP-CUTS の知らせ。`src/mip/symmetry.rs:1744`、添字が usize::MAX。手で回しても同じく落ちる)。1e-4 では 30.8 秒で最適。集計では「異常終了」の欄に数え、比には 600 秒で入れる (0 の表だけ)。
 - ENOMOTO が memory_limit で終わった回 (4T・元の並び、08:27 まで): neos-3402454-bohle (600.5 秒、8.4 GB)、neos-5114902-kasavu (600.5 秒、6.3 GB)、supportcase42 (43.5 秒、5.2 GB。rel240f では 5.0 GB で 600 秒まで走った)。比ではどれも 600 秒の解けない回。
-  - 見立て (GU3W の調べとコード読み。直して回し直す確かめはまだ): 使えるメモリの見積もり `cgroup_avail_at` が「上限 − (使用量 − inactive_file)」で、ページキャッシュの active_file を使用中に数える。GU3W の台は active_file が 6.7 GB で、見積もりが約 5.1 GiB まで下がる (MemAvailable は 15 GB)。ENOMOTO にだけ不利に働く。
+  - 見立て (GU3W の調べとコード読み。直した版で supportcase42 が 600 秒まで走り、確かめられた。解 8.0、下界 7.353、最大 5.3 GB、時間切れ): 使えるメモリの見積もり `cgroup_avail_at` が「上限 − (使用量 − inactive_file)」で、ページキャッシュの active_file を使用中に数える。GU3W の台は active_file が 6.7 GB で、見積もりが約 5.1 GiB まで下がる (MemAvailable は 15 GB)。ENOMOTO にだけ不利に働く。
   - 扱い (HEAD5 と決めた): 主の表は `fc5a09caf1` のまま。4T の元の並びが 8 分担ともそろった後、`fc5a09caf1` に直し (`1ee70be6fa` の src の分) だけを載せた版 `3d694108bb` で、memory_limit で止まった回と、最大メモリが 3 GB を超えた ENOMOTO の回を、元と同じ台で測り直す。先端は、ほかの変更が混ざるので使わない。
     - 手順: `setup.sh mem` → `run.py K --phases=0 --fix=1 --mins=75` (→ 並べ替えは `--phases=1`)。結果は `res_fix_sK.jsonl` に分け、元の行は残す。集計は `summ.py` (元の値) と `summ.py --fix` (差し替えた値) の両方を出す。
 - HiGHS が上限 + 300 秒を過ぎても止まらず打ち切った回 (killed): square41、neos-5114902-kasavu。解けない回に数える。OOM ではなく、どちらも `run.py` の時計が起動から 900 秒で止めたもの (wall 900.2 秒・900.4 秒)。最大 RSS は 2.2 GB・5.4 GB、コンテナの上限は 14.3 GB (分担 0・4 の台の値。分担 2 の台は未確認)。
