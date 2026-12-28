@@ -1149,7 +1149,17 @@ impl Host for H<'_> {
         if super::lcglparm::on() {
             self.nlp.leaf();
         }
-        match solve_leaf(&mut self.lp, p, &d.lo, &d.up, &self.x0, limit, self.deadline, Some(self.sh), has('f')) {
+        let (ot, otk) = (Instant::now(), crate::ticks::total());
+        let r = solve_leaf(&mut self.lp, p, &d.lo, &d.up, &self.x0, limit, self.deadline, Some(self.sh), has('f'));
+        // 枠は木の手間の進みの予算 ([`Tclk`])。葉の LP の間に区切りの止める合図が立ったかも出す
+        super::hybrid::leafover(
+            "thread",
+            crate::ticks::total() - otk,
+            f64::from_bits(self.sh.tclk.target.load(Ordering::Relaxed)),
+            ot.elapsed().as_secs_f64(),
+            if self.sh.tclk.stop.load(Ordering::Relaxed) { "stop" } else { "run" },
+        );
+        match r {
             LeafLp::Feas(x) => Leaf::Feasible(x),
             LeafLp::Inf(r) => {
                 self.sh.stats[if r.is_some() { 13 } else { 14 }].fetch_add(1, Ordering::Relaxed);
