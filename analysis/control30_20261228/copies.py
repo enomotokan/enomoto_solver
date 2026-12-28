@@ -7,7 +7,7 @@ import json, sys, highspy
 from collections import defaultdict
 INF = 1e19
 def scan(f):
-    h = highspy.Highs(); h.setOptionValue("output_flag", False); h.readModel(f); lp = h.getLp(); n, m = lp.num_col_, lp.num_row_; A = lp.a_matrix_; cl, cu, rl, ru = map(list, (lp.col_lower_, lp.col_upper_, lp.row_lower_, lp.row_upper_)); it = [t != highspy.HighsVarType.kContinuous for t in lp.integrality_] or [False] * n
+    h = highspy.Highs(); h.setOptionValue("output_flag", False); h.setOptionValue("large_matrix_value", 1e25); assert h.readModel(f) != highspy.HighsStatus.kError, "読めない"; lp = h.getLp(); n, m = lp.num_col_, lp.num_row_; A = lp.a_matrix_; cl, cu, rl, ru = map(list, (lp.col_lower_, lp.col_upper_, lp.row_lower_, lp.row_upper_)); it = [t != highspy.HighsVarType.kContinuous for t in lp.integrality_] or [False] * n
     R = [[] for _ in range(m)]; st, ix, va = map(list, (A.start_, A.index_, A.value_)); cw = A.format_ == highspy.MatrixFormat.kColwise
     for i in range(n if cw else m):
         for p in range(st[i], st[i + 1]): (R[ix[p]].append((i, va[p])) if cw else R[i].append((ix[p], va[p])))
