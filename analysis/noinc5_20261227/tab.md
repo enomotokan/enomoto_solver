@@ -1,5 +1,9 @@
 | 腕 | 問題 | 種 | 根の LP (秒) | 根の終わり (秒) | 最初の解 (秒・値・出所) | 600 秒の解 | 下界 | ノード |
 |---|---|---|---|---|---|---|---|---|
+| d4_t4 | csched007 | 1 | 0.1 | 11 | 21・459・MIP: new incumbent 4.5900000000e2 at node 4441 (20.99s) [other thread (tree)] | 351 | 351 | 228200 |
+| d4_t4 | csched007__q1 | 1 | 0.1 | 14 | 31・533・MIP: new incumbent 5.3300000000e2 at node 5886 (31.43s) [other thread (tree)] | 353 | 328 | 264974 |
+| d4_t4 | csched008 | 1 | 0.1 | 9 | 20・187・MIP: new incumbent 1.8700000000e2 at node 2421 (19.57s) [tree] | 173 | 173 | 38505 |
+| d4_t4 | csched008__q1 | 1 | 0.1 | 9 | 27・183・MIP: new incumbent 1.8300000000e2 at node 3670 (27.36s) [other thread (tree)] | 173 | 172 | 102588 |
 | def_t1 | germanrr | 1 | 0.3 | 47 | 54・52862301・MIP: new incumbent 5.2862300699e7 at node 2 (50.44s) [zero objective] | 47818537 | 46157550 | 6730 |
 | def_t1 | germanrr__p1 | 1 | 0.4 | 66 | 80・52454512・MIP: new incumbent 5.2454512184e7 at node 2 (76.59s) [zero objective] | 50119501 | 46216337 | 2696 |
 | def_t1 | germanrr__p2 | 1 | 0.6 | 71 | 91・52553892・MIP: new incumbent 5.2553891589e7 at node 2 (88.09s) [zero objective] | 48080070 | 46168642 | 5223 |
@@ -62,6 +66,7 @@
 | k4_t4 | rd-rplusc-21 | 1 | 0.2 | 23 | 23・167517.79・MIP: new incumbent 1.6751779391e5 at node 1 (14.14s) [tree (LCG thread)] | 165395.28 | 100 | 205121 |
 | k4_t4 | rd-rplusc-21__q1 | 1 | 0.7 | 52 | 447・172259・MIP: new incumbent 1.7225900239e5 at node 2123 (432.84s) [tree] | 166848.28 | 100 | 10103 |
 | k4_t4 | triptim1 | 1 | 19.9 | 94 | なし | - | 22.8681 | 6 |
+| k4_t4 | triptim1__q1 | 1 | 20.8 | 79 | なし | - | 22.8681 | 4 |
 | kli4_t4 | cmflsp50-24-8-8 | 1 | 1.0 | 124 | 63・57779929・MIP: new incumbent 5.7779929087e7 at node 0 (62.31s) [RENS (LP before cuts)] | 56522417 | 54973149 | 32518 |
 | kli4_t4 | cmflsp50-24-8-8__q1 | 1 | 1.0 | 108 | 66・57676156・MIP: new incumbent 5.7676156350e7 at node 0 (64.88s) [RENS] | 56458586 | 54868211 | 28967 |
 | kli4_t4 | neos-2746589-doon | 1 | 3.1 | 51 | 51・2048.2・MIP: new incumbent 2.0482000000e3 at node 0 (41.56s) [root reduced cost] | 2009.1 | 1988.5 | 14949 |
@@ -91,6 +96,10 @@
 | l_t1 | csched007__p2 | 1 | 0.4 | 40 | 516・467・MIP: new incumbent 4.6700000000e2 at node 101545 (512.26s) [tree] | 414 | 307 | 102967 |
 | lazy_t1 | neos-2746589-doon | 1 | 15.7 | 97 | なし | - | 1988.5 | 1503 |
 | lazy_t1 | neos-2746589-doon | 2 | 15.6 | 105 | なし | - | 1988.5 | 1526 |
+| li4_t4 | csched007 | 1 | 0.2 | 12 | 18・483・MIP: new incumbent 4.8300000000e2 at node 3389 (18.36s) [other thread (tree)] | 352 | 327 | 273767 |
+| li4_t4 | csched007__q1 | 1 | 0.0 | 13 | 20・511・MIP: new incumbent 5.1100000000e2 at node 3148 (20.06s) [other thread (tree)] | 351 | 341 | 210320 |
+| li4_t4 | csched008 | 1 | 0.1 | 8 | 16・188・MIP: new incumbent 1.8800000000e2 at node 2687 (16.06s) [other thread (tree)] | 173 | 173 | 145472 |
+| li4_t4 | csched008__q1 | 1 | 0.1 | 8 | 22・184・MIP: new incumbent 1.8400000000e2 at node 2931 (21.98s) [other thread (tree)] | 173 | 173 | 43335 |
 | li7_t1 | csched007 | 1 | 0.3 | 18 | 384・400・MIP: new incumbent 4.0000000000e2 at node 106368 (382.25s) [tree] | 353 | 318 | 131068 |
 | li7_t1 | csched007__p1 | 1 | 0.3 | 22 | 172・474・MIP: new incumbent 4.7400000000e2 at node 47468 (169.90s) [tree] | 425 | 313 | 175643 |
 | li7_t1 | csched007__p2 | 1 | 0.3 | 27 | なし | - | 308 | 127616 |
@@ -178,25 +187,55 @@
 | ours_t4 | neos-2746589-doon | 1 | 3.0 | 112 | なし | - | 1988.5 | 17340 |
 | ours_t4 | neos-2746589-doon | 2 | 4.2 | 72 | 19・3454.6・MIP: new incumbent 3.4546000000e3 at node 0 (10.21s) [Local-MIP] | 2009.9 | 1988.5 | 18936 |
 | zdef_t1 | irish-electricity | 1 | 112.1 | 260 | なし | - | 3641568.5 | 1 |
+| zdef_t1 | irish-electricity__q1 | 1 | 61.2 | 228 | なし | - | 3640609.7 | 1 |
 | zdef_t1 | neos-2746589-doon | 1 | 15.5 | 96 | なし | - | 1988.5 | 731 |
+| zdef_t1 | neos-2746589-doon__q1 | 1 | 13.1 | 98 | なし | - | 1988.1 | 102 |
 | zdef_t1 | lotsize | 1 | 0.0 | 29 | 18・1901013・MIP: new incumbent 1.9010130000e6 at node 0 (16.49s) [randomized rounding] | 1501028 | 1415027.2 | 3303 |
+| zdef_t1 | lotsize__q1 | 1 | 0.0 | 28 | 14・1877504・MIP: new incumbent 1.8775040000e6 at node 0 (12.21s) [randomized rounding] | 1488279 | 1429152.7 | 3561 |
 | zdef_t1 | map10 | 1 | 7.4 | 56 | 3・-1.884e-06・MIP: PRELCG: the solution found in the presolve is feasible (the start solution) in the presolved problem | -429 | -582.01777 | 203 |
+| zdef_t1 | map10__q1 | 1 | 7.3 | 60 | 3・0・MIP: PRELCG: the solution found in the presolve is feasible (the start solution) in the presolved problem | -433 | -579.7572 | 333 |
+| zdef_t1 | milo-v12-6-r2-40-1 | 1 | 0.1 | 33 | 3・1284623.6・MIP: new incumbent 1.2846236354e6 at node 0 (0.14s) [tree] | 326621.73 | 314913.68 | 13526 |
+| zdef_t1 | milo-v12-6-r2-40-1__q1 | 1 | 0.1 | 30 | 3・1254923.6・MIP: new incumbent 1.2549236354e6 at node 0 (0.20s) [tree] | 326621.73 | 292027.67 | 15551 |
 | zdef_t1 | momentum1 | 1 | 3.4 | 81 | 9・533875.09・MIP: new incumbent 5.3387509306e5 at node 0 (0.21s) [tree] | 481882.94 | 96285.916 | 104 |
+| zdef_t1 | momentum1__q1 | 1 | 1.1 | 133 | 217・501467.75・MIP: new incumbent 5.0146775321e5 at node 2 (205.31s) [zero objective] | 501467.75 | 96269.984 | 16 |
 | zdef_t1 | neos-3656078-kumeu | 1 | 3.4 | 123 | 60・-2225.1・MIP: new incumbent -2.2251000000e3 at node 0 (54.78s) [tree (LCG)] | -9989.6 | -14463.6 | 114 |
+| zdef_t1 | neos-3656078-kumeu__q1 | 1 | 8.3 | 89 | 129・-9943.9・MIP: new incumbent -9.9439000000e3 at node 4 (121.84s) [tree (LCG)] | -11107.6 | -14412.6 | 101 |
 | zdef_t1 | neos-5093327-huahum | 1 | 0.1 | 59 | 50・9224・MIP: new incumbent 9.2240000000e3 at node 0 (46.11s) [repair] | 7056 | 4977.8616 | 1016 |
+| zdef_t1 | neos-5093327-huahum__q1 | 1 | 0.1 | 54 | 81・8484・MIP: new incumbent 8.4840000000e3 at node 34 (76.23s) [tree] | 6904 | 4989.7166 | 1390 |
+| zdef_t1 | neos-5195221-niemur | 1 | 0.4 | 41 | 5・0.17662418・MIP: PRECHAIN L: 1-thread FJ + Local-MIP before the first presolve LCG round 1.92s (cap 5.00s): solution 1.766 | 0.0068877808 | 0.0020520972 | 901 |
+| zdef_t1 | neos-5195221-niemur__q1 | 1 | 0.4 | 24 | 4・0.089506468・MIP: PRELCG: the solution found in the presolve is feasible (the start solution) in the presolved problem | 0.005516902 | 0 | 2192 |
 | zdef_t1 | net12 | 1 | 1.1 | 31 | 0・296・MIP: PRELCG: the solution found in the presolve is feasible (the start solution) in the presolved problem | 255 | 131 | 6 |
+| zdef_t1 | net12__q1 | 1 | 0.7 | 41 | 0・296・MIP: PRELCG: the solution found in the presolve is feasible (the start solution) in the presolved problem | 214 | 131 | 78 |
 | zdef_t1 | sct2 | 1 | 0.1 | 10 | 0・705.31696・MIP: PRECHAIN L: 1-thread FJ + Local-MIP before the first presolve LCG round 0.09s (cap 5.00s): solution -2.12 | -230.98916 | -231.04739 | 29042 |
+| zdef_t1 | sct2__q1 | 1 | 0.1 | 8 | 0・425.70261・MIP: PRECHAIN L: 1-thread FJ + Local-MIP before the first presolve LCG round 0.10s (cap 5.00s): solution -2.11 | -230.98916 | -231.03589 | 16375 |
 | zdef_t1 | uccase12 | 1 | 4.3 | 27 | 18・11507.905・MIP: new incumbent 1.1469103804e4 at node 0 (7.32s) [tree] | 11507.41 | 11507.37 | 38 |
+| zdef_t1 | uccase12 | 2 | 4.2 | 28 | 17・11507.905・MIP: new incumbent 1.1469103804e4 at node 0 (7.15s) [tree] | 11507.411 | 11507.37 | 911 |
+| zdef_t1 | uccase12__q1 | 1 | 9.2 | 52 | 31・11507.905・MIP: new incumbent 1.1469103528e4 at node 0 (15.59s) [tree] | 11507.41 | 11507.371 | 150 |
 | zdef_t1 | uccase9 | 1 | 10.9 | 106 | 2・2342658.4・MIP: PRECHAIN L: 1-thread FJ + Local-MIP before the first presolve LCG round 0.53s (cap 5.00s): solution 2.342 | 12953.093 | 10887.718 | 4 |
+| zdef_t1 | uccase9__q1 | 1 | 10.1 | 112 | 3・2709610.1・MIP: PRECHAIN L: 1-thread FJ + Local-MIP before the first presolve LCG round 0.79s (cap 5.00s): solution 2.709 | 16374.461 | 10888.973 | 78 |
 | zt_t1 | irish-electricity | 1 | 119.9 | 223 | なし | - | 3641836.1 | 2 |
+| zt_t1 | irish-electricity__q1 | 1 | 59.1 | 178 | なし | - | 3641162.6 | 12 |
 | zt_t1 | neos-2746589-doon | 1 | 15.6 | 97 | なし | - | 1988.5 | 901 |
+| zt_t1 | neos-2746589-doon__q1 | 1 | 13.1 | 95 | なし | - | 1988.1 | 605 |
 | zt_t1 | lotsize | 1 | 0.0 | 26 | 16・1901013・MIP: new incumbent 1.9010130000e6 at node 0 (14.03s) [randomized rounding] | 1501002 | 1415086.1 | 3404 |
+| zt_t1 | lotsize__q1 | 1 | 0.0 | 28 | 14・1877504・MIP: new incumbent 1.8775040000e6 at node 0 (12.14s) [randomized rounding] | 1488279 | 1429349.7 | 3843 |
 | zt_t1 | map10 | 1 | 7.3 | 55 | 3・-1.884e-06・MIP: PRELCG: the solution found in the presolve is feasible (the start solution) in the presolved problem | -429 | -582.01777 | 211 |
+| zt_t1 | map10__q1 | 1 | 7.3 | 60 | 3・0・MIP: PRELCG: the solution found in the presolve is feasible (the start solution) in the presolved problem | -433 | -579.7572 | 347 |
+| zt_t1 | milo-v12-6-r2-40-1 | 1 | 0.1 | 33 | 3・1284623.6・MIP: new incumbent 1.2846236354e6 at node 0 (0.14s) [tree] | 326621.73 | 314913.68 | 13616 |
+| zt_t1 | milo-v12-6-r2-40-1__q1 | 1 | 0.1 | 31 | 3・1254923.6・MIP: new incumbent 1.2549236354e6 at node 0 (0.20s) [tree] | 326621.73 | 292027.67 | 15557 |
 | zt_t1 | momentum1 | 1 | 3.4 | 64 | 9・533875.09・MIP: new incumbent 5.3387509306e5 at node 0 (0.21s) [tree] | 481882.94 | 96285.916 | 146 |
+| zt_t1 | momentum1__q1 | 1 | 1.2 | 300 | なし | - | 96269.984 | 0 |
 | zt_t1 | neos-3656078-kumeu | 1 | 3.4 | 124 | 60・-2225.1・MIP: new incumbent -2.2251000000e3 at node 0 (54.77s) [tree (LCG)] | -11296.4 | -14463.6 | 166 |
+| zt_t1 | neos-3656078-kumeu__q1 | 1 | 8.1 | 87 | 125・-9943.9・MIP: new incumbent -9.9439000000e3 at node 4 (118.45s) [tree (LCG)] | -11107.6 | -14412.6 | 101 |
 | zt_t1 | neos-5093327-huahum | 1 | 0.1 | 61 | 52・9224・MIP: new incumbent 9.2240000000e3 at node 0 (47.55s) [repair] | 7108 | 4998.157 | 1315 |
+| zt_t1 | neos-5093327-huahum__q1 | 1 | 0.1 | 54 | 80・8484・MIP: new incumbent 8.4840000000e3 at node 34 (75.82s) [tree] | 6904 | 4989.7166 | 1369 |
 | zt_t1 | neos-5195221-niemur | 1 | 0.4 | 43 | 6・0.17662418・MIP: PRECHAIN L: 1-thread FJ + Local-MIP before the first presolve LCG round 2.63s (cap 5.00s): solution 1.766 | 0.006887781 | 0.0020520972 | 901 |
+| zt_t1 | neos-5195221-niemur__q1 | 1 | 0.4 | 23 | 4・0.089506468・MIP: PRELCG: the solution found in the presolve is feasible (the start solution) in the presolved problem | 0.005516902 | 0 | 2205 |
 | zt_t1 | net12 | 1 | 1.1 | 31 | 0・296・MIP: PRELCG: the solution found in the presolve is feasible (the start solution) in the presolved problem | 255 | 131 | 6 |
+| zt_t1 | net12__q1 | 1 | 0.7 | 41 | 0・296・MIP: PRELCG: the solution found in the presolve is feasible (the start solution) in the presolved problem | 214 | 131 | 101 |
 | zt_t1 | sct2 | 1 | 0.1 | 10 | 0・705.31696・MIP: PRECHAIN L: 1-thread FJ + Local-MIP before the first presolve LCG round 0.09s (cap 5.00s): solution -2.12 | -230.98916 | -231.04739 | 43320 |
+| zt_t1 | sct2__q1 | 1 | 0.1 | 8 | 0・425.70261・MIP: PRECHAIN L: 1-thread FJ + Local-MIP before the first presolve LCG round 0.10s (cap 5.00s): solution -2.11 | -230.98916 | -231.04739 | 13175 |
 | zt_t1 | uccase12 | 1 | 4.2 | 27 | 17・11507.905・MIP: new incumbent 1.1469103804e4 at node 0 (7.20s) [tree] | 11507.41 | 11507.37 | 101 |
+| zt_t1 | uccase12__q1 | 1 | 6.4 | 41 | 23・11507.905・MIP: new incumbent 1.1469103528e4 at node 0 (10.55s) [tree] | 11507.41 | 11507.371 | 125 |
 | zt_t1 | uccase9 | 1 | 11.0 | 97 | 2・2342658.4・MIP: PRECHAIN L: 1-thread FJ + Local-MIP before the first presolve LCG round 0.51s (cap 5.00s): solution 2.342 | 11357.811 | 10887.956 | 358 |
+| zt_t1 | uccase9__q1 | 1 | 10.1 | 97 | 3・2709610.1・MIP: PRECHAIN L: 1-thread FJ + Local-MIP before the first presolve LCG round 0.81s (cap 5.00s): solution 2.709 | 16374.461 | 10888.973 | 101 |
