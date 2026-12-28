@@ -103,7 +103,7 @@ pub struct MipProblem {
     /// 前処理の最後 (ROWCLEAN の後・対称性の検出の前) に作り、分枝切除法の全スレッドで共有する構造 ([`PreStruct`]、`super::build_prestruct`)。
     /// `from_rows` では空 (サブ MIP・再スタートの後の作り直しでは、また前処理の最後を通ったときに作る)
     pub(crate) pre: Option<std::sync::Arc<PreStruct>>,
-    /// 試作 `ENOMOTO_MIP_FINALDROP`: 今の列 -> 落とす前の列の番号 ([`crate::simplex::ColTags`])。LP の費用の揺らしだけが使う。`from_rows` では空
+    /// `ENOMOTO_MIP_FINALDROP`: 今の列 -> 落とす前の列の番号 ([`crate::simplex::ColTags`])。LP の費用の揺らしだけが使う。`from_rows` では空
     pub(crate) col_tags: crate::simplex::ColTags,
     /// 同じ試作: 落とした固定列のうちの整数列の数 ([`Self::nint_full`])。`from_rows` では 0
     pub(crate) lost_int: usize,

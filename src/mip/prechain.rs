@@ -343,7 +343,7 @@ fn map_to(q: &MipProblem, x: &[f64]) -> Option<Vec<f64>> {
     q.is_feasible(&y, 1e-6).then_some(y)
 }
 
-/// 試作 `ENOMOTO_MIP_FINALDROP` ([`super::finaldrop`]): これから渡す根の問題は、今の問題 (`n` 列) の列 `keep` だけを残したもの。
+/// `ENOMOTO_MIP_FINALDROP` ([`super::finaldrop`]): これから渡す根の問題は、今の問題 (`n` 列) の列 `keep` だけを残したもの。
 /// 前の版で見つけた解は、残した列の値を取って写す
 pub(crate) fn set_columns(n: usize, keep: &[usize]) {
     CUR.with(|c| {

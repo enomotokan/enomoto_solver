@@ -3507,7 +3507,7 @@ impl Drop for Careful {
     }
 }
 
-/// 別のスレッドで走らせる仕事 `f` を包み、今のスレッドの求解の持ち物を引き継がせる: 番号 ([`crate::solve_id`])、印 ([`Careful`])、スレッド数、前処理で桁落ちした行の誤差の表の写し
+/// 別のスレッドで走らせる仕事 `f` を包み、今のスレッドの求解の持ち物を引き継がせる: 番号 ([`crate::solve_id`])、印 ([`Careful`])、スレッド数、`ENOMOTO_MIP_ZEROSIDE` の子の止めの旗 ([`super::zeroside::stopped`])、前処理で桁落ちした行の誤差の表の写し
 /// ([`crate::presolve::rowerr`]。空ならただの印。写さないと、手伝いのスレッドで作る `Domain` が誤差を知らない)。`mip` の中で `spawn`・`install` する時は必ず通す
 /// (付け忘れは診断 `ENOMOTO_DEBUG_ROWERR` の `unowned` に出る)
 pub(crate) fn own<R>(f: impl FnOnce() -> R) -> impl FnOnce() -> R {
@@ -3515,12 +3515,15 @@ pub(crate) fn own<R>(f: impl FnOnce() -> R) -> impl FnOnce() -> R {
     let tab = crate::presolve::rowerr::snapshot();
     let nth = super::solver::MIP_THREADS_SOLVE.with(|c| c.get());
     let id = crate::solve_id::own();
+    let zs = super::zeroside::stop_flag();
     move || {
+        let zs = super::zeroside::set_stop_flag(zs);
         let _c = Careful::set(v);
         let _t = crate::presolve::rowerr::Carried::enter(tab);
         let prev = super::solver::MIP_THREADS_SOLVE.with(|c| c.replace(nth));
         let r = crate::solve_id::with(id, f);
         super::solver::MIP_THREADS_SOLVE.with(|c| c.set(prev));
+        super::zeroside::set_stop_flag(zs);
         r
     }
 }
