@@ -333,6 +333,8 @@ gen-ip002 の 0.976 は揺れと区別できない。`res_ab_seen.jsonl`。
 
 確かめ: P58 の 58 問 (1T・種 1・節点 300 まで、`res_path58_seen.jsonl`) で、状態・ノード・目的値・下界・LP 反復がすべて直す前と同じ。check_default も 6 問とも一致 (`check_default_seen.txt`)。
 
+誤答探し: 1T の `scripts/fuzz_all.sh` (18 本) と 4T の 16 本 (`../tickscan_20261224/fuzz.sh`) で誤り 0・panic 0。`fuzz_smallcoef` の BAD は、どちらも調べ済みの同じ 7 件・同じ値。
+
 ### 試して外したもの: `tighten_le_row` の 2 巡目を省く
 
 1 巡目で `|係数|·幅` の最大を取り、締まる列がないと分かれば 2 巡目を省く形。道筋は同じだが、1 巡目に足した分と省けた分が釣り合い、命令数は mik +0.2%・mas74 +0.2% で得がない。
