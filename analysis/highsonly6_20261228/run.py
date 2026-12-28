@@ -34,6 +34,7 @@ U = [(p, q, ("ours", "highs") if (i + k) % 2 else ("highs", "ours")) for i, q in
 U += [(p, q, (x,)) for q in (0, 2, 3) for p, x in (("rd-rplusc-21", "nof"), ("satellites2-60-fs", "df"))]
 U += [(p, q, ("sol", "hsol") if i % 2 else ("hsol", "sol")) for i, q in enumerate((0, 2)) for p in P]  # (3) 同じ最適解を最初に渡す
 U += [(p, q, ("allh",)) for q in (0, 2) for p in ("s250r10", "nexp-150-20-8-5")]  # 再スタートの後に、前に失敗したヒューリスティクスも回す
+U.sort(key=lambda u: not (u[2][0] in ("sol", "hsol") and u[0] in P[:3] + P[5:]))  # 再スタートの 4 問の sol・hsol を先に (並び 2 の後に順だけ変えた)
 for p, q, ws in U:
     ws = [w for w in ws if (p, q, w) not in done]
     if not ws: continue
