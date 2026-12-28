@@ -102,12 +102,13 @@ pub(crate) fn terms_range(terms: &[(usize, f64)], lb: &[f64], ub: &[f64]) -> (f6
 
 /// 消す列の境界 (`係数 × 境界` = `side`) を残りの項の行 (右辺 `rhs - side`) に写すとき、残りの項の箱が既に含意しているとみなす余裕。
 ///
-/// 境界の倍精度の丸めと引き算の丸め (`rhs`・`side` の大きさの数 ε) も数える (`ENOMOTO_T_IMPLIED_ROUND`、既定 1、0 で以前の形)。数えないと、伝播がこの等式と
+/// 境界を倍精度に丸めた誤差 (相対 ε/2) と係数との積の丸め (ε/2) も数える (`ENOMOTO_T_IMPLIED_ROUND`、既定 1、0 で以前の形)。数えないと、伝播がこの等式と
 /// 残す列の箱から求めた境界 (情報は何も増えない) を、同じ等式で写し戻しただけの行が「含意されていない」と判定されて残る: `1.2e-6 x1 + 403121 x6 = 4.0e10` で、
 /// x1 <= 1 から出た x6 の下限の丸め 7e-12 が、写し戻すと x1 で 2 になり、x1 を 0 に固定して最適解を切った (fuzz_smallcoef の種 9316078、
-/// analysis/widecoef_20261224 の 68 節)。省いても、消した列のずれは境界の値の丸め数個分で済む
+/// analysis/widecoef_20261224 の 68 節)。これより広く取ると、元の境界 (丸めのない 1e6) から出る本物の行まで省く: `2 ε (|rhs| + |side|)` では
+/// fuzz_smallcoef の種 643 が、行を 2e-5 破る 3.999 を最適と返した (最適は 4)
 pub(crate) fn implied_slack(rhs: f64, side: f64) -> f64 {
-    let round = if tunable!("ENOMOTO_T_IMPLIED_ROUND", 1usize, usize) != 0 { 2.0 * f64::EPSILON * (rhs.abs() + side.abs()) } else { 0.0 };
+    let round = if tunable!("ENOMOTO_T_IMPLIED_ROUND", 1usize, usize) != 0 { f64::EPSILON * side.abs() } else { 0.0 };
     IMPLIED_TOL * (1.0 + (rhs - side).abs()) + round
 }
 

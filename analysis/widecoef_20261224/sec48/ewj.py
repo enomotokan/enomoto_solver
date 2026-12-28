@@ -1,5 +1,5 @@
 """ewj.py 種...: small の種で、比べ先 (x0・HiGHS) の整数の組が緩めなしで (有理数で) 当方の「最適」の値より相対 1e-6 を越えて良ければ「誤答」"""
-import sys; seeds=list(map(int,sys.argv[1:])); sys.argv=['x']; sys.path.insert(0,__import__('os').path.dirname(__import__('os').path.abspath(__file__)))
+import sys; seeds=list(map(int,sys.argv[1:])); sys.argv=['x']; sys.path.insert(0,'/tmp/claude-0/s/690987479085/scratchpad/bf')
 from ewlib import *
 for s in seeds:
     lp,x0=gs['gen'](s,True); lo,up,c,it,rows,rl,ru=lp; p=(lo,up,it,c,list(zip(rows,rl,ru))); hx=gs['highs'](lp,True)[2]
