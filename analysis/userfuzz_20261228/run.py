@@ -2,9 +2,9 @@
 200 種ごとに別のプロセス。落ちた種は st=crash として次へ進む。行: s 種、st 状態、o 目的値、x 解、t 秒"""
 import json, os, subprocess, sys, time
 S = os.environ.get("UF_DIR", "/tmp/claude-0/s/531903760888/scratchpad")
-ARMS = {"r038": ("py_u38", {}), "tip1": ("py_utip", {"ENOMOTO_T_COEF_TIGHTEN_EXACT": "1"}), "tip": ("py_utip", {}), "r039": ("py_u39", {}), "fix": ("py_ufix", {}), "highs": ("py_utip", {})}
+ARMS = {"r038": ("py_u38", {}), "tip1": ("py_utip", {"ENOMOTO_T_COEF_TIGHTEN_EXACT": "1"}), "tip": ("py_utip", {}), "r039": ("py_u39", {}), "fix": ("py_ufix", {}), "fix2": ("py_ufix2", {}), "rcab": ("py_rcab", {}), "bonly": ("py_bonly", {}), "bonly1": ("py_bonly", {"ENOMOTO_T_COEF_TIGHTEN_EXACT": "1"}), "highs": ("py_utip", {})}
 ARMS |= {k + "p": (d, e | {"ENOMOTO_MIP_PRECHAIN": "0"}) for k, (d, e) in list(ARMS.items()) if k != "highs"}
-inf = float("inf"); TL = 20.0
+inf = float("inf"); TL = {"none": None}.get(os.environ.get("UF_TL"), float(os.environ.get("UF_TL", "20").replace("none", "20")))  # UF_TL=none は上限なし (ENOMOTO だけ)
 def ours(lp, th):
     from enomoto_solver import Model
     _, lo, up, c, it, rows, a, b = lp; M = Model(); xs = [M.add_variable(int if it[j] else float, lo[j], up[j]) for j in range(len(lo))]
@@ -18,7 +18,7 @@ def ours(lp, th):
     s = M.solve(mip_rel_gap=1e-9, threads=th, time_limit=TL, log=False); return s.status, s.objective, [x.value for x in xs] if s.status == "optimal" else None
 def highs(lp, th=1, fix=None):
     import highspy; _, lo, up, c, it, rows, a, b = lp; h = highspy.Highs(); K = highspy.kHighsInf
-    for k, v in dict(output_flag=False, mip_rel_gap=1e-9, threads=th, time_limit=TL).items(): h.setOptionValue(k, v)
+    for k, v in dict(output_flag=False, mip_rel_gap=1e-9, threads=th, time_limit=TL or 1e9).items(): h.setOptionValue(k, v)
     if fix is not None: h.setOptionValue("presolve", "off"); h.setOptionValue("primal_feasibility_tolerance", 1e-9)
     for j in range(len(lo)):
         l, u = (fix[j], fix[j]) if fix is not None and it[j] else (lo[j], up[j]); h.addVar(max(l, -K), min(u, K)); h.changeColCost(j, c[j])

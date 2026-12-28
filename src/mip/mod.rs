@@ -3469,9 +3469,9 @@ fn shuffled_like(p: &MipProblem, verbose: bool) -> bool {
         let (cp, rp) = kind_orders(p, &kind);
         order_breaks(p, &kind, &cp, &rp)
     };
-    // 試作 `ENOMOTO_MIP_REORDER_TIDY=1` (既定は切、analysis/orderkind_20261228): 整えた順が混ぜた順より乱れていれば (b1 >= br) 開かない。
+    // 整えた順が混ぜた順より乱れていれば (b1 >= br) 開かない (`ENOMOTO_MIP_REORDER_TIDY=0` で見ない、analysis/orderkind_20261228)。
     // 3 つの乱れがほぼ同じ問題 (mas76: 0.1123・0.1119・0.1090) では、上の 2 つの条件だけだと並べ直しても整わないのに開く
-    let tidy = env_str!("ENOMOTO_MIP_REORDER_TIDY").is_none_or(|v| v != "1") || b1 < br;
+    let tidy = env_str!("ENOMOTO_MIP_REORDER_TIDY").is_some_and(|v| v == "0") || b1 < br;
     let open = !b1.is_nan() && b0 > b1 && b0 > 0.5 * (b1 + br) && tidy;
     if verbose {
         eprintln!("MIP: REORDER h gate: order breaks original {b0:.4} arranged {b1:.4} shuffled {br:.4}; {} ({:.3}s)", if open { "open" } else { "closed" }, t0.elapsed().as_secs_f64());
@@ -9748,12 +9748,13 @@ fn clqext_covered() -> Option<bool> {
     env_def!("ENOMOTO_MIP_CLQEXT_COVERED", "1").map(|v| v != "n")
 }
 
-/// 試作 `ENOMOTO_MIP_CLQEXT_ORDER=l` (既定は切、analysis/orderkind_20261228): クリーク行の拡張 ([`extend_clique_rows`]) が足す文字の上限
+/// `ENOMOTO_MIP_CLQEXT_ORDER` (既定は `r`、`0` で切、analysis/orderkind_20261228): 値 `l` は、クリーク行の拡張 ([`extend_clique_rows`]) が足す文字の上限
 /// ([`clqext_cap_on`]) に着いたら、始めの状態に戻し、元の行の長い順 (同点は番号の順) でやり直す。番号の順では、どの行を拡張するかが入力の並びで
 /// 決まり、nursesched の 5 問は並べ替えると拡張の後の LP が弱くなっていた。上限に着かない問題の道筋は変わらない。
 /// 値 `r` は、`ENOMOTO_MIP_REORDER` が入力を並べ直した求解 ([`Reordered`]) の中だけ `l` と同じに働く (元の並びのまま解く問題の道筋は変わらない)
 fn clqext_long_on() -> bool {
-    env_str!("ENOMOTO_MIP_CLQEXT_ORDER").is_some_and(|v| v == "l" || v == "r" && REORDERED.with(|c| c.get()))
+    let v = env_str!("ENOMOTO_MIP_CLQEXT_ORDER").unwrap_or("r");
+    v == "l" || v == "r" && REORDERED.with(|c| c.get())
 }
 
 thread_local! {
@@ -9864,7 +9865,7 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
     let covered_mode = if inc_dom { clqext_covered() } else { None };
     // `CLQEXT_COVERED` の数え: クリーク行、含まれる行 (上限の前)、そのうち既定でも拡張の後に消える行、上限の後のクリーク行、そのうち含まれる行、拡張の秒、含まれる行の拡張の秒
     let mut cov = (0usize, 0usize, 0usize, 0usize, 0usize, 0.0f64, 0.0f64);
-    // 試作 `ENOMOTO_MIP_CLQEXT_ORDER=l` (既定は切、[`clqext_long_on`]): 上限に着いたら始めの状態に戻し、元の行の長い順 (同点は番号の順) でやり直す
+    // `ENOMOTO_MIP_CLQEXT_ORDER` ([`clqext_long_on`]): 上限に着いたら始めの状態に戻し、元の行の長い順 (同点は番号の順) でやり直す
     let mut redo_long = clqext_long_on();
     let mut ext_order: Vec<usize> = (0..rows.len()).collect();
     let mut pos = 0usize;
@@ -10296,6 +10297,7 @@ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
     let m = rows.len();
     let n = cols.len().min(cost.len());
     let integral = |v: f64| (v - v.round()).abs() <= (1e-9 * v.abs().max(1.0)).min(1e-6);
+    let introw = tunable!("ENOMOTO_T_DUALEQ_INTROW", 1usize, usize) != 0;
     // 等式にした行と、選んだ列が現れる行 (後で選ぶ行はこれらを含まない)
     let mut used_row = vec![false; m];
     let mut blocked_row = vec![false; m];
@@ -10379,9 +10381,20 @@ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
                 if is_int[j] && (!is_int[k] || !integral(b / a)) {
                     int_ok = false;
                 }
+                // 比の端数は行の単位で測る (`ENOMOTO_T_DUALEQ_INTROW`、2026-12-28 から既定、`=0` で前の動き): `1e9 x_j + x_k <= 1e11` の比 1e-9 を整数 0 と見ると、
+                // 等式にした行が整数の x_k = 0 を強いて最適解を切る (analysis/kumeu_cut_20261228)
+                if introw && is_int[j] && b != 0.0 {
+                    let q = (b / a).round();
+                    if q == 0.0 || q.mul_add(-a, b).abs() * lo.abs().max(up.abs()).max(1.0) > 1e-9 {
+                        int_ok = false;
+                    }
+                }
             }
             // 桁落ちした行の右辺の誤差 (x_j の尺度)。整数列では右辺が整数か見分けられないので選ばず、連続列でははみ出しの許容から引く
             let row_err = crate::presolve::rowerr::guard(&rows[r]) / a.abs();
+            if introw && is_int[j] && (rhs / a).round().mul_add(-a, rhs).abs() > 1e-9 {
+                continue;
+            }
             if is_int[j] && (!int_ok || !integral(rhs / a) || row_err > 1e-9) {
                 continue;
             }
@@ -15880,6 +15893,9 @@ fn normalize_integer_rows(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], ro
         let rt = if fz2_fix('n') { 1e-6 } else { 1e-9 };
         let row_err = crate::presolve::rowerr::get(rows[i].iter().copied());
         let rt = if row_err > 0.0 { rt + row_err / g } else { rt };
+        // 右辺の大きさの丸め (`ENOMOTO_T_NORMROW_ULP` 倍の ε、2026-12-28 から既定 4、0 で前の動き): 右辺 64783999999 が前の段で 1 ulp (7.6e-6) 減ると 1e-6 では拾えず
+        // 1 小さい整数に切り下がり、最適解を切る (analysis/kumeu_cut_20261228)
+        let rt = rt + tunable!("ENOMOTO_T_NORMROW_ULP", 4.0f64, f64) * f64::EPSILON * if u.is_finite() { u.abs() } else { l.abs() } / g;
         let (nl, nu) = if u.is_finite() { (l, (u / g + rt).floor()) } else { ((l / g - rt).ceil(), u) };
         if g > 1.0 || (u.is_finite() && nu != u) || (l.is_finite() && nl != l) {
             for e in rows[i].iter_mut() {
@@ -17736,6 +17752,18 @@ mod tests {
         assert_eq!(normalize_integer_rows(&mut r2, &mut l2, &mut u2, &[true; 2]), 1);
         assert_eq!(r2[0], vec![(0, 1.0), (1, 2.0)]);
         assert_eq!(u2[0], 2.0);
+    }
+
+    /// 右辺が 2^53 に近づくほど大きいと、前の段の丸めの 1 ulp (7.6e-6) が整数への丸めの余裕 1e-6 を越える。1 小さい整数に切り下げない
+    /// (analysis/kumeu_cut_20261228)。小さい右辺の本物の端数は今までどおり切り下げる
+    #[test]
+    fn normalized_integer_row_keeps_a_large_side_off_by_one_ulp() {
+        let inf = f64::INFINITY;
+        let mut rows = vec![vec![(0, 647840000.0), (1, -1.0)], vec![(0, -647840000.0), (1, 1.0)], vec![(0, 1.0), (1, 1.0)]];
+        let b = 64783999999.0f64;
+        let (mut lo, mut up) = (vec![-inf, -b.next_down(), -inf], vec![b.next_down(), inf, 7.99]);
+        normalize_integer_rows(&mut rows, &mut lo, &mut up, &[true, true]);
+        assert_eq!((up[0], lo[1], up[2]), (b, -b, 7.0));
     }
 
     /// neos-3656078-kumeu の並べ替えの行: 誤差 1.76e-9 だけ緩めた `x + 1139886 z >= 1` を縮めた係数と右辺が 1e-10 食い違い、後の代入 `z = 1 - x` で
