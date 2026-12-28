@@ -1,5 +1,5 @@
 """前処理の後の MPS を読み、整数の列を親、連続の列を部品に分ける。highspy だけを使う"""
-import time
+import os, time
 import highspy
 import numpy as np
 import scipy.sparse as sp
@@ -26,8 +26,11 @@ def read(path, ints=None):
     s = 1.0
     if lp.sense_ == highspy.ObjSense.kMaximize: c, s = -c, -1.0
     fx = up - lo <= 1e-12; act = A[:, fx] @ lo[fx]; off = s * lp.offset_ + c[fx] @ lo[fx]
-    A = A[:, ~fx]; A.eliminate_zeros(); k = np.diff(A.tocsr().indptr) > 0
-    return dict(A=A[k].tocsc(), lo=lo[~fx], up=up[~fx], c=c[~fx], rl=(rl - act)[k], ru=(ru - act)[k], int=it[~fx], off=off, sense=s)
+    A = A[:, ~fx].tocsr(); A.eliminate_zeros(); k = np.diff(A.tocsr().indptr) > 0
+    A = A[k]; lo, up, c, it, rl, ru = lo[~fx], up[~fx], c[~fx], it[~fx], (rl - act)[k], (ru - act)[k]
+    if q := int(os.environ.get("BD_PERM", 0)):  # 列と行の並べ替え (種)
+        g = np.random.default_rng(q); pc, pr = g.permutation(A.shape[1]), g.permutation(A.shape[0]); A = A[pr][:, pc]; lo, up, c, it, rl, ru = lo[pc], up[pc], c[pc], it[pc], rl[pr], ru[pr]
+    return dict(A=A.tocsc(), lo=lo, up=up, c=c, rl=rl, ru=ru, int=it, off=off, sense=s)
 
 
 def int_names(path):
