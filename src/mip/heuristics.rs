@@ -1507,6 +1507,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
     fn fp_stage3_ls(&mut self, r: &[f64], lo: &[f64], up: &[f64], cap: f64, until_restart: bool) -> bool {
         let p = self.p;
         let n = p.n;
+        // 試作 `ENOMOTO_MIP_FJSTALL` ([`super::fjstall`]): 解がない間、違反が減らなくなっていれば回さない
+        let fs = (super::fjstall::on() && !self.params.submip && self.incumbent.is_none()).then(|| super::fjstall::sig(p, lo, up));
+        let cap = fs.map_or(cap, |s| super::fjstall::cap(s, cap, self.params.verbose, "feasibility pump stage 3"));
         if cap <= 0.0 || n == 0 {
             return false;
         }
@@ -1529,6 +1532,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let t = Instant::now();
         let debug = env_str!("ENOMOTO_MIP_FP_STAGE3_LS_DEBUG").is_some();
         let res = super::with_presolve_deadline(self.deadline, || super::feas_fj_lmip_early_from(&q, 1, cap, debug, salt, Some(r), until_restart));
+        if let Some(s) = fs.filter(|_| res.is_none()) {
+            super::fjstall::note(s, super::fjstall::FEAS_WORK.with(|c| c.get()));
+        }
         let ok = match res {
             Some(x) => {
                 let keep = self.heur_label;
@@ -5433,6 +5439,9 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
         if lm.as_ref().is_none_or(|l| l.done) && t_end - now() < 1e-3 {
             break;
         }
+    }
+    if let Some(l) = lm.as_ref() {
+        super::fjstall::set_last(l.res.least_viol, l.res.viol_step, l.res.steps);
     }
     if gbox.is_some() {
         eprintln!(

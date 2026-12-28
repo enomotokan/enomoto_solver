@@ -15,18 +15,17 @@ def common(R):
     K = {k[1:] for k in R if k[0] == "h"}
     print("目的の不一致", [k for k in K if ok(R[("h",) + k]) and ok(R[("def",) + k]) and abs(R[("h",) + k]["result"]["objective"] - R[("def",) + k]["result"]["objective"]) > 1e-5 * max(1, abs(R[("def",) + k]["result"]["objective"]))])
 if sys.argv[1] == "x1":
-    R = load("res_x1_t1.jsonl"); P = json.load(open("problems_x1.json")); common(R)
-    m = lambda p, ss: sum(d(R, p, s) for s in ss) / len(ss)
-    a = [(m(p, (2, 3, 4, 5)), 1) for p in P["r8"]]; b = [(m(p, (1, 2)), 1) for p in P["new"]]
-    print("主 (前半+後半、開いた問題)", ci(a + b)); print("前半", ci(a))
-    if b:
-        print("後半", ci(b)); print("後半 種 2 だけ", ci([(d(R, p, 2), 1) for p in P["new"]]))
-    print("前半を 29 問に薄めた", ci(a + [(0.0, 1)] * (29 - len(a))))
-    # 後半: 240 問のうち既定が 60 秒以内に解けた問題の全部に薄める。開いた問題は前半の 8 問と新しい問題の値を使い、P58・組 A で開いた問題は値が無いので数えない
-    So, Op = P["solved240"], set(P["open240"]); v = {p: x for p, (x, _) in zip(P["r8"] + P["new"], a + b)}
-    print("値の無い開いた問題 (240 問のうち 60 秒以内)", [p for p in So if p in Op and p not in v])
-    print("240 問のうち 60 秒以内に解けた問題に薄めた", ci([(v[p] if p in Op else 0.0, 1) for p in So if p not in Op or p in v]))
-    for p in P["r8"] + P["new"]:
+    R = load("res_x1_t1.jsonl"); R.update(load("res_x2_t1.jsonl")); P = json.load(open("problems_x1.json")); X = json.load(open("problems_x2.json")); common(R)
+    if len(sys.argv) > 2:  # ORBPP_REPROBE の手間の数え漏れを直した版で流し直した組 (chromaticindex1024-7) に差し替える
+        F = load(sys.argv[2]); R.update(F); print("差し替えた組", len(F), sorted({k[1] for k in F}))
+    m = lambda p, ss: sum(d(R, p, s) for s in ss) / len(ss); N0, N2, O2 = P["new"], X["new2"], X["open2"]; NN = N0 + N2
+    a = [(m(p, (2, 3, 4, 5)), 1) for p in P["r8"]]; b = [(m(p, (1, 2)), 1) for p in NN]
+    # 薄める: 閉じた問題は 0。前半は 29 問、後半は「未使用で既定が 60 秒以内」の全部 (U)。選ばなかった開いた問題の分は、選んだ物に len(O2)/len(N2) の重みを付けて埋める
+    za = a + [(0.0, 1)] * (29 - len(a)); k = len(O2) / len(N2) if N2 else 1
+    zb = [(m(p, (1, 2)), 1) for p in N0] + [(m(p, (1, 2)), k) for p in N2] + [(0.0, 1)] * (len(X["unused"]) - len(N0) - len(O2))
+    print("主 合わせた値: 開いた問題だけ", ci(a + b)); print("主 合わせた値: 全問に薄めた", ci(za + zb))
+    print("前半: 開いた", ci(a), "| 薄めた", ci(za)); print("後半: 開いた", ci(b), "| 薄めた", ci(zb), "| 種 2 だけ (開いた)", ci([(d(R, p, 2), 1) for p in NN]))
+    for p in P["r8"] + NN:
         ss = (2, 3, 4, 5) if p in P["r8"] else (1, 2); print(p, " ".join(f"s{s} " + "→".join(f"{sec(R[t, p, s]):.1f}" if ok(R[t, p, s]) else "TL" for t in ("def", "h")) for s in ss), f"比 {math.exp(m(p, ss)):.3f}")
 else:
     R = load("res_q78_t1.jsonl"); common(R); R.update({k: r for k, r in load("res_conf_t1.jsonl").items() if k[0] != "s"}); P = json.load(open("problems_conf.json"))

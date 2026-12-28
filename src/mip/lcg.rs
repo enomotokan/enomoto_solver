@@ -854,6 +854,10 @@ pub struct Engine {
     /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `c` (腕 3、[`Engine::set_assume_only`]): 仮定つきの呼び出しで、仮定を全部置いて伝播が固定点に着いたら
     /// (自由な決定の前で) 止める (伝播だけ。仮定の下の境界を [`Engine::take_under_bounds`] で取れる)
     assume_only: bool,
+    /// 学ぶ節を、短くなるときは決定だけの切り口に替える (core2 の仮定つきの探索だけ、[`Engine::set_dec_cut`])
+    dec_cut: bool,
+    /// 替えた数と、その前後の長さの和、解析した節の数
+    pub dec_cut_n: [u64; 4],
     /// `b`・`c`: 打ち切り値がない間、`primal_frac` だけを数える (値の選び方は変えない。[`Engine::set_track_frac`])
     track_frac: bool,
     tgt: Vec<f64>,
@@ -1457,6 +1461,8 @@ impl Engine {
             leafq: false,
             primal: false,
             assume_only: false,
+            dec_cut: false,
+            dec_cut_n: [0; 4],
             track_frac: false,
             tgt: Vec::new(),
             tgt_len: 0,
@@ -2703,6 +2709,12 @@ impl Engine {
         self.taint_from
     }
 
+    /// 学んだ節の文字を決定 (仮定) まで遡った組が短ければ、それを学ぶ。仮定が千本以上ある core の探索では、1-UIP の節に「仮定 1 つから出た
+    /// 何百もの境界」が並び、節も核も長くなる (splice1k1)
+    pub(crate) fn set_dec_cut(&mut self, on: bool) {
+        self.dec_cut = on;
+    }
+
     /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `c`: 仮定つきの呼び出しを、仮定を全部置いて伝播したところで止める形にするか
     pub fn set_assume_only(&mut self, on: bool) {
         self.assume_only = on;
@@ -2950,6 +2962,80 @@ impl Engine {
         self.eq_clear(p);
         self.propb_refresh(p);
         crate::ticks::total() - t0
+    }
+
+    /// 写しの始めの (決定のない段の) 境界 (試作 `ENOMOTO_MIP_CORE2`)
+    pub fn root_bounds(&self) -> (Vec<f64>, Vec<f64>) {
+        self.d.as_ref().map_or((Vec::new(), Vec::new()), |d| d.bounds_at(self.base))
+    }
+
+    /// 写しの始めの境界を `lits` (列, 上限か, 値。大域的に正しい締め) で締め、行と学んだ節で固定点まで伝播して新しい始めにする
+    /// (試作 `ENOMOTO_MIP_CORE2`)。矛盾したら閉じて偽を返す
+    pub fn tighten_root(&mut self, p: &MipProblem, lits: &[Lit]) -> bool {
+        if self.closed || self.d.is_none() {
+            return !self.closed;
+        }
+        self.to_base(p);
+        let mut d = self.d.take().unwrap();
+        d.commit_root();
+        for &(j, up, v) in lits {
+            d.tighten_global(p, j, up, v);
+        }
+        self.settle_root(p, d)
+    }
+
+    /// 問題を `p` (前の問題の後ろに列・行を足したもの) に替える ([`Self::rebuild`] と同じ仕事に、含意の表 ([`add_engine_knowledge`]) の
+    /// 置き直しと、学んだ節の見張りの選び直しを足したもの。`rebuild` は前の始めで成り立っていた見張りの節を起こさない)。矛盾したら閉じて偽を返す
+    pub fn extend(&mut self, p: &MipProblem) -> bool {
+        self.rebuild(p);
+        if self.closed {
+            return false;
+        }
+        let mut d = self.d.take().unwrap();
+        add_engine_knowledge(p, &mut d);
+        self.settle_root(p, d)
+    }
+
+    /// [`Self::tighten_root`]・[`Self::extend`] の後半: 固定点まで伝播し、始めを置き直す
+    fn settle_root(&mut self, p: &MipProblem, mut d: Domain) -> bool {
+        let mut ok = !d.infeasible;
+        let mut out = Vec::new();
+        while ok {
+            ok = d.propagate(p);
+            if !ok {
+                break;
+            }
+            d.commit_root();
+            out.clear();
+            // tainted な溜めの節は大域的に正しいとは限らないので見ない
+            if !self.tainted && self.pool.scan_global(p, &d, &mut out).is_err() {
+                ok = false;
+                break;
+            }
+            out.retain(|&(j, up, v)| if up { v < d.up[j] } else { v > d.lo[j] });
+            if out.is_empty() {
+                break;
+            }
+            for &(j, up, v) in &out {
+                d.tighten_global(p, j, up, v);
+            }
+            ok = !d.infeasible;
+        }
+        d.commit_root();
+        self.pool.rewatch_all(p, &d);
+        self.base = d.stack_len();
+        self.prop_pos = self.base;
+        self.decs.clear();
+        self.table.clear();
+        self.probe_scratch.root = None;
+        self.heap = VarHeap::new(p, &self.act);
+        self.has_cont = (0..p.n).any(|j| !p.is_int[j] && d.lo[j] < d.up[j]);
+        self.under = false;
+        self.rows_all = true;
+        self.lin.all = true;
+        self.closed = !ok;
+        self.d = Some(d);
+        ok
     }
 
     /// 打ち切り値を締める (緩める値は無視する。core の段 0)
@@ -3584,8 +3670,22 @@ impl Engine {
                 let ta_lin = super::linlearn::LinClock::start(super::linlearn::clock_kind::CL_ANAL);
                 super::domain::LIFT_OBJ_START.with(|c| c.set(obj_start));
                 super::domain::ANA_UNSURE.with(|c| c.set(false));
-                let confs = d.analyze_multi_bumps(p, start, prm.max_len, false, Some(&mut bumps), Some(&lookup));
+                let mut confs = d.analyze_multi_bumps(p, start, prm.max_len, false, Some(&mut bumps), Some(&lookup));
                 let ana_unsure = super::domain::ANA_UNSURE.with(|c| c.get());
+                if self.dec_cut {
+                    if let Some(c) = confs.first_mut().filter(|c| c.len() > 2) {
+                        d.final_mode = true;
+                        let f = d.analyze_multi_bumps(p, ConflictStart::Lits(c), usize::MAX / 8, false, None, Some(&lookup)).into_iter().next();
+                        d.final_mode = false;
+                        self.dec_cut_n[3] += 1;
+                        if let Some(f) = f.filter(|f| !f.is_empty() && f.len() < c.len()) {
+                            self.dec_cut_n[0] += 1;
+                            self.dec_cut_n[1] += c.len() as u64;
+                            self.dec_cut_n[2] += f.len() as u64;
+                            *c = f;
+                        }
+                    }
+                }
                 super::domain::LIFT_OBJ_START.with(|c| c.set(false));
                 out.sym[9] += ta.elapsed().as_micros() as u64;
                 // 試作 `ENOMOTO_MIP_LINLEARN` の段 2 (`c`): 同じ衝突を線形の制約のままでも解析する (大域的に正しい節だけの溜めのとき。
