@@ -35,6 +35,9 @@ mod altroot;
 /// `ENOMOTO_MIP_DWBOUND` (同じ形のブロックの列生成の下界、既定 `1hcen`、analysis/dwagg_20261225)
 #[path = "dwbound.rs"]
 pub(in crate::mip) mod dwbound;
+/// 診断 `ENOMOTO_MIP_CORE2` の `l` (核を LP のカットにする見込みの数え、CORECUT の段 1、analysis/corecut_20261228)
+#[path = "corecut.rs"]
+pub(in crate::mip) mod corecut;
 
 /// 診断 `ENOMOTO_MIP_DIAG_RECUTDUMP`・`ENOMOTO_MIP_DIAG_RECUTEVAL` (下界の停滞時のカットの作り直しの見込み、analysis/recut_20261222)
 #[path = "recutdiag.rs"]
@@ -1777,8 +1780,6 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) alns_srwin: ((f64, f64), (f64, f64)),
     /// `ENOMOTO_MIP_ALNS` の `i` ([`super::alns_cp::budget_integrate`]): (前に積んだ時の手間の合計, 積んだ予算の手間)
     pub(super) alns_bank: Option<(f64, f64)>,
-    /// 試作 `ENOMOTO_MIP_ALNSWIN` の `n` ([`super::alns_cp::win`]): 前に木の大近傍探索を呼んだ時の、木の手間 (大近傍探索を除く)。0 = まだ呼んでいない
-    pub(super) alns_try: f64,
     /// 試作 `ENOMOTO_MIP_LNSNEED` ([`lnsneed_on`]): 木の大近傍探索の 1 回に要る手間 (0 = まだ下限で足りないと分かっていない)
     pub(super) lns_need: f64,
     /// 最後のサブ MIP が、根の LP を終えないまま上限で止まったか
@@ -10612,6 +10613,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
                 && (nodecnt('p') || nodecnt('h'))
                 && !super::separation::fixed_charge_network_for_nodes(p),
         ibyld: Default::default(),
+        lpcut: Default::default(),
         nc_root_fp: crate::fixhash::HashMap::default(),
         confcut_fp: crate::fixhash::HashMap::default(),
         localcut_gfp: crate::fixhash::HashSet::default(),
@@ -10738,7 +10740,6 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         alns_lgain: 0.0,
         alns_srwin: ((0.0, 0.0), (0.0, 0.0)),
         alns_bank: None,
-        alns_try: 0.0,
         lns_need: 0.0,
         submip_root_undone: false,
         lns_floor: false,
@@ -23824,6 +23825,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.altroot_start();
         // 試作 `ENOMOTO_MIP_DWBOUND` ([`dwbound`]): ブロックを探し、あれば列生成の下界を木と並べて進める
         self.dw_start();
+        // 診断 `ENOMOTO_MIP_CORE2` の `l` (CORECUT の段 1): 数えて求解を終える
+        if super::core2::has('l') {
+            self.corecut_diag();
+        }
         // 試作 `ENOMOTO_MIP_LU_EXTEND`: LU の延ばし・縮めは木のノードの LP だけで使う (根の LP・根のカットのループでは使わない)
         self.lp.set_lu_extend_tree(true);
         // 試作 `ENOMOTO_MIP_LCG2` (analysis/lcg_20261202 の段 2): 木に入る前に、根のノードで LCG の探索役を回す (役の枠ができるまでの試しの入口)
@@ -24046,6 +24051,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         return r;
                     }
                 }
+            }
+            if self.nodes >= 1 && !self.params.submip && self.snap.is_none() && self.pool_tid == 0 && super::lpcut::has('X') {
+                self.lpcut_exit("tree");
             }
             // 従を始める: 待ち行列のノードが `ENOMOTO_T_MIP_TREE_SPAWN_NODES` 個 (既定 2、根を分枝した後) たまったら始める。ノードは、準備を終えて
             // 待っている従がいるときに渡す (下の `idle > len`)。渡し始めを控える 1 秒・8 ノード (`TREE_HOLD_SECS`・`TREE_START_NODES`) は、
@@ -26647,12 +26655,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     } else {
                         lns_avail_tk
                     };
-                    // 試作 `ENOMOTO_MIP_ALNSWIN` の `n`: 貯えがなくても、木の手間が前に呼んだ時の 2 倍になったら 1 回の下限だけ試す
-                    let try_n = alns_int && super::alns_cp::win('n');
-                    let try_tree = if try_n { (crate::ticks::total() - self.tprof.tree_start_tk.max(self.ticks0) - self.lns_ticks).max(0.0) } else { 0.0 };
-                    let try_piece = tunable!("ENOMOTO_T_MIP_LNS_CALL_MIN", 0.3, f64) * 1e9;
-                    let try_due = try_n && lns_avail_tk <= 0.0 && try_tree >= if self.alns_try > 0.0 { 2.0 * self.alns_try } else { try_piece / tunable!("ENOMOTO_T_MIP_HEUR_ROLE_FRAC", 0.25, f64) };
-                    let lns_avail_tk = if try_due { 0.5 * try_piece } else { lns_avail_tk };
                     let td_n = !tk_n && lns_time && super::timedep('n') && !self.params.submip;
                     let lns_avail_it = frac * (self.node_iters + self.sb_iters) as f64 - self.lns_iters as f64;
                     let lns_avail = frac * self.start.elapsed().as_secs_f64() - self.lns_secs + self.heur_adapt_extra.1;
@@ -26829,12 +26831,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             crate::ticks::pop_budget(prev);
                         }
                         self.lns_ticks += crate::ticks::total() - tk_lns0;
-                        if try_n {
-                            self.alns_try = try_tree;
-                            if let Some(b) = self.alns_bank.as_mut().filter(|_| try_due) {
-                                b.1 += crate::ticks::total() - tk_lns0;
-                            }
-                        }
                         self.lns_iters += self.heur_iters - hi0;
                         self.lns_secs += t_lns.elapsed().as_secs_f64();
                         if let Some((ev, z0)) = mu0 {
@@ -45189,6 +45185,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_NESTHS` の `n`: 入れ子が深くなるので、既定の 2 MB (10 段ほどで溢れた) より広いスタックで回す。
         // 深さは [`super::heuristics`] の `rens_depth_ok` がスタックの残りで止める
         let deep_stack = nesths('n');
+        // `e`: 並列のサブ MIP には手間の期限がないので、深い入れ子は外側がここまでに使った時間まで
+        let nest_secs = if deep_stack && nesths('e') { super::outer_elapsed() } else { None };
         let sub_builder = std::thread::Builder::new();
         let sub_builder = if deep_stack { sub_builder.stack_size(64 << 20) } else { sub_builder };
         self.pending_submips.push_back((
@@ -45198,6 +45196,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 let _mg_tok = mg_tok;
                 let t_thread = Instant::now();
+                if let Some(l) = nest_secs {
+                    super::heuristics::NESTHS_DL.with(|c| c.set(Some(t_thread + Duration::from_secs_f64(l))));
+                }
                 if let Some(t) = &trace_tag {
                     super::heuristics::SUBMIP_TAG.with(|s| *s.borrow_mut() = t.clone());
                 }
@@ -45712,10 +45713,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let lo = tunable!("ENOMOTO_T_MIP_LNS_TIME_MIN", crate::noconst_pre::or(crate::noconst_pre::Np::LnsMin, 0.0, 0.02), f64);
         let hi = tunable!("ENOMOTO_T_MIP_HEUR_ROLE_FRAC", 0.25, f64).max(lo);
         let Some((r_lns, r_tree)) = self.alns_rates(depth) else { return lo };
-        // 試作 `ENOMOTO_MIP_ALNSWIN` の `n`: 下限なし。成果がどちらもなければ 0 (試しは木の手間が倍になるごと)
-        if super::alns_cp::win('n') {
-            return if r_lns > 0.0 { hi * r_lns / (r_lns + r_tree) } else { 0.0 };
-        }
         // 試作 `ENOMOTO_MIP_ALNSSR`: 率が測れない間も成功の割合 (呼ぶ前は (0 + 1)/(0 + 2) = 0.5 で今と同じ)
         let none = if super::alns_cp::sr_on() { self.alns_sr_frac() } else { 0.5 };
         let share = if r_lns + r_tree > 0.0 { r_lns / (r_lns + r_tree) } else { none };
@@ -45738,9 +45735,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let phi = ((z - self.global_lower_bound()) / scale).max(0.0) * w;
         let tk = crate::ticks::total();
         let (p0, t0, l0) = *self.alns_bud0.get_or_insert((phi, tk, self.lns_ticks));
-        // 試作 `ENOMOTO_MIP_ALNSWIN` の `w`: ALNS-CP が改善した時だけ窓を切り替える
-        let turn = if super::alns_cp::win('w') { std::mem::replace(&mut self.alns_sr.2, self.alns_sr.1) != self.alns_sr.1 } else { z != self.alns_win.0 };
-        if turn {
+        if z != self.alns_win.0 {
             self.alns_win = (z, self.alns_win.2, (self.lns_ticks, self.alns_lns_gain));
         }
         let piece = tunable!("ENOMOTO_T_MIP_LNS_CALL_MIN", 0.3, f64) * 1e9;
@@ -45797,10 +45792,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return Some((r_lns, r_tree));
         }
         let (wl, wg) = self.alns_win.1;
-        // 試作 `ENOMOTO_MIP_ALNSWIN` の `n`: 仮の 1 回を足さない (分母は 0 割りを避けるだけで、呼ぶ前は成果も 0)
-        if super::alns_cp::win('n') {
-            return Some(((self.alns_lns_gain - wg) / (self.lns_ticks - wl).max(1.0), r_tree));
-        }
         let r_lns = (self.alns_lns_gain - wg + r_tree * piece) / ((self.lns_ticks - wl).max(0.0) + piece);
         Some((r_lns, r_tree))
     }
@@ -47622,7 +47613,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 試作 `ENOMOTO_MIP_CORE2` ([`super::core2`]): core の役の受け渡し (複数スレッド) か 1 回分 (1 スレッド)。根の呼び口 (`at`) と木のノードの
     /// 区切りで呼ぶ。示した下界は `bisect_lb` と口の出どころ `core2` に入れる。下界が打ち切り値に届いたら真 (暫定解が最適か、解がない)
     fn core2_tick(&mut self, at: Option<&str>, open: f64) -> bool {
-        if self.core2.off && self.core2.th.is_none() || self.params.submip || self.pool_tid != 0 || self.snap.is_some() || self.watch.is_some() || self.dom.root_dead || self.dom.infeasible || proof_only() {
+        if super::core2::has('l') || self.core2.off && self.core2.th.is_none() || self.params.submip || self.pool_tid != 0 || self.snap.is_some() || self.watch.is_some() || self.dom.root_dead || self.dom.infeasible || proof_only() {
             return false;
         }
         let p = self.p;
