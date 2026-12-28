@@ -53,7 +53,7 @@ use crate::sparse::{FaerCsr, CsrRowBuilder, csr_from_rows, csr_row_vec, csr_rows
 use crate::types::{ConstraintRow, RowSense, VariableData};
 use scaling::Scaling;
 use crate::params::presolve::{
-    DOUBLETON_STRIKES, DUALPROPAGATE_STRIKES, EQPROP_FIXPOINT, EQPROP_ROUNDS, OPPOSITE_PAIR_EQUALITY, PRESOLVE_FIXPOINT, PROPAGATION_FIXPOINT, PRESOLVE_WORK_BUDGET, EQPROP_SKIP_IDLE, FIXPOINT_RELTOL, INEQ_SINGLETON_LARGE, LARGE_PRESOLVE_MIN_ROWS, PARALLELCOLS_STRIKES, PRESOLVE_SPLIT_G, REDEQ_MODE,
+    DOUBLETON_STRIKES, DUALPROPAGATE_STRIKES, EQPROP_FIXPOINT, OPPOSITE_PAIR_EQUALITY, PRESOLVE_FIXPOINT, PROPAGATION_FIXPOINT, PRESOLVE_WORK_BUDGET, EQPROP_SKIP_IDLE, FIXPOINT_RELTOL, INEQ_SINGLETON_LARGE, LARGE_PRESOLVE_MIN_ROWS, PARALLELCOLS_STRIKES, PRESOLVE_SPLIT_G, REDEQ_MODE,
     ROUND_STRUCT_STOP, ROUND_STRUCT_STOP_FIXPOINT,
 };
 
@@ -805,13 +805,9 @@ pub fn run_extended(
             };
         }
 
-        // 等式行による上下限伝播 (`propagate::propagate_equalities`)。最初の
-        // `EQPROP_ROUNDS` ラウンドだけ実行する。`EQPROP_SKIP_IDLE` が有効なら、
-        // 何も見つからなかった時点で以降のラウンドを省略する (結果が変わりうる)。
-        if !eqprop_idle {
-            crate::mip::dyncount::inc_main(if round_idx < tunable!("ENOMOTO_T_EQPROP_ROUNDS", crate::noconst_pre::or(crate::noconst_pre::Np::EqR, usize::MAX, EQPROP_ROUNDS), usize) { crate::mip::dyncount::PRE_EQPROP_ROUNDS } else { crate::mip::dyncount::PRE_EQPROP_CAP });
-        }
-        if round_idx < tunable!("ENOMOTO_T_EQPROP_ROUNDS", crate::noconst_pre::or(crate::noconst_pre::Np::EqR, usize::MAX, EQPROP_ROUNDS), usize) && !eqprop_idle && !dbg_skip("eqprop") {
+        // 等式行による上下限伝播 (`propagate::propagate_equalities`)。ラウンドの数に上限はない (前は最初の 2 ラウンドだけ。
+        // analysis/noconst_20261224/next.md)。`EQPROP_SKIP_IDLE` が有効なら、何も見つからなかった時点で以降のラウンドを省略する (結果が変わりうる)。
+        if !eqprop_idle && !dbg_skip("eqprop") {
             // 等式行伝播は不動点モードでも従来どおり `prop_passes` パスまで (`EQPROP_FIXPOINT` 参照)。
             let eq_limit = if tunable!("ENOMOTO_T_EQPROP_FIXPOINT", EQPROP_FIXPOINT, usize) != 0 { pass_limit(prop_passes, work_used) } else { propagate::PassLimit::fixed(prop_passes) };
             // 試作 `ENOMOTO_MIP_ORDINV` の `e` ([`ordkey::ordinv`]): 整数最適化の前処理では等式行の伝播を不動点 (作業量の予算まで) 回す。
