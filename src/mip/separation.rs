@@ -3994,6 +3994,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut ext_hist: Vec<f64> = vec![first_obj];
         // 試作 `ENOMOTO_MIP_CUTFLAT` の `g`: `ext_hist` の各値を得た時刻 (cap_clock)
         let mut ext_t: Vec<f64> = vec![cap_clock_sep()];
+        // 試作 `ENOMOTO_MIP_NESTHS` の `p`: カットのループに入るまでの支度 (根の LP など) の手間 (秒)
+        let nest_setup = (crate::ticks::total() - self.ticks0).max(0.0) * 1e-9;
         self.sep.sep_pass = 0;
         self.sep.sep_last_gain = f64::INFINITY;
         // `ENOMOTO_MIP_CUT_FAIL_RESTORE` (試作、既定では使わない): カットを加えた LP が最適に解けなかったとき (1 回の LP の時間の上限など)、
@@ -4888,11 +4890,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 );
             }
             let cap_hold = cap_hold || cp_stop == Some("");
-            // 試作 `ENOMOTO_MIP_NESTHS` の `p`: 打ち切り値のないサブ MIP は、直前のラウンドの上がり ÷ 手間がループの平均を下回ったら止める
+            // 試作 `ENOMOTO_MIP_NESTHS` の `p`: 打ち切り値のないサブ MIP は、直前のラウンドの上がり ÷ 手間が、支度の手間も含めた平均を下回ったら止める
+            // (ループの中だけの平均では、最初のラウンドが大きいのでほぼ必ず 2 回で止まり、irish の根の被約費用が解を失った)
             if self.params.submip && self.params.cutoff.is_infinite() && ext_hist.len() >= 3 && self.nest_on('p') {
                 let k = ext_hist.len();
                 let rate = (ext_hist[k - 1] - ext_hist[k - 2]) / (ext_t[k - 1] - ext_t[k - 2]).max(1e-9);
-                let avg = (ext_hist[k - 1] - ext_hist[0]) / (ext_t[k - 1] - ext_t[0]).max(1e-9);
+                let avg = (ext_hist[k - 1] - ext_hist[0]) / (nest_setup + ext_t[k - 1] - ext_t[0]).max(1e-9);
                 if !(rate >= avg && avg > 0.0) {
                     cutstop = "nesths_rate";
                     break;
