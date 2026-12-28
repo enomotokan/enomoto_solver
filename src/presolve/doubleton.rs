@@ -13,7 +13,7 @@
 use crate::presolve::colsingleton::{self, Substitution};
 use crate::presolve::propagate::{self, GView};
 use crate::sparse::{FaerCsr, CsrRowBuilder, SparseAccum, csr_from_rows, csr_is_canonical, csr_rows_pruned};
-use crate::params::presolve::{IMPLIED_TOL, TOL};
+use crate::params::presolve::TOL;
 
 /// [`eliminate_doubleton_equalities`] の結果。
 pub struct DoubletonResult {
@@ -123,20 +123,25 @@ fn rewrite_row(accum: &mut SparseAccum, row: &[(usize, f64)], rhs: f64, le: bool
     // 代入で小さい係数ができても (1e-9 の係数 × 1e-7 / 1e-6 など)、列の値が 1e5 なら項は 1e-5 になり、右辺を補わずに落とすと
     // 実行可能な問題を実行不能と判定する (fuzz_smallcoef の種 61)。境界が無限の列の小さい係数は落とさない。
     // `ENOMOTO_T_DOUBLETON_TERM_RANGE=0` で従来どおり係数だけで落とす
-    let keep = |j: usize, v: f64| -> bool {
+    // `2` (既定) は、項を落とすと同じ行のほかの列が 項 / |係数| だけ動くので、一番小さい係数 `fine` の列でも TOL を越えて動かないときだけ落とす
+    // ([`crate::sparse::axpy_row_safe`] の `ENOMOTO_T_AXPY_KEEP=2` と同じ。analysis/widecoef_20261224 の 68 節)
+    let range = tunable!("ENOMOTO_T_DOUBLETON_TERM_RANGE", 2usize, usize);
+    let finest = |r: &[(usize, f64)]| if range == 2 && r.iter().any(|e| e.1.abs() <= TOL) { r.iter().map(|e| e.1.abs()).filter(|&v| v > TOL).fold(1.0, f64::min) } else { 1.0 };
+    let keep = |j: usize, v: f64, fine: f64| -> bool {
         if v.abs() > TOL {
             return true;
         }
-        if v == 0.0 || tunable!("ENOMOTO_T_DOUBLETON_TERM_RANGE", 1usize, usize) == 0 {
+        if v == 0.0 || range == 0 {
             return false;
         }
         let m = lb[j].abs().max(ub[j].abs());
-        !(v.abs() * m <= TOL)
+        !(v.abs() * m <= TOL * fine)
     };
     // 高速経路 (一般経路とビット一致): 列が狭義増加で消去変数を含まない行は、
     // TOL 以下の項を落とすだけでそのまま返る。
     if row.windows(2).all(|w| w[0].0 < w[1].0) && row.iter().all(|&(j, _)| by_var[j].is_none()) {
-        return (crate::sparse::collect_with_capacity(row.len(), row.iter().copied().filter(|&(j, v)| keep(j, v))), rhs);
+        let fine = finest(row);
+        return (crate::sparse::collect_with_capacity(row.len(), row.iter().copied().filter(|&(j, v)| keep(j, v, fine))), rhs);
     }
     // 一般経路: 共有の疎アキュムレータに合算し、列の昇順で取り出す。
     accum.reset();
@@ -170,7 +175,9 @@ fn rewrite_row(accum: &mut SparseAccum, row: &[(usize, f64)], rhs: f64, le: bool
             && tunable!("ENOMOTO_T_DOUBLETON_RESIDUE", 1usize, usize) != 0
             && v.abs() <= 8.0 * f64::EPSILON * summed_magnitude(row, subs, by_var, j)
     };
-    let out: Vec<(usize, f64)> = accum.take_sorted(0.0).into_iter().filter(|&(j, v)| keep(j, v) && !residue(j, v)).collect();
+    let all = accum.take_sorted(0.0);
+    let fine = finest(&all);
+    let out: Vec<(usize, f64)> = all.into_iter().filter(|&(j, v)| keep(j, v, fine) && !residue(j, v)).collect();
     if super::rowerr::on() {
         // 使った代入の式を 1 本のピボット行とみなして誤差を付ける。代入で生じた項への代入 (`chained`) も数える: 数えないと、右辺 6.7e10 の行の
         // 丸め 3e-5 が、係数 9.4e-6 の列を消す式を通って 1.6e-4 に広がったことを見落とし、最適解を切った (fuzz_smallcoef 種 4476、
@@ -342,12 +349,11 @@ fn eliminate_doubleton_equalities_full(n: usize, a: &FaerCsr, b: &[f64], gv: GVi
         } else {
             (f64::NEG_INFINITY, f64::INFINITY)
         };
-        let tol = IMPLIED_TOL;
         let pivot = [(sub.var, sub.coeff), (var_keep, coeff_keep)];
         // 残す列も同じパスで消える (下の `rewrite_row` で係数が変わる) か
         let chained = by_var[var_keep].is_some();
         // coeff_keep * x_keep <= rhs - lo
-        if lo.is_finite() && !(r_hi <= sub.rhs - lo + tol * (1.0 + (sub.rhs - lo).abs())) {
+        if lo.is_finite() && !(r_hi <= sub.rhs - lo + colsingleton::implied_slack(sub.rhs, lo)) {
             let e = super::rowerr::bound_row(&pivot, sub.rhs, lo, &[(var_keep, coeff_keep)]);
             let (row1, rhs1) = rewrite_row(&mut accum, &[(var_keep, coeff_keep)], sub.rhs - lo + e, true, &subs, &by_var, lb, ub);
             let e2 = if chained { super::rowerr::chained_bound_row(sub.rhs, lo, &row1) } else { 0.0 };
@@ -356,7 +362,7 @@ fn eliminate_doubleton_equalities_full(n: usize, a: &FaerCsr, b: &[f64], gv: GVi
             extra_h.push(rhs1 + e2);
         }
         // -coeff_keep * x_keep <= hi - rhs
-        if hi.is_finite() && !(r_lo >= sub.rhs - hi - tol * (1.0 + (sub.rhs - hi).abs())) {
+        if hi.is_finite() && !(r_lo >= sub.rhs - hi - colsingleton::implied_slack(sub.rhs, hi)) {
             let e = super::rowerr::bound_row(&pivot, sub.rhs, hi, &[(var_keep, -coeff_keep)]);
             let (row2, rhs2) = rewrite_row(&mut accum, &[(var_keep, -coeff_keep)], hi - sub.rhs + e, true, &subs, &by_var, lb, ub);
             let e2 = if chained { super::rowerr::chained_bound_row(sub.rhs, hi, &row2) } else { 0.0 };
