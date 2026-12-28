@@ -1,8 +1,8 @@
 """HiGHS の解 sol/*.sol を、0 でない列だけの「名前 値」にして sol/*.nz.gz に残す (.sol は大きいので git に入れない)。"""
-import glob, gzip, os
+import glob, gzip, io, os
 for f in sorted(glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sol/*.sol"))):
     n = k = 0
-    with open(f) as g, gzip.open(f[:-4] + ".nz.gz", "wt") as o:
+    with open(f) as g, io.TextIOWrapper(gzip.GzipFile(f[:-4] + ".nz.gz", "wb", mtime=0)) as o:   # 時刻を入れず、中身が同じなら同じファイルにする
         h = None
         for l in g:
             if l.startswith("Rows"): break
