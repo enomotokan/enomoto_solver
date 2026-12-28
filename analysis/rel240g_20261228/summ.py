@@ -41,10 +41,18 @@ for th, q in PHASES:
             E, H = (lambda p: get(p, th, q, "ours", g)), (lambda p: get(p, th, q, "highs", g)); e = {p for p in ps if ok(E(p))}; h = {p for p in ps if ok(H(p))}
             print(f"| {TL_(th)} | {'並べ替え' if q else '元'} | {g:g} | {nm} | {len(ps)} | {ratio(ps, E, H)} | {len(e)} / {len(h)} | {len(e - h)} | {len(h - e)} | {sum(bad_end(E(p)) for p in ps)} / {sum(bad_end(H(p)) for p in ps)} |")
             if g == GAP and nm == "240 問": print(f"<!-- {th}T {q}: E だけ {sorted(e - h)} / H だけ {sorted(h - e)} -->")
+print("\n| スレッド | 並び | ギャップ | 全部 | どちらかが解けた | 両方が解けた | 解けた数 E / H |\n|---|---|---|---|---|---|---|")
+for th, q in PHASES:
+    for g in (GAP, 0.0):
+        ps = [p for p in PJ["all"] if get(p, th, q, "ours", g) and get(p, th, q, "highs", g)]
+        if len(ps) < 2: continue
+        E, H = (lambda p: get(p, th, q, "ours", g)), (lambda p: get(p, th, q, "highs", g)); e = {p for p in ps if ok(E(p))}; h = {p for p in ps if ok(H(p))}
+        print(f"| {TL_(th)} | {'並べ替え' if q else '元'} | {g:g} | " + " | ".join(f"{ratio(sorted(x), E, H)} ({len(x)} 問)" if len(x) > 1 else "-" for x in (ps, e | h, e & h)) + f" | {len(e)} / {len(h)} |")
 print("\n並べ替えでの遅れ (並べ替え / 元、同じソルバー・同じ台)\n| スレッド | ソルバー | 問題 | 比 | 解けた数 元 → 並べ替え | 片方だけ (元 / 並べ替え) | 比の log の標準偏差 |\n|---|---|---|---|---|---|---|")
 for th in (4, 1):
     for w in ("ours", "highs"):
-        ps = [p for p in PJ["all"] if get(p, th, 0, w, GAP) and get(p, th, PERM, w, GAP)]
+        ps = [p for p in PJ["all"] if get(p, th, 0, w, GAP) and get(p, th, PERM, w, GAP)]; mix = [p for p in ps if get(p, th, 0, w, GAP)["cpu"] != get(p, th, PERM, w, GAP)["cpu"]]; ps = [p for p in ps if p not in mix]
+        if mix: print(f"<!-- {th}T {w}: 並びで CPU の型番が違うので外した {len(mix)} 問 {mix} -->")
         if len(ps) < 2: continue
         A, B = (lambda p: get(p, th, 0, w, GAP)), (lambda p: get(p, th, PERM, w, GAP)); v = [math.log((sec(B(p)) + SH) / (sec(A(p)) + SH)) for p in ps]; m = sum(v) / len(v)
         print(f"| {TL_(th)} | {w} | {len(ps)} | {ratio(ps, B, A)} | {sum(ok(A(p)) for p in ps)} → {sum(ok(B(p)) for p in ps)} | {sum(ok(A(p)) and not ok(B(p)) for p in ps)} / {sum(ok(B(p)) and not ok(A(p)) for p in ps)} | {(sum((x - m) ** 2 for x in v) / (len(v) - 1)) ** .5:.3f} |")
