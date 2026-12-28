@@ -159,8 +159,9 @@ pub(crate) fn tclk() -> Option<char> {
 /// 試作 `ENOMOTO_T_MIP_LCGTCLK_LATE` (既定は切): 区切りの始めにどの木のスレッドもまだ手間を書いていなければ、その区切りの中で最初に書いた手間を
 /// 始めの手間にする ([`Tclk::post`])。
 /// これがないと、専用スレッドを起こした後の主の最初の [`Tclk::post`] より先に最初の区切りが始まったとき、始めの手間が全部 0 (= 数えない
-/// スレッド) になって [`Tclk::progress`] が 0 のまま変わらず、その区切りは求解の終わりまで止まらない。学んだ節は木に渡らず溜まり続ける
-/// (waihi 4T で 26 万本・4 GB。analysis/objub_20261226 の README 12.26 節)
+/// スレッド) になって [`Tclk::progress`] が 0 のまま変わらず、その区切りは木の手間では止まらない。LCG 自身の再スタートで終わるが、矛盾が
+/// 出ない問題では再スタートもなく、求解の終わりまで続いて、学んだ節が木に渡らず溜まり続ける (waihi 4T で 26 万本・4 GB。既定の 4T の 36 問では
+/// 20 問で競争が起き、多くは再スタートで終わっていた。analysis/objub_20261226 の README 12.26 節)
 fn tclk_late() -> bool {
     tunable!("ENOMOTO_T_MIP_LCGTCLK_LATE", 0usize, usize) != 0
 }
@@ -237,7 +238,7 @@ impl Tclk {
         self.stop.store(false, Ordering::Relaxed);
         self.target.store(budget.max(f64::MIN_POSITIVE).to_bits(), Ordering::Relaxed);
         if super::hybrid::lcgmem() && self.unstarted() {
-            eprintln!("MIP: LCGMEM thread: a round began before any tree thread posted its clock (ENOMOTO_T_MIP_LCGTCLK_LATE=0: it never stops)");
+            eprintln!("MIP: LCGMEM thread: a round began before any tree thread posted its clock (ENOMOTO_T_MIP_LCGTCLK_LATE=0: the tree clock never stops it)");
         }
     }
 
