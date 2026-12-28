@@ -5,6 +5,7 @@ from collections import defaultdict
 from pathlib import Path
 D = Path(__file__).resolve().parent; T = defaultdict(dict); R = {}; Q = ("x1", "q1", "q2"); TL = 300.0; bad = 0; Z = defaultdict(list)
 opt = {w[1]: float(w[2]) for w in map(str.split, open(D / "../instsets_20261203/raw/miplib2017-v37.solu")) if w and w[0] == "=opt=" and len(w) > 2}
+opt["binkar10_1"] = 6742.200024  # v37 の表は 6741.38002 だが、HiGHS (許容誤差 1e-9)・ENOMOTO・v29 の表がこの値で一致する
 def sense(p):
     """最大化なら -1 (元の MPS の OBJSENSE か、始めの方の MAX の行)"""
     with open(D.parents[1] / ".miplib_cache" / f"{p}.mps", errors="ignore") as h: t = h.read(4000).upper()
