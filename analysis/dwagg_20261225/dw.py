@@ -218,7 +218,7 @@ class DW:
         best, gap, it, raised, status, z, art = -np.inf, 5e-3, 0, 0, "time", np.inf, None
         best, _ = lagr(center, gap)
         if np.isfinite(best):
-            ev(best)
+            self.best_pi = center.copy(); ev(best)
         lagr(np.zeros(nL), gap)
         w = 0.8; miss = 0
         while time.time() - t0 < tl:
