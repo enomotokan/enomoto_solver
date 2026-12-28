@@ -6462,7 +6462,7 @@ pub(crate) static LAGDD: [std::sync::atomic::AtomicU64; 2] = [const { std::sync:
 
 /// 倍々精度の数 `0 + 1`。足し算・積の 1 回ごとの誤差は `8 ε² × (両辺の大きさの和)` 以下
 #[derive(Clone, Copy, Default)]
-struct Dd(f64, f64);
+pub(super) struct Dd(pub(super) f64, pub(super) f64);
 
 impl Dd {
     fn add(self, h: f64, l: f64) -> Dd {
@@ -6474,7 +6474,7 @@ impl Dd {
     }
 
     /// `self + a b`
-    fn add_prod(self, a: f64, b: f64) -> Dd {
+    pub(super) fn add_prod(self, a: f64, b: f64) -> Dd {
         let p = a * b;
         self.add(p, a.mul_add(b, -p))
     }
