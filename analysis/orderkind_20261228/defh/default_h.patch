@@ -1,5 +1,5 @@
 diff --git a/src/mip/mod.rs b/src/mip/mod.rs
-index 6a418f823..94e13c0ea 100644
+index aa066f463..228e3a201 100644
 --- a/src/mip/mod.rs
 +++ b/src/mip/mod.rs
 @@ -1453,7 +1453,8 @@ fn solve_mip_inner(
@@ -12,7 +12,7 @@ index 6a418f823..94e13c0ea 100644
      let pr = canon.as_ref().map_or(&p, |(q, _)| q);
      // 診断用の開始解 (`ENOMOTO_MIP_START_FILE`) も並べ直す
      if let Some((_, cp)) = &canon {
-@@ -3282,6 +3283,325 @@ fn reorder_problem(p: &MipProblem, cp: &[usize], rp: &[usize]) -> MipProblem {
+@@ -3289,6 +3290,325 @@ fn reorder_problem(p: &MipProblem, cp: &[usize], rp: &[usize]) -> MipProblem {
      q
  }
  
