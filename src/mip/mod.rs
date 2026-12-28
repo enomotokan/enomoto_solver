@@ -6366,7 +6366,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             let _oc = if params.submip { origchk::Guard::none() } else { origchk::push_level(params.chain_id, p, Some((&ps.0, &ps.1)), if compsplit::in_child() && !origchk::child_on() { Some("component") } else { (!hnf_subst_map.is_empty()).then_some("hnf") }) };
             install_resume_hook(p, params, Some(ps.clone()));
             let _mem3 = Mem3Level::push(p, &params, Some(ps.clone()));
-            // 試作 `ENOMOTO_MIP_FINALDROP` ([`finaldrop`]): 固定された列を取り除いた問題 (解く直前の 1 か所)
+            // `ENOMOTO_MIP_FINALDROP` ([`finaldrop`]): 固定された列を取り除いた問題 (解く直前の 1 か所)
             // 再スタートの前に落としていれば、落とす前の番号の表を引き継ぐ (前処理は列の番号を保つ)
             if prob.col_tags.is_none() && prob.n == p.n {
                 prob.col_tags = p.col_tags.clone();
