@@ -17,8 +17,13 @@
 | def_t1 | csched007__p1 | 1 | 0.3 | 27 | なし | - | 309 | 102882 |
 | def_t1 | csched007__p2 | 1 | 0.4 | 41 | なし | - | 309 | 81400 |
 | def_t1 | csched008 | 1 | 0.2 | 11 | 71・189・MIP: new incumbent 1.8900000000e2 at node 11252 (69.23s) [zero objective] | 173 | 173 | 48234 |
+| def_t1 | csched008__p1 | 1 | 0.2 | 12 | 36・187・MIP: new incumbent 1.8700000000e2 at node 3401 (34.00s) [zero objective] | 175 | 171 | 36301 |
+| def_t1 | csched008__p2 | 1 | 0.2 | 14 | 89・188・MIP: new incumbent 1.8800000000e2 at node 8720 (86.09s) [zero objective] | 174 | 171 | 49610 |
 | def_t1 | rd-rplusc-21 | 1 | 0.1 | 34 | 79・183105.8・MIP: new incumbent 1.8310580010e5 at node 1486 (56.59s) [zero objective] | 172955.04 | 100 | 55944 |
+| def_t1 | rd-rplusc-21__p1 | 1 | 0.3 | 43 | なし | - | 100 | 5336 |
+| def_t1 | rd-rplusc-21__p2 | 1 | 0.2 | 36 | 224・166988.71・MIP: new incumbent 1.6698871132e5 at node 1500 (206.86s) [zero objective] | 165896.89 | 100 | 12902 |
 | def_t1 | dws008-01 | 1 | 0.0 | 32 | 83・67587.248・MIP: new incumbent 6.7587247889e4 at node 708 (77.93s) [zero objective] | 44025.278 | 14828.986 | 30203 |
+| def_t1 | dws008-01__p1 | 1 | 0.0 | 40 | 227・86687.617・MIP: new incumbent 8.6687616662e4 at node 10012 (221.29s) [zero objective] | 42423.588 | 13742.262 | 31414 |
 | def_t1 | app1-2 | 1 | 1.1 | 129 | なし | - | -197 | 1819 |
 | def_t1 | ns1952667 | 1 | 0.2 | 46 | なし | - | 0 | 8269 |
 | def_t1 | neos859080 | 1 | 0.0 | 7 | なし | - | inf | 4563 |
@@ -64,8 +69,14 @@
 | li_t1 | csched007__p1 | 1 | 0.3 | 22 | 397・499・MIP: new incumbent 4.9900000000e2 at node 120230 (394.34s) [tree] | 359 | 311 | 151891 |
 | li_t1 | csched007__p2 | 1 | 0.3 | 27 | 217・490・MIP: new incumbent 4.9000000000e2 at node 60740 (214.54s) [tree] | 424 | 309 | 137477 |
 | li_t1 | csched008 | 1 | 0.2 | 9 | 58・184・MIP: new incumbent 1.8400000000e2 at node 10235 (56.16s) [tree] | 173 | 172 | 48098 |
+| li_t1 | csched008__p1 | 1 | 0.2 | 12 | 39・187・MIP: new incumbent 1.8700000000e2 at node 6159 (36.45s) [zero objective] | 174 | 172 | 53109 |
+| li_t1 | csched008__p2 | 1 | 0.2 | 11 | 81・188・MIP: new incumbent 1.8800000000e2 at node 12186 (78.49s) [zero objective] | 173 | 171 | 52681 |
 | li_t1 | rd-rplusc-21 | 1 | 0.1 | 31 | 82・183105.8・MIP: new incumbent 1.8310580010e5 at node 1605 (60.85s) [zero objective] | 168396.71 | 100 | 39021 |
+| li_t1 | rd-rplusc-21__p1 | 1 | 0.2 | 43 | 577・180611.25・MIP: new incumbent 1.8061125251e5 at node 5157 (549.46s) [tree] | 176527.79 | 100 | 5208 |
+| li_t1 | rd-rplusc-21__p2 | 1 | 0.2 | 35 | 197・166988.71・MIP: new incumbent 1.6698871132e5 at node 1809 (177.95s) [zero objective] | 165896.89 | 100 | 10973 |
 | li_t1 | dws008-01 | 1 | 0.0 | 30 | 72・48169.15・MIP: new incumbent 4.8169150237e4 at node 3682 (67.90s) [tree] | 42006.855 | 14420.236 | 37583 |
+| li_t1 | dws008-01__p1 | 1 | 0.0 | 43 | 71・45766.627・MIP: new incumbent 4.5766626675e4 at node 1727 (63.61s) [tree] | 39836.686 | 12975.82 | 21891 |
+| li_t1 | dws008-01__p2 | 1 | 0.0 | 48 | 127・82915.766・MIP: new incumbent 8.2915766137e4 at node 5197 (120.96s) [zero objective] | 43427.186 | 14825.586 | 32947 |
 | li_t1 | app1-2 | 1 | 0.8 | 113 | なし | - | -197 | 2175 |
 | li_t1 | ns1952667 | 1 | 0.1 | 46 | なし | - | 0 | 13509 |
 | li_t1 | neos859080 | 1 | 0.0 | 7 | なし | - | inf | 4891 |

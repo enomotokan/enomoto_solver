@@ -1,0 +1,28 @@
+diff --git a/src/mip/dwbound.rs b/src/mip/dwbound.rs
+index 6722892bcc..ceaecc3b83 100644
+--- a/src/mip/dwbound.rs
++++ b/src/mip/dwbound.rs
+@@ -536,6 +536,10 @@ impl Dw {
+         let tk0 = crate::ticks::total();
+         let r = rows_of(p);
+         crate::ticks::add(crate::ticks::HEUR, p.nnz as u64);
++        if let Ok(f) = std::env::var("DWDUMP") {
++            super::recutdiag::write_mps(p, &p.col_lo, &p.col_up, &[], &f);
++            eprintln!("DWDUMP done");
++        }
+         let (keep, sp) = detect(p, &r, cap)?;
+         let nl = sp.link.len();
+         let mut link: Vec<Vec<(usize, f64)>> = vec![Vec::new(); p.n];
+diff --git a/src/mip/recutdiag.rs b/src/mip/recutdiag.rs
+index e23d42eb20..dea9fdb9da 100644
+--- a/src/mip/recutdiag.rs
++++ b/src/mip/recutdiag.rs
+@@ -31,7 +31,7 @@ fn times() -> Vec<f64> {
+ }
+ 
+ /// `p` を境界 `lo`・`up` で、行 `extra` (係数, 下, 上) を足して自由 MPS 形式で書く ([`super::dump_mps`] と同じ形、列は `C{j}`)
+-fn write_mps(p: &MipProblem, lo: &[f64], up: &[f64], extra: &[(&[(usize, f64)], f64, f64)], f: &str) {
++pub(super) fn write_mps(p: &MipProblem, lo: &[f64], up: &[f64], extra: &[(&[(usize, f64)], f64, f64)], f: &str) {
+     use std::fmt::Write as _;
+     let mut ecols: Vec<Vec<(usize, f64)>> = vec![Vec::new(); p.n];
+     for (k, (c, _, _)) in extra.iter().enumerate() {
