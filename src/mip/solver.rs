@@ -51527,16 +51527,41 @@ impl<'a, L: MipLp> Solver<'a, L> {
             Some((z, x)) => (Some(x.clone()), Some(*z)),
             None => (None, None),
         };
+        // 届いていない解があるかの比べ (`ENOMOTO_MIP_RAWCHK`、既定): 共有の最良値の解の c^T x と、返す解の c^T x (研磨の前と後の小さい方) を
+        // 今の許容のまま比べる。見積りの入った値どうしで比べると、同じ解でもスレッドで見積りが違って食い違いに見える
+        // (ran14x18-disj-8 の 4T で、同じ 3712 の解の 3712.00000004 と 3712.0000123 を比べて NotSolved を返した。analysis/closedgap_20261222)
+        let raw_ret = x.as_ref().map_or(f64::INFINITY, |x| self.p.objective(x)).min(raw_pre);
+        let sb_raw = self.shared.as_ref().map_or(f64::INFINITY, |s| s.best_raw());
+        // `ENOMOTO_T_MIP_SHARED_W0` (既定 1、0 で前の形): 終わりの守り ([`shared_missed`]) の許容に、研磨の LP の許容の漏れの上界 W を使わない
+        // (広い係数の行では W が 2.9e6 にもなり、守りにならない。`ENOMOTO_T_MIP_RPH_KEEP` と同じ考え。analysis/midfuzz_20261225/wide_9000000_JJTM.md)
+        let tol_w = if tunable!("ENOMOTO_T_MIP_SHARED_W0", 1usize, usize) != 0 { 0.0 } else { rph_f_raise.map_or(0.0, |(_, _, (_, w))| w) };
+        let missed = |sb: f64, z: f64| shared_missed(rawchk_on(), (sb, sb_raw), (z, raw_ret), warm_raise, tol_w);
         // 時間・ノードの上限で終わるが、下界 (待ち行列・従・根の LP) が打ち切り値に届いている: 探索し残したものはない
         // (木の時間切れの判定は根のノードを刈るより前にあり、根で下界が打ち切り値に届いたまま時間切れになると、暫定解 = 下界の
         // 時間切れを返していた。physiciansched6-2)。暫定解があれば最適、なければ打ち切り値より良い解はない (実行不能)。
         // 木の写しから解く求解・取りこぼしたノードがあるときは使わない。`ENOMOTO_MIP_NO_LIMIT_GAP_EXIT` で使わない
+        // 共有の最良値の解が主に届いているかは、下の終わりの守りと同じ許容 (`missed`) で比べる。許容なしの `<` で比べていて、最後の桁の丸めや漏れの見積りの
+        // 差だけで「まだ良い解がある」と見なし、暫定解 = 下界の時間切れを返していた (小さい MIP のノード上限の振りで確かめた。triptim1・dano3_5 の 4T も同じと見ている。analysis/par4_20261228 の 5 節)
+        // 診断 `ENOMOTO_MIP_DEBUG_LIMGAP`: 上限で終わったとき、下の判定の条件を 1 つずつ出す
+        if env_str!("ENOMOTO_MIP_DEBUG_LIMGAP").is_some() && !self.params.submip && self.snap.is_none() && matches!(status, MipStatus::TimeLimit | MipStatus::NodeLimit) {
+            let z = self.incumbent.as_ref().map(|(z, _)| *z);
+            let sb = self.shared.as_ref().map(|s| s.best());
+            eprintln!(
+                "MIP: LIMGAP: {status:?} z {z:?} (c^T x {raw_ret:?}) shared {sb:?} (c^T x {sb_raw:?}) raw_bound {raw_bound:?} best_bound {best_bound:?} prune_limit {:?}; unresolved {} strict< {} missed {} reached {} step_complete {}",
+                self.prune_limit(),
+                self.unresolved,
+                sb.zip(z).is_some_and(|(s, z)| s < z),
+                sb.zip(z).is_some_and(|(s, z)| missed(s, z)),
+                raw_bound >= self.prune_limit(),
+                self.step_complete(raw_bound)
+            );
+        }
         let (status, best_bound) = if matches!(status, MipStatus::TimeLimit | MipStatus::NodeLimit)
             && self.snap.is_none()
             && !self.unresolved
             && raw_bound.is_finite()
             && env_str!("ENOMOTO_MIP_NO_LIMIT_GAP_EXIT").is_none()
-            && self.incumbent.as_ref().map_or(self.prune_limit().is_finite(), |(z, _)| self.shared.as_ref().is_none_or(|s| !(s.best() < *z)))
+            && self.incumbent.as_ref().map_or(self.prune_limit().is_finite(), |(z, _)| self.shared.as_ref().is_none_or(|s| !missed(s.best(), *z)))
             && (raw_bound >= self.prune_limit() || self.step_complete(raw_bound))
         {
             if self.params.verbose {
@@ -51560,15 +51585,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 下界はその値にする。`ENOMOTO_MIP_NO_FINAL_SHARED_CHECK` で使わない (診断用)。`ENOMOTO_MIP_POLISH_WARM` の最後の研磨が
         // 目的値を上げたときは、その幅 (`warm_raise`) を引いて比べる (上の研磨の前の値で共有しているため。qiu の 4 スレッドで
         // 研磨が 3e-6 上げ、最適を NotSolved と報告した: analysis/polishp_20261125)
-        // 届いていない解があるかの比べ (`ENOMOTO_MIP_RAWCHK`、既定): 共有の最良値の解の c^T x と、返す解の c^T x (研磨の前と後の小さい方) を
-        // 今の許容のまま比べる。見積りの入った値どうしで比べると、同じ解でもスレッドで見積りが違って食い違いに見える
-        // (ran14x18-disj-8 の 4T で、同じ 3712 の解の 3712.00000004 と 3712.0000123 を比べて NotSolved を返した。analysis/closedgap_20261222)
-        let raw_ret = x.as_ref().map_or(f64::INFINITY, |x| self.p.objective(x)).min(raw_pre);
-        let sb_raw = self.shared.as_ref().map_or(f64::INFINITY, |s| s.best_raw());
-        // `ENOMOTO_T_MIP_SHARED_W0` (既定 1、0 で前の形): 終わりの守り ([`shared_missed`]) の許容に、研磨の LP の許容の漏れの上界 W を使わない
-        // (広い係数の行では W が 2.9e6 にもなり、守りにならない。`ENOMOTO_T_MIP_RPH_KEEP` と同じ考え。analysis/midfuzz_20261225/wide_9000000_JJTM.md)
-        let tol_w = if tunable!("ENOMOTO_T_MIP_SHARED_W0", 1usize, usize) != 0 { 0.0 } else { rph_f_raise.map_or(0.0, |(_, _, (_, w))| w) };
-        let missed = |sb: f64, z: f64| shared_missed(rawchk_on(), (sb, sb_raw), (z, raw_ret), warm_raise, tol_w);
         let (status, best_bound) = match (status, objective, self.shared.as_ref().map(|s| s.best())) {
             // `POLISH_FINAL` (`e` の形): 従は暫定解を研磨せずに共有の最良値に置くので、最良値は許容の中の違反の分だけ低く見えうる (W_mip の水準。
             // 最適の定義と同じ)。その分は食い違いと見ない (qiu の 4 スレッドで、従の未研磨の値が研磨して返す値より 1e-7 低く、最適を NotSolved と
