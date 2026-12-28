@@ -14,7 +14,8 @@
 //!   これは実行可能な解を減らす双対の縮小で、最適値は変わらない。
 //! - 同値は 1 対ずつ確定させる: 1 対を見つけたら行を足し、ロックの数を足した行で数え直してから次の列を調べる
 //!   (古い情報から 2 対を同時に当てない。双対の縮小どうしを重ねて最適な解を全部消さないため)。
-//! - 前処理の最後 (構造の作成・対称性の探索の前) に 1 回だけ。サブ MIP・再スタートの後の求解では使わない。
+//! - 前処理の中、最初の PRELCG の回の後 (`src/mip/mod.rs` の `presolve_mip_depth`)。足したら前処理をかけ直し、2 列の等式の置き換えで
+//!   同値の列を消す。かけ直しの中では回さない。サブ MIP では使わない。再スタートの後の前処理でも回る (その時点の問題で正しい対だけを足す)。
 //! - 手間の上限: 行の要素を見た回数の合計が `ENOMOTO_T_MIP_DFPROBE_WORK` (既定 500) × (非零の数 + 列) を越えたら止める。
 //! - 診断 `ENOMOTO_MIP_DFPROBE_CHECK=最適値`: 同値を 1 対足すたびに、足す前の問題と足した後の問題を小さな全列挙で解き比べる
 //!   ([`check_small`]、0-1 列が 20 本以下で連続列のない問題だけ)。食い違えば `MIP: DFPROBE CHECK: MISMATCH` を出す。
@@ -24,6 +25,30 @@ use super::problem::MipProblem;
 /// 札が入っているか
 pub(crate) fn on() -> bool {
     env_str!("ENOMOTO_MIP_DFPROBE").is_some_and(|v| v != "0" && v != "off")
+}
+
+thread_local! {
+    /// 同値の行を足した後の前処理のかけ直しの中か (かけ直しの中では回さない)
+    static IN_REDO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// 前処理のかけ直しの中か
+pub(crate) fn in_redo() -> bool {
+    IN_REDO.with(|c| c.get())
+}
+
+/// かけ直しの間だけ印を立てる
+pub(crate) struct RedoGuard;
+impl RedoGuard {
+    pub(crate) fn new() -> Self {
+        IN_REDO.with(|c| c.set(true));
+        RedoGuard
+    }
+}
+impl Drop for RedoGuard {
+    fn drop(&mut self) {
+        IN_REDO.with(|c| c.set(false));
+    }
 }
 
 const TOL: f64 = 1e-9;
@@ -72,16 +97,29 @@ fn redundant(p: &MipProblem, i: usize, d: &Dom) -> (bool, bool) {
 }
 
 /// 行の幅で伝播する。実行不能なら false。`work` に見た要素の数を足す
-fn propagate(p: &MipProblem, d: &mut Dom, queue: &mut Vec<usize>, inq: &mut [bool], work: &mut u64) -> bool {
+/// `span[i]`: 行 i の列ごとの |係数| × (上限 − 下限) の最大 (最初の箱で数える。箱は縮むだけなので上からの見積り)。
+/// 行の余裕 (上限 − 下側の和、下側の和の上 − 下限) がこれ以上なら、その側ではどの列の境界も締まらない
+fn spans(p: &MipProblem) -> Vec<f64> {
+    (0..p.m).map(|i| p.rows[i].iter().map(|&(j, a)| a.abs() * (p.col_up[j] - p.col_lo[j])).fold(0.0f64, f64::max)).collect()
+}
+
+fn propagate(p: &MipProblem, d: &mut Dom, span: &[f64], queue: &mut Vec<usize>, inq: &mut [bool], work: &mut u64) -> bool {
     while let Some(i) = queue.pop() {
         inq[i] = false;
         let row = &p.rows[i];
-        *work += 2 * row.len() as u64;
+        *work += row.len() as u64;
         let (mn, mni, mx, mxi) = act(row, d);
         let (l, u) = (p.row_lo[i], p.row_up[i]);
         if (mni == 0 && mn > u + 1e-6 * (1.0 + u.abs())) || (mxi == 0 && mx < l - 1e-6 * (1.0 + l.abs())) {
             return false;
         }
+        // どちらの側でも締まる見込みがなければ要素を見ない
+        let up_slack = if u.is_finite() && mni == 0 { u - mn } else if u.is_finite() && mni == 1 { 0.0 } else { f64::INFINITY };
+        let lo_slack = if l.is_finite() && mxi == 0 { mx - l } else if l.is_finite() && mxi == 1 { 0.0 } else { f64::INFINITY };
+        if up_slack >= span[i] && lo_slack >= span[i] {
+            continue;
+        }
+        *work += row.len() as u64;
         for &(j, a) in row {
             let (lj, uj) = (d.lo[j], d.up[j]);
             let (lo_c, hi_c) = if a > 0.0 { (a * lj, a * uj) } else { (a * uj, a * lj) };
@@ -149,7 +187,7 @@ struct Scratch {
 
 /// x を v に置いた部分問題で、伝播と双対の固定を繰り返す。実行不能なら None、
 /// 実行可能なら (決まった 0-1 列の値, 双対の固定で動かした列) を返す
-fn probe(p: &MipProblem, d: &mut Dom, sc: &mut Scratch, red0: &[(bool, bool)], lk0: &[(u32, u32)], x: usize, v: f64, work: &mut u64) -> Option<(Vec<(usize, f64)>, Vec<usize>)> {
+fn probe(p: &MipProblem, d: &mut Dom, sc: &mut Scratch, span: &[f64], red0: &[(bool, bool)], lk0: &[(u32, u32)], x: usize, v: f64, work: &mut u64) -> Option<(Vec<(usize, f64)>, Vec<usize>)> {
     let mark = d.trail.len();
     *work += 1 + p.cols[x].len() as u64;
     sc.red.clear();
@@ -167,7 +205,7 @@ fn probe(p: &MipProblem, d: &mut Dom, sc: &mut Scratch, red0: &[(bool, bool)], l
     let mut ok = true;
     let mut seen_upto = mark;
     for _ in 0..50 {
-        if !propagate(p, d, &mut queue, &mut sc.inq, work) {
+        if !propagate(p, d, span, &mut queue, &mut sc.inq, work) {
             for i in queue.drain(..) {
                 sc.inq[i] = false;
             }
@@ -279,6 +317,7 @@ pub(crate) fn run(p: &mut MipProblem, verbose: bool) -> usize {
     let mut imp: HashMap<(usize, u8), (HashMap<usize, f64>, Vec<usize>)> = HashMap::default();
     // 列 -> その列の値を決めた probing の (列, 値) (捨てた含意を指すこともある。引くときに imp で確かめる)
     let mut rev: HashMap<usize, Vec<(usize, u8)>> = HashMap::default();
+    let mut span = spans(p);
     let mut sc = Scratch { inq: vec![false; p.m], red: HashMap::default(), lk: HashMap::default() };
     'outer: while passes < max_pass {
         passes += 1;
@@ -293,8 +332,8 @@ pub(crate) fn run(p: &mut MipProblem, verbose: bool) -> usize {
             }
             if !(imp.contains_key(&(x, 0)) && imp.contains_key(&(x, 1))) {
                 probed += 1;
-                let r0 = probe(p, &mut d, &mut sc, &red, &lk, x, 0.0, &mut work);
-                let r1 = probe(p, &mut d, &mut sc, &red, &lk, x, 1.0, &mut work);
+                let r0 = probe(p, &mut d, &mut sc, &span, &red, &lk, x, 0.0, &mut work);
+                let r1 = probe(p, &mut d, &mut sc, &span, &red, &lk, x, 1.0, &mut work);
                 let (Some(a0), Some(a1)) = (r0, r1) else { continue };
                 for (v, (a, mv)) in [(0u8, a0), (1u8, a1)] {
                     for &(y, _) in &a {
@@ -336,6 +375,7 @@ pub(crate) fn run(p: &mut MipProblem, verbose: bool) -> usize {
             p.row_up.push(rhs);
             p.m += 1;
             sc.inq.push(false);
+            span.push(2.0);
             added += 1;
             any = true;
             // 残す側は番号の小さい方、もう一方は以後調べない
