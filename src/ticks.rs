@@ -305,6 +305,12 @@ pub fn weights() -> &'static [f64; NK] {
     })
 }
 
+/// 伝播の数 (`PROP`) 1 つが LCG の探索役の間に数えられる手間 (既存の重み + 上乗せの数 6)
+/// ([`crate::mip::lcg::lcgtkx`] のとき)
+pub fn lcg_prop_weight() -> f64 {
+    weights()[PROP] + lx_weights()[6]
+}
+
 /// 部分 `k` の手間を `n` 足す。
 /// 足すのは部分ごとの数だけ (重み付きの合計は読むときに計算する。数えの負荷を小さくするため)。
 #[inline]

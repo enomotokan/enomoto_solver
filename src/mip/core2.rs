@@ -33,6 +33,7 @@ fn mag_of(v: &[f64]) -> f64 {
 }
 
 /// 値の文字: `1` = 使う (複数スレッドは専用のスレッド、1 スレッドは手間の時計で木と分け合う)、`s` = 前処理の後にこの役だけを回す (診断)
+/// `v` = 詳しい表示、`e` = 番を終わりまでの割合の進みで配る ([`Turn`])、`c` = 1 スレッドで木の学んだ節を渡す、`t` = 最初の番を待たない (試験用)
 fn val() -> &'static str {
     env_str!("ENOMOTO_MIP_CORE2").filter(|v| !matches!(*v, "" | "0" | "off")).unwrap_or("")
 }
@@ -60,8 +61,9 @@ pub(crate) struct Obj {
 pub(crate) fn expand(p: &MipProblem, lo: &[f64], up: &[f64]) -> Obj {
     let mut o = Obj { c: p.cost.clone(), base: p.offset, exact: true, n_exp: 0, mag: mag_of(&[p.offset]) };
     let mut tried = vec![false; p.n];
-    // 行も 1 回しか使わない (輪を作らず、手間が非零の数に比例する)
+    // 同じ行を別の列でまた使うのは、その手間の合計が全体の非零の数までのとき (手間が非零の数に比例する)
     let mut used = vec![false; p.m];
+    let mut again = 0usize;
     let mut queue: Vec<usize> = (0..p.n).filter(|&j| o.c[j] != 0.0).collect();
     // 整数列の (固定されていない) 項の数。差分で持つ (毎回数え直すと列の数の二乗になり、連続列 55 万本の neos-848589 で終わらなかった)
     let isint = |j: usize| p.is_int[j] && lo[j] < up[j];
@@ -99,7 +101,10 @@ pub(crate) fn expand(p: &MipProblem, lo: &[f64], up: &[f64]) -> Obj {
                 side = Some((i, b, eq));
             }
         }
-        let Some((i, b, eq)) = side.filter(|s| (s.2 || n_side == 1) && !used[s.0]) else { continue };
+        let Some((i, b, eq)) = side.filter(|s| (s.2 || n_side == 1) && (!used[s.0] || again + p.rows[s.0].len() <= p.nnz)) else { continue };
+        if used[i] {
+            again += p.rows[i].len();
+        }
         used[i] = true;
         let az = p.rows[i].iter().find(|e| e.0 == z).map_or(0.0, |e| e.1);
         let r = cz / az;
@@ -1065,12 +1070,22 @@ impl Alloc {
     }
 }
 
-/// 文字 `e`: 1 スレッドの番の決め ([`super::dwbound::DwRate`] と同じ物差し)。根までの手間だけ木が進んでから始め、番の貯えは「木の手間 × w」
+/// 役の番の間だけの手間の時計 (文字 `e` の 1 スレッドの配分)。[`crate::ticks::total`] の伝播の分は、余裕が足りて走査を省いた行の長さも数えるので
+/// (`Domain::propagate_stop`)、目的の行や長い列の多い問題で実時間より大きく膨らむ (splice1k1 で 49〜60 倍。ほかは 0.9〜3 倍)。伝播の分を
+/// 「更新の長さ × 2 + 更新の回数 × 100」に置き換える (役だけの 11 問・1 スレッド・25 秒の「手間 ÷ 壁時計」の対数の絶対値の和を最小にする格子の値。
+/// 置き換えた後は 0.70〜1.79。analysis/core2_20261228)。差だけを使う
+pub(crate) fn clock() -> f64 {
+    let [act, chg, ..] = super::domain::work_counters();
+    let w = if super::lcg::lcgtkx() { crate::ticks::lcg_prop_weight() } else { crate::ticks::weights()[crate::ticks::PROP] };
+    crate::ticks::total() - w * crate::ticks::raw_one(crate::ticks::PROP) as f64 + 2.0 * act as f64 + 100.0 * chg as f64
+}
+
+/// 文字 `e`: 1 スレッドの番の決め ([`super::solver::dwbound::DwRate`] と同じ物差し)。根までの手間だけ木が進んでから始め、番の貯えは「木の手間 × w」
 /// (w ≤ 1 なので木に半分以上が残る)。w は、木の終わりまでの割合の進み (閉じた重み + 下界の伸び ÷ 始めの隙間) と、この役の終わりまでの割合の進み
 /// (自分の下界の伸び ÷ 自分の始めの隙間) を手間あたりで比べて決める。この役の下界は木よりずっと下から始まりうるので、全体の下界の伸びではなく
 /// 自分の下界で測る (全体で測ると、追い付くまでの進みが見えない)
 pub(crate) struct Turn {
-    rate: super::dwbound::DwRate,
+    rate: super::solver::dwbound::DwRate,
     w: f64,
     credit: f64,
     /// 前の番の終わりの時計と木の下界
@@ -1080,24 +1095,32 @@ pub(crate) struct Turn {
     own0: f64,
     /// 前の番の核 1 個に使った手間の一番大きいもの (貯えがこれに満たなければ番を始めない)
     need: f64,
+    /// 最初の番を始めるまでに木が使う手間 (作った時点までの、根の手間)
+    first: f64,
     pub turns: u64,
 }
 
 impl Turn {
-    pub(crate) fn new(now: f64, tree: f64, own: f64) -> Turn {
-        Turn { rate: Default::default(), w: 1.0, credit: 0.0, tree0: (now, tree), lb0: tree, own0: own, need: 0.0, turns: 0 }
+    pub(crate) fn new(now: f64, tree: f64, own: f64, first: f64) -> Turn {
+        Turn { rate: Default::default(), w: 1.0, credit: 0.0, tree0: (now, tree), lb0: tree, own0: own, need: 0.0, first, turns: 0 }
     }
 
-    /// 番の手間 (始めないなら `None`)。`root` は根までの手間
-    pub(crate) fn due(&self, now: f64, root: f64) -> Option<f64> {
+    /// 番の手間 (始めないなら `None`)
+    pub(crate) fn due(&self, now: f64) -> Option<f64> {
         let c = self.credit + self.w * (now - self.tree0.0);
-        (c > 0.0 && c >= self.need && (self.turns > 0 || c >= root)).then_some(c)
+        (c > 0.0 && c >= self.need && (self.turns > 0 || c >= self.first)).then_some(c)
     }
 
-    /// 番の後: `t0`・`t1` は番の始めと終わりの時計、`tree` は番の前の木の下界、`own` は番の前と後のこの役の下界、`open` は木の残りの重み、
+    /// 複数スレッド: 役の見込みが木を越えていて続けた分は、番の借りにしない (越えなくなった後も、番は木の側の時間 × w で回る)
+    pub(crate) fn forgive(&mut self) {
+        self.credit = self.credit.max(0.0);
+    }
+
+    /// 番の後: `t` は番の始めと終わりの時計、`used` は番の手間 (1 スレッドは [`clock`])、`tree` は番の前の木の下界、`own` は番の前と後のこの役の下界、`open` は木の残りの重み、
     /// `lim` は打ち切り値、`need` は番の中の 1 回の手間の最大
-    pub(crate) fn settle(&mut self, t: (f64, f64), tree: f64, own: (f64, f64), open: f64, lim: f64, need: f64) {
-        let (tw, used) = (t.0 - self.tree0.0, t.1 - t.0);
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn settle(&mut self, t: (f64, f64), used: f64, tree: f64, own: (f64, f64), open: f64, lim: f64, need: f64) {
+        let tw = t.0 - self.tree0.0;
         self.credit += self.w * tw - used;
         let gap = lim - self.lb0;
         let gain = |a: f64, b: f64| if b > a && a.is_finite() { b - a } else { 0.0 };
@@ -1123,12 +1146,16 @@ use std::sync::{Arc, Mutex};
 /// 専用のスレッドと主の間の受け渡し箱 (値は定数項を除いた目的の空間の打ち切り値と、定数項込みの下界)
 pub(crate) struct Share {
     stop: AtomicBool,
+    /// 下界が打ち切り値に届いて終わった (主の待ちをやめさせる)
+    pub closed: Arc<AtomicBool>,
     halt: Arc<AtomicBool>,
     limit: AtomicU64,
     /// 示した下界 (定数項込み)
     lb: AtomicU64,
     /// 主が書く全体の下界 (定数項込み)
     tree_lb: AtomicU64,
+    /// 主が書く木の残りの重み (文字 `e`)
+    open: AtomicU64,
     sol: Mutex<Option<(f64, Vec<f64>)>>,
     phase: Mutex<Option<Vec<f64>>>,
     /// LCG の専用スレッドの受け渡し箱 (打ち切り値を木と同じ速さで読み、木の段では枠を借りる)
@@ -1139,7 +1166,8 @@ impl Share {
     pub(crate) fn lb(&self) -> f64 {
         f64::from_bits(self.lb.load(Ordering::Acquire))
     }
-    pub(crate) fn post(&self, limit: f64, tree_lb: f64) {
+    pub(crate) fn post(&self, limit: f64, tree_lb: f64, open: f64) {
+        self.open.store(open.to_bits(), Ordering::Relaxed);
         self.limit.store(limit.to_bits(), Ordering::Relaxed);
         self.tree_lb.store(tree_lb.to_bits(), Ordering::Relaxed);
     }
@@ -1233,10 +1261,12 @@ pub(crate) fn spawn(p: Arc<MipProblem>, dom: Domain, phase: Vec<f64>, max_len: u
     };
     let sh = Arc::new(Share {
         stop: AtomicBool::new(false),
+        closed: Default::default(),
         halt: Default::default(),
         limit: AtomicU64::new(limit.to_bits()),
         lb: AtomicU64::new(f64::NEG_INFINITY.to_bits()),
         tree_lb: AtomicU64::new(f64::NEG_INFINITY.to_bits()),
+        open: AtomicU64::new(1.0f64.to_bits()),
         sol: Mutex::new(None),
         phase: Mutex::new(None),
         lcg: Mutex::new(None),
@@ -1248,6 +1278,8 @@ pub(crate) fn spawn(p: Arc<MipProblem>, dom: Domain, phase: Vec<f64>, max_len: u
             crate::cancel::with_deadline(deadline, move || {
                 crate::cancel::install_halt(sh2.halt.clone());
                 run(&p, dom, phase, max_len, &sh2, deadline, start, verbose);
+                // 役の写しと学んだ節を OS に返す (返さないと主の見張り MEMCAP の勘定に残る)
+                crate::memguard::trim();
                 if let Some(l) = sh2.lcg.lock().unwrap().as_ref() {
                     l.core_busy.store(false, Ordering::Release);
                 }
@@ -1276,12 +1308,47 @@ fn run(p: &MipProblem, dom: Domain, phase: Vec<f64>, max_len: usize, sh: &Share,
     // 1 回の手間の上限: これまでに使った手間 (最初は 1 区切り)
     let mut spent = 0.0f64;
     let mut logged = 0.0f64;
+    // 文字 `e`: 見込みが木を越えない間は、休み切らずに LCG の枠の半分までを番で借りる ([`Turn`]。時計は秒)。番の途中なら (始め・木の下界・
+    // 自分の下界・番の長さ・見込みが木を越えて続けたか・1 回の最大)
+    let own0 = r.bound();
+    let mut turn: Option<Turn> = None;
+    let mut cur: Option<(f64, f64, f64, f64, bool, f64)> = None;
     let stopped = || sh.stop.load(Ordering::Relaxed) || deadline.is_some_and(|d| Instant::now() >= d);
     while !stopped() {
         h.lcg = sh.lcg.lock().unwrap().clone();
         let now = start.elapsed().as_secs_f64();
-        al.note_tree(now, f64::from_bits(sh.tree_lb.load(Ordering::Relaxed)));
-        if !al.want(now) {
+        let tree = f64::from_bits(sh.tree_lb.load(Ordering::Relaxed));
+        al.note_tree(now, tree);
+        // 番の数えは、木の下界が出てから (それまでは枠を借りず、前の規則だけで回る)
+        if has('e') && turn.is_none() && tree.is_finite() {
+            turn = Some(Turn::new(now, tree, own0, 0.0));
+        }
+        let lead = al.want(now);
+        let mut go = lead;
+        if let Some(t) = &mut turn {
+            if let Some((t0, tr, o, b, l, need)) = cur {
+                if !lead && now - t0 >= b {
+                    t.settle((t0, now), now - t0, tr, (o, r.bound()), f64::from_bits(sh.open.load(Ordering::Relaxed)), r.upper(&h), need.min(b));
+                    if l {
+                        t.forgive();
+                    }
+                    if verbose && now >= 1.1 * logged {
+                        eprintln!("MIP: CORE2: turn {} at {now:.2}s: {:.2}s, next weight {:.4}", t.turns, now - t0, t.weight());
+                    }
+                    cur = None;
+                }
+            }
+            if cur.is_none() {
+                let due = t.due(now);
+                if lead || due.is_some() {
+                    cur = Some((now, tree, r.bound(), due.unwrap_or(0.0), lead, 0.0));
+                }
+            } else if let Some(c) = cur.as_mut() {
+                c.4 |= lead;
+            }
+            go = cur.is_some();
+        }
+        if !go {
             if let Some(l) = &h.lcg {
                 l.core_busy.store(false, Ordering::Release);
             }
@@ -1308,11 +1375,16 @@ fn run(p: &MipProblem, dom: Domain, phase: Vec<f64>, max_len: usize, sh: &Share,
         let now = start.elapsed().as_secs_f64();
         let left = deadline.map_or(f64::INFINITY, |d| d.saturating_duration_since(Instant::now()).as_secs_f64());
         al.after(t.elapsed().as_secs_f64(), b, now, left, r.upper(&h));
+        if let Some(c) = cur.as_mut() {
+            c.5 = c.5.max(t.elapsed().as_secs_f64());
+        }
         if verbose && now >= 1.1 * logged {
             logged = now;
             eprintln!("MIP: CORE2: {now:.2}s used {:.2}s rests {} tree {:.10e} {}", al.used, al.rests, f64::from_bits(sh.tree_lb.load(Ordering::Relaxed)), r.line());
         }
         if s == Step::Done {
+            let u = r.upper(&h);
+            sh.closed.store(b >= u - 1e-9 * u.abs().max(1.0), Ordering::Release);
             break;
         }
     }
