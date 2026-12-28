@@ -4602,7 +4602,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.alns_reward[ka] += if ok && z1 < z0 { 1.0 + ((z0 - z1) / z0.abs().max(1.0)).min(1.0) } else { 0.0 };
                 any |= ok;
                 // 試作 `ENOMOTO_MIP_ALNSSR` ([`super::alns_cp::sr_on`]): 成功の割合の数え (呼んだ回, 改善した回)
-                if super::alns_cp::sr_on() {
+                if super::alns_cp::sr_on() || super::alns_cp::win('w') {
                     self.alns_sr.0 += 1;
                     self.alns_sr.1 += (z1 < z0) as u32;
                 }
