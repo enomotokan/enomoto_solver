@@ -3317,6 +3317,57 @@ impl Domain {
         Some(set.iter().map(|&k| (self.stack[k].col, self.stack[k].upper, self.stack[k].new)).collect())
     }
 
+    /// 診断 `ENOMOTO_MIP_LPCONF` ([`super::lpconf`]): 直前の伝播の矛盾 (`at` が `None`)、または今の境界 `(列, 上限か)` を、理由のない変更 (仮定) だけに戻す。
+    /// 戻り値は (仮定の境界の組, たどるのに使った行)。引けない理由があれば `None`
+    pub(super) fn explain_decisions(&self, p: &MipProblem, at: Option<(usize, bool)>) -> Option<(Vec<(usize, bool, f64)>, Vec<usize>)> {
+        let mut hist: crate::fixhash::U64Map<Vec<usize>> = crate::fixhash::U64Map::default();
+        for (k, c) in self.stack.iter().enumerate() {
+            hist.entry(2 * c.col as u64 + u64::from(c.upper)).or_default().push(k);
+        }
+        let before = |j: usize, upper: bool, b: usize| -> Option<usize> {
+            let v = hist.get(&(2 * j as u64 + u64::from(upper)))?;
+            let i = v.partition_point(|&k| k < b);
+            (i > 0).then(|| v[i - 1])
+        };
+        let row = |i: usize, min_side: bool, b: usize, skip: usize, set: &mut std::collections::BTreeSet<usize>| {
+            for &(j, a) in &p.rows[i] {
+                if j != skip {
+                    set.extend(before(j, if min_side { a < 0.0 } else { a > 0.0 }, b));
+                }
+            }
+        };
+        let end = self.stack.len();
+        let mut set = std::collections::BTreeSet::new();
+        let mut rows: Vec<usize> = Vec::new();
+        match (at, self.conflict) {
+            (Some((j, upper)), _) => set.extend(before(j, upper, end)),
+            (None, Some(ConflictSrc::Row(i, min_side))) => {
+                rows.push(i);
+                row(i, min_side, end, usize::MAX, &mut set);
+            }
+            (None, Some(ConflictSrc::Col(j))) => {
+                set.extend(before(j, false, end));
+                set.extend(before(j, true, end));
+            }
+            (None, None) => return None,
+        }
+        let mut leaf = Vec::new();
+        while let Some(k) = set.pop_last() {
+            let c = &self.stack[k];
+            if c.reason < 0 {
+                leaf.push((c.col, c.upper, c.new));
+                continue;
+            }
+            let r = c.reason as usize;
+            let a = p.rows[r].iter().find(|t| t.0 == c.col)?.1;
+            rows.push(r);
+            row(r, (a > 0.0) == c.upper, k, c.col, &mut set);
+        }
+        rows.sort_unstable();
+        rows.dedup();
+        Some((leaf, rows))
+    }
+
     /// 記録の位置 `k` の時点の境界 (`k` 以後の変更を戻した下限・上限。core の段 0 の [`super::lcg::Engine::rebuild`])
     pub fn bounds_at(&self, k: usize) -> (Vec<f64>, Vec<f64>) {
         let (mut lo, mut up) = (self.lo.clone(), self.up.clone());
