@@ -1,11 +1,9 @@
 //! 既定が切 (`"0"`・`"off"`) の `env_def!` を「`None` でない = 入」と読む間違いを防ぐ。
-//! `env_def!` は変数がないと既定の文字列をそのまま返す (`Some("0")`) ので、`.is_some()` では既定が入になる
-//! (2026-12-25 に試作 `ENOMOTO_MIP_PACKALNS` で起きた。analysis/packalns_20261225/README.md)。
+//! 2026-12-28 までの `env_def!` は変数がないと既定の文字列をそのまま返した (`Some("0")`) ので、`.is_some()` では既定が入になった
+//! (2026-12-25 に試作 `ENOMOTO_MIP_PACKALNS` で起きた。analysis/packalns_20261225/README.md)。いまは `None` を返すが、
+//! 既定が切の変数は値を比べて読む決まりを続ける。
 
 use std::path::{Path, PathBuf};
-
-/// 値を比べずに返している所のうち、既定の形を決めている途中なので今は許すもの (2026-12-25、HEAD5 の判断待ち)
-const PENDING: [&str; 1] = ["ENOMOTO_MIP_ALNS_ARMS"];
 
 fn rs_files(d: &Path, out: &mut Vec<PathBuf>) {
     for e in std::fs::read_dir(d).unwrap() {
@@ -43,7 +41,6 @@ fn env_def_off_is_compared_by_value() {
     let bad: Vec<String> = files
         .iter()
         .flat_map(|f| bad_uses(&std::fs::read_to_string(f).unwrap()).into_iter().map(move |n| format!("{}: {n}", f.display())))
-        .filter(|s| !PENDING.iter().any(|p| s.ends_with(p)))
         .collect();
     assert!(bad.is_empty(), "既定が切の env_def! は `.is_some_and(|v| v == \"1\")` のように値で比べる: {bad:?}");
 }
