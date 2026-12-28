@@ -27,7 +27,10 @@ def chk(errs, dd, key):
     L = [l.rstrip("\n").split("\t") for l in errs.splitlines() if l.startswith("DWPRICE")]
     f = lambda s: float(s[5:-1]) if s.startswith("Some") else (None if s == "None" else float(s))
     bad, unk, ids = 0, 0, []
-    for l in L:
+    # 番号の重なり (古い版で DWBOUND が作り直されたとき) は、ファイルが最後の行のもので上書きされている。最後の行だけ照合し、前の行は unk
+    last = {l[1]: i for i, l in enumerate(L)}
+    for i, l in enumerate(L):
+        if last[l[1]] != i: unk += 1; continue
         h = highspy.Highs(); h.setOptionValue("output_flag", False); h.setOptionValue("mip_rel_gap", 0.0); h.setOptionValue("time_limit", 60.0); h.setOptionValue("threads", 1)
         if h.readModel(str(dd / f"p{l[1]}.mps")) != highspy.HighsStatus.kOk: unk += 1; continue
         h.run()
