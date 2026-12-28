@@ -7,11 +7,13 @@
 //! 値 (外側の求解の主のスレッドの根だけ):
 //! - `a` (後): 根のカットのループが止まった後に足し、入ったら普通のループに戻る。使える手間は、普通の分離がそのループで使った分まで
 //! - `s` (同): 毎周、普通の分離の候補と一緒に出し、同じ選別で競わせる。使える手間は普通の分離と同じだけ (使い過ぎた分は後の周で返す)
-//! - `h` (配): `s` の形で、使える手間を「この式が効いた下界の伸び ÷ 手間」と普通のカットのそれとの比 (1 まで) に絞る。比べる値がまだない間と、
+//! - `h` (配): `s` の形で、使える手間を「この式の成果 (残りのギャップと残りの整数列を減らした割合) ÷ 手間」と普通のカットのそれとの比 (1 まで) に絞る。比べる値がまだない間と、
 //!   普通のカットが停滞の数えに入っている間は 1
 //! - `q` (枠、`s`・`h` と一緒に): 普通のカットと競わせずに別に選ぶ。本数の上限は、前の LP で効いた新しいカットのうちこの式の割合で決める
-//! - `x`: 最初の根のループの終わりで止める (計測用)。`0` 以外の値なら 1 周ごとに `LPCUT {...}` を出す (`n` だけなら出すだけ)
+//! - `x`: 最初の根のループの終わりで止める (計測用)。`X`: 根の終わり (木の始め) か再スタートの後の根の始めで止める (計測用)。
+//!   診断 `ENOMOTO_MIP_LPCUT_OPT` に最適値を渡すと、「良い解が先にあれば」被約費用で固定できた整数列も数える (解き方は変えない)。`0` 以外の値なら 1 周ごとに `LPCUT {...}` を出す (`n` だけなら出すだけ)
 use super::domain::{Domain, Expl};
+use super::lp::VarStatus;
 use super::lp_api::MipLp;
 use super::solver::Solver;
 use super::MipProblem;
@@ -38,13 +40,22 @@ pub(crate) struct State {
     pub(crate) used: f64,
     /// 用意 (問題の作り直しと根の伝播) の手間。残りがこれに足りない周は飛ばす
     setup: f64,
-    /// 直近の周の、普通のカットの「下界の伸び ÷ 手間」
+    /// 直近の周の、普通のカットの「成果 ÷ 手間」
     rate_n: Option<f64>,
     /// 直近の LP で効いた新しいカットのうち、この式の割合 (`q` の枠)
     pub(crate) share: Option<f64>,
     /// この周の普通の分離の手間・この式の手間・候補の数・選んだ数
     pub(crate) round: (f64, f64, usize, usize),
     pub(crate) secs: f64,
+    /// この式の成果 ([`Self::note_outcome`]) の計
+    out_l: f64,
+    /// 直近の LP の伸びのうち、この式の割合
+    part: f64,
+    /// 周の始めに固定されていた整数列の数
+    pub(crate) fixed0: usize,
+    /// 被約費用で決まる境界を周ごとに重ねた [下限, 上限]: 今の打ち切り値・`ENOMOTO_MIP_LPCUT_OPT`。`base` はループの始めの境界
+    rc: [Vec<(f64, f64)>; 2],
+    base: Vec<(f64, f64)>,
     /// 計: 周・候補・選んだ・効いた・伸び (この式・全部)・縮めの前の不足で捨てた・暫定解を破って捨てた
     tot: [f64; 8],
 }
@@ -59,7 +70,7 @@ impl State {
         let w = match self.rate_n {
             Some(n) if has('h') && !stalling && n > 0.0 && self.tot[0] > 0.0 => {
                 let one = self.used / self.tot[0];
-                ((self.tot[4] / n + one) / (self.used + one)).min(1.0)
+                ((self.out_l / n + one) / (self.used + one)).min(1.0)
             }
             _ => 1.0,
         };
@@ -76,10 +87,8 @@ impl State {
         }
         let t = s[0] + s[1];
         let g = gain.max(0.0);
-        let gl = if t > 0.0 { g * s[1] / t } else { 0.0 };
-        if self.round.0 > 0.0 {
-            self.rate_n = Some((g - gl) / self.round.0);
-        }
+        self.part = if t > 0.0 { s[1] / t } else { 0.0 };
+        let gl = g * self.part;
         if self.round.3 > 0 && act[0] + act[1] > 0 {
             self.share = Some(act[1] as f64 / (act[0] + act[1]) as f64);
         }
@@ -87,6 +96,14 @@ impl State {
         self.tot[3] += act[1] as f64;
         self.tot[4] += gl;
         self.tot[5] += g;
+    }
+
+    /// 周の終わり: 成果 `out` (残りのギャップを閉じた割合 + 残りの整数列を固定した割合) を、LP の伸びと同じ割合で分ける
+    pub(crate) fn note_outcome(&mut self, out: f64) {
+        self.out_l += out * self.part;
+        if self.round.0 > 0.0 {
+            self.rate_n = Some(out * (1.0 - self.part) / self.round.0);
+        }
     }
 
     pub(crate) fn json(&self) -> String {
@@ -364,6 +381,72 @@ impl<'p> Sep<'p> {
 }
 
 impl<'a, L: MipLp> Solver<'a, L> {
+    /// 今の LP の被約費用で決まる整数列の境界を、今の打ち切り値と `ENOMOTO_MIP_LPCUT_OPT` のそれぞれで重ねる (数えるだけ)
+    pub(super) fn lpcut_rc_union(&mut self) {
+        let p = self.p;
+        let z = self.lp.objective() + p.offset;
+        let opt = env_str!("ENOMOTO_MIP_LPCUT_OPT").and_then(|v| v.parse::<f64>().ok()).map_or(f64::INFINITY, |v| p.sense_sign * v);
+        let b = self.lp.basis_ref();
+        let d = self.lp.reduced_costs_ref();
+        let now: Vec<(f64, f64)> = (0..p.n).map(|j| (self.dom.global_lo[j], self.dom.global_up[j])).collect();
+        let st = &mut self.sep.lpcut;
+        if st.base.is_empty() {
+            st.base = now.clone();
+            st.rc = [now.clone(), now];
+        }
+        for (k, lim) in [self.incumbent.as_ref().map_or(f64::INFINITY, |t| t.0), opt].into_iter().enumerate() {
+            let gap = lim - z;
+            if !(gap.is_finite() && gap >= 0.0) {
+                continue;
+            }
+            for j in 0..p.n {
+                if !p.is_int[j] || d[j].abs() <= 1e-7 {
+                    continue;
+                }
+                let e = &mut st.rc[k][j];
+                match b.col[j] {
+                    VarStatus::Lower if d[j] > 0.0 => e.1 = e.1.min((self.dom.global_lo[j] + gap / d[j] + 1e-6).floor()),
+                    VarStatus::Upper if d[j] < 0.0 => e.0 = e.0.max((self.dom.global_up[j] + gap / d[j] - 1e-6).ceil()),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// [固定, 締まり] の数: 今の打ち切り値・`ENOMOTO_MIP_LPCUT_OPT`・実際の大域の境界 (伝播の分も入る)
+    pub(super) fn lpcut_fix_json(&self) -> String {
+        let p = self.p;
+        let st = &self.sep.lpcut;
+        let cnt = |f: &dyn Fn(usize) -> (f64, f64)| {
+            let mut c = [0usize; 2];
+            for j in (0..p.n).filter(|&j| p.is_int[j] && j < st.base.len() && st.base[j].0 < st.base[j].1) {
+                let (l, u) = f(j);
+                if l >= u {
+                    c[0] += 1;
+                } else if l > st.base[j].0 || u < st.base[j].1 {
+                    c[1] += 1;
+                }
+            }
+            c
+        };
+        let free = (0..st.base.len()).filter(|&j| p.is_int[j] && st.base[j].0 < st.base[j].1).count();
+        format!(
+            "\"n\": {}, \"m\": {}, \"free_int\": {free}, \"rc_now\": {:?}, \"rc_opt\": {:?}, \"fixed\": {:?}",
+            p.n,
+            p.m,
+            cnt(&|j| st.rc[0][j]),
+            cnt(&|j| st.rc[1][j]),
+            cnt(&|j| (self.dom.global_lo[j], self.dom.global_up[j]))
+        )
+    }
+
+    /// `X`: 計測を終える
+    pub(super) fn lpcut_exit(&self, why: &str) {
+        eprintln!("LPCUT {{\"exit\": \"{why}\", \"restarts\": {}, \"n\": {}, \"m\": {}, \"new_fixed\": {}, \"secs\": {:.3}}}", self.params.restarts, self.p.n, self.p.m, self.newly_fixed_ints(), self.start.elapsed().as_secs_f64());
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        std::process::exit(0);
+    }
+
     /// 今の LP の解 `x` を切る式 (係数, 右辺, 効き) を、残りの手間の中で作る
     pub(super) fn lpcut_cands(&mut self, x: &[f64]) -> Vec<(Vec<(usize, f64)>, f64, f64)> {
         let left = self.sep.lpcut.allow - self.sep.lpcut.used;

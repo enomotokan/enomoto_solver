@@ -4157,6 +4157,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut lpcut_new: Vec<bool> = Vec::new();
         let mut max_cuts_last = usize::MAX;
         self.sep.lpcut = Default::default();
+        if lpcut_on && self.params.restarts > 0 && super::lpcut::has('X') {
+            self.lpcut_exit("restart");
+        }
         'lpcut: loop {
         loop {
             self.poll_fj_thread();
@@ -6719,6 +6722,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             cl_last_ok_cuts = rows.len();
             let obj = self.lp.objective();
             if lpcut_on {
+                self.sep.lpcut.fixed0 = self.newly_fixed_ints();
                 self.lpcut_note(&rows, &lpcut_new, saved_rows, &x, obj - prev_obj, round_ctr as i64, obj);
             }
             // 試作 `ENOMOTO_MIP_CUTSTOP_PERCUT` (利用者の案、HEAD5 の依頼 2026-12-13、既定は切): 今のラウンドの 1 本あたりの伸び (今 − 前) ÷ 今回の本数 が、
@@ -6947,6 +6951,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 試作 `ENOMOTO_MIP_OBJPROBE` ([`Solver::objprobe_round`]): 外側の主の根で、乱択丸め (`r`) と目的の上限つきプロービング (`p`)
             if job.is_none() && super::solver::objprobe_flags().is_some() {
                 self.objprobe_round(round);
+            }
+            if lpcut_on {
+                self.lpcut_outcome(prev_obj, obj);
             }
             // 試作 `ENOMOTO_MIP_ROOT_OBJCOL` ([`Solver::root_objcol`]): 打ち切り値から出る目的の整数列の境界を、次の回の分離に使う
             if job.is_none() && super::solver::root_objcol_on() {
@@ -7510,7 +7517,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.lp.objective() + p.offset,
                 t_loop_wall.elapsed().as_secs_f64(),
                 self.prune_limit(),
-                self.sep.lpcut.json()
+                format!("{}, {}", self.sep.lpcut.json(), self.lpcut_fix_json())
             );
             if super::lpcut::has('x') && cutstop != "early_restart" {
                 std::thread::sleep(std::time::Duration::from_secs(1));
@@ -9388,6 +9395,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// 試作 `ENOMOTO_MIP_LPCUT`: LP を解いた後の、新しい行の効きの記録
     fn lpcut_note(&mut self, rows: &[(Vec<(usize, f64)>, f64, f64)], tag: &[bool], first: usize, x: &[f64], gain: f64, round: i64, obj: f64) {
+        self.lpcut_rc_union();
         if rows.len() == tag.len() {
             let y = self.lp.row_duals();
             let new: Vec<(bool, f64)> = rows
@@ -9409,6 +9417,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
             r.1,
             self.sep.lpcut.share.unwrap_or(-1.0)
         );
+    }
+
+    /// 試作 `ENOMOTO_MIP_LPCUT`: 被約費用の固定まで済んだ周の成果 (残りのギャップを閉じた割合 + 残りの整数列を固定した割合)。
+    /// 打ち切り値がない間は、伸びを目的値の大きさで割る (固定は起きない)
+    fn lpcut_outcome(&mut self, z0: f64, z1: f64) {
+        let gap = self.prune_limit() - self.p.offset - z0;
+        let dg = (z1 - z0).max(0.0) / if gap.is_finite() && gap > 0.0 { gap } else { stall_scale(z1, z0, self.p.offset, false) };
+        let nf = self.newly_fixed_ints();
+        let k = nf.saturating_sub(self.sep.lpcut.fixed0);
+        let left = self.p.nint.saturating_sub(self.root_fixed0 + self.sep.lpcut.fixed0).max(1);
+        self.sep.lpcut.note_outcome(dg + k as f64 / left as f64);
     }
 
     /// 試作 `ENOMOTO_MIP_LPCUT` の `a`: 下界が動く (停滞の判定と同じ相対 1e-4) まで式を足しては解き直す。動いたら真。
@@ -9447,6 +9466,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.lpcut_note(&rows, &vec![true; rows.len()], m0, &x, obj - *prev_obj, -1, obj);
             self.root_cut_lb = self.root_cut_lb.max(obj + self.p.offset);
             self.note_root_proven(obj + self.p.offset);
+            // 普通の周と同じく、この LP の被約費用で固定・伝播・解き直し ([`Self::objprobe_round`] の `p`・`c`。乱択丸めは周の数の門で回らない)
+            self.objprobe_round(usize::MAX);
+            if self.root_gap_closed() {
+                return true;
+            }
+            let obj = self.lp.objective();
             let up = (obj - *prev_obj) / stall_scale(obj, *prev_obj, self.p.offset, false) > 1e-4;
             // 動かない周は、普通の停滞と同じく 2 回分に数える
             flat += 2;

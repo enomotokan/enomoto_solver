@@ -24047,6 +24047,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                 }
             }
+            if self.nodes >= 1 && !self.params.submip && self.snap.is_none() && self.pool_tid == 0 && super::lpcut::has('X') {
+                self.lpcut_exit("tree");
+            }
             // 従を始める: 待ち行列のノードが `ENOMOTO_T_MIP_TREE_SPAWN_NODES` 個 (既定 2、根を分枝した後) たまったら始める。ノードは、準備を終えて
             // 待っている従がいるときに渡す (下の `idle > len`)。渡し始めを控える 1 秒・8 ノード (`TREE_HOLD_SECS`・`TREE_START_NODES`) は、
             // 待つ従が出れば終わるので 2026-12-24 に消した (analysis/removeA_20261224)
