@@ -63,6 +63,8 @@ pub(crate) mod tubr;
 pub(crate) mod reflsym;
 pub(crate) mod lp_api;
 pub(crate) mod problem;
+#[cfg(test)]
+mod leaktest;
 pub(crate) mod domain;
 pub(crate) mod conflict_pool;
 pub(crate) mod logic;
@@ -4387,6 +4389,9 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     let _ys = params.submip.then(crate::cancel::suspend_yield);
     // 試作 `ENOMOTO_MIP_SUBOUTER` の外側の形のサブ MIP (`sub_outer`) も一番外の求解ではない (共有の状態を戻さない。hsfast.md の 12 節)
     let outer = !params.submip && !params.sub_outer && params.restarts == 0;
+    // プロービングの使い回しの控え ([`prelcg::prb_last_swap`]) は行の違いを見ない。別の問題 (サブ MIP) に渡さず、終わりに外側の分を戻す
+    // (同じ形で行だけ違う列生成の価格付けの問題に前の問題の衝突の組を当て、下界が最適値を越えた。neos-911970 の並べ替え、4T)
+    let _prb = (!outer && params.restarts == 0 && tunable!("ENOMOTO_T_MIP_PRBLAST_SCOPE", 1usize, usize) != 0).then(prelcg::PrbLastScope::enter);
     // 最後の確かめ ([`final_check`]) に渡すギャップの許容 (`params` は途中で手放す)
     let gaps = (params.abs_gap, params.rel_gap);
     // `ENOMOTO_MIP_SUBB_SYM` (試作、既定では使わない): サブ MIP の求解の間は外側の対称性の表を退避し、サブ MIP が自分で検出した表を使う
