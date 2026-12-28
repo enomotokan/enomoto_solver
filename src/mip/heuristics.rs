@@ -5306,6 +5306,9 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
         };
         let use_lm = arm == 2;
         let t = now();
+        // 腕の取り分と次の区切りの長さは、休んだ秒を除いて数える ([`super::fj::held_since`]。手間の時計は休んでいる間は進まない)
+        let held0 = super::fj::held_base();
+        let used = |t: f64| (now() - t - if crate::ticks::vclock() { 0.0 } else { super::fj::held_since(held0).as_secs_f64() }).max(0.0);
         if use_lm {
             if let (Some((bx, d)), Some(l)) = (main_inc.as_ref(), lm.as_mut()) {
                 let x = {
@@ -5360,7 +5363,7 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
                 None => None,
             };
             let _ = s_blk;
-            t_blk += now() - t;
+            t_blk += used(t);
             n_blk += 1;
             r
         } else if use_lm {
@@ -5370,7 +5373,7 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
             // 秒のまま渡す (手間の時計 ([`crate::ticks::vclock`]) なら秒をそのまま手間にする。`Instant` の締め切りから手間を逆算すると、
             // 壁時計の数 ns のずれで止まる点が変わり、PRECHAIN L の 1 スレッドの窓で timtab1 1T がずれた。壁時計なら前と同じ)
             l.run_secs(sl.min((t_end - t).max(0.0)), Some(stop), &|_| {});
-            t_lm += now() - t;
+            t_lm += used(t);
             n_lm += 1;
             if l.best_obj() < before { l.res.best.clone() } else { None }
         } else {
@@ -5396,8 +5399,8 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
             gstat[2] += last_boxed as u64;
             let r = super::fj::fj2_search(p, &glo, &gup, left, seed.wrapping_add(k.wrapping_mul(0x9E37_79B9_7F4A_7C15)), Some(stop));
             k += 1;
-            t_fj += now() - t;
-            last_fj = Some(now() - t);
+            t_fj += used(t);
+            last_fj = Some(used(t));
             n_fj += 1;
             r
         };
