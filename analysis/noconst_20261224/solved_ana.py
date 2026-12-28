@@ -1,7 +1,7 @@
-# python3 solved_ana.py 札...: 既定 n0 と札の両方が解けた組だけの (手間 + 10) の比。時間切れの走の手間は台の混み具合で揺れる (道筋の同じ腕でも 0.7〜1.2) ので除く
-import collections, glob, gzip, json, math, random, re, sys
+# python3 solved_ana.py 札...: 既定 n0 と札の両方が解けた組だけの (手間 + 10) の比。時間切れの走の手間は台の混み具合で揺れる (道筋の同じ腕でも 0.7〜1.2) ので除く。結果は RES=<glob> で変えられる
+import collections, glob, gzip, json, math, os, random, re, sys
 T = {}
-for f in glob.glob('res_r_*.jsonl'):
+for f in glob.glob(os.environ.get('RES', 'res_r_*.jsonl')):
     for l in open(f):
         r = json.loads(l); x = r['result']
         if r['threads'] != 1 or r['seed'] != 1 or r['tag'] not in ['n0'] + sys.argv[1:]: continue

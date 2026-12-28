@@ -284,6 +284,11 @@ pub(crate) fn lpscale_report() {
 /// 潜りの写しなど) は作るときに双子を持つ。外側の求解の始めに下ろす ([`lpscale_disarm`])
 static LPSCALE_ARMED: crate::solve_id::Val<bool> = crate::solve_id::Val::new(|| false);
 
+thread_local! {
+    /// このスレッドの直近の求解 ([`TwoStageLp::solve_inner`]) が、止める合図 ([`ExtStop::Cancelled`]) で結論なしに戻ったか
+    static LAST_CANCELLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 pub(crate) fn lpscale_disarm() {
     LPSCALE_ARMED.store(false, std::sync::atomic::Ordering::Relaxed);
 }
@@ -3123,7 +3128,10 @@ impl TwoStageLp {
                 Some(k0) => (crate::ticks::total() - k0) * 1e-9,
                 None => t0.elapsed().as_secs_f64(),
             };
-            let failed = st == LpStatus::Error;
+            // 止める合図で戻った求解 (同時実行で相手が先に解いた、など) も `Error` で返るが、数値の破綻ではないので数えない。前はこれを破綻と読み、
+            // Local-MIP の整数を固定した LP が根の前に印を立てて、以後の LP が全部双子で解かれていた (timok 4T。analysis/contlperr_20261227)。
+            // `ENOMOTO_MIP_LPSCALE_CANCEL=1` で前の形
+            let failed = st == LpStatus::Error && (!LAST_CANCELLED.with(|c| c.get()) || env_str!("ENOMOTO_MIP_LPSCALE_CANCEL").is_some_and(|v| v == "1"));
             if failed || secs >= tunable!("ENOMOTO_T_MIP_LPSCALE_HEAVY_SECS", 1.0f64, f64) {
                 self.tw_lazy = false;
                 self.attach_tw();
@@ -5213,6 +5221,7 @@ impl TwoStageLp {
         self.intercept = None;
         sid::request_lu(false);
         self.lu_cache = None;
+        LAST_CANCELLED.with(|c| c.set(r.is_none() && stop == ExtStop::Cancelled));
         self.iters += sid::ext_iterations() - it0;
         if let Some((k, pit)) = DEL_PENDING.with(|c| c.take()) {
             eprintln!("PRIMAL_DEL_NEXT: {k} rows with a nonbasic slack removed: primal {pit} + next solve {} iterations", sid::ext_iterations() - it0);
@@ -5331,7 +5340,7 @@ impl TwoStageLp {
                     LpStatus::ObjectiveBound
                 }
                 ExtStop::TimeLimit => LpStatus::TimeLimit,
-                ExtStop::None => LpStatus::Error,
+                ExtStop::None | ExtStop::Cancelled => LpStatus::Error,
                 }
             }
         }
