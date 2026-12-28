@@ -491,6 +491,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             );
         }
         eprintln!("LPCONF {{\"arm\": \"end\"}}");
+        // ログの受け手が読み終わる前に終わると最後の行が欠ける (gt2・pk1・swath1 で起きた) ので、少し待つ
+        std::thread::sleep(Duration::from_secs(1));
         std::process::exit(0);
     }
 }
