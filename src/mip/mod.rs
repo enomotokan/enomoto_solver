@@ -93,6 +93,7 @@ pub(crate) mod fj;
 pub(crate) mod localmip;
 pub(crate) mod lsunify;
 pub(crate) mod fjsub;
+mod fjstall;
 mod heurbal;
 mod heuristics;
 pub(crate) mod origchk;
@@ -1412,6 +1413,7 @@ fn solve_mip_inner(
     if !params.submip {
         crate::memguard::begin(p.m, p.n, p.nnz, params.threads.saturating_sub(1));
         heurbal::begin();
+        fjstall::begin();
         if outer_first(&params) {
             // 前の求解が残した状態 (合同式の表・再スタートの持ち越しなど) を捨てる
             solvestate::begin();
@@ -7180,6 +7182,14 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
     let (per_thread, tk_cap) = bal.map_or((per_thread, cap.max(0.0)), |b| (per_thread.min(b), cap.max(0.0).min(b)));
     // スレッドごとの手間のうち一番多いもの
     let most = AtomicU64::new(0);
+    // `ENOMOTO_MIP_FJSTALL`: Local-MIP の違反の最小と、そこに着いた歩み・歩みの合計 (何本かあれば最小の一番小さいもの)
+    let viol = std::sync::Mutex::new((usize::MAX, 0u64, 0u64));
+    let put_viol = |l: &localmip::LocalMip| {
+        let mut g = viol.lock().unwrap();
+        if l.res.least_viol < g.0 {
+            *g = (l.res.least_viol, l.res.viol_step, l.res.steps);
+        }
+    };
     let t_end = if tk_f {
         let safe = t0 + Duration::from_secs_f64(10.0 * cap.max(0.0));
         match deadline {
@@ -7206,7 +7216,7 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
         let zs = &zs;
         let mut hs = Vec::with_capacity(threads);
         for t in 0..threads {
-            let (fj_tries, lm_steps, done, over, stop, most) = (&fj_tries, &lm_steps, &done, &over, &stop, &most);
+            let (fj_tries, lm_steps, done, over, stop, most, put_viol) = (&fj_tries, &lm_steps, &done, &over, &stop, &most, &put_viol);
             hs.push(s.spawn(crate::mip::domain::own(move || {
                 if let Some(z) = zs {
                     z.enter();
@@ -7290,6 +7300,9 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
                             break;
                         }
                     }
+                    if let Some(l) = lm.as_ref() {
+                        put_viol(l);
+                    }
                     if verbose {
                         eprintln!(
                             "MIP:   early FJ/Local-MIP (1 thread): FJ {:.2}s ({:.2}s in ticks), Local-MIP {:.2}s ({:.2}s in ticks), budget in ticks {}",
@@ -7321,6 +7334,7 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
                             break;
                         }
                     }
+                    put_viol(&lm);
                     if verbose {
                         eprintln!(
                             "MIP:   early Local-MIP thread {t}: {} steps, least violated rows {}, chain moves {} (mean length {:.1}), {:.2}s",
@@ -7354,6 +7368,9 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
         z.joined();
     }
     let r = found.into_inner().unwrap();
+    let v = *viol.lock().unwrap();
+    fjstall::set_last(v.0, v.1, v.2);
+    fjstall::FEAS_WORK.with(|c| c.set(most.load(Ordering::Relaxed) as f64 * 1e-9));
     heurbal::note_outside(most.load(Ordering::Relaxed) as f64);
     // `ENOMOTO_MIP_FEAS_NORETRY` ([`feas_noretry_on`]): 最初の早めの探索 (`salt` = 0) が解なしで上限まで回ったか (`HEURBAL` で切ったなら上限までは
     // 回っていないので、根の後のやり直しに続きを任せる)
