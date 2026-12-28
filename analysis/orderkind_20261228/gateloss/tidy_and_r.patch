@@ -1,5 +1,5 @@
 diff --git a/src/mip/mod.rs b/src/mip/mod.rs
-index 4dbcf782d5..70fc1d683b 100644
+index 089521811a..f148b1b189 100644
 --- a/src/mip/mod.rs
 +++ b/src/mip/mod.rs
 @@ -1460,6 +1460,7 @@ fn solve_mip_inner(
@@ -8,9 +8,9 @@ index 4dbcf782d5..70fc1d683b 100644
      let canon = if crate::presolve::ordkey::ordinv('c') { Some(canonical_problem(&p)) } else if !params.submip { reorder_rcm(&p, params.verbose) } else { None };
 +    let _reordered = Reordered::enter(canon.is_some() && !params.submip && !crate::presolve::ordkey::ordinv('c'));
      let pr = canon.as_ref().map_or(&p, |(q, _)| q);
-     // 診断用の開始解 (`ENOMOTO_MIP_START_FILE`) も並べ直す
-     if let Some((_, cp)) = &canon {
-@@ -3464,7 +3465,10 @@ fn shuffled_like(p: &MipProblem, verbose: bool) -> bool {
+     // 診断 `ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2=ファイル`: 書き出す列は並べ直した後の番号なので、入力の列の番号を `ファイル.perm` に書く
+     if let (Some((_, cp)), Some(f)) = (&canon, env_str!("ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2").filter(|_| !params.submip)) {
+@@ -3468,7 +3469,10 @@ fn shuffled_like(p: &MipProblem, verbose: bool) -> bool {
          let (cp, rp) = kind_orders(p, &kind);
          order_breaks(p, &kind, &cp, &rp)
      };
@@ -22,7 +22,7 @@ index 4dbcf782d5..70fc1d683b 100644
      if verbose {
          eprintln!("MIP: REORDER h gate: order breaks original {b0:.4} arranged {b1:.4} shuffled {br:.4}; {} ({:.3}s)", if open { "open" } else { "closed" }, t0.elapsed().as_secs_f64());
      }
-@@ -9728,6 +9732,32 @@ fn clqext_covered() -> Option<bool> {
+@@ -9737,6 +9741,32 @@ fn clqext_covered() -> Option<bool> {
      env_def!("ENOMOTO_MIP_CLQEXT_COVERED", "1").map(|v| v != "n")
  }
 
@@ -55,7 +55,18 @@ index 4dbcf782d5..70fc1d683b 100644
  fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
      let _pt = pretime::guard("clqext");
      g5clq_rss("start");
-@@ -9816,7 +9846,13 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
+@@ -9776,7 +9806,9 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
+         .then(|| clique::CliqueGraph::build_with(n, &prob.rows, &prob.row_lo, &prob.row_up, &binary, &prob.col_lo, &prob.col_up, &[]));
+     let max_add = tunable!("ENOMOTO_T_MIP_CLIQUE_EXTEND_MAX", crate::noconst_pre::or(crate::noconst_pre::Np::ClqExt, usize::MAX, 1000usize), usize);
+     // `ENOMOTO_MIP_CLQEXT_CAP` ([`clqext_cap_on`]): 足す文字の数の全体の上限 = 拡張の前のモデルの非零の数 (HiGHS の `maxNewEntries`)
+-    let add_cap = if clqext_cap_on() { prob.rows.iter().map(|r| r.len()).sum::<usize>() } else { usize::MAX };
++    // 確かめ用 `ENOMOTO_T_MIP_CLQEXT_CAP_DIV` (既定 1 = 割らない): 上限をこの数で割り、小さな問題の fuzz でも上限に着くようにする
++    // (`ENOMOTO_MIP_CLQEXT_ORDER` のやり直しを通すため。analysis/orderkind_20261228)
++    let add_cap = if clqext_cap_on() { prob.rows.iter().map(|r| r.len()).sum::<usize>() / tunable!("ENOMOTO_T_MIP_CLQEXT_CAP_DIV", 1usize, usize).max(1) } else { usize::MAX };
+     let mut capped = false;
+     let want_fix = env_str!("ENOMOTO_MIP_CLIQUE_EXTEND_FIX").is_some();
+     // 変える所だけ取り出す (期限で止めたら元に戻して `prob` をそのまま返すため。作り直さない)
+@@ -9825,7 +9857,13 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
      let covered_mode = if inc_dom { clqext_covered() } else { None };
      // `CLQEXT_COVERED` の数え: クリーク行、含まれる行 (上限の前)、そのうち既定でも拡張の後に消える行、上限の後のクリーク行、そのうち含まれる行、拡張の秒、含まれる行の拡張の秒
      let mut cov = (0usize, 0usize, 0usize, 0usize, 0usize, 0.0f64, 0.0f64);
@@ -70,7 +81,7 @@ index 4dbcf782d5..70fc1d683b 100644
          // `ENOMOTO_MIP_TICKFILL` の `p` (既定は切): 前の行の拡張の手間を足す (止めの合図の前に。期限の判定が拡張の手間を見るように)
          crate::ticks::pre_add(crate::ticks::PX_CLQEXT, std::mem::take(&mut crow_mk.work));
          // 期限・止めの合図を行ごとに見る (前は 64 行ごと。1 行の候補探しが重い問題で期限を越えていた、analysis/hybrid_20261202 34 節)
-@@ -9827,6 +9863,28 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
+@@ -9836,6 +9874,28 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
          }
          // 全体の上限に着いたら、残りの行は拡張しない (HiGHS も上限を越えたクリークの後で止める)。ここまでの拡張は使う
          // (`CLQEXT_COVERED` では、含まれる行を消すためだけに残りの行も見る)
