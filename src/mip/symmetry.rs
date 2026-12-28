@@ -1643,13 +1643,16 @@ impl Orbitope {
     /// 詰めた番号に写す (`keep`: 新しい列 -> 元の列、`map`: 元の列 -> 新しい列か `usize::MAX`)。[`Self::mark_cols`] の列は全部残っていること
     pub(crate) fn renumber(&self, keep: &[usize], map: &[usize]) -> Orbitope {
         let hidden = self.hidden.iter().filter(|(&j, _)| map[j] != usize::MAX).map(|(&j, h)| {
-            let expr = h.expr.as_ref().map(|s| {
+            // 入れ替えに関わらない列 ([`Self::mark_cols`] が残さない) は、自分が残っていても式の列・併合の相手が消えていることがある。
+            // 式の列が消えていれば式を捨てて消える前の境界を使い (範囲は広がるだけ)、消えた相手は落とす (入れ替えが動かす列ではないので、
+            // 「動く列を足し込んだか」の答えは変わらない)
+            let expr = h.expr.as_ref().filter(|s| map[s.var] != usize::MAX && s.terms.iter().all(|t| map[t.0] != usize::MAX)).map(|s| {
                 let mut s = (**s).clone();
                 s.var = map[s.var];
                 s.terms.iter_mut().for_each(|t| t.0 = map[t.0]);
                 std::sync::Arc::new(s)
             });
-            (map[j], Hidden { lo: h.lo, up: h.up, expr, mates: h.mates.iter().map(|&k| map[k]).collect() })
+            (map[j], Hidden { lo: h.lo, up: h.up, expr, mates: h.mates.iter().map(|&k| map[k]).filter(|&k| k != usize::MAX).collect() })
         });
         Orbitope {
             vars: self.vars.iter().map(|r| r.iter().map(|&j| map[j]).collect()).collect(),
@@ -3873,6 +3876,30 @@ mod tests {
         // 並べ替え後: 列 0 = (1,0)、列 1 = (0,1)、列 2 = (0,0)
         assert_eq!(x, vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
         assert!(p.is_feasible(&x, 1e-9));
+    }
+
+    /// 列を詰めるとき、入れ替えに関わらない列の、消えた併合の相手・消えた列を含む式を持ち越さない (uccase12 の 4 スレッドで、2 度目の
+    /// 再スタートが `usize::MAX` の番号を引いて落ちた)。関わる列の相手・式は残る
+    #[test]
+    fn renumber_drops_removed_mates() {
+        let sub = |var: usize, k: usize| Some(std::sync::Arc::new(crate::presolve::colsingleton::Substitution { var, terms: vec![(k, 1.0)], rhs: 1.0, coeff: 1.0, lb: 0.0, ub: 1.0 }));
+        let h = |expr, mates: &[usize]| Hidden { lo: 0.0, up: 1.0, expr, mates: mates.to_vec() };
+        let mut hidden = crate::fixhash::HashMap::default();
+        hidden.insert(0, h(None, &[4])); // 入れ替えに関わる
+        hidden.insert(5, h(None, &[6, 7])); // 関わらない: 6 だけ消える
+        hidden.insert(8, h(sub(8, 6), &[])); // 関わらない: 式の列 6 が消える
+        let orb = Orbitope { vars: vec![vec![0, 1], vec![2, 3]], packing: false, row_packing: vec![false; 2], swaps: Vec::new(), local: false, static_pp: false, hidden: std::sync::Arc::new(hidden) };
+        let mut need = vec![false; 9];
+        orb.mark_cols(&mut need);
+        assert!(need[4] && !need[6]);
+        let keep = [0, 1, 2, 3, 4, 5, 7, 8];
+        let mut map = vec![usize::MAX; 9];
+        keep.iter().enumerate().for_each(|(i, &j)| map[j] = i);
+        let q = orb.renumber(&keep, &map);
+        assert_eq!(q.hidden[&0].mates, vec![4]);
+        assert_eq!(q.hidden[&5].mates, vec![6]);
+        assert!(q.hidden[&7].expr.is_none());
+        assert!(q.hidden.values().all(|h| h.mates.iter().all(|&k| k < keep.len())));
     }
 
     #[test]
