@@ -5,12 +5,16 @@ HEAD5 の依頼。rel240f は別の台・別の日の HiGHS と比べたので�
 ## 1. 形
 
 - 問題: MIPLIB 2017 benchmark の 240 問 (HiGHS が時間切れと分かっている問題も省かない)。600 秒、種 1、drop_caches なし、OPENBLAS_NUM_THREADS=1。
-- 版: 4T は `fc5a09caf1` (LAGDD=3・INTPROBE=a まで)。1T は HEURBUD=l が入った版 (HEURBUD=l は 4T では働かないので、4T はその前の版でよい、という HEAD5 の判断)。HiGHS は 1.16.1。
+- 版: 4T は `fc5a09caf1` (LAGDD=3・INTPROBE=a まで)。1T は `8243a56b6` (それに HEURBUD=l)。HEURBUD=l は 4T では働かないので、4T はその前の版でよい、という HEAD5 の判断。2 つの版の差は下の「版の差」。HiGHS は 1.16.1。
 - 段の順: 4T の元の並び → 4T の並べ替え → 1T の元の並び → 1T の並べ替え。並べ替えは `../frac_20261226/permute_mps.py` の種 240 (これまでの分析で使っていない)。
 - どちらが先かは問題の番号と段で入れ替える。
 - 相対ギャップ: 両方とも 1e-4 が主。最適で終わって差が残った回だけ、すぐ後に 0 で回し直して、0 に届く時刻を取る。絶対ギャップと HiGHS の種は既定 (1e-6・0) のまま。
   - 1 回の走りで両方を取る形 (HiGHS の `cbMipInterrupt` のコールバックで 1e-4 に届いた時刻を記す) は、mas76 で時間の上限を過ぎても終わらなかったのでやめた。
 - 分担は問題ごとに 8 つ (`shards.json`)。1 つの問題の全部の段・両方のソルバーを同じ台で回す。
+
+### 版の差
+
+`git diff fc5a09caf1 8243a56b6 -- src python Cargo.toml Cargo.lock pyproject.toml` は `src/mip/solver.rs` の 2 行だけ: `heurbud()` の既定を切から `l` にした行と、その説明の行 (コミット `164fc27e4e` とその merge)。4T の版は 1T の版の祖先。`heurbud` が効くのは `rootcap_tk` があるときだけで、それは `det1t_rootcap()` (`rr2_det()` = 1 スレッドで手間の秒を使うとき) でしか立たないので、4T の道筋は 2 つの版で同じ。
 
 ### 分担の偏り
 
@@ -32,8 +36,8 @@ HEAD5 の依頼。rel240f は別の台・別の日の HiGHS と比べたので�
 
 リポジトリの根から。
 
-1. `bash analysis/rel240g_20261228/setup.sh`: 版を隣の作業木 `es_rel240g` に取り出してビルドし、preflight まで。本体の作業木は push のたびの merge で `src` が進むので、ソルバーは必ずこちらから読む。
-2. `python3 analysis/rel240g_20261228/run.py K --phases=0 --mins=75` を「### 済み」が出るまで繰り返す (続きから回る)。次に `--phases=1`。1 回ごとに `res_sK.jsonl` を commit・push する。
+1. `bash analysis/rel240g_20261228/setup.sh` (1T を始める前には `setup.sh 1`): 版を隣の作業木 `es_rel240g` (1T は `es_rel240g_t1`) に取り出してビルドし、preflight まで。本体の作業木は push のたびの merge で `src` が進むので、ソルバーは必ずこちらから読む。
+2. `python3 analysis/rel240g_20261228/run.py K --phases=0 --mins=75` を「### 済み」が出るまで繰り返す (続きから回る)。次に `--phases=1`。1T は `--phases=2`、`--phases=3` (4T とは版が違うので、一緒には呼べない)。1 回ごとに `res_sK.jsonl` を commit・push する。
 3. `python3 analysis/rel240g_20261228/summ.py`: 比・解けた数・並べ替えでの遅れ・既知の答えとの食い違い・Mittelmann の中での位置。
 
 `--par1` で 1T を並べて回すと短くなるが、メモリ帯域の取り合いで比が変わりうるので使わない。
