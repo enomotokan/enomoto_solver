@@ -1,0 +1,318 @@
+From b95880295901b46cdf0d9852cd8b231b0916f97c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 28 Dec 2026 12:29:10 +0000
+Subject: [PATCH 4/7] =?UTF-8?q?4:=20=E5=8F=97=E3=81=91=E5=8F=96=E3=82=8C?=
+ =?UTF-8?q?=E3=81=AA=E3=81=8B=E3=81=A3=E3=81=9F=E8=91=89=E3=82=92=E8=A7=A3?=
+ =?UTF-8?q?=E3=81=8D=E7=9B=B4=E3=81=97=E3=81=A6=E3=81=8B=E3=82=89=E9=96=89?=
+ =?UTF-8?q?=E3=81=98=E3=82=8B=20(LEAF=5FRECHECK)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ src/mip/mod.rs     | 146 +++++++++++++++++++++++++++++++++++++++++++++
+ src/mip/origchk.rs |   9 +++
+ src/mip/solver.rs  |  96 +++++++++++++++++++++++++++++
+ 3 files changed, 251 insertions(+)
+
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index 4d6024886a..6ee02940a2 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -2282,6 +2282,152 @@ thread_local! {
+     pub(super) static POLISH_TOL_LEAK: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((0.0, 0.0)) };
+ }
+ 
++/// 整数の組を決めた問題の解き直し ([`refine_fixed`]) の結論
++pub(super) enum Refined {
++    /// 行の確かめ (`is_feasible`) を通る点
++    Feas(Vec<f64>),
++    /// ずれの LP が実行不能
++    Infeasible,
++    /// どちらとも言えない
++    Unknown,
++}
++
++/// `ENOMOTO_T_MIP_LEAF_RECHECK` の葉の解き直し: 整数を `x` の値に決め、連続列は `x` からのずれ `d` を変数にした LP を解く。行の右辺は
++/// `b - a x` (積と和の誤差を足し戻した 2 倍の精度) になるので、右辺 1e11 の行でも LP の許容が絶対値で効く (反復改良)。3 回まで。
++/// 2 回目からは、行を許容 (丸めの幅を含む) の半分だけ緩めたうえで、ずれと右辺を `k` 倍に拡大して解く (LP の許容は行の係数の大きさで割り引かれるので、
++/// 係数 1e6 の行では拡大しないと 1e-5 の破れが残る)。「実行不能」は 3 回目の答えだけ信じる
++pub(super) fn refine_fixed(p: &MipProblem, x: &[f64]) -> Refined {
++    let mut x: Vec<f64> = x.iter().enumerate().map(|(j, &v)| if p.is_int[j] { v.round() } else { v.clamp(p.col_lo[j], p.col_up[j]) }).collect();
++    let cont: Vec<usize> = (0..p.n).filter(|&j| !p.is_int[j]).collect();
++    let mut at = vec![usize::MAX; p.n];
++    for (k, &j) in cont.iter().enumerate() {
++        at[j] = k;
++    }
++    for round in 0..3 {
++        // 2 回目からは、呼び手の渡した期限 ([`crate::cancel::with_deadline`]) か止めの合図の後なら続けない (どちらとも言えない。
++        // analysis/snpover_20261226 の 9 節)
++        if round > 0 && (crate::cancel::deadline_passed() || crate::cancel::halted()) {
++            return Refined::Unknown;
++        }
++        let k = [1.0, 1e3, 1e6][round];
++        // 行の緩め: 確かめ (`is_feasible`) の幅「1e-6 + 8ε Σ|a x|」の半分 (右辺 4e14 の行では、倍精度の点の丸めだけで 1 近くずれる。
++        // fuzz_smallcoef 種 405)
++        let slack: Vec<f64> = p.rows.iter().map(|r| if round == 0 { 0.0 } else { 0.5 * (domain::FEASTOL + 8.0 * f64::EPSILON * r.iter().map(|&(j, a)| (a * x[j]).abs()).sum::<f64>()) }).collect();
++        // `b - Σ a x` を誤差つきの和で (TwoSum と FMA の積の誤差)
++        let resid = |i: usize, b: f64| -> f64 {
++            let (mut s, mut e) = (b, 0.0f64);
++            for &(j, a) in &p.rows[i] {
++                let t = -a * x[j];
++                let te = (-a).mul_add(x[j], -t);
++                let n = s + t;
++                let bb = n - s;
++                e += (s - (n - bb)) + (t - bb) + te;
++                s = n;
++            }
++            s + e
++        };
++        let mut lo = Vec::with_capacity(p.m);
++        let mut up = Vec::with_capacity(p.m);
++        for i in 0..p.m {
++            lo.push(if p.row_lo[i].is_finite() { resid(i, p.row_lo[i]) } else { p.row_lo[i] });
++            up.push(if p.row_up[i].is_finite() { resid(i, p.row_up[i]) } else { p.row_up[i] });
++            // 連続列のない行は、ここで決まる
++            if !p.rows[i].iter().any(|&(j, a)| a != 0.0 && !p.is_int[j]) && {
++                let w = domain::FEASTOL + 8.0 * f64::EPSILON * p.rows[i].iter().map(|&(j, a)| (a * x[j]).abs()).sum::<f64>();
++                lo[i] > w || up[i] < -w
++            } {
++                return Refined::Infeasible;
++            }
++        }
++        if cont.is_empty() {
++            return Refined::Feas(x);
++        }
++        let rows: Vec<Vec<(usize, f64)>> = p.rows.iter().map(|r| r.iter().filter(|&&(j, _)| !p.is_int[j]).map(|&(j, a)| (at[j], a)).collect()).collect();
++        for i in 0..p.m {
++            lo[i] = (lo[i] - slack[i]) * k;
++            up[i] = (up[i] + slack[i]) * k;
++        }
++        let q = MipProblem::from_rows(
++            cont.iter().map(|&j| (p.col_lo[j] - x[j]) * k).collect(),
++            cont.iter().map(|&j| (p.col_up[j] - x[j]) * k).collect(),
++            cont.iter().map(|&j| p.cost[j]).collect(),
++            0.0,
++            1.0,
++            vec![false; cont.len()],
++            rows,
++            lo,
++            up,
++        );
++        let vars: Vec<VariableData> = (0..q.n).map(|k| VariableData { vtype: VarType::Continuous, lb: q.col_lo[k], ub: q.col_up[k] }).collect();
++        let r = solve_lp(&vars, &min_objective(&q.cost, 0.0), &problem_constraints(&q), RootSolver::Simplex, LpOptions::default());
++        match (r.status, r.x) {
++            (Status::Optimal, Some(d)) => {
++                for (c, &j) in cont.iter().enumerate() {
++                    x[j] = (x[j] + d[c] / k).clamp(p.col_lo[j], p.col_up[j]);
++                }
++                if p.is_feasible(&x, domain::FEASTOL) {
++                    return Refined::Feas(x);
++                }
++            }
++            // ずれの幅が LP の許容 (1e-9) より細いと、実行可能でも「実行不能」になる (fuzz_smallcoef 種 28: 幅 6.6e-10)。拡大した最後の回だけ信じる
++            (Status::Infeasible, _) if round == 2 => match infeasible_certified(&q) {
++                Ok(()) => return Refined::Infeasible,
++                Err(None) => return Refined::Unknown,
++                Err(Some(d)) => {
++                    for (c, &j) in cont.iter().enumerate() {
++                        x[j] = (x[j] + d[c] / k).clamp(p.col_lo[j], p.col_up[j]);
++                    }
++                    return if p.is_feasible(&x, domain::FEASTOL) { Refined::Feas(x) } else { Refined::Unknown };
++                }
++            },
++            (Status::Infeasible, _) => {}
++            (st, _) => {
++                if env_str!("ENOMOTO_DEBUG_LEAF_RECHECK").is_some() {
++                    eprintln!("LEAF_RECHECK: refine: LP {st:?}");
++                }
++                return Refined::Unknown;
++            }
++        }
++    }
++    if env_str!("ENOMOTO_DEBUG_LEAF_RECHECK").is_some() {
++        let bad: Vec<(usize, f64)> = (0..p.m)
++            .map(|i| {
++                let act: f64 = p.rows[i].iter().map(|&(j, a)| a * x[j]).sum();
++                (i, (p.row_lo[i] - act).max(act - p.row_up[i]))
++            })
++            .filter(|t| t.1 > domain::FEASTOL)
++            .take(4)
++            .collect();
++        eprintln!("LEAF_RECHECK: refine: still infeasible after 3 rounds, rows {bad:?}");
++    }
++    Refined::Unknown
++}
++
++/// [`refine_fixed`] の「実行不能」を信じてよいか。前処理と単体法の答えは許容誤差つきなので、一から作った LP (前処理なし) を解き、
++/// その双対の射線が丸めを外向きに取っても証明になる ([`solver::farkas_gap_outward`]) ときだけ `Ok`。一から作った LP が点を見つけたら
++/// `Err(Some(点))`、どちらでもなければ `Err(None)` (葉は開いたまま)。`ENOMOTO_T_REFINE_CERT`: 1 (既定) で確かめる、0 で以前の形
++/// (そのまま信じる)、2 は射線が証明にならなくても、一から作った LP も実行不能なら信じる。analysis/widecoef_20261224 の 52 節
++fn infeasible_certified(q: &MipProblem) -> Result<(), Option<Vec<f64>>> {
++    let level = tunable!("ENOMOTO_T_REFINE_CERT", 1usize, usize);
++    if level == 0 {
++        return Ok(());
++    }
++    let mut lp = crate::simplex::mip_lp::TwoStageLp::new(&q.col_lo, &q.col_up, &q.cost, &q.rows, &q.row_lo, &q.row_up);
++    let st = lp.solve(&lp::SolveLimits { deadline: crate::cancel::deadline(), ..Default::default() });
++    let r = match st {
++        lp::LpStatus::Infeasible => {
++            let proof = lp.farkas_ray().and_then(|y| solver::farkas_gap_outward(&y, &|i| (q.rows.get(i).map_or(&[][..], |r| &r[..]), q.row_lo[i], q.row_up[i]), &q.col_lo, &q.col_up));
++            if proof.is_some() || level == 2 { Ok(()) } else { Err(None) }
++        }
++        lp::LpStatus::Optimal => Err(Some(lp.col_values())),
++        _ => Err(None),
++    };
++    if env_str!("ENOMOTO_DEBUG_REFINECERT").is_some() {
++        eprintln!("REFINECERT: {st:?} {}", match &r { Ok(()) => "trusted", Err(None) => "unknown", Err(Some(_)) => "point" });
++    }
++    r
++}
++
+ /// 研磨の LP の双対値から [`POLISH_TOL_LEAK`] の (W_lp, W_mip) を計算する
+ fn tol_leak_bound(p: &MipProblem, lp: &crate::simplex::mip_lp::TwoStageLp) -> (f64, f64) {
+     let b = |a: f64, c: f64| [a, c].iter().filter(|v| v.is_finite()).fold(0.0f64, |m, v| m.max(v.abs()));
+diff --git a/src/mip/origchk.rs b/src/mip/origchk.rs
+index 6c6aba15cd..3906244e8b 100644
+--- a/src/mip/origchk.rs
++++ b/src/mip/origchk.rs
+@@ -277,6 +277,15 @@ pub(crate) fn polish_until(p: &MipProblem, x: &mut Vec<f64>, z: f64, dl: Option<
+     Timed::Late
+ }
+ 
++/// `ENOMOTO_T_MIP_LEAF_RECHECK`: 受け取られなかった葉の点 `x` を元の問題へ写し、整数の組を決めて解き直す ([`super::refine_fixed`])。
++/// 返す 2 つ目は、実行可能なときの元の問題での目的値。写せなければ `None`
++pub(super) fn leaf_refine(id: u64, x: &[f64]) -> Option<(super::Refined, f64)> {
++    let (op, xo) = to_orig(id, x)?;
++    let r = super::refine_fixed(&op, &xo);
++    let z = if let super::Refined::Feas(y) = &r { op.objective(y) } else { f64::NAN };
++    Some((r, z))
++}
++
+ fn check_inner(id: u64, tp: &MipProblem, x: &[f64], z: f64, dl: Option<std::time::Instant>) -> Check {
+     let Some((op, mut xo)) = to_orig(id, x) else {
+         STATS[4].fetch_add(1, Ordering::Relaxed);
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index 2ab07984e9..09a56ec4f4 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -5551,6 +5551,58 @@ pub(super) fn leaf_farkas_marginal<L: MipLp>(lp: &L, p: &MipProblem) -> bool {
+     m
+ }
+ 
++/// 行の重み `y` が実行不能の証明になるかを、丸めを外向きに取って確かめる。`y` と `-y` のそれぞれで、`Σ y_i r_i` の下界 (行の境界から) と
++/// `Σ_j z_j x_j` の上界 (`z = yᵀA`、列の境界 `lo`・`up` から) を、和の項数 × ε × 絶対値の和だけ外側へ緩めて比べる。必要な側の境界が無限の行は落とす
++/// (`z` は残した行だけから作るので、落としても証明のまま)。戻り値は隙間 / (Σ|y| + Σ|z|) (正なら証明。大きいほど余裕がある)、離れていなければ `None`
++pub(super) fn farkas_gap_outward<'a>(y: &[f64], rows: &dyn Fn(usize) -> (&'a [(usize, f64)], f64, f64), lo: &[f64], up: &[f64]) -> Option<f64> {
++    // 単位の丸め (項ごとの積・和の誤差を多めに見る)
++    let u = |k: usize| (k + 4) as f64 * f64::EPSILON;
++    for sg in [1.0f64, -1.0] {
++        let n = lo.len();
++        let (mut z, mut za, mut zk) = (vec![0.0f64; n], vec![0.0f64; n], vec![0usize; n]);
++        // 左辺 `Σ y_i r_i` の下界、右辺 `Σ z_j x_j` の上界、丸めの和
++        let (mut left, mut right, mut abs, mut cnt, mut norm) = (0.0f64, 0.0f64, 0.0f64, 0usize, 0.0f64);
++        for (i, &y0) in y.iter().enumerate() {
++            let yi = sg * y0;
++            if yi == 0.0 {
++                continue;
++            }
++            let (row, rl, ru) = rows(i);
++            let t = yi * if yi > 0.0 { rl } else { ru };
++            if !t.is_finite() {
++                continue;
++            }
++            left += t;
++            abs += t.abs();
++            cnt += 1;
++            norm += yi.abs();
++            for &(j, a) in row {
++                z[j] += yi * a;
++                za[j] += (yi * a).abs();
++                zk[j] += 1;
++            }
++        }
++        for j in 0..n {
++            if za[j] == 0.0 {
++                continue;
++            }
++            // `z_j` の真の値は [z - e, z + e] にある。上界は両端の値と両端の境界の積の最大
++            let e = u(zk[j]) * za[j];
++            let mul = |a: f64, b: f64| if a == 0.0 { 0.0 } else { a * b };
++            let t = [z[j] - e, z[j] + e].into_iter().map(|c| mul(c, if c > 0.0 { up[j] } else { lo[j] })).fold(f64::NEG_INFINITY, f64::max);
++            right += t;
++            abs += t.abs();
++            cnt += 1;
++            norm += z[j].abs();
++        }
++        let gap = left - right - 2.0 * u(cnt) * abs;
++        if gap.is_finite() && gap > 0.0 && norm > 0.0 {
++            return Some(gap / norm);
++        }
++    }
++    None
++}
++
+ /// 倍々精度の数 `0 + 1`。足し算・積の 1 回ごとの誤差は `8 ε² × (両辺の大きさの和)` 以下
+ #[derive(Clone, Copy, Default)]
+ pub(super) struct Dd(pub(super) f64, pub(super) f64);
+@@ -10797,6 +10849,38 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         st == LpStatus::Infeasible && lpinf_check_on() && self.lp_infeasible_marginal()
+     }
+ 
++    /// 整数列を今の定義域の値 (`x`) に固定した葉を [`super::refine_fixed`] で解き直して、開いたままか (真: 良い解がありうるのに受け取れない・
++    /// どちらとも言えない) を返す。良い点があれば受け取りを試す
++    fn leaf_still_open(&mut self, x: &[f64]) -> bool {
++        // 解き直しの LP は求解の期限までにする。間に合わなければ「どちらとも言えない」(葉は開いたまま)
++        match crate::cancel::with_deadline(self.deadline, || super::refine_fixed(self.p, x)) {
++            super::Refined::Infeasible => false,
++            // 木の問題で良い点があっても、元の問題へ写して解き直すと実行不能・良くないなら閉じてよい
++            super::Refined::Feas(y) => {
++                let better = |z: f64| z < self.prune_limit() && self.incumbent.as_ref().is_none_or(|(zi, _)| better_obj(z, *zi, *zi));
++                let z = self.p.objective(&y);
++                let o = if better(z) { crate::cancel::with_deadline(self.deadline, || super::origchk::leaf_refine(self.params.chain_id, &y)) } else { None };
++                if env_str!("ENOMOTO_DEBUG_LEAF_RECHECK").is_some() {
++                    let t = match &o { None => "unmapped", Some((super::Refined::Feas(_), _)) => "feasible", Some((super::Refined::Infeasible, _)) => "infeasible", _ => "unknown" };
++                    eprintln!("LEAF_RECHECK: leaf refined: tree {z:.14e} better {} orig {t} {:.14e} incumbent {:?}", better(z), o.as_ref().map_or(f64::NAN, |t| t.1), self.incumbent.as_ref().map(|t| t.0));
++                }
++                let open = better(z)
++                    && match o {
++                        Some((super::Refined::Feas(_), zo)) => better(zo),
++                        Some((super::Refined::Infeasible, _)) => false,
++                        _ => true,
++                    };
++                // 解き直した点で、もう一度受け取りを試す。受け取られなくても、暫定解との差が目的値の許容 (相対 1e-6) の内なら閉じてよい
++                // (受け取りの側の研磨が、同じ整数の組で許容の内だけ悪い点を出す。fuzz_smallcoef 種 604: 差 8e-7)
++                let zo = o.as_ref().map_or(z, |t| if t.1.is_nan() { z } else { t.1 });
++                // 暫定解と同じ整数の組なら、その組の最適な点はもう持っている (小さい係数の列で値が許容の内でも大きく動く。種 1732)
++                let same = |s: &Self| s.incumbent.as_ref().is_some_and(|(_, xi)| xi.len() == y.len() && (0..s.p.n).all(|j| !s.p.is_int[j] || xi[j].round() == y[j].round()));
++                open && !same(self) && !self.try_incumbent(y) && self.incumbent.as_ref().is_none_or(|(zi, _)| zo < *zi - super::domain::FEASTOL * zi.abs().max(1.0))
++            }
++            super::Refined::Unknown => true,
++        }
++    }
++
+     /// 診断用 (`ENOMOTO_MIP_DEBUG_LPINF`): ノードの LP が実行不能と出たとき、(a) LP の列の境界と定義域の食い違い、(b) 同じ行・境界で
+     /// 一から作った LP を解いた結果を表示する (b が実行可能なら単体法の誤判定)
+     fn dbg_lpinf_verify(&mut self, resolves: usize) {
+@@ -23305,6 +23389,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                             break Some(Some((j, x[j], node_obj, vec![(j, x[j])])));
+                         }
+                     }
++                    // `ENOMOTO_T_MIP_LEAF_RECHECK`: 整数が全部固定された葉の LP 解を受け取らなかった。葉を閉じてよいのは、解き直しでも実行不能か、
++                    // 値が刈りの上限以上のときだけ。どちらとも言えなければ未解決とする (捨てると正しい解を失う)
++                    if tunable!("ENOMOTO_T_MIP_LEAF_RECHECK", 1usize, usize) != 0 && !self.params.submip && node_obj < self.prune_limit() {
++                        let open = self.leaf_still_open(&x);
++                        if open {
++                            if env_str!("ENOMOTO_DEBUG_LEAF_RECHECK").is_some() {
++                                eprintln!("LEAF_RECHECK: leaf left open: LP {node_obj:.12e} limit {:.12e} ints fixed {}", self.prune_limit(), (0..self.p.n).all(|j| !self.p.is_int[j] || self.dom.lo[j] == self.dom.up[j]));
++                            }
++                            self.unresolved = true;
++                            self.unres_lb = self.unres_lb.min(node_obj.max(node.lower_bound));
++                        }
++                    }
+                     if self.dbg_on {
+                         let (fx, ox, oxr) = (self.p.is_feasible(&x, FEASTOL), self.p.objective(&x), self.p.objective(&xr));
+                         let viol: Vec<(usize, f64, f64, f64)> = (0..self.p.m)
+-- 
+2.43.0
+
