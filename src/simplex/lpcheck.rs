@@ -520,6 +520,15 @@ mod tests {
         }
     }
 
+    /// 整数列の係数の比 1 / 1e9 を整数 0 とみなすと、等式にした行 `1e9 x0 + x3 = 57e9` が x3 = 0 を強いて最適解を切り、1 を最適と返していた
+    /// (0.3.1〜0.3.8、`mip::dual_row_equalities`。analysis/kumeu_cut_20261228)。12 行の方は整数行の正規化の丸め (既定では発見法が先に解を見つける)
+    #[test]
+    fn huge_coefficient_ratio_is_not_an_integer() {
+        for threads in [1, 4] {
+            check_mips_t(&[("bigm_mip_dualeq4", -1.0), ("bigm_mip_normrow12", -758.0)], threads);
+        }
+    }
+
     /// big-M の行と、係数の幅の広い等式の組 (analysis/control30_20261228/fuzz_switch.py --wide)。42688 は、経路の集約が小さい項を右辺を緩めずに
     /// 落としたカット (`mip::cuts::small_term_relax`) が最適解を 1.3e-4 切り、43915 は、整数が決まった葉の LP の点を受け取れないまま
     /// 葉を閉じて (`Solver::leaf_still_open`)、どちらも別の値を最適と返していた (0.3.8 の 1T。analysis/widecoef_20261224 の 72・73 節)

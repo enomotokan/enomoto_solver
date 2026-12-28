@@ -5,7 +5,7 @@
 - --fix=1: 測り直し。res_sK.jsonl の 4T の ENOMOTO の行のうち、memory_limit で止まった回と最大メモリが 3 GB を超えた回だけを、直しを載せた版 (cfg の mem) で回し、res_fix_sK.jsonl に書く (元の行はそのまま)。
 - --mins: この分を過ぎたら新しい (問題, 段) を始めない (1 組は長くて 45 分。背景の実行の上限 2 時間に収めるため)。--par1: 1T の段を何本並べるか (既定 1)。
 - ソルバーは版を固定した別の作業木 (4T は隣の es_rel240g、1T は es_rel240g_t1。環境変数 REL_SRC で替えられる。setup.sh が作る) のものを読む (本体の作業木は push のたびの merge で src が進むため)。
-- --moved=1: cfg.MOVED でほかの台から移された問題だけを回し、res_sKm.jsonl に書く (元の台はその問題を飛ばす)。
+- --moved=1: cfg.MOVED でほかの台から移された問題だけを回し、res_sKm.jsonl に書く (元の台はその問題を飛ばす)。--fix=1 も付けると、res_sKm.jsonl の行を測り直して res_fix_sKm.jsonl に書く。
 - 計測中の印 .git/measuring を置く。drop_caches は呼ばない。上限 + 300 秒で止めた回は killed。crash の行は次に回したときに 1 回だけやり直す。"""
 import atexit, json, os, signal, socket, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
@@ -23,8 +23,8 @@ VK = "mem" if FIX else TH; BUILD = opt.get("build", cfg.BUILDS[VK]); SRC = Path(
 MINE = TRY.split(",") if TRY else json.loads((D / "shards.json").read_text())[int(K)]; O = D / ("res_try.jsonl" if TRY else f"res_fix_s{K}.jsonl" if FIX else f"res_s{K}.jsonl")
 MINE0 = MINE; MOVED = "moved" in opt  # --moved=1: ほかの台から移された問題だけを回す (cfg.MOVED)
 if MOVED:
-    if FIX or TRY: sys.exit("--moved は --fix・--try と一緒には使えない")
-    O = D / f"res_s{K}m.jsonl"
+    if TRY: sys.exit("--moved は --try と一緒には使えない")
+    O = D / (f"res_fix_s{K}m.jsonl" if FIX else f"res_s{K}m.jsonl")
 os.environ["PYTHONPATH"] = str(SRC / "python"); sh = lambda *a: subprocess.run(a, capture_output=True, text=True)  # noqa: E731
 if sh("git", "-C", str(SRC), "diff", "--quiet", BUILD, "--", ":/src", ":/python", ":/Cargo.toml", ":/Cargo.lock", ":/pyproject.toml").returncode: sys.exit(f"src などが {BUILD[:10]} と違う")
 pf = sh("bash", str(SRC / "scripts/preflight.sh")); print(pf.stdout, flush=True)
@@ -94,7 +94,7 @@ def unit(a):
     if q: mps.unlink(missing_ok=True)
 if FIX:
     U = {}
-    for r in map(json.loads, open(D / f"res_s{K}.jsonl")):
+    for r in map(json.loads, open(D / f"res_s{K}{'m' if MOVED else ''}.jsonl")):
         if r["solver"] == "ours" and r["th"] == 4 and (r["status"] == "memory_limit" or r["rss_mb"] > 3000) and [4, r["perm"]] in [list(cfg.PHASES[i]) for i in PH]: U.setdefault((r["problem"], r["perm"]), set()).add(r["gap"])
     print("測り直す回:", sum(map(len, U.values())), flush=True)
     for (p, q), gs in U.items():
