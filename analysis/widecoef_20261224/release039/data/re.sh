@@ -1,0 +1,3 @@
+export S=/tmp/claude-0/s/690987479085/scratchpad PATH=/tmp/claude-0/s/690987479085/scratchpad/venv/bin:$PATH OPENBLAS_NUM_THREADS=1; cd $S/wtn/analysis/control30_20261228
+one() { [ $3 = - ] && W= || W=$3; ENOMOTO_MIP_THREADS=1 PYTHONPATH=$S/libH/python timeout 1500 python3 fuzz_switch.py 250 $2 $W 2>/dev/null </dev/null | grep -a "^bad" > $S/bf/sw8/$1_libH_$2.txt; echo "$1 250 $2 1 $3 libH rc=${PIPESTATUS[0]}" >> $S/bf/sw8/log.txt; }; export -f one
+printf 'w1 76500 --wide\nw1 91750 --wide\nw1 96750 --wide\nn1 15500 -\nn1 23750 -\n' | xargs -P 2 -L1 bash -c 'one "$@"' _; echo end >> $S/bf/re.txt
