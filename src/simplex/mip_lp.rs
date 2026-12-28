@@ -2508,6 +2508,52 @@ impl TwoStageLp {
         r.map(|(l, d, c, m, sm)| (l - 1e-6 * (y.iter().map(|v| v.abs()).sum::<f64>() + d.iter().map(|v| v.abs()).sum::<f64>()), d, c, m, sm))
     }
 
+    /// 試作 `ENOMOTO_MIP_HO4_ACFIX` の `k` の診断 (k3): 終わりの双対 `y_end` で、境界の無限の側を向く被約費用の構造列があって下界が -∞ の
+    /// とき、その列がどれも正しい向き (か 0) にある途中の双対 `y_mid` と y = (1-t) y_end + t y_mid に混ぜる (どちらも最大の絶対値で正規化)。
+    /// t は、逆に出た列 j の |d_end_j| / (|d_end_j| + |d_mid_j|) の最大 (d_mid_j = 0 なら 1) を少し越える値で、列ごとの比から決まる。
+    /// 混ぜた双対の下界は [`Self::acdual_of`] と同じ安全な計算で出し直す。両方の符号を試し、下界の大きい方の (t, 下界, 被約費用) を返す
+    #[allow(clippy::type_complexity)]
+    pub fn acdual_mix(&self, y_end: &[f64], y_mid: &[f64]) -> Option<(f64, f64, Vec<f64>)> {
+        let (n, std) = (self.n, &self.std);
+        let nz = |y: &[f64]| {
+            let s = y.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+            (y.len() == std.n_rows && s > 0.0 && s.is_finite()).then(|| y.iter().map(|v| v / s).collect::<Vec<f64>>())
+        };
+        let (ye, ym) = (nz(y_end)?, nz(y_mid)?);
+        let dcol = |y: &[f64], j: usize| -> f64 { std.cols.col(j).iter().map(|&(i, a)| -a * y[i]).sum() };
+        let mut best: Option<(f64, f64, Vec<f64>)> = None;
+        for sg in [1.0f64, -1.0] {
+            let mut t = 0.0f64;
+            let mut ok = true;
+            for j in 0..n {
+                let (l, u) = (std.lb[j], std.ub[j]);
+                if l >= u || (l.is_finite() && u.is_finite()) {
+                    continue;
+                }
+                let bad = |d: f64| (d > 0.0 && !l.is_finite()) || (d < 0.0 && !u.is_finite());
+                let (de, dm) = (sg * dcol(&ye, j), sg * dcol(&ym, j));
+                if bad(dm) {
+                    ok = false;
+                    break;
+                }
+                if bad(de) {
+                    t = t.max(if dm == 0.0 { 1.0 } else { de.abs() / (de.abs() + dm.abs()) });
+                }
+            }
+            if !ok || t == 0.0 {
+                continue;
+            }
+            let t = (t * (1.0 + 1e-6) + 1e-12).min(1.0);
+            let y: Vec<f64> = ye.iter().zip(&ym).map(|(a, b)| sg * ((1.0 - t) * a + t * b)).collect();
+            if let Some((l, d)) = self.acdual_of(&y) {
+                if best.as_ref().is_none_or(|b| l > b.1) {
+                    best = Some((t, l, d));
+                }
+            }
+        }
+        best
+    }
+
     /// 今の LP (行・列の境界・費用) を内点法で解いた点 (元の空間の構造列の値) を返す。`zero_cost` なら費用 0
     /// (実行可能領域の中心付近の点)。`want_vertex` なら、その点からクロスオーバーの押し出しだけで作った頂点と
     /// 基底 (標準形の列番号: 構造列 j < n、スラック n + i) も返す。この基底は**双対実行可能とは限らない**ので、

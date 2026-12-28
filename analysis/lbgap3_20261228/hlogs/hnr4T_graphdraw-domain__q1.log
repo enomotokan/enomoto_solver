@@ -1,0 +1,82 @@
+MIP graphdraw-domain__q1 has 865 rows; 254 cols; 2600 nonzeros; 200 integer variables (180 binary)
+Coefficient ranges:
+  Matrix  [1e+00, 6e+01]
+  Cost    [1e+00, 9e+01]
+  Bound   [4e+01, 4e+01] (continuous)
+  Bound   [1e+00, 4e+01] (non-continuous)
+  RHS     [5e-01, 4e+01]
+Presolving model
+865 rows, 254 cols, 2600 nonzeros 0s
+865 rows, 254 cols, 2600 nonzeros 0s
+Presolve reductions: rows 865(-0); columns 254(-0); nonzeros 2600(-0) - Not reduced
+
+Solving MIP model with:
+   865 rows
+   254 cols (180 binary, 20 integer, 0 implied int., 54 continuous, 0 domain fixed)
+   2600 nonzeros
+   Thread count: 4 available cores, 4 logical processors, using up to 4 workers across 4 threads.
+
+Src: B => Branching; C => Central rounding; F => Feasibility pump; H => Heuristic;
+     I => Shifting; J => Feasibility jump; L => Sub-MIP; P => Empty MIP; R => Randomized rounding;
+     S => Solve LP; T => Evaluate node; U => Unbounded; X => User solution; Y => HiGHS solution;
+     Z => ZI Round; l => Trivial lower; p => Trivial point; u => Trivial upper; z => Trivial zero
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+         0       0         0   0.00%   -323            inf                  inf        0      0      0         0     0.0s
+         0       0         0   0.00%   12672           inf                  inf        0      0      1       236     0.0s
+ L       0       0         0   0.00%   13006.435203    24741             47.43%     1129    116    116      1553     0.3s
+ L       0       0         0   0.00%   13006.435203    24315             46.51%     1303     56    116      2175     0.7s
+ T     667     143       242   0.10%   13006.435203    24311             46.50%     1459     95   1381     55414     2.3s
+ T     667     143       242   0.10%   13006.435203    24227             46.31%     1459     95   1381     55414     2.3s
+ T     667     130       242   0.10%   13006.435203    23721             45.17%     1459     95   1381     55414     2.3s
+ T     667     127       242   0.10%   13006.435203    23534             44.73%     1459     95   1381     55414     2.3s
+ T    1127     165       407   0.15%   13006.435203    21659             39.95%     1608    113   2194     63586     2.7s
+ T    1127     161       407   0.15%   13006.435203    21572             39.71%     1608    113   2194     63586     2.7s
+ L    1547     214       566   0.29%   13006.435203    21225             38.72%     1814    143   3167     99560     3.8s
+ L    1951     253       740   0.48%   13006.435203    21224             38.72%     1980    190   4242    133900     5.0s
+ L    1951     253       740   0.48%   13006.435203    21219             38.70%     1980    190   4242    133900     5.0s
+      5694     604      2294   3.32%   13111.400812    21219             38.21%     2641    209   8807    264599    10.3s
+     10693     989      4451   6.08%   13255.702914    21219             37.53%     2733    234   8475    412887    15.4s
+     15738    1390      6623   8.31%   13481.781419    21219             36.46%     2872    313   8627    561857    20.8s
+ L   17032    1410      7181   8.60%   13488.016223    20883             35.41%     2893    291   8774    711196    24.7s
+     21356    1733      9055   9.62%   13551.772444    20883             35.11%     3531    324   9927    842582    29.9s
+     25879    2061     11073  10.68%   13644.888886    20883             34.66%     3418    213   9650    993269    35.0s
+     30861    2404     13274  11.91%   13722.108622    20883             34.29%     3620    354   9978     1150k    40.4s
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+     34997    2705     15098  12.71%   13798.055212    20883             33.93%     3576    319   9091     1282k    45.4s
+     39620    2991     17169  13.49%   13862.665927    20883             33.62%     3873    399   8766     1433k    50.7s
+     43506    3236     18915  14.23%   13928.771928    20883             33.30%     4006    323   9996     1575k    56.1s
+     46900    3475     20423  14.64%   13970.835911    20883             33.10%     4139    273   7882     1692k    60.0s
+
+Solving report
+  Model             graphdraw-domain__q1
+  Status            Time limit reached
+  Primal bound      20883
+  Dual bound        13970.8359111
+  Gap               33.1% (tolerance: 0.01%)
+  P-D integral      21.79
+  Solution status   feasible
+                    20883 (objective)
+                    1.7763568394e-13 (integrality violation)
+  Timing            60.00
+                    0.27 (Presolve)
+                        MIP    time [calls] = 0.00 [1]
+                        subMIP time [calls] = 0.27 [65]
+                    59.73 (Solve)
+                        MIP    time [calls] = 55.77 [1]
+                        subMIP time [calls] = 3.96 [57]
+                    0.00 (Postsolve)
+                        MIP    time [calls] = 0.00 [1]
+                        subMIP time [calls] = 0.00 [65]
+  Max sub-MIP depth 10
+  Nodes             46900
+  Repair LPs        0
+  LP iterations     1692482
+                    89376 (strong br.)
+                    261417 (separation)
+                    211559 (heuristics)

@@ -569,6 +569,9 @@ pub(super) struct LocalMip<'a> {
     clp: Option<contlp::ContLp>,
     /// 試作 `ENOMOTO_MIP_LMSLICE_TK` ([`Self::run_slice_full_lp`]) の間だけ真
     lp_full: bool,
+    /// 点の全体を見る仕事 (実行可能の確かめ・左辺の数え直し・解の写し) と lift の掃引を手間に足す ([`crate::ticks::tickfill`] の `h` と同じ。
+    /// 数え漏れがそのまま上乗せになる OBJUB の `3` だけが立てる: blp-ic98 で手間 2.4 秒の枠に実時間 13 秒。analysis/objub_20261226 の 12.23 節)
+    pub(super) count_full: bool,
 }
 
 /// `ENOMOTO_MIP_LMIP1_CAND` (試作) の候補集めの作業域: 本家 v2 の `explore_unsat_mtm_bm` に合わせ、違反行を重複なしに
@@ -651,6 +654,7 @@ impl<'a> LocalMip<'a> {
             work_cap: u64::MAX,
             clp: contlp::ContLp::new(p, lo, up),
             lp_full: false,
+            count_full: false,
         })
     }
 
@@ -838,7 +842,7 @@ impl<'a> LocalMip<'a> {
         // 目的の列が連続だけの問題では、最初の解の後の手がどれも実行可能な点になって目的値をわずかずつ良くし続け、1 手ごとに全部の行を
         // 確かめる (neos-4359986-taipa では 12 万手のほぼ全部がこれで、手間の 1.2 秒に実際は 28 秒。analysis/tickscan_20261224)。配列を順に流す仕事なので
         // 行の数に比例する分と同じ区分 ([`crate::ticks::LUM`]) で数える
-        let full_ticks = crate::ticks::tickfill('h');
+        let full_ticks = self.count_full || crate::ticks::tickfill('h');
         let full_nnz: u64 = if full_ticks { self.s.p.rows.iter().map(|r| r.len() as u64 + 1).sum::<u64>() + self.s.p.n as u64 } else { 0 };
         let full = |k: u64| {
             if full_ticks {
@@ -869,7 +873,7 @@ impl<'a> LocalMip<'a> {
         let c1_rows = tunable!("ENOMOTO_T_MIP_LMIP1_ROWS", 10usize, usize).max(1);
         let c1_ops = tunable!("ENOMOTO_T_MIP_LMIP1_OPS", 2250usize, usize).max(1);
         let c1_full = tunable!("ENOMOTO_T_MIP_LMIP1_FULL", 4.0, f64);
-        let LocalMip { s, res, start, lift_order, set_of, cand, buf, best_obj: best_obj_r, since_improve: since_r, round_best: round_r, restarts: restarts_r, step: step_r, chain_tries: tries_r, chain, t0, done: done_r, c1, swap, ot_alpha, ot_since, step_cap, work_cap, clp, lp_full: _ } = self;
+        let LocalMip { s, res, start, lift_order, set_of, cand, buf, best_obj: best_obj_r, since_improve: since_r, round_best: round_r, restarts: restarts_r, step: step_r, chain_tries: tries_r, chain, t0, done: done_r, c1, swap, ot_alpha, ot_since, step_cap, work_cap, clp, lp_full: _, count_full: _ } = self;
         let step_cap = *step_cap;
         let work_cap = *work_cap;
         let ot_steps = tunable!("ENOMOTO_T_MIP_OBJTARGET_STEPS", 20_000u64, u64).max(1);
