@@ -26,5 +26,10 @@ def one(name):
     print(name, len(rec), flush=True)
 
 
-with cf.ThreadPoolExecutor(3) as ex:
-    list(ex.map(one, sys.argv[3:]))
+M = Path(subprocess.run(["git", "rev-parse", "--absolute-git-dir"], cwd=WT, capture_output=True, text=True).stdout.strip()) / "measuring"
+M.write_text(f"pid {os.getpid()}\nwhat CORECUT 段 1\n")
+try:
+    with cf.ThreadPoolExecutor(3) as ex:
+        list(ex.map(one, sys.argv[3:]))
+finally:
+    M.unlink(missing_ok=True)
