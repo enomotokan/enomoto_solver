@@ -1402,7 +1402,7 @@ impl Engine {
         d.int_uip = matches!(lcgcont_mode(), 4..=6);
         d.rec_min = matches!(lcgcont_mode(), 5 | 6);
         d.rec_min_post = lcgcont_mode() == 6;
-        d.cut_reason_budget = u64::MAX;
+        d.cut_reason_leaf = false;
         d.proof_reason_budget = u64::MAX;
         add_engine_knowledge(p, &mut d);
         let base = d.stack_len();
@@ -2542,7 +2542,7 @@ impl Engine {
         d.int_uip = old.int_uip;
         d.rec_min = old.rec_min;
         d.rec_min_post = old.rec_min_post;
-        d.cut_reason_budget = old.cut_reason_budget;
+        d.cut_reason_leaf = old.cut_reason_leaf;
         d.proof_reason_budget = old.proof_reason_budget;
         self.base = d.stack_len();
         self.probe_scratch.root = None;
@@ -2931,7 +2931,7 @@ impl Engine {
         self.ipool = LitConflictPool::new_with(p.n, 10_000, true, true);
         let (lo0, up0) = old.bounds_at(self.base);
         let mut d = Domain::new(p);
-        d.cut_reason_budget = old.cut_reason_budget;
+        d.cut_reason_leaf = old.cut_reason_leaf;
         d.proof_reason_budget = old.proof_reason_budget;
         d.minimize = old.minimize;
         d.int_uip = old.int_uip;
