@@ -18,9 +18,11 @@ for q in QS.split(","):
             if (p, q, i, SD) in done: continue
             env = {k: x for k, x in os.environ.items() if not k.startswith("ENOMOTO_")}
             env.update(OPENBLAS_NUM_THREADS="1", PYTHONHASHSEED="0", PYTHONPATH=f"/home/user/es_ab/{V}/python", ENOMOTO_T_MIP_SEED=SD, ENOMOTO_MIP_THREADS=TH, ENOMOTO_MIP_LOG="1")
+            if q != "0": env["ENOMOTO_MIP_REORDER"] = "0"  # 既定の h は q1・q2 を同じ並びへ戻し、標本が独立でなくなる
             if a == "B": env.update(x.split("=", 1) for x in EV.split())
             z = subprocess.run([sys.executable, f"{R}/scripts/run_miplib_benchmark.py", "--worker-ours", f, "--time-limit", TL, "--threads", TH], env=env, capture_output=True, text=True, cwd="/")
             d = next((json.loads(l) for l in reversed(z.stdout.splitlines()) if l.startswith("{")), {"status": "crash"})
             P = re.findall(r"MIP: PRELCG P: .*?(\d+) fixed, (\d+) bounds tightened, (\d+) pairs, (\d+) equivalences, (\d+) implied bounds \(([\d.]+)s", z.stderr)
-            r = dict(p=p, q=q, i=i, sd=SD, arm=a, st=d["status"], z=d.get("objective"), b=d.get("bound"), t=d.get("time"), n=d.get("nodes"), prb=round(sum(float(x[-1]) for x in P), 2), fix=sum(int(x[0]) for x in P), first=P[0][:5] if P else None)
+            r = dict(p=p, q=q, i=i, sd=SD, arm=a, st=d["status"], z=d.get("objective"), b=d.get("bound"), t=d.get("time"), n=d.get("nodes"), prb=round(sum(float(x[-1]) for x in P), 2), fix=sum(int(x[0]) for x in P), first=P[0][:5] if P else None,
+                     tr=[[float(g[0]), g[1] == "true", float(g[2])] for g in re.findall(r"MIP: TREEROOT .*?\(([\d.]+)s\) hit (\w+); .*?\(([\d.]+)s\)", z.stderr)])  # 従の根の LP: [基底なしの秒, 打ち切ったか, 主の基底からの秒] (札ありの側だけ印字)
             open(O, "a").write(json.dumps(r) + "\n"); print(p, q, a, r["st"], r["t"], r["prb"], flush=True)

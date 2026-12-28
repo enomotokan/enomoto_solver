@@ -510,6 +510,16 @@ mod tests {
         }
     }
 
+    /// big-M の行と、係数の幅の広い等式の組 (analysis/control30_20261228/fuzz_switch.py --wide)。42688 は、経路の集約が小さい項を右辺を緩めずに
+    /// 落としたカット (`mip::cuts::small_term_relax`) が最適解を 1.3e-4 切り、43915 は、整数が決まった葉の LP の点を受け取れないまま
+    /// 葉を閉じて (`Solver::leaf_still_open`)、どちらも別の値を最適と返していた (0.3.8 の 1T。analysis/widecoef_20261224 の 72・73 節)
+    #[test]
+    fn big_m_switching_systems_close_no_open_leaf() {
+        for threads in [1, 4] {
+            check_mips_t(&[("bigm_mip_42688", -25789.233907104568), ("bigm_mip_43915", -866698.4374226215)], threads);
+        }
+    }
+
     /// 2 項の等式の代入が行の誤差を引き継がず、整数列の下限を 3 から 4 に上げて -0.4 を最適と返していた (`presolve/rowerr.rs` の `bound_row`)
     #[test]
     fn bound_rows_inherit_the_error_of_the_equation() {

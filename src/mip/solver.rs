@@ -1780,8 +1780,6 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) alns_srwin: ((f64, f64), (f64, f64)),
     /// `ENOMOTO_MIP_ALNS` の `i` ([`super::alns_cp::budget_integrate`]): (前に積んだ時の手間の合計, 積んだ予算の手間)
     pub(super) alns_bank: Option<(f64, f64)>,
-    /// 試作 `ENOMOTO_MIP_ALNSWIN` の `n` ([`super::alns_cp::win`]): 前に木の大近傍探索を呼んだ時の、木の手間 (大近傍探索を除く)。0 = まだ呼んでいない
-    pub(super) alns_try: f64,
     /// 試作 `ENOMOTO_MIP_LNSNEED` ([`lnsneed_on`]): 木の大近傍探索の 1 回に要る手間 (0 = まだ下限で足りないと分かっていない)
     pub(super) lns_need: f64,
     /// 最後のサブ MIP が、根の LP を終えないまま上限で止まったか
@@ -10742,7 +10740,6 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         alns_lgain: 0.0,
         alns_srwin: ((0.0, 0.0), (0.0, 0.0)),
         alns_bank: None,
-        alns_try: 0.0,
         lns_need: 0.0,
         submip_root_undone: false,
         lns_floor: false,
@@ -26657,12 +26654,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     } else {
                         lns_avail_tk
                     };
-                    // 試作 `ENOMOTO_MIP_ALNSWIN` の `n`: 貯えがなくても、木の手間が前に呼んだ時の 2 倍になったら 1 回の下限だけ試す
-                    let try_n = alns_int && super::alns_cp::win('n');
-                    let try_tree = if try_n { (crate::ticks::total() - self.tprof.tree_start_tk.max(self.ticks0) - self.lns_ticks).max(0.0) } else { 0.0 };
-                    let try_piece = tunable!("ENOMOTO_T_MIP_LNS_CALL_MIN", 0.3, f64) * 1e9;
-                    let try_due = try_n && lns_avail_tk <= 0.0 && try_tree >= if self.alns_try > 0.0 { 2.0 * self.alns_try } else { try_piece / tunable!("ENOMOTO_T_MIP_HEUR_ROLE_FRAC", 0.25, f64) };
-                    let lns_avail_tk = if try_due { 0.5 * try_piece } else { lns_avail_tk };
                     let td_n = !tk_n && lns_time && super::timedep('n') && !self.params.submip;
                     let lns_avail_it = frac * (self.node_iters + self.sb_iters) as f64 - self.lns_iters as f64;
                     let lns_avail = frac * self.start.elapsed().as_secs_f64() - self.lns_secs + self.heur_adapt_extra.1;
@@ -26839,12 +26830,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             crate::ticks::pop_budget(prev);
                         }
                         self.lns_ticks += crate::ticks::total() - tk_lns0;
-                        if try_n {
-                            self.alns_try = try_tree;
-                            if let Some(b) = self.alns_bank.as_mut().filter(|_| try_due) {
-                                b.1 += crate::ticks::total() - tk_lns0;
-                            }
-                        }
                         self.lns_iters += self.heur_iters - hi0;
                         self.lns_secs += t_lns.elapsed().as_secs_f64();
                         if let Some((ev, z0)) = mu0 {
@@ -45727,10 +45712,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let lo = tunable!("ENOMOTO_T_MIP_LNS_TIME_MIN", crate::noconst_pre::or(crate::noconst_pre::Np::LnsMin, 0.0, 0.02), f64);
         let hi = tunable!("ENOMOTO_T_MIP_HEUR_ROLE_FRAC", 0.25, f64).max(lo);
         let Some((r_lns, r_tree)) = self.alns_rates(depth) else { return lo };
-        // 試作 `ENOMOTO_MIP_ALNSWIN` の `n`: 下限なし。成果がどちらもなければ 0 (試しは木の手間が倍になるごと)
-        if super::alns_cp::win('n') {
-            return if r_lns > 0.0 { hi * r_lns / (r_lns + r_tree) } else { 0.0 };
-        }
         // 試作 `ENOMOTO_MIP_ALNSSR`: 率が測れない間も成功の割合 (呼ぶ前は (0 + 1)/(0 + 2) = 0.5 で今と同じ)
         let none = if super::alns_cp::sr_on() { self.alns_sr_frac() } else { 0.5 };
         let share = if r_lns + r_tree > 0.0 { r_lns / (r_lns + r_tree) } else { none };
@@ -45753,9 +45734,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let phi = ((z - self.global_lower_bound()) / scale).max(0.0) * w;
         let tk = crate::ticks::total();
         let (p0, t0, l0) = *self.alns_bud0.get_or_insert((phi, tk, self.lns_ticks));
-        // 試作 `ENOMOTO_MIP_ALNSWIN` の `w`: ALNS-CP が改善した時だけ窓を切り替える
-        let turn = if super::alns_cp::win('w') { std::mem::replace(&mut self.alns_sr.2, self.alns_sr.1) != self.alns_sr.1 } else { z != self.alns_win.0 };
-        if turn {
+        if z != self.alns_win.0 {
             self.alns_win = (z, self.alns_win.2, (self.lns_ticks, self.alns_lns_gain));
         }
         let piece = tunable!("ENOMOTO_T_MIP_LNS_CALL_MIN", 0.3, f64) * 1e9;
@@ -45812,10 +45791,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return Some((r_lns, r_tree));
         }
         let (wl, wg) = self.alns_win.1;
-        // 試作 `ENOMOTO_MIP_ALNSWIN` の `n`: 仮の 1 回を足さない (分母は 0 割りを避けるだけで、呼ぶ前は成果も 0)
-        if super::alns_cp::win('n') {
-            return Some(((self.alns_lns_gain - wg) / (self.lns_ticks - wl).max(1.0), r_tree));
-        }
         let r_lns = (self.alns_lns_gain - wg + r_tree * piece) / ((self.lns_ticks - wl).max(0.0) + piece);
         Some((r_lns, r_tree))
     }

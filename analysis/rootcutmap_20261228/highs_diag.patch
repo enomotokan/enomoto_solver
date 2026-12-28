@@ -1,0 +1,569 @@
+diff -ruN o/highspy-1.16.1/highs/mip/HighsLpRelaxation.cpp x/highspy-1.16.1/highs/mip/HighsLpRelaxation.cpp
+--- o/highspy-1.16.1/highs/mip/HighsLpRelaxation.cpp	2022-11-09 12:37:21.000000000 +0000
++++ x/highspy-1.16.1/highs/mip/HighsLpRelaxation.cpp	2026-12-28 07:55:27.739763356 +0000
+@@ -1,3 +1,6 @@
++#include <cstdio>
++#include <cstdlib>
++#include <string>
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ /*                                                                       */
+ /*    This file is part of the HiGHS linear optimization suite           */
+@@ -194,6 +197,12 @@
+   lpsolver.setOptionValue(
+       "dual_feasibility_tolerance",
+       mipsolver.options_mip_->getMipDualFeasibilityTolerance());
++  // 診断: HIGHS_LPOPT="k=v,k=v" で MIP の LP の設定を変える
++  if (const char* e = std::getenv("HIGHS_LPOPT")) {
++    std::string t(e); size_t a = 0;
++    while (a < t.size()) { size_t b = t.find(',', a); if (b == std::string::npos) b = t.size(); std::string kv = t.substr(a, b - a); size_t q = kv.find('=');
++      if (q != std::string::npos && lpsolver.setOptionValue(kv.substr(0, q), kv.substr(q + 1)) != HighsStatus::kOk) fprintf(stderr, "HIGHS_LPOPT bad %s\n", kv.c_str()); a = b + 1; }
++  }
+   status = Status::kNotSet;
+   numlpiters = 0;
+   avgSolveIters = 0;
+diff -ruN o/highspy-1.16.1/highs/mip/HighsMipSolverData.cpp x/highspy-1.16.1/highs/mip/HighsMipSolverData.cpp
+--- o/highspy-1.16.1/highs/mip/HighsMipSolverData.cpp	2022-11-09 12:37:21.000000000 +0000
++++ x/highspy-1.16.1/highs/mip/HighsMipSolverData.cpp	2026-12-28 07:24:55.817115156 +0000
+@@ -6,6 +6,7 @@
+ /*                                                                       */
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ #include "mip/HighsMipSolverData.h"
++#include "mip/SubDiag.h"
+ 
+ #include <random>
+ #include <sstream>
+@@ -1757,6 +1758,7 @@
+     solobj = mipsolver_reduced_objective_value;
+     if (solobj >= upper_bound) return false;
+ 
++    if (subdiag::on()) fprintf(stderr, "SUBDIAG sol depth %d t %.2f src %d (%s) obj %.10g nodes %lld\n", (int)mipsolver.submip_level, subdiag::now(), solution_source, solutionSourceToString(solution_source).c_str(), solobj, (long long)num_nodes);
+     double prev_upper_bound = upper_bound;
+ 
+     upper_bound = solobj;
+@@ -2513,6 +2515,7 @@
+ 
+   rootlpsol = getLp().getLpSolver().getSolution().col_value;
+   rootlpsolobj = getLp().getObjective();
++  if (subdiag::on()) fprintf(stderr, "SUBDIAG rootsep depth %d t %.2f rounds %d obj %.10g -> %.10g\n", (int)mipsolver.submip_level, subdiag::now(), (int)nseparounds, firstlpsolobj, rootlpsolobj);
+   getLp().setIterationLimit(std::max(10000, int(10 * avgrootlpiters)));
+ 
+   if (mipsolver.options_mip_->mip_heuristic_run_zi_round) {
+diff -ruN o/highspy-1.16.1/highs/mip/HighsPrimalHeuristics.cpp x/highspy-1.16.1/highs/mip/HighsPrimalHeuristics.cpp
+--- o/highspy-1.16.1/highs/mip/HighsPrimalHeuristics.cpp	2022-11-09 12:37:21.000000000 +0000
++++ x/highspy-1.16.1/highs/mip/HighsPrimalHeuristics.cpp	2026-12-28 07:24:55.817469124 +0000
+@@ -6,6 +6,8 @@
+ /*                                                                       */
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ #include "mip/HighsPrimalHeuristics.h"
++#include "mip/SubDiag.h"
++#include "Highs.h"
+ 
+ #include <numeric>
+ #include <unordered_set>
+@@ -146,6 +148,22 @@
+         mipsolver.mipdata_->feastol * std::max(curr_abs_gap, 1000.0);
+   }
+ 
++  int sd_id = -1; double sd_t = 0; int sd_free = 0; const char* sd_kind = subdiag::kind();
++  if (subdiag::on()) {
++    sd_id = ++subdiag::id(); int fr = 0, ni = 0;
++    for (HighsInt i = 0; i < submip.num_col_; ++i)
++      if (submip.integrality_[i] != HighsVarType::kContinuous) { ++ni; if (submip.col_lower_[i] < submip.col_upper_[i]) ++fr; }
++    sd_free = fr;
++    if (subdiag::dir() && !mipsolver.submip) {
++      const double w0 = subdiag::now();
++      Highs h; h.setOptionValue("output_flag", false); HighsLp m = submip; m.col_names_.clear(); m.row_names_.clear(); m.model_name_ = "sub"; m.objective_name_ = "";
++      h.passModel(m); h.writeModel(std::string(subdiag::dir()) + "/h" + std::to_string(sd_id) + ".mps");
++      subdiag::excl() += subdiag::now() - w0;
++    }
++    sd_t = subdiag::now();
++    fprintf(stderr, "SUBDIAG begin id %d depth %d kind %s t %.2f parentlb %.10g offset %.10g rows %d cols %d int %d free %d rate %.4f maxnodes %d parentsols %d parentrows %d upper %.10g\n", sd_id, (int)mipsolver.submip_level + 1, sd_kind, sd_t,
++            mipsolver.mipdata_->lower_bound, mipsolver.model_->offset_, (int)submip.num_row_, (int)submip.num_col_, ni, fr, fixingRate, (int)maxnodes, (int)mipsolver.mipdata_->numImprovingSols, (int)mipsolver.model_->num_row_, worker.upper_limit);
++  }
+   // check if only root presolve is allowed
+   if (submipoptions.mip_root_presolve_only)
+     submipoptions.presolve = kHighsOffString;
+@@ -193,6 +211,11 @@
+   // Ensure that sub-solver call time data accumulate in the sub-MIP record
+   mipsolver.profiling_->setSubMip(true);
+   submipsolver.run();
++  if (subdiag::on())
++    fprintf(stderr, "SUBDIAG end id %d depth %d kind %s t %.2f secs %.2f status %d nodes %lld lpiters %lld presolved %d x %d obj %.10g free %d rate %.4f\n", sd_id, (int)mipsolver.submip_level + 1, sd_kind, subdiag::now(), subdiag::now() - sd_t,
++            (int)submipsolver.modelstatus_, (long long)submipsolver.node_count_, submipsolver.mipdata_ ? (long long)submipsolver.mipdata_->total_lp_iterations : -1LL, submipsolver.mipdata_ ? (int)submipsolver.numRow() : -1, submipsolver.mipdata_ ? (int)submipsolver.numCol() : -1,
++            submipsolver.solution_.empty() ? kHighsInf : submipsolver.solution_objective_, sd_free, fixingRate);
++  subdiag::kind() = sd_kind;
+   if (mipsolver.profiling_->sub_solver_)
+     printf(
+         "HighsPrimalHeuristics::solveSubMip After  run() for %sMIP at depth "
+@@ -337,6 +360,7 @@
+ };
+ 
+ void HighsPrimalHeuristics::rootReducedCost(HighsMipWorker& worker) {
++  subdiag::kind() = "REDC";
+   std::vector<std::pair<double, HighsDomainChange>> lurkingBounds =
+       mipsolver.mipdata_->redcostfixing.getLurkingBounds(
+           mipsolver, worker.getGlobalDomain());
+@@ -420,6 +444,7 @@
+ 
+ void HighsPrimalHeuristics::RENS(HighsMipWorker& worker,
+                                  const std::vector<double>& tmp) {
++  subdiag::kind() = "RENS";
+   // return if domain is infeasible
+   if (worker.getGlobalDomain().infeasible()) return;
+ 
+@@ -669,6 +694,7 @@
+ 
+ void HighsPrimalHeuristics::RINS(HighsMipWorker& worker,
+                                  const std::vector<double>& relaxationsol) {
++  subdiag::kind() = "RINS";
+   // return if domain is infeasible
+   if (worker.getGlobalDomain().infeasible()) return;
+ 
+diff -ruN o/highspy-1.16.1/highs/mip/HighsSearch.cpp x/highspy-1.16.1/highs/mip/HighsSearch.cpp
+--- o/highspy-1.16.1/highs/mip/HighsSearch.cpp	2022-11-09 12:37:21.000000000 +0000
++++ x/highspy-1.16.1/highs/mip/HighsSearch.cpp	2026-12-28 07:24:55.819102348 +0000
+@@ -1,3 +1,6 @@
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ /*                                                                       */
+ /*    This file is part of the HiGHS linear optimization suite           */
+@@ -880,6 +883,8 @@
+ }
+ 
+ HighsSearch::NodeResult HighsSearch::evaluateNode() {
++  static thread_local int nlp_depth = 0;
++  struct NlpGuard { int& d; NlpGuard(int& x) : d(x) { ++d; } ~NlpGuard() { --d; } } nlp_guard(nlp_depth);
+   assert(!nodestack.empty());
+   NodeData& currnode = nodestack.back();
+   const NodeData* parent = getParentNodeData();
+@@ -942,8 +947,33 @@
+     }
+ #endif
+     int64_t oldnumiters = lp->getNumLpIterations();
++    static const bool nlp_on = std::getenv("HIGHS_NODELP") != nullptr;
++    auto nlp_t0 = std::chrono::steady_clock::now();
++    // lpiter (2026-12-22): 解く前の中身。直前の LP の解 (親の解) が今の局所の境界を破る列の数と量、局所の境界の変更の数、固定の列の数
++    int nlp_pinf_n = 0, nlp_fix = 0;
++    double nlp_pinf_sum = 0.0;
++    if (nlp_on) {
++      const auto& sol = lp->getSolution().col_value;
++      const HighsInt nc = mipsolver.numCol();
++      for (HighsInt i = 0; i < nc; ++i) {
++        double lo = localdom.col_lower_[i], up = localdom.col_upper_[i];
++        if (lo == up) ++nlp_fix;
++        if ((HighsInt)sol.size() == nc) {
++          double v = sol[i];
++          double d = v < lo ? lo - v : (v > up ? v - up : 0.0);
++          if (d > 1e-6) { ++nlp_pinf_n; nlp_pinf_sum += d; }
++        }
++      }
++    }
++    const int nlp_nchg = (int)localdom.getDomainChangeStack().size();
+     HighsLpRelaxation::Status status = lp->resolveLp(&localdom);
+     lpiterations += lp->getNumLpIterations() - oldnumiters;
++    if (nlp_on) {
++      double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - nlp_t0).count();
++      fprintf(stderr, "NLP d %d it %lld rows %d mrows %d secs %.6f st %d sub %d heur %d rec %d pinf %d pinfsum %.6e chg %d fix %d ncol %d\n", (int)nodestack.size(),
++              (long long)(lp->getNumLpIterations() - oldnumiters), (int)lp->numRows(), (int)mipsolver.numRow(), secs,
++              (int)status, (int)(mipsolver.submip ? 1 : 0), (int)inheuristic, nlp_depth - 1, nlp_pinf_n, nlp_pinf_sum, nlp_nchg, nlp_fix, (int)mipsolver.numCol());
++    }
+ 
+     currnode.lower_bound =
+         std::max(localdom.getObjectiveLowerBound(), currnode.lower_bound);
+diff -ruN o/highspy-1.16.1/highs/mip/HighsSeparation.cpp x/highspy-1.16.1/highs/mip/HighsSeparation.cpp
+--- o/highspy-1.16.1/highs/mip/HighsSeparation.cpp	2022-11-09 12:37:21.000000000 +0000
++++ x/highspy-1.16.1/highs/mip/HighsSeparation.cpp	2026-12-28 11:37:48.520127625 +0000
+@@ -10,6 +10,10 @@
+ #include <algorithm>
+ #include <cassert>
+ #include <queue>
++#include <cstdlib>
++#include <cstdio>
++#include <cstring>
++static bool hsepOff(char c){const char* e=getenv("HSEP_OFF");return e && strchr(e,c);}
+ 
+ #include "mip/HighsCliqueTable.h"
+ #include "mip/HighsDomain.h"
+@@ -47,6 +51,11 @@
+   const HighsSolution& sol = lp->getLpSolver().getSolution();
+ 
+   HighsMipSolverData& mipdata = *lp->getMipSolver().mipdata_;
++  const bool hlog = getenv("HSEP_LOG") && !lp->getMipSolver().submip && &propdomain == &mipdata.getDomain() && mipdata.num_nodes == 0;
++  const double hobj0 = lp->getObjective();
++  auto hfix = [&]() { HighsInt nf = 0; const HighsDomain& g = mipworker_.getGlobalDomain(); for (size_t j = 0; j < g.col_lower_.size(); ++j) if (g.col_lower_[j] == g.col_upper_[j]) ++nf; return (int)nf; };
++  auto hfixl = [&]() { HighsInt nf = 0; for (size_t j = 0; j < propdomain.col_lower_.size(); ++j) if (propdomain.col_lower_[j] == propdomain.col_upper_[j]) ++nf; return (int)nf; };
++  if (hlog) fprintf(stderr, "HSEP step start obj %.6f fixed global %d local %d ub %g\n", hobj0, hfix(), hfixl(), mipworker_.upper_limit);
+ 
+   auto propagateAndResolve = [&]() {
+     if (propdomain.infeasible() || mipworker_.getGlobalDomain().infeasible()) {
+@@ -88,11 +97,15 @@
+       }
+     }
+ 
++    if (hlog) fprintf(stderr, "HSEP step propagate: %d bound changes, obj %.6f fixed global %d local %d\n", numBoundChgs, lp->getObjective(), hfix(), hfixl());
+     return numBoundChgs;
+   };
+ 
+   if (!mipdata.parallelLockActive())
+     lp->getMipSolver().profiling_->start(implBoundClock);
++  HighsInt hp0 = mipworker_.getCutPool().getNumCuts();
++  HighsInt hpi = 0, hpc = 0, hps[3] = {0, 0, 0};
++  if (!hsepOff('i'))
+   mipdata.implications.separateImpliedBounds(
+       *lp, lp->getSolution().col_value, mipworker_.getCutPool(),
+       mipdata.feastol, mipworker_.getGlobalDomain(),
+@@ -100,6 +113,7 @@
+   if (!mipdata.parallelLockActive())
+     lp->getMipSolver().profiling_->stop(implBoundClock);
+ 
++  hpi = mipworker_.getCutPool().getNumCuts() - hp0; hp0 += hpi;
+   HighsInt ncuts = 0;
+   HighsInt numboundchgs = propagateAndResolve();
+   if (numboundchgs == -1)
+@@ -109,6 +123,7 @@
+ 
+   if (!mipdata.parallelLockActive())
+     lp->getMipSolver().profiling_->start(cliqueClock);
++  if (!hsepOff('c'))
+   mipdata.cliquetable.separateCliques(
+       lp->getMipSolver(), sol.col_value, mipworker_.getCutPool(),
+       mipdata.feastol,
+@@ -120,6 +135,22 @@
+   if (!mipdata.parallelLockActive())
+     lp->getMipSolver().profiling_->stop(cliqueClock);
+ 
++  hpc = mipworker_.getCutPool().getNumCuts() - hp0;
++  if (hlog && getenv("HSEP_DUMP")) {
++    const HighsCutPool& cp = mipworker_.getCutPool();
++    const auto& M = cp.getMatrix();
++    for (HighsInt r = hp0; r < hp0 + hpc; ++r) {
++      double act = 0;
++      fprintf(stderr, "HSEP clqcut len %d rhs %g :", (int)(M.getRowEnd(r) - M.getRowStart(r)), cp.getRhs()[r]);
++      for (HighsInt k = M.getRowStart(r); k < M.getRowEnd(r); ++k) {
++        HighsInt j = M.getARindex()[k];
++        act += M.getARvalue()[k] * sol.col_value[j];
++        fprintf(stderr, " %s:%g(%.3f)", lp->getMipSolver().model_->col_names_.empty() ? "?" : lp->getMipSolver().model_->col_names_[j].c_str(), M.getARvalue()[k], sol.col_value[j]);
++      }
++      fprintf(stderr, " | act %g\n", act);
++    }
++  }
++  hp0 += hpc;
+   numboundchgs = propagateAndResolve();
+   if (numboundchgs == -1)
+     return 0;
+@@ -139,8 +170,12 @@
+   }
+   HighsLpAggregator lpAggregator(*lp);
+ 
++  int hk = 0;
+   for (const std::unique_ptr<HighsSeparator>& separator : separators) {
++    const char hc = "tpm"[hk];
++    if (!hsepOff(hc))
+     separator->run(*lp, lpAggregator, transLp, mipworker_.getCutPool());
++    hps[hk] = mipworker_.getCutPool().getNumCuts() - hp0; hp0 += hps[hk]; ++hk;
+     if (mipworker_.getGlobalDomain().infeasible()) {
+       status = HighsLpRelaxation::Status::kInfeasible;
+       return 0;
+@@ -161,10 +196,16 @@
+                                   mipdata.feastol, mipdata.cutpools, true);
+   }
+ 
++  const HighsInt hset = cutset.numCuts();
+   if (cutset.numCuts() > 0) {
+     ncuts += cutset.numCuts();
+     lp->addCuts(cutset);
+     status = lp->resolveLp(&propdomain);
++    // 診断: HSEP_LPDUMP=<接頭辞> で、周ごとのカットを入れた後の LP を書く (HSEP_LPDUMP_MAX 周まで)
++    if (hlog && getenv("HSEP_LPDUMP")) {
++      static int kd = 0; const char* mx = getenv("HSEP_LPDUMP_MAX");
++      if (kd < (mx ? atoi(mx) : 3)) lp->getLpSolver().writeModel(std::string(getenv("HSEP_LPDUMP")) + "_" + std::to_string(kd++) + ".mps");
++    }
+     lp->performAging(true);
+ 
+     // only for the master domain.
+@@ -177,6 +218,10 @@
+     }
+   }
+ 
++  if (hlog)
++    fprintf(stderr, "HSEP round: obj %.6f -> %.6f pool+ impl %d clq %d tab %d path %d modk %d; to LP %d; pool %d\n",
++            hobj0, lp->getObjective(), (int)hpi, (int)hpc, (int)hps[0], (int)hps[1], (int)hps[2], (int)hset,
++            (int)mipworker_.getCutPool().getNumCuts());
+   return ncuts;
+ }
+ 
+diff -ruN o/highspy-1.16.1/highs/mip/HighsSeparation.cpp.orig x/highspy-1.16.1/highs/mip/HighsSeparation.cpp.orig
+--- o/highspy-1.16.1/highs/mip/HighsSeparation.cpp.orig	1970-01-01 00:00:00.000000000 +0000
++++ x/highspy-1.16.1/highs/mip/HighsSeparation.cpp.orig	2022-11-09 12:37:21.000000000 +0000
+@@ -0,0 +1,230 @@
++/* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
++/*                                                                       */
++/*    This file is part of the HiGHS linear optimization suite           */
++/*                                                                       */
++/*    Available as open-source under the MIT License                     */
++/*                                                                       */
++/* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
++#include "mip/HighsSeparation.h"
++
++#include <algorithm>
++#include <cassert>
++#include <queue>
++
++#include "mip/HighsCliqueTable.h"
++#include "mip/HighsDomain.h"
++#include "mip/HighsImplications.h"
++#include "mip/HighsLpAggregator.h"
++#include "mip/HighsLpRelaxation.h"
++#include "mip/HighsMachineSchedSeparator.h"
++#include "mip/HighsMipSolverData.h"
++#include "mip/HighsModkSeparator.h"
++#include "mip/HighsPathSeparator.h"
++#include "mip/HighsTableauSeparator.h"
++#include "mip/HighsTransformedLp.h"
++
++HighsSeparation::HighsSeparation(HighsMipWorker& mipworker)
++    : mipworker_(mipworker) {
++  /*
++  if (mipworker.mipsolver_.profiling_->mip_) {
++    implBoundClock =
++        mipworker.mipsolver_.profiling_->getSepaClockIndex(kImplboundSepaString);
++    cliqueClock =
++        mipworker.mipsolver_.profiling_->getSepaClockIndex(kCliqueSepaString);
++  }
++  */
++  implBoundClock = 990;
++  cliqueClock = 991;
++  const HighsMipSolver& mipsolver = mipworker.getMipSolver();
++  separators.emplace_back(new HighsTableauSeparator(mipsolver));
++  separators.emplace_back(new HighsPathSeparator(mipsolver));
++  separators.emplace_back(new HighsModkSeparator(mipsolver));
++  separators.emplace_back(new HighsMachineSchedSeparator(mipsolver));
++}
++
++HighsInt HighsSeparation::separationRound(HighsDomain& propdomain,
++                                          HighsLpRelaxation::Status& status) {
++  const HighsSolution& sol = lp->getLpSolver().getSolution();
++
++  HighsMipSolverData& mipdata = *lp->getMipSolver().mipdata_;
++
++  auto propagateAndResolve = [&]() {
++    if (propdomain.infeasible() || mipworker_.getGlobalDomain().infeasible()) {
++      status = HighsLpRelaxation::Status::kInfeasible;
++      propdomain.clearChangedCols();
++      return -1;
++    }
++
++    propdomain.propagate();
++    if (propdomain.infeasible()) {
++      status = HighsLpRelaxation::Status::kInfeasible;
++      propdomain.clearChangedCols();
++      return -1;
++    }
++
++    // only modify cliquetable for master worker.
++    if (&propdomain == &mipdata.getDomain())
++      mipdata.cliquetable.cleanupFixed(mipdata.getDomain());
++
++    if (mipworker_.getGlobalDomain().infeasible()) {
++      status = HighsLpRelaxation::Status::kInfeasible;
++      propdomain.clearChangedCols();
++      return -1;
++    }
++
++    int numBoundChgs = (int)propdomain.getChangedCols().size();
++
++    while (!propdomain.getChangedCols().empty()) {
++      lp->setObjectiveLimit(mipworker_.upper_limit);
++      status = lp->resolveLp(&propdomain);
++      if (!lp->scaledOptimal(status)) return -1;
++
++      if (&propdomain == &mipdata.getDomain() &&
++          lp->unscaledDualFeasible(status)) {
++        mipdata.redcostfixing.addRootRedcost(
++            mipdata.mipsolver, lp->getSolution().col_dual, lp->getObjective());
++        if (mipworker_.upper_limit != kHighsInf)
++          mipdata.redcostfixing.propagateRootRedcost(mipdata.mipsolver);
++      }
++    }
++
++    return numBoundChgs;
++  };
++
++  if (!mipdata.parallelLockActive())
++    lp->getMipSolver().profiling_->start(implBoundClock);
++  mipdata.implications.separateImpliedBounds(
++      *lp, lp->getSolution().col_value, mipworker_.getCutPool(),
++      mipdata.feastol, mipworker_.getGlobalDomain(),
++      mipdata.parallelLockActive());
++  if (!mipdata.parallelLockActive())
++    lp->getMipSolver().profiling_->stop(implBoundClock);
++
++  HighsInt ncuts = 0;
++  HighsInt numboundchgs = propagateAndResolve();
++  if (numboundchgs == -1)
++    return 0;
++  else
++    ncuts += numboundchgs;
++
++  if (!mipdata.parallelLockActive())
++    lp->getMipSolver().profiling_->start(cliqueClock);
++  mipdata.cliquetable.separateCliques(
++      lp->getMipSolver(), sol.col_value, mipworker_.getCutPool(),
++      mipdata.feastol,
++      mipdata.parallelLockActive() ? mipworker_.randgen
++                                   : mipdata.cliquetable.getRandgen(),
++      mipdata.parallelLockActive()
++          ? mipworker_.getNumNeighbourhoodQueries()
++          : mipdata.cliquetable.getNumNeighbourhoodQueries());
++  if (!mipdata.parallelLockActive())
++    lp->getMipSolver().profiling_->stop(cliqueClock);
++
++  numboundchgs = propagateAndResolve();
++  if (numboundchgs == -1)
++    return 0;
++  else
++    ncuts += numboundchgs;
++
++  if (&propdomain != &mipworker_.getGlobalDomain())
++    lp->computeBasicDegenerateDuals(
++        mipdata.feastol, propdomain, mipworker_.getGlobalDomain(),
++        mipworker_.getConflictPool(), mipworker_.getPseudocost(), true);
++
++  HighsTransformedLp transLp(*lp, mipdata.implications,
++                             mipworker_.getGlobalDomain());
++  if (mipworker_.getGlobalDomain().infeasible()) {
++    status = HighsLpRelaxation::Status::kInfeasible;
++    return 0;
++  }
++  HighsLpAggregator lpAggregator(*lp);
++
++  for (const std::unique_ptr<HighsSeparator>& separator : separators) {
++    separator->run(*lp, lpAggregator, transLp, mipworker_.getCutPool());
++    if (mipworker_.getGlobalDomain().infeasible()) {
++      status = HighsLpRelaxation::Status::kInfeasible;
++      return 0;
++    }
++  }
++
++  numboundchgs = propagateAndResolve();
++  if (numboundchgs == -1)
++    return 0;
++  else
++    ncuts += numboundchgs;
++
++  mipworker_.getCutPool().separate(sol.col_value, propdomain, cutset,
++                                   mipdata.feastol, mipdata.cutpools);
++  // Also separate the global cut pool
++  if (&mipworker_.getCutPool() != &mipdata.getCutPool()) {
++    mipdata.getCutPool().separate(sol.col_value, propdomain, cutset,
++                                  mipdata.feastol, mipdata.cutpools, true);
++  }
++
++  if (cutset.numCuts() > 0) {
++    ncuts += cutset.numCuts();
++    lp->addCuts(cutset);
++    status = lp->resolveLp(&propdomain);
++    lp->performAging(true);
++
++    // only for the master domain.
++    if (&propdomain == &mipdata.getDomain() &&
++        lp->unscaledDualFeasible(status)) {
++      mipdata.redcostfixing.addRootRedcost(
++          mipdata.mipsolver, lp->getSolution().col_dual, lp->getObjective());
++      if (mipdata.upper_limit != kHighsInf)
++        mipdata.redcostfixing.propagateRootRedcost(mipdata.mipsolver);
++    }
++  }
++
++  return ncuts;
++}
++
++void HighsSeparation::separate(HighsDomain& propdomain) {
++  HighsLpRelaxation::Status status = lp->getStatus();
++  const HighsMipSolver& mipsolver = lp->getMipSolver();
++
++  if (lp->scaledOptimal(status) && !lp->getFractionalIntegers().empty()) {
++    // double firstobj = lp->getObjective();
++    double firstobj = mipsolver.mipdata_->rootlpsolobj;
++
++    while (lp->getObjective() < mipworker_.optimality_limit) {
++      double lastobj = lp->getObjective();
++
++      int64_t nlpiters = -lp->getNumLpIterations();
++      HighsInt ncuts = separationRound(propdomain, status);
++      nlpiters += lp->getNumLpIterations();
++
++      if (mipsolver.mipdata_->parallelLockActive()) {
++        mipworker_.getSepaLpIterations() += nlpiters;
++      } else {
++        mipsolver.mipdata_->sepa_lp_iterations += nlpiters;
++        mipsolver.mipdata_->total_lp_iterations += nlpiters;
++      }
++
++      // printf("separated %" HIGHSINT_FORMAT " cuts\n", ncuts);
++
++      // printf(
++      //     "separation round %" HIGHSINT_FORMAT " at node %" HIGHSINT_FORMAT "
++      //     added %" HIGHSINT_FORMAT " cuts objective changed " "from %g to %g,
++      //     first obj is %g\n", nrounds, (HighsInt)nnodes, ncuts, lastobj,
++      //     lp->getObjective(), firstobj);
++      if (ncuts == 0 || !lp->scaledOptimal(status) ||
++          lp->getFractionalIntegers().empty())
++        break;
++
++      // if the objective improved considerably we continue
++      if ((lp->getObjective() - firstobj) <=
++          std::max((lastobj - firstobj), mipsolver.mipdata_->feastol) * 1.01)
++        break;
++    }
++
++    // printf("done separating\n");
++  } else {
++    // printf("no separation, just aging. status: %" HIGHSINT_FORMAT "\n",
++    //        (HighsInt)status);
++    lp->performAging(true);
++
++    mipworker_.getCutPool().performAging();
++  }
++}
+diff -ruN o/highspy-1.16.1/highs/mip/SubDiag.h x/highspy-1.16.1/highs/mip/SubDiag.h
+--- o/highspy-1.16.1/highs/mip/SubDiag.h	1970-01-01 00:00:00.000000000 +0000
++++ x/highspy-1.16.1/highs/mip/SubDiag.h	2026-12-28 07:24:55.817639293 +0000
+@@ -0,0 +1,17 @@
++// 診断 (解き方は変えない): HIGHS_SUBDIAG=1 でサブ MIP の数え、HIGHS_SUBDUMP=<dir> で深さ 1 のサブ MIP を MPS に書き出す
++#pragma once
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <string>
++namespace subdiag {
++inline bool on() { static const bool v = getenv("HIGHS_SUBDIAG") != nullptr; return v; }
++inline const char* dir() { static const char* v = getenv("HIGHS_SUBDUMP"); return v; }
++inline double& excl() { static double v = 0; return v; }
++inline double now() {
++  static const auto t0 = std::chrono::steady_clock::now();
++  return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() - excl();
++}
++inline const char*& kind() { static const char* v = "-"; return v; }
++inline int& id() { static int v = 0; return v; }
++}  // namespace subdiag
+diff -ruN o/highspy-1.16.1/highs/simplex/HEkkDualRow.cpp x/highspy-1.16.1/highs/simplex/HEkkDualRow.cpp
+--- o/highspy-1.16.1/highs/simplex/HEkkDualRow.cpp	2022-11-09 12:37:21.000000000 +0000
++++ x/highspy-1.16.1/highs/simplex/HEkkDualRow.cpp	2026-12-28 07:55:27.740304499 +0000
+@@ -1,3 +1,4 @@
++#include <cstdlib>
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ /*                                                                       */
+ /*    This file is part of the HiGHS linear optimization suite           */
+@@ -501,6 +502,9 @@
+     finalCompare = max(finalCompare, pass_workData[i].second);
+   finalCompare = min(0.1 * finalCompare, 1.0);
+   HighsInt countGroup = pass_workGroup.size() - 1;
++  // 診断: HIGHS_NOFLIP=1 で境界の反転をしない (最初の組だけから選ぶ)
++  static const bool noflip = std::getenv("HIGHS_NOFLIP") != nullptr;
++  if (noflip) { countGroup = 1; finalCompare = 0; }
+   breakGroup = -1;
+   breakIndex = -1;
+   for (HighsInt iGroup = countGroup - 1; iGroup >= 0; iGroup--) {
