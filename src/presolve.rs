@@ -1882,12 +1882,23 @@ mod tests {
     }
 }
 
+/// 診断 `ENOMOTO_DEBUG_PRESOLVE_WITNESS` の値。`@ファイル` ならファイルの中身 (環境変数 1 つは 128 KB までで、列の多い問題の点が渡せない)
+fn witness_text() -> Option<&'static str> {
+    static T: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let w = env_str!("ENOMOTO_DEBUG_PRESOLVE_WITNESS")?;
+    T.get_or_init(|| match w.strip_prefix('@') {
+        Some(f) => std::fs::read_to_string(f).ok().map(|s| s.trim().to_string()),
+        None => Some(w.to_string()),
+    })
+    .as_deref()
+}
+
 /// 診断 `ENOMOTO_DEBUG_PRESOLVE_WITNESS=x_0,x_1,…` (元の座標の実行可能点。振る舞いは変えない、analysis/widecoef_20261224): 前処理の各段の後の
 /// 行と境界を、その点がどれだけ破るかを stderr に出す (偽の実行不能がどの段で生まれるかを決める)。消去した列は行に出ないので、点の残りの列だけで測れる
 /// (平行列の併合の後は列の意味が変わるので当てにならない)
 #[allow(clippy::too_many_arguments)]
 fn debug_presolve_witness(round: usize, label: &str, d: &[f64], a: &FaerCsr, b: &[f64], g: propagate::GView, lb: &[f64], ub: &[f64], log: &[PostsolveStep]) {
-    let Some(w) = env_str!("ENOMOTO_DEBUG_PRESOLVE_WITNESS") else { return };
+    let Some(w) = witness_text() else { return };
     let x: Vec<f64> = w.split(',').zip(d).map(|(v, d)| v.parse::<f64>().unwrap_or(0.0) / d).collect();
     if x.len() != lb.len() {
         return;
@@ -1932,13 +1943,13 @@ fn debug_presolve_witness(round: usize, label: &str, d: &[f64], a: &FaerCsr, b: 
 
 /// 診断 `ENOMOTO_DEBUG_PRESOLVE_WITNESS` の点 (長さが `n` のときだけ。前処理の LCG の衝突解析の確かめ `Domain::dbg_sol` に渡す)
 pub(crate) fn debug_witness_point(n: usize) -> Option<Vec<f64>> {
-    let x: Vec<f64> = env_str!("ENOMOTO_DEBUG_PRESOLVE_WITNESS")?.split(',').map(|v| v.parse::<f64>().unwrap_or(0.0)).collect();
+    let x: Vec<f64> = witness_text()?.split(',').map(|v| v.parse::<f64>().unwrap_or(0.0)).collect();
     (x.len() == n).then_some(x)
 }
 
 /// 診断 `ENOMOTO_DEBUG_PRESOLVE_WITNESS` の MIP の側 (尺度なしの問題): 今の行に出てくる列の境界と、行の破れの最大を出す
 pub(crate) fn debug_mip_witness(label: &str, p: &crate::mip::problem::MipProblem) {
-    let Some(w) = env_str!("ENOMOTO_DEBUG_PRESOLVE_WITNESS") else { return };
+    let Some(w) = witness_text() else { return };
     let x: Vec<f64> = w.split(',').map(|v| v.parse::<f64>().unwrap_or(0.0)).collect();
     if x.len() != p.n {
         return;
