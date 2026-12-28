@@ -10615,6 +10615,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
                 && (nodecnt('p') || nodecnt('h'))
                 && !super::separation::fixed_charge_network_for_nodes(p),
         ibyld: Default::default(),
+        lpcut: Default::default(),
         nc_root_fp: crate::fixhash::HashMap::default(),
         confcut_fp: crate::fixhash::HashMap::default(),
         localcut_gfp: crate::fixhash::HashSet::default(),
@@ -24052,6 +24053,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         return r;
                     }
                 }
+            }
+            if self.nodes >= 1 && !self.params.submip && self.snap.is_none() && self.pool_tid == 0 && super::lpcut::has('X') {
+                self.lpcut_exit("tree");
             }
             // 従を始める: 待ち行列のノードが `ENOMOTO_T_MIP_TREE_SPAWN_NODES` 個 (既定 2、根を分枝した後) たまったら始める。ノードは、準備を終えて
             // 待っている従がいるときに渡す (下の `idle > len`)。渡し始めを控える 1 秒・8 ノード (`TREE_HOLD_SECS`・`TREE_START_NODES`) は、
@@ -45195,6 +45199,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_NESTHS` の `n`: 入れ子が深くなるので、既定の 2 MB (10 段ほどで溢れた) より広いスタックで回す。
         // 深さは [`super::heuristics`] の `rens_depth_ok` がスタックの残りで止める
         let deep_stack = nesths('n');
+        // `e`: 並列のサブ MIP には手間の期限がないので、深い入れ子は外側がここまでに使った時間まで
+        let nest_secs = if deep_stack && nesths('e') { super::outer_elapsed() } else { None };
         let sub_builder = std::thread::Builder::new();
         let sub_builder = if deep_stack { sub_builder.stack_size(64 << 20) } else { sub_builder };
         self.pending_submips.push_back((
@@ -45204,6 +45210,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 let _mg_tok = mg_tok;
                 let t_thread = Instant::now();
+                if let Some(l) = nest_secs {
+                    super::heuristics::NESTHS_DL.with(|c| c.set(Some(t_thread + Duration::from_secs_f64(l))));
+                }
                 if let Some(t) = &trace_tag {
                     super::heuristics::SUBMIP_TAG.with(|s| *s.borrow_mut() = t.clone());
                 }
