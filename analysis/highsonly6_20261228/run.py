@@ -16,9 +16,9 @@ H = '''import sys,time,json,highspy
 a=sys.argv; h=highspy.Highs(); h.setOptionValue("time_limit",600.0); h.setOptionValue("threads",4); h.setOptionValue("mip_rel_gap",1e-4); h.readModel(a[1]); t=time.perf_counter(); h.run(); t=time.perf_counter()-t
 i=h.getInfo(); s=h.modelStatusToString(h.getModelStatus()).lower(); h.writeSolution(a[2],1)
 print("RES "+json.dumps(dict(status="time_limit" if s=="time limit reached" else s,objective=i.objective_function_value,bound=i.mip_dual_bound,nodes=i.mip_node_count,time=t)))'''
-X = {"nof": {"ENOMOTO_MIP_TREEEFF": "rpshg"}, "acd": {"ENOMOTO_MIP_HO4_ACFIX": "acd"}}
+X = {"nof": {"ENOMOTO_MIP_TREEEFF": "rpshg"}, "df": {"ENOMOTO_MIP_HO4_ACFIX": "df"}}
 U = [(p, q, ("ours", "highs") if (i + k) % 2 else ("highs", "ours")) for i, q in enumerate((0, 2, 3)) for k, p in enumerate(P)]  # 並びごとに先後が替わる
-U += [(p, q, (x,)) for q in (0, 2, 3) for p, x in (("rd-rplusc-21", "nof"), ("satellites2-60-fs", "acd"))]
+U += [(p, q, (x,)) for q in (0, 2, 3) for p, x in (("rd-rplusc-21", "nof"), ("satellites2-60-fs", "df"))]
 for p, q, ws in U:
     ws = [w for w in ws if (p, q, w) not in done]
     if not ws: continue
