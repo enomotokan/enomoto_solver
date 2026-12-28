@@ -1,0 +1,421 @@
+NODEPROF time q_take               52.5 ms       2224
+NODEPROF time m_pop              2598.2 ms     166393
+NODEPROF time m_prop              295.8 ms     166393
+NODEPROF time m_pobj              284.1 ms     166393
+NODEPROF time p_enter             510.2 ms     260965
+NODEPROF time m_pdual              88.7 ms     166393
+NODEPROF time m_plit             1083.4 ms     166393
+NODEPROF time m_proof             161.3 ms     166393
+NODEPROF time m_sync              229.4 ms      93891
+NODEPROF time nl_start            831.7 ms      96175
+NODEPROF time nl_pre              109.1 ms      96175
+NODEPROF time nl_post           13133.7 ms      96175
+NODEPROF time m_lpstat            613.3 ms      94119
+NODEPROF time m_frac             1158.6 ms      92448
+NODEPROF time r_pre                54.2 ms      92448
+NODEPROF time r_basis              68.3 ms      92448
+NODEPROF time r_d                  46.4 ms      92448
+NODEPROF time m_redcost           110.4 ms      92448
+NODEPROF time m_round             684.1 ms      90168
+NODEPROF time m_heur            11775.2 ms      90168
+NODEPROF time m_dive              110.5 ms      92448
+NODEPROF time m_pool             3453.0 ms      90342
+NODEPROF time m_sb               1336.8 ms      90342
+NODEPROF time m_endlp             570.3 ms      93891
+NODEPROF time m_child            1556.8 ms      90143
+NODEPROF time m_plunge            870.5 ms     166392
+NODEPROF time r_fix               290.5 ms      72442
+NODEPROF time r_prop               74.1 ms      72442
+NODEPROF time r_sync               61.2 ms      72442
+NODEPROF time p_refresh           927.6 ms     260827
+NODEPROF time p_delta            5109.1 ms     260827
+NODEPROF time p_scan            10093.1 ms     260827
+NODEPROF time p_rowprop            71.2 ms      51153
+NODEPROF time q_dom                47.9 ms       2222
+NODEPROF time q_premap            340.8 ms       8771
+NODEPROF time q_origmap            39.4 ms       8771
+NODEPROF time q_setb               12.1 ms       2222
+NODEPROF time q_clean             100.6 ms       2222
+NODEPROF time p_other              85.4 ms      72082
+NODEPROF time p_conflict           45.9 ms      72082
+NODEPROF count dom_undo            79431        7226589
+NODEPROF count dom_undo_nnz        79431      151331881
+NODEPROF count lp_rebuild          11654       30154748
+NODEPROF count cl_lits             95007       30613472
+NODEPROF count cl_chg              95007        2137717
+NODEPROF count cl_chk             188347        6395309
+NODEPROF count cl_live_lits       188347      449255066
+NODEPROF count pf_scan            260827      152604628
+NODEPROF count pf_zero            260827          14656
+NODEPROF count pf_pool            260827      274433086
+NODEPROF count pf_pass            260827         499872
+NODEPROF count pf_exam            260827      249067239
+NODEPROF count pf_loop            260827       23590537
+NODEPROF count pf_coef            260827      420611608
+NODEPROF count pf_try             260827        1990902
+NODEPROF count rowmap_fast          8771        8186619
+NODEKIND lp child nodes=89491 lps=64895 iters=410617 builds=3990 ns=7471115666 lp=133457368 prop=0 sep=0 pre=0 heur=0 node=0 lpit=410494 lu=703925603 lum=66828551
+NODEKIND lp sibling nodes=74678 lps=26842 iters=269509 builds=8549 ns=4575075914 lp=79839651 prop=0 sep=0 pre=0 heur=0 node=0 lpit=269471 lu=596595896 lum=40230750
+NODEKIND lp queue nodes=2224 lps=2154 iters=33122 builds=2157 ns=688737600 lp=23767171 prop=0 sep=0 pre=0 heur=0 node=0 lpit=33117 lu=142259036 lum=5036060
+NODEKIND lp queue_sep nodes=1089 lps=0 iters=0 builds=0 ns=0 lp=0 prop=0 sep=0 pre=0 heur=0 node=0 lpit=0 lu=0 lum=0
+NODEKIND time root between 104.378
+NODEKIND time root outside 2.508
+NODEKIND time root s_cost 0.107
+NODEKIND time root s_delta 0.724
+NODEKIND time root s_cache 0.032
+NODEKIND time root s_crash 0.049
+NODEKIND time root s_warm 0.253
+NODEKIND time root setup1 0.272
+NODEKIND time root setup_lu 0.139
+NODEKIND time root s_alloc 0.466
+NODEKIND time root s_price 4.458
+NODEKIND time root s_pre_xb 0.234
+NODEKIND time root s_xb 1.023
+NODEKIND time root s_fresh_d 0.420
+NODEKIND time root s_rest 0.872
+NODEKIND time root main 25.117
+NODEKIND time root finish 0.850
+NODEKIND time root pol_cost 0.036
+NODEKIND time root pol_d 0.035
+NODEKIND time root pol_xb 0.015
+NODEKIND time root polish 0.104
+NODEKIND time root duals 1.145
+NODEKIND time root impl_drop 0.606
+NODEKIND time root wrapper 0.234
+NODEKIND time root after 0.285
+NODEKIND time root lp_pre_add 200.236
+NODEKIND time root lp_add_rows 3.278
+NODEKIND time root w_lu 4.378
+NODEKIND time root w_d 1.603
+NODEKIND time root lp_pre_del 3.665
+NODEKIND time root lp_del_rows 1.293
+NODEKIND time root bound 0.306
+NODEKIND time root main_ext 0.062
+NODEKIND time sub between 700.658
+NODEKIND time sub outside 126.362
+NODEKIND time sub s_cost 6.477
+NODEKIND time sub s_delta 31.265
+NODEKIND time sub s_cache 3.573
+NODEKIND time sub s_crash 3.953
+NODEKIND time sub w_lu 511.887
+NODEKIND time sub w_d 96.486
+NODEKIND time sub s_warm 18.467
+NODEKIND time sub setup1 17.512
+NODEKIND time sub setup_lu 5.656
+NODEKIND time sub s_alloc 29.869
+NODEKIND time sub s_price 129.347
+NODEKIND time sub s_pre_xb 16.016
+NODEKIND time sub s_xb 69.366
+NODEKIND time sub s_fresh_d 38.372
+NODEKIND time sub s_rest 65.848
+NODEKIND time sub main 1228.121
+NODEKIND time sub finish 63.758
+NODEKIND time sub pol_cost 0.377
+NODEKIND time sub pol_d 1.413
+NODEKIND time sub pol_xb 0.991
+NODEKIND time sub polish 28.892
+NODEKIND time sub duals 73.140
+NODEKIND time sub impl_drop 53.758
+NODEKIND time sub wrapper 15.682
+NODEKIND time sub after 21.693
+NODEKIND time sub lp_pre_add 7941.288
+NODEKIND time sub lp_add_rows 89.319
+NODEKIND time sub lp_pre_del 40.572
+NODEKIND time sub lp_del_rows 41.493
+NODEKIND time sub m_plunge 47.710
+NODEKIND time sub q_take 14.435
+NODEKIND time sub m_pop 9.926
+NODEKIND time sub m_prop 14.638
+NODEKIND time sub m_pobj 7.691
+NODEKIND time sub p_enter 9.134
+NODEKIND time sub m_pdual 3.177
+NODEKIND time sub m_plit 10.626
+NODEKIND time sub m_proof 8.881
+NODEKIND time sub m_sync 9.404
+NODEKIND time sub nl_start 4.636
+NODEKIND time sub nl_pre 6.546
+NODEKIND time sub nl_post 15.801
+NODEKIND time sub m_lpstat 6.393
+NODEKIND time sub m_frac 13.950
+NODEKIND time sub r_pre 2.425
+NODEKIND time sub r_basis 6.461
+NODEKIND time sub r_d 7.097
+NODEKIND time sub m_redcost 4.590
+NODEKIND time sub m_round 22.340
+NODEKIND time sub m_heur 25.984
+NODEKIND time sub m_dive 7.510
+NODEKIND time sub m_pool 11.755
+NODEKIND time sub m_sb 53.282
+NODEKIND time sub m_endlp 80.795
+NODEKIND time sub m_child 36.561
+NODEKIND time sub q_dom 21.761
+NODEKIND time sub q_setb 18.933
+NODEKIND time sub q_clean 2.132
+NODEKIND time sub bound 19.477
+NODEKIND time sub main_ext 1.803
+NODEKIND time sub r_fix 9.646
+NODEKIND time sub r_prop 4.866
+NODEKIND time sub r_sync 2.334
+NODEKIND time sub q_premap 0.667
+NODEKIND time sub q_origmap 0.473
+NODEKIND time sub p_refresh 3.271
+NODEKIND time sub p_delta 11.444
+NODEKIND time sub p_scan 21.162
+NODEKIND time sub p_rowprop 7.077
+NODEKIND time sub p_other 0.240
+NODEKIND time sub p_conflict 0.554
+NODEKIND time root m_plunge 0.237
+NODEKIND time queue q_take 52.592
+NODEKIND time queue m_pop 1.884
+NODEKIND time queue m_prop 4.865
+NODEKIND time queue m_pobj 4.297
+NODEKIND time queue p_enter 11.566
+NODEKIND time queue m_pdual 2.333
+NODEKIND time queue m_plit 26.545
+NODEKIND time queue m_proof 12.708
+NODEKIND time queue m_sync 11.992
+NODEKIND time queue nl_start 6.527
+NODEKIND time queue nl_pre 7.549
+NODEKIND time queue between 56.553
+NODEKIND time queue outside 37.998
+NODEKIND time queue s_cost 2.147
+NODEKIND time queue s_delta 26.060
+NODEKIND time queue s_cache 0.946
+NODEKIND time queue s_crash 1.118
+NODEKIND time queue w_lu 261.067
+NODEKIND time queue w_d 38.450
+NODEKIND time queue s_warm 4.781
+NODEKIND time queue setup1 5.771
+NODEKIND time queue setup_lu 1.395
+NODEKIND time queue s_alloc 10.061
+NODEKIND time queue s_price 199.583
+NODEKIND time queue s_pre_xb 5.366
+NODEKIND time queue s_xb 19.593
+NODEKIND time queue s_fresh_d 9.087
+NODEKIND time queue s_rest 18.989
+NODEKIND time queue main 460.957
+NODEKIND time queue finish 20.480
+NODEKIND time queue duals 30.006
+NODEKIND time queue impl_drop 12.965
+NODEKIND time queue wrapper 2.868
+NODEKIND time queue after 6.018
+NODEKIND time queue nl_post 14.731
+NODEKIND time queue m_lpstat 19.522
+NODEKIND time queue m_frac 56.490
+NODEKIND time queue r_pre 3.333
+NODEKIND time queue r_basis 2.791
+NODEKIND time queue r_d 7.260
+NODEKIND time queue m_redcost 7.321
+NODEKIND time queue m_round 20.212
+NODEKIND time queue m_heur 24.884
+NODEKIND time queue m_dive 2.462
+NODEKIND time queue m_pool 191.107
+NODEKIND time queue m_sb 20.775
+NODEKIND time queue m_endlp 3.228
+NODEKIND time queue m_child 23.398
+NODEKIND time queue m_plunge 7.177
+NODEKIND time child m_pop 53.808
+NODEKIND time child m_prop 179.096
+NODEKIND time child m_pobj 158.693
+NODEKIND time child p_enter 336.572
+NODEKIND time child m_pdual 68.220
+NODEKIND time child m_plit 503.724
+NODEKIND time child m_proof 79.790
+NODEKIND time child m_sync 124.421
+NODEKIND time child nl_start 49.225
+NODEKIND time child nl_pre 63.373
+NODEKIND time child between 144.472
+NODEKIND time child outside 648.777
+NODEKIND time child s_cost 26.504
+NODEKIND time child s_delta 88.802
+NODEKIND time child s_cache 14.245
+NODEKIND time child s_crash 15.714
+NODEKIND time child w_lu 443.298
+NODEKIND time child w_d 470.430
+NODEKIND time child s_warm 60.062
+NODEKIND time child setup1 76.818
+NODEKIND time child setup_lu 18.986
+NODEKIND time child s_alloc 115.428
+NODEKIND time child s_price 250.118
+NODEKIND time child s_pre_xb 63.595
+NODEKIND time child s_xb 233.993
+NODEKIND time child s_fresh_d 107.083
+NODEKIND time child s_rest 171.191
+NODEKIND time child main 3629.731
+NODEKIND time child finish 278.234
+NODEKIND time child duals 332.781
+NODEKIND time child impl_drop 154.687
+NODEKIND time child wrapper 33.463
+NODEKIND time child after 64.094
+NODEKIND time child nl_post 166.731
+NODEKIND time child m_lpstat 405.454
+NODEKIND time child m_frac 542.763
+NODEKIND time child r_pre 39.829
+NODEKIND time child r_basis 41.557
+NODEKIND time child r_d 29.008
+NODEKIND time child m_redcost 77.785
+NODEKIND time child m_round 451.812
+NODEKIND time child m_heur 211.958
+NODEKIND time child m_dive 39.617
+NODEKIND time child m_pool 47.622
+NODEKIND time child m_sb 708.060
+NODEKIND time child m_endlp 254.990
+NODEKIND time child m_child 1019.004
+NODEKIND time child m_plunge 370.816
+NODEKIND time child r_fix 157.666
+NODEKIND time child r_prop 44.402
+NODEKIND time child r_sync 36.315
+NODEKIND time child bound 5.903
+NODEKIND time child main_ext 0.430
+NODEKIND time child lp_pre_del 134.183
+NODEKIND time child lp_del_rows 93.297
+NODEKIND time child p_refresh 492.595
+NODEKIND time child p_delta 722.109
+NODEKIND time child p_scan 4396.681
+NODEKIND time child p_rowprop 35.636
+NODEKIND time sibling m_pop 2559.508
+NODEKIND time sibling m_prop 113.579
+NODEKIND time sibling m_pobj 121.720
+NODEKIND time sibling p_enter 163.163
+NODEKIND time sibling p_refresh 402.980
+NODEKIND time sibling p_delta 4086.539
+NODEKIND time sibling p_scan 5637.482
+NODEKIND time sibling p_rowprop 37.358
+NODEKIND time sibling m_pdual 43.421
+NODEKIND time sibling m_plit 549.902
+NODEKIND time sibling m_proof 71.016
+NODEKIND time sibling m_sync 101.516
+NODEKIND time sibling nl_start 27.478
+NODEKIND time sibling nl_pre 39.208
+NODEKIND time sibling between 81.400
+NODEKIND time sibling outside 208.203
+NODEKIND time sibling s_cost 13.757
+NODEKIND time sibling s_delta 55.360
+NODEKIND time sibling s_cache 7.206
+NODEKIND time sibling s_crash 8.291
+NODEKIND time sibling w_lu 515.895
+NODEKIND time sibling w_d 229.284
+NODEKIND time sibling s_warm 30.720
+NODEKIND time sibling setup1 35.344
+NODEKIND time sibling setup_lu 9.847
+NODEKIND time sibling s_alloc 55.662
+NODEKIND time sibling s_price 258.673
+NODEKIND time sibling s_pre_xb 30.590
+NODEKIND time sibling s_xb 108.973
+NODEKIND time sibling s_fresh_d 51.825
+NODEKIND time sibling s_rest 86.815
+NODEKIND time sibling main 2310.808
+NODEKIND time sibling bound 10.424
+NODEKIND time sibling main_ext 0.720
+NODEKIND time sibling impl_drop 83.266
+NODEKIND time sibling wrapper 18.499
+NODEKIND time sibling after 36.318
+NODEKIND time sibling nl_post 85.791
+NODEKIND time sibling m_endlp 306.437
+NODEKIND time sibling m_plunge 357.099
+NODEKIND time sibling finish 114.226
+NODEKIND time sibling duals 133.671
+NODEKIND time sibling m_lpstat 190.665
+NODEKIND time sibling m_frac 243.672
+NODEKIND time sibling r_pre 19.385
+NODEKIND time sibling r_basis 22.367
+NODEKIND time sibling r_d 13.858
+NODEKIND time sibling r_fix 114.228
+NODEKIND time sibling r_prop 25.456
+NODEKIND time sibling r_sync 23.565
+NODEKIND time sibling m_redcost 30.104
+NODEKIND time sibling m_round 206.029
+NODEKIND time sibling m_heur 115.012
+NODEKIND time sibling m_dive 17.343
+NODEKIND time sibling m_pool 26.266
+NODEKIND time sibling m_sb 346.602
+NODEKIND time sibling m_child 477.040
+NODEKIND time queue q_dom 47.371
+NODEKIND time queue q_premap 13.642
+NODEKIND time queue q_origmap 24.584
+NODEKIND time queue lp_pre_add 300.052
+NODEKIND time queue lp_add_rows 191.020
+NODEKIND time queue q_setb 11.676
+NODEKIND time queue q_clean 8.510
+NODEKIND time queue p_refresh 14.856
+NODEKIND time queue p_delta 279.049
+NODEKIND time queue p_scan 49.057
+NODEKIND time queue lp_pre_del 404.706
+NODEKIND time queue lp_del_rows 89.524
+NODEKIND time queue m_presep 196.629
+NODEKIND time queue_sep m_pool 2989.260
+NODEKIND time queue_sep between 0.614
+NODEKIND time queue_sep outside 0.441
+NODEKIND time queue_sep s_cost 0.020
+NODEKIND time queue_sep s_delta 0.051
+NODEKIND time queue_sep s_cache 0.011
+NODEKIND time queue_sep s_crash 0.011
+NODEKIND time queue_sep w_lu 0.208
+NODEKIND time queue_sep w_d 0.342
+NODEKIND time queue_sep s_warm 0.037
+NODEKIND time queue_sep setup1 0.042
+NODEKIND time queue_sep setup_lu 0.012
+NODEKIND time queue_sep s_alloc 0.072
+NODEKIND time queue_sep s_price 0.174
+NODEKIND time queue_sep s_pre_xb 0.037
+NODEKIND time queue_sep s_xb 0.143
+NODEKIND time queue_sep s_fresh_d 0.068
+NODEKIND time queue_sep s_rest 0.103
+NODEKIND time queue_sep main 4.884
+NODEKIND time queue_sep finish 0.172
+NODEKIND time queue_sep duals 0.286
+NODEKIND time queue_sep impl_drop 0.090
+NODEKIND time queue_sep wrapper 0.025
+NODEKIND time queue_sep after 0.045
+NODEKIND time queue_sep m_sb 31.371
+NODEKIND time queue_sep m_endlp 2.060
+NODEKIND time queue_sep m_child 31.279
+NODEKIND time queue_sep m_plunge 9.717
+NODEKIND time child pol_cost 0.057
+NODEKIND time child pol_d 0.165
+NODEKIND time child pol_xb 0.153
+NODEKIND time child polish 1.869
+NODEKIND time child p_other 28.590
+NODEKIND time child p_conflict 24.337
+NODEKIND time sibling p_other 47.959
+NODEKIND time sibling p_conflict 36.291
+NODEKIND time queue r_fix 11.556
+NODEKIND time queue r_prop 3.361
+NODEKIND time queue r_sync 2.926
+NODEKIND time sibling lp_pre_del 48.354
+NODEKIND time sibling lp_del_rows 31.371
+NODEKIND time sibling q_premap 89.159
+NODEKIND time sibling q_origmap 15.627
+NODEKIND time sibling lp_pre_add 44.418
+NODEKIND time sibling lp_add_rows 73.411
+NODEKIND time sibling pol_cost 0.022
+NODEKIND time sibling pol_d 0.055
+NODEKIND time sibling pol_xb 0.035
+NODEKIND time sibling polish 0.612
+NODEKIND time queue p_rowprop 1.404
+NODEKIND time queue_sep bound 0.013
+NODEKIND time queue_sep main_ext 0.001
+NODEKIND time queue_sep nl_start 0.017
+NODEKIND time queue_sep nl_pre 0.009
+NODEKIND time queue_sep nl_post 0.012
+NODEKIND time queue_sep m_lpstat 0.008
+NODEKIND time queue_sep m_frac 0.050
+NODEKIND time queue_sep r_pre 0.004
+NODEKIND time queue_sep r_basis 0.004
+NODEKIND time queue_sep r_d 0.009
+NODEKIND time queue_sep m_redcost 0.008
+NODEKIND time queue_sep m_dive 0.002
+NODEKIND time queue p_other 0.089
+NODEKIND time queue p_conflict 0.061
+NODEKIND time queue_sep lp_pre_add 2.013
+NODEKIND time queue_sep lp_add_rows 0.029
+NODEKIND time queue pol_cost 0.010
+NODEKIND time queue pol_d 0.031
+NODEKIND time queue pol_xb 0.027
+NODEKIND time queue polish 0.342
+NODEKIND time queue bound 0.163
+NODEKIND time queue main_ext 0.026
+NODEKIND time queue_sep r_fix 0.003
+NODEKIND time queue_sep r_prop 0.001
+NODEKIND time queue_sep r_sync 0.001
+NODEKIND time child tail 2.872

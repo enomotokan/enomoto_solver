@@ -144,7 +144,7 @@ pub struct TwoStageLp {
     /// [`sid::last_dse_age`])。外から当てはめた重み ([`Self::set_dse_vars`]・[`Self::adopt_lu_snapshot`]) は分からないので 0
     dse_age: u64,
     n: usize,
-    /// 試作 `ENOMOTO_MIP_FINALDROP` が前もって落とした固定列の (数, 非零の数)。列の数・大きさで決まる線だけが足して使う (既定は 0)
+    /// `ENOMOTO_MIP_FINALDROP` が前もって落とした固定列の (数, 非零の数)。列の数・大きさで決まる線だけが足して使う (既定は 0)
     lost: (usize, usize),
     /// 元の行 (列番号の昇順) と行の境界。
     rows: Arc<Vec<Vec<(usize, f64)>>>,
@@ -283,6 +283,11 @@ pub(crate) fn lpscale_report() {
 /// `ENOMOTO_T_MIP_LPSCALE_HEAVY_SECS` 秒 (既定 1) 以上、または数値の破綻) のを見て立てる印。立った後に作る LP (サブ MIP・再スタート・
 /// 潜りの写しなど) は作るときに双子を持つ。外側の求解の始めに下ろす ([`lpscale_disarm`])
 static LPSCALE_ARMED: crate::solve_id::Val<bool> = crate::solve_id::Val::new(|| false);
+
+thread_local! {
+    /// このスレッドの直近の求解 ([`TwoStageLp::solve_inner`]) が、止める合図 ([`ExtStop::Cancelled`]) で結論なしに戻ったか
+    static LAST_CANCELLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 pub(crate) fn lpscale_disarm() {
     LPSCALE_ARMED.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -775,6 +780,73 @@ fn lagrange_std_c(std: &StdForm, n: usize, y: &[f64], zero_cost: bool) -> Option
     // 余裕: 和の丸めの誤差 (項の絶対値の和の 1e-9 倍) と、値の大きさの 1e-9 倍を引いた値を下界とする
     let lb = lb - 1e-9 * abs - 1e-9 * (1.0 + lb.abs());
     Some((lb, dn))
+}
+
+/// 試作 `ENOMOTO_MIP_HO4_ACFIX` の `k` の診断 ([`TwoStageLp::acdual_diag`]): [`lagrange_std_c`] (費用 0) と同じ下界を、構造列の無限の境界の側に
+/// `alt_lo`・`alt_up` (標準形の空間、有限なら使う) を入れて計算し、無限の境界を持つ構造列の内訳も数える。
+/// 戻り値: (下界, 構造列の被約費用, [両側とも無限, 片側だけ無限, 符号が無限の側を向いた列, 入れても無限のまま向いた列], 向いた列の |d| の最大, 和)
+#[allow(clippy::type_complexity)]
+fn lagrange_std_alt(std: &StdForm, n: usize, y: &[f64], alt_lo: &[f64], alt_up: &[f64]) -> Option<(f64, Vec<f64>, [usize; 4], f64, f64)> {
+    if y.len() != std.n_rows || y.iter().any(|v| !v.is_finite()) {
+        return None;
+    }
+    let mut y = y.to_vec();
+    for j in n..std.n_total {
+        let col = std.cols.col(j);
+        if col.len() != 1 {
+            continue;
+        }
+        let (i, a) = col[0];
+        let d = -a * y[i];
+        if (d > 0.0 && !std.lb[j].is_finite()) || (d < 0.0 && !std.ub[j].is_finite()) {
+            y[i] = 0.0;
+        }
+    }
+    let y = &y[..];
+    let mut lb: f64 = std.b.iter().zip(y).map(|(b, y)| b * y).sum();
+    let mut abs: f64 = std.b.iter().zip(y).map(|(b, y)| (b * y).abs()).sum();
+    let mut dn = vec![0.0; n];
+    let (mut cnt, mut bmax, mut bsum) = ([0usize; 4], 0.0f64, 0.0f64);
+    for j in 0..std.n_total {
+        let mut d = 0.0;
+        for &(i, a) in std.cols.col(j) {
+            d -= a * y[i];
+        }
+        let (mut l, mut u) = (std.lb[j], std.ub[j]);
+        if j < n {
+            dn[j] = d;
+            if l < u {
+                match (l.is_finite(), u.is_finite()) {
+                    (false, false) => cnt[0] += 1,
+                    (true, true) => {}
+                    _ => cnt[1] += 1,
+                }
+            }
+            if (d > 0.0 && !l.is_finite()) || (d < 0.0 && !u.is_finite()) {
+                cnt[2] += 1;
+                bmax = bmax.max(d.abs());
+                bsum += d.abs();
+            }
+            if !l.is_finite() && alt_lo[j].is_finite() {
+                l = alt_lo[j];
+            }
+            if !u.is_finite() && alt_up[j].is_finite() {
+                u = alt_up[j];
+            }
+            if (d > 0.0 && !l.is_finite()) || (d < 0.0 && !u.is_finite()) {
+                cnt[3] += 1;
+            }
+        }
+        if d > 0.0 {
+            lb += if l.is_finite() { d * l } else { f64::NEG_INFINITY };
+            abs += (d * l).abs();
+        } else if d < 0.0 {
+            lb += if u.is_finite() { d * u } else { f64::NEG_INFINITY };
+            abs += (d * u).abs();
+        }
+    }
+    let lb = lb - 1e-9 * abs - 1e-9 * (1.0 + lb.abs());
+    Some((lb, dn, cnt, bmax, bsum))
 }
 
 fn ipm_crossover_run(std: &StdForm, sc: Option<&IpmScale>) -> Option<super::SimplexResult> {
@@ -2414,6 +2486,28 @@ impl TwoStageLp {
         })
     }
 
+    /// 試作 `ENOMOTO_MIP_HO4_ACFIX` の `k` の診断: [`Self::acdual_of`] と同じ正規化・両符号・許容の余裕で、構造列の無限の境界の側に
+    /// `alt_lo`・`alt_up` (元の空間の構造列の境界。有限なら使う) を入れた下界と被約費用、無限の境界の列の内訳 ([`lagrange_std_alt`]) を返す
+    #[allow(clippy::type_complexity)]
+    pub fn acdual_diag(&self, y: &[f64], alt_lo: &[f64], alt_up: &[f64]) -> Option<(f64, Vec<f64>, [usize; 4], f64, f64)> {
+        let n = self.n;
+        let s = y.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+        if !(s > 0.0 && s.is_finite()) {
+            return None;
+        }
+        let y: Vec<f64> = y.iter().map(|v| v / s).collect();
+        let neg: Vec<f64> = y.iter().map(|v| -v).collect();
+        let lo: Vec<f64> = (0..n).map(|j| alt_lo[j] - self.shift[j]).collect();
+        let up: Vec<f64> = (0..n).map(|j| alt_up[j] - self.shift[j]).collect();
+        let a = lagrange_std_alt(&self.std, n, &y, &lo, &up);
+        let b = lagrange_std_alt(&self.std, n, &neg, &lo, &up);
+        let r = match (a, b) {
+            (Some(a), Some(b)) => Some(if a.0 >= b.0 { a } else { b }),
+            (a, b) => a.or(b),
+        };
+        r.map(|(l, d, c, m, sm)| (l - 1e-6 * (y.iter().map(|v| v.abs()).sum::<f64>() + d.iter().map(|v| v.abs()).sum::<f64>()), d, c, m, sm))
+    }
+
     /// 今の LP (行・列の境界・費用) を内点法で解いた点 (元の空間の構造列の値) を返す。`zero_cost` なら費用 0
     /// (実行可能領域の中心付近の点)。`want_vertex` なら、その点からクロスオーバーの押し出しだけで作った頂点と
     /// 基底 (標準形の列番号: 構造列 j < n、スラック n + i) も返す。この基底は**双対実行可能とは限らない**ので、
@@ -2988,7 +3082,10 @@ impl TwoStageLp {
                 Some(k0) => (crate::ticks::total() - k0) * 1e-9,
                 None => t0.elapsed().as_secs_f64(),
             };
-            let failed = st == LpStatus::Error;
+            // 止める合図で戻った求解 (同時実行で相手が先に解いた、など) も `Error` で返るが、数値の破綻ではないので数えない。前はこれを破綻と読み、
+            // Local-MIP の整数を固定した LP が根の前に印を立てて、以後の LP が全部双子で解かれていた (timok 4T。analysis/contlperr_20261227)。
+            // `ENOMOTO_MIP_LPSCALE_CANCEL=1` で前の形
+            let failed = st == LpStatus::Error && (!LAST_CANCELLED.with(|c| c.get()) || env_str!("ENOMOTO_MIP_LPSCALE_CANCEL").is_some_and(|v| v == "1"));
             if failed || secs >= tunable!("ENOMOTO_T_MIP_LPSCALE_HEAVY_SECS", 1.0f64, f64) {
                 self.tw_lazy = false;
                 self.attach_tw();
@@ -5078,6 +5175,7 @@ impl TwoStageLp {
         self.intercept = None;
         sid::request_lu(false);
         self.lu_cache = None;
+        LAST_CANCELLED.with(|c| c.set(r.is_none() && stop == ExtStop::Cancelled));
         self.iters += sid::ext_iterations() - it0;
         if let Some((k, pit)) = DEL_PENDING.with(|c| c.take()) {
             eprintln!("PRIMAL_DEL_NEXT: {k} rows with a nonbasic slack removed: primal {pit} + next solve {} iterations", sid::ext_iterations() - it0);
@@ -5196,7 +5294,7 @@ impl TwoStageLp {
                     LpStatus::ObjectiveBound
                 }
                 ExtStop::TimeLimit => LpStatus::TimeLimit,
-                ExtStop::None => LpStatus::Error,
+                ExtStop::None | ExtStop::Cancelled => LpStatus::Error,
                 }
             }
         }
