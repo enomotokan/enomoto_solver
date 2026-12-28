@@ -1,0 +1,38 @@
+From fc2700d147072a10e1e4557351a89e469c691c59 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 28 Dec 2026 11:44:49 +0000
+Subject: [PATCH 3/6] =?UTF-8?q?3:=20=E7=B5=8C=E8=B7=AF=E3=83=BB=E7=B6=B2?=
+ =?UTF-8?q?=E3=81=AE=E9=9B=86=E7=B4=84=E3=81=A7=E5=B0=8F=E3=81=95=E3=81=84?=
+ =?UTF-8?q?=E9=A0=85=E3=82=92=E6=AE=8B=E3=81=99=20(SMALL=5FTERM=5FRELAX=3D?=
+ =?UTF-8?q?1)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ src/mip/cuts.rs | 7 ++++---
+ 1 file changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/src/mip/cuts.rs b/src/mip/cuts.rs
+index 7ee73506c7..211ea06c21 100644
+--- a/src/mip/cuts.rs
++++ b/src/mip/cuts.rs
+@@ -550,11 +550,12 @@ fn substitute(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Option<(Vec<Te
+     out
+ }
+ 
+-/// 右辺を緩めずに小さい項を落とす所を直したか (analysis/widecoef_20261224 29 節)。`ENOMOTO_T_SMALL_TERM_RELAX` のビット (この版の既定は 0 = 以前の動き。
+-/// 直ると確かめられた種が 1438 の 1T だけで、ふつうの問題 8 問の道筋を変えるため。開発の枝は 63 = 全部入り):
++/// 右辺を緩めずに小さい項を落とす所を直したか (analysis/widecoef_20261224 29 節)。`ENOMOTO_T_SMALL_TERM_RELAX` のビット (この版の既定は 1。経路・網の
++/// 集約が落とした項のカットが最適解を 1.3e-4 切り、big-M の問題で誤った値を最適と返した。ほかのビットは、誤答を直すと確かめた例がなく、
++/// ふつうの問題の道筋を変えるので入れない。開発の枝は 63 = 全部入り):
+ /// 1 = 経路・網の集約、2 = tableau、4 = mushagg、8 = 境界の置き換え (CMIR など) と変数上下限の被覆、16 = 仕上げの打ち消しの残り、32 = 双対証明の閾値
+ pub(crate) fn small_term_relax(bit: usize) -> bool {
+-    tunable!("ENOMOTO_T_SMALL_TERM_RELAX", 0usize, usize) & bit != 0
++    tunable!("ENOMOTO_T_SMALL_TERM_RELAX", 1usize, usize) & bit != 0
+ }
+ 
+ /// 列の打ち消しの残りを丸めの誤差とみなす幅 (打ち消す前の大きさに対する相対)
+-- 
+2.43.0
+
