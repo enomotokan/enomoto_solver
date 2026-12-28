@@ -1,4 +1,4 @@
-"""P58 を 1T で 1 本ずつ、既定と TICKFILL=csdfm を交互に。並びは元 (x1) と並べ替え q1・q2 (.miplib_cache/<問題>__q?.mps)、種 1。
+"""P58 を 1T で 1 本ずつ、既定と TICKFILL=csdfm を交互に。並びは元 (x1) と並べ替え q1・q2 (.miplib_cache/<問題>__q?.mps)、種 1。q1・q2 は両腕とも ENOMOTO_MIP_REORDER=0。
 python3 p58.py run <版の python/> <結果.jsonl> <秒> <並び,..>   … 済んだ組は飛ばす。始める腕は 1 組ごとに入れ替える
 python3 p58.py sum <結果.jsonl> <秒>   … (秒 + 10) の幾何平均の比 (解けない走は上限の秒)、問題の塊のブートストラップ 95%、解けた数、目的値の食い違い"""
 import json, math, os, random, subprocess, sys
@@ -12,6 +12,7 @@ if sys.argv[1] == "run":
                 if (p, q, a, TL) in done: continue
                 env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
                 env.update(OPENBLAS_NUM_THREADS="1", PYTHONHASHSEED="0", PYTHONPATH=P, ENOMOTO_T_MIP_SEED="1", **ARMS[a])
+                if q != "x1": env["ENOMOTO_MIP_REORDER"] = "0"  # 既定の h は q1・q2 を同じ並びへ戻すので、並べ替えの走では両腕とも切る
                 f = f"{R}/.miplib_cache/{p}{'' if q == 'x1' else '__' + q}.mps"
                 r = subprocess.run([sys.executable, f"{R}/scripts/run_miplib_benchmark.py", "--worker-ours", f, "--time-limit", str(TL), "--threads", "1"], env=env, capture_output=True, text=True, cwd="/")
                 d = next((json.loads(l) for l in reversed(r.stdout.splitlines()) if l.startswith("{")), {"status": "crash", "err": r.stderr[-400:]})
