@@ -29,7 +29,7 @@ pub(crate) enum K {
     // 伝播
     FixPasses, FixmoreRounds, GobjPasses,
     // 衝突解析・証明
-    ConfSet, RecMin, ConfMaxLen, ConfRowLen, ProofDens, LitBudget,
+    ConfSet, RecMin, ConfMaxLen, ConfRowLen, ProofDens,
     // LCG
     Luby, Vsids, PoolCap,
     // 4 スレッドだけ
@@ -47,7 +47,7 @@ const NAMES: [&str; N] = [
     "bbevery", "estw", "plunge_nodes", "plunge_depth", "plunge_quot", "sibling_quot",
     "rcsfrac", "rcsmax",
     "fixpasses", "fixmore", "gobj",
-    "confset", "recmin", "confmaxlen", "confrowlen", "proofdens", "litbudget",
+    "confset", "recmin", "confmaxlen", "confrowlen", "proofdens",
     "luby", "vsids", "poolcap",
     "t_sync", "t_pcsync", "t_localcap", "t_balevery", "t_balq", "t_donate", "t_learned", "t_proofuses",
 ];
