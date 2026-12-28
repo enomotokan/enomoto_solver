@@ -302,6 +302,7 @@ pub(crate) fn improve(q: &MipProblem, z: Option<f64>, params: &super::solver::Mi
     crate::ticks::set_vclock(true);
     let end = t + crate::cancel::secs(left.min(1e9));
     let x = super::localmip::LocalMip::new(&b, &b.col_lo, &b.col_up, params.seed ^ 0xA54F_F53A_5F1D_36F1, true).and_then(|mut lm| {
+        lm.count_full = true;
         lm.run_work_until(budget, end, None, &|_| {});
         lm.res.best.take()
     });

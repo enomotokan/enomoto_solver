@@ -1,0 +1,74 @@
+MIP mod011__q2 has 4480 rows; 10958 cols; 22254 nonzeros; 96 integer variables (96 binary)
+Coefficient ranges:
+  Matrix  [1e-01, 4e+04]
+  Cost    [8e+00, 3e+06]
+  Bound   [1e+00, 4e+04] (continuous)
+  Bound   [1e+00, 1e+00] (non-continuous)
+  RHS     [1e+00, 1e+00]
+WARNING: Problem has some excessively large costs
+WARNING:    Consider scaling the objective by 1e-1, or setting the user_objective_scale option to -2
+WARNING: Problem is badly scaled, which may compromise the speed, accuracy and reliability of solvers in HiGHS
+Presolving model
+4480 rows, 10958 cols, 22254 nonzeros 0s
+2393 rows, 7694 cols, 16440 nonzeros 0s
+1536 rows, 6837 cols, 15008 nonzeros 0s
+1390 rows, 6681 cols, 14612 nonzeros 0s
+Presolve reductions: rows 1390(-3090); columns 6681(-4277); nonzeros 14612(-7642) 
+
+Solving MIP model with:
+   1390 rows
+   6681 cols (48 binary, 0 integer, 0 implied int., 6633 continuous, 0 domain fixed)
+   14612 nonzeros
+   Thread count: 4 available cores, 4 logical processors, using up to 4 workers across 4 threads.
+
+Src: B => Branching; C => Central rounding; F => Feasibility pump; H => Heuristic;
+     I => Shifting; J => Feasibility jump; L => Sub-MIP; P => Empty MIP; R => Randomized rounding;
+     S => Solve LP; T => Evaluate node; U => Unbounded; X => User solution; Y => HiGHS solution;
+     Z => ZI Round; l => Trivial lower; p => Trivial point; u => Trivial upper; z => Trivial zero
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+ J       0       0         0   0.00%   -inf            0                  Large        0      0      0         0     0.1s
+ R       0       0         0   0.00%   -61623325.88013 -27258114.90787  126.07%        0      0      0      1318     0.1s
+ L       0       0         0   0.00%   -57818067.46353 -53656254.10896    7.76%     1216    201      0      2151     1.7s
+
+Symmetry detection completed in 0.0s
+No symmetry present
+
+ B     163      12        77  81.63%   -57109959.7088  -53804782.93839    6.14%     1332    263      0     70647     6.0s
+ T     519      17       250  94.85%   -57050261.5765  -53920416.57966    5.80%     1422    274    360     88102     6.7s
+ T     519      17       250  94.85%   -57050261.5765  -53950801.37544    5.74%     1422    274    360     88102     6.7s
+ T     519      17       250  94.85%   -57050261.5765  -53966207.02058    5.71%     1422    274    360     88102     6.7s
+ T     519      13       250  94.85%   -57050261.5765  -54194918.91778    5.27%     1422    274    360     88102     6.7s
+ T     892      26       430  97.32%   -56749093.64607 -54219145.92367    4.67%     1515    266    806    105173     7.5s
+ T     892      26       430  97.32%   -56749093.64607 -54231426.18466    4.64%     1515    266    806    105173     7.5s
+ T    1979       8       971  99.96%   -56162039.49139 -54558535.01423    2.94%     1673    227   2428    170627    11.5s
+      2007       0       989 100.00%   -54558535.01423 -54558535.01423    0.00%     1596    232   2637    173662    11.7s
+
+Solving report
+  Model             mod011__q2
+  Status            Optimal
+  Primal bound      -54558535.0142
+  Dual bound        -54558535.0142
+  Gap               0% (tolerance: 0.01%)
+  P-D integral      2.20
+  Solution status   feasible
+                    -54558535.0142 (objective)
+  Timing            11.68
+                    0.15 (Presolve)
+                        MIP    time [calls] = 0.07 [1]
+                        subMIP time [calls] = 0.08 [5]
+                    11.53 (Solve)
+                        MIP    time [calls] = 10.29 [1]
+                        subMIP time [calls] = 1.24 [5]
+                    0.00 (Postsolve)
+                        MIP    time [calls] = 0.00 [1]
+                        subMIP time [calls] = 0.00 [5]
+  Max sub-MIP depth 8
+  Nodes             2007
+  Repair LPs        0
+  LP iterations     173662
+                    40491 (strong br.)
+                    4348 (separation)
+                    12204 (heuristics)
