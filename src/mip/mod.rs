@@ -11309,7 +11309,7 @@ fn vub_dual_agg_pairs(prob: &MipProblem) -> Vec<(usize, usize, bool)> {
     out
 }
 
-/// [`orbpp_reprobe`] の手間の上限 (走査した行の長さの合計。試作 [`orbdir`] の行の順の数えにも使う)
+/// [`orbpp_reprobe`] の手間の上限 (走査した行の長さの合計。1 列も固定できない間は、固定を調べたオービトープの成分の数も足す。試作 [`orbdir`] の行の順の数えにも使う)
 fn orbpp_reprobe_cap(prob: &MipProblem) -> u64 {
     (tunable!("ENOMOTO_T_MIP_ORBPP_REPROBE_WORK", crate::noconst_pre::or(crate::noconst_pre::Np::RepW, f64::INFINITY, 200.0), f64) * prob.nnz.max(1) as f64) as u64
 }
@@ -11321,7 +11321,9 @@ fn orbpp_reprobe_cap(prob: &MipProblem) -> u64 {
 /// 何も変わらなくなるか `ENOMOTO_T_MIP_ORBPP_REPROBE_ROUNDS` (5) 回まで繰り返し、境界を問題に書き込む。どれも主の推論 (実行可能な点を消さない)
 /// なので、木のオービトープの固定 (列の対応) はそのまま使える (列のまとめ・置き換え・双対の縮小はしない)。graph20-20-1rand では SCIP が
 /// 双対の前処理を全部切っても対称性の後のプロービング (164 列) と logicor の伝播 (458 列) で 2183 → 326 列、最初の根の LP −12 (当方 −25.7)。
-/// プロービングの手間は伝播で走査した行の長さの合計で `ENOMOTO_T_MIP_ORBPP_REPROBE_WORK` (200) x 非零まで。
+/// プロービングの手間は伝播で走査した行の長さの合計で `ENOMOTO_T_MIP_ORBPP_REPROBE_WORK` (200) x 非零まで。最後に列を固定できてからの手間には、
+/// 固定を調べたオービトープの成分の数も足して同じ上限と比べる。成分の数は 2026-12-28 まで数えておらず、chromaticindex1024-7 (18413 行 x 2) を並べ直すと上限が効かずに 26〜32 秒かけて 1 列も固定しなかった
+/// (analysis/orderkind_20261228)。前の状態が固定点で、列が 1 つも動いていないオービトープは調べない (結果は同じ)
 /// 戻り値は [回数, 伝播の固定, オービトープの固定, プロービングの固定, 前の自由な 0-1 列, 後の自由な 0-1 列]
 fn orbpp_reprobe(prob: &mut MipProblem, orbs: &[symmetry::Orbitope]) -> [usize; 6] {
     let bin = |p: &MipProblem, j: usize| p.is_int[j] && p.col_lo[j] >= 0.0 && p.col_up[j] <= 1.0;
@@ -11332,6 +11334,27 @@ fn orbpp_reprobe(prob: &mut MipProblem, orbs: &[symmetry::Orbitope]) -> [usize; 
     let work_cap = orbpp_reprobe_cap(prob);
     let mut dom = domain::Domain::new(prob);
     let w0 = dom.debug_work();
+    let stat: Vec<&symmetry::Orbitope> = orbs.iter().filter(|o| o.static_pp).collect();
+    let cells = |o: &symmetry::Orbitope| (o.vars.len() * o.vars[0].len()) as u64;
+    // 固定を調べたオービトープの成分の数
+    let mut owork = 0u64;
+    // 最後に列を固定できた時点の手間 (行の長さ + 成分の数)
+    let mut last_hit = 0u64;
+    // 列ごとの、その列を成分に持つオービトープ。`hidden` のある物は成分の外の列も読むので、いつも調べる
+    let mut of_col: Vec<Vec<u32>> = vec![Vec::new(); prob.n];
+    for (k, o) in stat.iter().enumerate().filter(|(_, o)| o.hidden.is_empty()) {
+        for &j in o.vars.iter().flatten() {
+            of_col[j].push(k as u32);
+        }
+    }
+    // clean[k]: 今の (プロービングの外の) 定義域で、オービトープ k から新しい固定が出ないと分かっている
+    let mut clean = vec![false; stat.len()];
+    // やめるのは、行の手間の合計が上限を超えたか、1 列も固定できないまま成分の手間も含めて上限の分だけ使ったとき。成分の手間を合計の方に足すと、
+    // cod105 で固定が進んでいる途中に止まり (830 → 478 列)、2.4 秒が 28.5 秒になった
+    let over = |d: &domain::Domain, owork: u64, last_hit: u64| {
+        let w = d.debug_work() - w0;
+        w > work_cap || w + owork - last_hit > work_cap
+    };
     let count_fixed = |d: &domain::Domain, p: &MipProblem| (0..p.n).filter(|&j| bin(p, j) && d.lo[j] == d.up[j]).count();
     loop {
         st[0] += 1;
@@ -11345,7 +11368,8 @@ fn orbpp_reprobe(prob: &mut MipProblem, orbs: &[symmetry::Orbitope]) -> [usize; 
         // (2) 静的なオービトープの固定 (変わらなくなるまで)
         loop {
             let mut fixes: Vec<(usize, f64)> = Vec::new();
-            for o in orbs.iter().filter(|o| o.static_pp) {
+            for o in &stat {
+                owork += cells(o);
                 match symmetry::orbitopal_fixing(o, &dom.lo, &dom.up) {
                     None => return st,
                     Some(f) => fixes.extend(f),
@@ -11364,17 +11388,22 @@ fn orbpp_reprobe(prob: &mut MipProblem, orbs: &[symmetry::Orbitope]) -> [usize; 
             if got == 0 {
                 break;
             }
+            last_hit = dom.debug_work() - w0 + owork;
+        }
+        for (k, o) in stat.iter().enumerate() {
+            clean[k] = o.hidden.is_empty();
         }
         // (3) プロービング (固定だけ)
         let f0 = count_fixed(&dom, prob);
         for j in 0..prob.n {
-            if dom.debug_work() - w0 > work_cap || presolve_late() {
+            if over(&dom, owork, last_hit) || presolve_late() {
                 break;
             }
             if !bin(prob, j) || dom.lo[j] == dom.up[j] {
                 continue;
             }
             let mut ok = [true; 2];
+            let base = dom.stack_len();
             for (k, v) in [0.0, 1.0].into_iter().enumerate() {
                 let pos = dom.stack_len();
                 dom.tighten_lower(prob, j, v);
@@ -11384,7 +11413,14 @@ fn orbpp_reprobe(prob: &mut MipProblem, orbs: &[symmetry::Orbitope]) -> [usize; 
                 ok[k] = !dom.infeasible && dom.propagate(prob);
                 while ok[k] && !rows_only {
                     let mut fixes: Vec<(usize, f64)> = Vec::new();
-                    for o in orbs.iter().filter(|o| o.static_pp) {
+                    let mut hit: Vec<bool> = clean.iter().map(|c| !c).collect();
+                    for c in dom.changed_since(pos) {
+                        for &t in &of_col[c] {
+                            hit[t as usize] = true;
+                        }
+                    }
+                    for (o, _) in stat.iter().zip(&hit).filter(|(_, &h)| h) {
+                        owork += cells(o);
                         match symmetry::orbitopal_fixing(o, &dom.lo, &dom.up) {
                             None => {
                                 ok[k] = false;
@@ -11417,6 +11453,12 @@ fn orbpp_reprobe(prob: &mut MipProblem, orbs: &[symmetry::Orbitope]) -> [usize; 
             if dom.infeasible || !dom.propagate(prob) {
                 return st;
             }
+            last_hit = dom.debug_work() - w0 + owork;
+            for c in dom.changed_since(base) {
+                for &t in &of_col[c] {
+                    clean[t as usize] = false;
+                }
+            }
         }
         st[3] += count_fixed(&dom, prob) - f0;
         // 境界を問題に書き込む (伝播で締まった連続列・整数列の境界も)
@@ -11427,7 +11469,7 @@ fn orbpp_reprobe(prob: &mut MipProblem, orbs: &[symmetry::Orbitope]) -> [usize; 
         if crate::mip::dyncount_pre::on() {
             crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::REPROBE_WORK, (dom.debug_work() - w0) as f64, work_cap as f64);
         }
-        if count_fixed(&dom, prob) == before || dom.debug_work() - w0 > work_cap || presolve_late() {
+        if count_fixed(&dom, prob) == before || over(&dom, owork, last_hit) || presolve_late() {
             break;
         }
     }
