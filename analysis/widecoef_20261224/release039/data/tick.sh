@@ -1,0 +1,5 @@
+# 相対ギャップを指定しない既定の設定で、compsplit の直しの前 (libF) と後 (libH) の道筋が同じかを、1T の手間・ノード・反復で見る
+export S=/tmp/claude-0/s/690987479085/scratchpad; B=$S/bf; export OPENBLAS_NUM_THREADS=1 ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_LOG=1
+until grep -q "^fz\|NG" $B/relF2.txt; do sleep 10; done; : > $B/tick.txt
+for p in rout qnet1 swath1 misc07 pk1 neos17 $(cd /home/user/enomoto_solver/.miplib_cache; ls | grep -E "^(p0201|gesa2|bell5|mas76|noswot|khb05250)\.mps$" | sed 's/.mps//'); do [ -f /home/user/enomoto_solver/.miplib_cache/$p.mps ] || continue
+for v in libF libH; do PYTHONPATH=$S/$v/python $S/venv/bin/python3 /home/user/enomoto_solver/scripts/run_miplib_benchmark.py --worker-ours /home/user/enomoto_solver/.miplib_cache/$p.mps --time-limit 100 --threads 1 2>&1 </dev/null | grep -a "^{\|^MIP: TICKS cpu\|solving again with the absolute" | sed -E 's/"time".*//; s/TICKS cpu [0-9.]+ total [0-9]+/TICKS/' | tail -2 | tr '\n' ' ' | cut -c1-330 | sed "s/^/$p $v /" >> $B/tick.txt; echo >> $B/tick.txt; done; done; echo end >> $B/tick.txt
