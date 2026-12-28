@@ -6520,6 +6520,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 外向きの丸めで確かめ、証明になれば根を閉じる (問題全体が実行不能)。確かめられなければ下の今までの道 (カットを外して続ける)。
             // 複数スレッドでは、別スレッドの FJ が見つけた解を先に受け取る (解があれば証明の方が誤りなので閉じない)
             if st == LpStatus::Infeasible && cs_outer && self.snap.is_none() && super::solver::cutinf_on() {
+                let lim0 = self.prune_limit();
                 let r = self.cut_lp_proves_infeasible();
                 if r.is_some() {
                     self.join_fj_thread();
@@ -6530,6 +6531,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let ok = r.is_some() && self.incumbent.is_none() && !(self.prune_limit() < f64::INFINITY);
                 if self.params.verbose && crate::diag_on() {
                     eprintln!("MIP: cut round {round}: CUTINF: the cut LP is infeasible; {} (margin {r:?}, incumbent {}, {:.2}s)", if ok { "proved, root closed" } else { "not proved" }, self.incumbent.is_some(), self.start.elapsed().as_secs_f64());
+                }
+                // 試作 `ENOMOTO_MIP_CUTINF_INC=1` (既定は切、analysis/opt1217_20261228): 暫定解・打ち切り値があるとき。大域の境界とカットは
+                // `lim0` より良い解を残すので、実行不能の証明は「`lim0` より良い解はない」になる (暫定解が最適)。別スレッドの解を受け取って
+                // 上限が `lim0` より下がったなら、証明の方が誤りなので使わない
+                if r.is_some() && !ok && lim0.is_finite() && super::solver::cutinf_inc() && !(self.prune_limit() < lim0) {
+                    self.root_cut_lb = self.root_cut_lb.max(lim0);
+                    if self.root_gap_closed() {
+                        if self.params.verbose {
+                            eprintln!("MIP: cut round {round}: CUTINF_INC: no solution better than the cutoff {lim0:.10e}; root closed");
+                        }
+                        closed_by_cutoff = true;
+                        cutstop = "cutinf_inc";
+                        break;
+                    }
                 }
                 if ok {
                     self.root_cut_infeas = true;
@@ -6890,6 +6905,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 試作 `ENOMOTO_MIP_OBJPROBE` ([`Solver::objprobe_round`]): 外側の主の根で、乱択丸め (`r`) と目的の上限つきプロービング (`p`)
             if job.is_none() && super::solver::objprobe_flags().is_some() {
                 self.objprobe_round(round);
+            }
+            // 試作 `ENOMOTO_MIP_ROOT_OBJCOL` ([`Solver::root_objcol`]): 打ち切り値から出る目的の整数列の境界を、次の回の分離に使う
+            if job.is_none() && super::solver::root_objcol_on() {
+                self.root_objcol(round);
             }
             // 試作 `ENOMOTO_MIP_LAZYPROBE` ([`super::lazyprobe`]): 小数の 0-1 列のうち未試行の列を探り、含意・クリーク・固定を足す
             if job.is_none() {
@@ -11889,7 +11908,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 push(Some(raw), &mut cands, self);
                 if let Some(r) = saved.filter(|_| cands.len() == before) {
                     let inc = self.incumbent.as_ref().map(|(_, v)| v.as_slice());
-                    if let Some(c) = conf_candidate(r.coefs, r.rhs, x).filter(|c| inc.is_none_or(|v| c.coefs.iter().map(|(j, a)| a * v[j]).sum::<f64>() <= c.rhs + 1e-6 * (1.0 + c.rhs.abs()))) {
+                    if let Some(c) = conf_candidate(r.coefs, r.rhs, x).filter(|c| inc.is_none_or(|v| (cutinc_box() && inc_outside(v, &sglo, &sgup)) || c.coefs.iter().map(|(j, a)| a * v[j]).sum::<f64>() <= c.rhs + 1e-6 * (1.0 + c.rhs.abs()))) {
                         cands.push(c);
                         nback += 1;
                     }
@@ -14155,11 +14174,16 @@ fn finish_cut_impl_ws(
     // 安全確認: 暫定解を切るカットは (生成の誤りなので) 捨てる
     if let Some(inc) = incumbent {
         let a: f64 = coefs.iter().map(|&(j, c)| c * inc[j]).sum();
+        // 試作 `ENOMOTO_MIP_CUTINC_BOX` ([`inc_outside`]): 暫定解がもう境界の外なら、切っても誤りの証拠にならないので捨てない
         if a > rhs + 1e-6 * (1.0 + rhs.abs()) {
-            if env_str!("ENOMOTO_MIP_LOG").is_some() {
-                eprintln!("MIP: warning: a generated cut cuts off the incumbent (rejected)");
+            let out = inc_outside(inc, lo, up);
+            CUTINC[out as usize].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if !(out && cutinc_box()) {
+                if env_str!("ENOMOTO_MIP_LOG").is_some() {
+                    eprintln!("MIP: warning: a generated cut cuts off the incumbent (rejected)");
+                }
+                return None;
             }
-            return None;
         }
     }
     if cmirdelta_new {
@@ -14167,6 +14191,21 @@ fn finish_cut_impl_ws(
     }
     // 係数の領域は吸収の前の長さで取ってあるが、下の `into` がちょうどの長さの配列に写して返すので、余りは残らない
     Some(Candidate { coefs: coefs.into(), rhs, efficacy, forced: false, src: 0, sub: 0, kind })
+}
+
+/// 暫定解を切ったカットの数 (全スレッドの合計): [暫定解が境界の中にある, 境界の外にある]
+pub(super) static CUTINC: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// 試作 `ENOMOTO_MIP_CUTINC_BOX=1` (既定は切、analysis/opt1217_20261228): 暫定解を切るカットを捨てる安全確認 ([`finish_cut_impl`]) を、
+/// 暫定解がカットを作るのに使った境界の中にあるときだけにする。打ち切り値から出た境界 (被約費用の固定・目的の伝播) は暫定解を外すことがあり、
+/// その境界を使う正しいカットは暫定解を切る。前は、境界がよく締まった問題ほど効くカットを捨てていた
+fn cutinc_box() -> bool {
+    env_str!("ENOMOTO_MIP_CUTINC_BOX").is_some_and(|v| v != "0" && v != "off")
+}
+
+/// 暫定解 `inc` が境界 `lo..up` の外にあるか (許容の範囲を超えて外れた列が 1 つでもある)
+fn inc_outside(inc: &[f64], lo: &[f64], up: &[f64]) -> bool {
+    inc.iter().zip(lo.iter().zip(up)).any(|(&v, (&l, &u))| v < l - 1e-6 * (1.0 + l.abs()) || v > u + 1e-6 * (1.0 + u.abs()))
 }
 
 /// 試作 `ENOMOTO_MIP_CONFCUT`: 衝突・証明の行 `coefs x <= rhs` (係数は列の昇順) を分離の候補にする。[`finish_cut_impl`] の終わりと同じく、
