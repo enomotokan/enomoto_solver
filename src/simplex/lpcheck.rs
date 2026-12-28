@@ -475,6 +475,41 @@ mod tests {
         }
     }
 
+    /// 不等式の行のスラックは上の境界が無限なので、仕上げの範囲の確かめから外れ、行の双対 1.1e-11 の向き違い (行の活動量の幅 4e13 で目的 498 に
+    /// なる) を見逃していた。根の LP が -549.25 (本当は -1046.3) で止まり、-549 を最適と返した (`ENOMOTO_T_DUAL_RANGE_ONESIDED`。
+    /// analysis/widecoef_20261224 の 69 節)
+    #[test]
+    fn range_check_covers_one_sided_columns() {
+        for threads in [1, 4] {
+            check_mips_t(&[("smallcoef_mip_9319574", -1044.0)], threads);
+        }
+    }
+
+    /// 受け取りの場で元の問題で直した値 (-26.1) で枝を閉じたのに、直す前の点 (66.29) を最適と返していた (`ENOMOTO_T_MIP_PAIR_VALUE`、69 節)。
+    /// 行を 1e-9 緩めるだけで最適値が 23.2568 から -16.1 まで動く問題なので、厳密な最適より悪い値を最適と言わないことだけを確かめる
+    #[test]
+    fn returned_point_matches_the_value_that_closed_the_tree() {
+        for threads in [1, 4] {
+            let (vars, obj, cons) = load("smallcoef_mip_9333138");
+            let set = MipSettings { rel_gap: Some(1e-9), threads: Some(threads), ..Default::default() };
+            let r = crate::mip::solve_mip(&vars, &obj, &cons, crate::types::RootSolver::Simplex, LpOptions::default(), set);
+            assert!(matches!(r.status, Status::Optimal | Status::NotSolved), "{:?}", r.status);
+            if r.status == Status::Optimal {
+                assert!(value(&obj, &r.x.unwrap()) <= 23.256777215270056 + 1e-3);
+            }
+        }
+    }
+
+    /// 「1 つだけ選ぶ」組で切り替わる線形の系を big-M (1e6〜1e7) で書いた問題 (`analysis/control30_20261228/fuzz_switch.py --wide`)。27022 は、強制行から作った
+    /// 2 項等式 (`mip/mod.rs` の `tree2_forceq_rows`) が、余裕 1e-9 だけ広がった境界を値に取り、元の行と引き合って 0-1 列を固定していた。残りの 3 種は、係数を
+    /// 縮める引き算の桁落ち (`tightened_exactly`) で最適解を切っていた (11518 は連続列の境界を締めた形)。analysis/widecoef_20261224 の 71・72 節
+    #[test]
+    fn big_m_switching_systems_keep_the_optimum() {
+        for threads in [1, 4] {
+            check_mips_t(&[("bigm_mip_27022", -629.8703259400921), ("bigm_mip_29720", -141.343871377), ("bigm_mip_25837", 328.24609672011013), ("bigm_mip_11518", -16.472218998843722)], threads);
+        }
+    }
+
     /// 2 項の等式の代入が行の誤差を引き継がず、整数列の下限を 3 から 4 に上げて -0.4 を最適と返していた (`presolve/rowerr.rs` の `bound_row`)
     #[test]
     fn bound_rows_inherit_the_error_of_the_equation() {

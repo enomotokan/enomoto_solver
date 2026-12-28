@@ -43,6 +43,8 @@ pub(super) struct LocalMipResult {
     pub best: Option<Vec<f64>>,
     /// 違反行の数が最も少なかった点の違反行の数 (実行可能解がなければ)
     pub least_viol: usize,
+    /// その点に着いた歩み
+    pub viol_step: u64,
     /// 最初の実行可能解を見つけた時刻 (秒、この関数の始めから)
     pub first_time: Option<f64>,
     pub steps: u64,
@@ -631,7 +633,7 @@ impl<'a> LocalMip<'a> {
         let set_of = if chain { set_rows(p, &s.lo, &s.up) } else { Vec::new() };
         Some(LocalMip {
             s,
-            res: LocalMipResult { best: None, least_viol: usize::MAX, first_time: None, steps: 0, pair_moves: 0, chain_len: 0 },
+            res: LocalMipResult { best: None, least_viol: usize::MAX, viol_step: 0, first_time: None, steps: 0, pair_moves: 0, chain_len: 0 },
             start,
             lift_order: (0..n).filter(|&j| p.cost[j] != 0.0).collect(),
             set_of,
@@ -813,7 +815,8 @@ impl<'a> LocalMip<'a> {
     fn run_to_net(&mut self, t_end: Instant, tk_end: Option<f64>, net: Option<Instant>, stop: Option<&std::sync::atomic::AtomicBool>, on_sol: &dyn Fn(&[f64])) {
         let _tk = crate::mip::tkscan::span("localmip");
         let lp_full = self.lp_full;
-        let past_end = || match tk_end { Some(e) => crate::ticks::total() >= e || net.is_some_and(|t| super::fj::hold_now() >= t), None => super::fj::hold_now() >= t_end };
+        let held0 = super::fj::held_base();
+        let past_end = || match tk_end { Some(e) => crate::ticks::total() >= e || net.is_some_and(|t| super::fj::hold_now(held0) >= t), None => super::fj::hold_now(held0) >= t_end };
         if self.done {
             return;
         }
@@ -1029,7 +1032,8 @@ impl<'a> LocalMip<'a> {
                             let left = (e - crate::ticks::total()).max(0.0);
                             (Instant::now() + std::time::Duration::from_secs_f64((10.0 * left * 1e-9).clamp(1.0, 1e6)), Some(crate::ticks::budget_guard(left)))
                         }
-                        None => (t_end, None),
+                        // 探索の終わりと同じく、休んだ分だけ後ろにずらす
+                        None => (t_end + super::fj::held_since(held0), None),
                     };
                     if c.polish(p, &s.lo, &s.up, &mut s.x, z, best_obj, lp_end) {
                         // `LSBOOST` の `r`: 点を手の外で変えたので、ここをチェックポイントにする (違反は最良と同じ 0)
@@ -1073,6 +1077,7 @@ impl<'a> LocalMip<'a> {
             }
             if nviol < res.least_viol {
                 res.least_viol = nviol;
+                res.viol_step = step;
                 // 診断 (`ENOMOTO_MIP_LOCALMIP_DEBUG`): 違反の最少の点で違反の行を形で分けて数える
                 if debug {
                     least_kinds = viol_kinds(s);
@@ -1575,7 +1580,7 @@ impl<'a> LocalMip<'a> {
 pub(super) fn local_mip_opts(p: &MipProblem, lo: &[f64], up: &[f64], time_cap: f64, seed: u64, stop: Option<&std::sync::atomic::AtomicBool>, on_sol: &dyn Fn(&[f64]), chain: bool) -> LocalMipResult {
     let t_end = Instant::now() + crate::cancel::secs(time_cap);
     let Some(mut lm) = LocalMip::new(p, lo, up, seed, chain) else {
-        return LocalMipResult { best: None, least_viol: usize::MAX, first_time: None, steps: 0, pair_moves: 0, chain_len: 0 };
+        return LocalMipResult { best: None, least_viol: usize::MAX, viol_step: 0, first_time: None, steps: 0, pair_moves: 0, chain_len: 0 };
     };
     lm.run(t_end, stop, on_sol);
     lm.res

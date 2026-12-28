@@ -887,7 +887,9 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
             let t = Instant::now();
             // `C`: 腕の秒は手間の秒 (手間 × 1e-9) で数える (配分・Thompson 抽出・Local-MIP の 1 切れが実行ごとに同じになる)
             let (det, tk0) = (cur_view.is_some(), crate::ticks::total());
-            let el = || if det { (crate::ticks::total() - tk0) * 1e-9 } else { t.elapsed().as_secs_f64() };
+            // 腕の取り分と次の区切りの長さは、休んだ秒を除いて数える ([`super::fj::held_since`])
+            let held0 = super::fj::held_base();
+            let el = || if det { (crate::ticks::total() - tk0) * 1e-9 } else { t.elapsed().saturating_sub(super::fj::held_since(held0)).as_secs_f64() };
             let best_before = my_best;
             let got: Option<Vec<f64>> = if arm == 5 {
                 // 磨きの巡 (主のスレッドの `p` の [`super::solver::Solver::fjlcg_polish_rounds`] と同じ形): 最良の解に phase を置いた
@@ -1311,6 +1313,9 @@ fn pre1t_fj(prob: &MipProblem) {
     let bal_t0 = crate::ticks::total_quiet();
     let t = Instant::now();
     let x = fj_first(prob, cap, seed);
+    if super::fjstall::on() && x.is_none() {
+        super::fjstall::note(super::fjstall::sig(prob, &prob.col_lo, &prob.col_up), (crate::ticks::total_quiet() - bal_t0) * 1e-9);
+    }
     super::heurbal::note(super::heurbal::Kind::Fj, bal_t0);
     super::heurbal::set_fj_cut(bal.is_some() && x.is_none());
     crate::mip::dyncount_pre::rec(crate::mip::dyncount_pre::K::PRE1T_FJ, x.is_none(), x.is_none() || t.elapsed().as_secs_f64() >= 0.5 * cap, x.is_none(), x.is_none());

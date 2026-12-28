@@ -854,6 +854,10 @@ pub struct Engine {
     /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `c` (腕 3、[`Engine::set_assume_only`]): 仮定つきの呼び出しで、仮定を全部置いて伝播が固定点に着いたら
     /// (自由な決定の前で) 止める (伝播だけ。仮定の下の境界を [`Engine::take_under_bounds`] で取れる)
     assume_only: bool,
+    /// 学ぶ節を、短くなるときは決定だけの切り口に替える (core2 の仮定つきの探索だけ、[`Engine::set_dec_cut`])
+    dec_cut: bool,
+    /// 替えた数と、その前後の長さの和、解析した節の数
+    pub dec_cut_n: [u64; 4],
     /// `b`・`c`: 打ち切り値がない間、`primal_frac` だけを数える (値の選び方は変えない。[`Engine::set_track_frac`])
     track_frac: bool,
     tgt: Vec<f64>,
@@ -1457,6 +1461,8 @@ impl Engine {
             leafq: false,
             primal: false,
             assume_only: false,
+            dec_cut: false,
+            dec_cut_n: [0; 4],
             track_frac: false,
             tgt: Vec::new(),
             tgt_len: 0,
@@ -2703,6 +2709,12 @@ impl Engine {
         self.taint_from
     }
 
+    /// 学んだ節の文字を決定 (仮定) まで遡った組が短ければ、それを学ぶ。仮定が千本以上ある core の探索では、1-UIP の節に「仮定 1 つから出た
+    /// 何百もの境界」が並び、節も核も長くなる (splice1k1)
+    pub(crate) fn set_dec_cut(&mut self, on: bool) {
+        self.dec_cut = on;
+    }
+
     /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `c`: 仮定つきの呼び出しを、仮定を全部置いて伝播したところで止める形にするか
     pub fn set_assume_only(&mut self, on: bool) {
         self.assume_only = on;
@@ -3053,9 +3065,10 @@ impl Engine {
     ///   ふだん数えない仕事 (衝突解析の索引・説明の項・節の足し・付け直し・走査・行の締め・LINLEARN の解析、[`crate::ticks::lcg_count`]) を
     ///   手間に数える (今は DET1T の `k` の LCGBANK・ROOTLCG と PRELCG の `w`・サブ MIP の前段の間だけ)。
     /// - `ENOMOTO_MIP_LCGTK_DIAG=2`: 1 回ごとに `LCGTK2:` の行 (回したスレッドの名前 (専用スレッドは `lcg`)・壁時計の秒・手間の増え・数えたか・衝突の数・学んだ節の文字の数・
-    ///   部分ごとの生の数の増え・LCG の数 (いつも数える方) の増え) を標準エラーに出す (重みの当てはめ用)
+    ///   部分ごとの生の数の増え・LCG の数 (いつも数える方) の増え・定義域の数 (更新の長さ・更新の回数・走査・打ち切り) の増え) を標準エラーに出す (重みの当てはめ用)
     fn run_under(&mut self, p: &MipProblem, logic: Option<&mut LogicView>, prm: &Params, host: &mut dyn Host, assum: &[Lit]) -> (Out, Under) {
         let _lx = crate::ticks::lcg_extra_guard(crate::ticks::lcg_extra() || lcgtkx());
+        let d0 = super::domain::work_counters();
         let (w0, t0, r0, x0) = (std::time::Instant::now(), crate::ticks::total(), crate::ticks::raw_parts(), crate::ticks::lcg_raw_all());
         let r = self.run_under_inner(p, logic, prm, host, assum);
         let r1 = crate::ticks::raw_parts();
@@ -3071,7 +3084,7 @@ impl Engine {
         let dx: Vec<u64> = (0..crate::ticks::LX_N).map(|k| x1[k].wrapping_sub(x0[k])).collect();
         let lits: usize = r.0.learned.iter().map(|c| c.len()).sum();
         eprintln!(
-            "LCGTK2: thr {} wall {:.6} ticks {:.0} extra {} conflicts {} learned {} lits {} raw {:?} lx {:?}",
+            "LCGTK2: thr {} wall {:.6} ticks {:.0} extra {} conflicts {} learned {} lits {} raw {:?} lx {:?} dom {:?}",
             std::thread::current().name().unwrap_or("-"),
             w0.elapsed().as_secs_f64(),
             crate::ticks::total() - t0,
@@ -3080,7 +3093,8 @@ impl Engine {
             r.0.learned.len(),
             lits,
             dr,
-            dx
+            dx,
+            super::domain::work_counters().iter().zip(&d0).map(|(a, b)| a.wrapping_sub(*b)).collect::<Vec<_>>()
         );
         r
     }
@@ -3658,8 +3672,22 @@ impl Engine {
                 let ta_lin = super::linlearn::LinClock::start(super::linlearn::clock_kind::CL_ANAL);
                 super::domain::LIFT_OBJ_START.with(|c| c.set(obj_start));
                 super::domain::ANA_UNSURE.with(|c| c.set(false));
-                let confs = d.analyze_multi_bumps(p, start, prm.max_len, false, Some(&mut bumps), Some(&lookup));
+                let mut confs = d.analyze_multi_bumps(p, start, prm.max_len, false, Some(&mut bumps), Some(&lookup));
                 let ana_unsure = super::domain::ANA_UNSURE.with(|c| c.get());
+                if self.dec_cut {
+                    if let Some(c) = confs.first_mut().filter(|c| c.len() > 2) {
+                        d.final_mode = true;
+                        let f = d.analyze_multi_bumps(p, ConflictStart::Lits(c), usize::MAX / 8, false, None, Some(&lookup)).into_iter().next();
+                        d.final_mode = false;
+                        self.dec_cut_n[3] += 1;
+                        if let Some(f) = f.filter(|f| !f.is_empty() && f.len() < c.len()) {
+                            self.dec_cut_n[0] += 1;
+                            self.dec_cut_n[1] += c.len() as u64;
+                            self.dec_cut_n[2] += f.len() as u64;
+                            *c = f;
+                        }
+                    }
+                }
                 super::domain::LIFT_OBJ_START.with(|c| c.set(false));
                 out.sym[9] += ta.elapsed().as_micros() as u64;
                 // 試作 `ENOMOTO_MIP_LINLEARN` の段 2 (`c`): 同じ衝突を線形の制約のままでも解析する (大域的に正しい節だけの溜めのとき。
