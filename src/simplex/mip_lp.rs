@@ -6426,6 +6426,18 @@ impl TwoStageLp {
 mod tests {
     use super::*;
 
+    /// 係数 2e9 の行で、基底の列が境界を 1 単位破っても「行の右辺の 1e-9 倍の内」として最適を返していた (境界 [6, 6] の列が 5)。
+    /// 逸脱は列の単位で測る (`polish_with_true_bounds`、scripts/mip_fuzz_wideint.py の種 2009592)
+    #[test]
+    fn a_unit_violation_in_a_huge_row_is_not_noise() {
+        let mut lp = TwoStageLp::new(&[0.0, 5.0], &[9.0, 7.0], &[-1.0, 1.0], &[vec![(0, 1.0), (1, -2e9)]], &[f64::NEG_INFINITY], &[-9999999996.0]);
+        for (j, l, u, x1) in [(0, 0.0, 9.0, 5.0), (0, 9.0, 9.0, 5.0), (1, 6.0, 7.0, 6.0), (1, 6.0, 6.0, 6.0)] {
+            lp.set_col_bounds(j, l, u);
+            assert_eq!(lp.solve(&SolveLimits::default()), LpStatus::Optimal);
+            assert!((lp.x[1] - x1).abs() < 1e-6, "[{l}, {u}] {:?}", lp.x);
+        }
+    }
+
     /// 無限の上限を持つ列の下限が 3e16 に置かれて戻っても、標準形の右辺が作り直した値のまま (`refresh_rhs`、fuzz_genlazy 種 988)
     #[test]
     fn rhs_survives_a_huge_column_shift() {
