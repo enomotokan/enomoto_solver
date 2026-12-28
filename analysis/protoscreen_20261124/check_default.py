@@ -229,6 +229,8 @@ exp-1-500-5-5 の 0 は前の基準 (1) と違うが、これは束の前から�
 2026-12-28 (利用者の承認・HEAD5 の依頼、analysis/finaldrop_20261226): `ENOMOTO_MIP_FINALDROP` を既定にした (前処理の終わりに固定列を取り除いてから解く)。qnet1 (4 → 12)・
 mik-250-20-75-4 (5849 → 5081) のノード数が変わった (目的値は同じ。3 回解いて同じ) ので、`ref_default.json` を書き直した。ほかの 4 問は一致。
 `ENOMOTO_MIP_FINALDROP=0` を引数で渡すと前の基準と全部一致する。
+2026-12-28 (利用者の承認・HEAD5 の依頼、analysis/crosssolve_20261227): `ENOMOTO_MIP_DET1T` の既定に `Q` を足した (1 スレッドの壁時計の判断 4 か所を手間に)。qnet1 (12 → 5) の
+ノード数が変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。ほかの 5 問は一致。`ENOMOTO_MIP_DET1T=onilkWPFGRJ` を引数で渡すと前の基準と全部一致する。
 """
 import json, os, subprocess, sys
 from pathlib import Path
