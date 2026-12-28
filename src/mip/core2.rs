@@ -578,6 +578,8 @@ impl Core2 {
                 self.dep = self.dep.min(self.row_u);
                 self.close();
             }
+            // 確かめられない葉に頼って閉じたなら下界は言えない。写しも閉じているので、ここで役を終える
+            self.done = true;
         } else {
             self.pull_bounds();
         }
@@ -628,8 +630,11 @@ impl Core2 {
         let l = if up { (j, false, v + 1.0) } else { (j, true, v - 1.0) };
         if self.eng.tighten_root(&self.q, &[l]) {
             self.pull_bounds();
-        } else if !(super::lcgprimal::taint_guard() && self.eng.is_tainted()) {
-            self.close();
+        } else {
+            if !(super::lcgprimal::taint_guard() && self.eng.is_tainted()) {
+                self.close();
+            }
+            self.done = true;
         }
     }
 
