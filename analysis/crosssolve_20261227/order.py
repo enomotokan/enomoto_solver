@@ -31,7 +31,7 @@ def worker(kind, items, th, cut=False):
             if cut:
                 bh._read_our_model(R / '.miplib_cache' / f'{HEAVY[i % len(HEAVY)]}.mps')[0].solve(None, False, 1.5, 1e-4, None, th)
             m = bh._read_our_model(R / '.miplib_cache' / f'{n}.mps')[0]
-            out.append((n, one(lambda tl: m.solve(None, False, tl, 1e-4, None, th), 60.0)))
+            out.append((n, one(lambda tl: m.solve(None, False, tl, 1e-4, None, th), float(os.environ.get('ORDER_TL', 60)))))
     else:
         import lp_fuzz_wide as W
         import enomoto_solver.model as M
