@@ -533,6 +533,14 @@ fn s3propstat() -> bool {
 }
 static S3PROP: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 
+/// 診断 `ENOMOTO_MIP_DIAG_OPTVAL=<最適値>` (振る舞いは変えない、analysis/lbgap3_20261228 の 7 節): 主の木 (サブ MIP の外) のノードの最初の LP のうち、
+/// 値 (前処理の定数を足した元の尺度) が最適値以上 (最適値 − 1e-6 × max(1, |最適値|) 以上) だったものの数。暫定解がはじめから最適でも
+/// 探し方によらず調べる必要のないノードで、深く潜る無駄の上限。[全部, 最適値以上] を全スレッドで足し、終わりの `MIP: DIAG_OPTVAL` の行に出す
+static DIAG_OPTVAL_CNT: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+fn diag_optval() -> Option<f64> {
+    env_str!("ENOMOTO_MIP_DIAG_OPTVAL").and_then(|v| v.parse::<f64>().ok())
+}
+
 fn light_root_heur(name: &str) -> bool {
     matches!(name, "trivial" | "simple rounding" | "ZI round" | "randomized rounding" | "shift-and-propagate")
 }
@@ -11670,9 +11678,9 @@ pub(super) fn det1t_fj() -> bool {
     det1t('J') && rr2_det()
 }
 
-/// `ENOMOTO_MIP_DET1T` の `Q` (試作、既定で切。analysis/crosssolve_20261227): 1 スレッドで、LCG に渡す被約費用の行の取り分
+/// `ENOMOTO_MIP_DET1T` の `Q` (2026-12-28 に既定化、`=onilkWPFGRJ` で前の形。analysis/crosssolve_20261227): 1 スレッドで、LCG に渡す被約費用の行の取り分
 /// ([`Solver::rcrow_push`]) を、壁時計の秒でなく手間の秒で数える。壁時計だと、台の混みで渡す行の数が変わり道筋が分かれる (graph20-20-1rand)。
-/// ほかに 1 スレッドに残っていた壁時計の判断の 2 か所も手間にする: cMIR の δ の全体の上限 ([`super::cmirdelta`]) と、非有界の根の後の
+/// ほかに 1 スレッドに残っていた壁時計の判断の 3 か所も手間にする: サブ MIP の中の木の大近傍探索の予算 (`tk_n`、noswot の道筋が混みで変わる原因)、cMIR の δ の全体の上限 ([`super::cmirdelta`]) と、非有界の根の後の
 /// 実行可能性の問題の壁時計の番人 ([`Solver::resolve_unbounded_root`]。手間の上限だけを残す)
 pub(super) fn det1t_rcrow() -> bool {
     det1t('Q') && rr2_det()
@@ -26159,6 +26167,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 rp_obj = node_obj;
                 if resolves == 0 {
                     rp_obj0 = node_obj;
+                    // 診断 `ENOMOTO_MIP_DIAG_OPTVAL` ([`diag_optval`]): ノードの最初の LP の値を最適値と比べて数える
+                    if let Some(opt) = (!self.params.submip).then(diag_optval).flatten() {
+                        use std::sync::atomic::Ordering::Relaxed;
+                        DIAG_OPTVAL_CNT[0].fetch_add(1, Relaxed);
+                        if node_obj + self.p.offset >= opt - 1e-6 * opt.abs().max(1.0) {
+                            DIAG_OPTVAL_CNT[1].fetch_add(1, Relaxed);
+                        }
+                    }
                 }
                 if !self.params.submip && env_str!("ENOMOTO_MIP_NO_CUT_AGING").is_none() {
                     self.age_cuts();
@@ -51055,6 +51071,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             eprintln!("MIP: literal conflicts: added {}, in pool {} (aged out {}), pruned {} nodes, tightened {} bounds", self.lit_stats[0], self.lit_conflicts.len(), self.lit_conflicts.removed, self.lit_stats[1], self.lit_stats[2]);
             eprintln!("MIP: literal conflict pool: {}", self.lit_conflicts.diag_line());
+            if let Some(opt) = (!self.params.submip).then(diag_optval).flatten() {
+                use std::sync::atomic::Ordering::Relaxed;
+                let (n, k) = (DIAG_OPTVAL_CNT[0].load(Relaxed), DIAG_OPTVAL_CNT[1].load(Relaxed));
+                eprintln!("MIP: DIAG_OPTVAL: optimum {opt:.10e}, node first LPs {n}, at or above the optimum {k} ({:.4})", k as f64 / n.max(1) as f64);
+            }
             if super::hybrid::treegive('g') {
                 let ih = self.hy_lcg.as_ref().map_or([0; 2], |e| e.impl_hits());
                 eprintln!(
@@ -52283,8 +52304,8 @@ pub(super) fn inf_all() -> bool {
 }
 
 /// `ENOMOTO_MIP_DET1T` の文字 (analysis/det1t_20261120): 1 スレッドで同じ種の結果を再現させるため、時間で決めている所を手間で決める。
-/// 既定 `onilkWPFG` (`F`・`G` は 2026-12-22 に既定化 (利用者の承認、analysis/det1tfg_20261222)、`P` は 2026-12-13 に既定化 (決定性の直し、HEAD5 経由)、`onil` は 2026-11-21 に既定化、`k` は 2026-12-08 に既定化 (親の依頼・利用者の承認)、`W` は 2026-12-09 に既定化 (利用者の承認))。
-/// `=onil` で `k` の前の形、`=onilk` で `W` の前の形、`=onilkWP` で `F`・`G` の前の形、`=0` で以前の形。
+/// 既定 `onilkWPFGRJQ` (`Q` は 2026-12-28 に既定化 (決定性の直し、利用者の承認、analysis/crosssolve_20261227)、`R`・`J` は 2026-12-25 に既定化、`F`・`G` は 2026-12-22 に既定化 (利用者の承認、analysis/det1tfg_20261222)、`P` は 2026-12-13 に既定化 (決定性の直し、HEAD5 経由)、`onil` は 2026-11-21 に既定化、`k` は 2026-12-08 に既定化 (親の依頼・利用者の承認)、`W` は 2026-12-09 に既定化 (利用者の承認))。
+/// `=onil` で `k` の前の形、`=onilk` で `W` の前の形、`=onilkWP` で `F`・`G` の前の形、`=onilkWPFGRJ` で `Q` の前の形、`=0` で以前の形。
 /// `w` は 2026-12-09 に既定に入れたが、既定の LINLEARN の門を止めてしまった (節の側の手間がほぼ 0 に数えられた) ので既定から外し、
 /// 区間ごとの重さを掛ける直しの後も 4T で約 3% 遅かった (線形の解析を絞りすぎる。重さが問題ごとにずれる。analysis/det1t_20261208 の 7 版目の追い調べ) ので、
 /// 1 スレッドのときだけ効かせる `W` を既定にした (`=onilkw` で全スレッド数に入る)。
@@ -52302,11 +52323,12 @@ pub(super) fn inf_all() -> bool {
 /// `G` (2026-12-22 に既定化): 木の中の再スタートのガード KR の木の秒・根の秒を 1 スレッドで手間の秒で数える ([`det1t_guard`])。
 /// `R` (analysis/rootlp_20261224 の 14 節で既定化): 根のヒューリスティクスの枠 (`ENOMOTO_MIP_ROOTCAP` の `h`) を 1 スレッドで手間の秒で数える ([`det1t_rootcap`])。
 /// `J` (2026-12-25、決定性の直し、HEAD5 の依頼): 根の FJ の時間の上限を 1 スレッドで手間の秒で数える ([`det1t_fj`])。
+/// `Q` (2026-12-28 に既定化): 1 スレッドに残っていた壁時計の判断 4 か所を手間で数える ([`det1t_rcrow`])。
 /// `w` (試作、既定から外した。analysis/det1t_20261208 の 6 版目): `ENOMOTO_MIP_LINLEARN` の門と溜めの判定の時間 (`us[0..3]`) を、壁時計のマイクロ秒でなく
 /// 手間の時計 ([`crate::ticks::work_clock`]) で数える ([`super::linlearn::LinClock`])。これがないと graph20-20-1rand が 1 スレッドで分かれた。
 /// 今の形では節の解析の手間がほぼ 0 に数えられ、LINLEARN の線形の解析がほぼ止まる (misc07 4T で 1514 → 1 回、H7if の知らせ)
 pub(super) fn det1t(c: char) -> bool {
-    env_def!("ENOMOTO_MIP_DET1T", "onilkWPFGRJ").is_some_and(|v| v.contains(c))
+    env_def!("ENOMOTO_MIP_DET1T", "onilkWPFGRJQ").is_some_and(|v| v.contains(c))
 }
 
 /// 試作 (`ENOMOTO_MIP_LCGBANK` の `H`・`K`・`3`、analysis/lcgbank1t_20261210。HEAD5 の依頼・利用者の案): ノード単位で、閉じたノードの重み 0.5^深さ を
