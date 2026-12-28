@@ -533,6 +533,14 @@ fn s3propstat() -> bool {
 }
 static S3PROP: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 
+/// 診断 `ENOMOTO_MIP_DIAG_OPTVAL=<最適値>` (振る舞いは変えない、analysis/lbgap3_20261228 の 7 節): 主の木 (サブ MIP の外) のノードの最初の LP のうち、
+/// 値 (前処理の定数を足した元の尺度) が最適値以上 (最適値 − 1e-6 × max(1, |最適値|) 以上) だったものの数。暫定解がはじめから最適でも
+/// 探し方によらず調べる必要のないノードで、深く潜る無駄の上限。[全部, 最適値以上] を全スレッドで足し、終わりの `MIP: DIAG_OPTVAL` の行に出す
+static DIAG_OPTVAL_CNT: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+fn diag_optval() -> Option<f64> {
+    env_str!("ENOMOTO_MIP_DIAG_OPTVAL").and_then(|v| v.parse::<f64>().ok())
+}
+
 fn light_root_heur(name: &str) -> bool {
     matches!(name, "trivial" | "simple rounding" | "ZI round" | "randomized rounding" | "shift-and-propagate")
 }
@@ -26159,6 +26167,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 rp_obj = node_obj;
                 if resolves == 0 {
                     rp_obj0 = node_obj;
+                    // 診断 `ENOMOTO_MIP_DIAG_OPTVAL` ([`diag_optval`]): ノードの最初の LP の値を最適値と比べて数える
+                    if let Some(opt) = (!self.params.submip).then(diag_optval).flatten() {
+                        use std::sync::atomic::Ordering::Relaxed;
+                        DIAG_OPTVAL_CNT[0].fetch_add(1, Relaxed);
+                        if node_obj + self.p.offset >= opt - 1e-6 * opt.abs().max(1.0) {
+                            DIAG_OPTVAL_CNT[1].fetch_add(1, Relaxed);
+                        }
+                    }
                 }
                 if !self.params.submip && env_str!("ENOMOTO_MIP_NO_CUT_AGING").is_none() {
                     self.age_cuts();
@@ -51055,6 +51071,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             eprintln!("MIP: literal conflicts: added {}, in pool {} (aged out {}), pruned {} nodes, tightened {} bounds", self.lit_stats[0], self.lit_conflicts.len(), self.lit_conflicts.removed, self.lit_stats[1], self.lit_stats[2]);
             eprintln!("MIP: literal conflict pool: {}", self.lit_conflicts.diag_line());
+            if let Some(opt) = (!self.params.submip).then(diag_optval).flatten() {
+                use std::sync::atomic::Ordering::Relaxed;
+                let (n, k) = (DIAG_OPTVAL_CNT[0].load(Relaxed), DIAG_OPTVAL_CNT[1].load(Relaxed));
+                eprintln!("MIP: DIAG_OPTVAL: optimum {opt:.10e}, node first LPs {n}, at or above the optimum {k} ({:.4})", k as f64 / n.max(1) as f64);
+            }
             if super::hybrid::treegive('g') {
                 let ih = self.hy_lcg.as_ref().map_or([0; 2], |e| e.impl_hits());
                 eprintln!(
