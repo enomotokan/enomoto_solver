@@ -133,7 +133,7 @@ thread_local! {
     /// (始めの手間, 延ばしてよい期限, まだ延ばしていないか, 仕込んだときの手間の期限, 同じく SOFT の期限)。仕込んでいなければ期限は 0
     pub(super) static RW_EXT: std::cell::Cell<(f64, f64, bool, f64, f64)> = const { std::cell::Cell::new((0.0, 0.0, false, 0.0, 0.0)) };
     /// 同じ `x`: (外側の求解の始めの手間, その求解で解を出さずに終わった延ばしたサブ MIP が使った手間の和)。財布から引く
-    static RW_USED: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((f64::NAN, 0.0)) };
+    static RW_USED: std::cell::Cell<(f64, f64, f64)> = const { std::cell::Cell::new((f64::NAN, 0.0, 0.0)) };
     /// 試作 `ENOMOTO_MIP_SUBOUTER` (hsfast.md の 12.6 節): 外側の形の段の (既定の形が同じサブ問題に使った手間 `E_d`, 段に入る前の手間の期限)。
     /// 外側の形の段が暫定解を良くするたびに、手間の期限を今 + `E_d` まで延ばす ([`subouter_extend`])。段の外では (0, ∞)
     static SUBOUTER_EXT: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((0.0, f64::INFINITY)) };
@@ -2640,17 +2640,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
             None
         };
         // 試作 `ENOMOTO_MIP_RENSWHY` の `x` ([`super::solver::renswhy`]): 外側の根の被約費用・RENS のサブ MIP に、外側の根のここまでの手間を
-        // 財布として仕込む (財布 = ここまでの外側の手間 − この求解で解を出さずに終わった延ばしたサブ MIP の手間)。延ばすかは、サブ MIP が最初の
+        // 財布として仕込む (財布 = ここまでの外側の手間 − 仕込んだサブ MIP 自身の手間 − この求解で解を出さずに終わった延ばしたサブ MIP の手間)。延ばすかは、サブ MIP が最初の
         // 上限に着いた時点で決める ([`super::solver::Solver::rw_extend`])。財布が今の上限以下なら何も仕込まない (道筋は既定と同じ)
         let rw_arm = match tk_u_budget.filter(|_| super::solver::renswhy('x') && self.nodes <= 1 && !self.params.submip && (self.heur_label == "root reduced cost" || self.heur_label.starts_with("RENS"))) {
             Some(b) => {
                 let key = super::solver::rr2_tk0();
-                let (k0, mut used) = RW_USED.with(|c| c.get());
+                let (k0, mut used, mut sub) = RW_USED.with(|c| c.get());
                 if k0.to_bits() != key.to_bits() {
-                    used = 0.0;
-                    RW_USED.with(|c| c.set((key, 0.0)));
+                    (used, sub) = (0.0, 0.0);
+                    RW_USED.with(|c| c.set((key, 0.0, 0.0)));
                 }
-                let wallet = super::solver::rr2_now().unwrap_or(0.0) * 1e9 - used;
+                // 外側の手間には、仕込んだサブ MIP 自身の手間も入っているので除く (除かないと、延ばしたサブ MIP の後で財布が膨らむ)
+                let wallet = super::solver::rr2_now().unwrap_or(0.0) * 1e9 - sub - used;
                 (wallet > b).then_some(wallet)
             }
             None => None,
@@ -2856,9 +2857,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             crate::ticks::clear_extend();
             let improved = r.objective.is_some_and(|z| z < self.prune_limit_ex(false));
             let spent = crate::ticks::total() - rw_t0;
+            let (k, mut used, sub) = RW_USED.with(|c| c.get());
             if !left && !improved {
-                RW_USED.with(|c| c.set((c.get().0, c.get().1 + spent)));
+                used += spent;
             }
+            RW_USED.with(|c| c.set((k, used, sub + spent)));
             if self.params.verbose {
                 eprintln!("MIP:   RENSWHY x: {} sub-MIP ended: extended {}, improved {improved}, {:.3} tick-s, wallet used so far {:.3} tick-s", self.heur_label, !left, spent * 1e-9, RW_USED.with(|c| c.get().1) * 1e-9);
             }
