@@ -1,0 +1,110 @@
+diff --git a/src/mip/compsplit.rs b/src/mip/compsplit.rs
+index 24858b021b..a0d516f5ec 100644
+--- a/src/mip/compsplit.rs
++++ b/src/mip/compsplit.rs
+@@ -672,6 +672,7 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult>
+             let Some(c) = order.iter().copied().filter(|&c| !done[c] && gap(c) > 0.0).max_by(|&a, &b| gap(a).total_cmp(&gap(b))) else { break };
+             let allow = ((tol - (total - gap(c))) / mult(c)).max(1e-9);
+             done[c] = allow <= 1e-9;
++            let before = gap(c);
+             let left = wall_left(t0);
+             user_log!("Component {c}: the gaps of the components add up to {total:e} (allowed {tol:e}); solving again with the absolute gap {allow:e}");
+             let old = res[c].take().expect("checked above");
+@@ -685,6 +686,10 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult>
+             } else {
+                 old
+             });
++            // 解き直しても差が半分にもならない成分は、LP の許容の差が残っている (許容を狭めても縮まない)。繰り返すと終わらない
++            // (fuzz_switch の種 76554・91822・96752: 差 7e-7 のまま回り続けた。analysis/widecoef_20261224 の 75 節)
++            let after = res[c].as_ref().map_or(0.0, |r| mult(c) * (r.objective.unwrap_or(0.0) - r.best_bound).max(0.0));
++            done[c] |= after > 0.5 * before;
+         }
+     }
+     // 写しに代表の解を写す。写した解が写した先で実行可能でなければ、その成分を残りの時間で解く
+diff --git a/src/simplex/lpcheck.rs b/src/simplex/lpcheck.rs
+index 14225f0197..01de72163e 100644
+--- a/src/simplex/lpcheck.rs
++++ b/src/simplex/lpcheck.rs
+@@ -546,6 +546,19 @@ mod tests {
+         }
+     }
+ 
++    /// 相対ギャップを指定すると、成分ごとの差の合計が許容に収まるまで解き直す。LP の許容の差 (7e-7) は許容を狭めても縮まず、終わらなかった
++    /// (`mip::compsplit`。直す前は時間の上限がなければ永久に回る)
++    #[test]
++    fn component_gap_rounds_stop_when_the_gap_does_not_shrink() {
++        for threads in [1, 4] {
++            let (vars, obj, cons) = load("bigm_mip_76554");
++            let set = MipSettings { rel_gap: Some(1e-9), time_limit: Some(60.0), threads: Some(threads), ..Default::default() };
++            let r = crate::mip::solve_mip(&vars, &obj, &cons, crate::types::RootSolver::Simplex, LpOptions::default(), set);
++            assert_eq!(r.status, Status::Optimal);
++            assert!((value(&obj, &r.x.unwrap()) + 3.10895374).abs() <= 1e-6);
++        }
++    }
++
+     /// 整数列の係数の比 1/1e9 を整数 0 とみなして行を等式にし、最適解を切っていた (`mip::dual_row_equalities` の `ENOMOTO_T_DUALEQ_INTROW`)
+     #[test]
+     fn tiny_integer_coefficient_ratios_are_not_zero() {
+diff --git a/tests/data/lp_bugs/bigm_mip_76554.txt b/tests/data/lp_bugs/bigm_mip_76554.txt
+new file mode 100644
+index 0000000000..de85f2a8c6
+--- /dev/null
++++ b/tests/data/lp_bugs/bigm_mip_76554.txt
+@@ -0,0 +1,57 @@
++25 31
++-inf inf -0.0626
++-inf inf -53.7604
++-inf inf 0.0
++-inf inf 0.0
++-inf inf 0.4891
++-inf inf 0.0
++-inf inf 0.1851
++0.0 1.0 -0.766
++0.0 1.0 -0.423
++0.0 1.0 0.406
++0.0 1.0 -0.582
++0.0 1.0 -0.443
++0.0 1.0 0.527
++0.0 1.0 0.0 i
++0.0 1.0 0.736 i
++0.0 1.0 0.0 i
++0.0 1.0 0.0 i
++0.0 1.0 0.0 i
++0.0 1.0 0.827 i
++0.0 1.0 0.745 i
++0.0 1.0 0.0 i
++0.0 1.0 0.0 i
++0.0 1.0 0.0 i
++0.0 1.0 0.0 i
++0.0 1.0 0.0 i
++-2.376 -2.376 1 0 1.0
++1.0 1.0 2 13 1.0 14 1.0
++-inf 10000000.0074 3 1 1.0 7 2.8758 13 10000000.0
++-9999999.9926 inf 3 1 1.0 7 2.8758 13 -10000000.0
++-inf 10000000.0 3 1 1.0 7 2.8758 14 10000000.0
++-10000000.0 inf 3 1 1.0 7 2.8758 14 -10000000.0
++1.0 1.0 2 15 1.0 16 1.0
++-inf 10000000.0074 3 2 1.0 8 2.8758 15 10000000.0
++-9999999.9926 inf 3 2 1.0 8 2.8758 15 -10000000.0
++-inf 10000000.0 3 2 1.0 8 2.8758 16 10000000.0
++-10000000.0 inf 3 2 1.0 8 2.8758 16 -10000000.0
++1.0 1.0 2 17 1.0 18 1.0
++-inf 10000000.0074 3 3 1.0 9 2.8758 17 10000000.0
++-9999999.9926 inf 3 3 1.0 9 2.8758 17 -10000000.0
++-inf 10000000.0 3 3 1.0 9 2.8758 18 10000000.0
++-10000000.0 inf 3 3 1.0 9 2.8758 18 -10000000.0
++1.0 1.0 2 19 1.0 20 1.0
++-inf 10000000.0074 3 4 1.0 10 2.8758 19 10000000.0
++-9999999.9926 inf 3 4 1.0 10 2.8758 19 -10000000.0
++-inf 10000000.0 3 4 1.0 10 2.8758 20 10000000.0
++-10000000.0 inf 3 4 1.0 10 2.8758 20 -10000000.0
++1.0 1.0 2 21 1.0 22 1.0
++-inf 10000000.0074 3 5 1.0 11 2.8758 21 10000000.0
++-9999999.9926 inf 3 5 1.0 11 2.8758 21 -10000000.0
++-inf 10000000.0 3 5 1.0 11 2.8758 22 10000000.0
++-10000000.0 inf 3 5 1.0 11 2.8758 22 -10000000.0
++1.0 1.0 2 23 1.0 24 1.0
++-inf 10000000.0074 3 6 1.0 12 2.8758 23 10000000.0
++-9999999.9926 inf 3 6 1.0 12 2.8758 23 -10000000.0
++-inf 10000000.0 3 6 1.0 12 2.8758 24 10000000.0
++-10000000.0 inf 3 6 1.0 12 2.8758 24 -10000000.0

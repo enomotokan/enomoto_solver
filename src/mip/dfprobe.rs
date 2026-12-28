@@ -16,11 +16,12 @@
 //!   (古い情報から 2 対を同時に当てない。双対の縮小どうしを重ねて最適な解を全部消さないため)。
 //! - 前処理の中、最初の PRELCG の回の後 (`src/mip/mod.rs` の `presolve_mip_depth`)。足したら前処理をかけ直し、2 列の等式の置き換えで
 //!   同値の列を消す。かけ直しの中では回さない。サブ MIP では使わない。再スタートの後の前処理でも回る (その時点の問題で正しい対だけを足す)。
-//! - 続けるか (既定): 窓ごとに成果 ÷ 手間を前処理のほかの仕事と比べ、伸びている間だけ倍の窓で続ける ([`Windows`])。
+//! - 続けるか (既定): 前処理のほかの仕事の手間の 1/2 までを倍々の窓に分け、窓に 1 対もなければやめる ([`Windows`])。
 //!   試す順は、当たりの出た列の種類から ([`Order`])。この求解の前の呼び出しで 0 対なら回さない。手間は `ticks` の `PROP` に足す。
 //! - 札に `f` を付けると、前の固定の上限: 行の要素・列の要素を見た回数の合計が `ENOMOTO_T_MIP_DFPROBE_WORK` (既定 200) × (非零の数 + 列) を
 //!   `ENOMOTO_T_MIP_DFPROBE_WORKMIN` (既定 2e7)・`ENOMOTO_T_MIP_DFPROBE_WORKMAX` (既定 3e8) の間に収めた値を越えたら、probing の途中でも止める。上限の
 //!   `ENOMOTO_T_MIP_DFPROBE_BARREN` (既定 0.1) の割合を使って 1 対もなければやめる。前処理の期限 ([`super::presolve_stop`]) でも止める。
+//! - 連続列の境界は幅の 3 割以上締まるときだけ受け入れる (HiGHS の HighsDomain::adjustedUb / adjustedLb と同じ規則。札に `c` で前の形)。
 //! - 行の活動は差分で直す ([`Dom::set`])。見送りの目安にだけ使い、行を締める・冗長と見る判断はその場で数え直す。
 //! - 診断 `ENOMOTO_MIP_DFPROBE_CHECK=最適値`: 同値を 1 対足すたびに、足す前の問題と足した後の問題を小さな全列挙で解き比べる
 //!   ([`check_small`]、0-1 列が 20 本以下で連続列のない問題だけ)。食い違えば `MIP: DFPROBE CHECK: MISMATCH` を出す。
@@ -40,6 +41,12 @@ thread_local! {
 }
 
 /// 求解の始め (`solve_problem_inner` の前処理の前) に、前の呼び出しの記録を消す
+/// 連続列の締めを前の形 (わずかでも受け入れる) にする (札に `c`)
+fn cont_all() -> bool {
+    thread_local!(static C: bool = env_str!("ENOMOTO_MIP_DFPROBE").is_some_and(|v| v.contains('c')));
+    C.with(|c| *c)
+}
+
 pub(crate) fn reset() {
     LAST_ADDED.with(|c| c.set(None));
 }
@@ -216,8 +223,17 @@ fn propagate(p: &MipProblem, d: &mut Dom, span: &[f64], queue: &mut Vec<usize>, 
                 nl = (nl - 1e-6).ceil();
                 nu = (nu + 1e-6).floor();
             }
-            let tighter_l = nl > lj + 1e-7 * (1.0 + lj.abs());
-            let tighter_u = nu < uj - 1e-7 * (1.0 + uj.abs());
+            let (tighter_l, tighter_u) = if p.is_int[j] || cont_all() {
+                (nl > lj + 1e-7 * (1.0 + lj.abs()), nu < uj - 1e-7 * (1.0 + uj.abs()))
+            } else {
+                // 連続列は幅の 3 割以上締まるときだけ受け入れる (もとの側が無限なら受け入れる)。わずかな締めの行き来で
+                // 伝播が長引くのを防ぐ (HiGHS (MIT) の HighsDomain::adjustedUb / adjustedLb と同じ規則)
+                let acc = |old: f64, new: f64, other: f64| {
+                    let imp = (new - old).abs();
+                    !old.is_finite() || (imp > 1e-3 && imp / if other.is_finite() { (old - other).abs() } else { old.abs().max(new.abs()) } >= 0.3)
+                };
+                (nl > lj && acc(lj, nl, uj), nu < uj && acc(uj, nu, lj))
+            };
             if tighter_l || tighter_u {
                 let (nl, nu) = (if tighter_l { nl } else { lj }, if tighter_u { nu } else { uj });
                 if nl > nu + 1e-6 * (1.0 + nu.abs()) {
@@ -409,6 +425,7 @@ pub(crate) fn run(p: &mut MipProblem, verbose: bool) -> usize {
     let max_pass = tunable!("ENOMOTO_T_MIP_DFPROBE_PASSES", 100usize, usize);
     // 既定 (札に `f` がない): 窓ごとに成果 ÷ 手間を見て続けるか決める ([`Windows`])。`f` は上の固定の上限 (前の形)
     let fixed = env_str!("ENOMOTO_MIP_DFPROBE").is_some_and(|v| v.contains('f'));
+    let trace = env_str!("ENOMOTO_MIP_DFPROBE").is_some_and(|v| v.contains('t'));
     let mut win = Windows::new(p, fixed, budget);
     let mut work = 0u64;
     let mut ticked = 0u64;
@@ -427,6 +444,8 @@ pub(crate) fn run(p: &mut MipProblem, verbose: bool) -> usize {
     let mut rev: HashMap<usize, Vec<(usize, u8)>> = HashMap::default();
     let mut span = spans(p);
     let mut sc = Scratch { inq: vec![false; p.m], red: HashMap::default(), lk: HashMap::default() };
+    // 支度 (活動・ロック・冗長の印) の手間は窓に数えない (窓は probing の手間)
+    win.begin(work);
     'outer: while passes < max_pass {
         passes += 1;
         let mut any = false;
@@ -499,6 +518,10 @@ pub(crate) fn run(p: &mut MipProblem, verbose: bool) -> usize {
             span.push(2.0);
             added += 1;
             win.gain += 1;
+            if trace {
+                // 当たりの位置 (続け方を決める材料、札に `t`)
+                eprintln!("MIP: DFPROBE T: pair {added} at probe {probed} work {work} class {cls} secs {:.3}", t0.elapsed().as_secs_f64());
+            }
             order.hit(cls);
             any = true;
             // 残す側は番号の小さい方、もう一方は以後調べない
@@ -534,11 +557,15 @@ pub(crate) fn run(p: &mut MipProblem, verbose: bool) -> usize {
     added
 }
 
-/// 続けるかの判断 (既定)。前処理のほかの段と同じ物差しに乗せる: 成果は 1 対で消える列を 1/2 (境界を締めた列 1 本と同じ、
-/// [`super::prelcg::other_eff`])、手間は見た要素の数 × 伝播の手間の重み (`ticks` の `PROP`、この手間は `ticks` にも足す)。
-/// - 最初の窓の長さは、それまでの前処理のほかの仕事の手間の 1/2 (PRELCG の `B` の最初の取り分と同じ)。下限は 10 × (非零 + 列)。
-/// - 窓を使い切ったら、その窓の成果 ÷ 手間が前処理のほかの仕事の成果 ÷ 手間 (分からなければ 0) 以上で、窓の中に 1 対でもあれば、
-///   倍の長さの窓で続ける。でなければやめる (伸びている間だけ続ける)。
+/// 続けるかの判断 (既定)。前処理のほかの段と同じ物差しに乗せる: 手間は見た要素の数 × 伝播の手間の重み (`ticks` の `PROP`、
+/// この手間は `ticks` にも足す)、比べる相手は前処理のほかの仕事の (成果, ticks) ([`super::prelcg::other_eff`])。
+/// - 使ってよい手間の全体は、それまでの前処理のほかの仕事の ticks の 1/2 (PRELCG の `B` の最初の取り分と同じ)。
+/// - それを倍々の窓 (1/8, 1/4, 1/2 の残り) に分け、窓を使い切ったとき、その窓で 1 対もなければやめる (伸びている間だけ続ける)。
+///   成果 ÷ 手間を前処理のほかの仕事の平均と比べる形は、どの問題でも DFPROBE の方が 1〜2 桁低く、最初の窓で必ずやめていた
+///   (analysis/lbgap3_20261228 の README 5.11)。当たりの位置を見ると、対の出る問題は最初の 1/8 の中で出始める
+/// - 全体の下限は手間 `ENOMOTO_T_MIP_DFPROBE_FLOOR` (既定 1e7、1 秒の 1/10 ほど)、下限で決まるときは窓 1 つ (前処理のほかの仕事が
+///   小さい問題で、最初の対まで届かずに終わらないように。mod011 は 96 本中 49 本目の probing (手間 3.6e5) で最初の対が出る)。
+///   下限を規模 (非零 + 列) に比べると大きな問題で下限が効いてしまう (100 × で supportcase19 が 5 秒、README 5.11)。
 struct Windows {
     fixed: bool,
     budget: u64,
@@ -546,6 +573,8 @@ struct Windows {
     wt: f64,
     /// 前処理のほかの仕事の (成果, ticks)
     other: Option<(f64, f64)>,
+    /// 使ってよい手間の全体
+    total: u64,
     start: u64,
     len: u64,
     /// この窓で足した対の数
@@ -559,17 +588,27 @@ impl Windows {
     fn new(p: &MipProblem, fixed: bool, budget: u64) -> Self {
         let wt = crate::ticks::weights()[crate::ticks::PROP];
         let other = super::prelcg::other_eff(p);
-        let floor = 10.0 * (p.nnz + p.n) as f64;
-        let len = if fixed { budget } else { (0.5 * other.map_or(0.0, |o| o.1) / wt).max(floor) as u64 };
-        Windows { fixed, budget, wt, other, start: 0, len, gain: 0, windows: 1, last: None }
+        let floor = tunable!("ENOMOTO_T_MIP_DFPROBE_FLOOR", 1e7, f64);
+        let half = 0.5 * other.map_or(0.0, |o| o.1) / wt;
+        let total = half.max(floor) as u64;
+        // 下限で決まる (前処理のほかの仕事が小さい) ときは窓 1 つ
+        let len = if fixed { budget } else if half < floor { total } else { total / 8 };
+        Windows { fixed, budget, wt, other, total, start: 0, len, gain: 0, windows: 1, last: None }
     }
     /// 前処理のほかの仕事の成果 ÷ ticks
     fn e_ref(&self) -> f64 {
         self.other.filter(|o| o.1 > 0.0).map_or(0.0, |o| o.0 / o.1)
     }
+    /// probing を始める (窓と全体を、ここまでの手間の後に置く)
+    fn begin(&mut self, work: u64) {
+        if !self.fixed {
+            self.start = work;
+            self.total = self.total.saturating_add(work);
+        }
+    }
     /// 今の窓の終わり (この手間を越えたら probing を途中でやめる)
     fn limit(&self) -> u64 {
-        if self.fixed { self.budget } else { self.start.saturating_add(self.len) }
+        if self.fixed { self.budget } else { self.start.saturating_add(self.len).min(self.total) }
     }
     /// 続けるか。窓を使い切っていれば、続けるときは次の窓を開ける
     fn go_on(&mut self, work: u64) -> bool {
@@ -581,8 +620,7 @@ impl Windows {
         }
         let used = work - self.start;
         self.last = Some((self.gain, used));
-        let eff = 0.5 * self.gain as f64 / (used as f64 * self.wt).max(1.0);
-        if self.gain == 0 || eff < self.e_ref() {
+        if self.gain == 0 || work >= self.total {
             return false;
         }
         self.start = work;
