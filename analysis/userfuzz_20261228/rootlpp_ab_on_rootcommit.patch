@@ -1,0 +1,82 @@
+diff --git a/a/src/mip/domain.rs b/b/src/mip/domain.rs
+index 54c211f..d69f80c 100644
+--- a/a/src/mip/domain.rs
++++ b/b/src/mip/domain.rs
+@@ -1425,6 +1425,22 @@ impl Domain {
+         }
+     }
+ 
++    /// 根で積んだ変更がすべて行の伝播の結果 (決定・仮定を含まない) なら、それを大域的な境界に入れてから、記録を空に戻す。根へ戻るときの決まりどおり、
++    /// 溜めてある大域的な締め付け ([`Self::tighten_global`]) もここで入る。記録が残ったままだと、大域的な固定が手元の境界 (と LP) に届かない。
++    /// 決定が混じっていれば大域的な境界には入れず、戻すだけにする
++    pub fn settle_root(&mut self, p: &MipProblem) {
++        if self.stack.is_empty() || self.infeasible {
++            return;
++        }
++        if self.stack.iter().all(|c| c.reason >= 0) {
++            let t: Vec<(usize, bool, f64)> = self.stack.iter().map(|c| (c.col, c.upper, c.new)).collect();
++            for (j, upper, v) in t {
++                self.tighten_global(p, j, upper, v);
++            }
++        }
++        self.backtrack_to(p, 0);
++    }
++
+     /// 根にいる間に積んだ変更を大域的なもの (巻き戻されないもの) にする。
+     pub fn commit_root(&mut self) {
+         self.stack.clear();
+diff --git a/a/src/mip/solver.rs b/b/src/mip/solver.rs
+index b319b32..663e903 100644
+--- a/a/src/mip/solver.rs
++++ b/b/src/mip/solver.rs
+@@ -38941,6 +38941,30 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         let free0: Vec<bool> = (0..p.n).map(|j| p.is_int[j] && self.dom.global_lo[j] < self.dom.global_up[j]).collect();
+         let tmax = tunable!("ENOMOTO_T_MIP_GAP1_PROBE_TIME_FRAC", 0.1, f64) * if self.params.frac_tl().is_finite() { self.params.frac_tl() } else { 300.0 };
+         let pc0 = self.pc.observation_counts();
++        // 根の被約費用の固定 ([`Self::root_redcost_fixing`]) の伝播の記録が残ったまま入ると、ここで得た固定が保留 (`pending_global`) に回って LP に届かず、
++        // 同じ列を時間の上限まで試し直す (analysis/userfuzz_20261228)。呼び手は根だけなので、伝播し切って先に根に確定する
++        if self.dom.stack_len() != 0 && !self.dom.infeasible {
++            if !self.dom.propagate(p) {
++                self.dom.infeasible = true;
++                return;
++            }
++            self.dom.settle_root(p);
++            if self.dom.infeasible || !self.dom.propagate(p) {
++                self.dom.infeasible = true;
++                return;
++            }
++            self.root_commit_after(true);
++            self.sync_lp();
++            let st = self.lp.solve(&self.limits(u64::MAX));
++            if st != LpStatus::Optimal {
++                if self.lpinf_untrusted(st) {
++                    lpinf_count(3);
++                } else if matches!(st, LpStatus::Infeasible | LpStatus::ObjectiveBound) {
++                    self.dom.infeasible = true;
++                }
++                return;
++            }
++        }
+         let [probed, lps, fixed] = self.lp_probe_cutoff(tmax, f64::INFINITY, "ROOTLPP");
+         let (mut nfix, mut nfrac) = (0usize, 0usize);
+         for j in 0..p.n {
+@@ -39779,6 +39803,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 break;
+             }
+             fixed_total += fixes.len();
++            let b0: Vec<(f64, f64)> = fixes.iter().map(|&(j, _)| (self.dom.lo[j], self.dom.up[j])).collect();
+             // fixes の値: 0 以上なら下限、負なら上限 −1 − v (0-1 列では (j, 1) が x_j = 1、(j, −1) が x_j = 0 の固定)
+             for &(j, v) in &fixes {
+                 if v >= 0.0 {
+@@ -39793,6 +39818,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             }
+             // 確定しないと、2 回り目からの固定が効かず同じ列を固定し続ける (rentacar: 整数列 22 本で 13056 本「固定」)
+             self.root_commit_after(at_root);
++            // どの固定も手元の境界を動かさなかった (変更の記録があって保留に回っただけ) なら、LP は同じままで次の回も同じ列を試すだけなので終える
++            // (`rp_chain` では上で既に入れてある)
++            if !rp_chain && fixes.iter().zip(&b0).all(|(&(j, _), &(l, u))| self.dom.lo[j] == l && self.dom.up[j] == u) {
++                break;
++            }
+             self.sync_lp();
+             let st = self.lp.solve(&self.limits(u64::MAX));
+             if st != LpStatus::Optimal {
