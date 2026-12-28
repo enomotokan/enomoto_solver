@@ -18,7 +18,10 @@ if len(a)>3: s=highspy.HighsSolution(); s.col_value=[float(l) for l in open(a[3]
 t=time.perf_counter(); h.run(); t=time.perf_counter()-t
 i=h.getInfo(); s=h.modelStatusToString(h.getModelStatus()).lower(); h.writeSolution(a[2],1)
 print("RES "+json.dumps(dict(status="time_limit" if s=="time limit reached" else s,objective=i.objective_function_value,bound=i.mip_dual_bound,nodes=i.mip_node_count,time=t)))'''
-X = {"nof": {"ENOMOTO_MIP_TREEEFF": "rpshg"}, "df": {"ENOMOTO_MIP_HO4_ACFIX": "df"}, "allh": {"ENOMOTO_MIP_RESTART_ALL_HEURS": "1"}}
+X = {"nof": {"ENOMOTO_MIP_TREEEFF": "rpshg"}, "df": {"ENOMOTO_MIP_HO4_ACFIX": "df"}, "allh": {"ENOMOTO_MIP_RESTART_ALL_HEURS": "1"}, "solr": {"ENOMOTO_MIP_CUTNOCAP": "r"}, "cut": {"ENOMOTO_MIP_RR2UB": "wr"}}
+# cut: 当方の前処理 (双対の簡約) が渡した最適解 z* を実行不能として落とす 3 問で、解を持っているときの刈り込みの上限だけを渡す
+# (目的が整数の satellites2 は z* - 0.5、ほかは z* - 1e-4 |z*| = HiGHS と同じ相対ギャップ)。証明できると status は infeasible になる
+CUT = {"satellites2-60-fs": -19.5, "neos-873061": 113.6634249761 * (1 - 1e-4), "s250r10": -0.17178048342316427 * (1 + 1e-4)}
 def cols(f):  # HiGHS の解の書き出し (列の表だけ) → (名前, 値) を列の順に
     r = []; h = None
     for l in open(f):
@@ -34,7 +37,8 @@ U = [(p, q, ("ours", "highs") if (i + k) % 2 else ("highs", "ours")) for i, q in
 U += [(p, q, (x,)) for q in (0, 2, 3) for p, x in (("rd-rplusc-21", "nof"), ("satellites2-60-fs", "df"))]
 U += [(p, q, ("sol", "hsol") if i % 2 else ("hsol", "sol")) for i, q in enumerate((0, 2)) for p in P]  # (3) 同じ最適解を最初に渡す
 U += [(p, q, ("allh",)) for q in (0, 2) for p in ("s250r10", "nexp-150-20-8-5")]  # 再スタートの後に、前に失敗したヒューリスティクスも回す
-U.sort(key=lambda u: not (u[2][0] in ("sol", "hsol") and u[0] in P[:3] + P[5:]))  # 再スタートの 4 問の sol・hsol を先に (並び 2 の後に順だけ変えた)
+U += [(p, q, ("cut",)) for q in (0, 2) for p in CUT] + [("nexp-150-20-8-5", q, ("solr",)) for q in (0, 2)]
+U.sort(key=lambda u: not (u[2][0] in ("sol", "hsol", "cut", "solr") and u[0] in P[:3] + P[5:]))  # 再スタートの 4 問の sol・hsol を先に (並び 2 の後に順だけ変えた)
 for p, q, ws in U:
     ws = [w for w in ws if (p, q, w) not in done]
     if not ws: continue
@@ -42,10 +46,11 @@ for p, q, ws in U:
     mps = src = M / f".miplib_cache/{p}.mps"
     if q: mps = TMP / f"{p}__q{q}.mps"; mps.exists() or subprocess.run([sys.executable, "-I", str(D.parent / "frac_20261226/permute_mps.py"), str(src), str(mps), str(q)], check=True)
     for w in ws:
-        x0 = give(p, q) if w in ("sol", "hsol") else ""
+        x0 = give(p, q) if w in ("sol", "hsol", "solr") else ""
         env = {a: b for a, b in os.environ.items() if not a.startswith("ENOMOTO_")}; env["OPENBLAS_NUM_THREADS"] = "1"
         if w not in ("highs", "hsol"):
             if x0: env["ENOMOTO_MIP_START_FILE"] = x0
+            if w == "cut": env["ENOMOTO_MIP_CUTOFF"] = repr(CUT[p])
             env.update(X.get(w, {}), ENOMOTO_T_COEF_TIGHTEN_EXACT="2", PYTHONPATH=str(W / "python"), ENOMOTO_T_MIP_SEED="1", ENOMOTO_MIP_LOG="1")
             if q: env["ENOMOTO_MIP_REORDER"] = "0"
             cmd = [sys.executable, str(D.parent / "rel240g_20261228/worker.py"), "ours", str(mps), "600", "4", "1e-4"]
