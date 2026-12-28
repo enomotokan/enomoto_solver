@@ -1,0 +1,80 @@
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index 9dd045e193..158dd43d8e 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -44,6 +44,8 @@ pub(crate) mod tubr;
+ pub(crate) mod reflsym;
+ pub(crate) mod lp_api;
+ pub(crate) mod problem;
++#[cfg(test)]
++mod leaktest;
+ pub(crate) mod domain;
+ pub(crate) mod conflict_pool;
+ pub(crate) mod logic;
+@@ -3877,6 +3879,7 @@ fn outer_first(params: &MipParams) -> bool {
+ }
+ 
+ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) -> solver::MipResult {
++    let _leak = prelcg::LeakScope::enter();
+     wc_mark("before the solve", params.submip);
+     if outer_first(&params) {
+         // 診断用 (`ENOMOTO_MIP_DEBUG_DUMP_INPUT=ファイル`、analysis/components_20261201): 前処理の前の問題を書き出す (列の番号は
+diff --git a/src/mip/prelcg.rs b/src/mip/prelcg.rs
+index cfc3b95fba..96ca62995c 100644
+--- a/src/mip/prelcg.rs
++++ b/src/mip/prelcg.rs
+@@ -2788,6 +2788,32 @@ thread_local! {
+ }
+ 
+ /// [`PRB_LAST`] を消す (主の求解の始め。普通のプロービングの `PROBREP_LAST` と同じ所)
++/// 診断 (analysis/leakaudit_20261228、0.3.8 の写しだけ。公開版には入れない): 求解の通し番号と、PRB_LAST を書いた求解の (番号, サブ MIP の深さ)
++thread_local! {
++    static LEAK_SEQ: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
++    static LEAK_CUR: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
++    static LEAK_WHO: std::cell::Cell<(u64, u32)> = const { std::cell::Cell::new((0, 0)) };
++    static LEAK_NEST: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
++}
++pub(crate) struct LeakScope(u64);
++impl LeakScope {
++    pub(crate) fn enter() -> Self {
++        let k = LEAK_SEQ.with(|c| { c.set(c.get() + 1); c.get() });
++        LEAK_NEST.with(|c| c.set(c.get() + 1));
++        LeakScope(LEAK_CUR.with(|c| c.replace(k)))
++    }
++}
++impl Drop for LeakScope {
++    fn drop(&mut self) {
++        LEAK_CUR.with(|c| c.set(self.0));
++        LEAK_NEST.with(|c| c.set(c.get() - 1));
++    }
++}
++/// 入れ子の深さ (一番外の solve_problem_inner が 1)
++fn leak_depth() -> u32 {
++    LEAK_NEST.with(|c| c.get())
++}
++
+ pub(crate) fn reset_probe_last() {
+     PRB_LAST.with(|c| *c.borrow_mut() = None);
+     PRB_SWEEP_EFF.with(|c| c.set(None));
+@@ -3073,6 +3099,13 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
+     } else {
+         None
+     };
++    if let Some(o) = reuse.as_ref() {
++        let (w, wd) = LEAK_WHO.with(|c| c.get());
++        let cur = LEAK_CUR.with(|k| k.get());
++        if w != cur {
++            eprintln!("LEAKREUSE reader_depth {} writer_depth {} edges {} implied {} tag {tag}", leak_depth(), wd, o.edges.len(), o.implied.len());
++        }
++    }
+     let reused = reuse.is_some();
+     if let Some(o) = reuse {
+         out = o;
+@@ -3217,6 +3250,7 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
+         let root_gain = out.root.as_ref().is_some_and(|(lo, up)| lo.len() == n && (0..n).any(|j| (lo[j] > p0.col_lo[j] && (p0.is_int[j] || big(j, lo[j], p0.col_up[j]))) || (up[j] < p0.col_up[j] && (p0.is_int[j] || big(j, p0.col_lo[j], up[j])))));
+         let gain = out.infeasible || !out.units.is_empty() || !out.equiv.is_empty() || root_gain || out.cont.iter().any(|&(j, l, u)| j < n && big(j, l, u));
+         PRB_LAST.with(|c| *c.borrow_mut() = if gain { None } else { Some((n, p0.is_int.clone(), p0.col_lo.clone(), p0.col_up.clone(), out.clone())) });
++        LEAK_WHO.with(|c| c.set((LEAK_CUR.with(|k| k.get()), leak_depth())));
+     }
+     {
+         let mut s: HashSet<(usize, bool, u64)> = HashSet::new();
