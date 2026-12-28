@@ -166,6 +166,25 @@ fn tclk_late() -> bool {
     tunable!("ENOMOTO_T_MIP_LCGTCLK_LATE", 0usize, usize) != 0
 }
 
+/// 試作 `ENOMOTO_MIP_LCGSEGFRUIT=1` (既定は切、4T の専用スレッド。analysis/objub_20261226 の README 12.31 節): 役の入れ替え
+/// ([`Eff::tree_better`]) は区切りの終わりでしか決めないので、矛盾の出ない長い区切り (waihi 4T の始めの区切りは 253 秒) の間は成果が 0 でも
+/// 抜けられない。区切りの途中でも、0 番のスレッドが成果を測るたび ([`Shared::account`]) に、今の区切りの分 (学んだ節の重み (1/2)^長さ・秒) を
+/// 足した効率を木の効率と比べ、木が高ければ区切りを止める (役はいつもの決まりで区切りの終わりに決まる)。始めの揺れで止めないよう、最後の
+/// 成果 (節・解) からの秒が、これまでに木の成果が途切れた最長の秒と、この区切りで成果が出るまでにかかった秒の両方を越えたときだけ比べる
+fn segfruit() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGSEGFRUIT").is_some_and(|v| v == "1"))
+}
+
+/// [`segfruit`] の、今の区切りの始め・最後の成果の時刻 (求解の始めからの秒) と成果の和。`on` は区切りの中か
+#[derive(Default)]
+pub(crate) struct SegFruit {
+    on: bool,
+    t0: f64,
+    last: f64,
+    gain: f64,
+}
+
 /// [`Tclk`] の欄の数 (木のスレッドの番号がこれ以上なら書かない。平均から外れるだけ)
 const TCLK_N: usize = 32;
 
@@ -273,6 +292,9 @@ pub(crate) struct Eff {
     /// 木の役にした時刻 (求解の始めからの秒) と、そのときの暫定解の値
     pub parked_at: f64,
     pub parked_z: Option<f64>,
+    /// 試作 [`segfruit`]: 木の成果が最後に増えた時刻と、途切れた最長の秒
+    pub tree_last: Option<f64>,
+    pub tree_gap: f64,
     /// 0 番のスレッドの前の測り: (時刻, 開いた重み, LCG の節が効いた数)
     pub prev: Option<(f64, f64, u64)>,
     /// 役を変えた回数 [木へ, LCG へ]
@@ -318,6 +340,8 @@ impl Eff {
 pub(crate) struct Shared {
     /// `ENOMOTO_MIP_LCGTCLK` ([`tclk`]): 区切りを木の手間の進みで止めるための状態 (この求解の木のスレッドが書く)
     pub(crate) tclk: Tclk,
+    /// 試作 [`segfruit`]: 今の区切りの成果
+    pub(crate) seg: Mutex<SegFruit>,
     /// 木の側が立てる: 止める
     pub stop: AtomicBool,
     /// [`lcghalt`]: `stop` と同時に立てる印。専用のスレッドの止める合図 ([`crate::cancel::install_halt`]) に置き、葉の LP などの
@@ -665,6 +689,7 @@ impl Shared {
         let mut e = self.eff.lock().unwrap();
         let lcg_role = self.role_lcg();
         let g = has('g');
+        let pt0 = e.p_tree;
         if let Some((t0, w0, c0)) = e.prev {
             let away = lcg_role || self.role.load(Ordering::Acquire) == ROLE_IMP;
             let busy = if away && self.swing.load(Ordering::Relaxed) { n_tree.saturating_sub(1) } else { n_tree };
@@ -700,6 +725,22 @@ impl Shared {
             e.prev_gt = Some(gt);
         }
         e.prev = Some((now, w, cnt));
+        if segfruit() {
+            let last = *e.tree_last.get_or_insert(now);
+            e.tree_gap = e.tree_gap.max(now - last);
+            if e.p_tree > pt0 {
+                e.tree_last = Some(now);
+            }
+            if lcg_role && self.swing.load(Ordering::Relaxed) {
+                let s = self.seg.lock().unwrap();
+                if s.on && now - s.last > e.tree_gap.max(s.last - s.t0) {
+                    let (pl, tl) = (e.p_lcg + s.gain, e.t_lcg + (now - s.t0));
+                    if e.t_tree > 0.0 && tl > 0.0 && e.p_tree / e.t_tree > pl / tl && !self.tclk.stop.swap(true, Ordering::Relaxed) && super::hybrid::lcgmem() {
+                        eprintln!("MIP: LCGSEGFRUIT stop at {now:.2}s: segment {:.2}s, last fruit {:.2}s ago, gain {:.3e}, tree gap {:.2}s, tree {:.3e}/s, lcg {:.3e}/s", now - s.t0, now - s.last, s.gain, e.tree_gap, e.p_tree / e.t_tree, pl / tl);
+                    }
+                }
+            }
+        }
         // 試作 `GAPALLOC` の `m` (段 2 の始め、HEAD5 経由の利用者の方針): 木の役の間、木の切れ (LCG の区切りの手間の平均、0 番のスレッドの手間で
         // 数える) ごとに、その切れの木の成果 (`p_tree` の増え) と木のスレッドの手間 (0 番のスレッドの手間 × 木のスレッドの数) を木の腕に記して、
         // 次の腕を成果 ÷ 手間の Thompson 抽出 (1T の GAPALLOC と同じ `ShareAlloc`、割り引きは開いたノードの重みの比) で選ぶ。
@@ -995,6 +1036,8 @@ struct H<'a> {
     rstop: &'a AtomicBool,
     /// 試作 `LCGLPARM` ([`super::lcglparm`]): 途中の段の LP (腕 1 の区切りだけ解く。LP は葉の LP と同じ置き場 `lp`)
     nlp: super::lcglparm::NodeLp,
+    /// 求解の始めの時刻 (試作 [`segfruit`])
+    t0: Instant,
 }
 
 /// 葉の LP の結果 (証明の行は (係数, 右辺, 数値の誤差の見積もり))。前処理の LCG の葉 ([`super::prelcg`] の `q`) も使う
@@ -1109,11 +1152,23 @@ impl Host for H<'_> {
         self.sh.note_use(cur, self.own_lim);
         cur.min(self.own_lim)
     }
+    fn on_learn(&mut self, len: usize) {
+        if segfruit() {
+            let w = crate::mip::half_pow(len.min(2000) as i32);
+            let now = self.t0.elapsed().as_secs_f64();
+            let mut s = self.sh.seg.lock().unwrap();
+            s.gain += w;
+            s.last = now;
+        }
+    }
     fn on_solution(&mut self, x: &[f64]) {
         let p = self.p;
         let z = p.objective(x) - p.offset;
         self.sh.stats[5].fetch_add(1, Ordering::Relaxed);
         if z < self.best {
+            if segfruit() {
+                self.sh.seg.lock().unwrap().last = self.t0.elapsed().as_secs_f64();
+            }
             self.best = z;
             let r = if has('o') { *self.sh.rule.lock().unwrap() } else { None };
             self.own_lim = self.own_lim.min(r.map_or(z, |r| r.limit(z + p.offset)));
@@ -1149,7 +1204,17 @@ impl Host for H<'_> {
         if super::lcglparm::on() {
             self.nlp.leaf();
         }
-        match solve_leaf(&mut self.lp, p, &d.lo, &d.up, &self.x0, limit, self.deadline, Some(self.sh), has('f')) {
+        let (ot, otk) = (Instant::now(), crate::ticks::total());
+        let r = solve_leaf(&mut self.lp, p, &d.lo, &d.up, &self.x0, limit, self.deadline, Some(self.sh), has('f'));
+        // 枠は木の手間の進みの予算 ([`Tclk`])。葉の LP の間に区切りの止める合図が立ったかも出す
+        super::hybrid::leafover(
+            "thread",
+            crate::ticks::total() - otk,
+            f64::from_bits(self.sh.tclk.target.load(Ordering::Relaxed)),
+            ot.elapsed().as_secs_f64(),
+            if self.sh.tclk.stop.load(Ordering::Relaxed) { "stop" } else { "run" },
+        );
+        match r {
             LeafLp::Feas(x) => Leaf::Feasible(x),
             LeafLp::Inf(r) => {
                 self.sh.stats[if r.is_some() { 13 } else { 14 }].fetch_add(1, Ordering::Relaxed);
@@ -1277,7 +1342,7 @@ pub(crate) fn spawn(
             let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
             let rstop = AtomicBool::new(false);
             let window = (cores.saturating_sub(1)).max(1) as u64;
-            let mut h = H { p, sh, lp: None, best: f64::INFINITY, own_lim: f64::INFINITY, deadline, x0: Vec::new(), queue: leafq, next_t: 0, synced: 0, window, rstop: &rstop, nlp: Default::default() };
+            let mut h = H { p, sh, lp: None, best: f64::INFINITY, own_lim: f64::INFINITY, deadline, x0: Vec::new(), queue: leafq, next_t: 0, synced: 0, window, rstop: &rstop, nlp: Default::default(), t0: start };
             let mut seen = 0u64;
             // 試作 `LCGLPARM`: 普通の探索の区切りごとに、途中の段の LP を使うかを成果 ÷ 手間の Thompson 抽出で選ぶ
             let mut lparm = super::lcglparm::on().then(|| super::lcglparm::Arm::new(p, 0x4C50_4152_4D00_0004));
@@ -1598,6 +1663,10 @@ pub(crate) fn spawn(
                             break;
                         }
                         sh.tclk.begin(budget);
+                        if segfruit() {
+                            let now = start.elapsed().as_secs_f64();
+                            *sh.seg.lock().unwrap() = SegFruit { on: true, t0: now, last: now, gain: 0.0 };
+                        }
                     }
                     sh.step.store(5, Ordering::Relaxed);
                     let o = eng
@@ -1619,6 +1688,9 @@ pub(crate) fn spawn(
                         .1;
                     if tc {
                         tc_prog = Some(sh.tclk.end());
+                        if segfruit() {
+                            sh.seg.lock().unwrap().on = false;
+                        }
                     }
                     if let Some(a) = lparm.as_mut() {
                         let closed = o.end == super::lcg::End::Closed && !(super::lcgprimal::taint_guard() && eng.is_tainted());

@@ -1371,6 +1371,8 @@ struct Core2Slot {
     last: f64,
     /// 好む値を渡したときの暫定解の値
     z: Option<f64>,
+    /// 複数スレッドの文字 `b`: 木の最初のノードまでの秒
+    root: Option<f64>,
 }
 
 /// 試作 `ENOMOTO_MIP_REGPROBE` の段 c ([`super::regprobe::Stage`]): 根の大域の境界・根の LP で候補を回す
@@ -2368,6 +2370,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     lcg_leaf_cut: (bool, f64),
     /// 試作 [`lcgleafcap`]: 今の回の LCG の手間の期限と、これまでに解けた葉の LP の最大の手間
     lcg_leaf_lim: (f64, f64),
+    /// 診断 [`super::hybrid::leafover`]: 今の回に渡した手間の枠
+    lcg_leaf_bud: f64,
     /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `p`: LCG の 1 回で「矛盾なく決めきれた整数列の割合の最大」が伸びた分 (`LCGBANK` の LCG の腕の成果に足して下ろす)
     lcgp_dfrac: f64,
     /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `b`・`c` (腕 2・3) の状態 (1 スレッドの取り分の LCG の回をまたいで持つ)
@@ -2880,7 +2884,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     proof_ref: std::collections::VecDeque<bool>,
     /// 列ごとの、その列を含む証明 (通し番号, 係数)。[0] は係数が正のもの (下限が変わると最小活動量が変わる)、[1] は
     /// それ以外 (上限が変わると変わる)。境界の変わった側だけをたどるように分けて持つ。
-    proof_col_index: [Vec<Vec<(u64, f64)>>; 2],
+    /// 捨てた証明の項目は取り直し ([`Self::apply_dual_proofs`]) まで残る。
+    proof_col_index: [Vec<Vec<ProofIdx>>; 2],
     /// [`Self::proof_absorb`] の呼び出しの番号 (証明ごとの印 [`ProofHot::mark`] と同じなら、その呼び出しで差分が変わった)。
     proof_chg_stamp: u32,
     proof_snap: Option<(Vec<f64>, Vec<f64>)>,
@@ -4932,6 +4937,28 @@ fn parsb_pipe_work<L: MipLp>(t: usize, base: L, sh: &ParsbPipeSh, wp: Option<&Wo
         sh.cv.notify_all();
     }
     (ts, tcl)
+}
+
+/// 列の索引 (`proof_col_index`) の 1 項目。証明の通し番号は下 32 ビットだけ持つ: 先頭の番号との差を 32 ビットで引くので、
+/// 40 億本を越えて回っても、生きている証明の位置は正しい (古い番号は大きな差になり、範囲の外)。索引は取り直しのたびに空にするので、
+/// 40 億本前の番号は残らない。16 バイトの組で持つと、密な証明の多い問題 (rail507 の 4T) で索引だけで 500 MB になった
+/// (analysis/railmem_20261228、秒は analysis/proofpurge_20261228 の 4 節)。
+#[derive(Clone, Copy)]
+#[repr(C, packed(4))]
+struct ProofIdx {
+    id: u32,
+    a: f64,
+}
+
+impl ProofIdx {
+    /// 末尾に加える。列ごとの配列が何万本もあるので、2 倍でなく 1.25 倍ずつ伸ばして余白を抑える。
+    #[inline]
+    fn push(v: &mut Vec<ProofIdx>, id: u64, a: f64) {
+        if v.len() == v.capacity() {
+            v.reserve_exact((v.len() / 4).max(4));
+        }
+        v.push(ProofIdx { id: id as u32, a });
+    }
 }
 
 /// 双対証明ごとの、差分の更新と走査でよく読み書きする値 ([`Solver::proof_absorb`])。
@@ -11019,6 +11046,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         hy_lcg_z: None,
         lcg_leaf_cut: (false, 0.0),
         lcg_leaf_lim: (0.0, 0.0),
+            lcg_leaf_bud: 0.0,
         lcgp_dfrac: 0.0,
         lcgp_ar: None,
         lcg_heur_mark: false,
@@ -15094,6 +15122,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let dl = Instant::now() + Duration::from_secs_f64(secs.clamp(0.0, 1e9));
         let deadline = Some(self.deadline.map_or(dl, |d| d.min(dl)));
         self.lcg_leaf_lim.0 = crate::ticks::total() + budget_ticks;
+        self.lcg_leaf_bud = budget_ticks;
         let (under, out) = {
             let mut h = LcgHost { s: self, x0: phase.clone(), dropped: false };
             eng.solve_under(p, logic.as_mut(), &super::lcg::Params { budget_ticks, deadline, max_len, obj: &obj, phase: Vec::new(), stop: None, max_restarts }, &mut h, assum)
@@ -16297,6 +16326,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let lim = SolveLimits { deadline: self.deadline, ..Default::default() };
         // 枠が手間で決まっていない回 (無限大) では上限を置かない
+        let (ot, otk) = (Instant::now(), crate::ticks::total());
         let cap = self.root_lp_ticks.max(self.lcg_leaf_lim.0 - crate::ticks::total()).max(self.lcg_leaf_lim.1);
         let st = if lcgleafcap() && self.root_lp_ticks > 0.0 && cap.is_finite() {
             let tk0 = crate::ticks::total();
@@ -16339,6 +16369,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else {
             self.lp.solve(&lim)
         };
+        super::hybrid::leafover("tree", crate::ticks::total() - otk, self.lcg_leaf_bud, ot.elapsed().as_secs_f64(), &format!("{st:?}"));
         let r = match st {
             LpStatus::Infeasible if leaf_farkas_marginal(&self.lp, p) => None,
             LpStatus::Infeasible => Some(super::lcg::Leaf::Infeasible(self.lp.farkas_ray().and_then(|y| {
@@ -38098,7 +38129,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.proof_col_index = [vec![Vec::new(); p.n], vec![Vec::new(); p.n]];
         }
         for &(j, a) in &coefs {
-            self.proof_col_index[(a <= 0.0) as usize][j].push((id, a));
+            ProofIdx::push(&mut self.proof_col_index[(a <= 0.0) as usize][j], id, a);
         }
         let base = match &self.proof_snap {
             Some((lo, up)) => proof_min_activity(&coefs, lo, up),
@@ -39766,6 +39797,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 break;
             }
             fixed_total += fixes.len();
+            let b0: Vec<(f64, f64)> = fixes.iter().map(|&(j, _)| (self.dom.lo[j], self.dom.up[j])).collect();
             // fixes の値: 0 以上なら下限、負なら上限 −1 − v (0-1 列では (j, 1) が x_j = 1、(j, −1) が x_j = 0 の固定)
             for &(j, v) in &fixes {
                 if v >= 0.0 {
@@ -39776,6 +39808,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if !self.dom.propagate(p) {
                 self.dom.infeasible = true;
+                break;
+            }
+            // どの固定も手元の境界を動かさなかった (変更の記録があって保留に回っただけ) なら、LP は同じままで次の回も同じ列を試すだけなので終える
+            // (`rp_chain` では上で既に入れてある)
+            if !rp_chain && fixes.iter().zip(&b0).all(|(&(j, _), &(l, u))| self.dom.lo[j] == l && self.dom.up[j] == u) {
                 break;
             }
             self.sync_lp();
@@ -42436,7 +42473,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             for (k, (c, _, _)) in self.dual_proofs.iter().enumerate() {
                 let id = self.proof_first_id + k as u64;
                 for &(j, a) in c {
-                    self.proof_col_index[(a <= 0.0) as usize][j].push((id, a));
+                    ProofIdx::push(&mut self.proof_col_index[(a <= 0.0) as usize][j], id, a);
                 }
             }
             crate::simplex::slope_intercept_dual::xcount("c_refresh");
@@ -42811,7 +42848,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.proof_chg_stamp = 1;
         }
         let stamp = self.proof_chg_stamp;
-        let (first, tp) = (self.proof_first_id, prof_tree_par());
+        let (first, tp) = (self.proof_first_id as u32, prof_tree_par());
         let hot = &mut self.proof_hot[..];
         for &j in cols {
             let idx = [&self.proof_col_index[0][j][..], &self.proof_col_index[1][j][..]];
@@ -42826,7 +42863,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let (old_v, new_v) = (old[side], new[side]);
                 if old_v == new_v {
                     if widen {
-                        for &(id, a) in idx[side] {
+                        for &ProofIdx { id, a } in idx[side] {
                             // (古い証明の番号は引き算で大きい数になり、範囲の外になる)
                             let Some(h) = hot.get_mut(id.wrapping_sub(first) as usize) else { continue };
                             let v = a.abs() * w;
@@ -42843,7 +42880,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.proof_val_lo[j] = new_v;
                 }
                 // この側の境界が最小活動量に効く証明だけをたどる (下限は係数が正、上限は係数が正でないもの)
-                for &(id, a) in idx[side] {
+                for &ProofIdx { id, a } in idx[side] {
                     let k = id.wrapping_sub(first) as usize;
                     let Some(h) = hot.get_mut(k) else { continue };
                     // 診断の数え (`ENOMOTO_PROF_TREE_PAR` のときだけ。証明の出どころを読むので、この輪では余計な読みになる。analysis/proofprop_20261123)
@@ -47612,6 +47649,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let p = self.p;
         let b = if self.params.threads > 1 && !super::core2::has('s') {
             if self.core2.th.is_none() {
+                // 文字 `b`: 木が根と同じ時間だけ進むまでは始めない (短く終わる問題では役を作らない)
+                if super::core2::has('b') {
+                    let e = self.start.elapsed().as_secs_f64();
+                    if at.is_some() || e < 2.0 * *self.core2.root.get_or_insert(e) {
+                        return false;
+                    }
+                }
                 let mut dom = self.dom.clone();
                 dom.reset_to_root(p);
                 let h = if dom.propagate(p) {

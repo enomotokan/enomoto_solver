@@ -1,5 +1,6 @@
 """c・d の数え: LP (MIPLIB の整数の印を外したもの、Mittelmann の LP) を 1T の内点法 + クロスオーバーで解き、
 KKT の大きさ (因子の非零・演算量・上限で落ちたか) と、押し出しの本数・秒・あきらめたときの残りを取る。結論の出る行 (押し出しの終わり・あきらめ・因子が大きすぎる) が出たら止める。
+環境変数: SUF (腕の名)・FULL=1 (結論の行で止めない)・PERM (並べ替えの種)・SWEEP_PY (使う python/ の置き場)。
 python3 sweep.py <出力.jsonl> <秒の上限> <同時の本数> <作業の置き場> miplib|mitt [問題…]"""
 import json, os, re, signal, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
@@ -15,8 +16,8 @@ REL = r'''
 import sys, highspy
 h = highspy.Highs(); h.setOptionValue("output_flag", False); h.readModel(sys.argv[1]); a = h.getLp(); a.integrality_ = []; h.passModel(a); h.writeModel(sys.argv[2])
 '''
-env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_") or SUF}; env.update(OPENBLAS_NUM_THREADS="1", PYTHONPATH=str(R / "python"), ENOMOTO_DEBUG_IPM="1", ENOMOTO_DEBUG_CROSSOVER="1")
-KEEP = re.compile(r"^(IpmKkt|AugKkt|NormalKkt|IPM kkt|IPM factor too|IPM factor brea|CROSSOVER (push trial|ipm|m=|basis|leftover|megiddo|dual_push|vertex obj))")
+env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_") or SUF}; env.update(OPENBLAS_NUM_THREADS="1", PYTHONPATH=os.environ.get("SWEEP_PY", str(R / "python")), ENOMOTO_DEBUG_IPM="1", ENOMOTO_DEBUG_CROSSOVER="1")
+KEEP = re.compile(r"^(PROGRESS main|IpmKkt|AugKkt|NormalKkt|IPM kkt|IPM factor too|IPM factor brea|CROSSOVER (push trial|ipm|m=|basis|leftover|megiddo|dual_push|vertex obj))")
 END = re.compile(r"giving up the crossover|push trial: \d+ superbasics|not retrying|CROSSOVER megiddo pivots"); FULL = os.environ.get("FULL") == "1"
 def one(p):
     f = W / f"{p}.mps"; t0 = time.time()
