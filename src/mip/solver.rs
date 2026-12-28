@@ -10612,6 +10612,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
                 && (nodecnt('p') || nodecnt('h'))
                 && !super::separation::fixed_charge_network_for_nodes(p),
         ibyld: Default::default(),
+        lpcut: Default::default(),
         nc_root_fp: crate::fixhash::HashMap::default(),
         confcut_fp: crate::fixhash::HashMap::default(),
         localcut_gfp: crate::fixhash::HashSet::default(),
