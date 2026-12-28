@@ -3,7 +3,7 @@
 診断 ENOMOTO_MIP_DEBUG_DUMP_CUT_LP で毎周の LP を書かせ、再スタートの行か木の始まりで止め、いちばん後の周の *.mps を <先>/<問題>_cut.mps に残す"""
 import json, os, re, shutil, subprocess, sys, time
 from pathlib import Path
-WT = Path("/home/user/es_bi"); src, O = Path(sys.argv[1]), Path(sys.argv[2]); p = src.name.split(".mps")[0]; T = O / f"cutlp_{p}"; shutil.rmtree(T, ignore_errors=True); T.mkdir(parents=True)
+WT = Path("/home/user/es_bi"); src, O = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(); p = src.name.split(".mps")[0]; T = O / f"cutlp_{p}"; shutil.rmtree(T, ignore_errors=True); T.mkdir(parents=True)
 e = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}; e.update(OPENBLAS_NUM_THREADS="1", PYTHONPATH=str(WT / "python"), ENOMOTO_MIP_LOG="1", ENOMOTO_MIP_FOLD="0", ENOMOTO_MIP_NODE_LIMIT="1", ENOMOTO_MIP_DEBUG_DUMP_CUT_LP=str(T), ENOMOTO_T_MIP_SEED="1")
 t0 = time.time(); pr = subprocess.Popen([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(src), "--time-limit", sys.argv[3] if len(sys.argv) > 3 else "300", "--threads", "1"], env=e, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, cwd="/")
 L, R = [], dict(problem=p, rounds=0)

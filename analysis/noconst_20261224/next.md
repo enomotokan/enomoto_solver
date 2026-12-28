@@ -807,3 +807,50 @@ T = eqr・gap1r・dens・lit・gap1。札 `nT`。csched008 の 4T では `eqr` �
   軽い: r50x360 0.78、fiball 0.81、neos-850681 0.84、ran13x13 0.92、ic97_tension 0.92。
 - **P58 4 並び**: noswot を除く 190 組 **1.000 [0.991, 1.008]**、解けた 194 → 194。害なし。重い: mc11 1.11、neos-860300 1.07。軽い: physiciansched6-2 0.87、10teams 0.94。
 - 4T の振り分け (`mk_t4.py` → `t4_class.json`): 既定と同じ 15 問 (比 1)、S と同じ 35 問 (前の結果を使う)、どちらとも違う 6 問 (blp-ar98・mc11・neos-911970・ran14x18-disj-8・roll3000・supportcase26) を `jobs_u_4t.json` → `res_u_4t.jsonl` で回す。markshare_4_0 と ns1116954 は手間の行が出ず (木の探索の前に閉じる) 同じとみなして比 1。
+
+#### 4T の結果 (12:50 UTC、`t4_ana.py`): 5 値の束 T は P58 4T も害なし
+
+- 116 組 **0.998 [0.982, 1.013]** (種 1 0.998・種 2 0.999)、noswot・physiciansched6-2 を除くと 1.002 [0.988, 1.016]、解けた 103 → 104、誤答・解の値の違いなし。6.15 の線の内側。
+- 新しく回した 6 問の 12 組は 1.014 [0.884, 1.144]。重い: mc11 1.26 (1.00, 1.59)、supportcase26 1.12 (1.26 = 種 1 で 235 秒 → 時間切れ、1.00)、neos-1456979 1.06、p200x1188c 1.04。軽い: ran14x18-disj-8 0.75 (2 種とも時間切れ → 232・212 秒)、physiciansched6-2 0.80。
+
+### 6.23 まとめ: 利用者に伺う 5 値
+
+束 T = `EQPROP_ROUNDS` 2・`GAP1_PROBE_ROUNDS` 20・`DENSE_DENSITY_THRESHOLD` 0.03・`LIT_EXPLAIN_BUDGET` 16・`GAP1_PROBE_ITERMULT` 2.0。
+
+| 測ったもの | 比 | 解けた数 | 線 |
+|---|---|---|---|
+| P58 1T 4 並び | 1.000 [0.991, 1.008] | 194 → 194 | 害なし |
+| P58 4T 種 1・2 | 0.998 [0.982, 1.013] | 103 → 104 | 害なし |
+| P58 の外 1T 4 並び | 1.01001 [0.992, 1.031] | 325 → 327 | 間 |
+| csched008 4T 種 11〜14 (`eqr` だけで T と同じ計算) | 0.86 (1.3 倍以上 1/4) | 4 → 3 | 線の内側 |
+
+速さの得はなく、狙いは決め打ちの値を減らすことだけ。外した値 (今のまま残す): `TAB_ROWS_BASE` (P58 の外)、`CUT_AGE_LIMIT`・`CUT_AGE_PER_ROW` (csched008 4T)、`ropkeep`・`probe`・`objr` (前の区間)。
+mushroom-best 4T は T では測っていない。計測の版は 6de0e56d53 で、先端はその後に動いているので、承認の後に先端で一致を確かめる。
+
+### 6.24 5 値の既定化 (利用者の承認 12-28「5個とも既定化」、HEAD5 経由) と、rentacar の遅れの元
+
+**既定化**: 先端 1f6d22d233 (PrbLastScope の直しの後) に載せ、値と、その値へ戻す札 (`eqr`・`gap1r`・`dens`・`gap1`、`ENOMOTO_T_*`、`LIT_EXPLAIN_SROUND`) を消した。比べ用の札も残さない。
+
+- 道筋の一致 (`jobs_v_old.json` = 消す前の版に T の環境変数、`jobs_v_new.json` = 消した版の既定、`v_ana.py`): P58 の 58 問 ×1 と rentacar・ran12x21・nh97_tension・beasleyC3・neos-555884 q1・csched008 の
+  64 問で、状態・ノード数・目的値・手間の内訳が全部一致 (時間切れの問題はノード数で止めて揃えた。mas74 は 500,000 ノードで比べ直して一致)。
+- check_default 6 問とも基準と一致 (2 回)、pytest 119 件。fuzz 一式 1T・4T: 新しい誤りなし。`fuzz_smallcoef` の bad 7 (調べ済みの同じ 7 問) と `fuzz_repeat 0` の FLIP 2 は消す前の先端でも同じ。
+
+**rentacar 1.42 倍の元**: 値ではなく前からの不具合。`lp_probe_cutoff` は固定を伝播した後に根へ確定 (`commit_root`) していなかった。伝播で変更の記録が積まれると、次の回りの
+`tighten_global` は保留 (`pending_global`) に回るだけで今の範囲に効かず、同じ列が候補に残り続ける。rentacar (整数列 22 本) は 6527 回り・13056 本「固定」・20 秒
+(STAGEEFF が止める)。消す前は 20 回りの上限で 0.2 秒だった。khb05250・exp-1-500-5-5・dcmulti・beavma でも空回りするが 1 秒未満。
+同じ形は `rlppu_round`・`rlpp_take` (どちらも既定で動く。後者は 4T だけ、取り込んだ後に `rcloop_round`・`rlpp_round` が入り口で帰る) と、試作の `par4_apply_fixes`・`lazyprobe_round`・`treefix_job` にもある。
+直しは動きが変わるので、5 値とは分けて測ってから入れる。
+
+5 値の既定化は 9f1352c621 で push した (cargo test 1T 733 + 2 + 1・4T の mip:: 352 合格)。
+
+### 6.25 根に確定する直し (走らせる前に決めた、13:55 UTC)
+
+直し: `root_commit_after` を足し、`lp_probe_cutoff`・`rlppu_round`・`rlpp_take` と試作の `par4_apply_fixes`・`lazyprobe_round`・`treefix_job` で、固定を伝播し切った後に呼ぶ。
+腕: `w0` = 9f1352c621、`w1` = その上に直し。q の並びは両腕とも `ENOMOTO_MIP_REORDER=0`。
+
+1. 1T・300 秒・4 並列・種 1: P58 と、rentacar・ran12x21・nh97_tension・beasleyC3・acc-tight5・neos-555884 の ×1・q1・q2 (`jobs_w_1t_*.json`、384 走)。
+   rentacar・khb05250・exp-1-500-5-5・dcmulti・beavma で「固定した数」が自由な整数列の数を越えないこと (空回りが消えたこと) を記録で確かめる。ran12x21 は `dens` が元なので変わらない見込み。
+2. P58 4T・300 秒・直列・種 1・×1/q1/q2。
+線: P58 (noswot を除く、両方解けた組) の比が 1T で 1.01 以下・4T で 1.02 以下、解けた数の減りがどちらも 2 つ未満なら push する。越えれば、または並び 3 つの平均で 1.2 倍以上の問題が 2 問以上あれば、push の前に HEAD5 に知らせる。
+P58 の外の 6 問は別に示す (線には入れない。rentacar で良くなるのは直しの対象だから当たり前)。
+答え: 両腕で目的値が違う、または最適値 (miplib2017-v31.solu) と違うものが 1 つでもあれば止める。fuzz 一式 1T・4T で、今の先端になかった誤りが 0。
