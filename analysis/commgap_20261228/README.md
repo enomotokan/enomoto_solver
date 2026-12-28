@@ -160,3 +160,50 @@ LP の双対に積む形は閉じていて、LP と独立に回す形は手間�
     4 節で挙げた nattai・rahue・kakapo の見込みは記録で裏付けられず、取り下げる。
   - IMPLBD_RAW: もともとカットだけなので「下界の側にだけ」はすでに満たしている。残る課題は 4T の時間の揺れで、入る条件 (根の下界が 0 のまま、など) で絞る形。
   - 3 問以上という条件では、確かな対象は niemur・traininstance2・traininstance6・physiciansched6-2・kumeu の 5 問 (commgap の一覧に入るのは niemur・traininstance2 の 2 問)。
+
+## 6. 測り直し (HEAD5 の依頼 0): 先端の版で 41 問を rel_gap 1e-4 で (`run.py jobs_cg.json` → `res_cg.jsonl`、`cmp.py` → `cmp.txt`)
+
+- 版 92308572d2 で固定 (worktree es_cg)。4T・600 秒・種 1、`ENOMOTO_MIP_REL_GAP=1e-4`。順は COPT 60 秒以内と型 a・b を先に流した。
+  6900 秒の上限で 2 度切れたので、同じ版・同じ台本で続きを流した (boot_id は通して同じ)。
+- 比べる相手: rel240f の def_t4 (版 6e171bfd5、rel_gap 0、種 1、600 秒)。揺れは `analysis/*_202612*/` の 4T 既定・600 秒以上・rel_gap 指定なしの記録で、解けた回数を数えた (`cmp.txt` の「過去」)。
+- 確かめ: 「改善+許し」に見えた 2 問を同じ版 92308572d2・rel_gap 0 で流した (`jobs_cg0.json` → `res_cg0.jsonl`)。
+
+### 結果: 41 問のうち 8 問が 600 秒以内に終わった (最適 7、実行不能の証明 1)
+
+| 問題 | 型 | 旧 (rel_gap 0) | 新 (rel_gap 1e-4) | 過去の 4T 既定 | 分け |
+|---|---|---|---|---|---|
+| neos-4647030-tutaki | b | 時間切れ、終わりの gap 1.21e-4 | 534 秒、gap 1.9e-5 で止まる | 0/9 | 許し |
+| uccase12 | d | 時間切れ、gap 2.3e-6 | 38 秒、gap 5.1e-5 で止まる | 0/12 | 許し |
+| neos-4532248-waihi | c | 時間切れ、双対のずれ 0.88 | 340 秒、gap 1e-4 で止まる | 0/30 | 許し (下に) |
+| ns1760995 | c | 時間切れ、gap 4.4 | 499 秒、gap 1e-4 で止まる | 0/25 | 許し (下に) |
+| neos-3988577-wolgan | b | 時間切れ | 159 秒で実行不能 | 0/9 | 既定の改善 |
+| triptim1 | b | 時間切れ (解なし) | 240 秒 (初解 239.7 秒、gap 1.6e-16) | 1/23 | 既定の改善 (揺れの疑い残る) |
+| graphdraw-domain | a | 時間切れ | 567 秒、gap 1e-4 | 8/14 | 揺れ |
+| k1mushroom | a | 時間切れ | 25 秒、gap 0 | 4/12 | 揺れ |
+
+- waihi・ns1760995 は、同じ版で rel_gap 0 にすると **どちらも時間切れ** (waihi は下界 12.87 のまま (最適 61.6)、ns1760995 は解 −258.3・下界 −1247.9 (最適 −549.2))。
+  1e-4 の版との差は終わりの gap の判定だけではなく、木の途中の刈り (下界が暫定解の 1e-4 以内のノードを捨てる) や、それで変わる 4T の道筋が効いている。
+  種 1 本ずつなので刈りの効きと 4T の揺れは分けきれないが、版の差でないことは確か。よって「許し」に入れる。
+- triptim1 は最初の解が出た直後に終わる問題 (初解 239.7 秒 → 終わり 240.0 秒)。過去の 4T 既定 23 回で解けたのは 1 回だけで、rel240f の 1T (294 秒) と同じく、解が見つかるかどうかの揺れが大きい。
+- 分けのまとめ: **許し 4 問 (tutaki・uccase12・waihi・ns1760995)、既定の改善 2 問 (wolgan・triptim1)、揺れ 2 問 (graphdraw-domain・k1mushroom)**。
+
+### 残った 33 問
+
+- 解けないまま。終わりの値の動き (旧 → 新、主ずれ・双ずれは最適値との相対の差):
+  - 良くなった:
+    - blp-ic98 (双ずれ 1.4e-2 → 3.7e-3)
+    - s250r10 (主ずれ 0.31 → 3.7e-4)
+    - toguru (主ずれ 1.7e-2 → 0、双ずれ 6.0e-2 → 1.7e-2)
+    - kakapo (主ずれ 0.46 → 0.027)
+    - map10・map16715-04・satellites2-60-fs (主ずれ → 0)
+    - n3div36・rahue・nattai・brazil3 (主ずれが縮む)
+  - 悪くなった:
+    - csched007 (主ずれ 1e-14 → 2.9e-3、双ずれ 1.1e-2 → 2.9e-2)
+    - uct-subprob (主ずれ 6.4e-3 → 2.6e-2、双ずれ 4.8e-2 → 8.3e-2)
+    - splice1k1 (主ずれ 0.15 → 0.54)
+    - nexp-150 (主ずれ 0.11 → 0.18)
+    - co-100 (双ずれ 0.36 → 0.42)
+    - academictimetablesmall (解 41 → 55 倍)
+  - ほぼ同じ: 解なしの 5 問 (doon・temuka・ns1644855・peg-solitaire-a3・supportcase19)、puriri・turama・supportcase42・traininstance2・proteindesign121・122・radiationm18・savsched1・satellites2-40 (主ずれは縮むが終わりの gap は広がる)・niemur。
+  - 種 1 本の比べなので、この上下は揺れを含む。下界がほぼ動かない型 a の遠い群 (traininstance2・nattai・niemur・rahue・co-100・splice1k1・map16715-04) は版を替えても同じで、3a 節の読みは変わらない。
+- 2 節の型分けはそのまま使える: 解けた 8 問は型 b 3 (tutaki・wolgan・triptim1)・型 c 2・型 d 1・型 a 2 (ともに揺れ) で、型 a の根が遠い群からは 1 問も出ていない。
