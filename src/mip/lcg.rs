@@ -2952,6 +2952,80 @@ impl Engine {
         crate::ticks::total() - t0
     }
 
+    /// 写しの始めの (決定のない段の) 境界 (試作 `ENOMOTO_MIP_CORE2`)
+    pub fn root_bounds(&self) -> (Vec<f64>, Vec<f64>) {
+        self.d.as_ref().map_or((Vec::new(), Vec::new()), |d| d.bounds_at(self.base))
+    }
+
+    /// 写しの始めの境界を `lits` (列, 上限か, 値。大域的に正しい締め) で締め、行と学んだ節で固定点まで伝播して新しい始めにする
+    /// (試作 `ENOMOTO_MIP_CORE2`)。矛盾したら閉じて偽を返す
+    pub fn tighten_root(&mut self, p: &MipProblem, lits: &[Lit]) -> bool {
+        if self.closed || self.d.is_none() {
+            return !self.closed;
+        }
+        self.to_base(p);
+        let mut d = self.d.take().unwrap();
+        d.commit_root();
+        for &(j, up, v) in lits {
+            d.tighten_global(p, j, up, v);
+        }
+        self.settle_root(p, d)
+    }
+
+    /// 問題を `p` (前の問題の後ろに列・行を足したもの) に替える ([`Self::rebuild`] と同じ仕事に、含意の表 ([`add_engine_knowledge`]) の
+    /// 置き直しと、学んだ節の見張りの選び直しを足したもの。`rebuild` は前の始めで成り立っていた見張りの節を起こさない)。矛盾したら閉じて偽を返す
+    pub fn extend(&mut self, p: &MipProblem) -> bool {
+        self.rebuild(p);
+        if self.closed {
+            return false;
+        }
+        let mut d = self.d.take().unwrap();
+        add_engine_knowledge(p, &mut d);
+        self.settle_root(p, d)
+    }
+
+    /// [`Self::tighten_root`]・[`Self::extend`] の後半: 固定点まで伝播し、始めを置き直す
+    fn settle_root(&mut self, p: &MipProblem, mut d: Domain) -> bool {
+        let mut ok = !d.infeasible;
+        let mut out = Vec::new();
+        while ok {
+            ok = d.propagate(p);
+            if !ok {
+                break;
+            }
+            d.commit_root();
+            out.clear();
+            // tainted な溜めの節は大域的に正しいとは限らないので見ない
+            if !self.tainted && self.pool.scan_global(p, &d, &mut out).is_err() {
+                ok = false;
+                break;
+            }
+            out.retain(|&(j, up, v)| if up { v < d.up[j] } else { v > d.lo[j] });
+            if out.is_empty() {
+                break;
+            }
+            for &(j, up, v) in &out {
+                d.tighten_global(p, j, up, v);
+            }
+            ok = !d.infeasible;
+        }
+        d.commit_root();
+        self.pool.rewatch_all(p, &d);
+        self.base = d.stack_len();
+        self.prop_pos = self.base;
+        self.decs.clear();
+        self.table.clear();
+        self.probe_scratch.root = None;
+        self.heap = VarHeap::new(p, &self.act);
+        self.has_cont = (0..p.n).any(|j| !p.is_int[j] && d.lo[j] < d.up[j]);
+        self.under = false;
+        self.rows_all = true;
+        self.lin.all = true;
+        self.closed = !ok;
+        self.d = Some(d);
+        ok
+    }
+
     /// 打ち切り値を締める (緩める値は無視する。core の段 0)
     pub fn set_cutoff(&mut self, c: f64) {
         self.cutoff = self.cutoff.min(c);
@@ -3141,10 +3215,11 @@ impl Engine {
             last = now;
             if used() > prm.budget_ticks
                 || prm.stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed))
+                || super::zeroside::stopped()
                 || prm.deadline.is_some_and(|dl| now >= dl)
                 || wall_net.get().is_some_and(|w| now >= w)
             {
-                wall_hit = !(used() > prm.budget_ticks) && !prm.stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed));
+                wall_hit = !(used() > prm.budget_ticks) && !prm.stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) && !super::zeroside::stopped();
                 out.end = End::Timeout;
                 break 'main;
             }
@@ -3172,6 +3247,7 @@ impl Engine {
                 let mut halt = || {
                     nh = nh.wrapping_add(1);
                     prm.stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed))
+                        || super::zeroside::stopped()
                         || (nh & 63 == 0 && prm.deadline.is_some_and(|dl| std::time::Instant::now() >= dl))
                         || (prm.deadline.is_none() && gate.over(prm.budget_ticks, &used))
                         || (nh & 255 == 0 && wall_net.get().is_some_and(|w| std::time::Instant::now() >= w))

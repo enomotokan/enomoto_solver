@@ -24,7 +24,7 @@ pub trait MipLp: Clone + Send + 'static {
     fn set_col_bounds(&mut self, j: usize, lo: f64, up: f64);
     /// 列の片側の境界を LP に見せない (試作 `ENOMOTO_MIP_OBJUB`)
     fn hide_bound(&mut self, h: (usize, bool, f64));
-    /// 前もって落とした固定列の数と非零の数 (試作 `ENOMOTO_MIP_FINALDROP`、列の数・大きさで決まる線だけが使う)
+    /// 前もって落とした固定列の数と非零の数 (`ENOMOTO_MIP_FINALDROP`、列の数・大きさで決まる線だけが使う)
     fn set_lost(&mut self, cols: usize, nnz: usize);
     /// 費用の揺らしを引く、落とす前の列の番号 (同じ試作。`None` なら今の番号)
     fn set_col_tags(&mut self, t: crate::simplex::ColTags);
@@ -161,6 +161,11 @@ pub trait MipLp: Clone + Send + 'static {
     fn interior_point(&self, zero_cost: bool, want_vertex: bool, deadline: std::time::Instant) -> Option<InteriorPoint>;
     /// 費用 0 の内点法の途中の双対から (下界, 被約費用) を作る ([`TwoStageLp::acdual_of`]、試作 `ENOMOTO_MIP_HO4_ACFIX` の `k`・`p`)
     fn acdual_of(&self, y: &[f64]) -> Option<(f64, Vec<f64>)>;
+    /// 同じ試作の `k` の診断 ([`TwoStageLp::acdual_diag`])
+    #[allow(clippy::type_complexity)]
+    fn acdual_diag(&self, y: &[f64], alt_lo: &[f64], alt_up: &[f64]) -> Option<(f64, Vec<f64>, [usize; 4], f64, f64)>;
+    /// 同じ試作の `k` の診断 k3 ([`TwoStageLp::acdual_mix`])
+    fn acdual_mix(&self, y_end: &[f64], y_mid: &[f64]) -> Option<(f64, f64, Vec<f64>)>;
     /// 直前の求解が非有界だったときの切片問題の境界 ([`TwoStageLp::intercept_bounds`])。
     fn intercept_bounds(&self) -> Option<(Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>)>;
     /// 基底を列番号 (構造列 j < n、行 n + i) で与える ([`TwoStageLp::set_basis_cols`])。
@@ -286,6 +291,12 @@ forward_impl!(
     },
     fn acdual_of(&self, y: &[f64]) -> Option<(f64, Vec<f64>)> {
         TwoStageLp::acdual_of(self, y)
+    },
+    fn acdual_diag(&self, y: &[f64], alt_lo: &[f64], alt_up: &[f64]) -> Option<(f64, Vec<f64>, [usize; 4], f64, f64)> {
+        TwoStageLp::acdual_diag(self, y, alt_lo, alt_up)
+    },
+    fn acdual_mix(&self, y_end: &[f64], y_mid: &[f64]) -> Option<(f64, f64, Vec<f64>)> {
+        TwoStageLp::acdual_mix(self, y_end, y_mid)
     },
     fn pdlrc_start(&self) -> Option<std::sync::Arc<crate::simplex::mip_lp::PdlrcJob>> {
         TwoStageLp::pdlrc_start(self)
