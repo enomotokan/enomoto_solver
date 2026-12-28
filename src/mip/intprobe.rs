@@ -1,4 +1,4 @@
-//! 試作 `ENOMOTO_MIP_INTPROBE` (既定は切、analysis/intprobe_20261227): 0-1 でない一般の整数列の試し固定。
+//! `ENOMOTO_MIP_INTPROBE` (既定 `a`、`0` で切、analysis/intprobe_20261227): 0-1 でない一般の整数列の試し固定。
 //!
 //! 前処理の探り ([`super::probe`]・前処理の LCG の `P`) は 0-1 の列だけを試す。30n20b8 では、費用の大きい整数列 2 本 (0〜40・0〜30) を
 //! 0 に置くと伝播だけで矛盾し、どちらも 1 以上に締まって根の LP が 123.6 → 151 になる (analysis/reorder_20261227 の diag2)。
@@ -19,7 +19,7 @@ use super::domain::Domain;
 use super::problem::MipProblem;
 
 pub(crate) fn has(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_INTPROBE").is_some_and(|v| v.contains(c))
+    env_def!("ENOMOTO_MIP_INTPROBE", "a").is_some_and(|v| v.contains(c))
 }
 
 /// 境界の大きさの上限: これを越えると、整数の丸めの許容 (1e-6) が倍精度の桁に近づいて隣の整数と見分けにくい (正しさのための線)
