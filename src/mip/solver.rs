@@ -26471,7 +26471,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // 試作 `ENOMOTO_MIP_TIMEDEP` の `n` (analysis/timedep_20261114.md): 予算を時間でなく木の LP の反復 (ノード + 強分枝) の割合で数え、
                     // 1 回のサブ MIP は時間でなく LP の反復の上限 max(2 x 予算, `ENOMOTO_T_MIP_TIMEDEP_LNS_MIN` (既定 5) x 根の LP の反復) で止める
                     // 試作 `ENOMOTO_MIP_TICKS` の `n` ([`super::ticks_on`]): 時間の規則と同じ式を手間の単位 ([`crate::ticks`]) で数える (`TIMEDEP` の `n` より先)
-                    let tk_n = lns_time && super::ticks_on('n') && !self.params.submip;
+                    // サブ MIP の中では壁時計の秒の予算だったので、台の混みで入れ子のサブ MIP を呼ぶ回が変わった (noswot 1T、8 並列で 20 回に 1〜2 回)。
+                    // `ENOMOTO_MIP_DET1T` の `Q` ([`det1t_rcrow`]) ではサブ MIP の中も手間で数える
+                    let tk_n = lns_time && super::ticks_on('n') && (!self.params.submip || det1t_rcrow());
                     let lns_avail_tk = frac * (crate::ticks::total() - self.ticks0) - self.lns_ticks + self.heur_adapt_extra.0;
                     // `ENOMOTO_MIP_ALNS` の `i` (既定): 割合 × 手間の経過の差分を積む (初めて積む時は、それまでの経過に今の割合を掛けた既定と同じ量から始める)
                     let alns_int = super::alns_cp::budget_integrate() && !self.params.submip && self.pool.is_none() && self.params.threads <= 1 && self.incumbent.is_some();
