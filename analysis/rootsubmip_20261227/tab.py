@@ -2,7 +2,7 @@
 import gzip, json, re, sys
 from pathlib import Path
 R = [json.loads(l) for f in sys.argv[1:] for l in open(f)]
-O = ["def", "nc", "r", "ncr", "nrp", "nrpb", "ncre", "nrpe", "ncreb", "nrpeb"]; R.sort(key=lambda r: (r["problem"], r["seed"], O.index(r["tag"].split("_")[0])))
+O = ["def", "nc", "r", "ncr", "nrp", "nrpb", "ncre", "nrpe", "ncreb", "nrpeb", "nrpek"]; R.sort(key=lambda r: (r["problem"], r["seed"], O.index(r["tag"].split("_")[0])))
 g = lambda x, n=8: "-" if x is None else f"{x:.{n}g}"
 for r in R:
     q = r["result"]; L = gzip.open(Path(__file__).parent / f"logs/{r['tag']}_{r['problem']}_s{r['seed']}_ours.log.gz", "rt", errors="replace").read()
