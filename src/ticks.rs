@@ -50,15 +50,13 @@ pub fn ipm_add(n: f64) {
 /// 双対単体法で触った数のうち、[`LP`] の「行の数 + ρ の非零 + 価格付けの要素」に入っていないもの ([`lp_touch`]、analysis/ticksec_20261225)。
 /// 0 ratio: 比のテストで見た列 (触れた列の一覧と、密な結果のときの全列)、1 dupd: 被約費用の更新で触った列、
 /// 2 row: `x_B` の更新・離基行の選択・DSE 重みの更新で見た行、3 chk: 残差の確かめと、右辺・被約費用の作り直しで見た非零・行・列、
-/// 4 setup: 求解 1 回ごとの用意と後始末で見た列・行・非零、
-/// 5 mir: (双対ではないが同じ表に並べる) c-MIR の δ の候補と補変数の反転の評価で読んだ項と、δ の候補づくりの手間 ([`mir_touch`])
-pub const LT_N: usize = 6;
+/// 4 setup: 求解 1 回ごとの用意と後始末で見た列・行・非零
+pub const LT_N: usize = 5;
 pub const LT_RATIO: usize = 0;
 pub const LT_DUPD: usize = 1;
 pub const LT_ROW: usize = 2;
 pub const LT_CHK: usize = 3;
 pub const LT_SETUP: usize = 4;
-pub const LT_MIR: usize = 5;
 
 thread_local! {
     static LT: [Cell<u64>; LT_N] = const { [const { Cell::new(0) }; LT_N] };
@@ -100,20 +98,6 @@ pub fn lp_touch(k: usize, n: usize) {
     if k == LT_ROW && md < 2 && sparse_true() {
         // 反復ごとの「行の数」の代わりに、実際に見た行を数える
         add(LP, n as u64);
-    }
-}
-
-/// c-MIR の δ の候補・補変数の反転の評価で読んだ項の数を `n` 足す (診断 `ENOMOTO_MIP_TKSCAN=2` か [`tickfill`] の `m` のときだけ)。
-/// `m` なら [`diag_add`] と同じ所 (1 個の重みは `ENOMOTO_T_TICKS_W_DIAG`) に足す
-#[inline]
-pub fn mir_touch(n: u64) {
-    static V: std::sync::OnceLock<(bool, bool)> = std::sync::OnceLock::new();
-    let (cnt, fill) = *V.get_or_init(|| (crate::mip::tkscan::on2(), tickfill('m')));
-    if cnt {
-        LT.with(|x| x[LT_MIR].set(x[LT_MIR].get().wrapping_add(n)));
-    }
-    if fill {
-        diag_add(n);
     }
 }
 
@@ -393,23 +377,22 @@ fn proptrace(loc: &std::panic::Location<'static>, n: u64) {
 }
 
 /// 試作 `ENOMOTO_MIP_SUBMIP_TICKS` の文字 `c` (analysis/workcount_20261125、既定では使わない)。`1` は全部の文字。
-/// [`tickfill`] の `f` は `c` と、`d` は `d` と同じ
+/// [`tickfill`] の `d` は `d` と同じ
 pub fn submip_ticks(c: char) -> bool {
     static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     V.get_or_init(|| std::env::var("ENOMOTO_MIP_SUBMIP_TICKS").ok().filter(|v| !v.is_empty() && v != "0")).as_deref().is_some_and(|v| v.contains(c) || v.contains('1'))
-        || (c == 'c' && tickfill('f'))
         || (c == 'd' && tickfill('d'))
 }
 
 /// `ENOMOTO_MIP_TICKFILL` (analysis/ticksdl_20261208、既定 `csd`、`0`・`off` で使わない。親 HEAD5 の依頼「ticks の既知の数え漏れを埋める」、
 /// analysis/unify_20261208 の 2.2 節の表): 手間の数え漏れを埋める部品を文字で選ぶ。`1` は全部。新しい閾値・重みはない (既存の試作の数えをそろえたもの)。
 /// 既定の `csd` は文字ごとにも合わせても check_default が一致し、P58 の 1T・4T でばらつきの中 (4T はやや良い)。app1-1 の 4T では、手間で数える
-/// FP stage 3 LS の上限 5.7 秒に対し、数え漏れで 32.6 秒回っていた (csd では 1.7 秒)。`f` は check_default の mik-250-20-75-4 のノード数が変わるので既定に入れない
+/// FP stage 3 LS の上限 5.7 秒に対し、数え漏れで 32.6 秒回っていた (csd では 1.7 秒)。
 /// - `c`: Local-MIP の連鎖の手 (`localmip::chain_move`) の手間を、どの道でも数える (今は早めの探索の 1 スレッドの上限の中と手間の時計のときだけ。
 ///   analysis/hang_20261117 の 2 節: 数えないと Local-MIP の手間が実時間の 1/8〜1/19)
 /// - `s`: Local-MIP の列の走査で実際に見た非零を手間と仕事の上限に足す (`ENOMOTO_MIP_LMIP_SCORE_TICKS` と同じ。app1-1 では見当だけで予算の 55 倍回った、
 ///   analysis/workcount_20261125 の 2 節)
-/// - `f`: カットの仕上げ (`finish_cut_impl`) の手間を分離の手間に足す (`ENOMOTO_MIP_SUBMIP_TICKS` の `c` と同じ。CPU / 手間 2.16 → 0.99、workcount 1.3 節)
+/// - `f` (カットの仕上げ)・`m` (c-MIR の δ の候補と反転の評価) は、P58 の線を通らず消した。差分は analysis/smallnode_20261228/tickfill_fm.patch
 /// - `d`: 診断用にしか数えていない分離器 (zero-half・clique・implied bound の [`diag_add`]) の手間も合計に入れる (`SUBMIP_TICKS` の `d` と同じ)
 /// - `e` (既定に入れない、analysis/det1tfg_20261222 の 10・13 節): 行の列挙の葉ごとの表の仕事 (`enumerate_rows` の `cur`・`wc`) を伝播の手間に足す。
 ///   道筋が変わるので、PRBEXT2 の判断の後に P58 の比を見て決める (親 HEAD5)
@@ -426,9 +409,6 @@ pub fn submip_ticks(c: char) -> bool {
 ///   右辺 0 で省いた求解) で、密な道と同じ数 (行の数 m・`R` の全部の非零) の代わりに、実際に触った数だけを足す。1 反復ごとの m も、
 ///   見た行の数に替える。重みは変えない。再分解の時計 (`FtLu` の `tick`) は変えない
 /// - `z` (試作、既定に入れない。同じ 5 節): 超疎の `U` 段を試さずに全走査へ回るときの、m の二重数え (4 か所) を引き戻す
-/// - `m` (試作、既定に入れない。analysis/smallnode_20261228): c-MIR の δ の候補 (最大 8 × 4 と追加分) と補変数の反転 (最大 50) の評価で読んだ項と、
-///   追加の δ の候補づくりの手間を、診断用の手間と同じ重みで足す ([`mir_touch`])。今は 1 本の行につき項の数を 1 回だけ数えていて、
-///   行の短い小さなサブ MIP では分離の実時間が手間の 1.4〜1.9 倍になっていた
 pub fn tickfill(c: char) -> bool {
     env_def!("ENOMOTO_MIP_TICKFILL", "csd").is_some_and(|v| v.contains(c) || v.contains('1'))
 }

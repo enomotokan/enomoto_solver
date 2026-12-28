@@ -1,0 +1,291 @@
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index 7b827463b9..b9603b5336 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -20763,6 +20763,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         let lcg_closed = self.lcgt.as_ref().map(|h| h.sh.closed.clone()).filter(|_| !self.params.submip && crate::cancel::inherit().flag().is_none());
+         // 試作 `ENOMOTO_LU_TINY_ROOT` ([`crate::simplex::lu::TinyRoot`]): 主の根の最初の LP の間だけ、FTRAN・BTRAN の 1e-14 以下の値を捨てる
+         let tiny_root = matches!(root_kind, Some(3) | Some(4)).then(|| crate::simplex::lu::TinyRoot::put(true));
++        // 試作 `ENOMOTO_MIP_ROOTLP_BDSTOP` ([`crate::simplex::slope_intercept_dual::rootbd_set`])
++        let rbd = env_str!("ENOMOTO_MIP_ROOTLP_BDSTOP").is_some_and(|v| v == "log" || (v != "0" && v != "off" && safebd)).then(|| {
++            let lim = self.prune_limit();
++            let ok = lim.is_finite() && self.root_gap_closed_at(f64::INFINITY);
++            let id = crate::simplex::slope_intercept_dual::rootbd_set(ok.then(|| lim - self.p.offset));
++            (id, lim, ok, Instant::now(), self.start.elapsed().as_secs_f64())
++        });
+         let mut root_st = if let Some(st) = self.rootlp3_solve(rootlp3.as_ref()) {
+             st
+         } else if let Some(st) = self.rootlp_presolve_solve(root_kind) {
+@@ -20806,7 +20813,36 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         if let Some(p) = rootpert_prev {
+             crate::simplex::set_root_perturb_mult(p);
+         }
++        if let Some((id, lim, ok, t, at)) = rbd {
++            crate::simplex::slope_intercept_dual::rootbd_set(None);
++            let z = if root_st == LpStatus::Optimal { self.lp.objective() + self.p.offset } else { f64::NAN };
++            if crate::diag_on() { eprintln!(
++                "ROOTBD end id={id} submip={} restarts={} tid={} snap={} at={at:.3} secs={:.4} st={root_st:?} inc={:?} lim={lim:.10e} can={ok} obj={z:.10e} closed={} rows={} cols={} nnzbasis={:?}",
++                self.params.submip, self.params.restarts, self.pool_tid, self.snap.is_some(), t.elapsed().as_secs_f64(), self.incumbent.as_ref().map(|(z, _)| *z), ok && z >= lim, self.lp.num_rows(), self.p.n, root_kind
++            ); }
++        }
+         let safebd_lb = if safebd { crate::simplex::mip_lp::safebd_end().filter(|&(m, ..)| m == self.lp.num_rows()).map(|(_, v, e)| safebd_rounded(v, e, self.p.offset)) } else { None };
++        // 試作 `ENOMOTO_MIP_ROOTLP_BDSTOP`: 途中の双対の安全な下界が打ち切り値に届いて止まったなら、根を閉じる
++        if rbd.is_some_and(|r| r.2) && root_st == LpStatus::TimeLimit && !self.time_up() && env_str!("ENOMOTO_MIP_ROOTLP_BDSTOP") != Some("log") {
++            if let Some(z) = safebd_lb.map(|lb| lb + self.p.offset).filter(|&z| self.root_gap_closed_at(z)) {
++                if xo_int {
++                    crate::simplex::set_xo_int_hint(None);
++                }
++                if sing_repair {
++                    crate::simplex::slope_intercept_dual::SING_REPAIR_GLOBAL.update(|_| false);
++                }
++                self.cur_lb = self.cur_lb.max(z);
++                self.root_lb = self.root_lb.max(z);
++                self.note_root_proven(z);
++                super::record_root_bound(z);
++                self.join_fj_thread();
++                return self.finish_root_gap("Lagrangian bound of the unfinished root LP", z);
++            }
++            if !lcg_closed.as_ref().is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire)) {
++                // 確かめ直しで届かなかった (丸めの余裕の違いなど): 打ち切り値なしで続きを解く
++                root_st = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
++            }
++        }
+         if root_st == LpStatus::TimeLimit && !self.time_up() && lcg_closed.is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire)) {
+             if xo_int {
+                 crate::simplex::set_xo_int_hint(None);
+diff --git a/src/simplex/mip_lp.rs b/src/simplex/mip_lp.rs
+index e111642915..60b58c3068 100644
+--- a/src/simplex/mip_lp.rs
++++ b/src/simplex/mip_lp.rs
+@@ -730,6 +730,56 @@ fn xolazy_record(winner: &'static str, t0: std::time::Instant, stamp: Option<&su
+     RACE_DIAG.with(|r| *r.borrow_mut() = Some(d));
+ }
+ 
++/// [`TwoStageLp::std_lower_bound_safe`] の中身 (二段解法の途中の確かめ [`sid::rootbd_set`] でも使う)
++pub(crate) fn lower_bound_safe_at(std: &StdForm, y: &[f64]) -> f64 {
++    if y.len() != std.n_rows || y.iter().any(|v| !v.is_finite()) {
++        return f64::NEG_INFINITY;
++    }
++    let eps = f64::EPSILON;
++    let ymax = y.iter().fold(0.0f64, |a, v| a.max(v.abs()));
++    let tiny = 1e-9 * (1.0 + ymax);
++    let mut lb = 0.0f64;
++    let mut mag = 0.0f64;
++    let mut terms = 0usize;
++    for (b, yi) in std.b.iter().zip(y) {
++        let t = b * yi;
++        lb += t;
++        mag += t.abs();
++        terms += 1;
++    }
++    for j in 0..std.n_total {
++        let mut d = std.c[j];
++        let mut dm = std.c[j].abs();
++        let mut k = 0usize;
++        for &(i, a) in std.cols.col(j) {
++            let t = a * y[i];
++            d -= t;
++            dm += t.abs();
++            k += 1;
++        }
++        let e = (k as f64 + 2.0) * eps * dm;
++        let (lo, hi) = (std.lb[j], std.ub[j]);
++        // d を [d - e, d + e] のどこに取っても下界になる値: 下の境界に掛かる (d - e > 0) か、上の境界に掛かる (d + e < 0) か、
++        // 両方の向きがありうるなら両方の境界で小さい方
++        let t = if d - e > 0.0 {
++            if lo.is_finite() { (d - e) * lo.max(0.0) + (d + e) * lo.min(0.0) } else if d > tiny { return f64::NEG_INFINITY; } else { 0.0 }
++        } else if d + e < 0.0 {
++            if hi.is_finite() { (d + e) * hi.max(0.0) + (d - e) * hi.min(0.0) } else if -d > tiny { return f64::NEG_INFINITY; } else { 0.0 }
++        } else {
++            // |d| <= e: 両端の値の小さい方 (無限の境界は 0 とみなす。|d| <= e は tiny よりずっと小さい)
++            let f = |x: f64| if x.is_finite() { ((d - e) * x).min((d + e) * x) } else { 0.0 };
++            f(lo).min(f(hi))
++        };
++        if !t.is_finite() {
++            return f64::NEG_INFINITY;
++        }
++        lb += t;
++        mag += t.abs();
++        terms += 1;
++    }
++    lb - (terms as f64 + 1.0) * eps * mag
++}
++
+ /// 標準形の行の双対 `y` (どの `y` でもよい) からラグランジュ緩和の下界 `L(y) = b·y + Σ_j min_{l_j <= x_j <= u_j} (c - A^T y)_j x_j`
+ /// (標準形の目的の単位、浮動小数の誤差の余裕を引いた値) と構造列の被約費用を返す。無限の境界の向きに被約費用がある列があれば `L = -inf`。
+ fn lagrange_std(std: &StdForm, n: usize, y: &[f64]) -> Option<(f64, Vec<f64>)> {
+@@ -3393,53 +3443,7 @@ impl TwoStageLp {
+     /// `min_{d ∈ [d_j - e_j, d_j + e_j]} d x_j` を採る。和の誤差は項の絶対値の和 × (項の数 + 1) ε で抑えて引く。
+     /// 無限の境界の向きの被約費用は [`Self::std_lower_bound`] と同じ (`1e-9 (1 + max |y|)` 以下なら 0) で、越えれば -inf
+     fn std_lower_bound_safe(&self, y: &[f64]) -> f64 {
+-        let std = &self.std;
+-        if y.len() != std.n_rows || y.iter().any(|v| !v.is_finite()) {
+-            return f64::NEG_INFINITY;
+-        }
+-        let eps = f64::EPSILON;
+-        let ymax = y.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+-        let tiny = 1e-9 * (1.0 + ymax);
+-        let mut lb = 0.0f64;
+-        let mut mag = 0.0f64;
+-        let mut terms = 0usize;
+-        for (b, yi) in std.b.iter().zip(y) {
+-            let t = b * yi;
+-            lb += t;
+-            mag += t.abs();
+-            terms += 1;
+-        }
+-        for j in 0..std.n_total {
+-            let mut d = std.c[j];
+-            let mut dm = std.c[j].abs();
+-            let mut k = 0usize;
+-            for &(i, a) in std.cols.col(j) {
+-                let t = a * y[i];
+-                d -= t;
+-                dm += t.abs();
+-                k += 1;
+-            }
+-            let e = (k as f64 + 2.0) * eps * dm;
+-            let (lo, hi) = (std.lb[j], std.ub[j]);
+-            // d を [d - e, d + e] のどこに取っても下界になる値: 下の境界に掛かる (d - e > 0) か、上の境界に掛かる (d + e < 0) か、
+-            // 両方の向きがありうるなら両方の境界で小さい方
+-            let t = if d - e > 0.0 {
+-                if lo.is_finite() { (d - e) * lo.max(0.0) + (d + e) * lo.min(0.0) } else if d > tiny { return f64::NEG_INFINITY; } else { 0.0 }
+-            } else if d + e < 0.0 {
+-                if hi.is_finite() { (d + e) * hi.max(0.0) + (d - e) * hi.min(0.0) } else if -d > tiny { return f64::NEG_INFINITY; } else { 0.0 }
+-            } else {
+-                // |d| <= e: 両端の値の小さい方 (無限の境界は 0 とみなす。|d| <= e は tiny よりずっと小さい)
+-                let f = |x: f64| if x.is_finite() { ((d - e) * x).min((d + e) * x) } else { 0.0 };
+-                f(lo).min(f(hi))
+-            };
+-            if !t.is_finite() {
+-                return f64::NEG_INFINITY;
+-            }
+-            lb += t;
+-            mag += t.abs();
+-            terms += 1;
+-        }
+-        lb - (terms as f64 + 1.0) * eps * mag
++        lower_bound_safe_at(&self.std, y)
+     }
+ 
+     /// 行の右辺に乗る丸めで、双対値 `y` の下界が動きうる幅 `4ε Σ |y_i b_i|` (`crate::mip::solver` の `lp_bound_rounded` と同じ見積り)
+@@ -5065,6 +5069,8 @@ impl TwoStageLp {
+         let it0 = sid::ext_iterations();
+         sid::xprof("between");
+         sid::set_ext_control(Some(ctrl));
++        // 定数の丸めの分だけ打ち切り値を高く (届きにくく) する
++        sid::rootbd_enter(const_obj - (n as f64 + 1.0) * f64::EPSILON * (0..n).map(|j| (self.cost[j] * self.shift[j]).abs()).sum::<f64>());
+         // `ENOMOTO_MIP_LP_RESUME` (試作、既定では使わない): 時間・反復の上限で止まった求解の基底・DSE 重み・非基底列の
+         // 置き場所を残し、次の求解をそこから始める (続きを解く)。従来は打ち切られた求解の進みを捨て、次の求解は前の最適
+         // 基底から単位重みでやり直していた (根のカットのループの「LP を続ける」がやり直しになっていた、
+diff --git a/src/simplex/slope_intercept_dual.rs b/src/simplex/slope_intercept_dual.rs
+index f99ec9f720..3130e4edc7 100644
+--- a/src/simplex/slope_intercept_dual.rs
++++ b/src/simplex/slope_intercept_dual.rs
+@@ -2409,6 +2409,36 @@ pub(crate) fn request_stop_duals(on: bool) {
+     WANT_STOP_DUALS.with(|w| w.set(on));
+ }
+ 
++/// 試作 `ENOMOTO_MIP_ROOTLP_BDSTOP` (既定は切。analysis/rootbd_20261228): 根の LP の途中で、双対からの下界が打ち切り値に届いたら止める (`1`)。
++/// `log` は届いた時刻を出すだけで止めない。届くまでの道筋はどちらも変わらない。(打ち切り値 (LP の座標、LP の定数を含む), 始めの時刻, 番号)
++static ROOTBD: std::sync::Mutex<Option<(f64, std::time::Instant, u64)>> = std::sync::Mutex::new(None);
++static ROOTBD_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
++thread_local! {
++    /// [`ROOTBD`]: このスレッドの次の求解の (打ち切り値 (標準形の座標), 始めの時刻, 番号)
++    static ROOTBD_HERE: std::cell::Cell<Option<(f64, std::time::Instant, u64)>> = const { std::cell::Cell::new(None) };
++}
++
++/// [`ROOTBD`] を置く・外す。番号を返す
++pub(crate) fn rootbd_set(cut: Option<f64>) -> u64 {
++    static ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++    let id = ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++    *ROOTBD.lock().unwrap_or_else(|e| e.into_inner()) = cut.map(|c| (c, std::time::Instant::now(), id));
++    ROOTBD_ON.store(cut.is_some(), std::sync::atomic::Ordering::Release);
++    id
++}
++
++/// [`ROOTBD`]: 届いたら止めるか (`log` なら止めない)
++fn rootbd_stops() -> bool {
++    ROOTBD_HERE.with(|c| c.get()).is_some() && env_str!("ENOMOTO_MIP_ROOTLP_BDSTOP").is_some_and(|v| v != "log")
++}
++
++/// 求解の前に、このスレッドの打ち切り値を標準形の座標に直して置く
++pub(crate) fn rootbd_enter(const_obj: f64) {
++    let v = if ROOTBD_ON.load(std::sync::atomic::Ordering::Acquire) { *ROOTBD.lock().unwrap_or_else(|e| e.into_inner()) } else { None };
++    ROOTBD_HERE.with(|c| c.set(v.map(|(a, t, i)| (a - const_obj, t, i))));
++}
++
+ /// 外部の打ち切りで止まったときの状態を取り出す ([`request_stop_state`])。
+ pub(crate) fn take_stop_state() -> Option<(Vec<usize>, Vec<f64>, Vec<i8>)> {
+     LAST_STOP_STATE.with(|l| l.borrow_mut().take())
+@@ -6508,6 +6538,10 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
+     let lc_lag = dcl::lag_on();
+     let mut lc_lag_hit = false;
+     let lc_skip = dcl::skip_on().then(dcl::CutSkip::new);
++    let mut rbd = ROOTBD_HERE.with(|c| c.get());
++    // 下界を 1 回見る手間のうち、手間の時計に載らない列の走査の分
++    let rbd_scan = if rbd.is_some() { (0..std.n_total).map(|j| std.cols.col(j).len() as u64 + 1).sum::<u64>() } else { 0 };
++    let (mut rbd_mark, mut rbd_cost) = (if rbd.is_some() { crate::ticks::snap().lp_work() } else { 0 }, rbd_scan);
+     for iter_idx in 0..max_iters {
+         // 手間の単位 ([`crate::ticks`]): 1 反復 = 行の数 + 前の反復の BTRAN の非零 + 価格付けで触った数
+         drop_watch.iter();
+@@ -6645,6 +6679,40 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
+                 lc.add(dcl::LAG, 1);
+             }
+         }
++        // 診断 [`ROOTBD`]: 前に見てからの手間が、見る手間の 50 倍たまるごとに下界を見る (手間の時計・LU の時計は元に戻す)
++        if let Some((cut, t0, id)) = rbd {
++            let w = crate::ticks::snap().lp_work();
++            if w.saturating_sub(rbd_mark) >= 50 * rbd_cost {
++                let (tk, st) = (crate::ticks::snap(), lu.synth_tick());
++                // 今の基底解の目的値は下界以上 (弱双対): 届いていなければ BTRAN を省く
++                if x_b_slope.iter().any(|&s| s != 0.0) || cur_obj().is_none_or(|z| z >= cut) {
++                    let b = lower_bound_from_basis(std, &basis, &lu);
++                    rbd_cost = (crate::ticks::snap().lp_work() - w + rbd_scan).max(1);
++                    // 届いたら、丸めの分を引いた値 (右辺の丸めの幅も) でもう一度見る
++                    let hit = b >= cut && BOUND_DUALS.with(|y| {
++                        let y = y.borrow();
++                        let rhs: f64 = std.b.iter().zip(y.iter()).map(|(b, y)| (b * y).abs()).sum();
++                        crate::simplex::mip_lp::lower_bound_safe_at(std, &y) - 4.0 * f64::EPSILON * rhs >= cut
++                    });
++                    if hit {
++                        if crate::diag_on() {
++                            eprintln!("ROOTBD hit id={id} t={:.4} iter={iter_idx} phase={phase:?} bound={b:.10e} cut={cut:.10e}", t0.elapsed().as_secs_f64());
++                        }
++                        if rootbd_stops() {
++                            // 時間切れと同じ止め方にする: 双対は `BOUND_DUALS` に残っていて、呼ぶ側が `ROOTLP_SAFEBD` と同じ安全側の下界を作る
++                            EXT_STOP.with(|x| x.set(ExtStop::TimeLimit));
++                            return None;
++                        }
++                        rbd = None;
++                    }
++                } else {
++                    rbd_cost = n_orig as u64 / 8 + 1;
++                }
++                crate::ticks::restore(&tk);
++                lu.restore_synth_tick(st);
++                rbd_mark = w;
++            }
++        }
+         if ext_check(iter_idx, phase == Phase::B, ext_bound) {
+             xprof("main_ext");
+             if profile_phases {
+diff --git a/src/ticks.rs b/src/ticks.rs
+index 6ccdc1631e..c3d6f7173f 100644
+--- a/src/ticks.rs
++++ b/src/ticks.rs
+@@ -1024,6 +1024,13 @@ pub fn snap() -> Snap {
+     Snap(raw(), lcg_raw(), lcg_raw_all(), DIAG.with(|c| c.get()))
+ }
+ 
++impl Snap {
++    /// LP の反復と LU の手間 (生の数)
++    pub fn lp_work(&self) -> u64 {
++        self.0[LP] + self.0[LU]
++    }
++}
++
+ pub fn restore(s: &Snap) {
+     RAW.with(|r| (0..NK).for_each(|k| r[k].set(s.0[k])));
+     LX.with(|x| (0..LX_N).for_each(|k| x[k].set(s.1[k])));
