@@ -25,7 +25,7 @@ pub(crate) const TREE: &str = "tree";
 
 /// 既定オフ。`ENOMOTO_MIP_LBBOARD=1` で口を作る (`0`・`off` は作らない)。
 pub(crate) fn lbboard_on() -> bool {
-    env_str!("ENOMOTO_MIP_LBBOARD").is_some_and(|v| v != "0" && v != "off")
+    super::core2::on() || env_str!("ENOMOTO_MIP_LBBOARD").is_some_and(|v| v != "0" && v != "off")
 }
 
 /// 出どころごとの記録: (名前, 値, 最後に上がった時刻 [秒], 上がった回数)。

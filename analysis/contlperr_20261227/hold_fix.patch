@@ -1,0 +1,133 @@
+diff --git a/src/mip/fj.rs b/src/mip/fj.rs
+index 5d390fe374..6f3e3a670e 100644
+--- a/src/mip/fj.rs
++++ b/src/mip/fj.rs
+@@ -838,12 +838,28 @@ pub(crate) fn hold_point() {
+     }
+ }
+ 
++/// 探索の始めに控える、このスレッドがそれまでに休んだ秒 ([`hold_now`]・[`held_since`] に渡す)。休んだ秒の合計はスレッドの始めからの累計なので、
++/// 控えずに区切りごとの終わりと比べると、一度休んだスレッドの区切りがどれも「それまでの休みの合計」だけ延びる (analysis/contlperr_20261227 の
++/// 8 節)。`ENOMOTO_MIP_HOLD_CUM=1` で前の形 (控えない)
++pub(crate) fn held_base() -> std::time::Duration {
++    if hold_cum() { std::time::Duration::ZERO } else { HELD.with(|h| h.get()) }
++}
++
++/// `base` ([`held_base`]) を控えてから休んだ秒。前の形 (`ENOMOTO_MIP_HOLD_CUM=1`) では 0
++pub(crate) fn held_since(base: std::time::Duration) -> std::time::Duration {
++    if hold_cum() { std::time::Duration::ZERO } else { HELD.with(|h| h.get()).saturating_sub(base) }
++}
++
++fn hold_cum() -> bool {
++    env_str!("ENOMOTO_MIP_HOLD_CUM").is_some_and(|v| v == "1")
++}
++
+ /// 終わりの時刻と比べる今の時刻。[`FJ_HOLD`] が立っていて FJ のスレッドなら (または解探しのスレッドで番号が空きの数以上なら) 下りるまで待ち、
+-/// 待った秒を今の時刻から引く (待った分だけ時間の枠を後ろにずらす)。印がなければ `Instant::now()` と同じ
+-pub(crate) fn hold_now() -> Instant {
++/// 探索の始め (`base`、[`held_base`]) から待った秒を今の時刻から引く (待った分だけ時間の枠を後ろにずらす)。印がなければ `Instant::now()` と同じ
++pub(crate) fn hold_now(base: std::time::Duration) -> Instant {
+     if FJ_THREAD.with(|f| f.get()) || SEARCH_ID.with(|f| f.get()).is_some() {
+         hold_point();
+-        let h = HELD.with(|h| h.get());
++        let h = HELD.with(|h| h.get()).saturating_sub(base);
+         let now = Instant::now();
+         return now.checked_sub(h).unwrap_or(now);
+     }
+@@ -868,12 +884,13 @@ pub(super) fn fj2_search_shared(p: &super::problem::MipProblem, lo: &[f64], up:
+     if n == 0 {
+         return None;
+     }
++    let held0 = held_base();
+     let t_end = Instant::now() + crate::cancel::secs(time_cap);
+     // 試作 `ENOMOTO_MIP_TICKS` の `j` ([`crate::ticks::vclock`]): 終わりを手間で数える
+     let tk_end = crate::ticks::vclock().then(|| crate::ticks::total() + time_cap.max(0.0) * 1e9);
+     // `ENOMOTO_MIP_DET1T` の `J` ([`crate::ticks::with_fj_clock`]): 終わりを FJ の仕事の ns ([`Fj::ns`]) で数える
+     let fj_end = crate::ticks::fj_clock().map(|t| t + time_cap.max(0.0) * 1e9);
+-    let past_end = || if let (Some(e), Some(t)) = (fj_end, crate::ticks::fj_clock()) { t >= e } else { match tk_end { Some(e) => crate::ticks::total() >= e, None => hold_now() >= t_end } };
++    let past_end = || if let (Some(e), Some(t)) = (fj_end, crate::ticks::fj_clock()) { t >= e } else { match tk_end { Some(e) => crate::ticks::total() >= e, None => hold_now(held0) >= t_end } };
+     let halt = || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) || super::zeroside::stopped() || past_end();
+     let (mut s, mat, nnz, obj_ci) = fj_build(p, lo, up, start, seed, true, share, &halt)?;
+     let mat = &*mat;
+diff --git a/src/mip/heuristics.rs b/src/mip/heuristics.rs
+index 3bfb480e40..50f67aec5d 100644
+--- a/src/mip/heuristics.rs
++++ b/src/mip/heuristics.rs
+@@ -5300,6 +5300,9 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
+         };
+         let use_lm = arm == 2;
+         let t = now();
++        // 腕の取り分と次の区切りの長さは、休んだ秒を除いて数える ([`super::fj::held_since`]。手間の時計は休んでいる間は進まない)
++        let held0 = super::fj::held_base();
++        let used = |t: f64| (now() - t - if crate::ticks::vclock() { 0.0 } else { super::fj::held_since(held0).as_secs_f64() }).max(0.0);
+         if use_lm {
+             if let (Some((bx, d)), Some(l)) = (main_inc.as_ref(), lm.as_mut()) {
+                 let x = {
+@@ -5354,7 +5357,7 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
+                 None => None,
+             };
+             let _ = s_blk;
+-            t_blk += now() - t;
++            t_blk += used(t);
+             n_blk += 1;
+             r
+         } else if use_lm {
+@@ -5364,7 +5367,7 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
+             // 秒のまま渡す (手間の時計 ([`crate::ticks::vclock`]) なら秒をそのまま手間にする。`Instant` の締め切りから手間を逆算すると、
+             // 壁時計の数 ns のずれで止まる点が変わり、PRECHAIN L の 1 スレッドの窓で timtab1 1T がずれた。壁時計なら前と同じ)
+             l.run_secs(sl.min((t_end - t).max(0.0)), Some(stop), &|_| {});
+-            t_lm += now() - t;
++            t_lm += used(t);
+             n_lm += 1;
+             if l.best_obj() < before { l.res.best.clone() } else { None }
+         } else {
+@@ -5390,8 +5393,8 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
+             gstat[2] += last_boxed as u64;
+             let r = super::fj::fj2_search(p, &glo, &gup, left, seed.wrapping_add(k.wrapping_mul(0x9E37_79B9_7F4A_7C15)), Some(stop));
+             k += 1;
+-            t_fj += now() - t;
+-            last_fj = Some(now() - t);
++            t_fj += used(t);
++            last_fj = Some(used(t));
+             n_fj += 1;
+             r
+         };
+diff --git a/src/mip/localmip.rs b/src/mip/localmip.rs
+index c6f7ffd5aa..ff3c2d4597 100644
+--- a/src/mip/localmip.rs
++++ b/src/mip/localmip.rs
+@@ -813,7 +813,8 @@ impl<'a> LocalMip<'a> {
+     fn run_to_net(&mut self, t_end: Instant, tk_end: Option<f64>, net: Option<Instant>, stop: Option<&std::sync::atomic::AtomicBool>, on_sol: &dyn Fn(&[f64])) {
+         let _tk = crate::mip::tkscan::span("localmip");
+         let lp_full = self.lp_full;
+-        let past_end = || match tk_end { Some(e) => crate::ticks::total() >= e || net.is_some_and(|t| super::fj::hold_now() >= t), None => super::fj::hold_now() >= t_end };
++        let held0 = super::fj::held_base();
++        let past_end = || match tk_end { Some(e) => crate::ticks::total() >= e || net.is_some_and(|t| super::fj::hold_now(held0) >= t), None => super::fj::hold_now(held0) >= t_end };
+         if self.done {
+             return;
+         }
+@@ -1029,7 +1030,8 @@ impl<'a> LocalMip<'a> {
+                             let left = (e - crate::ticks::total()).max(0.0);
+                             (Instant::now() + std::time::Duration::from_secs_f64((10.0 * left * 1e-9).clamp(1.0, 1e6)), Some(crate::ticks::budget_guard(left)))
+                         }
+-                        None => (t_end, None),
++                        // 探索の終わりと同じく、休んだ分だけ後ろにずらす
++                        None => (t_end + super::fj::held_since(held0), None),
+                     };
+                     if c.polish(p, &s.lo, &s.up, &mut s.x, z, best_obj, lp_end) {
+                         // `LSBOOST` の `r`: 点を手の外で変えたので、ここをチェックポイントにする (違反は最良と同じ 0)
+diff --git a/src/mip/prechain.rs b/src/mip/prechain.rs
+index 55ecbc8aa0..75c82c3ca1 100644
+--- a/src/mip/prechain.rs
++++ b/src/mip/prechain.rs
+@@ -887,7 +887,9 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
+             let t = Instant::now();
+             // `C`: 腕の秒は手間の秒 (手間 × 1e-9) で数える (配分・Thompson 抽出・Local-MIP の 1 切れが実行ごとに同じになる)
+             let (det, tk0) = (cur_view.is_some(), crate::ticks::total());
+-            let el = || if det { (crate::ticks::total() - tk0) * 1e-9 } else { t.elapsed().as_secs_f64() };
++            // 腕の取り分と次の区切りの長さは、休んだ秒を除いて数える ([`super::fj::held_since`])
++            let held0 = super::fj::held_base();
++            let el = || if det { (crate::ticks::total() - tk0) * 1e-9 } else { t.elapsed().saturating_sub(super::fj::held_since(held0)).as_secs_f64() };
+             let best_before = my_best;
+             let got: Option<Vec<f64>> = if arm == 5 {
+                 // 磨きの巡 (主のスレッドの `p` の [`super::solver::Solver::fjlcg_polish_rounds`] と同じ形): 最良の解に phase を置いた
