@@ -13,8 +13,8 @@ def quiet(**kw):
     return h
 
 
-def read(path):
-    """固定した列は右辺に移し、空の行を除いて返す (列の型は 0 = 連続、1 = 整数)"""
+def read(path, ints=None):
+    """固定した列は右辺に移し、空の行を除いて返す (列の型は 0 = 連続、1 = 整数)。ints = 整数の列の名前の集合 (整数の印のない LP のとき)"""
     h = quiet()
     if h.readModel(str(path)) == highspy.HighsStatus.kError: raise RuntimeError(f"読めない: {path}")
     lp = h.getLp(); n, m = lp.num_col_, lp.num_row_; a = lp.a_matrix_
@@ -22,11 +22,17 @@ def read(path):
         else sp.csr_matrix((np.array(a.value_), np.array(a.index_), np.array(a.start_)), shape=(m, n)).tocsc()
     lo, up, c = (np.array(v, float) for v in (lp.col_lower_, lp.col_upper_, lp.col_cost_)); rl, ru = np.array(lp.row_lower_, float), np.array(lp.row_upper_, float)
     it = np.array([t != highspy.HighsVarType.kContinuous for t in lp.integrality_]) if len(lp.integrality_) else np.zeros(n, bool)
+    if ints is not None: it = np.array([v in ints for v in lp.col_names_])
     s = 1.0
     if lp.sense_ == highspy.ObjSense.kMaximize: c, s = -c, -1.0
     fx = up - lo <= 1e-12; act = A[:, fx] @ lo[fx]; off = s * lp.offset_ + c[fx] @ lo[fx]
     A = A[:, ~fx]; A.eliminate_zeros(); k = np.diff(A.tocsr().indptr) > 0
     return dict(A=A[k].tocsc(), lo=lo[~fx], up=up[~fx], c=c[~fx], rl=(rl - act)[k], ru=(ru - act)[k], int=it[~fx], off=off, sense=s)
+
+
+def int_names(path):
+    h = quiet(); h.readModel(str(path)); lp = h.getLp()
+    return {v for v, t in zip(lp.col_names_, lp.integrality_) if t != highspy.HighsVarType.kContinuous}
 
 
 def split(P):

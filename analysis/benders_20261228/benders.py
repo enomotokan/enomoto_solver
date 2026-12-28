@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""根の LP をベンダーズの式で解く。python3 benders.py <前処理の後の MPS> <std|norm> <in-out を使うなら io、使わないなら no> [上限の秒] → 1 行の JSON
+"""根の LP をベンダーズの式で解く。python3 benders.py <前処理の後の MPS> <std|norm> <in-out を使うなら io、使わないなら no> [上限の秒] [整数の列の名前を取る MPS (カットの LP のとき)] [親の MIP の書き出し先] → 1 行の JSON
 - 親: 整数の列 (緩和) + 部品ごとの θ。整数だけの行はそのまま置く。θ の下限は、整数を箱の中で自由にした部品の LP の値。
 - std: 部品の LP をそのまま解き、最適なら最適性の式、実行不能なら双対の光線の実行可能性の式。
 - norm: 正規化した LP (Fischetti–Salvagnin–Zanette の形)。整数の付く行と θ の行を同じ量 η だけ緩め、η を最小にする。両方の式が 1 つの LP から出る。
@@ -144,9 +144,10 @@ def dive(P, M, h, io, depth=10, seed=1):
 
 
 if __name__ == "__main__":
-    f, mode, io = sys.argv[1], sys.argv[2], sys.argv[3] == "io"; tl = float(sys.argv[4]) if len(sys.argv) > 4 else 300.0; P = b.read(f)
+    f, mode, io = sys.argv[1], sys.argv[2], sys.argv[3] == "io"; tl = float(sys.argv[4]) if len(sys.argv) > 4 else 300.0; P = b.read(f, b.int_names(sys.argv[5]) if len(sys.argv) > 5 and sys.argv[5] != "-" else None)
     hs, ts = full(P, solver="simplex"); _, ti = full(P, solver="ipm"); z = hs.getInfo().objective_function_value + P["off"]; w = time.perf_counter(); M = Master(P, mode)
     r, tr, e = M.loop(z, io, tl); R = dict(problem=Path(f).name.split(".mps")[0], mode=mode, io=io, lp=z, t_simplex=ts, t_ipm=ti, comps=M.K, end=e, rounds=r, master_value=M.obj, t_master=M.t, t_sub=sum(q.t for q in M.subs),
         t_theta_low=M.t_low, wall=time.perf_counter() - w, cuts=M.ncut, rows_end=len(M.age), it_master=M.it, it_sub=sum(q.it for q in M.subs), bad=sum(q.bad for q in M.subs), trace=tr[:: max(1, len(tr) // 40)] + tr[-1:])
+    if len(sys.argv) > 6: M.h.changeColsIntegrality(M.nx, np.arange(M.nx, dtype=np.int32), np.full(M.nx, 1, np.uint8)); M.h.changeObjectiveOffset(M.off); M.h.writeModel(sys.argv[6])
     if e == "reached": R["dive"] = dive(P, M, hs, io)
     print(json.dumps(R))

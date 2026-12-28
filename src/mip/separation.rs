@@ -4152,7 +4152,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut pipe_r_round = false;
         // 試作 `ENOMOTO_MIP_LPCUT` ([`super::lpcut`]): 主の根のループだけ
         let lpcut_on = super::lpcut::on() && job.is_none() && !self.params.submip && self.snap.is_none();
-        let (lpcut_same, lpcut_q) = (lpcut_on && (super::lpcut::has('s') || super::lpcut::has('h')), super::lpcut::has('q'));
+        let (lpcut_same, lpcut_q) = (lpcut_on && (super::lpcut::has('s') || super::lpcut::has('h')), super::lpcut::has('q') || super::lpcut::has('p'));
         let mut lpcut_tk = 0.0f64;
         let mut lpcut_new: Vec<bool> = Vec::new();
         let mut max_cuts_last = usize::MAX;
@@ -5670,7 +5670,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             };
             let chosen = match dcc_res.take() {
-                None => sel(self, cands, max_cuts),
+                None => {
+                    // 診断 (`ENOMOTO_MIP_LPCUT` の `d`): この式がなければ選ばれていた普通のカットのうち、選ばれなかった本数を数える
+                    let without = (lpcut_same && super::lpcut::has('d') && cands.iter().any(|c| c.sub == super::lpcut::SUB && c.src == sepprof::SRC_POOL)).then(|| {
+                        let normal: Vec<Candidate> = cands.iter().filter(|c| c.sub != super::lpcut::SUB || c.src != sepprof::SRC_POOL).cloned().collect();
+                        let best = self.sep.cutsel_best;
+                        let ch = sel(self, normal, max_cuts);
+                        self.sep.cutsel_best = best;
+                        ch
+                    });
+                    let ch = sel(self, cands, max_cuts);
+                    if let Some(w) = without {
+                        let lost = w.iter().filter(|c| !ch.iter().any(|d| d.rhs == c.rhs && d.coefs == c.coefs)).count();
+                        eprintln!("LPCUT {{\"displaced\": {lost}, \"normal\": {}, \"chosen_all\": {}}}", w.len(), ch.len());
+                    }
+                    ch
+                }
                 Some(res) => {
                     // `ENOMOTO_T_MIP_ROOT_CUT_HIGHS_MAX_CUTS` を m 倍にしたときの本数の上限 (このラウンドで使っていなければ同じ)
                     let hn = self.rch_part('N') && adapt_max_cuts == 0;
@@ -5727,6 +5742,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         fe_cur_tk,
                         if off { "face separation off for this loop" } else { "keep" }
                     );
+                }
+            }
+            if !lpcut_extra.is_empty() && super::lpcut::has('p') {
+                // `p`: 普通のカットは 1 本も減らさず、残りの本数の中で、選んだものとの平行度の判定だけを通す (上限は既定の選び方と同じ)
+                let maxpar = tunable!("ENOMOTO_T_CUTSEL_MAXPAR", 0.3, f64);
+                lpcut_extra.sort_by(|a, b| b.efficacy.total_cmp(&a.efficacy));
+                for c in std::mem::take(&mut lpcut_extra) {
+                    if chosen.len() >= max_cuts {
+                        break;
+                    }
+                    if !chosen.iter().any(|d| c.coefs.parallelism(&d.coefs) > maxpar) {
+                        chosen.push(c);
+                    }
                 }
             }
             if !lpcut_extra.is_empty() {
