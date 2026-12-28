@@ -1,60 +1,34 @@
-ENOMOTO_MIP_PREGD の既定を pg から pge にする差分 (pg で前の形)。当てていない: 既定にするには利用者の承認が要る。元にした先端: 3c611fa1c5b0e6b9cb260920ea6fb61d8f30a1d0
+ENOMOTO_MIP_PREGD の既定を pg から pge にする差分 (pg で前の形)。当てていない: 既定にするには利用者の承認が要る。確かめた先端: c97eb7d989
 当て方: リポジトリの根で git apply analysis/pregdtime_20261227/default_on.patch
 
-diff --git a/analysis/protoscreen_20261124/check_default.py b/analysis/protoscreen_20261124/check_default.py
-index a38d0606d3..f0accc3849 100644
---- a/analysis/protoscreen_20261124/check_default.py
-+++ b/analysis/protoscreen_20261124/check_default.py
-@@ -229,6 +229,8 @@ exp-1-500-5-5 の 0 は前の基準 (1) と違うが、これは束の前から
- 2026-12-28 (利用者の承認・HEAD5 の依頼、analysis/finaldrop_20261226): `ENOMOTO_MIP_FINALDROP` を既定にした (前処理の終わりに固定列を取り除いてから解く)。qnet1 (4 → 12)・
- mik-250-20-75-4 (5849 → 5081) のノード数が変わった (目的値は同じ。3 回解いて同じ) ので、`ref_default.json` を書き直した。ほかの 4 問は一致。
- `ENOMOTO_MIP_FINALDROP=0` を引数で渡すと前の基準と全部一致する。
-+2026-12-28 (analysis/pregdtime_20261227): `ENOMOTO_MIP_PREGD` の既定を `pg` から `pge` にした。qnet1 (12 → 8) のノード数が変わった (目的値は同じ。3 回解いて同じ) ので、
-+`ref_default.json` を書き直した。`ENOMOTO_MIP_PREGD=pg` を引数で渡すと前の基準と全部一致する。
- """
- import json, os, subprocess, sys
- from pathlib import Path
-diff --git a/analysis/protoscreen_20261124/ref_default.json b/analysis/protoscreen_20261124/ref_default.json
-index 9fdbe462e2..663a067199 100644
---- a/analysis/protoscreen_20261124/ref_default.json
-+++ b/analysis/protoscreen_20261124/ref_default.json
-@@ -18,7 +18,7 @@
-   },
-   "qnet1": {
-    "status": "optimal",
--   "nodes": 12,
-+   "nodes": 8,
-    "objective": 16029.692681
-   },
-   "mik-250-20-75-4": {
 diff --git a/docs/improvement_history.md b/docs/improvement_history.md
-index ed474e6747..4be5343904 100644
+index 844d6f74c4..e7d2823a2a 100644
 --- a/docs/improvement_history.md
 +++ b/docs/improvement_history.md
-@@ -15924,3 +15924,18 @@ analysis/wrongans_20261224/README.md (直し 3・4、8be29760b)、analysis/inter
-   tutaki の 2 組は、良い解を出す LP face が 55〜60 秒に当たるための競り合いとみているが、60 秒を繰り返して割合を出したわけではない。
- - 確かめ: check_default は 6 問とも一致 (基準は変えない)。neos-1367061 の q1 (1T・60 秒) は既定で上限に 2 回着いて 50.9 秒で最適、`=0`・`off` では 0 回で時間切れに戻る。
-   fuzz 一式 1T・4T と、上限を縮めて小さい問題でも働くようにした 1T の一式で新しい誤答 0 (fuzz_smallcoef の不一致は 3 通りとも調べ済みの同じ 7 つの種)。cargo test 1T・4T。
+@@ -15947,3 +15947,18 @@ analysis/wrongans_20261224/README.md (直し 3・4、8be29760b)、analysis/inter
+ - 出方: uccase12 の 4 スレッド・相対ギャップ 0 で、約 190 秒で panic (`hide_eliminated` の範囲外の添字。2 回とも同じ所)。答えの誤りではなく異常終了。HiGHS との 240 問の測り直し (analysis/rel240g_20261228) で見つかった。
+ - 原因: 列を詰めるとき ([`Orbitope::renumber`])、入れ替えに関わらない列の「併合の相手」と代入の式が、消えた列を指したまま `usize::MAX` になり、次の再スタートがそれを引いた。0.3.8 までの版には、この詰め方がないので起きない。
+ - 直し: 消えた相手を落とし、消えた列を含む式は捨てて消える前の境界を使う。どちらも入れ替えが動かす列には起きないので、固定の結論は変わらない。
 +
 +## 2026-12-28: 前処理の終わりに見つけてある同値の組を捨てずに代入する (`ENOMOTO_MIP_PREGD` の既定 `pg` → `pge`、`=pg` で前の動き)
 +
 +記録: analysis/pregdtime_20261227/README.md。
 +- 前処理のかけ直しをやめて戻るとき、最後のプロービングが見つけた同値な 0-1 列の組を、代入せずに捨てていた。これを代入し、そのかけ直しの中ではもうプロービングしない。
 +  かけ直しをやめる判定は前のままで、新しい閾値はない。代入の前に分かった衝突の組・片側の含意は、後処理が触れない列の分だけを引き継ぐ。
-+- **得:** neos-4722843-widden にほぼ限られる。1T で 0.77 (この既定の直前の先端、×1・q1・q2・q4、種 1)、少し前の版の新しい並び q4〜q7 (種 1・2) で 0.88 [0.82, 0.95]。
++- **得:** neos-4722843-widden にほぼ限られる。1T で 0.77 (先端 3c611fa1c5、×1・q1・q2・q4、種 1)、少し前の版の新しい並び q4〜q7 (種 1・2) で 0.88 [0.82, 0.95]。
 +  4T は ×1 0.96・q1 0.87 と小さい。
-+- **P58 は中立** (FINALDROP・INTPROBE を既定にする前の版): 1T・60 秒・×1/q1/q2 の 174 本で 0.992 [0.977, 1.002]、解けた数 135 / 135。
-+  4T・300 秒・×1/q1 の 116 本で 1.003 [0.988, 1.022]、103 / 103。根の前処理では変わらず、サブ MIP の中で働いて道筋が変わる。
-+- **損とみるか揺れか決めきれないもの:** neos-1456979 の 4T は、種 1〜4・2 並びで 1.22 [0.82, 1.83]。q1 の種 2 は 80 秒で解けていたのが 300 秒で時間切れになった。
-+- 消えた損: piperout-08 の元の並びは FINALDROP・INTPROBE の前の版で 1T 1.4〜1.6 倍だったが、この既定の直前の先端では 0.99。
-+  30n20b8 の 4T は種 1〜4 で 1.76 倍に見えたが、この先端の種 1〜10 では 1.10 [0.92, 1.31] で、働かない組も同じだけばらつく。
-+- 確かめ: 同値の輪を必ず含む fuzz (`scripts/mip_fuzz_equivprobe.py`) 1T 6000 問・4T 1400 問 (うち 2000・400 問がこの先端)、一式 1T・4T で誤答 0。
-+  check_default は qnet1 のノード数だけ変わり (12 → 8、目的値は同じ、3 回とも同じ値)、基準を取り直した。cargo test。
++- **P58 は中立**: 1T・60 秒・×1/q1/q2 の 174 本で 0.995 [0.985, 1.003]、解けた数 140 / 140。4T・300 秒の 174 本で 1.005 [0.995, 1.016]、156 / 156
++  (1T と 4T の q2 は 3c611fa1c5、×1・q1 は少し前の版)。根の前処理ではほとんど変わらず、サブ MIP の中で働いて道筋が変わる。
++- **損:** h80x6320d の 4T は 1.07 [1.01, 1.14] (×1・q1・q2 × 種 1〜6、約 22 秒の問題)。種 1 で遅く見えたので測り直した問題で、小さな損が残った。
++- 揺れと読んだもの: neos-1456979 の 4T 0.90 [0.72, 1.13] (同じ 18 組、全部解けた。前の版の種 1〜4 では 1.22 [0.82, 1.83])、drayage-25-23 の 1T 1.04 [0.65, 1.67]、
++  30n20b8 の 4T 1.10 [0.92, 1.31]。piperout-08 の元の並びの 1T は前の版で 1.4〜1.6 倍だったが、3c611fa1c5 では 0.99。
++- 確かめ (差分を当てた先端): 同値の輪を必ず含む fuzz (`scripts/mip_fuzz_equivprobe.py`) 1T 2000 問・4T 400 問、一式 1T・4T で誤答 0。check_default は 6 問とも一致 (基準は変えない)。
++  cargo test 1T・4T。
 diff --git a/src/mip/mod.rs b/src/mip/mod.rs
-index c753422c78..1d7477b20d 100644
+index aa066f4638..20afeac046 100644
 --- a/src/mip/mod.rs
 +++ b/src/mip/mod.rs
-@@ -7404,7 +7404,7 @@ thread_local! {
+@@ -7422,7 +7422,7 @@ thread_local! {
      static PROBE_EQUIV: std::cell::RefCell<Vec<(usize, usize, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
      /// 同値な列による前処理のかけ直しの深さ。
      static PROBE_EQUIV_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -63,7 +37,7 @@ index c753422c78..1d7477b20d 100644
      static EQUIV_NOPROBE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
      /// [`tighten_coefficients`] が許容誤差の範囲で冗長として縮めなかった係数の数 (ログ用)
      static COEF_TIGHTEN_SKIPPED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-@@ -12145,7 +12145,7 @@ fn substitute_probe_equiv(prob: &MipProblem, mut postsolve: Vec<crate::presolve:
+@@ -12196,7 +12196,7 @@ fn substitute_probe_equiv(prob: &MipProblem, mut postsolve: Vec<crate::presolve:
      Err((postsolve, scaling))
  }
  
@@ -72,7 +46,7 @@ index c753422c78..1d7477b20d 100644
  /// `q` の解は `post` で `p` の解に戻り、後処理の段が触れない列の値はそのままなので、触れない列どうしの組・含意は `q` でも正しい。
  /// 代入で消えた列の文字は、同値な列のうち残ったものの文字に読み替える (同値は `p` の解の全部で成り立つ)
  fn carry_probe_knowledge(p: &MipProblem, equiv: &[(usize, usize, bool)], post: &[crate::presolve::PostsolveStep], q: &mut MipProblem, verbose: bool) {
-@@ -12307,8 +12307,8 @@ fn prr_tight_gain(prev: &(Vec<f64>, Vec<f64>, usize, usize), p: &MipProblem) ->
+@@ -12358,8 +12358,8 @@ fn prr_tight_gain(prev: &(Vec<f64>, Vec<f64>, usize, usize), p: &MipProblem) ->
      g
  }
  
@@ -83,7 +57,7 @@ index c753422c78..1d7477b20d 100644
  /// かけ直しの判定で早く戻り、組を代入しないまま次のプロービングで消していた (rocI-4-11 を `ENOMOTO_MIP_TREE2_INTAGG=1` で解くと最後の 90 組が残り、
  /// HiGHS の前処理をかけると 1132 -> 1055 列になる)
  fn prr_early_return(prob: MipProblem, postsolve: Vec<crate::presolve::PostsolveStep>, scaling: crate::presolve::scaling::Scaling, verbose: bool, submip: bool) -> Option<Presolved> {
-@@ -12316,7 +12316,7 @@ fn prr_early_return(prob: MipProblem, postsolve: Vec<crate::presolve::PostsolveS
+@@ -12367,7 +12367,7 @@ fn prr_early_return(prob: MipProblem, postsolve: Vec<crate::presolve::PostsolveS
          if verbose {
              eprintln!("MIP: presolve again after probing: substituting {} equivalent pairs before returning (ENOMOTO_MIP_PREGD d)", PROBE_EQUIV.with(|e| e.borrow().len()));
          }
@@ -92,12 +66,12 @@ index c753422c78..1d7477b20d 100644
          // (`d` は中でまたプロービングし、piperout-08 では 5 回・5.5e9 ticks で 26 列しか減らない)
          let prev = EQUIV_NOPROBE.with(|f| f.replace(pregd('e')));
          let r = substitute_probe_equiv(&prob, postsolve, scaling, verbose, submip);
-@@ -15765,9 +15765,10 @@ fn dominated_binary_fixings(prob: &MipProblem) -> Vec<(usize, f64)> {
+@@ -15861,9 +15861,10 @@ fn dominated_binary_fixings(prob: &MipProblem) -> Vec<(usize, f64)> {
  
  /// `ENOMOTO_MIP_PREGD` (analysis/pregd_20261128) の形の文字 `c` が入っているか。既定は `pg` (2026-11-28 に既定にした。P で 1 スレッド 0.988・
  /// 4 スレッド 0.989、nw04 0.45〜0.53、seymour1 335 -> 167 秒、supportcase7 349 -> 235 秒)。`0`・`off` で使わない (前の形)。値を与えると既定を置き換える
 -/// (`d` は試作で既定オフ。`pg` と合わせるには `pgd`。`e` は `d` のうちかけ直しの中でプロービングをしない形、これも試作)
-+/// `e` (早く戻るときに同値な組を代入する。2026-12-27 に既定に足した、analysis/pregdtime_20261227) を外した前の既定は `pg`。
++/// `e` (早く戻るときに同値な組を代入する。2026-12-28 に既定に足した、analysis/pregdtime_20261227) を外した前の既定は `pg`。
 +/// `d` は `e` の代わりに代入のかけ直しの中でまたプロービングする形 (試作、既定オフ)
  fn pregd(c: char) -> bool {
 -    env_def!("ENOMOTO_MIP_PREGD", "pg").is_some_and(|v| v.contains(c))
