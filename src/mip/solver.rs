@@ -5248,8 +5248,10 @@ fn cgroup_avail() -> Option<f64> {
 }
 
 /// cgroup の階層 (`root` の下、`cgroup` は /proc/self/cgroup の中身) で使えるメモリ [バイト]: 上限のある各階層の
-/// 「上限 − (使用量 − 返せるページキャッシュ)」の最小。返せるページキャッシュは memory.stat の、v1 は `total_inactive_file`
-/// (階層の合計。usage_in_bytes も階層の合計)、v2 は `inactive_file` (docker・kubelet の working set と同じ考え)。
+/// 「上限 − (使用量 − 返せるページキャッシュ)」の最小。返せるページキャッシュは memory.stat の、v1 は `total_inactive_file` と
+/// `total_active_file` の和 (階層の合計。usage_in_bytes も階層の合計)、v2 は `inactive_file` と `active_file` の和。`active_file` は 2 度以上読んだ
+/// ファイルのキャッシュで、メモリが足りなくなればカーネルが返す (MemAvailable も両方を数える)。`inactive_file` だけを引くと、同じファイルを何度も
+/// 読む使い方で使える量を低く見積もり、supportcase42 が 14 GB の台で 5.2 GB・43 秒で止まった (2026-12-28、analysis/rel240g_20261228)。
 /// v1 の usage_in_bytes・v2 の memory.current にはページキャッシュが入るので、引かないとビルドやファイルの読み込みの後
 /// (キャッシュが数 GB) に使える量を低く見積もり、`ENOMOTO_MIP_MEMCAP` が早く止めた (2026-12-14、analysis/memcap_cache_20261214)。
 /// v1 の memory の行を先に見る (v1 と v2 が混ざった機械では v2 の `0::/` に中身がない。[`crate::memguard`] と同じ順)。
@@ -5265,13 +5267,13 @@ fn cgroup_avail_at(root: &std::path::Path, cgroup: &str) -> Option<f64> {
         })
     };
     // base から path の各階層を上へたどり、上限のある階層の「上限 − 返せない使用量」の最小
-    let walk = |base: std::path::PathBuf, path: &str, lim_f: &str, use_f: &str, inact: &str| -> Option<f64> {
+    let walk = |base: std::path::PathBuf, path: &str, lim_f: &str, use_f: &str, files: [&str; 2]| -> Option<f64> {
         let mut p = base.join(path.trim_start_matches('/'));
         let mut best: Option<f64> = None;
         loop {
             if let Some(lim) = read(&p, lim_f).filter(|&x| x < 1e18) {
                 let usage = read(&p, use_f).unwrap_or(0.0);
-                let cache = stat(&p, inact).unwrap_or(0.0);
+                let cache: f64 = files.iter().map(|k| stat(&p, k).unwrap_or(0.0)).sum();
                 let a = lim - (usage - cache).max(0.0);
                 best = Some(best.map_or(a, |b: f64| b.min(a)));
             }
@@ -5287,14 +5289,14 @@ fn cgroup_avail_at(root: &std::path::Path, cgroup: &str) -> Option<f64> {
     });
     for (_, ctl, path) in lines() {
         if ctl.split(',').any(|c| c == "memory") {
-            if let Some(a) = walk(root.join("memory"), path, "memory.limit_in_bytes", "memory.usage_in_bytes", "total_inactive_file") {
+            if let Some(a) = walk(root.join("memory"), path, "memory.limit_in_bytes", "memory.usage_in_bytes", ["total_inactive_file", "total_active_file"]) {
                 return Some(a);
             }
         }
     }
     for (_, ctl, path) in lines() {
         if ctl.is_empty() {
-            if let Some(a) = walk(root.to_path_buf(), path, "memory.max", "memory.current", "inactive_file") {
+            if let Some(a) = walk(root.to_path_buf(), path, "memory.max", "memory.current", ["inactive_file", "active_file"]) {
                 return Some(a);
             }
         }
@@ -5318,14 +5320,14 @@ mod cgroup_avail_tests {
         std::fs::write(d.join(f), v).unwrap();
     }
 
-    /// v1: 上限のある階層の「上限 − (使用量 − total_inactive_file)」の最小。キャッシュは使える分に戻る。
+    /// v1: 上限のある階層の「上限 − (使用量 − total_inactive_file − total_active_file)」の最小。キャッシュは使える分に戻る。
     #[test]
-    fn v1_subtracts_inactive_file() {
+    fn v1_subtracts_file_cache() {
         let r = dir("v1");
         let leaf = r.join("memory/a/b");
         put(&leaf, "memory.limit_in_bytes", "1000");
         put(&leaf, "memory.usage_in_bytes", "700");
-        put(&leaf, "memory.stat", "cache 600\ninactive_file 10\ntotal_inactive_file 500\n");
+        put(&leaf, "memory.stat", "cache 600\ninactive_file 10\nactive_file 5\ntotal_inactive_file 300\ntotal_active_file 200\n");
         // 親は上限なし (2^63 近く)
         put(&r.join("memory/a"), "memory.limit_in_bytes", "9223372036854771712");
         put(&r.join("memory/a"), "memory.usage_in_bytes", "900");
@@ -5343,15 +5345,15 @@ mod cgroup_avail_tests {
         let _ = std::fs::remove_dir_all(&r);
     }
 
-    /// v2: memory.max − (memory.current − inactive_file)。`max` は上限なし。
+    /// v2: memory.max − (memory.current − inactive_file − active_file)。`max` は上限なし。
     #[test]
-    fn v2_subtracts_inactive_file() {
+    fn v2_subtracts_file_cache() {
         let r = dir("v2");
         put(&r.join("s"), "memory.max", "2000\n");
         put(&r.join("s"), "memory.current", "1500\n");
         put(&r.join("s"), "memory.stat", "anon 300\nfile 1200\ninactive_file 1100\nactive_file 100\n");
         put(&r, "memory.max", "max\n");
-        assert_eq!(cgroup_avail_at(&r, "0::/s\n"), Some(2000.0 - (1500.0 - 1100.0)));
+        assert_eq!(cgroup_avail_at(&r, "0::/s\n"), Some(2000.0 - (1500.0 - 1200.0)));
         // コンテナの中 (cgroup の名前空間で 0::/) は根の memory.max を見る
         put(&r, "memory.max", "4000\n");
         put(&r, "memory.current", "3000\n");
@@ -20780,6 +20782,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 return self.finish_root_gap("the LCG thread in the root LP", self.prune_limit());
             }
             // 閉じた打ち切り値が今と違うなどで根を閉じられなかった: 合図なしで続きを解く
+            root_st = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
+        }
+        // 試作 `ENOMOTO_MIP_RENSWHY` の `x` ([`renswhy`]): 仕込まれたサブ MIP の根の LP が手間の上限で止まり、ここで延ばした ([`Self::rw_extend`]、
+        // `time_up` の中) なら、続きを解く (LP は自分の中で手間の期限を見て止まるので、延ばすのは止まった後になる)
+        if root_st == LpStatus::TimeLimit && self.params.submip && renswhy('x') && !self.time_up() {
+            if self.params.verbose {
+                eprintln!("MIP: RENSWHY x: root LP stopped at the first limit; continuing it after the extension ({:.2}s)", self.start.elapsed().as_secs_f64());
+            }
             root_st = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
         }
         drop(tiny_root);
@@ -45182,8 +45192,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else {
             (0, None)
         };
+        // 試作 `ENOMOTO_MIP_NESTHS` の `n`: 入れ子が深くなるので、既定の 2 MB (10 段ほどで溢れた) より広いスタックで回す。
+        // 深さは [`super::heuristics`] の `rens_depth_ok` がスタックの残りで止める
+        let deep_stack = nesths('n');
+        let sub_builder = std::thread::Builder::new();
+        let sub_builder = if deep_stack { sub_builder.stack_size(64 << 20) } else { sub_builder };
         self.pending_submips.push_back((
-            std::thread::spawn(crate::mip::domain::own(move || {
+            sub_builder.spawn(crate::mip::domain::own(move || {
+                if deep_stack {
+                    crate::solvestack::enter(64 << 20);
+                }
                 let _mg_tok = mg_tok;
                 let t_thread = Instant::now();
                 if let Some(t) = &trace_tag {
@@ -45253,7 +45271,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     eprintln!("MIP: SMT end id={trace_id} status={:?} nodes={} objective={:?} secs={:.3} T={:.3}", r.status, r.nodes, r.objective, t_thread.elapsed().as_secs_f64(), super::heuristics::submip_trace_secs());
                 }
                 r
-            })),
+            })).expect("failed to spawn thread"),
             is_rens,
             label,
             Instant::now(),

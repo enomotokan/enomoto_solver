@@ -7452,6 +7452,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let loop_tk = crate::ticks::total() - loop_tk0;
         self.remove_inactive_cuts();
+        // 診断 `ENOMOTO_MIP_LPCONF` ([`super::lpconf`]): LP の解を狙った矛盾がカットになるかを数えて終える
+        if super::lpconf::on() && job.is_none() {
+            self.lpconf_run(cutstop, loop_tk, t_loop_wall.elapsed().as_secs_f64(), round_ctr, &round_obj);
+        }
         // 診断 `ENOMOTO_MIP_DEBUG_ROWDEG` ([`super::rowdeg`]): 根のループの終わり (最後の片づけの後) に LP に残ったカットの行の内訳
         if super::rowdeg::on() && !self.params.submip && job.is_none() {
             let c = self.rowdeg_count();
