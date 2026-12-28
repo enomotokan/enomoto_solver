@@ -3,9 +3,10 @@ import collections, gzip, json, math, re, sys
 from pathlib import Path
 D = Path(__file__).resolve().parent; ref = sys.argv[2] if len(sys.argv) > 2 else "def"
 R = {(r["problem"], r["seed"], r["tag"]): r for r in map(json.loads, open(D / sys.argv[1]))}
+PRE = "" if sys.argv[1] == "res3.jsonl" else Path(sys.argv[1]).stem + "_"
 tags = [t for t in dict.fromkeys(k[2] for k in R) if t != ref]; T = lambda r: r["result"]["time"] + 10
 def used(p, s, t, r):
-    x = gzip.open(D / "logs" / f"{t}_{p}_s{s}_t{r['threads']}_{r['tl']:g}.log.gz", "rt", errors="replace").read()
+    x = gzip.open(D / "logs" / f"{PRE}{t}_{p}_s{s}_t{r['threads']}_{r['tl']:g}.log.gz", "rt", errors="replace").read()
     e = re.findall(r"CORE2: end \(([\d.]+)s\) used ([\d.]+)s", x); return float(e[-1][1]) if e else 0.0
 A = collections.defaultdict(lambda: collections.defaultdict(list))
 for p, s in sorted({k[:2] for k in R}):
