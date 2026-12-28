@@ -8,6 +8,7 @@ A = [a for a in ("def", "nrpe", "nrpek") if any(a in d for d in D.values())]; T 
 gm = lambda v, s: math.exp(sum(math.log(x + s) for x in v) / len(v)) - s
 for q in "012":
     K = [k for k in D if k[1] == q and len(D[k]) == len(A)]
+    if not K: continue
     for a in A:
         r = lambda s: math.exp(sum(math.log((T(D[k][a]) + s) / (T(D[k]["def"]) + s)) for k in K) / len(K))
         print(f"q{q} {a:6} n {len(K)} 解けた {sum(D[k][a]['status']=='optimal' for k in K)} gm+1 {gm([T(D[k][a]) for k in K],1):.3f} 比+1 {r(1):.4f} 比+10 {r(10):.4f}")
