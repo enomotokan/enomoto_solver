@@ -775,15 +775,6 @@ pub(crate) mod presolve {
 
     // ---- redundancy (等式行の一次従属検出) ----
 
-    /// 重複除去後の等式行の非零密度 `nnz / (p * n)` がこれを超えたら密 QR
-    /// (`drop_linearly_dependent`)、以下なら疎消去 (`drop_linearly_dependent_sparse`) を使う。
-    pub(crate) const DENSE_DENSITY_THRESHOLD: f64 = 0.03;
-
-    /// 密 QR 経路 (`drop_linearly_dependent`) の従属判定の相対許容誤差。`|R[k,k]|` が
-    /// その行自身の拡大ノルム `||[係数; 右辺]||_2` のこの倍数以下なら一次従属として落とす
-    /// (`ENOMOTO_T_REDEQ_QR_RANK_TOL`)。
-    pub(crate) const REDEQ_QR_RANK_TOL: f64 = 1e-9;
-
     /// 疎消去で行を一次従属 (冗長) とみなす閾値。消去の残りの要素がすべて
     /// `DEP_TOL * (その行の元のノルム)` 以下なら従属と判定する (`simplex::lu::independent_rows`。
     /// ピボットの許容は LU 分解と同じ閾値ピボット)。
@@ -829,9 +820,6 @@ pub(crate) mod presolve {
     /// G を上下限と多変数行に分離したまま保持するか (1 = 保持。0 だと毎回 CSR を構築。
     /// `ENOMOTO_T_PRESOLVE_SPLIT_G`)。
     pub(crate) const PRESOLVE_SPLIT_G: usize = 1;
-
-    /// 等式行による上下限伝播を行う外側ラウンド数 (最初のこの回数だけ。`ENOMOTO_T_EQPROP_ROUNDS`)。
-    pub(crate) const EQPROP_ROUNDS: usize = 2;
 
     /// 等式行伝播が 1 回でも何も見つけなければ残りのラウンドで省略するか
     /// (0 = 省略しない。`ENOMOTO_T_EQPROP_SKIP_IDLE`)。
