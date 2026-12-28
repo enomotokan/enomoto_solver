@@ -9860,6 +9860,12 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
     // `=6`: 反転の前に戻した (以後は打ち切りを見ない)
     let mut range6_back = false;
     let mut range_rounds = 0usize;
+    // `ENOMOTO_T_DUAL_RANGE_ONESIDED` (既定 1、`0` で前の形。analysis/widecoef_20261224 の 69 節): 範囲の確かめは幅の有限な列だけを見るので、
+    // 不等式の行のスラックの被約費用 (= 行の双対) が許容の内で向きを誤ると見逃していた。smallcoef の種 9319574: 費用 -1e-6 の列が係数 -87646 の
+    // 行の基底にいて、行の双対が 1.1e-11。行の活動量の幅は 4e13 あるので目的は 498 も悪いのに「最適」と返し、根の下界が本当の最適より上になって
+    // 整数の最適解を刈っていた。`1` は食い違いの上限が 1e-9 max(1, |目的|) を、`2` は 1e-6 max(1, |目的|) を越えたら直す
+    let onesided_mode = if range_check { tunable!("ENOMOTO_T_DUAL_RANGE_ONESIDED", 1usize, usize) } else { 0 };
+    let mut onesided_rounds = 0usize;
     rcd_add(1, 1);
 
     // 作業 #5 M2 (主ループの `infeas_check!` と同じ考え): 実行不能を結論する直前に、(1) 更新済みの分解なら
@@ -10357,6 +10363,75 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                     }
                     stall_count = 0;
                     continue;
+                }
+            }
+            // `ENOMOTO_T_DUAL_RANGE_ONESIDED` (宣言は `onesided_mode`): 動ける側の境界が無限の列 (不等式の行のスラックなど) は、上の範囲の
+            // 確かめの反転ができない。行からの含意の幅で測った目的の食い違いが目安を越えるなら、費用を 2 のべき乗倍して
+            // (被約費用が主単体法の許容を越えるようにして) 主単体法で直す
+            if true_dual_feasible && onesided_mode > 0 && onesided_rounds < HANDOFF_MAX_ROUNDS {
+                // 向きの誤った被約費用の大きさ (丸めの雑音の内なら 0)
+                let wrong = |j: usize| -> f64 {
+                    let v = match nb_status[j] {
+                        Some(NbStatus::Lower) if std.lb[j] != std.ub[j] => -true_d[j],
+                        Some(NbStatus::Upper) if std.lb[j] != std.ub[j] => true_d[j],
+                        Some(NbStatus::Zero) => true_d[j].abs(),
+                        _ => 0.0,
+                    };
+                    if v > (round_k * d_mag[j]).max(noise_tol) { v } else { 0.0 }
+                };
+                let bad: Vec<(usize, f64)> = (0..n_total).filter(|&j| !(std.lb[j].is_finite() && std.ub[j].is_finite())).map(|j| (j, wrong(j))).filter(|&(_, v)| v > 0.0).collect();
+                if !bad.is_empty() {
+                    let mut d1 = vec![0.0f64; n_total];
+                    for &(j, _) in &bad {
+                        d1[j] = true_d[j];
+                    }
+                    let obj: f64 = (0..n_total).map(|j| std.c[j] * x[j]).sum();
+                    let (gap, _) = noise_accept_gap(std, &x, &vec![0.0; m], &d1);
+                    let lim = if onesided_mode == 1 { TOL } else { 1e-6 } * obj.abs().max(1.0);
+                    if gap.is_finite() && gap > lim {
+                        onesided_rounds += 1;
+                        let big = bad.iter().fold(0.0f64, |a, &(_, v)| a.max(v));
+                        // 一番大きい向き違いを 1e-6 〜 2e-6 に写す倍率
+                        let k = 2f64.powi((1e-6 / big).log2().ceil().clamp(0.0, 60.0) as i32);
+                        let mut scaled = std.clone();
+                        scaled.c.iter_mut().for_each(|v| *v *= k);
+                        let mut t = super::Tableau { std: &scaled, basis: basis.to_vec(), basis_pos: basis_pos.to_vec(), nb_status: nb_status.to_vec(), x: x.clone() };
+                        let mut lu2 = lu.clone();
+                        let saved = (EXT_STOP.with(|c| c.get()), RESTART_BAILOUT.with(|c| c.get()));
+                        let prev = super::PRIMAL_PRICE_TOL_NOISE.with(|c| c.replace(noise_tol * k));
+                        let r = super::run_phase2_incremental(&scaled, &mut t, &mut lu2, &mut super::PrimalStallState::new(), None);
+                        super::PRIMAL_PRICE_TOL_NOISE.with(|c| c.set(prev));
+                        let fixed = r == Some(Status::Optimal);
+                        if env_str!("ENOMOTO_DEBUG_EXT_ITERS").is_some() || env_str!("ENOMOTO_DEBUG_RANGE_ONESIDED").is_some() {
+                            eprintln!("RANGE_ONESIDED: {} columns, max |d| {big:.3e}, gap bound {gap:.3e} (objective {obj:.6e}), rows {m}, cost scale {k:e} -> {}", bad.len(), if fixed { "primal simplex" } else { "kept" });
+                        }
+                        if fixed {
+                            pivot_log.clear();
+                            pivot_flips.clear();
+                            basis.copy_from_slice(&t.basis);
+                            basis_pos.copy_from_slice(&t.basis_pos);
+                            nb_status.copy_from_slice(&t.nb_status);
+                            lu = lu2;
+                            // 双対単体法の重みは今の基底のものでなくなる
+                            dse_invalidate(&mut dse);
+                            lu.solve_into(&compute_rhs_plain(std, nb_status), &mut lu_scratch, &mut x_b);
+                            noise_feasible.fill(false);
+                            infeasible_rows.rebuild(m, |i| row_infeasible_plain(std, basis, &x_b, &noise_feasible, i, tol_floor));
+                            let c_b: Vec<f64> = basis.iter().map(|&bv| std.c[bv]).collect();
+                            let mut y = vec![0.0f64; m];
+                            lu.solve_transpose_into(&c_b, &mut lu_scratch, &mut y);
+                            for j in 0..n_total {
+                                d[j] = std.c[j] - std.cols.col(j).iter().map(|&(i, v)| v * y[i]).sum::<f64>();
+                            }
+                            kernel.reset_periodic();
+                            stall_count = 0;
+                            continue;
+                        }
+                        // 直せなかった: 前の形のとおり今の点を返す (基底は変えていない)
+                        EXT_STOP.with(|c| c.set(saved.0));
+                        RESTART_BAILOUT.with(|c| c.set(saved.1));
+                        onesided_rounds = HANDOFF_MAX_ROUNDS;
+                    }
                 }
             }
             let mut t = super::Tableau { std, basis: basis.to_vec(), basis_pos: basis_pos.to_vec(), nb_status: nb_status.to_vec(), x };
