@@ -43,6 +43,12 @@ pub(crate) fn on() -> bool {
     mode().is_some()
 }
 
+/// 求解の中に、列の番号で引く記憶や元の問題を持つ文字を使っている ([`super::finaldrop`] が列の番号を詰めると合わなくなる)。`k`・`q`・`l`・`3`・`h` だけなら、
+/// 覚えるのは解の値と手間だけで、目的の列は今の問題から毎回探すので、詰めてよい (詰めないと、働かない問題でも既定と道筋が分かれる)
+pub(crate) fn keeps_columns() -> bool {
+    mode().is_some_and(|m| m.chars().any(|c| !"kql3h".contains(c)))
+}
+
 /// `b`・`d`・`w` で見る境界 (目的の列, 上限か, 打ち切り値を使わずに問題の行の伝播だけで出る境界): `n` で、目的が連続の列 1 本のときだけ
 pub(crate) fn side(p: &MipProblem) -> Option<(usize, bool, f64)> {
     if !has('n') {

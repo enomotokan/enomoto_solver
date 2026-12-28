@@ -1,0 +1,34 @@
+sed: -e expression #1, char 10: unknown option to `s'
+sed: -e expression #1, char 10: unknown option to `s'
+sed: -e expression #1, char 10: unknown option to `s'
+sed: -e expression #1, char 10: unknown option to `s'
+sed: -e expression #1, char 10: unknown option to `s'
+sed: -e expression #1, char 10: unknown option to `s'
+sed: -e expression #1, char 10: unknown option to `s'
+sed: -e expression #1, char 10: unknown option to `s'
+sed: -e expression #1, char 10: unknown option to `s'
+sed: -e expression #1, char 10: unknown option to `s'
+sed: -e expression #1, char 10: unknown option to `s'
+sed: -e expression #1, char 10: unknown option to `s'
+9118676 4T {'v37b': {'誤': 168, '正': 232}, 'v38e': {'誤': 228, '正': 172}}
+9122310 4T {'v37b': {'誤': 162, '境目': 37, '正': 1}, 'v38e': {'誤': 194, '境目': 6}}
+v37b RS 9128028 4T {'誤 130570.8934': 14, '正': 12, '誤 130570.8933': 4}
+check_default v37b
+air03: optimal ノード 0 目的値 340160.0 (4.6 秒) / 基準 optimal 0 340160.0 → 一致
+neos8: optimal ノード 0 目的値 -3719.0 (5.8 秒) / 基準 optimal 0 -3719.0 → 一致
+exp-1-500-5-5: optimal ノード 0 目的値 65887.0 (2.8 秒) / 基準 optimal 1 65887.0 → 違う
+qnet1: optimal ノード 6 目的値 16029.692681 (2.8 秒) / 基準 optimal 6 16029.692681 → 一致
+mik-250-20-75-4: optimal ノード 8713 目的値 -52300.99999999998 (9.5 秒) / 基準 optimal 8713 -52300.99999999998 → 一致
+markshare_4_0: optimal ノード 2815 目的値 1.0000000000000153 (0.0 秒) / 基準 optimal 2815 1.0000000000000153 → 一致
+違う問題: ['exp-1-500-5-5']
+check_default v38e
+air03: optimal ノード 0 目的値 340160.0 (4.7 秒) / 基準 optimal 0 340160.0 → 一致
+neos8: optimal ノード 0 目的値 -3719.0 (6.2 秒) / 基準 optimal 0 -3719.0 → 一致
+exp-1-500-5-5: optimal ノード 0 目的値 65887.0 (2.5 秒) / 基準 optimal 1 65887.0 → 違う
+qnet1: optimal ノード 6 目的値 16029.692681 (2.8 秒) / 基準 optimal 6 16029.692681 → 一致
+mik-250-20-75-4: optimal ノード 8713 目的値 -52300.99999999998 (9.1 秒) / 基準 optimal 8713 -52300.99999999998 → 一致
+markshare_4_0: optimal ノード 2815 目的値 1.0000000000000153 (0.0 秒) / 基準 optimal 2815 1.0000000000000153 → 一致
+違う問題: ['exp-1-500-5-5']
+ALL_END
+
+[exited with code 0]

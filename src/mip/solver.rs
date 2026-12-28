@@ -533,6 +533,14 @@ fn s3propstat() -> bool {
 }
 static S3PROP: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 
+/// 診断 `ENOMOTO_MIP_DIAG_OPTVAL=<最適値>` (振る舞いは変えない、analysis/lbgap3_20261228 の 7 節): 主の木 (サブ MIP の外) のノードの最初の LP のうち、
+/// 値 (前処理の定数を足した元の尺度) が最適値以上 (最適値 − 1e-6 × max(1, |最適値|) 以上) だったものの数。暫定解がはじめから最適でも
+/// 探し方によらず調べる必要のないノードで、深く潜る無駄の上限。[全部, 最適値以上] を全スレッドで足し、終わりの `MIP: DIAG_OPTVAL` の行に出す
+static DIAG_OPTVAL_CNT: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+fn diag_optval() -> Option<f64> {
+    env_str!("ENOMOTO_MIP_DIAG_OPTVAL").and_then(|v| v.parse::<f64>().ok())
+}
+
 fn light_root_heur(name: &str) -> bool {
     matches!(name, "trivial" | "simple rounding" | "ZI round" | "randomized rounding" | "shift-and-propagate")
 }
@@ -1335,6 +1343,20 @@ impl<L: MipLp> super::lcg::Host for CoreHost<'_, '_, L> {
             other => other,
         }
     }
+}
+
+/// 試作 `ENOMOTO_MIP_CORE2` ([`super::core2`]) の置き場
+#[derive(Default)]
+struct Core2Slot {
+    th: Option<super::core2::Handle>,
+    /// 1 スレッド: 役と配分
+    role: Option<Box<(super::core2::Core2, super::core2::Alloc)>>,
+    /// 作れなかった・終わった
+    off: bool,
+    /// 1 スレッド: 前の回の終わりの手間
+    last: f64,
+    /// 好む値を渡したときの暫定解の値
+    z: Option<f64>,
 }
 
 /// 試作 `ENOMOTO_MIP_REGPROBE` の段 c ([`super::regprobe::Stage`]): 根の大域の境界・根の LP で候補を回す
@@ -2308,6 +2330,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     hy_lcg_node_z: Option<f64>,
     /// 試作 `ENOMOTO_MIP_CORE` ([`super::corerole`]): core の役 (根の定義域から作って持ち続ける) と、作れなかった・終わった印
     hy_core: Option<super::corerole::CoreRole>,
+    /// 試作 `ENOMOTO_MIP_CORE2` ([`super::core2`]): 専用のスレッド (複数スレッド)、または役の状態と配分 (1 スレッド、手間の時計)
+    core2: Core2Slot,
     /// 診断 `ENOMOTO_MIP_SUBNOGOOD_DIAG`: 覚えた nogood と [サブ MIP の数, 実行不能で解き切った, 最適で解き切った, 調べたノード, 刈れたノード]
     subnogoods: Vec<SubNogood>,
     /// 試作 `ENOMOTO_MIP_NODEPRE`: 列の非零の数 (初めて使うときに数える) と、止まったサブ MIP のノード (分枝の変更の数, その変更の指紋, 固定で消える非零の見込み)
@@ -6446,7 +6470,7 @@ pub(crate) static LAGDD: [std::sync::atomic::AtomicU64; 2] = [const { std::sync:
 
 /// 倍々精度の数 `0 + 1`。足し算・積の 1 回ごとの誤差は `8 ε² × (両辺の大きさの和)` 以下
 #[derive(Clone, Copy, Default)]
-struct Dd(f64, f64);
+pub(super) struct Dd(pub(super) f64, pub(super) f64);
 
 impl Dd {
     fn add(self, h: f64, l: f64) -> Dd {
@@ -6458,7 +6482,7 @@ impl Dd {
     }
 
     /// `self + a b`
-    fn add_prod(self, a: f64, b: f64) -> Dd {
+    pub(super) fn add_prod(self, a: f64, b: f64) -> Dd {
         let p = a * b;
         self.add(p, a.mul_add(b, -p))
     }
@@ -10974,6 +10998,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         hy_lcg_node: None,
         hy_lcg_node_z: None,
         hy_core: None,
+        core2: Default::default(),
         subnogoods: Vec::new(),
         nodepre_colnnz: Vec::new(),
         nodepre_failed: Vec::new(),
@@ -11653,9 +11678,9 @@ pub(super) fn det1t_fj() -> bool {
     det1t('J') && rr2_det()
 }
 
-/// `ENOMOTO_MIP_DET1T` の `Q` (試作、既定で切。analysis/crosssolve_20261227): 1 スレッドで、LCG に渡す被約費用の行の取り分
+/// `ENOMOTO_MIP_DET1T` の `Q` (2026-12-28 に既定化、`=onilkWPFGRJ` で前の形。analysis/crosssolve_20261227): 1 スレッドで、LCG に渡す被約費用の行の取り分
 /// ([`Solver::rcrow_push`]) を、壁時計の秒でなく手間の秒で数える。壁時計だと、台の混みで渡す行の数が変わり道筋が分かれる (graph20-20-1rand)。
-/// ほかに 1 スレッドに残っていた壁時計の判断の 2 か所も手間にする: cMIR の δ の全体の上限 ([`super::cmirdelta`]) と、非有界の根の後の
+/// ほかに 1 スレッドに残っていた壁時計の判断の 3 か所も手間にする: サブ MIP の中の木の大近傍探索の予算 (`tk_n`、noswot の道筋が混みで変わる原因)、cMIR の δ の全体の上限 ([`super::cmirdelta`]) と、非有界の根の後の
 /// 実行可能性の問題の壁時計の番人 ([`Solver::resolve_unbounded_root`]。手間の上限だけを残す)
 pub(super) fn det1t_rcrow() -> bool {
     det1t('Q') && rr2_det()
@@ -14239,6 +14264,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_HEUR1T` の `g`: サブ MIP の中では、このサブ MIP がここまで使った手間と同じだけを上限にする (最低の 0.1 秒の門も使わない)
         let own = self.params.submip && (heur1t('g') || heur1t('h')) && !heur1t('f');
         let cap = if own { cap.min(self.sub_fj_credit()) } else { cap };
+        // 試作 `ENOMOTO_MIP_FJSTALL` ([`super::fjstall`]): 解がない間、違反が減らなくなっていれば回さない
+        let fs = (super::fjstall::on() && !self.params.submip && self.incumbent.is_none()).then(|| super::fjstall::sig(&self.p, &self.dom.lo, &self.dom.up));
+        let cap = fs.map_or(cap, |s| super::fjstall::cap(s, cap, self.params.verbose, "robust FJ"));
         self.sub_fj.1 = cap;
         crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::ROBUST_FJ_MIN, cap, 0.1);
         if cap <= if own { 0.0 } else { 0.1 } {
@@ -14257,6 +14285,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let t_dc = Instant::now();
         let r = super::with_presolve_deadline(deadline, || super::feas_fj_lmip_early_salt(&pc, self.params.threads.max(1), cap, self.params.verbose, salt));
         self.sub_fj.0 += (crate::ticks::total() - tk_fj) * 1e-9;
+        if let Some(s) = fs.filter(|_| r.is_none()) {
+            super::fjstall::note(s, super::fjstall::FEAS_WORK.with(|c| c.get()));
+        }
         crate::mip::dyncount_pre::rec(crate::mip::dyncount_pre::K::ROBUST_FJ, r.is_none(), r.is_none() || t_dc.elapsed().as_secs_f64() >= 0.5 * cap, r.is_none(), r.is_none());
         match r {
             Some(x) => self.try_incumbent(x),
@@ -24194,6 +24225,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if self.board.is_some() {
                 self.lbboard_poll();
             }
+            if super::core2::on() {
+                let _ = self.core2_tick(None);
+            }
             self.zeroside_poll();
             // 試作 `ENOMOTO_MIP_SUMCUT` の子: 木の下界を渡す
             if super::sumcut::lossless() {
@@ -26133,6 +26167,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 rp_obj = node_obj;
                 if resolves == 0 {
                     rp_obj0 = node_obj;
+                    // 診断 `ENOMOTO_MIP_DIAG_OPTVAL` ([`diag_optval`]): ノードの最初の LP の値を最適値と比べて数える
+                    if let Some(opt) = (!self.params.submip).then(diag_optval).flatten() {
+                        use std::sync::atomic::Ordering::Relaxed;
+                        DIAG_OPTVAL_CNT[0].fetch_add(1, Relaxed);
+                        if node_obj + self.p.offset >= opt - 1e-6 * opt.abs().max(1.0) {
+                            DIAG_OPTVAL_CNT[1].fetch_add(1, Relaxed);
+                        }
+                    }
                 }
                 if !self.params.submip && env_str!("ENOMOTO_MIP_NO_CUT_AGING").is_none() {
                     self.age_cuts();
@@ -26509,7 +26551,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // 試作 `ENOMOTO_MIP_TIMEDEP` の `n` (analysis/timedep_20261114.md): 予算を時間でなく木の LP の反復 (ノード + 強分枝) の割合で数え、
                     // 1 回のサブ MIP は時間でなく LP の反復の上限 max(2 x 予算, `ENOMOTO_T_MIP_TIMEDEP_LNS_MIN` (既定 5) x 根の LP の反復) で止める
                     // 試作 `ENOMOTO_MIP_TICKS` の `n` ([`super::ticks_on`]): 時間の規則と同じ式を手間の単位 ([`crate::ticks`]) で数える (`TIMEDEP` の `n` より先)
-                    let tk_n = lns_time && super::ticks_on('n') && !self.params.submip;
+                    // サブ MIP の中では壁時計の秒の予算だったので、台の混みで入れ子のサブ MIP を呼ぶ回が変わった (noswot 1T、8 並列で 20 回に 1〜2 回)。
+                    // `ENOMOTO_MIP_DET1T` の `Q` ([`det1t_rcrow`]) ではサブ MIP の中も手間で数える
+                    let tk_n = lns_time && super::ticks_on('n') && (!self.params.submip || det1t_rcrow());
                     let lns_avail_tk = frac * (crate::ticks::total() - self.ticks0) - self.lns_ticks + self.heur_adapt_extra.0;
                     // `ENOMOTO_MIP_ALNS` の `i` (既定): 割合 × 手間の経過の差分を積む (初めて積む時は、それまでの経過に今の割合を掛けた既定と同じ量から始める)
                     let alns_int = super::alns_cp::budget_integrate() && !self.params.submip && self.pool.is_none() && self.params.threads <= 1 && self.incumbent.is_some();
@@ -30927,6 +30971,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 試作 `ENOMOTO_MIP_ROOTLCG` ([`super::hybrid::rootlcg`]): 根の呼び口 `at` で、木のノードの区切りと同じ勘定 ([`Self::lcg_bank_tick`]) で
     /// 全体の LCG を回す。閉じたら (打ち切り値より良い解はない) 真を返す。根の下界は [`Self::rootlcg_closed`] で刈りの上限に届いたとみなす
     pub(super) fn root_lcg_tick(&mut self, at: &str) -> bool {
+        // 試作 `ENOMOTO_MIP_CORE2`: core の役の受け渡し (既定では何もしない)
+        if super::core2::on() && self.core2_tick(Some(at)) {
+            return true;
+        }
         // 試作 `ENOMOTO_MIP_LCGTHREAD` ([`super::lcgthread`]): 専用のスレッドを (まだなければ) 起こし、受け渡しをする。閉じたら根を閉じる
         if self.lcgt_active() {
             if self.dom.root_dead || self.dom.infeasible || proof_only() {
@@ -31263,6 +31311,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// 試作 `ENOMOTO_MIP_LCGTHREAD`: 専用のスレッドを止めて待ち、残っている解・節を取り込んでから手放す
     fn lcgt_stop(&mut self) {
+        // 試作 `ENOMOTO_MIP_CORE2`: core の役のスレッドも止め、残りの解と下界を取り込む
+        if let Some(mut h) = self.core2.th.take() {
+            h.stop_join();
+            if let Some(x) = h.sh.take_sol() {
+                let _ = self.try_incumbent(x);
+            }
+            self.core2_bound(h.sh.lb());
+            self.core2.off = true;
+        }
         if let Some(s) = &self.shared {
             let mut g = s.lcgt.lock().unwrap();
             if g.as_ref().is_some_and(|a| self.lcgt.as_ref().is_some_and(|h| std::sync::Arc::ptr_eq(a, &h.sh))) {
@@ -47455,6 +47512,158 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 試作 `ENOMOTO_MIP_OBJSHAVE`: 主が専任の示した下界と見つけた解を受け取り、`d` なら役に回すかを決める ([`Self::objshave_decide`])
+    /// 試作 `ENOMOTO_MIP_CORE2` ([`super::core2`]): core の役の受け渡し (複数スレッド) か 1 回分 (1 スレッド)。根の呼び口 (`at`) と木のノードの
+    /// 区切りで呼ぶ。示した下界は `bisect_lb` と口の出どころ `core2` に入れる。下界が打ち切り値に届いたら真 (暫定解が最適か、解がない)
+    fn core2_tick(&mut self, at: Option<&str>) -> bool {
+        if self.core2.off && self.core2.th.is_none() || self.params.submip || self.pool_tid != 0 || self.snap.is_some() || self.watch.is_some() || self.dom.root_dead || self.dom.infeasible || proof_only() {
+            return false;
+        }
+        let p = self.p;
+        let b = if self.params.threads > 1 && !super::core2::has('s') {
+            if self.core2.th.is_none() {
+                let mut dom = self.dom.clone();
+                dom.reset_to_root(p);
+                let h = if dom.propagate(p) {
+                    super::core2::spawn(std::sync::Arc::new(p.clone()), dom, self.lcg_phase(), self.conflict_max_len_multi(), self.prune_limit() - p.offset, self.deadline, self.start, self.params.verbose)
+                } else {
+                    None
+                };
+                self.core2.off = true;
+                self.core2.th = h;
+                self.core2.z = self.incumbent.as_ref().map(|(z, _)| *z);
+            }
+            let Some(sh) = self.core2.th.as_ref().map(|h| h.sh.clone()) else { return false };
+            if let Some(x) = sh.take_sol() {
+                let lab = INCSRC_TAG.with(|t| t.replace("core2"));
+                let _ = self.try_incumbent(x);
+                INCSRC_TAG.with(|t| t.set(lab));
+            }
+            sh.set_lcg(self.lcgt.as_ref().map(|h| h.sh.clone()));
+            sh.post(self.prune_limit() - p.offset, self.core2_tree_lb());
+            let z = self.incumbent.as_ref().map(|(z, _)| *z);
+            if z != self.core2.z {
+                self.core2.z = z;
+                if let Some((_, x)) = self.incumbent.as_ref() {
+                    sh.post_phase(x);
+                }
+            }
+            sh.lb()
+        } else {
+            // 1 スレッド: 根の LP の後から (診断 `s` は最初の呼び口で残り全部)
+            let solo = super::core2::has('s');
+            if at == Some("before the root LP") && !solo || at == Some("in the root LP") {
+                return false;
+            }
+            let now = crate::ticks::total();
+            let gap = now - self.core2.last;
+            if self.core2.role.is_none() {
+                let mut dom = self.dom.clone();
+                dom.reset_to_root(p);
+                let made = if dom.propagate(p) { super::core2::Core2::new(p, &dom, self.lcg_phase()) } else { None };
+                // 作る仕事 (写しと定義域) を手間に数える
+                crate::ticks::lcg_count(5, (p.n + p.nnz) as u64);
+                match made {
+                    Some(r) => self.core2.role = Some(Box::new((r, Default::default()))),
+                    None => {
+                        self.core2.off = true;
+                        if self.params.verbose {
+                            eprintln!("MIP: CORE2: not applicable");
+                        }
+                        return false;
+                    }
+                }
+            }
+            let mut slot = self.core2.role.take().unwrap();
+            let (r, al) = &mut *slot;
+            al.note_tree(now, self.core2_tree_lb());
+            let mut done = false;
+            if solo || al.want(now) {
+                let z = self.incumbent.as_ref().map(|(z, _)| *z);
+                if z != self.core2.z {
+                    self.core2.z = z;
+                    if let Some((_, x)) = self.incumbent.as_ref() {
+                        r.set_phase(x);
+                    }
+                }
+                let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
+                let max_len = self.conflict_max_len_multi();
+                // 1 回の手間は、前の回の後に木が使った手間まで (半分ずつ)。壁時計の期限は求解の期限だけ
+                let (t0, deadline, n0) = (crate::ticks::total(), self.deadline, r.n0());
+                let mut logged = 0.0;
+                loop {
+                    let left = if solo { f64::INFINITY } else { gap - (crate::ticks::total() - t0) };
+                    let lim = super::core2::Limits { ticks: left, deadline, stop: None, max_len };
+                    let k0 = crate::ticks::total();
+                    let x0 = self.lcg_phase();
+                    let mut h = CoreHost { h: LcgHost { s: self, x0, dropped: false }, n0 };
+                    let s = r.step(&mut h, &obj, &lim);
+                    let cap = r.upper(&h);
+                    let k1 = crate::ticks::total();
+                    // 残りの時間は手間の時計では測れない (壁時計で決めると道筋が揺れる) ので、経過と同じ長さを見る
+                    al.after(k1 - k0, r.bound(), k1, f64::INFINITY, cap);
+                    let e = self.start.elapsed().as_secs_f64();
+                    if self.params.verbose && solo && e >= 1.05 * logged {
+                        logged = e;
+                        eprintln!("MIP: CORE2: solo {e:.2}s {}", r.line());
+                    }
+                    done = s == super::core2::Step::Done;
+                    if done || self.time_up() || (!solo && (!al.want(k1) || k1 - t0 >= gap)) {
+                        break;
+                    }
+                }
+                if self.params.verbose {
+                    eprintln!("MIP: CORE2: {:.2}s used {:.3e} of {:.3e} ticks rests {} tree {:.10e} {}", self.start.elapsed().as_secs_f64(), al.used, crate::ticks::total(), al.rests, self.core2_tree_lb(), r.line());
+                }
+                self.core2.last = crate::ticks::total();
+            }
+            let b = r.bound();
+            if done {
+                self.core2.off = true;
+            } else {
+                self.core2.role = Some(slot);
+            }
+            b
+        };
+        let closed = self.core2_bound(b);
+        if closed {
+            if self.params.verbose {
+                eprintln!("MIP: CORE2: closed ({:.2}s) bound {b:.10e} limit {:.10e} at {}", self.start.elapsed().as_secs_f64(), self.prune_limit(), at.unwrap_or("a node"));
+            }
+            // 木の中では、次の「`bisect_lb` が打ち切り値に届いた」の判定が閉じる
+            if at.is_some() {
+                self.dom.root_dead = true;
+            }
+        }
+        closed
+    }
+
+    /// core の役が示した下界 `b` を `bisect_lb` と口に入れる。打ち切り値に届いたら真。暫定解がないのに +∞ (打ち切り値にも頼らず閉じた) は
+    /// 実行不能なので、値は入れない (根では呼び手が `root_dead` で閉じる)
+    fn core2_bound(&mut self, b: f64) -> bool {
+        // 役の打ち切り値は、役が見つけた解の値から取る。木が受け取るときに解を磨くと暫定解の値が丸めの程度だけ動き、打ち切り値もその分ずれる。
+        // 刈り込みの上限の余裕 (相対 1e-9、[`prune_limit_of`]) までのずれは、打ち切り値に届いたとみなす
+        let l = self.prune_limit();
+        let closed = b >= l - 1e-9 * l.abs().max(1.0) && b > f64::NEG_INFINITY;
+        if self.params.verbose && b >= l - 1e-6 * l.abs().max(1.0) {
+            eprintln!("MIP: CORE2: bound {b:.13e} against the prune limit {l:.13e} (closed {closed})");
+        }
+        let b = if closed { b.max(l) } else { b };
+        if b.is_finite() {
+            self.bisect_lb = self.bisect_lb.max(b);
+            if let Some(bd) = &self.board {
+                bd.publish("core2", b);
+            }
+        }
+        closed
+    }
+
+    /// core の役と比べる、core の役を除いた全体の下界 (値がなければ -∞)
+    fn core2_tree_lb(&self) -> f64 {
+        let v = self.global_lower_bound();
+        let v = if v.is_finite() { v } else { f64::NEG_INFINITY };
+        v.max(self.root_lb).max(self.root_cut_lb).min(self.prune_limit())
+    }
+
     /// 試作 `ENOMOTO_MIP_LBBOARD` ([`super::lbboard`]): 口の「役が示した下界」を `bisect_lb` に入れる (閉じる判定と時間切れの下界に使われる)。
     /// 主 (写しでない・サブ MIP でない求解) は、64 ノードごとに木の下界 (暫定解の値で抑える) を出どころ `tree` として書く。
     fn lbboard_poll(&mut self) {
@@ -50862,6 +51071,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             eprintln!("MIP: literal conflicts: added {}, in pool {} (aged out {}), pruned {} nodes, tightened {} bounds", self.lit_stats[0], self.lit_conflicts.len(), self.lit_conflicts.removed, self.lit_stats[1], self.lit_stats[2]);
             eprintln!("MIP: literal conflict pool: {}", self.lit_conflicts.diag_line());
+            if let Some(opt) = (!self.params.submip).then(diag_optval).flatten() {
+                use std::sync::atomic::Ordering::Relaxed;
+                let (n, k) = (DIAG_OPTVAL_CNT[0].load(Relaxed), DIAG_OPTVAL_CNT[1].load(Relaxed));
+                eprintln!("MIP: DIAG_OPTVAL: optimum {opt:.10e}, node first LPs {n}, at or above the optimum {k} ({:.4})", k as f64 / n.max(1) as f64);
+            }
             if super::hybrid::treegive('g') {
                 let ih = self.hy_lcg.as_ref().map_or([0; 2], |e| e.impl_hits());
                 eprintln!(
@@ -52090,8 +52304,8 @@ pub(super) fn inf_all() -> bool {
 }
 
 /// `ENOMOTO_MIP_DET1T` の文字 (analysis/det1t_20261120): 1 スレッドで同じ種の結果を再現させるため、時間で決めている所を手間で決める。
-/// 既定 `onilkWPFG` (`F`・`G` は 2026-12-22 に既定化 (利用者の承認、analysis/det1tfg_20261222)、`P` は 2026-12-13 に既定化 (決定性の直し、HEAD5 経由)、`onil` は 2026-11-21 に既定化、`k` は 2026-12-08 に既定化 (親の依頼・利用者の承認)、`W` は 2026-12-09 に既定化 (利用者の承認))。
-/// `=onil` で `k` の前の形、`=onilk` で `W` の前の形、`=onilkWP` で `F`・`G` の前の形、`=0` で以前の形。
+/// 既定 `onilkWPFGRJQ` (`Q` は 2026-12-28 に既定化 (決定性の直し、利用者の承認、analysis/crosssolve_20261227)、`R`・`J` は 2026-12-25 に既定化、`F`・`G` は 2026-12-22 に既定化 (利用者の承認、analysis/det1tfg_20261222)、`P` は 2026-12-13 に既定化 (決定性の直し、HEAD5 経由)、`onil` は 2026-11-21 に既定化、`k` は 2026-12-08 に既定化 (親の依頼・利用者の承認)、`W` は 2026-12-09 に既定化 (利用者の承認))。
+/// `=onil` で `k` の前の形、`=onilk` で `W` の前の形、`=onilkWP` で `F`・`G` の前の形、`=onilkWPFGRJ` で `Q` の前の形、`=0` で以前の形。
 /// `w` は 2026-12-09 に既定に入れたが、既定の LINLEARN の門を止めてしまった (節の側の手間がほぼ 0 に数えられた) ので既定から外し、
 /// 区間ごとの重さを掛ける直しの後も 4T で約 3% 遅かった (線形の解析を絞りすぎる。重さが問題ごとにずれる。analysis/det1t_20261208 の 7 版目の追い調べ) ので、
 /// 1 スレッドのときだけ効かせる `W` を既定にした (`=onilkw` で全スレッド数に入る)。
@@ -52109,11 +52323,12 @@ pub(super) fn inf_all() -> bool {
 /// `G` (2026-12-22 に既定化): 木の中の再スタートのガード KR の木の秒・根の秒を 1 スレッドで手間の秒で数える ([`det1t_guard`])。
 /// `R` (analysis/rootlp_20261224 の 14 節で既定化): 根のヒューリスティクスの枠 (`ENOMOTO_MIP_ROOTCAP` の `h`) を 1 スレッドで手間の秒で数える ([`det1t_rootcap`])。
 /// `J` (2026-12-25、決定性の直し、HEAD5 の依頼): 根の FJ の時間の上限を 1 スレッドで手間の秒で数える ([`det1t_fj`])。
+/// `Q` (2026-12-28 に既定化): 1 スレッドに残っていた壁時計の判断 4 か所を手間で数える ([`det1t_rcrow`])。
 /// `w` (試作、既定から外した。analysis/det1t_20261208 の 6 版目): `ENOMOTO_MIP_LINLEARN` の門と溜めの判定の時間 (`us[0..3]`) を、壁時計のマイクロ秒でなく
 /// 手間の時計 ([`crate::ticks::work_clock`]) で数える ([`super::linlearn::LinClock`])。これがないと graph20-20-1rand が 1 スレッドで分かれた。
 /// 今の形では節の解析の手間がほぼ 0 に数えられ、LINLEARN の線形の解析がほぼ止まる (misc07 4T で 1514 → 1 回、H7if の知らせ)
 pub(super) fn det1t(c: char) -> bool {
-    env_def!("ENOMOTO_MIP_DET1T", "onilkWPFGRJ").is_some_and(|v| v.contains(c))
+    env_def!("ENOMOTO_MIP_DET1T", "onilkWPFGRJQ").is_some_and(|v| v.contains(c))
 }
 
 /// 試作 (`ENOMOTO_MIP_LCGBANK` の `H`・`K`・`3`、analysis/lcgbank1t_20261210。HEAD5 の依頼・利用者の案): ノード単位で、閉じたノードの重み 0.5^深さ を

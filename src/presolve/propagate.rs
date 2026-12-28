@@ -980,6 +980,10 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
         (old - new).abs() > PROPAGATE_EPS && (reltol == 0.0 || (old - new).abs() > reltol * (1.0 + old.abs()))
     };
     let mut res = EqPropagateResult { infeasible: false, forcing_rows: 0, fixed_cols: 0, tightened: 0, converged: false, passes_used: 0, work: 0 };
+    // 等式の強制行で動ける列が 1 本でも残るなら、ほかの列も固定しない (`ENOMOTO_T_FORCING_WHOLE`、既定 1、0 で以前の動き)。ほかの列だけを固定すると、
+    // 残した列の値は行から 1 点に決まり、残した意味がなくなる: 幅 3.6e-11 の列 (係数 18890) を 0 に固定し、同じ行の係数 1.4e-9 の列を 500 に
+    // 決めて、500.00003 を使う最適解を切った (fuzz_smallcoef の種 9316311、analysis/widecoef_20261224 の 68 節)
+    let whole = tunable!("ENOMOTO_T_FORCING_WHOLE", 1usize, usize) != 0;
     // 行 i を既に強制行として数えたか (forcing_rows の重複カウント防止)
     let mut forcing_seen = vec![false; ar.nrows()];
     for _pass in 0..limit.max_passes {
@@ -1061,12 +1065,13 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
                 // 余裕のうちで動ける列は固定しない ([`forcing_fixes`])。1 列でも残せば、下の境界の強化に回す
                 let slack = bi - finite_sum_inf;
                 let scale = abs_activity(csr_row_iter(a, i), lb, ub, false).max(bi.abs());
-                let mut all = true;
+                let keep = whole && csr_row_iter(a, i).any(|(j, v)| v != 0.0 && lb[j] < ub[j] && !forcing_fixes(slack, v, scale));
+                let mut all = !keep;
                 for (j, v) in csr_row_iter(a, i) {
                     if v == 0.0 {
                         continue;
                     }
-                    if !forcing_fixes(slack, v, scale) {
+                    if keep || !forcing_fixes(slack, v, scale) {
                         all = false;
                         continue;
                     }
@@ -1093,12 +1098,13 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
                 }
                 let slack = finite_sum_sup - bi;
                 let scale = abs_activity(csr_row_iter(a, i), lb, ub, true).max(bi.abs());
-                let mut all = true;
+                let keep = whole && csr_row_iter(a, i).any(|(j, v)| v != 0.0 && lb[j] < ub[j] && !forcing_fixes(slack, v, scale));
+                let mut all = !keep;
                 for (j, v) in csr_row_iter(a, i) {
                     if v == 0.0 {
                         continue;
                     }
-                    if !forcing_fixes(slack, v, scale) {
+                    if keep || !forcing_fixes(slack, v, scale) {
                         all = false;
                         continue;
                     }
