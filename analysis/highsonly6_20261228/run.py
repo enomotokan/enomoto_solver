@@ -18,7 +18,7 @@ if len(a)>3: s=highspy.HighsSolution(); s.col_value=[float(l) for l in open(a[3]
 t=time.perf_counter(); h.run(); t=time.perf_counter()-t
 i=h.getInfo(); s=h.modelStatusToString(h.getModelStatus()).lower(); h.writeSolution(a[2],1)
 print("RES "+json.dumps(dict(status="time_limit" if s=="time limit reached" else s,objective=i.objective_function_value,bound=i.mip_dual_bound,nodes=i.mip_node_count,time=t)))'''
-X = {"nof": {"ENOMOTO_MIP_TREEEFF": "rpshg"}, "df": {"ENOMOTO_MIP_HO4_ACFIX": "df"}}
+X = {"nof": {"ENOMOTO_MIP_TREEEFF": "rpshg"}, "df": {"ENOMOTO_MIP_HO4_ACFIX": "df"}, "allh": {"ENOMOTO_MIP_RESTART_ALL_HEURS": "1"}}
 def cols(f):  # HiGHS の解の書き出し (列の表だけ) → (名前, 値) を列の順に
     r = []; h = None
     for l in open(f):
@@ -33,6 +33,7 @@ def give(p, q):  # 3 並びの HiGHS の解のうち一番良いものを、こ�
 U = [(p, q, ("ours", "highs") if (i + k) % 2 else ("highs", "ours")) for i, q in enumerate((0, 2, 3)) for k, p in enumerate(P)]  # 並びごとに先後が替わる
 U += [(p, q, (x,)) for q in (0, 2, 3) for p, x in (("rd-rplusc-21", "nof"), ("satellites2-60-fs", "df"))]
 U += [(p, q, ("sol", "hsol") if i % 2 else ("hsol", "sol")) for i, q in enumerate((0, 2)) for p in P]  # (3) 同じ最適解を最初に渡す
+U += [(p, q, ("allh",)) for q in (0, 2) for p in ("s250r10", "nexp-150-20-8-5")]  # 再スタートの後に、前に失敗したヒューリスティクスも回す
 for p, q, ws in U:
     ws = [w for w in ws if (p, q, w) not in done]
     if not ws: continue

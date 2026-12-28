@@ -2,7 +2,7 @@
 HiGHS は「X% inactive integer columns, restarting」と「Model after restart has」の行、当方は「MIP: restart N (」・「TREE restart」と SHRINK・TRSTAT の行。
 木の始め = HiGHS は処理ノードが 0 でなくなる前の最後の根の行、当方は TRSTAT: tree start の最後。値はどちらもログの時刻 (当方は outer)。"""
 import glob, gzip, json, os, re, sys
-D = os.path.dirname(os.path.abspath(__file__)); Q = [int(a) for a in sys.argv[1:]]
+D = os.path.dirname(os.path.abspath(__file__)); Q = [int(a) for a in sys.argv[1:] if a.isdigit()]
 R = {(r["p"], r["q"], r["who"]): r for r in map(json.loads, open(D + "/res.jsonl"))}
 num = lambda s: float("inf") if s in ("inf", "Large") else float(s)
 def highs(T):
@@ -42,7 +42,14 @@ if __name__ == "__main__":
     g = lambda v: "-" if v is None else f"{v:.7g}"
     for (p, q, w), r in sorted(R.items()):
         if Q and q not in Q: continue
-        T = gzip.open(f"{D}/logs/{p}_q{q}_{w}.log.gz", "rt").read().split("\n"); c, ev, root = (highs if w == "highs" else ours)(T)
+        T = gzip.open(f"{D}/logs/{p}_q{q}_{w}.log.gz", "rt").read().split("\n"); c, ev, root = (highs if w in ("highs", "hsol") else ours)(T)
         e = " ".join(f"{'?' if x[1] is None else format(x[1], '.1f')}@{'木' if x[0] is None or x[0][0] is None else format(x[0][0], '.0f')}" for x in ev)
         z = [x[2] for x in ev if x[2]]
         print(f"| {p} | {q} | {w} | {r['status']} {r.get('time') or 0:.0f} 秒 {g(r.get('objective'))} / {g(r.get('bound'))} | " + (f"{root[0]:.0f}: {g(root[2])} / {g(root[3])}" if root else "-") + f" | {len(ev)} | {c} → {z[-1] if z else c} | {e} |")
+    if "-v" in sys.argv:  # 当方の再スタートの判定: 次の段の手間 w × 固定の割合 s と、再スタートの手間 C
+        for (p, q, w), r in sorted(R.items()):
+            if w in ("highs", "hsol") or Q and q not in Q: continue
+            print(f"\n{p} q{q} {w}")
+            for l in gzip.open(f"{D}/logs/{p}_q{q}_{w}.log.gz", "rt"):
+                m = re.search(r"MIP: (ROOTRESTART2 .*?: next stage .*|ROOTRESTART2 tree work.*|restart \d+ \(.*|TREE restart.*|early restart.*|TRSTAT: tree start.*)", l) or re.match(r"(TRSTAT: tree start.*)", l)
+                if m: print("  " + m[1][:230])
