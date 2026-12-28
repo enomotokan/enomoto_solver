@@ -37,6 +37,7 @@ fn mag_of(v: &[f64]) -> f64 {
 /// `n` = 残りで木の下界に届かない見込みの間は番を取らない、`h` = 行き詰まった重い層へ成果の見込みで戻る ([`Core2::heavier`])、
 /// `r` = 目的の列だけの一般の行の倍数で出発の下界を上げる、`R` = どの行でも ([`row_shift`])、
 /// `4` = 複数スレッドのときだけ使う (1 スレッドの道筋は既定と同じ)、
+/// `b` = 複数スレッドで、木が根と同じ時間だけ進んでから始める、`f` = 複数スレッドで、番の重みを「使った時間 ÷ 根の時間」までに抑える ([`Turn::ramp`])、
 /// `l` = 核を LP のカットにする見込みの診断 (1 スレッドの木の始めで数えて求解を終える、[`super::solver::corecut`])
 fn val() -> &'static str {
     env_str!("ENOMOTO_MIP_CORE2").filter(|v| !matches!(*v, "" | "0" | "off")).unwrap_or("")
@@ -1490,6 +1491,12 @@ impl Turn {
         self.credit = self.credit.max(0.0);
     }
 
+    /// 文字 `f` (複数スレッド): 重みを「役が今までに使った時計 ÷ 根までの時計」で抑える。根と同じ長さだけ木が進むごとに、役は今までに使った分までを
+    /// 足せる (成果が続けば持ち分は指数で育ち、終わりの近い木からは 1 区切りの分しか取らない)
+    pub(crate) fn ramp(&mut self, used: f64, root: f64) {
+        self.w = self.w.min(used / root.max(f64::MIN_POSITIVE));
+    }
+
     /// 番の後: `t` は番の始めと終わりの時計、`used` は番の手間 (1 スレッドは [`clock`])、`tree` は番の前の木の下界、`own` は番の前と後のこの役の下界、`open` は木の残りの重み、
     /// `lim` は打ち切り値、`need` は番の中の 1 回の手間の最大
     #[allow(clippy::too_many_arguments)]
@@ -1687,6 +1694,9 @@ fn run(p: &MipProblem, dom: Domain, phase: Vec<f64>, max_len: usize, sh: &Share,
     let own0 = r.bound();
     let mut turn: Option<Turn> = None;
     let mut cur: Option<(f64, f64, f64, f64, bool, f64)> = None;
+    // 文字 `f`: 根までの時間 (文字 `b` では始めた時点の半分、[`super::solver`] の `core2_tick`)
+    let root = start.elapsed().as_secs_f64() * if has('b') { 0.5 } else { 1.0 };
+    let ramp = has('f');
     let stopped = || sh.stop.load(Ordering::Relaxed) || deadline.is_some_and(|d| Instant::now() >= d);
     while !stopped() {
         h.lcg = sh.lcg.lock().unwrap().clone();
@@ -1697,7 +1707,8 @@ fn run(p: &MipProblem, dom: Domain, phase: Vec<f64>, max_len: usize, sh: &Share,
         if has('e') && turn.is_none() && tree.is_finite() {
             turn = Some(Turn::new(now, tree, own0, 0.0));
         }
-        let lead = al.want(now);
+        // 見込みが木を越えていれば続けて回す。文字 `f` では、持ち分が 1 まで育ってから
+        let lead = al.want(now) && (!ramp || al.used >= root);
         let mut go = lead;
         if let Some(t) = &mut turn {
             if let Some((t0, tr, o, b, l, need)) = cur {
@@ -1705,6 +1716,9 @@ fn run(p: &MipProblem, dom: Domain, phase: Vec<f64>, max_len: usize, sh: &Share,
                     t.settle((t0, now), now - t0, tr, (o, r.bound()), f64::from_bits(sh.open.load(Ordering::Relaxed)), r.upper(&h), need.min(b));
                     if l {
                         t.forgive();
+                    }
+                    if ramp {
+                        t.ramp(al.used, root);
                     }
                     if verbose && now >= 1.1 * logged {
                         eprintln!("MIP: CORE2: turn {} at {now:.2}s: {:.2}s, next weight {:.4}", t.turns, now - t0, t.weight());
@@ -1715,6 +1729,8 @@ fn run(p: &MipProblem, dom: Domain, phase: Vec<f64>, max_len: usize, sh: &Share,
             if cur.is_none() {
                 // 文字 `n`: 残りで木の下界に届かない見込みの間は番を取らない (休みの明けの 1 回の試し直しだけ)
                 let due = t.due(now).filter(|_| !(has('n') && al.late));
+                // 文字 `f`: 最初の番は 1 区切りだけ、すぐ試す
+                let due = if ramp && t.turns == 0 { Some(0.0) } else { due };
                 if lead || due.is_some() {
                     cur = Some((now, tree, r.bound(), due.unwrap_or(0.0), lead, 0.0));
                 }
@@ -2151,6 +2167,11 @@ mod tests {
             (1..10).for_each(|t| a.after(1.0, t as f64, t as f64, left, f64::INFINITY));
             a.late
         };
+        // 文字 `f`: 重みは使った時計 ÷ 根まで。根と同じ長さだけ木が進むと、次の番は今までに使った分だけ取れる
+        let mut t = Turn::new(20.0, 0.0, 0.0, 0.0);
+        t.settle((20.0, 20.5), 0.5, 0.0, (0.0, 1.0), 1.0, 10.0, 0.0);
+        t.ramp(0.5, 10.0);
+        assert!((t.weight() - 0.05).abs() < 1e-12 && t.due(30.0).is_none() && (t.due(40.5).unwrap() - 0.5).abs() < 1e-9);
         assert!(!run(5.0, 1.0) && !run(100.0, 100.0) && run(1000.0, 100.0));
         // 伸びていない役は、どれだけ残っていても届かない
         let mut a = Alloc::default();

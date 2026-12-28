@@ -1371,6 +1371,8 @@ struct Core2Slot {
     last: f64,
     /// 好む値を渡したときの暫定解の値
     z: Option<f64>,
+    /// 複数スレッドの文字 `b`: 木の最初のノードまでの秒
+    root: Option<f64>,
 }
 
 /// 試作 `ENOMOTO_MIP_REGPROBE` の段 c ([`super::regprobe::Stage`]): 根の大域の境界・根の LP で候補を回す
@@ -47612,6 +47614,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let p = self.p;
         let b = if self.params.threads > 1 && !super::core2::has('s') {
             if self.core2.th.is_none() {
+                // 文字 `b`: 木が根と同じ時間だけ進むまでは始めない (短く終わる問題では役を作らない)
+                if super::core2::has('b') {
+                    let e = self.start.elapsed().as_secs_f64();
+                    if at.is_some() || e < 2.0 * *self.core2.root.get_or_insert(e) {
+                        return false;
+                    }
+                }
                 let mut dom = self.dom.clone();
                 dom.reset_to_root(p);
                 let h = if dom.propagate(p) {
