@@ -27,6 +27,14 @@ def digest(e):
 R = {(r["p"], r["q"], r["s"], r["arm"]): r for r in map(json.loads, out.open())} if out.exists() else {}
 D = Path(tempfile.gettempdir()) / "lpcut_q"  # 並べ替えの問題と、走のログ
 D.mkdir(exist_ok=True)
+TWIN = {("q2", 1): ("q1", 1), ("", 3): ("", 2)}
+
+
+def same(a, b):
+    k = lambda r: (r["status"], r["nodes"], r["root_bound"], r["end"], [i[:2] for i in r["inc"]])
+    return bool(a and b and a["status"] == "optimal" and k(a) == k(b))
+
+
 for q, s in (("", 1), ("q1", 1), ("q2", 1), ("", 2), ("", 3)):
     for p in HIT + CTL:
         solved = [R[p, "", 1, a]["status"] == "optimal" for a in arms if (p, "", 1, a) in R]
@@ -38,9 +46,14 @@ for q, s in (("", 1), ("q1", 1), ("q2", 1), ("", 2), ("", 3)):
             if not g.exists():
                 subprocess.run([sys.executable, "-I", str(M / "analysis/frac_20261226/permute_mps.py"), str(f), str(g), q[1:]], check=True)
             f = g
-        for a in random.Random(f"{p}{q}{s}").sample(arms, len(arms)):
+        order = random.Random(f"{p}{q}{s}").sample(arms, len(arms))
+        if (q, s) in TWIN:  # 前の組と同じ道かを見るため、切を先に
+            order.sort(key=lambda a: a != "n")
+        for a in order:
             if (p, q, s, a) in R:
                 continue
+            if a != "n" and (q, s) in TWIN and same(R.get((p, q, s, "n")), R.get((p, *TWIN[q, s], "n"))):
+                continue  # 切が前の組とまったく同じ道 (並べ替えの後の REORDER で同じ並びに戻る・乱数を使わない): 独立な組ではないので測らない
             env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
             env.update(OPENBLAS_NUM_THREADS="1", PYTHONPATH=ver, ENOMOTO_MIP_THREADS="1", ENOMOTO_T_MIP_SEED=str(s), ENOMOTO_MIP_LPCUT=a, ENOMOTO_MIP_LOG="1")
             cmd = [sys.executable, str(M / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(f), "--time-limit", "120", "--threads", "1"]

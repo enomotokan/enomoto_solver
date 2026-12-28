@@ -18,3 +18,5 @@ fuzz_symmetric rc=0 panic 0 | bad 0 of 200 time 9.9
 fuzz_components rc=0 panic 0 | bad 0 of 200 statuses {'optimal': 150, 'infeasible': 50} time 17.9
 fuzz_mcf rc=0 panic 0 | bad 0 of 200 {'optimal': 189, 'infeasible': 11} time 28.2
 fuzz_smallcoef rc=0 panic 0 | bad 7 unsolved 7 of 2000 time 51.0
+fuzz_eqtri rc=0 panic 0 | 4000 問 (4T)、点の破れの最大 6.2e-14、31 秒: 誤り 0
+fuzz_eqtri_skip rc=0 panic 0 | 4000 問 (4T)、点の破れの最大 2.5e-14、31 秒: 誤り 0
