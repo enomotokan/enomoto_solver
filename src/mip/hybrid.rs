@@ -347,6 +347,15 @@ pub(super) fn lcgmem() -> bool {
     env_def!("ENOMOTO_MIP_LCGMEM", "0").is_some_and(|v| v == "1")
 }
 
+/// 診断 `ENOMOTO_MIP_DIAG_LEAFOVER=1` (既定オフ、解き方は変えない。analysis/objub_20261226 の README 12.29 節): 葉の LP 1 本の手間 `work` が、
+/// その回 (専用スレッドでは区切り) に渡した枠 `budget` の全部を超えたら 1 行出す。枠が手間で決まっていない回 (0 や無限大) は数えない
+pub(super) fn leafover(side: &str, work: f64, budget: f64, secs: f64, how: &str) {
+    static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if work > budget && budget > 0.0 && *F.get_or_init(|| env_str!("ENOMOTO_MIP_DIAG_LEAFOVER").is_some_and(|v| v == "1")) {
+        eprintln!("MIP: LEAFOVER {side} work {work:.3e} budget {budget:.3e} secs {secs:.3} {how}");
+    }
+}
+
 /// 試作 `ENOMOTO_MIP_ROOTLCG` (**未設定は `lo` で既定で使う** (2026-12-10)、`=0` で前の形。親の依頼・利用者の承認、analysis/rootprof_20261206 の候補 1、analysis/rootlcg_20261206): LCGBANK の取り分の時計を
 /// 木に入ったときでなく求解の始め (前処理の後) から数え、根の呼び口 (根の LP の前・根の LP の後・カットのラウンドの合間・根の発見法の後) でも
 /// 木のノードの区切りと同じ勘定 ([`super::solver::Solver`] の `lcg_bank_tick`) で全体の LCG を回す。根で閉じたら下界を刈りの上限にして根の残りを飛ばす。
