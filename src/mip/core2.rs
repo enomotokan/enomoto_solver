@@ -763,6 +763,15 @@ impl Core2 {
     }
 
     /// core を 1 本取るか、層を 1 つ動かす。`obj` は元の問題の目的の項
+    /// 木の学んだ節 (大域的に正しいもの。学んだ時の打ち切り値に頼りうる) を探索役に足す。列の番号は元の問題と同じ
+    pub(crate) fn import(&mut self, cl: &[Vec<Lit>], limit: f64) -> usize {
+        let k = self.eng.import_clauses(&self.q, cl);
+        if k > 0 {
+            self.dep = self.dep.min(limit);
+        }
+        k
+    }
+
     pub(crate) fn step(&mut self, host: &mut dyn Host, obj: &[(usize, f64)], lim: &Limits) -> Step {
         if self.done {
             return Step::Done;
@@ -1037,6 +1046,56 @@ impl Alloc {
         };
         self.rest = if go { None } else { Some(2.0 * elapsed) };
         self.rests += !go as u64;
+    }
+}
+
+/// 文字 `e`: 1 スレッドの番の決め ([`super::dwbound::DwRate`] と同じ物差し)。根までの手間だけ木が進んでから始め、番の貯えは「木の手間 × w」
+/// (w ≤ 1 なので木に半分以上が残る)。w は、木の終わりまでの割合の進み (閉じた重み + 下界の伸び ÷ 始めの隙間) と、この役の終わりまでの割合の進み
+/// (自分の下界の伸び ÷ 自分の始めの隙間) を手間あたりで比べて決める。この役の下界は木よりずっと下から始まりうるので、全体の下界の伸びではなく
+/// 自分の下界で測る (全体で測ると、追い付くまでの進みが見えない)
+pub(crate) struct Turn {
+    rate: super::dwbound::DwRate,
+    w: f64,
+    credit: f64,
+    /// 前の番の終わりの時計と木の下界
+    tree0: (f64, f64),
+    /// 始めの木の下界・この役の下界
+    lb0: f64,
+    own0: f64,
+    /// 前の番の核 1 個に使った手間の一番大きいもの (貯えがこれに満たなければ番を始めない)
+    need: f64,
+    pub turns: u64,
+}
+
+impl Turn {
+    pub(crate) fn new(now: f64, tree: f64, own: f64) -> Turn {
+        Turn { rate: Default::default(), w: 1.0, credit: 0.0, tree0: (now, tree), lb0: tree, own0: own, need: 0.0, turns: 0 }
+    }
+
+    /// 番の手間 (始めないなら `None`)。`root` は根までの手間
+    pub(crate) fn due(&self, now: f64, root: f64) -> Option<f64> {
+        let c = self.credit + self.w * (now - self.tree0.0);
+        (c > 0.0 && c >= self.need && (self.turns > 0 || c >= root)).then_some(c)
+    }
+
+    /// 番の後: `t0`・`t1` は番の始めと終わりの時計、`tree` は番の前の木の下界、`own` は番の前と後のこの役の下界、`open` は木の残りの重み、
+    /// `lim` は打ち切り値、`need` は番の中の 1 回の手間の最大
+    pub(crate) fn settle(&mut self, t: (f64, f64), tree: f64, own: (f64, f64), open: f64, lim: f64, need: f64) {
+        let (tw, used) = (t.0 - self.tree0.0, t.1 - t.0);
+        self.credit += self.w * tw - used;
+        let gap = lim - self.lb0;
+        let gain = |a: f64, b: f64| if b > a && a.is_finite() { b - a } else { 0.0 };
+        // この役の進みは、自分の始めの隙間の割合を木の隙間の物差しに直して渡す
+        let og = lim - self.own0;
+        let up = if og > 0.0 && og.is_finite() && gap.is_finite() { gain(own.0, own.1.min(lim)) / og * gap } else { 0.0 };
+        self.w = self.rate.step(self.w, tw, used, open, (gain(self.tree0.1, tree), up), gap);
+        self.tree0 = (t.1, tree);
+        self.need = need;
+        self.turns += 1;
+    }
+
+    pub(crate) fn weight(&self) -> f64 {
+        self.w
     }
 }
 

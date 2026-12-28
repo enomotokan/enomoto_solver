@@ -1343,6 +1343,10 @@ struct Core2Slot {
     th: Option<super::core2::Handle>,
     /// 1 スレッド: 役と配分
     role: Option<Box<(super::core2::Core2, super::core2::Alloc)>>,
+    /// 1 スレッドの文字 `e` の番 ([`super::core2::Turn`])、文字 `c` で渡し終えた木の節の通し番号と渡した数
+    turn: Option<super::core2::Turn>,
+    seq: u64,
+    given: usize,
     /// 作れなかった・終わった
     off: bool,
     /// 1 スレッド: 前の回の終わりの手間
@@ -47559,9 +47563,23 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             let mut slot = self.core2.role.take().unwrap();
             let (r, al) = &mut *slot;
-            al.note_tree(now, self.core2_tree_lb());
+            let tree = self.core2_tree_lb();
+            al.note_tree(now, tree);
             let mut done = false;
-            if solo || al.want(now) {
+            // 文字 `e`: 番は DWBOUND の `e`・`h` と同じ物差しで決める ([`super::core2::Turn`])
+            let te = !solo && super::core2::has('e');
+            if te && self.core2.turn.is_none() {
+                self.core2.turn = Some(super::core2::Turn::new(now, tree, r.bound()));
+            }
+            let due = if te { self.core2.turn.as_ref().and_then(|t| t.due(now, self.dw_root_work())) } else { (solo || al.want(now)).then_some(gap) };
+            if let Some(gap) = due {
+                // 文字 `c`: 前の番の後に木が学んだ節を渡す (対称性に頼る理由が混じりうるときは渡さない。`ENOMOTO_MIP_LCGSHARE` の `c` と同じ条件)
+                if super::core2::has('c') && !orbitope_reason() {
+                    let (cl, seq) = self.lit_conflicts.since(self.core2.seq);
+                    self.core2.seq = seq;
+                    self.core2.given += r.import(&cl, self.prune_limit());
+                }
+                let (own0, mut need) = (r.bound(), 0.0f64);
                 let z = self.incumbent.as_ref().map(|(z, _)| *z);
                 if z != self.core2.z {
                     self.core2.z = z;
@@ -47590,8 +47608,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         logged = e;
                         eprintln!("MIP: CORE2: solo {e:.2}s {}", r.line());
                     }
+                    need = need.max(k1 - k0);
                     done = s == super::core2::Step::Done;
-                    if done || self.time_up() || (!solo && (!al.want(k1) || k1 - t0 >= gap)) {
+                    if done || self.time_up() || (!solo && (!te && !al.want(k1) || k1 - t0 >= gap)) {
                         break;
                     }
                 }
@@ -47599,6 +47618,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     eprintln!("MIP: CORE2: {:.2}s used {:.3e} of {:.3e} ticks rests {} tree {:.10e} {}", self.start.elapsed().as_secs_f64(), al.used, crate::ticks::total(), al.rests, self.core2_tree_lb(), r.line());
                 }
                 self.core2.last = crate::ticks::total();
+                if te {
+                    let (open, lim) = (self.lcg_open_weight(2000), self.prune_limit());
+                    let (t1, given) = (self.core2.last, self.core2.given);
+                    if let Some(t) = self.core2.turn.as_mut() {
+                        t.settle((now, t1), tree, (own0, r.bound()), open, lim, need.min(gap));
+                        if self.params.verbose {
+                            eprintln!("MIP: CORE2: turn {}: work {:.3e}, tree open {open:.4e}, own bound {own0:.8e} -> {:.8e}, next weight {:.4}, clauses given {given}", t.turns, t1 - now, r.bound(), t.weight());
+                        }
+                    }
+                }
             }
             let b = r.bound();
             if done {
