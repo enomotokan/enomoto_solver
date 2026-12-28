@@ -1,0 +1,56 @@
+From 6d653ac88fda9ce52339511a9d39898c9eb58e59 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 28 Dec 2026 12:29:09 +0000
+Subject: [PATCH 2/7] =?UTF-8?q?2:=20=E5=BC=B7=E5=88=B6=E8=A1=8C=E3=81=AE?=
+ =?UTF-8?q?=202=20=E9=A0=85=E7=AD=89=E5=BC=8F=20(FORCEQ=5FEXACT)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ src/mip/mod.rs | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index 81ad1b9eab..4d6024886a 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -8317,6 +8317,15 @@ fn forceq_shifted(a: f64, int: bool, gap: f64, err: f64) -> bool {
+     e > 0.0 && e > if int { 1e-6 } else { 1e-9 } * a.abs() && tunable!("ENOMOTO_T_FORCEQ_SHIFT", 1usize, usize) != 0
+ }
+ 
++/// [`tree2_forceq_rows`]・[`forceq_int_rows`] で、行の活動の端と右辺の食い違い `gap` が計算の丸め (`mag` = 項と右辺の大きさの和) を越えるか。越えるなら
++/// 2 項等式を作らない (元の行は残るので、作らないのは常に正しい)。境界の値で作った 2 項等式を元の行に代入すると、食い違いが `gap·y = gap` の形で残り、
++/// 0-1 列 `y` が決まってしまう: `v = a w` の行と、余裕 1e-9 だけ広げた v の境界から `v = -1e-9 + (a + 1e-9) w` を足し、w = 1 に固定して最適解
++/// -629.87 を切り -1.66 を返した (analysis/control30_20261228/fuzz_switch.py --wide の種 27022、analysis/widecoef_20261224 の 72 節)。
++/// `ENOMOTO_T_FORCEQ_EXACT=0` で以前の動き
++fn forceq_inexact(gap: f64, mag: f64) -> bool {
++    gap > 8.0 * f64::EPSILON * mag && tunable!("ENOMOTO_T_FORCEQ_EXACT", 1usize, usize) != 0
++}
++
+ /// 桁落ちした行の誤差
+ fn forceq_row_err(r: &[(usize, f64)]) -> f64 {
+     crate::presolve::rowerr::logic(r)
+@@ -8389,6 +8398,9 @@ fn tree2_forceq_rows(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64],
+             continue;
+         };
+         let gap = if low_at_0 { (r0 - lo).abs().max((r1 - hi).abs()) } else { (r0 - hi).abs().max((r1 - lo).abs()) };
++        if forceq_inexact(gap, mag) {
++            continue;
++        }
+         let err = forceq_row_err(r);
+         for &(j, a) in r {
+             if j == yj || a == 0.0 || forceq_negligible(a, col_lo[j], col_up[j], tol) || forceq_shifted(a, false, gap, err) || !seen.insert((j, yj)) {
+@@ -8470,6 +8482,9 @@ fn forceq_int_rows(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], c
+             }
+         }
+         let Some((yj, low_at_0, gap)) = pick else { continue };
++        if forceq_inexact(gap, mag) {
++            continue;
++        }
+         let err = forceq_row_err(r);
+         for &(j, a) in r {
+             if j == yj || a == 0.0 || forceq_negligible(a, col_lo[j], col_up[j], tol) || forceq_shifted(a, is_int[j], gap, err) || !seen.insert((j, yj)) {
+-- 
+2.43.0
+

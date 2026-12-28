@@ -22,7 +22,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// `Σ_j d_j (x_j - 境界) = -L(y)` (`d = -A^T y`、各項は 0 以上) を満たすので、`d_j > 0` の整数列は `x_j - 下限 <= -L / d_j`
     /// (上限側も同じ) で、これが 1 未満なら固定してよい。費用 0・上界 0 の被約費用の固定で、LP を解かずに正しい
     /// (中心の点の値で固定する `HO4_ACFIX` は確かめなしでは誤り、LP で確かめると satellites2 では間に合わない)
-    pub(super) fn acfix_dual(&mut self, deadline: Instant) {
+    pub(super) fn acfix_dual(&mut self, deadline: Instant, det_cap: Option<f64>) {
         let p = self.p;
         let t0 = Instant::now();
         // 内点法の手間 (KKT の分解の演算数、[`crate::ticks::ipm_add`]) を、スレッドの手間の合計にも足す。丸めの内点法は合計に足さない
@@ -72,7 +72,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let _g = crate::ticks::ipm_work_guard();
             let w0 = crate::ticks::total_with_ipm() - crate::ticks::total();
             // [`crate::ticks::ipm_over`] は (手間の合計 + 内点法の手間) を期限と比べるので、今の内点法の手間 `w0` の分を足しておく
-            let _b = wcap.map(|c| crate::ticks::budget_guard(w0 + c.max(0.0)));
+            let cap = match (wcap, det_cap) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+            let _b = cap.map(|c| crate::ticks::budget_guard(w0 + c.max(0.0)));
             let ip = if obs_k || obs_p {
                 let (lp, dom, p) = (&self.lp, &self.dom, self.p);
                 let plat = tunable!("ENOMOTO_T_MIP_HO4_ACFIX_PLAT", 5usize, usize);
@@ -269,7 +273,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_HO4_ACFIX=d` ([`Self::acfix_dual`]): 費用 0 の内点法を、丸めの内点法とは別に同じ予算 (壁時計) で先に回す
         // (丸めの手間の予算 (`DET1T` の `i`) の中で回すと、satellites2-40 では 14 反復で手間の上限に当たり、双対が固定を示せなかった)
         if !self.params.submip && self.snap.is_none() && acfix_d() {
-            self.acfix_dual(Instant::now() + Duration::from_secs_f64(budget));
+            // 1 スレッドの手間の時計 (`DET1T` の `i`) では、予算を手間でも数えて止める (道筋が壁時計によらない)。壁時計の期限は予算のまま:
+            // 内点法の下ごしらえ (KKT の並べ方など) は手間に入らないので、丸めと同じ 10 倍の安全網にすると、bohle では下ごしらえだけで
+            // 300 秒 (600 秒の 1T) 回った。壁時計で止まるのは手間の進みが遅い下ごしらえの間だけになる
+            // (壁時計の予算だけで止めると、予算の際で止まる問題 (satellites2-25 1T: 手間 84.9、24.7 秒で失敗) で走りごとに固定の有無が変わる)
+            let det_a = super::solver::det1t('i');
+            self.acfix_dual(Instant::now() + Duration::from_secs_f64(budget), det_a.then_some(budget * 1e9));
         }
         // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 内点法の KKT 系を持てなければ回さない (持った分はこの関数の終わりに返す)
         let Some(_mg_tok) = crate::memguard::acquire(crate::memguard::Kind::Ipm, crate::memguard::est_ipm(p.m, p.n, p.nnz)) else {
