@@ -52,16 +52,28 @@
 | highs_t1 | neos-2746589-doon | 2 | - | 93 | 40・2012.6・L | 2008.2 | 2008.2 | 4594 |
 | highs_t1 | neos-2746589-doon | 3 | - | 324 | 369・2047.5・T | 2025.6 | 1999.1 | 1640 |
 | k4_t4 | cmflsp50-24-8-8 | 1 | 1.0 | 103 | 67・57779929・MIP: new incumbent 5.7779929087e7 at node 0 (65.79s) [RENS (LP before cuts)] | 57170399 | 54928059 | 30615 |
+| k4_t4 | cmflsp50-24-8-8__q1 | 1 | 1.1 | 174 | 64・57676156・MIP: new incumbent 5.7676156350e7 at node 0 (62.46s) [RENS] | 56432656 | 54840463 | 16024 |
 | k4_t4 | neos-2746589-doon | 1 | 3.3 | 51 | 51・2048.2・MIP: new incumbent 2.0482000000e3 at node 0 (41.33s) [root reduced cost] | 2048.2 | 1988.5 | 13646 |
+| k4_t4 | neos-2746589-doon__q1 | 1 | 4.4 | 69 | 68・2024.2・MIP: new incumbent 2.0242000000e3 at node 0 (56.60s) [root reduced cost] | 2024 | 1988.1 | 9569 |
 | k4_t4 | csched007 | 1 | 0.0 | 11 | 19・513・MIP: new incumbent 5.1300000000e2 at node 3217 (19.26s) [other thread (tree)] | 351 | 344 | 214898 |
+| k4_t4 | csched007__q1 | 1 | 0.1 | 14 | -・-・MIP: new incumbent 4.6200000000e2 at node 4324 (28.49s) [other thread (tree)] | 351 | 351 | 206321 |
 | k4_t4 | csched008 | 1 | 0.1 | 8 | 14・189・MIP: new incumbent 1.8900000000e2 at node 1409 (14.07s) [tree] | 173 | 171 | 93950 |
+| k4_t4 | csched008__q1 | 1 | 0.1 | 10 | 44・187・MIP: new incumbent 1.8700000000e2 at node 4814 (43.99s) [other thread (tree)] | 173 | 173 | 43512 |
 | k4_t4 | rd-rplusc-21 | 1 | 0.2 | 23 | 23・167517.79・MIP: new incumbent 1.6751779391e5 at node 1 (14.14s) [tree (LCG thread)] | 165395.28 | 100 | 205121 |
+| k4_t4 | rd-rplusc-21__q1 | 1 | 0.7 | 52 | 447・172259・MIP: new incumbent 1.7225900239e5 at node 2123 (432.84s) [tree] | 166848.28 | 100 | 10103 |
+| k4_t4 | triptim1 | 1 | 19.9 | 94 | なし | - | 22.8681 | 6 |
 | kli4_t4 | cmflsp50-24-8-8 | 1 | 1.0 | 124 | 63・57779929・MIP: new incumbent 5.7779929087e7 at node 0 (62.31s) [RENS (LP before cuts)] | 56522417 | 54973149 | 32518 |
+| kli4_t4 | cmflsp50-24-8-8__q1 | 1 | 1.0 | 108 | 66・57676156・MIP: new incumbent 5.7676156350e7 at node 0 (64.88s) [RENS] | 56458586 | 54868211 | 28967 |
 | kli4_t4 | neos-2746589-doon | 1 | 3.1 | 51 | 51・2048.2・MIP: new incumbent 2.0482000000e3 at node 0 (41.56s) [root reduced cost] | 2009.1 | 1988.5 | 14949 |
+| kli4_t4 | neos-2746589-doon__q1 | 1 | 4.7 | 70 | 69・2024.2・MIP: new incumbent 2.0242000000e3 at node 0 (58.03s) [root reduced cost] | 2024 | 1988.1 | 16771 |
 | kli4_t4 | csched007 | 1 | 0.1 | 12 | 26・594・MIP: new incumbent 5.9400000000e2 at node 5457 (26.34s) [tree] | 351 | 351 | 216891 |
+| kli4_t4 | csched007__q1 | 1 | 0.1 | 14 | -・-・MIP: new incumbent 4.7300000000e2 at node 4364 (23.85s) [tree] | 351 | 351 | 133903 |
 | kli4_t4 | csched008 | 1 | 0.1 | 9 | 20・186・MIP: new incumbent 1.8600000000e2 at node 1742 (19.60s) [other thread (tree)] | 173 | 173 | 76841 |
+| kli4_t4 | csched008__q1 | 1 | 0.1 | 9 | 14・187・MIP: new incumbent 1.8700000000e2 at node 841 (14.51s) [other thread (tree)] | 173 | 173 | 69095 |
 | kli4_t4 | rd-rplusc-21 | 1 | 0.3 | 14 | 12・182176.81・MIP: new incumbent 1.8217681474e5 at node 0 (1.52s) [tree (LCG thread)] | 165395.28 | 100 | 201361 |
+| kli4_t4 | rd-rplusc-21__q1 | 1 | 0.5 | 50 | 293・188025.08・MIP: new incumbent 1.8802507769e5 at node 1005 (283.09s) [other thread (tree)] | 170778.3 | 100 | 9733 |
 | kli4_t4 | triptim1 | 1 | 17.7 | 87 | なし | - | 22.8681 | 9 |
+| kli4_t4 | triptim1__q1 | 1 | 25.4 | 99 | なし | - | 22.8681 | 4 |
 | l_t1 | germanrr | 1 | 0.4 | 57 | 65・52862301・MIP: new incumbent 5.2862300699e7 at node 2 (62.02s) [zero objective] | 48287000 | 46163851 | 11159 |
 | l_t1 | germanrr__p1 | 1 | 0.5 | 79 | 96・52454512・MIP: new incumbent 5.2454512184e7 at node 2 (92.05s) [zero objective] | 51270438 | 46212974 | 3802 |
 | l_t1 | germanrr__p2 | 1 | 0.8 | 76 | 96・52553892・MIP: new incumbent 5.2553891589e7 at node 2 (90.88s) [zero objective] | 49510693 | 46178837 | 7017 |
