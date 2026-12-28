@@ -100,6 +100,17 @@ pub(crate) fn terms_range(terms: &[(usize, f64)], lb: &[f64], ub: &[f64]) -> (f6
     (if lo.is_nan() { f64::NEG_INFINITY } else { lo }, if hi.is_nan() { f64::INFINITY } else { hi })
 }
 
+/// 消す列の境界 (`係数 × 境界` = `side`) を残りの項の行 (右辺 `rhs - side`) に写すとき、残りの項の箱が既に含意しているとみなす余裕。
+///
+/// 境界の倍精度の丸めと引き算の丸め (`rhs`・`side` の大きさの数 ε) も数える (`ENOMOTO_T_IMPLIED_ROUND`、既定 1、0 で以前の形)。数えないと、伝播がこの等式と
+/// 残す列の箱から求めた境界 (情報は何も増えない) を、同じ等式で写し戻しただけの行が「含意されていない」と判定されて残る: `1.2e-6 x1 + 403121 x6 = 4.0e10` で、
+/// x1 <= 1 から出た x6 の下限の丸め 7e-12 が、写し戻すと x1 で 2 になり、x1 を 0 に固定して最適解を切った (fuzz_smallcoef の種 9316078、
+/// analysis/widecoef_20261224 の 68 節)。省いても、消した列のずれは境界の値の丸め数個分で済む
+pub(crate) fn implied_slack(rhs: f64, side: f64) -> f64 {
+    let round = if tunable!("ENOMOTO_T_IMPLIED_ROUND", 1usize, usize) != 0 { 2.0 * f64::EPSILON * (rhs.abs() + side.abs()) } else { 0.0 };
+    IMPLIED_TOL * (1.0 + (rhs - side).abs()) + round
+}
+
 /// 列シングルトン消去 1 パスの結果。
 pub struct EliminationResult {
     /// 消去した行を除いた新しい等式行列 A。
@@ -332,11 +343,11 @@ pub fn eliminate_singleton_equalities_view(n: usize, a: &FaerCsr, b: &[f64], gv:
         // 残りの項の箱から既に含意される側は冗長なので省略する。
         // r_lo/r_hi: 項の箱から得られる r の値域。
         let (r_lo, r_hi) = if skip_implied_bound_rows() { terms_range(&terms, &lb, &ub) } else { (f64::NEG_INFINITY, f64::INFINITY) };
-        if lo.is_finite() && !(r_hi <= rhs - lo + IMPLIED_TOL * (1.0 + (rhs - lo).abs())) {
+        if lo.is_finite() && !(r_hi <= rhs - lo + implied_slack(rhs, lo)) {
             extra_h.push(rhs - lo + super::rowerr::without_col(row, &terms, rhs, lo));
             extra_g_rows.push(terms.clone());
         }
-        if hi.is_finite() && !(r_lo >= rhs - hi - IMPLIED_TOL * (1.0 + (rhs - hi).abs())) {
+        if hi.is_finite() && !(r_lo >= rhs - hi - implied_slack(rhs, hi)) {
             extra_g_rows.push(terms.iter().map(|&(k, v)| (k, -v)).collect());
             extra_h.push(hi - rhs + super::rowerr::without_col(row, &terms, rhs, hi));
         }

@@ -3,6 +3,8 @@
 返した点はどの種も、行ごとの破れ ÷ (1e-6 + 8ε Σ|a x|) を有理数で計算し、最大が 1 を越えれば badpt として出す (SWEEP-BRANCH の conscan.py と同じ数え)。
 親で問題を作って比べ先を求め (wide は lp_fuzz_wide の highs 2 通り、small は fuzz_smallcoef の作った点 x0 と HiGHS の点のうち行を 1e-9 で満たすものの最良)、
 当方は種ごとに wone2.py を別のプロセスで解く。食い違った種だけを 1 行の JSON で出す (状態・値・比べ先)。最後に集計の行 (kind=summary)。
+札 (ENOMOTO_*) は環境変数に付けても外して解く。札を付けて解くときは WFZ_ENV="ENOMOTO_T_X=1 ENOMOTO_T_Y=0" で渡す。渡した札は集計の行の env に、
+外した札は dropped に出る (外したことに気づかず、同じ設定どうしを比べた誤りが 2 回あった。analysis/widecoef_20261224 の 68 節)
 食い違いの仕分け (誤答か許容の境目か) は、必ず厳密に解いて (wide は wclass.py) から決める"""
 import json, os, subprocess, sys, time
 from fractions import Fraction as F
@@ -11,8 +13,10 @@ D = os.path.dirname(os.path.abspath(__file__)); W = os.path.join(D, 'wone2.py')
 Q = {'wide': '/home/user/enomoto_solver/scripts/lp_fuzz_wide.py', 'small': '/home/user/enomoto_solver/analysis/highsfix_20261211/fuzz_smallcoef.py'}[kind]
 g = {'__name__': 'x', '__file__': Q}; exec(compile(open(Q).read().split('\nif len(sys.argv) > 3:')[0], Q, 'exec'), g)  # fuzz_smallcoef は終わりの本体を __name__ で守っていないので切る
 base = {k: v for k, v in os.environ.items() if not k.startswith('ENOMOTO_')}
+knobs = dict(a.split('=', 1) for a in os.environ.get('WFZ_ENV', '').split()); dropped = sorted(k for k in os.environ if k.startswith('ENOMOTO_'))
+if dropped: print('wfz: 外した札 (渡すなら WFZ_ENV):', *dropped, file=sys.stderr)
 B = int(sys.argv[5]) if len(sys.argv) > 5 else 20
-env = {**base, 'ENOMOTO_MIP_THREADS': th, 'OPENBLAS_NUM_THREADS': '1', **({'ENOMOTO_MIP_REL_GAP': '1e-9'} if kind == 'small' else {})}
+env = {**base, 'ENOMOTO_MIP_THREADS': th, 'OPENBLAS_NUM_THREADS': '1', **({'ENOMOTO_MIP_REL_GAP': '1e-9'} if kind == 'small' else {}), **knobs}
 def ours(seeds):
     """seeds を 1 つのプロセスで解く。種 → 結果"""
     try:
@@ -64,4 +68,4 @@ for b0 in range(s0, s0 + N, B):
         q1 = ours([s])[s]; carry = (q1['status'], q1['obj']) != (q['status'], q['obj'])
         cnt['carry'] += carry
         print(json.dumps({'kind': kind, 'th': int(th), 'seed': s, 'status': q['status'], 'obj': q['obj'], 'single': [q1['status'], q1['obj']], 'carry': carry, 'refs': refs}), flush=True)
-print(json.dumps({'kind': 'summary', 'type': kind, 'th': int(th), 'from': s0, 'n': cnt['n'], 'ok': cnt['ok'], 'flag': cnt['flag'], 'carry': cnt['carry'], 'badpt': cnt['badpt'], 'rowsum': cnt['rowsum'], 'relterm': cnt['relterm'], 'real': cnt['real'], 'secs': round(time.time() - t0)}), flush=True)
+print(json.dumps({'kind': 'summary', 'type': kind, 'th': int(th), 'from': s0, 'n': cnt['n'], 'ok': cnt['ok'], 'flag': cnt['flag'], 'carry': cnt['carry'], 'badpt': cnt['badpt'], 'rowsum': cnt['rowsum'], 'relterm': cnt['relterm'], 'real': cnt['real'], 'secs': round(time.time() - t0), 'env': knobs, 'dropped': dropped}), flush=True)
