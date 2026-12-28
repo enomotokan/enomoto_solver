@@ -39797,6 +39797,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 break;
             }
             fixed_total += fixes.len();
+            let b0: Vec<(f64, f64)> = fixes.iter().map(|&(j, _)| (self.dom.lo[j], self.dom.up[j])).collect();
             // fixes の値: 0 以上なら下限、負なら上限 −1 − v (0-1 列では (j, 1) が x_j = 1、(j, −1) が x_j = 0 の固定)
             for &(j, v) in &fixes {
                 if v >= 0.0 {
@@ -39807,6 +39808,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if !self.dom.propagate(p) {
                 self.dom.infeasible = true;
+                break;
+            }
+            // どの固定も手元の境界を動かさなかった (変更の記録があって保留に回っただけ) なら、LP は同じままで次の回も同じ列を試すだけなので終える
+            // (`rp_chain` では上で既に入れてある)
+            if !rp_chain && fixes.iter().zip(&b0).all(|(&(j, _), &(l, u))| self.dom.lo[j] == l && self.dom.up[j] == u) {
                 break;
             }
             self.sync_lp();
