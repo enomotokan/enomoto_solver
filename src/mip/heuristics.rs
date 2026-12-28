@@ -2614,8 +2614,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 試作 `ENOMOTO_MIP_NESTHS` の `r`: 暫定解のない外側の根の被約費用のサブ MIP は、根のヒューリスティクス 1 本の枠まで
             let cap = match self.rootcap_left().filter(|_| self.heur_label == "root reduced cost" && self.nodes <= 1 && self.nesths_rrc()) {
                 Some(l) => {
-                    // `e`: 延ばす枠は、外側の求解がここまでに使った手間 (前処理を含む) まで
-                    let l = if super::solver::nesths('e') { super::solver::det1t_left().map_or(l, |r| l.min((self.params.frac_tl() - r).max(0.0))) } else { l };
+                    // `e`: 延ばす枠は、外側の求解がここまでに使った手間 (前処理を含む。1 スレッドは手間の秒、ほかは経過の秒) まで
+                    let l = if super::solver::nesths('e') { l.min(super::solver::rr2_now().unwrap_or(l)) } else { l };
                     let now = crate::ticks::total();
                     NESTHS_EXT.with(|c| c.set((now, now + cap.max(0.05) * 1e9, 0.0)));
                     cap.max(l)
@@ -5306,6 +5306,9 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
         };
         let use_lm = arm == 2;
         let t = now();
+        // 腕の取り分と次の区切りの長さは、休んだ秒を除いて数える ([`super::fj::held_since`]。手間の時計は休んでいる間は進まない)
+        let held0 = super::fj::held_base();
+        let used = |t: f64| (now() - t - if crate::ticks::vclock() { 0.0 } else { super::fj::held_since(held0).as_secs_f64() }).max(0.0);
         if use_lm {
             if let (Some((bx, d)), Some(l)) = (main_inc.as_ref(), lm.as_mut()) {
                 let x = {
@@ -5360,7 +5363,7 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
                 None => None,
             };
             let _ = s_blk;
-            t_blk += now() - t;
+            t_blk += used(t);
             n_blk += 1;
             r
         } else if use_lm {
@@ -5370,7 +5373,7 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
             // 秒のまま渡す (手間の時計 ([`crate::ticks::vclock`]) なら秒をそのまま手間にする。`Instant` の締め切りから手間を逆算すると、
             // 壁時計の数 ns のずれで止まる点が変わり、PRECHAIN L の 1 スレッドの窓で timtab1 1T がずれた。壁時計なら前と同じ)
             l.run_secs(sl.min((t_end - t).max(0.0)), Some(stop), &|_| {});
-            t_lm += now() - t;
+            t_lm += used(t);
             n_lm += 1;
             if l.best_obj() < before { l.res.best.clone() } else { None }
         } else {
@@ -5396,8 +5399,8 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
             gstat[2] += last_boxed as u64;
             let r = super::fj::fj2_search(p, &glo, &gup, left, seed.wrapping_add(k.wrapping_mul(0x9E37_79B9_7F4A_7C15)), Some(stop));
             k += 1;
-            t_fj += now() - t;
-            last_fj = Some(now() - t);
+            t_fj += used(t);
+            last_fj = Some(used(t));
             n_fj += 1;
             r
         };

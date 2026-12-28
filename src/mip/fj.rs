@@ -838,12 +838,28 @@ pub(crate) fn hold_point() {
     }
 }
 
+/// 探索の始めに控える、このスレッドがそれまでに休んだ秒 ([`hold_now`]・[`held_since`] に渡す)。休んだ秒の合計はスレッドの始めからの累計なので、
+/// 控えずに区切りごとの終わりと比べると、一度休んだスレッドの区切りがどれも「それまでの休みの合計」だけ延びる (analysis/contlperr_20261227 の
+/// 8 節)。`ENOMOTO_MIP_HOLD_CUM=1` で前の形 (控えない)
+pub(crate) fn held_base() -> std::time::Duration {
+    if hold_cum() { std::time::Duration::ZERO } else { HELD.with(|h| h.get()) }
+}
+
+/// `base` ([`held_base`]) を控えてから休んだ秒。前の形 (`ENOMOTO_MIP_HOLD_CUM=1`) では 0
+pub(crate) fn held_since(base: std::time::Duration) -> std::time::Duration {
+    if hold_cum() { std::time::Duration::ZERO } else { HELD.with(|h| h.get()).saturating_sub(base) }
+}
+
+fn hold_cum() -> bool {
+    env_str!("ENOMOTO_MIP_HOLD_CUM").is_some_and(|v| v == "1")
+}
+
 /// 終わりの時刻と比べる今の時刻。[`FJ_HOLD`] が立っていて FJ のスレッドなら (または解探しのスレッドで番号が空きの数以上なら) 下りるまで待ち、
-/// 待った秒を今の時刻から引く (待った分だけ時間の枠を後ろにずらす)。印がなければ `Instant::now()` と同じ
-pub(crate) fn hold_now() -> Instant {
+/// 探索の始め (`base`、[`held_base`]) から待った秒を今の時刻から引く (待った分だけ時間の枠を後ろにずらす)。印がなければ `Instant::now()` と同じ
+pub(crate) fn hold_now(base: std::time::Duration) -> Instant {
     if FJ_THREAD.with(|f| f.get()) || SEARCH_ID.with(|f| f.get()).is_some() {
         hold_point();
-        let h = HELD.with(|h| h.get());
+        let h = HELD.with(|h| h.get()).saturating_sub(base);
         let now = Instant::now();
         return now.checked_sub(h).unwrap_or(now);
     }
@@ -868,12 +884,13 @@ pub(super) fn fj2_search_shared(p: &super::problem::MipProblem, lo: &[f64], up: 
     if n == 0 {
         return None;
     }
+    let held0 = held_base();
     let t_end = Instant::now() + crate::cancel::secs(time_cap);
     // 試作 `ENOMOTO_MIP_TICKS` の `j` ([`crate::ticks::vclock`]): 終わりを手間で数える
     let tk_end = crate::ticks::vclock().then(|| crate::ticks::total() + time_cap.max(0.0) * 1e9);
     // `ENOMOTO_MIP_DET1T` の `J` ([`crate::ticks::with_fj_clock`]): 終わりを FJ の仕事の ns ([`Fj::ns`]) で数える
     let fj_end = crate::ticks::fj_clock().map(|t| t + time_cap.max(0.0) * 1e9);
-    let past_end = || if let (Some(e), Some(t)) = (fj_end, crate::ticks::fj_clock()) { t >= e } else { match tk_end { Some(e) => crate::ticks::total() >= e, None => hold_now() >= t_end } };
+    let past_end = || if let (Some(e), Some(t)) = (fj_end, crate::ticks::fj_clock()) { t >= e } else { match tk_end { Some(e) => crate::ticks::total() >= e, None => hold_now(held0) >= t_end } };
     let halt = || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) || super::zeroside::stopped() || past_end();
     let (mut s, mat, nnz, obj_ci) = fj_build(p, lo, up, start, seed, true, share, &halt)?;
     let mat = &*mat;

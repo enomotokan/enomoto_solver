@@ -475,6 +475,31 @@ mod tests {
         }
     }
 
+    /// 不等式の行のスラックは上の境界が無限なので、仕上げの範囲の確かめから外れ、行の双対 1.1e-11 の向き違い (行の活動量の幅 4e13 で目的 498 に
+    /// なる) を見逃していた。根の LP が -549.25 (本当は -1046.3) で止まり、-549 を最適と返した (`ENOMOTO_T_DUAL_RANGE_ONESIDED`。
+    /// analysis/widecoef_20261224 の 69 節)
+    #[test]
+    fn range_check_covers_one_sided_columns() {
+        for threads in [1, 4] {
+            check_mips_t(&[("smallcoef_mip_9319574", -1044.0)], threads);
+        }
+    }
+
+    /// 受け取りの場で元の問題で直した値 (-26.1) で枝を閉じたのに、直す前の点 (66.29) を最適と返していた (`ENOMOTO_T_MIP_PAIR_VALUE`、69 節)。
+    /// 行を 1e-9 緩めるだけで最適値が 23.2568 から -16.1 まで動く問題なので、厳密な最適より悪い値を最適と言わないことだけを確かめる
+    #[test]
+    fn returned_point_matches_the_value_that_closed_the_tree() {
+        for threads in [1, 4] {
+            let (vars, obj, cons) = load("smallcoef_mip_9333138");
+            let set = MipSettings { rel_gap: Some(1e-9), threads: Some(threads), ..Default::default() };
+            let r = crate::mip::solve_mip(&vars, &obj, &cons, crate::types::RootSolver::Simplex, LpOptions::default(), set);
+            assert!(matches!(r.status, Status::Optimal | Status::NotSolved), "{:?}", r.status);
+            if r.status == Status::Optimal {
+                assert!(value(&obj, &r.x.unwrap()) <= 23.256777215270056 + 1e-3);
+            }
+        }
+    }
+
     /// 2 項の等式の代入が行の誤差を引き継がず、整数列の下限を 3 から 4 に上げて -0.4 を最適と返していた (`presolve/rowerr.rs` の `bound_row`)
     #[test]
     fn bound_rows_inherit_the_error_of_the_equation() {
