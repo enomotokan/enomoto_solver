@@ -1,0 +1,13 @@
+== 1T 
+test result: ok. 606 passed; 0 failed; 20 ignored; 0 measured; 0 filtered out; finished in 40.20s
+== 4T mip::
+test result: ok. 259 passed; 0 failed; 3 ignored; 0 measured; 364 filtered out; finished in 40.05s
+== 4T lpcheck
+test simplex::lpcheck::tests::unresolved_solves_are_repeated_carefully ... FAILED
+thread 'simplex::lpcheck::tests::unresolved_solves_are_repeated_carefully' (15381) panicked at src/simplex/lpcheck.rs:437:17:
+test result: FAILED. 24 passed; 1 failed; 0 ignored; 0 measured; 601 filtered out; finished in 12.33s
+error: test failed, to rerun pass `--lib`
+mik-250-20-75-4: optimal ノード 8713 目的値 -52300.99999999998 (11.3 秒) / 基準 optimal 8713 -52300.99999999998 → 一致
+markshare_4_0: optimal ノード 2815 目的値 1.0000000000000153 (0.0 秒) / 基準 optimal 2815 1.0000000000000153 → 一致
+違う問題: ['exp-1-500-5-5', 'qnet1']
+end
