@@ -1,0 +1,19 @@
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index ed7ff4f307..a2f1677a95 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -9818,7 +9818,13 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
+     let covered_mode = if inc_dom { clqext_covered() } else { None };
+     // `CLQEXT_COVERED` の数え: クリーク行、含まれる行 (上限の前)、そのうち既定でも拡張の後に消える行、上限の後のクリーク行、そのうち含まれる行、拡張の秒、含まれる行の拡張の秒
+     let mut cov = (0usize, 0usize, 0usize, 0usize, 0usize, 0.0f64, 0.0f64);
+-    for i in 0..rows.len() {
++    // 試作 `ENOMOTO_MIP_CLQEXT_ORDER=l` (既定は切 = 行の番号の順、analysis/orderkind_20261228): 元の行の長い順 (同点は番号の順) に拡張する。
++    // 上限 (`CLQEXT_CAP`) に着くまでに拡張する行が、入力の並びで変わりにくくなる
++    let mut ext_order: Vec<usize> = (0..rows.len()).collect();
++    if env_str!("ENOMOTO_MIP_CLQEXT_ORDER").is_some_and(|v| v == "l") {
++        ext_order.sort_by_key(|&i| std::cmp::Reverse(rows[i].len()));
++    }
++    for i in ext_order {
+         // `ENOMOTO_MIP_TICKFILL` の `p` (既定は切): 前の行の拡張の手間を足す (止めの合図の前に。期限の判定が拡張の手間を見るように)
+         crate::ticks::pre_add(crate::ticks::PX_CLQEXT, std::mem::take(&mut crow_mk.work));
+         // 期限・止めの合図を行ごとに見る (前は 64 行ごと。1 行の候補探しが重い問題で期限を越えていた、analysis/hybrid_20261202 34 節)
