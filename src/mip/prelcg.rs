@@ -2785,6 +2785,21 @@ pub(crate) fn prb_last_swap(v: Option<PrbLast>) -> Option<PrbLast> {
     PRB_LAST.with(|c| std::mem::replace(&mut *c.borrow_mut(), v))
 }
 
+/// 別の問題を解く間、[`PRB_LAST`] を外しておき、終わりに戻す
+pub(crate) struct PrbLastScope(Option<PrbLast>);
+
+impl PrbLastScope {
+    pub(crate) fn enter() -> Self {
+        PrbLastScope(prb_last_swap(None))
+    }
+}
+
+impl Drop for PrbLastScope {
+    fn drop(&mut self) {
+        prb_last_swap(self.0.take());
+    }
+}
+
 /// [`PRB_LAST`] を消す (主の求解の始め)
 pub(crate) fn reset_probe_last() {
     PRB_LAST.with(|c| *c.borrow_mut() = None);
