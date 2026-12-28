@@ -1115,6 +1115,9 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         // `ENOMOTO_XO_IPM_RETRY_SAMEPAT=1` で前の形 (既定は切、analysis/rootheavy_20261228): 因子の大きさの上限で作れなかったなら、縮尺を変えても
         // パターンは同じで必ず同じ所で落ちるので、やり直さない (ns1644855 の根の LP で 11.6 秒)
         let same = too_large && env_str!("ENOMOTO_XO_IPM_RETRY_SAMEPAT").is_none_or(|v| v == "0");
+        if same && debug {
+            eprintln!("CROSSOVER ipm: KKT factor too large; not retrying with prescaling mode {retry_pc} (same pattern)");
+        }
         if ipm.status != Status::Optimal && !(ipm.status == Status::NotSolved && ok) && !same {
             if debug {
                 eprintln!("CROSSOVER ipm status={:?} iters={} rel_res={:?}; retrying with prescaling mode {retry_pc}", ipm.status, ipm.iters, ipm.rel_res);

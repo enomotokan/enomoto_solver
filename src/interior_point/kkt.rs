@@ -684,9 +684,9 @@ impl AugKkt {
         };
         if chol_symbolic.len_values() > max_nnz {
             if env_str!("ENOMOTO_DEBUG_IPM").is_some() {
-                eprintln!("AugKkt: nnz(L)={} exceeds {max_nnz}; giving up", chol_symbolic.len_values());
+                eprintln!("AugKkt: nnz(L)={} exceeds {max_nnz} (flops {:.2e}); giving up", chol_symbolic.len_values(), chol_flops(&chol_symbolic));
             }
-            TOO_LARGE.with(|c| c.set(NORMAL_TOO_LARGE.with(|c| c.get())));
+            AUG_TOO_LARGE.with(|c| c.set(true));
             return None;
         }
         let signs: Vec<i8> = (0..dim).map(|i| if i < n { 1i8 } else { -1i8 }).collect();
@@ -1020,8 +1020,9 @@ fn normal_flops_lower_bound(a: &FaerCsr) -> f64 {
 thread_local! {
     /// このスレッドの直近の [`IpmKkt::new`] が、行列のパターンだけで決まる理由 (組の数・因子の非零数の上限) で作れなかったか
     static TOO_LARGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// 正規方程式の側だけの同じ印
+    /// 正規方程式・拡大系それぞれの同じ印 (拡大系を先に作ることもあるので分けて持ち、[`IpmKkt::new`] の終わりで合わせる)
     static NORMAL_TOO_LARGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static AUG_TOO_LARGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// [`TOO_LARGE`] を取り出して下ろす。同じパターンの行列 (値の縮尺だけが違う) でもう一度作っても、必ず同じ理由で作れない
@@ -1069,6 +1070,9 @@ impl NormalKkt {
             let k = col_ptr[j + 1] - col_ptr[j];
             n_trip += k * (k + 1) / 2;
             if n_trip + p > tunable!("ENOMOTO_T_NORMAL_MAX_TRIPLETS", NORMAL_MAX_TRIPLETS, usize) {
+                if env_str!("ENOMOTO_DEBUG_IPM").is_some() {
+                    eprintln!("NormalKkt: too many triplets (columns of {k} nonzeros); giving up");
+                }
                 NORMAL_TOO_LARGE.with(|c| c.set(true));
                 return None;
             }
@@ -1141,7 +1145,7 @@ impl NormalKkt {
         let diag_dest: Vec<u32> = (0..p).map(|i| find(i, i)).collect();
         if dbg {
             eprintln!(
-                "NormalKkt: dense_cols={} (threshold {thr:.0}) triplets={n_trip} pattern nnz={} built in {:.2}s",
+                "NormalKkt: dense_cols={} triplets={n_trip} pattern nnz={} built in {:.2}s",
                 dense_cols.len(),
                 symbolic_base.compute_nnz(),
                 t0.elapsed().as_secs_f64()
@@ -1162,6 +1166,9 @@ impl NormalKkt {
         // 因子の大きさの判定はマルチフロンタル法の準備 (因子の値の配列 `nnz(L)` 個を確保する) より前に行う
         // (後で判定していたので、rmine15 の元の問題で 61 億個 = 48.8 GB を確保しようとして落ちた)。
         if chol_symbolic.len_values() > max_factor_nnz() {
+            if dbg {
+                eprintln!("NormalKkt: nnz(L)={} exceeds {} (flops {:.2e}); giving up", chol_symbolic.len_values(), max_factor_nnz(), chol_flops(&chol_symbolic));
+            }
             NORMAL_TOO_LARGE.with(|c| c.set(true));
             return None;
         }
@@ -2021,6 +2028,7 @@ impl IpmKkt {
         }
         TOO_LARGE.with(|c| c.set(false));
         NORMAL_TOO_LARGE.with(|c| c.set(false));
+        AUG_TOO_LARGE.with(|c| c.set(false));
         // 先に作った拡大系 (`Some(None)` は作れなかった)
         let mut aug: Option<Option<AugKkt>> = None;
         if env_str!("ENOMOTO_IPM_AUGMENTED").is_none() {
@@ -2066,7 +2074,9 @@ impl IpmKkt {
         if g5cancel() {
             return None;
         }
-        aug.unwrap_or_else(|| AugKkt::try_new(a, max_factor_nnz())).map(IpmKkt::Aug)
+        let r = aug.unwrap_or_else(|| AugKkt::try_new(a, max_factor_nnz())).map(IpmKkt::Aug);
+        TOO_LARGE.with(|c| c.set(r.is_none() && NORMAL_TOO_LARGE.with(|c| c.get()) && AUG_TOO_LARGE.with(|c| c.get())));
+        r
     }
 
     /// 拡大系 (`A` から新たに作る。正規方程式が停滞したときの切り替え用)。
