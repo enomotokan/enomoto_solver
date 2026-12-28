@@ -51,6 +51,17 @@
 | highs_t1 | neos-2746589-doon | 1 | - | 213 | 173・2044.7・L | 2008.2 | 1999.1 | 1412 |
 | highs_t1 | neos-2746589-doon | 2 | - | 93 | 40・2012.6・L | 2008.2 | 2008.2 | 4594 |
 | highs_t1 | neos-2746589-doon | 3 | - | 324 | 369・2047.5・T | 2025.6 | 1999.1 | 1640 |
+| k4_t4 | cmflsp50-24-8-8 | 1 | 1.0 | 103 | 67・57779929・MIP: new incumbent 5.7779929087e7 at node 0 (65.79s) [RENS (LP before cuts)] | 57170399 | 54928059 | 30615 |
+| k4_t4 | neos-2746589-doon | 1 | 3.3 | 51 | 51・2048.2・MIP: new incumbent 2.0482000000e3 at node 0 (41.33s) [root reduced cost] | 2048.2 | 1988.5 | 13646 |
+| k4_t4 | csched007 | 1 | 0.0 | 11 | 19・513・MIP: new incumbent 5.1300000000e2 at node 3217 (19.26s) [other thread (tree)] | 351 | 344 | 214898 |
+| k4_t4 | csched008 | 1 | 0.1 | 8 | 14・189・MIP: new incumbent 1.8900000000e2 at node 1409 (14.07s) [tree] | 173 | 171 | 93950 |
+| k4_t4 | rd-rplusc-21 | 1 | 0.2 | 23 | 23・167517.79・MIP: new incumbent 1.6751779391e5 at node 1 (14.14s) [tree (LCG thread)] | 165395.28 | 100 | 205121 |
+| kli4_t4 | cmflsp50-24-8-8 | 1 | 1.0 | 124 | 63・57779929・MIP: new incumbent 5.7779929087e7 at node 0 (62.31s) [RENS (LP before cuts)] | 56522417 | 54973149 | 32518 |
+| kli4_t4 | neos-2746589-doon | 1 | 3.1 | 51 | 51・2048.2・MIP: new incumbent 2.0482000000e3 at node 0 (41.56s) [root reduced cost] | 2009.1 | 1988.5 | 14949 |
+| kli4_t4 | csched007 | 1 | 0.1 | 12 | 26・594・MIP: new incumbent 5.9400000000e2 at node 5457 (26.34s) [tree] | 351 | 351 | 216891 |
+| kli4_t4 | csched008 | 1 | 0.1 | 9 | 20・186・MIP: new incumbent 1.8600000000e2 at node 1742 (19.60s) [other thread (tree)] | 173 | 173 | 76841 |
+| kli4_t4 | rd-rplusc-21 | 1 | 0.3 | 14 | 12・182176.81・MIP: new incumbent 1.8217681474e5 at node 0 (1.52s) [tree (LCG thread)] | 165395.28 | 100 | 201361 |
+| kli4_t4 | triptim1 | 1 | 17.7 | 87 | なし | - | 22.8681 | 9 |
 | l_t1 | germanrr | 1 | 0.4 | 57 | 65・52862301・MIP: new incumbent 5.2862300699e7 at node 2 (62.02s) [zero objective] | 48287000 | 46163851 | 11159 |
 | l_t1 | germanrr__p1 | 1 | 0.5 | 79 | 96・52454512・MIP: new incumbent 5.2454512184e7 at node 2 (92.05s) [zero objective] | 51270438 | 46212974 | 3802 |
 | l_t1 | germanrr__p2 | 1 | 0.8 | 76 | 96・52553892・MIP: new incumbent 5.2553891589e7 at node 2 (90.88s) [zero objective] | 49510693 | 46178837 | 7017 |
