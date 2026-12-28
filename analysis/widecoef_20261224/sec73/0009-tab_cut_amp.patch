@@ -1,0 +1,57 @@
+From 738297c24c48f23ebb91d9c39427beabb25e0103 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 28 Dec 2026 15:01:52 +0000
+Subject: [PATCH 09/10] =?UTF-8?q?9:=20=E3=82=AB=E3=83=83=E3=83=88=E3=81=AE?=
+ =?UTF-8?q?=E8=A1=8C=E3=82=92=E5=A4=A7=E3=81=8D=E3=81=AA=E9=87=8D=E3=81=BF?=
+ =?UTF-8?q?=E3=81=A7=E4=BD=BF=E3=81=86=E8=A1=A8=E3=81=AE=E8=A1=8C=E3=81=8B?=
+ =?UTF-8?q?=E3=82=89=E3=82=AB=E3=83=83=E3=83=88=E3=82=92=E4=BD=9C=E3=82=89?=
+ =?UTF-8?q?=E3=81=AA=E3=81=84=20(TAB=5FCUT=5FAMP)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ src/mip/separation.rs | 13 +++++++++++--
+ 1 file changed, 11 insertions(+), 2 deletions(-)
+
+diff --git a/src/mip/separation.rs b/src/mip/separation.rs
+index 494417badb..73bab008aa 100644
+--- a/src/mip/separation.rs
++++ b/src/mip/separation.rs
+@@ -10580,7 +10580,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                         }
+                         base.push((n + i, -wi));
+                     }
+-                    let ok = wmax / wnz_min <= 1e6 && !(tab_budget && base.len() <= 1);
++                    let ok = wmax / wnz_min <= 1e6 && !(tab_budget && base.len() <= 1) && !cut_rows_amplified(&w[..mr], wmin_keep, self.p.m);
+                     for &j in &touched {
+                         let v = agg[j];
+                         if v.abs() > 1e-11 && ok {
+@@ -10766,7 +10766,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                     base.push((n + i, -wi));
+                 }
+                 // 重みの比が大きすぎる集約は数値的に危ないので使わない
+-                if wmax / wnz_min > 1e6 || (tab_budget && base.len() <= 1) {
++                if wmax / wnz_min > 1e6 || (tab_budget && base.len() <= 1) || cut_rows_amplified(&w[..mr], wmin_keep, self.p.m) {
+                     ok = false;
+                 }
+                 for &j in &touched {
+@@ -13024,6 +13024,15 @@ fn base_terms(touched: &[usize], agg: &[f64], n: usize, wmin: f64, vars: &super:
+     base
+ }
+ 
++/// tableau の行の重み `w` が、LP に足したカットの行 (元の行 `m0` 本の後ろ) を大きく使っていて、カットの右辺の丸めが整数の丸めに効きうるか。
++/// カットの右辺の丸めは、残す係数の 1e-7 倍以下なら緩めない ([`super::cuts::sum_noise`]) ので、最大係数 1 のカットの右辺は 1e-7 ほど厳しすぎることがある。
++/// `Σ |w_i| 1e-7` が `ENOMOTO_T_MIP_TAB_CUT_AMP` (既定 1e-3、0 で確かめない) を超える行からはカットを作らない。
++/// fuzz_switch の種 76486 (analysis/widecoef_20261224 の 73 節): 右辺が 1.5e-9 厳しいカットを 1.1e8 倍で使い、0-1 列の下限を 1 に上げていた
++fn cut_rows_amplified(w: &[f64], keep: f64, m0: usize) -> bool {
++    let lim = tunable!("ENOMOTO_T_MIP_TAB_CUT_AMP", 1e-3, f64);
++    lim > 0.0 && w.iter().skip(m0).map(|v| v.abs()).filter(|&v| v > keep).sum::<f64>() * 1e-7 > lim
++}
++
+ /// tableau の行の [`keep_tiny`]
+ fn keep_tiny_terms(base: &mut Vec<(usize, f64)>, tiny: &mut Vec<(usize, f64)>, n: usize, vars: &super::cuts::CutVars, mags: impl FnOnce(&mut ColMag)) {
+     if super::cuts::small_term_relax(2) {
+-- 
+2.43.0
+

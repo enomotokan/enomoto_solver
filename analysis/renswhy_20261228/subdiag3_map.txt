@@ -1,0 +1,13 @@
+subdiag2.patch に足したもの (HiGHS 1.16.1、highs/mip/HighsMipSolverData.cpp の HIGHS_ROOTDUMP の書き出しの直後):
+前処理の後の列・行の、元の問題での番号を presolved.map に書く ("c 新 元" と "r 新 元")。
+
+        if (k == 0) {
+          FILE* fm = fopen((std::string(subdiag::dir()) + "/presolved.map").c_str(), "w");
+          if (fm) {
+            for (HighsInt j = 0; j < m.num_col_; ++j) fprintf(fm, "c %d %d\n", (int)j, (int)postSolveStack.getOrigColIndex(j));
+            for (HighsInt i = 0; i < m.num_row_; ++i) fprintf(fm, "r %d %d\n", (int)i, (int)postSolveStack.getOrigRowIndex(i));
+            fclose(fm);
+          }
+        }
+
+hpre.cpp も、2 つめの引数 (前置き) を渡すと、規則 k を切ったときの残った列・行の元の番号を <前置き>_<k>.map に書く。
