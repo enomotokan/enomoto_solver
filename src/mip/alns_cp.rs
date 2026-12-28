@@ -53,17 +53,6 @@ pub(crate) fn sr_log() -> bool {
     env_str!("ENOMOTO_MIP_ALNSSR").is_some_and(|v| v.contains('l'))
 }
 
-/// 試作 `ENOMOTO_MIP_ALNSWIN` (既定は切、analysis/smallnode_20261228): 1 スレッドの木の大近傍探索の割合 ([`super::Solver::alns_budget_frac`]) が、
-/// 成果のないまま続いても下がりきらない 2 つの理由を、文字で 1 つずつ外す。
-/// - `w`: r_lns の窓を「暫定解が変わった時」でなく「ALNS-CP が改善した時」に切り替える (木が解を出しても大近傍探索の失敗を忘れない)。
-///   `ENOMOTO_MIP_ALNSSR` と違い、成功の割合は掛けない
-/// - `n`: 仮の 1 回の成果と下限 `ENOMOTO_T_MIP_LNS_TIME_MIN` をなくす (成果がなければ割合は 0)。二度と測れなくならないように、
-///   木の手間が前に呼んだ時の 2 倍になったら、1 回の下限 (`ENOMOTO_T_MIP_LNS_CALL_MIN`) だけ試す。初めの試しは、その 1 回が木の手間の
-///   割合の上限 (`ENOMOTO_T_MIP_HEUR_ROLE_FRAC`) に収まる時。試しの合計は log2 (木の手間) でしか増えない。試しの手間は貯えから引かない
-pub(crate) fn win(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_ALNSWIN").is_some_and(|v| v.contains(c))
-}
-
 pub(crate) fn budget_on() -> bool {
     val().is_some_and(|v| v.contains('b'))
 }
