@@ -12,11 +12,15 @@ BTL = float(os.environ.get("BTL", "30")); S = json.load(open(W / "sol" / f"{p}.j
 r = dict(p=p, seed=int(seed), reo=reo, th=int(th), extra=os.environ.get("EXTRA", ""), opt=S["obj"], k=[])
 
 
-def holds(f, hint):
+def holds(f, hint, prev=None):
     """(残っているか, 見つけた点)。hint は同じ列番号の点 (整数列を固定して先に試す)"""
     h = highspy.Highs(); h.setOptionValue("output_flag", False); h.setOptionValue("threads", 1); h.setOptionValue("mip_rel_gap", 0.0)
     if h.readModel(str(f)) == highspy.HighsStatus.kError: return "readerr", None
-    lp = h.getLp(); n = lp.num_col_; ig = np.array([int(v) for v in lp.integrality_]) == 1 if len(lp.integrality_) else np.zeros(n, bool)
+    lp = h.getLp()
+    if hint is not None and prev and lp.num_col_ != len(hint):  # 固定された列が抜かれて番号が詰まる (drop_fixed): 前の問題の自由な列だけに写す
+        g = highspy.Highs(); g.setOptionValue("output_flag", False); g.readModel(str(prev)); k = np.array(g.getLp().col_lower_) < np.array(g.getLp().col_upper_)
+        hint = hint[k] if len(k) == len(hint) and k.sum() == lp.num_col_ else None
+    n = lp.num_col_; ig = np.array([int(v) for v in lp.integrality_]) == 1 if len(lp.integrality_) else np.zeros(n, bool)
     lo, up, c = (np.array(v) for v in (lp.col_lower_, lp.col_upper_, lp.col_cost_)); nz = np.nonzero(c)[0].astype(np.int32)
     good = lambda: h.getInfo().primal_solution_status == 2
     if len(nz): h.addRow(-highspy.kHighsInf, opt + tol - lp.offset_, len(nz), nz, c[nz])
@@ -64,6 +68,7 @@ def main(t):
     if b is not None and np.isfinite(b) and sg * b > opt + rough and d.get("status") != "infeasible": bad = True
     cut = {int(m[1]): (float(m[2]), m[3]) for m in re.finditer(r"restart: dumped the problem to \S+_r(\d+)\.mps \(offset \S+, cutoff (\S+), incumbent (.*?)\)\n", c.stderr)}
     found = d.get("objective") is not None and sg * d["objective"] <= opt + rough; x, res = None, []; f = f"{t}/p.mps"
+    prev = f
     for k in sorted(cut):
         z = cut[k][0]; tight = z <= opt + 2 * tol; e = dict(k=k, cutoff=z, inc=cut[k][1], tight=tight); r["k"].append(e)
         if tight: continue
@@ -72,7 +77,11 @@ def main(t):
         for w in "rq":
             g = f"{t}/a_{w}{k}.mps"
             if not os.path.exists(g): e[w] = "none"; continue
-            e[w], y = holds(g, x); x = y if y is not None else x; res.append(e[w])
+            e[w], y = holds(g, x, prev); prev, x = g, y; res.append(e[w])
+    if os.environ.get("KEEP"):  # 書き出しと、列の番号を合わせた .sol の点を KEEP/<問題>_<種>/ に残す (rstout.py で読む)
+        import shutil; o = Path(os.environ["KEEP"]) / f"{p}_{seed}"; shutil.rmtree(o, ignore_errors=True); o.mkdir(parents=True)
+        for g in Path(t).glob("a_*.mps"): shutil.copy(g, o)
+        shutil.copy(f, o); np.savetxt(o / "x.txt", start(f, src), fmt="%.17g"); (o / "log").write_text(c.stderr)
     if bad: return "bad"
     return "cut" if "cut" in res else "unknown" if "unknown" in res else "found" if set(res) == {"found"} else "ok" if res else "norst" if not cut else "tight"
 
