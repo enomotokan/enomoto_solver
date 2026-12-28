@@ -553,7 +553,7 @@ pub(super) fn push_finish_on() -> bool {
 /// 試作 `ENOMOTO_XO_PUSH_TRIAL` (既定は切、analysis/rootheavy_20261228 の c 節): 単独の LP の押し出しで、今の上限 (内点法の秒 × 2 + 1 秒) に着いたら
 /// 押し出しを捨てて二段解法に移る代わりに、残りの押し出しの見込み (残り × それまでの 1 本の手間) と同じだけの手間を二段解法に渡して 1 回だけ試す。
 /// 結論が出ればそれを採り、出なければ押し出しの続きに戻る (その後は上限なし)。二段解法の手間は残りの本数や行数から見込めない (1.6 秒〜900 秒超) ので、
-/// 見込みを当てずに、余分を高々「残りの見込み」1 回分に抑える。時計は壁時計ではなく手間 ([`crate::ticks`]) なので、止まる所は走りごとに変わらない。
+/// 見込みを当てずに、余分を高々「残りの見込み」1 回分に抑える。小さな問題で試しを始めさせるには、`ENOMOTO_T_XO_PUSH_TRIAL_BASE` (1 秒の下駄に当たる手間、既定 1e9) を下げる。渡す手間は `ENOMOTO_T_XO_PUSH_TRIAL_CAP` 倍 (既定 1) にできる (どちらも試験用)。時計は壁時計ではなく手間 ([`crate::ticks`]) なので、止まる所は走りごとに変わらない。
 pub(super) fn push_trial_on() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| env_str!("ENOMOTO_XO_PUSH_TRIAL").is_some_and(|v| v != "0" && v != "off"))
@@ -2387,20 +2387,23 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         let mut trial_res: Option<SimplexResult> = None;
         let mut run_trial = |left: usize, used: f64, n_done: usize| -> bool {
             let Some((opts, _)) = trial_opts else { return false };
-            let est = left as f64 * used / n_done.max(1) as f64;
+            let est = tunable!("ENOMOTO_T_XO_PUSH_TRIAL_CAP", 1.0f64, f64) * left as f64 * used / n_done.max(1) as f64;
             crate::phase_timing::mark("xo_push_trial_start");
             let tt = Instant::now();
             let w0 = crate::ticks::lp_work();
+            let kinds = [crate::ticks::LP, crate::ticks::LPIT, crate::ticks::LU, crate::ticks::LUM];
+            let k0 = kinds.map(crate::ticks::raw_one);
             // 押し出しの間だけの稠密切替の条件は、試しの二段解法には使わない
             let (r, hit) = sparse_lu::without_dense_switch_override(|| crate::cancel::with_lp_work_cap(est, || super::solve_simplex_block(std, &opts)));
             crate::phase_timing::mark("xo_push_trial_end");
             let ok = r.status != Status::NotSolved;
             if debug {
                 eprintln!(
-                    "CROSSOVER push trial: {left} superbasics left after {n_done} (work {used:.3e}); two-phase simplex with work {est:.3e}: {:?} (used {:.3e}, cap reached {hit}, {:.2}s)",
+                    "CROSSOVER push trial: {left} superbasics left after {n_done} (work {used:.3e}); two-phase simplex with work {est:.3e}: {:?} (used {:.3e}, cap reached {hit}, {:.2}s; counts lp/lpit/lu/lum {:?})",
                     r.status,
                     crate::ticks::lp_work() - w0,
-                    tt.elapsed().as_secs_f64()
+                    tt.elapsed().as_secs_f64(),
+                    std::array::from_fn::<u64, 4, _>(|i| crate::ticks::raw_one(kinds[i]) - k0[i])
                 );
             }
             if ok {
@@ -2411,7 +2414,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         if let (Some((_, ipm0)), true) = (trial_opts, debug) {
             eprintln!("CROSSOVER push trial: interior-point work {:.3e} for {ipm_secs:.2}s", crate::ticks::ipm_diag_weighted(ipm0));
         }
-        let mut trial = trial_opts.map(|(_, ipm0)| PushTrial { start: mfac * crate::ticks::ipm_diag_weighted(ipm0) + 1e9, run: &mut run_trial });
+        let mut trial = trial_opts.map(|(_, ipm0)| PushTrial { start: mfac * crate::ticks::ipm_diag_weighted(ipm0) + tunable!("ENOMOTO_T_XO_PUSH_TRIAL_BASE", 1e9f64, f64), run: &mut run_trial });
         let t_push = Instant::now();
         let deadline = t_push + std::time::Duration::from_secs_f64(secs.clamp(0.0, 1e6));
         // 押し出しの間の再分解は、LU が密になった基底で稠密切替を早めに使う (行数 2000 以上・直前の LU が 1 行 16 要素以上・

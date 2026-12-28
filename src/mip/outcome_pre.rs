@@ -1,4 +1,5 @@
-//! 試作 `ENOMOTO_MIP_OUTCOME_PRE` (既定は切、analysis/outcomepre_20261224): 前処理・根・解探しの決め打ちの値を、成果 ÷ 手間の比べに置き換える。
+//! 前処理・根・解探しの決め打ちの値を、成果 ÷ 手間の比べに置き換える部品 (analysis/outcomepre_20261224)。LP プロービングの子の反復の上限 ([`Price`]) は
+//! いつも使う。ほかの 3 つは試作の印 `ENOMOTO_MIP_OUTCOME_PRE` (既定は切)。
 //! 値は `,` 区切りの札 ([`Op`])、`all` は全部、`all-名前` で抜く。知らない札は無視する。値ごとの環境変数 (`ENOMOTO_T_*`) は、
 //! 置き換えた値については読まない。
 //!
@@ -13,15 +14,13 @@ use std::sync::OnceLock;
 pub(crate) enum Op {
     /// `probe`: プロービングの次の巡 (`PROBE_PASS_FRAC` 0.01、前処理の LCG の側も)
     Probe,
-    /// `gap1`: LP プロービングの子の反復の上限 (`GAP1_PROBE_ITERMULT` 2.0)
-    Gap1,
     /// `objr`: 根のカットのループの乱択丸め (`OBJPROBE_RR_GAP`・`_RR_ROUNDS`・`_RR_TIME_FRAC`)
     ObjR,
     /// `sub`: 解を見つけた外側のサブ MIP をノード数の上限で止めず、成果 (OUTCOME) で止める (`SUBMIP_NODES_ROOT`・`_TREE`)
     Sub,
 }
 
-const NAMES: &[(&str, Op)] = &[("probe", Op::Probe), ("gap1", Op::Gap1), ("objr", Op::ObjR), ("sub", Op::Sub)];
+const NAMES: &[(&str, Op)] = &[("probe", Op::Probe), ("objr", Op::ObjR), ("sub", Op::Sub)];
 
 fn parse(v: &str) -> u32 {
     let bit = |n: &str| NAMES.iter().filter(|e| e.0 == n).fold(0u32, |a, e| a | 1 << e.1 as u32);
@@ -96,7 +95,7 @@ mod tests {
         assert_eq!(parse(""), 0);
         assert_eq!(parse("foo"), 0);
         assert_eq!(parse("probe,sub"), parse("probe") | parse("sub"));
-        assert_eq!(parse("all-sub"), parse("probe,gap1,objr"));
+        assert_eq!(parse("all-sub"), parse("probe,objr"));
     }
 
     #[test]
