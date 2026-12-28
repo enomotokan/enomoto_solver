@@ -736,6 +736,8 @@ pub trait Host {
     fn dropped(&self) -> bool {
         false
     }
+    /// 学んだ節の長さを知らせる (試作 `ENOMOTO_MIP_LCGSEGFRUIT`、既定は何もしない)
+    fn on_learn(&mut self, _len: usize) {}
     /// 連続列のある葉 (整数列が全部決まった定義域) の確かめ
     fn leaf(&mut self, d: &Domain) -> Leaf;
     /// 直前の [`Self::leaf`] が、LP の手間の上限で止まって答えを出せなかったか (試作 `ENOMOTO_MIP_LCGLEAFCAP`)。真なら、探索役はその葉を確かめられない葉に
@@ -3855,6 +3857,7 @@ impl Engine {
                     if conf_node && super::lcglparm::on() {
                         super::lcglparm::note_lp_clause(&learned);
                     }
+                    host.on_learn(learned.len());
                     out.learned.push(learned.clone());
                     let mut lv: Vec<u32> = pl.iter().map(|&(_, l)| l).filter(|&l| l > 0).collect();
                     lv.sort_unstable();
