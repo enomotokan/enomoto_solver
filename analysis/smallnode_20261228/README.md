@@ -299,4 +299,6 @@ q2 の種 1 は悪かったものを選んだ組なので、どちらの数え�
 
 ## 13. 残り
 
-命令数の内訳だけ。(い) は線を通らず閉じ (`TICKFILL` の `m`・`f` は既定で切のまま残っている。消すかどうかは HEAD5 の判断待ち)。
+命令数の内訳だけ。(い) は線を通らず閉じ、`TICKFILL` の `m`・`f` のコードは src から消した (HEAD5 の判断)。診断 `TKSCAN=2` の mir の列も一緒に消えた。
+手間の数えを正しくする話が要るときは `tickfill_fm.patch` を `git apply` すれば戻る (12 節の計測の版は 77b0808eaf)。`f` と同じ数えは `ENOMOTO_MIP_SUBMIP_TICKS=c` にも残っている。
+消した後の check_default は 6 問とも基準と一致 (`check_default_fmcut.txt`)。
