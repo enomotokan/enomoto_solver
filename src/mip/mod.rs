@@ -5045,28 +5045,37 @@ mod drop_fixed_tests {
     }
 }
 
-/// 問題 `a` の列を詰める (残す列 `keep`、元の列 -> 新しい列 `map`。落とす列は `base` の値で行の両辺へ移す。目的の定数は `offset`)
-pub(crate) fn squeeze_fixed(a: &MipProblem, offset: f64, keep: &[usize], map: &[usize], base: &[f64]) -> MipProblem {
-    let (mut rows, mut row_lo, mut row_up) = (Vec::with_capacity(a.m), Vec::with_capacity(a.m), Vec::with_capacity(a.m));
+/// 問題 `a` の列を詰める (残す列 `keep`、元の列 -> 新しい列 `map`。落とす列は `base` の値で行の両辺へ移す。目的の定数は `offset`)。
+/// `done` は同じ `keep`・`map` で詰め終えた (元, 詰めたもの) の組: 元の行が同じなら詰めた行・列も同じなので、作り直さずに共有する
+/// (解く問題・[`SYM_ORIG`]・[`rowsym`] の表の元は同じ行のことが多く、別々に詰めると neos-3402454-bohle で 1 組 約 400 MB。analysis/bohlemem_20261228)
+pub(crate) fn squeeze_fixed(a: &MipProblem, offset: f64, keep: &[usize], map: &[usize], base: &[f64], done: &[(&MipProblem, &MipProblem)]) -> MipProblem {
+    let same = done.iter().find(|(o, q)| o.n == a.n && q.n == keep.len() && o.rows == a.rows).map(|(_, q)| *q);
+    let (mut rows, mut row_lo, mut row_up) = (Vec::with_capacity(if same.is_some() { 0 } else { a.m }), Vec::with_capacity(a.m), Vec::with_capacity(a.m));
     for i in 0..a.m {
         let mut c = 0.0;
-        let r: Vec<(usize, f64)> = a.rows[i]
-            .iter()
-            .filter_map(|&(j, v)| {
-                if map[j] == usize::MAX {
-                    c += v * base[j];
-                    None
-                } else {
-                    Some((map[j], v))
-                }
-            })
-            .collect();
-        rows.push(r);
+        for &(j, v) in a.rows[i].iter().filter(|e| map[e.0] == usize::MAX) {
+            c += v * base[j];
+        }
+        if same.is_none() {
+            rows.push(a.rows[i].iter().filter(|e| map[e.0] != usize::MAX).map(|&(j, v)| (map[j], v)).collect::<Vec<(usize, f64)>>());
+        }
         row_lo.push(a.row_lo[i] - c);
         row_up.push(a.row_up[i] - c);
     }
     let sel = |v: &[f64]| keep.iter().map(|&j| v[j]).collect::<Vec<f64>>();
-    MipProblem::from_rows(sel(&a.col_lo), sel(&a.col_up), sel(&a.cost), offset, a.sense_sign, keep.iter().map(|&j| a.is_int[j]).collect(), rows, row_lo, row_up)
+    let (lo, up, cost, int) = (sel(&a.col_lo), sel(&a.col_up), sel(&a.cost), keep.iter().map(|&j| a.is_int[j]).collect());
+    let Some(q) = same else { return MipProblem::from_rows(lo, up, cost, offset, a.sense_sign, int, rows, row_lo, row_up) };
+    if rowshare_diag() {
+        assert!(q.rows.iter().zip(a.rows.iter()).all(|(x, r)| x.iter().copied().eq(r.iter().filter(|e| map[e.0] != usize::MAX).map(|&(j, v)| (map[j], v)))) && q.rows.len() == a.m, "ROWSHARE: squeezed rows differ");
+        assert!(*q.cols == MipProblem::columns_of(q.n, &q.rows), "ROWSHARE: squeezed columns differ");
+        eprintln!("ROWSHARE: squeezed problem shared ({} nonzeros)", q.nnz);
+    }
+    MipProblem::from_rows_cols(lo, up, cost, offset, a.sense_sign, int, q.rows.clone(), q.cols.clone(), row_lo, row_up)
+}
+
+/// 診断 `ENOMOTO_MIP_ROWSHARE_DIAG` (解き方は変えない): 共有した行・列 ([`squeeze_fixed`]) を一から作ったものと照合し、違えば止める
+pub(crate) fn rowshare_diag() -> bool {
+    env_str!("ENOMOTO_MIP_ROWSHARE_DIAG").is_some()
 }
 
 /// [`DropFixed`] を作る (落とせないとき・落とす列がないときは `None`)。[`RESTART_SOL`]・[`RESTART_CUTS`] はここで詰めた番号に写す
@@ -5124,9 +5133,8 @@ pub(crate) fn drop_fixed(p: &MipProblem, verbose: bool, carry: bool) -> Option<D
             offset += p.cost[j] * lo[j];
         }
     }
-    let squeeze = |a: &MipProblem, offset: f64| squeeze_fixed(a, offset, &keep, &map, &base);
     let nnz0 = p.nnz;
-    let mut q = squeeze(p, offset);
+    let mut q = squeeze_fixed(p, offset, &keep, &map, &base, &[]);
     if has_imp {
         for (k, &j) in keep.iter().enumerate() {
             q.col_lo[k] = lo[j];
@@ -5145,7 +5153,7 @@ pub(crate) fn drop_fixed(p: &MipProblem, verbose: bool, carry: bool) -> Option<D
         let o = t.borrow().clone();
         let o2 = o.as_ref().map(|o| {
             let off = o.offset + (0..o.n).filter(|&j| map[j] == usize::MAX).map(|j| o.cost[j] * base[j]).sum::<f64>();
-            std::sync::Arc::new(squeeze(o, off))
+            std::sync::Arc::new(squeeze_fixed(o, off, &keep, &map, &base, &[(p, &q)]))
         });
         *t.borrow_mut() = o2;
         o
