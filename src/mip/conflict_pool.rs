@@ -1577,9 +1577,17 @@ impl LitConflictPool {
             let use_pair = self.flat_on && !npc && !tf_check && !deep_on() && !agediag();
             let mut nlit = 0u64;
             let mut nchg = 0u64;
+            // 生きた節をこの回に全部見たら、残りの項目はどれも「見た」か空の枠なので読まない (小さな問題では変わった列のほとんどが同じ節を指し、
+            // 読む項目の 98% が見た後のものだった。analysis/smallnode_20261228 の 14 節)。手間は前と同じだけ数える (道筋を変えない)
+            let nlive = self.slots.len() - self.free.len();
+            debug_assert_eq!(nlive, self.len());
+            let mut nseen = 0usize;
             for (j, up, _) in changed {
                 nchg += 1;
                 crate::ticks::add(crate::ticks::PROP, self.col_index[j].len() as u64 + 1);
+                if nseen >= nlive {
+                    continue;
+                }
                 for &e in &self.col_index[j] {
                     if side && (e & 1 == 1) != up {
                         continue;
@@ -1590,6 +1598,7 @@ impl LitConflictPool {
                     }
                     self.seen[s] = self.stamp;
                     let Some(c) = &self.slots[s] else { continue };
+                    nseen += 1;
                     let org = self.imported[s] as usize;
                     self.stats[org][0] += 1;
                     if self.grp_on {
@@ -1721,6 +1730,9 @@ impl LitConflictPool {
                                 }
                             }
                         }
+                    }
+                    if nseen >= nlive {
+                        break;
                     }
                 }
             }
