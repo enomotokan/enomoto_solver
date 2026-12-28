@@ -1,4 +1,4 @@
-"""1eh の P58 4T の計測 (analysis/badinc_20261228/run.py の写し。ログは logs/): python3 run.py jobs.json res.jsonl 作業木
+"""14eh の P58 4T の計測 (analysis/badinc_20261228/run.py の写し。ログは logs/): python3 run.py jobs.json res.jsonl 作業木
 - 当方: 作業木 (既定 ../../../es_c2) の python/ を PYTHONPATH で読み、ENOMOTO_MIP_LOG=1・ENOMOTO_T_MIP_SEED=種。stderr 全体を
   logs/<札>_<問題>_s<種>_ours.log.gz に残す。
 - HiGHS: highspy 1.16.1、ENOMOTO_BENCH_HIGHS_LOG=1、random_seed=種 (ENOMOTO_BENCH_HIGHS_OPT に足す)。ログ全体を残す。
@@ -23,7 +23,9 @@ def _unmark(*_):
 atexit.register(_unmark); signal.signal(signal.SIGTERM, lambda *a: sys.exit(143))
 env0 = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
 env0["OPENBLAS_NUM_THREADS"] = "1"; env0["PYTHONPATH"] = str(WT / "python")
-for p, solver, seed, tl, tag, extra in JOBS:
+LIM, T00 = float(os.environ.get("RUN_SECS", "inf")), time.time()  # この秒を過ぎたら、組 (2 走) の切れ目で止める (間に push するため)
+for k_, (p, solver, seed, tl, tag, extra) in enumerate(JOBS):
+    if k_ % 2 == 0 and time.time() - T00 > LIM: print("STOP", k_, len(JOBS)); break
     if (tag, Path(p).stem if p.endswith(".mps") else p, seed, solver) in done: continue
     mps = Path(p) if p.endswith(".mps") else rb.fetch(p, MAIN / ".miplib_cache")
     if p.endswith(".mps"): p = Path(p).stem
@@ -53,3 +55,4 @@ for p, solver, seed, tl, tag, extra in JOBS:
     with open(OUT, "a") as f:
         f.write(json.dumps({"tag": tag, "problem": p, "solver": solver, "seed": seed, "tl": tl, "env": extra, "src": SRC, "result": res, "wall": round(time.time() - t0, 1), "at": time.strftime("%m-%d %H:%M:%S")}) + "\n")
     print(tag, p, seed, solver, res.get("status"), res.get("time"), res.get("bound"), flush=True)
+else: print("ALL_DONE")
