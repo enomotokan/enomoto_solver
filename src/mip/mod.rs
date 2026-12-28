@@ -93,6 +93,7 @@ pub(crate) mod fj;
 pub(crate) mod localmip;
 pub(crate) mod lsunify;
 pub(crate) mod fjsub;
+mod fjstall;
 mod heurbal;
 mod heuristics;
 pub(crate) mod origchk;
@@ -1412,6 +1413,7 @@ fn solve_mip_inner(
     if !params.submip {
         crate::memguard::begin(p.m, p.n, p.nnz, params.threads.saturating_sub(1));
         heurbal::begin();
+        fjstall::begin();
         if outer_first(&params) {
             // 前の求解が残した状態 (合同式の表・再スタートの持ち越しなど) を捨てる
             solvestate::begin();
@@ -5656,19 +5658,6 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         (Some(Presolved::Reduced { prob, scaling, .. }), Some(x)) if x.len() == prob.n => {
             let mut xr: Vec<f64> = x.iter().zip(&scaling.d).map(|(v, d)| v / d).collect();
             hnfsubst::forward(&hnf_subst_map, &mut xr);
-            // 試作 `ENOMOTO_MIP_STARTMAP` ([`start_reduced`]): 前処理で消した列に元の値が残っていて外れただけの解を捨てない
-            if env_str!("ENOMOTO_MIP_STARTMAP").is_some_and(|v| v != "0" && v != "off") && !prob.is_feasible(&xr, 1e-6) {
-                if let Some(Presolved::Reduced { postsolve, .. }) = &presolved {
-                    let y = start_reduced(&xr, postsolve);
-                    let ok = prob.is_feasible(&y, 1e-6);
-                    if params.verbose {
-                        eprintln!("MIP: STARTMAP: the start solution with the eliminated columns at zero is {}", if ok { "feasible; kept" } else { "still not feasible" });
-                    }
-                    if ok {
-                        xr = y;
-                    }
-                }
-            }
             if params.restarts > 0 && restart_ref_for(p) {
                 ref_shift = Some(p.objective(&x) - prob.objective(&xr));
             }
@@ -7193,6 +7182,14 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
     let (per_thread, tk_cap) = bal.map_or((per_thread, cap.max(0.0)), |b| (per_thread.min(b), cap.max(0.0).min(b)));
     // スレッドごとの手間のうち一番多いもの
     let most = AtomicU64::new(0);
+    // `ENOMOTO_MIP_FJSTALL`: Local-MIP の違反の最小と、そこに着いた歩み・歩みの合計 (何本かあれば最小の一番小さいもの)
+    let viol = std::sync::Mutex::new((usize::MAX, 0u64, 0u64));
+    let put_viol = |l: &localmip::LocalMip| {
+        let mut g = viol.lock().unwrap();
+        if l.res.least_viol < g.0 {
+            *g = (l.res.least_viol, l.res.viol_step, l.res.steps);
+        }
+    };
     let t_end = if tk_f {
         let safe = t0 + Duration::from_secs_f64(10.0 * cap.max(0.0));
         match deadline {
@@ -7219,7 +7216,7 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
         let zs = &zs;
         let mut hs = Vec::with_capacity(threads);
         for t in 0..threads {
-            let (fj_tries, lm_steps, done, over, stop, most) = (&fj_tries, &lm_steps, &done, &over, &stop, &most);
+            let (fj_tries, lm_steps, done, over, stop, most, put_viol) = (&fj_tries, &lm_steps, &done, &over, &stop, &most, &put_viol);
             hs.push(s.spawn(crate::mip::domain::own(move || {
                 if let Some(z) = zs {
                     z.enter();
@@ -7303,6 +7300,9 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
                             break;
                         }
                     }
+                    if let Some(l) = lm.as_ref() {
+                        put_viol(l);
+                    }
                     if verbose {
                         eprintln!(
                             "MIP:   early FJ/Local-MIP (1 thread): FJ {:.2}s ({:.2}s in ticks), Local-MIP {:.2}s ({:.2}s in ticks), budget in ticks {}",
@@ -7334,6 +7334,7 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
                             break;
                         }
                     }
+                    put_viol(&lm);
                     if verbose {
                         eprintln!(
                             "MIP:   early Local-MIP thread {t}: {} steps, least violated rows {}, chain moves {} (mean length {:.1}), {:.2}s",
@@ -7367,6 +7368,9 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
         z.joined();
     }
     let r = found.into_inner().unwrap();
+    let v = *viol.lock().unwrap();
+    fjstall::set_last(v.0, v.1, v.2);
+    fjstall::FEAS_WORK.with(|c| c.set(most.load(Ordering::Relaxed) as f64 * 1e-9));
     heurbal::note_outside(most.load(Ordering::Relaxed) as f64);
     // `ENOMOTO_MIP_FEAS_NORETRY` ([`feas_noretry_on`]): 最初の早めの探索 (`salt` = 0) が解なしで上限まで回ったか (`HEURBAL` で切ったなら上限までは
     // 回っていないので、根の後のやり直しに続きを任せる)
@@ -7882,27 +7886,6 @@ fn postsolve_diag(p: &MipProblem, prob: &MipProblem, xr: &[f64], x: &[f64], post
         let cols: Vec<String> = p.rows[i].iter().map(|&(j, a)| format!("{j}{}:{a:.4}*{:.6}[{:.4},{:.4}]{}", if p.is_int[j] { "i" } else { "" }, x[j], p.col_lo[j], p.col_up[j], kind[j])).collect();
         eprintln!("POSTSOLVE_DIAG   row {i} act {act:.9e} [{:.9e}, {:.9e}] viol {viol:.3e} len {}: {}", p.row_lo[i], p.row_up[i], p.rows[i].len(), cols.iter().take(12).cloned().collect::<Vec<_>>().join(" "));
     }
-}
-
-/// 試作 `ENOMOTO_MIP_STARTMAP`: 前処理の前の点 (尺度は前処理の後のもの) を、前処理の後の問題の列の意味に直す。消した列は前処理の後の問題では
-/// 0 に固定してあり、平行列の併合で残した列は 2 列の和を表す。値を写すだけで、実行可能かは呼び出し側が確かめる
-fn start_reduced(x: &[f64], postsolve: &[crate::presolve::PostsolveStep]) -> Vec<f64> {
-    use crate::presolve::PostsolveStep;
-    let mut y = x.to_vec();
-    for step in postsolve {
-        match step {
-            // 自己参照の代入 (合同式の置き換え、[`hnfsubst`]) は列を消していない
-            PostsolveStep::Sub(s) if s.terms.iter().any(|t| t.0 == s.var) => {}
-            PostsolveStep::Sub(s) => y[s.var] = 0.0,
-            PostsolveStep::ParallelCol(s) => {
-                y[s.kept] += s.s * y[s.var];
-                y[s.var] = 0.0;
-            }
-            PostsolveStep::Forcing(f) => y[f.var] = 0.0,
-            PostsolveStep::Slack(s) => y[s.var] = 0.0,
-        }
-    }
-    y
 }
 
 /// `ENOMOTO_MIP_SYM_TWINS`: 対称性の検出の前に同じ列 (双子、[`symmetry::twin_classes`]) を列のハッシュで見つけ、

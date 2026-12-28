@@ -16,6 +16,8 @@ def common(R):
     print("目的の不一致", [k for k in K if ok(R[("h",) + k]) and ok(R[("def",) + k]) and abs(R[("h",) + k]["result"]["objective"] - R[("def",) + k]["result"]["objective"]) > 1e-5 * max(1, abs(R[("def",) + k]["result"]["objective"]))])
 if sys.argv[1] == "x1":
     R = load("res_x1_t1.jsonl"); R.update(load("res_x2_t1.jsonl")); P = json.load(open("problems_x1.json")); X = json.load(open("problems_x2.json")); common(R)
+    if len(sys.argv) > 2:  # ORBPP_REPROBE の手間の数え漏れを直した版で流し直した組 (chromaticindex1024-7) に差し替える
+        F = load(sys.argv[2]); R.update(F); print("差し替えた組", len(F), sorted({k[1] for k in F}))
     m = lambda p, ss: sum(d(R, p, s) for s in ss) / len(ss); N0, N2, O2 = P["new"], X["new2"], X["open2"]; NN = N0 + N2
     a = [(m(p, (2, 3, 4, 5)), 1) for p in P["r8"]]; b = [(m(p, (1, 2)), 1) for p in NN]
     # 薄める: 閉じた問題は 0。前半は 29 問、後半は「未使用で既定が 60 秒以内」の全部 (U)。選ばなかった開いた問題の分は、選んだ物に len(O2)/len(N2) の重みを付けて埋める
