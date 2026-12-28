@@ -164,6 +164,8 @@ pub trait MipLp: Clone + Send + 'static {
     /// 同じ試作の `k` の診断 ([`TwoStageLp::acdual_diag`])
     #[allow(clippy::type_complexity)]
     fn acdual_diag(&self, y: &[f64], alt_lo: &[f64], alt_up: &[f64]) -> Option<(f64, Vec<f64>, [usize; 4], f64, f64)>;
+    /// 同じ試作の `k` の診断 k3 ([`TwoStageLp::acdual_mix`])
+    fn acdual_mix(&self, y_end: &[f64], y_mid: &[f64]) -> Option<(f64, f64, Vec<f64>)>;
     /// 直前の求解が非有界だったときの切片問題の境界 ([`TwoStageLp::intercept_bounds`])。
     fn intercept_bounds(&self) -> Option<(Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>)>;
     /// 基底を列番号 (構造列 j < n、行 n + i) で与える ([`TwoStageLp::set_basis_cols`])。
@@ -292,6 +294,9 @@ forward_impl!(
     },
     fn acdual_diag(&self, y: &[f64], alt_lo: &[f64], alt_up: &[f64]) -> Option<(f64, Vec<f64>, [usize; 4], f64, f64)> {
         TwoStageLp::acdual_diag(self, y, alt_lo, alt_up)
+    },
+    fn acdual_mix(&self, y_end: &[f64], y_mid: &[f64]) -> Option<(f64, f64, Vec<f64>)> {
+        TwoStageLp::acdual_mix(self, y_end, y_mid)
     },
     fn pdlrc_start(&self) -> Option<std::sync::Arc<crate::simplex::mip_lp::PdlrcJob>> {
         TwoStageLp::pdlrc_start(self)
