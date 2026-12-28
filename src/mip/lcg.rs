@@ -738,6 +738,11 @@ pub trait Host {
     }
     /// 連続列のある葉 (整数列が全部決まった定義域) の確かめ
     fn leaf(&mut self, d: &Domain) -> Leaf;
+    /// 直前の [`Self::leaf`] が、LP の手間の上限で止まって答えを出せなかったか (試作 `ENOMOTO_MIP_LCGLEAFCAP`)。真なら、探索役はその葉を確かめられない葉に
+    /// 数えず (数えると以後は閉じられない)、予算切れと同じにこの回を終える
+    fn leaf_cut(&mut self) -> bool {
+        false
+    }
     /// 試作 `LCGFJ`: 0-1 列が全部決まった定義域 `d` (0-1 でない整数列・連続列は残る) で、残りの列を局所探索で探す (秒の上限 `cap`)。
     /// 見つけた実行可能解を返す。探すだけで、見つからなくても何も示さない
     fn search01(&mut self, _d: &Domain, _cap: f64) -> Option<Vec<f64>> {
@@ -4319,6 +4324,11 @@ impl Engine {
                             bounded_leaf = true;
                             None
                         }
+                        Leaf::Unknown if host.leaf_cut() => {
+                            under = Under::Budget;
+                            out.end = End::Timeout;
+                            break 'main;
+                        }
                         Leaf::Unknown | Leaf::Pending(_) => {
                             // 確かめられない葉: この枝は諦め、以後は閉じない
                             out.unknown_leaves += 1;
@@ -4735,6 +4745,62 @@ mod tests {
         assert_eq!(out.end, End::Timeout);
         assert!(out.solutions > 0 && out.unknown_leaves > 0);
         assert!(out.learned.is_empty());
+    }
+
+    /// 葉の LP が手間の上限で止まった回 ([`Host::leaf_cut`]) は予算切れで終わり、その葉は確かめられない葉に数えない。次の回が同じ葉から続け、
+    /// 解けるようになれば閉じる
+    #[test]
+    fn cut_leaves_end_the_round_and_are_retried() {
+        struct Cut {
+            left: u32,
+            cut: bool,
+            best: f64,
+            seen: Vec<f64>,
+        }
+        impl Host for Cut {
+            fn limit(&self) -> f64 {
+                self.best
+            }
+            fn on_solution(&mut self, x: &[f64]) {
+                self.best = self.best.min(-x[0] - x[1]);
+            }
+            fn leaf(&mut self, d: &Domain) -> Leaf {
+                if self.left > 0 {
+                    self.left -= 1;
+                    self.cut = true;
+                    self.seen.push(d.lo[0]);
+                    return Leaf::Unknown;
+                }
+                let y = 5.0 - d.lo[0];
+                if -d.lo[0] - y < self.best - 1e-9 {
+                    Leaf::Feasible(vec![d.lo[0], y])
+                } else {
+                    Leaf::Infeasible(None)
+                }
+            }
+            fn leaf_cut(&mut self) -> bool {
+                std::mem::take(&mut self.cut)
+            }
+        }
+        // min -x - y、x は 0-1、y ∈ [0, 10] は連続、x + y <= 5 (最適 -5)
+        let p = MipProblem::from_rows(vec![0.0; 2], vec![1.0, 10.0], vec![-1.0, -1.0], 0.0, 1.0, vec![true, false], vec![vec![(0, 1.0), (1, 1.0)]], vec![f64::NEG_INFINITY], vec![5.0]);
+        let mut dom = Domain::new(&p);
+        assert!(dom.propagate(&p));
+        let obj: Vec<(usize, f64)> = vec![(0, -1.0), (1, -1.0)];
+        let prm = Params { budget_ticks: 1e9, deadline: None, max_len: 100, obj: &obj, phase: vec![0.0; 2], stop: None, max_restarts: u64::MAX };
+        let mut e = Engine::new(&p, &dom, vec![0.0; 2], true);
+        let mut h = Cut { left: 3, cut: false, best: f64::INFINITY, seen: Vec::new() };
+        for _ in 0..3 {
+            let out = e.run(&p, None, &prm, &mut h);
+            assert_eq!(out.end, End::Timeout);
+            assert_eq!(out.unknown_leaves, 0);
+            assert!(out.learned.is_empty());
+        }
+        assert!(h.seen.iter().all(|&v| v == h.seen[0]));
+        let out = e.run(&p, None, &prm, &mut h);
+        assert_eq!(out.end, End::Closed);
+        assert_eq!(out.unknown_leaves, 0);
+        assert!((h.best + 5.0).abs() < 1e-9);
     }
 
     #[test]

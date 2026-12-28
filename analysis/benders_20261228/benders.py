@@ -13,6 +13,8 @@ import highspy
 import bdlib as b
 OPT, INFEAS = highspy.HighsModelStatus.kOptimal, highspy.HighsModelStatus.kInfeasible
 
+EPS = 1e-6  # 式の大きさをそろえた (最大の係数 1) 後の、離れの下限
+
 
 class Sub:
     def __init__(s, P, cols, rows, mode):
@@ -25,15 +27,25 @@ class Sub:
             M = sp.bmat([[s.Y, sp.csc_matrix(w[:, None])], [sp.csc_matrix(s.c[None, :]), sp.csc_matrix([[-1.0]])]]).tocsc(); nc = len(cols)
             lp = b.mklp(M, np.r_[s.lo, 0.0], np.r_[s.up, b.INF], np.r_[np.zeros(nc), 1.0], np.r_[s.rl, -b.INF], np.r_[s.ru, b.INF])
         else: lp = b.mklp(s.Y, s.lo, s.up, s.c, s.rl, s.ru)
-        s.m = len(s.rl); s.YT = s.Y.T.tocsr(); s.XT = s.X.T.tocsr(); s.h = b.quiet(presolve="off", solver="simplex"); s.h.passModel(lp); s.t = 0.0; s.it = 0; s.bad = 0
+        s.m = len(s.rl); s.YT = s.Y.T.tocsr(); s.XT = s.X.T.tocsr(); s.h = b.quiet(presolve="off", solver="simplex"); s.h.passModel(lp); s.t = 0.0; s.it = 0; s.bad = 0; s.e = None
 
     def cut(s, pi, p0, x):
         """π0 θ + g·x ≥ r の形 (π0 = 0 なら実行可能性の式)"""
         pi = np.where(((pi > 0) & (s.rl <= -b.INF)) | ((pi < 0) & (s.ru >= b.INF)), 0.0, pi)
-        d = p0 * s.c - s.YT @ pi; e = np.where(d > 0, s.lo, s.up); big = np.abs(e) >= b.INF; tol = 1e-9 * max(1.0, np.abs(pi).max(initial=0.0))
+        d = p0 * s.c - s.YT @ pi; e = np.where(d > 0, s.lo, s.up); big = np.abs(e) >= b.INF; tol = 1e-7 * max(1.0, np.abs(pi).max(initial=0.0))
         if np.any(big & (np.abs(d) > tol)): s.bad += 1; return None
         rh = np.where(pi > 0, s.rl, s.ru); z = pi != 0
-        return p0, s.XT @ pi, float(pi[z] @ rh[z] + d[~big] @ e[~big])
+        g = s.XT @ pi; sc = max(np.abs(g).max(initial=0.0), p0)
+        if sc <= 0: return None
+        return p0 / sc, g / sc, float(pi[z] @ rh[z] + d[~big] @ e[~big]) / sc
+
+    def elastic(s, lo, up, x):
+        """行を緩めた量の和を最小にする LP。いつも解けて双対が 1 以下なので、光線が使えないときの実行可能性の式の代わり"""
+        if s.e is None:
+            I = sp.identity(s.m, format="csc"); nc = s.Y.shape[1]
+            s.e = b.quiet(solver="simplex"); s.e.passModel(b.mklp(sp.hstack([s.Y, I, -I]), np.r_[s.lo, np.zeros(2 * s.m)], np.r_[s.up, np.full(2 * s.m, b.INF)], np.r_[np.zeros(nc), np.ones(2 * s.m)], s.rl, s.ru))
+        s.e.changeRowsBounds(s.m, np.arange(s.m, dtype=np.int32), lo, up); s.t += b.run(s.e)
+        return s.cut(np.array(s.e.getSolution().row_dual), 0.0, x) if s.e.getModelStatus() == OPT and s.e.getInfo().objective_function_value > 1e-7 else None
 
     def sep(s, x, th):
         """点 (x, θ) を離す式と、部品の値 (std で最適のときだけ)"""
@@ -50,7 +62,13 @@ class Sub:
             r = s.h.getDualRay(); y = np.array(r[-1])[:s.m]
             for sg in (1.0, -1.0):
                 q = s.cut(sg * y, 0.0, x)
-                if q is not None and q[1] @ x < q[2] - 1e-9: return q, np.inf
+                if q is not None and q[1] @ x < q[2] - EPS: return q, np.inf
+        if s.mode == "std":  # 数値の乱れで決まらないときは、基底を捨てて一度だけ解き直す。だめなら緩めた LP
+            if st not in (OPT, INFEAS):
+                s.h.clearSolver(); s.t += b.run(s.h)
+                if s.h.getModelStatus() == OPT: return s.cut(np.array(s.h.getSolution().row_dual), 1.0, x), s.h.getInfo().objective_function_value
+            q = s.elastic(lo, up, x)
+            if q is not None: return q, np.inf
         s.bad += 1
         return None, None
 
@@ -72,7 +90,9 @@ class Master:
         s.base = len(pr); s.age = np.zeros(0, int); s.t = 0.0; s.it = 0; s.ncut = 0; s.t_build = time.perf_counter() - s.t_build
 
     def solve(s):
-        s.t += b.run(s.h); i = s.h.getInfo(); s.it += max(i.simplex_iteration_count, 0)
+        s.t += b.run(s.h)
+        if s.h.getModelStatus() not in (OPT, INFEAS): s.h.clearSolver(); s.t += b.run(s.h)  # 数値の都合で投げ出したときは、基底を捨てて一度だけ解き直す
+        i = s.h.getInfo(); s.it += max(i.simplex_iteration_count, 0)
         if s.h.getModelStatus() != OPT: return None
         z = np.array(s.h.getSolution().col_value); s.obj = i.objective_function_value + s.off; return z[:s.nx], z[s.nx:]
 
@@ -80,8 +100,8 @@ class Master:
         """(部品, 式) を足す。大きさをそろえ、係数の小さすぎるものは箱で吸収する"""
         st, ix, va, lo = [0], [], [], []
         for k, (p0, g, r) in cuts:
-            sc = max(np.abs(g).max(initial=0.0), p0); g = g / sc; p0, r = p0 / sc, r / sc; t = np.abs(g) < 1e-9
-            if t.any(): r -= float(np.maximum(g[t] * s.lo0[t], g[t] * s.up0[t]).sum()); g = np.where(t, 0.0, g)
+            sc = max(np.abs(g).max(initial=0.0), p0); g = g / sc; p0, r = p0 / sc, r / sc; p0 = p0 if p0 >= 1e-9 else 0.0; t = (np.abs(g) < 1e-9) & (g != 0)
+            if t.any(): v = np.maximum(g[t] * s.lo0[t], g[t] * s.up0[t]); r -= float(v[np.isfinite(v)].sum()); g = np.where(t, 0.0, g)
             if not np.isfinite(r): continue
             nz = np.flatnonzero(g); ix += [*nz, *([s.nx + k] if p0 > 0 else [])]; va += [*g[nz], *([p0] if p0 > 0 else [])]; st.append(len(ix)); lo.append(r)
         k = len(lo)
@@ -117,7 +137,7 @@ class Master:
                 cs = []
                 for k, q in enumerate(s.subs):
                     c, _ = q.sep(pt, th[k])
-                    if c is not None and c[0] * th[k] + c[1] @ x < c[2] - 1e-7 * max(1.0, abs(c[2])): cs.append((k, c))
+                    if c is not None and c[0] * th[k] + c[1] @ x < c[2] - EPS: cs.append((k, c))
                 got = s.add(cs)
                 if got: break
             if not got: return rnd, tr, "no cut"

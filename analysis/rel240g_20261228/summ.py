@@ -28,6 +28,9 @@ def ratio(ps, f, h):
 print(f"行 {len(R)}、台 {dict(collections.Counter(r['host'] + ' / ' + r['cpu'] for r in R.values()))}、版 {dict(collections.Counter(r['ver'] for r in R.values()))}")
 odd = [(k, r["status"], r.get("rss_mb")) for k, r in R.items() if r["status"] not in ("optimal", "infeasible", "time_limit")]; print(f"そのほかの終わり方 {len(odd)} (crash = 異常終了、killed = 上限 + 300 秒で打ち切り。どちらも比には上限の秒):", *odd, sep="\n  ")
 print("0 で回し直した回:", dict(collections.Counter(f"{k[1]}T perm{k[2]} {k[3]}" for k in R if k[4] == 0.0)))
+VER = {th: "・".join(sorted({r["ver"][:10] for k, r in R.items() if k[1] == th and k[3] == "ours"})) for th in sorted({k[1] for k in R})}
+TL_ = lambda th: f"{th}T ({VER.get(th) or '-'})"  # noqa: E731  表のスレッドの欄に ENOMOTO の版を添える
+if len(VER) > 1: print("注意: 1T と 4T は ENOMOTO の版が違う。1T と 4T の差をスレッド数の効果と読まないこと。")
 print("\n| スレッド | 並び | ギャップ | 集合 | 問題 | 比 | 解けた数 E / H | E だけ | H だけ | 異常終了 E / H |\n|---|---|---|---|---|---|---|---|---|---|")
 bad_end = lambda r: r["status"] == "crash"  # noqa: E731
 for th, q in PHASES:
@@ -36,7 +39,7 @@ for th, q in PHASES:
             ps = [p for p in sorted(S) if get(p, th, q, "ours", g) and get(p, th, q, "highs", g)]
             if len(ps) < 1: continue
             E, H = (lambda p: get(p, th, q, "ours", g)), (lambda p: get(p, th, q, "highs", g)); e = {p for p in ps if ok(E(p))}; h = {p for p in ps if ok(H(p))}
-            print(f"| {th}T | {'並べ替え' if q else '元'} | {g:g} | {nm} | {len(ps)} | {ratio(ps, E, H)} | {len(e)} / {len(h)} | {len(e - h)} | {len(h - e)} | {sum(bad_end(E(p)) for p in ps)} / {sum(bad_end(H(p)) for p in ps)} |")
+            print(f"| {TL_(th)} | {'並べ替え' if q else '元'} | {g:g} | {nm} | {len(ps)} | {ratio(ps, E, H)} | {len(e)} / {len(h)} | {len(e - h)} | {len(h - e)} | {sum(bad_end(E(p)) for p in ps)} / {sum(bad_end(H(p)) for p in ps)} |")
             if g == GAP and nm == "240 問": print(f"<!-- {th}T {q}: E だけ {sorted(e - h)} / H だけ {sorted(h - e)} -->")
 print("\n並べ替えでの遅れ (並べ替え / 元、同じソルバー・同じ台)\n| スレッド | ソルバー | 問題 | 比 | 解けた数 元 → 並べ替え | 片方だけ (元 / 並べ替え) | 比の log の標準偏差 |\n|---|---|---|---|---|---|---|")
 for th in (4, 1):
@@ -44,7 +47,7 @@ for th in (4, 1):
         ps = [p for p in PJ["all"] if get(p, th, 0, w, GAP) and get(p, th, PERM, w, GAP)]
         if len(ps) < 2: continue
         A, B = (lambda p: get(p, th, 0, w, GAP)), (lambda p: get(p, th, PERM, w, GAP)); v = [math.log((sec(B(p)) + SH) / (sec(A(p)) + SH)) for p in ps]; m = sum(v) / len(v)
-        print(f"| {th}T | {w} | {len(ps)} | {ratio(ps, B, A)} | {sum(ok(A(p)) for p in ps)} → {sum(ok(B(p)) for p in ps)} | {sum(ok(A(p)) and not ok(B(p)) for p in ps)} / {sum(ok(B(p)) and not ok(A(p)) for p in ps)} | {(sum((x - m) ** 2 for x in v) / (len(v) - 1)) ** .5:.3f} |")
+        print(f"| {TL_(th)} | {w} | {len(ps)} | {ratio(ps, B, A)} | {sum(ok(A(p)) for p in ps)} → {sum(ok(B(p)) for p in ps)} | {sum(ok(A(p)) and not ok(B(p)) for p in ps)} / {sum(ok(B(p)) and not ok(A(p)) for p in ps)} | {(sum((x - m) ** 2 for x in v) / (len(v) - 1)) ** .5:.3f} |")
 bad = []
 for k, r in R.items():
     p, o, s = k[0], r.get("objective"), SOLU.get(k[0]); e = 1e-6 + 1.01 * k[4]
@@ -62,4 +65,4 @@ for th, q in PHASES:
     for _ in range(80):
         F = math.sqrt(lo * hi); lo, hi = (F, hi) if pos.sgm(at("highs", F)) > tgt else (lo, F)
     T = [(pos.sgm(at(s, F)), V[s], sum(t < TL for t in at(s, F))) for s in M] + [(pos.sgm([sec(get(p, t, q, w, GAP)) for p in ps]), f"手元 {w} {t}T", sum(ok(get(p, t, q, w, GAP)) for p in ps)) for t, w in {(4, "highs"), (th, "ours")}]; T.sort()
-    print(f"\n{th}T {'並べ替え' if q else '元の並び'} ({len(ps)} 問、F = {F:.2f})\n| ソルバー | SGM | COPT 比 | 解けた (600 秒相当) |\n|---|---|---|---|"); [print(f"| {n} | {g:.1f} | {g / T[0][0]:.2f} | {c} |") for g, n, c in T]
+    print(f"\n{TL_(th)} {'並べ替え' if q else '元の並び'} ({len(ps)} 問、F = {F:.2f})\n| ソルバー | SGM | COPT 比 | 解けた (600 秒相当) |\n|---|---|---|---|"); [print(f"| {n} | {g:.1f} | {g / T[0][0]:.2f} | {c} |") for g, n, c in T]
