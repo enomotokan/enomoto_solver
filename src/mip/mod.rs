@@ -6676,6 +6676,11 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                     std::process::exit(0);
                 }
             }
+            // 診断 `ENOMOTO_MIP_DEBUG_DUMP_RESTART_PRE=接頭辞`: 再スタートの後の前処理・対称性の行の後の問題を `接頭辞_q回数.mps` に書く。前処理の前は
+            // `ENOMOTO_MIP_DEBUG_DUMP_RESTART` の `_r回数.mps` (列の番号は同じ)。analysis/presolcut_20261228
+            if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_DUMP_RESTART_PRE").filter(|_| !params.submip && params.restarts > 0 && !compsplit::in_child()) {
+                dump_mps(&prob, &format!("{f}_q{}.mps", params.restarts));
+            }
             // 試作 `ENOMOTO_MIP_FOLD_COUNT` (診断): サブ MIP の前処理の後でも数える
             if params.submip {
                 fold::count_hook(&prob, &prob.col_lo, &prob.col_up, "submip_pre");
