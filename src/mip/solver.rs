@@ -34,7 +34,7 @@ pub(crate) mod tcutlazy;
 mod altroot;
 /// `ENOMOTO_MIP_DWBOUND` (同じ形のブロックの列生成の下界、既定 `1hcen`、analysis/dwagg_20261225)
 #[path = "dwbound.rs"]
-mod dwbound;
+pub(in crate::mip) mod dwbound;
 
 /// 診断 `ENOMOTO_MIP_DIAG_RECUTDUMP`・`ENOMOTO_MIP_DIAG_RECUTEVAL` (下界の停滞時のカットの作り直しの見込み、analysis/recut_20261222)
 #[path = "recutdiag.rs"]
@@ -1352,6 +1352,10 @@ struct Core2Slot {
     th: Option<super::core2::Handle>,
     /// 1 スレッド: 役と配分
     role: Option<Box<(super::core2::Core2, super::core2::Alloc)>>,
+    /// 1 スレッドの文字 `e` の番 ([`super::core2::Turn`])、文字 `c` で渡し終えた木の節の通し番号と渡した数
+    turn: Option<super::core2::Turn>,
+    seq: u64,
+    given: usize,
     /// 作れなかった・終わった
     off: bool,
     /// 1 スレッド: 前の回の終わりの手間
@@ -9729,6 +9733,8 @@ pub(crate) fn bg_cuts_wait_on() -> bool {
 struct BgCuts {
     job: std::sync::Arc<CutJob>,
     handle: Option<std::thread::JoinHandle<()>>,
+    /// 試作 `ENOMOTO_MIP_CORE2`: core の役が閉じた旗 (待ちをやめる)
+    core2: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl BgCuts {
@@ -9752,6 +9758,9 @@ impl BgCuts {
             }
             if lcg.is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire)) {
                 break "LCG closed";
+            }
+            if self.core2.as_ref().is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire)) {
+                break "core role closed";
             }
             let rising = {
                 let h = self.job.prog.lock().unwrap();
@@ -9793,6 +9802,9 @@ impl BgCuts {
             }
             if lcg.is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire)) {
                 break "LCG closed";
+            }
+            if self.core2.as_ref().is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire)) {
+                break "core role closed";
             }
             if let Some(r) = zero_r {
                 let h = self.job.prog.lock().unwrap();
@@ -13053,7 +13065,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if env_def!("ENOMOTO_MIP_BG_CUTS_PROOF_STOP", "1").is_some() {
             self.bg_watch = Some(job.clone());
         }
-        Some(BgCuts { job, handle: Some(handle) })
+        Some(BgCuts { job, handle: Some(handle), core2: None })
     }
 
     /// [`Self::optface_alt`] の本体。入れ替えの上限 `k`、時間の上限 `cap` 秒 (そのまま使う)、`verbose` なら 1 行の記録を出す。
@@ -20767,6 +20779,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 閉じた打ち切り値が今と違うなどで根を閉じられなかった: 合図なしで続きを解く
             root_st = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
         }
+        // 試作 `ENOMOTO_MIP_RENSWHY` の `x` ([`renswhy`]): 仕込まれたサブ MIP の根の LP が手間の上限で止まり、ここで延ばした ([`Self::rw_extend`]、
+        // `time_up` の中) なら、続きを解く (LP は自分の中で手間の期限を見て止まるので、延ばすのは止まった後になる)
+        if root_st == LpStatus::TimeLimit && self.params.submip && renswhy('x') && !self.time_up() {
+            if self.params.verbose {
+                eprintln!("MIP: RENSWHY x: root LP stopped at the first limit; continuing it after the extension ({:.2}s)", self.start.elapsed().as_secs_f64());
+            }
+            root_st = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
+        }
         drop(tiny_root);
         self.rootlp3_after(root_kind, rootlp3, root_st, self.lp.total_iterations() - root_it0, t_root_lp);
         let race_d = if xolazy_log || ipmrc_u { crate::simplex::mip_lp::take_race_diag() } else { None };
@@ -21792,9 +21812,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }))
                     .expect("failed to spawn the cut thread");
                     if ci == 0 {
-                        bg_cuts = Some(BgCuts { job: job_c, handle: Some(handle) });
+                        bg_cuts = Some(BgCuts { job: job_c, handle: Some(handle), core2: None });
                     } else {
-                        bg_extra.push(BgCuts { job: job_c, handle: Some(handle) });
+                        bg_extra.push(BgCuts { job: job_c, handle: Some(handle), core2: None });
                     }
                 }
                 if env_def!("ENOMOTO_MIP_BG_CUTS_PROOF_STOP", "1").is_some() {
@@ -22806,6 +22826,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // カットを強める求解を止め、その LP のカットで根の LP のカットを置き換える
         if let Some(mut bg) = bg_cuts.take() {
             let t0 = Instant::now();
+            bg.core2 = self.core2.th.as_ref().map(|h| h.sh.closed.clone());
             // 試作 `ENOMOTO_MIP_RR2FIX` の `b` ([`rr2fix`]): 最初の根で裏のカットを待ち始めた時刻 ([`rr2_now`] の時計)
             let rr2_b0 = if !self.params.submip && self.snap.is_none() && self.params.restarts == 0 && rr2fix('b') { rr2_now() } else { None };
             // 試作 `ENOMOTO_MIP_ERWAIT` の `b` ([`erwait`]): 早めの再スタートが決まった根では、まだ回っている裏のカットを LP の途中でも止める
@@ -22980,7 +23001,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             super::overrun::mark("bg cuts stop");
             // 待つ間に LCG の専用スレッドが閉じた: 裏のカットを LP の途中でも止め、結果を使わずに終える
-            if lcg_closed.as_ref().is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire)) && self.root_lcg_tick("while waiting for the background cuts") {
+            if lcg_closed.iter().chain(&bg.core2).any(|c| c.load(std::sync::atomic::Ordering::Acquire)) && self.root_lcg_tick("while waiting for the background cuts") {
                 for b in std::iter::once(&bg).chain(&bg_extra) {
                     b.job.halt.store(true, std::sync::atomic::Ordering::Relaxed);
                 }
@@ -24277,7 +24298,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.lbboard_poll();
             }
             if super::core2::on() {
-                let _ = self.core2_tick(None);
+                // 木の残りの重み (文字 `e` の物差し)。潜りの途中のノードも数える
+                let open = if super::core2::has('e') { self.lcg_open_weight(plunge.as_ref().map_or(2000, |n| n.depth)) } else { 1.0 };
+                let _ = self.core2_tick(None, open);
             }
             self.zeroside_poll();
             // 試作 `ENOMOTO_MIP_SUMCUT` の子: 木の下界を渡す
@@ -31035,7 +31058,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 全体の LCG を回す。閉じたら (打ち切り値より良い解はない) 真を返す。根の下界は [`Self::rootlcg_closed`] で刈りの上限に届いたとみなす
     pub(super) fn root_lcg_tick(&mut self, at: &str) -> bool {
         // 試作 `ENOMOTO_MIP_CORE2`: core の役の受け渡し (既定では何もしない)
-        if super::core2::on() && self.core2_tick(Some(at)) {
+        if super::core2::on() && self.core2_tick(Some(at), 1.0) {
             return true;
         }
         // 試作 `ENOMOTO_MIP_LCGTHREAD` ([`super::lcgthread`]): 専用のスレッドを (まだなければ) 起こし、受け渡しをする。閉じたら根を閉じる
@@ -47587,7 +47610,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 試作 `ENOMOTO_MIP_OBJSHAVE`: 主が専任の示した下界と見つけた解を受け取り、`d` なら役に回すかを決める ([`Self::objshave_decide`])
     /// 試作 `ENOMOTO_MIP_CORE2` ([`super::core2`]): core の役の受け渡し (複数スレッド) か 1 回分 (1 スレッド)。根の呼び口 (`at`) と木のノードの
     /// 区切りで呼ぶ。示した下界は `bisect_lb` と口の出どころ `core2` に入れる。下界が打ち切り値に届いたら真 (暫定解が最適か、解がない)
-    fn core2_tick(&mut self, at: Option<&str>) -> bool {
+    fn core2_tick(&mut self, at: Option<&str>, open: f64) -> bool {
         if self.core2.off && self.core2.th.is_none() || self.params.submip || self.pool_tid != 0 || self.snap.is_some() || self.watch.is_some() || self.dom.root_dead || self.dom.infeasible || proof_only() {
             return false;
         }
@@ -47612,7 +47635,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 INCSRC_TAG.with(|t| t.set(lab));
             }
             sh.set_lcg(self.lcgt.as_ref().map(|h| h.sh.clone()));
-            sh.post(self.prune_limit() - p.offset, self.core2_tree_lb());
+            sh.post(self.prune_limit() - p.offset, self.core2_tree_lb(), open);
             let z = self.incumbent.as_ref().map(|(z, _)| *z);
             if z != self.core2.z {
                 self.core2.z = z;
@@ -47648,9 +47671,24 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             let mut slot = self.core2.role.take().unwrap();
             let (r, al) = &mut *slot;
-            al.note_tree(now, self.core2_tree_lb());
+            let tree = self.core2_tree_lb();
+            al.note_tree(now, tree);
             let mut done = false;
-            if solo || al.want(now) {
+            // 文字 `e`: 番は DWBOUND の `e`・`h` と同じ物差しで決める ([`super::core2::Turn`])。`t` は試験用に最初の番を待たない
+            // (小さい問題は根で終わり、fuzz で番が回らない)
+            let te = !solo && super::core2::has('e');
+            if te && self.core2.turn.is_none() {
+                self.core2.turn = Some(super::core2::Turn::new(now, tree, r.bound(), if super::core2::has('t') { 0.0 } else { self.dw_root_work() }));
+            }
+            let due = if te { self.core2.turn.as_ref().and_then(|t| t.due(now)) } else { (solo || al.want(now)).then_some(gap) };
+            if let Some(gap) = due {
+                // 文字 `c`: 前の番の後に木が学んだ節を渡す (対称性に頼る理由が混じりうるときは渡さない。`ENOMOTO_MIP_LCGSHARE` の `c` と同じ条件)
+                if super::core2::has('c') && !orbitope_reason() {
+                    let (cl, seq) = self.lit_conflicts.since(self.core2.seq);
+                    self.core2.seq = seq;
+                    self.core2.given += r.import(&cl, self.prune_limit());
+                }
+                let (own0, mut need) = (r.bound(), 0.0f64);
                 let z = self.incumbent.as_ref().map(|(z, _)| *z);
                 if z != self.core2.z {
                     self.core2.z = z;
@@ -47662,11 +47700,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let max_len = self.conflict_max_len_multi();
                 // 1 回の手間は、前の回の後に木が使った手間まで (半分ずつ)。壁時計の期限は求解の期限だけ
                 let (t0, deadline, n0) = (crate::ticks::total(), self.deadline, r.n0());
+                // 文字 `e`: 番は役の時計 ([`super::core2::clock`]) で数える。役の中の区切りは今までの手間なので、番の中の比で直して渡す
+                let c0 = super::core2::clock();
                 let mut logged = 0.0;
                 loop {
-                    let left = if solo { f64::INFINITY } else { gap - (crate::ticks::total() - t0) };
+                    let left = if solo {
+                        f64::INFINITY
+                    } else if te {
+                        let (c, t) = (super::core2::clock() - c0, crate::ticks::total() - t0);
+                        (gap - c) * if c > 0.0 && t > c { t / c } else { 1.0 }
+                    } else {
+                        gap - (crate::ticks::total() - t0)
+                    };
                     let lim = super::core2::Limits { ticks: left, deadline, stop: None, max_len };
-                    let k0 = crate::ticks::total();
+                    let (k0, c1) = (crate::ticks::total(), super::core2::clock());
                     let x0 = self.lcg_phase();
                     let mut h = CoreHost { h: LcgHost { s: self, x0, dropped: false }, n0 };
                     let s = r.step(&mut h, &obj, &lim);
@@ -47679,8 +47726,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         logged = e;
                         eprintln!("MIP: CORE2: solo {e:.2}s {}", r.line());
                     }
+                    need = need.max(if te { super::core2::clock() - c1 } else { k1 - k0 });
                     done = s == super::core2::Step::Done;
-                    if done || self.time_up() || (!solo && (!al.want(k1) || k1 - t0 >= gap)) {
+                    if done || self.time_up() || (!solo && (!te && !al.want(k1) || if te { super::core2::clock() - c0 } else { k1 - t0 } >= gap)) {
                         break;
                     }
                 }
@@ -47688,6 +47736,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     eprintln!("MIP: CORE2: {:.2}s used {:.3e} of {:.3e} ticks rests {} tree {:.10e} {}", self.start.elapsed().as_secs_f64(), al.used, crate::ticks::total(), al.rests, self.core2_tree_lb(), r.line());
                 }
                 self.core2.last = crate::ticks::total();
+                if te {
+                    let lim = self.prune_limit();
+                    let (t1, given) = (self.core2.last, self.core2.given);
+                    if let Some(t) = self.core2.turn.as_mut() {
+                        let used = super::core2::clock() - c0;
+                        t.settle((now, t1), used, tree, (own0, r.bound()), open, lim, need.min(gap));
+                        if self.params.verbose {
+                            eprintln!("MIP: CORE2: turn {}: work {:.3e}, tree open {open:.4e}, own bound {own0:.8e} -> {:.8e}, next weight {:.4}, clauses given {given}", t.turns, used, r.bound(), t.weight());
+                        }
+                    }
+                }
             }
             let b = r.bound();
             if done {
