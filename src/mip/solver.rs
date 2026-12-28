@@ -148,7 +148,7 @@ pub struct MipParams {
     /// 手間の秒 (手間 × 1e-9) と読み、呼び手が `time_limit` の手間を期限に置く ([`crate::ticks::budget_guard`])。求解の期限はこの時刻だけで、
     /// 残り時間 ([`Solver::secs_left`]) は手間の残りで数える (壁時計の揺れで打ち切る所・割合で決める量が変わらない)
     pub wall_end: Option<Instant>,
-    /// 試作 `ENOMOTO_MIP_FINALDROP` ([`super::finaldrop`]) がここまでに落とした固定列の数。列の数で決める線 ([`Solver::n_line`]) だけが足して使う。
+    /// `ENOMOTO_MIP_FINALDROP` ([`super::finaldrop`]) がここまでに落とした固定列の数。列の数で決める線 ([`Solver::n_line`]) だけが足して使う。
     /// サブ MIP は 0 (入口の [`super::subcompact`] が、この試作によらず固定列を詰める)
     pub lost_cols: usize,
     /// 同じく、落とした固定列が行に持っていた非零の数。LP の大きさの線 ([`crate::simplex::mip_lp::TwoStageLp::set_lost`]) だけが足して使う
@@ -9175,6 +9175,10 @@ pub fn solve(p: &MipProblem, params: MipParams) -> MipResult {
         let objective = start.as_ref().map(|x| p.objective(x));
         return MipResult { status: MipStatus::TimeLimit, x: start, objective, best_bound: f64::NEG_INFINITY, nodes: 0, lp_iterations: 0 };
     }
+    // `ENOMOTO_MIP_ZEROSIDE` の子: 前処理の間に本体が止めの合図を出していれば、LP・根の準備を作らずに終わる (解は使われない)
+    if !params.submip && super::zeroside::stopped() {
+        return MipResult { status: MipStatus::TimeLimit, x: None, objective: None, best_bound: f64::NEG_INFINITY, nodes: 0, lp_iterations: 0 };
+    }
     // 試作 `ENOMOTO_MIP_DEPDROP`: 従属な等式を消した写しを解く (列は同じ)
     let q = depdrop(p, &params);
     let p = q.as_ref().unwrap_or(p);
@@ -9628,12 +9632,19 @@ impl Drop for SubOuterTls {
     }
 }
 
+/// `ENOMOTO_T_MIP_CAREFUL_RST`: 前処理なしの慎重な解き直し ([`super::domain::Careful`]) の中の再スタートの扱い (その外では 0)。
+/// 0: ふだんどおり (子の求解は前処理をかける)、1: 再スタートしない、2: 子の求解も前処理をかけない
+fn careful_rst() -> usize {
+    let mode = tunable!("ENOMOTO_T_MIP_CAREFUL_RST", 1usize, usize);
+    if mode != 0 && super::domain::careful(1) { mode } else { 0 }
+}
+
 /// 再スタートの回数の上限 (`ENOMOTO_T_MIP_MAX_RESTARTS`、既定 4。[`small1`] の `r` なら `ENOMOTO_T_MIP_SMALL1_RESTARTS`)。
 /// 試作 `ENOMOTO_MIP_SUBOUTER` の外側の形のサブ MIP (`sub_outer`) は再スタートしない (呼ぶ所で `sub_outer ||` を付けている。再スタートの
 /// 持ち越し (`RESTART_SOL` など) はスレッドごとの欄で、外側の求解の途中で使うと混ざる。hsfast.md の 12 節)
 /// 残りのスタックが少なければ 0 (再スタートは入れ子の呼び出し。[`crate::solvestack`])
 fn max_restarts(p: &MipProblem) -> u32 {
-    if !crate::solvestack::room() {
+    if !crate::solvestack::room() || careful_rst() == 1 {
         return 0;
     }
     if small1(p, 'r') {
@@ -10319,7 +10330,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         None => L::new(&dom.lo, &dom.up, &p.cost, &p.rows, &p.row_lo, &p.row_up),
     };
     let mut lp = lp;
-    // 試作 `ENOMOTO_MIP_FINALDROP`: LP の中の列の数・大きさで決まる線を、固定列を落とす前に合わせる
+    // `ENOMOTO_MIP_FINALDROP`: LP の中の列の数・大きさで決まる線を、固定列を落とす前に合わせる
     lp.set_lost(params.lost_cols, params.lost_nnz);
     lp.set_col_tags(p.col_tags.clone());
     // 試作 `ENOMOTO_MIP_OBJUB` ([`super::objub`]): 目的の列の境界に入れた解の値を LP から外す。`k` で境界をまだ入れていなければ、既定と同じ道筋に
@@ -13383,7 +13394,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             || crate::ticks::over()
             || self.heur_stop.is_some_and(|d| Instant::now() >= d)
             // `ENOMOTO_MIP_ZEROSIDE` の子: 本体の止めの合図で木も止める (LP だけが止まると、子が期限まで空回りして本体を待たせていた)
-            || (super::zeroside::child_on() && crate::cancel::halted())
+            || super::zeroside::stopped()
             || ((self.bg_watch.is_some() || self.root_submip.is_some()) && self.bg_proved())
             || super::lcgthread::watch_closed()
             || (self.incumbent.is_none() && self.root_submip.as_ref().is_some_and(|c| c.nosol_deadline.is_some_and(|d| Instant::now() >= d)))
@@ -31437,7 +31448,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let clk = move || if det_k { (crate::ticks::total() - ticks0) * 1e-9 } else { start.elapsed().as_secs_f64() };
         let hook = Box::new(move || {
             let mut g = st2.borrow_mut();
-            if g.closed {
+            // `ENOMOTO_MIP_ZEROSIDE` の子: 止めの合図の後は回さない (根の LP の間は合図の旗が置き換わっていて [`crate::cancel::halted`] では見えない)
+            if g.closed || super::zeroside::stopped() {
                 return;
             }
             if pre_rule {
@@ -44670,6 +44682,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if super::compsplit::in_child() {
             self.resume_hook = None;
         }
+        let presolve = careful_rst() != 2;
         let solve_child = |q: &MipProblem, params: MipParams| match super::restart_drop_fixed(q, self.params.verbose) {
             Some(mut df) => {
                 if super::scceq::on() && !self.params.submip {
@@ -44679,12 +44692,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let r = {
                     let _oc = if params.submip { super::origchk::Guard::none() } else { super::origchk::push_expand(params.chain_id, &df.base, df.keep()) };
                     let _rowerr = crate::presolve::rowerr::Carried::enter(df.rowerr.take());
-                    // 試作 `ENOMOTO_MIP_FINALDROP`: 札がなければここで前処理の固定列もまとめて落ちるので、落とした数は持ち越さない
-                    super::solve_problem(&df.q, MipParams { lost_cols: 0, lost_nnz: 0, ..params }, true)
+                    // `ENOMOTO_MIP_FINALDROP`: 札がなければここで前処理の固定列もまとめて落ちるので、落とした数は持ち越さない
+                    super::solve_problem(&df.q, MipParams { lost_cols: 0, lost_nnz: 0, ..params }, presolve)
                 };
                 df.expand(r)
             }
-            None => super::solve_problem(q, params, true),
+            None => super::solve_problem(q, params, presolve),
         };
         // 診断 `ENOMOTO_MIP_RSTINC_DIAG` (analysis/restartinc_20261222): 再スタートの問題 (前処理の前) で今の暫定解が外れているか
         if env_str!("ENOMOTO_MIP_RSTINC_DIAG").is_some() {
