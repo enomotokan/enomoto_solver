@@ -15,7 +15,7 @@
 //! - 同値は 1 対ずつ確定させる: 1 対を見つけたら行を足し、ロックの数を足した行で数え直してから次の列を調べる
 //!   (古い情報から 2 対を同時に当てない。双対の縮小どうしを重ねて最適な解を全部消さないため)。
 //! - 前処理の最後 (構造の作成・対称性の探索の前) に 1 回だけ。サブ MIP・再スタートの後の求解では使わない。
-//! - 手間の上限: 行の要素を見た回数の合計が `ENOMOTO_T_MIP_DFPROBE_WORK` (既定 5000) × (非零の数 + 列) を越えたら止める。
+//! - 手間の上限: 行の要素を見た回数の合計が `ENOMOTO_T_MIP_DFPROBE_WORK` (既定 500) × (非零の数 + 列) を越えたら止める。
 //! - 診断 `ENOMOTO_MIP_DFPROBE_CHECK=最適値`: 同値を 1 対足すたびに、足す前の問題と足した後の問題を小さな全列挙で解き比べる
 //!   ([`check_small`]、0-1 列が 20 本以下で連続列のない問題だけ)。食い違えば `MIP: DFPROBE CHECK: MISMATCH` を出す。
 
@@ -140,57 +140,66 @@ fn locks_of(p: &MipProblem, d: &Dom, j: usize, red: &[(bool, bool)]) -> (u32, u3
     (dn, upk)
 }
 
-/// x を v に置いた部分問題で、伝播と双対の固定を繰り返し、決まった 0-1 列の値を返す (実行不能なら None)
-fn probe(p: &MipProblem, d: &mut Dom, red0: &[(bool, bool)], lk0: &[(u32, u32)], x: usize, v: f64, work: &mut u64) -> Option<Vec<(usize, f64)>> {
+/// probing の作業用 (行の待ち行列の印と、冗長の印・ロックの上書き。毎回の写しを避ける)
+struct Scratch {
+    inq: Vec<bool>,
+    red: crate::fixhash::HashMap<usize, (bool, bool)>,
+    lk: crate::fixhash::HashMap<usize, (u32, u32)>,
+}
+
+/// x を v に置いた部分問題で、伝播と双対の固定を繰り返す。実行不能なら None、
+/// 実行可能なら (決まった 0-1 列の値, 双対の固定で動かした列) を返す
+fn probe(p: &MipProblem, d: &mut Dom, sc: &mut Scratch, red0: &[(bool, bool)], lk0: &[(u32, u32)], x: usize, v: f64, work: &mut u64) -> Option<(Vec<(usize, f64)>, Vec<usize>)> {
     let mark = d.trail.len();
-    // 冗長の印・ロックの写しの手間も数える
-    *work += (p.m + p.n) as u64;
-    let mut inq = vec![false; p.m];
+    *work += 1 + p.cols[x].len() as u64;
+    sc.red.clear();
+    sc.lk.clear();
     let mut queue: Vec<usize> = Vec::new();
     d.set(x, v, v);
     for &(k, _) in &p.cols[x] {
-        if !inq[k] {
-            inq[k] = true;
+        if !sc.inq[k] {
+            sc.inq[k] = true;
             queue.push(k);
         }
     }
-    let mut red = red0.to_vec();
-    let mut lk: Vec<(u32, u32)> = Vec::new();
     let mut touched_cols: Vec<usize> = Vec::new();
+    let mut moved: Vec<usize> = Vec::new();
     let mut ok = true;
+    let mut seen_upto = mark;
     for _ in 0..50 {
-        if !propagate(p, d, &mut queue, &mut inq, work) {
+        if !propagate(p, d, &mut queue, &mut sc.inq, work) {
+            for i in queue.drain(..) {
+                sc.inq[i] = false;
+            }
             ok = false;
             break;
         }
-        // 冗長になった行の側を数え、その側のロックを外す
-        if lk.is_empty() {
-            lk = lk0.to_vec();
-        }
+        // 新しく変わった列の行で、冗長になった側を数え、その側のロックを外す
         let mut rows: Vec<usize> = Vec::new();
-        let mut seen = crate::fixhash::HashSet::default();
-        for &(j, _, _) in &d.trail[mark..] {
+        for &(j, _, _) in &d.trail[seen_upto..] {
             for &(i, _) in &p.cols[j] {
-                if seen.insert(i) {
-                    rows.push(i);
-                }
+                rows.push(i);
             }
         }
+        seen_upto = d.trail.len();
+        rows.sort_unstable();
+        rows.dedup();
         for i in rows {
             let (lr, ur) = redundant(p, i, d);
             *work += p.rows[i].len() as u64;
-            let (lr0, ur0) = red[i];
+            let (lr0, ur0) = *sc.red.get(&i).unwrap_or(&red0[i]);
             if (lr && !lr0) || (ur && !ur0) {
                 for &(j, a) in p.rows[i].iter() {
+                    let e = sc.lk.entry(j).or_insert(lk0[j]);
                     if ur && !ur0 {
-                        if a > 0.0 { lk[j].1 = lk[j].1.saturating_sub(1) } else { lk[j].0 = lk[j].0.saturating_sub(1) }
+                        if a > 0.0 { e.1 = e.1.saturating_sub(1) } else { e.0 = e.0.saturating_sub(1) }
                     }
                     if lr && !lr0 {
-                        if a > 0.0 { lk[j].0 = lk[j].0.saturating_sub(1) } else { lk[j].1 = lk[j].1.saturating_sub(1) }
+                        if a > 0.0 { e.0 = e.0.saturating_sub(1) } else { e.1 = e.1.saturating_sub(1) }
                     }
                     touched_cols.push(j);
                 }
-                red[i] = (lr || lr0, ur || ur0);
+                sc.red.insert(i, (lr || lr0, ur || ur0));
             }
         }
         // ロックの外れた列を費用の向きに固定する
@@ -202,14 +211,16 @@ fn probe(p: &MipProblem, d: &mut Dom, red0: &[(bool, bool)], lk0: &[(u32, u32)],
                 continue;
             }
             let c = p.cost[j];
-            let to_lo = c >= 0.0 && lk[j].0 == 0 && d.lo[j].is_finite();
-            let to_up = !to_lo && c <= 0.0 && lk[j].1 == 0 && d.up[j].is_finite();
+            let l = sc.lk[&j];
+            let to_lo = c >= 0.0 && l.0 == 0 && d.lo[j].is_finite();
+            let to_up = !to_lo && c <= 0.0 && l.1 == 0 && d.up[j].is_finite();
             if to_lo || to_up {
                 let b = if to_lo { d.lo[j] } else { d.up[j] };
                 d.set(j, b, b);
+                moved.push(j);
                 for &(k, _) in &p.cols[j] {
-                    if !inq[k] {
-                        inq[k] = true;
+                    if !sc.inq[k] {
+                        sc.inq[k] = true;
                         queue.push(k);
                     }
                 }
@@ -230,7 +241,7 @@ fn probe(p: &MipProblem, d: &mut Dom, red0: &[(bool, bool)], lk0: &[(u32, u32)],
             }
         }
         v.sort_unstable_by_key(|t| t.0);
-        v
+        (v, moved)
     });
     d.undo(mark);
     out
@@ -246,13 +257,16 @@ fn is_bin(p: &MipProblem, j: usize) -> bool {
 /// 食い違う 2 つの場合 (x, y) = (0, 1)・(1, 0) のそれぞれで、どちらかの分岐の含意が値をそろえるとき:
 /// (0, 1) は imp[(x, 0)] が y = 0 か imp[(y, 1)] が x = 1、(1, 0) は imp[(x, 1)] が y = 1 か imp[(y, 0)] が x = 0。
 /// 最適な解がどちらの場合にあっても、同じ分岐の中で値のそろった最適な解に移れる。y = 1 − x も同じ形。
-/// 含意はすべて今の問題の状態で作ったものだけを使い、1 対足したら表を捨てて次の列から数え直す (古い情報で 2 対を当てない)。
-/// 対が見つかった周回の後は、前の列を新しい状態で調べ直すため、もう 1 周する (`ENOMOTO_T_MIP_DFPROBE_PASSES`、既定 100 周まで)。
+/// 含意はすべて今の問題の状態で正しいものだけを使う (古い情報で 2 対を当てない)。1 対 (x, y) を足したら、x か y を双対の固定で
+/// 動かした probing の含意を捨てる。それ以外の含意は、新しい問題でもそのまま正しい: 新しい問題の最適値は前と同じなので、分岐の中の
+/// 新しい問題の最適な解は前の問題でも最適で、その probing が動かすのは x・y 以外の列だけだから、動かした解も足した行を満たし、
+/// 費用は増えない。伝播で決まった値は行が増えても正しい。足した行で変わるロックは x・y の分だけで、ほかの列の固定の判断は変わらない。
+/// 捨てた含意の列は次の周回で調べ直す (`ENOMOTO_T_MIP_DFPROBE_PASSES`、既定 100 周まで)。
 pub(crate) fn run(p: &mut MipProblem, verbose: bool) -> usize {
     use crate::fixhash::HashMap;
     let t0 = std::time::Instant::now();
     let check = env_str!("ENOMOTO_MIP_DFPROBE_CHECK").is_some();
-    let budget = (tunable!("ENOMOTO_T_MIP_DFPROBE_WORK", 5000.0, f64) * (p.nnz + p.n) as f64) as u64;
+    let budget = (tunable!("ENOMOTO_T_MIP_DFPROBE_WORK", 500.0, f64) * (p.nnz + p.n) as f64) as u64;
     let max_pass = tunable!("ENOMOTO_T_MIP_DFPROBE_PASSES", 100usize, usize);
     let mut work = 0u64;
     let mut d = Dom { lo: p.col_lo.clone(), up: p.col_up.clone(), trail: Vec::new() };
@@ -261,14 +275,13 @@ pub(crate) fn run(p: &mut MipProblem, verbose: bool) -> usize {
     let mut lk: Vec<(u32, u32)> = (0..p.n).map(|j| locks_of(p, &d, j, &red)).collect();
     let mut done = vec![false; p.n];
     let (mut added, mut probed, mut stopped, mut passes) = (0usize, 0usize, false, 0usize);
-    // (列, 値) -> その分岐で決まった 0-1 列の値
-    let mut imp: HashMap<(usize, u8), HashMap<usize, f64>> = HashMap::default();
-    // 列 -> その列の値を決めた probing の (列, 値)
+    // (列, 値) -> (その分岐で決まった 0-1 列の値, 双対の固定で動かした列)
+    let mut imp: HashMap<(usize, u8), (HashMap<usize, f64>, Vec<usize>)> = HashMap::default();
+    // 列 -> その列の値を決めた probing の (列, 値) (捨てた含意を指すこともある。引くときに imp で確かめる)
     let mut rev: HashMap<usize, Vec<(usize, u8)>> = HashMap::default();
+    let mut sc = Scratch { inq: vec![false; p.m], red: HashMap::default(), lk: HashMap::default() };
     'outer: while passes < max_pass {
         passes += 1;
-        imp.clear();
-        rev.clear();
         let mut any = false;
         for &x in &bins {
             if done[x] {
@@ -278,19 +291,21 @@ pub(crate) fn run(p: &mut MipProblem, verbose: bool) -> usize {
                 stopped = true;
                 break 'outer;
             }
-            probed += 1;
-            let (Some(a0), Some(a1)) = (probe(p, &mut d, &red, &lk, x, 0.0, &mut work), probe(p, &mut d, &red, &lk, x, 1.0, &mut work)) else {
-                continue;
-            };
-            for (v, a) in [(0u8, a0), (1u8, a1)] {
-                for &(y, _) in &a {
-                    rev.entry(y).or_default().push((x, v));
+            if !(imp.contains_key(&(x, 0)) && imp.contains_key(&(x, 1))) {
+                probed += 1;
+                let r0 = probe(p, &mut d, &mut sc, &red, &lk, x, 0.0, &mut work);
+                let r1 = probe(p, &mut d, &mut sc, &red, &lk, x, 1.0, &mut work);
+                let (Some(a0), Some(a1)) = (r0, r1) else { continue };
+                for (v, (a, mv)) in [(0u8, a0), (1u8, a1)] {
+                    for &(y, _) in &a {
+                        rev.entry(y).or_default().push((x, v));
+                    }
+                    imp.insert((x, v), (a.into_iter().collect(), mv));
                 }
-                imp.insert((x, v), a.into_iter().collect());
             }
-            let get = |a: usize, va: u8, b: usize| imp.get(&(a, va)).and_then(|m| m.get(&b)).copied();
+            let get = |a: usize, va: u8, b: usize| imp.get(&(a, va)).and_then(|m| m.0.get(&b)).copied();
             // 候補: x の分岐で値の決まった列と、x の値を決めた probing の列
-            let mut cand: Vec<usize> = imp[&(x, 0)].keys().chain(imp[&(x, 1)].keys()).copied().collect();
+            let mut cand: Vec<usize> = imp[&(x, 0)].0.keys().chain(imp[&(x, 1)].0.keys()).copied().collect();
             cand.extend(rev.get(&x).map(|v| v.iter().map(|t| t.0).collect::<Vec<_>>()).unwrap_or_default());
             cand.sort_unstable();
             cand.dedup();
@@ -320,17 +335,17 @@ pub(crate) fn run(p: &mut MipProblem, verbose: bool) -> usize {
             p.row_lo.push(rhs);
             p.row_up.push(rhs);
             p.m += 1;
+            sc.inq.push(false);
             added += 1;
             any = true;
             // 残す側は番号の小さい方、もう一方は以後調べない
             done[b] = true;
-            // 足した行でロックと冗長の印を数え直し、含意の表を捨てる (次の列は新しい問題の状態で調べる)
+            // 足した行でロックと冗長の印を数え直し、x か y を動かした probing の含意を捨てる
             red.push(redundant(p, ri, &d));
             for j in [x, y] {
                 lk[j] = locks_of(p, &d, j, &red);
             }
-            imp.clear();
-            rev.clear();
+            imp.retain(|_, e| !e.1.contains(&x) && !e.1.contains(&y));
             if let Some(bp) = before {
                 check_small(&bp, p, verbose);
             }
