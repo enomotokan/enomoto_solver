@@ -8,7 +8,7 @@ from collections import deque
 C = "/home/user/enomoto_solver/.miplib_cache/"
 def read(f):
     sec = None; integ = False; rows = []; ty = {}; cols = {}; it = {}; obj = None; lo = {}; up = {}
-    rng = set(); 
+    rng = set();
     for l in open(f):
         if l[0] not in " \t\n": sec = l.split()[0]; continue
         t = l.split()
