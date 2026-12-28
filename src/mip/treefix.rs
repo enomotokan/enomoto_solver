@@ -165,9 +165,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 closed = true;
             } else {
                 self.sync_lp();
-                let it0 = self.lp.total_iterations();
                 let st = self.lp.solve(&self.limits(tunable!("ENOMOTO_T_MIP_TREEFIX_ROOT_ITERS", 50000u64, u64)));
-                let root_its = self.lp.total_iterations() - it0;
                 match st {
                     LpStatus::Optimal => {
                         if on('c') {
@@ -177,8 +175,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             let tl = if self.params.time_limit.is_finite() { self.params.time_limit } else { 300.0 };
                             let tmax = tunable!("ENOMOTO_T_MIP_TREEFIX_PROBE_SECS", 0.02 * tl, f64);
                             let max_gap = tunable!("ENOMOTO_T_MIP_TREEFIX_PROBE_MAX_GAP", 0.01, f64);
-                            let itlim = (tunable!("ENOMOTO_T_MIP_TREEFIX_PROBE_ITERMULT", 0.5, f64) * root_its as f64).max(100.0) as u64;
-                            probe = self.lp_probe_cutoff(tmax, max_gap, itlim, "TREEFIX u");
+                            probe = self.lp_probe_cutoff(tmax, max_gap, "TREEFIX u");
                             closed = self.dom.infeasible;
                         }
                     }
