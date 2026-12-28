@@ -168,7 +168,7 @@ fn probe(p: &MipProblem, d: &mut Dom, red0: &[(bool, bool)], lk0: &[(u32, u32)],
             lk = lk0.to_vec();
         }
         let mut rows: Vec<usize> = Vec::new();
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = crate::fixhash::HashSet::default();
         for &(j, _, _) in &d.trail[mark..] {
             for &(i, _) in &p.cols[j] {
                 if seen.insert(i) {
@@ -223,7 +223,7 @@ fn probe(p: &MipProblem, d: &mut Dom, red0: &[(bool, bool)], lk0: &[(u32, u32)],
     }
     let out = ok.then(|| {
         let mut v: Vec<(usize, f64)> = Vec::new();
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = crate::fixhash::HashSet::default();
         for &(j, _, _) in &d.trail[mark..] {
             if j != x && seen.insert(j) && is_bin(p, j) && d.lo[j] == d.up[j] {
                 v.push((j, d.lo[j]));
@@ -249,7 +249,7 @@ fn is_bin(p: &MipProblem, j: usize) -> bool {
 /// 含意はすべて今の問題の状態で作ったものだけを使い、1 対足したら表を捨てて次の列から数え直す (古い情報で 2 対を当てない)。
 /// 対が見つかった周回の後は、前の列を新しい状態で調べ直すため、もう 1 周する (`ENOMOTO_T_MIP_DFPROBE_PASSES`、既定 100 周まで)。
 pub(crate) fn run(p: &mut MipProblem, verbose: bool) -> usize {
-    use std::collections::HashMap;
+    use crate::fixhash::HashMap;
     let t0 = std::time::Instant::now();
     let check = env_str!("ENOMOTO_MIP_DFPROBE_CHECK").is_some();
     let budget = (tunable!("ENOMOTO_T_MIP_DFPROBE_WORK", 5000.0, f64) * (p.nnz + p.n) as f64) as u64;
@@ -262,9 +262,9 @@ pub(crate) fn run(p: &mut MipProblem, verbose: bool) -> usize {
     let mut done = vec![false; p.n];
     let (mut added, mut probed, mut stopped, mut passes) = (0usize, 0usize, false, 0usize);
     // (列, 値) -> その分岐で決まった 0-1 列の値
-    let mut imp: HashMap<(usize, u8), HashMap<usize, f64>> = HashMap::new();
+    let mut imp: HashMap<(usize, u8), HashMap<usize, f64>> = HashMap::default();
     // 列 -> その列の値を決めた probing の (列, 値)
-    let mut rev: HashMap<usize, Vec<(usize, u8)>> = HashMap::new();
+    let mut rev: HashMap<usize, Vec<(usize, u8)>> = HashMap::default();
     'outer: while passes < max_pass {
         passes += 1;
         imp.clear();
