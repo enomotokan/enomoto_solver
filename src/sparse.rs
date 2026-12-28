@@ -776,15 +776,20 @@ pub fn axpy_row_safe(
         // 等式行: 右辺を緩められないので、列の値で項が前処理の許容を越え、かつ係数が丸めの残り (打ち消した 2 項の大きさの数 ε) ではない
         // 微小係数は残す (1e-9 以下の係数でも列が 1e5 まで動けば項は 1e-4 になり、落とすと別の問題になる。scripts/lp_fuzz_wide.py の LP の
         // 誤り 31 件の半分がこれだった。analysis/widecoef_20261224)。`ENOMOTO_T_AXPY_KEEP=0` で従来どおり係数だけで落とす
-        if tunable!("ENOMOTO_T_AXPY_KEEP", 1usize, usize) == 0 {
+        let mode = tunable!("ENOMOTO_T_AXPY_KEEP", 2usize, usize);
+        if mode == 0 {
             return accum.take_sorted(tol);
         }
         let at = |r: &[(usize, f64)], k: usize| r.iter().find(|t| t.0 == k).map_or(0.0, |t| t.1.abs());
         let mut out = accum.take_sorted(0.0);
+        // `2` (既定): 落とした項は、同じ行のほかの列の値を 項 / |係数| だけ動かす。一番小さい係数の列でも `tol` を越えて動かないときだけ落とす
+        // (項 1.0e-11 を落とした行の係数 2.8e-8 の列が 3.6e-4 ずれ、整数列の値 1 つと最適解を切った。fuzz_smallcoef の種 9317430、
+        // analysis/widecoef_20261224 の 68 節)。`1` は行の単位で `tol` まで落とす前の形
+        let fine = if mode == 1 { 1.0 } else { out.iter().map(|e| e.1.abs()).filter(|&v| v > tol).fold(1.0, f64::min) };
         out.retain(|&(k, v)| {
             v.abs() > tol || {
                 let m = lb[k].abs().max(ub[k].abs());
-                let keep = m.is_finite() && v.abs() * m > tol && v.abs() > 8.0 * f64::EPSILON * (at(row, k) + factor.abs() * at(pivot, k));
+                let keep = m.is_finite() && v.abs() * m > tol * fine && v.abs() > 8.0 * f64::EPSILON * (at(row, k) + factor.abs() * at(pivot, k));
                 if keep && env_str!("ENOMOTO_DEBUG_AXPY_KEEP").is_some() {
                     eprintln!("AXPY_KEEP: {v:e} range [{:e}, {:e}] from {:e} {:e}", lb[k], ub[k], at(row, k), factor.abs() * at(pivot, k));
                 }

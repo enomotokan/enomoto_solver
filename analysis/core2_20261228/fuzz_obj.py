@@ -1,6 +1,7 @@
 """core2 の fuzz: 目的の項の多い小さな問題で、示した下界が最適値を越えないこと・「最適」が正しいことを確かめる。
 python fuzz_obj.py 問題数 種の始め [秒の上限 5 [くり返し 1]]   (スレッド数は ENOMOTO_MIP_THREADS、役は ENOMOTO_MIP_CORE2 で選ぶ)
 - 形: 集合被覆・詰め込みつき被覆・一般整数の被覆・割り当てつきの選び (x ≤ y)。重みは 1 種・数種・ばらばら・小数。負の費用の項も混ぜる。
+  3 割ほどに連続列の鎖 (整数とみなす手 `implied_ints` の的と、みなせない形) を足す。
 - 目的の持ち方: そのまま / 1 本の列 z に等式 / 下から押さえる不等式 / 符号を裏返した列 / 連続の z / 2 段 (z = z1 + z2)。
 - 比べ先は highspy (子プロセス、mip_rel_gap 1e-9、最適と言えたときだけ比べる)。
 - 上限を短く (0.05〜0.3 秒) すると、途中の下界 (時間切れの下界) を確かめる。
@@ -38,6 +39,16 @@ def gen(seed):  # noqa: F811
         for j in range(n // 2):
             lo.append(0.0); up.append(1.0); it.append(True); c.append(w() * 3)
             rows.append([(j, 1.0), (len(lo) - 1, -1.0)]); rlo.append(-inf); rup.append(0.0)
+    if g.random() < 0.35:  # 連続列の鎖 (y2 ≤ y1 + x、y1 ≤ x など) に負の費用を置く: 整数とみなせる形とみなせない形 (係数 2・費用の符号違い・逆向き) を混ぜる
+        q = []; bad = g.random() < 0.3
+        for _ in range(g.randint(2, 12)):
+            u = float(g.randint(1, 3)); lo.append(0.0); up.append(u); it.append(False)
+            c.append(w() if bad and g.random() < 0.3 else -w())
+            for _ in range(g.randint(1, 3)):
+                r = [(len(lo) - 1, 2.0 if bad and g.random() < 0.2 else 1.0)] + [(j, -float(g.choice([1, 1, 2]))) for j in g.sample(range(n), g.randint(1, 3))]
+                if q and g.random() < 0.6: r.append((g.choice(q), 1.0 if bad and g.random() < 0.3 else -1.0))
+                rows.append(r); rlo.append(-inf); rup.append(float(g.randint(0, 1)))
+            q.append(len(lo) - 1)
     if form:
         T = [(j, v) for j, v in enumerate(c) if v]
         isint = all(v == int(v) for _, v in T); big = 1.0 + 10 * sum(abs(v) for _, v in T)
