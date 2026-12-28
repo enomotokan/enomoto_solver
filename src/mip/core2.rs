@@ -466,6 +466,14 @@ impl Core2 {
             }
         }
         let mut o = expand(&q, &q.col_lo, &q.col_up);
+        if rc.is_some() && o.n_exp > 0 {
+            // 替えた目的の始めの下界は LP の値。展開で、列そのものの境界から来た分が落ちるなら展開しない (traininstance2 で 1104 → 0 に落ちた)
+            let start = |c: &[f64], b: f64| b + (0..p.n).filter(|&j| c[j] != 0.0).map(|j| c[j] * if c[j] > 0.0 { q.col_lo[j] } else { q.col_up[j] }).sum::<f64>();
+            let a = start(&q.cost, q.offset);
+            if !(start(&o.c, o.base) >= a - 1e-9 * a.abs().max(1.0)) {
+                o = Obj { c: q.cost.clone(), base: q.offset, exact: true, n_exp: 0, mag: mag_of(&[q.offset]) };
+            }
+        }
         let nexp = (0..p.n).filter(|&j| o.c[j] != 0.0).count();
         let (ns, ng) = shift(&mut q, &mut o);
         if crate::mip::core2::has('v') {
@@ -1152,6 +1160,8 @@ pub(crate) struct Alloc {
     /// 休んでいるなら、試し直す経過
     rest: Option<f64>,
     pub rests: u64,
+    /// 文字 `n`: 最後に回した時点で、残りの時間では木の今の下界に届かない見込みだった ([`Alloc::reach`])
+    pub late: bool,
 }
 
 impl Alloc {
@@ -1162,6 +1172,18 @@ impl Alloc {
     /// 今、役を回すか
     pub(crate) fn want(&self, elapsed: f64) -> bool {
         self.rest.is_none_or(|r| elapsed >= r)
+    }
+
+    /// 役の下界が `to` に届くまでの手間の見積もり: 使った時計の後ろ半分の伸びのまま進むとする (もう届いていれば 0、伸びていなければ無限)
+    fn reach(&self, to: f64) -> f64 {
+        let (v, r) = (self.core.at(self.used), self.core.forecast(self.used, 0.0).1);
+        if !(to > v) || !v.is_finite() {
+            0.0
+        } else if r > 0.0 {
+            (to - v) / r
+        } else {
+            f64::INFINITY
+        }
     }
 
     /// 1 回回した後: 使った時計 `dt`・示した下界 `lb` を記し、続けるかを決める。`cap` は打ち切り値 (これ以上の下界は同じ)、`left` は残り
@@ -1178,6 +1200,7 @@ impl Alloc {
         } else {
             fc > ft
         };
+        self.late = self.reach(vt) > left;
         self.rest = if go { None } else { Some(2.0 * elapsed) };
         self.rests += !go as u64;
     }
@@ -1452,7 +1475,8 @@ fn run(p: &MipProblem, dom: Domain, phase: Vec<f64>, max_len: usize, sh: &Share,
                 }
             }
             if cur.is_none() {
-                let due = t.due(now);
+                // 文字 `n`: 残りで木の下界に届かない見込みの間は番を取らない (休みの明けの 1 回の試し直しだけ)
+                let due = t.due(now).filter(|_| !(has('n') && al.late));
                 if lead || due.is_some() {
                     cur = Some((now, tree, r.bound(), due.unwrap_or(0.0), lead, 0.0));
                 }
@@ -1807,5 +1831,18 @@ mod tests {
             a.after(1.0, t as f64, t as f64, 1000.0, f64::INFINITY);
             assert!(a.want(t as f64));
         }
+        // 届くまでの見積もり: 1 単位に 1 ずつ伸びて 9、木は 109 なら残り 100
+        let run = |tree: f64, left: f64| {
+            let mut a = Alloc::default();
+            a.note_tree(0.5, tree);
+            (1..10).for_each(|t| a.after(1.0, t as f64, t as f64, left, f64::INFINITY));
+            a.late
+        };
+        assert!(!run(5.0, 1.0) && !run(100.0, 100.0) && run(1000.0, 100.0));
+        // 伸びていない役は、どれだけ残っていても届かない
+        let mut a = Alloc::default();
+        a.note_tree(0.5, 10.0);
+        (1..10).for_each(|t| a.after(1.0, 3.0, t as f64, 1e9, f64::INFINITY));
+        assert!(a.late);
     }
 }

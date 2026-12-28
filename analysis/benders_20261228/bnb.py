@@ -10,8 +10,10 @@ import bdlib as b, benders as B
 f, how, opt, T = sys.argv[1], sys.argv[2], float(sys.argv[3]), float(sys.argv[4]); P = b.read(f, b.int_names(sys.argv[5]) if len(sys.argv) > 5 else None)
 ix = np.flatnonzero(P["int"]); nx = len(ix); L0, U0 = P["lo"][ix].copy(), P["up"][ix].copy(); w0 = time.perf_counter(); cut = opt - 1e-6 * max(1, abs(opt)); OPT = B.OPT; tfull = 0.0
 hs, ts = B.full(P, solver="simplex"); lp = hs.getInfo().objective_function_value + P["off"]
+if np.isfinite(opt) and opt < lp - 1e-6 * max(1, abs(lp)): opt = -opt; cut = opt - 1e-6 * max(1, abs(opt))  # 最大化の問題 (前処理の後は最小化の形)
+rend, rs = "", ts
 if how == "full": h = hs; tfull = ts; h.setOptionValue("presolve", "off"); cols = ix.astype(np.int32)
-else: M = B.Master(P, "std"); M.loop(lp, True, 1e9); h = M.h; cols = np.arange(nx, dtype=np.int32)
+else: M = B.Master(P, "std"); rend = M.loop(lp, True, T)[2]; h = M.h; cols = np.arange(nx, dtype=np.int32)
 clock = lambda: tfull if how == "full" else M.t + M.t_low + sum(q.t for q in M.subs)
 
 
@@ -36,6 +38,7 @@ def node(lo, up):
         r += 1
 
 
+if how != "full": rs = clock()
 z = node(L0, U0); H = [(z[0], 0, L0, U0, z[1], None)]; n, c = 1, 0; S = np.zeros((2, nx)); N = np.zeros((2, nx)); tr = [(round(clock(), 2), 1, z[0])]; best = np.inf; nxt = clock()
 while H and clock() < T and time.perf_counter() - w0 < 4 * T:
     v, _, lo, up, x, _ = heapq.heappop(H)
@@ -54,4 +57,4 @@ while H and clock() < T and time.perf_counter() - w0 < 4 * T:
         S[s, j] += max(r[0] - v, 0) / (fr[j] if s == 0 else 1 - fr[j]); N[s, j] += 1
         if r[0] < cut: heapq.heappush(H, (max(r[0], v), c, l, u, r[1], None))
 bd = min(H[0][0] if H else np.inf, best, opt)
-print(json.dumps(dict(problem=Path(f).name.split(".mps")[0], how=how, lp=lp, opt=opt, bound=bd, closed=(bd - lp) / (opt - lp) if opt > lp else None, done=not H or H[0][0] >= cut, nodes=n, secs=clock(), wall=time.perf_counter() - w0, cuts=0 if how == "full" else M.ncut, trace=tr)))
+print(json.dumps(dict(root_end=rend, root_secs=rs, root_bound=z[0], problem=Path(f).name.split(".mps")[0], how=how, lp=lp, opt=opt, bound=bd, closed=(bd - lp) / (opt - lp) if np.isfinite(opt) and opt > lp + 1e-9 else None, done=bool(not H or H[0][0] >= cut), nodes=n, secs=clock(), wall=time.perf_counter() - w0, cuts=0 if how == "full" else M.ncut, trace=tr), default=float))
