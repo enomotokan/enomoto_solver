@@ -433,9 +433,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         let free = (0..st.base.len()).filter(|&j| p.is_int[j] && st.base[j].0 < st.base[j].1).count();
         format!(
-            "\"n\": {}, \"m\": {}, \"free_int\": {free}, \"rc_now\": {:?}, \"rc_opt\": {:?}, \"fixed\": {:?}",
+            "\"n\": {}, \"m\": {}, \"free_int\": {free}, \"frac\": {}, \"rc_now\": {:?}, \"rc_opt\": {:?}, \"fixed\": {:?}",
             p.n,
             p.m,
+            self.fractional(&self.lp.col_values()).len(), // ループの終わりの LP の解で端数の整数列の数
             cnt(&|j| st.rc[0][j]),
             cnt(&|j| st.rc[1][j]),
             cnt(&|j| (self.dom.global_lo[j], self.dom.global_up[j]))
