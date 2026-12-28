@@ -148,7 +148,7 @@ pub struct MipParams {
     /// 手間の秒 (手間 × 1e-9) と読み、呼び手が `time_limit` の手間を期限に置く ([`crate::ticks::budget_guard`])。求解の期限はこの時刻だけで、
     /// 残り時間 ([`Solver::secs_left`]) は手間の残りで数える (壁時計の揺れで打ち切る所・割合で決める量が変わらない)
     pub wall_end: Option<Instant>,
-    /// 試作 `ENOMOTO_MIP_FINALDROP` ([`super::finaldrop`]) がここまでに落とした固定列の数。列の数で決める線 ([`Solver::n_line`]) だけが足して使う。
+    /// `ENOMOTO_MIP_FINALDROP` ([`super::finaldrop`]) がここまでに落とした固定列の数。列の数で決める線 ([`Solver::n_line`]) だけが足して使う。
     /// サブ MIP は 0 (入口の [`super::subcompact`] が、この試作によらず固定列を詰める)
     pub lost_cols: usize,
     /// 同じく、落とした固定列が行に持っていた非零の数。LP の大きさの線 ([`crate::simplex::mip_lp::TwoStageLp::set_lost`]) だけが足して使う
@@ -9175,6 +9175,10 @@ pub fn solve(p: &MipProblem, params: MipParams) -> MipResult {
         let objective = start.as_ref().map(|x| p.objective(x));
         return MipResult { status: MipStatus::TimeLimit, x: start, objective, best_bound: f64::NEG_INFINITY, nodes: 0, lp_iterations: 0 };
     }
+    // `ENOMOTO_MIP_ZEROSIDE` の子: 前処理の間に本体が止めの合図を出していれば、LP・根の準備を作らずに終わる (解は使われない)
+    if !params.submip && super::zeroside::stopped() {
+        return MipResult { status: MipStatus::TimeLimit, x: None, objective: None, best_bound: f64::NEG_INFINITY, nodes: 0, lp_iterations: 0 };
+    }
     // 試作 `ENOMOTO_MIP_DEPDROP`: 従属な等式を消した写しを解く (列は同じ)
     let q = depdrop(p, &params);
     let p = q.as_ref().unwrap_or(p);
@@ -10326,7 +10330,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         None => L::new(&dom.lo, &dom.up, &p.cost, &p.rows, &p.row_lo, &p.row_up),
     };
     let mut lp = lp;
-    // 試作 `ENOMOTO_MIP_FINALDROP`: LP の中の列の数・大きさで決まる線を、固定列を落とす前に合わせる
+    // `ENOMOTO_MIP_FINALDROP`: LP の中の列の数・大きさで決まる線を、固定列を落とす前に合わせる
     lp.set_lost(params.lost_cols, params.lost_nnz);
     lp.set_col_tags(p.col_tags.clone());
     // 試作 `ENOMOTO_MIP_OBJUB` ([`super::objub`]): 目的の列の境界に入れた解の値を LP から外す。`k` で境界をまだ入れていなければ、既定と同じ道筋に
@@ -11632,7 +11636,9 @@ pub(super) fn det1t_fj() -> bool {
 }
 
 /// `ENOMOTO_MIP_DET1T` の `Q` (試作、既定で切。analysis/crosssolve_20261227): 1 スレッドで、LCG に渡す被約費用の行の取り分
-/// ([`Solver::rcrow_push`]) を、壁時計の秒でなく手間の秒で数える。壁時計だと、台の混みで渡す行の数が変わり道筋が分かれる (graph20-20-1rand)
+/// ([`Solver::rcrow_push`]) を、壁時計の秒でなく手間の秒で数える。壁時計だと、台の混みで渡す行の数が変わり道筋が分かれる (graph20-20-1rand)。
+/// ほかに 1 スレッドに残っていた壁時計の判断の 2 か所も手間にする: cMIR の δ の全体の上限 ([`super::cmirdelta`]) と、非有界の根の後の
+/// 実行可能性の問題の壁時計の番人 ([`Solver::resolve_unbounded_root`]。手間の上限だけを残す)
 pub(super) fn det1t_rcrow() -> bool {
     det1t('Q') && rr2_det()
 }
@@ -13390,7 +13396,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             || crate::ticks::over()
             || self.heur_stop.is_some_and(|d| Instant::now() >= d)
             // `ENOMOTO_MIP_ZEROSIDE` の子: 本体の止めの合図で木も止める (LP だけが止まると、子が期限まで空回りして本体を待たせていた)
-            || (super::zeroside::child_on() && crate::cancel::halted())
+            || super::zeroside::stopped()
             || ((self.bg_watch.is_some() || self.root_submip.is_some()) && self.bg_proved())
             || super::lcgthread::watch_closed()
             || (self.incumbent.is_none() && self.root_submip.as_ref().is_some_and(|c| c.nosol_deadline.is_some_and(|d| Instant::now() >= d)))
@@ -31110,7 +31116,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // 取り分は専用のスレッドと同じ式 (作る秒 ≤ (使われた数 + 1) / (それ + 矛盾 + 1) × 求解の秒)
                     // 1 スレッドの手間の時計 ([`rr2_det`]) では、どちらも手間 (行を作るのに触った数 × LP の重み、[`crate::ticks::work_clock`]) で比べる。
                     // 壁時計だと台の混みで渡す行の数が変わり、道筋が走るたびに変わる (analysis/crosssolve_20261227)
-                    // 道筋が変わるので `ENOMOTO_MIP_DET1T` の `Q` (既定で切、[`det1t_rcrow`]) のときだけ
+                    // `ENOMOTO_MIP_DET1T` の `Q` (既定で切、[`det1t_rcrow`]) のときだけ
                     let det = det1t_rcrow();
                     let el = if det { (crate::ticks::work_clock() - self.wclock0) * 1e-9 } else { self.start.elapsed().as_secs_f64() };
                     let ok = RC1.with(|c| {
@@ -31444,7 +31450,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let clk = move || if det_k { (crate::ticks::total() - ticks0) * 1e-9 } else { start.elapsed().as_secs_f64() };
         let hook = Box::new(move || {
             let mut g = st2.borrow_mut();
-            if g.closed {
+            // `ENOMOTO_MIP_ZEROSIDE` の子: 止めの合図の後は回さない (根の LP の間は合図の旗が置き換わっていて [`crate::cancel::halted`] では見えない)
+            if g.closed || super::zeroside::stopped() {
                 return;
             }
             if pre_rule {
@@ -44687,7 +44694,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let r = {
                     let _oc = if params.submip { super::origchk::Guard::none() } else { super::origchk::push_expand(params.chain_id, &df.base, df.keep()) };
                     let _rowerr = crate::presolve::rowerr::Carried::enter(df.rowerr.take());
-                    // 試作 `ENOMOTO_MIP_FINALDROP`: 札がなければここで前処理の固定列もまとめて落ちるので、落とした数は持ち越さない
+                    // `ENOMOTO_MIP_FINALDROP`: 札がなければここで前処理の固定列もまとめて落ちるので、落とした数は持ち越さない
                     super::solve_problem(&df.q, MipParams { lost_cols: 0, lost_nnz: 0, ..params }, presolve)
                 };
                 df.expand(r)
@@ -49716,7 +49723,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // ([`crate::ticks::lcg_count`]) も合計に入れる (入れないと手間が実時間の 1/5 以下で、手間では止まらない)
         let _unb_extra = (capped && rr2_det()).then(|| crate::ticks::lcg_extra_guard(true));
         let _unb_budget = _unb_extra.is_some().then(|| crate::ticks::budget_guard(unb_secs * 1e9));
-        let (remaining, wall_end) = if _unb_budget.is_some() {
+        let (remaining, wall_end) = if _unb_budget.is_some() && det1t_rcrow() {
+            // 壁時計は利用者の制限時間だけ
+            (remaining, self.params.wall_end)
+        } else if _unb_budget.is_some() {
             (unb_secs, Some(self.deadline_in(unb_secs)))
         } else {
             (if capped { remaining.min(unb_secs) } else { remaining }, self.params.wall_end)

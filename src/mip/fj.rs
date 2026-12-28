@@ -874,7 +874,7 @@ pub(super) fn fj2_search_shared(p: &super::problem::MipProblem, lo: &[f64], up: 
     // `ENOMOTO_MIP_DET1T` の `J` ([`crate::ticks::with_fj_clock`]): 終わりを FJ の仕事の ns ([`Fj::ns`]) で数える
     let fj_end = crate::ticks::fj_clock().map(|t| t + time_cap.max(0.0) * 1e9);
     let past_end = || if let (Some(e), Some(t)) = (fj_end, crate::ticks::fj_clock()) { t >= e } else { match tk_end { Some(e) => crate::ticks::total() >= e, None => hold_now() >= t_end } };
-    let halt = || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) || past_end();
+    let halt = || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) || super::zeroside::stopped() || past_end();
     let (mut s, mat, nnz, obj_ci) = fj_build(p, lo, up, start, seed, true, share, &halt)?;
     let mat = &*mat;
     // 手間の上限 (全体は [`fj2_total_cap`]、最後の改善からは非零の数 × 256)。`ENOMOTO_T_MIP_FJ_EFFORT_MULT` 倍にする (診断用、既定 1)
@@ -1000,7 +1000,7 @@ pub(super) fn fj2_search_shared(p: &super::problem::MipProblem, lo: &[f64], up: 
                 break;
             }
             // 手間の期限・門 (`over`) を先に見る (門で止まっている間に出た止めの合図は `over` が受け取る)
-            if crate::ticks::over() || past_end() || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) {
+            if crate::ticks::over() || past_end() || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) || super::zeroside::stopped() {
                 why = "time/stop";
                 break;
             }
@@ -1023,7 +1023,7 @@ pub(super) fn fj2_search_shared(p: &super::problem::MipProblem, lo: &[f64], up: 
                 if tk_end.is_some() && crate::ticks::over() {
                     return true;
                 }
-                past_end() || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed))
+                past_end() || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) || super::zeroside::stopped()
             };
             // 確かめ用 (`ENOMOTO_MIP_CHAIN_CHECK`): 今までの形と速い形を同じ乱数の状態から呼び、同じ手・同じ乱数の進みかを数える
             let res = if env_str!("ENOMOTO_MIP_CHAIN_CHECK").is_some() {
