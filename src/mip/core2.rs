@@ -1650,6 +1650,12 @@ mod tests {
         let lim = Limits { ticks: f64::INFINITY, deadline: Some(dl), stop: None, max_len: 100 };
         while r.step(&mut h, &obj, &lim) == Step::More {
             assert!(r.bound() <= opt + 1e-6, "bound {} > opt {opt}: {}", r.bound(), r.line());
+            // 小さな問題では区切りが切れないので、行き詰まった層があったことにして、重い層へ戻る動きを必ず通す
+            let top = r.terms.iter().map(|t| t.w).fold(0.0, f64::max);
+            if heavy && r.back.is_none() && r.st.backs < 50 && top > r.tau {
+                r.stall.retain(|e| e.0 != top);
+                r.stall.push((top, 1, 1e-9));
+            }
         }
         assert!(r.bound() <= opt + 1e-6, "bound {} > opt {opt}: {}", r.bound(), r.line());
         Some((r, h.best))
@@ -1855,8 +1861,7 @@ mod tests {
             }
         }
         // 空回りの試験になっていないこと
-        assert!(ran > 300 && cores > 100 && proved > 100 && n_cut > 1000, "ran {ran} cores {cores} proved {proved} cuts {n_cut}");
-        eprintln!("backs {backs}");
+        assert!(ran > 300 && cores > 100 && proved > 100 && n_cut > 1000 && backs > 100, "ran {ran} cores {cores} proved {proved} cuts {n_cut} backs {backs}");
     }
 
     /// 「ちょうど 1 つ」「高々 1 つ」の付け直しと、整数とみなす連続列
