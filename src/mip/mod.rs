@@ -10229,6 +10229,7 @@ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
     let m = rows.len();
     let n = cols.len().min(cost.len());
     let integral = |v: f64| (v - v.round()).abs() <= (1e-9 * v.abs().max(1.0)).min(1e-6);
+    let introw = tunable!("ENOMOTO_T_DUALEQ_INTROW", 0usize, usize) != 0;
     // 等式にした行と、選んだ列が現れる行 (後で選ぶ行はこれらを含まない)
     let mut used_row = vec![false; m];
     let mut blocked_row = vec![false; m];
@@ -10312,9 +10313,20 @@ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
                 if is_int[j] && (!is_int[k] || !integral(b / a)) {
                     int_ok = false;
                 }
+                // 比の端数は行の単位で測る (`ENOMOTO_T_DUALEQ_INTROW=1`、試作): `1e9 x_j + x_k <= 1e11` の比 1e-9 を整数 0 と見ると、
+                // 等式にした行が整数の x_k = 0 を強いて最適解を切る (analysis/kumeu_cut_20261228)
+                if introw && is_int[j] && b != 0.0 {
+                    let q = (b / a).round();
+                    if q == 0.0 || q.mul_add(-a, b).abs() * lo.abs().max(up.abs()).max(1.0) > 1e-9 {
+                        int_ok = false;
+                    }
+                }
             }
             // 桁落ちした行の右辺の誤差 (x_j の尺度)。整数列では右辺が整数か見分けられないので選ばず、連続列でははみ出しの許容から引く
             let row_err = crate::presolve::rowerr::guard(&rows[r]) / a.abs();
+            if introw && is_int[j] && (rhs / a).round().mul_add(-a, rhs).abs() > 1e-9 {
+                continue;
+            }
             if is_int[j] && (!int_ok || !integral(rhs / a) || row_err > 1e-9) {
                 continue;
             }
@@ -15813,6 +15825,9 @@ fn normalize_integer_rows(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], ro
         let rt = if fz2_fix('n') { 1e-6 } else { 1e-9 };
         let row_err = crate::presolve::rowerr::get(rows[i].iter().copied());
         let rt = if row_err > 0.0 { rt + row_err / g } else { rt };
+        // 右辺の大きさの丸め (`ENOMOTO_T_NORMROW_ULP` 倍の ε、試作、既定 0): 右辺 64783999999 が前の段で 1 ulp (7.6e-6) 減ると 1e-6 では拾えず
+        // 1 小さい整数に切り下がり、最適解を切る (analysis/kumeu_cut_20261228)
+        let rt = rt + tunable!("ENOMOTO_T_NORMROW_ULP", 0.0f64, f64) * f64::EPSILON * if u.is_finite() { u.abs() } else { l.abs() } / g;
         let (nl, nu) = if u.is_finite() { (l, (u / g + rt).floor()) } else { ((l / g - rt).ceil(), u) };
         if g > 1.0 || (u.is_finite() && nu != u) || (l.is_finite() && nl != l) {
             for e in rows[i].iter_mut() {
