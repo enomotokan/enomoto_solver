@@ -36,7 +36,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 道筋を変えず F の推移を記録に出すだけ。`p` は、F の最大が `ENOMOTO_T_MIP_HO4_ACFIX_PLAT` (既定 5) 反復のあいだ増えなければ止め、
         // F の最大の反復の双対で固定する (止めた点は受け取りの許容に届かず `None` になりうるので、最大の双対を手元に持つ)
         let acf = env_str!("ENOMOTO_MIP_HO4_ACFIX").unwrap_or_default();
-        let (obs_k, obs_p) = (acf.contains('k'), acf.contains('p'));
+        let (obs_k, obs_p, obs_e) = (acf.contains('k'), acf.contains('p'), acf.contains('e'));
         // 試作 `ENOMOTO_MIP_HO4_ACFIX` の `f` (既定では使わない、analysis/acfix_20261226): 証明の下界 L(y) は、構造列の被約費用 d_j が
         // 境界の無限の側を向くと (d_j > 0 で下限が無限、d_j < 0 で上限が無限) -∞ になる。片側だけ無限の列は d_j の符号が良ければ有限なので、
         // 無限の側に導いた有限の境界 ([`acfix_derived_bounds`]: 大域の境界と、行の活動度から 1 回で導く境界) を入れても両側とも無限のままの
@@ -63,6 +63,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 return;
             }
         }
+        // 試作 `ENOMOTO_MIP_HO4_ACFIX` の `e` (既定では使わない、analysis/acfix_20261226 §10): 中心の内点法を、固定の成果 ÷ 手間が根の残りの効率を
+        // 下回ったら止める ([`super::solver::StageEff`] と同じ取り分の規則)。成果は固定 F 本 (それまでの最大) による W の減り
+        // p_S = ln(free / (free - F)) (W = gap × 自由な整数列の割合、[`Solver::stage_w`]。F は gap を変えない)、根の効率は
+        // e_T = p_before / t_before (段の前の成果 ÷ 秒)。F = 0 のまま k 反復なら、次の反復が固定を出す見込みを Jeffreys の事前の事後平均
+        // ½ / (k + 1)、成果を固定 1 本分 p₁ として e_S = p₁ · ½ / (k + 1) ÷ (t_S / k) (`ENOMOTO_MIP_ROOTLPP_EARLY` と同じ)。
+        // t_S > e_S / (e_S + e_T) × (t_S + t_before) で止め、最大の F の反復の双対で固定する。秒は 1 スレッドでは手間 (内点法の分を含む)、
+        // それ以外は壁時計。回数・割合の値は置かない
+        let stage_e = if obs_e { self.stage_begin("a", self.root_lb_now()) } else { None };
+        let free_e = (0..p.n).filter(|&j| p.is_int[j] && self.dom.global_up[j] > self.dom.global_lo[j]).count() as f64;
+        let mut stop_e: Option<(usize, f64, f64)> = None;
         let mut traj: Vec<(usize, usize, f64, f64, f64)> = Vec::new();
         let mut best: (usize, usize, Option<(f64, Vec<f64>)>) = (0, 0, None);
         let mut last_y: Vec<f64> = Vec::new();
@@ -73,12 +83,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let w0 = crate::ticks::total_with_ipm() - crate::ticks::total();
             // [`crate::ticks::ipm_over`] は (手間の合計 + 内点法の手間) を期限と比べるので、今の内点法の手間 `w0` の分を足しておく
             let _b = wcap.map(|c| crate::ticks::budget_guard(w0 + c.max(0.0)));
-            let ip = if obs_k || obs_p {
+            let ip = if obs_k || obs_p || stage_e.is_some() {
                 let (lp, dom, p) = (&self.lp, &self.dom, self.p);
                 let plat = tunable!("ENOMOTO_T_MIP_HO4_ACFIX_PLAT", 5usize, usize);
                 let mut obs = |it: usize, y: &[f64]| -> bool {
                     // 見張りの手間 (双対から L と d を 2 つの符号で作る行列とベクトルの積): `p` のときだけ内点法の手間に足す
-                    if obs_p {
+                    if obs_p || stage_e.is_some() {
                         crate::ticks::ipm_add(8.0 * p.nnz as f64);
                     }
                     if obs_k {
@@ -98,7 +108,26 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if f > best.0 {
                         best = (f, it, lp.acdual_of(y));
                     }
-                    obs_p && it >= best.1 + plat
+                    if let (Some(st), None, true) = (stage_e.as_ref(), stop_e, it > 0) {
+                        let t_s = match st.tk0 {
+                            Some(k0) => (crate::ticks::total_with_ipm() - k0 - w0) * 1e-9,
+                            None => st.t0.elapsed().as_secs_f64(),
+                        };
+                        if st.t_before > 0.0 && st.p_before > 0.0 && st.p_before.is_finite() && t_s > 0.0 {
+                            let k = it as f64;
+                            let e_s = if best.0 > 0 {
+                                (free_e / (free_e - best.0 as f64)).ln() / t_s
+                            } else {
+                                (free_e / (free_e - 1.0)).ln() * 0.5 / (k + 1.0) / (t_s / k)
+                            };
+                            let e_t = st.p_before / st.t_before;
+                            let share = if e_s.is_finite() { e_s / (e_s + e_t) } else { 1.0 };
+                            if t_s > share * (t_s + st.t_before) {
+                                stop_e = Some((it, t_s, share));
+                            }
+                        }
+                    }
+                    (obs_p && it >= best.1 + plat) || stop_e.is_some()
                 };
                 crate::interior_point::boxed::with_iter_observer(&mut obs, || self.lp.interior_point(true, false, deadline))
             } else {
@@ -140,7 +169,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         // `p`: 終わりの双対が最大の F より少なく示す (か点がない) なら、最大の反復の双対に置き換える
-        let ip = if obs_p && best.2.is_some() {
+        if let (true, Some(st)) = (self.params.verbose, stage_e.as_ref()) {
+            eprintln!(
+                "MIP:   interior rounding: ENOMOTO_MIP_HO4_ACFIX=e: free {free_e}, p_before {:.4e}, t_before {:.3}, best F {} at it {}, stopped {stop_e:?}",
+                st.p_before, st.t_before, best.0, best.1
+            );
+        }
+        let ip = if (obs_p || stop_e.is_some()) && best.2.is_some() {
             let fin = ip.as_ref().and_then(|ip| ip.acdual.as_ref()).map_or(0, |(l, d)| acfix_count(p, &self.dom, &self.lp, -l, d));
             if fin < best.0 {
                 let ac = best.2.take();
