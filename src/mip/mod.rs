@@ -15715,7 +15715,7 @@ fn tighten_coefficients(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_
             }
         }
         if changed {
-            let exact = tunable!("ENOMOTO_T_COEF_TIGHTEN_EXACT", 1usize, usize);
+            let exact = tunable!("ENOMOTO_T_COEF_TIGHTEN_EXACT", 2usize, usize);
             if exact != 0 {
                 b = tightened_exactly(&mut rows[i], &old, sg, b0, b, lo, up, exact >= 2);
             }
@@ -15733,7 +15733,7 @@ fn tighten_coefficients(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_
     count
 }
 
-/// [`tighten_coefficients`] で縮めた行の係数と右辺の桁落ちを直す (`ENOMOTO_T_COEF_TIGHTEN_EXACT`、既定 1、0 で直さない)。`old` は縮めた項の (位置, 元の
+/// [`tighten_coefficients`] で縮めた行の係数と右辺の桁落ちを直す (`ENOMOTO_T_COEF_TIGHTEN_EXACT`、既定 2、0 で直さない)。`old` は縮めた項の (位置, 元の
 /// 係数)、`b0`・`b` は縮める前と後の右辺 (`sg` を掛けた `<=` の向き)。直した右辺を返す。
 ///
 /// 縮めた係数の大きさはどれも「縮める前の最大活動量 `M` − `b0`」に等しいが、`a ∓ d` で求めると元の係数の大きさの丸めが残る: 係数 -284335 を
@@ -15741,7 +15741,7 @@ fn tighten_coefficients(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_
 /// analysis/widecoef_20261224 の 68 節)。倍々精度で求め直し、ずれが行の一番小さい係数の列を 1e-9 を越えて動かすときだけ入れ替える
 /// (ふつうの行の値は変えない)。
 ///
-/// `rounding` (`ENOMOTO_T_COEF_TIGHTEN_EXACT=2`、試作): ずれが縮めた後の行の大きさでの丸めを越えたら、いつも入れ替える。1e-9 だけで見ると、
+/// `rounding` (`ENOMOTO_T_COEF_TIGHTEN_EXACT=2`、2026-12-28 から既定、=1 で前の動き): ずれが縮めた後の行の大きさでの丸めを越えたら、いつも入れ替える。1e-9 だけで見ると、
 /// 誤差 1.76e-9 だけ緩めた `x + 1139886 z >= 1` を縮めた行に係数と右辺の食い違い 1e-10 が残り、後の代入 `z = 1 - x` で係数が 1.9e-9 に縮んで
 /// `x >= 0.054`、整数に切り上げて `x = 1` となり、最適解を切った (neos-3656078-kumeu の並べ替え、analysis/kumeu_cut_20261228)
 #[allow(clippy::too_many_arguments)]
