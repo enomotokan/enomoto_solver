@@ -1,0 +1,98 @@
+diff --git a/src/simplex.rs b/src/simplex.rs
+index a939854d0e..7090120c3e 100644
+--- a/src/simplex.rs
++++ b/src/simplex.rs
+@@ -1230,6 +1230,7 @@ fn run_phase2_incremental(std: &StdForm, t: &mut Tableau, lu: &mut sparse_lu::Ft
+             return None;
+         }
+         if _iter & 63 == 0 && crate::cancel::is_cancelled() {
++            slope_intercept_dual::note_cancelled();
+             return None; // 同時実行の相手が先に結論を出した
+         }
+         if progress && _iter % 1000 == 0 {
+diff --git a/src/simplex/mip_lp.rs b/src/simplex/mip_lp.rs
+index 6fd43470c4..c312a59d83 100644
+--- a/src/simplex/mip_lp.rs
++++ b/src/simplex/mip_lp.rs
+@@ -284,6 +284,11 @@ pub(crate) fn lpscale_report() {
+ /// 潜りの写しなど) は作るときに双子を持つ。外側の求解の始めに下ろす ([`lpscale_disarm`])
+ static LPSCALE_ARMED: crate::solve_id::Val<bool> = crate::solve_id::Val::new(|| false);
+ 
++thread_local! {
++    /// このスレッドの直近の求解 ([`TwoStageLp::solve_inner`]) が、止める合図 ([`ExtStop::Cancelled`]) で結論なしに戻ったか
++    static LAST_CANCELLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
++}
++
+ pub(crate) fn lpscale_disarm() {
+     LPSCALE_ARMED.store(false, std::sync::atomic::Ordering::Relaxed);
+ }
+@@ -2988,7 +2993,10 @@ impl TwoStageLp {
+                 Some(k0) => (crate::ticks::total() - k0) * 1e-9,
+                 None => t0.elapsed().as_secs_f64(),
+             };
+-            let failed = st == LpStatus::Error;
++            // 止める合図で戻った求解 (同時実行で相手が先に解いた、など) も `Error` で返るが、数値の破綻ではないので数えない。前はこれを破綻と読み、
++            // Local-MIP の整数を固定した LP が根の前に印を立てて、以後の LP が全部双子で解かれていた (timok 4T。analysis/contlperr_20261227)。
++            // `ENOMOTO_MIP_LPSCALE_CANCEL=1` で前の形
++            let failed = st == LpStatus::Error && (!LAST_CANCELLED.with(|c| c.get()) || env_str!("ENOMOTO_MIP_LPSCALE_CANCEL").is_some_and(|v| v == "1"));
+             if failed || secs >= tunable!("ENOMOTO_T_MIP_LPSCALE_HEAVY_SECS", 1.0f64, f64) {
+                 self.tw_lazy = false;
+                 self.attach_tw();
+@@ -5078,6 +5086,7 @@ impl TwoStageLp {
+         self.intercept = None;
+         sid::request_lu(false);
+         self.lu_cache = None;
++        LAST_CANCELLED.with(|c| c.set(r.is_none() && stop == ExtStop::Cancelled));
+         self.iters += sid::ext_iterations() - it0;
+         if let Some((k, pit)) = DEL_PENDING.with(|c| c.take()) {
+             eprintln!("PRIMAL_DEL_NEXT: {k} rows with a nonbasic slack removed: primal {pit} + next solve {} iterations", sid::ext_iterations() - it0);
+@@ -5196,7 +5205,7 @@ impl TwoStageLp {
+                     LpStatus::ObjectiveBound
+                 }
+                 ExtStop::TimeLimit => LpStatus::TimeLimit,
+-                ExtStop::None => LpStatus::Error,
++                ExtStop::None | ExtStop::Cancelled => LpStatus::Error,
+                 }
+             }
+         }
+diff --git a/src/simplex/slope_intercept_dual.rs b/src/simplex/slope_intercept_dual.rs
+index 58af65f599..cf2727827b 100644
+--- a/src/simplex/slope_intercept_dual.rs
++++ b/src/simplex/slope_intercept_dual.rs
+@@ -1079,6 +1079,8 @@ pub(crate) enum ExtStop {
+     IterationLimit,
+     ObjectiveBound,
+     TimeLimit,
++    /// 止める合図 ([`crate::cancel::is_cancelled`]: 同時実行の相手が先に結論を出した・スレッドの期限など)。LP の数値の破綻ではない
++    Cancelled,
+ }
+ 
+ thread_local! {
+@@ -1202,6 +1204,11 @@ pub(crate) fn ext_control() -> Option<ExtControl> {
+     EXT_CTRL.with(|x| x.get())
+ }
+ 
++/// 求解を止める合図で結論なしに戻るときに呼ぶ ([`ExtStop::Cancelled`])。
++pub(crate) fn note_cancelled() {
++    EXT_STOP.with(|x| x.set(ExtStop::Cancelled));
++}
++
+ /// 直近の求解が [`ExtControl`] で打ち切られた理由。
+ pub(crate) fn ext_stop() -> ExtStop {
+     EXT_STOP.with(|x| x.get())
+@@ -6510,6 +6517,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
+             l.iters.set(iter_idx + 1);
+         }
+         if iter_idx & 63 == 0 && crate::cancel::is_cancelled() {
++            note_cancelled();
+             return None; // 同時実行の相手が先に結論を出した
+         }
+         if progress && iter_idx % 1000 == 0 {
+@@ -9948,6 +9956,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
+     let max_iters = super::max_iters_for(m, n_total);
+     for iter_idx in 0..max_iters {
+         if iter_idx & 63 == 0 && crate::cancel::is_cancelled() {
++            note_cancelled();
+             return None; // 同時実行の相手が先に結論を出した
+         }
+         drop_watch.iter();
