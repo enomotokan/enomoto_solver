@@ -53,6 +53,17 @@ pub(crate) fn sr_log() -> bool {
     env_str!("ENOMOTO_MIP_ALNSSR").is_some_and(|v| v.contains('l'))
 }
 
+/// 試作 `ENOMOTO_MIP_ALNSWIN` (既定は切、analysis/smallnode_20261228): 1 スレッドの木の大近傍探索の割合 ([`super::Solver::alns_budget_frac`]) が、
+/// 成果のないまま続いても下がりきらない 2 つの理由を、文字で 1 つずつ外す。
+/// - `w`: r_lns の窓を「暫定解が変わった時」でなく「ALNS-CP が改善した時」に切り替える (木が解を出しても大近傍探索の失敗を忘れない)。
+///   `ENOMOTO_MIP_ALNSSR` と違い、成功の割合は掛けない
+/// - `n`: 仮の 1 回の成果と下限 `ENOMOTO_T_MIP_LNS_TIME_MIN` をなくす (成果がなければ割合は 0)。二度と測れなくならないように、
+///   木の手間が前に呼んだ時の 2 倍になったら、1 回の下限 (`ENOMOTO_T_MIP_LNS_CALL_MIN`) だけ試す。初めの試しは、その 1 回が木の手間の
+///   割合の上限 (`ENOMOTO_T_MIP_HEUR_ROLE_FRAC`) に収まる時。試しの合計は log2 (木の手間) でしか増えない。試しの手間は貯えから引かない
+pub(crate) fn win(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_ALNSWIN").is_some_and(|v| v.contains(c))
+}
+
 pub(crate) fn budget_on() -> bool {
     val().is_some_and(|v| v.contains('b'))
 }
@@ -134,6 +145,13 @@ pub(crate) static HINT_STATS: [std::sync::atomic::AtomicU64; 2] = [std::sync::at
 /// (analysis/alnsarm_20261213/README.md §3)。
 pub(crate) fn arms_has(c: char) -> bool {
     env_def!("ENOMOTO_MIP_ALNS_ARMS", "0").is_some_and(|v| v.contains(c))
+}
+
+/// 試作 `ENOMOTO_MIP_ALNSROT=1` (既定は切。analysis/alnsrot_20261228、HEAD5 の依頼): UCB と「10 回以下は試しの段」の決め打ちをなくし、
+/// ずっと巡回 (呼んだ回数 ÷ 重み の一番少ない腕) で選ぶ。平均の利得 (1e-5〜1e-3) に比べて UCB の探索の項 (100 回の後でも 0.3 ほど) が
+/// ずっと大きく、UCB は実際には均等割りにしかなっていない (analysis/alnsarms_20261226/README.md) ため
+fn rot_on() -> bool {
+    env_def!("ENOMOTO_MIP_ALNSROT", "0").is_some_and(|v| v == "1")
 }
 
 /// 近傍 `k` を使うか (0〜2 はいつも、3 は `xo`、4 は `guide`、5 は `rnd_cst`、6 は `graph_cst`、7〜9 は `ENOMOTO_MIP_ALNS_ARMS` の `c` `d` `m`、
@@ -341,13 +359,14 @@ impl AlnsCp {
     /// `pack`: 詰め込みの腕 17 番を候補に入れる (`ENOMOTO_MIP_PACKALNS`)
     pub fn pick_ok(&self, lcg_ok: bool, pack: bool) -> usize {
         let total: u64 = self.calls.iter().sum();
+        let rot = rot_on();
         // 0 (rins) はいつも候補に残す (作れない近傍だけになっても選ぶものがあるように)。試作 `LCGNBR` (10 番) は `lcg_ok` のときだけ
         let ok = |k: usize| (arm_on(k) || (pack && k == 17)) && (k == 0 || !self.off[k]) && (k != 10 || lcg_ok);
         // 試しの段: まだ 10 回以下の腕 (UCB が ∞) は、番号順に 11 回ずつではなく、呼んだ回数の一番少ない腕 (同じなら番号の小さい腕) から
         // 1 回ずつ巡回で試す (短い求解でも後ろの番号の腕が選ばれるように)。2026-12-28 に利用者が正式な既定として承認した。
         // 番号順の形とは 1T・4T とも差がなかった (analysis/alnsarms_20261226/README.md)
-        // 重み ([`AlnsCp::w`]、初めは 1) で割った回数の少ない腕から (重みが全部 1 なら前と同じ順)
-        if let Some(k) = (0..NARM).filter(|&k| ok(k) && self.calls[k] <= 10).min_by(|&a, &b| (self.calls[a] as f64 / self.w[a]).total_cmp(&(self.calls[b] as f64 / self.w[b])).then(a.cmp(&b))) {
+        // 重み ([`AlnsCp::w`]、初めは 1) で割った回数の少ない腕から (重みが全部 1 なら前と同じ順)。試作 [`rot_on`] ではこれをずっと続ける
+        if let Some(k) = (0..NARM).filter(|&k| ok(k) && (rot || self.calls[k] <= 10)).min_by(|&a, &b| (self.calls[a] as f64 / self.w[a]).total_cmp(&(self.calls[b] as f64 / self.w[b])).then(a.cmp(&b))) {
             return k;
         }
         let score = |k: usize| if self.w[k] == 1.0 { self.ucb(k, total) } else { self.w[k] * self.ucb(k, total) };
