@@ -6542,15 +6542,6 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             // 前処理の最後に作り、全スレッドで共有する構造 ([`problem::PreStruct`]、[`build_prestruct`])。ROWCLEAN の後・対称性の検出の前に、
             // 対称性の行を足す前の行から作る ([`add_symmetry_rows`] は引き継ぐ)。サブ MIP は通らない
             // 診断 `ENOMOTO_MIP_DEBUG_ROWREV` (analysis/depdrop3_20261201): 構造を作る前に行の順を逆にする (行の順だけによる道筋の揺れを見る)
-            // 試作 `ENOMOTO_MIP_DFPROBE` ([`dfprobe`]、既定は切): probing の部分問題の中の双対の固定から 0-1 列の同値を見つけて等式の行で足す。
-            // 構造の作成・対称性の探索の前 (足した行を含めた問題で対称性を探す)。最初の求解だけ (再スタートの後・サブ MIP では使わない)
-            let prob = if dfprobe::on() && !early_sol && !params.submip && params.restarts == 0 {
-                let mut q = prob;
-                dfprobe::run(&mut q, params.verbose);
-                q
-            } else {
-                prob
-            };
             let prob = if !early_sol && !params.submip && env_str!("ENOMOTO_MIP_DEBUG_ROWREV").is_some() { reverse_rows(prob) } else { prob };
             let prob = if !early_sol && !params.submip && !late_skip(&params) { build_prestruct(prob, &params) } else { prob };
             // 診断 `ENOMOTO_MIP_HIDNET_COUNT` (analysis/hidnet_20261201): 前処理の後の問題で隠れた網の構造を数えて 1 行出す ([`hidnet::count_line`])。
@@ -11479,6 +11470,24 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
                 None => {}
             },
             prelcg::Round::Same => {}
+        }
+    }
+    // 試作 `ENOMOTO_MIP_DFPROBE` ([`dfprobe`]、既定は切): probing の部分問題の中の双対の固定から 0-1 列の同値を見つけて等式の行で足す。
+    // 足したら前処理をかけ直し、2 列の等式の置き換えで同値の列を消す (PRELCG の同値の等式と同じ形)。かけ直しの中では回さない (1 回の前処理で 1 度)
+    if dfprobe::on() && !submip && !PRESOLVE_IN_SUBMIP.with(|f| f.get()) && !dfprobe::in_redo() {
+        if dfprobe::run(&mut prob, verbose) > 0 {
+            let _g = dfprobe::RedoGuard::new();
+            match presolve_mip_depth(&prob, verbose, submip, lp_probe_secs, depth) {
+                Some(Presolved::Infeasible) => return Some(Presolved::Infeasible),
+                Some(Presolved::Reduced { prob: prob2, postsolve: post2, scaling: sc2 }) => {
+                    debug_assert!(sc2.d.iter().chain(&pre.scaling.d).all(|&d| d == 1.0));
+                    let mut postsolve = pre.postsolve_log;
+                    postsolve.extend(post2);
+                    return Some(Presolved::Reduced { prob: prob2, postsolve, scaling: pre.scaling });
+                }
+                // かけ直しが始まらなかった (期限): 行を足した問題のまま進む
+                None => {}
+            }
         }
     }
     // 前処理の LP による固定 (`lp_probe`) は 2026-12-24 に消した (既定の `ENOMOTO_MIP_ROOTLPP` の `x` が飛ばしていて通らなかった。

@@ -14,7 +14,8 @@
 //!   これは実行可能な解を減らす双対の縮小で、最適値は変わらない。
 //! - 同値は 1 対ずつ確定させる: 1 対を見つけたら行を足し、ロックの数を足した行で数え直してから次の列を調べる
 //!   (古い情報から 2 対を同時に当てない。双対の縮小どうしを重ねて最適な解を全部消さないため)。
-//! - 前処理の最後 (構造の作成・対称性の探索の前) に 1 回だけ。サブ MIP・再スタートの後の求解では使わない。
+//! - 前処理の中、最初の PRELCG の回の後 (`src/mip/mod.rs` の `presolve_mip_depth`)。足したら前処理をかけ直し、2 列の等式の置き換えで
+//!   同値の列を消す。かけ直しの中では回さない。サブ MIP では使わない。再スタートの後の前処理でも回る (その時点の問題で正しい対だけを足す)。
 //! - 手間の上限: 行の要素を見た回数の合計が `ENOMOTO_T_MIP_DFPROBE_WORK` (既定 500) × (非零の数 + 列) を越えたら止める。
 //! - 診断 `ENOMOTO_MIP_DFPROBE_CHECK=最適値`: 同値を 1 対足すたびに、足す前の問題と足した後の問題を小さな全列挙で解き比べる
 //!   ([`check_small`]、0-1 列が 20 本以下で連続列のない問題だけ)。食い違えば `MIP: DFPROBE CHECK: MISMATCH` を出す。
@@ -24,6 +25,30 @@ use super::problem::MipProblem;
 /// 札が入っているか
 pub(crate) fn on() -> bool {
     env_str!("ENOMOTO_MIP_DFPROBE").is_some_and(|v| v != "0" && v != "off")
+}
+
+thread_local! {
+    /// 同値の行を足した後の前処理のかけ直しの中か (かけ直しの中では回さない)
+    static IN_REDO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// 前処理のかけ直しの中か
+pub(crate) fn in_redo() -> bool {
+    IN_REDO.with(|c| c.get())
+}
+
+/// かけ直しの間だけ印を立てる
+pub(crate) struct RedoGuard;
+impl RedoGuard {
+    pub(crate) fn new() -> Self {
+        IN_REDO.with(|c| c.set(true));
+        RedoGuard
+    }
+}
+impl Drop for RedoGuard {
+    fn drop(&mut self) {
+        IN_REDO.with(|c| c.set(false));
+    }
 }
 
 const TOL: f64 = 1e-9;

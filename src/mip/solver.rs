@@ -35,6 +35,9 @@ mod altroot;
 /// `ENOMOTO_MIP_DWBOUND` (同じ形のブロックの列生成の下界、既定 `1hcen`、analysis/dwagg_20261225)
 #[path = "dwbound.rs"]
 pub(in crate::mip) mod dwbound;
+/// 診断 `ENOMOTO_MIP_CORE2` の `l` (核を LP のカットにする見込みの数え、CORECUT の段 1、analysis/corecut_20261228)
+#[path = "corecut.rs"]
+pub(in crate::mip) mod corecut;
 
 /// 診断 `ENOMOTO_MIP_DIAG_RECUTDUMP`・`ENOMOTO_MIP_DIAG_RECUTEVAL` (下界の停滞時のカットの作り直しの見込み、analysis/recut_20261222)
 #[path = "recutdiag.rs"]
@@ -23824,6 +23827,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.altroot_start();
         // 試作 `ENOMOTO_MIP_DWBOUND` ([`dwbound`]): ブロックを探し、あれば列生成の下界を木と並べて進める
         self.dw_start();
+        // 診断 `ENOMOTO_MIP_CORE2` の `l` (CORECUT の段 1): 数えて求解を終える
+        if super::core2::has('l') {
+            self.corecut_diag();
+        }
         // 試作 `ENOMOTO_MIP_LU_EXTEND`: LU の延ばし・縮めは木のノードの LP だけで使う (根の LP・根のカットのループでは使わない)
         self.lp.set_lu_extend_tree(true);
         // 試作 `ENOMOTO_MIP_LCG2` (analysis/lcg_20261202 の段 2): 木に入る前に、根のノードで LCG の探索役を回す (役の枠ができるまでの試しの入口)
@@ -45192,6 +45199,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_NESTHS` の `n`: 入れ子が深くなるので、既定の 2 MB (10 段ほどで溢れた) より広いスタックで回す。
         // 深さは [`super::heuristics`] の `rens_depth_ok` がスタックの残りで止める
         let deep_stack = nesths('n');
+        // `e`: 並列のサブ MIP には手間の期限がないので、深い入れ子は外側がここまでに使った時間まで
+        let nest_secs = if deep_stack && nesths('e') { super::outer_elapsed() } else { None };
         let sub_builder = std::thread::Builder::new();
         let sub_builder = if deep_stack { sub_builder.stack_size(64 << 20) } else { sub_builder };
         self.pending_submips.push_back((
@@ -45201,6 +45210,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 let _mg_tok = mg_tok;
                 let t_thread = Instant::now();
+                if let Some(l) = nest_secs {
+                    super::heuristics::NESTHS_DL.with(|c| c.set(Some(t_thread + Duration::from_secs_f64(l))));
+                }
                 if let Some(t) = &trace_tag {
                     super::heuristics::SUBMIP_TAG.with(|s| *s.borrow_mut() = t.clone());
                 }
@@ -47625,7 +47637,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 試作 `ENOMOTO_MIP_CORE2` ([`super::core2`]): core の役の受け渡し (複数スレッド) か 1 回分 (1 スレッド)。根の呼び口 (`at`) と木のノードの
     /// 区切りで呼ぶ。示した下界は `bisect_lb` と口の出どころ `core2` に入れる。下界が打ち切り値に届いたら真 (暫定解が最適か、解がない)
     fn core2_tick(&mut self, at: Option<&str>, open: f64) -> bool {
-        if self.core2.off && self.core2.th.is_none() || self.params.submip || self.pool_tid != 0 || self.snap.is_some() || self.watch.is_some() || self.dom.root_dead || self.dom.infeasible || proof_only() {
+        if super::core2::has('l') || self.core2.off && self.core2.th.is_none() || self.params.submip || self.pool_tid != 0 || self.snap.is_some() || self.watch.is_some() || self.dom.root_dead || self.dom.infeasible || proof_only() {
             return false;
         }
         let p = self.p;
