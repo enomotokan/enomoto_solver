@@ -686,6 +686,7 @@ impl AugKkt {
             if env_str!("ENOMOTO_DEBUG_IPM").is_some() {
                 eprintln!("AugKkt: nnz(L)={} exceeds {max_nnz}; giving up", chol_symbolic.len_values());
             }
+            TOO_LARGE.with(|c| c.set(NORMAL_TOO_LARGE.with(|c| c.get())));
             return None;
         }
         let signs: Vec<i8> = (0..dim).map(|i| if i < n { 1i8 } else { -1i8 }).collect();
@@ -959,6 +960,75 @@ const DENSE_COL_MIN_ROWS: usize = 1000;
 const DENSE_PAIR_RATIO: usize = 4;
 const DENSE_W_MAX_ENTRIES: usize = 50_000_000;
 
+/// 正規方程式から外す稠密な列 (Woodbury で扱う)。`col_ptr` は列ごとの非零の数の累計、`p` は行数。
+fn dense_cols_of(col_ptr: &[usize], p: usize) -> Vec<usize> {
+    let n = col_ptr.len() - 1;
+    // 稠密な列の判定
+    let avg = col_ptr[n] as f64 / n.max(1) as f64;
+    // 試作 `ENOMOTO_IPM_DENSE_AVG_NOSINGLE=1` (既定では使わない。analysis/rootlp_ipm_fail_20261105.md): 平均の非零数を、非零が 1 個の列
+    // (スラック) を除いて数える。行の多い問題 (sorrell3: 構造列 1,024 本、行 52,801) ではスラックが平均を下げ、構造列の 2 割が
+    // 「稠密でない」側に残って正規方程式の分解が 1 反復 15 秒かかる。
+    let avg = if env_str!("ENOMOTO_IPM_DENSE_AVG_NOSINGLE").is_some_and(|v| v != "0") {
+        let multi: Vec<usize> = (0..n).map(|j| col_ptr[j + 1] - col_ptr[j]).filter(|&k| k > 1).collect();
+        if multi.is_empty() { avg } else { multi.iter().sum::<usize>() as f64 / multi.len() as f64 }
+    } else {
+        avg
+    };
+    let thr = (DENSE_COL_MIN as f64).max(tunable!("ENOMOTO_IPM_DENSE_COL_AVG_FACTOR", DENSE_COL_AVG_FACTOR, f64) * avg);
+    let mut dense_cols: Vec<usize> = (0..n).filter(|&j| (col_ptr[j + 1] - col_ptr[j]) as f64 > thr).collect();
+    // 外すのは、行数が大きく (密な分解が重い) しかも稠密な列が組の大半を占めるときだけ。小さな問題
+    // (fit1p、627 行) では密な分解でも安く、外すと残りの M_s の条件が悪くなって Woodbury の精度が落ちる。
+    let pairs = |j: usize| {
+        let k = col_ptr[j + 1] - col_ptr[j];
+        k * (k + 1) / 2
+    };
+    let dense_pairs: usize = dense_cols.iter().map(|&j| pairs(j)).sum();
+    let all_pairs: usize = (0..n).map(pairs).sum();
+    if p < DENSE_COL_MIN_ROWS
+        || dense_pairs < DENSE_PAIR_RATIO * (all_pairs - dense_pairs)
+        || dense_cols.len() > tunable!("ENOMOTO_IPM_DENSE_COL_MAX", DENSE_COL_MAX, usize)
+        || dense_cols.len() * p > tunable!("ENOMOTO_IPM_DENSE_W_MAX", DENSE_W_MAX_ENTRIES, usize)
+    {
+        dense_cols.clear();
+    }
+    dense_cols
+}
+
+/// 正規方程式の分解の演算量 ([`chol_flops`] と同じ数え方) の下限。外さない列 1 本に非零が `k` 個あれば、`M = A D Aᵀ` はその `k` 行の間が全部埋まる
+/// (`k` 本の団) ので、並べ替えによらず、因子にはその行の列が少なくとも `k, k-1, …, 1` 個の非零で入る。パターンを組み立てずに求まる
+fn normal_flops_lower_bound(a: &FaerCsr) -> f64 {
+    let (p, n) = (a.nrows(), a.ncols());
+    let mut col_ptr = vec![0usize; n + 1];
+    for i in 0..p {
+        for (j, v) in csr_row_iter(a, i) {
+            if v != 0.0 {
+                col_ptr[j + 1] += 1;
+            }
+        }
+    }
+    for j in 0..n {
+        col_ptr[j + 1] += col_ptr[j];
+    }
+    let mut dense = vec![false; n];
+    for j in dense_cols_of(&col_ptr, p) {
+        dense[j] = true;
+    }
+    let k = (0..n).filter(|&j| !dense[j]).map(|j| col_ptr[j + 1] - col_ptr[j]).max().unwrap_or(0) as f64;
+    k * (k + 1.0) * (2.0 * k + 1.0) / 6.0
+}
+
+thread_local! {
+    /// このスレッドの直近の [`IpmKkt::new`] が、行列のパターンだけで決まる理由 (組の数・因子の非零数の上限) で作れなかったか
+    static TOO_LARGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// 正規方程式の側だけの同じ印
+    static NORMAL_TOO_LARGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// [`TOO_LARGE`] を取り出して下ろす。同じパターンの行列 (値の縮尺だけが違う) でもう一度作っても、必ず同じ理由で作れない
+pub(crate) fn take_too_large() -> bool {
+    TOO_LARGE.with(|c| c.replace(false))
+}
+
 impl NormalKkt {
     /// `A` (`p x n`) から作る。組の数が多すぎれば `None`。
     pub fn new(a: &FaerCsr) -> Option<Self> {
@@ -986,34 +1056,7 @@ impl NormalKkt {
                 }
             }
         }
-        // 稠密な列の判定
-        let avg = col_ptr[n] as f64 / n.max(1) as f64;
-        // 試作 `ENOMOTO_IPM_DENSE_AVG_NOSINGLE=1` (既定では使わない。analysis/rootlp_ipm_fail_20261105.md): 平均の非零数を、非零が 1 個の列
-        // (スラック) を除いて数える。行の多い問題 (sorrell3: 構造列 1,024 本、行 52,801) ではスラックが平均を下げ、構造列の 2 割が
-        // 「稠密でない」側に残って正規方程式の分解が 1 反復 15 秒かかる。
-        let avg = if env_str!("ENOMOTO_IPM_DENSE_AVG_NOSINGLE").is_some_and(|v| v != "0") {
-            let multi: Vec<usize> = (0..n).map(|j| col_ptr[j + 1] - col_ptr[j]).filter(|&k| k > 1).collect();
-            if multi.is_empty() { avg } else { multi.iter().sum::<usize>() as f64 / multi.len() as f64 }
-        } else {
-            avg
-        };
-        let thr = (DENSE_COL_MIN as f64).max(tunable!("ENOMOTO_IPM_DENSE_COL_AVG_FACTOR", DENSE_COL_AVG_FACTOR, f64) * avg);
-        let mut dense_cols: Vec<usize> = (0..n).filter(|&j| (col_ptr[j + 1] - col_ptr[j]) as f64 > thr).collect();
-        // 外すのは、行数が大きく (密な分解が重い) しかも稠密な列が組の大半を占めるときだけ。小さな問題
-        // (fit1p、627 行) では密な分解でも安く、外すと残りの M_s の条件が悪くなって Woodbury の精度が落ちる。
-        let pairs = |j: usize| {
-            let k = col_ptr[j + 1] - col_ptr[j];
-            k * (k + 1) / 2
-        };
-        let dense_pairs: usize = dense_cols.iter().map(|&j| pairs(j)).sum();
-        let all_pairs: usize = (0..n).map(pairs).sum();
-        if p < DENSE_COL_MIN_ROWS
-            || dense_pairs < DENSE_PAIR_RATIO * (all_pairs - dense_pairs)
-            || dense_cols.len() > tunable!("ENOMOTO_IPM_DENSE_COL_MAX", DENSE_COL_MAX, usize)
-            || dense_cols.len() * p > tunable!("ENOMOTO_IPM_DENSE_W_MAX", DENSE_W_MAX_ENTRIES, usize)
-        {
-            dense_cols.clear();
-        }
+        let dense_cols = dense_cols_of(&col_ptr, p);
         let mut is_dense = vec![false; n];
         for &j in &dense_cols {
             is_dense[j] = true;
@@ -1026,6 +1069,7 @@ impl NormalKkt {
             let k = col_ptr[j + 1] - col_ptr[j];
             n_trip += k * (k + 1) / 2;
             if n_trip + p > tunable!("ENOMOTO_T_NORMAL_MAX_TRIPLETS", NORMAL_MAX_TRIPLETS, usize) {
+                NORMAL_TOO_LARGE.with(|c| c.set(true));
                 return None;
             }
         }
@@ -1118,6 +1162,7 @@ impl NormalKkt {
         // 因子の大きさの判定はマルチフロンタル法の準備 (因子の値の配列 `nnz(L)` 個を確保する) より前に行う
         // (後で判定していたので、rmine15 の元の問題で 61 億個 = 48.8 GB を確保しようとして落ちた)。
         if chol_symbolic.len_values() > max_factor_nnz() {
+            NORMAL_TOO_LARGE.with(|c| c.set(true));
             return None;
         }
         // 2: faer が supernodal を選び、演算量の見積もりが `ENOMOTO_T_MF_MIN_FLOPS` 以上なら自前のマルチフロンタル法で
@@ -1974,17 +2019,38 @@ impl IpmKkt {
                 return None;
             }
         }
+        TOO_LARGE.with(|c| c.set(false));
+        NORMAL_TOO_LARGE.with(|c| c.set(false));
+        // 先に作った拡大系 (`Some(None)` は作れなかった)
+        let mut aug: Option<Option<AugKkt>> = None;
         if env_str!("ENOMOTO_IPM_AUGMENTED").is_none() {
+            // `ENOMOTO_IPM_KKT_AUG_RATIO=r` (既定 4、2026-11-22 から。`=0` で比べない。analysis/rootlp_ipm_fail_20261105.md・analysis/shelved_20261122): 正規方程式の分解の演算量が
+            // 1e9 以上なら拡大系の記号分解もして、正規方程式が拡大系の r 倍より重ければ拡大系を使う。sorrell3 の根の LP
+            // (構造列 1,024 本・行 52,801) は正規方程式 1.8e10 flops (1 反復 15 秒、15 反復で期限)、拡大系 3.5e8 flops (49 反復 38 秒)。
+            let r = tunable!("ENOMOTO_IPM_KKT_AUG_RATIO", 4.0f64, f64);
+            // `ENOMOTO_IPM_NORMAL_LB` (既定オン、`0` か `off` で前の順。analysis/rootheavy_20261228): 正規方程式の演算量の下限
+            // ([`normal_flops_lower_bound`]) だけで下の比べに負けると分かれば、正規方程式を組み立てない (選ばれる系は前の順と同じ)。
+            // supportcase42 の根の LP は最長の列が 8886 行で、組み立てと並べ替えに 28 秒かけて捨てていた (拡大系の分解は 3.2e7 flops)
+            let lb = if r > 0.0 && env_def!("ENOMOTO_IPM_NORMAL_LB", "1").is_some() { normal_flops_lower_bound(a) } else { 0.0 };
+            if lb >= 1e9 {
+                let ak = AugKkt::try_new(a, max_factor_nnz());
+                if let Some(k) = &ak {
+                    let fl_a = chol_flops(&k.chol_symbolic);
+                    if lb > r * fl_a {
+                        if env_str!("ENOMOTO_DEBUG_IPM").is_some() {
+                            eprintln!("IpmKkt: normal flops >= {lb:.2e} (longest column) vs augmented {fl_a:.2e} (ratio {r}): normal equations not built");
+                        }
+                        return ak.map(IpmKkt::Aug);
+                    }
+                }
+                aug = Some(ak);
+            }
             let nk = NormalKkt::new(a);
             crate::memguard::trace(&format!("IpmKkt::new: NormalKkt::new returned {}", nk.is_some()));
             if let Some(nk) = nk {
-                // `ENOMOTO_IPM_KKT_AUG_RATIO=r` (既定 4、2026-11-22 から。`=0` で比べない。analysis/rootlp_ipm_fail_20261105.md・analysis/shelved_20261122): 正規方程式の分解の演算量が
-                // 1e9 以上なら拡大系の記号分解もして、正規方程式が拡大系の r 倍より重ければ拡大系を使う。sorrell3 の根の LP
-                // (構造列 1,024 本・行 52,801) は正規方程式 1.8e10 flops (1 反復 15 秒、15 反復で期限)、拡大系 3.5e8 flops (49 反復 38 秒)。
-                let r = tunable!("ENOMOTO_IPM_KKT_AUG_RATIO", 4.0f64, f64);
                 let fl_n = chol_flops(&nk.chol_symbolic);
                 if r > 0.0 && fl_n >= 1e9 {
-                    if let Some(ak) = AugKkt::try_new(a, max_factor_nnz()) {
+                    if let Some(ak) = aug.take().unwrap_or_else(|| AugKkt::try_new(a, max_factor_nnz())) {
                         let fl_a = chol_flops(&ak.chol_symbolic);
                         if env_str!("ENOMOTO_DEBUG_IPM").is_some() {
                             eprintln!("IpmKkt: normal flops {fl_n:.2e} vs augmented {fl_a:.2e} (ratio {r})");
@@ -2000,7 +2066,7 @@ impl IpmKkt {
         if g5cancel() {
             return None;
         }
-        AugKkt::try_new(a, max_factor_nnz()).map(IpmKkt::Aug)
+        aug.unwrap_or_else(|| AugKkt::try_new(a, max_factor_nnz())).map(IpmKkt::Aug)
     }
 
     /// 拡大系 (`A` から新たに作る。正規方程式が停滞したときの切り替え用)。
