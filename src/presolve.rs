@@ -53,7 +53,7 @@ use crate::sparse::{FaerCsr, CsrRowBuilder, csr_from_rows, csr_row_vec, csr_rows
 use crate::types::{ConstraintRow, RowSense, VariableData};
 use scaling::Scaling;
 use crate::params::presolve::{
-    DOUBLETON_STRIKES, DUALPROPAGATE_STRIKES, EQPROP_FIXPOINT, EQPROP_ROUNDS, OPPOSITE_PAIR_EQUALITY, PRESOLVE_FIXPOINT, PROPAGATION_FIXPOINT, PRESOLVE_WORK_BUDGET, EQPROP_SKIP_IDLE, FIXPOINT_RELTOL, INEQ_SINGLETON_LARGE, LARGE_PRESOLVE_MIN_ROWS, PARALLELCOLS_STRIKES, PRESOLVE_SPLIT_G, REDEQ_MODE,
+    DOUBLETON_STRIKES, DUALPROPAGATE_STRIKES, EQPROP_FIXPOINT, OPPOSITE_PAIR_EQUALITY, PRESOLVE_FIXPOINT, PROPAGATION_FIXPOINT, PRESOLVE_WORK_BUDGET, EQPROP_SKIP_IDLE, FIXPOINT_RELTOL, INEQ_SINGLETON_LARGE, LARGE_PRESOLVE_MIN_ROWS, PARALLELCOLS_STRIKES, PRESOLVE_SPLIT_G, REDEQ_MODE,
     ROUND_STRUCT_STOP, ROUND_STRUCT_STOP_FIXPOINT,
 };
 
@@ -805,13 +805,9 @@ pub fn run_extended(
             };
         }
 
-        // 等式行による上下限伝播 (`propagate::propagate_equalities`)。最初の
-        // `EQPROP_ROUNDS` ラウンドだけ実行する。`EQPROP_SKIP_IDLE` が有効なら、
-        // 何も見つからなかった時点で以降のラウンドを省略する (結果が変わりうる)。
-        if !eqprop_idle {
-            crate::mip::dyncount::inc_main(if round_idx < tunable!("ENOMOTO_T_EQPROP_ROUNDS", crate::noconst_pre::or(crate::noconst_pre::Np::EqR, usize::MAX, EQPROP_ROUNDS), usize) { crate::mip::dyncount::PRE_EQPROP_ROUNDS } else { crate::mip::dyncount::PRE_EQPROP_CAP });
-        }
-        if round_idx < tunable!("ENOMOTO_T_EQPROP_ROUNDS", crate::noconst_pre::or(crate::noconst_pre::Np::EqR, usize::MAX, EQPROP_ROUNDS), usize) && !eqprop_idle && !dbg_skip("eqprop") {
+        // 等式行による上下限伝播 (`propagate::propagate_equalities`)。ラウンドの数に上限はない (前は最初の 2 ラウンドだけ。
+        // analysis/noconst_20261224/next.md)。`EQPROP_SKIP_IDLE` が有効なら、何も見つからなかった時点で以降のラウンドを省略する (結果が変わりうる)。
+        if !eqprop_idle && !dbg_skip("eqprop") {
             // 等式行伝播は不動点モードでも従来どおり `prop_passes` パスまで (`EQPROP_FIXPOINT` 参照)。
             let eq_limit = if tunable!("ENOMOTO_T_EQPROP_FIXPOINT", EQPROP_FIXPOINT, usize) != 0 { pass_limit(prop_passes, work_used) } else { propagate::PassLimit::fixed(prop_passes) };
             // 試作 `ENOMOTO_MIP_ORDINV` の `e` ([`ordkey::ordinv`]): 整数最適化の前処理では等式行の伝播を不動点 (作業量の予算まで) 回す。
@@ -1882,12 +1878,23 @@ mod tests {
     }
 }
 
+/// 診断 `ENOMOTO_DEBUG_PRESOLVE_WITNESS` の値。`@ファイル` ならファイルの中身 (環境変数 1 つは 128 KB までで、列の多い問題の点が渡せない)
+fn witness_text() -> Option<&'static str> {
+    static T: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let w = env_str!("ENOMOTO_DEBUG_PRESOLVE_WITNESS")?;
+    T.get_or_init(|| match w.strip_prefix('@') {
+        Some(f) => std::fs::read_to_string(f).ok().map(|s| s.trim().to_string()),
+        None => Some(w.to_string()),
+    })
+    .as_deref()
+}
+
 /// 診断 `ENOMOTO_DEBUG_PRESOLVE_WITNESS=x_0,x_1,…` (元の座標の実行可能点。振る舞いは変えない、analysis/widecoef_20261224): 前処理の各段の後の
 /// 行と境界を、その点がどれだけ破るかを stderr に出す (偽の実行不能がどの段で生まれるかを決める)。消去した列は行に出ないので、点の残りの列だけで測れる
 /// (平行列の併合の後は列の意味が変わるので当てにならない)
 #[allow(clippy::too_many_arguments)]
 fn debug_presolve_witness(round: usize, label: &str, d: &[f64], a: &FaerCsr, b: &[f64], g: propagate::GView, lb: &[f64], ub: &[f64], log: &[PostsolveStep]) {
-    let Some(w) = env_str!("ENOMOTO_DEBUG_PRESOLVE_WITNESS") else { return };
+    let Some(w) = witness_text() else { return };
     let x: Vec<f64> = w.split(',').zip(d).map(|(v, d)| v.parse::<f64>().unwrap_or(0.0) / d).collect();
     if x.len() != lb.len() {
         return;
@@ -1932,13 +1939,13 @@ fn debug_presolve_witness(round: usize, label: &str, d: &[f64], a: &FaerCsr, b: 
 
 /// 診断 `ENOMOTO_DEBUG_PRESOLVE_WITNESS` の点 (長さが `n` のときだけ。前処理の LCG の衝突解析の確かめ `Domain::dbg_sol` に渡す)
 pub(crate) fn debug_witness_point(n: usize) -> Option<Vec<f64>> {
-    let x: Vec<f64> = env_str!("ENOMOTO_DEBUG_PRESOLVE_WITNESS")?.split(',').map(|v| v.parse::<f64>().unwrap_or(0.0)).collect();
+    let x: Vec<f64> = witness_text()?.split(',').map(|v| v.parse::<f64>().unwrap_or(0.0)).collect();
     (x.len() == n).then_some(x)
 }
 
 /// 診断 `ENOMOTO_DEBUG_PRESOLVE_WITNESS` の MIP の側 (尺度なしの問題): 今の行に出てくる列の境界と、行の破れの最大を出す
 pub(crate) fn debug_mip_witness(label: &str, p: &crate::mip::problem::MipProblem) {
-    let Some(w) = env_str!("ENOMOTO_DEBUG_PRESOLVE_WITNESS") else { return };
+    let Some(w) = witness_text() else { return };
     let x: Vec<f64> = w.split(',').map(|v| v.parse::<f64>().unwrap_or(0.0)).collect();
     if x.len() != p.n {
         return;

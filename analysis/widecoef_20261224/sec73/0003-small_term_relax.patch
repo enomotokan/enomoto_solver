@@ -1,38 +1,49 @@
-From fc2700d147072a10e1e4557351a89e469c691c59 Mon Sep 17 00:00:00 2001
+From 72e95881f2947dd66974e01db915f04bc83bb92e Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Mon, 28 Dec 2026 11:44:49 +0000
-Subject: [PATCH 3/6] =?UTF-8?q?3:=20=E7=B5=8C=E8=B7=AF=E3=83=BB=E7=B6=B2?=
- =?UTF-8?q?=E3=81=AE=E9=9B=86=E7=B4=84=E3=81=A7=E5=B0=8F=E3=81=95=E3=81=84?=
- =?UTF-8?q?=E9=A0=85=E3=82=92=E6=AE=8B=E3=81=99=20(SMALL=5FTERM=5FRELAX=3D?=
- =?UTF-8?q?1)?=
+Date: Mon, 28 Dec 2026 12:29:10 +0000
+Subject: [PATCH 03/10] =?UTF-8?q?3:=20=E3=82=AB=E3=83=83=E3=83=88=E3=81=AE?=
+ =?UTF-8?q?=E8=A8=88=E7=AE=97=E3=81=A7=E5=B0=8F=E3=81=95=E3=81=84=E9=A0=85?=
+ =?UTF-8?q?=E3=82=92=E5=8F=B3=E8=BE=BA=E3=81=AB=E7=A7=BB=E3=81=99=20(SMALL?=
+ =?UTF-8?q?=5FTERM=5FRELAX=3D63)?=
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
 
 ---
- src/mip/cuts.rs | 7 ++++---
- 1 file changed, 4 insertions(+), 3 deletions(-)
+ src/mip/cuts.rs | 11 +++--------
+ 1 file changed, 3 insertions(+), 8 deletions(-)
 
 diff --git a/src/mip/cuts.rs b/src/mip/cuts.rs
-index 7ee73506c7..211ea06c21 100644
+index 7ee73506c7..ca9aca09ee 100644
 --- a/src/mip/cuts.rs
 +++ b/src/mip/cuts.rs
-@@ -550,11 +550,12 @@ fn substitute(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Option<(Vec<Te
+@@ -550,11 +550,11 @@ fn substitute(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Option<(Vec<Te
      out
  }
  
 -/// 右辺を緩めずに小さい項を落とす所を直したか (analysis/widecoef_20261224 29 節)。`ENOMOTO_T_SMALL_TERM_RELAX` のビット (この版の既定は 0 = 以前の動き。
 -/// 直ると確かめられた種が 1438 の 1T だけで、ふつうの問題 8 問の道筋を変えるため。開発の枝は 63 = 全部入り):
-+/// 右辺を緩めずに小さい項を落とす所を直したか (analysis/widecoef_20261224 29 節)。`ENOMOTO_T_SMALL_TERM_RELAX` のビット (この版の既定は 1。経路・網の
-+/// 集約が落とした項のカットが最適解を 1.3e-4 切り、big-M の問題で誤った値を最適と返した。ほかのビットは、誤答を直すと確かめた例がなく、
-+/// ふつうの問題の道筋を変えるので入れない。開発の枝は 63 = 全部入り):
++/// 右辺を緩めずに小さい項を落とす所を直したか (analysis/widecoef_20261224 29・73 節)。`ENOMOTO_T_SMALL_TERM_RELAX` のビット (既定は全部入り、0 で 0.3.8 の動き。
++/// 0 では、big-M の問題で 1・8・16 の所がそれぞれ最適解を切り、別の値を最適と返した):
  /// 1 = 経路・網の集約、2 = tableau、4 = mushagg、8 = 境界の置き換え (CMIR など) と変数上下限の被覆、16 = 仕上げの打ち消しの残り、32 = 双対証明の閾値
  pub(crate) fn small_term_relax(bit: usize) -> bool {
 -    tunable!("ENOMOTO_T_SMALL_TERM_RELAX", 0usize, usize) & bit != 0
-+    tunable!("ENOMOTO_T_SMALL_TERM_RELAX", 1usize, usize) & bit != 0
++    tunable!("ENOMOTO_T_SMALL_TERM_RELAX", 63usize, usize) & bit != 0
  }
  
  /// 列の打ち消しの残りを丸めの誤差とみなす幅 (打ち消す前の大きさに対する相対)
+@@ -1731,11 +1731,6 @@ mod tests {
+         assert_eq!(small_term_min(1e-14, f64::NEG_INFINITY, 0.0, NOISE_REL), Some(0.0));
+         assert_eq!(small_term_min(1e-12, f64::NEG_INFINITY, 0.0, NOISE_REL), None);
+         assert_eq!(small_term_min(-4e-15, 0.0, 5.8e13, 6e-14), Some(-4e-15 * 5.8e13));
+-        // カットの側はこの版では既定で切 (`ENOMOTO_T_SMALL_TERM_RELAX=0`)。切のときは 0.3.7 と同じで、下の実行可能な整数点を切るカットが残る。
+-        // `ENOMOTO_T_SMALL_TERM_RELAX=63` を付けて走らせたときだけ確かめる
+-        if !small_term_relax(8) {
+-            return;
+-        }
+         let (lo, up, x) = ([0.0, 0.0], [10.0, 1.0e12], [0.5, 0.0]);
+         for wide_int in [false, true] {
+             let is_int = [true, wide_int];
 -- 
 2.43.0
 
