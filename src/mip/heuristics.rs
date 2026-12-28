@@ -1947,6 +1947,33 @@ pub(super) fn fj_search_fb(p: &MipProblem, lo: &[f64], up: &[f64], effort: u64, 
     fj_search_old(p, lo, up, effort, time_cap, seed, stop)
 }
 
+/// [`fj_search_old`] で列 `j` を動かす先の候補 (列の行がちょうど境界に着く値と、列の境界)。`cand` に入れる
+fn fj_old_cands(p: &MipProblem, j: usize, x: &[f64], act: &[f64], lo: &[f64], up: &[f64], cand: &mut Vec<f64>) {
+    cand.clear();
+    for &(r, a) in &p.cols[j] {
+        for b in [p.row_lo[r], p.row_up[r]] {
+            if b.is_finite() {
+                cand.push(x[j] + (b - act[r]) / a);
+            }
+        }
+        if cand.len() > 64 {
+            break;
+        }
+    }
+    if lo[j].is_finite() {
+        cand.push(lo[j]);
+    }
+    if up[j].is_finite() {
+        cand.push(up[j]);
+    }
+}
+
+/// 候補の値を境界の中に入れ、整数列なら両側に丸めた 2 つの値
+fn fj_old_vals(p: &MipProblem, j: usize, c: f64, lo: &[f64], up: &[f64]) -> [f64; 2] {
+    let v0 = c.max(lo[j]).min(up[j].max(lo[j]));
+    if p.is_int[j] { [v0.floor().max(lo[j]), v0.ceil().min(up[j])] } else { [v0, v0] }
+}
+
 /// 旧来の Feasibility Jump 風の局所探索 (違反している行を 1 本選び、その行の変数の値を行の重み付きの違反が最小になる
 /// 候補に動かす)。実行可能な点が見つかれば返す。
 fn fj_search_old(p: &MipProblem, lo: &[f64], up: &[f64], effort: u64, time_cap: f64, seed: u64, stop: Option<&std::sync::atomic::AtomicBool>) -> Option<Vec<f64>> {
@@ -2011,6 +2038,8 @@ fn fj_search_old(p: &MipProblem, lo: &[f64], up: &[f64], effort: u64, time_cap: 
         let mut work = 0u64;
         let mut step = 0u64;
         let mut cand: Vec<f64> = Vec::new();
+        // 今の点で、違反した行に動かせる列があるかを調べ終えたか
+        let mut stuck_seen = false;
         while work < effort {
             step += 1;
             if step % 256 == 0 && fj_end.is_some() {
@@ -2036,35 +2065,19 @@ fn fj_search_old(p: &MipProblem, lo: &[f64], up: &[f64], effort: u64, time_cap: 
                 return Some(x);
             }
             let i = vset[(rand() * vset.len() as f64) as usize % vset.len()];
+            let work0 = work;
             // 行 i の各変数について、列の行の重み付き違反を最小にする値を探す
             let mut best: Option<(usize, f64, f64)> = None; // (列, 値, 改善量)
             for &(j, _) in &p.rows[i] {
                 if lo[j] == up[j] || step - last_move[j] < 3 && last_move[j] != 0 {
                     continue;
                 }
-                cand.clear();
-                for &(r, a) in &p.cols[j] {
-                    for b in [p.row_lo[r], p.row_up[r]] {
-                        if b.is_finite() {
-                            cand.push(x[j] + (b - act[r]) / a);
-                        }
-                    }
-                    if cand.len() > 64 {
-                        break;
-                    }
-                }
-                if lo[j].is_finite() {
-                    cand.push(lo[j]);
-                }
-                if up[j].is_finite() {
-                    cand.push(up[j]);
-                }
+                fj_old_cands(p, j, &x, &act, &lo, &up, &mut cand);
                 let cur: f64 = p.cols[j].iter().map(|&(r, _)| w[r] * viol(r, act[r])).sum();
                 scan += p.cols[j].len() as u64;
                 let nc = cand.len();
                 for k in 0..nc {
-                    let v0 = cand[k].max(lo[j]).min(up[j].max(lo[j]));
-                    let vals: [f64; 2] = if p.is_int[j] { [v0.floor().max(lo[j]), v0.ceil().min(up[j])] } else { [v0, v0] };
+                    let vals = fj_old_vals(p, j, cand[k], &lo, &up);
                     for (q, &v) in vals.iter().enumerate() {
                         if q == 1 && vals[1] == vals[0] {
                             continue;
@@ -2085,10 +2098,37 @@ fn fj_search_old(p: &MipProblem, lo: &[f64], up: &[f64], effort: u64, time_cap: 
                     }
                 }
             }
+            // 試せる値が 1 つもない歩 (行の列がどれも固定か、動かしたばかりか、今の値しか候補にない) も、見た行の長さを手間に数える。数えないと、
+            // 違反した行がこの形だけになったとき手間の上限にも手間の時計にも着かず、秒の安全網まで空回りする (15 列 12 行の問題の
+            // 1T で 50 秒。analysis/userfuzz_20261228)。違反した行のどれにも動かせる列がなければ、点はもう変わらないので抜ける
+            // (候補は点だけで決まり、行の重みによらない。点が変わるまで 1 回だけ調べる)
+            if work == work0 {
+                work += p.rows[i].len().max(1) as u64;
+                if !stuck_seen {
+                    stuck_seen = true;
+                    let mut seen = 0u64;
+                    let movable = vset.iter().any(|&r| {
+                        p.rows[r].iter().any(|&(j, _)| {
+                            seen += 1;
+                            if lo[j] == up[j] {
+                                return false;
+                            }
+                            fj_old_cands(p, j, &x, &act, &lo, &up, &mut cand);
+                            seen += cand.len() as u64;
+                            cand.iter().any(|&c| fj_old_vals(p, j, c, &lo, &up).iter().any(|&v| v.is_finite() && v != x[j]))
+                        })
+                    });
+                    work += seen;
+                    if !movable {
+                        break;
+                    }
+                }
+            }
             match best {
                 Some((j, v, g)) if g > 1e-12 => {
                     let d = v - x[j];
                     x[j] = v;
+                    stuck_seen = false;
                     last_move[j] = step;
                     for &(r, a) in &p.cols[j] {
                         act[r] += a * d;
@@ -5625,5 +5665,29 @@ pub(crate) fn subouter_extend() {
     let (e_d, cap) = SUBOUTER_EXT.with(|c| c.get());
     if e_d > 0.0 {
         crate::ticks::raise_deadline((crate::ticks::total() + e_d).min(cap));
+    }
+}
+
+#[cfg(test)]
+mod fj_old_tests {
+    use super::*;
+
+    /// 違反した行に動かせる列が 1 つもないとき、[`fj_search_old`] は秒の上限を待たずに抜ける (前は手間を数えないまま空回りした)。
+    /// ほかの行に動かせる列があっても、違反した行がそれを含まなければ同じ
+    #[test]
+    fn fj_search_old_stops_when_no_violated_row_can_move() {
+        // x0 は 1 に固定で x0 <= 0 を破る。x1 は動けるが、x1 の行は守られている
+        let p = MipProblem::from_rows(vec![1.0, 0.0], vec![1.0, 5.0], vec![1.0, 1.0], 0.0, 1.0, vec![true, true], vec![vec![(0, 1.0)], vec![(1, 1.0)]], vec![f64::NEG_INFINITY, f64::NEG_INFINITY], vec![0.0, 3.0]);
+        let t = Instant::now();
+        assert!(fj_search_old(&p, &p.col_lo, &p.col_up, 100_000, 60.0, 1, None).is_none());
+        assert!(t.elapsed().as_secs_f64() < 30.0, "秒の上限まで回った");
+    }
+
+    /// 動かせる列があれば、これまでどおり実行可能な点を見つける
+    #[test]
+    fn fj_search_old_still_finds_a_point() {
+        let p = MipProblem::from_rows(vec![0.0; 2], vec![5.0; 2], vec![1.0, 1.0], 0.0, 1.0, vec![true, true], vec![vec![(0, 1.0), (1, 1.0)]], vec![7.0], vec![f64::INFINITY]);
+        let x = fj_search_old(&p, &p.col_lo, &p.col_up, 100_000, 60.0, 1, None).expect("解がある");
+        assert!(p.is_feasible(&x, 1e-9));
     }
 }
