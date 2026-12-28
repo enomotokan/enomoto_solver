@@ -17313,8 +17313,16 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
                 row_up[row] += scale * rhs;
             }
             for &(j, a) in &re {
-                let v = r[row].get(&j).copied().unwrap_or(0.0) + scale * a;
-                if v.abs() <= small {
+                let old = r[row].get(&j).copied().unwrap_or(0.0);
+                let v = old + scale * a;
+                // `small` を越える打ち消しの残り ([`crate::sparse::residue_top`]) も落とし、列の範囲での寄与の分だけ両側を緩める
+                let residue = v.abs() > small && v.abs() <= crate::sparse::residue_top(old.abs() + (scale * a).abs());
+                if residue && row_lo[row] < row_up[row] {
+                    let t = fin(v.abs() * maxb(j));
+                    row_lo[row] -= t;
+                    row_up[row] += t;
+                }
+                if v.abs() <= small || residue {
                     if r[row].remove(&j).is_some() {
                         col_rows[j].remove(&row);
                     }

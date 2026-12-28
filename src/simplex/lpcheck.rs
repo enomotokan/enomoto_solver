@@ -539,11 +539,12 @@ mod tests {
     }
 
     /// 係数 1e9 の行の 1 単位を許容 1e-9 に隠していた所 (scripts/mip_fuzz_wideint.py)。1542: 整数列の端数の境界、2000016: 支配の費用の比べ、
-    /// 3006018: 幅 1 の範囲の行を等式とみなす、1007439・3010883: 主単体法の非有界の誤判定、2009592・1009303: 仕上げの雑音の単位
+    /// 3006018: 幅 1 の範囲の行を等式とみなす、1007439・3010883: 主単体法の非有界の誤判定、2009592・1009303: 仕上げの雑音の単位、
+    /// 6001531: 係数を打ち消した残り 1.2e-7 (1 ulp) を係数として伝播
     #[test]
     fn a_unit_in_billion_rows_is_kept() {
         for threads in [1, 4] {
-            check_mips_t(&[("wideint_mip_1542", -7.0), ("wideint_mip_2000016", 3.0), ("wideint_mip_3006018", -8.0), ("wideint_mip_1007439", -32.0), ("wideint_mip_3010883", -32.0), ("wideint_mip_2009592", -9.0), ("wideint_mip_1009303", -11.0)], threads);
+            check_mips_t(&[("wideint_mip_6001531", 5.0), ("wideint_mip_1542", -7.0), ("wideint_mip_2000016", 3.0), ("wideint_mip_3006018", -8.0), ("wideint_mip_1007439", -32.0), ("wideint_mip_3010883", -32.0), ("wideint_mip_2009592", -9.0), ("wideint_mip_1009303", -11.0)], threads);
         }
     }
 
