@@ -1,3 +1,15 @@
+diff --git a/src/simplex.rs b/src/simplex.rs
+index a939854d0e..7090120c3e 100644
+--- a/src/simplex.rs
++++ b/src/simplex.rs
+@@ -1230,6 +1230,7 @@ fn run_phase2_incremental(std: &StdForm, t: &mut Tableau, lu: &mut sparse_lu::Ft
+             return None;
+         }
+         if _iter & 63 == 0 && crate::cancel::is_cancelled() {
++            slope_intercept_dual::note_cancelled();
+             return None; // 同時実行の相手が先に結論を出した
+         }
+         if progress && _iter % 1000 == 0 {
 diff --git a/src/simplex/mip_lp.rs b/src/simplex/mip_lp.rs
 index 6fd43470c4..c312a59d83 100644
 --- a/src/simplex/mip_lp.rs
@@ -44,7 +56,7 @@ index 6fd43470c4..c312a59d83 100644
              }
          }
 diff --git a/src/simplex/slope_intercept_dual.rs b/src/simplex/slope_intercept_dual.rs
-index 58af65f599..8e976087c6 100644
+index 58af65f599..cf2727827b 100644
 --- a/src/simplex/slope_intercept_dual.rs
 +++ b/src/simplex/slope_intercept_dual.rs
 @@ -1079,6 +1079,8 @@ pub(crate) enum ExtStop {
@@ -56,19 +68,31 @@ index 58af65f599..8e976087c6 100644
  }
  
  thread_local! {
-@@ -6510,6 +6512,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
+@@ -1202,6 +1204,11 @@ pub(crate) fn ext_control() -> Option<ExtControl> {
+     EXT_CTRL.with(|x| x.get())
+ }
+ 
++/// 求解を止める合図で結論なしに戻るときに呼ぶ ([`ExtStop::Cancelled`])。
++pub(crate) fn note_cancelled() {
++    EXT_STOP.with(|x| x.set(ExtStop::Cancelled));
++}
++
+ /// 直近の求解が [`ExtControl`] で打ち切られた理由。
+ pub(crate) fn ext_stop() -> ExtStop {
+     EXT_STOP.with(|x| x.get())
+@@ -6510,6 +6517,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
              l.iters.set(iter_idx + 1);
          }
          if iter_idx & 63 == 0 && crate::cancel::is_cancelled() {
-+            EXT_STOP.with(|x| x.set(ExtStop::Cancelled));
++            note_cancelled();
              return None; // 同時実行の相手が先に結論を出した
          }
          if progress && iter_idx % 1000 == 0 {
-@@ -9948,6 +9951,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
+@@ -9948,6 +9956,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
      let max_iters = super::max_iters_for(m, n_total);
      for iter_idx in 0..max_iters {
          if iter_idx & 63 == 0 && crate::cancel::is_cancelled() {
-+            EXT_STOP.with(|x| x.set(ExtStop::Cancelled));
++            note_cancelled();
              return None; // 同時実行の相手が先に結論を出した
          }
          drop_watch.iter();
