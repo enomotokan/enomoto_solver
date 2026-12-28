@@ -10086,6 +10086,15 @@ fn forceq_shifted(a: f64, int: bool, gap: f64, err: f64) -> bool {
     e > 0.0 && e > if int { 1e-6 } else { 1e-9 } * a.abs() && tunable!("ENOMOTO_T_FORCEQ_SHIFT", 1usize, usize) != 0
 }
 
+/// [`tree2_forceq_rows`]・[`forceq_int_rows`] で、行の活動の端と右辺の食い違い `gap` が計算の丸め (`mag` = 項と右辺の大きさの和) を越えるか。越えるなら
+/// 2 項等式を作らない (元の行は残るので、作らないのは常に正しい)。境界の値で作った 2 項等式を元の行に代入すると、食い違いが `gap·y = gap` の形で残り、
+/// 0-1 列 `y` が決まってしまう: `v = a w` の行と、余裕 1e-9 だけ広げた v の境界から `v = -1e-9 + (a + 1e-9) w` を足し、w = 1 に固定して最適解
+/// -629.87 を切り -1.66 を返した (analysis/control30_20261228/fuzz_switch.py --wide の種 27022、analysis/widecoef_20261224 の 72 節)。
+/// `ENOMOTO_T_FORCEQ_EXACT=0` で以前の動き
+fn forceq_inexact(gap: f64, mag: f64) -> bool {
+    gap > 8.0 * f64::EPSILON * mag && tunable!("ENOMOTO_T_FORCEQ_EXACT", 1usize, usize) != 0
+}
+
 /// 桁落ちした行の誤差 (表に入れなかった小さいものも)
 fn forceq_row_err(r: &[(usize, f64)]) -> f64 {
     use crate::presolve::rowerr;
@@ -10162,6 +10171,9 @@ fn tree2_forceq_rows(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64],
             continue;
         };
         let gap = if low_at_0 { (r0 - lo).abs().max((r1 - hi).abs()) } else { (r0 - hi).abs().max((r1 - lo).abs()) };
+        if forceq_inexact(gap, mag) {
+            continue;
+        }
         let err = forceq_row_err(r);
         for &(j, a) in r {
             if j == yj || a == 0.0 || forceq_negligible(a, col_lo[j], col_up[j], tol) || forceq_shifted(a, false, gap, err) || !seen.insert((j, yj)) {
@@ -10243,6 +10255,9 @@ fn forceq_int_rows(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], c
             }
         }
         let Some((yj, low_at_0, gap)) = pick else { continue };
+        if forceq_inexact(gap, mag) {
+            continue;
+        }
         let err = forceq_row_err(r);
         for &(j, a) in r {
             if j == yj || a == 0.0 || forceq_negligible(a, col_lo[j], col_up[j], tol) || forceq_shifted(a, is_int[j], gap, err) || !seen.insert((j, yj)) {
@@ -16923,6 +16938,10 @@ mod tests {
         assert_eq!(eqs.len(), 2);
         assert!(eqs.iter().all(|(r, rhs)| *rhs == 0.0 && r.contains(&(0, -500.0))));
         let eqs = tree2_forceq_rows(&rows, &[0.0], &[0.0], &[0.0, 0.0, 0.0], &[1.0, 1000.0, 1.001999987900842e-06], &is_int);
+        assert!(eqs.is_empty(), "{eqs:?}");
+        // 境界が余裕 1e-9 だけ広がった `x = a y` からは作らない (元の行に代入すると `1e-9 y = 1e-9` が残って y = 1 に決まる)
+        let rows = vec![vec![(0, -0.0041), (1, 1.0)]];
+        let eqs = tree2_forceq_rows(&rows, &[0.0], &[0.0], &[0.0, -1e-9], &[1.0, 0.0041 + 1e-9], &[true, false]);
         assert!(eqs.is_empty(), "{eqs:?}");
     }
 
