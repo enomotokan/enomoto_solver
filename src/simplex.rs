@@ -1230,6 +1230,7 @@ fn run_phase2_incremental(std: &StdForm, t: &mut Tableau, lu: &mut sparse_lu::Ft
             return None;
         }
         if _iter & 63 == 0 && crate::cancel::is_cancelled() {
+            slope_intercept_dual::note_cancelled();
             return None; // 同時実行の相手が先に結論を出した
         }
         if progress && _iter % 1000 == 0 {
