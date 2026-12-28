@@ -1,0 +1,72 @@
+== bigm_1.log
+Presolve: 8 rows, 8 columns -> 7 rows, 8 columns (0.00s)
+     time      nodes      open        best bound         incumbent       gap
+     0.0s          0         0     4.800000000e1     4.800000000e1     0.00%
+Result: optimal, objective 48, best bound 48, gap 0.00%, nodes 0 (0.01s)
+bad 0 of 1000 {'optimal': 912, 'infeasible': 88} ref_bad 0 time 82.1
+== bigm_4.log
+Root cuts: objective 4.1800000000e1 -> 4.8000000000e1, 8 cuts in the LP (0.00s)
+     time      nodes      open        best bound         incumbent       gap
+     0.0s          0         0     4.800000000e1     4.800000000e1     0.00%
+Result: optimal, objective 48, best bound 48, gap 0.00%, nodes 0 (0.01s)
+bad 0 of 1000 {'optimal': 912, 'infeasible': 88} ref_bad 0 time 59.3
+== fixed_1.log
+     0.0s          0         0     1.800000000e1     1.800000000e1     0.00%
+Presolve: 10 rows, 13 columns -> 0 rows, 0 columns (0.00s)
+Solving with the slope-intercept dual two-phase method
+Result: optimal, objective 18, best bound 18, gap 0.00%, nodes 0 (0.04s)
+bad 0 of 1000 {'optimal': 720, 'infeasible': 280} time 58.3
+== fixed_4.log
+     0.0s          0         0     1.800000000e1     1.800000000e1     0.00%
+Presolve: 10 rows, 13 columns -> 0 rows, 0 columns (0.00s)
+Solving with the slope-intercept dual two-phase method
+Result: optimal, objective 18, best bound 18, gap 0.00%, nodes 0 (0.02s)
+bad 0 of 1000 {'optimal': 720, 'infeasible': 280} time 25.7
+== highs_1.log
+     0.0s          0         0    -3.335177102e2    -3.335177102e2     0.00%
+Presolve: 14 rows, 20 columns -> 0 rows, 0 columns (0.00s)
+Solving with the slope-intercept dual two-phase method
+Result: optimal, objective -333.5177102, best bound -333.5177102, gap 0.00%, nodes 0 (0.01s)
+bad 0 of 2000 time 62.1
+== highs_4.log
+Solving with the slope-intercept dual two-phase method
+Presolve: 14 rows, 20 columns -> 0 rows, 0 columns (0.00s)
+Solving with the slope-intercept dual two-phase method
+Result: optimal, objective -333.5177102, best bound -333.5177102, gap 0.00%, nodes 0 (0.01s)
+bad 0 of 2000 time 59.4
+== mcf_1.log
+     0.0s          0         0     9.700000000e1     9.700000000e1     0.00%
+Presolve: 53 rows, 93 columns -> 0 rows, 0 columns (0.00s)
+Solving with the slope-intercept dual two-phase method
+Result: optimal, objective 97, best bound 97, gap 0.00%, nodes 0 (0.01s)
+bad 0 of 300 {'optimal': 282, 'infeasible': 18} time 40.3
+== mcf_4.log
+     0.0s          0         0     9.700000000e1     9.700000000e1     0.00%
+Presolve: 53 rows, 93 columns -> 0 rows, 0 columns (0.00s)
+Solving with the slope-intercept dual two-phase method
+Result: optimal, objective 97, best bound 97, gap 0.00%, nodes 0 (0.02s)
+bad 0 of 300 {'optimal': 282, 'infeasible': 18} time 32.6
+== smallcoef_1.log
+MIP: FINALCHECK: the solution to be returned (status Optimal, objective 5.0599999149999275e2) is infeasible in the original problem; re-solved with the same integers: objective 5.0599999149999985e2
+Presolve: 5 rows, 7 columns -> 0 rows, 0 columns (0.00s)
+Solving with the slope-intercept dual two-phase method
+Result: optimal, objective 505.9999915, best bound 505.9999915, gap 0.00%, nodes 0 (0.01s)
+bad 2 unsolved 1 of 1000 time 32.8
+== smallcoef_4.log
+MIP: FINALCHECK: the solution to be returned (status Optimal, objective 5.0599999149999275e2) is infeasible in the original problem; re-solved with the same integers: objective 5.0599999149999985e2
+Presolve: 5 rows, 7 columns -> 0 rows, 0 columns (0.00s)
+Solving with the slope-intercept dual two-phase method
+Result: optimal, objective 505.9999915, best bound 505.9999915, gap 0.00%, nodes 0 (0.01s)
+bad 2 unsolved 1 of 1000 time 35.4
+== smallold_1.log
+MIP: FINALCHECK: the solution to be returned (status Optimal, objective 5.0599999149999275e2) is infeasible in the original problem; re-solved with the same integers: objective 5.0599999149999985e2
+Presolve: 5 rows, 7 columns -> 0 rows, 0 columns (0.00s)
+Solving with the slope-intercept dual two-phase method
+Result: optimal, objective 505.9999915, best bound 505.9999915, gap 0.00%, nodes 0 (0.01s)
+bad 2 unsolved 1 of 1000 time 21.8
+== smallold_4.log
+MIP: FINALCHECK: the solution to be returned (status Optimal, objective 5.0599999149999275e2) is infeasible in the original problem; re-solved with the same integers: objective 5.0599999149999985e2
+Presolve: 5 rows, 7 columns -> 0 rows, 0 columns (0.00s)
+Solving with the slope-intercept dual two-phase method
+Result: optimal, objective 505.9999915, best bound 505.9999915, gap 0.00%, nodes 0 (0.01s)
+bad 2 unsolved 1 of 1000 time 25.0
