@@ -1,0 +1,91 @@
+From 41c8e5db3b16be79ea7ef2aba68ef017a7c41489 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 28 Dec 2026 19:13:01 +0000
+Subject: [PATCH 16/17] =?UTF-8?q?13:=20=E8=A1=8C=E3=81=AE=E7=AD=89?=
+ =?UTF-8?q?=E5=BC=8F=E5=8C=96=E3=81=AE=E6=95=B4=E6=95=B0=E3=81=AE=E6=AF=94?=
+ =?UTF-8?q?=E3=81=A8=E3=80=81=E6=95=B4=E6=95=B0=E8=A1=8C=E3=81=AE=E6=AD=A3?=
+ =?UTF-8?q?=E8=A6=8F=E5=8C=96=E3=81=AE=E5=8F=B3=E8=BE=BA=E3=81=AE=201=20ul?=
+ =?UTF-8?q?p=20(DUALEQ=5FINTROW=E3=83=BBNORMROW=5FULP=E3=80=82PERM-VBTIE?=
+ =?UTF-8?q?=20=E3=81=AE=E7=9B=B4=E3=81=97)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01HrNYnGpTqoTHWTdTvWJwbT
+---
+ src/mip/mod.rs                          | 23 +++++++++++++++++++++++
+ tests/data/lp_bugs/bigm_mip_dualeq4.txt |  9 +++++++++
+ 2 files changed, 32 insertions(+)
+ create mode 100644 tests/data/lp_bugs/bigm_mip_dualeq4.txt
+
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index c717ee9f19..c994f8c03c 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -8331,6 +8331,9 @@ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
+     let m = rows.len();
+     let n = cols.len().min(cost.len());
+     let integral = |v: f64| (v - v.round()).abs() <= (1e-9 * v.abs().max(1.0)).min(1e-6);
++    // 整数列どうしの係数の比と右辺の比を、行の単位でのずれで確かめる (`ENOMOTO_T_DUALEQ_INTROW`、既定 1、0 で前の動き)。前は比 1/1e9 を整数 0 とみなし、
++    // 1e9 x0 + x3 <= 57e9 を等式にして最適解を切っていた (tests/data/lp_bugs/bigm_mip_dualeq4.txt: 真の -1 が 1)
++    let introw = tunable!("ENOMOTO_T_DUALEQ_INTROW", 1usize, usize) != 0;
+     // 等式にした行と、選んだ列が現れる行 (後で選ぶ行はこれらを含まない)
+     let mut used_row = vec![false; m];
+     let mut blocked_row = vec![false; m];
+@@ -8406,6 +8409,15 @@ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
+                 if is_int[j] && (!is_int[k] || !integral(b / a)) {
+                     int_ok = false;
+                 }
++                if introw && is_int[j] && b != 0.0 {
++                    let q = (b / a).round();
++                    if q == 0.0 || q.mul_add(-a, b).abs() * lo.abs().max(up.abs()).max(1.0) > 1e-9 {
++                        int_ok = false;
++                    }
++                }
++            }
++            if introw && is_int[j] && (rhs / a).round().mul_add(-a, rhs).abs() > 1e-9 {
++                continue;
+             }
+             if is_int[j] && (!int_ok || !integral(rhs / a)) {
+                 continue;
+@@ -15952,6 +15964,8 @@ fn normalize_integer_rows(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], ro
+         // 違反 1e-9 は通し 2e-9 は切る不揃いになる。analysis/fuzz_tiny_worse_20261103.md)
+         let rt = if fz2_fix('n') { 1e-6 } else { 1e-9 };
+         let rt = rt + crate::presolve::rowerr::get(&rows[i]) / g;
++        // 右辺の丸め (1 ulp の減り) の分を足す: 右辺が 1e10 級だと 1 ulp が 1e-6 を越え、1 小さい整数に切り下がる (`ENOMOTO_T_NORMROW_ULP`、既定 4、0 で前の動き)
++        let rt = rt + tunable!("ENOMOTO_T_NORMROW_ULP", 4.0f64, f64) * f64::EPSILON * if u.is_finite() { u.abs() } else { l.abs() } / g;
+         let (nl, nu) = if u.is_finite() { (l, (u / g + rt).floor()) } else { ((l / g - rt).ceil(), u) };
+         if g > 1.0 || (u.is_finite() && nu != u) || (l.is_finite() && nl != l) {
+             for e in rows[i].iter_mut() {
+@@ -17292,6 +17306,15 @@ fn merge_parallel_rows(rows: &mut Vec<Vec<(usize, f64)>>, row_lo: &mut Vec<f64>,
+ 
+ #[cfg(test)]
+ mod tests {
++    /// 整数行の右辺が 1 ulp 小さいだけなら、1 小さい整数に切り下げない (1 ulp = 7.6e-6 は丸めの余裕 1e-6 より大きい)
++    #[test]
++    fn integer_row_rhs_survives_one_ulp() {
++        let mut rows = vec![vec![(0, 647840000.0), (1, -1.0)]];
++        let (mut lo, mut up) = (vec![f64::NEG_INFINITY], vec![64783999998.99999]);
++        super::normalize_integer_rows(&mut rows, &mut lo, &mut up, &[true, true]);
++        assert_eq!(up[0], 64783999999.0);
++    }
++
+     /// 列・境界が同じで行だけ違うサブ MIP を同じスレッドで続けて解いても、前の問題のプロービングの結果が混ざらない ([`super::prelcg::PrbLastScope`])。
+     /// 答えは 0-1 の全部の組と比べる
+     #[test]
+diff --git a/tests/data/lp_bugs/bigm_mip_dualeq4.txt b/tests/data/lp_bugs/bigm_mip_dualeq4.txt
+new file mode 100644
+index 0000000000..0385b935b2
+--- /dev/null
++++ b/tests/data/lp_bugs/bigm_mip_dualeq4.txt
+@@ -0,0 +1,9 @@
++4 4
++0.0 57.0 0.0 i
++0.0 57.0 0.0 i
++0.0 1.0 1.0 i
++0.0 1.0 -1.0 i
++57.0 57.0 2 0 1.0 1 1.0
++1.0 inf 2 2 1.0 3 1.0
++-inf 0.0 2 1 1.0 3 -57.0
++-inf 57000000000.0 2 0 1000000000.0 3 1.0
