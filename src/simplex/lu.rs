@@ -2802,6 +2802,14 @@ pub fn with_dense_switch_override<R>(cond: (usize, usize, f64), f: impl FnOnce()
     r
 }
 
+/// `f` の間だけ [`with_dense_switch_override`] の上書きを外す (押し出しの途中で別の解き方を試すとき)
+pub fn without_dense_switch_override<R>(f: impl FnOnce() -> R) -> R {
+    let prev = DENSE_SWITCH_OVERRIDE.with(|o| o.replace(None));
+    let r = f();
+    DENSE_SWITCH_OVERRIDE.with(|o| o.set(prev));
+    r
+}
+
 /// B3 診断: 残りを稠密分解に切り替えた分解の回数。
 pub(crate) static PROF_DENSE_SWITCH: AtomicUsize = AtomicUsize::new(0);
 /// B3 診断: 稠密分解に渡した残りブロックのサイズ `k` の累計。
