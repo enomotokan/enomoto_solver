@@ -31,8 +31,8 @@ for k, s in enumerate(SEEDS):
             t = time.time()
             r = subprocess.run([sys.executable, f"{R}/scripts/run_miplib_benchmark.py", "--worker-ours", f"{R}/.miplib_cache/{p}.mps", "--time-limit", str(TL), "--threads", "1"], env=env, capture_output=True, text=True, cwd="/")
             d = next((json.loads(l) for l in reversed(r.stdout.splitlines()) if l.startswith("{")), {"status": "crash", "err": r.stderr[-400:]})
-            nd = [l[5:] for l in r.stderr.splitlines() if l.startswith("MIP: node diag")]
-            open(f"{O}.log/{p}.{a}.s{s}.t{TL:g}.txt", "w").write("\n".join(l[:600] for l in r.stderr.splitlines()[-400:]))
+            L = r.stderr.splitlines(); nd = [l[5:] for l in r.stderr.splitlines() if l.startswith("MIP: node diag")]
+            open(f"{O}.log/{p}.{a}.s{s}.t{TL:g}.txt", "w").write("\n".join(l[:600] for i, l in enumerate(L) if l.startswith(("NODEPROF", "NODEKIND")) or i >= len(L) - 400))
             q = dict(arm=a, p=p, seed=s, tl=TL, status=d.get("status"), time=d.get("time"), nodes=d.get("nodes"), obj=d.get("objective"), bound=d.get("bound"), wall=round(time.time() - t, 1), diag=nd[-1:], load=os.getloadavg()[0], err=d.get("err"))
             open(O, "a").write(json.dumps(q, ensure_ascii=False) + "\n"); print(p, a, s, q["status"], q["time"], q["nodes"], q["obj"], q["bound"], flush=True)
 print("RUNDONE")
