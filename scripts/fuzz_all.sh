@@ -1,5 +1,5 @@
 #!/bin/bash
-# いつもの fuzz 一式 (analysis/tickscan_20261224/fuzz.sh の 16 本と、等式の多い小さな LP・MIP の eqtri)。結果の行に rc=0 でないものがあれば見る。
+# いつもの fuzz 一式 (analysis/tickscan_20261224/fuzz.sh の 16 本と、等式の多い小さな LP・MIP の eqtri、2 スレッド以上なら同じ種のくり返し)。結果の行に rc=0 でないものがあれば見る。
 # bash scripts/fuzz_all.sh <スレッド数> <NAME=値[,NAME=値]> <腕の名> <python/ の置き場> <ログの置き場> [同時に回す本数 4]
 set -u
 T=$1 V=$2; export PYTHONPATH=$4; L=$5/t${T}_$3; J=${6:-4}; mkdir -p $L; cd "$(dirname "$0")/.."
@@ -12,6 +12,8 @@ one() {
 }
 export -f one
 P=benchmarks/equiv2_bug_20261022/fuzz_tiny.py; O=analysis/objint_20261112/fuzz_objint.py; S=analysis/wrongans_20261112/seed14/fuzz_slack.py
+# 4T のくり返し (scripts/mip_fuzz_repeat.py)。1 スレッドはほぼ決定的なので回さない
+[ $T -gt 1 ] && for g in 0 1 2 3; do echo fuzz_repeat$g scripts/mip_fuzz_repeat.py $g; done | xargs -P 4 -L 1 bash -c 'one "$@"' _
 xargs -P $J -L 1 bash -c 'one "$@"' _ <<X
 fuzz_tiny $P 400 0
 fuzz_highs scripts/mip_fuzz_vs_highs.py 300 0
