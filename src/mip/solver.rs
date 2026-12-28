@@ -7122,9 +7122,9 @@ pub(crate) fn heur1t(c: char) -> bool {
 /// - `r`: 外側の根に暫定解がない間だけ、根の被約費用のサブ MIP の手間の上限を根のヒューリスティクス 1 本の枠 (`ROOTCAP`) まで延ばし、
 ///   候補を根のカットの各回の LP からため (`HEUR1T` の `r`)、`P2RRC` の門で飛ばさない (HiGHS には、この門に当たるものがない)。
 /// - `k`: `n`・`c`・`p` を、外側に暫定解がない間に作ったサブ MIP (と中の入れ子) だけに効かせる ([`MipParams::nest_off`])。
-/// - `p`: `c` のラウンド数の代わりに、直前のラウンドの「LP の値の上がり ÷ 手間」がループの始めからの平均を下回ったら止める (値を置かない)。
-/// - `e`: 入れ子のサブ MIP の手間の合計を、親のサブ MIP が自分で使った手間 (入れ子の分を除く) までにする (段ごとに高々 2 倍)。ノードの数では、
-///   入れ子の 1 ノードが重い問題 (germanrr の根の被約費用: 自分は 7 ノードで 181 tick-s、入れ子なしは 250 ノードで 10) を抑えられない。
+/// - `p`: `c` のラウンド数の代わりに、直前のラウンドの「LP の値の上がり ÷ 手間」が、根の LP までの支度の手間も含めた平均を下回ったら止める (値を置かない)。
+/// - `e`: `r` で延ばす枠を、外側の求解がそこまでに使った手間 (前処理を含む) までにする。根の LP の軽い問題では `ROOTCAP` の枠がほぼ無制限で、
+///   空振りが根を大きく延ばした (germanrr の並べ替え q1: 枠 389・使った手間 181 tick-s、入れ子なしは 10)。
 /// - `b`: `r` で延ばした枠の中で暫定解が出たら、枠を延ばす前の長さに戻す (もう過ぎていればそこで止める)。
 pub(crate) fn nesths(c: char) -> bool {
     env_str!("ENOMOTO_MIP_NESTHS").is_some_and(|v| v.contains(c))
@@ -14795,7 +14795,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 self.last_improve_node = Some(self.nodes);
                 // 試作 `ENOMOTO_MIP_NESTHS` の `r`・`b`: 延ばした枠の中の深さ 1 のサブ MIP が解を出した
-                if self.params.submip {
+                // (前処理が切り出した行のない成分の解は数えない)
+                if self.params.submip && self.p.m > 0 {
                     super::heuristics::nesths_found();
                 }
                 // 試作 `ENOMOTO_MIP_SUBOUTER` の外側の形の段: 成果が出たので手間の期限を延ばす (hsfast.md の 12.6 節)
