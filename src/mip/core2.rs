@@ -466,6 +466,14 @@ impl Core2 {
             }
         }
         let mut o = expand(&q, &q.col_lo, &q.col_up);
+        if rc.is_some() && o.n_exp > 0 {
+            // 替えた目的の始めの下界は LP の値。展開で、列そのものの境界から来た分が落ちるなら展開しない (traininstance2 で 1104 → 0 に落ちた)
+            let start = |c: &[f64], b: f64| b + (0..p.n).filter(|&j| c[j] != 0.0).map(|j| c[j] * if c[j] > 0.0 { q.col_lo[j] } else { q.col_up[j] }).sum::<f64>();
+            let a = start(&q.cost, q.offset);
+            if !(start(&o.c, o.base) >= a - 1e-9 * a.abs().max(1.0)) {
+                o = Obj { c: q.cost.clone(), base: q.offset, exact: true, n_exp: 0, mag: mag_of(&[q.offset]) };
+            }
+        }
         let nexp = (0..p.n).filter(|&j| o.c[j] != 0.0).count();
         let (ns, ng) = shift(&mut q, &mut o);
         if crate::mip::core2::has('v') {
