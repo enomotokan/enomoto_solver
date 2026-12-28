@@ -989,3 +989,16 @@ turia 4T (300 秒・直列・交互、全部最適、秒):
 許すかの判定に入る。`EstimateGuard` が控えて戻すようにした。timok 4T (`ENOMOTO_MIP_DEBUG_ESTLEAK=1`・`ENOMOTO_MIP_MEMGUARD_LOG=1`) で、元の問題での見積もりの後の値は前の版 1.08 GB、直した版は
 前処理の後と同じ 0.90 GB。差は 2 割ほどで、WORSE が見た timok 4T の `kq3h` の遅さがこれで説明できるかは分からない (WORSE が切り分け中)。
 fuzz 1T 種 340000〜 200 × `kq3,kq3h,kcq3+`・4T 種 341000〜 100 × 3 腕、食い違い 0。
+
+### 12.23 `kql3h` の 4T の得の側と、残りの問題の計測の計画 (WORSE、測る前に書いた)
+
+腕は 既定 / `kql3h`、直列・交互。版は timok (`kq.md` 5 節) と同じ build (4bf6d70420 + `../contlperr_20261227/cancel_fix.patch`)。
+
+1. 得の側の 4T (`mkjobs_kg4.py`): taipa・supportcase20・turia (300 秒)・waihi (900 秒) × 種 1〜3 の 24 本、続けて並べ替え q1・q2 × 種 1 の 16 本。
+2. 残りの問題 (`mkjobs_kr.py`、300 秒・種 1):
+   - 1T 20 本: WIDECOEF・GGo5 が 1T で測らない 10 問 (physiciansched5-3・6-1・6-2、pk1、prod1、prod2、rout、triptim1、triptim7、oban)。
+   - 4T 56 本: 1T で `3` が解を良くした 15 問 (GGo5 の 14 問から timok・taipa を除いた 12 問と、misc07・nsrand-ipx・iskar)、働かないが前処理か解探しが長い 3 問
+     (physiciansched3-3・3-4、blp-ic98)、上の 10 問。
+   - 外したもの: 1T で `k` も `3` も働かないと分かった残りの問題 (`miss42_1T.txt`)。
+
+見方: かけ直しが起きた問題は秒 (最後まで解けたとき) と上下界。起きなかった問題は、`h` で既定の道筋に戻るはずなので、秒の差は上乗せと揺れ。目的値の食い違いが 1 件でもあれば止めて知らせる。
