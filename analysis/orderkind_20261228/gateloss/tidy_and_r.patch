@@ -25,7 +25,7 @@ index 4dbcf782d5..70fc1d683b 100644
 @@ -9728,6 +9732,32 @@ fn clqext_covered() -> Option<bool> {
      env_def!("ENOMOTO_MIP_CLQEXT_COVERED", "1").map(|v| v != "n")
  }
- 
+
 +/// 試作 `ENOMOTO_MIP_CLQEXT_ORDER=l` (既定は切、analysis/orderkind_20261228): クリーク行の拡張 ([`extend_clique_rows`]) が足す文字の上限
 +/// ([`clqext_cap_on`]) に着いたら、始めの状態に戻し、元の行の長い順 (同点は番号の順) でやり直す。番号の順では、どの行を拡張するかが入力の並びで
 +/// 決まり、nursesched の 5 問は並べ替えると拡張の後の LP が弱くなっていた。上限に着かない問題の道筋は変わらない。
