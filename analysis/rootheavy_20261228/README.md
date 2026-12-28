@@ -161,6 +161,7 @@ HiGHS の「設定」は反復 0 の行の時刻 (前処理を除く IPX の時�
 
 - 根の重い 5 問 + 長い列や双対化のある LP 5 問 (bobin・waihi・tutaki・physiciansched3-3・rail02) の根の LP: 選んだ系・反復・状態・目的値が同じ。
   違ったのは、ns1644855 の消えたやり直しの行と、savsched1・supportcase19・waihi の押し出しの本数だけ。後者は前からある壁時計の上限 (内点法の秒 × 2 + 1) で走りごとに動く分。
+- square47・supportcase22・triptim1 の根の LP (`samepath.jsonl` の終わりの 3 行、1T・3 本同時): 選んだ系・反復 (43・16・40)・クロスオーバーの行・目的値の全桁が同じ。a・b のどちらも働かない。
 - fuzz 一式 (1T 既定、4T `BGHALT_CAP=1`): 誤り 0。smallcoef の BAD 7 種はどちらも台本の「調べ済み」の種で、a・b を切っても 1T の一覧は同じ。
 
 a が当てはまる LP の数 (`collen.py`・`collen_sum.py`、前処理の前の形から見た目安):
