@@ -94,3 +94,16 @@ native-milp のコードは読まない (数字は HEAD5 の台の走りを受�
 - 組んだ形の 1T では、再スタートは 6.6 秒の 1 回だけ。その後の木は開いたノードの数がほぼノードの数と同じ (17221 ノードで開いているもの 17001)。下界優先に近い探し方で、下界が 13144 (18.6 秒) → 14769 (60 秒) と伸び続ける。
 - 4T は守りなしだけで 14089 まで伸び、DFSBB=0 を足しても 14112 (q1 は 14804)。
 - 組んだ形の 4T の最大メモリは 229 MB (既定 4T は約 230 MB)。
+
+## 5. mod011 の (a): HiGHS の Dual-fixing probing (規則 20) の中身
+
+出典: HiGHS v1.16.1 (MIT)、`highs/mip/HighsImplications.cpp` の `HighsImplications::computeImplications`、`highs/mip/HighsDomain.cpp` の
+`HighsDomain::DualFixProbingPropagation::propagate`・`propagateZeroCosts`、`highs/mip/HighsDomain.h` の `struct DualFixProbingPropagation`、
+規則の番号は `highs/lp_data/HConst.h` の `kPresolveRuleDualFixProbing` (20 番目)。読んだだけで、写してはいない。
+
+- probing で 2 値の列を 0・1 に置いて伝播するとき、その部分問題の中でも双対の固定をかける。
+  - 伝播で冗長になった行 (片側が満たされたままになる行) を数え、その行が列に掛けていたロックを外す。費用が 0 以上で下側のロックが全部外れた列は下限に、費用が 0 以下で上側のロックが全部外れた列は上限に固定できる。
+  - 費用が 0 でない列は、その場で固定する。費用が 0 の列は向きを覚えておき、ほかの probing と向きが食い違わないときだけ固定する (`zeroCostDirections_`)。
+  - こうして得た固定から先の含意は「安全でない」(どの実行可能解でも成り立つわけではなく、最適な解の 1 つで成り立つ) として印をつける (`unsafeStackStart`)。2 値の列への含意は仮の clique (`recordTentativeCliques`) として控える。
+- 0 と 1 の両方の probing で x_k の値が x_i と同じ (または逆) に決まれば、x_k = x_i (または 1 − x_i) として片方を消す。mod011 の x(i+48) = x(i) はこれでできる。
+- 当方の probing (前処理の LCG の probing・PRELCG) は伝播だけで、部分問題の中の双対の固定 (ロックの数え) はしない。当方の双対の固定・支配列は全体の問題に一度かけるだけ。足りないのは「probing の部分問題の中の双対の固定」とみる。
