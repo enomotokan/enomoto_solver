@@ -155,7 +155,8 @@ pub struct MipParams {
     pub lost_nnz: usize,
     /// 試作 `ENOMOTO_MIP_OBJUB` の `k`: 解の値を境界に入れた問題を解いている ([`super::objub::in_use`]。木を分け合うスレッドへも渡る)
     pub(crate) objub_in: bool,
-    /// 試作 `ENOMOTO_MIP_NESTHS` の `k` ([`nesths`]): 外側に暫定解があるときに作ったサブ MIP (と中の入れ子) か。`n`・`c`・`p` を効かせない
+    /// 試作 `ENOMOTO_MIP_NESTHS` ([`nesths`]) の `n`・`c`・`p` を効かせないか。発見法のサブ MIP (`solve_submip_problem`) だけが偽にし、中の入れ子が引き継ぐ
+    /// (`k` なら外側に暫定解があるときも真)。DWBOUND の値付けなど、ほかの所が作るサブ MIP は真のまま (noswot・neos-911970 で `p` が値付けの道筋を変えた)
     pub(crate) nest_off: bool,
 }
 
@@ -195,7 +196,7 @@ impl MipParams {
             lost_cols: 0,
             lost_nnz: 0,
             objub_in: false,
-            nest_off: false,
+            nest_off: true,
         }
     }
 
@@ -547,7 +548,7 @@ fn light_root_heur(name: &str) -> bool {
 
 impl Default for MipParams {
     fn default() -> Self {
-        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0, sub_outer: false, wall_end: None, lost_cols: 0, lost_nnz: 0, objub_in: false, nest_off: false }
+        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0, sub_outer: false, wall_end: None, lost_cols: 0, lost_nnz: 0, objub_in: false, nest_off: true }
     }
 }
 
@@ -1772,6 +1773,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) alns_srwin: ((f64, f64), (f64, f64)),
     /// `ENOMOTO_MIP_ALNS` の `i` ([`super::alns_cp::budget_integrate`]): (前に積んだ時の手間の合計, 積んだ予算の手間)
     pub(super) alns_bank: Option<(f64, f64)>,
+    /// 試作 `ENOMOTO_MIP_ALNSWIN` の `n` ([`super::alns_cp::win`]): 前に木の大近傍探索を呼んだ時の、木の手間 (大近傍探索を除く)。0 = まだ呼んでいない
+    pub(super) alns_try: f64,
     /// 試作 `ENOMOTO_MIP_LNSNEED` ([`lnsneed_on`]): 木の大近傍探索の 1 回に要る手間 (0 = まだ下限で足りないと分かっていない)
     pub(super) lns_need: f64,
     /// 最後のサブ MIP が、根の LP を終えないまま上限で止まったか
@@ -10721,6 +10724,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         alns_lgain: 0.0,
         alns_srwin: ((0.0, 0.0), (0.0, 0.0)),
         alns_bank: None,
+        alns_try: 0.0,
         lns_need: 0.0,
         submip_root_undone: false,
         lns_floor: false,
@@ -11715,6 +11719,21 @@ pub(crate) fn rr2_arm(time_limit: f64) {
 
 /// [`rr2_det`] (1 スレッドの手間の時計) なら、外側の時間の上限から外側の始めからの手間の秒を引いた残り (0 以上)。そうでなければ `None`。
 /// 時間の割合で決まる量の基準を、壁時計の残りの代わりにこれで決める ([`super::compsplit`] の逐次の成分の `tl_base`)
+/// 外側の求解の始めの手間 (`RR2_TK0`。試作 `ENOMOTO_MIP_RENSWHY` の `x` が、財布を求解ごとに分けるのに使う)
+pub(super) fn rr2_tk0() -> f64 {
+    RR2_TK0.with(|c| c.get().0)
+}
+
+/// 試作 `ENOMOTO_MIP_RENSWHY=<文字>` (既定では使わない、analysis/renswhy_20261228):
+/// - `x`: 1 スレッドの外側の根の被約費用・RENS のサブ MIP の手間の上限を、外側の根のここまでの手間 (財布。この求解で解を出さずに
+///   終わった延ばしたサブ MIP の手間を引く) まで延ばしてよいことにする。延ばすのは、サブ MIP が最初の上限に着いた時点で、サブ MIP の
+///   下界が打ち切り値に届いておらず、かつ根の LP がまだ解けていないか木に入っているときだけ (根のカット・発見法の途中なら延ばさない)。
+///   HiGHS は同じサブ MIP を時間で切らずノード数 (200 + 外側のノード / 20) と実行不能で止め、neos-941313 (41 秒)・map14860-20 (10 秒) で
+///   最適解を出す。当方は 6 秒の上限・根のヒューリスティクス 1 本の枠で 0〜22 ノードで止まっていた
+pub(crate) fn renswhy(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_RENSWHY").is_some_and(|v| v.contains(c))
+}
+
 pub(super) fn det1t_left() -> Option<f64> {
     if rr2_det() {
         let lim = RR2_TK0.with(|c| c.get().1);
@@ -13425,6 +13444,35 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.lcgt.as_ref().is_some_and(|h| h.sh.closed.load(std::sync::atomic::Ordering::Acquire))
     }
 
+    /// 試作 `ENOMOTO_MIP_RENSWHY` の `x` ([`renswhy`]): 仕込まれた外側の根のサブ MIP (深さ 1) が手間の上限に着いたとき、1 回だけ、
+    /// 下界が打ち切り値に届いておらず、根の LP がまだ解けていないか木に入っているなら、手間の期限を財布まで上げて真を返す
+    fn rw_extend(&self) -> bool {
+        if !self.params.submip || super::heuristics::SUBMIP_DEPTH.with(|d| d.get()) != 1 {
+            return false;
+        }
+        let (t0, end, armed, bd, bs) = super::heuristics::RW_EXT.with(|c| c.get());
+        if !armed || end <= crate::ticks::total() {
+            return false;
+        }
+        let lb = self.global_lower_bound();
+        let lim = self.prune_limit();
+        let open = !(lb >= lim - 1e-9 * lim.abs().max(1.0));
+        let moving = !self.root_lp_done || self.nodes > 0;
+        super::heuristics::RW_EXT.with(|c| c.set((t0, end, false, bd, bs)));
+        if !(open && moving) {
+            if self.params.verbose {
+                eprintln!("MIP: RENSWHY x: not extended at the first limit (nodes {}, root LP solved {}, lb {lb:.6e}, limit {lim:.6e})", self.nodes, self.root_lp_done);
+            }
+            return false;
+        }
+        // 期限を直接上げると、中の手続きが積んだ期限を戻すときに元に戻されるので、仕込んだときの期限の値で見分けて延ばす
+        crate::ticks::extend_at(bd, bs, end);
+        if self.params.verbose {
+            eprintln!("MIP: RENSWHY x: extended at the first limit to {:.3} tick-s from the start (nodes {}, root LP solved {}, lb {lb:.6e}, limit {lim:.6e})", (end - t0) * 1e-9, self.nodes, self.root_lp_done);
+        }
+        true
+    }
+
     pub(super) fn time_up(&self) -> bool {
         // `ENOMOTO_MIP_LCGTCLK` ([`super::lcgthread::tclk`]): 木のスレッドが自分の手間を、この求解の専用スレッドの受け渡し箱に書く
         // (サブ MIP・写しの外、複数スレッドのとき。主は自分の持つ箱、従は待ち行列に主が置いた箱)
@@ -13437,7 +13485,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.deadline.is_some_and(|d| Instant::now() >= d)
             || (self.work_counted() && WORK_BASE.load(std::sync::atomic::Ordering::Relaxed) + self.lp.total_iterations() + self.heur_iters >= work_limit().unwrap_or(u64::MAX))
             || (self.iter_cap > 0 && self.lp.total_iterations() >= self.iter_cap)
-            || crate::ticks::over()
+            || (crate::ticks::over() && !self.rw_extend())
             || self.heur_stop.is_some_and(|d| Instant::now() >= d)
             // `ENOMOTO_MIP_ZEROSIDE` の子: 本体の止めの合図で木も止める (LP だけが止まると、子が期限まで空回りして本体を待たせていた)
             || super::zeroside::stopped()
@@ -21924,7 +21972,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let tot = (tunable!("ENOMOTO_T_MIP_ROOTCAP_TOT_TL", 0.05, f64) * tl).max(tunable!("ENOMOTO_T_MIP_ROOTCAP_TOT", if rootcap('k') { 2.0 } else { 20.0 }, f64) * t_lp).min(f_rem * rem);
                     let (each, tot) = (each / rc_w, tot / rc_w);
                     let each = each.min(tot);
-                    self.rootcap_late = (tunable!("ENOMOTO_T_MIP_ROOTCAP_LATE", 1.0, f64) * t_lp / rc_w).clamp(tunable!("ENOMOTO_T_MIP_ROOTCAP_EACH_MIN", 1.0, f64), each.max(1.0));
+                    // 上限 (each) が下限 (`ROOTCAP_EACH_MIN`) より小さいときは大きい方にそろえる (clamp の min > max で落ちないように。既定の値では起きない、
+                    // analysis/renswhy_20261228 の 6 節)
+                    let late_lo = tunable!("ENOMOTO_T_MIP_ROOTCAP_EACH_MIN", 1.0, f64);
+                    self.rootcap_late = (tunable!("ENOMOTO_T_MIP_ROOTCAP_LATE", 1.0, f64) * t_lp / rc_w).clamp(late_lo, each.max(1.0).max(late_lo));
                     self.rootcap_each = each;
                     self.rootcap_until = Some(Instant::now() + std::time::Duration::from_secs_f64((if det { 10.0 * tot } else { tot }).min(1e6)));
                     self.rootcap_tk = det.then(|| crate::ticks::total() + tot.min(1e6) * 1e9);
@@ -26570,6 +26621,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     } else {
                         lns_avail_tk
                     };
+                    // 試作 `ENOMOTO_MIP_ALNSWIN` の `n`: 貯えがなくても、木の手間が前に呼んだ時の 2 倍になったら 1 回の下限だけ試す
+                    let try_n = alns_int && super::alns_cp::win('n');
+                    let try_tree = if try_n { (crate::ticks::total() - self.tprof.tree_start_tk.max(self.ticks0) - self.lns_ticks).max(0.0) } else { 0.0 };
+                    let try_piece = tunable!("ENOMOTO_T_MIP_LNS_CALL_MIN", 0.3, f64) * 1e9;
+                    let try_due = try_n && lns_avail_tk <= 0.0 && try_tree >= if self.alns_try > 0.0 { 2.0 * self.alns_try } else { try_piece / tunable!("ENOMOTO_T_MIP_HEUR_ROLE_FRAC", 0.25, f64) };
+                    let lns_avail_tk = if try_due { 0.5 * try_piece } else { lns_avail_tk };
                     let td_n = !tk_n && lns_time && super::timedep('n') && !self.params.submip;
                     let lns_avail_it = frac * (self.node_iters + self.sb_iters) as f64 - self.lns_iters as f64;
                     let lns_avail = frac * self.start.elapsed().as_secs_f64() - self.lns_secs + self.heur_adapt_extra.1;
@@ -26746,6 +26803,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             crate::ticks::pop_budget(prev);
                         }
                         self.lns_ticks += crate::ticks::total() - tk_lns0;
+                        if try_n {
+                            self.alns_try = try_tree;
+                            if let Some(b) = self.alns_bank.as_mut().filter(|_| try_due) {
+                                b.1 += crate::ticks::total() - tk_lns0;
+                            }
+                        }
                         self.lns_iters += self.heur_iters - hi0;
                         self.lns_secs += t_lns.elapsed().as_secs_f64();
                         if let Some((ev, z0)) = mu0 {
@@ -45615,6 +45678,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let lo = tunable!("ENOMOTO_T_MIP_LNS_TIME_MIN", crate::noconst_pre::or(crate::noconst_pre::Np::LnsMin, 0.0, 0.02), f64);
         let hi = tunable!("ENOMOTO_T_MIP_HEUR_ROLE_FRAC", 0.25, f64).max(lo);
         let Some((r_lns, r_tree)) = self.alns_rates(depth) else { return lo };
+        // 試作 `ENOMOTO_MIP_ALNSWIN` の `n`: 下限なし。成果がどちらもなければ 0 (試しは木の手間が倍になるごと)
+        if super::alns_cp::win('n') {
+            return if r_lns > 0.0 { hi * r_lns / (r_lns + r_tree) } else { 0.0 };
+        }
         // 試作 `ENOMOTO_MIP_ALNSSR`: 率が測れない間も成功の割合 (呼ぶ前は (0 + 1)/(0 + 2) = 0.5 で今と同じ)
         let none = if super::alns_cp::sr_on() { self.alns_sr_frac() } else { 0.5 };
         let share = if r_lns + r_tree > 0.0 { r_lns / (r_lns + r_tree) } else { none };
@@ -45637,7 +45704,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let phi = ((z - self.global_lower_bound()) / scale).max(0.0) * w;
         let tk = crate::ticks::total();
         let (p0, t0, l0) = *self.alns_bud0.get_or_insert((phi, tk, self.lns_ticks));
-        if z != self.alns_win.0 {
+        // 試作 `ENOMOTO_MIP_ALNSWIN` の `w`: ALNS-CP が改善した時だけ窓を切り替える
+        let turn = if super::alns_cp::win('w') { std::mem::replace(&mut self.alns_sr.2, self.alns_sr.1) != self.alns_sr.1 } else { z != self.alns_win.0 };
+        if turn {
             self.alns_win = (z, self.alns_win.2, (self.lns_ticks, self.alns_lns_gain));
         }
         let piece = tunable!("ENOMOTO_T_MIP_LNS_CALL_MIN", 0.3, f64) * 1e9;
@@ -45694,6 +45763,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return Some((r_lns, r_tree));
         }
         let (wl, wg) = self.alns_win.1;
+        // 試作 `ENOMOTO_MIP_ALNSWIN` の `n`: 仮の 1 回を足さない (分母は 0 割りを避けるだけで、呼ぶ前は成果も 0)
+        if super::alns_cp::win('n') {
+            return Some(((self.alns_lns_gain - wg) / (self.lns_ticks - wl).max(1.0), r_tree));
+        }
         let r_lns = (self.alns_lns_gain - wg + r_tree * piece) / ((self.lns_ticks - wl).max(0.0) + piece);
         Some((r_lns, r_tree))
     }
