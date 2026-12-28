@@ -550,7 +550,25 @@ pub(super) fn push_finish_on() -> bool {
     env_str!("ENOMOTO_XO_PUSH_FINISH").is_some_and(|v| v != "0")
 }
 
+/// 試作 `ENOMOTO_XO_PUSH_TRIAL` (既定は切、analysis/rootheavy_20261228 の c 節): 単独の LP の押し出しで、今の上限 (内点法の秒 × 2 + 1 秒) に着いたら
+/// 押し出しを捨てて二段解法に移る代わりに、残りの押し出しの見込み (残り × それまでの 1 本の手間) と同じだけの手間を二段解法に渡して 1 回だけ試す。
+/// 結論が出ればそれを採り、出なければ押し出しの続きに戻る (その後は上限なし)。二段解法の手間は残りの本数や行数から見込めない (1.6 秒〜900 秒超) ので、
+/// 見込みを当てずに、余分を高々「残りの見込み」1 回分に抑える。時計は壁時計ではなく手間 ([`crate::ticks`]) なので、止まる所は走りごとに変わらない。
+pub(super) fn push_trial_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_XO_PUSH_TRIAL").is_some_and(|v| v != "0" && v != "off"))
+}
+
+/// [`push_trial_on`] の試しの中身: 引数は残りの本数と、押し出しに使った手間・済んだ本数。結論が出たら真 (結果は呼び出し側が持つ)
+struct PushTrial<'a> {
+    /// 押し出しがこの手間を使ったら試す
+    start: f64,
+    run: &'a mut dyn FnMut(usize, f64, usize) -> bool,
+}
+
 thread_local! {
+    /// [`push_trial_on`] の試しに使う LP のオプション (単独の LP の内点法 + クロスオーバーの入口が置く。なければ試さない) と、入口での内点法の手間
+    pub(super) static PUSH_TRIAL_OPTS: std::cell::Cell<Option<(crate::types::LpOptions, f64)>> = const { std::cell::Cell::new(None) };
     /// 押し出しの時間切れ・基底の特異でクロスオーバーを諦めた印 ([`solve_ipm_crossover`] が元の問題で内点法をやり直さないため)。
     static XO_GAVE_UP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -2363,16 +2381,51 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         };
         // 小さな問題で打ち切らないよう 1 秒の下駄をはかせる (第 32 回: 下駄なしでは Netlib が 1.05 倍遅かった)。
         let secs = if in_race && mfac <= 0.0 { 1e6 } else { mfac * ipm_secs + if mfac > 0.0 { 1.0 } else { 0.0 } };
+        // 試作 `ENOMOTO_XO_PUSH_TRIAL` ([`push_trial_on`]): 壁時計の上限の代わりに、同じ形 (内点法の倍数 + 1 秒) を手間で数えた所で二段解法を試す
+        let trial_opts = if push_trial_on() && !in_race && !xo.vertex_only && mfac > 0.0 { PUSH_TRIAL_OPTS.with(|p| p.get()) } else { None };
+        let secs = if trial_opts.is_some() { 1e6 } else { secs };
+        let mut trial_res: Option<SimplexResult> = None;
+        let mut run_trial = |left: usize, used: f64, n_done: usize| -> bool {
+            let Some((opts, _)) = trial_opts else { return false };
+            let est = left as f64 * used / n_done.max(1) as f64;
+            crate::phase_timing::mark("xo_push_trial_start");
+            let tt = Instant::now();
+            let w0 = crate::ticks::lp_work();
+            // 押し出しの間だけの稠密切替の条件は、試しの二段解法には使わない
+            let (r, hit) = sparse_lu::without_dense_switch_override(|| crate::cancel::with_lp_work_cap(est, || super::solve_simplex_block(std, &opts)));
+            crate::phase_timing::mark("xo_push_trial_end");
+            let ok = r.status != Status::NotSolved;
+            if debug {
+                eprintln!(
+                    "CROSSOVER push trial: {left} superbasics left after {n_done} (work {used:.3e}); two-phase simplex with work {est:.3e}: {:?} (used {:.3e}, cap reached {hit}, {:.2}s)",
+                    r.status,
+                    crate::ticks::lp_work() - w0,
+                    tt.elapsed().as_secs_f64()
+                );
+            }
+            if ok {
+                trial_res = Some(r);
+            }
+            ok
+        };
+        if let (Some((_, ipm0)), true) = (trial_opts, debug) {
+            eprintln!("CROSSOVER push trial: interior-point work {:.3e} for {ipm_secs:.2}s", crate::ticks::ipm_diag_weighted(ipm0));
+        }
+        let mut trial = trial_opts.map(|(_, ipm0)| PushTrial { start: mfac * crate::ticks::ipm_diag_weighted(ipm0) + 1e9, run: &mut run_trial });
         let t_push = Instant::now();
         let deadline = t_push + std::time::Duration::from_secs_f64(secs.clamp(0.0, 1e6));
         // 押し出しの間の再分解は、LU が密になった基底で稠密切替を早めに使う (行数 2000 以上・直前の LU が 1 行 16 要素以上・
         // 密度 0.1。qap15 で押し出しが 1,000 秒超 → 6 秒。二段解法全体に広げると maros-r7 が 25% 遅くなったのでここだけ。
         // `ENOMOTO_T_XO_MEGIDDO_DENSE=0` で使わない)。
         let ms = if tunable!("ENOMOTO_T_XO_MEGIDDO_DENSE", 1u8, u8) != 0 {
-            sparse_lu::with_dense_switch_override((2000, 16, 0.1), || megiddo_push(std, &x, &leftover, &mut basis, &mut basis_pos, &mut nb_status, lu, deadline))
+            sparse_lu::with_dense_switch_override((2000, 16, 0.1), || megiddo_push(std, &x, &leftover, &mut basis, &mut basis_pos, &mut nb_status, lu, deadline, trial.as_mut()))
         } else {
-            megiddo_push(std, &x, &leftover, &mut basis, &mut basis_pos, &mut nb_status, lu, deadline)
+            megiddo_push(std, &x, &leftover, &mut basis, &mut basis_pos, &mut nb_status, lu, deadline, trial.as_mut())
         };
+        if let Some(r) = trial_res {
+            crate::phase_timing::mark("xo_push_trial_simplex_won");
+            return Some(r);
+        }
         // 押し出しの途中で基底が特異になったら、時間切れと同じく諦めた印を立てる (`ENOMOTO_T_XO_SINGULAR_GIVEUP`、既定 1):
         // 双対化した経路の失敗の後に元の問題で内点法をやり直しても、押し出しは同じ超基底の数を相手に時間切れで諦める
         // (ex10: 双対化の点で特異 → 元の問題の内点法 19 秒 + 押し出し 20 秒で諦める。その間、同時実行の二段解法と
@@ -3581,6 +3634,7 @@ fn megiddo_push(
     nb_status: &mut [Option<NbStatus>],
     mut lu: sparse_lu::FtLu,
     deadline: Instant,
+    mut trial: Option<&mut PushTrial>,
 ) -> Option<MegiddoResult> {
     let m = std.n_rows;
     let n = std.n_total;
@@ -3727,9 +3781,26 @@ fn megiddo_push(
             None => (f64::INFINITY, None, false),
         }
     };
+    // [`push_trial_on`]: 押し出しの手間は LU の数え (スレッドの手間に入っている) + 比率テストと `x_B` の更新で見た行 (下で足す)
+    let count_work = trial.is_some();
+    let work0 = crate::ticks::lp_work();
     for (si, &j) in sup.iter().enumerate() {
         if si % 64 == 0 && crate::cancel::is_cancelled() {
             break;
+        }
+        if si % 16 == 0 && si > 0 && trial.is_some() {
+            let used = crate::ticks::lp_work() - work0;
+            if used > trial.as_ref().map_or(f64::INFINITY, |t| t.start) {
+                // 1 回だけ
+                if let Some(t) = trial.take() {
+                    if (t.run)(sup.len() - si, used, si) {
+                        return Some(MegiddoResult { lu, pivots, to_bound, unresolved, timed_out });
+                    }
+                }
+                if crate::cancel::is_cancelled() {
+                    break;
+                }
+            }
         }
         if si % 16 == 0 && Instant::now() > deadline {
             // 時間切れ: 残りは呼び出し側が置いた境界のまま (仕上げが直す)。
@@ -3831,6 +3902,9 @@ fn megiddo_push(
             is_sup[j] = false;
             continue;
         }
+        if count_work {
+            crate::ticks::add(crate::ticks::LP, nz.len() as u64);
+        }
         // x_B ← x_B - t σ d
         let ts = t * sigma;
         if ts != 0.0 {
@@ -3919,6 +3993,9 @@ fn megiddo_push(
         eprintln!("CROSSOVER megiddo: singular basis repaired ({repaired} columns replaced by slacks)");
     }
     if env_str!("ENOMOTO_DEBUG_CROSSOVER").is_some() {
+        if count_work {
+            eprintln!("CROSSOVER megiddo work: {:.3e} (with the trial, if any)", crate::ticks::lp_work() - work0);
+        }
         eprintln!("CROSSOVER megiddo prof: total={:.2}s ftran={:.2} rows={:.2} btran={:.2} update={:.2} refactor={:.2} ({nrefac}x, {nverify} by verify, {nxb} by x_B residual) avg_nz={:.0}", t_push.elapsed().as_secs_f64(), prof[0], prof[4], prof[1], prof[2], prof[3], nz_sum as f64 / (pivots + to_bound).max(1) as f64);
     }
     let lu = match factorize_basis(std, basis_pos, Some(&lu)) {

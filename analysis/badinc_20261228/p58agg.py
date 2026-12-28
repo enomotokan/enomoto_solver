@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """P58 の集計: 並びごとと全部の (秒+10) の幾何平均の比 (解けない走は 60 秒)、問題の塊での 95% 区間 (ブートストラップ)、解けた数、大きく動いた問題。
-python3 p58agg.py 腕,…"""
+python3 p58agg.py 腕,… [札の頭 (既定 p58、bc の回は p58b)]"""
 import glob, json, math, random, sys
 from collections import defaultdict
 from pathlib import Path
-D = Path(__file__).parent; T = defaultdict(dict); Z = defaultdict(set)
-for f in D.glob("res_p58_*.jsonl"):
+PRE = sys.argv[2] if len(sys.argv) > 2 else "p58"; D = Path(__file__).parent; T = defaultdict(dict); Z = defaultdict(set)
+for f in D.glob(f"res_{PRE}_*.jsonl"):
     for l in open(f):
-        d = json.loads(l); a, q = d["tag"][3:].rsplit("_", 1); r = d["result"]; p = d["problem"].removesuffix("_" + q)
+        d = json.loads(l); a, q = d["tag"][len(PRE):].rsplit("_", 1); r = d["result"]; p = d["problem"].removesuffix("_" + q)
         ok = r.get("status") == "optimal"; T[p, q][a] = min(r["time"], 60.0) if ok else 60.0
         if ok: Z[p].add((round(r["objective"], 6 - int(math.log10(abs(r["objective"]) + 1))), a, q))
         if r.get("status") not in ("optimal", "time_limit"): print("異常", d["tag"], d["problem"], r)
