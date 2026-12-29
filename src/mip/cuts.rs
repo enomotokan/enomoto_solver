@@ -582,6 +582,13 @@ pub(crate) fn small_term_relax(bit: usize) -> bool {
     tunable!("ENOMOTO_T_SMALL_TERM_RELAX", 63usize, usize) & bit != 0
 }
 
+/// 集約した行の小さい項を落としてよいかを、1e-6 以下の係数と行の余裕も含めた「残す係数」の最小と比べるか (既定 1、0 で以前の動き: 1e-6 より大きい構造列の
+/// 係数とだけ比べる)。big-M の行 (1e7) を 1e-7 倍した集約で、7.28e-12 x を落とした後に整数列の係数が打ち消し合い、残った 1e-7 を 1 に広げて
+/// カットが最適解を 7.3e-5 切っていた (fuzz_switch の種 79987。analysis/widecoef_20261224 の 73 節)
+pub(crate) fn small_term_all() -> bool {
+    tunable!("ENOMOTO_T_SMALL_TERM_ALL", 1usize, usize) != 0
+}
+
 /// 列の打ち消しの残りを丸めの誤差とみなす幅 (打ち消す前の大きさに対する相対)
 pub(crate) const NOISE_REL: f64 = 64.0 * f64::EPSILON;
 
@@ -657,7 +664,10 @@ impl<'a> RowScan<'a> {
     /// 落としてもカットに効かないか
     fn negligible(&mut self, a: f64, l: f64, u: f64) -> bool {
         let row = self.row;
-        let amin = *self.amin.get_or_insert_with(|| row.iter().filter(|t| t.1.abs() > 1e-6).fold(f64::INFINITY, |m, t| m.min(t.1.abs())));
+        let amin = *self.amin.get_or_insert_with(|| {
+            let lim = if small_term_all() { 1e-12 } else { 1e-6 };
+            row.iter().filter(|t| t.1.abs() > lim).fold(f64::INFINITY, |m, t| m.min(t.1.abs()))
+        });
         amin < f64::INFINITY && a.abs() * l.abs().max(u.abs()) <= 1e-9 * amin
     }
 
