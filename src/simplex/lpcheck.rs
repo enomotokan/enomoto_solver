@@ -557,6 +557,19 @@ mod tests {
         }
     }
 
+    /// 相対ギャップを指定すると、成分ごとの差の合計が許容に収まるまで解き直す。LP の許容の差 (7e-7) は許容を狭めても縮まず、終わらなかった
+    /// (`mip::compsplit`。直す前は時間の上限がなければ永久に回る)
+    #[test]
+    fn component_gap_rounds_stop_when_the_gap_does_not_shrink() {
+        for threads in [1, 4] {
+            let (vars, obj, cons) = load("bigm_mip_76554");
+            let set = MipSettings { rel_gap: Some(1e-9), time_limit: Some(60.0), threads: Some(threads), ..Default::default() };
+            let r = crate::mip::solve_mip(&vars, &obj, &cons, crate::types::RootSolver::Simplex, LpOptions::default(), set);
+            assert_eq!(r.status, Status::Optimal);
+            assert!((value(&obj, &r.x.unwrap()) + 3.10895374).abs() <= 1e-6);
+        }
+    }
+
     /// 64476・85703 は、1e7 どうしを引いたカットの右辺の丸め (1.9e-9) を見込まず (`ENOMOTO_T_CUT_NOISE_FIN`)、92489 は、双対が 1e9 を越える LP の下界で
     /// 本物の被約費用を 0 とみなし (`slope_intercept_dual::lb_tiny`)、最適解を失っていた (analysis/widecoef_20261224 の 74 節)
     #[test]

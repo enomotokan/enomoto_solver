@@ -776,6 +776,7 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
             let Some(c) = order.iter().copied().filter(|&c| !done[c] && gap(c) > 0.0).max_by(|&a, &b| gap(a).total_cmp(&gap(b))) else { break };
             let allow = ((tol - (total - gap(c))) / mult(c)).max(1e-9);
             done[c] = allow <= 1e-9;
+            let before = gap(c);
             user_log!("Component {c}: the gaps of the components add up to {total:e} (allowed {tol:e}); solving again with the absolute gap {allow:e}");
             let old = res[c].take().expect("checked above");
             let old = MipResult { status: MipStatus::TimeLimit, ..old };
@@ -789,6 +790,10 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
             } else {
                 old
             });
+            // 解き直しても差が半分にもならない成分は、LP の許容の差が残っている (許容を狭めても縮まない)。繰り返すと終わらない
+            // (fuzz_switch の種 76554・91822・96752: 差 7e-7 のまま回り続けた。analysis/widecoef_20261224 の 75 節)
+            let after = res[c].as_ref().map_or(0.0, |r| mult(c) * (r.objective.unwrap_or(0.0) - r.best_bound).max(0.0));
+            done[c] |= after > 0.5 * before;
         }
     }
     // 写しに代表の解を写す。写した解が写した先で実行可能でなければ、その成分を残りの時間で解く
