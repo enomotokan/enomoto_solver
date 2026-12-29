@@ -27,6 +27,22 @@ struct Change {
     new: f64,
     /// 理由: 伝播した行 (`>= 0`)、または決定 (分枝・ヒューリスティクス・被約費用固定など、`-1`)。
     reason: i32,
+    /// 1 本の行の締めだけで無限から有限になった側の変更か ([`Domain::weak`])
+    weak: bool,
+}
+
+/// 試作 `ENOMOTO_MIP_LEROWINF` の `u`: 境界の変更 (決定を除く) の数と、衝突の説明に選ばれた回数を [弱い変更, ほか] で数える ([`Domain::weak_pays`])
+#[derive(Default)]
+struct WeakUse {
+    made: [u64; 2],
+    used: [std::sync::atomic::AtomicU64; 2],
+}
+
+impl Clone for WeakUse {
+    fn clone(&self) -> Self {
+        let u = |i: usize| self.used[i].load(std::sync::atomic::Ordering::Relaxed).into();
+        WeakUse { made: self.made, used: [u(0), u(1)] }
+    }
 }
 
 /// 双対証明の通し番号を入れた理由の値の始まり ([`Domain::set_proof_tag`])。
@@ -43,6 +59,13 @@ pub const IMPL_REASON: i32 = -999;
 pub const BIMPL_REASON: i32 = -998;
 /// カットのプールの伝播の、写しの表の番号を入れた理由の値の始まり ([`Domain::set_cut_tag`])。
 const CUT_REASON_BASE: i32 = -1_000_000_001;
+/// 試作 `ENOMOTO_MIP_CYCRULE` ([`super::cycrule`]): 輪の行 (定義域が持つ表の番号) を理由とする値の始まり。カットの写しの範囲 (10 億個) の下
+const CYC_REASON_BASE: i32 = -2_000_000_100;
+
+/// 理由の値が輪の行の番号を持てば、その番号
+fn cyc_reason_id(r: i32) -> Option<usize> {
+    (r <= CYC_REASON_BASE).then(|| (CYC_REASON_BASE - r) as usize)
+}
 
 /// 診断用: 衝突解析で、カットの写しの番号を持つ理由 (`ENOMOTO_MIP_CONFLICT_PROOF_EXPLAIN` (既定) のカットプールの伝播、試作 `ENOMOTO_MIP_ORBITOPE_STATIC=r` の
 /// オービトープの固定) を行から説明した回数 (全スレッドの合計)。
@@ -137,7 +160,7 @@ pub fn rc_reason_id(r: i32) -> Option<u64> {
 
 /// 理由の値がカットの写しの表の番号を持てば、その番号。
 pub fn cut_reason_id(r: i32) -> Option<usize> {
-    (r <= CUT_REASON_BASE).then(|| (CUT_REASON_BASE - r) as usize)
+    (r <= CUT_REASON_BASE && r > CYC_REASON_BASE).then(|| (CUT_REASON_BASE - r) as usize)
 }
 
 /// `ENOMOTO_MIP_CONFLICT_PROOF_EXPLAIN` (既定): 衝突解析で、理由の値 (双対証明の通し番号・カットの写しの番号を入れたもの) から
@@ -151,6 +174,8 @@ pub enum ConflictSrc {
     Row(usize, bool),
     /// 列 `j` の下限が上限を超えた。
     Col(usize),
+    /// 試作 `ENOMOTO_MIP_CYCRULE`: 差分制約の正の輪。番号の輪の行 ([`Domain::cyc_row`]) の最小活動量が右辺を越えた
+    Cyc(usize),
 }
 
 /// [`Domain::analyze_multi`] の始点: 伝播の矛盾、または破れている証明 `sum coefs x <= rhs`。
@@ -196,6 +221,15 @@ pub struct Domain {
     pub mk_lo: Vec<bool>,
     pub mk_up: Vec<bool>,
     mk_old: Vec<bool>,
+    /// 試作 `ENOMOTO_MIP_LEROWINF=w`: 1 本の行の締め ([`Self::tighten_le_row`]) だけで無限から有限になった側 (添字は `2 列 + 上限か`、使うまで空)。
+    /// 行の伝播が連続列の境界を採るかの判定 ([`Self::propose_upper`]・[`Self::propose_lower`]) では、この側を無限のままとみなす。大きいだけの境界で幅が
+    /// 有限になると、採る下限が「境界の 0.1%」から「幅の 30%」に変わり、効いていた境界を捨てる (analysis/rework_20261228 の 8.7 節)
+    weak: Vec<bool>,
+    /// 印の変わった記録 (記録の位置, 添字, 前の印)。後戻りで戻す
+    weak_log: Vec<(usize, usize, bool)>,
+    /// 今の締めが 1 本の行によるものか
+    weak_cur: bool,
+    weak_use: WeakUse,
     /// 印の計算で行を読んだ項の数 (手間の診断)
     pub mk_work: u64,
     /// 印の付いている境界の数 (0 の間は、LCG の節の締めでなければ行を読まずに印なしとする)
@@ -305,6 +339,8 @@ pub struct Domain {
     bimpl_queue: Vec<usize>,
     /// [`Self::bimpl`] で締めた回数 [x_j の固定から y, y の範囲から x_j (対偶)]
     pub bimpl_stats: [u64; 2],
+    /// 試作 `ENOMOTO_MIP_CYCRULE` ([`super::cycrule`]): 差分制約の輪の伝播の状態 (使わないか、輪がなければ `None`)
+    cyc: Option<Box<super::cycrule::State>>,
 }
 
 /// 0-1 列の値から列の境界への含意の表 ([`Domain::add_bound_implications`])。
@@ -415,7 +451,204 @@ pub enum LeRowTighten {
     Done(usize),
 }
 
+/// 伝播 1 回の手間の上限。`ENOMOTO_T_DOMAIN_PROP_WORK_MULT` (試作、CLQPRB) はその倍率 (既定 20)
+pub(crate) fn prop_limit(p: &MipProblem) -> usize {
+    tunable!("ENOMOTO_T_DOMAIN_PROP_WORK_MULT", 20usize, usize) * (p.m + p.n) + 100_000
+}
+
 impl Domain {
+    #[cfg(test)]
+    pub(crate) fn cyc_attach(&mut self, p: &MipProblem) -> bool {
+        self.cyc = super::cycrule::data(p).map(|d| Box::new(super::cycrule::State::new(p, d)));
+        // 取りこぼしも見るので、手間で休ませない
+        if let Some(c) = &mut self.cyc {
+            c.grant = u64::MAX / 2;
+        }
+        self.cyc.is_some()
+    }
+
+    /// 番号 `i` の輪の行 `Σ a x ≤ b` (試作 `ENOMOTO_MIP_CYCRULE`。後戻りで消えた番号は `None`)
+    pub(crate) fn cyc_row(&self, i: usize) -> Option<&(Vec<(usize, f64)>, f64)> {
+        self.cyc.as_ref()?.rows.get(i).map(|r| &*r.1)
+    }
+
+    /// 理由の値が輪の行なら、その行
+    pub(crate) fn cyc_reason_row(&self, r: i32) -> Option<&(Vec<(usize, f64)>, f64)> {
+        self.cyc_row(cyc_reason_id(r)?)
+    }
+
+    /// 試作 `ENOMOTO_MIP_CYCRULE`: 境界が変わった辺を調べ、輪の行で矛盾・固定を出す。止めたら偽 (矛盾は `infeasible`)
+    fn cyc_run(&mut self, p: &MipProblem, stop: &mut Option<&mut dyn FnMut() -> bool>, work: &mut usize) -> bool {
+        use super::cycrule::{add, Step};
+        let Some(mut st) = self.cyc.take() else { return true };
+        st.earn((*work - st.mark) as u64);
+        st.settle();
+        let (w0, s0, saved) = (st.work, st.split, self.cur_reason);
+        let mut going = true;
+        while !st.idle() {
+            if stop.as_mut().is_some_and(|f| f()) {
+                going = false;
+                break;
+            }
+            let (c, conf) = match st.next(&self.lo, &self.up, self.stack.len()) {
+                Step::Done => break,
+                Step::Pause => {
+                    // 途中で成果が出ていれば上限が伸びている
+                    st.settle();
+                    if st.work > st.grant {
+                        break;
+                    }
+                    continue;
+                }
+                Step::Conflict(c) => (c, true),
+                Step::Fix(c) => (c, false),
+            };
+            let rw = st.work;
+            let Some((row, rhs)) = st.row(p, &c, &|i| self.row_err(i)) else { continue };
+            st.work += row.len() as u64;
+            st.split[3] += st.work - rw;
+            if st.sh.is_some() {
+                self.cyc_shadow(p, st.sh.as_mut().unwrap(), &row, rhs, conf);
+                continue;
+            }
+            let (pos, id) = (self.stack.len(), st.rows.len());
+            if id as i64 >= i64::from(CYC_REASON_BASE) - i64::from(i32::MIN) {
+                continue;
+            }
+            let row = std::sync::Arc::new((row, rhs));
+            st.rows.push((pos as u32, row.clone()));
+            self.cur_reason = CYC_REASON_BASE - id as i32;
+            let frac = self.cont_step();
+            let res = self.tighten_le_row(p, row.0.iter().copied(), rhs, frac, false, |_| {});
+            self.cur_reason = saved;
+            // `cyc` は手元にあるので、締めた列はここで待ちに積む
+            for k in pos..self.stack.len() {
+                st.note(self.stack[k].col);
+            }
+            match res {
+                LeRowTighten::Infeasible => {
+                    add(self.conf_src, 8, 1);
+                    st.found(1, 1);
+                    if self.conflict.is_none() {
+                        self.conflict = Some(ConflictSrc::Cyc(id));
+                    }
+                    self.infeasible = true;
+                }
+                LeRowTighten::Done(n) if n > 0 => {
+                    add(self.conf_src, 10, n as u64);
+                    st.found(1, n as u64);
+                }
+                _ => {
+                    st.rows.pop();
+                    add(self.conf_src, 18, u64::from(conf));
+                }
+            }
+            if self.infeasible {
+                break;
+            }
+        }
+        let w = st.work - w0;
+        let sp = [0, 1, 3].map(|k| st.split[k] - s0[k]);
+        for (k, v) in [(20, sp[0]), (21, sp[1]), (22, w - sp.iter().sum::<u64>().min(w)), (23, sp[2])] {
+            add(self.conf_src, k, v);
+        }
+        add(self.conf_src, 17, w);
+        // 診断では手間の時計を進めない (道筋を変えない)
+        if st.sh.is_none() {
+            *work += w as usize;
+        }
+        st.mark = *work;
+        self.cyc = Some(st);
+        going
+    }
+
+    /// 診断 `ENOMOTO_MIP_CYCRULE_DIAG`: 輪の行で出るはずの矛盾 (節の長さ)・締めを控える (境界は変えない)
+    fn cyc_shadow(&self, p: &MipProblem, sh: &mut super::cycrule::Shadow, row: &[(usize, f64)], rhs: f64, conf: bool) {
+        let low = |j: usize, c: f64| if c > 0.0 { c * self.lo[j] } else { c * self.up[j] };
+        let act: f64 = row.iter().map(|&(j, c)| low(j, c)).sum();
+        if !act.is_finite() {
+            return;
+        }
+        if act > rhs + 1e-6 * (1.0 + rhs.abs()) {
+            if sh.conf.is_none() {
+                // 大域の境界からの寄与の大きい順に、足りるまで取った文字の数
+                let glob = |j: usize, c: f64| if c > 0.0 { c * self.global_lo[j] } else { c * self.global_up[j] };
+                let mut base: f64 = row.iter().map(|&(j, c)| glob(j, c)).sum();
+                let mut g: Vec<f64> = row.iter().map(|&(j, c)| low(j, c) - glob(j, c)).filter(|&d| d > 0.0).collect();
+                g.sort_by(|a, b| b.total_cmp(a));
+                let n = g.iter().take_while(|&&d| { let need = base <= rhs + 1e-6 * (1.0 + rhs.abs()); if need { base += d; } need }).count();
+                sh.conf = Some((n, self.stack.len()));
+            }
+            return;
+        }
+        if conf {
+            super::cycrule::add(self.conf_src, 18, 1);
+        }
+        let gap = rhs - act;
+        for &(j, c) in row {
+            let (lo, up) = (self.lo[j], self.up[j]);
+            if c.abs() * (up - lo) <= gap + 1e-9 * (1.0 + gap.abs()) {
+                continue;
+            }
+            let v = if c > 0.0 { lo + gap / c } else { up + gap / c };
+            let v = if p.is_int[j] { if c > 0.0 { (v + FEASTOL).floor() } else { (v - FEASTOL).ceil() } } else { v };
+            let gain = if c > 0.0 { up - v } else { v - lo };
+            if gain > if p.is_int[j] { 0.5 } else { (self.cont_step() * (up - lo)).max(1e-6) } {
+                sh.fixes.push((j as u32, c > 0.0, v));
+            }
+        }
+    }
+
+    /// 診断: 伝播 1 回の終わりに、輪で出るはずだったものが出ているかを数える (`s0` は始めの記録の長さ、`cut` は手間の上限で切れたか)
+    fn cyc_shadow_end(&mut self, p: &MipProblem, s0: usize, work: u64, cut: bool) {
+        use super::cycrule::{add, LAST};
+        let src = self.conf_src;
+        let Some(mut st) = self.cyc.take() else { return };
+        let data = st.data.clone();
+        if let Some(sh) = st.sh.as_mut() {
+            add(src, 0, 1);
+            let mut seen = crate::fixhash::HashSet::<(usize, bool)>::default();
+            let (mut nc, mut wc, mut rc, mut rw) = (0u64, 0u64, 0u64, 0u64);
+            for c in &self.stack[s0.min(self.stack.len())..] {
+                let w = p.cols[c.col].len() as u64 + 1;
+                nc += 1;
+                wc += w;
+                if data.is_node[c.col] && !seen.insert((c.col, c.upper)) {
+                    rc += 1;
+                    rw += w;
+                }
+            }
+            for (k, v) in [(1, nc), (2, wc), (3, work), (4, rc), (5, rw), (6, std::mem::take(&mut sh.rescan))] {
+                add(src, k, v);
+            }
+            LAST.with(|l| l.set(0));
+            if self.infeasible {
+                add(src, 7, 1);
+                if let Some((n, at)) = sh.conf {
+                    add(src, 8, 1);
+                    add(src, 12, (self.stack.len() - at.min(self.stack.len())) as u64);
+                    LAST.with(|l| l.set(n));
+                }
+            } else if !cut {
+                add(src, 8, u64::from(sh.conf.is_some()));
+                add(src, 9, u64::from(sh.conf.is_some()));
+            }
+            if !cut || self.infeasible {
+                sh.fixes.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+                sh.fixes.dedup_by_key(|f| (f.0, f.1));
+                add(src, 10, sh.fixes.len() as u64);
+                if !self.infeasible {
+                    let miss = sh.fixes.iter().filter(|f| if f.1 { self.up[f.0 as usize] > f.2 + 1e-6 } else { self.lo[f.0 as usize] < f.2 - 1e-6 }).count();
+                    add(src, 11, miss as u64);
+                }
+                sh.fixes.clear();
+                sh.conf = None;
+            }
+            sh.call += 1;
+        }
+        self.cyc = Some(st);
+    }
+
     /// これまでに伝播で走査した行の長さの合計 (スレッドごと。ヒューリスティクスの手間の上限に使う)。
     pub fn debug_work(&self) -> u64 {
         DEBUG_WORK.with(|w| w.get())
@@ -443,6 +676,10 @@ impl Domain {
             mk_lo: Vec::new(),
             mk_up: Vec::new(),
             mk_old: Vec::new(),
+            weak: Vec::new(),
+            weak_log: Vec::new(),
+            weak_cur: false,
+            weak_use: WeakUse::default(),
             mk_work: 0,
             mk_cnt: 0,
             changed_p: Vec::new(),
@@ -483,6 +720,7 @@ impl Domain {
             bimpl: None,
             bimpl_queue: Vec::new(),
             bimpl_stats: [0; 2],
+            cyc: if super::cycrule::mode() == 0 { None } else { super::cycrule::data(p).map(|d| Box::new(super::cycrule::State::new(p, d))) },
             cong: super::hnf::table_for(p),
             bigm: bigm_table(p),
             dcap: vec![f64::INFINITY; p.m],
@@ -605,12 +843,38 @@ impl Domain {
     /// 手間の上限で打ち切られ、`from` より後に動いた列が全部まだ固定されていない整数列で、固定までに要る周の数 (残りの幅 ÷ この周に縮んだ幅) が、
     /// どの列も行と列の数の和を超えるなら真 (行から列へ 1 度ずつ伝わる連鎖の長さの程度を超える)。台のメモリの量によらない
     pub fn creeping_far(&self, p: &MipProblem, from: usize, cuts0: u64) -> bool {
-        if !super::lcg::lcg_creep_far() || work_cuts() == cuts0 || self.stack.len() <= from {
+        if !super::lcg::lcg_creep_far() {
             return false;
+        }
+        let Some((rounds, nc)) = self.far_rounds(p, from, cuts0) else { return false };
+        let r = rounds > (p.n + p.m) as f64;
+        if r && env_str!("ENOMOTO_MIP_LOG").is_some() {
+            eprintln!("MIP: LCGCREEP (search, far): {nc} integer columns need {rounds:.3e} more rounds of {} changes ({} rows + columns)", self.stack.len() - from, p.n + p.m);
+        }
+        r
+    }
+
+    /// 試作 `ENOMOTO_MIP_PRCAP` の `b` ([`super::prelcg::prcap`]): [`Self::creeping_far`] と同じ形 (手間の上限で打ち切られ、動いた列が
+    /// 全部まだ固定されていない整数列) で、固定までに要る周の数 × この周の手間 `spent` が、回の残りの予算 `rest` を超えるなら真。
+    /// 行と列の数の和の代わりに残りの予算と比べる (伝播が予算の中で終わらないと見込めたら、終わるのを待たずにやめる)
+    pub fn creeping_over(&self, p: &MipProblem, from: usize, cuts0: u64, spent: f64, rest: f64) -> bool {
+        let Some((rounds, nc)) = self.far_rounds(p, from, cuts0) else { return false };
+        let r = rounds * spent > rest;
+        if r && env_str!("ENOMOTO_MIP_LOG").is_some() {
+            eprintln!("MIP: PRCAP b: {nc} integer columns need {rounds:.3e} more rounds of {spent:.3e} ticks, over the rest of the budget {rest:.3e}");
+        }
+        r
+    }
+
+    /// [`Self::creeping_far`] と [`Self::creeping_over`] の共通: 打ち切られた伝播で `from` より後に動いた列が全部まだ固定されていない整数列なら、
+    /// (固定までに要る周の数の最小 (残りの幅 ÷ この周に縮んだ幅), 動いた列の数)
+    fn far_rounds(&self, p: &MipProblem, from: usize, cuts0: u64) -> Option<(f64, usize)> {
+        if work_cuts() == cuts0 || self.stack.len() <= from {
+            return None;
         }
         let ch = &self.stack[from..];
         if ch.iter().any(|c| !p.is_int[c.col] || self.lo[c.col] >= self.up[c.col]) {
-            return false;
+            return None;
         }
         // 列ごとの縮んだ幅 (変更 1 件ごとの動きの和)
         let mut mv: std::collections::BTreeMap<usize, f64> = Default::default();
@@ -618,11 +882,7 @@ impl Domain {
             *mv.entry(c.col).or_default() += (c.new - c.old).abs();
         }
         let rounds = mv.iter().map(|(&j, &m)| if m.is_finite() { (self.up[j] - self.lo[j]) / m } else { 0.0 }).fold(f64::INFINITY, f64::min);
-        let r = rounds > (p.n + p.m) as f64;
-        if r && env_str!("ENOMOTO_MIP_LOG").is_some() {
-            eprintln!("MIP: LCGCREEP (search, far): {} integer columns need {rounds:.3e} more rounds of {} changes ({} rows + columns)", mv.len(), ch.len(), p.n + p.m);
-        }
-        r
+        Some((rounds, mv.len()))
     }
 
     /// 前回呼んでから記録が最も短くなったときの長さを返し、今の長さから数え直す。
@@ -1077,7 +1337,7 @@ impl Domain {
             self.nonint = true;
         }
         if record {
-            self.stack.push(Change { col: j, upper, old, new: v, reason: self.cur_reason });
+            self.stack.push(Change { col: j, upper, old, new: v, reason: self.cur_reason, weak: false });
             if self.lcg_flag_on {
                 self.lcg_flag.resize(self.stack.len() - 1, false);
                 self.lcg_flag.push(self.lcg_cur);
@@ -1091,7 +1351,28 @@ impl Domain {
                 self.mk_old.push(old);
             }
         }
+        if self.weak_cur && self.weak.is_empty() {
+            self.weak = vec![false; 2 * p.n];
+        }
+        if let Some(w) = self.weak.get_mut(2 * j + usize::from(upper)) {
+            let v = self.weak_cur && (*w || old.is_infinite());
+            if record && v {
+                self.stack.last_mut().unwrap().weak = true;
+            }
+            if *w != v {
+                if record {
+                    self.weak_log.push((self.stack.len() - 1, 2 * j + usize::from(upper), *w));
+                }
+                *w = v;
+            }
+        }
+        if record && self.cur_reason != -1 {
+            self.weak_use.made[usize::from(!self.stack.last().unwrap().weak)] += 1;
+        }
         self.n_set += 1;
+        if let Some(c) = &mut self.cyc {
+            c.note(j);
+        }
         self.update_activity(p, j, upper, old, v);
         self.mark_changed(j);
         if self.impl_adj.is_some() && self.lo[j] == self.up[j] && (self.lo[j] == 0.0 || self.lo[j] == 1.0) && p.is_int[j] {
@@ -1265,12 +1546,23 @@ impl Domain {
             self.update_activity_mark(p, c.col, c.upper, cur, c.old, !tf_b);
             self.mark_changed(c.col);
         }
+        while let Some(&(_, i, old)) = self.weak_log.last().filter(|t| t.0 >= pos) {
+            self.weak[i] = old;
+            self.weak_log.pop();
+        }
         while let Some(&(at, i, old)) = self.dcap_log.last() {
             if at as usize <= pos {
                 break;
             }
             self.dcap[i as usize] = old;
             self.dcap_log.pop();
+        }
+        if let Some(c) = &mut self.cyc {
+            c.backtrack(pos);
+            if let Some(sh) = &mut c.sh {
+                sh.fixes.clear();
+                sh.conf = None;
+            }
         }
         self.infeasible = false;
         self.conflict = None;
@@ -1445,8 +1737,12 @@ impl Domain {
     pub fn commit_root(&mut self) {
         self.stack.clear();
         self.dcap_log.clear();
+        if let Some(c) = &mut self.cyc {
+            c.commit();
+        }
         self.lcg_flag.clear();
         self.mk_old.clear();
+        self.weak_log.clear();
         self.low_water = 0;
         self.low_water_seen = 0;
         self.low_water_lr = 0;
@@ -1472,10 +1768,13 @@ impl Domain {
             return Some(false);
         }
         let mut stopped = false;
-        // `ENOMOTO_T_DOMAIN_PROP_WORK_MULT` (試作、CLQPRB): 伝播 1 回の手間の上限の倍率 (既定 20)
-        let nnz_limit = tunable!("ENOMOTO_T_DOMAIN_PROP_WORK_MULT", 20usize, usize) * (p.m + p.n) + 100_000;
+        let nnz_limit = prop_limit(p);
         super::dyncount::inc_main(super::dyncount::PROP_CALLS);
         let mut work = 0usize;
+        let (cyc_s0, mut cyc_cut) = (self.stack.len(), false);
+        if let Some(c) = &mut self.cyc {
+            c.mark = 0;
+        }
         loop {
             // 含意を先に伝播する (固定された 2 値列の文字と同時に成り立たない文字の列を、反対の値に固定する)。
             // 理由は記録しない (衝突解析では決定と同じに扱われるが、矛盾する境界の組としては正しいまま)
@@ -1601,6 +1900,16 @@ impl Domain {
                     break;
                 }
             }
+            // 試作 `ENOMOTO_MIP_CYCRULE`: 行が境界を 1 つずつ動かす前に、輪を先に見る
+            if self.cyc.as_ref().is_some_and(|c| !c.idle()) {
+                if !self.cyc_run(p, &mut stop, &mut work) {
+                    stopped = true;
+                    break;
+                }
+                if self.infeasible {
+                    break;
+                }
+            }
             if stop.as_mut().is_some_and(|f| f()) {
                 stopped = true;
                 break;
@@ -1635,9 +1944,20 @@ impl Domain {
                 debug_assert!(self.propagate_row(p, i, false, false));
                 self.cur_reason = -1;
             } else {
+                if let Some(c) = self.cyc.as_mut().filter(|c| c.sh.is_some() && c.data.edge_row[i]) {
+                    let sh = c.sh.as_mut().unwrap();
+                    if std::mem::replace(&mut sh.row_at[i], sh.call + 1) == sh.call + 1 {
+                        sh.rescan += p.rows[i].len() as u64;
+                    }
+                }
                 self.cur_reason = i as i32;
+                let r0 = self.stack.len();
                 let ok = self.propagate_row(p, i, use_up, use_lo);
                 self.cur_reason = -1;
+                if let Some(c) = &mut self.cyc {
+                    let n = self.stack[r0.min(self.stack.len())..].iter().filter(|x| !c.data.is_node[x.col]).count();
+                    c.found(0, n as u64 + u64::from(!ok));
+                }
                 if !ok {
                     self.infeasible = true;
                     break;
@@ -1650,12 +1970,19 @@ impl Domain {
                 // 打ち切り (残りは次回に回す)
                 WORK_CUTS.with(|w| w.set(w.get() + 1));
                 super::dyncount::inc_main(super::dyncount::PROP_WORKCAP);
+                cyc_cut = true;
                 break;
             }
+        }
+        if let Some(c) = &mut self.cyc {
+            c.earn((work - c.mark) as u64);
         }
         // 走査した行の長さはまとめて足す (伝播の途中では読まないので、行ごとに足すのと同じ)
         DEBUG_WORK.with(|w| w.set(w.get() + work as u64));
         crate::ticks::add(crate::ticks::PROP, work as u64);
+        if self.cyc.is_some() && super::cycrule::mode() == 2 {
+            self.cyc_shadow_end(p, cyc_s0, work as u64, cyc_cut || stopped);
+        }
         if stopped && !self.infeasible {
             return None;
         }
@@ -1667,9 +1994,23 @@ impl Domain {
     fn row_sides(&self, p: &MipProblem, i: usize) -> (bool, bool) {
         let cap = self.row_cap[i];
         let (lo_r, up_r) = (p.row_lo[i], p.row_up[i]);
-        let up_side = up_r.is_finite() && self.min_inf[i] <= 1 && !(self.min_inf[i] == 0 && up_r - self.min_act[i] >= cap - 1e-9 * (1.0 + cap));
-        let lo_side = lo_r.is_finite() && self.max_inf[i] <= 1 && !(self.max_inf[i] == 0 && self.max_act[i] - lo_r >= cap - 1e-9 * (1.0 + cap));
+        // 幅 `cap` に 1 足りない余裕を「足りる」とみてよいのは、厳密な整数の行でないときだけ
+        let enough = |slack: f64| slack >= cap - 1e-9 * (1.0 + cap) && !(slack < cap - 0.5 && self.unit_row(p, i));
+        let up_side = up_r.is_finite() && self.min_inf[i] <= 1 && !(self.min_inf[i] == 0 && enough(up_r - self.min_act[i]));
+        let lo_side = lo_r.is_finite() && self.max_inf[i] <= 1 && !(self.max_inf[i] == 0 && enough(self.max_act[i] - lo_r));
         (up_side, lo_side)
+    }
+
+    /// 行 `i` の破れを 1 の単位で判定するか ([`super::problem::exact_int_row`]、誤差の控えのない行だけ)
+    #[cold]
+    fn unit_row(&self, p: &MipProblem, i: usize) -> bool {
+        super::problem::introw_on() && self.row_err(i) == 0.0 && p.exact_int_row(i)
+    }
+
+    /// 行 `i` の活動が右辺を `d` だけ破る ([`row_tol`] の内) とき、厳密な整数の行の 1 以上の破れとして矛盾とみるか
+    #[inline]
+    fn unit_broken(&self, p: &MipProblem, i: usize, d: f64) -> bool {
+        d > 0.5 && self.unit_row(p, i)
     }
 
     /// 行 `i` の誤差の上界 (付いていなければ 0)。行を伝播の外で使う所 ([`super::linlearn`]) も、この分だけ緩める
@@ -1684,13 +2025,13 @@ impl Domain {
         let err = self.row_err(i);
         let lo_r = p.row_lo[i] - err;
         let up_r = p.row_up[i] + err;
-        if up_r.is_finite() && self.min_inf[i] == 0 && self.min_act[i] > up_r + row_tol(up_r, self.min_act[i]) {
+        if up_r.is_finite() && self.min_inf[i] == 0 && (self.min_act[i] > up_r + row_tol(up_r, self.min_act[i]) || self.unit_broken(p, i, self.min_act[i] - up_r)) {
             if self.conflict.is_none() {
                 self.conflict = Some(ConflictSrc::Row(i, true));
             }
             return false;
         }
-        if lo_r.is_finite() && self.max_inf[i] == 0 && self.max_act[i] < lo_r - row_tol(lo_r, self.max_act[i]) {
+        if lo_r.is_finite() && self.max_inf[i] == 0 && (self.max_act[i] < lo_r - row_tol(lo_r, self.max_act[i]) || self.unit_broken(p, i, lo_r - self.max_act[i])) {
             if self.conflict.is_none() {
                 self.conflict = Some(ConflictSrc::Row(i, false));
             }
@@ -1728,6 +2069,8 @@ impl Domain {
             (u.min(l), (use_up && d.min_inf[i] > 0) || (use_lo && d.max_inf[i] > 0))
         };
         let (mut slack, mut inf) = room(self);
+        // 厳密な整数の行か (境界の丸めの余裕 1e-6 が行の 1 単位を越える、|係数| 1e6 以上の整数列で初めて調べる)
+        let mut unit: Option<bool> = None;
         // 境界が実際に動いた回数 (`n_set`)。動いていなければ、余裕と列の幅は前のまま (項目の多くは境界を動かさない。analysis/rework_20261228)
         let mut n_set = self.n_set;
         for k in 0..row.len() {
@@ -1766,6 +2109,7 @@ impl Domain {
                 };
                 if let Some(rest) = rest {
                     let v = (up_r - rest) / a;
+                    let v = if a.abs() * FEASTOL >= 1.0 && *unit.get_or_insert_with(|| !self.nonint && self.unit_row(p, i)) { int_bound(up_r - rest, a, true) } else { v };
                     if a > 0.0 {
                         self.propose_upper(p, j, v);
                     } else {
@@ -1792,6 +2136,7 @@ impl Domain {
                 };
                 if let Some(rest) = rest {
                     let v = (lo_r - rest) / a;
+                    let v = if a.abs() * FEASTOL >= 1.0 && *unit.get_or_insert_with(|| !self.nonint && self.unit_row(p, i)) { int_bound(lo_r - rest, a, false) } else { v };
                     if a > 0.0 {
                         self.propose_lower(p, j, v);
                     } else {
@@ -1871,12 +2216,24 @@ impl Domain {
         true
     }
 
+    /// 弱い変更 ([`Self::weak`]) 1 つが説明に選ばれた回数が、ほかの変更 1 つの回数以上か (どちらも 1 を足して比べる。始めは試す)
+    fn weak_pays(&self) -> bool {
+        let r = |i: usize| (self.weak_use.used[i].load(std::sync::atomic::Ordering::Relaxed) as f64 + 1.0) / (self.weak_use.made[i] as f64 + 1.0);
+        r(0) >= r(1)
+    }
+
+    /// 列 `j` の境界 (下限, 上限)。1 本の行の締めだけで有限になった側 ([`Self::weak`]) は無限とみなす
+    fn strong_bounds(&self, j: usize) -> (f64, f64) {
+        let weak = |i: usize| self.weak.get(i).copied().unwrap_or(false);
+        (if weak(2 * j) { f64::NEG_INFINITY } else { self.lo[j] }, if weak(2 * j + 1) { f64::INFINITY } else { self.up[j] })
+    }
+
     /// 伝播で得た上限の候補を、意味のある締め付けなら適用する。絶対値が [`HUGE_ACT`] を越える値は置かない。
     fn propose_upper(&mut self, p: &MipProblem, j: usize, v: f64) {
         if !v.is_finite() || v.abs() > HUGE_ACT {
             return;
         }
-        let cur = self.up[j];
+        let (lo, cur) = self.strong_bounds(j);
         let nv = if p.is_int[j] {
             (v + FEASTOL).floor()
         } else {
@@ -1884,7 +2241,7 @@ impl Domain {
             let nv = v + 1e-9 * (1.0 + v.abs());
             // 連続変数は、無限から有限になるか、幅の 30% ([`cont_step_frac`]) 以上締まるときだけ採る (細かい締め付けの連鎖を防ぐ)。
             if cur.is_finite() {
-                let range = cur - self.lo[j];
+                let range = cur - lo;
                 let gain = cur - nv;
                 if gain > 0.0 {
                     super::dyncount::inc_main(super::dyncount::S3PROP_CONT_JUDGED);
@@ -1898,7 +2255,7 @@ impl Domain {
             }
             nv
         };
-        if nv < cur {
+        if nv < self.up[j] {
             self.set_bound(p, j, true, nv, true);
         }
     }
@@ -1907,13 +2264,13 @@ impl Domain {
         if !v.is_finite() || v.abs() > HUGE_ACT {
             return;
         }
-        let cur = self.lo[j];
+        let (cur, up) = self.strong_bounds(j);
         let nv = if p.is_int[j] {
             (v - FEASTOL).ceil()
         } else {
             let nv = v - 1e-9 * (1.0 + v.abs());
             if cur.is_finite() {
-                let range = self.up[j] - cur;
+                let range = up - cur;
                 let gain = nv - cur;
                 if gain > 0.0 {
                     super::dyncount::inc_main(super::dyncount::S3PROP_CONT_JUDGED);
@@ -1927,7 +2284,7 @@ impl Domain {
             }
             nv
         };
-        if nv > cur {
+        if nv > self.lo[j] {
             self.set_bound(p, j, false, nv, true);
         }
     }
@@ -2019,6 +2376,8 @@ impl Domain {
         before(self);
         let gap = u - minact;
         let mut n = 0usize;
+        // 弱い締めが引き合わない間は、幅が無限の側も、弱い締めで有限になった側も締めない
+        let rest = lerow_inf() && lerow_use() && !self.weak_pays();
         for (j, c) in row.clone() {
             if (ninf == 1 && j != infj) || (int_only && !p.is_int[j]) {
                 continue;
@@ -2028,10 +2387,35 @@ impl Domain {
                 continue;
             }
             // 締める量の下限: 整数列 (と `cont_frac` が 0 の連続列) は 1e-6 (1 + min(|境界|, 1e6))
+            // 幅が無限の連続列は、`cont_frac` の下限が無限になって締めない (`v < up - need` が `inf - inf` の比べで偽)。試作 `ENOMOTO_MIP_LEROWINF` は
+            // 行の伝播 ([`Self::propose_upper`]) と同じく、その側が無限なら有限の新しい境界を採り、有限なら境界の大きさの 0.1% より縮むときに締める
+            let wide = cont_frac > 0.0 && !p.is_int[j] && (up - lo).is_infinite();
+            if rest && cont_frac > 0.0 && !p.is_int[j] && self.weak.get(2 * j + usize::from(c > 0.0)).copied().unwrap_or(false) {
+                continue;
+            }
             let need = |b: f64| {
                 let base = 1e-6 * (1.0 + b.abs().min(1e6));
-                if cont_frac > 0.0 && !p.is_int[j] { (cont_frac * (up - lo)).max(base) } else { base }
+                if wide && lerow_inf() && !rest {
+                    if b.is_finite() { 1e-3 * (1.0 + b.abs()) } else { 0.0 }
+                } else if cont_frac > 0.0 && !p.is_int[j] {
+                    (cont_frac * (up - lo)).max(base)
+                } else {
+                    base
+                }
             };
+            if wide {
+                let v = if c > 0.0 { if ninf == 0 { lo + gap / c } else { gap / c } } else if ninf == 0 { up + gap / c } else { gap / c };
+                let b = if c > 0.0 { up } else { lo };
+                if v.abs() > HUGE_ACT || !v.is_finite() {
+                    lerow_inf_note(j, b, v, 2);
+                    continue;
+                }
+                let gain = if c > 0.0 { b - v } else { v - b };
+                if gain > if b.is_finite() { 1e-3 * (1.0 + b.abs()) } else { 0.0 } {
+                    lerow_inf_note(j, b, v, usize::from(lerow_inf() && !rest));
+                }
+            }
+            self.weak_cur = !p.is_int[j] && lerow_weak();
             let tight = if c > 0.0 {
                 let v = if ninf == 0 { lo + gap / c } else { gap / c };
                 v < up - need(up) && {
@@ -2051,6 +2435,7 @@ impl Domain {
                     v > lo + need(lo) && self.tighten_lower(p, j, v)
                 }
             };
+            self.weak_cur = false;
             n += tight as usize;
             if self.infeasible {
                 break;
@@ -2278,7 +2663,7 @@ impl Domain {
             if r == OBJ_REASON {
                 return proofs.is_some();
             }
-            if r == IMPL_REASON || r == BIMPL_REASON {
+            if r == IMPL_REASON || r == BIMPL_REASON || cyc_reason_id(r).is_some() {
                 return true;
             }
             if proofs.is_none() || r > PROOF_REASON_BASE {
@@ -2332,7 +2717,37 @@ impl Domain {
             }
         }
         let walk = Walk(std::cell::Cell::new(0));
+        // 試作 `ENOMOTO_MIP_PRCAP` の `w` ([`super::prelcg::prcap`]、既定は切): 鎖を歩かず、(列, 側) ごとに位置の順に並べた変更を二分探索で引く。
+        // 返す変更と、手間に足す歩数 (鎖で歩いたはずの数 = 1 + `before` 以後の変更の数) は鎖と同じ。境界が 1 ずつ動く整数の輪で記録が長いと、
+        // 解析の 1 歩ごとに鎖を長く歩き直していた (fuzz_enum の生成元 40163 4T で前処理の LCG の手間の 99%、analysis/hang10035)
+        let sorted = super::prelcg::prcap('w');
+        let (off, at) = if sorted {
+            let mut off = vec![0usize; 2 * p.n + 1];
+            for c in &self.stack {
+                off[2 * c.col + c.upper as usize + 1] += 1;
+            }
+            for key in 0..2 * p.n {
+                off[key + 1] += off[key];
+            }
+            let mut fill = off.clone();
+            let mut at = vec![0usize; end];
+            for (k, c) in self.stack.iter().enumerate() {
+                let key = 2 * c.col + c.upper as usize;
+                at[fill[key]] = k;
+                fill[key] += 1;
+            }
+            (off, at)
+        } else {
+            (Vec::new(), Vec::new())
+        };
         let latest_before = |j: usize, upper: bool, before: usize| -> Option<usize> {
+            if sorted {
+                let key = 2 * j + upper as usize;
+                let s = &at[off[key]..off[key + 1]];
+                let i = s.partition_point(|&k| k < before);
+                walk.0.set(walk.0.get() + 1 + (s.len() - i) as u64);
+                return (i > 0).then(|| s[i - 1]);
+            }
             let mut k = if upper { last_up[j] } else { last_lo[j] };
             let mut steps = 1u64;
             while k != NONE && k >= before {
@@ -2670,6 +3085,11 @@ impl Domain {
             if cut_side.is_some() && res.as_ref().is_some_and(|r| glob_used.get() || r.iter().any(|&k| cut_change(k))) {
                 super::objub::CUT_USED.with(|c| c.set(true));
             }
+            if lerow_use() {
+                for &k in res.iter().flatten().filter(|&&k| self.stack[k].reason != -1) {
+                    self.weak_use.used[usize::from(!self.stack[k].weak)].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
             // 足りないときの「関わる変更を全部」は必要量を示さない (伝播したときの組そのもの) ので確かめない
             if let (Some(t), Some(r), true) = (&dbg_terms, &res, proved.get()) {
                 self.dbg_check_explain(p, t, m_req, before, skip, r, &glo, &gup);
@@ -2691,6 +3111,9 @@ impl Domain {
                 let e = bimpl_expl(k);
                 BIMPL_COUNT[if e.is_some() { 2 } else { 3 }].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 return e.map(|e| e.into_iter().collect());
+            } else if cyc_reason_id(c.reason).is_some() {
+                let (cf, rhs) = self.cyc_reason_row(c.reason)?;
+                (&cf[..], *rhs, f64::NEG_INFINITY)
             } else {
                 if c.reason == OBJ_REASON {
                     LCG1_EXPL[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -2756,10 +3179,13 @@ impl Domain {
                 return None;
             }
             lkind.set(if c.reason >= 0 { 0 } else if c.reason == OBJ_REASON { 1 } else { 2 });
+            // 厳密な整数の行の、|係数| 1e6 以上の列 ([`Self::propagate_row`] の `int_bound`): 1 つ外側の値では行が 1 以上破れる、が必要量
+            let unit = int && c.reason >= 0 && a_c.abs() * FEASTOL >= 1.0 && self.unit_row(p, c.reason as usize);
+            let (w, one, tol_cap) = if unit { (if c.upper { v + 1.0 } else { v - 1.0 }, 1.0, 0.5) } else { (w, 0.0, tol_cap) };
             let r = if min_side {
-                explain(&mut terms.iter().copied(), row_up - a_c * w, k, c.col, tol_cap, err)
+                explain(&mut terms.iter().copied(), row_up - a_c * w + one, k, c.col, tol_cap, err)
             } else {
-                explain(&mut terms.iter().map(|&(j, a)| (j, -a)), -row_lo + a_c * w, k, c.col, tol_cap, err)
+                explain(&mut terms.iter().map(|&(j, a)| (j, -a)), -row_lo + a_c * w + one, k, c.col, tol_cap, err)
             };
             lkind.set(0);
             r
@@ -2772,17 +3198,24 @@ impl Domain {
             }
             r
         };
+        // 破れた行から始めるときの (右辺からの破れの必要量, 許容の上限)。厳密な整数の行の破れは 1 以上 ([`Self::unit_broken`])
+        let start_need = |i: usize, rhs: f64| {
+            let t = row_tol(rhs, rhs);
+            if t > 0.5 && self.unit_row(p, i) { (1.0, 0.5) } else { (t, start_tol_cap(rhs)) }
+        };
         let init: Vec<usize> = match start {
             ConflictStart::Src(ConflictSrc::Row(i, true)) => {
                 let u = p.row_up[i];
-                match explain(&mut p.rows[i].iter().copied(), u + row_tol(u, u), end, usize::MAX, start_tol_cap(u), self.row_err(i)) {
+                let (need, cap) = start_need(i, u);
+                match explain(&mut p.rows[i].iter().copied(), u + need, end, usize::MAX, cap, self.row_err(i)) {
                     Some(v) => v,
                     None => return Vec::new(),
                 }
             }
             ConflictStart::Src(ConflictSrc::Row(i, false)) => {
                 let l = p.row_lo[i];
-                match explain(&mut p.rows[i].iter().map(|&(j, a)| (j, -a)), -l + row_tol(l, l), end, usize::MAX, start_tol_cap(l), self.row_err(i)) {
+                let (need, cap) = start_need(i, l);
+                match explain(&mut p.rows[i].iter().map(|&(j, a)| (j, -a)), -l + need, end, usize::MAX, cap, self.row_err(i)) {
                     Some(v) => v,
                     None => return Vec::new(),
                 }
@@ -2793,6 +3226,13 @@ impl Domain {
                     super::objub::CUT_USED.with(|c| c.set(true));
                 }
                 v
+            }
+            ConflictStart::Src(ConflictSrc::Cyc(i)) => {
+                let Some((c, rhs)) = self.cyc_row(i) else { return Vec::new() };
+                match explain(&mut c.iter().copied(), rhs + 1e-6 * (1.0 + rhs.abs()), end, usize::MAX, f64::INFINITY, 0.0) {
+                    Some(v) => v,
+                    None => return Vec::new(),
+                }
             }
             // 学んだ節: どの文字も大域的な境界では成り立たないはずなので、成り立たせた最後の変更を集める (大域的に成り立つ文字は説明が要らない)
             ConflictStart::Lits(lits) => {
@@ -2837,6 +3277,7 @@ impl Domain {
             let kind = match &start {
                 ConflictStart::Src(ConflictSrc::Row(i, up)) => format!("row {i} {}", if *up { "up" } else { "lo" }),
                 ConflictStart::Src(ConflictSrc::Col(j)) => format!("col {j}"),
+                ConflictStart::Src(ConflictSrc::Cyc(i)) => format!("cycle row {i}"),
                 ConflictStart::Proof(c, r) => format!("proof len {} rhs {r}", c.len()),
                 ConflictStart::Lits(l) => format!("clause len {}", l.len()),
             };
@@ -3185,6 +3626,9 @@ impl Domain {
         }
         super::dyncount_branch::rec_main(super::dyncount_branch::K::ConfSet, dcb_set > cap / 2, dcb_set > cap);
         // 診断 `ENOMOTO_MIP_LIFTEXPL_DIAG`: 返した衝突の長さと LBD (文字が成り立った段の種類の数。成り立っていない文字 (UIP の否定) は 1 段と数える)
+        if super::cycrule::mode() == 2 {
+            super::cycrule::compare(self.conf_src, out.first().map_or(0, |c| c.len()));
+        }
         if liftexpl_diag() {
             use std::sync::atomic::Ordering::Relaxed;
             LIFT_NCONF[src][0].fetch_add(1, Relaxed);
@@ -3292,6 +3736,11 @@ impl Domain {
                 tmp.extend(latest_before(j, false, end));
                 tmp.extend(latest_before(j, true, end));
             }
+            Err(ConflictSrc::Cyc(i)) => {
+                for &(j, a) in &self.cyc_row(i)?.0 {
+                    tmp.extend(latest_before(j, a < 0.0, end));
+                }
+            }
             Ok(coefs) => {
                 for &(j, a) in coefs {
                     tmp.extend(latest_before(j, a < 0.0, end));
@@ -3374,7 +3823,7 @@ impl Domain {
                 set.extend(before(j, false, end));
                 set.extend(before(j, true, end));
             }
-            (None, None) => return None,
+            (None, None | Some(ConflictSrc::Cyc(_))) => return None,
         }
         let mut leaf = Vec::new();
         while let Some(k) = set.pop_last() {
@@ -3413,7 +3862,7 @@ impl Domain {
                 ex.want(j, false, end);
                 ex.want(j, true, end);
             }
-            (None, None) => return Err(false),
+            (None, None | Some(ConflictSrc::Cyc(_))) => return Err(false),
         }
         let mut leaf = Vec::new();
         let mut sum = 0.0;
@@ -3738,6 +4187,24 @@ fn start_tol_cap(rhs: f64) -> f64 {
     if tunable!("ENOMOTO_T_MIP_CONFLICT_START_TOL", 1usize, usize) == 0 { f64::INFINITY } else { 0.5 * row_tol(rhs, rhs) }
 }
 
+/// 厳密な整数の行で `a x <= room` (`le`) または `a x >= room` から出る、整数の列の境界 (余りまで正確)。商の丸めは 1 つずれるだけなので、
+/// 隣を積の誤差のない FMA で確かめて直す
+#[cold]
+fn int_bound(room: f64, a: f64, le: bool) -> f64 {
+    // `a x <= room` の形にそろえる
+    let (room, a) = if le { (room, a) } else { (-room, -a) };
+    let up = a > 0.0;
+    let ok = |q: f64| a.mul_add(q, -room) <= 0.0;
+    let mut q = (room / a).round();
+    let step = if up { 1.0 } else { -1.0 };
+    if !ok(q) {
+        q -= step;
+    } else if ok(q + step) {
+        q += step;
+    }
+    q
+}
+
 fn row_tol(rhs: f64, act: f64) -> f64 {
     FEASTOL * (1.0 + rhs.abs().max(act.abs())).min(1e6)
 }
@@ -3745,6 +4212,31 @@ fn row_tol(rhs: f64, act: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 商の丸めで 1 ずれる所を余りで直す (analysis/introw_20261229)
+    #[test]
+    fn int_bound_uses_the_exact_remainder() {
+        let a = 1e9;
+        for q in [-3.0, 0.0, 4.0] {
+            for (d, le_up, ge_lo) in [(-1.0, q - 1.0, q), (0.0, q, q), (1.0, q, q + 1.0)] {
+                let room = a * q + d;
+                assert_eq!(int_bound(room, a, true), le_up); // a x <= room
+                assert_eq!(int_bound(room, a, false), ge_lo); // a x >= room
+                assert_eq!(int_bound(-room, -a, false), le_up); // -a x >= -room
+                assert_eq!(int_bound(-room, -a, true), ge_lo); // -a x <= -room
+            }
+        }
+    }
+
+    /// 右辺 1e9 級の整数だけの行の 1 の破れを、伝播が矛盾とみる。連続列の行は前の許容のまま
+    #[test]
+    fn propagation_sees_unit_violation_in_exact_int_row() {
+        for (int, want) in [(true, false), (false, true)] {
+            let p = MipProblem::from_rows(vec![1.0, 1.0], vec![1.0, 1.0], vec![0.0, 0.0], 0.0, 1.0, vec![true, int], vec![vec![(0, 1e9), (1, 1e9)]], vec![f64::NEG_INFINITY], vec![2e9 - 1.0]);
+            let mut d = Domain::new(&p);
+            assert_eq!(d.propagate(&p), want);
+        }
+    }
 
     /// 大きい項が打ち消し合う行の最小活動度は、右辺 0.06 に対して 0.0073 の桁落ちを含む (倍精度の和 0.0625、正しい値 0.0552)。右辺の大きさに
     /// 比例した許容だけだと、実行可能な行を矛盾とし、締めた境界が正しい点 y = 0.004 を切る (analysis/widecoef_20261224 の 52 節)
@@ -3764,6 +4256,90 @@ mod tests {
             assert_eq!(d.tighten_le_row_rest(&p, &row, u, false), Some(1), "u = {u}");
             assert!(d.up[3] >= u - 0.055216 && d.up[3] < 1.0, "u = {u}: {}", d.up[3]);
         }
+    }
+
+    /// 試作 `ENOMOTO_MIP_LEROWINF`: 目的の行 `c x + y <= u` (`cont_frac` 0.3) で、上限が無限の連続列は札を入れたときだけ締まる。
+    /// 1e15 を越える値は採らず、片側だけ有限なら境界の大きさの 0.1% より縮むときだけ締める。整数列と幅が有限の連続列は札で変わらない
+    #[test]
+    fn tighten_le_row_infinite_width() {
+        let inf = f64::INFINITY;
+        // (下限, 上限, 係数, 右辺, 札を入れた後の下限, 上限)。相手の列は 0-1 の整数列 (係数 1、最小活動度 0)
+        let cases = [
+            (0.0, inf, 2.0, 10.0, 0.0, 5.0),
+            (-inf, inf, 2.0, 10.0, -inf, 5.0),
+            (-inf, 0.0, -2.0, 10.0, -5.0, 0.0),
+            (-inf, inf, -2.0, 10.0, -5.0, inf),
+            (-inf, 5.0, 2.0, 9.0, -inf, 4.5),
+            (-inf, 5.0, 2.0, 9.999, -inf, 5.0),
+            (0.0, inf, 1e-6, 1e10, 0.0, inf),
+        ];
+        for (i, &(lo, up, c, u, lo1, up1)) in cases.iter().enumerate() {
+            let p = MipProblem::from_rows(vec![0.0, lo], vec![1.0, up], vec![0.0; 2], 0.0, 1.0, vec![true, false], vec![], vec![], vec![]);
+            for on in [false, true] {
+                LEROW_INF_TEST.set(Some(on));
+                let mut d = Domain::new(&p);
+                let r = d.tighten_le_row(&p, [(0usize, 1.0), (1, c)].into_iter(), u, 0.3, false, |_| {});
+                let (l, h) = if on { (lo1, up1) } else { (lo, up) };
+                assert_eq!(r, LeRowTighten::Done(usize::from((l, h) != (lo, up))), "{i} {on}");
+                assert!((d.lo[1] == l || (d.lo[1] - l).abs() < 1e-8) && (d.up[1] == h || (d.up[1] - h).abs() < 1e-8), "{i} {on}: {} {}", d.lo[1], d.up[1]);
+            }
+        }
+        // 有限の幅の連続列と、上限が無限の整数列は、札の有無で同じ
+        for (is_int, up) in [(false, 100.0), (true, inf)] {
+            let p = MipProblem::from_rows(vec![0.0], vec![up], vec![0.0], 0.0, 1.0, vec![is_int], vec![], vec![], vec![]);
+            let v = [false, true].map(|on| {
+                LEROW_INF_TEST.set(Some(on));
+                let mut d = Domain::new(&p);
+                assert_eq!(d.tighten_le_row(&p, [(0usize, 2.0)].into_iter(), 10.0, 0.3, false, |_| {}), LeRowTighten::Done(1));
+                d.up[0]
+            });
+            assert!(v[0] == v[1] && (v[0] - 5.0).abs() < 1e-8);
+        }
+        LEROW_INF_TEST.set(None);
+    }
+
+    /// 試作 `ENOMOTO_MIP_LEROWINF=wu`: 1 本の行だけで有限になった側の印は、後戻りで戻り、行の伝播が締めると消える。印のある間、反対側の下限は
+    /// 幅が無限のときと同じ決まりで採る。弱い変更がほかの変更より説明に使われない間は休む
+    #[test]
+    fn weak_bound_mark_backtracks_and_rests() {
+        let inf = f64::INFINITY;
+        let p = MipProblem::from_rows(vec![0.0; 2], vec![inf, 1.0], vec![0.0; 2], 0.0, 1.0, vec![false, true], vec![], vec![], vec![]);
+        LEROW_INF_TEST.set(Some(true));
+        let tight = |d: &mut Domain, u: f64| {
+            d.set_obj_tag();
+            let r = d.tighten_le_row(&p, [(0usize, 1.0)].into_iter(), u, 0.3, false, |_| {});
+            d.set_external(false);
+            r
+        };
+        let mut d = Domain::new(&p);
+        assert_eq!(tight(&mut d, 1000.0), LeRowTighten::Done(1));
+        assert!(d.weak[1] && d.strong_bounds(0) == (0.0, inf));
+        // 幅 1000 の 30% に足りない下限 1 も採る。下限の側に印は付かない
+        d.propose_lower(&p, 0, 1.0);
+        assert!((d.lo[0] - 1.0).abs() < 1e-8 && !d.weak[0] && d.weak[1]);
+        // 2 度目の締めも弱いまま。行の伝播の締めで印が消え、後戻りで戻る
+        let k0 = d.stack_len();
+        // ほかの変更 (決定を除く) がまだ無いので、弱い変更 1 つで休む。ほかの変更が積まれれば締める
+        assert_eq!(d.weak_use.made, [1, 0]);
+        assert_eq!(tight(&mut d, 100.0), LeRowTighten::Done(0));
+        d.weak_use.made[1] = 100;
+        assert_eq!(tight(&mut d, 100.0), LeRowTighten::Done(1));
+        assert!(d.weak[1]);
+        let k = d.stack_len();
+        d.propose_upper(&p, 0, 99.0);
+        assert!(!d.weak[1] && d.up[0] < 99.1);
+        d.backtrack_to(&p, k);
+        assert!(d.weak[1] && (d.up[0] - 100.0).abs() < 1e-6);
+        d.backtrack_to(&p, k0);
+        assert!(d.weak[1] && (d.up[0] - 1000.0).abs() < 1e-5);
+        d.backtrack_to(&p, 0);
+        assert!(!d.weak[1] && d.up[0] == inf && d.weak_log.is_empty());
+        // 休む: ほかの変更だけが説明に使われていれば、無限の側も締めない
+        d.weak_use = WeakUse { made: [100, 100], used: [0.into(), 50.into()] };
+        assert_eq!(tight(&mut d, 1000.0), LeRowTighten::Done(0));
+        d.weak_use = WeakUse { made: [100, 100], used: [50.into(), 50.into()] };
+        assert_eq!(tight(&mut d, 1000.0), LeRowTighten::Done(1));
+        LEROW_INF_TEST.set(None);
     }
 
     /// 足した含意は対偶の向きにも伝播する: `x0 = 1 => x2 = 0` (文字 0 と 4 の衝突) を足すと、x2 = 1 で x0 = 0
@@ -3954,6 +4530,71 @@ fn bigm_table(p: &MipProblem) -> Option<std::sync::Arc<Vec<u32>>> {
         })
         .collect();
     t.iter().any(|&v| v > 0).then(|| std::sync::Arc::new(t))
+}
+
+/// 試作 `ENOMOTO_MIP_LEROWINF` (既定は切。`1`、[`lerow_weak`] の `w`、[`lerow_use`] の `u`、analysis/rework_20261228 の 8 節): [`Domain::tighten_le_row`] で、幅が無限の連続列も締める
+fn lerow_inf() -> bool {
+    #[cfg(test)]
+    if let Some(v) = LEROW_INF_TEST.get() {
+        return v;
+    }
+    env_def!("ENOMOTO_MIP_LEROWINF", "0").is_some_and(|v| v == "1" || v.contains('w') || v.contains('u'))
+}
+
+/// 試作 `ENOMOTO_MIP_LEROWINF=w`: [`lerow_inf`] に、弱い境界の印 ([`Domain::weak`]) を足した形
+fn lerow_weak() -> bool {
+    #[cfg(test)]
+    if let Some(v) = LEROW_INF_TEST.get() {
+        return v;
+    }
+    env_def!("ENOMOTO_MIP_LEROWINF", "0").is_some_and(|v| v.contains('w'))
+}
+
+/// 試作 `ENOMOTO_MIP_LEROWINF` の `u`: 弱い締めが説明に使われる割合がほかの変更より低い間は休む ([`Domain::weak_pays`])
+fn lerow_use() -> bool {
+    #[cfg(test)]
+    if let Some(v) = LEROW_INF_TEST.get() {
+        return v;
+    }
+    env_def!("ENOMOTO_MIP_LEROWINF", "0").is_some_and(|v| v.contains('u'))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// 単体試験で [`lerow_inf`] を切り替える (環境変数はプロセスで 1 回しか読まないため)
+    static LEROW_INF_TEST: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// 診断 `ENOMOTO_MIP_LEROWINF_DIAG=1` (既定は切、解き方は変えない): 幅が無限の連続列に締められる値が出た回数を
+/// [見送った, 締めた, 大きすぎて (1e15 超) 採らない] と、見送った・締めた値の大きさ (1e6・1e10 超)、その側が有限だった回数、列の数で数える
+fn lerow_inf_diag() -> bool {
+    env_def!("ENOMOTO_MIP_LEROWINF_DIAG", "0").is_some_and(|v| v == "1")
+}
+
+#[allow(clippy::type_complexity)]
+static LEROW_INF: std::sync::Mutex<([u64; 6], std::collections::BTreeSet<usize>)> = std::sync::Mutex::new(([0; 6], std::collections::BTreeSet::new()));
+
+fn lerow_inf_note(j: usize, b: f64, v: f64, kind: usize) {
+    if !lerow_inf_diag() {
+        return;
+    }
+    let mut t = LEROW_INF.lock().unwrap();
+    t.0[kind] += 1;
+    if kind < 2 {
+        t.0[3] += u64::from(v.abs() > 1e6);
+        t.0[4] += u64::from(v.abs() > 1e10);
+        t.0[5] += u64::from(b.is_finite());
+        t.1.insert(j);
+    }
+}
+
+/// 一番外の求解の終わりに、[`lerow_inf_diag`] の数えを 1 行出して消す (列の番号はサブ MIP の分も混ざる)
+pub(crate) fn lerow_inf_report() {
+    if lerow_inf_diag() {
+        let mut t = LEROW_INF.lock().unwrap();
+        eprintln!("LEROWINF {{\"skip\": {}, \"tight\": {}, \"huge\": {}, \"gt1e6\": {}, \"gt1e10\": {}, \"finite_side\": {}, \"cols\": {}}}", t.0[0], t.0[1], t.0[2], t.0[3], t.0[4], t.0[5], t.1.len());
+        *t = ([0; 6], std::collections::BTreeSet::new());
+    }
 }
 
 pub(crate) fn cont_step_frac() -> f64 {

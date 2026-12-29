@@ -260,6 +260,11 @@ pub struct WarmStart<'a> {
     pub lower_bound: Option<&'a (dyn Fn() -> f64 + Sync)>,
     pub bound_gap: f64,
     pub bound_pres: f64,
+    /// 試作 (`ENOMOTO_T_XO_IPM_RETRY_UNCONV`): 正則化が下限に達した後、最良の残差が最後に良くなってからの反復数が、そこまでに
+    /// 使った反復数を越えたら停滞とみなして止める (呼び出し側が尺度をそろえて解き直す)。値は呼び出し側の受理の線 (主・双対の残差と
+    /// ギャップの、許容の倍率)。最良の点がまだ受理できない間は止めない (snp-02-004-104 は 26 反復目の一時の足踏みで止めると、
+    /// 43 反復目に届く受理できる点を失った)。
+    pub stale_stop: Option<(f64, f64)>,
 }
 
 /// 双対実行可能と分かっているとき、乗数の大きさがこの倍数を超えたら発散とみなして証明を確かめる。
@@ -293,6 +298,7 @@ pub fn solve_box_lp_warm(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64]
         lower_bound: w.lower_bound,
         bound_gap: w.bound_gap,
         bound_pres: w.bound_pres,
+        stale_stop: w.stale_stop,
         obj_scale: beta * gamma,
     });
     let mut r = solve_box_lp_scaled(a, &bs, &cs, &ls, &us, max_iters, warm_s.as_ref());
@@ -349,6 +355,20 @@ pub fn prebuild_kkt_flops(a: &FaerCsr) -> Option<f64> {
     let fl = k.factor_flops();
     PREBUILT_KKT.with(|c| *c.borrow_mut() = Some((a.values().as_ptr() as usize, a.nrows(), a.ncols(), k)));
     Some(fl)
+}
+
+/// 試作 `ENOMOTO_LP_ALT1T`: 内点法 1 回の手間の見込み (反復の数の見込み [`crate::params::simplex::LP_ALT_IPM_ITERS`] × 反復ごとの仕事の量を
+/// [`crate::ticks::ic_weights`] で足したもの)。`kkt` が `None` なら、分解の前に分かる量 (行列の非零と次元) だけの下限
+pub(crate) fn alt_ipm_work(kkt: Option<&IpmKkt>, nnz: usize, n: usize, p: usize) -> f64 {
+    let it = tunable!("ENOMOTO_T_LP_ALT_ITERS", crate::params::simplex::LP_ALT_IPM_ITERS, f64);
+    let sol = tunable!("ENOMOTO_T_LP_ALT_SOLVES", crate::params::simplex::LP_ALT_IPM_SOLVES, f64);
+    let w = crate::ticks::ic_weights();
+    use crate::ticks::{IC_DIM, IC_NSOL, IC_VEC};
+    let one = match kkt {
+        Some(k) => k.factor_work(n).iter().map(|&(i, v)| w[i] * v).sum::<f64>() + sol * k.solve_work(nnz, n + p).iter().map(|&(i, v)| w[i] * v).sum::<f64>(),
+        None => w[IC_DIM] * (n + p) as f64 + sol * (w[IC_VEC] * (2 * nnz + n + p) as f64 + w[IC_NSOL]),
+    };
+    it * one
 }
 
 /// [`prebuild_kkt_flops`] で作って使われなかった KKT 系を捨てる (別の行列が同じ番地に来て取り違えないように)。
@@ -412,6 +432,8 @@ struct WarmScaled<'a> {
     lower_bound: Option<&'a (dyn Fn() -> f64 + Sync)>,
     bound_gap: f64,
     bound_pres: f64,
+    /// [`WarmStart::stale_stop`]
+    stale_stop: Option<(f64, f64)>,
     /// 目的値の縮尺 `β γ` (内部の目的値 = 元の目的値 / (β γ))。
     obj_scale: f64,
 }
@@ -449,15 +471,10 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
             eprintln!("IPM factor too large; giving up (setup {:.2}s)", t_kkt.elapsed().as_secs_f64());
         }
         crate::phase_timing::mark("ipm_factor_too_large");
-        return BoxIpmResult {
-            status: Status::NotSolved,
-            x: vec![0.0; n],
-            y: vec![0.0; p],
-            rc: vec![0.0; n],
-            iters: 0,
-            rel_res: (f64::INFINITY, f64::INFINITY, f64::INFINITY),
-        };
+        return not_solved(n, p);
     };
+    // 試作 `ENOMOTO_LP_ALT1T`: 数値分解の演算数が分かったので、手間の見込みを出し、二段解法がそこまで使うまで待つ
+    crate::cancel::alt_reserve(alt_ipm_work(Some(&kkt), a.compute_nnz(), a.ncols(), a.nrows()));
     // 診断 (ENOMOTO_DEBUG_IPM): 設定 (`Aᵀ`・正規方程式か拡大系の組み立て・並べ替え・記号分解) の秒と、分解・求解の集計の始まり
     let setup_secs = t_kkt.elapsed().as_secs_f64();
     if debug {
@@ -528,7 +545,9 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
     for &j in lo.idx.iter().chain(up.idx.iter()) {
         top[j] += 1.0 / w0;
     }
-    kkt.factor(&top, delta, &mut mid);
+    if !factor_start(&mut kkt, a, &top, delta, &mut mid) {
+        return not_solved(n, p);
+    }
     for j in 0..n {
         rhs[j] = -c[j];
     }
@@ -695,6 +714,10 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
     let mut dual_new = vec![0.0; n];
     // これまでで最良の反復点 (相対残差の最大が最小のもの): 数値的に破綻したときに返す。
     let mut best: Option<(f64, Vec<f64>, Vec<f64>, Vec<f64>, (f64, f64, f64))> = None;
+
+    // `best` を取った反復 ([`WarmStart::stale_stop`])
+    let mut best_it = 0usize;
+    let stale_stop = warm.and_then(|w| w.stale_stop);
 
     let mut prev_p = f64::INFINITY;
     let mut prev_d = f64::INFINITY;
@@ -899,7 +922,16 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
                 }
             }
         }
+        let accepted = || stale_stop.zip(best.as_ref()).is_some_and(|((r, g), b)| b.4 .0.max(b.4 .1) <= r && b.4 .2 <= g);
+        if it > 2 * best_it && accepted() && rho <= rho_min * REG_FLOOR_SLACK && delta <= delta_min * REG_FLOOR_SLACK && best.as_ref().is_some_and(|b| worst >= b.0) {
+            if debug {
+                eprintln!("IPM it={it} no better point since it={best_it}; stopping to retry with prescaling");
+            }
+            crate::phase_timing::mark("ipm_stale_stop");
+            break;
+        }
         if best.as_ref().map_or(true, |b| worst < b.0) {
+            best_it = it;
             let mut rc = vec![0.0; n];
             for k in 0..lo.len() {
                 rc[lo.idx[k]] += lo.z[k];
@@ -1475,6 +1507,27 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
     BoxIpmResult { status, x, y: y.iter().map(|v| -v).collect(), rc, iters, rel_res: rel }
 }
 
+/// 初期点の KKT 系を分解する。正規方程式の分解が失敗したら (1e20 の係数のある bley_xs2 は `A D^{-1} A^T` が 1e40 の大きさになり、
+/// 正則化が丸めに消えてピボットが正にならない)、動的な正則化で必ず最後まで分解できる拡大系に切り替える。拡大系の因子が大きすぎれば偽。
+/// 確かめずに解くと `solve_in_place before factor` で落ちる (0.3.10 より前の版)
+fn factor_start(kkt: &mut IpmKkt, a: &FaerCsr, top: &[f64], delta: f64, mid: &mut [f64]) -> bool {
+    if kkt.factor(top, delta, mid) {
+        return true;
+    }
+    crate::phase_timing::mark("ipm_switch_augmented");
+    if env_str!("ENOMOTO_DEBUG_IPM").is_some() {
+        eprintln!("IPM: the normal equations could not be factored at the starting point; switching to the augmented system");
+    }
+    let Some(aug) = IpmKkt::try_augmented(a) else { return false };
+    *kkt = aug;
+    kkt.factor(top, delta, mid)
+}
+
+/// 内点法を始められなかったときの結果 (残差は無限大なので、呼び出し側は受理しない)
+fn not_solved(n: usize, p: usize) -> BoxIpmResult {
+    BoxIpmResult { status: Status::NotSolved, x: vec![0.0; n], y: vec![0.0; p], rc: vec![0.0; n], iters: 0, rel_res: (f64::INFINITY, f64::INFINITY, f64::INFINITY) }
+}
+
 /// IPX (HiGHS) の初期点 (`IPM::ComputeStartingPoint`) を作る ([`solve_box_lp_scaled`] の `ENOMOTO_T_IPM_INIT_IPX`)。
 #[allow(clippy::too_many_arguments)]
 fn init_ipx(
@@ -1499,7 +1552,10 @@ fn init_ipx(
     let p = y.len();
     // 単位行列 (+ 小さな正則化) の KKT 系 [I Aᵀ; A -δI]。
     top.fill(1.0);
-    kkt.factor(top, delta, mid);
+    if !factor_start(kkt, a, top, delta, mid) {
+        // 分解できない: 通常の初期点のまま始める
+        return;
+    }
     // x0 = 0 を境界に寄せ、A dx = b - A x0 の最小ノルム解で直す。
     let x0: Vec<f64> = (0..n).map(|j| 0.0f64.max(l[j]).min(u[j])).collect();
     let mut ax0 = vec![0.0; p];
@@ -1763,6 +1819,45 @@ mod tests {
         let r = solve_box_lp(&a, &b, &c, &l, &u, 200);
         let obj: f64 = c.iter().zip(&r.x).map(|(p, q)| p * q).sum();
         eprintln!("REPLAY status={:?} iters={} obj={obj:.10e} rel_res={:?} time={:.2}s", r.status, r.iters, r.rel_res, t.elapsed().as_secs_f64());
+    }
+
+    /// 正規方程式の分解が初期点で失敗する問題でも落ちない (MIPLIB の bley_xs2: `-x_i + 1e20 y >= 0` の行が多数あり、
+    /// `A D^{-1} A^T` が 1e40 の大きさの階数落ちになる。以前は `NormalKkt::solve_in_place before factor` でパニックした)
+    #[test]
+    fn huge_coefficients_do_not_panic_when_the_normal_equations_fail() {
+        let mut st = 0x2545f4914f6cdd1du64;
+        let mut rnd = |k: u64| {
+            st ^= st << 13;
+            st ^= st >> 7;
+            st ^= st << 17;
+            (st >> 11) % k
+        };
+        let (m, ny) = (300usize, 20usize);
+        let mut failed = 0usize;
+        for case in 0..4 {
+            // 列: y (ny 本)、x_1..x_m、余裕 s_1..s_m。行 i: (y のいくつかの和、半分の行は係数 1e20) - x_i - s_i = 0。1e20 の行が y の本数より
+            // 多いので階数が足りない。分解がまとまり単位になる大きさ (数百行) でだけ失敗する
+            let rows: Vec<Vec<(usize, f64)>> = (0..m)
+                .map(|i| {
+                    let big = rnd(2) == 0;
+                    let cols: std::collections::BTreeSet<usize> = (0..if big { 4 } else { 2 }).map(|_| rnd(ny as u64) as usize).collect();
+                    cols.into_iter().map(|k| (k, if big { 1e20 } else { 1.0 + rnd(100) as f64 })).chain([(ny + i, -1.0), (ny + m + i, -1.0)]).collect()
+                })
+                .collect();
+            let n = ny + 2 * m;
+            let a = csr_from_rows(&rows, n);
+            let u: Vec<f64> = (0..n).map(|j| if j < ny + m { 1.0 } else { f64::INFINITY }).collect();
+            let c: Vec<f64> = (0..n).map(|j| if j < ny { 1.0 } else if j < ny + m { -1.0 } else { 0.0 }).collect();
+            // 初期点の対角: 片側の境界の列は約 1、両側の列は約 2
+            let top: Vec<f64> = u.iter().map(|v| if v.is_finite() { 2.0 } else { 1.0 }).collect();
+            let mut kkt = IpmKkt::new(&a).expect("小さいので作れる");
+            assert!(kkt.is_normal());
+            assert!(factor_start(&mut kkt, &a, &top, 1e-4, &mut vec![0.0; m]));
+            failed += !kkt.is_normal() as usize;
+            let r = solve_box_lp(&a, &vec![0.0; m], &c, &vec![0.0; n], &u, 200);
+            assert!(r.status != Status::Optimal || r.x.iter().all(|v| v.is_finite()), "case {case}: {:?}", r.status);
+        }
+        assert!(failed > 0, "どれでも正規方程式の分解が通るなら、この試験は守る所を通っていない");
     }
 
     #[test]

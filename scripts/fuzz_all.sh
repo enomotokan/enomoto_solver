@@ -30,6 +30,7 @@ fuzz_genlazy scripts/mip_fuzz_genlazy.py 500 0
 fuzz_symmetric scripts/mip_fuzz_symmetric.py 200 0
 fuzz_components scripts/mip_fuzz_components.py 200 0
 fuzz_mcf scripts/mip_fuzz_mcf.py 200 0
+fuzz_vallink scripts/mip_fuzz_vallink.py 1000 0
 fuzz_smallcoef analysis/highsfix_20261211/fuzz_smallcoef.py 2000 0 5
 fuzz_eqtri scripts/mip_fuzz_eqtri.py 4000 0 --threads $T
 fuzz_eqtri_skip scripts/mip_fuzz_eqtri.py 4000 100000 --skip each --threads $T

@@ -108,6 +108,21 @@ pub(crate) mod simplex {
     /// 同時実行で二段解法に割り当てるスレッド数 (残りを内点法 + クロスオーバーに)。二段解法の反復の本体は逐次。
     pub(crate) const RACE_SIMPLEX_THREADS: usize = 1;
 
+    /// 内点法の手間の見込みに使う反復の数 (`ENOMOTO_T_LP_ALT_ITERS`、試作 `ENOMOTO_LP_ALT1T`)。LP 緩和 222 問の内点法の反復の平均
+    /// (analysis/rootheavy_20261228/lp240_sim.py)。二段解法の手間がこの見込みに達するまで内点法を始めない。見込みを 0.5〜2 倍にしても
+    /// 机上の秒はほとんど変わらない。
+    pub(crate) const LP_ALT_IPM_ITERS: f64 = 33.0;
+
+    /// 1 スレッドの交互の時計で、内点法の仕事の量 1 単位あたりのナノ秒 ([`crate::ticks::IC_NAMES`] の順)。LP 240 問の内点法の秒への当てはめ
+    /// (analysis/rootheavy_20261228/lptick_fit.py)。
+    pub(crate) const LP_ALT_IC_W: [f64; 12] = [34.1, 313.0, 440.0, 0.0203, 0.866, 1.38, 1.79, 0.155, 1.01, 1.63, 0.0, 208.0];
+
+    /// 内点法 1 反復あたりの求解の回数の見込み (`ENOMOTO_T_LP_ALT_SOLVES`)。
+    pub(crate) const LP_ALT_IPM_SOLVES: f64 = 2.5;
+
+    /// 1 スレッドの交互で、相手の何倍の手間になったら番を渡すか (`ENOMOTO_T_LP_ALT_RATIO`)。倍々なので切り替えの数は手間の対数で済む。
+    pub(crate) const LP_ALT_RATIO: f64 = 2.0;
+
     /// 内点法 + クロスオーバーを独立な成分ごとに分けて行うときの、1 つで解く成分の変数の数の下限
     /// (`ENOMOTO_T_XO_SPLIT_MIN_VARS`、0 で分けない)。これより小さい成分はまとめて解く。
     pub(crate) const XO_SPLIT_MIN_VARS: usize = 1000;
@@ -1090,6 +1105,11 @@ pub(crate) mod alloc {
     /// 合計 6.46 -> 6.11 秒 (シフト付き幾何平均 0.0194 -> 0.0182 秒、悪くなる問題なし)
     #[cfg(windows)]
     pub(crate) const MIMALLOC_SIZE_LIMIT: usize = usize::MAX;
+    /// 使用量が育った求解で、このメガバイト数以上の確保を 1 つずつ mmap に回す (`memguard::mmap_large`、Linux の glibc だけ)。測って選んだ値:
+    /// 4 MB は kasavu のメモリも約 1 割減らすが、前処理の一時の配列のページを取り直してシステム時間が 120 秒のうち 10 秒増える。8 MB は 1.5 秒で、
+    /// bohle の減り方 (4T で 14 %) は 4 MB とほぼ同じ (analysis/bohlemem_20261228)
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    pub(crate) const MMAP_LARGE_MB: i32 = 8;
 }
 
 /// 内点法 + クロスオーバー (`simplex::crossover`) の既定値 (第 64 回以降の追加分。以前の値は `crossover.rs` の `prm`)。

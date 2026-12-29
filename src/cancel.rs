@@ -332,6 +332,178 @@ fn work_race_over() -> bool {
     })
 }
 
+/// 試作 `ENOMOTO_LP_ALT1T` (`simplex::race::solve_alternate`): 1 スレッドの LP で、内点法 + クロスオーバー (側 0) と二段解法 (側 1) を、手間
+/// ([`crate::ticks::alt_clock`]、決定的) で交互に進める組。同時に動くのは片方だけで、時刻に依らない。[`WorkRace`] との違い:
+/// - 側 0 のスレッドは、側 1 の手間が `gate` に着くまで作らない (着かない小さい LP は、二段解法だけのときと同じ道筋・同じ費用)
+/// - 側 0 は KKT 系の記号分解が済んで手間の見込みが出たら [`alt_reserve`] で申し出て、側 1 の手間がその見込みに着くまで待つ
+/// - 番を渡すのは相手の `ratio` 倍の手間になったとき (倍々なので、切り替えの数は手間の対数)
+pub struct AltRace {
+    prog: [AtomicU64; 2],
+    /// 側 1 がここまで使うまでは側 0 に番を渡さない ([`alt_reserve`])
+    need: AtomicU64,
+    alive: [AtomicBool; 2],
+    won: [AtomicBool; 2],
+    turn: std::sync::Mutex<usize>,
+    cv: std::sync::Condvar,
+    ratio: f64,
+    /// 番を渡した数 (診断)
+    pub switches: AtomicU64,
+    /// 番を持っていた時間 (内点法側, 二段解法側。ナノ秒、診断だけで道筋には使わない) と、今の番の始まり
+    pub nanos: [AtomicU64; 2],
+    since: std::sync::Mutex<Instant>,
+}
+
+impl AltRace {
+    pub fn new(ratio: f64) -> Arc<AltRace> {
+        Arc::new(AltRace {
+            prog: [AtomicU64::new(0), AtomicU64::new(0)],
+            need: AtomicU64::new(0),
+            alive: [AtomicBool::new(false), AtomicBool::new(true)],
+            won: [AtomicBool::new(false), AtomicBool::new(false)],
+            turn: std::sync::Mutex::new(1),
+            cv: std::sync::Condvar::new(),
+            ratio,
+            switches: AtomicU64::new(0),
+            nanos: [AtomicU64::new(0), AtomicU64::new(0)],
+            since: std::sync::Mutex::new(Instant::now()),
+        })
+    }
+    /// 側ごとの手間 (内点法側, 二段解法側)
+    pub fn work(&self) -> [u64; 2] {
+        [self.prog[0].load(Ordering::Acquire), self.prog[1].load(Ordering::Acquire)]
+    }
+    fn wait_turn(&self, side: usize) {
+        let o = 1 - side;
+        let mut t = self.turn.lock().unwrap();
+        while *t != side && self.alive[o].load(Ordering::Acquire) && !self.won[o].load(Ordering::Acquire) && !deadline_passed() {
+            t = self.cv.wait_timeout(t, std::time::Duration::from_millis(50)).unwrap().0;
+        }
+    }
+    fn pass_to(&self, side: usize) {
+        self.switches.fetch_add(1, Ordering::Relaxed);
+        let mut t = self.turn.lock().unwrap();
+        let now = Instant::now();
+        let from = std::mem::replace(&mut *self.since.lock().unwrap(), now);
+        self.nanos[*t].fetch_add(now.saturating_duration_since(from).as_nanos() as u64, Ordering::Relaxed);
+        *t = side;
+        drop(t);
+        self.cv.notify_all();
+    }
+    /// 側 `side` が終わった (`concluded` なら結論を出した)。相手に番を渡す
+    pub fn finish(&self, side: usize, concluded: bool) {
+        if concluded && !self.won[1 - side].load(Ordering::Acquire) {
+            self.won[side].store(true, Ordering::Release);
+        }
+        self.alive[side].store(false, Ordering::Release);
+        self.pass_to(1 - side);
+    }
+}
+
+struct AltSide {
+    r: Arc<AltRace>,
+    side: usize,
+    last: f64,
+    /// 側 1 だけ: (側 0 を始める手間, 側 0 のスレッドを作る口)
+    start: Option<(u64, Box<dyn FnOnce()>)>,
+}
+
+thread_local! {
+    static ALT: RefCell<Option<AltSide>> = const { RefCell::new(None) };
+    static ALT_ON: Cell<bool> = const { Cell::new(false) };
+}
+
+/// `f` を組 `r` の側 `side` として、このスレッドで解く (側 0 は番を待ってから始める)。`start` は側 1 の手間が `.0` に着いたときに 1 度だけ呼ぶ
+pub fn with_alt<R>(r: &Arc<AltRace>, side: usize, start: Option<(u64, Box<dyn FnOnce()>)>, f: impl FnOnce() -> R, concluded: impl FnOnce(&R) -> bool) -> R {
+    if side == 0 {
+        r.wait_turn(0);
+    }
+    let prev = ALT.with(|t| t.borrow_mut().replace(AltSide { r: r.clone(), side, last: crate::ticks::alt_clock(), start }));
+    let on = ALT_ON.with(|o| o.replace(true));
+    let tk = crate::ticks::set_alt_ticks(true);
+    // 途中で panic しても、相手が待ち続けないように終わりの印を付ける
+    struct End<'a>(&'a AltRace, usize, bool, Option<AltSide>, bool, bool);
+    impl Drop for End<'_> {
+        fn drop(&mut self) {
+            ALT_ON.with(|o| o.set(self.2));
+            crate::ticks::set_alt_ticks(self.5);
+            ALT.with(|t| *t.borrow_mut() = self.3.take());
+            self.0.finish(self.1, self.4);
+        }
+    }
+    let mut end = End(r, side, on, prev, false, tk);
+    let out = f();
+    end.4 = concluded(&out);
+    drop(end);
+    out
+}
+
+/// 途中で止められない仕事 (種類 `k` の量 `n`、[`crate::ticks::ipmc`]) を始める前に、数えて、その分まで側 1 が進むのを待つ
+pub fn alt_chunk(k: usize, n: f64) {
+    alt_reserve(crate::ticks::ic_weights()[k] * n);
+    crate::ticks::ipmc(k, n);
+}
+
+/// 内点法側 (側 0) が、これからの手間の見込み `work` を申し出る: 側 1 の手間が、ここまでの内点法側の手間 + `work` に着くまで番を渡して待つ
+pub fn alt_reserve(work: f64) {
+    if !ALT_ON.with(|o| o.get()) {
+        return;
+    }
+    let Some(r) = ALT.with(|t| t.borrow().as_ref().filter(|a| a.side == 0).map(|a| a.r.clone())) else { return };
+    alt_step();
+    let need = r.prog[0].load(Ordering::Acquire) + work.max(0.0) as u64;
+    r.need.store(need, Ordering::Release);
+    if r.alive[1].load(Ordering::Acquire) && !r.won[1].load(Ordering::Acquire) && r.prog[1].load(Ordering::Acquire) < need {
+        r.pass_to(1);
+        r.wait_turn(0);
+    }
+}
+
+/// このスレッドが 1 スレッドの交互の片側か
+pub fn alt_on() -> bool {
+    ALT_ON.with(|o| o.get())
+}
+
+#[inline]
+fn alt_over() -> bool {
+    ALT_ON.with(|o| o.get()) && alt_step()
+}
+
+fn alt_step() -> bool {
+    let (r, side, w, start) = {
+        let now = crate::ticks::alt_clock();
+        let Some((r, side, dw, start)) = ALT.with(|t| {
+            let mut g = t.borrow_mut();
+            let a = g.as_mut()?;
+            let dw = (now - a.last).max(0.0) as u64;
+            a.last = now;
+            let w = a.r.prog[a.side].load(Ordering::Acquire) + dw;
+            let go = a.start.as_ref().is_some_and(|(gate, _)| w >= *gate);
+            Some((a.r.clone(), a.side, dw, if go { a.start.take() } else { None }))
+        }) else {
+            return false;
+        };
+        let w = r.prog[side].fetch_add(dw, Ordering::AcqRel) + dw;
+        (r, side, w, start)
+    };
+    let o = 1 - side;
+    if let Some((_, f)) = start {
+        r.alive[0].store(true, Ordering::Release);
+        r.pass_to(0);
+        f();
+        r.wait_turn(side);
+    } else if !r.won[o].load(Ordering::Acquire) && r.alive[o].load(Ordering::Acquire) {
+        let mut lim = r.ratio * r.prog[o].load(Ordering::Acquire) as f64;
+        if side == 1 {
+            lim = lim.max(r.need.load(Ordering::Acquire) as f64);
+        }
+        if w as f64 > lim {
+            r.pass_to(o);
+            r.wait_turn(side);
+        }
+    }
+    r.won[o].load(Ordering::Acquire)
+}
+
 /// `f` を、このスレッドの LP の手間が今から `cap` 増えたら止める形 ([`is_cancelled`]) で解く。返すのは `f` の結果と、上限に着いて止めたか。
 /// 手間は決定的な時計なので、止まる所は時刻によらない (試作 `ENOMOTO_MIP_ROOTLP_CRASH=t`)
 pub fn with_lp_work_cap<R>(cap: f64, f: impl FnOnce() -> R) -> (R, bool) {
@@ -490,7 +662,7 @@ pub fn is_cancelled() -> bool {
     } else if crate::mip::zeroside::child_on() && crate::mip::zeroside::pause() {
         return true;
     }
-    TOKEN.with(|t| t.borrow().as_ref().is_some_and(|a| a.load(Ordering::Relaxed))) || deadline_passed() || (HALT_CANCELS.with(|h| h.get()) && halted()) || lp_cap_over() || iter_race_over() || work_race_over()
+    TOKEN.with(|t| t.borrow().as_ref().is_some_and(|a| a.load(Ordering::Relaxed))) || deadline_passed() || (HALT_CANCELS.with(|h| h.get()) && halted()) || lp_cap_over() || iter_race_over() || work_race_over() || alt_over()
 }
 
 /// 合間の呼び口を止めておく見張り ([`suspend_yield`])

@@ -1171,18 +1171,20 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
         }
     }
     let v_budget = |s: &State| -> f64 {
+        // 試作 `ENOMOTO_MIP_PRCAP` の `a`: 前の回の used を、その回の予算で頭打ちにして長さの元にする
+        let last_used = if prcap('a') { s.last_used.min(s.last_len) } else { s.last_used };
         if s.v_retry {
-            return s.last_used;
+            return last_used;
         }
         let e_lcg = s.last_gain / s.last_used.max(1.0);
         let e_pre = s.pre_gain / s.pre_ticks.max(1.0);
         if s.last_gain > 0.0 && e_lcg > e_pre {
-            2.0 * s.last_used
+            2.0 * last_used
         } else if has('G') {
             // `G`: 見える成果で続けられなくても、前の回より学んだ節の長さ・LBD の中央値が下がった、または手間あたりの除いた空間が
             // 増えたなら、倍の長さで続ける。ただし兆しだけで続けた回の手間の合計は LCG 以外の手間 (`other`) を越えない
             match (s.g_prev, s.g_last) {
-                (Some((l0, b0, r0)), Some((l1, b1, r1))) if l1 < l0 || b1 < b0 || r1 > r0 => (2.0 * s.last_used).min(other - s.g_spent).max(0.0),
+                (Some((l0, b0, r0)), Some((l1, b1, r1))) if l1 < l0 || b1 < b0 || r1 > r0 => (2.0 * last_used).min(other - s.g_spent).max(0.0),
                 _ => 0.0,
             }
         } else {
@@ -1217,7 +1219,8 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
             let skipped = LPP_SKIPPED.with(|f| f.replace(false));
             let el = now - s.last_end;
             let b = if has('U') {
-                let cap = 2.0 * s.st.per_round.iter().map(|r| r[1]).fold(0.0, f64::max);
+                // 試作 `ENOMOTO_MIP_PRCAP` の `a` ([`prcap`]): 回の used の代わりに min(used, その回の予算) を使う
+                let cap = 2.0 * s.st.per_round.iter().map(|r| if prcap('a') { r[1].min(r[0]) } else { r[1] }).fold(0.0, f64::max);
                 if skipped { cap } else { el.min(cap) }
             } else if skipped {
                 el.max(s.last_used)
@@ -1250,6 +1253,8 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
     // 診断: 暫定解の指紋 (値の並びの FNV)。閉じた行に出す
     let pre_fp = pre_inc.as_ref().map(|x| x.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, v| (h ^ v.to_bits()).wrapping_mul(0x100_0000_01b3)));
     let tr0 = crate::ticks::total();
+    // 診断 `ENOMOTO_MIP_PRELCG_PARTS`: この回の手間の種類ごとの内訳 (回の手間の 1% 以上の種類) を回の終わりに出す
+    let parts0 = if env_str!("ENOMOTO_MIP_PRELCG_PARTS").is_some() { crate::ticks::weighted_parts() } else { Vec::new() };
     let _wall = WallNote(std::time::Instant::now());
     let mut dom = Domain::new(prob);
     dom.dbg_sol = crate::presolve::debug_witness_point(prob.n).map(std::sync::Arc::new);
@@ -2251,6 +2256,12 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
     let used = crate::ticks::total() - tr0;
     s.spent += used;
     s.last_used = used;
+    if !parts0.is_empty() {
+        let p1 = crate::ticks::weighted_parts();
+        let mut d: Vec<(&str, f64)> = p1.iter().zip(&parts0).map(|(a, b)| (a.0, a.1 - b.1)).filter(|x| x.1.abs() > 0.01 * used.abs().max(1.0)).collect();
+        d.sort_by(|a, b| b.1.abs().total_cmp(&a.1.abs()));
+        eprintln!("MIP: PRELCG parts: round {}: used {used:.3e}: {}", s.st.rounds, d.iter().map(|(n, v)| format!("{n} {v:.3e}")).collect::<Vec<_>>().join(", "));
+    }
     if has('G') {
         let med = |mut v: Vec<f64>| -> f64 {
             if v.is_empty() {
@@ -3356,6 +3367,17 @@ pub(crate) fn orbedge() -> bool {
 fn prgrow_diag() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_PRGROW").is_some_and(|v| v.contains('d')))
+}
+
+/// 試作 `ENOMOTO_MIP_PRCAP` (既定は切、analysis/hang10035、HEAD5 の頼みの (3))。前処理の LCG の 1 回は 1 本の衝突の解析の途中では
+/// 止まらないので、used が予算を大きく越えることがある (40163 4T: 予算 5.99e6 に used 2.68e9)。次の回の長さはその used の倍から
+/// 始まり、PRGROW で伸びて 65 秒かかった。
+/// - `a`: 次の回の長さの元を、前の回の used ではなく min(used, その回の予算) にする (`U` の 2×これまでの回の最大、`V`・`G` の 2×前の回)
+/// - `b`: 手間の予算だけの LCG の探索で、伝播が手間の上限で打ち切られ、動いた列が全部まだ固定されていない整数列なら、固定までに要る周の数 ×
+///   この周の手間が回の残りの予算を超えるときにやめる ([`super::domain::Domain::creeping_over`]。`creeping_far` の行と列の数の和の代わりに残りの予算と比べる)
+/// - `w`: 節の衝突解析 ([`super::domain::Domain::analyze_multi_bumps`]) の「同じ列・側の前の変更」を、鎖を歩かず二分探索で引く (返す変更と手間の数は同じ)
+pub(crate) fn prcap(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_PRCAP").is_some_and(|v| v.contains(c))
 }
 
 pub(crate) fn prgrow() -> bool {

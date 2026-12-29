@@ -1,0 +1,195 @@
+# HiGHS 1.16.1 の行の列挙の数え上げ (HPresolveEnumeration.cpp に printf を足した版、1T、3 本並列)
+ex9: ENUMCOUNT cand 400 rows 68 sols 180 fixed 714 secs 0.360;ENUMCOUNT cand 400 rows 145 sols 449 fixed 7398 secs 1.092;   Timing            2.35
+ex9__q2: ENUMCOUNT cand 400 rows 72 sols 197 fixed 704 secs 0.593;ENUMCOUNT cand 400 rows 170 sols 467 fixed 7410 secs 1.798;ENUMCOUNT cand 1 rows 1 sols 4 fixed 0 secs 0.000;ENUMCOUNT cand 1 rows 1 sols 4 fixed 0 secs 0.000;   Timing            3.41
+ex9__q3: ENUMCOUNT cand 400 rows 66 sols 175 fixed 689 secs 0.499;ENUMCOUNT cand 400 rows 155 sols 445 fixed 7430 secs 2.178;   Timing            3.68
+
+# snp-02-004-104 q0 1T の最初の reduce (ENOMOTO_PROF_PRESOLVE=1・ENOMOTO_DEBUG_PRESOLVE_ROUNDS=1): 回りごと
+PRESOLVE_ROUND 0 a_rows=41014 g_multi=18105 fixed=84880 log=55844 prop_passes=1 prop_conv=true eq_conv=Some(false) work=1448006 budget=163760600 t=251.2ms
+PRESOLVE_ROUND 1 a_rows=40592 g_multi=17904 fixed=86494 log=57101 prop_passes=2 prop_conv=false eq_conv=Some(false) work=2602040 budget=163760600 t=389.7ms
+PRESOLVE_ROUND 2 a_rows=40081 g_multi=18315 fixed=87267 log=57615 prop_passes=2 prop_conv=false eq_conv=Some(false) work=3747911 budget=163760600 t=515.9ms
+PRESOLVE_ROUND 3 a_rows=39979 g_multi=18298 fixed=87749 log=57689 prop_passes=2 prop_conv=false eq_conv=Some(false) work=4890759 budget=163760600 t=637.4ms
+PRESOLVE_ROUND 4 a_rows=39931 g_multi=18279 fixed=87915 log=57739 prop_passes=2 prop_conv=false eq_conv=Some(false) work=6031564 budget=163760600 t=762.7ms
+PRESOLVE_ROUND 5 a_rows=39928 g_multi=18279 fixed=87921 log=57742 prop_passes=2 prop_conv=false eq_conv=Some(false) work=7627157 budget=163760600 t=865.2ms
+PRESOLVE_ROUND 6 a_rows=39925 g_multi=18279 fixed=87924 log=57745 prop_passes=2 prop_conv=true eq_conv=Some(true) work=8996935 budget=163760600 t=958.1ms
+PRESOLVE_ROUND 7 a_rows=39922 g_multi=18279 fixed=87927 log=57748 prop_passes=2 prop_conv=true eq_conv=Some(true) work=10366689 budget=163760600 t=1047.5ms
+PRESOLVE_ROUND 8 a_rows=39919 g_multi=18279 fixed=87930 log=57751 prop_passes=2 prop_conv=true eq_conv=Some(true) work=11736419 budget=163760600 t=1135.1ms
+PRESOLVE_ROUND 9 a_rows=39916 g_multi=18279 fixed=87933 log=57754 prop_passes=2 prop_conv=true eq_conv=Some(true) work=13106125 budget=163760600 t=1226.8ms
+PRESOLVE_ROUND 10 a_rows=39913 g_multi=18279 fixed=87936 log=57757 prop_passes=2 prop_conv=true eq_conv=Some(true) work=14475807 budget=163760600 t=1327.6ms
+PRESOLVE_ROUND 11 a_rows=39910 g_multi=18279 fixed=87939 log=57760 prop_passes=2 prop_conv=true eq_conv=Some(true) work=15845465 budget=163760600 t=1419.1ms
+PRESOLVE_ROUND 12 a_rows=39907 g_multi=18279 fixed=87942 log=57763 prop_passes=2 prop_conv=true eq_conv=Some(true) work=17215099 budget=163760600 t=1516.4ms
+PRESOLVE_ROUND 13 a_rows=39904 g_multi=18279 fixed=87945 log=57766 prop_passes=2 prop_conv=true eq_conv=Some(true) work=18584709 budget=163760600 t=1604.1ms
+PRESOLVE_ROUND 14 a_rows=39901 g_multi=18279 fixed=87948 log=57769 prop_passes=2 prop_conv=true eq_conv=Some(true) work=19954295 budget=163760600 t=1693.5ms
+PRESOLVE_ROUND 15 a_rows=39898 g_multi=18279 fixed=87951 log=57772 prop_passes=2 prop_conv=true eq_conv=Some(true) work=21323857 budget=163760600 t=1781.5ms
+PRESOLVE_ROUND 16 a_rows=39895 g_multi=18279 fixed=87954 log=57775 prop_passes=2 prop_conv=true eq_conv=Some(true) work=22693395 budget=163760600 t=1876.5ms
+PRESOLVE_ROUND 17 a_rows=39892 g_multi=18279 fixed=87957 log=57778 prop_passes=2 prop_conv=true eq_conv=Some(true) work=24062909 budget=163760600 t=1981.3ms
+PRESOLVE_ROUND 18 a_rows=39889 g_multi=18279 fixed=87960 log=57781 prop_passes=2 prop_conv=true eq_conv=Some(true) work=25432399 budget=163760600 t=2086.4ms
+PRESOLVE_ROUND 19 a_rows=39886 g_multi=18279 fixed=87963 log=57784 prop_passes=2 prop_conv=true eq_conv=Some(true) work=26801865 budget=163760600 t=2186.1ms
+PRESOLVE_ROUND 20 a_rows=39883 g_multi=18279 fixed=87966 log=57787 prop_passes=2 prop_conv=true eq_conv=Some(true) work=28171307 budget=163760600 t=2288.3ms
+PRESOLVE_ROUND 21 a_rows=39880 g_multi=18279 fixed=87969 log=57790 prop_passes=2 prop_conv=true eq_conv=Some(true) work=29540725 budget=163760600 t=2386.1ms
+PRESOLVE_ROUND 22 a_rows=39877 g_multi=18279 fixed=87972 log=57793 prop_passes=2 prop_conv=true eq_conv=Some(true) work=30910119 budget=163760600 t=2488.5ms
+PRESOLVE_ROUND 23 a_rows=39874 g_multi=18279 fixed=87975 log=57796 prop_passes=2 prop_conv=true eq_conv=Some(true) work=32279489 budget=163760600 t=2593.3ms
+PRESOLVE_ROUND 24 a_rows=39871 g_multi=18279 fixed=87978 log=57799 prop_passes=2 prop_conv=true eq_conv=Some(true) work=33648835 budget=163760600 t=2683.9ms
+PRESOLVE_ROUND 25 a_rows=39868 g_multi=18279 fixed=87981 log=57802 prop_passes=2 prop_conv=true eq_conv=Some(true) work=35018157 budget=163760600 t=2773.9ms
+PRESOLVE_ROUND 26 a_rows=39865 g_multi=18279 fixed=87984 log=57805 prop_passes=2 prop_conv=true eq_conv=Some(true) work=36387455 budget=163760600 t=2862.2ms
+PRESOLVE_ROUND 27 a_rows=39862 g_multi=18279 fixed=87987 log=57808 prop_passes=2 prop_conv=true eq_conv=Some(true) work=37756729 budget=163760600 t=2952.5ms
+PRESOLVE_ROUND 28 a_rows=39859 g_multi=18279 fixed=87990 log=57811 prop_passes=2 prop_conv=true eq_conv=Some(true) work=39125979 budget=163760600 t=3046.1ms
+PRESOLVE_ROUND 29 a_rows=39856 g_multi=18279 fixed=87993 log=57814 prop_passes=2 prop_conv=true eq_conv=Some(true) work=40495205 budget=163760600 t=3157.4ms
+PRESOLVE_ROUND 30 a_rows=39853 g_multi=18279 fixed=87996 log=57817 prop_passes=2 prop_conv=true eq_conv=Some(true) work=41864407 budget=163760600 t=3266.2ms
+PRESOLVE_ROUND 31 a_rows=39850 g_multi=18279 fixed=87999 log=57820 prop_passes=2 prop_conv=true eq_conv=Some(true) work=43233585 budget=163760600 t=3369.4ms
+PRESOLVE_ROUND 32 a_rows=39847 g_multi=18279 fixed=88002 log=57823 prop_passes=2 prop_conv=true eq_conv=Some(true) work=44602739 budget=163760600 t=3484.8ms
+PRESOLVE_ROUND 33 a_rows=39844 g_multi=18279 fixed=88005 log=57826 prop_passes=2 prop_conv=true eq_conv=Some(true) work=45971869 budget=163760600 t=3598.3ms
+PRESOLVE_ROUND 34 a_rows=39841 g_multi=18279 fixed=88008 log=57829 prop_passes=2 prop_conv=true eq_conv=Some(true) work=47340975 budget=163760600 t=3719.2ms
+PRESOLVE_ROUND 35 a_rows=39838 g_multi=18279 fixed=88011 log=57832 prop_passes=2 prop_conv=true eq_conv=Some(true) work=48710057 budget=163760600 t=3845.7ms
+PRESOLVE_ROUND 36 a_rows=39835 g_multi=18279 fixed=88014 log=57835 prop_passes=2 prop_conv=true eq_conv=Some(true) work=50079115 budget=163760600 t=3963.8ms
+PRESOLVE_ROUND 37 a_rows=39832 g_multi=18279 fixed=88017 log=57838 prop_passes=2 prop_conv=true eq_conv=Some(true) work=51448149 budget=163760600 t=4080.6ms
+PRESOLVE_ROUND 38 a_rows=39829 g_multi=18279 fixed=88020 log=57841 prop_passes=2 prop_conv=true eq_conv=Some(true) work=52817159 budget=163760600 t=4197.4ms
+PRESOLVE_ROUND 39 a_rows=39826 g_multi=18279 fixed=88023 log=57844 prop_passes=2 prop_conv=true eq_conv=Some(true) work=54186145 budget=163760600 t=4310.6ms
+PRESOLVE_ROUND 40 a_rows=39823 g_multi=18279 fixed=88026 log=57847 prop_passes=2 prop_conv=true eq_conv=Some(true) work=55555107 budget=163760600 t=4418.6ms
+PRESOLVE_ROUND 41 a_rows=39820 g_multi=18279 fixed=88029 log=57850 prop_passes=2 prop_conv=true eq_conv=Some(true) work=56924045 budget=163760600 t=4533.2ms
+PRESOLVE_ROUND 42 a_rows=39817 g_multi=18279 fixed=88032 log=57853 prop_passes=2 prop_conv=true eq_conv=Some(true) work=58292959 budget=163760600 t=4647.8ms
+PRESOLVE_ROUND 43 a_rows=39814 g_multi=18279 fixed=88035 log=57856 prop_passes=2 prop_conv=true eq_conv=Some(true) work=59661849 budget=163760600 t=4752.1ms
+PRESOLVE_ROUND 44 a_rows=39811 g_multi=18279 fixed=88038 log=57859 prop_passes=2 prop_conv=true eq_conv=Some(true) work=61030715 budget=163760600 t=4858.1ms
+PRESOLVE_ROUND 45 a_rows=39808 g_multi=18279 fixed=88041 log=57862 prop_passes=2 prop_conv=true eq_conv=Some(true) work=62399557 budget=163760600 t=4981.1ms
+PRESOLVE_ROUND 46 a_rows=39805 g_multi=18279 fixed=88044 log=57865 prop_passes=2 prop_conv=true eq_conv=Some(true) work=63768375 budget=163760600 t=5099.8ms
+PRESOLVE_ROUND 47 a_rows=39802 g_multi=18279 fixed=88047 log=57868 prop_passes=2 prop_conv=true eq_conv=Some(true) work=65137169 budget=163760600 t=5212.5ms
+PRESOLVE_ROUND 48 a_rows=39799 g_multi=18279 fixed=88050 log=57871 prop_passes=2 prop_conv=true eq_conv=Some(true) work=66505939 budget=163760600 t=5320.3ms
+PRESOLVE_ROUND 49 a_rows=39796 g_multi=18279 fixed=88053 log=57874 prop_passes=2 prop_conv=true eq_conv=Some(true) work=67874685 budget=163760600 t=5437.8ms
+PRESOLVE_ROUND 50 a_rows=39793 g_multi=18279 fixed=88056 log=57877 prop_passes=2 prop_conv=true eq_conv=Some(true) work=69243407 budget=163760600 t=5553.3ms
+PRESOLVE_ROUND 51 a_rows=39790 g_multi=18279 fixed=88059 log=57880 prop_passes=2 prop_conv=true eq_conv=Some(true) work=70612105 budget=163760600 t=5662.7ms
+PRESOLVE_ROUND 52 a_rows=39787 g_multi=18279 fixed=88062 log=57883 prop_passes=2 prop_conv=true eq_conv=Some(true) work=71980779 budget=163760600 t=5769.7ms
+PRESOLVE_ROUND 53 a_rows=39784 g_multi=18279 fixed=88065 log=57886 prop_passes=2 prop_conv=true eq_conv=Some(true) work=73349429 budget=163760600 t=5885.7ms
+PRESOLVE_ROUND 54 a_rows=39781 g_multi=18279 fixed=88068 log=57889 prop_passes=2 prop_conv=true eq_conv=Some(true) work=74718055 budget=163760600 t=5990.4ms
+PRESOLVE_ROUND 55 a_rows=39778 g_multi=18279 fixed=88071 log=57892 prop_passes=2 prop_conv=true eq_conv=Some(true) work=76086657 budget=163760600 t=6094.6ms
+PRESOLVE_ROUND 56 a_rows=39775 g_multi=18279 fixed=88074 log=57895 prop_passes=2 prop_conv=true eq_conv=Some(true) work=77455235 budget=163760600 t=6198.4ms
+PRESOLVE_ROUND 57 a_rows=39772 g_multi=18279 fixed=88077 log=57898 prop_passes=2 prop_conv=true eq_conv=Some(true) work=78823789 budget=163760600 t=6304.6ms
+PRESOLVE_ROUND 58 a_rows=39769 g_multi=18279 fixed=88080 log=57901 prop_passes=2 prop_conv=true eq_conv=Some(true) work=80192319 budget=163760600 t=6408.6ms
+PRESOLVE_ROUND 59 a_rows=39766 g_multi=18279 fixed=88083 log=57904 prop_passes=2 prop_conv=true eq_conv=Some(true) work=81560825 budget=163760600 t=6510.6ms
+PRESOLVE_ROUND 60 a_rows=39763 g_multi=18279 fixed=88086 log=57907 prop_passes=2 prop_conv=true eq_conv=Some(true) work=82929307 budget=163760600 t=6612.1ms
+PRESOLVE_ROUND 61 a_rows=39760 g_multi=18279 fixed=88089 log=57910 prop_passes=2 prop_conv=true eq_conv=Some(true) work=84297765 budget=163760600 t=6717.6ms
+PRESOLVE_ROUND 62 a_rows=39757 g_multi=18279 fixed=88092 log=57913 prop_passes=2 prop_conv=true eq_conv=Some(true) work=85666199 budget=163760600 t=6823.3ms
+PRESOLVE_ROUND 63 a_rows=39754 g_multi=18279 fixed=88095 log=57916 prop_passes=2 prop_conv=true eq_conv=Some(true) work=87034609 budget=163760600 t=6929.9ms
+PRESOLVE_ROUND 64 a_rows=39751 g_multi=18279 fixed=88098 log=57919 prop_passes=2 prop_conv=true eq_conv=Some(true) work=88402995 budget=163760600 t=7039.2ms
+PRESOLVE_ROUND 65 a_rows=39748 g_multi=18279 fixed=88101 log=57922 prop_passes=2 prop_conv=true eq_conv=Some(true) work=89771357 budget=163760600 t=7144.5ms
+PRESOLVE_ROUND 66 a_rows=39745 g_multi=18279 fixed=88104 log=57925 prop_passes=2 prop_conv=true eq_conv=Some(true) work=91139695 budget=163760600 t=7247.4ms
+PRESOLVE_ROUND 67 a_rows=39742 g_multi=18279 fixed=88107 log=57928 prop_passes=2 prop_conv=true eq_conv=Some(true) work=92508009 budget=163760600 t=7353.5ms
+PRESOLVE_ROUND 68 a_rows=39739 g_multi=18279 fixed=88110 log=57931 prop_passes=2 prop_conv=true eq_conv=Some(true) work=93876299 budget=163760600 t=7474.6ms
+PRESOLVE_ROUND 69 a_rows=39736 g_multi=18279 fixed=88113 log=57934 prop_passes=2 prop_conv=true eq_conv=Some(true) work=95244565 budget=163760600 t=7591.5ms
+PRESOLVE_ROUND 70 a_rows=39733 g_multi=18279 fixed=88116 log=57937 prop_passes=2 prop_conv=true eq_conv=Some(true) work=96612807 budget=163760600 t=7703.2ms
+PRESOLVE_ROUND 71 a_rows=39730 g_multi=18279 fixed=88119 log=57940 prop_passes=2 prop_conv=true eq_conv=Some(true) work=97981025 budget=163760600 t=7812.1ms
+PRESOLVE_ROUND 72 a_rows=39727 g_multi=18279 fixed=88122 log=57943 prop_passes=2 prop_conv=true eq_conv=Some(true) work=99349219 budget=163760600 t=7933.6ms
+PRESOLVE_ROUND 73 a_rows=39724 g_multi=18279 fixed=88125 log=57946 prop_passes=2 prop_conv=true eq_conv=Some(true) work=100717389 budget=163760600 t=8050.3ms
+PRESOLVE_ROUND 74 a_rows=39721 g_multi=18279 fixed=88128 log=57949 prop_passes=2 prop_conv=true eq_conv=Some(true) work=102085535 budget=163760600 t=8166.6ms
+PRESOLVE_ROUND 75 a_rows=39718 g_multi=18279 fixed=88131 log=57952 prop_passes=2 prop_conv=true eq_conv=Some(true) work=103453657 budget=163760600 t=8281.3ms
+PRESOLVE_ROUND 76 a_rows=39715 g_multi=18279 fixed=88134 log=57955 prop_passes=2 prop_conv=true eq_conv=Some(true) work=104821755 budget=163760600 t=8389.8ms
+PRESOLVE_ROUND 77 a_rows=39712 g_multi=18279 fixed=88137 log=57958 prop_passes=2 prop_conv=true eq_conv=Some(true) work=106189829 budget=163760600 t=8494.8ms
+PRESOLVE_ROUND 78 a_rows=39709 g_multi=18279 fixed=88140 log=57961 prop_passes=2 prop_conv=true eq_conv=Some(true) work=107557879 budget=163760600 t=8602.4ms
+PRESOLVE_ROUND 79 a_rows=39706 g_multi=18279 fixed=88143 log=57964 prop_passes=2 prop_conv=true eq_conv=Some(true) work=108925905 budget=163760600 t=8712.0ms
+PRESOLVE_ROUND 80 a_rows=39703 g_multi=18279 fixed=88146 log=57967 prop_passes=2 prop_conv=true eq_conv=Some(true) work=110293907 budget=163760600 t=8823.2ms
+PRESOLVE_ROUND 81 a_rows=39700 g_multi=18279 fixed=88149 log=57970 prop_passes=2 prop_conv=true eq_conv=Some(true) work=111661885 budget=163760600 t=8938.3ms
+PRESOLVE_ROUND 82 a_rows=39697 g_multi=18279 fixed=88152 log=57973 prop_passes=2 prop_conv=true eq_conv=Some(true) work=113029839 budget=163760600 t=9063.9ms
+PRESOLVE_ROUND 83 a_rows=39694 g_multi=18279 fixed=88155 log=57976 prop_passes=2 prop_conv=true eq_conv=Some(true) work=114397769 budget=163760600 t=9183.7ms
+PRESOLVE_ROUND 84 a_rows=39691 g_multi=18279 fixed=88158 log=57979 prop_passes=2 prop_conv=true eq_conv=Some(true) work=115765675 budget=163760600 t=9299.0ms
+PRESOLVE_ROUND 85 a_rows=39688 g_multi=18279 fixed=88161 log=57982 prop_passes=2 prop_conv=true eq_conv=Some(true) work=117133557 budget=163760600 t=9418.4ms
+PRESOLVE_ROUND 86 a_rows=39685 g_multi=18279 fixed=88164 log=57985 prop_passes=2 prop_conv=true eq_conv=Some(true) work=118501415 budget=163760600 t=9533.3ms
+PRESOLVE_ROUND 87 a_rows=39682 g_multi=18279 fixed=88167 log=57988 prop_passes=2 prop_conv=true eq_conv=Some(true) work=119869249 budget=163760600 t=9653.6ms
+PRESOLVE_ROUND 88 a_rows=39679 g_multi=18279 fixed=88170 log=57991 prop_passes=2 prop_conv=true eq_conv=Some(true) work=121237059 budget=163760600 t=9763.3ms
+PRESOLVE_ROUND 89 a_rows=39676 g_multi=18279 fixed=88173 log=57994 prop_passes=2 prop_conv=true eq_conv=Some(true) work=122604845 budget=163760600 t=9875.4ms
+PRESOLVE_ROUND 90 a_rows=39673 g_multi=18279 fixed=88176 log=57997 prop_passes=2 prop_conv=true eq_conv=Some(true) work=123972607 budget=163760600 t=10003.6ms
+PRESOLVE_ROUND 91 a_rows=39670 g_multi=18279 fixed=88179 log=58000 prop_passes=2 prop_conv=true eq_conv=Some(true) work=125340345 budget=163760600 t=10131.2ms
+PRESOLVE_ROUND 92 a_rows=39667 g_multi=18279 fixed=88182 log=58003 prop_passes=2 prop_conv=true eq_conv=Some(true) work=126708059 budget=163760600 t=10254.1ms
+PRESOLVE_ROUND 93 a_rows=39664 g_multi=18279 fixed=88185 log=58006 prop_passes=2 prop_conv=true eq_conv=Some(true) work=128075749 budget=163760600 t=10379.7ms
+PRESOLVE_ROUND 94 a_rows=39661 g_multi=18279 fixed=88188 log=58009 prop_passes=2 prop_conv=true eq_conv=Some(true) work=129443415 budget=163760600 t=10503.6ms
+PRESOLVE_ROUND 95 a_rows=39658 g_multi=18279 fixed=88191 log=58012 prop_passes=2 prop_conv=true eq_conv=Some(true) work=130811057 budget=163760600 t=10630.1ms
+PRESOLVE_ROUND 96 a_rows=39655 g_multi=18279 fixed=88194 log=58015 prop_passes=2 prop_conv=true eq_conv=Some(true) work=132178675 budget=163760600 t=10757.8ms
+PRESOLVE_ROUND 97 a_rows=39652 g_multi=18279 fixed=88197 log=58018 prop_passes=2 prop_conv=true eq_conv=Some(true) work=133546269 budget=163760600 t=10895.2ms
+PRESOLVE_ROUND 98 a_rows=39649 g_multi=18279 fixed=88200 log=58021 prop_passes=2 prop_conv=true eq_conv=Some(true) work=134913839 budget=163760600 t=11019.7ms
+PRESOLVE_ROUND 99 a_rows=39647 g_multi=18278 fixed=88202 log=58023 prop_passes=2 prop_conv=true eq_conv=Some(true) work=136281387 budget=163760600 t=11141.6ms
+PRESOLVE_ROUND 100 a_rows=39646 g_multi=18276 fixed=88204 log=58024 prop_passes=2 prop_conv=true eq_conv=Some(true) work=137648914 budget=163760600 t=11264.4ms
+PRESOLVE_ROUND 101 a_rows=39646 g_multi=18274 fixed=88205 log=58024 prop_passes=2 prop_conv=true eq_conv=Some(true) work=138561322 budget=163760600 t=11364.4ms
+PRESOLVE_ROUNDS_END rounds=102 reason=fixpoint final_prop_passes=2 final_prop_conv=true t=11368.3ms
+
+# 同、段ごとの合計 (ms・回数)
+total                            11368 1
+aggregator                        3636 102
+parallelcols                      1849 102
+reduce_inequalities(round)        1033 102
+colsingleton                       770 102
+propagate                          623 102
+eqprop                             593 102
+extract_bounds(inner)              358 101
+dualfix                            240 102
+slackcol                           230 102
+doubleton                          218 102
+foldfixed(G)                       127 102
+oppositepairs                      106 102
+rowsingleton                        96 102
+reduce_equalities(dedupe)           18 1
+foldfixed(A)                        16 5
+scaling::apply                      12 1
+reduce_inequalities                 12 1
+rebuild_g(inner)                    12 5
+scaling::compute                     2 1
+final                                0 1
+
+# snp q0 1T の求解全体の run_extended の呼び (2 本並列)
+PRESOLVE_ROUNDS_END rounds=102 reason=fixpoint final_prop_passes=2 final_prop_conv=true t=12641.6ms
+PRESOLVE_ROUNDS_END rounds=2 reason=fixpoint final_prop_passes=1 final_prop_conv=true t=208.2ms
+PRESOLVE_ROUNDS_END rounds=2 reason=struct_stop final_prop_passes=2 final_prop_conv=true t=230.9ms
+PRESOLVE_ROUNDS_END rounds=2 reason=struct_stop final_prop_passes=1 final_prop_conv=true t=0.1ms
+PRESOLVE_ROUNDS_END rounds=2 reason=struct_stop final_prop_passes=1 final_prop_conv=true t=0.0ms
+PRESOLVE_ROUNDS_END rounds=2 reason=struct_stop final_prop_passes=1 final_prop_conv=true t=0.1ms
+PRESOLVE_ROUNDS_END rounds=2 reason=struct_stop final_prop_passes=1 final_prop_conv=true t=142.0ms
+PRESOLVE_ROUNDS_END rounds=5 reason=struct_stop final_prop_passes=1 final_prop_conv=true t=459.6ms
+PRESOLVE_ROUNDS_END rounds=2 reason=struct_stop final_prop_passes=1 final_prop_conv=true t=0.1ms
+PRESOLVE_ROUNDS_END rounds=2 reason=struct_stop final_prop_passes=1 final_prop_conv=true t=0.0ms
+PRESOLVE_ROUNDS_END rounds=2 reason=struct_stop final_prop_passes=1 final_prop_conv=true t=174.6ms
+PRESOLVE_ROUNDS_END rounds=5 reason=struct_stop final_prop_passes=2 final_prop_conv=false t=529.5ms
+PRESOLVE_ROUNDS_END rounds=104 reason=struct_stop final_prop_passes=1 final_prop_conv=true t=19171.7ms
+MIP: solve_mip ends 234.79s after its entry
+
+# snp q3 1T の求解全体の run_extended の呼び (2 本並列)
+PRESOLVE_ROUNDS_END rounds=104 reason=struct_stop final_prop_passes=1 final_prop_conv=true t=17916.3ms
+PRESOLVE_ROUNDS_END rounds=2 reason=fixpoint final_prop_passes=1 final_prop_conv=true t=421.6ms
+PRESOLVE_ROUNDS_END rounds=2 reason=struct_stop final_prop_passes=2 final_prop_conv=true t=327.8ms
+PRESOLVE_ROUNDS_END rounds=3 reason=struct_stop final_prop_passes=2 final_prop_conv=true t=460.5ms
+PRESOLVE_ROUNDS_END rounds=2 reason=struct_stop final_prop_passes=1 final_prop_conv=true t=0.1ms
+PRESOLVE_ROUNDS_END rounds=2 reason=struct_stop final_prop_passes=1 final_prop_conv=true t=0.0ms
+PRESOLVE_ROUNDS_END rounds=2 reason=struct_stop final_prop_passes=1 final_prop_conv=true t=0.1ms
+PRESOLVE_ROUNDS_END rounds=2 reason=struct_stop final_prop_passes=2 final_prop_conv=true t=261.9ms
+PRESOLVE_ROUNDS_END rounds=5 reason=struct_stop final_prop_passes=2 final_prop_conv=false t=791.3ms
+PRESOLVE_ROUNDS_END rounds=2 reason=struct_stop final_prop_passes=1 final_prop_conv=true t=0.1ms
+PRESOLVE_ROUNDS_END rounds=2 reason=struct_stop final_prop_passes=1 final_prop_conv=true t=0.0ms
+PRESOLVE_ROUNDS_END rounds=2 reason=struct_stop final_prop_passes=2 final_prop_conv=true t=410.2ms
+PRESOLVE_ROUNDS_END rounds=4 reason=struct_stop final_prop_passes=2 final_prop_conv=false t=998.0ms
+PRESOLVE_ROUNDS_END rounds=104 reason=struct_stop final_prop_passes=1 final_prop_conv=true t=14769.5ms
+MIP: solve_mip ends 297.12s after its entry
+
+# snp q0 1T の終わりの磨き (NODEPROF の後) のスタック (約 1 秒ごと、秒・上から)
+1798548253.337 presolve::scaling::row_norm_update ()<presolve::scaling::compute ()<presolve::run_extended ()<simplex::solve_lp_dual_full_status ()<simplex::solve_lp_dual_with ()<solver::solve_lp_plain ()<mip::polish_solution ()<mip::solve_mip_inner ()<mip::sol
+1798548254.469 presolve::parallelcols::merge_parallel_columns_if_any ()<presolve::run_extended ()<simplex::solve_lp_dual_full_status ()<simplex::solve_lp_dual_with ()<solver::solve_lp_plain ()<mip::polish_solution ()<mip::solve_mip_inner ()<mip::solver::memcap
+1798548255.552 presolve::propagate::extract_bounds ()<presolve::run_extended ()<simplex::solve_lp_dual_full_status ()<simplex::solve_lp_dual_with ()<solver::solve_lp_plain ()<mip::polish_solution ()<mip::solve_mip_inner ()<mip::solver::memcap_start::{closure#0
+1798548256.599 presolve::aggregator::compute_row_activity ()<presolve::aggregator::eliminate_implied_free_columns_v2_if_any_scaled ()<presolve::run_extended ()<simplex::solve_lp_dual_full_status ()<simplex::solve_lp_dual_with ()<solver::solve_lp_plain ()<mip::
+1798548257.693 presolve::propagate::extract_bounds ()<presolve::run_extended ()<simplex::solve_lp_dual_full_status ()<simplex::solve_lp_dual_with ()<solver::solve_lp_plain ()<mip::polish_solution ()<mip::solve_mip_inner ()<mip::solver::memcap_start::{closure#0
+1798548258.771 presolve::run_extended ()<simplex::solve_lp_dual_full_status ()<simplex::solve_lp_dual_with ()<solver::solve_lp_plain ()<mip::polish_solution ()<mip::solve_mip_inner ()<mip::solver::memcap_start::{closure#0}::{closure#0} ()<solve_id::with::<!, m
+1798548259.721 <core::iter::adapters::map::Map<core::slice::iter::Iter<usize>, presolve::a<<alloc::vec::Vec<alloc::vec::Vec<usize>> as alloc::vec::spec_from_iter_nest<presolve::aggregator::eliminate_implied_free_columns_v2_scaled ()<presolve::aggregator::elimi
+1798548260.777 presolve::run_extended ()<simplex::solve_lp_dual_full_status ()<simplex::solve_lp_dual_with ()<solver::solve_lp_plain ()<mip::polish_solution ()<mip::solve_mip_inner ()<mip::solver::memcap_start::{closure#0}::{closure#0} ()<solve_id::with::<!, m
+1798548261.760 presolve::aggregator::eliminate_implied_free_columns_v2_scaled::{closure#8}<presolve::aggregator::eliminate_implied_free_columns_v2_scaled ()<presolve::aggregator::eliminate_implied_free_columns_v2_if_any_scaled ()<presolve::run_extended ()<simp
+1798548262.753 presolve::parallelcols::merge_parallel_columns_if_any ()<presolve::run_extended ()<simplex::solve_lp_dual_full_status ()<simplex::solve_lp_dual_with ()<solver::solve_lp_plain ()<mip::polish_solution ()<mip::solve_mip_inner ()<mip::solver::memcap
+1798548263.744 presolve::propagate::extract_bounds ()<presolve::run_extended ()<simplex::solve_lp_dual_full_status ()<simplex::solve_lp_dual_with ()<solver::solve_lp_plain ()<mip::polish_solution ()<mip::solve_mip_inner ()<mip::solver::memcap_start::{closure#0
+1798548264.741 presolve::run_extended ()<simplex::solve_lp_dual_full_status ()<simplex::solve_lp_dual_with ()<solver::solve_lp_plain ()<mip::polish_solution ()<mip::solve_mip_inner ()<mip::solver::memcap_start::{closure#0}::{closure#0} ()<solve_id::with::<!, m
+1798548265.776 presolve::aggregator::eliminate_implied_free_columns_v2_scaled ()<presolve::aggregator::eliminate_implied_free_columns_v2_if_any_scaled ()<presolve::run_extended ()<simplex::solve_lp_dual_full_status ()<simplex::solve_lp_dual_with ()<solver::sol
+1798548266.712 sparse::csr_row_vec ()<<alloc::vec::Vec<alloc::vec::Vec<(usize, f64)>> as alloc::vec::spec_from_it<presolve::colsingleton::eliminate_singleton_equalities_view ()<presolve::run_extended ()<simplex::solve_lp_dual_full_status ()<simplex::solve_lp_d
+1798548267.702 presolve::redundancy::reduce_inequalities ()<presolve::run_extended ()<simplex::solve_lp_dual_full_status ()<simplex::solve_lp_dual_with ()<solver::solve_lp_plain ()<mip::polish_solution ()<mip::solve_mip_inner ()<mip::solver::memcap_start::{clo
+1798548268.720 <simplex::lu::FtLu>::u_solve_partial ()<<simplex::lu::FtLu>::pair_r_u_permute_tracked ()<<simplex::lu::FtLu>::solve_sparse_into_pair_capture_tracked ()<<simplex::basis_kernel::BasisKernel>::ftran_fused::<true> ()<simplex::slope_intercept_dual::s
+1798548269.657 simplex::slope_intercept_dual::fresh_d_into ()<simplex::slope_intercept_dual::solve_slope_intercept_dual_impl::<true> ()<simplex::slope_intercept_dual::solve_slope_intercept_dual ()<simplex::solve_simplex_block ()<simplex::solve_one_engine ()<si
+1798548270.674 <simplex::lu::FtLu>::u_solve_hyper_heap ()<<simplex::lu::FtLu>::pair_r_u_permute_tracked ()<<simplex::lu::FtLu>::solve_sparse_into_pair_capture_tracked ()<<simplex::basis_kernel::BasisKernel>::ftran_fused::<true> ()<simplex::slope_intercept_dual
+1798548271.691 <simplex::lu::FtLu>::solve_transpose_unit_work_sparse ()<simplex::slope_intercept_dual::solve_slope_intercept_dual_impl::<true> ()<simplex::slope_intercept_dual::solve_slope_intercept_dual ()<simplex::solve_simplex_block ()<simplex::solve_one_en
+1798548272.620 simplex::lu::permute_btran_out_capture::<true> ()<<simplex::lu::FtLu>::l_transpose_solve_into_ext::<true> ()<<simplex::lu::FtLu>::solve_transpose_unit_work_sparse ()<simplex::slope_intercept_dual::solve_slope_intercept_dual_impl::<true> ()<simpl
+1798548273.637 <simplex::lu::FtLu>::u_solve_partial ()<<simplex::lu::FtLu>::pair_r_u_permute_tracked ()<<simplex::lu::FtLu>::solve_sparse_into_pair_capture_tracked ()<<simplex::basis_kernel::BasisKernel>::ftran_fused::<true> ()<simplex::slope_intercept_dual::s
+1798548274.546 <simplex::lu::FtLu>::u_solve_hyper_heap ()<<simplex::lu::FtLu>::pair_r_u_permute_tracked ()<<simplex::lu::FtLu>::solve_sparse_into_pair_capture_tracked ()<<simplex::basis_kernel::BasisKernel>::ftran_fused::<true> ()<simplex::slope_intercept_dual
+1798548275.448 simplex::slope_intercept_dual::price_row_prefetch ()<simplex::slope_intercept_dual::solve_slope_intercept_dual_impl::<true> ()<simplex::slope_intercept_dual::solve_slope_intercept_dual ()<simplex::solve_simplex_block ()<simplex::solve_one_engine
+1798548276.366 <simplex::lu::LuFactors>::l_solve_gp_seeded ()<<simplex::lu::FtLu>::solve_sparse_into_pair_capture_tracked ()<<simplex::basis_kernel::BasisKernel>::ftran_fused::<true> ()<simplex::slope_intercept_dual::solve_slope_intercept_dual_impl::<true> ()<
+1798548277.378 simplex::slope_intercept_dual::dual_update_prefetch ()<simplex::slope_intercept_dual::solve_slope_intercept_dual_impl::<true> ()<simplex::slope_intercept_dual::solve_slope_intercept_dual ()<simplex::solve_simplex_block ()<simplex::solve_one_engi
+1798548278.378 <simplex::lu::FtLu>::apply_r_sparse ()<<simplex::lu::FtLu>::pair_r_u_permute_tracked ()<<simplex::lu::FtLu>::solve_sparse_into_pair_capture_tracked ()<<simplex::basis_kernel::BasisKernel>::ftran_fused::<true> ()<simplex::slope_intercept_dual::so
+1798548279.309 <simplex::lu::LuFactors>::l_solve_gp_seeded ()<<simplex::lu::FtLu>::solve_sparse_into_pair_capture_tracked ()<<simplex::basis_kernel::BasisKernel>::ftran_fused::<true> ()<simplex::slope_intercept_dual::solve_slope_intercept_dual_impl::<true> ()<
+done

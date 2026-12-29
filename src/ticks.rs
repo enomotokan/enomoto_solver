@@ -63,6 +63,9 @@ thread_local! {
 }
 
 fn lp_touch_mode() -> u8 {
+    if ALT_TICKS.with(|v| v.get()) {
+        return 2;
+    }
     static V: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
     *V.get_or_init(|| if tickfill('l') { 2 } else { crate::mip::tkscan::on2() as u8 })
 }
@@ -70,7 +73,7 @@ fn lp_touch_mode() -> u8 {
 /// `ENOMOTO_MIP_TICKFILL` の `y` (試作、既定に入れない。analysis/heurbudget_20261227 の 5 節): 疎な道で、していない仕事を数えない
 pub fn sparse_true() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| tickfill('y'))
+    ALT_TICKS.with(|v| v.get()) || *V.get_or_init(|| tickfill('y'))
 }
 
 /// `ENOMOTO_MIP_TICKFILL` の `z` (試作、既定に入れない。analysis/heurbudget_20261227 の 5 節): 手間の二重数えを引き戻す
@@ -117,6 +120,79 @@ pub fn ipm_diag_add(n: f64) {
 
 pub fn ipm_diag() -> f64 {
     IPM_DIAG.with(|e| e.get())
+}
+
+/// 内点法の仕事の量の種類 ([`ipmc`]、試作 `ENOMOTO_LP_ALT1T`)。trip: 正規方程式のパターンと行き先を作るときの組 (疎な列の長さ k の k(k+1)/2 の和)、
+/// amd・metis: 並べ替えと記号分解に渡したパターンの非零と次元、flops: 数値分解の演算数、asm: 数値分解ごとの組み立ての組、fnz: 数値分解ごとの因子の非零、
+/// tri: 三角求解で読む因子の非零、btri: 密な列の束ねた三角求解 (Woodbury) で読む因子の非零、wood: 密な列の積和、vec: 求解ごとの行列・ベクトル積の非零と次元、
+/// nsol: 求解の回数、dim: 反復ごとの行と列の数
+pub const IC_N: usize = 12;
+pub const IC_TRIP: usize = 0;
+pub const IC_AMD: usize = 1;
+pub const IC_METIS: usize = 2;
+pub const IC_FLOPS: usize = 3;
+pub const IC_ASM: usize = 4;
+pub const IC_FNZ: usize = 5;
+pub const IC_TRI: usize = 6;
+pub const IC_BTRI: usize = 7;
+pub const IC_WOOD: usize = 8;
+pub const IC_VEC: usize = 9;
+pub const IC_NSOL: usize = 10;
+pub const IC_DIM: usize = 11;
+pub const IC_NAMES: [&str; IC_N] = ["trip", "amd", "metis", "flops", "asm", "fnz", "tri", "btri", "wood", "vec", "nsol", "dim"];
+
+/// [`ipmc`] の数の重み (1 単位あたりのナノ秒)。`ENOMOTO_T_TICKS_W_IC_<名前>` で変えられる
+pub fn ic_weights() -> &'static [f64; IC_N] {
+    static W: std::sync::OnceLock<[f64; IC_N]> = std::sync::OnceLock::new();
+    W.get_or_init(|| {
+        let mut w = crate::params::simplex::LP_ALT_IC_W;
+        for (k, n) in IC_NAMES.iter().enumerate() {
+            if let Some(x) = std::env::var(format!("ENOMOTO_T_TICKS_W_IC_{}", n.to_uppercase())).ok().and_then(|v| v.parse::<f64>().ok()) {
+                w[k] = x;
+            }
+        }
+        w
+    })
+}
+
+thread_local! {
+    /// 試作 `ENOMOTO_LP_ALT1T` の交互の片側か ([`crate::cancel::with_alt`] の間だけ真)。真の間は、二段解法の手間を [`tickfill`] の `y`・`l` の形 (疎な道は実際に触った数、
+    /// 比のテストなどの走査も) で数える。既定の数え方は行の多い LP で実際の 5 倍以上に数えることがあり、交代の時が外れる
+    static ALT_TICKS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// [`ALT_TICKS`] を置き、前の値を返す
+pub fn set_alt_ticks(on: bool) -> bool {
+    ALT_TICKS.with(|v| v.replace(on))
+}
+
+/// 1 スレッドの交互の時計 (1 ≒ 1 ns、決定的): このスレッドの手間の合計に、内点法の仕事の量 ([`ipmc`]) を [`ic_weights`] で足したもの
+pub fn alt_clock() -> f64 {
+    let w = ic_weights();
+    total() + IC.with(|x| (0..IC_N).map(|k| w[k] * x[k].get()).sum::<f64>())
+}
+
+thread_local! {
+    static IC: [Cell<f64>; IC_N] = const { [const { Cell::new(0.0) }; IC_N] };
+}
+
+/// 内点法の仕事の量 `k` を `n` 足す (いつも数える。[`total`] には入らない)
+#[inline]
+pub fn ipmc(k: usize, n: f64) {
+    IC.with(|x| x[k].set(x[k].get() + n));
+}
+
+/// [`ipmc`] の今の値
+pub fn ipmc_raw() -> [f64; IC_N] {
+    IC.with(|x| std::array::from_fn(|k| x[k].get()))
+}
+
+/// 当てはめ用の診断 (`ENOMOTO_DEBUG_LPTICKS`): このスレッドの、LP の手間の数えの今の値を 1 行で出す
+pub fn debug_line(at: &str) {
+    if env_str!("ENOMOTO_DEBUG_LPTICKS").is_some() {
+        static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        eprintln!("LPTK {at} {:.4} raw {:?} lt {:?} ipmc {:?}", T0.get_or_init(std::time::Instant::now).elapsed().as_secs_f64(), raw_parts(), lp_touched(), ipmc_raw());
+    }
 }
 
 /// [`ipm_diag`] が `from` だったときからの内点法の手間 ([`ipm_add`] と同じ重み。試作 `ENOMOTO_XO_PUSH_TRIAL`)
@@ -225,6 +301,15 @@ pub fn lcg_raw() -> [u64; LX_N] {
 }
 
 /// [`lcg_count`] の種類 `k` の重み ([`lx_weights`])
+/// 診断用: このスレッドの重み付きの数 (RAW の NK 種類と LX の LX_N 種類、`total_quiet` の内訳)
+pub fn weighted_parts() -> Vec<(&'static str, f64)> {
+    let w = weights();
+    let lw = lx_weights();
+    let mut v: Vec<(&'static str, f64)> = RAW.with(|r| (0..NK).map(|k| (NAMES[k], w[k] * r[k].get() as f64)).collect());
+    v.extend(LX.with(|x| (0..LX_N).map(|k| (LX_NAMES[k], lw[k] * x[k].get() as f64)).collect::<Vec<_>>()));
+    v
+}
+
 pub fn lx_weight(k: usize) -> f64 {
     lx_weights()[k]
 }
