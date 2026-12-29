@@ -1,6 +1,6 @@
 """腕の比べ (交互・直列): python cmp.py 仕事.json 結果.jsonl [並列 1]
 仕事 = [[問題, スレッド, 秒, 種, 腕の名, {環境変数}], ...] (この順に流す。同じ (問題, 種) の腕は続けて置き、順を入れ替えておく)。途中から再開できる。
-環境変数 RUN_SECS を過ぎたら、組 (2 走) の切れ目で止める (間に push するため。並列 1・2 腕の仕事だけ)。終わりまで済めば ALL_DONE を出す。
+環境変数 RUN_SECS を過ぎたら、(問題, 種) の組の切れ目で止める (間に push するため。並列 1 の仕事だけ)。終わりまで済めば ALL_DONE を出す。
 並列 > 1 は道筋の同じことを見る用 (秒は比べない)。計測の間は <git dir>/measuring を置く。版は PYTHONPATH (なければ入っている wheel)。"""
 import concurrent.futures as cf, gzip, json, os, subprocess, sys, threading, time
 from pathlib import Path
@@ -18,7 +18,7 @@ def one(kj):
     k_, (p, th, tl, seed, tag, e) = kj
     if key(p, th, tl, seed, tag) in done:
         return
-    stop[0] |= k_ % 2 == 0 and time.time() - T00 > LIM
+    stop[0] |= (k_ == 0 or (J[k_ - 1][0], J[k_ - 1][3]) != (p, seed)) and time.time() - T00 > LIM
     if stop[0]:
         return
     env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}

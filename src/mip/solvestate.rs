@@ -86,6 +86,9 @@ pub(crate) fn begin() {
     if super::xolazy::clear() {
         left.push("xolazy");
     }
+    if super::cycrule::clear() {
+        left.push("cycrule::CACHE");
+    }
     if super::mtz::clear() {
         left.push("mtz::DATA");
     }

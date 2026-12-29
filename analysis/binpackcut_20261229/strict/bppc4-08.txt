@@ -1,0 +1,31 @@
+MIP: root LP basis from the presolve LP probing: none
+MIP: root LP 5.1590000000e1 (576 iters, 0.05s)
+MIP: root LP size: rows 111, free columns 1455, nonzeros 23964
+MIP: root LP work: 0.029320 tick-s (576 iters, 0.018s)
+MIP: cut loop done: 13 cuts added, 5 in LP, pool 14 cuts (10071 nonzeros), obj 5.1590000000e1 -> 5.2000000000e1
+PACKCUT: root loop end obj 5.2000000000e1 ok true restarts 0 at 0.47
+PACKCUT: detect n 1455 m 111 at 0.48 obj 5.2000000000e1 pack 1 partrows 20 items 20 used 20 bins 91 y1 0 ymany 0 strict 0 relaxed 91 exact 0 avgcols 246.4 avgitems 19.5 maxweights 13 card 0 loose 0 one 20
+PACKCUT: check 0 incumbent 5.700000e1 outside 1 cut off by 286 of 1161
+PACKCUT: sep 0 time 0.104 bins M 90 D 83 D>M 14 Dnc>M 14 K 90 K>M 68 K>MD 59 agg 98 clq 0 eff 1.28e-1 8.14e-2 8.14e-2 1.03e-1 kstat KStat { tried: 91, inside: 1, fail: 0, unlifted: 0, lps: 1536 } aggev 28072 cuts 1161 sel 249 tags [("mir", 90), ("u", 77), ("comp", 696), ("ccm", 83), ("knap", 90), ("mt", 13), ("phi", 14), ("gu", 21), ("gid", 23), ("gmt", 52), ("gccm", 1), ("gphi", 1)]
+PACKCUT: round 0 Optimal obj 5.2000000000e1 gain 0.000000e0 rows 249 lp 0.04 at 0.15
+PACKCUT: check 1 incumbent 5.700000e1 outside 1 cut off by 384 of 928
+PACKCUT: sep 1 time 0.233 bins M 82 D 77 D>M 52 Dnc>M 52 K 90 K>M 72 K>MD 57 agg 17 clq 0 eff 7.83e-2 5.36e-2 5.36e-2 7.43e-2 kstat KStat { tried: 91, inside: 1, fail: 0, unlifted: 0, lps: 3799 } aggev 31460 cuts 928 sel 135 tags [("mir", 82), ("u", 66), ("comp", 592), ("ccm", 77), ("knap", 90), ("phi", 4), ("gu", 14), ("gmt", 3)]
+PACKCUT: round 1 Optimal obj 5.2000000000e1 gain 0.000000e0 rows 177 lp 0.07 at 0.45
+PACKCUT: check 2 incumbent 5.700000e1 outside 1 cut off by 406 of 958
+PACKCUT: sep 2 time 0.287 bins M 61 D 80 D>M 43 Dnc>M 43 K 91 K>M 59 K>MD 45 agg 15 clq 0 eff 3.64e-2 1.42e-2 1.42e-2 3.92e-2 kstat KStat { tried: 91, inside: 0, fail: 0, unlifted: 0, lps: 4469 } aggev 27709 cuts 958 sel 128 tags [("knap", 91), ("mir", 61), ("u", 72), ("comp", 627), ("ccm", 80), ("phi", 11), ("mt", 1), ("gmt", 12), ("gu", 3)]
+PACKCUT: round 2 Optimal obj 5.2000000000e1 gain 0.000000e0 rows 204 lp 0.11 at 0.86
+PACKCUT: check 3 incumbent 5.700000e1 outside 1 cut off by 488 of 815
+PACKCUT: sep 3 time 0.459 bins M 54 D 73 D>M 39 Dnc>M 39 K 90 K>M 80 K>MD 64 agg 11 clq 0 eff 4.24e-2 8.95e-2 8.95e-2 8.95e-2 kstat KStat { tried: 91, inside: 1, fail: 0, unlifted: 0, lps: 5474 } aggev 31581 cuts 815 sel 105 tags [("mir", 54), ("u", 65), ("comp", 523), ("mt", 1), ("phi", 1), ("ccm", 70), ("knap", 90), ("gmt", 8), ("gu", 3)]
+PACKCUT: round 3 Optimal obj 5.2000000000e1 gain 0.000000e0 rows 209 lp 0.12 at 1.43
+PACKCUT: check 4 incumbent 5.700000e1 outside 1 cut off by 301 of 665
+PACKCUT: sep 4 time 0.545 bins M 57 D 55 D>M 21 Dnc>M 21 K 86 K>M 65 K>MD 59 agg 22 clq 0 eff 5.51e-2 6.98e-2 6.98e-2 6.98e-2 kstat KStat { tried: 91, inside: 5, fail: 0, unlifted: 0, lps: 6210 } aggev 29040 cuts 665 sel 127 tags [("mir", 57), ("u", 51), ("comp", 394), ("ccm", 55), ("knap", 86), ("gu", 6), ("gmt", 16)]
+PACKCUT: round 4 Optimal obj 5.2000000000e1 gain 0.000000e0 rows 241 lp 0.23 at 2.20
+PACKCUT: check 5 incumbent 5.700000e1 outside 1 cut off by 312 of 628
+PACKCUT: sep 5 time 0.476 bins M 29 D 59 D>M 36 Dnc>M 36 K 84 K>M 73 K>MD 60 agg 3 clq 0 eff 1.07e-2 1.34e-2 1.34e-2 2.93e-2 kstat KStat { tried: 91, inside: 7, fail: 0, unlifted: 0, lps: 5200 } aggev 30371 cuts 628 sel 93 tags [("comp", 406), ("ccm", 58), ("knap", 84), ("u", 47), ("mir", 29), ("phi", 1), ("gu", 3)]
+PACKCUT: round 5 Optimal obj 5.2052200604e1 gain 5.220060e-2 rows 213 lp 0.36 at 3.04
+PACKCUT: check 6 incumbent 5.700000e1 outside 1 cut off by 462 of 1045
+PACKCUT: sep 6 time 0.474 bins M 52 D 78 D>M 52 Dnc>M 52 K 86 K>M 75 K>MD 66 agg 43 clq 0 eff 1.10e-1 4.56e-2 4.56e-2 1.06e-1 kstat KStat { tried: 91, inside: 5, fail: 0, unlifted: 0, lps: 5147 } aggev 29766 cuts 1045 sel 126 tags [("mir", 52), ("u", 74), ("comp", 641), ("mt", 66), ("ccm", 76), ("knap", 86), ("phi", 7), ("gu", 32), ("gmt", 11)]
+PACKCUT: round 6 Infeasible obj 5.2052200604e1 gain 5.220060e-2 rows 257 lp 5.25 at 8.76
+PACKCUT: end obj 5.2000000000e1 -> 5.2052200604e1 rounds 6 sep 2.546 lp 6.175 total 8.762 last 5.220e-2
+{"status": "node_limit", "objective": 56.99999999999999, "bound": 52.00000000000001, "nodes": 0, "time": 9.646348670999942, "first": 0.296682626}
+END rc 0 secs 9.7
