@@ -21,7 +21,7 @@ import enomoto_solver
 print("SO", enomoto_solver.__file__, flush=True)
 m,_,_,_=bh._read_our_model(Path(sys.argv[1])); t=time.perf_counter(); q=m.solve(None,False,float(sys.argv[2]),1e-4,None,int(sys.argv[3])); t=time.perf_counter()-t
 print("RES "+json.dumps(dict(status=q["status"],objective=q["objective"],bound=q["best_bound"],nodes=q["nodes"],time=t,first=q.get("first_solution_time"))),flush=True)'''
-done = {(r["p"], r["q"], r["th"], r["who"], r["ver"] if r["ver"] != "1.16.1" else "", r.get("ro", False), r["tl"]) for r in map(json.loads, open(O))} if O.exists() else set(); L = threading.Lock(); PD = M / ".miplib_cache/perm"
+done = {(r["p"], r["q"], r["th"], r["who"], r["ver"] if r["ver"] != "1.16.1" else "", r.get("ro", False), r["tl"]) for r in map(json.loads, open(O))} if O.exists() else set(); CUT = "cut" in opt; CO = {"neos-911970": 54.7546, "neos-3627168-kasai": 988486.9, "app1-1": -3.0003, "supportcase33": -345.0345, "roll3000": 12888.711, "beasleyC3": 753.9246, "neos17": 0.149985, "neos-1122047": 160.9839}; L = threading.Lock(); PD = M / ".miplib_cache/perm"
 def unit(u):
     i, p, q = u; mps = Path(rb.fetch(p, M / ".miplib_cache"))
     if q:
@@ -31,9 +31,10 @@ def unit(u):
         n = HN if w == "highs" else an
         if (p, q, TH, n, VER if w != "highs" else "", RO and w != "highs", TL) in done: continue
         env = {a: b for a, b in os.environ.items() if not a.startswith("ENOMOTO_")}; env["OPENBLAS_NUM_THREADS"] = "1"
-        if w == "highs": c = [sys.executable, str(D / "hs.py"), str(mps), str(TL), str(TH), *[x for x in HV.split(";") if x]]
+        if w == "highs": c = [sys.executable, str(D / "hs.py"), str(mps), str(TL), str(TH), *[x for x in HV.split(";") if x], *([f"objective_bound={CO[p]}"] if CUT else [])]
         else:
             env.update(ENOMOTO_MIP_LOG="1", ENOMOTO_T_MIP_SEED="1", PYTHONPATH=str(SRC / "python"), **AV)
+            if CUT: env["ENOMOTO_MIP_CUTOFF"] = str(CO[p])
             if q and not RO: env["ENOMOTO_MIP_REORDER"] = "0"
             c = [sys.executable, "-c", OURS, str(mps), str(TL), str(TH)]
         t = time.time()
