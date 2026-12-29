@@ -148,3 +148,13 @@ LP の値が P = 1 から残りの 1% 以上伸びた問題 (最適値までの�
 
 - P は、解けた範囲では n (凸包) がいつも一番強い (同じ値はある)。LP の秒は P = 4 と大差ない問題が多いが、istanbul-no-cutoff・lectsched-5-obj は P = 2 しか解けない。
 - 種 1 だけの行 (`root_v8new.jsonl`) は当たり付け。
+
+## 6. 既にあるもの (BIGMCYC・BIGM_SPLIT) との重なり
+
+伸びた 3 問で、試作を切って `ENOMOTO_MIP_BIGMCYC=1` と `ENOMOTO_MIP_BIGM_SPLIT=1` を両方入れた根の下界は、種 1〜3 とも試作なしと同じ値 (1023・1104・20448 / 20494 / 20380)。
+片方ずつ (種 1) も同じ。引く分は 0 (`root_overlap.jsonl`。並列 3)。BIGM_SPLIT はどれにも当たらず、BIGMCYC は 3 問のうち 2 問で行を足した (16 本・7 本) が下界は動かない。
+
+## 7. 秒の測り (段 2、これから)
+
+`sec.py`。版は v8 (444358910f と同じ src)、直列、交互、種 1〜3 と並べ替え q1・q2、上限 60 秒。測る前に決めた 14 問: 伸びた 3 問、LP が伸びてもカット後に伸びない・負ける問題
+(pg pg5_34 supportcase26 unitcal_7 lectsched-5-obj neos-3046615-murg dcmulti qnet1 misc07 timtab1)、離接はあるが伸びの小さい beavma。
