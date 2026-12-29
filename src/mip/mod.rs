@@ -36,6 +36,7 @@ pub(crate) mod liftspp;
 pub(crate) mod scceq;
 // `ENOMOTO_MIP_PAIRROW` (連続列の部分が同じ行の引き算、analysis/pairrow_20261225)
 pub(crate) mod pairrow;
+pub(crate) mod intbin;
 pub(crate) mod mtz;
 pub(crate) mod vallink;
 pub(crate) mod psplit;
@@ -6557,6 +6558,11 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 Some(m) if factor_ok && !m.contains('q') => factor_step(prob, m, params.verbose, p.nnz, tk_pre),
                 _ => prob,
             };
+            // 試作 `ENOMOTO_MIP_INTBIN` の `x`・`y` (既定オフ、[`intbin`]): 範囲の狭い整数列を値ごとの 0-1 列で書く (FACTOR と同じ場所・同じ条件)
+            let prob = match intbin::mode() {
+                Some(m) if factor_ok => intbin_step(prob, m, params.verbose),
+                _ => prob,
+            };
             // 診断用: クリーク行の拡張の後の問題 (`ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2=ファイル`)
             // 成分分解の子の問題 ([`compsplit::in_child`]) では書かない: 子が外側の問題の書き出しを上書きしていた (seymour1、analysis/lpstrong_20261218)
             if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2").filter(|_| !params.submip && params.restarts == 0 && !compsplit::in_child()) {
@@ -7233,6 +7239,19 @@ fn pre_staged<T>(name: &'static str, prob: &mut MipProblem, f: impl FnOnce(&mut 
         premarg::end(mk, fixed_nnz(prob) as f64 - z0 as f64);
     }
     r
+}
+
+/// [`intbin::apply`] をかけ、元の列の点で持っている解も新しい列の分だけ伸ばす
+fn intbin_step(prob: MipProblem, m: &str, verbose: bool) -> MipProblem {
+    let Some((q, sp)) = intbin::apply(&prob, m, verbose) else { return prob };
+    for s in [&solver::START_SOL, &solver::REF_SOL, &solver::DEBUG_SOL] {
+        s.with(|t| {
+            if let Some(x) = t.borrow_mut().as_mut() {
+                intbin::extend_point(x, prob.n, &sp);
+            }
+        });
+    }
+    q
 }
 
 /// 試作 `ENOMOTO_MIP_FACTOR` ([`factor`]): くくり出した問題を返す (塊がなければ `prob` のまま)。前処理の後の空間の開始解・参照解・デバッグ解に
