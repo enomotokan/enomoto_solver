@@ -33,8 +33,8 @@ def write(f, c, lb, ub, it, R, L, U, off):
         elif it[j]: w(f" PL BND C{j}\n")
     w("ENDATA\n"); o.close()
 def pick(a, cap=10.0):
-    """分ける列: 幅の小さい順に、増える非零の合計が cap × 元の非零 を越えないところまで"""
-    w = np.round(a["ub"]) - np.round(a["lb"]); nz = np.diff(a["st"]); J = [int(j) for j in np.nonzero((a["integ"] > 0) & np.isfinite(a["lb"]) & np.isfinite(a["ub"]) & (w >= 2) & (w < 1e6))[0]]; J.sort(key=lambda j: (w[j], j)); s, out = 0, []
+    """分ける列: 幅の小さい順に、増える非零の合計が cap × 元の非零 を越えないところまで。幅 1000 を越える列は LP が重くなりすぎるので道具では分けない"""
+    w = np.round(a["ub"]) - np.round(a["lb"]); nz = np.diff(a["st"]); J = [int(j) for j in np.nonzero((a["integ"] > 0) & np.isfinite(a["lb"]) & np.isfinite(a["ub"]) & (w >= 2) & (w <= 1000))[0]]; J.sort(key=lambda j: (w[j], j)); s, out = 0, []
     for j in J:
         s += (nz[j] + 2) * w[j]
         if s > cap * max(len(a["v"]), 1) or s > 3e6: break  # 3e6 はこの Python の道具のメモリの都合
