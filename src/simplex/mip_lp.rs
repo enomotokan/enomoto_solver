@@ -130,6 +130,25 @@ pub(crate) struct LpShare {
     scaled: std::sync::Mutex<Option<(Vec<f64>, Vec<f64>, LpMats)>>,
 }
 
+/// LP を作るときの行の渡し方 ([`TwoStageLp::new_shared`]): 写すもの・共有できるもの
+#[derive(Clone, Copy)]
+pub(crate) enum RowsOf<'a> {
+    Slice(&'a [Vec<(usize, f64)>]),
+    Arc(&'a Arc<Vec<Vec<(usize, f64)>>>),
+}
+
+/// 生きている LP の行列の控え。同じ問題 (同じ行の実体・同じ列の数・行の両側の形) から LP を作るとき、組み立て直さずに共有する。
+/// 弱い参照なので、使う LP がなくなれば行列は放される (analysis/bohlemem_20261228)
+struct LiveMats {
+    n: usize,
+    sides: Vec<u8>,
+    rows: std::sync::Weak<Vec<Vec<(usize, f64)>>>,
+    std_rows: std::sync::Weak<CsrMat>,
+    std_cols: std::sync::Weak<CscMat>,
+}
+
+static LIVE_MATS: std::sync::Mutex<Vec<LiveMats>> = std::sync::Mutex::new(Vec::new());
+
 /// 二段解法を使う MIP 用の LP。
 #[derive(Clone)]
 pub struct TwoStageLp {
@@ -1427,13 +1446,18 @@ const RHS_ROUND: f64 = 16.0 * f64::EPSILON;
 impl TwoStageLp {
     /// MIP の LP を作る。試作 `ENOMOTO_MIP_LPSCALE=1` で条件 ([`Self::attach_tw`]) に当たれば、尺度をかけた双子も持つ。
     pub fn new(col_lo: &[f64], col_up: &[f64], cost: &[f64], rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64]) -> Self {
-        Self::new_shared(col_lo, col_up, cost, rows, row_lo, row_up, None)
+        Self::new_shared(col_lo, col_up, cost, RowsOf::Slice(rows), row_lo, row_up, None)
+    }
+
+    /// [`Self::new`] と同じ LP を、問題の行を写さずに持って作る ([`Self::new_raw_arc`])
+    pub fn new_arc(col_lo: &[f64], col_up: &[f64], cost: &[f64], rows: &Arc<Vec<Vec<(usize, f64)>>>, row_lo: &[f64], row_up: &[f64]) -> Self {
+        Self::new_shared(col_lo, col_up, cost, RowsOf::Arc(rows), row_lo, row_up, None)
     }
 
     /// [`Self::new`] と同じ LP を、行列を `share` のほかの LP と共有して作る。`share` は同じ `rows`・`row_lo`・`row_up` にだけ使う
-    pub(crate) fn new_shared(col_lo: &[f64], col_up: &[f64], cost: &[f64], rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], share: Option<Arc<LpShare>>) -> Self {
+    pub(crate) fn new_shared(col_lo: &[f64], col_up: &[f64], cost: &[f64], rows: RowsOf<'_>, row_lo: &[f64], row_up: &[f64], share: Option<Arc<LpShare>>) -> Self {
         let mut lp = match &share {
-            None => Self::new_raw(col_lo, col_up, cost, rows, row_lo, row_up),
+            None => Self::new_raw_of(col_lo, col_up, cost, rows, row_lo, row_up),
             Some(s) => {
                 let mut g = s.plain.lock().unwrap_or_else(|e| e.into_inner());
                 match g.clone() {
@@ -1442,7 +1466,7 @@ impl TwoStageLp {
                         Self::new_mats(col_lo, col_up, cost, m.rows.clone(), row_lo, row_up, Some(&m))
                     }
                     None => {
-                        let lp = Self::new_raw(col_lo, col_up, cost, rows, row_lo, row_up);
+                        let lp = Self::new_raw_of(col_lo, col_up, cost, rows, row_lo, row_up);
                         *g = Some(lp.mats());
                         lp
                     }
@@ -1507,6 +1531,47 @@ impl TwoStageLp {
             out
         }).collect();
         Self::new_mats(col_lo, col_up, cost, Arc::new(sorted), row_lo, row_up, None)
+    }
+
+    fn new_raw_of(col_lo: &[f64], col_up: &[f64], cost: &[f64], rows: RowsOf<'_>, row_lo: &[f64], row_up: &[f64]) -> Self {
+        match rows {
+            RowsOf::Slice(r) => Self::new_raw(col_lo, col_up, cost, r, row_lo, row_up),
+            RowsOf::Arc(r) => Self::new_raw_arc(col_lo, col_up, cost, r, row_lo, row_up),
+        }
+    }
+
+    /// [`Self::new_raw`] と同じ LP。行がもう正規の形 (列の昇順・重複なし・0 なし) なら写さずに共有し、同じ行から作った LP が
+    /// 生きていれば標準形の行列も共有する ([`LiveMats`])。行を変えるときは分かれる (`Arc::make_mut`) ので、解き方は変わらない
+    fn new_raw_arc(col_lo: &[f64], col_up: &[f64], cost: &[f64], rows: &Arc<Vec<Vec<(usize, f64)>>>, row_lo: &[f64], row_up: &[f64]) -> Self {
+        if !rows.iter().all(|r| r.iter().all(|e| e.1 != 0.0) && r.windows(2).all(|w| w[0].0 < w[1].0)) {
+            return Self::new_raw(col_lo, col_up, cost, rows, row_lo, row_up);
+        }
+        // 標準形の行列は、行・列の数と、行のどちら側が有限かだけで決まる ([`Self::build_std`])
+        let n = col_lo.len();
+        let sides: Vec<u8> = row_lo.iter().zip(row_up).map(|(l, u)| u.is_finite() as u8 * 2 + (l.is_finite() && !u.is_finite()) as u8).collect();
+        let hit = {
+            let mut g = LIVE_MATS.lock().unwrap_or_else(|e| e.into_inner());
+            g.retain(|e| e.std_cols.strong_count() > 0 && e.std_rows.strong_count() > 0 && e.rows.strong_count() > 0);
+            g.iter()
+                .filter(|e| std::ptr::eq(e.rows.as_ptr(), Arc::as_ptr(rows)) && e.n == n && e.sides == sides)
+                .find_map(|e| Some(LpMats { rows: rows.clone(), std_rows: e.std_rows.upgrade()?, std_cols: e.std_cols.upgrade()? }))
+        };
+        let lp = Self::new_mats(col_lo, col_up, cost, rows.clone(), row_lo, row_up, hit.as_ref());
+        if hit.is_none() {
+            let m = LiveMats { n, sides, rows: Arc::downgrade(rows), std_rows: Arc::downgrade(&lp.std.rows), std_cols: Arc::downgrade(&lp.std.cols) };
+            LIVE_MATS.lock().unwrap_or_else(|e| e.into_inner()).push(m);
+        }
+        if crate::mip::rowshare_diag() {
+            let f = Self::new_raw(col_lo, col_up, cost, rows, row_lo, row_up);
+            let same = *f.rows == *lp.rows
+                && (0..f.std.n_rows).all(|i| f.std.rows.row(i) == lp.std.rows.row(i))
+                && (0..f.std.n_total).all(|j| f.std.cols.col(j) == lp.std.cols.col(j))
+                && f.std.b == lp.std.b
+                && f.sigma == lp.sigma;
+            assert!(same, "ROWSHARE: the shared LP matrix differs");
+            eprintln!("ROWSHARE: LP rows shared, standard form {}", if hit.is_some() { "shared" } else { "built" });
+        }
+        lp
     }
 
     /// ほかの LP と共有できる行列
@@ -2915,11 +2980,156 @@ impl TwoStageLp {
         use crate::mip::dyncount_pre as dc;
         let t_dc = (dc::on() && lim.deadline.is_some()).then(std::time::Instant::now);
         let r = self.solve_acct(lim);
+        let r = self.prunechk(r, lim, true);
         if let Some(t) = t_dc {
             dc::wall(dc::K::LP_WALL, t, lim.deadline, r == LpStatus::TimeLimit && !crate::ticks::over() && lim.deadline.is_some_and(|d| std::time::Instant::now() >= d));
         }
         self.start_basis = None;
         r
+    }
+
+    /// 試作 `ENOMOTO_MIP_PRUNECHK` ([`super::prunechk`]) の関門: 求解の結論 `st` (打ち切り値以上・実行不能) を元の行と境界から確かめる。
+    /// 確かめられなければ、標準形を今の行と境界から作り直して打ち切り値なしで 1 回だけ解き直し (`retry`)、それでもだめなら `Error`
+    /// (呼び手は LP の値なしで分ける)
+    pub(crate) fn prunechk(&mut self, st: LpStatus, lim: &SolveLimits, retry: bool) -> LpStatus {
+        use super::prunechk as pc;
+        if pc::mode() == 0 {
+            return st;
+        }
+        let t0 = std::time::Instant::now();
+        let ns = |t: std::time::Instant| t.elapsed().as_nanos() as u64;
+        let Some(k) = self.prunechk_kind(st, lim.cutoff) else {
+            if st == LpStatus::Optimal && pc::optimal_too() {
+                self.prunechk_optimal();
+                pc::add(13, ns(t0));
+            }
+            return st;
+        };
+        pc::add(k, 1);
+        let st0 = st;
+        let ok = self.prunechk_ok(k, lim.cutoff);
+        pc::add(13, ns(t0));
+        if ok {
+            return st;
+        }
+        pc::add(3 + k, 1);
+        let debug = env_str!("ENOMOTO_MIP_DEBUG_PRUNECHK").is_some();
+        if debug {
+            self.prunechk_dump(k, lim.cutoff);
+        }
+        if k != 2 {
+            let v = pc::View { rows: &self.rows, row_lo: &self.row_lo, row_up: &self.row_up, lo: &self.lo, up: &self.up };
+            if pc::polish_ok(&v, &self.cost, &self.row_duals(), (k == 1).then_some(&self.x[..]), lim.cutoff) {
+                pc::add(18, 1);
+                return st;
+            }
+        }
+        if pc::mode() == 1 {
+            return st;
+        }
+        if retry {
+            pc::add(7, 1);
+            let t0 = std::time::Instant::now();
+            // 解き直しても結論が同じなら、この状態に戻す (道筋を変えない)
+            let (keep, obj0) = (self.save_state(), self.objective());
+            self.rebuild();
+            self.lu = None;
+            self.dse_cache = None;
+            self.resume_nb = None;
+            self.basis_nb = None;
+            self.clear_memo();
+            let st = self.solve_acct(&SolveLimits { cutoff: f64::INFINITY, ..*lim });
+            pc::add(14, ns(t0));
+            match self.prunechk_kind(st, lim.cutoff) {
+                None => {
+                    pc::add(if st == LpStatus::Optimal { 9 } else { 10 }, 1);
+                    if st == LpStatus::Optimal {
+                        self.prunechk_optimal();
+                    }
+                    return st;
+                }
+                Some(k1) if self.prunechk_ok(k1, lim.cutoff) => {
+                    pc::add(8, 1);
+                    if debug {
+                        eprintln!("PRUNECHK re-solved: kind {k} -> {k1} obj {obj0:.12e} -> {:.12e}", self.objective());
+                    }
+                    if k != 2 && k1 != 2 {
+                        pc::add(19, 1);
+                        self.restore_state(&keep);
+                        return st0;
+                    }
+                    return st;
+                }
+                _ => {}
+            }
+        }
+        pc::add(11, 1);
+        self.status = Some(LpStatus::Error);
+        LpStatus::Error
+    }
+
+    /// 最適に終わった LP の値を確かめ、行の重みから言える下界に届かない分を `polish_gap` に入れる ([`Self::objective`] はこれを引く)
+    fn prunechk_optimal(&mut self) {
+        use super::prunechk as pc;
+        pc::add(15, 1);
+        let v = pc::View { rows: &self.rows, row_lo: &self.row_lo, row_up: &self.row_up, lo: &self.lo, up: &self.up };
+        let obj = self.objective();
+        match pc::optimal_gap(&v, &self.cost, &self.row_duals(), &self.x, obj) {
+            Some(g) if g > 0.0 => {
+                pc::add(16, 1);
+                if env_str!("ENOMOTO_MIP_DEBUG_PRUNECHK").is_some() {
+                    let s = pc::split(&v, &self.cost, &self.row_duals(), &self.x);
+                    // 同じ行・境界の写しを一から解き、その点の値 (上界) と、行の重みからの下界で、値が本当に高いかを見る
+                    let mut f = TwoStageLp::new(&self.lo, &self.up, &self.cost, &self.rows, &self.row_lo, &self.row_up);
+                    let sf = f.solve_acct(&SolveLimits::default());
+                    let yf = f.row_duals();
+                    let b = if yf.len() == self.rows.len() { pc::bound(&v, Some(&self.cost), &yf, 1.0, 1e-9 * (1.0 + yf.iter().fold(0.0f64, |a, t| a.max(t.abs()))), true) } else { f64::NAN };
+                    eprintln!("PRUNECHK optimal: m {} n {} obj {obj:.12e} lowered by {g:.6e} rows {:?} cols {:?} fresh {sf:?} value {:.12e} bound {b:.12e}", self.rows.len(), self.n, s[0], s[1], f.objective());
+                }
+                if pc::mode() == 2 {
+                    self.polish_gap += g;
+                }
+            }
+            None => pc::add(17, 1),
+            _ => {}
+        }
+    }
+
+    /// 枝を捨てる根拠になる結論か (0: 打ち切り値で止めた、1: 最適値が打ち切り値以上、2: 実行不能)
+    fn prunechk_kind(&self, st: LpStatus, cutoff: f64) -> Option<usize> {
+        match st {
+            LpStatus::ObjectiveBound => Some(0),
+            LpStatus::Optimal if cutoff.is_finite() && self.objective() >= cutoff => Some(1),
+            LpStatus::Infeasible => Some(2),
+            _ => None,
+        }
+    }
+
+    fn prunechk_ok(&self, k: usize, cutoff: f64) -> bool {
+        let v = super::prunechk::View { rows: &self.rows, row_lo: &self.row_lo, row_up: &self.row_up, lo: &self.lo, up: &self.up };
+        if k == 2 {
+            self.farkas_ray().is_some_and(|y| super::prunechk::infeasible_ok(&v, &y))
+        } else {
+            super::prunechk::bound_ok(&v, &self.cost, &self.row_duals(), cutoff)
+        }
+    }
+
+    /// 診断 `ENOMOTO_MIP_DEBUG_PRUNECHK`: 落ちた検算の中身
+    fn prunechk_dump(&self, k: usize, cutoff: f64) {
+        let v = super::prunechk::View { rows: &self.rows, row_lo: &self.row_lo, row_up: &self.row_up, lo: &self.lo, up: &self.up };
+        let y = if k == 2 { self.farkas_ray().unwrap_or_default() } else { self.row_duals() };
+        let ymax = y.iter().fold(0.0f64, |a, t| a.max(t.abs()));
+        let c = (k != 2).then_some(&self.cost[..]);
+        let t = 1e-6f64.min(1e-9 * (1.0 + ymax));
+        let b = |s: f64, t: f64| super::prunechk::bound(&v, c, &y, s, t, true);
+        let shift = self.shift.iter().fold(0.0f64, |a, t| a.max(t.abs()));
+        eprintln!(
+            "PRUNECHK fail: kind {k} m {} n {} cutoff {cutoff:.12e} obj {:.12e} bound {:.12e} / {:.6e}, with any reduced cost at infinite bounds {:.12e} / {:.6e}, ymax {ymax:.3e} |y| {} max shift {shift:.3e}",
+            self.rows.len(), self.n, self.objective(), b(1.0, t), b(-1.0, t), b(1.0, f64::INFINITY), b(-1.0, f64::INFINITY), y.len()
+        );
+        if k == 1 {
+            eprintln!("PRUNECHK split (sum, max, weight): rows {:?} cols {:?}", super::prunechk::split(&v, &self.cost, &y, &self.x)[0], super::prunechk::split(&v, &self.cost, &y, &self.x)[1]);
+        }
     }
 
     fn solve_acct(&mut self, lim: &SolveLimits) -> LpStatus {

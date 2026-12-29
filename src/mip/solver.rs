@@ -10398,9 +10398,9 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
     let lp = match depeq_lp_free_rows(p, &params) {
         Some(free) => {
             let (rlo, rup): (Vec<f64>, Vec<f64>) = (0..p.m).map(|i| if free[i] { (f64::NEG_INFINITY, f64::INFINITY) } else { (p.row_lo[i], p.row_up[i]) }).unzip();
-            L::new(&dom.lo, &dom.up, &p.cost, &p.rows, &rlo, &rup)
+            L::new_arc(&dom.lo, &dom.up, &p.cost, p.rows.arc(), &rlo, &rup)
         }
-        None => L::new(&dom.lo, &dom.up, &p.cost, &p.rows, &p.row_lo, &p.row_up),
+        None => L::new_arc(&dom.lo, &dom.up, &p.cost, p.rows.arc(), &p.row_lo, &p.row_up),
     };
     let mut lp = lp;
     // `ENOMOTO_MIP_FINALDROP`: LP の中の列の数・大きさで決まる線を、固定列を落とす前に合わせる
@@ -16862,7 +16862,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 up[j] = v;
             }
         }
-        let mut lp = crate::simplex::mip_lp::TwoStageLp::new(&lo, &up, &p.cost, &p.rows, &p.row_lo, &p.row_up);
+        let mut lp = crate::simplex::mip_lp::TwoStageLp::new_arc(&lo, &up, &p.cost, p.rows.arc(), &p.row_lo, &p.row_up);
         let st = lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
         self.tubr_secs += t0.elapsed().as_secs_f64();
         if st != LpStatus::Optimal {
@@ -16920,7 +16920,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 up[j] = v;
             }
         }
-        let mut lp = crate::simplex::mip_lp::TwoStageLp::new(&lo, &up, &p.cost, &p.rows, &p.row_lo, &p.row_up);
+        let mut lp = crate::simplex::mip_lp::TwoStageLp::new_arc(&lo, &up, &p.cost, p.rows.arc(), &p.row_lo, &p.row_up);
         let st = lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
         if st != LpStatus::Optimal {
             return false;
@@ -16946,7 +16946,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 up[j] = v;
             }
         }
-        let mut lp = crate::simplex::mip_lp::TwoStageLp::new(&lo, &up, &p.cost, &p.rows, &p.row_lo, &p.row_up);
+        let mut lp = crate::simplex::mip_lp::TwoStageLp::new_arc(&lo, &up, &p.cost, p.rows.arc(), &p.row_lo, &p.row_up);
         if lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() }) != LpStatus::Optimal {
             return None;
         }
@@ -18604,7 +18604,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     fn rootlp_simplex_diag(&mut self) {
         let prefix = env_str!("ENOMOTO_MIP_ROOTLP_SIMPLEX_DIAG").unwrap_or_default();
-        let mut lp0 = crate::simplex::mip_lp::TwoStageLp::new(&self.dom.global_lo, &self.dom.global_up, &self.p.cost, &self.p.rows, &self.p.row_lo, &self.p.row_up);
+        let mut lp0 = crate::simplex::mip_lp::TwoStageLp::new_arc(&self.dom.global_lo, &self.dom.global_up, &self.p.cost, self.p.rows.arc(), &self.p.row_lo, &self.p.row_up);
         if !prefix.is_empty() && prefix != "1" {
             if let Err(e) = lp0.dump_lp(&prefix, Some(&[]), Some(&[])) {
                 eprintln!("ROOTLP_SIMPLEX dump failed: {e}");
@@ -18655,7 +18655,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             q.is_int.iter_mut().for_each(|b| *b = false);
             super::dump_mps(&q, &f);
         }
-        let lp0 = crate::simplex::mip_lp::TwoStageLp::new(&self.dom.global_lo, &self.dom.global_up, &self.p.cost, &self.p.rows, &self.p.row_lo, &self.p.row_up);
+        let lp0 = crate::simplex::mip_lp::TwoStageLp::new_arc(&self.dom.global_lo, &self.dom.global_up, &self.p.cost, self.p.rows.arc(), &self.p.row_lo, &self.p.row_up);
         let main_cold = !self.lp.basis_cols().is_some_and(|b| b.len() == self.lp.num_rows());
         let threads = self.params.threads.max(2);
         let d = lp0.diag_both(&SolveLimits { deadline: self.deadline, ..Default::default() }, threads);
@@ -19826,6 +19826,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if nt > 0 { na as f64 / nt as f64 } else { 0.0 },
                 self.params.restarts
             );
+        }
+        // 診断 `ENOMOTO_MIP_RLT_LOG` の `D` ([`super::rlt`]): 隠れた積の検出だけ数えて、プロセスを終える
+        if super::rlt::has('D') && !self.params.submip && self.snap.is_none() && self.params.restarts == 0 {
+            self.rlt_detect_only();
+            std::process::exit(0);
         }
         // 試作 `ENOMOTO_MIP_TUBR`: I' を先に求める (カットの `c`・`g`、ヒューリスティクスの `l`・`s` が根から使う)
         if tubr_on() {
@@ -21371,6 +21376,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let (tk_cut, o_cut) = (crate::ticks::total(), self.lp.objective());
                 let it_cut = self.lp.total_iterations();
                 super::wc_mark("root LP and setup", self.params.submip);
+                // 診断 `ENOMOTO_MIP_RLT_LOG` の `b` ([`super::rlt`]): ループの前に RLT カットを足して残す
+                if super::rlt::has('b') && !self.params.submip && self.snap.is_none() && self.params.restarts == 0 {
+                    self.rlt_run(true);
+                }
                 let sc_first = self.sumcut_first();
                 // 試作 `ENOMOTO_MIP_ROOT_OBJCOL=2` ([`Self::root_objcol_start`])
                 if root_objcol_early() {
@@ -21415,6 +21424,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if self.params.verbose {
                         eprintln!("MIP: SUMCUT: the cut loop after the rows: obj {:.10e} ({:.2}s)", self.lp.objective() + self.p.offset, self.start.elapsed().as_secs_f64());
                     }
+                }
+                // 診断 `ENOMOTO_MIP_RLT_LOG` ([`super::rlt`]): RLT カットの数と下界の伸びを測って終える (`b` はループの後の値だけ)
+                if super::rlt::log().is_some() && !self.params.submip && self.snap.is_none() {
+                    self.join_fj_thread();
+                    eprintln!("RLT: root loop end obj {:.10e} ok {cut_ok} restarts {} at {:.2}", self.lp.objective() + self.p.offset, self.params.restarts, self.start.elapsed().as_secs_f64());
+                    if cut_ok && !super::rlt::has('b') {
+                        self.rlt_run(false);
+                    }
+                    let lb = self.root_bound_now(root_obj);
+                    return self.finish(MipStatus::NodeLimit, lb);
                 }
                 // 診断 `ENOMOTO_MIP_IMPCUT_DIAG` ([`super::impcut`]): 含意をまとめたカットの下界の伸びを測って終える
                 if cut_ok && super::impcut::diag().is_some() && !self.params.submip && self.snap.is_none() {
@@ -51475,6 +51494,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if lagdd(2) {
                 eprintln!("MIP: LAGDD: node bounds below the rounding checked in double-double {}, accepted {}", LAGDD[0].load(std::sync::atomic::Ordering::Relaxed), LAGDD[1].load(std::sync::atomic::Ordering::Relaxed));
+            }
+            if crate::simplex::prunechk::mode() != 0 {
+                crate::simplex::prunechk::report();
             }
             eprintln!(
                 "MIP: marginal LP infeasibility (all threads, cumulative): checked with a fresh LP {} no conclusion {} strong branching children unknown {} root and LP probing {} fresh LP feasible {} LCG leaves left unknown {}",
