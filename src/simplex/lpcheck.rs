@@ -550,6 +550,15 @@ mod tests {
         }
     }
 
+    /// 費用 -5e-10・幅 1e9 の整数列を、支配の固定が「費用は負でない」とみて 0 に固定し、-40 を最適と返していた (0.3.8 も同じ。
+    /// `mip::dominated_binary_fixings_b` の `cost_negative`、analysis/kumeu_cut_20261228)
+    #[test]
+    fn a_tiny_cost_on_a_wide_column_is_not_zero() {
+        for threads in [1, 4] {
+            check_mips_t(&[("tinycost_mip_87", -40.1666666675)], threads);
+        }
+    }
+
     /// 整数列の係数の比 1 / 1e9 を整数 0 とみなすと、等式にした行 `1e9 x0 + x3 = 57e9` が x3 = 0 を強いて最適解を切り、1 を最適と返していた
     /// (0.3.1〜0.3.8、`mip::dual_row_equalities`。analysis/kumeu_cut_20261228)。12 行の方は整数行の正規化の丸め (既定では発見法が先に解を見つける)
     #[test]
