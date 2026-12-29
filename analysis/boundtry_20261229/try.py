@@ -29,7 +29,7 @@ def one(n, arm):
         r["end"] = "根で終わり" if a["status"] in ("optimal", "infeasible") else "根のカットの終わりに着かない"; return r
     m = re.search(r"MIP: root LP (-?[\d.e+-]+) \(", e); lp = float(m[1]) if m else L; r["rootlp"] = lp   # ログは最小化の形
     lat = s > 0 and float(s) >= GAP * abs(L); tol = GAP * abs(L); mn = float(s) if lat else tol or float(min(map(abs, mx[0].values())))
-    w = mn if lat else max(L - lp, mn); r["lat"] = lat; B = L; T = tot = a["time"]; fail = math.inf; k = 0
+    w = mn if lat else max(L - lp, mn); r["lat"] = lat; B = L; T = tot = a["time"]; fail = math.inf; k = 0; b = a["time"]
     up = lambda x: math.ceil(F(x) / s - F(1, 10**6))   # 格子の番号 (下界の丸めの余裕 1e-6 刻み)
     while tot < CAP:
         if lat: q = up(B) + max(round(w / float(s)), 1) - 1; U = float(q * s); cut = float((q + F(1, 2)) * s); nb = float((q + 1) * s)
@@ -37,17 +37,19 @@ def one(n, arm):
         if U >= fail: 
             if w <= mn * (1 + 1e-9): break
             w = max(w / 2, mn); continue
-        k += 1; x, e = solve(n, G / f"{k}.txt", CAP - tot, LCGOFF | dict(ENOMOTO_MIP_FORMSTAGE="xL", ENOMOTO_MIP_CUTOFF=repr(sg * cut)), repr(sg * U), arm)
+        k += 1; x, e = solve(n, G / f"{k}.txt", CAP - tot, LCGOFF | dict(ENOMOTO_MIP_FORMSTAGE="xSL", ENOMOTO_T_MIP_BOUNDTRY_SECS=repr(b), ENOMOTO_MIP_CUTOFF=repr(sg * cut)), repr(sg * U), arm)
         tot += x["time"]; ok = x["status"] == "infeasible"; q1 = re.search(r"FORMSTAGE L: root loop end lb (\S+) incumbent (.*) secs ([\d.]+)", e); q2 = re.search(r"lcg closed (\w+) incumbent (.*) conflicts (\d+) lcg secs ([\d.]+)", e)
-        m = re.search(r"MIP: root LP (-?[\d.e+-]+) \(", e); st = ("L" if q1 else "C" if m else "R" if "solving the root LP" in e else "P") if ok else ""
-        r["tries"].append(dict(U=U, nb=nb, ok=ok, stage=st, status=x["status"], secs=x["time"], rootlp=float(m[1]) if m else None, cutlb=float(q1[1]) if q1 else None, pre=float(q1[3]) if q1 else None, conf=int(q2[3]) if q2 else None, lcg=float(q2[4]) if q2 else None, sol=bool(x["objective"] is not None)))
+        m = re.search(r"MIP: root LP (-?[\d.e+-]+) \(", e); st = ("L" if q1 else "S" if "FORMSTAGE S:" in e else "C" if m else "R" if "solving the root LP" in e else "P") if ok else ""
+        q3 = re.search(r"FORMSTAGE S: simple loop (.*) rounds (\d+) .* secs ([\d.]+)", e)
+        r["tries"].append(dict(b=round(b, 2), sl=q3 and [q3[1], int(q3[2]), float(q3[3])], U=U, nb=nb, ok=ok, stage=st, status=x["status"], secs=x["time"], rootlp=float(m[1]) if m else None, cutlb=float(q1[1]) if q1 else None, pre=float(q1[3]) if q1 else None, conf=int(q2[3]) if q2 else None, lcg=float(q2[4]) if q2 else None, sol=bool(x["objective"] is not None)))
         if ok:
             if nb - (o if o is not None else math.inf) > 1e-6 * max(1, abs(o or 0)): r["WRONG"] = [nb, o]; stop.set(); B = nb; break
             B = nb; T = tot; w = w * 2 if fail == math.inf else max((fail - B) / 2, mn)
         else:
-            fail = min(fail, U)
-            if w <= mn * (1 + 1e-9): break
-            w = max(w / 2, mn)
+            if w <= mn * (1 + 1e-9):
+                if x["objective"] is not None or x["status"].startswith("crash"): break
+                b *= 2   # 最小の幅で外れた: 予算を倍にしてもう一度
+            else: fail = min(fail, U); w = max(w / 2, mn)
     r.update(B=B, T=T, tot=tot, end="済み")
     if B > L and "WRONG" not in r:
         c, _ = solve(n, G / "c.txt", T, {}); r["c"] = None if c["bound"] is None else sg * c["bound"]; r["c_status"] = c["status"]; r["c_time"] = c["time"]
