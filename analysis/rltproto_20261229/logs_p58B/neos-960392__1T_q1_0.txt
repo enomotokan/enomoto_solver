@@ -1,0 +1,29 @@
+MIP: new incumbent 0.0000000000e0 at node 0 (0.05s) [tree]
+MIP: root LP basis from the presolve LP probing: none
+MIP: SHRINK presolve end: restart 0, t 0.069s, incumbent 0.0000000000e0, fixed integer columns 0, free columns 1496 of 1496, root reduced-cost fixings 0
+MIP: root LP -2.3800000000e2 (1681 iters, 0.18s)
+MIP: root LP size: rows 1521, free columns 1496, nonzeros 10904
+MIP: root LP work: 0.102853 tick-s (1681 iters, 0.099s)
+MIP: SHRINK root LP end: restart 0, t 0.178s, incumbent 0.0000000000e0, fixed integer columns 0, free columns 1496 of 1496, root reduced-cost fixings 0
+MIP: OBJPROBE r: round 0: randomized rounding none (incumbent Some(0.0) -> Some(0.0), 0.00s, 0.25s)
+MIP: OBJPROBE r: round 1: randomized rounding none (incumbent Some(0.0) -> Some(0.0), 0.00s, 0.33s)
+MIP: OBJPROBE r: round 2: randomized rounding none (incumbent Some(0.0) -> Some(0.0), 0.00s, 0.39s)
+MIP: new incumbent -3.0000000000e0 at node 0 (0.49s) [tree (LCG)]
+MIP: OBJPROBE r: round 3: randomized rounding none (incumbent Some(-3.0) -> Some(-3.0), 0.00s, 0.50s)
+MIP: OBJPROBE r: round 4: randomized rounding none (incumbent Some(-3.0) -> Some(-3.0), 0.00s, 0.55s)
+MIP: new incumbent -2.3400000000e2 at node 0 (0.67s) [tree]
+MIP: OBJPROBE r: round 5: randomized rounding found a solution (incumbent Some(-3.0) -> Some(-234.0), 0.05s, 0.67s)
+CUTSTOP {"reason":"stall","restarts":0,"bg":false,"second":false,"rounds":6,"max_rounds":25,"phase2":false,"stall":10,"intobj_stall":0,"obj0":-2.3800000000e2,"obj1":-2.3800000000e2,"lp_ok":true,"inc":-2.3400000000e2,"nfrac":43,"fsum":5.4117,"nint":1496,"ncuts":13,"t_loop":0.491,"t":0.677,"sense":1,"tk_loop":376050966,"tk_lp":102853173}
+MIP: cut loop done: 25 cuts added, 13 in LP, pool 45 cuts (16424 nonzeros), obj -2.3800000000e2 -> -2.3800000000e2
+MIP: LMBOOST: not used (Local-MIP improvements 0, last at 0.00s, incumbent only from the FJ thread false, gap 0.017, 0.68s)
+MIP:   interior rounding: ENOMOTO_MIP_HO4_ACFIX=d: LP bounds global true, dual true, -L 2.001e-6; fixed 1 integer columns at the lower bound and 0 at the upper bound, tightened 0+0 (newly fixed 1, incumbent columns cut off Some(0), work 0.01, 0.03s)
+MIP: new incumbent -2.3800000000e2 at node 0 (0.92s) [RENS]
+MIP: ROOTRESTART2 tree work: 0.83s (no root progress, elapsed; root LP -2.380000e2, root bound -2.380000e2, incumbent -2.380000e2, cut loop 0.38s, left 299.17s)
+MIP: after root heuristics: incumbent Some(-238.0) (0.92s)
+MIP: the root LP bound after cuts and heuristics -2.3800000000e2 closed the gap to the prune limit -2.3899976200e2 (incumbent Some(-238.0), 0.92s)
+MIP: PAR4ROLE: helpers a 0 b 0, helper solutions 0, accepted as incumbent 0, s heuristics while waiting 0 found 0
+MIP: leaves with all integer columns fixed and no LP result (all threads, cumulative): 0; closed by a fresh LP: infeasible 0 at the prune limit 0 new incumbent 0; left unresolved 0
+MIP: cuts violated by the incumbent (all threads): incumbent inside the bounds 0, outside 0
+MIP: POLISH_STRICT=2: incumbent polishes 0 (replaced 0), 0.000s; polished on acceptance (POLISH_NEED) 0
+MIP: ORIGCHK: checked 4 incumbents in the original problem, 0 violated it beyond rounding, 0 polished there (value replaced), 0 rejected, 0 not checked before the deadline, 0 not mappable, 0.236s; integral node LPs branched instead of closed 0
+{"status": "optimal", "objective": -238.0, "bound": -238.0, "nodes": 0, "time": 2.5306609149993164, "first": 0.694941323}
