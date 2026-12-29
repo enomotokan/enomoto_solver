@@ -33884,6 +33884,253 @@ impl<'a, L: MipLp> Solver<'a, L> {
         );
     }
 
+    /// 診断 `ENOMOTO_MIP_DISJLEAF=N` (計測用。既定では使わない、analysis/disjbound_20261229): 根 (深さ 0) の最初の分枝の選択の前に、そのままの
+    /// 分枝の選び方 ([`Self::select_branch`]) で最良優先に、生きた葉 (刈られていない葉) が N 個になるまで部分的な木を広げ、葉の LP の最小を
+    /// `DLEAF {...}` に 1 分枝 1 行で出す。葉で成り立つカットで根の下界を上げられる上限を数えるためのもの。打ち切り値は、まず今のまま、次に
+    /// `ENOMOTO_T_MIP_DISJLEAF_OPT` (渡せば) で、同じ LP から 2 回広げる。1 回ごとの時間の上限は `ENOMOTO_T_MIP_DISJLEAF_SECS` (既定 60) 秒。
+    /// `ENOMOTO_MIP_DISJLEAF_DUMP=接頭辞` なら、根の LP (カットの行を含む) を `接頭辞.mps`、葉の境界の変更を `接頭辞.leaves` に書く。
+    /// 伝播・擬似費用などの控えは戻しきらないので、ノード上限 1 と一緒に使う (この後の木は既定の木と同じにはならない)
+    fn disjleaf(&mut self, frac0: &[(usize, f64)], node_obj: f64) {
+        thread_local! { static DONE: std::cell::Cell<i64> = const { std::cell::Cell::new(-1) }; }
+        let r = self.params.restarts as i64;
+        if DONE.with(|d| d.get()) >= r {
+            return;
+        }
+        DONE.with(|d| d.set(r));
+        struct Leaf<S> {
+            lb: f64,
+            depth: usize,
+            ch: Vec<(usize, bool, f64)>,
+            frac: Vec<(usize, f64)>,
+            st: S,
+        }
+        let want = env_str!("ENOMOTO_MIP_DISJLEAF").and_then(|v| v.parse::<usize>().ok()).unwrap_or(64);
+        let tmax = tunable!("ENOMOTO_T_MIP_DISJLEAF_SECS", 60.0, f64);
+        let opt = env_str!("ENOMOTO_T_MIP_DISJLEAF_OPT").and_then(|v| v.parse::<f64>().ok());
+        let dump = env_str!("ENOMOTO_MIP_DISJLEAF_DUMP");
+        let pos0 = self.dom.stack_len();
+        let root = self.lp.save_state();
+        let rows0 = self.lp.num_rows();
+        let num = |v: f64| if v.is_finite() { format!("{v:.12e}") } else { "null".to_string() };
+        eprintln!(
+            "DLROOT {{\"restarts\":{r},\"z\":{node_obj:.12e},\"n\":{},\"m\":{},\"rows\":{rows0},\"nfrac\":{},\"lp_iters\":{},\"root_lp_iters\":{},\"sb_iters\":{},\"t\":{:.3},\"cutoff\":{},\"incumbent\":{}}}",
+            self.p.n,
+            self.p.m,
+            frac0.len(),
+            self.lp.total_iterations(),
+            self.root_lp_iters,
+            self.sb_iters,
+            self.start.elapsed().as_secs_f64(),
+            num(self.prune_limit()),
+            num(self.incumbent.as_ref().map_or(f64::INFINITY, |i| i.0)),
+        );
+        if let Some(f) = dump {
+            let mut col_lo = Vec::with_capacity(self.p.n);
+            let mut col_up = Vec::with_capacity(self.p.n);
+            for j in 0..self.p.n {
+                let (l, u) = self.lp.col_bounds(j);
+                col_lo.push(l);
+                col_up.push(u);
+            }
+            let rows: Vec<Vec<(usize, f64)>> = (0..rows0).map(|i| self.lp.row(i)).collect();
+            let (rl, ru): (Vec<f64>, Vec<f64>) = (0..rows0).map(|i| self.lp.row_bounds(i)).unzip();
+            let q = MipProblem::from_rows(col_lo, col_up, self.p.cost.clone(), self.p.offset, self.p.sense_sign, self.p.is_int.clone(), rows, rl, ru);
+            super::dump_mps(&q, &format!("{f}.mps"));
+        }
+        let keep = (self.pc.clone(), self.sb_iters, self.node_iters, self.node_lps, self.nodes, self.params.cutoff);
+        for (mode, cut) in [("own", None), ("opt", opt)] {
+            if mode == "opt" && cut.is_none() {
+                continue;
+            }
+            if let Some(c) = cut {
+                self.params.cutoff = self.params.cutoff.min(c);
+            }
+            let (t0, it0, sb0) = (Instant::now(), self.lp.total_iterations(), self.sb_iters);
+            let mut open: Vec<Leaf<L::State>> = vec![Leaf { lb: node_obj, depth: 0, ch: Vec::new(), frac: frac0.to_vec(), st: root.clone() }];
+            let (mut zint, mut nbr, mut nint, mut npruned) = (f64::INFINITY, 0usize, 0usize, 0usize);
+            let mut why = "leaves";
+            // 葉の境界に移る: LP の状態を戻し、境界の変更を置き直し、全部の列の境界を LP に渡す
+            macro_rules! goto {
+                ($l:expr) => {{
+                    self.dom.backtrack_to(self.p, pos0);
+                    for &(j, up, v) in &$l.ch {
+                        if up {
+                            self.dom.tighten_upper(self.p, j, v);
+                        } else {
+                            self.dom.tighten_lower(self.p, j, v);
+                        }
+                    }
+                    let ok = !self.dom.infeasible && self.dom.propagate(self.p);
+                    self.lp.restore_state(&$l.st);
+                    self.sync_lp();
+                    let int_only = lp_int_bounds();
+                    for j in 0..self.p.n {
+                        if !int_only || self.p.is_int[j] {
+                            self.lp.set_col_bounds(j, self.dom.lo[j], self.dom.up[j]);
+                        }
+                    }
+                    ok
+                }};
+            }
+            while !open.is_empty() && open.len() + nint < want {
+                if t0.elapsed().as_secs_f64() > tmax || self.time_up() {
+                    why = "time";
+                    break;
+                }
+                let k = (0..open.len()).min_by(|&a, &b| open[a].lb.total_cmp(&open[b].lb)).unwrap();
+                if open[k].lb >= zint {
+                    why = "integral";
+                    break;
+                }
+                let mut l = open.swap_remove(k);
+                let mut ok = goto!(l);
+                // 分枝の選択 (列の固定が出たら解き直してもう一度)
+                let mut kids: Vec<Leaf<L::State>> = Vec::new();
+                let mut stopped = false;
+                for _ in 0..200 {
+                    if !ok {
+                        break;
+                    }
+                    let i0 = self.lp.total_iterations();
+                    let st = self.lp.solve(&self.limits_k(u64::MAX / 4, 1));
+                    self.node_iters += self.lp.total_iterations() - i0;
+                    match st {
+                        LpStatus::Optimal => {
+                            l.lb = l.lb.max(self.lp.objective() + self.p.offset);
+                            if l.lb >= self.prune_limit() {
+                                break;
+                            }
+                            let x = self.lp.col_values();
+                            l.frac = self.fractional(&x);
+                            if l.frac.is_empty() {
+                                zint = zint.min(l.lb);
+                                nint += 1;
+                                break;
+                            }
+                        }
+                        LpStatus::Infeasible | LpStatus::ObjectiveBound => break,
+                        _ => {
+                            stopped = true;
+                            break;
+                        }
+                    }
+                    let frac = std::mem::take(&mut l.frac);
+                    match self.select_branch(&frac, l.lb, l.depth) {
+                        BranchAction::Prune => break,
+                        BranchAction::Resolve => {
+                            ok = self.dom.propagate(self.p);
+                            self.sync_lp();
+                        }
+                        BranchAction::Branch { col, value } => {
+                            nbr += 1;
+                            let par = self.lp.save_state();
+                            let pos = self.dom.stack_len();
+                            for up in [false, true] {
+                                if up {
+                                    self.dom.tighten_lower(self.p, col, self.bce(col, value));
+                                } else {
+                                    self.dom.tighten_upper(self.p, col, self.bfl(col, value));
+                                }
+                                if !self.dom.infeasible && self.dom.propagate(self.p) {
+                                    self.sync_lp();
+                                    let i0 = self.lp.total_iterations();
+                                    let st = self.lp.solve(&self.limits_k(u64::MAX / 4, 1));
+                                    self.node_iters += self.lp.total_iterations() - i0;
+                                    self.node_lps += 1;
+                                    self.nodes += 1;
+                                    let o = l.lb.max(self.lp.objective() + self.p.offset);
+                                    let live = match st {
+                                        LpStatus::Optimal => o < self.prune_limit(),
+                                        LpStatus::Infeasible | LpStatus::ObjectiveBound => false,
+                                        _ => {
+                                            stopped = true;
+                                            true
+                                        }
+                                    };
+                                    if live {
+                                        let x = self.lp.col_values();
+                                        let fr = if st == LpStatus::Optimal { self.fractional(&x) } else { frac.clone() };
+                                        if fr.is_empty() {
+                                            zint = zint.min(o);
+                                            nint += 1;
+                                        } else {
+                                            let ch: Vec<(usize, bool, f64)> = self.dom.changes_since(pos0).collect();
+                                            kids.push(Leaf { lb: if st == LpStatus::Optimal { o } else { l.lb }, depth: l.depth + 1, ch, frac: fr, st: self.lp.save_state() });
+                                        }
+                                    } else {
+                                        npruned += 1;
+                                    }
+                                } else {
+                                    npruned += 1;
+                                }
+                                self.dom.backtrack_to(self.p, pos);
+                                self.lp.restore_state(&par);
+                                self.sync_lp();
+                            }
+                            break;
+                        }
+                    }
+                }
+                if stopped && kids.is_empty() {
+                    // 解けなかった葉は親の値のまま残す
+                    l.lb = l.lb.max(node_obj);
+                    open.push(l);
+                    why = "lp";
+                    break;
+                }
+                open.extend(kids);
+                let lb = open.iter().map(|l| l.lb).fold(zint, f64::min);
+                eprintln!(
+                    "DLEAF {{\"restarts\":{r},\"mode\":\"{mode}\",\"br\":{nbr},\"live\":{},\"int\":{nint},\"pruned\":{npruned},\"lb\":{},\"iters\":{},\"sb_iters\":{},\"t\":{:.3},\"cutoff\":{}}}",
+                    open.len() + nint,
+                    num(lb),
+                    self.lp.total_iterations() - it0,
+                    self.sb_iters - sb0,
+                    t0.elapsed().as_secs_f64(),
+                    num(self.prune_limit())
+                );
+                if stopped {
+                    why = "lp";
+                    break;
+                }
+                if self.lp.num_rows() != rows0 {
+                    why = "rows";
+                    break;
+                }
+            }
+            if open.is_empty() {
+                why = "closed";
+            }
+            let lb = open.iter().map(|l| l.lb).fold(zint, f64::min);
+            let maxdep = open.iter().map(|l| l.depth).max().unwrap_or(0);
+            eprintln!(
+                "DLEND {{\"restarts\":{r},\"mode\":\"{mode}\",\"why\":\"{why}\",\"br\":{nbr},\"live\":{},\"int\":{nint},\"pruned\":{npruned},\"depth\":{maxdep},\"lb\":{},\"iters\":{},\"sb_iters\":{},\"t\":{:.3}}}",
+                open.len() + nint,
+                num(lb),
+                self.lp.total_iterations() - it0,
+                self.sb_iters - sb0,
+                t0.elapsed().as_secs_f64()
+            );
+            if let Some(f) = dump {
+                use std::fmt::Write as _;
+                let mut s = String::new();
+                for l in &open {
+                    let _ = write!(s, "{:.17e} {}", l.lb, l.depth);
+                    for &(j, up, v) in &l.ch {
+                        let _ = write!(s, " {j}{}{v}", if up { "<" } else { ">" });
+                    }
+                    s.push('\n');
+                }
+                let _ = std::fs::write(format!("{f}.{mode}.leaves"), s);
+            }
+            self.dom.backtrack_to(self.p, pos0);
+            self.lp.restore_state(&root);
+            self.sync_lp();
+            self.pc = keep.0.clone();
+            (self.sb_iters, self.node_iters, self.node_lps, self.nodes, self.params.cutoff) = (keep.1, keep.2, keep.3, keep.4, keep.5);
+        }
+    }
+
     /// 試作 `ENOMOTO_MIP_PARSB`: 強分枝の候補 `batch` (列, 値) の子ごとの (列, 側, 子の LP に置く境界の並び) を作り、`spec` にその
     /// 入力を入れる。並びは逐次と同じ順 (伝播で締まった列、分けた列、下の子の軌道)。子の伝播 (`sb_prop`) で矛盾した側は入れない
     fn parsb_items(&mut self, batch: &[(usize, f64)], sb_prop: bool, cutoff: u64, spec: &mut crate::fixhash::HashMap<usize, ParsbSpec>) -> Vec<(usize, usize, Vec<(usize, f64, f64)>)> {
@@ -34169,6 +34416,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if depth == 0 && !self.params.submip && env_str!("ENOMOTO_MIP_SBCAND_LOG").is_some_and(|v| v == "full") {
             self.sbcand_full(frac, node_obj);
+        }
+        if depth == 0 && !self.params.submip && env_str!("ENOMOTO_MIP_DISJLEAF").is_some() {
+            self.disjleaf(frac, node_obj);
         }
         self.last_sb = None;
         self.poly_diag_raised.clear();
