@@ -212,6 +212,9 @@
 | zdef_t1 | neos-3656078-kumeu__q1 | 1 | 8.3 | 89 | 129・-9943.9・MIP: new incumbent -9.9439000000e3 at node 4 (121.84s) [tree (LCG)] | -11107.6 | -14412.6 | 101 |
 | zdef_t1 | neos-5093327-huahum | 1 | 0.1 | 59 | 50・9224・MIP: new incumbent 9.2240000000e3 at node 0 (46.11s) [repair] | 7056 | 4977.8616 | 1016 |
 | zdef_t1 | neos-5093327-huahum | 2 | 0.1 | 50 | 50・9404・MIP: new incumbent 9.4040000000e3 at node 0 (46.07s) [repair] | 6866 | 5010.7588 | 1101 |
+| zdef_t1 | neos-5093327-huahum | 3 | 0.1 | 62 | 54・9778・MIP: new incumbent 9.7780000000e3 at node 0 (49.37s) [repair] | 6590 | 4982.6305 | 1010 |
+| zdef_t1 | neos-5093327-huahum | 4 | 0.1 | 52 | 52・9826・MIP: new incumbent 9.8260000000e3 at node 0 (47.97s) [repair] | 6666 | 4947.799 | 1007 |
+| zdef_t1 | neos-5093327-huahum | 5 | 0.1 | 50 | 50・8032・MIP: new incumbent 8.0320000000e3 at node 0 (45.32s) [repair] | 7026 | 5007.2056 | 1201 |
 | zdef_t1 | neos-5093327-huahum__q1 | 1 | 0.1 | 54 | 81・8484・MIP: new incumbent 8.4840000000e3 at node 34 (76.23s) [tree] | 6904 | 4989.7166 | 1390 |
 | zdef_t1 | neos-5195221-niemur | 1 | 0.4 | 41 | 5・0.17662418・MIP: PRECHAIN L: 1-thread FJ + Local-MIP before the first presolve LCG round 1.92s (cap 5.00s): solution 1.766 | 0.0068877808 | 0.0020520972 | 901 |
 | zdef_t1 | neos-5195221-niemur | 2 | 0.4 | 21 | 4・0.044296004・MIP: PRECHAIN L: 1-thread FJ + Local-MIP before the first presolve LCG round 0.68s (cap 5.00s): solution 4.429 | 0.0098253158 | 0.0002284875 | 1861 |
@@ -254,6 +257,9 @@
 | zt_t1 | neos-3656078-kumeu__q1 | 1 | 8.1 | 87 | 125・-9943.9・MIP: new incumbent -9.9439000000e3 at node 4 (118.45s) [tree (LCG)] | -11107.6 | -14412.6 | 101 |
 | zt_t1 | neos-5093327-huahum | 1 | 0.1 | 61 | 52・9224・MIP: new incumbent 9.2240000000e3 at node 0 (47.55s) [repair] | 7108 | 4998.157 | 1315 |
 | zt_t1 | neos-5093327-huahum | 2 | 0.1 | 51 | 51・9404・MIP: new incumbent 9.4040000000e3 at node 0 (46.96s) [repair] | 7070 | 5013.7525 | 1310 |
+| zt_t1 | neos-5093327-huahum | 3 | 0.1 | 62 | 53・9778・MIP: new incumbent 9.7780000000e3 at node 0 (49.26s) [repair] | 6650 | 5049.7618 | 1212 |
+| zt_t1 | neos-5093327-huahum | 4 | 0.1 | 52 | 52・9826・MIP: new incumbent 9.8260000000e3 at node 0 (47.88s) [repair] | 6866 | 5008.3447 | 1373 |
+| zt_t1 | neos-5093327-huahum | 5 | 0.1 | 49 | 49・8032・MIP: new incumbent 8.0320000000e3 at node 0 (44.98s) [repair] | 6950 | 5030.4376 | 1540 |
 | zt_t1 | neos-5093327-huahum__q1 | 1 | 0.1 | 54 | 80・8484・MIP: new incumbent 8.4840000000e3 at node 34 (75.82s) [tree] | 6904 | 4989.7166 | 1369 |
 | zt_t1 | neos-5195221-niemur | 1 | 0.4 | 43 | 6・0.17662418・MIP: PRECHAIN L: 1-thread FJ + Local-MIP before the first presolve LCG round 2.63s (cap 5.00s): solution 1.766 | 0.006887781 | 0.0020520972 | 901 |
 | zt_t1 | neos-5195221-niemur | 2 | 0.3 | 21 | 4・0.044296004・MIP: PRECHAIN L: 1-thread FJ + Local-MIP before the first presolve LCG round 0.66s (cap 5.00s): solution 4.429 | 0.0098253158 | 0.0002284875 | 1866 |
