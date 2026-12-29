@@ -43,6 +43,13 @@ pub const IMPL_REASON: i32 = -999;
 pub const BIMPL_REASON: i32 = -998;
 /// カットのプールの伝播の、写しの表の番号を入れた理由の値の始まり ([`Domain::set_cut_tag`])。
 const CUT_REASON_BASE: i32 = -1_000_000_001;
+/// 試作 `ENOMOTO_MIP_CYCRULE` ([`super::cycrule`]): 輪の行 (定義域が持つ表の番号) を理由とする値の始まり。カットの写しの範囲 (10 億個) の下
+const CYC_REASON_BASE: i32 = -2_000_000_100;
+
+/// 理由の値が輪の行の番号を持てば、その番号
+fn cyc_reason_id(r: i32) -> Option<usize> {
+    (r <= CYC_REASON_BASE).then(|| (CYC_REASON_BASE - r) as usize)
+}
 
 /// 診断用: 衝突解析で、カットの写しの番号を持つ理由 (`ENOMOTO_MIP_CONFLICT_PROOF_EXPLAIN` (既定) のカットプールの伝播、試作 `ENOMOTO_MIP_ORBITOPE_STATIC=r` の
 /// オービトープの固定) を行から説明した回数 (全スレッドの合計)。
@@ -137,7 +144,7 @@ pub fn rc_reason_id(r: i32) -> Option<u64> {
 
 /// 理由の値がカットの写しの表の番号を持てば、その番号。
 pub fn cut_reason_id(r: i32) -> Option<usize> {
-    (r <= CUT_REASON_BASE).then(|| (CUT_REASON_BASE - r) as usize)
+    (r <= CUT_REASON_BASE && r > CYC_REASON_BASE).then(|| (CUT_REASON_BASE - r) as usize)
 }
 
 /// `ENOMOTO_MIP_CONFLICT_PROOF_EXPLAIN` (既定): 衝突解析で、理由の値 (双対証明の通し番号・カットの写しの番号を入れたもの) から
@@ -151,6 +158,8 @@ pub enum ConflictSrc {
     Row(usize, bool),
     /// 列 `j` の下限が上限を超えた。
     Col(usize),
+    /// 試作 `ENOMOTO_MIP_CYCRULE`: 差分制約の正の輪。番号の輪の行 ([`Domain::cyc_row`]) の最小活動量が右辺を越えた
+    Cyc(usize),
 }
 
 /// [`Domain::analyze_multi`] の始点: 伝播の矛盾、または破れている証明 `sum coefs x <= rhs`。
@@ -258,6 +267,8 @@ pub struct Domain {
     low_water: usize,
     /// [`Self::take_low_water_seen`] の側の同じ値 (LCG の「調べ済みの行」の判定用。[`Self::take_low_water`] とは別に下げる)
     low_water_seen: usize,
+    /// [`Self::take_low_water_lr`] の側の同じ値 (診断 [`super::leafrow`] 用)
+    low_water_lr: usize,
     /// 根に戻ったときに適用する大域的な境界の締め付け (列, 上限か, 値)。
     pending_global: Vec<(usize, bool, f64)>,
     /// `ENOMOTO_MIP_GLOBALFIX` (2026-11-25 から既定) の `b`: 根の伝播が矛盾した (打ち切り値より良い解がない)。以後 `reset_to_root` のたびに矛盾にする
@@ -303,6 +314,8 @@ pub struct Domain {
     bimpl_queue: Vec<usize>,
     /// [`Self::bimpl`] で締めた回数 [x_j の固定から y, y の範囲から x_j (対偶)]
     pub bimpl_stats: [u64; 2],
+    /// 試作 `ENOMOTO_MIP_CYCRULE` ([`super::cycrule`]): 差分制約の輪の伝播の状態 (使わないか、輪がなければ `None`)
+    cyc: Option<Box<super::cycrule::State>>,
 }
 
 /// 0-1 列の値から列の境界への含意の表 ([`Domain::add_bound_implications`])。
@@ -414,6 +427,173 @@ pub enum LeRowTighten {
 }
 
 impl Domain {
+    #[cfg(test)]
+    pub(crate) fn cyc_attach(&mut self, p: &MipProblem) -> bool {
+        self.cyc = super::cycrule::data(p).map(|d| Box::new(super::cycrule::State::new(p, d)));
+        self.cyc.is_some()
+    }
+
+    /// 番号 `i` の輪の行 `Σ a x ≤ b` (試作 `ENOMOTO_MIP_CYCRULE`。後戻りで消えた番号は `None`)
+    pub(crate) fn cyc_row(&self, i: usize) -> Option<&(Vec<(usize, f64)>, f64)> {
+        self.cyc.as_ref()?.rows.get(i).map(|r| &*r.1)
+    }
+
+    /// 理由の値が輪の行なら、その行
+    pub(crate) fn cyc_reason_row(&self, r: i32) -> Option<&(Vec<(usize, f64)>, f64)> {
+        self.cyc_row(cyc_reason_id(r)?)
+    }
+
+    /// 試作 `ENOMOTO_MIP_CYCRULE`: 境界が変わった辺を調べ、輪の行で矛盾・固定を出す。止めたら偽 (矛盾は `infeasible`)
+    fn cyc_run(&mut self, p: &MipProblem, stop: &mut Option<&mut dyn FnMut() -> bool>, work: &mut usize) -> bool {
+        use super::cycrule::{add, Step};
+        let Some(mut st) = self.cyc.take() else { return true };
+        let (w0, saved) = (st.work, self.cur_reason);
+        let mut going = true;
+        while !st.idle() {
+            if stop.as_mut().is_some_and(|f| f()) {
+                going = false;
+                break;
+            }
+            let (c, conf) = match st.next(&self.lo, &self.up, self.stack.len()) {
+                Step::Done => break,
+                Step::Conflict(c) => (c, true),
+                Step::Fix(c) => (c, false),
+            };
+            let Some((row, rhs)) = st.row(p, &c, &|i| self.row_err(i)) else { continue };
+            st.work += row.len() as u64;
+            if st.sh.is_some() {
+                self.cyc_shadow(p, st.sh.as_mut().unwrap(), &row, rhs, conf);
+                continue;
+            }
+            let (pos, id) = (self.stack.len(), st.rows.len());
+            if id as i64 >= i64::from(CYC_REASON_BASE) - i64::from(i32::MIN) {
+                continue;
+            }
+            let row = std::sync::Arc::new((row, rhs));
+            st.rows.push((pos as u32, row.clone()));
+            self.cur_reason = CYC_REASON_BASE - id as i32;
+            let frac = self.cont_step();
+            let res = self.tighten_le_row(p, row.0.iter().copied(), rhs, frac, false, |_| {});
+            self.cur_reason = saved;
+            // `cyc` は手元にあるので、締めた列はここで待ちに積む
+            for k in pos..self.stack.len() {
+                st.note(self.stack[k].col);
+            }
+            match res {
+                LeRowTighten::Infeasible => {
+                    add(self.conf_src, 8, 1);
+                    if self.conflict.is_none() {
+                        self.conflict = Some(ConflictSrc::Cyc(id));
+                    }
+                    self.infeasible = true;
+                }
+                LeRowTighten::Done(n) if n > 0 => add(self.conf_src, 10, n as u64),
+                _ => {
+                    st.rows.pop();
+                    add(self.conf_src, 18, u64::from(conf));
+                }
+            }
+            if self.infeasible {
+                break;
+            }
+        }
+        let w = st.work - w0;
+        add(self.conf_src, 17, w);
+        // 診断では手間の時計を進めない (道筋を変えない)
+        if st.sh.is_none() {
+            *work += w as usize;
+        }
+        self.cyc = Some(st);
+        going
+    }
+
+    /// 診断 `ENOMOTO_MIP_CYCRULE_DIAG`: 輪の行で出るはずの矛盾 (節の長さ)・締めを控える (境界は変えない)
+    fn cyc_shadow(&self, p: &MipProblem, sh: &mut super::cycrule::Shadow, row: &[(usize, f64)], rhs: f64, conf: bool) {
+        let low = |j: usize, c: f64| if c > 0.0 { c * self.lo[j] } else { c * self.up[j] };
+        let act: f64 = row.iter().map(|&(j, c)| low(j, c)).sum();
+        if !act.is_finite() {
+            return;
+        }
+        if act > rhs + 1e-6 * (1.0 + rhs.abs()) {
+            if sh.conf.is_none() {
+                // 大域の境界からの寄与の大きい順に、足りるまで取った文字の数
+                let glob = |j: usize, c: f64| if c > 0.0 { c * self.global_lo[j] } else { c * self.global_up[j] };
+                let mut base: f64 = row.iter().map(|&(j, c)| glob(j, c)).sum();
+                let mut g: Vec<f64> = row.iter().map(|&(j, c)| low(j, c) - glob(j, c)).filter(|&d| d > 0.0).collect();
+                g.sort_by(|a, b| b.total_cmp(a));
+                let n = g.iter().take_while(|&&d| { let need = base <= rhs + 1e-6 * (1.0 + rhs.abs()); if need { base += d; } need }).count();
+                sh.conf = Some((n, self.stack.len()));
+            }
+            return;
+        }
+        if conf {
+            super::cycrule::add(self.conf_src, 18, 1);
+        }
+        let gap = rhs - act;
+        for &(j, c) in row {
+            let (lo, up) = (self.lo[j], self.up[j]);
+            if c.abs() * (up - lo) <= gap + 1e-9 * (1.0 + gap.abs()) {
+                continue;
+            }
+            let v = if c > 0.0 { lo + gap / c } else { up + gap / c };
+            let v = if p.is_int[j] { if c > 0.0 { (v + FEASTOL).floor() } else { (v - FEASTOL).ceil() } } else { v };
+            let gain = if c > 0.0 { up - v } else { v - lo };
+            if gain > if p.is_int[j] { 0.5 } else { (self.cont_step() * (up - lo)).max(1e-6) } {
+                sh.fixes.push((j as u32, c > 0.0, v));
+            }
+        }
+    }
+
+    /// 診断: 伝播 1 回の終わりに、輪で出るはずだったものが出ているかを数える (`s0` は始めの記録の長さ、`cut` は手間の上限で切れたか)
+    fn cyc_shadow_end(&mut self, p: &MipProblem, s0: usize, work: u64, cut: bool) {
+        use super::cycrule::{add, LAST};
+        let src = self.conf_src;
+        let Some(mut st) = self.cyc.take() else { return };
+        let data = st.data.clone();
+        if let Some(sh) = st.sh.as_mut() {
+            add(src, 0, 1);
+            let mut seen = crate::fixhash::HashSet::<(usize, bool)>::default();
+            let (mut nc, mut wc, mut rc, mut rw) = (0u64, 0u64, 0u64, 0u64);
+            for c in &self.stack[s0.min(self.stack.len())..] {
+                let w = p.cols[c.col].len() as u64 + 1;
+                nc += 1;
+                wc += w;
+                if data.is_node[c.col] && !seen.insert((c.col, c.upper)) {
+                    rc += 1;
+                    rw += w;
+                }
+            }
+            for (k, v) in [(1, nc), (2, wc), (3, work), (4, rc), (5, rw), (6, std::mem::take(&mut sh.rescan))] {
+                add(src, k, v);
+            }
+            LAST.with(|l| l.set(0));
+            if self.infeasible {
+                add(src, 7, 1);
+                if let Some((n, at)) = sh.conf {
+                    add(src, 8, 1);
+                    add(src, 12, (self.stack.len() - at.min(self.stack.len())) as u64);
+                    LAST.with(|l| l.set(n));
+                }
+            } else if !cut {
+                add(src, 8, u64::from(sh.conf.is_some()));
+                add(src, 9, u64::from(sh.conf.is_some()));
+            }
+            if !cut || self.infeasible {
+                sh.fixes.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+                sh.fixes.dedup_by_key(|f| (f.0, f.1));
+                add(src, 10, sh.fixes.len() as u64);
+                if !self.infeasible {
+                    let miss = sh.fixes.iter().filter(|f| if f.1 { self.up[f.0 as usize] > f.2 + 1e-6 } else { self.lo[f.0 as usize] < f.2 - 1e-6 }).count();
+                    add(src, 11, miss as u64);
+                }
+                sh.fixes.clear();
+                sh.conf = None;
+            }
+            sh.call += 1;
+        }
+        self.cyc = Some(st);
+    }
+
     /// これまでに伝播で走査した行の長さの合計 (スレッドごと。ヒューリスティクスの手間の上限に使う)。
     pub fn debug_work(&self) -> u64 {
         DEBUG_WORK.with(|w| w.get())
@@ -467,6 +647,7 @@ impl Domain {
             bimpl_reason: false,
             low_water: 0,
             low_water_seen: 0,
+            low_water_lr: 0,
             pending_global: Vec::new(),
             root_dead: false,
             dbg_sol: None,
@@ -480,6 +661,7 @@ impl Domain {
             bimpl: None,
             bimpl_queue: Vec::new(),
             bimpl_stats: [0; 2],
+            cyc: if super::cycrule::mode() == 0 { None } else { super::cycrule::data(p).map(|d| Box::new(super::cycrule::State::new(p, d))) },
             cong: super::hnf::table_for(p),
             bigm: bigm_table(p),
             dcap: vec![f64::INFINITY; p.m],
@@ -579,6 +761,11 @@ impl Domain {
         self.stack[pos.min(self.stack.len())..].iter().map(|c| (c.col, c.upper, c.new))
     }
 
+    /// [`Self::changes_since`] に、変える前の値を足したもの (列, 上限側か, 前の値, 新しい値)
+    pub(crate) fn changes_full(&self, pos: usize) -> impl DoubleEndedIterator<Item = (usize, bool, f64, f64)> + '_ {
+        self.stack[pos.min(self.stack.len())..].iter().map(|c| (c.col, c.upper, c.old, c.new))
+    }
+
     /// `ENOMOTO_MIP_LCGCREEP` ([`super::lcg::lcg_creep`]) の守り。固定点まで伝播をくり返す所 (LCG の探索・空間の見積もり・プロービング・
     /// 節の簡単化・節の溜めと論理の制約の伝播・木のノード) で共通に使う: 1 回の伝播が手間の上限で打ち切られ (`cuts0` は前の [`work_cuts`])、記録の位置 `from` より後に動いた列が
     /// 1 つ以上あり、全部が今も片側の無限な整数列なら真。上限のない整数列どうしの押し上げは固定点に着かないので、呼ぶ側はくり返しをやめる
@@ -628,6 +815,13 @@ impl Domain {
     pub(crate) fn take_low_water_seen(&mut self) -> usize {
         let l = self.low_water_seen.min(self.stack.len());
         self.low_water_seen = self.stack.len();
+        l
+    }
+
+    /// [`Self::take_low_water_seen`] と同じ形の、診断 [`super::leafrow`] 用
+    pub(crate) fn take_low_water_lr(&mut self) -> usize {
+        let l = self.low_water_lr.min(self.stack.len());
+        self.low_water_lr = self.stack.len();
         l
     }
 
@@ -1077,6 +1271,9 @@ impl Domain {
             }
         }
         self.n_set += 1;
+        if let Some(c) = &mut self.cyc {
+            c.note(j);
+        }
         self.update_activity(p, j, upper, old, v);
         self.mark_changed(j);
         if self.impl_adj.is_some() && self.lo[j] == self.up[j] && (self.lo[j] == 0.0 || self.lo[j] == 1.0) && p.is_int[j] {
@@ -1223,6 +1420,7 @@ impl Domain {
     pub fn backtrack_to(&mut self, p: &MipProblem, pos: usize) {
         self.low_water = self.low_water.min(pos);
         self.low_water_seen = self.low_water_seen.min(pos);
+        self.low_water_lr = self.low_water_lr.min(pos);
         // 診断 `ENOMOTO_MIP_NODEPROF` (analysis/effaudit_20261204): 戻した変更の数とその列の非零の数
         if super::nodeprof::on() && self.stack.len() > pos {
             super::nodeprof::count("dom_undo", (self.stack.len() - pos) as u64);
@@ -1255,6 +1453,13 @@ impl Domain {
             }
             self.dcap[i as usize] = old;
             self.dcap_log.pop();
+        }
+        if let Some(c) = &mut self.cyc {
+            c.backtrack(pos);
+            if let Some(sh) = &mut c.sh {
+                sh.fixes.clear();
+                sh.conf = None;
+            }
         }
         self.infeasible = false;
         self.conflict = None;
@@ -1429,10 +1634,14 @@ impl Domain {
     pub fn commit_root(&mut self) {
         self.stack.clear();
         self.dcap_log.clear();
+        if let Some(c) = &mut self.cyc {
+            c.commit();
+        }
         self.lcg_flag.clear();
         self.mk_old.clear();
         self.low_water = 0;
         self.low_water_seen = 0;
+        self.low_water_lr = 0;
         self.global_lo.clone_from(&self.lo);
         self.global_up.clone_from(&self.up);
     }
@@ -1459,6 +1668,7 @@ impl Domain {
         let nnz_limit = tunable!("ENOMOTO_T_DOMAIN_PROP_WORK_MULT", 20usize, usize) * (p.m + p.n) + 100_000;
         super::dyncount::inc_main(super::dyncount::PROP_CALLS);
         let mut work = 0usize;
+        let (cyc_s0, mut cyc_cut) = (self.stack.len(), false);
         loop {
             // 含意を先に伝播する (固定された 2 値列の文字と同時に成り立たない文字の列を、反対の値に固定する)。
             // 理由は記録しない (衝突解析では決定と同じに扱われるが、矛盾する境界の組としては正しいまま)
@@ -1584,6 +1794,16 @@ impl Domain {
                     break;
                 }
             }
+            // 試作 `ENOMOTO_MIP_CYCRULE`: 行が境界を 1 つずつ動かす前に、輪を先に見る
+            if self.cyc.as_ref().is_some_and(|c| !c.idle()) {
+                if !self.cyc_run(p, &mut stop, &mut work) {
+                    stopped = true;
+                    break;
+                }
+                if self.infeasible {
+                    break;
+                }
+            }
             if stop.as_mut().is_some_and(|f| f()) {
                 stopped = true;
                 break;
@@ -1618,6 +1838,12 @@ impl Domain {
                 debug_assert!(self.propagate_row(p, i, false, false));
                 self.cur_reason = -1;
             } else {
+                if let Some(c) = self.cyc.as_mut().filter(|c| c.sh.is_some() && c.data.edge_row[i]) {
+                    let sh = c.sh.as_mut().unwrap();
+                    if std::mem::replace(&mut sh.row_at[i], sh.call + 1) == sh.call + 1 {
+                        sh.rescan += p.rows[i].len() as u64;
+                    }
+                }
                 self.cur_reason = i as i32;
                 let ok = self.propagate_row(p, i, use_up, use_lo);
                 self.cur_reason = -1;
@@ -1633,12 +1859,16 @@ impl Domain {
                 // 打ち切り (残りは次回に回す)
                 WORK_CUTS.with(|w| w.set(w.get() + 1));
                 super::dyncount::inc_main(super::dyncount::PROP_WORKCAP);
+                cyc_cut = true;
                 break;
             }
         }
         // 走査した行の長さはまとめて足す (伝播の途中では読まないので、行ごとに足すのと同じ)
         DEBUG_WORK.with(|w| w.set(w.get() + work as u64));
         crate::ticks::add(crate::ticks::PROP, work as u64);
+        if self.cyc.is_some() && super::cycrule::mode() == 2 {
+            self.cyc_shadow_end(p, cyc_s0, work as u64, cyc_cut || stopped);
+        }
         if stopped && !self.infeasible {
             return None;
         }
@@ -2261,7 +2491,7 @@ impl Domain {
             if r == OBJ_REASON {
                 return proofs.is_some();
             }
-            if r == IMPL_REASON || r == BIMPL_REASON {
+            if r == IMPL_REASON || r == BIMPL_REASON || cyc_reason_id(r).is_some() {
                 return true;
             }
             if proofs.is_none() || r > PROOF_REASON_BASE {
@@ -2674,6 +2904,9 @@ impl Domain {
                 let e = bimpl_expl(k);
                 BIMPL_COUNT[if e.is_some() { 2 } else { 3 }].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 return e.map(|e| e.into_iter().collect());
+            } else if cyc_reason_id(c.reason).is_some() {
+                let (cf, rhs) = self.cyc_reason_row(c.reason)?;
+                (&cf[..], *rhs, f64::NEG_INFINITY)
             } else {
                 if c.reason == OBJ_REASON {
                     LCG1_EXPL[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -2777,6 +3010,13 @@ impl Domain {
                 }
                 v
             }
+            ConflictStart::Src(ConflictSrc::Cyc(i)) => {
+                let Some((c, rhs)) = self.cyc_row(i) else { return Vec::new() };
+                match explain(&mut c.iter().copied(), rhs + 1e-6 * (1.0 + rhs.abs()), end, usize::MAX, f64::INFINITY, 0.0) {
+                    Some(v) => v,
+                    None => return Vec::new(),
+                }
+            }
             // 学んだ節: どの文字も大域的な境界では成り立たないはずなので、成り立たせた最後の変更を集める (大域的に成り立つ文字は説明が要らない)
             ConflictStart::Lits(lits) => {
                 let mut v = Vec::with_capacity(lits.len());
@@ -2820,6 +3060,7 @@ impl Domain {
             let kind = match &start {
                 ConflictStart::Src(ConflictSrc::Row(i, up)) => format!("row {i} {}", if *up { "up" } else { "lo" }),
                 ConflictStart::Src(ConflictSrc::Col(j)) => format!("col {j}"),
+                ConflictStart::Src(ConflictSrc::Cyc(i)) => format!("cycle row {i}"),
                 ConflictStart::Proof(c, r) => format!("proof len {} rhs {r}", c.len()),
                 ConflictStart::Lits(l) => format!("clause len {}", l.len()),
             };
@@ -3168,6 +3409,9 @@ impl Domain {
         }
         super::dyncount_branch::rec_main(super::dyncount_branch::K::ConfSet, dcb_set > cap / 2, dcb_set > cap);
         // 診断 `ENOMOTO_MIP_LIFTEXPL_DIAG`: 返した衝突の長さと LBD (文字が成り立った段の種類の数。成り立っていない文字 (UIP の否定) は 1 段と数える)
+        if super::cycrule::mode() == 2 {
+            super::cycrule::compare(self.conf_src, out.first().map_or(0, |c| c.len()));
+        }
         if liftexpl_diag() {
             use std::sync::atomic::Ordering::Relaxed;
             LIFT_NCONF[src][0].fetch_add(1, Relaxed);
@@ -3275,6 +3519,11 @@ impl Domain {
                 tmp.extend(latest_before(j, false, end));
                 tmp.extend(latest_before(j, true, end));
             }
+            Err(ConflictSrc::Cyc(i)) => {
+                for &(j, a) in &self.cyc_row(i)?.0 {
+                    tmp.extend(latest_before(j, a < 0.0, end));
+                }
+            }
             Ok(coefs) => {
                 for &(j, a) in coefs {
                     tmp.extend(latest_before(j, a < 0.0, end));
@@ -3357,7 +3606,7 @@ impl Domain {
                 set.extend(before(j, false, end));
                 set.extend(before(j, true, end));
             }
-            (None, None) => return None,
+            (None, None | Some(ConflictSrc::Cyc(_))) => return None,
         }
         let mut leaf = Vec::new();
         while let Some(k) = set.pop_last() {
@@ -3396,7 +3645,7 @@ impl Domain {
                 ex.want(j, false, end);
                 ex.want(j, true, end);
             }
-            (None, None) => return Err(false),
+            (None, None | Some(ConflictSrc::Cyc(_))) => return Err(false),
         }
         let mut leaf = Vec::new();
         let mut sum = 0.0;

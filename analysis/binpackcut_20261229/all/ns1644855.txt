@@ -1,0 +1,11 @@
+MIP: root LP basis from the presolve LP probing: none
+MIP: root LP -1.5243333333e3 (83608 iters, 294.30s)
+MIP: root LP size: rows 30497, free columns 30199, nonzeros 2077706
+MIP: root LP work: 60.008299 tick-s (83608 iters, 285.181s)
+MIP: cut loop done: 50 cuts added, 37 in LP, pool 97 cuts (74051 nonzeros), obj -1.5243333333e3 -> -1.5243333333e3
+PACKCUT: root loop end obj -1.5243333333e3 ok true restarts 0 at 413.94
+PACKCUT: detect n 30199 m 30497 at 413.96 obj -1.5243333333e3 pack 1 partrows 100 items 79 used 79 bins 199 y1 0 ymany 0 strict 0 relaxed 199 exact 199 avgcols 61.4 avgitems 61.4 maxweights 8 card 0 loose 199 one 100
+PACKCUT: sep 0 time 1.103 bins M 0 D 0 D>M 0 Dnc>M 0 K 0 K>M 0 K>MD 0 agg 0 clq 0 eff 0.00e0 0.00e0 0.00e0 0.00e0 kstat KStat { tried: 122, inside: 122, fail: 0, unlifted: 0, lps: 300 } aggev 987888 cuts 0 sel 0 tags []
+PACKCUT: end obj -1.5243333333e3 -> -1.5243333333e3 rounds 0 sep 1.103 lp 0.000 total 1.130 last 0.000e0
+{"status": "node_limit", "objective": null, "bound": -1524.3333333333205, "nodes": 0, "time": 437.47766929599993, "first": null}
+END rc 0 secs 438.8

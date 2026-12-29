@@ -467,6 +467,9 @@ thread_local! {
     /// 試作 `ENOMOTO_MIP_CUT_LP_CAP_ROBUST` (根のカットのループ、`crate::mip::separation`): 次の 1 回の求解だけ、時間・反復の上限で
     /// 止まったら止まった基底・DSE 重み・置き場所を残す (`ENOMOTO_MIP_LP_RESUME` と同じ。`d` で上限を倍にして続けるため)
     pub(crate) static FORCE_RESUME_ONCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// 試作 `ENOMOTO_MIP_FLOWSPLIT`: `Some` なら、安全な下界を記録して止まった求解 ([`safebd_push`]) の (下界, 双対 (元の行の向き)) のうち下界がいちばん高いものと、
+    /// 最後に止まった基底解の目的値 (下界以上。双対単体法の進み具合) をここに残す
+    pub(crate) static STOP_Y: std::cell::RefCell<Option<(f64, Vec<f64>, f64)>> = const { std::cell::RefCell::new(None) };
     /// 同じく `p`: 次の 1 回の求解だけ、反復が `from` に達した後は双対の目的値の進みで打ち切る ((from, window, frac, 出発の目的値 (元の座標)))
     pub(crate) static PROGRESS_STOP_ONCE: std::cell::Cell<Option<(usize, usize, f64, f64)>> = const { std::cell::Cell::new(None) };
     /// このスレッドの基底のない求解を同時実行にするときのスレッド数 ([`TwoStageLp::solve`]。1 なら同時実行しない)。
@@ -790,7 +793,7 @@ pub(crate) fn lower_bound_safe_at(std: &StdForm, y: &[f64]) -> f64 {
     }
     let eps = f64::EPSILON;
     let ymax = y.iter().fold(0.0f64, |a, v| a.max(v.abs()));
-    let tiny = 1e-9 * (1.0 + ymax);
+    let tiny = sid::lb_tiny(ymax);
     let mut lb = 0.0f64;
     let mut mag = 0.0f64;
     let mut terms = 0usize;
@@ -1182,6 +1185,23 @@ pub(crate) fn race_scaled_fresh_on() -> bool {
 pub(crate) fn race_same_1t() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_RACE_SCALED_FRESH") == Some("s"))
+}
+
+/// 尺度をかけた写しを解く前に、[`STOP_Y`] に控えた分を取り出して空にする (`None` なら控えない)
+fn stop_y_enter() -> Option<(f64, Vec<f64>, f64)> {
+    STOP_Y.with(|c| c.borrow_mut().as_mut().map(|v| std::mem::replace(v, (f64::NEG_INFINITY, Vec::new(), f64::NEG_INFINITY))))
+}
+
+/// 写しを解いた後: 写しの双対を元の行の尺度 (`rs` 倍) に戻し、前に控えた `old` と下界の高いほうを残す
+fn stop_y_leave(old: (f64, Vec<f64>, f64), rs: &[f64]) {
+    STOP_Y.with(|c| {
+        let new = c.take().filter(|v| v.1.len() == rs.len());
+        *c.borrow_mut() = Some(match new {
+            Some(v) if old.1.is_empty() || v.0 >= old.0 => (v.0, v.1.iter().zip(rs).map(|(y, r)| y * r).collect(), v.2),
+            Some(v) => (old.0, old.1, v.2),
+            None => old,
+        });
+    });
 }
 
 fn scaled_copy_of(lo: &[f64], up: &[f64], cost: &[f64], rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], rs: &[f64], cs: &[f64], share: Option<&LpShare>) -> TwoStageLp {
@@ -3499,7 +3519,11 @@ impl TwoStageLp {
             t.start_basis = Some(b.clone());
             t.start_after = self.start_after;
         }
+        let keep = stop_y_enter();
         let st_t = t.solve_inner(lim);
+        if let Some(old) = keep {
+            stop_y_leave(old, &self.tw_rs);
+        }
         t.start_basis = None;
         let it_t = t.iters - it0;
         t.status = Some(st_t);
@@ -3689,7 +3713,7 @@ impl TwoStageLp {
     fn std_lower_bound(&self, y: &[f64]) -> f64 {
         let std = &self.std;
         let ymax = y.iter().fold(0.0f64, |a, v| a.max(v.abs()));
-        let tiny = 1e-9 * (1.0 + ymax);
+        let tiny = sid::lb_tiny(ymax);
         let mut lb: f64 = std.b.iter().zip(y).map(|(b, y)| b * y).sum();
         for j in 0..std.n_total {
             let mut d = std.c[j];
@@ -3738,7 +3762,7 @@ impl TwoStageLp {
         if !(ymax > 0.0) || !ymax.is_finite() {
             return false;
         }
-        let tiny = 1e-9 * (1.0 + ymax);
+        let tiny = sid::lb_tiny(ymax);
         let yb: f64 = std.b.iter().zip(y).map(|(b, y)| b * y).sum();
         let (mut zlo, mut zhi, mut mag) = (0.0f64, 0.0f64, yb.abs());
         let (mut lo_inf, mut hi_inf) = (false, false);
@@ -3956,7 +3980,19 @@ impl TwoStageLp {
             sc.resume_nb = self.resume_nb.clone();
             sc.basis_nb = self.basis_nb.take();
         }
+        // 試作 `ENOMOTO_MIP_FLOWSPLIT` ([`STOP_Y`]): 写しで止まったら、双対の尺度を戻し、基底と置き場所も引き継ぐ
+        let keep = stop_y_enter();
         let st_s = sc.solve_inner(lim);
+        if let Some(old) = keep {
+            stop_y_leave(old, &rs);
+            if matches!(st_s, LpStatus::TimeLimit | LpStatus::IterationLimit) && sc.basis.as_ref().is_some_and(|b| b.len() == self.rows.len()) {
+                self.basis = sc.basis.clone();
+                self.resume_nb = sc.resume_nb.clone();
+                self.lu_cache = None;
+                self.dse_cache = None;
+                self.clear_memo();
+            }
+        }
         let t_s = t0.elapsed().as_secs_f64();
         self.iters += sc.iters;
         let debug = env_str!("ENOMOTO_SIMPLEX_SCALE_LOG").is_some();
@@ -5600,7 +5636,7 @@ impl TwoStageLp {
                     // 定数 (列のずらし) の和も丸めの分だけ下げる
                     let cm: f64 = (0..n).map(|j| (self.cost[j] * self.shift[j]).abs()).sum();
                     let lb = self.std_lower_bound_safe(&yb) + const_obj - (n as f64 + 1.0) * f64::EPSILON * cm;
-                    // 試作 `ENOMOTO_MIP_PRUNECHK` の `s`: 今の行と境界からも確かめる (標準形の右辺は行の追加・境界の変更で差分で更新した値)
+                    // `ENOMOTO_MIP_PRUNECHK` の `s` (既定で入): 今の行と境界からも確かめる (標準形の右辺は行の追加・境界の変更で差分で更新した値)
                     let lb = if lb.is_finite() && super::prunechk::stopped_too() {
                         let v = super::prunechk::View { rows: &self.rows, row_lo: &self.row_lo, row_up: &self.row_up, lo: &self.lo, up: &self.up };
                         let y: Vec<f64> = yb.iter().zip(&self.sigma).map(|(y, s)| y * s).collect();
@@ -5611,6 +5647,26 @@ impl TwoStageLp {
                     if env_str!("ENOMOTO_MIP_DEBUG_SAFEBD").is_some() {
                         eprintln!("SAFEBD: {stop:?} after {} iterations; Lagrangian bound {lb:.10e} (duals {})", self.iters, yb.len());
                     }
+                    // 下界が有限でなくても (上限が無限の列の被約費用がわずかに負など)、双対からのカットは作れるので残す
+                    STOP_Y.with(|c| {
+                        if let Some(v) = c.borrow_mut().as_mut().filter(|_| yb.len() == self.rows.len()) {
+                            if v.1.is_empty() || lb >= v.0 {
+                                (v.0, v.1) = (lb, yb.iter().zip(&self.sigma).map(|(y, s)| y * s).collect());
+                            }
+                            if let Some(h) = self.resume_nb.as_ref().filter(|h| h.len() == self.std.n_total) {
+                                let std = &self.std;
+                                let basic: crate::fixhash::HashSet<usize> = self.basis.iter().flatten().copied().collect();
+                                let mut z: f64 = const_obj + std.b.iter().zip(&yb).map(|(b, y)| b * y).sum::<f64>();
+                                for j in (0..std.n_total).filter(|j| !basic.contains(j)) {
+                                    let x = if h[j] > 0 { std.ub[j] } else { std.lb[j] };
+                                    if x != 0.0 && x.is_finite() {
+                                        z += x * (std.c[j] - std.cols.col(j).iter().map(|&(i, a)| a * yb[i]).sum::<f64>());
+                                    }
+                                }
+                                v.2 = z;
+                            }
+                        }
+                    });
                     if lb.is_finite() {
                         safebd_record(sink, self.rows.len(), lb, self.rhs_round(&yb));
                         // 根の LP が続いている間だけ合図を立てる (主の側が置き場から外した後は立てない。[`rootbd_set`] と同じ錠の中で見る)
