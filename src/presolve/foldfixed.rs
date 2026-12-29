@@ -75,6 +75,8 @@ pub fn fold_fixed_columns(rows: &[Vec<(usize, f64)>], rhs: &[f64], lb: &[f64], u
             // `scale` が誤差そのもの (1e-9 程度) になって、許容誤差内の幅の固定の誤差だけで実行不能と判定していた
             // (fuzz の seed 3470、analysis/wrong3470_20261114.md)
             let tol = infeas_tol(TOL, scale).max(empty_tol);
+            // 厳密な整数の行 ([`super::introw`]) の残りは 0 か 1 以上
+            let tol = if tol > 0.5 && whole && super::introw::exact(row.iter().copied(), r, lb, ub) && super::rowerr::get(row.iter().copied()) == 0.0 { 0.5 } else { tol };
             let ok = match sense {
                 RowSense::Eq => folded.abs() <= tol,
                 RowSense::Le => folded >= -tol,
