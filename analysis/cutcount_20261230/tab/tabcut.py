@@ -157,6 +157,7 @@ def generate(d, dj=None, budget=(8, 15, 8, 10), maxrows=None):
         for i in H:
             if time.perf_counter() - t1 > budget[2] * 0.4: break
             a = t.row(t.btran(unit(i)))[cn]; a[np.abs(a) < 1e-10] = 0; rows.append(sp.csr_matrix(a)); hs.append(i)
+        if not rows: rows, hs = [sp.csr_matrix((1, len(cn)))], [H[0]]
         H = np.array(hs); nh = len(H); Cc = sp.vstack(rows).tocsr(); wts = [np.ones(len(cn))]
         if dj is not None:
             r = np.abs(dj[cn]); q = np.quantile(r, 1 / 3); wts.append((r <= max(q, 1e-9)).astype(float))
