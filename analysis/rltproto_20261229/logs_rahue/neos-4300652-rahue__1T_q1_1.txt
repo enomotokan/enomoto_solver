@@ -1,0 +1,93 @@
+MIP: new incumbent 3.2505000000e0 at node 0 (0.05s) [tree]
+MIP: new incumbent 2.3074000000e0 at node 0 (2.87s) [tree (feasibility jump (sync))]
+MIP: root LP basis from the presolve LP probing: none
+MIP: SHRINK presolve end: restart 0, t 2.934s, incumbent 2.3074000000e0, fixed integer columns 0, free columns 27116 of 27116, root reduced-cost fixings 0
+MIP: new incumbent 2.2952000000e0 at node 0 (3.35s) [tree (LCG)]
+MIP: root LP 0.0000000000e0 (2108 iters, 7.50s)
+MIP: root LP size: rows 69575, free columns 27116, nonzeros 174617
+MIP: root LP work: 4.574415 tick-s (2108 iters, 4.153s)
+MIP: SHRINK root LP end: restart 0, t 7.502s, incumbent 2.2952000000e0, fixed integer columns 0, free columns 27116 of 27116, root reduced-cost fixings 0
+MIP: RLT: detect 1.781s products 2927098 (eq 16507, both 0, under 2900534, over 10057; int*int 2884943) relations 2949137 [rel+rel 0, rel+ib 0, rel+clq 0, rel+row2 0, rel+bnd 38072, ib+row2 2911065] cand 5895272 redundant 8034 clique_exact 56257 ib_row2_pairs 5810980 rows3 20379 rows2 44077
+MIP: RLT: sep 1.845s viol_prod 4024 evals 2450263 direct 0 full 5121 (two-sided 4292) mixtight 0 mix 0
+MIP: RLT: 5121 candidates, 5121 after its own selection, nonzeros 24522
+MIP: RLT: sep 2.096s viol_prod 4399 evals 2718497 direct 0 full 5331 (two-sided 4505) mixtight 0 mix 0
+MIP: RLT: 5331 candidates, 5331 after its own selection, nonzeros 25457
+MIP: RLT: sep 2.104s viol_prod 4602 evals 2851582 direct 0 full 5572 (two-sided 4725) mixtight 0 mix 0
+MIP: RLT: 5572 candidates, 5572 after its own selection, nonzeros 26612
+MIP: RLT: sep 2.118s viol_prod 4874 evals 2973017 direct 0 full 5721 (two-sided 4824) mixtight 0 mix 1
+MIP: RLT: 5722 candidates, 5722 after its own selection, nonzeros 27320
+MIP: RLT: sep 2.131s viol_prod 4971 evals 2889814 direct 0 full 5553 (two-sided 4711) mixtight 0 mix 0
+MIP: RLT: 5553 candidates, 5553 after its own selection, nonzeros 26512
+MIP: RLT: sep 1.993s viol_prod 5369 evals 2773802 direct 0 full 5276 (two-sided 4461) mixtight 0 mix 0
+MIP: RLT: 5276 candidates, 5276 after its own selection, nonzeros 25178
+MIP: RLT: sep 2.096s viol_prod 5145 evals 2903145 direct 0 full 4863 (two-sided 4147) mixtight 10 mix 0
+MIP: RLT: 4873 candidates, 4873 after its own selection, nonzeros 23299
+MIP: OBJPROBE r: round 0: randomized rounding none (incumbent Some(2.2952) -> Some(2.2952), 0.00s, 38.91s)
+MIP: RLT: sep 2.179s viol_prod 5145 evals 2903145 direct 0 full 4863 (two-sided 4147) mixtight 10 mix 0
+MIP: RLT: 4873 candidates, 4873 after its own selection, nonzeros 23299
+MIP: OBJPROBE r: round 1: randomized rounding none (incumbent Some(2.2952) -> Some(2.2952), 0.01s, 44.40s)
+MIP: RLT: sep 2.252s viol_prod 9630 evals 3014074 direct 0 full 4650 (two-sided 4032) mixtight 8 mix 4
+MIP: RLT: 4662 candidates, 4662 after its own selection, nonzeros 22212
+MIP: OBJPROBE r: round 2: randomized rounding none (incumbent Some(2.2952) -> Some(2.2952), 0.01s, 55.51s)
+MIP: RLT: sep 2.026s viol_prod 16396 evals 2523315 direct 0 full 1696 (two-sided 1522) mixtight 7 mix 16
+MIP: RLT: 1719 candidates, 1719 after its own selection, nonzeros 7951
+MIP: OBJPROBE r: round 3: randomized rounding none (incumbent Some(2.2952) -> Some(2.2952), 0.01s, 65.49s)
+MIP: RLT: sep 2.275s viol_prod 23997 evals 3015269 direct 0 full 884 (two-sided 799) mixtight 9 mix 48
+MIP: RLT: 941 candidates, 941 after its own selection, nonzeros 4271
+MIP: OBJPROBE r: round 4: randomized rounding none (incumbent Some(2.2952) -> Some(2.2952), 0.01s, 71.14s)
+MIP: RLT: sep 1.024s viol_prod 8697 evals 579157 direct 0 full 2 (two-sided 2) mixtight 2 mix 0
+MIP: RLT: 4 candidates, 4 after its own selection, nonzeros 15
+MIP: OBJPROBE r: round 5: randomized rounding none (incumbent Some(2.2952) -> Some(2.2952), 0.01s, 73.38s)
+MIP: RLT: sep 1.289s viol_prod 10088 evals 1102262 direct 0 full 88 (two-sided 75) mixtight 5 mix 6
+MIP: RLT: 99 candidates, 99 after its own selection, nonzeros 449
+MIP: OBJPROBE r: round 6: randomized rounding none (incumbent Some(2.2952) -> Some(2.2952), 0.01s, 76.98s)
+MIP: RLT: sep 1.416s viol_prod 11024 evals 1092600 direct 0 full 32 (two-sided 27) mixtight 3 mix 8
+MIP: RLT: 43 candidates, 43 after its own selection, nonzeros 194
+MIP: OBJPROBE r: round 7: randomized rounding none (incumbent Some(2.2952) -> Some(2.2952), 0.01s, 80.86s)
+MIP: RLT: sep 1.351s viol_prod 9882 evals 1050899 direct 0 full 48 (two-sided 44) mixtight 14 mix 8
+MIP: RLT: 70 candidates, 70 after its own selection, nonzeros 322
+MIP: OBJPROBE r: round 8: randomized rounding none (incumbent Some(2.2952) -> Some(2.2952), 0.01s, 84.46s)
+MIP: RLT: sep 1.277s viol_prod 9284 evals 907310 direct 0 full 21 (two-sided 18) mixtight 8 mix 1
+MIP: RLT: 30 candidates, 30 after its own selection, nonzeros 143
+MIP: OBJPROBE r: round 9: randomized rounding none (incumbent Some(2.2952) -> Some(2.2952), 0.01s, 90.97s)
+MIP: RLT: sep 1.379s viol_prod 10075 evals 995858 direct 0 full 24 (two-sided 24) mixtight 5 mix 20
+MIP: RLT: 49 candidates, 49 after its own selection, nonzeros 220
+MIP: RLT: sep 2.063s viol_prod 19082 evals 2173385 direct 0 full 254 (two-sided 229) mixtight 27 mix 41
+MIP: RLT: 322 candidates, 322 after its own selection, nonzeros 1439
+MIP: RLT: sep 1.239s viol_prod 9386 evals 766284 direct 0 full 26 (two-sided 25) mixtight 5 mix 10
+MIP: RLT: 41 candidates, 41 after its own selection, nonzeros 190
+MIP: RLT: sep 1.220s viol_prod 9590 evals 758100 direct 0 full 6 (two-sided 6) mixtight 4 mix 4
+MIP: RLT: 14 candidates, 14 after its own selection, nonzeros 58
+MIP: RLT: sep 1.270s viol_prod 10449 evals 812056 direct 0 full 27 (two-sided 25) mixtight 8 mix 9
+MIP: RLT: 44 candidates, 44 after its own selection, nonzeros 203
+MIP: RLT: sep 1.440s viol_prod 10667 evals 912995 direct 0 full 12 (two-sided 9) mixtight 5 mix 3
+MIP: RLT: 20 candidates, 20 after its own selection, nonzeros 87
+MIP: RLT: sep 1.413s viol_prod 10523 evals 885766 direct 0 full 3 (two-sided 3) mixtight 0 mix 2
+MIP: RLT: 5 candidates, 5 after its own selection, nonzeros 21
+MIP: RLT: sep 1.939s viol_prod 17925 evals 1938340 direct 0 full 127 (two-sided 115) mixtight 29 mix 16
+MIP: RLT: 172 candidates, 172 after its own selection, nonzeros 773
+MIP: RLT: sep 1.269s viol_prod 8780 evals 719951 direct 0 full 9 (two-sided 9) mixtight 6 mix 2
+MIP: RLT: 17 candidates, 17 after its own selection, nonzeros 79
+MIP: RLT: sep 1.889s viol_prod 18509 evals 1734815 direct 0 full 84 (two-sided 70) mixtight 10 mix 15
+MIP: RLT: 109 candidates, 109 after its own selection, nonzeros 479
+MIP: RLT: sep 1.824s viol_prod 17678 evals 1694221 direct 0 full 19 (two-sided 19) mixtight 10 mix 13
+MIP: RLT: 42 candidates, 42 after its own selection, nonzeros 179
+CUTSTOP {"reason":"time_cap","restarts":0,"bg":false,"second":false,"rounds":22,"max_rounds":25,"phase2":false,"stall":0,"intobj_stall":0,"obj0":0.0000000000e0,"obj1":2.1326177005e0,"lp_ok":true,"inc":2.2952000000e0,"nfrac":2077,"fsum":367.9394,"nint":20757,"ncuts":3462,"t_loop":148.119,"t":155.639,"sense":1,"tk_loop":81280077696,"tk_lp":4574415045}
+MIP: cut loop done: 3970 cuts added, 3462 in LP, pool 10853 cuts (131367 nonzeros), obj 0.0000000000e0 -> 2.1326177005e0
+MIP: LMBOOST: not used (Local-MIP improvements 0, last at 0.00s, incumbent only from the FJ thread false, gap 0.071, 155.64s)
+MIP: new incumbent 2.2885000000e0 at node 0 (209.36s) [LP face]
+MIP: after root heuristics: incumbent Some(2.2885) (225.00s)
+MIP: root objective probing: skipped (gap 6.812e-2 (LP 2.1326177005e0, incumbent 2.2885000000e0), 2077 fractional binaries)
+MIP: restart check: newly fixed 0, integer columns 20757, free at the root 20757, threshold 209.0, root LP 4.15s
+MIP: new incumbent 2.2534000000e0 at node 16 (318.23s) [tree]
+MIP: new incumbent 2.2035000000e0 at node 44 (360.95s) [tree]
+MIP: new incumbent 2.1806000000e0 at node 75 (400.74s) [tree]
+MIP: new incumbent 2.1557000000e0 at node 81 (420.85s) [tree]
+MIP: new incumbent 2.1416000000e0 at node 96 (436.36s) [tree]
+MIP: PLUNGEDEEP phi: skipped (no incumbent) 0, cutoff drops 5; sibling [n 42 dPhi/ticks 1.941e-12 (closed 1.243e-13 rise 1.305e-13 udrop 1.686e-12) dPhi1/ticks 1.620e-11 udrop dives 5 udrop sum 1.301e-1] queue [n 1 dPhi/ticks 3.507e-12 (closed 3.507e-12 rise 0.000e0 udrop 0.000e0) dPhi1/ticks 1.403e-11 udrop dives 0 udrop sum 0.000e0]
+MIP: PAR4ROLE: helpers a 0 b 0, helper solutions 0, accepted as incumbent 0, s heuristics while waiting 0 found 0
+MIP: leaves with all integer columns fixed and no LP result (all threads, cumulative): 0; closed by a fresh LP: infeasible 0 at the prune limit 0 new incumbent 0; left unresolved 0
+MIP: cuts violated by the incumbent (all threads): incumbent inside the bounds 0, outside 0
+MIP: POLISH_STRICT=2: incumbent polishes 0 (replaced 0), 0.000s; polished on acceptance (POLISH_NEED) 8
+MIP: ORIGCHK: checked 9 incumbents in the original problem, 0 violated it beyond rounding, 0 polished there (value replaced), 0 rejected, 0 not checked before the deadline, 0 not mappable, 0.030s; integral node LPs branched instead of closed 0
+{"status": "optimal", "objective": 2.1416, "bound": 2.1414, "nodes": 101, "time": 458.7540761809978, "first": 14.447000802}
