@@ -44,8 +44,14 @@
 | 問題 | 並び | g 当方 | HiGHS | HiGHS 再スタート切 | ノード 当 / H / H切 | 状態 |
 |---|---|---|---|---|---|---|
 | csched007 | 0 | 0.1396 | 0.1396 | 0.1396 | 20036 / 3021 / 3128 | time_limit / Time limit / Time limit |
+| csched007 | 1 | 0.1368 | 0.1111 | 0.1311 | 18108 / 6639 / 4335 | time_limit / Time limit / Time limit |
+| csched007 | 2 | 0.1339 | 0.1168 | 0.1339 | 18868 / 6514 / 2935 | time_limit / Time limit / Time limit |
 | graphdraw-domain | 0 | 0.3365 | 0.2618 | 0.286 | 84524 / 34399 / 33988 | time_limit / Time limit / Time limit |
+| graphdraw-domain | 1 | 0.3352 | 0.2879 | 0.3057 | 75273 / 42943 / 41375 | time_limit / Time limit / Time limit |
+| graphdraw-domain | 2 | 0.3303 | 0.249 | 0.3001 | 89814 / 52996 / 41991 | time_limit / Time limit / Time limit |
 | neos-4954672-berkel | 0 | 0.1668 | 0.1058 | 0.1058 | 24553 / 7564 / 7294 | time_limit / Time limit / Time limit |
+| neos-4954672-berkel | 1 | 0.1647 | 0.0986 | 0.09163 | 27806 / 7595 / 8655 | time_limit / Time limit / Time limit |
+| neos-4954672-berkel | 2 | 0.1525 | 0.06778 | 0.09013 | 32413 / 7235 / 6547 | time_limit / Time limit / Time limit |
 
 ## 3. HiGHS のカットを 1 種類ずつ切る (再スタート切、根が終わる前後まで。終わりの g、並び 0・1・2)
 

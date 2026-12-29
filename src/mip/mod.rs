@@ -1379,7 +1379,9 @@ fn solve_mip_inner(
         ..d
     };
     // 元の問題の空間で暫定解を確かめる鎖の番号 ([`origchk`]、HIGHSFIX)
-    let params = MipParams { tl_base: params.time_limit, chain_id: origchk::new_id(), ..params };
+    // (`MipParams` は写せる型なので、帳簿は残したまま参照で渡す。試作の間だけ、求解 1 回に約 100 バイト)
+    let nest_led = solver::nesths('g').then(|| &*Box::leak(Box::<solver::NestLed>::default()));
+    let params = MipParams { tl_base: params.time_limit, chain_id: origchk::new_id(), nest_led, ..params };
     // 診断用 (`ENOMOTO_MIP_DEBUG_AS_SUBMIP`): 書き出したサブ MIP (`ENOMOTO_MIP_SUBMIP_DUMP`) を、根のサブ MIP と同じ形
     // (入れ子の深さ 1・1 スレッド・ギャップ 1e-4) で解く。打ち切り値は `ENOMOTO_MIP_CUTOFF` で与える
     let params = if env_str!("ENOMOTO_MIP_DEBUG_AS_SUBMIP").is_some() {

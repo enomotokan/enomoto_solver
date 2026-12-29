@@ -1,0 +1,32 @@
+MIP: root LP basis from the presolve LP probing: none
+MIP: SHRINK presolve end: restart 0, t 0.128s, incumbent none, fixed integer columns 0, free columns 20677 of 20677, root reduced-cost fixings 0
+MIP: root LP 2.2868087500e1 (17280 iters, 19.10s)
+MIP: root LP size: rows 15503, free columns 20677, nonzeros 476570
+MIP: root LP work: 13.357204 tick-s (17280 iters, 18.960s)
+MIP: SHRINK root LP end: restart 0, t 19.106s, incumbent none, fixed integer columns 0, free columns 20677 of 20677, root reduced-cost fixings 0
+MIP: OBJPROBE r: round 0: randomized rounding none (incumbent None -> None, 2.36s, 22.64s)
+MIP: OBJPROBE r: round 1: randomized rounding none (incumbent None -> None, 2.33s, 26.01s)
+MIP: OBJPROBE r: round 2: randomized rounding none (incumbent None -> None, 2.36s, 29.20s)
+MIP: OBJPROBE r: round 3: randomized rounding none (incumbent None -> None, 2.35s, 31.92s)
+MIP: OBJPROBE r: round 4: randomized rounding none (incumbent None -> None, 2.34s, 35.71s)
+MIP: OBJPROBE r: round 5: randomized rounding none (incumbent None -> None, 2.32s, 39.80s)
+CUTSTOP {"reason":"stall","restarts":0,"bg":false,"second":false,"rounds":12,"max_rounds":25,"phase2":false,"stall":11,"intobj_stall":0,"obj0":2.2868087500e1,"obj1":2.2868100000e1,"lp_ok":true,"inc":null,"nfrac":7329,"fsum":1979.3109,"nint":20673,"ncuts":19,"t_loop":39.486,"t":58.621,"sense":1,"tk_loop":35883334989,"tk_lp":13357203837}
+MIP: cut loop done: 25 cuts added, 19 in LP, pool 30 cuts (125442 nonzeros), obj 2.2868087500e1 -> 2.2868100000e1
+MIP: LMBOOST: not used (Local-MIP improvements 0, last at 0.00s, incumbent only from the FJ thread false, gap 0.000, 58.62s)
+MIP: background cuts: determ BgDeterm { win: 5, eps: 0.0001, unit: 17280, work_iters: 345600, rate: 0.0, cont: true, gap_eps: 0.0 } (root LP 17280 iters)
+MIP: background cuts: basis with the column values passed (root LP 18.96s)
+MIP:   interior rounding: ENOMOTO_MIP_HO4_ACFIX=d: LP bounds global true, dual true, -L inf; fixed 0 integer columns at the lower bound and 0 at the upper bound, tightened 0+0 (newly fixed 0, incumbent columns cut off None, work 27.33, 5.33s)
+MIP:   no-incumbent RENS (sub-MIP depth 0) try 1: target 0.80, fixing rate 0.67, found false (71.01s)
+CUTSTOP {"reason":"stopped","restarts":0,"bg":true,"second":false,"rounds":7,"max_rounds":1000,"phase2":false,"stall":8,"intobj_stall":0,"obj0":2.2868100000e1,"obj1":2.2868100000e1,"lp_ok":true,"inc":null,"nfrac":7247,"fsum":1966.7780,"nint":20673,"ncuts":23,"t_loop":19.497,"t":21.304,"sense":1,"tk_loop":14216413376,"tk_lp":391514508}
+MIP: after root heuristics: incumbent None (81.21s)
+MIP: background cuts: determ: waited 0.00s (safety cap 39.51s, done, background end stalled), 6 rounds, 6398 LP iters (0.37 x 17280 of cap 345600), obj Some(22.868099999999963) (81.21s)
+MIP: background cuts: rounds so far [22.9 at 65.82s, 22.9 at 68.33s, 22.9 at 69.68s, 22.9 at 72.86s, 22.9 at 74.77s, 22.9 at 79.84s]
+MIP: background cuts: root LP re-solved before replacing the cuts: Optimal, 1 iters (81.24s)
+MIP: background cuts: 6 rounds, obj 2.2868100000e1 not above 2.2868100000e1; not used (waited 0.00s)
+MIP: restart check: newly fixed 0, integer columns 20673, free at the root 20673, threshold 300.5, root LP 18.96s
+MIP: SHRINK root end: restart 0, t 84.595s, incumbent none, fixed integer columns 0, free columns 20677 of 20677, root reduced-cost fixings 0
+MIP: PLUNGEDEEP phi: skipped (no incumbent) 0, cutoff drops 0; sibling [n 0 dPhi/ticks 0.000e0 (closed 0.000e0 rise 0.000e0 udrop 0.000e0) dPhi1/ticks 0.000e0 udrop dives 0 udrop sum 0.000e0] queue [n 0 dPhi/ticks 0.000e0 (closed 0.000e0 rise 0.000e0 udrop 0.000e0) dPhi1/ticks 0.000e0 udrop dives 0 udrop sum 0.000e0]
+MIP: PAR4ROLE: helpers a 0 b 0, helper solutions 0, accepted as incumbent 0, s heuristics while waiting 0 found 0
+MIP: leaves with all integer columns fixed and no LP result (all threads, cumulative): 0; closed by a fresh LP: infeasible 0 at the prune limit 0 new incumbent 0; left unresolved 0
+MIP: cuts violated by the incumbent (all threads): incumbent inside the bounds 0, outside 0
+{"status": "time_limit", "objective": null, "bound": 22.868100000000187, "nodes": 6, "time": 600.0586122429959, "first": null}
