@@ -370,6 +370,10 @@ pub struct RawCut {
 /// 連続変数の置き換えで、単純な上下限と変数上下限の余裕を同点とみなす幅 (HiGHS の feastol)。
 const VB_TIE_TOL: f64 = 1e-6;
 
+/// 診断 `ENOMOTO_MIP_PATHCMP` の腕の間だけ真 (普段は偽): [`substitute_with`] で、LP の点が破っている変数上下限も余裕 0 とみなして使う
+/// (HiGHS の `HighsImplications::getBestVub`・`getBestVlb` の `max(0, ...)` と同じ)。偽なら捨てる
+pub static VB_VIOL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// 同点のとき項が消える方の変数上下限を選ぶのをやめる (`ENOMOTO_MIP_VB_TIE_OLD`、比較用)。
 fn vb_tie_old() -> bool {
     env_str!("ENOMOTO_MIP_VB_TIE_OLD").is_some()
@@ -912,6 +916,8 @@ fn substitute_with(vars: &CutVars, base: &[(usize, f64)], terms: &mut Vec<Term>,
     let beta_ref = beta;
     let mut beta = *beta_ref;
     let mut scan = RowScan::new(base);
+    let viol = VB_VIOL.load(std::sync::atomic::Ordering::Relaxed);
+    let sl0 = |s: f64| if viol { s.max(0.0) } else { s };
     for &(k, a) in base {
         let (l, u, x) = (vars.lo[k], vars.up[k], vars.x[k]);
         if a.abs() < 1e-12 {
@@ -943,13 +949,13 @@ fn substitute_with(vars: &CutVars, base: &[(usize, f64)], terms: &mut Vec<Term>,
         if let Some(vb) = vars.vb {
             if k < vb.vub.len() {
                 for &(y, d, e) in &vb.vub[k] {
-                    let slack = d * vars.x[y] + e - x;
+                    let slack = sl0(d * vars.x[y] + e - x);
                     if slack >= -1e-9 && slack < best.0 - 1e-9 {
                         best = (slack, Sub::Vub(y, d, e), true);
                     }
                 }
                 for &(y, d, e) in &vb.vlb[k] {
-                    let slack = x - d * vars.x[y] - e;
+                    let slack = sl0(x - d * vars.x[y] - e);
                     if slack >= -1e-9 && slack < best.0 - 1e-9 {
                         best = (slack, Sub::Vlb(y, d, e), false);
                     }
@@ -961,7 +967,7 @@ fn substitute_with(vars: &CutVars, base: &[(usize, f64)], terms: &mut Vec<Term>,
                 if !vb_tie_old() && best.1 == Sub::Simple && (a < 0.0) != best.2 {
                     let list = if a < 0.0 { &vb.vub[k] } else { &vb.vlb[k] };
                     for &(y, d, e) in list {
-                        let slack = if a < 0.0 { d * vars.x[y] + e - x } else { x - d * vars.x[y] - e };
+                        let slack = sl0(if a < 0.0 { d * vars.x[y] + e - x } else { x - d * vars.x[y] - e });
                         if slack >= -1e-9 && slack <= best.0 + VB_TIE_TOL {
                             best = (slack.max(0.0), if a < 0.0 { Sub::Vub(y, d, e) } else { Sub::Vlb(y, d, e) }, a < 0.0);
                             break;
@@ -980,7 +986,7 @@ fn substitute_with(vars: &CutVars, base: &[(usize, f64)], terms: &mut Vec<Term>,
                 let list = if best.2 { &vb.vub[k] } else { &vb.vlb[k] };
                 let mut pick: Option<(f64, Sub)> = None;
                 for &(y, d, e) in list {
-                    let slack = if best.2 { d * vars.x[y] + e - x } else { x - d * vars.x[y] - e };
+                    let slack = sl0(if best.2 { d * vars.x[y] + e - x } else { x - d * vars.x[y] - e });
                     if slack >= -1e-9 && pick.as_ref().is_none_or(|p| slack < p.0) {
                         pick = Some((slack, if best.2 { Sub::Vub(y, d, e) } else { Sub::Vlb(y, d, e) }));
                     }

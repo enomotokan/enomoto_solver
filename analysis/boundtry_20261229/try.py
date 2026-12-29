@@ -58,8 +58,9 @@ def one(n, arm):
         if arm == "row": c, _ = solve(n, G / "c300.txt", CAP, {}); r["c300"] = None if c["bound"] is None else sg * c["bound"]; r["c300_status"] = c["status"]
         r["win"] = r["c"] is not None and B - r["c"] > max(GAP * max(abs(B), abs(r["c"])), 1e-6); r["close"] = None if o is None or r["c"] is None or o <= r["c"] else (B - r["c"]) / (o - r["c"])
     r["wall"] = round(time.time() - t00, 1); return r
+T0 = time.time()
 def job(n):
-    if stop.is_set(): return
+    if stop.is_set() or time.time() - T0 > 60 * float(os.environ.get('BT_MIN', '95')): return   # 裏の上限 2 時間の前に、新しい問題を始めるのをやめる
     try: r = one(n, arm)
     except Exception as e: r = dict(problem=n, arm=arm, end=f"台本の誤り {type(e).__name__} {str(e)[:200]}")
     with lock: open(out, "a").write(json.dumps(r, ensure_ascii=False) + "\n"); print(time.strftime("%H:%M"), n, r.get("end"), "L", r.get("L"), "B", r.get("B"), "c", r.get("c"), "win", r.get("win"), "".join(t["stage"] or "x" for t in r.get("tries", [])), "**誤り**" if "WRONG" in r else "", flush=True)
