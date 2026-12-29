@@ -1,0 +1,21 @@
+MIP: PRBENUM b: stopped choosing the rows at the probing work cap after 1312 of 63382 candidate rows
+MIP: PRBEXT: the enumeration runs past the base cap 1.150e9 (work 1.170e9, extended cap 2.339e9, row 16 of 1312, first P true)
+MIP: ENUM: 1312 of 1312 rows, tightened 612, fixed 612, gain 696, solutions 5800; threads 1, batches 0 rows 0 (tightenings already known 0, rows redone 0)
+MIP: PRBENUM m: skipped 1176 unchanged rows without gain in an earlier enumeration (60934 candidate rows left)
+MIP: PRBENUM b: stopped choosing the rows at the probing work cap after 1360 of 60934 candidate rows
+MIP: PRBENUM b: stopped the enumeration at the probing work cap after 16 of 1360 rows: gain 0
+MIP: ENUM: 16 of 1360 rows, tightened 0, fixed 0, gain 0, solutions 72; threads 1, batches 0 rows 0 (tightenings already known 0, rows redone 0)
+MIP: PRBENUM m: skipped 1136 unchanged rows without gain in an earlier enumeration (56520 candidate rows left)
+MIP: PRBENUM b: stopped choosing the rows at the probing work cap after 1472 of 56520 candidate rows
+MIP: PRBENUM b: stopped the enumeration at the probing work cap after 16 of 1472 rows: gain 0
+MIP: ENUM: 16 of 1472 rows, tightened 0, fixed 0, gain 0, solutions 80; threads 1, batches 0 rows 0 (tightenings already known 0, rows redone 0)
+MIP: PRBENUM m: skipped 1026 unchanged rows without gain in an earlier enumeration (47916 candidate rows left)
+MIP: PRBENUM b: stopped choosing the rows at the probing work cap after 1840 of 47916 candidate rows
+MIP: PRBENUM b: stopped the enumeration at the probing work cap after 16 of 1840 rows: gain 0
+MIP: ENUM: 16 of 1840 rows, tightened 0, fixed 0, gain 0, solutions 72; threads 1, batches 0 rows 0 (tightenings already known 0, rows redone 0)
+ENUMREL: {"at":"root","n":22369,"m":48821,"nnz":164483,"free":22369,"symrows":4,"cutoff":false,"tree_impl":false,"edges":1630580,"implied":6720,"know_fixed":0,"enum_fixed":12,"keep":16268,"done":5616,"dead":false,"span":[2863,false],"rows":5616,"enum":[42688,68,26892,1.4666e8,1.5480e6],"enum_secs":3.7990,"tight":12,"equiv":24,"A":[3728621, 57819, 57819, 50672, 0, 0, 0, 348],"A_rows":2672,"Bi":[232, 228, 0],"Bi_rows":228,"Bo":[6324, 6324, 11344, 11344, 0],"Bo_cols":9388,"C":[20347, 8925, 11422, 0],"C_rows":0,"P":[11682, 3106, 8528, 48, 0, 0, 11634],"P_rows":24,"xprops":[38276, 11470],"xwork":[1.2784e8,1.3383e8],"xsecs":[5.4179e1,2.8606e-1,1.7148e0],"pair_ops":570528,"pair_secs":0.00271,"secs":63.276,"wide":{"cand":240,"rows":240,"secs":3.121,"bb":[[40596, 0, 166666],[1.6523e7,0.0000e0,2.0407e8],0,0,0,2384,0,0,[0, 0]]}}
+ENUMREL: {"at":"rootfix","rel":1706343,"A":0,"As":0,"Bi":0,"Bo":0,"C":0,"P":0,"ABCP":0,"D":0,"all":0}
+ENUMREL: {"at":"tree","seen":1,"nodes":1,"free":22369,"base":[0, 0],"A":[0,0,0,0.007],"As":[0,0,0,0.007],"Bi":[0,0,0,0.007],"Bo":[0,0,0,0.008],"C":[0,0,0,0.006],"P":[0,0,0,0.007],"ABCP":[0,0,0,0.008],"D":[0,0,0,0.014],"all":[0,0,0,0.015],"rel_fired":[[57471, 0], [228, 0], [17668, 0], [0, 0], [48, 0], [1630580, 0], [348, 0]],"inc":0,"inc_bad":[0, 0, 0, 0, 0, 0, 0],"secs":[0.08,177.36]}
+ENUMREL: {"at":"end","seen":1,"nodes":1,"free":22369,"base":[0, 0],"A":[0,0,0,0.007],"As":[0,0,0,0.007],"Bi":[0,0,0,0.007],"Bo":[0,0,0,0.008],"C":[0,0,0,0.006],"P":[0,0,0,0.007],"ABCP":[0,0,0,0.008],"D":[0,0,0,0.014],"all":[0,0,0,0.015],"rel_fired":[[57471, 0], [228, 0], [17668, 0], [0, 0], [48, 0], [1630580, 0], [348, 0]],"inc":0,"inc_bad":[0, 0, 0, 0, 0, 0, 0],"secs":[0.08,195.47]}
+{"status": "time_limit", "objective": null, "bound": 0.0, "nodes": 1, "time": 300.05661170299936, "first": null}
+END rc 0 secs 300.4
