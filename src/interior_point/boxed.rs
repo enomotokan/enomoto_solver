@@ -260,6 +260,9 @@ pub struct WarmStart<'a> {
     pub lower_bound: Option<&'a (dyn Fn() -> f64 + Sync)>,
     pub bound_gap: f64,
     pub bound_pres: f64,
+    /// 試作 (`ENOMOTO_T_XO_IPM_RETRY_UNCONV`): 正則化が下限に達した後、最良の残差が最後に良くなってからの反復数が、そこまでに
+    /// 使った反復数を越えたら停滞とみなして止める (呼び出し側が尺度をそろえて解き直す)。
+    pub stale_stop: bool,
 }
 
 /// 双対実行可能と分かっているとき、乗数の大きさがこの倍数を超えたら発散とみなして証明を確かめる。
@@ -293,6 +296,7 @@ pub fn solve_box_lp_warm(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64]
         lower_bound: w.lower_bound,
         bound_gap: w.bound_gap,
         bound_pres: w.bound_pres,
+        stale_stop: w.stale_stop,
         obj_scale: beta * gamma,
     });
     let mut r = solve_box_lp_scaled(a, &bs, &cs, &ls, &us, max_iters, warm_s.as_ref());
@@ -426,6 +430,8 @@ struct WarmScaled<'a> {
     lower_bound: Option<&'a (dyn Fn() -> f64 + Sync)>,
     bound_gap: f64,
     bound_pres: f64,
+    /// [`WarmStart::stale_stop`]
+    stale_stop: bool,
     /// 目的値の縮尺 `β γ` (内部の目的値 = 元の目的値 / (β γ))。
     obj_scale: f64,
 }
@@ -712,6 +718,10 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
     // これまでで最良の反復点 (相対残差の最大が最小のもの): 数値的に破綻したときに返す。
     let mut best: Option<(f64, Vec<f64>, Vec<f64>, Vec<f64>, (f64, f64, f64))> = None;
 
+    // `best` を取った反復 ([`WarmStart::stale_stop`])
+    let mut best_it = 0usize;
+    let stale_stop = warm.is_some_and(|w| w.stale_stop);
+
     let mut prev_p = f64::INFINITY;
     let mut prev_d = f64::INFINITY;
     let mut stall = 0usize;
@@ -915,7 +925,15 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
                 }
             }
         }
+        if stale_stop && it > 2 * best_it && rho <= rho_min * REG_FLOOR_SLACK && delta <= delta_min * REG_FLOOR_SLACK && best.as_ref().is_some_and(|b| worst >= b.0) {
+            if debug {
+                eprintln!("IPM it={it} no better point since it={best_it}; stopping to retry with prescaling");
+            }
+            crate::phase_timing::mark("ipm_stale_stop");
+            break;
+        }
         if best.as_ref().map_or(true, |b| worst < b.0) {
+            best_it = it;
             let mut rc = vec![0.0; n];
             for k in 0..lo.len() {
                 rc[lo.idx[k]] += lo.z[k];

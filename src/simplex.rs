@@ -2418,6 +2418,18 @@ impl InfeasibleRows {
         self.pos[i] != INFEASIBLE_ROWS_NONE
     }
 
+    /// 区間 `r` の行の所属の印 ([`Self::is_member`] で読む)。
+    #[inline]
+    pub(super) fn positions(&self, r: std::ops::Range<usize>) -> &[u32] {
+        &self.pos[r]
+    }
+
+    /// [`Self::positions`] の値が「集合の中」か。
+    #[inline(always)]
+    pub(super) fn is_member(p: u32) -> bool {
+        p != INFEASIBLE_ROWS_NONE
+    }
+
     /// 述語 `pred(i)` (行 i が実行不能か) で集合を O(m) で作り直す。多数の行の `x_B` を
     /// 一度に変える操作 (`resync_basics` や初期化) の直後に使う。
     pub(super) fn rebuild(&mut self, m: usize, mut pred: impl FnMut(usize) -> bool) {

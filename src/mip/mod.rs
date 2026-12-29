@@ -37,6 +37,7 @@ pub(crate) mod scceq;
 // `ENOMOTO_MIP_PAIRROW` (連続列の部分が同じ行の引き算、analysis/pairrow_20261225)
 pub(crate) mod pairrow;
 pub(crate) mod intbin;
+pub(crate) mod balcut;
 pub(crate) mod mtz;
 pub(crate) mod vallink;
 pub(crate) mod psplit;
@@ -87,6 +88,8 @@ pub(crate) mod proprepair;
 pub(crate) mod clauselen;
 pub(crate) mod lcgwaste;
 pub(crate) mod cutrow;
+// 診断 `ENOMOTO_MIP_DEBUG_PACKLCG` (analysis/packlcg_20261229、既定では使わない)
+pub(crate) mod packlcg;
 pub(crate) mod leafrow;
 pub(crate) mod submipbank;
 pub(crate) mod rowdeg;
@@ -2247,6 +2250,8 @@ pub(super) fn refine_fixed(p: &MipProblem, x: &[f64]) -> Refined {
             // 連続列のない行は、ここで決まる
             if !p.rows[i].iter().any(|&(j, a)| a != 0.0 && !p.is_int[j]) && {
                 let w = domain::FEASTOL + 8.0 * f64::EPSILON * p.rows[i].iter().map(|&(j, a)| (a * x[j]).abs()).sum::<f64>();
+                // 厳密な整数の行は 1 の単位で ([`problem::exact_int_row`])
+                let w = if w > 0.5 && problem::introw_on() && p.exact_int_row(i) { 0.5 } else { w };
                 lo[i] > w || up[i] < -w
             } {
                 return Refined::Infeasible;
@@ -10969,7 +10974,7 @@ impl Drop for EnumClockGuard {
     }
 }
 
-/// 前処理の入口。試作 `ENOMOTO_MIP_VALLINK` の `s` ([`vallink`]) は、最初の呼び出しで行を値ごとの行に書き換えてから本体に渡す
+/// 前処理の入口。`ENOMOTO_MIP_VALLINK` の `s` (既定では入らない) ([`vallink`]) は、最初の呼び出しで行を値ごとの行に書き換えてから本体に渡す
 fn presolve_mip(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Option<f64>) -> Option<Presolved> {
     let at = vallink::Enter::new();
     if at.0 && !submip && vallink::has('s') && !presolve_stop() {
@@ -11640,7 +11645,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
             }
         }
     }
-    // 試作 `ENOMOTO_MIP_VALLINK` の `e` ([`vallink`]): 縮約の後の行を値ごとの行に書き換え、前処理をかけ直す (書き換えた行はもう当てはまらない)
+    // `ENOMOTO_MIP_VALLINK` の `e` (既定で入。[`vallink`]): 縮約の後の行を値ごとの行に書き換え、前処理をかけ直す (書き換えた行はもう当てはまらない)
     if !submip && !PRESOLVE_IN_SUBMIP.with(|f| f.get()) && vallink::has('e') && !vallink::in_nested() {
         if let Some(q) = vallink::run(&prob, verbose, "e") {
             prob = q;
