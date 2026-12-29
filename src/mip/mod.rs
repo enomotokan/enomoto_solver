@@ -51,6 +51,8 @@ mod sumfold;
 pub(crate) mod sumcut;
 pub(crate) mod impcut;
 pub(crate) mod rlt;
+// 診断 `ENOMOTO_MIP_PACKCUT_LOG` (analysis/binpackcut_20261229、既定では使わない)
+pub(crate) mod packcut;
 pub(crate) mod enumrel;
 /// `ENOMOTO_MIP_ZEROSIDE`: 暫定解がない間、目的を 0 にした根の問題を横で解いて最初の解を渡す
 pub(crate) mod zeroside;
