@@ -1,0 +1,55 @@
+--- a/highs/mip/HighsMipSolverData.cpp	2026-12-29 11:10:35.918991629 +0000
++++ highs/mip/HighsMipSolverData.cpp	2026-12-29 11:10:35.932855371 +0000
+@@ -7,6 +7,10 @@
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ #include "mip/HighsMipSolverData.h"
+ 
++#include <cstdio>
++#include <cstdlib>
++#include "Highs.h"
++
+ #include <random>
+ #include <sstream>
+ 
+@@ -1526,6 +1530,11 @@
+ }
+ 
+ void HighsMipSolverData::performRestart() {
++  if (!mipsolver.submip && std::getenv("HIGHS_SEP_LOG")) {
++    HighsInt nf = 0;
++    for (HighsInt c = 0; c < mipsolver.numCol(); ++c) nf += getDomain().isFixed(c);
++    std::fprintf(stderr, "RESTART %d nodes %lld cols %d fixed %d inactive_int %.3f%% cutrows %d lower_bound %.10g\n", (int)numRestarts, (long long)num_nodes, (int)mipsolver.numCol(), (int)nf, percentageInactiveIntegers(), (int)(getLp().getLp().num_row_ - mipsolver.numRow()), (double)(lower_bound + mipsolver.model_->offset_));
++  }
+   HighsBasis root_basis;
+   HighsPseudocostInitialization pscostinit(
+       getPseudoCost(), mipsolver.options_mip_->mip_pscost_minreliable,
+@@ -2737,6 +2746,29 @@
+         return clockOff(profiling);
+     }
+ 
++    // boundlose (enomoto_solver) の診断: HIGHS_DUMP_ROOT=道 で、根の終わりの問題を「カットなし」「カットの行つき」の MPS に書く (<道>_r<再スタートの回数>_{n,c}.mps)。
++    if (!mipsolver.submip && std::getenv("HIGHS_DUMP_ROOT")) {
++      for (int wc = 0; wc < 2; ++wc) {
++        HighsLp d = getLp().getLp();
++        const HighsInt nm = mipsolver.numRow();
++        d.integrality_ = mipsolver.model_->integrality_;
++        for (auto& t : d.integrality_)
++          if (t == HighsVarType::kImplicitInteger) t = HighsVarType::kInteger;
++        d.offset_ = mipsolver.model_->offset_;
++        d.sense_ = mipsolver.model_->sense_;
++        d.col_lower_ = getDomain().col_lower_;
++        d.col_upper_ = getDomain().col_upper_;
++        d.col_names_.clear();
++        d.row_names_.clear();
++        Highs h;
++        h.setOptionValue("output_flag", false);
++        h.passModel(d);
++        if (!wc && nm < d.num_row_) h.deleteRows(nm, d.num_row_ - 1);
++        h.writeModel(std::string(std::getenv("HIGHS_DUMP_ROOT")) + "_r" + std::to_string(numRestarts) + (wc ? "_c.mps" : "_n.mps"));
++      }
++      std::fprintf(stderr, "ROOTDUMP restarts %d lower_bound %.10g rows %d cutrows %d cols %d\n", (int)numRestarts, (double)(lower_bound + mipsolver.model_->offset_), (int)mipsolver.numRow(), (int)(getLp().getLp().num_row_ - mipsolver.numRow()), (int)mipsolver.numCol());
++    }
++
+     // add the root node to the nodequeue to initialize the search
+     const double estimate =
+         getLp().scaledOptimal(status)
