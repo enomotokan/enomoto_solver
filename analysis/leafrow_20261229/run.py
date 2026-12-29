@@ -11,7 +11,7 @@ import run_miplib_benchmark as rb  # noqa: E402
 OUT = D / os.environ.get("OUT", "res.jsonl")
 CACHE = Path(os.environ.get("CACHE", "/tmp/leafrow_mps"))
 LOG = Path(os.environ["LOGDIR"]) if "LOGDIR" in os.environ else None
-ARMS = {"base": {}, "off": {}, "leaf": {"ENOMOTO_MIP_DEBUG_LEAFROW": "1"}, "tree": {"ENOMOTO_MIP_DEBUG_LEAFROW": "1", "ENOMOTO_MIP_DEBUG_LEAFROW_TREE": "1"}}
+ARMS = {"base": {}, "off": {}, "leaf": {"ENOMOTO_MIP_DEBUG_LEAFROW": "1"}, "on": {"ENOMOTO_MIP_LEAFROW": "1"}, "onk": {"ENOMOTO_MIP_LEAFROW": "1k"}, "tree": {"ENOMOTO_MIP_DEBUG_LEAFROW": "1", "ENOMOTO_MIP_DEBUG_LEAFROW_TREE": "1"}}
 done = {tuple(json.loads(l)["key"]) for l in OUT.read_text().splitlines()} if OUT.exists() else set()
 commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=WT, capture_output=True, text=True).stdout.strip()
 for a in sys.argv[1:]:
@@ -39,7 +39,7 @@ for a in sys.argv[1:]:
     res = json.loads(out.strip().splitlines()[-1]) if out.strip() else {}
     res.pop("x", None)
     g = lambda tag: [json.loads(m) for m in re.findall(tag + r": (\{.*\})", err)]  # noqa: E731
-    row = {"key": key, "commit": commit, "rc": rc, "wall": round(time.time() - t0, 1), "res": {k: res.get(k) for k in ("status", "objective", "bound", "nodes", "time")}, "leafrow": g("LEAFROW"), "lcgthread": g("LCGTHREAD")}
+    row = {"key": key, "commit": commit, "rc": rc, "wall": round(time.time() - t0, 1), "res": {k: res.get(k) for k in ("status", "objective", "bound", "nodes", "time")}, "leafrow": g("LEAFROW"), "lcgthread": g("LCGTHREAD"), "rows": g("LEAFROWS")}
     with open(OUT, "a") as f:
         f.write(json.dumps(row) + "\n")
     print(key, row["wall"], row["res"], "rows", len(row["leafrow"]), flush=True)
