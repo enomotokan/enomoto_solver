@@ -2537,7 +2537,17 @@ fn solve_lp_dual_full_status(variables: &[VariableData], objective: &Objective, 
         Some((s2, dc)) => (s2, Some(dc)),
         None => (std, None),
     };
+    if opts.ipm_crossover {
+        XO_FELL.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
     let result = solve_presolved(std, &opts);
+    if opts.ipm_crossover {
+        let mut fell = std::mem::take(&mut *XO_FELL.lock().unwrap_or_else(|e| e.into_inner()));
+        fell.sort_unstable();
+        for g in fell.chunk_by(|a, b| a == b) {
+            log_xo_fallback(g[0], g.len());
+        }
+    }
     crate::phase_timing::mark("simplex_end");
     if env_str!("ENOMOTO_DEBUG_EXT_ITERS").is_some() {
         eprintln!("DEBUG_EXT: solve_std_form_decomposed returned {:?}", result.status);
@@ -2670,6 +2680,15 @@ pub(super) fn solve_simplex_block(std: &StdForm, opts: &crate::types::LpOptions)
         .unwrap_or(SimplexResult { status: Status::NotSolved, x: None })
 }
 
+/// ログの書き先のないスレッドで、内点法 + クロスオーバーの明示から二段解法に移った理由 (求解ごと)
+static XO_FELL: crate::solve_id::Slots<Vec<&'static str>> = crate::solve_id::Slots::new(Vec::new);
+
+/// `lp_solver="ipm_crossover"` の明示で、二段解法に移った理由をログに 1 行出す (`k` は同じ理由の成分の数)
+fn log_xo_fallback(why: &str, k: usize) {
+    let part = if k > 1 { format!(" ({k} independent blocks)") } else { String::new() };
+    user_log!("Interior-point method + crossover: {why}{part}; solved with the slope-intercept dual two-phase method instead");
+}
+
 /// 内点法 + クロスオーバー ([`solve_one_engine`] の本体)。
 fn solve_ipm_crossover_engine(std: &StdForm, opts: &crate::types::LpOptions) -> SimplexResult {
     crate::phase_timing::mark("xo_engine_start");
@@ -2682,12 +2701,25 @@ fn solve_ipm_crossover_engine(std: &StdForm, opts: &crate::types::LpOptions) -> 
         // (独立な成分への分割は呼び出し側 ([`solve_presolved`]) で済んでいる)。
         // 試作 `ENOMOTO_XO_PUSH_TRIAL` ([`crossover::push_trial_on`]): 押し出しの途中で二段解法を試すためのオプションを置く
         let prev = crossover::push_trial_on().then(|| crossover::PUSH_TRIAL_OPTS.with(|p| p.replace(Some((*opts, crate::ticks::ipm_diag())))));
+        // 明示の指定: 押し出しを上限なしで続ける ([`crossover::explicit_full_on`])
+        let prev_explicit = crossover::XO_EXPLICIT.with(|e| e.replace(true));
+        crossover::XO_WHY.with(|w| w.set(None));
         let r = crossover::solve_ipm_crossover(std);
+        crossover::XO_EXPLICIT.with(|e| e.set(prev_explicit));
         if let Some(prev) = prev {
             crossover::PUSH_TRIAL_OPTS.with(|p| p.set(prev));
         }
         r.unwrap_or_else(|| {
             crate::phase_timing::mark("crossover_fallback");
+            if !crate::cancel::is_cancelled() {
+                let why = crossover::XO_WHY.with(|w| w.get()).unwrap_or("no conclusion");
+                if crate::log::enabled() {
+                    log_xo_fallback(why, 1);
+                } else {
+                    // 小さい問題のプール・成分の並列のスレッドにはログの書き先がない: 求解の終わりに呼び出し側のスレッドで出す
+                    XO_FELL.lock().unwrap_or_else(|e| e.into_inner()).push(why);
+                }
+            }
             solve_simplex_block(std, opts)
         })
     }
