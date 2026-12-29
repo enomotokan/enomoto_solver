@@ -885,6 +885,8 @@ pub struct Engine {
     lin: super::linlearn::LinPool,
     /// 診断 `ENOMOTO_MIP_LCGDUP` ([`DupDiag`])
     dup: Option<Box<DupDiag>>,
+    /// 診断 `ENOMOTO_MIP_DEBUG_LEAFROW` ([`super::leafrow`])
+    leafrow: Option<Box<super::leafrow::LeafRow>>,
     /// 試作 `ENOMOTO_MIP_EQLIT` ([`super::eqlit`]): 同値の文字のまとめの状態 (置いている同値・固定・書き直した行)。行は `rows` の後ろに並べる
     eq: super::eqlit::State,
     /// `rows` のうち [`Self::set_rows`] で置いた行 (前に並べる)
@@ -974,6 +976,9 @@ impl DupDiag {
 
 impl Drop for Engine {
     fn drop(&mut self) {
+        if let Some(l) = self.leafrow.as_ref() {
+            l.report(self.lin.leaf_st);
+        }
         if let Some(dd) = self.dup.as_ref() {
             // `rm`: 形 5 の縮約の数 (縮約した組、縮約の前の変更、除いた変更。プロセス全体の累計)
             let rm: Vec<u64> = super::domain::REC_MIN.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
@@ -1483,6 +1488,7 @@ impl Engine {
             hist: super::lcgwaste::on().then(Vec::new),
             lin: super::linlearn::LinPool::new(n, pool_cap()),
             dup: lcgdup().then(|| Box::new(DupDiag::default())),
+            leafrow: super::leafrow::LeafRow::make(),
         };
         if e.dup.is_some() {
             e.pool.rm_why = Some(Default::default());
@@ -2895,6 +2901,11 @@ impl Engine {
         k
     }
 
+    /// 診断 [`super::leafrow`]: 木の行を影の溜めに足す (探索には使わない)。影の溜めが何か出した回数を返す
+    pub(crate) fn leafrow_tree(&mut self, rows: Vec<super::rcrow::RcRow>, u: f64) -> u64 {
+        self.leafrow.as_mut().map_or(0, |l| l.add_tree(rows, u))
+    }
+
     /// 試作 `ENOMOTO_MIP_RCROW`: 外の行の右辺を打ち切り値 `u` で締め直す。締まった行があれば写しを始めまで戻す。締まった行の数を返す
     pub fn lin_retarget(&mut self, p: &MipProblem, u: f64) -> usize {
         if self.closed || !self.lin.has_ext || self.d.is_none() {
@@ -3210,6 +3221,11 @@ impl Engine {
         // 段 2 (`c`): 衝突を線形の制約のままでも解析する
         let lin_conf = super::linlearn::conf_on();
         let mut lin = std::mem::take(&mut self.lin);
+        // 診断 `ENOMOTO_MIP_DEBUG_LEAFROW`: 葉の証明の行の影の溜め (定義域も溜めも変えない)
+        let mut leafrow = self.leafrow.take();
+        if let Some(l) = leafrow.as_mut() {
+            l.begin_run(p);
+        }
         let mut under = Under::Budget;
         // 仮定つきの呼び出しの前後は写しの始めから (前の仮定の決定を残さない)
         if !assum.is_empty() || self.under {
@@ -3255,6 +3271,8 @@ impl Engine {
             let u = host.limit().min(cutoff);
             obj_dep |= u.is_finite();
             conf_node = false;
+            // 次の矛盾が葉の LP の証明の行そのものから始まるか (診断)
+            let conf_leaf = pend_proof.is_some() && !pend_node;
             let conflict: Option<Start> = 'prop: loop {
                 // 葉の LP の証明の行 (前の周で受け取った。定義域は変えていないので破れたまま)
                 if let Some((c, r)) = pend_proof.take() {
@@ -3439,6 +3457,18 @@ impl Engine {
                             continue;
                         }
                         let q = d.stack_len();
+                        // 差分で持つ活動量から、何も締まらないと分かる行: 読まずに、調べたときと同じに数える
+                        if seen_rows.as_mut().is_some_and(|s| s.act_skip(r, &d, &lin)) {
+                            debug_assert!(matches!(d.clone().tighten_le_row(p, lin.row(r).0.iter().copied(), lin.row(r).1, lin_step, false, |_| {}), LeRowTighten::Done(0)));
+                            crate::ticks::lcg_count(7, lin.row(r).0.len() as u64 + 1);
+                            lin.st[10] += 1;
+                            lin.st[11] += 1;
+                            lin.note_check(r, false);
+                            if let Some(s) = seen_rows.as_mut() {
+                                s.row_note(r, q, lin.row(r).1, lin_step, &LeRowTighten::Done(0));
+                            }
+                            continue;
+                        }
                         let res = {
                             let (c, rhs) = lin.row(r);
                             let tl = &mut table;
@@ -3488,7 +3518,11 @@ impl Engine {
                 }
                 let tcl = lin_conf.then(|| super::linlearn::LinClock::start(super::linlearn::clock_kind::CL_PROP));
                 let tl = &mut table;
+                let lrr = leafrow.as_deref();
                 let mut tagger = |c: &Clause, dd: &mut Domain| {
+                    if let Some(l) = lrr {
+                        l.note_prop(l.is_leaf_clause(&c.to_vec()));
+                    }
                     tl.push(own(encode_cl(c, -f64::NAN)));
                     dd.set_cut_tag(TAG_OFF + tl.len() - 1);
                 };
@@ -3598,6 +3632,12 @@ impl Engine {
                 }
             };
             prop_pos = d.stack_len();
+            if let Some(l) = leafrow.as_mut() {
+                match &conflict {
+                    Some(st) => l.on_conflict(&mut d, conf_leaf, if let Start::Lits(c) = st { Some(c) } else { None }),
+                    None => l.check(&mut d, p, u),
+                }
+            }
             if let Some(st) = conflict {
                 out.conflicts += 1;
                 // 診断 `ENOMOTO_MIP_DETTRACE` (既定では使わない、analysis/parlcg_20261213 の 9 節): 衝突ごとに、スレッド・衝突の数・手間の部分ごとの生の数・
@@ -3843,6 +3883,9 @@ impl Engine {
                 prop_pos = prop_pos.min(target);
                 let marked = sym_used.get();
                 out.sym[2] += marked as u64;
+                if let Some(l) = leafrow.as_mut().filter(|_| conf_leaf) {
+                    l.note_clause(&learned);
+                }
                 if let Some(cd) = self.cdiag.as_mut() {
                     cd.note(&learned, !obj_dep);
                 }
@@ -4316,13 +4359,23 @@ impl Engine {
                 // 葉: 整数列が全部決まった
                 let mut bounded_leaf = false;
                 let x: Option<Vec<f64>> = if has_cont {
+                    if let Some(l) = leafrow.as_mut() {
+                        l.on_leaf(&mut d);
+                    }
                     match host.leaf(&d) {
                         Leaf::Feasible(x) => Some(x),
                         Leaf::Infeasible(Some(pr)) => {
                             // 証明の行から解析する (次の周の始めで)
                             out.proof_leaves += 1;
                             pend_node = false;
+                            let raw = leafrow.as_ref().map(|_| pr.clone());
+                            let k0 = lin.st[1] + lin.st[8];
+                            lin.leaf_mode = true;
                             pend_proof = Some(if lin_on { lin.learn(p, &d, pr.0, pr.1) } else { pr });
+                            lin.leaf_mode = false;
+                            if let (Some(l), Some((c, r))) = (leafrow.as_mut(), raw) {
+                                l.add(p, &d, c, r, lin.st[1] + lin.st[8] > k0);
+                            }
                             continue;
                         }
                         Leaf::Infeasible(None) => {
@@ -4402,6 +4455,11 @@ impl Engine {
                     }
                 };
                 let leaf_sol = x.is_some();
+                if let (Some(l), Some(x)) = (leafrow.as_mut(), x.as_ref()) {
+                    if p.objective(x) - p.offset < u {
+                        l.on_sol(&mut d);
+                    }
+                }
                 if let Some(x) = x {
                     out.solutions += 1;
                     self.primal_frac = 1.0;
@@ -4585,6 +4643,10 @@ impl Engine {
         self.prop_pos = prop_pos;
         self.rows_all = rows_all;
         self.lin = lin;
+        if let Some(l) = leafrow.as_mut() {
+            l.end_run();
+        }
+        self.leafrow = leafrow;
         self.tainted = tainted;
         self.taint_from = taint_from;
         self.issued = issued;
@@ -5128,7 +5190,35 @@ struct RowSeen {
     /// 巻き戻しの記録 (通し番号, その後の最も短い長さ)。番号も長さも昇順
     lows: Vec<(u64, usize)>,
     now: u64,
+    /// 学んだ行ごとの、差分で直す最小活動度 ([`RowAct`])
+    act: Vec<RowAct>,
+    /// `act` に入れた変更 (列, 上限側か, 前の値, 新しい値)。記録の始めから `scanned` まで。後戻りで `act` を戻すため
+    log: Vec<(u32, bool, f64, f64)>,
+    /// 後戻りで、`log` のうちまだ生きている長さ (次の [`Self::begin`] で戻す)
+    keep: usize,
+    /// `act` に差分を足した変更の延べ数
+    ops: u64,
+    /// 記録の始めでの上下限 (最初に要るときに作る)
+    base: Option<(Vec<f64>, Vec<f64>)>,
 }
+
+/// 学んだ行 `Σ c x ≤ u` の、差分で直す最小活動度と、締まりうるかの見分けに使う値 ([`RowSeen::act_skip`])。
+///
+/// 行の調べの大半は、余裕 `u − 最小活動度` が大きくて何も締まらない (supportcase26 の 4T で読んだ項の 99%、air05 で 98%。analysis/rework_20261228 の 7 節)。
+/// 余裕が `cap = max |c| × 記録の始めでの列の幅` 以上なら、今の幅はそれ以下なので、行を読まなくても何も締まらないと分かる。
+/// 差分の丸めのずれは `(足した回数 + 項の数) × 4ε × Σ |c| max(|下限|, |上限|)` で上から見積もり、その分だけ余裕を少なく見る
+#[derive(Clone, Copy)]
+struct RowAct {
+    act: f64,
+    /// 無限なら使わない (上下限が無限の列を含む行)
+    cap: f64,
+    mag: f64,
+    ops0: u64,
+    /// 0 = まだ見ていない、1 = 1 回調べた、2 = 値を作った
+    st: u8,
+}
+
+const NO_ACT: RowAct = RowAct { act: 0.0, cap: f64::INFINITY, mag: 0.0, ops0: 0, st: 0 };
 
 #[derive(Clone, Copy)]
 struct Seen {
@@ -5147,7 +5237,7 @@ impl RowSeen {
         for &(j, c) in obj {
             sign[j] = if c > 0.0 { 1 } else { -1 };
         }
-        RowSeen { sign, obj: None, rows: Vec::new(), rel: Vec::new(), scanned: 0, lows: Vec::new(), now: 0 }
+        RowSeen { sign, obj: None, rows: Vec::new(), rel: Vec::new(), scanned: 0, lows: Vec::new(), now: 0, act: Vec::new(), log: Vec::new(), keep: 0, ops: 0, base: None }
     }
 
     /// 前に見てからの巻き戻しを取り込む
@@ -5159,6 +5249,7 @@ impl RowSeen {
         }
         self.lows.push((self.now, low));
         self.scanned = self.scanned.min(low);
+        self.keep = self.keep.min(low);
     }
 
     /// 通し番号 `no` の時に長さ `at` だった記録が、そのまま今の記録の始めの部分か
@@ -5189,12 +5280,22 @@ impl RowSeen {
         if all {
             self.rows.clear();
             self.rel.clear();
+            self.act.clear();
+            self.log.truncate(self.keep);
         }
         self.rows.resize(lin.len(), NOT_SEEN);
         self.rel.resize(lin.len(), 0);
+        self.act.resize(lin.len(), NO_ACT);
+        // 後戻りした変更の分を `act` から引く
+        while self.log.len() > self.keep {
+            let (j, up, old, new) = self.log.pop().unwrap();
+            self.shift(lin, j as usize, up, new, old);
+        }
         if all {
             // 覚えがないので、今までの変更は見なくてよい
+            self.log.extend(d.changes_full(self.scanned).map(|(j, up, old, new)| (j as u32, up, old, new)));
             self.scanned = d.stack_len();
+            self.keep = self.scanned;
         }
         self.scan(d, lin);
     }
@@ -5205,14 +5306,85 @@ impl RowSeen {
         if from == d.stack_len() {
             return;
         }
-        for (k, (j, up, _)) in d.changes_since(from).enumerate() {
-            for &e in lin.rows_of(j) {
+        for (k, (j, up, old, new)) in d.changes_full(from).enumerate() {
+            let (rs, cs) = lin.terms_of(j);
+            for (&e, &c) in rs.iter().zip(cs) {
                 if (e & 1 == 1) == up {
-                    self.rel[(e >> 1) as usize] = from + k + 1;
+                    let r = (e >> 1) as usize;
+                    self.rel[r] = from + k + 1;
+                    self.act[r].act += c * (new - old);
                 }
             }
+            self.ops += 1;
+            self.log.push((j as u32, up, old, new));
         }
         self.scanned = d.stack_len();
+        self.keep = self.scanned;
+    }
+
+    /// 列 `j` の境界を `from` から `to` に変えた分を、効く行の `act` に足す
+    fn shift(&mut self, lin: &super::linlearn::LinPool, j: usize, up: bool, from: f64, to: f64) {
+        let (rs, cs) = lin.terms_of(j);
+        for (&e, &c) in rs.iter().zip(cs) {
+            if (e & 1 == 1) == up {
+                self.act[(e >> 1) as usize].act += c * (to - from);
+            }
+        }
+        self.ops += 1;
+    }
+
+    /// 学んだ行 `r` を読まずに「何も締まらない」と分かるか ([`RowAct`])。[`Self::scan`] の後に呼ぶ。
+    /// 1 度しか調べない行のために値を作らないよう、2 度目に調べるときに作る
+    fn act_skip(&mut self, r: u32, d: &Domain, lin: &super::linlearn::LinPool) -> bool {
+        debug_assert!(self.scanned == d.stack_len() && self.log.len() == self.scanned);
+        let i = r as usize;
+        if self.act[i].st < 2 {
+            self.act[i].st += 1;
+            if self.act[i].st < 2 {
+                return false;
+            }
+            self.act_make(i, d, lin);
+        }
+        let (row, u) = lin.row(r);
+        // `margin` を引いた余裕 `g` で、[`Domain::tighten_le_row`] の「締めない」の条件 (|c| × 幅 ≤ 余裕 + 1e-9 (1 + |余裕|)) が全部の列で成り立つか
+        let ok = |a: &RowAct, margin: f64| {
+            let g = u - a.act - margin;
+            g >= 0.0 && a.cap <= g + 1e-9 * (1.0 + g)
+        };
+        let margin = |a: &RowAct, ops: u64| ((ops - a.ops0) as f64 + row.len() as f64) * 4.0 * f64::EPSILON * a.mag;
+        let a = self.act[i];
+        if !a.cap.is_finite() || !ok(&a, 0.0) {
+            return false;
+        }
+        if ok(&a, margin(&a, self.ops)) {
+            return true;
+        }
+        // 見積もったずれのためだけに決まらない: 値を作り直す
+        self.act_make(i, d, lin);
+        let a = self.act[i];
+        a.cap.is_finite() && ok(&a, margin(&a, self.ops))
+    }
+
+    fn act_make(&mut self, i: usize, d: &Domain, lin: &super::linlearn::LinPool) {
+        let (blo, bup) = self.base.get_or_insert_with(|| {
+            let (mut lo, mut up) = (d.lo.clone(), d.up.clone());
+            for (j, upper, old, _) in d.changes_full(0).rev() {
+                if upper {
+                    up[j] = old;
+                } else {
+                    lo[j] = old;
+                }
+            }
+            (lo, up)
+        });
+        let (mut act, mut cap, mut mag) = (0.0f64, 0.0f64, 0.0f64);
+        for &(j, c) in lin.row(i as u32).0 {
+            act += c * if c > 0.0 { d.lo[j] } else { d.up[j] };
+            let m = c.abs() * blo[j].abs().max(bup[j].abs());
+            mag += m;
+            cap = if super::domain::act_fin(m) { cap.max(c.abs() * (bup[j] - blo[j])) } else { f64::INFINITY };
+        }
+        self.act[i] = RowAct { act, cap, mag, ops0: self.ops, st: 2 };
     }
 
     /// 学んだ行 `r` を飛ばしてよいか (よければ、前の結果が「無限の項が 2 つ以上」だったか)

@@ -447,6 +447,8 @@ struct Row {
     /// 打ち切り値 (目的の上界) に頼って学んだかもしれない行 (入れたときの [`LinPool::dep_mode`]。外の行も立てる)。
     /// 試作 `ENOMOTO_MIP_LINPRE` ([`super::linpre`]) は、立っていない行だけを前処理に返す
     dep: bool,
+    /// 診断 [`super::leafrow`]: 葉の LP の証明から学んだ行
+    leaf: bool,
 }
 
 /// 学んだ線形の行の溜め (LCG の探索役が持つ)
@@ -454,6 +456,8 @@ pub(crate) struct LinPool {
     rows: Vec<Row>,
     /// 列 → その列を含む行 (番号 × 2 + 係数が負なら 1)
     cols: super::listmap::ListMap,
+    /// `cols` の並びの番号ごとの、同じ順の係数 (行の活動量を差分で直すため。[`super::lcg`] の `RowSeen`)
+    cols_a: Vec<Vec<f64>>,
     cap: usize,
     keys: crate::fixhash::HashSet<u64>,
     clock: u64,
@@ -484,11 +488,14 @@ pub(crate) struct LinPool {
     /// これから入れる行を打ち切り値に頼るものとして印を付ける (前処理の LCG が、打ち切り値で探す間と、溜めの節が打ち切り値に頼る間に立てる)。
     /// 印のない行は、元の行と列の境界・整数性だけから導いた行 (実行可能性だけの推論)
     pub(crate) dep_mode: bool,
+    /// 診断 [`super::leafrow`]: これから学ぶ行は葉の LP の証明からのもの、その行の [溜めに入れた, 矛盾, 締め (境界の数)]
+    pub(crate) leaf_mode: bool,
+    pub(crate) leaf_st: [u64; 3],
 }
 
 impl Default for LinPool {
     fn default() -> Self {
-        LinPool { rows: Vec::new(), cols: Default::default(), cap: 0, keys: Default::default(), clock: 0, all: false, fresh: Vec::new(), st: [0; 13], s2: [0; s2::N], us: [0; 4], cs: [0; 3], ws: Work::default(), ext_st: [0; 6], has_ext: false, credit: 0.0, gate_n: 0, dep_mode: false }
+        LinPool { rows: Vec::new(), cols: Default::default(), cols_a: Vec::new(), cap: 0, keys: Default::default(), clock: 0, all: false, fresh: Vec::new(), st: [0; 13], s2: [0; s2::N], us: [0; 4], cs: [0; 3], ws: Work::default(), ext_st: [0; 6], has_ext: false, credit: 0.0, gate_n: 0, dep_mode: false, leaf_mode: false, leaf_st: [0; 3] }
     }
 }
 
@@ -566,6 +573,20 @@ impl LinPool {
         self.cols.get(j)
     }
 
+    /// [`Self::rows_of`] と、同じ順の係数
+    pub(crate) fn terms_of(&self, j: usize) -> (&[u32], &[f64]) {
+        self.cols.slot(j).map_or((&[], &[]), |s| (self.cols.list(s), &self.cols_a[s]))
+    }
+
+    fn push_col(&mut self, j: usize, e: u32, a: f64) {
+        self.cols.push(j, e);
+        let s = self.cols.slot(j).unwrap();
+        if s == self.cols_a.len() {
+            self.cols_a.push(Vec::new());
+        }
+        self.cols_a[s].push(a);
+    }
+
     /// 行 `r` が締め (`tightened` 本) か矛盾に使われた
     pub(crate) fn note_use(&mut self, r: u32, conflict: bool, tightened: usize) {
         let w = &mut self.rows[r as usize];
@@ -577,6 +598,10 @@ impl LinPool {
                 self.ext_st[2] += 1;
             }
             self.ext_st[3] += tightened as u64;
+        }
+        if w.leaf {
+            self.leaf_st[1] += conflict as u64;
+            self.leaf_st[2] += tightened as u64;
         }
         w.uses = w.uses.saturating_add(1);
         if !w.used_ever {
@@ -732,11 +757,12 @@ impl LinPool {
         let r = self.rows.len() as u32;
         crate::noconst::see_pool(1, self.rows.len() + 1);
         for &(j, a) in &coefs {
-            self.cols.push(j, r << 1 | u32::from(a < 0.0));
+            self.push_col(j, r << 1 | u32::from(a < 0.0), a);
         }
         let card = ext.is_none() && card_k(p, &coefs, rhs).is_some();
         let dep = self.dep_mode || ext.is_some();
-        self.rows.push(Row { coefs: coefs.into(), rhs, lbd, uses: 0, age: self.clock, used_ever: false, card, ext, dep });
+        self.rows.push(Row { coefs: coefs.into(), rhs, lbd, uses: 0, age: self.clock, used_ever: false, card, ext, dep, leaf: self.leaf_mode });
+        self.leaf_st[0] += self.leaf_mode as u64;
         self.st[1] += 1;
         if !self.all {
             self.fresh.push(r);
@@ -774,9 +800,11 @@ impl LinPool {
             self.rows.push(w);
         }
         self.cols = super::listmap::ListMap::new(n);
-        for (r, w) in self.rows.iter().enumerate() {
-            for &(j, a) in w.coefs.iter() {
-                self.cols.push(j, (r as u32) << 1 | u32::from(a < 0.0));
+        self.cols_a.clear();
+        for r in 0..self.rows.len() {
+            let c = self.rows[r].coefs.clone();
+            for &(j, a) in c.iter() {
+                self.push_col(j, (r as u32) << 1 | u32::from(a < 0.0), a);
             }
         }
         self.all = true;
