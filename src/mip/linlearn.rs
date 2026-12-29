@@ -167,20 +167,26 @@ thread_local! {
     /// (roi5alpha10n8 の目的の行の c-MIR が 1 回で 10 秒を越え、求解の期限をまたいだ。analysis/deadline_20261213)。期限を過ぎたら
     /// 強めずに (学ばずに) 戻る。期限の前の道筋は変わらない
     static LIN_DL: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+    /// LCG の探索の止めの合図 (`Params::stop` の番地、0 はなし。[`DeadlineScope`] で置き、置いた範囲の中でだけ読む)。期限と同じ間隔で見る。
+    /// PRECHAIN のスレッドの LCG は止めの合図で終わるが、解析の中では見ていなかったので、0.3.9 で本体が `Chain::stop_join` で待ち続けた
+    /// (fuzz_enum の 10035 を並べ替えた種 160 の 4T。analysis/hang10035)
+    static LIN_STOP: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// [`LIN_DL`] を置き、抜けるときに前の値に戻す
-pub(crate) struct DeadlineScope(Option<std::time::Instant>);
+/// [`LIN_DL`]・[`LIN_STOP`] を置き、抜けるときに前の値に戻す
+pub(crate) struct DeadlineScope(Option<std::time::Instant>, usize);
 
 impl DeadlineScope {
-    pub(crate) fn new(dl: Option<std::time::Instant>) -> Self {
-        DeadlineScope(LIN_DL.with(|c| c.replace(dl)))
+    pub(crate) fn new(dl: Option<std::time::Instant>, stop: Option<&std::sync::atomic::AtomicBool>) -> Self {
+        let sp = stop.map_or(0, |f| f as *const std::sync::atomic::AtomicBool as usize);
+        DeadlineScope(LIN_DL.with(|c| c.replace(dl)), LIN_STOP.with(|c| c.replace(sp)))
     }
 }
 
 impl Drop for DeadlineScope {
     fn drop(&mut self) {
         LIN_DL.with(|c| c.set(self.0));
+        LIN_STOP.with(|c| c.set(self.1));
     }
 }
 
@@ -195,9 +201,10 @@ pub(crate) fn linmir_tick() -> bool {
     env_def!("ENOMOTO_MIP_LINMIR_TICK", "1").is_some()
 }
 
-/// 期限を見る数え ([`LIN_DL`] がなければ期限は見ない)。[`linmir_tick`] なら手間も数える
+/// 期限を見る数え ([`LIN_DL`] も [`LIN_STOP`] もなければ何も見ない)。[`linmir_tick`] なら手間も数える
 struct DlCheck {
     dl: Option<std::time::Instant>,
+    stop: usize,
     tick: bool,
     work: u64,
     next: u64,
@@ -205,21 +212,25 @@ struct DlCheck {
 
 impl DlCheck {
     fn new() -> Self {
-        DlCheck { dl: LIN_DL.with(|c| c.get()), tick: linmir_tick(), work: 0, next: DL_CHUNK }
+        DlCheck { dl: LIN_DL.with(|c| c.get()), stop: LIN_STOP.with(|c| c.get()), tick: linmir_tick(), work: 0, next: DL_CHUNK }
     }
 
-    /// 手間 `w` を足し、期限を過ぎていれば true
+    /// 手間 `w` を足し、期限を過ぎたか止めの合図が立っていれば true
     fn past(&mut self, w: u64) -> bool {
         if self.tick {
             crate::ticks::lcg_count(12, w);
         }
-        let Some(dl) = self.dl else { return false };
+        if self.dl.is_none() && self.stop == 0 {
+            return false;
+        }
         self.work = self.work.saturating_add(w.max(1));
         if self.work < self.next {
             return false;
         }
         self.next = self.work.saturating_add(DL_CHUNK);
-        std::time::Instant::now() >= dl
+        // SAFETY: `stop` は [`DeadlineScope`] が置いた `Params::stop` の番地で、その範囲 (探索の呼び出しの中) でだけ読む
+        let stopped = self.stop != 0 && unsafe { &*(self.stop as *const std::sync::atomic::AtomicBool) }.load(std::sync::atomic::Ordering::Relaxed);
+        stopped || self.dl.is_some_and(|dl| std::time::Instant::now() >= dl)
     }
 }
 
