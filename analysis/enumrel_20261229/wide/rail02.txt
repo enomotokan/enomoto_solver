@@ -1,0 +1,10 @@
+MIP: PRBENUM b: stopped choosing the rows at the probing work cap after 944 of 41660 candidate rows
+MIP: PRBEXT: the enumeration runs past the base cap 1.150e9 (work 1.259e9, extended cap 2.518e9, row 16 of 944, first P true)
+MIP: ENUM: 944 of 944 rows, tightened 347, fixed 347, gain 350, solutions 6282; threads 1, batches 0 rows 0 (tightenings already known 0, rows redone 0)
+MIP: PRBENUM m: skipped 856 unchanged rows without gain in an earlier enumeration (38182 candidate rows left)
+MIP: PRBENUM b: stopped choosing the rows at the probing work cap after 1040 of 38182 candidate rows
+MIP: PRBENUM b: stopped the enumeration at the probing work cap after 16 of 1040 rows: gain 0
+MIP: ENUM: 16 of 1040 rows, tightened 0, fixed 0, gain 0, solutions 104; threads 1, batches 0 rows 0 (tightenings already known 0, rows redone 0)
+ENUMREL: {"at":"root","n":191042,"m":52688,"nnz":530835,"free":191042,"symrows":0,"cutoff":false,"tree_impl":false,"edges":2843037,"implied":0,"know_fixed":0,"enum_fixed":0,"keep":39033,"done":11,"dead":false,"span":[46549,false],"rows":11,"enum":[132,0,77,3.5721e6,0.0000e0],"enum_secs":0.1165,"tight":0,"equiv":0,"A":[481580, 50835, 50835, 50835, 0, 0, 0, 16934],"A_rows":11,"Bi":[11, 0, 0],"Bi_rows":0,"Bo":[0, 0, 0, 0, 0],"Bo_cols":0,"C":[11, 11, 0, 0],"C_rows":0,"P":[231, 231, 0, 0, 0, 0, 60],"P_rows":0,"xprops":[154, 0],"xwork":[5.9504e6,0.0000e0],"xsecs":[3.0579e1,4.0081e-4,1.1603e-3],"pair_ops":6468,"pair_secs":0.00004,"secs":61.242,"wide":{"cand":11125,"rows":783,"secs":30.015,"bb":[[25471, 246, 31587],[3.8061e8,7.5019e6,9.3010e8],373,373,7,17390,0,0,[0, 0]]}}
+{"status": "node_limit", "objective": null, "bound": null, "nodes": 0, "time": 98.07809903199995, "first": null, "nonfinite": {"bound": "-inf"}}
+END rc 0 secs 98.9

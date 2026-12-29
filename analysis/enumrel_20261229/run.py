@@ -6,6 +6,7 @@ from pathlib import Path
 D = Path(__file__).resolve().parent; WT = D.parents[1]
 out, let, par, tl, *rest = sys.argv[1:]; O = D / out; O.mkdir(exist_ok=True)
 P = json.loads((D.parent / "rltcount_20261228/problems.json").read_text())
+if (D / "sets.json").exists(): P.update(json.loads((D / "sets.json").read_text()))
 P["heavy"] = ["ex9", "ex10", "physiciansched3-4", "neos-2746589-doon", "irish-electricity", "ns1760995"]
 env = dict(os.environ, PYTHONPATH=str(WT / "python"), OPENBLAS_NUM_THREADS="1", ENOMOTO_T_MIP_SEED="1", ENOMOTO_MIP_LOG="1")
 if let != "-": env["ENOMOTO_MIP_ENUMREL"] = let
