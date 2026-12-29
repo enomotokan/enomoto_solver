@@ -844,6 +844,7 @@ pub(super) fn ipm_feasibility(std: &StdForm) -> Option<bool> {
 /// 元の解を戻す。双対 LP で解けなかったら元の問題で解く (`ENOMOTO_T_XO_DUALIZE=0` で双対化しない)。
 pub(super) fn solve_ipm_crossover(std: &StdForm) -> Option<SimplexResult> {
     let _tk = crate::mip::tkscan::span2("xover");
+    crate::ticks::debug_line("xo_start");
     if tunable!("ENOMOTO_T_XO_DUALIZE", 1u8, u8) != 0 {
         XO_GAVE_UP.with(|g| g.set(false));
         if let Some(r) = solve_ipm_crossover_dualized(std) {
@@ -860,7 +861,9 @@ pub(super) fn solve_ipm_crossover(std: &StdForm) -> Option<SimplexResult> {
         let secs = env_str!("ENOMOTO_DEBUG_XO_POINT_SECS").and_then(|v| v.parse().ok()).unwrap_or(1e6);
         return solve_ipm_crossover_with(std, &XoOptions { given_point: Some((&x, &y, secs)), ..Default::default() });
     }
-    solve_ipm_crossover_with(std, &XoOptions::default())
+    let r = solve_ipm_crossover_with(std, &XoOptions::default());
+    crate::ticks::debug_line("xo_end");
+    r
 }
 
 /// 双対 LP を内点法 + クロスオーバーで解いて元の解を戻す。対象外・諦めたときは `None`。
@@ -1049,6 +1052,11 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
     }
     crate::phase_timing::mark("xo_ipm_start");
     let _ = crate::interior_point::kkt::take_too_large();
+    // 下のやり直し (`ENOMOTO_XO_IPM_RETRY_PC`) をするか
+    let retry_pc = if xo.given_point.is_none() && pc.is_none() && pdlp_mode == 0 && cost_perturb == 0.0 { tunable!("ENOMOTO_XO_IPM_RETRY_PC", 3u8, u8) } else { 0 };
+    // 試作 `ENOMOTO_T_XO_IPM_RETRY_UNCONV=1` (既定 0、analysis/rootlp5_20261229 の 4・5 節): やり直しを「受理できないとき」でなく「収束しなかったとき」に
+    // 走らせる。停滞は [`WarmStart::stale_stop`] で見つけ、受理できる点があれば、やり直しが収束したときだけ置き換える
+    let retry_unconv = retry_pc != 0 && tunable!("ENOMOTO_T_XO_IPM_RETRY_UNCONV", 0u8, u8) != 0;
     let mut ipm = if let Some((gx, gy, _)) = xo.given_point {
         BoxIpmResult {
             status: Status::Optimal,
@@ -1082,13 +1090,14 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         }
         r
     } else if pdlp_mode == 0 {
-        if xo.dual_center.is_some() || xo.dual_feasible_known || bound_gap > 0.0 {
+        if xo.dual_center.is_some() || xo.dual_feasible_known || bound_gap > 0.0 || retry_unconv {
             let warm = WarmStart {
                 y: xo.dual_center,
                 dual_feasible_known: xo.dual_feasible_known,
                 lower_bound: if bound_gap > 0.0 { Some(&lb_fn) } else { None },
                 bound_gap,
                 bound_pres: tunable!("ENOMOTO_T_XO_BOUND_PRES", prm::IPM_ACCEPT_REL, f64),
+                stale_stop: retry_unconv.then(|| (prm::IPM_ACCEPT_REL, tunable!("ENOMOTO_T_XO_ACCEPT_GAP_REL", prm::IPM_ACCEPT_GAP_REL, f64))),
                 ..Default::default()
             };
             solve_box_lp_warm(&a_j, &b_j, &c_j, &l_j, &u_j, max_iters, Some(&warm))
@@ -1144,7 +1153,6 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
     // 列があり、そろえない内点法は相補性 1e-60 でもギャップ 0.25 のまま 172 反復で破綻したが、k = 2・3 なら数ミリ秒で収束した。
     crate::interior_point::boxed::clear_prebuilt_kkt();
     let too_large = crate::interior_point::kkt::take_too_large() && ipm.status == Status::NotSolved && ipm.iters == 0;
-    let retry_pc = if xo.given_point.is_none() && pc.is_none() && pdlp_mode == 0 && cost_perturb == 0.0 { tunable!("ENOMOTO_XO_IPM_RETRY_PC", 3u8, u8) } else { 0 };
     if retry_pc != 0 && !crate::cancel::is_cancelled() && !(xo.dual_feasible_known && ipm.status == Status::Infeasible) {
         let acc_gap = tunable!("ENOMOTO_T_XO_ACCEPT_GAP_REL", prm::IPM_ACCEPT_GAP_REL, f64);
         let ok = ipm.rel_res.0.max(ipm.rel_res.1) <= prm::IPM_ACCEPT_REL && ipm.rel_res.2 <= acc_gap;
@@ -1154,7 +1162,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         if same && debug {
             eprintln!("CROSSOVER ipm: KKT factor too large; not retrying with prescaling mode {retry_pc} (same pattern)");
         }
-        if ipm.status != Status::Optimal && !(ipm.status == Status::NotSolved && ok) && !same {
+        if ipm.status != Status::Optimal && (retry_unconv || !(ipm.status == Status::NotSolved && ok)) && !same {
             if debug {
                 eprintln!("CROSSOVER ipm status={:?} iters={} rel_res={:?}; retrying with prescaling mode {retry_pc}", ipm.status, ipm.iters, ipm.rel_res);
             }
@@ -1180,7 +1188,14 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
                 *v /= d;
             }
             r.iters += ipm.iters;
-            ipm = r;
+            if r.status != Status::Optimal && ipm.status == Status::NotSolved && ok {
+                if debug {
+                    eprintln!("CROSSOVER ipm retry status={:?} iters={} rel_res={:?}; keeping the first point", r.status, r.iters, r.rel_res);
+                }
+                ipm.iters = r.iters;
+            } else {
+                ipm = r;
+            }
         }
     }
     // 試験用 (`ENOMOTO_T_XO_IPM_RETRY_PDLP=k`、0 でしない。課題 PDLG): 内点法が受理できる点に達しなければ、PDLP を k 反復 (許容 1e-4)
@@ -1233,6 +1248,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
     crate::phase_timing::mark("ipm_end");
     if xo.given_point.is_none() {
         XO_IPM_END.with(|t| t.set(Some(Instant::now())));
+        crate::ticks::debug_line("ipm_end");
         xo_stamp(0);
     }
     let ipm_secs = xo.given_point.map_or(t0.elapsed().as_secs_f64(), |g| g.2);
@@ -2478,6 +2494,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         crate::phase_timing::record("xo_megiddo_bound", ms.to_bound as f64);
         crate::phase_timing::record("xo_megiddo_unresolved", ms.unresolved as f64);
         crate::phase_timing::mark("megiddo_end");
+        crate::ticks::debug_line("megiddo_end");
         // 時間切れで押し出せなかった超基底が多ければ、クロスオーバーを諦めて二段解法で解き直す
         // (`ENOMOTO_T_XO_MEGIDDO_GIVEUP`、既定 100、0 で諦めない)。境界に置いた列が基底解を大きく動かし (ex10 を双対化せずに
         // 解いたとき: 残り 330 本で主実行不能 3.3 万)、そこからの修復・仕上げは二段解法を一から解くより遅い (600 秒で終わらない)。

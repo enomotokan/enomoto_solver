@@ -1,0 +1,28 @@
+BOUNDTRY: solve start
+MIP: root LP basis from the presolve LP probing: none
+MIP: SHRINK presolve end: restart 0, t 0.029s, incumbent none, fixed integer columns 0, free columns 954 of 954, root reduced-cost fixings 0
+MIP: solving the root LP (0.04s)
+MIP: root LP -2.6080703157e6 (522 iters, 0.05s)
+MIP: root LP size: rows 359, free columns 954, nonzeros 8386
+MIP: root LP work: 0.011479 tick-s (522 iters, 0.015s)
+MIP: SHRINK root LP end: restart 0, t 0.051s, incumbent none, fixed integer columns 0, free columns 954 of 954, root reduced-cost fixings 0
+MIP: new incumbent -2.5918833766e6 at node 0 (0.80s) [FP stage 3 LS]
+MIP: restart check: newly fixed 225, integer columns 949, free at the root 949, threshold 11.0, root LP 0.02s
+MIP: restart 1 (225 of 949 integer columns newly fixed at the root, 6 cuts kept) (0.81s)
+MIP: restart 1: pseudocost observations: columns up 0, down 0, both 0 (free integer columns 724); observations up 0, down 0; nodes 0
+MIP: restart cuts mapped through the presolve by substitution: 84 of 84 kept (without substitution 74)
+MIP: new incumbent -2.5918833766e6 at node 0 (0.01s) [tree]
+MIP: root LP basis from the presolve LP probing: none
+MIP: root LP basis from before the restart: 281 of 300 rows matched
+MIP: SHRINK presolve end: restart 1, t 0.031s, incumbent -2.5918833766e6, fixed integer columns 0, free columns 728 of 728, root reduced-cost fixings 0
+MIP: solving the root LP (0.04s)
+MIP: root LP after the restart: Optimal, 346 iters (0.05s)
+MIP: root LP -2.6080703115e6 (346 iters, 0.05s)
+MIP: root LP size: rows 300, free columns 728, nonzeros 6681
+MIP: root LP work: 0.006211 tick-s (346 iters, 0.009s)
+MIP: SHRINK root LP end: restart 1, t 0.049s, incumbent -2.5918833766e6, fixed integer columns 0, free columns 728 of 728, root reduced-cost fixings 0
+MIP: new incumbent -2.5926204394e6 at node 0 (0.08s) [tree (LCG)]
+MIP: new incumbent -2.5941377606e6 at node 0 (0.09s) [tree (LCG)]
+MIP: restart check: newly fixed 0, integer columns 724, free at the root 724, threshold 11.0, root LP 0.01s
+{"status": "node_limit", "objective": -2594137.7606, "bound": -2608070.3083946398, "nodes": 1, "time": 3.12}
+rc 0

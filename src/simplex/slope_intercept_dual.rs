@@ -4409,6 +4409,187 @@ fn refresh_row(rows: &mut InfeasibleRows, dev_cache: &mut RowDevCache, row_bound
     }
 }
 
+/// `ENOMOTO_T_XB_FAST` (既定 1、2026-12-29 から。0 で行ごとの形、analysis/rootlp5_20261229 の 7 節): 傾きのステップが 0 の `x_B` 更新を、行ごとの分岐なしで行う。
+///
+/// 触った行 (`alpha` かフリップ結果が非ゼロ) のうち [`refresh_row`] が何かを書き換えうる行 (許容誤差を超えて外れている・集合に入っている・
+/// 傾きが非ゼロ) だけに印を付け、その行にだけ `refresh_row` を行番号の昇順に呼ぶ。残りの行 (実行可能で集合の外) では `refresh_row` は
+/// 何も変えないので、`x_B`・逸脱のキャッシュ・集合の並びは逐次版とビット一致。値が変わらない行も判定は省かない
+/// (一時的に集合から外した行は、触ったときに戻す決まりのため)。
+#[allow(clippy::too_many_arguments)]
+fn xb_update_fast(
+    list: Option<&[u32]>,
+    m: usize,
+    alpha: &[f64],
+    theta: f64,
+    flip: Option<&[f64]>,
+    x_b_base: &mut [f64],
+    x_b_slope: &[f64],
+    rows: &mut InfeasibleRows,
+    dev_cache: &mut RowDevCache,
+    rb: &RowBounds,
+) {
+    let tol = rb.tol;
+    if let Some(l) = list {
+        for &i in l {
+            let i = i as usize;
+            let a = alpha[i];
+            let mut x = x_b_base[i];
+            if let Some(f) = flip {
+                let ca = f[i];
+                x = if ca != 0.0 { x - ca } else { x };
+            }
+            x = if a != 0.0 { x - a * theta } else { x };
+            x_b_base[i] = x;
+            let [lo, hi] = rb.flat[i];
+            if (lo - x > tol) | (x - hi > tol) | (x_b_slope[i] != 0.0) | rows.contains(i) {
+                refresh_row(rows, dev_cache, rb, x_b_base, x_b_slope, i);
+            }
+        }
+        return;
+    }
+    #[cfg(target_arch = "x86_64")]
+    let wide = std::arch::is_x86_feature_detected!("avx2");
+    let mut at = 0usize;
+    while at < m {
+        let n = XB_BLOCK.min(m - at);
+        let r = at..at + n;
+        let mut mark = [0u8; XB_BLOCK];
+        let (a, x, s, b, f) = (&alpha[r.clone()], &mut x_b_base[r.clone()], &x_b_slope[r.clone()], &rb.flat[r.clone()], flip.map(|f| &f[r.clone()]));
+        let p = rows.positions(r);
+        #[cfg(target_arch = "x86_64")]
+        let any = if wide {
+            // SAFETY: `wide` は AVX2 が使えるときだけ真
+            unsafe { xb_block_avx2(a, theta, f, x, s, b, p, tol, &mut mark) }
+        } else {
+            xb_block(a, theta, f, x, s, b, p, tol, &mut mark)
+        };
+        #[cfg(not(target_arch = "x86_64"))]
+        let any = xb_block(a, theta, f, x, s, b, p, tol, &mut mark);
+        if any {
+            for (k, &mk) in mark[..n].iter().enumerate() {
+                if mk != 0 {
+                    refresh_row(rows, dev_cache, rb, x_b_base, x_b_slope, at + k);
+                }
+            }
+        }
+        at += n;
+    }
+}
+
+/// [`xb_update_fast`] が 1 度に扱う行の数 (配列の置き場の大きさで、結果には効かない)。
+const XB_BLOCK: usize = 64;
+
+/// [`xb_update_fast`] の 1 区間: `x_B` を更新し、`refresh_row` が要る行に印を付ける。印があれば真。
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn xb_block(a: &[f64], theta: f64, f: Option<&[f64]>, x: &mut [f64], s: &[f64], b: &[[f64; 2]], p: &[u32], tol: f64, mark: &mut [u8; XB_BLOCK]) -> bool {
+    let n = a.len();
+    let (x, s, b, p, mark) = (&mut x[..n], &s[..n], &b[..n], &p[..n], &mut mark[..n]);
+    let mut any = 0u8;
+    match f {
+        Some(f) => {
+            let f = &f[..n];
+            for k in 0..n {
+                let (fk, ak) = (f[k] != 0.0, a[k] != 0.0);
+                let v = if fk { x[k] - f[k] } else { x[k] };
+                let v = if ak { v - a[k] * theta } else { v };
+                x[k] = v;
+                let need = (b[k][0] - v > tol) | (v - b[k][1] > tol) | (s[k] != 0.0) | InfeasibleRows::is_member(p[k]);
+                mark[k] = ((fk | ak) & need) as u8;
+                any |= mark[k];
+            }
+        }
+        None => {
+            for k in 0..n {
+                let ak = a[k] != 0.0;
+                let v = if ak { x[k] - a[k] * theta } else { x[k] };
+                x[k] = v;
+                let need = (b[k][0] - v > tol) | (v - b[k][1] > tol) | (s[k] != 0.0) | InfeasibleRows::is_member(p[k]);
+                mark[k] = (ak & need) as u8;
+                any |= mark[k];
+            }
+        }
+    }
+    any != 0
+}
+
+/// [`xb_block`] の AVX2 版 (同じ式を広いレジスタで計算するだけ。積和演算は使わないので値はビット一致)。
+///
+/// # Safety
+/// AVX2 が使える CPU でだけ呼ぶこと。
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[allow(clippy::too_many_arguments)]
+unsafe fn xb_block_avx2(a: &[f64], theta: f64, f: Option<&[f64]>, x: &mut [f64], s: &[f64], b: &[[f64; 2]], p: &[u32], tol: f64, mark: &mut [u8; XB_BLOCK]) -> bool {
+    xb_block(a, theta, f, x, s, b, p, tol, mark)
+}
+
+#[cfg(test)]
+mod xb_fast_tests {
+    use super::*;
+
+    /// [`xb_update_fast`] は行ごとに [`refresh_row`] を呼ぶ逐次版と、値・集合の並び・逸脱のキャッシュがビット一致する
+    /// (負の 0・無限の境界・傾きつきの行・外れているのに集合から外した行を混ぜる)。
+    #[test]
+    fn matches_the_row_by_row_update() {
+        let mut st = 0x9e3779b97f4a7c15u64;
+        let mut rnd = |n: u64| {
+            st ^= st << 13;
+            st ^= st >> 7;
+            st ^= st << 17;
+            (st >> 11) % n
+        };
+        for case in 0..2000 {
+            let m = 1 + rnd(200) as usize;
+            let vals = [0.0, -0.0, 1.0, -1.0, 0.5, 1e-9, -1e-9, 1e-17, 3.0, -2.5];
+            let mut pick = |zeros: u64| if rnd(10) < zeros { vals[rnd(2) as usize] } else { vals[2 + rnd(8) as usize] };
+            let alpha: Vec<f64> = (0..m).map(|_| pick(5)).collect();
+            let flip: Vec<f64> = (0..m).map(|_| pick(7)).collect();
+            let slope: Vec<f64> = (0..m).map(|_| if pick(5) == 3.0 { 1.0 } else { 0.0 }).collect();
+            let x0: Vec<f64> = (0..m).map(|_| pick(3)).collect();
+            let flat: Vec<[f64; 2]> = (0..m)
+                .map(|_| {
+                    let (a, b) = (pick(2), pick(2));
+                    [if a == 3.0 { f64::NEG_INFINITY } else { a.min(b) }, if b == 3.0 { f64::INFINITY } else { a.max(b) }]
+                })
+                .collect();
+            let bound = |v: f64| v.is_finite().then(|| Affine1::new(v, 0.0));
+            let rb = RowBounds { lower: flat.iter().map(|f| bound(f[0])).collect(), upper: flat.iter().map(|f| bound(f[1])).collect(), flat, noise: vec![false; m], tol: 1e-9 };
+            let theta = [1.0, -0.5, 1e-9, 0.0, 7.0][case % 5];
+            let use_flip = case % 2 == 0;
+            let touched: Vec<u32> = (0..m).filter(|&i| alpha[i] != 0.0 || (use_flip && flip[i] != 0.0)).map(|i| i as u32).collect();
+            let start = || {
+                let (mut rows, mut dev) = (InfeasibleRows::new(m), RowDevCache::new(m));
+                rebuild_rows(&mut rows, &mut dev, m, &rb, &x0, &slope);
+                for i in (0..m).step_by(7) {
+                    rows.set(i, false);
+                }
+                (rows, dev, x0.clone())
+            };
+            let (mut r0, mut d0, mut xa) = start();
+            for &i in &touched {
+                let i = i as usize;
+                if use_flip && flip[i] != 0.0 {
+                    xa[i] -= flip[i];
+                }
+                if alpha[i] != 0.0 {
+                    xa[i] -= alpha[i] * theta;
+                }
+                refresh_row(&mut r0, &mut d0, &rb, &xa, &slope, i);
+            }
+            for list in [None, Some(&touched[..])] {
+                let (mut r1, mut d1, mut xb) = start();
+                xb_update_fast(list, m, &alpha, theta, use_flip.then_some(&flip[..]), &mut xb, &slope, &mut r1, &mut d1, &rb);
+                assert_eq!(xa.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), xb.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), "x_B, case {case}");
+                assert_eq!(r0.rows, r1.rows, "rows, case {case}");
+                for &i in &r0.rows {
+                    assert_eq!((d0.dir[i], d0.dev[i].base.to_bits(), d0.dev[i].slope.to_bits()), (d1.dir[i], d1.dev[i].base.to_bits(), d1.dev[i].slope.to_bits()), "deviation, case {case}");
+                }
+            }
+        }
+    }
+}
+
 /// 並列の `x_B` 更新 ([`xb_update_par`]) の 1 行の演算の種類。主ループの逐次版の 3 つの経路と同じ演算をする。
 #[derive(Clone, Copy)]
 enum XbMode {
@@ -8969,6 +9150,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 None
             }
         };
+        let xb_fast = tunable!("ENOMOTO_T_XB_FAST", 1u8, u8) != 0;
         // 結果が密なとき、`x_B` 更新を行の区間ごとに並列に行うか (`xb_update_par`、ビット一致)。
         let xb_par_threads = {
             let min_m = tunable!("ENOMOTO_T_PAR_XB_MIN_M", PAR_XB_MIN_M, usize);
@@ -8994,6 +9176,25 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                     XbMode::Slope { check_a: list.is_none() }
                 };
                 xb_update_par(list, m, xb_par_threads, mode, &alpha_full, theta_base, theta_slope, &combined_alpha_base, &combined_alpha_slope, &mut x_b_base, &mut x_b_slope, &mut infeasible_rows, &mut row_dev, &row_bounds);
+                if combined_pending {
+                    for &i in &combined_touched {
+                        rhs_inc_base[i] -= combined_base[i];
+                        if rhs_inc_slope.is_empty() && combined_slope[i] != 0.0 {
+                            rhs_inc_slope.resize(m, 0.0);
+                        }
+                        if !rhs_inc_slope.is_empty() {
+                            rhs_inc_slope[i] -= combined_slope[i];
+                        }
+                        combined_base[i] = 0.0;
+                        combined_slope[i] = 0.0;
+                        combined_touched_flag[i] = false;
+                    }
+                    combined_touched.clear();
+                }
+            } else if xb_fast && theta_slope == 0.0 && !(combined_pending && combined_slope_nonzero) {
+                let list = xb_list_len.map(|k| &xb_rows[..k]);
+                let flip = if combined_pending { Some(&combined_alpha_base[..m]) } else { None };
+                xb_update_fast(list, m, &alpha_full, theta_base, flip, &mut x_b_base, &x_b_slope, &mut infeasible_rows, &mut row_dev, &row_bounds);
                 if combined_pending {
                     for &i in &combined_touched {
                         rhs_inc_base[i] -= combined_base[i];

@@ -2797,6 +2797,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             },
             fc_submip: self.fc_submip,
             nest_off: if self.params.submip { self.params.nest_off } else { super::solver::nesths('k') && self.incumbent.is_some() },
+            nest_led: self.params.nest_led,
             // 時間・ノードの上限は上で与えた (土台の値は使わない)
             ..super::solver::MipParams::submip_base(time_limit, 0, self.params.seed)
         };
@@ -3373,7 +3374,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// (analysis/rens_depth3_20261101.md)
     pub(super) fn rens_depth_ok(&self) -> bool {
         let max = tunable!("ENOMOTO_MIP_RENS_MAX_DEPTH", 2, usize);
-        (SUBMIP_DEPTH.with(|d| d.get()) as usize) < max || (self.params.submip && self.params.cutoff.is_infinite() && self.nest_on('n') && crate::solvestack::room() && NESTHS_DL.with(|c| c.get()).is_none_or(|t| std::time::Instant::now() < t))
+        (SUBMIP_DEPTH.with(|d| d.get()) as usize) < max || (self.params.submip && self.nest_cut_ok() && self.nest_on('n') && crate::solvestack::room() && NESTHS_DL.with(|c| c.get()).is_none_or(|t| std::time::Instant::now() < t))
     }
 
     /// `ENOMOTO_MIP_SUBMIP_RENS_CUTOFF` (試作、既定では使わない): 打ち切り値が有限の (外側に暫定解がある) 深さ 1 のサブ MIP
@@ -3408,7 +3409,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if !self.rens_depth_ok() {
             return false;
         }
-        if self.submip_rens_old() {
+        if self.submip_rens_old() && !self.nest_on('f') {
             // 入れ子のサブ MIP に、残り時間の `ENOMOTO_T_MIP_SUBMIP_RENS_OLD_FRAC` (0.3) を与える (既定の 0.07 では 0.5 秒で時間切れ)
             let keep = self.submip_time_frac;
             self.submip_time_frac = tunable!("ENOMOTO_T_MIP_SUBMIP_RENS_OLD_FRAC", 0.3, f64);
@@ -3434,7 +3435,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // (根のカットを止めた回)。ENOMOTO は Local-MIP の暫定解が先にあるので、既定ではこの形に入らず、全部固定の RENS が実行不能で終わる
         // (analysis/highstree_phys_20261024.md)
         let rens_highs = env_str!("ENOMOTO_MIP_RENS_HIGHS").is_some() && !nested;
-        if (((self.incumbent.is_none() && (self.prune_limit_ex(false).is_infinite() || rens_cut)) || self.fj_poor()) || rens_highs) && self.nodes <= 1 && !self.noinc_rens_done && env_str!("ENOMOTO_MIP_NO_NOINC_RENS").is_none() {
+        let nest_i = nested && self.nest_on('i') && self.nest_cut_ok();
+        if (((self.incumbent.is_none() && (self.prune_limit_ex(false).is_infinite() || rens_cut || (nested && self.nest_on('f')))) || nest_i || self.fj_poor()) || rens_highs) && self.nodes <= 1 && !self.noinc_rens_done && env_str!("ENOMOTO_MIP_NO_NOINC_RENS").is_none() {
             // 根の 2 回目の呼び出し (カット前の LP 解) はダイビング式では同じ LP から始めるので、この形は 1 回だけ
             self.noinc_rens_done = true;
             // 試作 `ENOMOTO_MIP_PRIMAL` の `h` (C5、[`primal`]、analysis/primal_20261117): 外側の根の暫定解なしの RENS を HiGHS の形にする。
@@ -3497,7 +3499,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.submip_node_mult *= tunable!("ENOMOTO_T_MIP_SUBMIP_RENS_NODES_MULT", 0.1, f64);
                 self.submip_time_frac = tunable!("ENOMOTO_T_MIP_SUBMIP_RENS_TIME_FRAC", 0.15, f64);
                 self.submip_time_max = tunable!("ENOMOTO_T_MIP_SUBMIP_RENS_TIME_MAX", 3.0, f64);
-                if self.params.cutoff.is_infinite() && self.nest_on('n') {
+                if self.nest_cut_ok() && self.nest_on('n') {
                     self.submip_node_mult = keep.2;
                     self.submip_time_frac = 1.0;
                     self.submip_time_max = f64::INFINITY;
@@ -3514,17 +3516,24 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             let mut found = false;
             for t in 0..tries {
+                if nested && !self.nest_led_ok() {
+                    break;
+                }
+                let led_t0 = crate::ticks::total();
                 if t > 0 && !nested {
                     self.submip_time_frac = tunable!("ENOMOTO_T_MIP_NOINC_SUBMIP_FRAC2", 0.25, f64);
                 }
                 let z_par = trens.then(|| p.objective(&self.lp.col_values()));
                 let (ok, fr) = self.rens_dive_with(Some(target));
+                if nested {
+                    self.nest_led_note(led_t0, ok);
+                }
                 let outcome = z_par.map(|z| self.trens_update(ok, fr, z, false));
                 if self.params.verbose || (nested && env_str!("ENOMOTO_MIP_DEBUG_NOINC").is_some()) {
                     let depth = SUBMIP_DEPTH.with(|d| d.get());
                     eprintln!("MIP:   no-incumbent RENS (sub-MIP depth {depth}) try {}: target {target:.2}, fixing rate {fr:.2}, found {ok} ({:.2}s){}", t + 1, self.start.elapsed().as_secs_f64(), outcome.map_or(String::new(), |o| format!(" TREERENS {o}, range {:.3}..{:.3}, next {:.3}", self.trens.lo, self.trens.hi, self.trens.rate)));
                 }
-                if ok || (self.incumbent.is_some() && !rens_highs) {
+                if ok || (self.incumbent.is_some() && !rens_highs && !nest_i) {
                     found = ok;
                     break;
                 }
@@ -4814,7 +4823,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     fn root_reduced_cost_inner(&mut self) -> bool {
         let p = self.p;
-        if self.params.submip {
+        // 試作 `ENOMOTO_MIP_NESTHS` の `q`: サブ MIP の中でも回す (HiGHS の `rootReducedCost` は入れ子の中でも呼ばれる)
+        let nest_q = self.params.submip && self.nest_on('q') && (self.incumbent.is_none() || self.nest_on('i')) && self.nest_cut_ok() && self.rens_depth_ok();
+        if self.params.submip && !nest_q {
             return false;
         }
         let b = self.lp.basis();
@@ -4932,6 +4943,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // サブ MIP の時間の上限 (既定は通常と同じ残りの 7%。3% では 10teams のサブ MIP が解を見つける前に止まった)
         let keep = self.submip_time_frac;
         self.submip_time_frac = tunable!("ENOMOTO_T_MIP_RRC_TIME_FRAC", 0.07, f64);
+        let keep_max = self.submip_time_max;
+        if nest_q {
+            // 入れ子は `n` と同じく親の残りの時間まで (ノードは親の残りで止まる)
+            self.submip_time_frac = 1.0;
+            self.submip_time_max = f64::INFINITY;
+        }
         // `ENOMOTO_MIP_SUBFIX` の `c` (試作、[`super::heur_subfix`]): 固定率と結果を RENS・RINS と共通の記録に入れる
         if super::heur_subfix::on('c') && !self.params.submip {
             self.submip_fix_rate = Some(fr);
@@ -4948,10 +4965,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
             && env_str!("ENOMOTO_MIP_NO_LPFACE").is_none()
             && env_str!("ENOMOTO_MIP_LPFACE").is_none_or(|v| v.is_empty() || v == "0")
             && self.lp_face_bounds().is_some_and(|(l, u, _, _)| l == lo && u == up);
+        if nest_q && !self.nest_led_ok() {
+            (self.submip_time_frac, self.submip_time_max, self.sc_twice) = (keep, keep_max, false);
+            return false;
+        }
         let r = self.solve_submip(lo, up, 500);
         self.sc_twice = false;
+        if nest_q {
+            self.nest_led_note(tk, r);
+        }
         crate::mip::dyncount_pre::res(crate::mip::dyncount_pre::K::RRC_RES, r, tk, (1000.0 * fr) as u64);
         self.submip_time_frac = keep;
+        self.submip_time_max = keep_max;
         // 試作 `ENOMOTO_MIP_FJLCG` の `r` ([`Self::rrc_polish`]): サブ MIP が解を出したら、その解から FJLCG の LCG と Local-MIP で磨く
         if r && super::fjlcg::has('r') {
             self.rrc_polish();
@@ -5210,6 +5235,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// [`Self::zi_round`] の本体 (`act` は作業用、中身は捨てる)
     fn zi_round_with(&mut self, x: &[f64], act: &mut Vec<f64>) -> bool {
         let p = self.p;
+        // 試作 `ENOMOTO_MIP_ROOTLPRND`: 行の活動量の計算
+        if self.rlr_spend(crate::ticks::LUM, (p.nnz + p.m + p.n) as u64) {
+            return false;
+        }
         let mut x = x.to_vec();
         act.clear();
         act.resize(p.m, 0.0);
@@ -5223,6 +5252,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             crate::ticks::add(crate::ticks::LUM, (p.nnz + p.m + p.n) as u64);
         }
         for _pass in 0..10 {
+            // 試作 `ENOMOTO_MIP_ROOTLPRND`: 1 巡は多くても全部の非零
+            if self.rlr_spend(crate::ticks::LUM, (p.nnz + p.n) as u64) {
+                return false;
+            }
             if fill {
                 crate::ticks::add(crate::ticks::LUM, p.n as u64);
             }
