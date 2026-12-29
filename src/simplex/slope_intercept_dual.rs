@@ -9877,6 +9877,8 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
     // 払いすぎは反転までの手間 1 回分までで、越えない反転の道筋は `=1` と同じ。新しい数はない
     let mut range_primal = range_check_mode == 7;
     let range_try8 = range_check_mode == 8;
+    // `=8` の試験用: 戻すまでの手間の倍率 (既定 1。0 なら反転の後の最初の反復で必ず戻し、小さい問題でもその道筋を通す)
+    let range8_factor = tunable!("ENOMOTO_T_DUAL_RANGE8_FACTOR", 1.0f64, f64);
     let range_rel = range_rel && !range_primal && !range_try8;
     // `=8`: 反転の前の (基底, 基底の位置, 非基底の側, 戻す手間の時刻)
     let mut range8_snap: Option<(Vec<usize>, Vec<Option<usize>>, Vec<Option<NbStatus>>, f64)> = None;
@@ -10032,7 +10034,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
             continue;
         }
         // `=8`: 反転の後の手間が反転までの手間を越えた。反転の前の点に戻し、次の最適の判定で主単体法で直す
-        if !ext_stop_now && iter_idx & 63 == 0 && range8_snap.as_ref().is_some_and(|s| crate::ticks::total_quiet() > s.3) {
+        if !ext_stop_now && (iter_idx & 63 == 0 || range8_factor == 0.0) && range8_snap.as_ref().is_some_and(|s| crate::ticks::total_quiet() >= s.3) {
             let (b0, bp0, nb0, _) = range8_snap.take().unwrap();
             range_primal = true;
             basis.copy_from_slice(&b0);
@@ -10385,7 +10387,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                     }
                     if range_try8 && !range_primal {
                         let now = crate::ticks::total_quiet();
-                        range8_snap = Some((basis.to_vec(), basis_pos.to_vec(), nb_status.to_vec(), now + (now - DUAL_T0.with(|c| c.get())).max(0.0)));
+                        range8_snap = Some((basis.to_vec(), basis_pos.to_vec(), nb_status.to_vec(), now + range8_factor * (now - DUAL_T0.with(|c| c.get())).max(0.0)));
                     }
                     rcd_add(4, range_flips.len() as u64);
                     if env_str!("ENOMOTO_DEBUG_EXT_ITERS").is_some() {
@@ -10406,6 +10408,9 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                         });
                     }
                     range_rounds += 1;
+                    if env_str!("ENOMOTO_DIAG_RANGE8").is_some() {
+                        eprintln!("RANGE8 flip: m {m} cols {} at polish_iter={iter_idx}", range_flips.len());
+                    }
                     d.copy_from_slice(&true_d);
                     pivot_log.clear();
                     pivot_flips.clear();
@@ -10464,6 +10469,9 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                         let r = super::run_phase2_incremental(&scaled, &mut t, &mut lu2, &mut super::PrimalStallState::new(), None);
                         super::PRIMAL_PRICE_TOL_NOISE.with(|c| c.set(prev));
                         let fixed = r == Some(Status::Optimal);
+                        if range_primal && env_str!("ENOMOTO_DIAG_RANGE8").is_some() {
+                            eprintln!("RANGE8 primal: m {m} cols {} ranged {ranged} at polish_iter={iter_idx} -> {r:?}", bad.len());
+                        }
                         if env_str!("ENOMOTO_DEBUG_EXT_ITERS").is_some() || env_str!("ENOMOTO_DEBUG_RANGE_ONESIDED").is_some() {
                             eprintln!("RANGE_ONESIDED: {} columns, max |d| {big:.3e}, gap bound {gap:.3e} (objective {obj:.6e}), rows {m}, cost scale {k:e} -> {}", bad.len(), if fixed { "primal simplex" } else { "kept" });
                         }
