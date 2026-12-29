@@ -2413,6 +2413,30 @@ pub(crate) fn request_stop_duals(on: bool) {
     WANT_STOP_DUALS.with(|w| w.set(on));
 }
 
+/// [`crate::simplex::mip_lp::RootBd`] を標準形の座標に直したもの
+#[derive(Clone, Copy)]
+pub(crate) struct RootBdStd {
+    pub cut: f64,
+    pub t0: std::time::Instant,
+    pub id: u64,
+    /// 前に見てからの LP の手間が、見る手間の何倍たまったら見るか
+    pub every: u64,
+}
+
+thread_local! {
+    /// `ENOMOTO_MIP_ROOTLP_BDSTOP` ([`crate::simplex::mip_lp::RootBd`]): このスレッドの今の求解の (打ち切り値, その標準形の番地)。同じスレッドが内側で解く別の標準形 (クロスオーバーの修復の費用をずらした写し・尺度つきの写し) には、この打ち切り値を
+    /// 当ててはいけないので番地で見分ける。求解が終わったら外す ([`rootbd_enter`]。番地は別の LP に使い回される)
+    static ROOTBD_HERE: std::cell::Cell<Option<(RootBdStd, usize)>> = const { std::cell::Cell::new(None) };
+    /// このスレッドの直前の求解が [`ROOTBD_HERE`] で止まったか
+    static ROOTBD_STOPPED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// [`ROOTBD_HERE`] を置く・外す。[`ROOTBD_STOPPED`] の値を返して下ろす
+pub(crate) fn rootbd_enter(v: Option<RootBdStd>, std: &StdForm) -> bool {
+    ROOTBD_HERE.with(|c| c.set(v.map(|b| (b, std as *const StdForm as usize))));
+    ROOTBD_STOPPED.with(|c| c.replace(false))
+}
+
 /// 外部の打ち切りで止まったときの状態を取り出す ([`request_stop_state`])。
 pub(crate) fn take_stop_state() -> Option<(Vec<usize>, Vec<f64>, Vec<i8>)> {
     LAST_STOP_STATE.with(|l| l.borrow_mut().take())
@@ -6535,6 +6559,10 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     let lc_lag = dcl::lag_on();
     let mut lc_lag_hit = false;
     let lc_skip = dcl::skip_on().then(dcl::CutSkip::new);
+    let mut rbd = ROOTBD_HERE.with(|c| c.get()).filter(|r| r.1 == std as *const StdForm as usize).map(|r| r.0);
+    // 下界を 1 回見る手間のうち、手間の時計に載らない列の走査の分
+    let rbd_scan = if rbd.is_some() { (0..std.n_total).map(|j| std.cols.col(j).len() as u64 + 1).sum::<u64>() } else { 0 };
+    let (mut rbd_mark, mut rbd_cost) = (if rbd.is_some() { crate::ticks::snap().lp_work() } else { 0 }, rbd_scan);
     for iter_idx in 0..max_iters {
         // 手間の単位 ([`crate::ticks`]): 1 反復 = 行の数 + 前の反復の BTRAN の非零 + 価格付けで触った数
         drop_watch.iter();
@@ -6670,6 +6698,42 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             if b > ext_cutoff() {
                 lc_lag_hit = true;
                 lc.add(dcl::LAG, 1);
+            }
+        }
+        // [`ROOTBD_HERE`]: 前に見てからの手間が、見る手間の `every` 倍 (既定 50) たまるごとに下界を見る (手間の時計・LU の時計は元に戻す)
+        if let Some(RootBdStd { cut, t0, id, every }) = rbd {
+            let w = crate::ticks::snap().lp_work();
+            if w.saturating_sub(rbd_mark) >= every * rbd_cost {
+                let (tk, st) = (crate::ticks::snap(), lu.synth_tick());
+                // 今の基底解の目的値は下界以上 (弱双対): 届いていなければ BTRAN を省く
+                if x_b_slope.iter().any(|&s| s != 0.0) || cur_obj().is_none_or(|z| z >= cut) {
+                    let b = lower_bound_from_basis(std, &basis, &lu);
+                    rbd_cost = (crate::ticks::snap().lp_work() - w + rbd_scan).max(1);
+                    // 届いたら、丸めの分を引いた値 (右辺の丸めの幅も) でもう一度見る
+                    let hit = b >= cut && BOUND_DUALS.with(|y| {
+                        let y = y.borrow();
+                        let rhs: f64 = std.b.iter().zip(y.iter()).map(|(b, y)| (b * y).abs()).sum();
+                        crate::simplex::mip_lp::lower_bound_safe_at(std, &y) - 4.0 * f64::EPSILON * rhs >= cut
+                    });
+                    if hit {
+                        if crate::diag_on() {
+                            eprintln!("ROOTBD hit id={id} t={:.4} iter={iter_idx} phase={phase:?} bound={b:.10e} cut={cut:.10e}", t0.elapsed().as_secs_f64());
+                        }
+                        // `log` なら届いた時刻を出すだけで止めない
+                        if env_str!("ENOMOTO_MIP_ROOTLP_BDSTOP") != Some("log") {
+                            // 時間切れと同じ止め方にする: 双対は `BOUND_DUALS` に残っていて、呼ぶ側が `ROOTLP_SAFEBD` と同じ安全側の下界を作る
+                            EXT_STOP.with(|x| x.set(ExtStop::TimeLimit));
+                            ROOTBD_STOPPED.with(|c| c.set(true));
+                            return None;
+                        }
+                        rbd = None;
+                    }
+                } else {
+                    rbd_cost = n_orig as u64 / 8 + 1;
+                }
+                crate::ticks::restore(&tk);
+                lu.restore_synth_tick(st);
+                rbd_mark = w;
             }
         }
         if ext_check(iter_idx, phase == Phase::B, ext_bound) {
@@ -10816,7 +10880,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                 continue;
             }
             polish_infeas_check!(r, needed);
-            // 試作 `ENOMOTO_MIP_PRUNECHK`: 検算のため、仕上げで出た実行不能にも証明の射線を残す
+            // `ENOMOTO_MIP_PRUNECHK`: 検算のため、仕上げで出た実行不能にも証明の射線を残す
             if super::prunechk::mode() == 2 && WANT_DUALS.with(|w| w.get()) {
                 LAST_RAY.with(|l| *l.borrow_mut() = Some(rho.to_vec()));
             }
@@ -10855,7 +10919,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
             }
             touched_cols.clear();
             polish_infeas_check!(r, needed);
-            // 試作 `ENOMOTO_MIP_PRUNECHK`: 検算のため、仕上げで出た実行不能にも証明の射線を残す
+            // `ENOMOTO_MIP_PRUNECHK`: 検算のため、仕上げで出た実行不能にも証明の射線を残す
             if super::prunechk::mode() == 2 && WANT_DUALS.with(|w| w.get()) {
                 LAST_RAY.with(|l| *l.borrow_mut() = Some(rho.to_vec()));
             }

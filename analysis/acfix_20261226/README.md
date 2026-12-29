@@ -1058,3 +1058,19 @@ FMjE の `TRSTAT` の lb は再スタート前の根の値で、再スタート�
 - b6: SUBFIX の 3 値と `rstnnz` は戻さない。b6 の伺いで待っている計測はない。
 - 手を付けていないもの: `RR2FIX=Shb` と `Shb` + `RR2UB` の P58。TREERENT の P58 1T/4T、satellites2-40 の 4T、SYMCUT が入った後の wachplan。
   ACFIX=d の正しさの条件の書き足しと今の先端での fuzz、大域より狭い LP の境界 (swath3・unitcal_7・sct2) の扱い。DUALSTACK の 7 問 × 種 1〜3 と P58。
+
+## 13. `df` を既定に (2026-12-29、利用者の承認「検査が通ったら既定化」、Ei45)
+
+- 既定化の差分: `ENOMOTO_MIP_HO4_ACFIX` の既定を `df` に (`=0`・`off` で前の形)。`DUALSTACK` の `c` は同じ道なので外して `df` に一本化 (`DUALSTACK=1` は `gia`)。
+- 検査 (先端に重ねた版): check_default 全部一致、cargo test 1T 753・4T mip:: 363 通り、pytest 119 通り、`scripts/fuzz_all.sh` 1T・4T 全項目 rc=0・panic 0・bad 0。
+- 全列挙 fuzz (`fuzz_enum.py`): 1T `dfte`+ROOTLCG=0 3000 問 (seeds 0..2999、固定 869 本・398 問) 誤り 0、1T 既定 2000 問 (20000..) 誤り 0、4T 既定 1000 問 (30000..) 誤り 0。
+- 4T `dfte`+ROOTLCG=0 1000 問 (10000..) で **seed 10035 が 60 秒で返らない止まり** (全列挙では optimal 22.0)。切り分け:
+  | 条件 | 結果 |
+  |---|---|
+  | 4T `dfte`,ROOTLCG=0 (2 回) | 止まり |
+  | 4T `=0`,ROOTLCG=0 (2 回) | 止まり |
+  | 4T `fte`,ROOTLCG=0 | 止まり |
+  | 4T 既定 | 止まり |
+  | 4T `=0` のみ | 止まり |
+  | 1T `=0`,ROOTLCG=0 | 正しく解ける (2.8 秒) |
+  前の形でも 4T で毎回止まるので ACFIX の害ではない。HEAD5 の判断で検査は通った扱いにして既定化し、止まりは別に追う。再現: `python3 fuzz_enum.py 1 10035 --threads 4 --env ENOMOTO_MIP_HO4_ACFIX=0`。
