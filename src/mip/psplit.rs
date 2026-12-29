@@ -26,8 +26,8 @@ pub(crate) fn has(c: char) -> bool {
     env_str!("ENOMOTO_MIP_PSPLIT").is_some_and(|v| v != "0" && v != "off" && v.contains(c))
 }
 
-/// `ENOMOTO_MIP_PSPLIT_AT`: 根でまとめて作るカットを足す場所。`f` = 根のカットのループの前、`e` = 後、`fe` = 前と後 (後で LP の値が上がったら
-/// ループに 1 度戻す)。空ならループの中 (はじめの形)
+/// `ENOMOTO_MIP_PSPLIT_AT`: 根でまとめて作るカットを足す場所。`f` = 根のカットのループの前、`e` = 後、`fe` = 前と後 (どちらも、後で LP の値が
+/// 上がったらループに 1 度戻す)。空ならループの中 (はじめの形)
 pub(crate) fn at(c: char) -> bool {
     env_str!("ENOMOTO_MIP_PSPLIT_AT").is_some_and(|v| v.contains(c))
 }
@@ -74,6 +74,8 @@ pub(crate) struct State {
     warm: Option<(usize, Basis)>,
     /// 根のカットのループの前の、元の行だけの LP の基底 (`ENOMOTO_MIP_PSPLIT_AT` の `e` で拡張の LP の始めに使う)
     pub root: Option<Basis>,
+    /// 根のカットのループを始めたときの、求解の始めからの手間。拡張の LP の予算はこれを基準にし、ループの手間は入れない (0 なら今の手間)
+    pub base: f64,
     call: u32,
     /// 分離の回数・解いた LP・カット・秒
     pub stat: (u32, u64, u64, f64),
@@ -215,7 +217,7 @@ pub(crate) fn detect(p: &MipProblem) -> State {
             r.iter().for_each(|e| par[e.0] = e.0 as u32);
         }
     }
-    State { ds: out, done: false, next_work: 0.0, cap_used: 0.0, kept: Vec::new(), warm: None, root: None, call: 0, stat: (0, 0, 0, 0.0) }
+    State { ds: out, done: false, next_work: 0.0, cap_used: 0.0, kept: Vec::new(), warm: None, root: None, base: 0.0, call: 0, stat: (0, 0, 0, 0.0) }
 }
 
 /// `max { c x : a x ≤ b (μ), 箱 }` の弱双対 `μ b + Σ_j max_箱 (c_j − μ a_j) x_j` を最小にする μ ≥ 0。`a` は (列, 係数)。箱が無限の列は、残りがその側で
@@ -648,7 +650,7 @@ fn whole(p: &MipProblem, ds: &[Disj], parts: usize, lo: &[f64], up: &[f64], budg
     })
 }
 
-/// まとめて作るカット。P を 2 から倍にして、値が一番高い P のものを使う (同じ値なら小さい P)。手間は、ここまでの求解の手間
+/// まとめて作るカット。P を 2 から倍にして、値が一番高い P のものを使う (同じ値なら小さい P)。手間は、根のカットのループを始めるまでの求解の手間
 /// (`ENOMOTO_T_MIP_PSPLIT_WORK` 倍、既定 1) と `cap` (根のカットの時間の上限と同じ量) の大きい方まで
 pub(crate) fn whole_cuts(p: &MipProblem, st: &mut State, lo: &[f64], up: &[f64], basis: Option<&Basis>, cap: f64, deadline: Option<std::time::Instant>, verbose: bool) -> Vec<RawCut> {
     if crate::ticks::total() < st.next_work {
@@ -661,7 +663,7 @@ pub(crate) fn whole_cuts(p: &MipProblem, st: &mut State, lo: &[f64], up: &[f64],
     let mut q = fixed.unwrap_or(2);
     while nmax > 0 {
         let w = tunable!("ENOMOTO_T_MIP_PSPLIT_WORK", 1.0, f64);
-        let left = start + (w * start).max(cap) - crate::ticks::total();
+        let left = start + (w * if st.base > 0.0 { st.base } else { start }).max(cap) - crate::ticks::total();
         if left <= 0.0 {
             break;
         }
