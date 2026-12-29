@@ -161,7 +161,12 @@ pub struct MipParams {
     /// 試作 `ENOMOTO_MIP_NESTHS` ([`nesths`]) の `n`・`c`・`p` を効かせないか。発見法のサブ MIP (`solve_submip_problem`) だけが偽にし、中の入れ子が引き継ぐ
     /// (`k` なら外側に暫定解があるときも真)。DWBOUND の値付けなど、ほかの所が作るサブ MIP は真のまま (noswot・neos-911970 で `p` が値付けの道筋を変えた)
     pub(crate) nest_off: bool,
+    /// 試作 `ENOMOTO_MIP_NESTHS` の `g`: 入れ子の解探しの帳簿 ([`NestLed`])。外側の求解 1 回につき 1 つで、スレッド・サブ MIP・入れ子で分け合う
+    pub(crate) nest_led: Option<&'static NestLed>,
 }
+
+/// 入れ子の深さごとの (回した回数, 解を出した回数, 入れ子の手間, その深さのサブ MIP の手間の合計 (入れ子を含む))。最後の段は、それより深いもの全部
+pub(crate) type NestLed = std::sync::Mutex<[(usize, usize, f64, f64); 4]>;
 
 /// 種の既定値: 環境変数 `ENOMOTO_T_MIP_SEED` (計測の台本用) の値、なければ 0
 pub fn default_seed() -> u64 {
@@ -200,6 +205,7 @@ impl MipParams {
             lost_nnz: 0,
             objub_in: false,
             nest_off: true,
+            nest_led: None,
         }
     }
 
@@ -567,7 +573,7 @@ fn light_root_heur(name: &str) -> bool {
 
 impl Default for MipParams {
     fn default() -> Self {
-        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0, sub_outer: false, wall_end: None, lost_cols: 0, lost_nnz: 0, objub_in: false, nest_off: true }
+        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0, sub_outer: false, wall_end: None, lost_cols: 0, lost_nnz: 0, objub_in: false, nest_off: true, nest_led: None }
     }
 }
 
@@ -2558,6 +2564,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     node_cut_ticks: f64,
     node_lp_ticks: f64,
     pub(super) ticks0: f64,
+    /// 試作 `ENOMOTO_MIP_NESTHS` の `g`: 手間を帳簿に足し終えた所 ([`Solver::nest_led_flush`])
+    nest_mark: f64,
     /// 試作 `ENOMOTO_MIP_HEUR1T` の `g`・`h`: サブ MIP の中の FJ の (使った手間の秒、直近の 1 回の上限、回数)
     sub_fj: (f64, f64, u64),
     /// 自分が出したサブ MIP の中の FJ の回数の通し ([`SubmipCtl::fj_calls`])
@@ -5236,6 +5244,7 @@ pub(super) fn gap4_rss_start() {
 
 impl<L: MipLp> Drop for Solver<'_, L> {
     fn drop(&mut self) {
+        self.nest_led_flush();
         if let Some(b) = self.gap4_live {
             GAP4_LIVE[b as usize].fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
         }
@@ -7333,6 +7342,9 @@ pub(crate) fn heur1t(c: char) -> bool {
 ///   (HiGHS には打ち切り値による門がない。analysis/rootrins_20261229)。
 /// - `q`: 根の被約費用のサブ MIP を、解のないサブ MIP の中でも入れ子で回す (同上)。
 /// - `i`: サブ MIP が自分で解を 1 つ見つけた後でも、中の RENS (と `q`) を回す。なければ丸めの粗い解 1 つで入れ子が止まる (neos-933966・turia)。
+/// - `u`: `p` の代わりに、「LP の値の上がり ÷ 支度からの手間」の平均が最大だった所から、そこまでと同じだけの手間を使っても最大を更新しなければ
+///   カットを止める (`p` は 1 ラウンドの落ち込みで止まり、turia・nexp で害。値を置かない)。
+/// - `g`: 入れ子の空振りが続いたら回さない ([`Solver::nest_led_ok`])。
 pub(crate) fn nesths(c: char) -> bool {
     env_str!("ENOMOTO_MIP_NESTHS").is_some_and(|v| v.contains(c))
 }
@@ -11275,6 +11287,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         node_cut_ticks: 0.0,
         node_lp_ticks: 0.0,
         ticks0: crate::ticks::total(),
+        nest_mark: crate::ticks::total(),
         sub_fj: (0.0, 0.0, 0),
         fj_calls: Default::default(),
         unresolved: false,
@@ -36720,6 +36733,40 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 試作 `ENOMOTO_MIP_NESTHS` の `n`・`c`・`p`・`q` を効かせてよい打ち切り値か (打ち切り値なし、または `f`)
     pub(super) fn nest_cut_ok(&self) -> bool {
         self.params.cutoff.is_infinite() || self.nest_on('f')
+    }
+
+    /// 試作 `ENOMOTO_MIP_NESTHS` の `g`: この求解の、前に数えた所からの手間を、その深さのサブ MIP の手間に足す
+    fn nest_led_flush(&mut self) {
+        if let (Some(l), true) = (self.params.nest_led, self.params.submip) {
+            let now = crate::ticks::total();
+            let d = (super::heuristics::SUBMIP_DEPTH.with(|d| d.get()).max(1) as usize - 1).min(3);
+            l.lock().unwrap()[d].3 += (now - self.nest_mark).max(0.0);
+            self.nest_mark = now;
+        }
+    }
+
+    /// 同じく `g`: 入れ子の解探しをもう 1 回回すか。同じ深さで、入れ子の手間の取り分が、解を出す見込みを越えない間だけ回す
+    /// ([`super::outcome_pre::share_ok`]。新しい閾値はなく、最初の 1 回は必ず回す)
+    pub(super) fn nest_led_ok(&mut self) -> bool {
+        let Some(l) = self.params.nest_led else { return true };
+        self.nest_led_flush();
+        let d = (super::heuristics::SUBMIP_DEPTH.with(|d| d.get()).max(1) as usize - 1).min(3);
+        let (n, hit, t, all) = l.lock().unwrap()[d];
+        let ok = n == 0 || super::outcome_pre::share_ok(n, hit, t, all - t);
+        if env_str!("ENOMOTO_MIP_DEBUG_NOINC").is_some() || !ok && self.params.verbose {
+            eprintln!("MIP:   NESTHS g: depth {}: {n} tries, {hit} hits, {:.3} of {:.3} tick-s -> {}", d + 1, t * 1e-9, all * 1e-9, if ok { "run" } else { "skip" });
+        }
+        ok
+    }
+
+    /// 同じく `g`: `t0` (手間) から始めた入れ子の 1 回の結果を帳簿に付ける
+    pub(super) fn nest_led_note(&mut self, t0: f64, hit: bool) {
+        if let Some(l) = self.params.nest_led {
+            let c = (crate::ticks::total() - t0).max(0.0);
+            let d = (super::heuristics::SUBMIP_DEPTH.with(|d| d.get()).max(1) as usize - 1).min(3);
+            let mut g = l.lock().unwrap();
+            (g[d].0, g[d].1, g[d].2) = (g[d].0 + 1, g[d].1 + usize::from(hit), g[d].2 + c);
+        }
     }
 
     fn dbg_submip_stop(&self, why: &str) {

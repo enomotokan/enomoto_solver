@@ -13,7 +13,7 @@
 //!   `ENOMOTO_ROWLOCAL_AGGREGATOR` で選択。
 //! - [`eliminate_implied_free_columns_xrow`]: 行横断版。列が現れる全等式行の
 //!   含意範囲の共通部分で判定する。`ENOMOTO_XROW_AGGREGATOR` で選択。
-//! - [`eliminate_implied_free_columns_v2`] / [`eliminate_implied_free_columns_v2_if_any`]:
+//! - [`eliminate_implied_free_columns_v2`]:
 //!   既定版。行横断版に、不等式行からの片側含意境界・等式行 1 本の列の許可・
 //!   HiGHS 流の正味 fill-in 判定を加えたもの ([`AggOptions`] で個別に切替可能)。
 //!
@@ -35,7 +35,7 @@
 
 use crate::presolve::colsingleton::Substitution;
 use crate::presolve::rowerr;
-use crate::sparse::{FaerCsr, SparseAccum, axpy_row_safe, csr_from_rows, csr_is_canonical, csr_rows};
+use crate::sparse::{CsrRowBuilder, FaerCsr, SparseAccum, axpy_row_safe, csr_from_rows, csr_is_canonical, csr_row_vec, csr_rows};
 use crate::params::presolve::{AGG_V2_MAX_CONSECUTIVE_FILLIN_FAILURES, MAX_CONSECUTIVE_FILLIN_FAILURES, MAX_FILLIN, SUBSTITUTION_PIVOT_RATIO, TOL};
 
 /// Aggregator の 1 回の呼び出し結果 (縮小後の問題と、事後復元用の代入列)。
@@ -678,21 +678,39 @@ impl AggOptions {
     }
 }
 
-/// [`eliminate_implied_free_columns_v2`] の前段付き版 (既定の Aggregator 入口)。
-/// まず [`v2_has_candidate`] で候補の有無だけを安価に調べ、候補が無ければ
-/// 何もコピーせず `None` (問題は不変) を返す。候補があれば v2 の結果を `Some` で返す。
-/// 前段判定は v2 の候補判定と同じ浮動小数点演算順序で行うので、
-/// `Some` の結果は v2 を直接呼んだ場合と同一で、`None` は v2 が何も消去しない場合に限る。
-pub fn eliminate_implied_free_columns_v2_if_any(n: usize, a: &FaerCsr, b: &[f64], c: &[f64], lb: &[f64], ub: &[f64], real_rows: &[Vec<(usize, f64)>], real_rhs: &[f64], opts: AggOptions) -> Option<AggregatorResult> {
-    eliminate_implied_free_columns_v2_if_any_scaled(n, a, b, c, lb, ub, real_rows, real_rhs, opts, &[])
+/// 既定の Aggregator (v2) の結果。変わらない不等式行は持たない (呼び手が元の行をそのまま使う)。
+pub struct V2Result {
+    /// 代入後の等式行列 (ピボット行は削除済み)。
+    pub a: FaerCsr,
+    /// `a` の右辺。
+    pub b: Vec<f64>,
+    /// 代入後の目的関数の係数。
+    pub c: Vec<f64>,
+    /// 消去した列の代入 (消去の順)。1 本以上ある。
+    pub substitutions: Vec<Substitution>,
+    /// 内容の変わった不等式行 `(行番号, 新しい行)`。
+    pub changed_real_rows: Vec<(usize, Vec<(usize, f64)>)>,
+    /// 代入後の不等式行の右辺 (全行)。
+    pub real_rhs: Vec<f64>,
 }
 
-/// [`eliminate_implied_free_columns_v2_if_any`] の列スケール付き版 ([`eliminate_implied_free_columns_v2_scaled`] 参照)。
-pub fn eliminate_implied_free_columns_v2_if_any_scaled(n: usize, a: &FaerCsr, b: &[f64], c: &[f64], lb: &[f64], ub: &[f64], real_rows: &[Vec<(usize, f64)>], real_rhs: &[f64], opts: AggOptions, col_scale: &[f64]) -> Option<AggregatorResult> {
-    if !v2_has_candidate(n, a, b, lb, ub, real_rows, real_rhs, opts) {
-        return None;
+impl V2Result {
+    /// 不等式行 `real_rows` に結果を当てる (変わった行を置き換え、列の順でない行は並べ直す)。
+    pub fn apply_real_rows(&mut self, real_rows: &mut [Vec<(usize, f64)>]) {
+        for (i, row) in self.changed_real_rows.drain(..) {
+            real_rows[i] = row;
+        }
+        for row in real_rows.iter_mut() {
+            sort_by_col(row);
+        }
     }
-    Some(eliminate_implied_free_columns_v2_scaled(n, a, b, c, lb, ub, real_rows, real_rhs, opts, col_scale))
+}
+
+/// 行を列番号の昇順に並べる (既に昇順なら何もしない)。
+fn sort_by_col(row: &mut [(usize, f64)]) {
+    if !row.windows(2).all(|w| w[0].0 < w[1].0) {
+        row.sort_unstable_by_key(|&(k, _)| k);
+    }
 }
 
 /// 試作 `ENOMOTO_MIP_TREE2_INTAGG` (既定では使わない、analysis/tree_close2_20261104.md): 整数最適化の前処理で、v2 の Aggregator が
@@ -740,11 +758,19 @@ fn int_pivot_row(row: &[(usize, f64)], j: usize, coeff: f64, rhs: f64, int_mask:
     super::introw::divides(rhs, coeff, is_intv) && row.iter().all(|&(k, v)| k == j || v == 0.0 || (int_mask.get(k).copied().unwrap_or(false) && super::introw::divides(v, coeff, is_intv)))
 }
 
-/// [`eliminate_implied_free_columns_v2`] の候補リストが空でないかを判定する。
-/// v2 の候補生成を正確に再現する: 同じ適格性判定、列番号順にソートした行での
-/// 活動量計算 (v2 は最初に未ソート行をソートするため)、列ごとの `max`/`min` の
-/// 畳み込み順 (等式行を昇順 → 不等式行を昇順)。行列のコピーは作らない。
-pub fn v2_has_candidate(n: usize, a: &FaerCsr, b: &[f64], lb: &[f64], ub: &[f64], real_rows: &[Vec<(usize, f64)>], real_rhs: &[f64], opts: AggOptions) -> bool {
+/// v2 の候補列: 適格 (等式行 `min_a_count` 本以上・全出現 2 本以上・自由でない) で、全行の含意範囲の交わりが箱に収まる列。
+struct Candidates {
+    /// 候補の列 (列番号の昇順)。
+    cols: Vec<usize>,
+    /// 列ごとの等式行の本数。
+    a_count: Vec<usize>,
+    /// 列ごとの実不等式行の本数。
+    g_count: Vec<usize>,
+}
+
+/// v2 の候補列を、全行を 1 度ずつ読むだけで求める (行列のコピーも列別のリストも作らない)。
+/// 活動量は行を列番号の昇順に並べて足し、含意範囲は等式行・不等式行の順に畳み込む。
+fn v2_candidates(n: usize, a: &FaerCsr, b: &[f64], lb: &[f64], ub: &[f64], real_rows: &[Vec<(usize, f64)>], real_rhs: &[f64], opts: AggOptions) -> Candidates {
     let ar = a.as_ref();
     // 等式行の本数。
     let p = ar.nrows();
@@ -775,7 +801,7 @@ pub fn v2_has_candidate(n: usize, a: &FaerCsr, b: &[f64], lb: &[f64], ub: &[f64]
     // 列ごとの適格性 (v2 の候補条件のうち範囲判定以外の部分)。
     let eligible: Vec<bool> = (0..n).map(|j| !(col_a_count[j] < min_a || col_a_count[j] + col_g_count[j] < 2 || is_free(j))).collect();
     if !eligible.iter().any(|&e| e) {
-        return false;
+        return Candidates { cols: Vec::new(), a_count: col_a_count, g_count: col_g_count };
     }
     // 列ごとの含意範囲 (全行の交差)。
     let mut lo = vec![f64::NEG_INFINITY; n];
@@ -783,7 +809,7 @@ pub fn v2_has_candidate(n: usize, a: &FaerCsr, b: &[f64], lb: &[f64], ub: &[f64]
     // ソート済みコピー用の再利用バッファ。
     let mut row_buf: Vec<(usize, f64)> = Vec::new();
     /// `row` が既に列番号昇順ならそのまま、そうでなければ `buf` にソート済みコピーを作って返す
-    /// (v2 は活動量計算の前に行をソートするので、同じ加算順序にするため)。
+    /// (本体は行をソートしてから活動量を計算するので、同じ加算順序にするため)。
     fn sorted_by_col<'r>(row: &'r [(usize, f64)], buf: &'r mut Vec<(usize, f64)>) -> &'r [(usize, f64)] {
         if row.windows(2).all(|w| w[0].0 < w[1].0) {
             row
@@ -840,7 +866,8 @@ pub fn v2_has_candidate(n: usize, a: &FaerCsr, b: &[f64], lb: &[f64], ub: &[f64]
             }
         }
     }
-    (0..n).any(|j| eligible[j] && range_within_box(j, lo[j], hi[j], lb, ub))
+    let cols = (0..n).filter(|&j| eligible[j] && range_within_box(j, lo[j], hi[j], lb, ub)).collect();
+    Candidates { cols, a_count: col_a_count, g_count: col_g_count }
 }
 
 /// 既定版 Aggregator (v2)。行横断版の「消去直前に生きている行・現在の内容から
@@ -850,105 +877,82 @@ pub fn v2_has_candidate(n: usize, a: &FaerCsr, b: &[f64], lb: &[f64], ub: &[f64]
 /// `x_j` の境界を含意した行は代入後も強制され続け、その行が使う他の列の箱も残る
 /// (先に消去された列はもう生きている行に現れないので、根拠の依存関係は循環しない)。
 ///
-/// 引数は [`eliminate_implied_free_columns`] と同じ + `opts`。常に結果を返す。
-pub fn eliminate_implied_free_columns_v2(n: usize, a: &FaerCsr, b: &[f64], c: &[f64], lb: &[f64], ub: &[f64], real_rows: &[Vec<(usize, f64)>], real_rhs: &[f64], opts: AggOptions) -> AggregatorResult {
-    eliminate_implied_free_columns_v2_scaled(n, a, b, c, lb, ub, real_rows, real_rhs, opts, &[])
-}
-
-/// [`eliminate_implied_free_columns_v2`] の本体。`col_scale` (空でなければ長さ `n`) は前処理の均衡化の列スケール `d`
+/// 引数は [`eliminate_implied_free_columns`] と同じ + `opts`・`col_scale`。何も消去しなければ `None` (問題は不変)。
+///
+/// 書き換わるのは候補の列を含む行だけ (代入先は消す候補を含む行で、代入しても候補を含まない行は変わらない) なので、
+/// 写しを作るのも、列から行を引く索引を作るのも、候補の列とそれを含む行だけ。
+///
+/// `col_scale` (空でなければ長さ `n`) は前処理の均衡化の列スケール `d`
 /// (`x = d ∘ x'`、行列の要素は `a_ij e_i d_j`)。作業 #10 (D): ピボット比の判定 (`SUBSTITUTION_PIVOT_RATIO`) を
 /// 均衡化前の係数 `a_ij ∝ a'_ij / d_j` (行スケール `e_i` は同じ行の中で共通なので消える) で行う。HiGHS の
 /// `presolve_pivot_threshold` と同じく元の係数での比で、均衡化の列スケールのばらつきだけで良いピボットを
 /// 捨てないため (pds 系は元の係数がすべて 1 だが、均衡化後は同じ行の中で 1e-3 倍以上違い、implied-free 列の
 /// 約 2 割を消去できずにいた)。空なら均衡化後の係数で判定する (旧版)。
-pub fn eliminate_implied_free_columns_v2_scaled(n: usize, a: &FaerCsr, b: &[f64], c: &[f64], lb: &[f64], ub: &[f64], real_rows: &[Vec<(usize, f64)>], real_rhs: &[f64], opts: AggOptions, col_scale: &[f64]) -> AggregatorResult {
+pub fn eliminate_implied_free_columns_v2(n: usize, a: &FaerCsr, b: &[f64], c: &[f64], lb: &[f64], ub: &[f64], real_rows: &[Vec<(usize, f64)>], real_rhs: &[f64], opts: AggOptions, col_scale: &[f64]) -> Option<V2Result> {
     // 係数 `v` (列 `k`) のピボット比判定用の大きさ。
     let piv_mag = |k: usize, v: f64| if col_scale.is_empty() { v.abs() } else { v.abs() / col_scale[k] };
-    let mut a_rows: Vec<Vec<(usize, f64)>> = csr_rows(a);
+    let Candidates { cols: mut candidates, a_count: col_a_count, g_count: col_g_count } = v2_candidates(n, a, b, lb, ub, real_rows, real_rhs, opts);
+    if candidates.is_empty() {
+        return None;
+    }
+    // 自由列は freevar の担当なので候補から外す。整数最適化の前処理中は整数列も外す (消さない)。
+    let int_mask = crate::presolve::int_mask();
+    // 候補の列の番号 (候補でなければ `NONE`)。索引はこの番号で引く。
+    const NONE: u32 = u32::MAX;
+    let mut slot = vec![NONE; n];
+    for (q, &j) in candidates.iter().enumerate() {
+        slot[j] = q as u32;
+    }
+    // 候補を含む行だけを、列の順に並べて写す (含まない行は空のまま)。係数参照を二分探索にするため (密な行で二乗時間になるのを防ぐ)。
+    let ar = a.as_ref();
+    let mut touched_a = vec![false; ar.nrows()];
+    let mut a_rows: Vec<Vec<(usize, f64)>> = vec![Vec::new(); ar.nrows()];
+    for (i, row) in a_rows.iter_mut().enumerate() {
+        let (cols, vals) = (ar.col_indices_of_row_raw(i), ar.values_of_row(i));
+        if cols.iter().any(|&j| slot[j] != NONE) {
+            touched_a[i] = true;
+            row.extend(cols.iter().copied().zip(vals.iter().copied()));
+            sort_by_col(row);
+        }
+    }
+    let real_rows_in = real_rows;
+    let mut real_rows: Vec<Vec<(usize, f64)>> = vec![Vec::new(); real_rows_in.len()];
+    for (row, src) in real_rows.iter_mut().zip(real_rows_in) {
+        if src.iter().any(|&(j, _)| slot[j] != NONE) {
+            row.extend_from_slice(src);
+            sort_by_col(row);
+        }
+    }
     // 全ての行 fold で共有する疎アキュムレータ。
     let mut accum = SparseAccum::new(n);
     let mut b: Vec<f64> = b.to_vec();
     let mut c: Vec<f64> = c.to_vec();
-    let mut real_rows: Vec<Vec<(usize, f64)>> = real_rows.to_vec();
     let mut real_rhs: Vec<f64> = real_rhs.to_vec();
-    // 自由列は freevar の担当なので候補から外す。整数最適化の前処理中は整数列も外す (消さない)。
-    let int_mask = crate::presolve::int_mask();
-    let intagg = tree2_intagg();
-    let is_free = |j: usize| (lb[j] == f64::NEG_INFINITY && ub[j] == f64::INFINITY) || (!intagg && int_mask.as_ref().is_some_and(|m| m[j]));
-    // 係数参照を二分探索にするため、全行を列番号順にソートしておく (密な行で二乗時間になるのを防ぐ)。
-    for row in a_rows.iter_mut().chain(real_rows.iter_mut()) {
-        if !row.windows(2).all(|w| w[0].0 < w[1].0) {
-            row.sort_unstable_by_key(|&(k, _)| k);
-        }
-    }
     // ソート済み行 `row` における列 `j` の係数 (無ければ 0)。
     let coef_of = |row: &[(usize, f64)], j: usize| match row.binary_search_by_key(&j, |&(k, _)| k) {
         Ok(p) => row[p].1,
         Err(_) => 0.0,
     };
 
-    // 先に列ごとの出現本数を数え、下の列別リストを最終サイズで一度に確保する。
-    let mut col_a_count = vec![0usize; n];
-    let mut col_g_count = vec![0usize; n];
-    for row in &a_rows {
-        for &(j, v) in row {
-            if v != 0.0 {
-                col_a_count[j] += 1;
-            }
-        }
-    }
-    for row in &real_rows {
-        for &(j, v) in row {
-            if v != 0.0 {
-                col_g_count[j] += 1;
-            }
-        }
-    }
-    // 列 -> その列を含む行番号の索引 (等式行用 / 実不等式行用)。fold で追記されるので上位集合。
-    let mut a_col_idx: Vec<Vec<usize>> = col_a_count.iter().map(|&k| Vec::with_capacity(k)).collect();
-    let mut g_col_idx: Vec<Vec<usize>> = col_g_count.iter().map(|&k| Vec::with_capacity(k)).collect();
-    // 初期状態の列別 `(行, 係数)` リスト (候補生成専用。その時点では全行が未加工)。
-    // 列圧縮形式で、列 `j` の分は `a_col0[a_col0_ptr[j]..a_col0_ptr[j + 1]]`。
-    // `col_ptr` は列ごとの本数から累積和ポインタ (長さ n+1) を作る。
-    let col_ptr = |count: &[usize]| {
-        let mut ptr = Vec::with_capacity(n + 1);
-        let mut acc = 0usize;
-        ptr.push(0);
-        for &k in count {
-            acc += k;
-            ptr.push(acc);
-        }
-        ptr
-    };
-    let a_col0_ptr = col_ptr(&col_a_count);
-    let g_col0_ptr = col_ptr(&col_g_count);
-    let mut a_col0: Vec<(usize, f64)> = vec![(0, 0.0); a_col0_ptr[n]];
-    let mut g_col0: Vec<(usize, f64)> = vec![(0, 0.0); g_col0_ptr[n]];
-    // `a_col_idx[j]` / `g_col_idx[j]` が順序の乱れや重複を含み得る (= 使用前に
+    // 候補の列 -> その列を含む行番号の索引 (等式行用 / 実不等式行用)。fold で追記されるので上位集合。
+    let mut a_col_idx: Vec<Vec<usize>> = candidates.iter().map(|&j| Vec::with_capacity(col_a_count[j])).collect();
+    let mut g_col_idx: Vec<Vec<usize>> = candidates.iter().map(|&j| Vec::with_capacity(col_g_count[j])).collect();
+    // `a_col_idx[q]` / `g_col_idx[q]` が順序の乱れや重複を含み得る (= 使用前に
     // ソート・重複除去が必要) ことを示すフラグ。行順に構築した直後は昇順で、
     // 重複は同一列を重複して持つ行でのみ生じる。fold で追記すると dirty になる。
     // クリーンな列ではソート・重複除去は無操作なので省略しても結果は同じ。
-    let mut a_dirty = vec![false; n];
-    let mut g_dirty = vec![false; n];
-    for (i, row) in a_rows.iter().enumerate() {
-        for &(j, v) in row {
-            if v != 0.0 {
-                if a_col_idx[j].last() == Some(&i) {
-                    a_dirty[j] = true;
+    let mut a_dirty = vec![false; candidates.len()];
+    let mut g_dirty = vec![false; candidates.len()];
+    for (rows, col_idx, dirty) in [(&a_rows, &mut a_col_idx, &mut a_dirty), (&real_rows, &mut g_col_idx, &mut g_dirty)] {
+        for (i, row) in rows.iter().enumerate() {
+            for &(j, v) in row {
+                if v != 0.0 && slot[j] != NONE {
+                    let q = slot[j] as usize;
+                    if col_idx[q].last() == Some(&i) {
+                        dirty[q] = true;
+                    }
+                    col_idx[q].push(i);
                 }
-                a_col0[a_col0_ptr[j] + a_col_idx[j].len()] = (i, v);
-                a_col_idx[j].push(i);
-            }
-        }
-    }
-    for (i, row) in real_rows.iter().enumerate() {
-        for &(j, v) in row {
-            if v != 0.0 {
-                if g_col_idx[j].last() == Some(&i) {
-                    g_dirty[j] = true;
-                }
-                g_col0[g_col0_ptr[j] + g_col_idx[j].len()] = (i, v);
-                g_col_idx[j].push(i);
             }
         }
     }
@@ -962,6 +966,8 @@ pub fn eliminate_implied_free_columns_v2_scaled(n: usize, a: &FaerCsr, b: &[f64]
     let mut act_g: Vec<Option<RowActivity>> = vec![None; real_rows.len()];
     // ピボットとして消費済みの等式行。
     let mut row_deleted = vec![false; a_rows.len()];
+    // 代入で書き換えた不等式行。
+    let mut changed_g = vec![false; real_rows.len()];
 
     // 列 `j` の含意範囲: 等式行 `la` の含意範囲と、`use_ineq` なら不等式行 `lg` の
     // 片側境界をすべて交差させる (`la`/`lg` は `(行番号, j の係数)` の列)。
@@ -992,36 +998,27 @@ pub fn eliminate_implied_free_columns_v2_scaled(n: usize, a: &FaerCsr, b: &[f64]
         (lo, hi)
     };
 
-    // 等式行本数の下限 (最低 1)。
-    let min_a = opts.min_a_count.max(1);
-    // 候補列: 適格 (等式行 min_a 本以上・全出現 2 本以上・非自由) で、初期状態の含意範囲が箱に収まる列。
-    let mut candidates: Vec<usize> = Vec::new();
     // 診断 `ENOMOTO_DEBUG_AGG_REASONS` (振る舞いは変えない): 整数列 (と連続列) の候補が落ちる理由の数
     let dbg_reasons = env_str!("ENOMOTO_DEBUG_AGG_REASONS").is_some();
     // [0: 等式に出ない, 1: 自由か対象外, 2: 初期の含意範囲が箱に収まらない, 3: 再確認で外れる, 4: ピボット行なし, 5: 埋まり超過, 6: 代入]
     let mut rs_int = [0usize; 7];
     let mut rs_cont = [0usize; 7];
     let is_intc = |j: usize| int_mask.as_ref().is_some_and(|m| m[j]);
-    for j in 0..n {
-        if col_a_count[j] < min_a || col_a_count[j] + col_g_count[j] < 2 || is_free(j) {
-            if dbg_reasons && lb[j] < ub[j] && col_a_count[j] + col_g_count[j] > 0 {
-                let r = if col_a_count[j] < min_a { 0 } else { 1 };
-                if is_intc(j) { rs_int[r] += 1 } else { rs_cont[r] += 1 }
+    if dbg_reasons {
+        for j in (0..n).filter(|&j| slot[j] == NONE && col_a_count[j] + col_g_count[j] > 0) {
+            let free = (lb[j] == f64::NEG_INFINITY && ub[j] == f64::INFINITY) || (!tree2_intagg() && is_intc(j));
+            let unfit = col_a_count[j] < opts.min_a_count.max(1) || col_a_count[j] + col_g_count[j] < 2 || free;
+            if unfit && lb[j] >= ub[j] {
+                continue;
             }
-            continue;
-        }
-        let (la, lg) = (&a_col0[a_col0_ptr[j]..a_col0_ptr[j + 1]], &g_col0[g_col0_ptr[j]..g_col0_ptr[j + 1]]);
-        let (lo, hi) = col_implied_range(j, la, lg, &a_rows, &b, &real_rows, &real_rhs, &mut act_a, &mut act_g);
-        if range_within_box(j, lo, hi, lb, ub) {
-            candidates.push(j);
-        } else if dbg_reasons {
-            if is_intc(j) { rs_int[2] += 1 } else { rs_cont[2] += 1 }
+            let r = if col_a_count[j] < opts.min_a_count.max(1) { 0 } else if unfit { 1 } else { 2 };
+            if is_intc(j) { rs_int[r] += 1 } else { rs_cont[r] += 1 }
         }
     }
     // 安い順: 長さ 2 の対を先頭に、次に `最短等式行長 * 列長` 昇順。
     candidates.sort_by_key(|&j| {
         let collen = col_a_count[j] + col_g_count[j];
-        let min_rowlen = a_col_idx[j].iter().map(|&i| a_rows[i].len()).min().unwrap_or(0);
+        let min_rowlen = a_col_idx[slot[j] as usize].iter().map(|&i| a_rows[i].len()).min().unwrap_or(0);
         (min_rowlen.min(collen) != 2, min_rowlen * collen, min_rowlen.min(collen), j)
     });
 
@@ -1031,24 +1028,25 @@ pub fn eliminate_implied_free_columns_v2_scaled(n: usize, a: &FaerCsr, b: &[f64]
     // 打ち切る連続回数 (`AGG_V2_MAX_CONSECUTIVE_FILLIN_FAILURES`。旧版の `MAX_CONSECUTIVE_FILLIN_FAILURES` = 3 より大きい)。
     let max_failures = tunable!("ENOMOTO_T_AGG_V2_MAX_FAILURES", AGG_V2_MAX_CONSECUTIVE_FILLIN_FAILURES, usize);
     for j in candidates {
+        let q = slot[j] as usize;
         // `j` を含む生きている行を、現在の内容で確認し直して集める。
-        if a_dirty[j] {
-            a_col_idx[j].sort_unstable();
-            a_col_idx[j].dedup();
-            a_dirty[j] = false;
+        if a_dirty[q] {
+            a_col_idx[q].sort_unstable();
+            a_col_idx[q].dedup();
+            a_dirty[q] = false;
         }
         // `la`: `j` を含む生きている等式行の `(行, j の係数)`。
-        let la: Vec<(usize, f64)> = crate::sparse::collect_with_capacity(a_col_idx[j].len(), a_col_idx[j].iter().filter(|&&i| !row_deleted[i]).map(|&i| (i, coef_of(&a_rows[i], j))).filter(|&(_, v)| v != 0.0));
+        let la: Vec<(usize, f64)> = crate::sparse::collect_with_capacity(a_col_idx[q].len(), a_col_idx[q].iter().filter(|&&i| !row_deleted[i]).map(|&i| (i, coef_of(&a_rows[i], j))).filter(|&(_, v)| v != 0.0));
         if la.is_empty() {
             continue;
         }
-        if g_dirty[j] {
-            g_col_idx[j].sort_unstable();
-            g_col_idx[j].dedup();
-            g_dirty[j] = false;
+        if g_dirty[q] {
+            g_col_idx[q].sort_unstable();
+            g_col_idx[q].dedup();
+            g_dirty[q] = false;
         }
         // `lg`: `j` を含む実不等式行の `(行, j の係数)`。
-        let lg: Vec<(usize, f64)> = crate::sparse::collect_with_capacity(g_col_idx[j].len(), g_col_idx[j].iter().map(|&i| (i, coef_of(&real_rows[i], j))).filter(|&(_, v)| v != 0.0));
+        let lg: Vec<(usize, f64)> = crate::sparse::collect_with_capacity(g_col_idx[q].len(), g_col_idx[q].iter().map(|&i| (i, coef_of(&real_rows[i], j))).filter(|&(_, v)| v != 0.0));
         let (lo, hi) = col_implied_range(j, &la, &lg, &a_rows, &b, &real_rows, &real_rhs, &mut act_a, &mut act_g);
         if !range_within_box(j, lo, hi, lb, ub) {
             if dbg_reasons {
@@ -1152,9 +1150,9 @@ pub fn eliminate_implied_free_columns_v2_scaled(n: usize, a: &FaerCsr, b: &[f64]
             // 内容が変わったのでキャッシュを無効化し、新たに現れ得る列の索引へ追記。
             act_a[i2] = None;
             row_max_a[i2] = None;
-            for &(k, _) in &terms {
-                a_col_idx[k].push(i2);
-                a_dirty[k] = true;
+            for &(k, _) in terms.iter().filter(|&&(k, _)| slot[k] != NONE) {
+                a_col_idx[slot[k] as usize].push(i2);
+                a_dirty[slot[k] as usize] = true;
             }
         }
         for &i2 in &other_g {
@@ -1167,9 +1165,10 @@ pub fn eliminate_implied_free_columns_v2_scaled(n: usize, a: &FaerCsr, b: &[f64]
                 real_rhs[i2] += e;
             }
             act_g[i2] = None;
-            for &(k, _) in &terms {
-                g_col_idx[k].push(i2);
-                g_dirty[k] = true;
+            changed_g[i2] = true;
+            for &(k, _) in terms.iter().filter(|&&(k, _)| slot[k] != NONE) {
+                g_col_idx[slot[k] as usize].push(i2);
+                g_dirty[slot[k] as usize] = true;
             }
         }
         // 目的関数へ代入。
@@ -1185,19 +1184,47 @@ pub fn eliminate_implied_free_columns_v2_scaled(n: usize, a: &FaerCsr, b: &[f64]
         row_deleted[row_idx] = true;
     }
 
-    // 削除済み行を取り除いた最終的な `A`, `b`。
-    let mut final_a_rows = Vec::with_capacity(a_rows.len());
-    let mut final_b = Vec::with_capacity(b.len());
-    for (i, row) in a_rows.into_iter().enumerate() {
-        if !row_deleted[i] {
-            final_a_rows.push(row);
-            final_b.push(b[i]);
-        }
-    }
     if dbg_reasons {
         eprintln!("AGG_REASONS int {:?} cont {:?} (等式なし, 自由/対象外, 初期の箱外, 再確認の箱外, ピボット行なし, 埋まり超過, 代入)", rs_int, rs_cont);
     }
-    AggregatorResult { a: csr_from_rows(&final_a_rows, n), b: final_b, c, substitutions, real_rows, real_rhs }
+    if substitutions.is_empty() {
+        return None;
+    }
+    // 削除済み行を取り除いた最終的な `A`, `b`。候補を含まない行は元の行列から写す。
+    let mut buf: Vec<(usize, f64)> = Vec::new();
+    let mut builder = CsrRowBuilder::with_capacity(n, a_rows.len(), a.compute_nnz());
+    let mut direct = true;
+    let mut final_b = Vec::with_capacity(b.len());
+    for (i, row) in a_rows.iter().enumerate() {
+        if row_deleted[i] {
+            continue;
+        }
+        final_b.push(b[i]);
+        direct = direct
+            && if touched_a[i] {
+                builder.push_row(row)
+            } else {
+                buf.clear();
+                buf.extend(ar.col_indices_of_row_raw(i).iter().copied().zip(ar.values_of_row(i).iter().copied()));
+                builder.push_row(&buf)
+            };
+    }
+    let new_a = if direct {
+        builder.finish()
+    } else {
+        // 列の重複した行がある (faer の三つ組の経路で足し合わせる)
+        let rows: Vec<Vec<(usize, f64)>> = (0..a_rows.len())
+            .filter(|&i| !row_deleted[i])
+            .map(|i| {
+                let mut row = if touched_a[i] { a_rows[i].clone() } else { csr_row_vec(a, i) };
+                sort_by_col(&mut row);
+                row
+            })
+            .collect();
+        csr_from_rows(&rows, n)
+    };
+    let changed_real_rows = real_rows.into_iter().enumerate().filter(|&(i, _)| changed_g[i]).collect();
+    Some(V2Result { a: new_a, b: final_b, c, substitutions, changed_real_rows, real_rhs })
 }
 
 #[cfg(test)]
@@ -1428,8 +1455,8 @@ mod tests {
         let c = vec![0.0; 5];
         let lb = vec![0.0, 0.0, f64::NEG_INFINITY, -1000.0, 0.0];
         let ub = vec![10.0, 10.0, f64::INFINITY, 1000.0, 1.0];
-        let r = eliminate_implied_free_columns_v2(5, &a, &b, &c, &lb, &ub, &[], &[], all_on());
-        assert!(r.substitutions.iter().all(|s| s.var != 1), "x1 must not be eliminated via a since-deleted justifying row");
+        let r = eliminate_implied_free_columns_v2(5, &a, &b, &c, &lb, &ub, &[], &[], all_on(), &[]);
+        assert!(r.iter().flat_map(|r| &r.substitutions).all(|s| s.var != 1), "x1 must not be eliminated via a since-deleted justifying row");
     }
 
     /// v2 が不等式行の片側境界を使って列を消去できること、`use_ineq` OFF ではできないことを確認する。
@@ -1445,18 +1472,20 @@ mod tests {
         let ub = vec![5.0, f64::INFINITY, 1.0];
         let g = vec![vec![(0, 1.0), (2, 1.0)]];
         let h = vec![5.0];
-        let r = eliminate_implied_free_columns_v2(3, &a, &b, &c, &lb, &ub, &g, &h, all_on());
+        let mut r = eliminate_implied_free_columns_v2(3, &a, &b, &c, &lb, &ub, &g, &h, all_on(), &[]).expect("x0 を消す");
         assert_eq!(r.substitutions.len(), 1);
         assert_eq!(r.substitutions[0].var, 0);
         assert_eq!(r.a.nrows(), 0);
-        assert_eq!(r.real_rows, vec![vec![(1, 1.0), (2, 1.0)]]);
+        let mut g_new = g.clone();
+        r.apply_real_rows(&mut g_new);
+        assert_eq!(g_new, vec![vec![(1, 1.0), (2, 1.0)]]);
         assert_eq!(r.real_rhs, vec![5.0]);
         assert_eq!(r.c, vec![0.0, 1.0, 0.0]);
 
         // 不等式行を根拠に使わなければ上側が示せない。
         let off = AggOptions { use_ineq: false, ..all_on() };
-        let r = eliminate_implied_free_columns_v2(3, &a, &b, &c, &lb, &ub, &g, &h, off);
-        assert!(r.substitutions.is_empty());
+        let r = eliminate_implied_free_columns_v2(3, &a, &b, &c, &lb, &ub, &g, &h, off, &[]);
+        assert!(r.is_none());
     }
 
     /// `min_a_count = 2` で等式行 1 本の列を候補にしない旧条件になることを確認する。
@@ -1466,14 +1495,14 @@ mod tests {
         let lb = vec![0.0, 0.0, 0.0];
         let ub = vec![5.0, f64::INFINITY, 1.0];
         let opts = AggOptions { min_a_count: 2, ..all_on() };
-        let r = eliminate_implied_free_columns_v2(3, &a, &[0.0], &[0.0; 3], &lb, &ub, &[vec![(0, 1.0), (2, 1.0)]], &[5.0], opts);
-        assert!(r.substitutions.is_empty());
+        let r = eliminate_implied_free_columns_v2(3, &a, &[0.0], &[0.0; 3], &lb, &ub, &[vec![(0, 1.0), (2, 1.0)]], &[5.0], opts, &[]);
+        assert!(r.is_none());
     }
 
-    /// ランダム問題で、`v2_has_candidate == false` なら v2 は何も消去しないこと、
-    /// `_if_any` 版が `Some` のときは v2 本体と同じ結果を返すことを確認する。
+    /// ランダム問題で v2 の結果を元の問題と比べる: 残った列に適当な値を入れ、消した列を代入式で復元すると、
+    /// どの不等式行も `左辺 - 右辺` が元と同じで、等式行は (ピボット行の分だけ減って) 残差の集まりが同じになる。
     #[test]
-    fn v2_has_candidate_is_consistent_with_v2() {
+    fn v2_keeps_row_residuals() {
         // xorshift64 乱数の状態。
         let mut state: u64 = 0x2545_f491_4f6c_dd1d;
         let mut rnd = move || {
@@ -1482,9 +1511,8 @@ mod tests {
             state ^= state << 17;
             state
         };
-        let mut seen_none = 0;
-        let mut seen_some = 0;
-        for trial in 0..400 {
+        let (mut seen_none, mut seen_some) = (0, 0);
+        for trial in 0..2000 {
             let n = 3 + (trial % 5);
             let mut rows: Vec<Vec<(usize, f64)>> = Vec::new();
             for _ in 0..(1 + rnd() % 4) {
@@ -1513,19 +1541,30 @@ mod tests {
             let ub: Vec<f64> = lb.iter().map(|&l| if rnd() % 4 == 0 { f64::INFINITY } else { l.max(0.0) + (rnd() % 10) as f64 + 1.0 }).collect();
             let c: Vec<f64> = (0..n).map(|_| (rnd() % 3) as f64).collect();
             let a = csr(&rows, n);
-            let full = eliminate_implied_free_columns_v2(n, &a, &b, &c, &lb, &ub, &g, &h, all_on());
-            match eliminate_implied_free_columns_v2_if_any(n, &a, &b, &c, &lb, &ub, &g, &h, all_on()) {
-                None => {
-                    seen_none += 1;
-                    assert!(full.substitutions.is_empty(), "trial {trial}");
-                }
-                Some(r) => {
-                    seen_some += 1;
-                    assert_eq!(r.substitutions.len(), full.substitutions.len(), "trial {trial}");
-                    assert_eq!(r.real_rows, full.real_rows, "trial {trial}");
-                    assert_eq!(r.c, full.c, "trial {trial}");
-                }
+            let Some(mut r) = eliminate_implied_free_columns_v2(n, &a, &b, &c, &lb, &ub, &g, &h, all_on(), &[]) else {
+                seen_none += 1;
+                continue;
+            };
+            seen_some += 1;
+            let mut g_new = g.clone();
+            r.apply_real_rows(&mut g_new);
+            let mut x: Vec<f64> = (0..n).map(|_| (rnd() % 9) as f64 - 4.0).collect();
+            for s in r.substitutions.iter().rev() {
+                x[s.var] = (s.rhs - s.terms.iter().map(|&(k, v)| v * x[k]).sum::<f64>()) / s.coeff;
             }
+            let gone = |j: usize| r.substitutions.iter().any(|s| s.var == j);
+            let res = |row: &[(usize, f64)], rhs: f64| row.iter().map(|&(j, v)| v * x[j]).sum::<f64>() - rhs;
+            for i in 0..g.len() {
+                assert!(g_new[i].iter().all(|&(j, _)| !gone(j)) && g_new[i].windows(2).all(|w| w[0].0 < w[1].0), "trial {trial}");
+                let (p, q) = (res(&g[i], h[i]), res(&g_new[i], r.real_rhs[i]));
+                assert!((p - q).abs() <= 1e-6 * (1.0 + p.abs()), "trial {trial}: {p} {q}");
+            }
+            let a_new = csr_rows(&r.a);
+            assert_eq!(a_new.len() + r.substitutions.len(), rows.len(), "trial {trial}");
+            assert!(a_new.iter().flatten().all(|&(j, _)| !gone(j)), "trial {trial}");
+            let sum = |m: &[Vec<(usize, f64)>], b: &[f64]| m.iter().zip(b).map(|(w, &v)| res(w, v)).sum::<f64>();
+            let (p, q) = (sum(&rows, &b), sum(&a_new, &r.b));
+            assert!((p - q).abs() <= 1e-6 * (1.0 + p.abs()), "trial {trial}: {p} {q}");
         }
         assert!(seen_none > 0 && seen_some > 0, "none={seen_none} some={seen_some}");
     }

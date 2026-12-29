@@ -1,0 +1,25 @@
+# pg5_34、1T・上限 240 秒・並列 4、v16、def = 既定・ps = 試作 (前と後)。後ろの行は節の診断と、最後のログのカットの周
+pg5_34 1 def {"status": "time_limit", "objective": -14338.061532707885, "bound": -14357.611636728765, "nodes": 25313, "time": 240.02203065100184, "first": 0.067650767}
+pg5_34 1 ps {"status": "time_limit", "objective": -14339.353447434369, "bound": -14358.604542433068, "nodes": 21533, "time": 240.01691557499726, "first": 0.046564746}
+pg5_34 2 def {"status": "optimal", "objective": -14338.061530692361, "bound": -14339.495337254915, "nodes": 28516, "time": 227.67543647300045, "first": 0.066841532}
+pg5_34 2 ps {"status": "time_limit", "objective": -14331.761011381506, "bound": -14358.341846563542, "nodes": 20639, "time": 240.01473306100524, "first": 0.046401864}
+pg5_34 3 def {"status": "optimal", "objective": -14338.061530692361, "bound": -14339.495337481005, "nodes": 25841, "time": 153.1824127889995, "first": 0.069364903}
+pg5_34 3 ps {"status": "time_limit", "objective": -14336.659646918215, "bound": -14357.428631235523, "nodes": 19361, "time": 240.010288984995, "first": 0.044486465}
+pg5_34 4 def {"status": "optimal", "objective": -14339.353446926209, "bound": -14340.787383791803, "nodes": 20050, "time": 154.7508842840034, "first": 0.058162518}
+pg5_34 4 ps {"status": "time_limit", "objective": -14338.061531162826, "bound": -14357.20509552746, "nodes": 18536, "time": 240.01829504800116, "first": 0.052746655}
+pg5_34 5 def {"status": "optimal", "objective": -14339.353446926209, "bound": -14340.787382416142, "nodes": 29736, "time": 212.0463602480013, "first": 0.052420229}
+pg5_34 5 ps {"status": "time_limit", "objective": -14329.75270646291, "bound": -14359.089038118896, "nodes": 11362, "time": 240.01092598400282, "first": 0.048579109}
+pg5_34 6 def {"status": "optimal", "objective": -14338.061530692361, "bound": -14339.495337229977, "nodes": 28409, "time": 159.6862477169998, "first": 0.067444667}
+pg5_34 6 ps {"status": "time_limit", "objective": -14337.40858882034, "bound": -14360.033543451345, "nodes": 13795, "time": 240.01053462900018, "first": 0.067260712}
+1 def nodes 13813 node LPs 9509 mean rows 1233.6 iters 321992 (33.9/LP) LP secs 39.87 sep rounds 126 added 126 | cut round 4 LP rows 1227 obj -1.4366631149e4 (0.42s)
+1 ps nodes 19433 node LPs 18816 mean rows 1297.6 iters 1157762 (61.5/LP) LP secs 156.95 sep rounds 303 added 302 | cut round 4 LP rows 1220 obj -1.4366793091e4 (1.81s)
+2 def nodes 26516 node LPs 16689 mean rows 1326.2 iters 518751 (31.1/LP) LP secs 79.20 sep rounds 289 added 285 | cut round 4 LP rows 1247 obj -1.4366672925e4 (0.43s)
+2 ps nodes 18639 node LPs 17464 mean rows 1281.1 iters 1092951 (62.6/LP) LP secs 160.60 sep rounds 244 added 243 | cut round 4 LP rows 1199 obj -1.4366648363e4 (0.88s)
+3 def nodes 23841 node LPs 16006 mean rows 1301.4 iters 512253 (32.0/LP) LP secs 87.98 sep rounds 234 added 234 | cut round 4 LP rows 1263 obj -1.4364502576e4 (0.41s)
+3 ps nodes 16261 node LPs 15588 mean rows 1354.0 iters 1029428 (66.0/LP) LP secs 149.22 sep rounds 278 added 278 | cut round 4 LP rows 1275 obj -1.4366981316e4 (1.62s)
+4 def nodes 14850 node LPs 9869 mean rows 1125.9 iters 305021 (30.9/LP) LP secs 42.92 sep rounds 135 added 135 | cut round 4 LP rows 1116 obj -1.4366581977e4 (0.33s)
+4 ps nodes 12136 node LPs 10993 mean rows 1315.6 iters 794961 (72.3/LP) LP secs 93.70 sep rounds 204 added 197 | cut round 4 LP rows 1290 obj -1.4364249294e4 (18.20s)
+5 def nodes 27636 node LPs 17379 mean rows 1330.7 iters 534422 (30.8/LP) LP secs 80.64 sep rounds 294 added 292 | cut round 4 LP rows 1284 obj -1.4366444695e4 (0.38s)
+5 ps nodes 9562 node LPs 9452 mean rows 1205.3 iters 605699 (64.1/LP) LP secs 81.27 sep rounds 174 added 173 | cut round 4 LP rows 1167 obj -1.4366819709e4 (83.72s)
+6 def nodes 25709 node LPs 16710 mean rows 1331.6 iters 536541 (32.1/LP) LP secs 93.19 sep rounds 242 added 242 | cut round 4 LP rows 1302 obj -1.4366620608e4 (0.39s)
+6 ps nodes 10795 node LPs 10140 mean rows 1246.6 iters 536635 (52.9/LP) LP secs 71.46 sep rounds 112 added 112 | cut round 4 LP rows 1219 obj -1.4366836632e4 (0.98s)
