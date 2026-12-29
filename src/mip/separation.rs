@@ -16513,14 +16513,17 @@ impl<L: MipLp> Solver<'_, L> {
         let _ = writeln!(o, "I extra vb: highs {nvb} rowimpl {nr} probe {ni}");
         let (rng, light) = (self.rng, PATHDIAG_LIGHT.with(|c| c.replace(true)));
         // 腕: (番号, 締まった行だけか, 可変上下界, 同じカットなら伸ばし続けるか)
-        let arms: [(usize, bool, &VarBounds, bool); 9] = [(100, false, vb0, false), (101, true, vb0, false), (102, false, &vbh, false), (103, true, &vbh, false), (104, false, vb0, true), (105, true, &vbh, true), (106, false, &vbr, false), (107, false, &vbi, false), (110, false, vb0, false)];
+        let arms: [(usize, bool, &VarBounds, bool); 13] = [(112, false, &vbh, false), (113, true, &vbh, false), (116, false, &vbr, false), (117, false, &vbi, false), (100, false, vb0, false), (101, true, vb0, false), (102, false, &vbh, false), (103, true, &vbh, false), (104, false, vb0, true), (105, true, &vbh, true), (106, false, &vbr, false), (107, false, &vbi, false), (110, false, vb0, false)];
+        let viol = |on: bool| super::cuts::VB_VIOL.store(on, std::sync::atomic::Ordering::Relaxed);
         for (arm, tight, vb, dup) in arms {
+            // 112〜117: LP の点が破っている変数上下限も使う
+            viol((112..=117).contains(&arm));
             let v = CutVars { vb: Some(vb), ..*vars };
             for seed in 0..3usize {
                 self.rng = if seed == 0 { rng } else { rng ^ (0x9e37_79b9_7f4a_7c15u64.wrapping_mul(seed as u64)) | 1 };
                 PATHDIAG_VAR.with(|c| c.set(if tight { 5 } else { 0 }));
                 pathcmp::REC.with(|r| *r.borrow_mut() = Some(pathcmp::St { rec: Vec::new(), steps: 0 }));
-                let mut seen = std::collections::HashSet::new();
+                let mut seen: crate::fixhash::HashSet<u64> = Default::default();
                 let (mut nraw, mut nfin, mut ndup) = (0usize, 0usize, 0usize);
                 let mut push = |raw: Option<RawCut>, cs: &mut Vec<Candidate>, s: &Solver<L>| {
                     if let Some(raw) = raw {
@@ -16555,7 +16558,8 @@ impl<L: MipLp> Solver<'_, L> {
             }
         }
         // HiGHS がカットを作れた集約行を、当方のカット生成に渡す (120 = 当方の可変上下界、121 = HiGHS のものも)
-        for (arm, vb) in [(120, vb0), (121, &vbh)] {
+        for (arm, vb) in [(120, vb0), (121, &vbh), (122, &vbh)] {
+            viol(arm == 122);
             let v = CutVars { vb: Some(vb), ..*vars };
             let mut ok = 0;
             for b in &hb {
@@ -16569,6 +16573,7 @@ impl<L: MipLp> Solver<'_, L> {
             }
             let _ = writeln!(o, "S {arm} 0 sec 0 bases {} success {ok}", hb.len());
         }
+        viol(false);
         PATHDIAG_VAR.with(|c| c.set(0));
         PATHDIAG_LIGHT.with(|c| c.set(light));
         self.rng = rng;
