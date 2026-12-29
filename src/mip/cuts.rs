@@ -9,6 +9,10 @@
 //!   `sum (floor(ã_k) + max(0, f_k - f0)/(1 - f0)) y_k + sum g_k/(1 - f0) y_k <= floor(β)`。
 //! - 最後に `y` を元の変数に戻し、論理変数は行の式 `a_i x` に展開する (呼び出し側)。
 
+/// 診断 `ENOMOTO_MIP_DIAG_MIR2` (既定では使わない)
+#[path = "mir2diag.rs"]
+pub mod mir2;
+
 /// 切除平面の生成に使う変数の情報。
 pub struct CutVars<'a> {
     pub lo: &'a [f64],
@@ -4354,6 +4358,9 @@ fn gen_rec_note(out: &[RawCut], noted: &mut usize, k: u8, t0: &mut f64) {
 
 fn generate_cuts_impl(vars: &CutVars, base: &[(usize, f64)], rhs: f64, flow_cover: bool, ext_cover: bool, mut prof: Option<(&mut [f64; 4], &mut bool)>) -> Vec<RawCut> {
     // 診断 `ENOMOTO_MIP_SEPSTAT` ([`GenRec`]): 置き換えの手間は CMIR に数える
+    if mir2::recording() {
+        mir2::record(base, rhs);
+    }
     let rec = gen_rec_on();
     let mut rt0 = if rec { crate::ticks::total() } else { 0.0 };
     let mut noted = 0usize;
