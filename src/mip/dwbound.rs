@@ -840,9 +840,12 @@ impl Dw {
         let _b = crate::ticks::budget_guard(budget);
         let r = solver::solve_exact_isolated(&q, params, pre);
         // 診断 `ENOMOTO_MIP_DWBOUND_DUMP=置き場`: 価格付けの問題と答えを書き出す (外の解き手との突き合わせ用)
+        // 番号はプロセスで 1 つの数え (再始動で DWBOUND が作り直されても、並んで走っても、前のファイルを上書きしない)
         if let Some(d) = env_str!("ENOMOTO_MIP_DWBOUND_DUMP") {
-            super::super::dump_mps(&q, &format!("{d}/p{}.mps", self.stats[0]));
-            eprintln!("DWPRICE\t{}\t{k}\t{pre}\t{:?}\t{:?}\t{:?}\t{gap}", self.stats[0], r.status, r.objective, r.best_bound);
+            static DUMP_ID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let id = DUMP_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            super::super::dump_mps(&q, &format!("{d}/p{id}.mps"));
+            eprintln!("DWPRICE\t{id}\t{k}\t{pre}\t{:?}\t{:?}\t{:?}\t{gap}", r.status, r.objective, r.best_bound);
         }
         self.stats[0] += 1;
         self.max_price = self.max_price.max(crate::ticks::total() - tk);
@@ -895,7 +898,7 @@ impl Dw {
         let lo: Vec<f64> = q.col_lo.iter().map(|&v| z(v)).collect();
         let up: Vec<f64> = q.col_up.iter().map(|&v| z(v)).collect();
         let f = |v: f64| if v.is_finite() { 0.0 } else { v };
-        let mut lp = TwoStageLp::new(&lo, &up, o, &q.rows, &q.row_lo.iter().map(|&v| f(v)).collect::<Vec<_>>(), &q.row_up.iter().map(|&v| f(v)).collect::<Vec<_>>());
+        let mut lp = TwoStageLp::new_arc(&lo, &up, o, q.rows.arc(), &q.row_lo.iter().map(|&v| f(v)).collect::<Vec<_>>(), &q.row_up.iter().map(|&v| f(v)).collect::<Vec<_>>());
         self.stats[3] += 1;
         (lp.solve(&SolveLimits { deadline, ..Default::default() }) == LpStatus::Optimal && lp.objective() < -1e-9).then(|| lp.col_values())
     }

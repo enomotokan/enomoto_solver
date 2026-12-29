@@ -22,7 +22,7 @@ def one(j):
     try:
         q = subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(WT / ".miplib_cache" / f"{p}.mps"),
                             "--time-limit", str(tl), "--threads", str(th)], cwd=WT, env=env, capture_output=True, text=True, timeout=tl + 600)
-        with gzip.open(L / f"{tag}_{p}_s{seed}_t{th}_{tl:g}.log.gz", "wt") as f:
+        with gzip.open(L / f"{Path(sys.argv[2]).stem}_{tag}_{p}_s{seed}_t{th}_{tl:g}.log.gz", "wt") as f:
             f.write(q.stdout + "\n" + q.stderr)
         r = json.loads([l for l in q.stdout.splitlines() if l.startswith("{")][-1])
         r = {k: r.get(k) for k in ("status", "objective", "bound", "time", "nodes", "first_solution_time")}
