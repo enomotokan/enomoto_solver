@@ -454,6 +454,8 @@ pub(crate) struct LinPool {
     rows: Vec<Row>,
     /// 列 → その列を含む行 (番号 × 2 + 係数が負なら 1)
     cols: super::listmap::ListMap,
+    /// `cols` の並びの番号ごとの、同じ順の係数 (行の活動量を差分で直すため。[`super::lcg`] の `RowSeen`)
+    cols_a: Vec<Vec<f64>>,
     cap: usize,
     keys: crate::fixhash::HashSet<u64>,
     clock: u64,
@@ -488,7 +490,7 @@ pub(crate) struct LinPool {
 
 impl Default for LinPool {
     fn default() -> Self {
-        LinPool { rows: Vec::new(), cols: Default::default(), cap: 0, keys: Default::default(), clock: 0, all: false, fresh: Vec::new(), st: [0; 13], s2: [0; s2::N], us: [0; 4], cs: [0; 3], ws: Work::default(), ext_st: [0; 6], has_ext: false, credit: 0.0, gate_n: 0, dep_mode: false }
+        LinPool { rows: Vec::new(), cols: Default::default(), cols_a: Vec::new(), cap: 0, keys: Default::default(), clock: 0, all: false, fresh: Vec::new(), st: [0; 13], s2: [0; s2::N], us: [0; 4], cs: [0; 3], ws: Work::default(), ext_st: [0; 6], has_ext: false, credit: 0.0, gate_n: 0, dep_mode: false }
     }
 }
 
@@ -564,6 +566,20 @@ impl LinPool {
     /// 列 `j` を含む行 (番号 × 2 + 係数が負なら 1)
     pub(crate) fn rows_of(&self, j: usize) -> &[u32] {
         self.cols.get(j)
+    }
+
+    /// [`Self::rows_of`] と、同じ順の係数
+    pub(crate) fn terms_of(&self, j: usize) -> (&[u32], &[f64]) {
+        self.cols.slot(j).map_or((&[], &[]), |s| (self.cols.list(s), &self.cols_a[s]))
+    }
+
+    fn push_col(&mut self, j: usize, e: u32, a: f64) {
+        self.cols.push(j, e);
+        let s = self.cols.slot(j).unwrap();
+        if s == self.cols_a.len() {
+            self.cols_a.push(Vec::new());
+        }
+        self.cols_a[s].push(a);
     }
 
     /// 行 `r` が締め (`tightened` 本) か矛盾に使われた
@@ -732,7 +748,7 @@ impl LinPool {
         let r = self.rows.len() as u32;
         crate::noconst::see_pool(1, self.rows.len() + 1);
         for &(j, a) in &coefs {
-            self.cols.push(j, r << 1 | u32::from(a < 0.0));
+            self.push_col(j, r << 1 | u32::from(a < 0.0), a);
         }
         let card = ext.is_none() && card_k(p, &coefs, rhs).is_some();
         let dep = self.dep_mode || ext.is_some();
@@ -774,9 +790,11 @@ impl LinPool {
             self.rows.push(w);
         }
         self.cols = super::listmap::ListMap::new(n);
-        for (r, w) in self.rows.iter().enumerate() {
-            for &(j, a) in w.coefs.iter() {
-                self.cols.push(j, (r as u32) << 1 | u32::from(a < 0.0));
+        self.cols_a.clear();
+        for r in 0..self.rows.len() {
+            let c = self.rows[r].coefs.clone();
+            for &(j, a) in c.iter() {
+                self.push_col(j, (r as u32) << 1 | u32::from(a < 0.0), a);
             }
         }
         self.all = true;
