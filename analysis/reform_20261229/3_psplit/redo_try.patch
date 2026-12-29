@@ -1,0 +1,119 @@
+diff --git a/src/mip/psplit.rs b/src/mip/psplit.rs
+index b794378785..666935e6b5 100644
+--- a/src/mip/psplit.rs
++++ b/src/mip/psplit.rs
+@@ -26,8 +26,8 @@ pub(crate) fn has(c: char) -> bool {
+     env_str!("ENOMOTO_MIP_PSPLIT").is_some_and(|v| v != "0" && v != "off" && v.contains(c))
+ }
+ 
+-/// `ENOMOTO_MIP_PSPLIT_AT`: 根でまとめて作るカットを足す場所。`f` = 根のカットのループの前、`e` = 後、`fe` = 前と後 (後で LP の値が上がったら
+-/// ループに 1 度戻す)。空ならループの中 (はじめの形)
++/// `ENOMOTO_MIP_PSPLIT_AT`: 根でまとめて作るカットを足す場所。`f` = 根のカットのループの前、`e` = 後、`fe` = 前と後 (どちらも、後で LP の値が
++/// 上がったらループに 1 度戻す。`r` を足すと、戻る前にループのカットを外し、離接のカットを先に入れる)。空ならループの中 (はじめの形)
+ pub(crate) fn at(c: char) -> bool {
+     env_str!("ENOMOTO_MIP_PSPLIT_AT").is_some_and(|v| v.contains(c))
+ }
+@@ -74,6 +74,8 @@ pub(crate) struct State {
+     warm: Option<(usize, Basis)>,
+     /// 根のカットのループの前の、元の行だけの LP の基底 (`ENOMOTO_MIP_PSPLIT_AT` の `e` で拡張の LP の始めに使う)
+     pub root: Option<Basis>,
++    /// 根のカットのループを始めたときの、求解の始めからの手間。拡張の LP の予算はこれを基準にし、ループの手間は入れない (0 なら今の手間)
++    pub base: f64,
+     call: u32,
+     /// 分離の回数・解いた LP・カット・秒
+     pub stat: (u32, u64, u64, f64),
+@@ -215,7 +217,7 @@ pub(crate) fn detect(p: &MipProblem) -> State {
+             r.iter().for_each(|e| par[e.0] = e.0 as u32);
+         }
+     }
+-    State { ds: out, done: false, next_work: 0.0, cap_used: 0.0, kept: Vec::new(), warm: None, root: None, call: 0, stat: (0, 0, 0, 0.0) }
++    State { ds: out, done: false, next_work: 0.0, cap_used: 0.0, kept: Vec::new(), warm: None, root: None, base: 0.0, call: 0, stat: (0, 0, 0, 0.0) }
+ }
+ 
+ /// `max { c x : a x ≤ b (μ), 箱 }` の弱双対 `μ b + Σ_j max_箱 (c_j − μ a_j) x_j` を最小にする μ ≥ 0。`a` は (列, 係数)。箱が無限の列は、残りがその側で
+@@ -648,7 +650,7 @@ fn whole(p: &MipProblem, ds: &[Disj], parts: usize, lo: &[f64], up: &[f64], budg
+     })
+ }
+ 
+-/// まとめて作るカット。P を 2 から倍にして、値が一番高い P のものを使う (同じ値なら小さい P)。手間は、ここまでの求解の手間
++/// まとめて作るカット。P を 2 から倍にして、値が一番高い P のものを使う (同じ値なら小さい P)。手間は、根のカットのループを始めるまでの求解の手間
+ /// (`ENOMOTO_T_MIP_PSPLIT_WORK` 倍、既定 1) と `cap` (根のカットの時間の上限と同じ量) の大きい方まで
+ pub(crate) fn whole_cuts(p: &MipProblem, st: &mut State, lo: &[f64], up: &[f64], basis: Option<&Basis>, cap: f64, deadline: Option<std::time::Instant>, verbose: bool) -> Vec<RawCut> {
+     if crate::ticks::total() < st.next_work {
+@@ -661,7 +663,7 @@ pub(crate) fn whole_cuts(p: &MipProblem, st: &mut State, lo: &[f64], up: &[f64],
+     let mut q = fixed.unwrap_or(2);
+     while nmax > 0 {
+         let w = tunable!("ENOMOTO_T_MIP_PSPLIT_WORK", 1.0, f64);
+-        let left = start + (w * start).max(cap) - crate::ticks::total();
++        let left = start + (w * if st.base > 0.0 { st.base } else { start }).max(cap) - crate::ticks::total();
+         if left <= 0.0 {
+             break;
+         }
+diff --git a/src/mip/separation.rs b/src/mip/separation.rs
+index e811165ac2..764baa8003 100644
+--- a/src/mip/separation.rs
++++ b/src/mip/separation.rs
+@@ -3433,14 +3433,25 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         }
+         self.psplit_init();
+         if self.lp.num_rows() == self.p.m {
+-            self.smat.psplit.as_mut().unwrap().root = Some(self.lp.basis());
++            let b = self.lp.basis();
++            let st = self.smat.psplit.as_mut().unwrap();
++            (st.root, st.base) = (Some(b), crate::ticks::total());
+         }
+         let mut ok = (!f || self.psplit_stage("before").is_some()) && self.root_cut_loop_plain(root_iters);
+         if ok && e && !self.early_restart && !self.time_up() {
+             let g = self.psplit_stage("after");
+             ok = g.is_some();
+-            if f && g == Some(true) && !self.time_up() {
+-                ok = self.root_cut_loop_plain(root_iters);
++            if g == Some(true) && !self.time_up() {
++                // `r`: 伸びると分かったら、ループのカットを外して根の LP に戻り、離接のカットを先に入れてから回し直す (traininstance6 は前に入れる方が木が速い)。
++                // 境界はループの間に締まったものを使う (基底だけを戻す)
++                let root = if super::psplit::at('r') { self.smat.psplit.as_ref().unwrap().root.clone() } else { None };
++                if let Some(b) = root {
++                    let remove: Vec<bool> = (0..self.lp.num_rows()).map(|i| i >= self.p.m).collect();
++                    self.delete_lp_rows(&remove);
++                    self.lp.set_basis(&b);
++                    ok = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() }) == LpStatus::Optimal && self.psplit_stage("again").is_some();
++                }
++                ok = ok && self.root_cut_loop_plain(root_iters);
+             }
+         }
+         if self.params.verbose {
+@@ -3607,6 +3618,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         }
+         let k1 = crate::ticks::total();
+         let (mut rounds, mut added) = (0, 0);
++        let (m0, st0) = (self.lp.num_rows(), self.lp.save_state());
+         let mut last = o0;
+         loop {
+             let x = self.lp.col_values();
+@@ -3629,14 +3641,23 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             last = o;
+         }
+         let o1 = self.lp.objective();
+-        if rounds > 0 {
++        // ループの停滞の判定と同じ幅で見る (dcmulti: 相対 3e-6 の伸びでループに戻り、20 周・1.5 秒を使っていた)
++        let gained = (o1 - o0) / stall_scale(o1, o0, self.p.offset, false) > 1e-4;
++        if rounds > 0 && !gained && name == "after" {
++            // 既存のカットで着いた下界を伸ばさないなら、足した行は残さない (pg5_34: 節の LP の反復が 2 倍になり、6 種とも負けた)
++            let remove: Vec<bool> = (0..self.lp.num_rows()).map(|i| i >= m0).collect();
++            self.delete_lp_rows(&remove);
++            self.lp.restore_state(&st0);
++            if self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() }) != LpStatus::Optimal {
++                return None;
++            }
++        } else if rounds > 0 {
+             super::record_root_bound(o1 + self.p.offset);
+         }
+         if self.params.verbose {
+             eprintln!("MIP: PSPLIT_AT {name}: {rounds} rounds, {added} cuts, obj {:.10e} -> {:.10e}, work {:.3e} for the extended LP + {:.3e}", o0 + self.p.offset, o1 + self.p.offset, k1 - k0, crate::ticks::total() - k1);
+         }
+-        // ループの停滞の判定と同じ幅で見る (dcmulti: 相対 3e-6 の伸びでループに戻り、20 周・1.5 秒を使っていた)
+-        Some((o1 - o0) / stall_scale(o1, o0, self.p.offset, false) > 1e-4)
++        Some(gained)
+     }
+ 
+     fn root_cut_loop_plain(&mut self, root_iters: u64) -> bool {
