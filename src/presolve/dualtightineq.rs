@@ -43,19 +43,22 @@ pub fn find_dual_tight_inequalities(n: usize, a_rows: &[Vec<(usize, f64)>], real
         }
     }
     let is_integral = |x: f64| (x - x.round()).abs() <= (TOL * (1.0 + x.abs())).min(1e-6);
+    // x_j = x、ほかの列を最小の左辺の端 (有限) に置いた左辺が h 以上か
+    let reaches = |row: &[(usize, f64)], j: usize, x: f64, h: f64| {
+        let s = row.iter().filter(|e| e.1 != 0.0).fold(crate::mip::solver::Dd::default().add_prod(-h, 1.0), |s, &(k, v)| s.add_prod(v, if k == j { x } else if v > 0.0 { lb[k] } else { ub[k] }));
+        s.0 >= 0.0
+    };
     let mut out = Vec::new();
     for (ri, row) in real_rows.iter().enumerate() {
         let h = real_rhs[ri];
         if !h.is_finite() || row.len() < 2 {
             continue;
         }
-        // 他の項の最小の左辺を出すための、行全体の最小の左辺 (無限の項の数も数える)
-        let (mut minact, mut ninf) = (0.0f64, 0usize);
+        // 最小の左辺を作る端が無限の項の数
+        let mut ninf = 0usize;
         for &(k, v) in row {
             let b = if v > 0.0 { lb[k] } else { ub[k] };
-            if b.is_finite() {
-                minact += v * b;
-            } else {
+            if !b.is_finite() {
                 ninf += 1;
             }
         }
@@ -74,12 +77,13 @@ pub fn find_dual_tight_inequalities(n: usize, a_rows: &[Vec<(usize, f64)>], real
             if int(j) && !(all_int && is_integral(h / a) && row.iter().all(|&(_, v)| is_integral(v / a))) {
                 continue;
             }
-            // 4: 境界に着いたら等号 (境界が無限なら必ず等号まで動ける)
+            // 4: 境界に着いたら等号 (境界が無限なら必ず等号まで動ける)。許しは 0、倍々精度で測る (`TOL (1 + |h|)` は、係数が小さく右辺が
+            // 大きい行で列の動ける幅の全体を越える。`ineqsingleton` と同じ)
             if bound.is_finite() {
                 let own = if a > 0.0 { lb[j] } else { ub[j] };
-                // 行の最小の左辺から j の分を除く
-                let (others, inf_others) = if own.is_finite() { (minact - a * own, ninf) } else { (minact, ninf - 1) };
-                if inf_others > 0 || others + a * bound < h - TOL * (1.0 + h.abs()) {
+                // j を除いた無限の項の数
+                let inf_others = if own.is_finite() { ninf } else { ninf - 1 };
+                if inf_others > 0 || !reaches(row, j, bound, h) {
                     continue;
                 }
             }

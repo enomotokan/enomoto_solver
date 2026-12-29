@@ -22,7 +22,7 @@ use std::cell::RefCell;
 /// 数える区切りの数: 分離器 (`SRC_*`) に、元の行 (`SRC_ROWS`) の中の種類 (持ち上げつきの被覆・拡張被覆・flow cover、
 /// [`super::cuts::gen_kind`]) を足したもの。`SRC_ROWS` の欄は CMIR (と種類の分からないもの) だけになる (analysis/sepeff_20261120/)
 pub(super) const NSRC: usize = sepprof::NSRC + 3;
-const NAMES: [&str; NSRC] = ["extra", "rows_cmir", "zerohalf", "clique", "implbd", "path_highs", "path", "tableau", "pool", "mcf", "modk", "lcover", "ecover", "flowcover"];
+const NAMES: [&str; NSRC] = ["extra", "rows_cmir", "zerohalf", "clique", "implbd", "path_highs", "path", "tableau", "pool", "mcf", "modk", "rlt", "lcover", "ecover", "flowcover"];
 
 /// カットの分離器 `src` (面の頂点の + `SRC_FACE` は外す) と元の行の中の種類 `sub` から、数える区切りの番号
 pub(super) fn key(src: u8, sub: u8) -> usize {
