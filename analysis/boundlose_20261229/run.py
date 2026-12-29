@@ -1,4 +1,4 @@
-"""boundlose の計測: python3 run.py 作業表.json 出力.jsonl [並列の数=3] (続きから)。作業 = {"p": 問題, "q": 並べ替えの種 (0 は元), "s": "ours"|"highs", "arm": 名札, "env": {..} (当方), "opt": {..} (HiGHS), "tl": 秒}。
+"""boundlose の計測: python3 run.py 作業表.json 出力.jsonl [並列の数=3] (続きから)。作業 = {"p": 問題, "q": 並べ替えの種 (0 は元), "s": "ours"|"highs", "arm": 名札, "env": {..} (当方), "opt": {..} (HiGHS), "tl": 秒, "hp": 1 なら診断版の HiGHS (置き場は環境変数 BL_HP), "mps": 別のファイル}。
 同じ (p, q) の作業は同じ働き手が続けて回す。1T・種 1・相対ギャップ 1e-4。当方の並べ替えは ENOMOTO_MIP_REORDER=0。ログは logs/<p>_q<q>_<arm>.log.gz に全部。
 ソルバーは BL_SRC (既定はこの作業木) の python/ から読む。計測中の印 <git dir>/measuring を置く。"""
 import atexit, gzip, json, os, queue, subprocess, sys, threading, time
@@ -40,9 +40,10 @@ if __name__ == "__main__":
             try: g = Q.get_nowait()
             except queue.Empty: return
             for j in g:
-                p, q = j["p"], j["q"]; mps = CA / (f"{p}__q{q}.mps" if q else f"{p}.mps")
+                p, q = j["p"], j["q"]; mps = j.get("mps") or CA / (f"{p}__q{q}.mps" if q else f"{p}.mps")
                 env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}; env.update(OPENBLAS_NUM_THREADS="1", PYTHONPATH=str(SRC / "python"))
-                if j["s"] == "ours": env.update(ENOMOTO_MIP_LOG="1", ENOMOTO_T_MIP_SEED="1", **({"ENOMOTO_MIP_REORDER": "0"} if q else {}), **j.get("env", {}))
+                if j["s"] == "ours": env.update(ENOMOTO_MIP_LOG="1", ENOMOTO_T_MIP_SEED="1", **{**({"ENOMOTO_MIP_REORDER": "0"} if q else {}), **j.get("env", {})})
+                elif j.get("hp"): env.update(PYTHONPATH=os.environ["BL_HP"], **j.get("env", {}))  # 診断版の HiGHS (highs_sep.patch + highs_dump.patch)
                 f = LOGS / f"{p}_q{q}_{j['arm']}.log.gz"
                 try: r = subprocess.run([sys.executable, "-c", W, j["s"], str(mps), str(j["tl"]), json.dumps(j.get("opt", {}))], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=j["tl"] * 2 + 200); t = r.stdout.decode(errors="replace")
                 except subprocess.TimeoutExpired as e: t = (e.stdout or b"").decode(errors="replace")
