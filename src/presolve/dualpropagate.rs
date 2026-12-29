@@ -295,9 +295,11 @@ pub fn mip_dual_fixings(n: usize, a: &FaerCsr, real_g_rows: &[Vec<(usize, f64)>]
             continue;
         }
         let weak = !has_t[j];
-        if (rlo > TOL || (weak && rlo >= -TOL)) && lb[j] > f64::NEG_INFINITY {
+        // 逆の符号の被約費用を 0 とみなすのは、反対側の境界まで動かしても目的が `TOL` しか変わらないときだけ ([`super::dualfix`] と同じ)
+        let zero = |d: f64| d <= 0.0 || d * (ub[j] - lb[j]) <= TOL;
+        if (rlo > TOL || (weak && zero(-rlo))) && lb[j] > f64::NEG_INFINITY {
             out.push((j, lb[j]));
-        } else if (rhi < -TOL || (weak && rhi <= TOL)) && ub[j] < f64::INFINITY {
+        } else if (rhi < -TOL || (weak && zero(rhi))) && ub[j] < f64::INFINITY {
             out.push((j, ub[j]));
         }
     }
