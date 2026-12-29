@@ -115,6 +115,8 @@ struct St {
     dead_leaf: u64,
     /// 見張り: 影の矛盾 (連鎖を含む) の下で、打ち切り値より良い解が実際に出た数 (行が正しければ 0)
     bad_sol: u64,
+    /// 見張り: 既知の解 (`ENOMOTO_MIP_DEBUG_SOL` + `ENOMOTO_MIP_LINLEARN_CHECK`) で確かめた行 (目的の行は、解が打ち切り値より良いときだけ) と、解が破った行
+    chk: [u64; 2],
     /// 影の締め (整数列): [目的・Farkas][元の右辺・締め直し]、連続列の締め、整数列の締めが出た節点
     st: [[u64; 2]; 2],
     st_cont: u64,
@@ -334,6 +336,11 @@ impl Pool {
         let t = Instant::now();
         let base = LAST.with(|l| l.take()).map(|lim| lim - rhs);
         let k = base.is_none() as usize;
+        if let Some(x) = super::linlearn::check_sol().filter(|x| x.len() == p.n && base.is_none_or(|b| p.objective(x) - p.offset < b + rhs)) {
+            let (a, m) = c.iter().fold((0.0f64, 0.0f64), |(a, m), &(j, v)| (a + v * x[j], m + (v * x[j]).abs()));
+            self.s.chk[0] += 1;
+            self.s.chk[1] += (a > rhs + 1e-6 * (1.0 + rhs.abs() + m)) as u64;
+        }
         self.s.made[k] += 1;
         self.s.learned[k] += learned as u64;
         let (mut ni, mut nc, mut inf, mut proj) = (0u64, 0u64, false, 0.0f64);
@@ -620,10 +627,10 @@ impl Pool {
         }
         let t = [self.tag[0].load(Relaxed), self.tag[1].load(Relaxed)];
         eprintln!(
-            "LEAFROW: {{\"kind\": \"{kind}\", \"who\": \"{}\", \"rows\": {}, \"kept\": {}, \"keep_sc\": {}, \"keep_st\": {}, \"keep_terms\": {}, \"ever\": {}, \"leaves\": {}, \"runs\": {}, \"active_runs\": {}, \"made\": {:?}, \"learned\": {:?}, \"dup\": {}, \"evicted\": {}, \"max_rows\": {}, \"max_nnz\": {}, \"ints\": {}, \"ints_max\": {}, \"terms\": {}, \"cont_rows\": {}, \"conts\": {}, \"cont_inf\": {}, \"proj_ok\": {}, \"cl\": {}, \"cl_len\": {}, \"cl_max\": {}, \"conf\": {}, \"conf_leafcl\": {}, \"conf_proof\": {}, \"lin_leaf\": {:?}, \"prop_cl\": {}, \"prop_leafcl\": {}, \"fix\": {}, \"sc\": {:?}, \"sc_src\": {:?}, \"sc_learned\": {}, \"sc_proj\": {}, \"dead\": [{}, {}, {}], \"bad_sol\": {}, \"st\": {:?}, \"st_cont\": {}, \"st_fix\": {}, \"st_learned\": {}, \"cas\": [{}, {}, {}], \"cas_dead\": {:?}, \"retarget\": {}, \"checks\": {}, \"check_terms\": {}, \"secs\": {:.4}, \"cas_secs\": {:.4}, \"run_secs\": {:.4}}}",
+            "LEAFROW: {{\"kind\": \"{kind}\", \"who\": \"{}\", \"rows\": {}, \"kept\": {}, \"keep_sc\": {}, \"keep_st\": {}, \"keep_terms\": {}, \"ever\": {}, \"leaves\": {}, \"runs\": {}, \"active_runs\": {}, \"made\": {:?}, \"learned\": {:?}, \"dup\": {}, \"evicted\": {}, \"max_rows\": {}, \"max_nnz\": {}, \"ints\": {}, \"ints_max\": {}, \"terms\": {}, \"cont_rows\": {}, \"conts\": {}, \"cont_inf\": {}, \"proj_ok\": {}, \"cl\": {}, \"cl_len\": {}, \"cl_max\": {}, \"conf\": {}, \"conf_leafcl\": {}, \"conf_proof\": {}, \"lin_leaf\": {:?}, \"prop_cl\": {}, \"prop_leafcl\": {}, \"fix\": {}, \"sc\": {:?}, \"sc_src\": {:?}, \"sc_learned\": {}, \"sc_proj\": {}, \"dead\": [{}, {}, {}], \"bad_sol\": {}, \"chk\": {:?}, \"st\": {:?}, \"st_cont\": {}, \"st_fix\": {}, \"st_learned\": {}, \"cas\": [{}, {}, {}], \"cas_dead\": {:?}, \"retarget\": {}, \"checks\": {}, \"check_terms\": {}, \"secs\": {:.4}, \"cas_secs\": {:.4}, \"run_secs\": {:.4}}}",
             std::thread::current().name().unwrap_or("?"), self.clock, s.kept, s.keep_sc, s.keep_st, s.keep_terms, s.ever, s.leaves, s.runs, s.active_runs, s.made, s.learned, s.dup, s.evicted, s.max_rows, s.max_nnz, s.ints, s.ints_max, s.terms,
             s.cont_rows, s.conts, s.cont_inf, s.proj_ok, s.cl, s.cl_len, s.cl_max, s.conf, s.conf_leafcl, s.conf_proof, lin, t[0], t[1], s.fix, s.sc, s.sc_src, s.sc_learned, s.sc_proj,
-            s.dead_fix, s.dead_conf, s.dead_leaf, s.bad_sol, s.st, s.st_cont, s.st_fix, s.st_learned, s.cas, s.cas_conf, s.cas_conf_rt, s.casd, s.retarget, s.checks, s.check_terms,
+            s.dead_fix, s.dead_conf, s.dead_leaf, s.bad_sol, s.chk, s.st, s.st_cont, s.st_fix, s.st_learned, s.cas, s.cas_conf, s.cas_conf_rt, s.casd, s.retarget, s.checks, s.check_terms,
             s.ns as f64 * 1e-9, s.cas_ns as f64 * 1e-9, s.run_ns as f64 * 1e-9
         );
     }
