@@ -34,6 +34,12 @@ def root(d):
         v = {n: g(q) for n, q in N.items() if g(q) > 0}; print(f"{k:<34} {sum(n in ALL for n in v):>5} {sum(n in HARD for n in v):>5} {sum(v.values()):>10}  {qs(list(v.values()))}")
     print("手間 (列挙の伝播の手間に対する取り出しの倍率: A・C)", med([(q["xwork"][0]) / q["enum"][3] for q in N.values() if q["enum"][3]]), med([(q["xwork"][1]) / q["enum"][3] for q in N.values() if q["enum"][3]]), "合計", sum(q["xwork"][0] for q in N.values()) / sum(q["enum"][3] for q in N.values()), sum(q["xwork"][1] for q in N.values()) / sum(q["enum"][3] for q in N.values()))
     print("秒の合計 列挙", sum(q["enum_secs"] for q in N.values()), "A B C", [round(sum(q["xsecs"][i] for q in N.values()), 2) for i in range(3)])
+    W = {n: q["wide"] for n, q in N.items() if "wide" in q}
+    if W:
+        # wide = [候補, 回した行, 秒, [伝播, 手間, 固定, 締め, 同値, 組, 新しい組, 打ち切り, [場合分けの要った締め, 同値]]]
+        print("9〜20 本の行 (木の前): 対象あり", sum(w[1] > 0 for w in W.values()), "途中で止めた", sum(w[1] < w[0] for w in W.values()), "秒", round(sum(w[2] for w in W.values())))
+        for k, g in {"固定": lambda b: b[2], "締め": lambda b: b[3], "締め 場合分けが要る": lambda b: b[8][0], "同値": lambda b: b[4], "同値 場合分けが要る": lambda b: b[8][1], "新しい組": lambda b: b[6]}.items():
+            v = {n: g(w[3]) for n, w in W.items() if g(w[3])}; print(f"  {k}: {sum(n in ALL for n in v)} 問 (18 問中 {sum(n in HARD for n in v)}) 合計 {sum(v.values())}", v)
     print("新しい関係のある問題:"); g = lambda q: (q["A"][1], q["A"][7], q["Bi"][1], q["Bo"][1], q["C"][3], q["P"][4])
     for n, q in sorted(N.items(), key=lambda t: (t[0] not in HARD, -sum(g(t[1])))):
         if sum(g(q)): print(("*" if n in HARD else " "), n, "行", q["rows"], "A/真に新しい A/Bi/Bo/C/組", *g(q), "木の含意の表", q.get("tree_impl"))
