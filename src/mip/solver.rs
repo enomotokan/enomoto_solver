@@ -10571,6 +10571,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         mcf_fc: None,
         depdrop_aux: None,
         sms_machines: None,
+        psplit: None,
         ls_chains: None,
         cut_int: if env_str!("ENOMOTO_MIP_NO_IMPLINT").is_some() {
                 p.is_int.clone()
