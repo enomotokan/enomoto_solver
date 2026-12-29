@@ -4472,6 +4472,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let rr2_m = !self.params.submip && job.is_none() && self.snap.is_none() && super::solver::rootrestart2('m') && super::early_restart_on();
         let t_rr2 = std::time::Instant::now();
         let tk_rr2 = crate::ticks::total();
+        // 試作 `ENOMOTO_MIP_LOOPCUT` ([`Solver::loopcut_due`]): 前の周の頭の (ループの手間, LP の値)
+        let loopcut = rr2_m && self.sep.cut_cont.is_none() && super::solver::loopcut_mode().is_some();
+        let (lc_obj0, mut lc_prev) = (self.lp.objective(), (0.0f64, self.lp.objective()));
         let l63_min = tunable!("ENOMOTO_T_MIP_LOSE6_3_CUTRESTART_MIN", 3usize, usize);
         // 試作 `ENOMOTO_MIP_CUTPIPE` ([`cutpipe_mode`]): 前のラウンドの LP の間に先回りで分離した候補 (今の頂点, 面の頂点) と、数 (使ったラウンド, 先回りの候補, 使えた候補)
         let cutpipe = cutpipe_mode().filter(|_| !self.params.submip && job.is_none());
@@ -4522,6 +4525,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         eprintln!("MIP: early restart: {nw} integer columns fixable by reduced costs at cut round {round_ctr} (newly fixed {}), leaving the cut loop (ENOMOTO_MIP_ROOTRESTART2 m, {:.2}s)", self.newly_fixed_ints(), self.start.elapsed().as_secs_f64());
                     }
                     cutstop = "early_restart";
+                    break;
+                }
+            }
+            if loopcut && round_ctr >= 1 && !self.early_restart {
+                let el = if super::solver::rr2_det() { (crate::ticks::total() - tk_rr2) * 1e-9 } else { t_rr2.elapsed().as_secs_f64() };
+                let (per, o) = (el / round_ctr as f64, self.lp.objective());
+                // もう 1 周の得: 直前の周と同じだけ下界が伸びるとして減る木の手間 (根の速さで換算、[`Solver::rr2_tree_work`] と同じ) − その周の手間
+                let avg = (o - lc_obj0) / round_ctr as f64;
+                let more = if avg > 0.0 { per * ((o - lc_prev.1) / avg).max(0.0) } else { 0.0 } - (el - lc_prev.0);
+                lc_prev = (el, o);
+                if self.loopcut_due(el, per * max_rounds.saturating_sub(round_ctr) as f64, more, round_ctr) {
+                    cutstop = "loopcut";
                     break;
                 }
             }
