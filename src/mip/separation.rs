@@ -11328,14 +11328,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (t0, zb) = (std::time::Instant::now(), self.lp.objective());
         // 比べる相手は、根のカットのループの後半の伸び (前半の易しい伸びはもう済んでいて、代わりに得られるものではない)
         let end = crate::ticks::total();
-        let (o1, tk1) = super::flowsplit::history().into_iter().rfind(|h| h.1 >= tk0 && h.1 <= 0.5 * (tk0 + end)).unwrap_or((o0, tk0));
+        let hist: Vec<(f64, f64)> = super::flowsplit::history().into_iter().filter(|h| h.1 >= tk0).collect();
+        let k1 = hist.iter().rposition(|h| h.1 <= 0.5 * (tk0 + end));
+        let (o1, tk1) = k1.map_or((o0, tk0), |k| hist[k]);
         let mut fs = super::flowsplit::FlowSplit::new(p, o1, tk1);
         let m = self.lp.num_rows();
         let rows: Vec<Vec<(usize, f64)>> = (0..m).map(|i| self.lp.row(i)).collect();
         let (rlo, rup): (Vec<f64>, Vec<f64>) = (0..m).map(|i| self.lp.row_bounds(i)).unzip();
         let (lo, up) = (self.dom.global_lo[..n].to_vec(), self.dom.global_up[..n].to_vec());
         let r = super::flowsplit::RootLp { rows: &rows, lo: &rlo, up: &rup, col_lo: &lo, col_up: &up, basis: self.lp.basis(), obj: zb };
-        fs.step(p, &r, sep_deadline(self.deadline));
+        fs.step(p, &r, end, sep_deadline(self.deadline));
         let t1 = t0.elapsed().as_secs_f64();
         let x = self.lp.col_values();
         let mut add = Vec::new();
