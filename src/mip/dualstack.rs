@@ -10,6 +10,7 @@
 //! - `i` 内点法の双対 (根の発見法 interior rounding がもともと解く費用つきの点。`ENOMOTO_MIP_FIXMORE=u` と同じ)
 //! - (`c` 費用 0 の内点法の双対は `ENOMOTO_MIP_HO4_ACFIX=df` に一本化して既定にした (2026-12-29)。同じコードの道で、打ち切り値が要らないので重ねる必要もない)
 //! - `a` 狙った双対: 固定にいちばん近い列を 1 動かした LP を温めて解き、その双対を全部の列に当てる
+//! - `m` (`a` と組で使う。`=1` には入らない): LP の頂点が前の段と同じなら、`a` を前の段の続きとして回す ([`Memo`])。解いた列は飛ばす
 //! - `x`・`X` 確かめ用: わざと `L` を打ち切り値との差の 3 割・6 割だけ高く言う (fuzz が誤りを捕まえられるかを見る)
 //!
 //! 覚えるのは列・向きごとに「1 動かしたときの下界 `L + |d|` がいちばん高い根拠」だけ ([`Store`]、列の数に比例)。行 (大域に正しいカット) と
@@ -37,9 +38,11 @@ struct Ev {
     l: f64,
     d: f64,
     b: f64,
+    /// 狙った双対 (`a`) が出した根拠か (`m` が引き継ぐ固定の数に、ほかの双対の分を入れないため)
+    aim: bool,
 }
 
-const NONE: Ev = Ev { l: f64::NEG_INFINITY, d: 0.0, b: 0.0 };
+const NONE: Ev = Ev { l: f64::NEG_INFINITY, d: 0.0, b: 0.0, aim: false };
 
 #[derive(Default)]
 pub(crate) struct Store {
@@ -50,6 +53,20 @@ pub(crate) struct Store {
     st: [[usize; 2]; 4],
     /// 前に回したときの (打ち切り値, LP の行の数)。同じなら回さない
     last: Option<(f64, usize)>,
+    /// `m`: 前に狙った LP の記録
+    memo: Option<Memo>,
+}
+
+/// `m`: 同じ頂点の LP で狙った列と、そのときの本数・固定・手間、残っていた列。打ち切り値だけが変わった段は、同じ LP を解き直しても
+/// 同じ双対しか出ない (覚えた根拠は [`Solver::dualstack_refix`] が新しい打ち切り値で当て直す)
+struct Memo {
+    m: usize,
+    x: Vec<f64>,
+    done: Vec<(usize, bool)>,
+    open: Vec<usize>,
+    tries: usize,
+    hits: usize,
+    spent: f64,
 }
 
 /// 安全に計算した下界と被約費用
@@ -142,7 +159,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 双対 1 本 (下界 `l`・被約費用 `d`、LP の今の境界で測ったもの) を全部の自由な整数列に当てる
-    fn ds_merge(&mut self, l: f64, d: &[f64]) {
+    fn ds_merge(&mut self, l: f64, d: &[f64], aim: bool) {
         let n = self.p.n;
         self.ds.lo.resize(n, NONE);
         self.ds.up.resize(n, NONE);
@@ -153,9 +170,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             let (cl, cu) = self.lp.col_bounds(j);
             if d[j] > 0.0 && cl.is_finite() {
-                self.ds_put(j, true, Ev { l, d: d[j], b: cl });
+                self.ds_put(j, true, Ev { l, d: d[j], b: cl, aim });
             } else if d[j] < 0.0 && cu.is_finite() {
-                self.ds_put(j, false, Ev { l, d: -d[j], b: cu });
+                self.ds_put(j, false, Ev { l, d: -d[j], b: cu, aim });
             }
         }
     }
@@ -200,7 +217,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return;
         }
         let f0 = self.newly_fixed_ints();
-        self.ds_merge(l + self.p.offset, d);
+        self.ds_merge(l + self.p.offset, d, false);
         self.dualstack_refix();
         self.ds.st[1][0] += 1;
         self.ds.st[1][1] += self.newly_fixed_ints() - f0;
@@ -244,7 +261,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             return;
         };
-        self.ds_merge(base.l, &base.d);
+        self.ds_merge(base.l, &base.d, false);
         let mut msg = String::new();
         if on('g') {
             let c0 = clk(&t0);
@@ -255,7 +272,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if on('a') {
             let c0 = clk(&t0);
-            let (k, h, it) = self.ds_aimed(lim, value, &|| clk(&t0) - c0);
+            let (k, h, it) = self.ds_aimed(&base, lim, value, &|| clk(&t0) - c0);
             self.ds.st[3][0] += k;
             self.ds.st[3][1] += h;
             msg += &format!(" | aimed: {k} LPs {it} iters, fixed {h}, {:.3}s", clk(&t0) - c0);
@@ -386,7 +403,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if l.is_finite() && dk > 0.0 {
                     let (cl, cu) = self.lp.col_bounds(k);
                     let l = self.ds_loose(l);
-                    self.ds_put(k, sg > 0.0, Ev { l, d: dk, b: if sg > 0.0 { cl } else { cu } });
+                    self.ds_put(k, sg > 0.0, Ev { l, d: dk, b: if sg > 0.0 { cl } else { cu }, aim: false });
                     hits += self.ds_fixed(k, lim) as usize;
                 }
             }
@@ -398,22 +415,34 @@ impl<'a, L: MipLp> Solver<'a, L> {
         (cand.len(), tries, hits)
     }
 
-    /// 狙った双対: まだ固定できない列のうち、1 動かしたときの下界がいちばん高い列を 1 動かした LP を温めて解き、その双対を全部の列に当てる
-    fn ds_aimed(&mut self, lim: f64, value: f64, spent: &dyn Fn() -> f64) -> (usize, usize, u64) {
+    /// 狙った双対: まだ固定できない列のうち、1 動かしたときの下界がいちばん高い列を 1 動かした LP を温めて解き、その双対を全部の列に当てる。
+    /// `m` なら同じ頂点の前の段の続き (固定の数には、前の段で残った列のうち、狙った双対の根拠が今の打ち切り値で固定した分を足す。頂点の双対だけで固定できる
+    /// 列は数えない)。
+    fn ds_aimed(&mut self, base: &Safe, lim: f64, value: f64, spent: &dyn Fn() -> f64) -> (usize, usize, u64) {
         let n = self.p.n;
         let x = self.lp.col_values();
         let st = self.lp.save_state();
         let it0 = self.lp.total_iterations();
         let mut open: Vec<usize> = (0..n).filter(|&j| self.p.is_int[j] && !self.ds_fixed(j, lim)).collect();
-        let (mut tries, mut hits) = (0usize, 0usize);
-        while !self.time_up() && Self::ds_worth(tries, hits, spent(), value) {
+        let (mut tries, mut hits, mut sp0) = (0usize, 0usize, 0.0f64);
+        let mut done: Vec<(usize, bool)> = Vec::new();
+        let mut left: Vec<usize> = Vec::new();
+        if on('m') {
+            if let Some(p) = self.ds.memo.take().filter(|p| p.m == self.lp.num_rows() && p.x == x) {
+                let by_base = |j: usize| base.d[j] != 0.0 && base.l + base.d[j].abs() > lim;
+                let h = p.open.iter().filter(|&&j| [self.ds.lo[j], self.ds.up[j]].iter().any(|e| e.aim && e.l + e.d > lim) && !by_base(j)).count();
+                (tries, hits, sp0, done) = (p.tries, p.hits + h, p.spent, p.done);
+            }
+        }
+        let (tries0, hits0) = (tries, hits);
+        while !self.time_up() && Self::ds_worth(tries, hits, sp0 + spent(), value) {
             // 境界にいる列だけ (内側にいる列は、頂点の値が打ち切り値を越えないので固定できない)
             let mut best: Option<(f64, usize, usize, bool)> = None;
             for (q, &j) in open.iter().enumerate() {
                 let (cl, cu) = self.lp.col_bounds(j);
                 for (lower, e, at) in [(true, self.ds.lo[j], x[j] - cl <= 1e-6), (false, self.ds.up[j], cu - x[j] <= 1e-6)] {
                     let s = if e.d > 0.0 { e.l + e.d } else { f64::NEG_INFINITY };
-                    if at && best.is_none_or(|b| s > b.0) {
+                    if at && best.is_none_or(|b| s > b.0) && !done.contains(&(j, lower)) {
                         best = Some((s, q, j, lower));
                     }
                 }
@@ -421,6 +450,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let Some((_, q, j, lower)) = best else { break };
             open.swap_remove(q);
             tries += 1;
+            if on('m') {
+                done.push((j, lower));
+            }
             let (cl, cu) = self.lp.col_bounds(j);
             if lower { self.lp.set_col_bounds(j, cl + 1.0, cu) } else { self.lp.set_col_bounds(j, cl, cu - 1.0) }
             let r = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
@@ -437,17 +469,25 @@ impl<'a, L: MipLp> Solver<'a, L> {
             });
             self.lp.restore_state(&st);
             if dead {
-                self.ds_put(j, lower, Ev { l: f64::INFINITY, d: 1.0, b: if lower { cl } else { cu } });
+                self.ds_put(j, lower, Ev { l: f64::INFINITY, d: 1.0, b: if lower { cl } else { cu }, aim: true });
             }
             if let Some(s) = y.and_then(|y| self.ds_safe(y, false)) {
-                self.ds_merge(s.l, &s.d);
+                self.ds_merge(s.l, &s.d, true);
             }
             let n0 = open.len();
             let was = self.ds_fixed(j, lim) as usize;
             let o = std::mem::take(&mut open);
             open = o.into_iter().filter(|&j| !self.ds_fixed(j, lim)).collect();
             hits += n0 - open.len() + was;
+            if on('m') && was == 0 {
+                left.push(j);
+            }
         }
-        (tries, hits, self.lp.total_iterations() - it0)
+        if on('m') {
+            // 狙って固定できなかった列も、打ち切り値が良くなれば固定できる
+            left.extend(&open);
+            self.ds.memo = Some(Memo { m: self.lp.num_rows(), x, done, open: left, tries, hits, spent: sp0 + spent() });
+        }
+        (tries - tries0, hits - hits0, self.lp.total_iterations() - it0)
     }
 }
