@@ -128,6 +128,8 @@ struct Plan {
     rows: Vec<(Vec<(usize, f64)>, f64, f64)>,
     del: Vec<usize>,
     fix: Vec<usize>,
+    /// 元の行を残す (文字 `k`)。余る 1 本も落とさない
+    keep: bool,
 }
 
 impl Plan {
@@ -187,7 +189,7 @@ impl Plan {
         }
         // 1 本は残りから出る。いちばん長い行を落とす
         if let Some(k) = (0..out.len()).max_by_key(|&k| (out[k].0.len(), std::cmp::Reverse(k))) {
-            if !has('k') {
+            if !self.keep {
                 out.remove(k);
             }
         }
@@ -359,9 +361,9 @@ impl<'a> Gubs<'a> {
         }
         Some(out)
     }
-    fn plan(&self) -> (Plan, Count) {
+    fn plan(&self, on: impl Fn(char) -> bool) -> (Plan, Count) {
         let p = self.p;
-        let (mut pl, mut ct) = (Plan::default(), Count::default());
+        let (mut pl, mut ct) = (Plan { keep: on('k'), ..Default::default() }, Count::default());
         // 3 組以上の分解を並べる数は、問題を 1 回読む手間まで
         let mut budget = p.nnz;
         // 列 I → I の定義 (行、I = Σ a x + c の (a, c)、行の許容を I の目盛りに直したもの)
@@ -378,19 +380,19 @@ impl<'a> Gubs<'a> {
                     let flat = r.iter().all(|x| x.1.abs() == r[0].1.abs());
                     if lo == up {
                         // 値が 1 種類の長い行 (Σx − Σy = 0 など) は、2 組なら元と同じ、3 組以上は分解が決まらない
-                        if flat && !has('d') {
+                        if flat && !on('d') {
                             continue;
                         }
-                        let Some(gs) = self.split(r, if has('d') { 24 } else { 2 }) else { continue };
-                        if gs.len() == 2 && has('q') {
+                        let Some(gs) = self.split(r, if on('d') { 24 } else { 2 }) else { continue };
+                        if gs.len() == 2 && on('q') {
                             if pl.eq2(&gs[0], &gs[1], up, 2.0 * ROW_TOL) {
                                 ct.eq += 1;
                                 pl.del.push(i);
                             }
-                        } else if gs.len() > 2 && has('d') && pl.dec(&gs, up, &mut budget) {
+                        } else if gs.len() > 2 && on('d') && pl.dec(&gs, up, &mut budget) {
                             ct.dec += 1;
                         }
-                    } else if has('l') && !flat && (lo == f64::NEG_INFINITY || up == f64::INFINITY) {
+                    } else if on('l') && !flat && (lo == f64::NEG_INFINITY || up == f64::INFINITY) {
                         let (neg, b) = if up.is_finite() { (r.clone(), up) } else { (r.iter().map(|&(j, v)| (j, -v)).collect(), -lo) };
                         let Some(gs) = self.split(&neg, 2) else { continue };
                         if gs.len() == 2 && pl.le2(&gs[0], &gs[1], b) {
@@ -399,7 +401,7 @@ impl<'a> Gubs<'a> {
                         }
                     }
                 }
-                (Some(&(c, k)), None) if lo == up && r.len() > 2 && has('q') => {
+                (Some(&(c, k)), None) if lo == up && r.len() > 2 && on('q') => {
                     let q: Option<Vec<(usize, f64)>> = r.iter().filter(|x| x.0 != c).map(|&(j, v)| div(-v, k).map(|q| (j, q))).collect();
                     if let (Some(q), Some(b)) = (q, div(up, k)) {
                         defs.entry(c).or_default().push((i, q, b, ROW_TOL / k.abs()));
@@ -441,7 +443,7 @@ impl<'a> Gubs<'a> {
 pub(crate) fn run(p: &MipProblem, verbose: bool, tag: &str) -> Option<MipProblem> {
     let t0 = std::time::Instant::now();
     crate::ticks::pre_add(crate::ticks::PX_COEF, p.nnz as u64);
-    let (pl, ct) = Gubs::new(p).plan();
+    let (pl, ct) = Gubs::new(p).plan(has);
     let nz: usize = pl.rows.iter().map(|r| r.0.len()).sum();
     crate::ticks::pre_add(crate::ticks::PX_COEF, nz as u64);
     if pl.rows.is_empty() && pl.fix.is_empty() {
@@ -452,7 +454,7 @@ pub(crate) fn run(p: &MipProblem, verbose: bool, tag: &str) -> Option<MipProblem
     }
     let mut dead = vec![false; p.m];
     let mut dz = 0usize;
-    if !has('k') {
+    if !pl.keep {
         for &i in &pl.del {
             dead[i] = true;
             dz += p.rows[i].len();
@@ -545,7 +547,7 @@ mod tests {
     fn vallink_middle_column() {
         // Σx = 1、Σy ≤ 1、I = x1 + 2 x2 + 3 x3、2 I = 2 y4 + 4 y5 + 8 y6 (y の側は選ばなければ 0)
         let p = prob(7, 1, vec![(ones(0..4), 1.0, 1.0), (ones(4..7), -INF, 1.0), (vec![(1, 1.0), (2, 2.0), (3, 3.0), (7, -1.0)], 0.0, 0.0), (vec![(4, 2.0), (5, 4.0), (6, 8.0), (7, -2.0)], 0.0, 0.0)]);
-        let (mut pl, ct) = Gubs::new(&p).plan();
+        let (mut pl, ct) = Gubs::new(&p).plan(|c| c == 'q');
         assert_eq!((ct.eq, ct.mid, pl.del.len()), (1, 1, 1));
         // 値 3 (x3) と 4 (y6) は相手がないので 0
         pl.fix.sort_unstable();
