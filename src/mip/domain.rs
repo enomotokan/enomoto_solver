@@ -1711,6 +1711,8 @@ impl Domain {
             (u.min(l), (use_up && d.min_inf[i] > 0) || (use_lo && d.max_inf[i] > 0))
         };
         let (mut slack, mut inf) = room(self);
+        // 境界が実際に動いた回数 (`n_set`)。動いていなければ、余裕と列の幅は前のまま (項目の多くは境界を動かさない。analysis/rework_20261228)
+        let mut n_set = self.n_set;
         for k in 0..row.len() {
             let (j, a) = row[k];
             let w = a.abs() * (self.up[j] - self.lo[j]);
@@ -1784,6 +1786,11 @@ impl Domain {
                     }
                 }
             }
+            if self.n_set == n_set {
+                cap = cap.max(w);
+                continue;
+            }
+            n_set = self.n_set;
             cap = cap.max(a.abs() * (self.up[j] - self.lo[j]));
             (slack, inf) = room(self);
         }
