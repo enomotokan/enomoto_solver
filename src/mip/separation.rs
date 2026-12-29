@@ -994,6 +994,14 @@ pub(super) mod sepprof {
             *lap = now;
         }
     }
+    /// [`lap`] の、段階を持たない分離器の形: 時間と手間を分離器 `src` に直接足す ([`super::super::seplearn`] だけ)
+    pub fn lap_src(src: u8, lap: &mut std::time::Instant) {
+        let now = std::time::Instant::now();
+        let t = crate::ticks::total_with_diag();
+        let d = LAST_TICKS.with(|c| t - c.replace(t));
+        super::super::seplearn::add_src(src, (now - *lap).as_secs_f64(), d);
+        *lap = now;
+    }
     pub fn report(tag: &str) {
         if !on() {
             return;
@@ -5079,7 +5087,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.sep.sep_pass = round;
             self.sep.sep_adapt.ran = 0;
             // `ENOMOTO_MIP_SEPSTAT`: 分離器ごとの計測 ([`super::seplearn`])
-            let sl_on = self.sep.sl.stat && !self.params.submip && job.is_none();
+            let sl_on = self.sep.sl.stat && !self.params.submip && (job.is_none() || super::rlt::on());
             if sl_on {
                 self.sep.sl.begin_call(false);
             }
@@ -12266,6 +12274,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         tag(&mut cands[nsrc0..], sepprof::SRC_RLT);
         nsrc0 = cands.len();
+        if super::rlt::on() {
+            sepprof::lap_src(sepprof::SRC_RLT, &mut lap);
+        }
         // 試作 `ENOMOTO_MIP_MUSHAGG` (既定では使わない): 変数上下限を持たない一般整数列を消す 2 本の行の集約 ([`mush_agg_cuts`])。根だけ
         if let Some(mode) = mushagg_mode() {
             if !light && !self.params.submip {
