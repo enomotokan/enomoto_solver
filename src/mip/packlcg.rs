@@ -289,9 +289,9 @@ pub(crate) fn detect(p: &MipProblem) -> Option<Pk> {
             if seen.contains(&s0) {
                 continue;
             }
-            let mut cols: std::collections::HashSet<u32> = Default::default();
+            let mut cols: crate::fixhash::HashSet<u32> = Default::default();
             let mut share: std::collections::BTreeMap<u32, u32> = Default::default();
-            let mut its: std::collections::HashSet<u32> = Default::default();
+            let mut its: crate::fixhash::HashSet<u32> = Default::default();
             let (mut j, mut nx) = (Vec::new(), Some(s0));
             while let Some(b) = nx {
                 j.push(b);
