@@ -3590,7 +3590,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// [`Self::root_cut_loop`] の前・後の段: まだなら拡張の LP からカットを作り、今の点を切るものがなくなるまで足して解き直す。
-    /// 返り値は LP の値が上がったか (LP が解けなければ `None`)。同じカットの破れが LP の許容の内側で残っても、値が上がらなければ止める
+    /// 返り値は LP の値がループの停滞の判定を越えて上がったか (LP が解けなければ `None`)。同じカットの破れが LP の許容の内側で残っても、値が上がらなければ止める
     fn psplit_stage(&mut self, name: &str) -> Option<bool> {
         let k0 = crate::ticks::total();
         let o0 = self.lp.objective();
@@ -3631,7 +3631,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.verbose {
             eprintln!("MIP: PSPLIT_AT {name}: {rounds} rounds, {added} cuts, obj {:.10e} -> {:.10e}, work {:.3e} for the extended LP + {:.3e}", o0 + self.p.offset, o1 + self.p.offset, k1 - k0, crate::ticks::total() - k1);
         }
-        Some(o1 > o0 + 1e-6 * o0.abs().max(1.0))
+        // ループの停滞の判定と同じ幅で見る (dcmulti: 相対 3e-6 の伸びでループに戻り、20 周・1.5 秒を使っていた)
+        Some((o1 - o0) / stall_scale(o1, o0, self.p.offset, false) > 1e-4)
     }
 
     fn root_cut_loop_plain(&mut self, root_iters: u64) -> bool {
