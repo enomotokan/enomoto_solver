@@ -3,7 +3,7 @@ import sys
 from blk import *
 s = Inst(sys.argv[1], sys.argv[2]); N = int(sys.argv[3]); n = 0
 for i, (c, v) in enumerate(s.R):
-    if s.kind[i] in ("one", "vub", "clq") or not s.fr[c].any(): continue
+    if (len(sys.argv) > 4 and s.kind[i] != sys.argv[4]) or s.kind[i] in ("one", "vub", "clq") or not s.fr[c].any(): continue
     b = Block(s, [i], True); r = b.dist(tl=3.0) if 0 < b.k <= 60 else ("skip",)
     if r[0] != "out" or r[1] < 1e-3: continue
     n += 1

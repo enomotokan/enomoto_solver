@@ -56,11 +56,18 @@ class Block:
                 c, v, l, u = s.proj(i, S, free)
                 lo = np.where(v > 0, v * s.lb[c], v * s.ub[c]).sum(); hi = np.where(v > 0, v * s.ub[c], v * s.lb[c]).sum()
                 if (u < INF and hi > u + 1e-9) or (l > -INF and lo < l - 1e-9): b.L.append((c, v, l, u)); b.aux += 1
-        b.lo = s.lb[b.J].copy(); b.up = s.ub[b.J].copy(); b.xs = s.x[b.J]; b.cap = False; x = b.xs
-        for t in range(b.k):  # 無限の境界は箱で切る (外に出たときは箱を広げて確かめる)
-            w = 10 * max(1.0, abs(x[t]))
-            if b.up[t] > 1e15: b.up[t] = max(x[t], b.lo[t] if b.lo[t] > -1e15 else 0) + w; b.cap = True
-            if b.lo[t] < -1e15: b.lo[t] = min(x[t], b.up[t]) - w; b.cap = True
+        b.lo = s.lb[b.J].copy(); b.up = s.ub[b.J].copy(); b.xs = s.x[b.J]; b.cap = False; x = b.xs; b.rays = []
+        b.up[b.up > 1e7] = INF; b.lo[b.lo < -1e7] = -INF; b.lo0, b.up0 = b.lo.copy(), b.up.copy()   # 大きすぎる境界は無いものとみなす (緩め。1e12 の箱では 1e-11 の係数が効いて誤る)
+        ok = {(t, q): True for t in range(b.k) for q in (1, -1)}
+        for c, v, l, u in b.L:
+            for j, z in zip(c, v):
+                t = b.id[int(j)]
+                if u < INF: ok[t, 1 if z > 0 else -1] = False
+                if l > -INF: ok[t, -1 if z > 0 else 1] = False
+        for t in range(b.k):  # 無限の境界は箱で切り、1 列だけの無限の方向は別に入れる。カットの右辺は、持ち上げのときに箱なしで取り直す
+            w = 100 * max(1.0, abs(x[t]))
+            if b.up[t] == INF: b.up[t] = max(x[t], b.lo[t] if b.lo[t] > -INF else 0) + w; b.cap = True; b.rays += [(t, 1)] if ok[t, 1] else []
+            if b.lo[t] == -INF: b.lo[t] = min(x[t], b.up[t]) - w; b.cap = True; b.rays += [(t, -1)] if ok[t, -1] else []
         b.w = 1 / np.maximum(1.0, np.minimum(abs(x - b.lo), abs(b.up - x)) * 1.0); b.int = s.isint[b.J]
     def oracle(b):
         h = highspy.Highs(); h.setOptionValue("output_flag", False); h.setOptionValue("threads", 1); h.setOptionValue("mip_rel_gap", 0.0); h.setOptionValue("mip_abs_gap", 1e-9); h.setOptionValue("time_limit", 5.0)
@@ -96,6 +103,7 @@ class Block:
             if v is None or len(v) == 0: return st, 0, None, None, 0
             add(v)
         else: add(P[np.argmin(((P - b.xs) ** 2).sum(1))])
+        for t, q in b.rays: m.addCol(0.0, 0, INF, 1, np.array([t], np.int32), np.array([float(q)]))
         best = (0.0, None, None)
         for it in range(maxit):
             m.run(); assert m.getModelStatus() == highspy.HighsModelStatus.kOptimal, m.getModelStatus()  # スレッド数の違う Highs が同じプロセスにあると、黙って解かずに返る
