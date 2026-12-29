@@ -1525,6 +1525,10 @@ fn ext_check(iter_idx: usize, stage_b: bool, bound: impl FnOnce() -> f64) -> boo
             }
             let b = pre.unwrap_or_else(|| (bound.take().unwrap())());
             bval = Some(b);
+            // 診断 (`ENOMOTO_MIP_DIAG_CUTPROG=1`、既定は切): 進みの判定が見た値
+            if env_str!("ENOMOTO_MIP_DIAG_CUTPROG").is_some_and(|v| v == "1") {
+                eprintln!("CUTPROG: iter {iter_idx} stage_b {stage_b} bound {b:.12e} last {:.12e} start {:.12e} window {} frac {}", last.unwrap_or(f64::NAN), pr.start, pr.window, pr.frac);
+            }
             // 下界が求まらない (双対実行可能でない基底などで -inf) ときは、この回は見送る (前の値も残す)
             if !b.is_finite() {
                 bval = None;
@@ -5127,6 +5131,18 @@ fn solve_slope_intercept_dual_retrying(std: &StdForm, opts: &crate::types::LpOpt
     if res.is_some() || !(singular || uncertified) {
         return res;
     }
+    // `ENOMOTO_SIMPLEX_RETRY_EXTSTOP=1` (analysis/lpstall_20261228/stall.md の 9 節、既定は切): 1 回目が呼び手の打ち切り (反復の上限・目的値・時刻・止めの合図) で終わっていれば、
+    // 破綻ではないので解き直さない。途中で特異になって巻き戻しで直った求解は `SINGULAR_BAILOUT` が立ったまま残るので、その後に打ち切られた求解もここに来る
+    let stop1 = EXT_CTRL.with(|x| x.get()).map_or(ExtStop::None, |_| EXT_STOP.with(|x| x.get()));
+    if stop1 != ExtStop::None || crate::cancel::is_cancelled() {
+        let skip = env_def!("ENOMOTO_SIMPLEX_RETRY_EXTSTOP", "0").is_some_and(|v| v != "0");
+        if env_str!("ENOMOTO_DIAG_RETRYEXT").is_some() {
+            eprintln!("RETRYEXT m {} stop {stop1:?} singular {singular} uncertified {uncertified} {}", std.n_rows, if skip { "skipped" } else { "retried" });
+        }
+        if skip {
+            return res;
+        }
+    }
     // `ENOMOTO_MIP_OVERRUN3` の `l` (既定、2026-11-22 から。analysis/mittelmann_ready_20261103/overrun.md・analysis/shelved_20261122): 1 回目の後で期限 (`ExtControl` の時刻の上限、
     // スレッドの期限) を過ぎているか止めの合図が立っていれば解き直さない (結論なしで返す。呼び出し側は期限で止まったのと同じに扱う)。
     // sorrell3 の根の LP は期限の後にこの解き直しを始め、最初の LU 分解 (`warm_start_basis`) に数秒かかっていた
@@ -5404,9 +5420,9 @@ pub(crate) fn set_price_key(key: Option<u64>) {
 fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate::types::LpOptions, safe_pivot: bool) -> Option<SimplexResult> {
     let _tk = crate::mip::tkscan::span2("dual");
     crate::ticks::lp_touch(crate::ticks::LT_SETUP, std.n_total + std.n_rows);
-    // `ENOMOTO_T_DUAL_RANGE_CHECK=6` ([`polish_with_true_bounds`]): 反転するまでの手間を測る起点
-    if tunable!("ENOMOTO_T_DUAL_RANGE_CHECK", 1usize, usize) == 6 {
-        DUAL_T0.with(|c| c.set(crate::ticks::total()));
+    // `ENOMOTO_T_DUAL_RANGE_CHECK=6`・`=8` ([`polish_with_true_bounds`]): 反転するまでの手間を測る起点
+    if matches!(tunable!("ENOMOTO_T_DUAL_RANGE_CHECK", 1usize, usize), 6 | 8) {
+        DUAL_T0.with(|c| c.set(crate::ticks::total_quiet()));
     }
     let mut drop_watch = super::DropWatch::new(false);
     // 試し分解がピボットを特異として却下したら、この求解の残りは安全モードにする(下の
@@ -9855,6 +9871,15 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
     // 分枝限定法のノードの LP だけ (ほかの LP は `=1` のまま)。反転の前の基底・非基底の側・基底の値を写して持つ (行と列の数に比例)
     let range_try6 = range_check_mode == 6 && RANGE_SLACK_ACTIVE.with(|c| c.get());
     let range_rel = range_rel && range_check_mode != 6;
+    // `=7` (試作、analysis/lpstall_20261228/stall.md の 3 節): 確かめは `=1` と同じ (利得 > `TOL` の列)。見つかったら反転せずに、`ENOMOTO_T_DUAL_RANGE_ONESIDED` と
+    // 同じく費用を 2 のべき乗倍した主単体法で、今の主実行可能な点から直す。直せなければ `=1` のとおり反転する。
+    // `=8` (試作、同 10 節): `=1` のとおり反転し、反転の後の手間がこの求解の反転までの手間を越えたら、反転の前に戻して `=7` の形で直す。
+    // 払いすぎは反転までの手間 1 回分までで、越えない反転の道筋は `=1` と同じ。新しい数はない
+    let mut range_primal = range_check_mode == 7;
+    let range_try8 = range_check_mode == 8;
+    let range_rel = range_rel && !range_primal && !range_try8;
+    // `=8`: 反転の前の (基底, 基底の位置, 非基底の側, 戻す手間の時刻)
+    let mut range8_snap: Option<(Vec<usize>, Vec<Option<usize>>, Vec<Option<NbStatus>>, f64)> = None;
     // `=6`: 反転の前の (基底, 基底の位置, 非基底の側, 反転した列の利得の合計, 反転した時の手間, 戻すまでの手間の枠)
     let mut range6_snap: Option<(Vec<usize>, Vec<Option<usize>>, Vec<Option<NbStatus>>, f64, f64, f64)> = None;
     // `=6`: 反転の前に戻した (以後は打ち切りを見ない)
@@ -9959,6 +9984,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
             }
         }};
     }
+    let polish_proglb = env_str!("ENOMOTO_SIMPLEX_POLISH_PROGLB").is_some_and(|v| v != "0");
     let max_iters = super::max_iters_for(m, n_total);
     for iter_idx in 0..max_iters {
         if iter_idx & 63 == 0 && crate::cancel::is_cancelled() {
@@ -9971,7 +9997,9 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
         // `=6`: 反転の後の仕上げがこの LP の反復の上限 (分枝限定法が渡す既存の上限、[`ExtControl::iteration_limit`]) に当たったら、
         // 反転の前に戻して引く形で終える (払った手間は戻らないが、上限で止まった LP の全論理変数からの解き直し・Error を避ける)。
         // 戻した後は打ち切りを見ずに、戻した点 (主実行可能・真の費用で許容の内) を最適として返す
-        let ext_stop_now = !range6_back && ext_check(iter_idx, false, || f64::NEG_INFINITY);
+        // 試作 `ENOMOTO_SIMPLEX_POLISH_PROGLB=1` (既定は切、analysis/lpstall_20261228/stall.md の 10 節): 進みの見張り ([`ExtProgress`]) に、仕上げの中でも
+        // 今の基底の双対から作った下界 (どの基底でも正しい) を渡す。今までは -inf で、見張りの判定が毎回飛んでいた。打ち切り値との比べは今までどおりしない
+        let ext_stop_now = !range6_back && ext_check(iter_idx, false, || if polish_proglb { lower_bound_from_basis(std, basis, &lu) } else { f64::NEG_INFINITY });
         if ext_stop_now && range6_snap.is_some() && EXT_STOP.with(|x| x.get()) == ExtStop::IterationLimit {
             EXT_STOP.with(|x| x.set(ExtStop::None));
             range6_back = true;
@@ -10001,6 +10029,29 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
             RANGE_SLACK.with(|c| c.set(c.get() + sl));
             rangechk_note_slack(0.0);
             RANGECHK_SLACK6.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            continue;
+        }
+        // `=8`: 反転の後の手間が反転までの手間を越えた。反転の前の点に戻し、次の最適の判定で主単体法で直す
+        if !ext_stop_now && iter_idx & 63 == 0 && range8_snap.as_ref().is_some_and(|s| crate::ticks::total_quiet() > s.3) {
+            let (b0, bp0, nb0, _) = range8_snap.take().unwrap();
+            range_primal = true;
+            basis.copy_from_slice(&b0);
+            basis_pos.copy_from_slice(&bp0);
+            nb_status.copy_from_slice(&nb0);
+            lu = refactorize(std, basis_pos, Some(&lu))?;
+            pivot_log.clear();
+            pivot_flips.clear();
+            dse_invalidate(&mut dse);
+            lu.solve_into(&compute_rhs_plain(std, nb_status), &mut lu_scratch, &mut x_b);
+            polish_fresh_d(std, &lu, basis, &std.c, &mut lu_scratch, &mut d);
+            noise_feasible.fill(false);
+            infeasible_rows.rebuild(m, |i| row_infeasible_plain(std, basis, &x_b, &noise_feasible, i, tol_floor));
+            kernel.reset_periodic();
+            stall_count = 0;
+            bland_mode = false;
+            if env_str!("ENOMOTO_DIAG_RANGE8").is_some() {
+                eprintln!("RANGE8: m {m} back to the point before the flips at polish_iter={iter_idx}, infeasible rows {}", infeasible_rows.rows.len());
+            }
             continue;
         }
         if range_rounds > 0 {
@@ -10243,7 +10294,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                 eprintln!("DEBUG_EXT: true-cost dual infeasibility: max abs {amax:.3e}, max rel to |c|+sum|a y| {rmax:.3e}, #rel>1e-12/1e-10/1e-8/1e-6 = {cnt:?}");
             }
             // A2 (`range_check`、上の宣言を参照): 許容 (`dual_tol`) の内でも、幅いっぱいに動かすと目的が `TOL` を越えて良くなる列
-            if true_dual_feasible && range_check && range_rounds < HANDOFF_MAX_ROUNDS {
+            if true_dual_feasible && range_check && range_rounds < HANDOFF_MAX_ROUNDS && !(range_primal && onesided_rounds < HANDOFF_MAX_ROUNDS) {
                 // `=2` の目安: 今の点の目的値 (標準形の費用で。尺度をかけても利得と同じ倍率で動く)
                 // 診断 `RANGECHK` (`ENOMOTO_MIP_LOG`、道筋は変えない): 反転しなかった列の |d| × 幅の合計 (見逃した量) を、`=2` の目安に対する倍率で数える
                 let rc_diag = rangechk_diag_on();
@@ -10332,6 +10383,10 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                         let budget = (now - DUAL_T0.with(|c| c.get())).max(0.0);
                         range6_snap = Some((basis.to_vec(), basis_pos.to_vec(), nb_status.to_vec(), sl, now, budget));
                     }
+                    if range_try8 && !range_primal {
+                        let now = crate::ticks::total_quiet();
+                        range8_snap = Some((basis.to_vec(), basis_pos.to_vec(), nb_status.to_vec(), now + (now - DUAL_T0.with(|c| c.get())).max(0.0)));
+                    }
                     rcd_add(4, range_flips.len() as u64);
                     if env_str!("ENOMOTO_DEBUG_EXT_ITERS").is_some() {
                         eprintln!("DEBUG_EXT: polish range-check flips={} round={range_rounds} at polish_iter={iter_idx}", range_flips.len());
@@ -10368,7 +10423,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
             // `ENOMOTO_T_DUAL_RANGE_ONESIDED` (宣言は `onesided_mode`): 動ける側の境界が無限の列 (不等式の行のスラックなど) は、上の範囲の
             // 確かめの反転ができない。行からの含意の幅で測った目的の食い違いが目安を越えるなら、費用を 2 のべき乗倍して
             // (被約費用が主単体法の許容を越えるようにして) 主単体法で直す
-            if true_dual_feasible && onesided_mode > 0 && onesided_rounds < HANDOFF_MAX_ROUNDS {
+            if true_dual_feasible && (onesided_mode > 0 || range_primal) && onesided_rounds < HANDOFF_MAX_ROUNDS {
                 // 向きの誤った被約費用の大きさ (丸めの雑音の内なら 0)
                 let wrong = |j: usize| -> f64 {
                     let v = match nb_status[j] {
@@ -10379,7 +10434,14 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                     };
                     if v > (round_k * d_mag[j]).max(noise_tol) { v } else { 0.0 }
                 };
-                let bad: Vec<(usize, f64)> = (0..n_total).filter(|&j| !(std.lb[j].is_finite() && std.ub[j].is_finite())).map(|j| (j, wrong(j))).filter(|&(_, v)| v > 0.0).collect();
+                // `=7`: 幅の有限な列も、幅いっぱいの利得が `TOL` を越えれば (`=1` が反転する列) 入れる
+                let wide = |j: usize| std.lb[j].is_finite() && std.ub[j].is_finite();
+                let bad: Vec<(usize, f64)> = (0..n_total)
+                    .filter(|&j| !wide(j) || range_primal)
+                    .map(|j| (j, wrong(j)))
+                    .filter(|&(j, v)| v > 0.0 && (!wide(j) || v * (std.ub[j] - std.lb[j]) > TOL))
+                    .collect();
+                let ranged = bad.iter().any(|&(j, _)| wide(j));
                 if !bad.is_empty() {
                     let mut d1 = vec![0.0f64; n_total];
                     for &(j, _) in &bad {
@@ -10388,7 +10450,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                     let obj: f64 = (0..n_total).map(|j| std.c[j] * x[j]).sum();
                     let (gap, _) = noise_accept_gap(std, &x, &vec![0.0; m], &d1);
                     let lim = if onesided_mode == 1 { TOL } else { 1e-6 } * obj.abs().max(1.0);
-                    if gap.is_finite() && gap > lim {
+                    if ranged || (gap.is_finite() && gap > lim) {
                         onesided_rounds += 1;
                         let big = bad.iter().fold(0.0f64, |a, &(_, v)| a.max(v));
                         // 一番大きい向き違いを 1e-6 〜 2e-6 に写す倍率
@@ -10431,6 +10493,9 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                         EXT_STOP.with(|c| c.set(saved.0));
                         RESTART_BAILOUT.with(|c| c.set(saved.1));
                         onesided_rounds = HANDOFF_MAX_ROUNDS;
+                        if ranged {
+                            continue; // `=7`・`=8`: 反転 (`=1`) で直す
+                        }
                     }
                 }
             }
