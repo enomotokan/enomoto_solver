@@ -2102,6 +2102,11 @@ impl IpmKkt {
         IpmKkt::Aug(AugKkt::new(a))
     }
 
+    /// [`Self::augmented`] と同じだが、因子の非零数が上限を超えたら `None`。
+    pub fn try_augmented(a: &FaerCsr) -> Option<Self> {
+        AugKkt::try_new(a, max_factor_nnz()).map(IpmKkt::Aug)
+    }
+
     pub fn is_normal(&self) -> bool {
         matches!(self, IpmKkt::Normal(_))
     }

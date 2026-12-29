@@ -9,7 +9,7 @@ use super::problem::MipProblem;
 use crate::fixhash::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-/// 種類の名前 (番号の順)
+/// 種類の名前 (番号の順。11 の flowsplit は外した試作の席で、記録の番号をずらさないために残す)
 pub(crate) const NAMES: [&str; 14] = ["clique", "implbd", "cover", "cmir1", "flowcover", "zerohalf", "path", "mcf", "tableau", "mtz", "psplit", "flowsplit", "balcut", "other"];
 pub(crate) const CLIQUE: u8 = 0;
 pub(crate) const IMPLBD: u8 = 1;
@@ -22,7 +22,6 @@ pub(crate) const MCF: u8 = 7;
 pub(crate) const TABLEAU: u8 = 8;
 pub(crate) const MTZ: u8 = 9;
 pub(crate) const PSPLIT: u8 = 10;
-pub(crate) const FLOWSPLIT: u8 = 11;
 pub(crate) const BALCUT: u8 = 12;
 pub(crate) const OTHER: u8 = 13;
 
