@@ -1,0 +1,25 @@
+BOUNDTRY: solve start
+MIP: root LP basis from the presolve LP probing: none
+MIP: SHRINK presolve end: restart 0, t 0.238s, incumbent none, fixed integer columns 0, free columns 9733 of 9733, root reduced-cost fixings 0
+MIP: solving the root LP (0.27s)
+MIP: root LP 2.8767542444e3 (319 iters, 0.29s)
+MIP: root LP size: rows 4794, free columns 9733, nonzeros 49334
+MIP: root LP work: 0.028556 tick-s (319 iters, 0.028s)
+MIP: SHRINK root LP end: restart 0, t 0.295s, incumbent none, fixed integer columns 0, free columns 9733 of 9733, root reduced-cost fixings 0
+MIP: restart check: newly fixed 4473, integer columns 5333, free at the root 5333, threshold 66.1, root LP 0.03s
+MIP: restart: substituted the fixed columns into the carried cuts (234 -> 232 cuts)
+MIP: restart 1 (4473 of 5333 integer columns newly fixed at the root, 232 cuts kept) (25.49s)
+MIP: restart 1: pseudocost observations: columns up 0, down 0, both 0 (free integer columns 860); observations up 0, down 0; nodes 0
+MIP: restart cuts mapped through the presolve by substitution: 221 of 232 kept (without substitution 146)
+MIP: root LP basis from the presolve LP probing: none
+MIP: root LP basis from before the restart: 1216 of 1296 rows matched
+MIP: SHRINK presolve end: restart 1, t 0.059s, incumbent none, fixed integer columns 0, free columns 1676 of 1676, root reduced-cost fixings 8
+MIP: solving the root LP (0.10s)
+MIP: root LP after the restart: Optimal, 649 iters (0.14s)
+MIP: root LP 1.0035566936e4 (649 iters, 0.14s)
+MIP: root LP size: rows 1296, free columns 1676, nonzeros 8844
+MIP: root LP work: 0.034231 tick-s (649 iters, 0.039s)
+MIP: SHRINK root LP end: restart 1, t 0.138s, incumbent none, fixed integer columns 0, free columns 1676 of 1676, root reduced-cost fixings 8
+MIP: the root LP bound 1.0096490952e4 closed the gap to the prune limit 1.0116762418e4 (incumbent None, 1.01s)
+{"status": "infeasible", "objective": null, "bound": null, "nodes": 0, "time": 31.422}
+rc 0

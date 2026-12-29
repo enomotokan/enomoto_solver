@@ -6462,6 +6462,14 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     // 試作 `ENOMOTO_MIP_OBJUB` の `a`・`k` ([`objub`]): 知っている一番良い解の値を目的の列の境界に入れて、前処理からやり直す
     if objub::pre_on() && use_presolve && outer_first(&params) && (!objub::AGAIN.with(|f| f.get()) || (objub::has('3') && hnf_subst_map.is_empty())) && !UNB_CHECK.with(|f| f.get()) {
         if let Some((q, u, x)) = objub_problem(p, &params, &presolved, tpre_orig.as_ref(), hnf_subst_map.is_empty(), (t_pre.elapsed().as_secs_f64(), remaining(params).time_limit), crate::ticks::total() - tk_pre) {
+            // 診断 `ENOMOTO_MIP_FORMSTAGE` の `R`: 解の値を入れる前の、最初の前処理の後の大きさを縮みの基準にする
+            if formstage::at('R') {
+                let b = match &presolved {
+                    Some(Presolved::Reduced { prob, .. }) => prob,
+                    _ => p,
+                };
+                formstage::presolved((0..b.n).filter(|&j| b.col_lo[j] < b.col_up[j]).count());
+            }
             drop(presolved);
             drop(_prechain);
             solver::START_SOL.with(|s| *s.borrow_mut() = None);
