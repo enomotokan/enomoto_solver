@@ -3365,6 +3365,8 @@ fn prgrow_diag() -> bool {
 /// 止まらないので、used が予算を大きく越えることがある (40163 4T: 予算 5.99e6 に used 2.68e9)。次の回の長さはその used の倍から
 /// 始まり、PRGROW で伸びて 65 秒かかった。
 /// - `a`: 次の回の長さの元を、前の回の used ではなく min(used, その回の予算) にする (`U` の 2×これまでの回の最大、`V`・`G` の 2×前の回)
+/// - `b`: 手間の予算だけの LCG の探索で、伝播が手間の上限で打ち切られ、動いた列が全部まだ固定されていない整数列なら、固定までに要る周の数 ×
+///   この周の手間が回の残りの予算を超えるときにやめる ([`super::domain::Domain::creeping_over`]。`creeping_far` の行と列の数の和の代わりに残りの予算と比べる)
 pub(crate) fn prcap(c: char) -> bool {
     env_str!("ENOMOTO_MIP_PRCAP").is_some_and(|v| v.contains(c))
 }
