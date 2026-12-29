@@ -288,7 +288,7 @@ mod crossover;
 /// 試作 `ENOMOTO_XO_INTFIRST` の整数列の印を置く ([`crossover::set_xo_int_hint`])
 pub(crate) use crossover::set_xo_int_hint;
 /// 傾き・切片双対二段解法と内点法 + クロスオーバーの同時実行 (`RootSolver::Auto`)。
-mod race;
+pub(crate) mod race;
 mod sifting;
 mod dualize;
 pub(crate) mod lpcheck;
@@ -1806,6 +1806,11 @@ fn solve_presolved(std: StdForm, opts: &crate::types::LpOptions) -> SimplexResul
     let n_orig = std.n_total - std.n_rows;
     let subs = split_std_form(&std, &groups);
     drop(std);
+    if opts.auto_alt {
+        // 試作 `ENOMOTO_LP_ALT1T`: 1 スレッドなので組を順に解く
+        let results = subs.into_iter().map(|s| solve_block(s, opts)).collect();
+        return assemble_split(n_orig, &groups, results);
+    }
     let races: Vec<bool> = subs.iter().map(|s| block_races(s, opts)).collect();
     let mut results: Vec<Option<SimplexResult>> = (0..subs.len()).map(|_| None).collect();
     // 同時実行しない組 (並列に解く)。
@@ -1860,6 +1865,10 @@ fn block_races(std: &StdForm, opts: &crate::types::LpOptions) -> bool {
 
 /// 1 つの組 (分けない問題全体を含む) を、[`block_races`] なら同時実行で、そうでなければ選ばれたエンジンで解く。
 fn solve_block(std: StdForm, opts: &crate::types::LpOptions) -> SimplexResult {
+    if opts.auto_alt {
+        // 試作 `ENOMOTO_LP_ALT1T`: 1 スレッドで二段解法と内点法 + クロスオーバーを交互に進める
+        return race::solve_alternate(std::sync::Arc::new(std), *opts);
+    }
     if block_races(&std, opts) {
         // 大きな組: 傾き・切片双対二段解法と内点法 + クロスオーバーを同時に解き、先に結論を出した側を採る。
         race::solve_race(std::sync::Arc::new(std), *opts)
@@ -2502,6 +2511,8 @@ fn solve_lp_dual_full_status(variables: &[VariableData], objective: &Objective, 
             "Solving with the slope-intercept dual two-phase method (1 thread) and the interior-point method + crossover ({} threads) in parallel",
             opts.threads.max(2) - 1
         );
+    } else if opts.auto_alt {
+        user_log!("Solving with the slope-intercept dual two-phase method, alternating with the interior-point method + crossover if it takes long");
     } else if opts.ipm_crossover {
         user_log!("Solving with the interior-point method + crossover");
     } else {
