@@ -52045,7 +52045,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: LCGHARM tree: lcg clauses added {} conflicts {} tightened {} distinct used {}", c.lcg_stats[2], c.lcg_stats[0], c.lcg_stats[1], c.lcg_used_n);
             }
             if !self.params.submip {
-                if let Some(l) = super::mtz::tree_line() {
+                for l in [super::mtz::all_line(), super::mtz::tree_line()].into_iter().flatten() {
                     eprintln!("{l}");
                 }
             }
