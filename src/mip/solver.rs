@@ -16587,6 +16587,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             coefs.push((j, dj));
         }
+        super::leafrow::note_kind(obj, limit);
         let rhs = if obj { limit - konst } else { -konst };
         let minact: f64 = coefs.iter().map(|&(j, a)| if a > 0.0 { a * d.lo[j] } else { a * d.up[j] }).sum();
         let tol = num_err * tunable!("ENOMOTO_T_MIP_PROOF_NUM_TOL", 1e-9, f64);
@@ -36668,6 +36669,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // `ENOMOTO_MIP_RCROW` (既定 `re`): 打ち切り値で刈ったノードの LP から被約費用の行を作り、LCG のスレッドに渡す (`r` なら根の LP だけ)
         if !super::rcrow::has('r') {
             self.rcrow_offer();
+        } else if super::leafrow::tree_on() && !self.params.submip && self.snap.is_none() {
+            // 診断: `=1` と同じ所・同じ取り分で行を作り、影の溜めだけに入れる
+            let sh = match self.lcgt.as_ref() {
+                Some(h) => Some(h.sh.clone()),
+                None => self.shared.as_ref().and_then(|s| s.lcgt.lock().unwrap().clone()),
+            };
+            if let Some(sh) = sh.filter(|s| s.lr_allow(self.start.elapsed().as_secs_f64())) {
+                let t = Instant::now();
+                let r = self.rc_row_build(&mut 0);
+                sh.lr_push(r, t.elapsed().as_micros() as u64);
+            }
         }
         // サブ MIP では既定で使わない (`ENOMOTO_MIP_SUBMIP_PROOFS` で使う。HiGHS のサブ MIP は本体と同じく使う)
         if self.params.submip && env_str!("ENOMOTO_MIP_SUBMIP_PROOFS").is_none() && !super::submip_highs('f') || env_str!("ENOMOTO_MIP_NO_DUAL_PROOF").is_some() {
