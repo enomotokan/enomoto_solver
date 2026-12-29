@@ -54,6 +54,10 @@ pub struct LPack {
     rng_val: Vec<f64>,
 }
 
+/// 分解に渡す 1 行 (`(列, 値)` の並び)。行ごとの `Vec` でも、1 本の配列から切り出したスライスでもよい。
+pub trait LuRow: std::ops::Deref<Target = [(usize, f64)]> {}
+impl<T: std::ops::Deref<Target = [(usize, f64)]>> LuRow for T {}
+
 /// [`LPack::seg`] が返す 1 本分の要素 (添字と値のスライス、および密な区間)。
 #[derive(Clone, Copy)]
 pub struct LSeg<'a> {
@@ -494,7 +498,7 @@ fn sorted_find(idx: &[u32], j: u32) -> Option<usize> {
 impl KernelMatrix {
     /// 疎行 `(列, 値)` の並びから `m x m` の活性部分行列を構築する。
     /// 各行は列でソートし、重複座標は入力順に加算、厳密な 0 は落とす。
-    fn new(m: usize, rows_in: &[Vec<(usize, f64)>]) -> Self {
+    fn new<R: LuRow>(m: usize, rows_in: &[R]) -> Self {
         assert!(m <= u32::MAX as usize, "kernel row index must fit in u32");
         assert_eq!(rows_in.len(), m, "kernel input must be square");
         // 入力の総非ゼロ数
@@ -760,9 +764,10 @@ struct MarkowitzState {
     /// 行 `i` の現在の次数。
     row_degree: Vec<usize>,
 
-    /// 列バケット: `col_buckets[d]` = 現在次数ちょうど `d` の列。長さ `m + 1`。
+    /// 列バケット: `col_buckets[d]` = 現在次数ちょうど `d` の列。長さは、これまでに現れた最大の次数 + 1 以上 (最大 `m + 1`)。
+    /// 長さより先の次数の列は無い (`m + 1` 本を持つと、行の多い基底で空のバケットだけで大きなメモリになる)。
     col_buckets: Vec<Vec<usize>>,
-    /// 行バケット: `row_buckets[d]` = 現在次数ちょうど `d` の行。
+    /// 行バケット: `row_buckets[d]` = 現在次数ちょうど `d` の行。長さは `col_buckets` と同じ決め方。
     row_buckets: Vec<Vec<usize>>,
 
     /// `col_bucket_pos[j]` = 列 `j` の `col_buckets[col_degree[j]]` 内の位置。
@@ -855,15 +860,29 @@ thread_local! {
     static BUCKET_POOL: std::cell::RefCell<Vec<Vec<Vec<usize>>>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// プールからバケット配列を 1 つ取り出し、`n` 個の空バケットにして返す。
-fn take_buckets(n: usize) -> Vec<Vec<usize>> {
+/// プールからバケット配列を 1 つ取り出し、`n` 個以上 `cap` 個以下の空バケットにして返す
+/// (`n` を超える分は、前に使ったバケットの確保を残しているだけの空のもの)。
+fn take_buckets(n: usize, cap: usize) -> Vec<Vec<usize>> {
     let mut b = BUCKET_POOL.with(|p| p.borrow_mut().pop()).unwrap_or_default();
-    b.truncate(n);
+    b.truncate(cap);
     for v in b.iter_mut() {
         v.clear();
     }
-    b.resize_with(n, Vec::new);
+    if b.len() < n {
+        b.resize_with(n, Vec::new);
+    }
     b
+}
+
+/// 次数 `deg` のバケットの末尾に `x` を足し、その位置を返す (長さが足りなければ空のバケットを足す)。
+#[inline]
+fn push_bucket(buckets: &mut Vec<Vec<usize>>, deg: usize, x: usize) -> usize {
+    if deg >= buckets.len() {
+        buckets.resize_with(deg + 1, Vec::new);
+    }
+    let b = &mut buckets[deg];
+    b.push(x);
+    b.len() - 1
 }
 
 /// バケット配列をプールに返す (プールが [`BUCKET_POOL_MAX`] 個未満のときのみ)。
@@ -893,7 +912,7 @@ impl Drop for MarkowitzState {
 impl MarkowitzState {
     /// `m x m` の疎行 `rows_in` から消去状態を初期化する
     /// (次数・バケット・列最大値・稠密列フラグ・各種環境変数設定)。
-    fn new(m: usize, rows_in: &[Vec<(usize, f64)>]) -> Self {
+    fn new<R: LuRow>(m: usize, rows_in: &[R]) -> Self {
         let mat = KernelMatrix::new(m, rows_in);
 
         let mut col_max_abs = vec![0.0f64; m];
@@ -908,20 +927,18 @@ impl MarkowitzState {
         }
         let col_degree: Vec<usize> = (0..m).map(|j| mat.col(j).len()).collect();
 
-        let mut col_buckets = take_buckets(m + 1);
-        let mut row_buckets = take_buckets(m + 1);
+        // 次数 1 のバケットは空でも見るので、長さは 2 以上
+        let buckets_for = |deg: &[usize]| take_buckets(deg.iter().copied().max().unwrap_or(0).max(1) + 1, m.max(1) + 1);
+        let mut col_buckets = buckets_for(&col_degree);
+        let mut row_buckets = buckets_for(&row_degree);
         let mut col_bucket_pos = vec![None; m];
         let mut row_bucket_pos = vec![None; m];
 
         for j in 0..m {
-            let deg = col_degree[j];
-            col_bucket_pos[j] = Some(col_buckets[deg].len());
-            col_buckets[deg].push(j);
+            col_bucket_pos[j] = Some(push_bucket(&mut col_buckets, col_degree[j], j));
         }
         for i in 0..m {
-            let deg = row_degree[i];
-            row_bucket_pos[i] = Some(row_buckets[deg].len());
-            row_buckets[deg].push(i);
+            row_bucket_pos[i] = Some(push_bucket(&mut row_buckets, row_degree[i], i));
         }
 
         // この次数を超える列を「初期稠密」とみなす
@@ -1026,9 +1043,7 @@ impl MarkowitzState {
         }
         self.remove_from_bucket_col(j);
         self.col_degree[j] = new_deg;
-        let pos = self.col_buckets[new_deg].len();
-        self.col_bucket_pos[j] = Some(pos);
-        self.col_buckets[new_deg].push(j);
+        self.col_bucket_pos[j] = Some(push_bucket(&mut self.col_buckets, new_deg, j));
     }
 
     /// 行 `i` の次数を `new_deg` に更新し、必要ならバケットを移す。
@@ -1038,9 +1053,7 @@ impl MarkowitzState {
         }
         self.remove_from_bucket_row(i);
         self.row_degree[i] = new_deg;
-        let pos = self.row_buckets[new_deg].len();
-        self.row_bucket_pos[i] = Some(pos);
-        self.row_buckets[new_deg].push(i);
+        self.row_bucket_pos[i] = Some(push_bucket(&mut self.row_buckets, new_deg, i));
     }
 
     /// 行 `i` をピボットにせずに引退させる ([`independent_rows`] が従属な行に使う): バケットと列ミラーから除き、列の次数を更新する。
@@ -2036,7 +2049,7 @@ pub struct LuFactors {
 
 /// 入力の非ゼロ密度が `DENSE_INPUT_FRACTION * m^2` を超えるか
 /// (超えれば Markowitz をやめて稠密 LU [`factorize_dense_faer`] に回す)。
-fn is_dense_input(m: usize, rows_in: &[Vec<(usize, f64)>]) -> bool {
+fn is_dense_input<R: LuRow>(m: usize, rows_in: &[R]) -> bool {
     if m == 0 {
         return false;
     }
@@ -2048,11 +2061,11 @@ fn is_dense_input(m: usize, rows_in: &[Vec<(usize, f64)>]) -> bool {
 /// `col_perm` は恒等)。結果を [`LuFactors`] に変換するので、下流 (`FtLu`、
 /// 各種求解、FT 更新) はどの経路で作られたかを意識しない。
 /// 対角に厳密な 0 があれば `None` (特異)。
-fn factorize_dense_faer(m: usize, rows_in: &[Vec<(usize, f64)>]) -> Option<LuFactors> {
+fn factorize_dense_faer<R: LuRow>(m: usize, rows_in: &[R]) -> Option<LuFactors> {
     // 稠密化した入力行列 (重複座標は加算)
     let mut a = faer::Mat::<f64>::zeros(m, m);
     for (i, row) in rows_in.iter().enumerate() {
-        for &(j, v) in row {
+        for &(j, v) in row.iter() {
             a[(i, j)] += v;
         }
     }
@@ -2074,7 +2087,7 @@ fn factorize_dense_faer(m: usize, rows_in: &[Vec<(usize, f64)>]) -> Option<LuFac
     let sing_tol = tunable!("ENOMOTO_T_LU_DENSE_SING_TOL", 1e-11, f64);
     let mut col_max = vec![0.0f64; m];
     for row in rows_in {
-        for &(j, v) in row {
+        for &(j, v) in row.iter() {
             col_max[j] = col_max[j].max(v.abs());
         }
     }
@@ -2119,7 +2132,7 @@ fn factorize_dense_faer(m: usize, rows_in: &[Vec<(usize, f64)>]) -> Option<LuFac
 
 /// 診断用 (`ENOMOTO_DEBUG_BLOCK_SIZES`、本番経路では未使用)。この基底行列を
 /// Dulmage-Mendelsohn SCC 分解したときのブロックサイズ分布を標準エラーに出す。
-fn debug_print_block_sizes(m: usize, rows_in: &[Vec<(usize, f64)>]) {
+fn debug_print_block_sizes<R: LuRow>(m: usize, rows_in: &[R]) {
     // 行ごとの列番号リスト (二部グラフの隣接)
     let adj: Vec<Vec<usize>> = rows_in.iter().map(|row| row.iter().map(|&(j, _)| j).collect()).collect();
     let decomp_t0 = std::time::Instant::now();
@@ -2148,10 +2161,10 @@ fn debug_print_block_sizes(m: usize, rows_in: &[Vec<(usize, f64)>]) {
 /// 非ゼロ数が `DENSE_COL_FRACTION * m` を超える列 (ほぼ稠密な「トレンド列」)
 /// の一覧を返す。`factorize` が [`factorize_bordered`] を試すかの判定に使う
 /// (`O(nnz)` の 1 パス)。
-fn detect_border_columns(m: usize, rows_in: &[Vec<(usize, f64)>]) -> Vec<usize> {
+fn detect_border_columns<R: LuRow>(m: usize, rows_in: &[R]) -> Vec<usize> {
     let mut col_degree = vec![0usize; m];
     for row in rows_in {
-        for &(j, v) in row {
+        for &(j, v) in row.iter() {
             if v != 0.0 {
                 col_degree[j] += 1;
             }
@@ -2165,9 +2178,9 @@ fn detect_border_columns(m: usize, rows_in: &[Vec<(usize, f64)>]) -> Vec<usize> 
 /// 基底 (符号付き単位行列) 用。`rows_in` が厳密に対角 (各行に自分の列の
 /// 非ゼロ 1 個だけ) でなければ `None` を返すので、呼び出し側は [`factorize`]
 /// にフォールバックすること。
-pub fn factorize_diagonal(m: usize, rows_in: &[Vec<(usize, f64)>]) -> Option<LuFactors> {
+pub fn factorize_diagonal<R: LuRow>(m: usize, rows_in: &[R]) -> Option<LuFactors> {
     // 確保なしで先に形状を検査する (途中の再分解でも毎回試され、ほぼ失敗するため)。
-    let diagonal = rows_in.iter().enumerate().all(|(i, row)| matches!(row.as_slice(), [(j, v)] if *j == i && *v != 0.0));
+    let diagonal = rows_in.iter().enumerate().all(|(i, row)| matches!(&row[..], [(j, v)] if *j == i && *v != 0.0));
     if !diagonal {
         return None;
     }
@@ -2237,7 +2250,7 @@ fn reuse_pivot_order_enabled() -> bool {
 /// - 棄却が続くと指数バックオフで一定回数だけ再利用を試みない
 ///   (`reuse_fail_streak` / `reuse_skips_left`)。
 /// - 特異なら `None`。
-pub fn factorize_reusing(m: usize, rows_in: &[Vec<(usize, f64)>], prev: Option<&FtLu>) -> Option<FtLu> {
+pub fn factorize_reusing<R: LuRow>(m: usize, rows_in: &[R], prev: Option<&FtLu>) -> Option<FtLu> {
     let Some(prev) = prev else {
         return factorize(m, rows_in).map(FtLu::new);
     };
@@ -2320,7 +2333,7 @@ pub fn factorize_reusing(m: usize, rows_in: &[Vec<(usize, f64)>], prev: Option<&
 /// 列順の最後に置くと、古い基底列の新しい行の係数は `L` に入り、新しいスラックは対角 1 のピボットになる (`B' = [B 0; R I]` の分解
 /// `diag(L,I) [I 0; R U^-1 I] diag(U,I)` と同じ形)。`fill_baseline` は直前の通常の分解の非ゼロ数 (fill の上限の基準、
 /// [`factorize_reusing`] と同じ倍率)。順が正しくない・数値的に使い果たした・fill が上限を超えたら `None` (呼び出し側は通常の分解に任せる)。
-pub fn factorize_with_order(m: usize, rows_in: &[Vec<(usize, f64)>], pivot_col: &[usize], pivot_row_hint: &[usize], fill_baseline: usize) -> Option<FtLu> {
+pub fn factorize_with_order<R: LuRow>(m: usize, rows_in: &[R], pivot_col: &[usize], pivot_row_hint: &[usize], fill_baseline: usize) -> Option<FtLu> {
     // 診断 (`ENOMOTO_MIP_XPROF`): 断った理由ごとの数 (`n_lux_dense`・`n_lux_border`・`n_lux_replay`)
     use crate::simplex::slope_intercept_dual::xcount;
     if m == 0 || is_dense_input(m, rows_in) {
@@ -2344,7 +2357,7 @@ pub fn factorize_with_order(m: usize, rows_in: &[Vec<(usize, f64)>], pivot_col: 
 /// [`factorize`] がこの入力を [`factorize_bordered`] に回すか (同じ判定を切り出したもの)。
 /// [`factorize_reusing`] は境界付きになる基底には再利用を使わない。
 #[allow(dead_code)]
-fn wants_bordered(m: usize, rows_in: &[Vec<(usize, f64)>]) -> bool {
+fn wants_bordered<R: LuRow>(m: usize, rows_in: &[R]) -> bool {
     border_wanted(m, detect_border_columns(m, rows_in).len())
 }
 
@@ -2372,9 +2385,9 @@ fn border_wanted(m: usize, k: usize) -> bool {
 /// 順序が正しい置換でない / ある列の残り部分行列に [`REBUILD_MIN_PIVOT`] を
 /// 超える要素が無い (特異・数値的に使い果たした基底) / 因子の非ゼロ数が
 /// `max_nnz` を超えた。
-fn factorize_reusing_order(
+fn factorize_reusing_order<R: LuRow>(
     m: usize,
-    rows_in: &[Vec<(usize, f64)>],
+    rows_in: &[R],
     pivot_col: &[usize],
     pivot_row_hint: &[usize],
     max_nnz: usize,
@@ -2399,7 +2412,7 @@ fn factorize_reusing_order(
     // 一時配列 (`O(nnz)` の計数ソート)。
     let mut col_start = vec![0usize; m + 1];
     for row in rows_in.iter() {
-        for &(j, _) in row {
+        for &(j, _) in row.iter() {
             if j >= m {
                 return None;
             }
@@ -2414,7 +2427,7 @@ fn factorize_reusing_order(
     {
         let mut cursor = col_start.clone();
         for (i, row) in rows_in.iter().enumerate() {
-            for &(j, v) in row {
+            for &(j, v) in row.iter() {
                 col_row[cursor[j]] = i;
                 col_val[cursor[j]] = v;
                 cursor[j] += 1;
@@ -2617,7 +2630,7 @@ thread_local! {
 /// ピボットが取れなくなった時点の残りの列と行 `(列, 行)` (同じ本数) を返す。分解できた (正則) なら `None`。
 /// 残りの列は、すでに選んだ列と数値的に一次従属で、残りの行の単位列 (スラック) に差し替えれば正則になる
 /// (単位列はその行が残っている限り消去で値が変わらずピボットに取れるので、残りの列に単位列は入らない)。
-pub fn rank_deficient_remainder(m: usize, rows_in: &[Vec<(usize, f64)>]) -> Option<(Vec<usize>, Vec<usize>)> {
+pub fn rank_deficient_remainder<R: LuRow>(m: usize, rows_in: &[R]) -> Option<(Vec<usize>, Vec<usize>)> {
     RECORD_REMAINDER.with(|r| r.set(true));
     REMAINDER.with(|r| *r.borrow_mut() = None);
     let ok = factorize_flat_markowitz_routed(m, rows_in, false, 0.0).is_some();
@@ -2704,14 +2717,14 @@ pub(crate) fn independent_rows_until(ncols: usize, rows_in: &[Vec<(usize, f64)>]
     Some((0..p).filter(|&i| indep[i]).collect())
 }
 
-pub fn factorize(m: usize, rows_in: &[Vec<(usize, f64)>]) -> Option<LuFactors> {
+pub fn factorize<R: LuRow>(m: usize, rows_in: &[R]) -> Option<LuFactors> {
     let border = detect_border_columns(m, rows_in);
     factorize_routed(m, rows_in, &border, is_dense_input(m, rows_in), explicit_dense_switch())
 }
 
 /// [`factorize`] の本体。振り分けに使う [`detect_border_columns`] の結果
 /// (`border`) と [`is_dense_input`] の結果 (`dense`) を呼び出し側が計算済みで渡す。
-fn factorize_routed(m: usize, rows_in: &[Vec<(usize, f64)>], border: &[usize], dense: bool, dense_switch: f64) -> Option<LuFactors> {
+fn factorize_routed<R: LuRow>(m: usize, rows_in: &[R], border: &[usize], dense: bool, dense_switch: f64) -> Option<LuFactors> {
     if env_str!("ENOMOTO_DEBUG_BLOCK_SIZES").is_some() {
         debug_print_block_sizes(m, rows_in);
     }
@@ -2733,13 +2746,13 @@ fn factorize_routed(m: usize, rows_in: &[Vec<(usize, f64)>], border: &[usize], d
 /// 解析専用: 分解の入力 1 件を `<dir>/lu_dump.bin` に追記する (`m`、続いて
 /// 各行の `len` と `(列, f64 のビット)` の組。すべてリトルエンディアン `u64`)。
 /// `lu_kernel_bench` が同じ行列を再生するために使う。
-fn dump_lu_input(dir: &std::path::Path, m: usize, rows_in: &[Vec<(usize, f64)>]) {
+fn dump_lu_input<R: LuRow>(dir: &std::path::Path, m: usize, rows_in: &[R]) {
     use std::io::Write;
     let mut buf: Vec<u8> = Vec::new();
     buf.extend_from_slice(&(m as u64).to_le_bytes());
     for row in rows_in {
         buf.extend_from_slice(&(row.len() as u64).to_le_bytes());
-        for &(j, v) in row {
+        for &(j, v) in row.iter() {
             buf.extend_from_slice(&(j as u64).to_le_bytes());
             buf.extend_from_slice(&v.to_bits().to_le_bytes());
         }
@@ -2752,7 +2765,7 @@ fn dump_lu_input(dir: &std::path::Path, m: usize, rows_in: &[Vec<(usize, f64)>])
 
 /// 稠密判定を自分で行う [`factorize_flat_markowitz_routed`] (境界付き経路を通らない)。
 #[cfg_attr(not(test), allow(dead_code))]
-fn factorize_flat_markowitz(m: usize, rows_in: &[Vec<(usize, f64)>]) -> Option<LuFactors> {
+fn factorize_flat_markowitz<R: LuRow>(m: usize, rows_in: &[R]) -> Option<LuFactors> {
     factorize_flat_markowitz_routed(m, rows_in, is_dense_input(m, rows_in), explicit_dense_switch())
 }
 
@@ -2818,7 +2831,7 @@ pub(crate) static PROF_DENSE_SWITCH_ROWS: AtomicUsize = AtomicUsize::new(0);
 /// Markowitz 消去による分解本体 (`dense` なら [`factorize_dense_faer`] に回す)。
 /// 各ステップで稠密でないピボット列を優先し、無ければ制限なしで探す。
 /// ピボットが見つからなければ `None` (特異)。
-fn factorize_flat_markowitz_routed(m: usize, rows_in: &[Vec<(usize, f64)>], dense: bool, dense_switch: f64) -> Option<LuFactors> {
+fn factorize_flat_markowitz_routed<R: LuRow>(m: usize, rows_in: &[R], dense: bool, dense_switch: f64) -> Option<LuFactors> {
     if dense {
         return factorize_dense_faer(m, rows_in);
     }
@@ -3059,7 +3072,7 @@ fn factorize_flat_markowitz_routed(m: usize, rows_in: &[Vec<(usize, f64)>], dens
 /// 疎フェーズが非境界列すべてのピボットを見つける前に行き詰まった場合、または
 /// Schur 補行列が数値的に特異な場合は `None` (呼び出し側が
 /// [`factorize_flat_markowitz`] にフォールバックする)。
-fn factorize_bordered(m: usize, rows_in: &[Vec<(usize, f64)>], border: &[usize]) -> Option<LuFactors> {
+fn factorize_bordered<R: LuRow>(m: usize, rows_in: &[R], border: &[usize]) -> Option<LuFactors> {
     // 境界列の本数
     let k = border.len();
     if k == 0 || k >= m {
@@ -3159,7 +3172,7 @@ fn factorize_bordered(m: usize, rows_in: &[Vec<(usize, f64)>], border: &[usize])
     // (1 回の `O(nnz)` パスで集め、`A_SD` と `A_DD` の両方に使う)。
     let mut border_col_rows: Vec<Vec<(usize, f64)>> = vec![Vec::new(); k];
     for (i, row) in rows_in.iter().enumerate() {
-        for &(j, v) in row {
+        for &(j, v) in row.iter() {
             if v == 0.0 {
                 continue;
             }
