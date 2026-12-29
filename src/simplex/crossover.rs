@@ -1094,7 +1094,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
                 lower_bound: if bound_gap > 0.0 { Some(&lb_fn) } else { None },
                 bound_gap,
                 bound_pres: tunable!("ENOMOTO_T_XO_BOUND_PRES", prm::IPM_ACCEPT_REL, f64),
-                stale_stop: retry_unconv,
+                stale_stop: retry_unconv.then(|| (prm::IPM_ACCEPT_REL, tunable!("ENOMOTO_T_XO_ACCEPT_GAP_REL", prm::IPM_ACCEPT_GAP_REL, f64))),
                 ..Default::default()
             };
             solve_box_lp_warm(&a_j, &b_j, &c_j, &l_j, &u_j, max_iters, Some(&warm))
