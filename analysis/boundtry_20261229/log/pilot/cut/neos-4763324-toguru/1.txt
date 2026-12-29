@@ -1,0 +1,25 @@
+BOUNDTRY: solve start
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: VBLIFT l: dropped 0 terms in 0 rows using 53361 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 231 rows (52899 rows emptied)
+MIP: presolve: VBLIFT g: reverted 0 rows (merged rows 231)
+MIP: presolve: rows 106954 -> 106723, free columns 53593 -> 53593, nonzeros 266805 -> 213675, postsolve steps 0 (parallel columns merged: 0 integer, 0 continuous)
+MIP: presolve: 0 dominated binaries fixed (0.35s)
+MIP: presolve: DUALEQ made 0 rows equations (0 with two columns) (late, 0.00s)
+MIP: presolve: DUALEQ_CS=1: 0 rows by costed continuous column singletons
+MIP: root LP basis from the presolve LP probing: none
+MIP: solving the root LP (0.81s)
+MIP: root LP 1.4837266719e3 (4948 iters, 3.74s)
+MIP: root LP size: rows 53824, free columns 53593, nonzeros 213675
+MIP: root LP work: 4.377180 tick-s (4948 iters, 2.929s)
+MIP: cut round 0: 24 cuts (of 600, sep 0.05s, LP 544 iters), LP rows 53848 (cut rows mean nnz 1849), obj 1.4904853541e3 (14.22s)
+MIP: cut round 0: CUTFLAT rate: rate 4.848e0/s (1.39s) vs average 3.574e-1/s (18.91s) -> progress (reldiff 4.53e-3)
+MIP: cut round 1: root cut time cap check: clock 1.394s of cap 24.46s (min rounds 0)
+MIP: cut round 1: 47 cuts (of 534, sep 0.72s, LP 481 iters), LP rows 53884 (cut rows mean nnz 1970), obj 1.4935948455e3 (15.72s)
+MIP: cut round 1: CUTFLAT rate: rate 2.175e0/s (1.43s) vs average 4.852e-1/s (20.34s) -> progress (reldiff 2.08e-3)
+FORMSTAGE S: simple loop no cuts rounds 0 obj 1.4935948455e3 -> 1.4935948455e3 rows 0 secs 0.025
+FORMSTAGE L: root loop end lb 1.4935948455e3 incumbent Some(7247.064213847674) secs 55.447
+FORMSTAGE L: lcg closed false incumbent Some(7247.064213847674) conflicts 4262 lcg secs 55.448
+{"status": "node_limit", "objective": null, "bound": 1493.594845485578, "nodes": 0, "time": 73.09}
+rc 0
