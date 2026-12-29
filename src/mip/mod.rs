@@ -10974,7 +10974,7 @@ impl Drop for EnumClockGuard {
     }
 }
 
-/// 前処理の入口。試作 `ENOMOTO_MIP_VALLINK` の `s` ([`vallink`]) は、最初の呼び出しで行を値ごとの行に書き換えてから本体に渡す
+/// 前処理の入口。`ENOMOTO_MIP_VALLINK` の `s` (既定では入らない) ([`vallink`]) は、最初の呼び出しで行を値ごとの行に書き換えてから本体に渡す
 fn presolve_mip(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Option<f64>) -> Option<Presolved> {
     let at = vallink::Enter::new();
     if at.0 && !submip && vallink::has('s') && !presolve_stop() {
@@ -11645,7 +11645,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
             }
         }
     }
-    // 試作 `ENOMOTO_MIP_VALLINK` の `e` ([`vallink`]): 縮約の後の行を値ごとの行に書き換え、前処理をかけ直す (書き換えた行はもう当てはまらない)
+    // `ENOMOTO_MIP_VALLINK` の `e` (既定で入。[`vallink`]): 縮約の後の行を値ごとの行に書き換え、前処理をかけ直す (書き換えた行はもう当てはまらない)
     if !submip && !PRESOLVE_IN_SUBMIP.with(|f| f.get()) && vallink::has('e') && !vallink::in_nested() {
         if let Some(q) = vallink::run(&prob, verbose, "e") {
             prob = q;
