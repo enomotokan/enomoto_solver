@@ -37,6 +37,7 @@ pub(crate) mod scceq;
 // `ENOMOTO_MIP_PAIRROW` (連続列の部分が同じ行の引き算、analysis/pairrow_20261225)
 pub(crate) mod pairrow;
 pub(crate) mod vallink;
+pub(crate) mod psplit;
 pub(crate) mod eqlit;
 pub(crate) mod symbrk;
 pub(crate) mod symkeep;
@@ -4345,7 +4346,10 @@ fn best_guard(p: &MipProblem, mut r: solver::MipResult, params: &MipParams) -> s
     if params.verbose || env_str!("ENOMOTO_DEBUG_BESTGUARD").is_some() {
         eprintln!("MIP: BESTGUARD: returning {z:.10e} ({:?}), but {zb:.10e} was found and checked in the original problem", r.status);
     }
-    let gap = params.abs_gap.max(params.rel_gap * zb.abs().max(1.0));
+    // 控えた解は元の問題で確かめてある (整数・境界は厳密に、行の破れは丸めの幅の内。[`origchk::keep_best`]) ので、すぐ下の LP の裁定で返す場合を除き、そちらを返す。
+    // ここで決めるのは状態だけ。「最適」の証明は、返す値 `z` を分母にしたギャップで成り立っている。控えた解の値を分母にすると、相対ギャップの指定が大きいとき正しい証明を取り消す
+    // (mip_fuzz_rootbd の種 40193: 0.5 で値 18・下界 9 の証明を、控えた 11 との差 7 > 0.5 * 11 で取り消していた)
+    let gap = proof_tol((params.abs_gap, params.rel_gap), z);
     if mode >= 2 && r.status == MipStatus::Optimal && z - zb > gap {
         // 時間は `repair_postsolved` の下限 (2 秒) だけ
         let zn = repair_postsolved(p, &xb, MipParams { time_limit: 0.0, ..params.clone() }).map(|xn| p.objective(&xn));
@@ -10443,7 +10447,7 @@ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
                                 s = s.add_prod(-b, if (b > 0.0) == upper { col_lo[k] } else { col_up[k] });
                             }
                         }
-                        (if upper { s.0 } else { -s.0 } / a.abs(), 1e-9)
+                        (if upper { s.0 } else { -s.0 } / a.abs(), tunable!("ENOMOTO_T_DUALEQ_LIM", 1e-9, f64))
                     }
                 };
                 if over > lim - row_err {
@@ -16748,9 +16752,17 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
     // 列の最悪の値でも満たされるなら y_k = 0 にできる (支配の補題で y_j = 1 か y_k = 0 の最適解があり、y_j = 1 の側でも
     // y_k を 0 に下げて行は破れず目的も悪くならない)。physiciansched6-2 には係数も費用も同じ 0-1 列が 3 本ずつの組が 13 あり、
     // HiGHS は各組の 2 本をこれで 0 に固定する (3 本の和が 1 を超えても得をしない)
+    // 文字 (k, sk) の費用が負か。負でも 0 とみなすのは、列を反対の端まで動かしても目的が 1e-9 しか変わらないときだけ (`presolve::dualfix` と同じ)。
+    // 費用だけを 1e-9 (1 + |c|) と比べると、費用 -5e-10・幅 1e9 の列を悪い側の端に固定し、目的を 0.5 失う (analysis/kumeu_cut_20261228)。
+    // `ENOMOTO_T_DOMCOL_COST_RANGE=0` で以前の動き
+    let cost_range = tunable!("ENOMOTO_T_DOMCOL_COST_RANGE", 1usize, usize) != 0;
+    let cost_negative = |k: usize, sk: f64| -> bool {
+        let c = sk * prob.cost[k];
+        if cost_range { c < 0.0 && -c * (cup[k] - clo[k]) > 1e-9 } else { c < -1e-9 * (1.0 + prob.cost[k].abs()) }
+    };
     // y_j = w_j・y_k = 0 にしたときに、y_k を下げると破れうる行がほかの列の最悪の値でも満たされるか
     let worst_case_ok = |j: usize, sj: f64, k: usize, sk: f64| -> bool {
-        if sk * prob.cost[k] < -1e-9 * (1.0 + prob.cost[k].abs()) {
+        if cost_negative(k, sk) {
             return false;
         }
         let (xj, xk) = (x_at(j, sj, true), x_at(k, sk, false));
@@ -16875,7 +16887,7 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
                     continue 'rev;
                 }
                 // 文字 y_k の費用が負なら worst_case_ok が通らないので飛ばす
-                if sk * prob.cost[k] < -1e-9 * (1.0 + prob.cost[k].abs()) {
+                if cost_negative(k, sk) {
                     continue;
                 }
                 let best = cols[k]
@@ -17560,6 +17572,22 @@ mod tests {
         let b = guard(u64::MAX - 2, 1.0, &[1.0, 1e8, 1e8, 1.0 - 2e-5]);
         assert_eq!((b.status, b.objective, b.best_bound), (MipStatus::Optimal, Some(1.0), 1.0));
         assert_eq!(b.x, Some(vec![0.0, 0.0, 0.0, 1.0]));
+    }
+
+    /// 相対ギャップを指定した「最適」は、返す値を分母にしたギャップの内で控えた解に負けていても取り消さず、控えた解を返す。越えて負けていれば取り消す
+    #[test]
+    fn best_guard_measures_the_gap_at_the_returned_value() {
+        let p = MipProblem::from_rows(vec![0.0], vec![30.0], vec![1.0], 0.0, 1.0, vec![true], vec![vec![(0, 1.0)]], vec![5.0], vec![f64::INFINITY]);
+        let guard = |id: u64, kept: f64| {
+            let params = MipParams { chain_id: id, rel_gap: 0.5, ..Default::default() };
+            origchk::keep_best(id, &p, &[kept], kept);
+            let r = solver::MipResult { status: MipStatus::Optimal, x: Some(vec![18.0]), objective: Some(18.0), best_bound: 9.0, nodes: 0, lp_iterations: 0 };
+            let r = best_guard(&p, r, &params);
+            (r.status, r.objective, r.best_bound)
+        };
+        assert_eq!(guard(u64::MAX - 3, 11.0), (MipStatus::Optimal, Some(11.0), 9.0));
+        assert_eq!(guard(u64::MAX - 4, 9.0), (MipStatus::Optimal, Some(9.0), 9.0));
+        assert_eq!(guard(u64::MAX - 5, 8.0), (MipStatus::NotSolved, Some(8.0), f64::NEG_INFINITY));
     }
 
     /// 利用者の打ち切り値より良くない解は返さない ([`patch_user_cutoff`]、analysis/ti6_20261124 の再現: misc07 に打ち切り値 1000 を与えると

@@ -30,6 +30,19 @@ pub(crate) fn has(c: char) -> bool {
     log().is_some_and(|v| v.contains(c))
 }
 
+/// 試作 `ENOMOTO_MIP_RLT=<文字>` (既定は切。HEAD5 の依頼 2026-12-29、利用者の承認): 根のカットのループの始めから、この式を分離器の 1 つとして混ぜる。
+/// `1` ほかの族と同じ選びに掛ける、`o` 族の中だけで選んで全部入れる、`f` 全項が関係で置き換わる式だけ (緩い式を使わない)、`a` 片側の関係だけの式。
+/// サブ MIP・面の頂点・ノードでは使わない。カットの溜めの印は Below(今の刈りの上限) ([`super::knowscope`]、溜めに入れる側で付く)
+fn mode() -> Option<&'static str> {
+    env_str!("ENOMOTO_MIP_RLT").filter(|v| *v != "0" && *v != "off")
+}
+pub(crate) fn on() -> bool {
+    mode().is_some()
+}
+pub(crate) fn opt(c: char) -> bool {
+    mode().is_some_and(|v| v.contains(c))
+}
+
 /// 関係の出どころ (x の条件の付いた側 + もう片方)
 const SRC: [&str; 6] = ["rel+rel", "rel+ib", "rel+clq", "rel+row2", "rel+bnd", "ib+row2"];
 
@@ -111,12 +124,22 @@ pub(crate) struct DetStat {
 
 pub(crate) struct Prods {
     rels: Vec<Rel>,
-    /// 積 {x, y} の鍵 → `rels` の範囲
-    idx: HashMap<u64, (u32, u32)>,
+    /// 積ごとの `rels` の範囲 (`rels` は積の鍵の順なので、積 k は `rng[k]..rng[k + 1]`)
+    rng: Vec<u32>,
+    /// 列 a の相手と積の番号: `adj[adj_at[a]..adj_at[a + 1]]`
+    adj_at: Vec<u32>,
+    adj: Vec<(u32, u32)>,
     st: DetStat,
 }
 
 const EPS: f64 = 1e-9;
+
+/// 手間の数え ([`crate::ticks::SEP`] の重みは 1 つ約 32 ns): 触った要素の数を、並びをなめるだけのもの 1 つ約 4 ns としてそろえる
+const TK_CAND: u64 = 6;
+const TK_REL: u64 = 60;
+fn tick(n: u64) {
+    crate::ticks::add(crate::ticks::SEP, n / 8 + 1);
+}
 
 fn lit(j: u32, one: bool) -> u32 {
     2 * j + u32::from(!one)
@@ -213,6 +236,8 @@ pub(crate) fn detect(p: &MipProblem, lo: &[f64], up: &[f64], g: &CliqueGraph, ca
     }
     let mut keys: Vec<Key> = tab.keys().copied().collect();
     keys.sort_unstable();
+    tick(4 * p.nnz as u64 + 16 * keys.len() as u64);
+    let mut told = 0u64;
     let mut rels: Vec<Rel> = Vec::new();
     let emit = |rels: &mut Vec<Rel>, st: &mut DetStat, x: u32, w: u32, s: bool, y: u32, p1c: Cond, p0c: Cond, src: u8| {
         // p1c: x = 1 の側 (P)、p0c: x = 0 の側 (Q)
@@ -237,6 +262,10 @@ pub(crate) fn detect(p: &MipProblem, lo: &[f64], up: &[f64], g: &CliqueGraph, ca
         rels.push(Rel { x, y, w, cx: -(p1c.p0 - p0c.p0) / gg, cy: -p0c.p1 / gg, cw: sw / gg, k: -p0c.p0 / gg, under: gg > 0.0, src });
     };
     for (kk, &(x, w, s)) in keys.iter().enumerate() {
+        if st.cand - told >= 4096 {
+            tick(TK_CAND * (st.cand - told));
+            told = st.cand;
+        }
         if rels.len() > cap || (kk % 256 == 0 && stop()) {
             st.truncated = true;
             break;
@@ -290,6 +319,7 @@ pub(crate) fn detect(p: &MipProblem, lo: &[f64], up: &[f64], g: &CliqueGraph, ca
             }
         }
     }
+    tick(TK_CAND * (st.cand - told) + TK_REL * rels.len() as u64);
     // 同じ積の同じ式を落とす (x と y を入れ替えて 2 度見つかる)
     let canon = |r: &Rel| if r.x < r.y { (r.cx, r.cy) } else { (r.cy, r.cx) };
     let ord = |a: &Rel, b: &Rel| {
@@ -302,35 +332,55 @@ pub(crate) fn detect(p: &MipProblem, lo: &[f64], up: &[f64], g: &CliqueGraph, ca
         let eq = |u: f64, v: f64| (u - v).abs() <= EPS * (1.0 + u.abs());
         a.key() == b.key() && a.under == b.under && a.w == b.w && eq(a.cw, b.cw) && eq(ca.0, cb.0) && eq(ca.1, cb.1) && eq(a.k, b.k)
     });
-    let mut idx: HashMap<u64, (u32, u32)> = HashMap::default();
-    let mut i = 0;
-    while i < rels.len() {
-        let k = rels[i].key();
-        let mut j = i;
-        while j < rels.len() && rels[j].key() == k {
-            j += 1;
-        }
-        idx.insert(k, (i as u32, j as u32));
-        i = j;
+    let mut rng: Vec<u32> = (0..rels.len()).filter(|&i| i == 0 || rels[i].key() != rels[i - 1].key()).map(|i| i as u32).collect();
+    let np = rng.len();
+    rng.push(rels.len() as u32);
+    let mut adj_at = vec![0u32; n + 1];
+    for k in 0..np {
+        let r = &rels[rng[k] as usize];
+        adj_at[r.x as usize + 1] += 1;
+        adj_at[r.y as usize + 1] += 1;
     }
-    Prods { rels, idx, st }
+    for j in 0..n {
+        adj_at[j + 1] += adj_at[j];
+    }
+    let mut at = adj_at.clone();
+    let mut adj = vec![(0u32, 0u32); 2 * np];
+    for k in 0..np {
+        let r = &rels[rng[k] as usize];
+        for (a, b) in [(r.x, r.y), (r.y, r.x)] {
+            adj[at[a as usize] as usize] = (b, k as u32);
+            at[a as usize] += 1;
+        }
+    }
+    Prods { rels, rng, adj_at, adj, st }
 }
 
 impl Prods {
+    fn len(&self) -> usize {
+        self.rng.len() - 1
+    }
+    /// 積 k の関係
+    fn of(&self, k: usize) -> &[Rel] {
+        &self.rels[self.rng[k] as usize..self.rng[k + 1] as usize]
+    }
+    /// 列 a との積がある相手の列と、積の番号
+    fn partners(&self, a: usize) -> &[(u32, u32)] {
+        &self.adj[self.adj_at[a] as usize..self.adj_at[a + 1] as usize]
+    }
+
     #[cfg(test)]
     fn get(&self, a: u32, b: u32) -> &[Rel] {
-        self.idx.get(&pair(a, b)).map_or(&[], |&(i, j)| &self.rels[i as usize..j as usize])
+        self.partners(a as usize).iter().find(|q| q.0 == b).map_or(&[], |q| self.of(q.1 as usize))
     }
 
     /// 数えの 1 行: 積の数、向きごとの積の数 (下だけ・上だけ・両方・等式)、関係の数と出どころ、3 列とも 0-1 か
     fn summary(&self, p: &MipProblem) -> String {
         let (mut nu, mut no, mut nb, mut ne) = (0, 0, 0, 0);
         let mut src = [0usize; 6];
-        let mut keys: Vec<(u32, u32)> = self.idx.values().copied().collect();
-        keys.sort_unstable();
         let mut yb = 0;
-        for &(i, j) in &keys {
-            let v = &self.rels[i as usize..j as usize];
+        for k in 0..self.len() {
+            let v = self.of(k);
             for r in v {
                 src[r.src as usize] += 1;
             }
@@ -351,7 +401,7 @@ impl Prods {
         let s: Vec<String> = SRC.iter().zip(src).map(|(a, b)| format!("{a} {b}")).collect();
         format!(
             "products {} (eq {ne}, both {nb}, under {nu}, over {no}; int*int {yb}) relations {} [{}] cand {} redundant {} clique_exact {} ib_row2_pairs {} rows3 {} rows2 {}{}",
-            self.idx.len(), self.rels.len(), s.join(", "), self.st.cand, self.st.redundant, self.st.clique_exact, self.st.pairs_ib_row2, self.st.row3, self.st.row2,
+            self.len(), self.rels.len(), s.join(", "), self.st.cand, self.st.redundant, self.st.clique_exact, self.st.pairs_ib_row2, self.st.row3, self.st.row2,
             if self.st.truncated { " TRUNCATED" } else { "" }
         )
     }
@@ -487,10 +537,8 @@ pub(crate) fn separate(p: &MipProblem, lo: &[f64], up: &[f64], g: &CliqueGraph, 
     let bin = |j: usize| p.is_int[j] && lo[j] == 0.0 && up[j] == 1.0;
     let min_eff = 1e-6;
     // 積ごとに一番きつい下・上の式と、積の値からのずれ
-    let mut best: HashMap<u64, [Option<(f64, u32)>; 2]> = HashMap::default();
+    let mut best: Vec<[Option<(f64, u32)>; 2]> = Vec::with_capacity(pr.len());
     let mut part: Vec<Vec<(u32, f64, f64)>> = vec![Vec::new(); n];
-    let mut keys: Vec<(u32, u32)> = pr.idx.values().copied().collect();
-    keys.sort_unstable();
     let note = |st: &mut SepStat, c: &Cut| {
         let i = c.cls as usize;
         st.n[i] += 1;
@@ -501,8 +549,15 @@ pub(crate) fn separate(p: &MipProblem, lo: &[f64], up: &[f64], g: &CliqueGraph, 
             st.max_eff2[i] = st.max_eff2[i].max(c.eff);
         }
     };
-    for &(i, j) in &keys {
-        let v = &pr.rels[i as usize..j as usize];
+    for kp in 0..pr.len() {
+        let (i, v) = (pr.rng[kp], pr.of(kp));
+        if kp % 65536 == 0 {
+            tick(4 * 65536.min(pr.len() - kp) as u64);
+        }
+        if kp % 65536 == 0 && stop() {
+            st.stopped = true;
+            return (out, st);
+        }
         let (a, b) = (v[0].x, v[0].y);
         let prod = z[a as usize] * z[b as usize];
         let mut e: [Option<(f64, u32)>; 2] = [None, None];
@@ -521,7 +576,7 @@ pub(crate) fn separate(p: &MipProblem, lo: &[f64], up: &[f64], g: &CliqueGraph, 
             part[a as usize].push((b, gu, go));
             part[b as usize].push((a, gu, go));
         }
-        best.insert(v[0].key(), e);
+        best.push(e);
         if opt.direct && (gu > tol || go > tol) {
             // 下の式 ≤ 上の式。片方は関係、もう片方は関係か上下限からの式
             let u = e[0].map(|t| pr.rels[t.1 as usize].lin());
@@ -555,6 +610,9 @@ pub(crate) fn separate(p: &MipProblem, lo: &[f64], up: &[f64], g: &CliqueGraph, 
     // 行 × 片側 × 因子 → 得
     let mut gain = vec![0.0f64; 4 * p.m];
     let mut touched: Vec<u32> = Vec::new();
+    // 今の列 v との積の番号 + 1 (なければ 0)
+    let mut pno = vec![0u32; n];
+    let mut last_v = None;
     for v in 0..n {
         let frac_bin = bin(v) && z[v] > 1e-6 && z[v] < 1.0 - 1e-6;
         if part[v].is_empty() && !(opt.clq && frac_bin) {
@@ -565,6 +623,15 @@ pub(crate) fn separate(p: &MipProblem, lo: &[f64], up: &[f64], g: &CliqueGraph, 
             break;
         }
         st.mults += 1;
+        if let Some(u) = last_v.replace(v) {
+            for q in pr.partners(u) {
+                pno[q.0 as usize] = 0;
+            }
+        }
+        for q in pr.partners(v) {
+            pno[q.0 as usize] = q.1 + 1;
+        }
+        let mut work = 2 * pr.partners(v).len() as u64;
         for &j in &mkl {
             mk[j as usize] = 0;
         }
@@ -631,6 +698,7 @@ pub(crate) fn separate(p: &MipProblem, lo: &[f64], up: &[f64], g: &CliqueGraph, 
                 }
             }
         }
+        work += 8 * touched.len() as u64 + mkl.len() as u64 + part[v].iter().map(|q| 4 * p.cols[q.0 as usize].len() as u64).sum::<u64>();
         touched.sort_unstable();
         for &kk in &touched {
             let kk = kk as usize;
@@ -642,7 +710,43 @@ pub(crate) fn separate(p: &MipProblem, lo: &[f64], up: &[f64], g: &CliqueGraph, 
             let (sig, phi) = if c & 2 == 0 { (1.0, -lo[v]) } else { (-1.0, up[v]) };
             let slack = b - s * act[r];
             // 破れ = Σ (置き換えの値 − 積の値) − 余裕 × 因子
-            let mut viol = -slack * (sig * zv + phi);
+            let base = -slack * (sig * zv + phi);
+            // 先に破れだけを数え (式は作らない)、破れるものだけを作る
+            work += p.rows[r].len() as u64;
+            let mut quick = base;
+            for &(j, a) in &p.rows[r] {
+                if a == 0.0 || j == v {
+                    if j == v && a != 0.0 {
+                        // 2 乗の項は 0-1 なら v、そうでなければ下の式で数える (ここでは損がないとみなす)
+                        quick += (s * a * sig * (zv - zv * zv)).max(0.0);
+                    }
+                    continue;
+                }
+                let q = s * a * sig;
+                let pz = z[j] * zv;
+                let d = if lo[j] >= up[j] {
+                    lo[j] * zv - pz
+                } else if mk[j] != 0 {
+                    let m = mk[j];
+                    (if m & 1 != 0 { 0.0 } else if m & 2 != 0 { zv } else if m & 4 != 0 { z[j] } else { zv + z[j] - 1.0 }) - pz
+                } else {
+                    let under = q > 0.0;
+                    let m = if under { (lo[v] * z[j] + lo[j] * zv - lo[v] * lo[j]).max(up[v] * z[j] + up[j] * zv - up[v] * up[j]) } else { (up[v] * z[j] + lo[j] * zv - up[v] * lo[j]).min(lo[v] * z[j] + up[j] * zv - lo[v] * up[j]) };
+                    let e = if pno[j] == 0 { None } else { best[pno[j] as usize - 1][usize::from(!under)] };
+                    match e {
+                        Some(t) if m.is_finite() => (if under { m.max(t.0) } else { m.min(t.0) }) - pz,
+                        Some(t) => if under { (t.0 - pz).max(0.0) } else { (t.0 - pz).min(0.0) },
+                        None if m.is_finite() => m - pz,
+                        None => 0.0,
+                    }
+                };
+                quick += q * d;
+            }
+            if quick <= 1e-10 {
+                continue;
+            }
+            work += 4 * p.rows[r].len() as u64;
+            let mut viol = base;
             let (mut n_loose, mut n_tight, mut n_rel, mut ok) = (0u32, 0u32, 0u32, true);
             let mut two = false;
             let mut k0 = -b * phi;
@@ -673,7 +777,7 @@ pub(crate) fn separate(p: &MipProblem, lo: &[f64], up: &[f64], g: &CliqueGraph, 
                     wk.lin(&l, q, &mut k0);
                     continue;
                 }
-                let ent = best.get(&pair(v as u32, j as u32));
+                let ent = (pno[j] > 0).then(|| &best[pno[j] as usize - 1]);
                 let rel = ent.and_then(|e| e[usize::from(!under)]);
                 let mc = mccormick(v as u32, j as u32, lo, up, z, under);
                 let mv = mc.as_ref().map(|l| l.at(z));
@@ -717,6 +821,7 @@ pub(crate) fn separate(p: &MipProblem, lo: &[f64], up: &[f64], g: &CliqueGraph, 
                 }
             }
         }
+        tick(work);
         // 診断のメモリの守り: 良いものだけ残す
         if out.len() > 400_000 {
             out.sort_by(|a, b| b.eff.total_cmp(&a.eff));
@@ -756,6 +861,74 @@ fn select(mut c: Vec<Cut>, k: usize, n: usize) -> Vec<Cut> {
 }
 
 impl<L: MipLp> Solver<'_, L> {
+    /// このラウンドに RLT に使ってよい手間 (使わないなら `None`)。物差しはほかの族と同じ計測 ([`super::seplearn`]: 足した行の |双対値| × 違反で
+    /// 按分した下界の伸びと、分離の手間)。
+    /// - どの族もまだ下界を伸ばしていない間と、RLT の初めの 1 回: RLT の手間の累計が、この求解のほかの手間 (前処理・根の LP・ほかの分離) の累計を越えない分
+    /// - 伸びが出た後: 伸び ÷ 手間が、ほかの族を合わせたものより良ければ毎ラウンド (上限なし)、悪ければその比だけ (比を貯めて 1 になったラウンドに) 動かす
+    fn rlt_budget(&mut self) -> Option<f64> {
+        const K: usize = super::separation::sepprof::SRC_RLT as usize;
+        let t0 = if self.snap.is_some() { self.ticks0 } else { super::solve_ticks0() };
+        let rest = (crate::ticks::total() - t0 - 2.0 * self.rlt_used).max(0.0);
+        let st = &self.sep.sl.st[0];
+        let r = st[K];
+        let (mut g, mut k) = (0.0, 0.0);
+        for (i, e) in st.iter().enumerate() {
+            if i != K {
+                g += e.gain;
+                k += e.ticks;
+            }
+        }
+        // 伸びは数値の誤差 (目的値の 1e-9 倍) 以下を 0 と見る
+        let tol = 1e-9 * (self.lp.objective() + self.p.offset).abs().max(1.0);
+        if r.calls == 0 || (g <= tol && r.gain <= tol) {
+            return (rest > 0.0).then_some(rest);
+        }
+        let f = if g <= tol { 1.0 } else { ((r.gain / r.ticks.max(1.0)) / (g / k.max(1.0))).min(1.0) };
+        self.rlt_credit += f;
+        if self.params.verbose {
+            eprintln!("MIP: RLT: gain {:.3e} work {:.3} vs others {g:.3e} {:.3}: rate ratio {f:.3e} credit {:.3}", r.gain, r.ticks * 1e-9, k * 1e-9, self.rlt_credit);
+        }
+        if self.rlt_credit < 1.0 {
+            return None;
+        }
+        self.rlt_credit -= 1.0;
+        Some(f64::INFINITY)
+    }
+
+    /// 試作 `ENOMOTO_MIP_RLT`: 点 `z` で破れる式を生のカットで返す (選びは呼び手)
+    pub(super) fn rlt_cands(&mut self, z: &[f64], lo: &[f64], up: &[f64]) -> Vec<super::cuts::RawCut> {
+        let p = self.p;
+        let Some(lim) = self.rlt_budget() else { return Vec::new() };
+        let g = self.clique_graph_get();
+        let dl = self.deadline;
+        let tk0 = crate::ticks::total();
+        let stop = || crate::ticks::total() - tk0 >= lim || dl.is_some_and(|d| Instant::now() >= d) || crate::cancel::halt_requested();
+        let pr = match &self.rlt_prods {
+            Some(q) => q.clone(),
+            None => {
+                let t = Instant::now();
+                let q = std::sync::Arc::new(detect(p, lo, up, &g, 30_000_000, &stop));
+                if self.params.verbose {
+                    eprintln!("MIP: RLT: detect {:.3}s work {:.3} of budget {:.3} {}", t.elapsed().as_secs_f64(), (crate::ticks::total() - tk0) * 1e-9, lim * 1e-9, q.summary(p));
+                }
+                self.rlt_prods = Some(q.clone());
+                q
+            }
+        };
+        if pr.rels.is_empty() {
+            self.rlt_used += crate::ticks::total() - tk0;
+            return Vec::new();
+        }
+        let (t, tks) = (Instant::now(), crate::ticks::total());
+        let so = SepOpt { mult: true, direct: !opt('f'), clq: false, only_full: opt('f'), one_sided: opt('a') };
+        let (cuts, st) = separate(p, lo, up, &g, &pr, z, &so, &stop);
+        if self.params.verbose {
+            eprintln!("MIP: RLT: sep {:.3}s work {:.3} viol_prod {} evals {} direct {} full {} (two-sided {}) mixtight {} mix {}", t.elapsed().as_secs_f64(), (crate::ticks::total() - tks) * 1e-9, st.viol_prod, st.evals, st.n[0], st.n[1], st.n2[1], st.n[2], st.n[3]);
+        }
+        self.rlt_used += crate::ticks::total() - tk0;
+        cuts.into_iter().map(|c| super::cuts::RawCut { coefs: c.row, rhs: c.rhs, kind: 0 }).collect()
+    }
+
     /// `D`: 検出だけ数えて終える
     pub(super) fn rlt_detect_only(&mut self) {
         let t = Instant::now();
