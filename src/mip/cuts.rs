@@ -550,11 +550,18 @@ fn substitute(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Option<(Vec<Te
     out
 }
 
-/// 右辺を緩めずに小さい項を落とす所を直したか (analysis/widecoef_20261224 29 節)。`ENOMOTO_T_SMALL_TERM_RELAX` のビット (この版の既定は 0 = 以前の動き。
-/// 直ると確かめられた種が 1438 の 1T だけで、ふつうの問題 8 問の道筋を変えるため。開発の枝は 63 = 全部入り):
+/// 右辺を緩めずに小さい項を落とす所を直したか (analysis/widecoef_20261224 29・73 節)。`ENOMOTO_T_SMALL_TERM_RELAX` のビット (既定は全部入り、0 で 0.3.8 の動き。
+/// 0 では、big-M の問題で 1・8・16 の所がそれぞれ最適解を切り、別の値を最適と返した):
 /// 1 = 経路・網の集約、2 = tableau、4 = mushagg、8 = 境界の置き換え (CMIR など) と変数上下限の被覆、16 = 仕上げの打ち消しの残り、32 = 双対証明の閾値
 pub(crate) fn small_term_relax(bit: usize) -> bool {
-    tunable!("ENOMOTO_T_SMALL_TERM_RELAX", 0usize, usize) & bit != 0
+    tunable!("ENOMOTO_T_SMALL_TERM_RELAX", 63usize, usize) & bit != 0
+}
+
+/// 集約した行の小さい項を落としてよいかを、1e-6 以下の係数と行の余裕も含めた「残す係数」の最小と比べるか (既定 1、0 で以前の動き: 1e-6 より大きい構造列の
+/// 係数とだけ比べる)。big-M の行 (1e7) を 1e-7 倍した集約で、7.28e-12 x を落とした後に整数列の係数が打ち消し合い、残った 1e-7 を 1 に広げて
+/// カットが最適解を 7.3e-5 切っていた (fuzz_switch の種 79987。analysis/widecoef_20261224 の 73 節)
+pub(crate) fn small_term_all() -> bool {
+    tunable!("ENOMOTO_T_SMALL_TERM_ALL", 1usize, usize) != 0
 }
 
 /// 列の打ち消しの残りを丸めの誤差とみなす幅 (打ち消す前の大きさに対する相対)
@@ -608,7 +615,8 @@ fn row_noise(base: &[(usize, f64)]) -> f64 {
 /// 項 `a x` (`l <= x <= u`) の値が、行に残る係数 (1e-6 より大きいもの。カットの δ はここから選ぶ) の最小の 1e-9 倍以下で、右辺を緩めずに
 /// 落としてもカットに効かないか
 fn negligible_term(a: f64, l: f64, u: f64, row: &[(usize, f64)]) -> bool {
-    let amin = row.iter().filter(|t| t.1.abs() > 1e-6).fold(f64::INFINITY, |m, t| m.min(t.1.abs()));
+    let lim = if small_term_all() { 1e-12 } else { 1e-6 };
+    let amin = row.iter().filter(|t| t.1.abs() > lim).fold(f64::INFINITY, |m, t| m.min(t.1.abs()));
     amin < f64::INFINITY && a.abs() * l.abs().max(u.abs()) <= 1e-9 * amin
 }
 
@@ -1731,11 +1739,6 @@ mod tests {
         assert_eq!(small_term_min(1e-14, f64::NEG_INFINITY, 0.0, NOISE_REL), Some(0.0));
         assert_eq!(small_term_min(1e-12, f64::NEG_INFINITY, 0.0, NOISE_REL), None);
         assert_eq!(small_term_min(-4e-15, 0.0, 5.8e13, 6e-14), Some(-4e-15 * 5.8e13));
-        // カットの側はこの版では既定で切 (`ENOMOTO_T_SMALL_TERM_RELAX=0`)。切のときは 0.3.7 と同じで、下の実行可能な整数点を切るカットが残る。
-        // `ENOMOTO_T_SMALL_TERM_RELAX=63` を付けて走らせたときだけ確かめる
-        if !small_term_relax(8) {
-            return;
-        }
         let (lo, up, x) = ([0.0, 0.0], [10.0, 1.0e12], [0.5, 0.0]);
         for wide_int in [false, true] {
             let is_int = [true, wide_int];

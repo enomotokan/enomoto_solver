@@ -2777,7 +2777,7 @@ impl Drop for Summary {
 thread_local! {
     /// [`probe_compare`] の LCG の手の使い回し (普通のプロービングの `PREMARG` の `r` と同じ規則): 前の回が成果 0 なら、その回に渡した
     /// 列の状態 (n, 整数の印, 下限, 上限) と結果。成果があれば消す。求解の始めに消す ([`reset_probe_last`])
-    static PRB_LAST: std::cell::RefCell<Option<(usize, Vec<bool>, Vec<f64>, Vec<f64>, ProbeOut)>> = const { std::cell::RefCell::new(None) };
+    static PRB_LAST: std::cell::RefCell<Option<PrbLast>> = const { std::cell::RefCell::new(None) };
     /// 試作 `ENOMOTO_MIP_PRBENUM` の `k`: この求解で最後の PRELCG `P` の巡の列の調べの得 ÷ 手間 (ticks)。次の巡の列挙の途中の止めの物差し
     static PRB_SWEEP_EFF: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
 }
@@ -2785,6 +2785,25 @@ thread_local! {
 thread_local! {
     /// 普通のプロービングがこの回、前の回の結果を使い回した ([`note_normal_reused`]。[`probe_compare`] が読んで下ろす)
     static NORMAL_REUSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// [`PRB_LAST`] の中身
+type PrbLast = (usize, Vec<bool>, Vec<f64>, Vec<f64>, ProbeOut);
+
+/// 別の問題 (サブ MIP) を解く間、[`PRB_LAST`] を外しておき、終わりに戻す。控えは行の違いを見ないので、列と境界が同じで行だけ違う問題に渡すと、
+/// 前の問題の衝突の組を当ててしまう
+pub(crate) struct PrbLastScope(Option<PrbLast>);
+
+impl PrbLastScope {
+    pub(crate) fn enter() -> Self {
+        PrbLastScope(PRB_LAST.with(|c| c.borrow_mut().take()))
+    }
+}
+
+impl Drop for PrbLastScope {
+    fn drop(&mut self) {
+        PRB_LAST.with(|c| *c.borrow_mut() = self.0.take());
+    }
 }
 
 /// [`PRB_LAST`] を消す (主の求解の始め。普通のプロービングの `PROBREP_LAST` と同じ所)

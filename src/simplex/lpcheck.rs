@@ -490,6 +490,101 @@ mod tests {
         }
     }
 
+    /// 「1 つだけ選ぶ」組で切り替わる線形の系を big-M (1e6〜1e7) で書いた問題 (`analysis/control30_20261228/fuzz_switch.py --wide`)。27022 は、強制行から作った
+    /// 2 項等式 (`mip/mod.rs` の `tree2_forceq_rows`) が、余裕 1e-9 だけ広がった境界を値に取り、元の行と引き合って 0-1 列を固定していた。残りの 3 種は、係数を
+    /// 縮める引き算の桁落ち (`tightened_exactly`) で最適解を切っていた (11518 は連続列の境界を締めた形)。analysis/widecoef_20261224 の 71・72 節
+    #[test]
+    fn big_m_switching_systems_keep_the_optimum() {
+        for threads in [1, 4] {
+            check_mips_t(&[("bigm_mip_27022", -629.8703259400921), ("bigm_mip_29720", -141.343871377), ("bigm_mip_25837", 328.24609672011013), ("bigm_mip_11518", -16.472218998843722)], threads);
+        }
+    }
+
+    /// big-M の行と、係数の幅の広い等式の組 (analysis/control30_20261228/fuzz_switch.py --wide)。42688 は、経路の集約が小さい項を右辺を緩めずに
+    /// 落としたカット (`mip::cuts::small_term_relax`) が最適解を 1.3e-4 切り、43915 は、整数が決まった葉の LP の点を受け取れないまま
+    /// 葉を閉じて (`Solver::leaf_still_open`)、どちらも別の値を最適と返していた (0.3.8 の 1T。analysis/widecoef_20261224 の 72・73 節)
+    #[test]
+    fn big_m_switching_systems_close_no_open_leaf() {
+        for threads in [1, 4] {
+            check_mips_t(&[("bigm_mip_42688", -25789.233907104568), ("bigm_mip_43915", -866698.4374226215)], threads);
+        }
+    }
+
+    /// 同じ生成器の残りの種 (0.3.8 の 1T の誤答。analysis/widecoef_20261224 の 73 節)。51646 は仕上げで打ち消した残り、6215 は境界の置き換えが小さい項を右辺を緩めずに
+    /// 落とし (`mip::cuts::small_term_relax` の 16 と 8)、51234・55096 は受け取れない葉をそのまま閉じていた。6215・6524 は `--wide` なし
+    #[test]
+    fn big_m_switching_systems_relax_the_dropped_terms() {
+        for threads in [1, 4] {
+            check_mips_t(&[("bigm_mip_51234", -2505.2862630647282), ("bigm_mip_51646", -41.63953153111041), ("bigm_mip_55096", -81673.44238263331), ("bigm_mip_6215", 1.1637867763886753), ("bigm_mip_6524", -5.310896877200664)], threads);
+        }
+    }
+
+    /// 79987 は、1e7 の行を 1e-7 倍した集約で小さい項を落とし (`mip::cuts::small_term_all`)、76486 は、右辺が丸めの分だけ厳しいカットを表の行が 1e8 倍で使って
+    /// (`mip/separation.rs` の `cut_rows_amplified`)、最適解を切っていた (0.3.8 の 1T。analysis/widecoef_20261224 の 73 節)
+    #[test]
+    fn big_m_switching_systems_survive_the_tableau_scaling() {
+        for threads in [1, 4] {
+            check_mips_t(&[("bigm_mip_76486", -48040.43476421337), ("bigm_mip_79987", -273.41055040614305)], threads);
+        }
+    }
+
+    /// 縮めた big-M の行の係数と右辺が丸めの分だけ食い違い、後の代入で係数が 1e-9 台に縮んだ行が整数列を固定して最適解を切っていた (1T・4T とも 171 を最適と返した。
+    /// neos-3656078-kumeu の並べ替えから縮めた例。`mip::tightened_exactly`、analysis/kumeu_cut_20261228)
+    #[test]
+    fn tightened_big_m_rows_leave_no_residue() {
+        for threads in [1, 4] {
+            check_mips_t(&[("bigm_mip_kumeu8", -60.0)], threads);
+        }
+    }
+
+    /// 2 行の整数の問題、係数 3e5・5e4・9e5。伝播が整数列の境界を -9e-10 のような端数で残し、強制行がその端数に固定して、解のある問題を実行不能としていた
+    /// (1T・4T とも。`presolve::propagate::int_inward` の `ENOMOTO_T_PRESOLVE_INT_SNAP`)
+    #[test]
+    fn integer_bounds_next_to_an_integer_are_snapped() {
+        for threads in [1, 4] {
+            check_mips_t(&[("bigm_mip_snap299999", 0.0), ("bigm_mip_snap50000", 0.0), ("bigm_mip_snap2140", -20.0)], threads);
+        }
+    }
+
+    /// 3 行 5 列。幅が 6e-11 に縮んだ列を、何も強いていない強制行が上限に固定し、係数 7e-9 の行でほかの列が 28 動いて最適点を失っていた
+    /// (1T・4T とも 0 を最適と返した。`presolve::propagate::forcing_fixes` の `ENOMOTO_T_FORCING_WIDTH`)
+    #[test]
+    fn forcing_rows_leave_columns_they_do_not_force() {
+        for threads in [1, 4] {
+            check_mips_t(&[("bigm_mip_forcing5", -28.0)], threads);
+        }
+    }
+
+    /// 64476・85703 は、1e7 どうしを引いたカットの右辺の丸め (1.9e-9) を見込まず (`ENOMOTO_T_CUT_NOISE_FIN`)、92489 は、双対が 1e9 を越える LP の下界で
+    /// 本物の被約費用を 0 とみなし (`slope_intercept_dual::lb_tiny`)、最適解を失っていた (analysis/widecoef_20261224 の 74 節)
+    #[test]
+    fn big_m_switching_systems_keep_valid_bounds() {
+        for threads in [1, 4] {
+            check_mips_t(&[("bigm_mip_64476", 56.238242055543694), ("bigm_mip_85703", -6910.836021923362), ("bigm_mip_92489", -242962.82762589896)], threads);
+        }
+    }
+
+    /// 相対ギャップを指定すると、成分ごとの差の合計が許容に収まるまで解き直す。LP の許容の差 (7e-7) は許容を狭めても縮まず、終わらなかった
+    /// (`mip::compsplit`。直す前は時間の上限がなければ永久に回る)
+    #[test]
+    fn component_gap_rounds_stop_when_the_gap_does_not_shrink() {
+        for threads in [1, 4] {
+            let (vars, obj, cons) = load("bigm_mip_76554");
+            let set = MipSettings { rel_gap: Some(1e-9), time_limit: Some(60.0), threads: Some(threads), ..Default::default() };
+            let r = crate::mip::solve_mip(&vars, &obj, &cons, crate::types::RootSolver::Simplex, LpOptions::default(), set);
+            assert_eq!(r.status, Status::Optimal);
+            assert!((value(&obj, &r.x.unwrap()) + 3.10895374).abs() <= 1e-6);
+        }
+    }
+
+    /// 整数列の係数の比 1/1e9 を整数 0 とみなして行を等式にし、最適解を切っていた (`mip::dual_row_equalities` の `ENOMOTO_T_DUALEQ_INTROW`)
+    #[test]
+    fn tiny_integer_coefficient_ratios_are_not_zero() {
+        for threads in [1, 4] {
+            check_mips_t(&[("bigm_mip_dualeq4", -1.0)], threads);
+        }
+    }
+
     /// 前処理で生じる目的の定数を測る点で、代入の値が境界へ丸められて定数が 6.64 ずれ、最適解を目的の上限で切っていた (`PostsolveStep::apply_affine`)
     #[test]
     fn objective_constant_is_measured_without_clamping() {

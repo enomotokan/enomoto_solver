@@ -4598,8 +4598,10 @@ fn cgroup_avail() -> Option<f64> {
 }
 
 /// cgroup の階層 (`root` の下、`cgroup` は /proc/self/cgroup の中身) で使えるメモリ [バイト]: 上限のある各階層の
-/// 「上限 − (使用量 − 返せるページキャッシュ)」の最小。返せるページキャッシュは memory.stat の、v1 は `total_inactive_file`
-/// (階層の合計。usage_in_bytes も階層の合計)、v2 は `inactive_file` (docker・kubelet の working set と同じ考え)。
+/// 「上限 − (使用量 − 返せるページキャッシュ)」の最小。返せるページキャッシュは memory.stat の、v1 は `total_inactive_file` と
+/// `total_active_file` の和 (階層の合計。usage_in_bytes も階層の合計)、v2 は `inactive_file` と `active_file` の和。`active_file` は 2 度以上読んだ
+/// ファイルのキャッシュで、メモリが足りなくなればカーネルが返す (MemAvailable も両方を数える)。`inactive_file` だけを引くと、同じファイルを何度も
+/// 読む使い方で使える量を低く見積もり、supportcase42 が 14 GB の台で 5.2 GB・43 秒で止まった (2026-12-28、analysis/rel240g_20261228)。
 /// v1 の usage_in_bytes・v2 の memory.current にはページキャッシュが入るので、引かないとビルドやファイルの読み込みの後
 /// (キャッシュが数 GB) に使える量を低く見積もり、`ENOMOTO_MIP_MEMCAP` が早く止めた (2026-12-14、analysis/memcap_cache_20261214)。
 /// v1 の memory の行を先に見る (v1 と v2 が混ざった機械では v2 の `0::/` に中身がない。[`crate::memguard`] と同じ順)。
@@ -4615,13 +4617,13 @@ fn cgroup_avail_at(root: &std::path::Path, cgroup: &str) -> Option<f64> {
         })
     };
     // base から path の各階層を上へたどり、上限のある階層の「上限 − 返せない使用量」の最小
-    let walk = |base: std::path::PathBuf, path: &str, lim_f: &str, use_f: &str, inact: &str| -> Option<f64> {
+    let walk = |base: std::path::PathBuf, path: &str, lim_f: &str, use_f: &str, files: [&str; 2]| -> Option<f64> {
         let mut p = base.join(path.trim_start_matches('/'));
         let mut best: Option<f64> = None;
         loop {
             if let Some(lim) = read(&p, lim_f).filter(|&x| x < 1e18) {
                 let usage = read(&p, use_f).unwrap_or(0.0);
-                let cache = stat(&p, inact).unwrap_or(0.0);
+                let cache: f64 = files.iter().map(|k| stat(&p, k).unwrap_or(0.0)).sum();
                 let a = lim - (usage - cache).max(0.0);
                 best = Some(best.map_or(a, |b: f64| b.min(a)));
             }
@@ -4637,14 +4639,14 @@ fn cgroup_avail_at(root: &std::path::Path, cgroup: &str) -> Option<f64> {
     });
     for (_, ctl, path) in lines() {
         if ctl.split(',').any(|c| c == "memory") {
-            if let Some(a) = walk(root.join("memory"), path, "memory.limit_in_bytes", "memory.usage_in_bytes", "total_inactive_file") {
+            if let Some(a) = walk(root.join("memory"), path, "memory.limit_in_bytes", "memory.usage_in_bytes", ["total_inactive_file", "total_active_file"]) {
                 return Some(a);
             }
         }
     }
     for (_, ctl, path) in lines() {
         if ctl.is_empty() {
-            if let Some(a) = walk(root.to_path_buf(), path, "memory.max", "memory.current", "inactive_file") {
+            if let Some(a) = walk(root.to_path_buf(), path, "memory.max", "memory.current", ["inactive_file", "active_file"]) {
                 return Some(a);
             }
         }
@@ -4668,14 +4670,14 @@ mod cgroup_avail_tests {
         std::fs::write(d.join(f), v).unwrap();
     }
 
-    /// v1: 上限のある階層の「上限 − (使用量 − total_inactive_file)」の最小。キャッシュは使える分に戻る。
+    /// v1: 上限のある階層の「上限 − (使用量 − total_inactive_file − total_active_file)」の最小。キャッシュは使える分に戻る。
     #[test]
-    fn v1_subtracts_inactive_file() {
+    fn v1_subtracts_file_cache() {
         let r = dir("v1");
         let leaf = r.join("memory/a/b");
         put(&leaf, "memory.limit_in_bytes", "1000");
         put(&leaf, "memory.usage_in_bytes", "700");
-        put(&leaf, "memory.stat", "cache 600\ninactive_file 10\ntotal_inactive_file 500\n");
+        put(&leaf, "memory.stat", "cache 600\ninactive_file 10\nactive_file 5\ntotal_inactive_file 300\ntotal_active_file 200\n");
         // 親は上限なし (2^63 近く)
         put(&r.join("memory/a"), "memory.limit_in_bytes", "9223372036854771712");
         put(&r.join("memory/a"), "memory.usage_in_bytes", "900");
@@ -4693,15 +4695,15 @@ mod cgroup_avail_tests {
         let _ = std::fs::remove_dir_all(&r);
     }
 
-    /// v2: memory.max − (memory.current − inactive_file)。`max` は上限なし。
+    /// v2: memory.max − (memory.current − inactive_file − active_file)。`max` は上限なし。
     #[test]
-    fn v2_subtracts_inactive_file() {
+    fn v2_subtracts_file_cache() {
         let r = dir("v2");
         put(&r.join("s"), "memory.max", "2000\n");
         put(&r.join("s"), "memory.current", "1500\n");
         put(&r.join("s"), "memory.stat", "anon 300\nfile 1200\ninactive_file 1100\nactive_file 100\n");
         put(&r, "memory.max", "max\n");
-        assert_eq!(cgroup_avail_at(&r, "0::/s\n"), Some(2000.0 - (1500.0 - 1100.0)));
+        assert_eq!(cgroup_avail_at(&r, "0::/s\n"), Some(2000.0 - (1500.0 - 1200.0)));
         // コンテナの中 (cgroup の名前空間で 0::/) は根の memory.max を見る
         put(&r, "memory.max", "4000\n");
         put(&r, "memory.current", "3000\n");
@@ -5551,6 +5553,78 @@ pub(super) fn leaf_farkas_marginal<L: MipLp>(lp: &L, p: &MipProblem) -> bool {
     m
 }
 
+/// 行の重み `y` が実行不能の証明になるかを、丸めを外向きに取って確かめる。`y` と `-y` のそれぞれで、`Σ y_i r_i` の下界 (行の境界から) と
+/// `Σ_j z_j x_j` の上界 (`z = yᵀA`、列の境界 `lo`・`up` から) を、和の項数 × ε × 絶対値の和だけ外側へ緩めて比べる。必要な側の境界が無限の行は落とす
+/// (`z` は残した行だけから作るので、落としても証明のまま)。戻り値は隙間 / (Σ|y| + Σ|z|) (正なら証明。大きいほど余裕がある)、離れていなければ `None`
+pub(super) fn farkas_gap_outward<'a>(y: &[f64], rows: &dyn Fn(usize) -> (&'a [(usize, f64)], f64, f64), lo: &[f64], up: &[f64]) -> Option<f64> {
+    // 単位の丸め (項ごとの積・和の誤差を多めに見る)
+    let u = |k: usize| (k + 4) as f64 * f64::EPSILON;
+    for sg in [1.0f64, -1.0] {
+        let n = lo.len();
+        let (mut z, mut za, mut zk) = (vec![0.0f64; n], vec![0.0f64; n], vec![0usize; n]);
+        // 左辺 `Σ y_i r_i` の下界、右辺 `Σ z_j x_j` の上界、丸めの和
+        let (mut left, mut right, mut abs, mut cnt, mut norm) = (0.0f64, 0.0f64, 0.0f64, 0usize, 0.0f64);
+        for (i, &y0) in y.iter().enumerate() {
+            let yi = sg * y0;
+            if yi == 0.0 {
+                continue;
+            }
+            let (row, rl, ru) = rows(i);
+            let t = yi * if yi > 0.0 { rl } else { ru };
+            if !t.is_finite() {
+                continue;
+            }
+            left += t;
+            abs += t.abs();
+            cnt += 1;
+            norm += yi.abs();
+            for &(j, a) in row {
+                z[j] += yi * a;
+                za[j] += (yi * a).abs();
+                zk[j] += 1;
+            }
+        }
+        for j in 0..n {
+            if za[j] == 0.0 {
+                continue;
+            }
+            // `z_j` の真の値は [z - e, z + e] にある。上界は両端の値と両端の境界の積の最大
+            let e = u(zk[j]) * za[j];
+            let mul = |a: f64, b: f64| if a == 0.0 { 0.0 } else { a * b };
+            let t = [z[j] - e, z[j] + e].into_iter().map(|c| mul(c, if c > 0.0 { up[j] } else { lo[j] })).fold(f64::NEG_INFINITY, f64::max);
+            right += t;
+            abs += t.abs();
+            cnt += 1;
+            norm += z[j].abs();
+        }
+        let gap = left - right - 2.0 * u(cnt) * abs;
+        if gap.is_finite() && gap > 0.0 && norm > 0.0 {
+            return Some(gap / norm);
+        }
+    }
+    None
+}
+
+/// 倍々精度の数 `0 + 1`。足し算・積の 1 回ごとの誤差は `8 ε² × (両辺の大きさの和)` 以下
+#[derive(Clone, Copy, Default)]
+pub(super) struct Dd(pub(super) f64, pub(super) f64);
+
+impl Dd {
+    fn add(self, h: f64, l: f64) -> Dd {
+        let s = self.0 + h;
+        let b = s - self.0;
+        let e = (self.0 - (s - b)) + (h - b) + (self.1 + l);
+        let r = s + e;
+        Dd(r, e - (r - s))
+    }
+
+    /// `self + a b`
+    pub(super) fn add_prod(self, a: f64, b: f64) -> Dd {
+        let p = a * b;
+        self.add(p, a.mul_add(b, -p))
+    }
+}
+
 fn farkas_ratio<L: MipLp>(lp: &L, n: usize, fixed_exact: bool) -> f64 {
     let Some(y) = lp.farkas_ray() else { return f64::NAN };
     let m = lp.num_rows().min(y.len());
@@ -5578,7 +5652,7 @@ fn farkas_ratio<L: MipLp>(lp: &L, n: usize, fixed_exact: bool) -> f64 {
         rlo += a;
         rhi += b;
     }
-    let tiny = 1e-9 * (1.0 + ymax);
+    let tiny = crate::simplex::slope_intercept_dual::lb_tiny(ymax);
     let (mut zlo, mut zhi, mut zsum) = (0.0f64, 0.0f64, 0.0f64);
     for (j, &zj) in z.iter().enumerate() {
         if zj.abs() <= tiny {
@@ -10775,6 +10849,38 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 実行不能の判定を信用しないか: 確かめが有効 (`ENOMOTO_MIP_NO_LPINF_CHECK` でない) で、直前の LP が実行不能で、その証明が際どい。
     fn lpinf_untrusted(&self, st: LpStatus) -> bool {
         st == LpStatus::Infeasible && lpinf_check_on() && self.lp_infeasible_marginal()
+    }
+
+    /// 整数列を今の定義域の値 (`x`) に固定した葉を [`super::refine_fixed`] で解き直して、開いたままか (真: 良い解がありうるのに受け取れない・
+    /// どちらとも言えない) を返す。良い点があれば受け取りを試す
+    fn leaf_still_open(&mut self, x: &[f64]) -> bool {
+        // 解き直しの LP は求解の期限までにする。間に合わなければ「どちらとも言えない」(葉は開いたまま)
+        match crate::cancel::with_deadline(self.deadline, || super::refine_fixed(self.p, x)) {
+            super::Refined::Infeasible => false,
+            // 木の問題で良い点があっても、元の問題へ写して解き直すと実行不能・良くないなら閉じてよい
+            super::Refined::Feas(y) => {
+                let better = |z: f64| z < self.prune_limit() && self.incumbent.as_ref().is_none_or(|(zi, _)| better_obj(z, *zi, *zi));
+                let z = self.p.objective(&y);
+                let o = if better(z) { crate::cancel::with_deadline(self.deadline, || super::origchk::leaf_refine(self.params.chain_id, &y)) } else { None };
+                if env_str!("ENOMOTO_DEBUG_LEAF_RECHECK").is_some() {
+                    let t = match &o { None => "unmapped", Some((super::Refined::Feas(_), _)) => "feasible", Some((super::Refined::Infeasible, _)) => "infeasible", _ => "unknown" };
+                    eprintln!("LEAF_RECHECK: leaf refined: tree {z:.14e} better {} orig {t} {:.14e} incumbent {:?}", better(z), o.as_ref().map_or(f64::NAN, |t| t.1), self.incumbent.as_ref().map(|t| t.0));
+                }
+                let open = better(z)
+                    && match o {
+                        Some((super::Refined::Feas(_), zo)) => better(zo),
+                        Some((super::Refined::Infeasible, _)) => false,
+                        _ => true,
+                    };
+                // 解き直した点で、もう一度受け取りを試す。受け取られなくても、暫定解との差が目的値の許容 (相対 1e-6) の内なら閉じてよい
+                // (受け取りの側の研磨が、同じ整数の組で許容の内だけ悪い点を出す。fuzz_smallcoef 種 604: 差 8e-7)
+                let zo = o.as_ref().map_or(z, |t| if t.1.is_nan() { z } else { t.1 });
+                // 暫定解と同じ整数の組なら、その組の最適な点はもう持っている (小さい係数の列で値が許容の内でも大きく動く。種 1732)
+                let same = |s: &Self| s.incumbent.as_ref().is_some_and(|(_, xi)| xi.len() == y.len() && (0..s.p.n).all(|j| !s.p.is_int[j] || xi[j].round() == y[j].round()));
+                open && !same(self) && !self.try_incumbent(y) && self.incumbent.as_ref().is_none_or(|(zi, _)| zo < *zi - super::domain::FEASTOL * zi.abs().max(1.0))
+            }
+            super::Refined::Unknown => true,
+        }
     }
 
     /// 診断用 (`ENOMOTO_MIP_DEBUG_LPINF`): ノードの LP が実行不能と出たとき、(a) LP の列の境界と定義域の食い違い、(b) 同じ行・境界で
@@ -23283,6 +23389,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             .max_by(|&a, &b| (x[a] - x[a].round()).abs().total_cmp(&(x[b] - x[b].round()).abs()));
                         if let Some(j) = pick {
                             break Some(Some((j, x[j], node_obj, vec![(j, x[j])])));
+                        }
+                    }
+                    // `ENOMOTO_T_MIP_LEAF_RECHECK`: 整数が全部固定された葉の LP 解を受け取らなかった。葉を閉じてよいのは、解き直しでも実行不能か、
+                    // 値が刈りの上限以上のときだけ。どちらとも言えなければ未解決とする (捨てると正しい解を失う)
+                    if tunable!("ENOMOTO_T_MIP_LEAF_RECHECK", 1usize, usize) != 0 && !self.params.submip && node_obj < self.prune_limit() {
+                        let open = self.leaf_still_open(&x);
+                        if open {
+                            if env_str!("ENOMOTO_DEBUG_LEAF_RECHECK").is_some() {
+                                eprintln!("LEAF_RECHECK: leaf left open: LP {node_obj:.12e} limit {:.12e} ints fixed {}", self.prune_limit(), (0..self.p.n).all(|j| !self.p.is_int[j] || self.dom.lo[j] == self.dom.up[j]));
+                            }
+                            self.unresolved = true;
+                            self.unres_lb = self.unres_lb.min(node_obj.max(node.lower_bound));
                         }
                     }
                     if self.dbg_on {

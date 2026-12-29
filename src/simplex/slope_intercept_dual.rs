@@ -2792,6 +2792,19 @@ impl Drop for LuClockLog {
     }
 }
 
+/// 双対の下界で、境界が無限の向きの被約費用を 0 とみなす大きさ。双対の最大 `ymax` の 1e-9 倍だが、`ENOMOTO_T_LB_TINY_CAP` (既定 1e-6、0 で上限なし) までにする
+/// (丸めの大きさ 1e-14 (1 + ymax) は下回らない)。big-M の行の双対は 1e9 を越え、上限がないと 1 を越える本物の被約費用まで捨てて、下界が真の値より大きくなる
+/// (fuzz_switch の種 92489: 最適解を含む強分枝の子を「打ち切りに達した」と刈っていた。analysis/widecoef_20261224 の 74 節)
+pub(crate) fn lb_tiny(ymax: f64) -> f64 {
+    let t = 1e-9 * (1.0 + ymax);
+    let cap = tunable!("ENOMOTO_T_LB_TINY_CAP", 1e-6, f64);
+    if cap > 0.0 {
+        t.min(cap.max(1e-14 * (1.0 + ymax)))
+    } else {
+        t
+    }
+}
+
 /// 今の基底の双対 `y = B^{-T} c_B` (真の費用) から、元の問題の最適値の下界
 /// `L(y) = b·y + Σ_j min_{l_j <= x_j <= u_j} (c - A^T y)_j x_j` を計算する。どの `y` でも正しい下界で、
 /// 無限の境界の向きに有意な被約費用がある列があれば `-inf` (使えない)。
@@ -2826,7 +2839,7 @@ fn lower_bound_from_basis(std: &StdForm, basis: &[usize], lu: &sparse_lu::FtLu) 
     // 打ち切りで止めたときに双対証明に使えるよう、この双対を残す
     BOUND_DUALS.with(|b| b.borrow_mut().clone_from(&y));
     let ymax = y.iter().fold(0.0f64, |a, v| a.max(v.abs()));
-    let tiny = 1e-9 * (1.0 + ymax);
+    let tiny = lb_tiny(ymax);
     let mut lb: f64 = std.b.iter().zip(&y).map(|(b, y)| b * y).sum();
     // 診断 `ENOMOTO_MIP_NODECUT_STAT` ([`ExtLive`] を付けた求解): 下界が -inf になる列 (境界が無限で被約費用の符号が逆) を
     // 飛ばした値 (正しい下界ではない) を [`LB_RELAXED`] に残す (その列がなければ途中で止まっていた反復の見積もり用)
