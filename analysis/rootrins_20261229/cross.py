@@ -6,7 +6,7 @@
 import json, os, re, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-RR = Path(os.environ["RR"]); R = Path(__file__).resolve().parents[2]
+RR = Path(os.environ["RR"]); R = Path(__file__).resolve().parents[2]; V = Path(os.environ.get("VER", R))
 jobs = json.load(open(sys.argv[1])); out = Path(sys.argv[2]); n = int(sys.argv[3]) if len(sys.argv) > 3 else 3
 key = lambda j: (j[0], j[2] is None, j[3], j[4])  # noqa: E731
 done = {(r["item"], r["cut"] is None, r["arm"], r["seed"]) for r in map(json.loads, open(out))} if out.exists() else set()
@@ -23,10 +23,10 @@ def one(j):
         r = dict(status=m[1], obj=float(m[2]), nodes=int(m[4]), time=float(m[5]), first=float(s[1]) if s else None) if m else dict(status="crash")
         if r.get("obj") is not None and abs(r["obj"]) > 1e29: r["obj"] = None
     else:
-        env.update(PYTHONPATH=str(R / "python"), ENOMOTO_MIP_LOG="1", ENOMOTO_T_MIP_SEED=str(seed), ENOMOTO_MIP_DEBUG_AS_SUBMIP="1", ENOMOTO_MIP_SUBMIP_VERBOSE="1", ENOMOTO_MIP_NODE_LIMIT="500")
+        env.update(PYTHONPATH=str(V / "python"), ENOMOTO_MIP_LOG="1", ENOMOTO_T_MIP_SEED=str(seed), ENOMOTO_MIP_DEBUG_AS_SUBMIP="1", ENOMOTO_MIP_SUBMIP_VERBOSE="1", ENOMOTO_MIP_NODE_LIMIT="500")
         if ":" in arm: env["ENOMOTO_MIP_NESTHS"] = arm.split(":")[1]
         if cut is not None: env["ENOMOTO_MIP_CUTOFF"] = repr(cut)
-        p = subprocess.run([sys.executable, str(R / "analysis/rel240g_20261228/worker.py"), "ours", mps, str(tl), "1", "1e-4"], env=env, capture_output=True, text=True, cwd="/")
+        p = subprocess.run([sys.executable, str(V / "analysis/rel240g_20261228/worker.py"), "ours", mps, str(tl), "1", "1e-4"], env=env, capture_output=True, text=True, cwd="/")
         L = [x for x in p.stdout.splitlines() if x.startswith("{")]; q = json.loads(L[-1]) if L else None
         r = dict(status=q["status"], obj=q["objective"], nodes=q["nodes"], time=q["time"], first=q["first"]) if q else dict(status="crash")
     (RR / "xlog" / f"{item}_{'n' if cut is None else 'c'}_{arm.replace(':', '-')}_{seed}.log").write_text(p.stdout + "\n" + p.stderr)
