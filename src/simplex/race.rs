@@ -289,10 +289,10 @@ fn solve_race_small(std: Arc<StdForm>, opts: crate::types::LpOptions) -> Simplex
     }
 }
 
-/// 試作 `ENOMOTO_LP_ALT1T` (既定は切、`=1` で使う。analysis/rootheavy_20261228 の「1 スレッドの自動の交互」): `threads=1` の `auto` で
+/// `ENOMOTO_LP_ALT1T` (2026-12-30 から既定、`0`・`off` で二段解法だけの前の形。analysis/rootheavy_20261228 の「1 スレッドの自動の交互」): `threads=1` の `auto` で
 /// [`solve_alternate`] を使うか
 pub(crate) fn alt1t_on() -> bool {
-    env_str!("ENOMOTO_LP_ALT1T").is_some_and(|v| v != "0" && v != "off")
+    env_def!("ENOMOTO_LP_ALT1T", "1").is_some()
 }
 
 /// 1 スレッドで、二段解法と内点法 + クロスオーバーを決定的な手間の時計で交互に進め、先に結論を出した側を採る ([`crate::cancel::AltRace`])。
