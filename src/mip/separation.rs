@@ -1155,6 +1155,8 @@ pub(super) struct SepState {
     pub(super) sep_adapt: super::separation::SepAdapt,
     /// 分離器ごとの効き目の計測 (`ENOMOTO_MIP_SEPSTAT`、[`super::seplearn::SepLearn`])
     pub(super) sl: super::seplearn::SepLearn,
+    /// 試作 `ENOMOTO_MIP_MTZ` の数え: 木のノードで足して、まだ解き直していない行の番号
+    pub(super) mtz_pending: Vec<u64>,
     /// 試作 `ENOMOTO_MIP_TAB_HIGHS_SIG` (gate2、analysis/gate2_20261117/tab): 根の最初の tableau の分離で測った作業量から決めた
     /// 行の選び方。0 = まだ決めていない、1 = 既定、2 = HiGHS の選び方、3 = HiGHS の選び方で fill の予算なし (値 `n`)
     pub(super) tab_sig: u8,
@@ -8587,6 +8589,21 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.p.m + (2 * self.p.m).max(tunable!("ENOMOTO_T_MIP_NODE_ROWS_MIN", 500usize, usize))
     }
 
+    /// 試作 `ENOMOTO_MIP_MTZ` の数え ([`super::mtz::TREE`]): 木で足した行が、解き直した後の LP で効いているか
+    pub(super) fn mtz_tree_note(&mut self) {
+        let ids = std::mem::take(&mut self.sep.mtz_pending);
+        if ids.is_empty() {
+            return;
+        }
+        self.sync_cut_age();
+        let b = self.lp.basis_ref();
+        for (k, id) in self.cut_ids.iter().enumerate().rev().take_while(|e| *e.1 >= ids[0]) {
+            if ids.contains(id) {
+                super::mtz::tree_add(if b.row[self.p.m + k] == VarStatus::Basic { 5 } else { 4 }, 1);
+            }
+        }
+    }
+
     fn node_cut_round_global(&mut self, x: &[f64]) -> bool {
         let p = self.p;
         let max_rows = self.node_max_rows();
@@ -8668,6 +8685,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.smat.tree_sep_fc = false;
             }
         }
+        let mtz_at: Vec<usize> = (0..chosen.len()).filter(|&k| chosen[k].src & 0xF == sepprof::SRC_EXTRA && chosen[k].sub == SUB_MTZ).collect();
         if chosen.is_empty() {
             self.sstat.nsep_stage[4] += 1;
             if sl_on {
@@ -8697,6 +8715,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.remove_aged_cuts();
         }
         self.tr_make_room(rows.len());
+        super::mtz::tree_add(3, mtz_at.len() as u64);
+        self.sep.mtz_pending = mtz_at.iter().map(|&k| self.next_cut_id + k as u64).collect();
         self.add_cut_rows(&rows);
         if sl_on {
             self.sep.sl.bind(self.next_cut_id);
@@ -11746,8 +11766,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 試作 `ENOMOTO_MIP_MTZ` ([`super::mtz`]、analysis/reform_20261229/4_mtz): 順番の式からのカット
         let nz0 = cands.len();
-        if super::mtz::in_loop() && !self.params.submip {
+        if super::mtz::in_loop() && !self.params.submip && !(light && super::mtz::root_only()) {
+            let t = std::time::Instant::now();
             cands.extend(super::mtz::separate(p, x, self.params.verbose).into_iter().filter_map(|(c, r)| conf_candidate(c, r, x)));
+            if light {
+                let n = (cands.len() - nz0) as u64;
+                for (k, v) in [(0, 1), (1, (n > 0) as u64), (2, n), (6, t.elapsed().as_nanos() as u64)] {
+                    super::mtz::tree_add(k, v);
+                }
+            }
         }
         let nz1 = cands.len();
         tag(&mut cands, sepprof::SRC_EXTRA);
