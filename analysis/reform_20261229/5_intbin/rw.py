@@ -92,4 +92,7 @@ def implied(a):
 def get(f):
     h = load(f); a = arrays(h); a["off"] = h.getLp().offset_; implied(a); return a
 if __name__ == "__main__":
-    a = get(sys.argv[1]); S = pick(a, float(sys.argv[4]) if len(sys.argv) > 4 else 10.0); r = build(a, sys.argv[3], S); write(sys.argv[2], *r[:8]); print(len(S), "列を分けた、強めた行", r[8])
+    a = get(sys.argv[1]); fr = sys.argv[3] == "fsub"
+    if fr:  # 根の LP で小数の列だけを分ける
+        sys.argv[3] = "sub"; h = load(sys.argv[1]); lp = h.getLp(); lp.integrality_ = []; h.passModel(lp); h.run(); x = np.array(h.getSolution().col_value); keep = np.abs(x - np.round(x)) > 1e-6
+    S = pick(a, float(sys.argv[4]) if len(sys.argv) > 4 else 10.0); S = [j for j in S if not fr or keep[j]]; r = build(a, sys.argv[3], S); write(sys.argv[2], *r[:8]); print(len(S), "列を分けた、強めた行", r[8])
