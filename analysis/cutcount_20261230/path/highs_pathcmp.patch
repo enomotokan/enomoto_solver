@@ -1,0 +1,244 @@
+diff -ru /tmp/claude-0/s/862524094415/scratchpad/hsrc/highs_orig/mip/HighsMipSolverData.cpp /tmp/claude-0/s/862524094415/scratchpad/hsrc/highspy-1.16.1/highs/mip/HighsMipSolverData.cpp
+--- x/highs/mip/HighsMipSolverData.cpp
++++ x/highs/mip/HighsMipSolverData.cpp
+@@ -5,6 +5,15 @@
+ /*    Available as open-source under the MIT License                     */
+ /*                                                                       */
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <fstream>
++#include <sstream>
++#include "mip/HighsLpAggregator.h"
++#include "mip/HighsPathSeparator.h"
++#include "mip/HighsTransformedLp.h"
++#include <unistd.h>
+ #include "mip/HighsMipSolverData.h"
+ 
+ #include <random>
+@@ -2198,6 +2207,110 @@
+   if (clock2_running) profiling->stop(kMipClockEvaluateRootNode2);
+ }
+ 
++// 診断 (enomoto_solver の analysis/cutcount_20261230/path): `HIGHS_PATHCMP_IN` の LP の点で経路の集約だけを回し、
++// カットと集約行・最良の可変上下界を `HIGHS_PATHCMP_OUT` に書いて終わる。前処理は切って呼ぶ (列と行が揃う)
++
++static void pathcmpRun(HighsMipSolver& mip, HighsMipWorker& worker) {
++  HighsMipSolverData& md = *mip.mipdata_;
++  HighsLpRelaxation& lpr = md.getLp();
++  FILE* o = fopen(getenv("HIGHS_PATHCMP_OUT"), "w");
++  std::vector<double> x;
++  struct V { int ub, c, y; double d, e; };
++  std::vector<V> ov;
++  {
++    std::ifstream f(getenv("HIGHS_PATHCMP_IN"));
++    std::string l;
++    while (std::getline(f, l)) {
++      std::istringstream s(l);
++      std::string t;
++      s >> t;
++      if (t == "C") {
++        std::string a, b, i, v;
++        s >> a >> b >> i >> v;
++        x.push_back(atof(v.c_str()));
++      } else if (t == "V") {
++        V v; std::string a, b;
++        s >> v.ub >> v.c >> v.y >> a >> b;
++        v.d = atof(a.c_str()); v.e = atof(b.c_str());
++        ov.push_back(v);
++      }
++    }
++  }
++  const HighsLp& lp = lpr.getLp();
++  if ((int)x.size() != lp.num_col_) { fprintf(o, "ERR ncol %d %d\n", (int)x.size(), (int)lp.num_col_); fclose(o); _exit(3); }
++  HighsSolution& sol = const_cast<HighsSolution&>(lpr.getLpSolver().getSolution());
++  std::vector<double> act(lp.num_row_, 0.0);
++  for (HighsInt j = 0; j < lp.num_col_; ++j)
++    for (HighsInt k = lp.a_matrix_.start_[j]; k < lp.a_matrix_.start_[j + 1]; ++k)
++      act[lp.a_matrix_.index_[k]] += lp.a_matrix_.value_[k] * x[j];
++  sol.col_value = x;
++  sol.row_value = act;
++  fprintf(o, "I ncol %d nrow %d obj %.12g\n", (int)lp.num_col_, (int)lp.num_row_, lpr.getObjective());
++  auto t0 = std::chrono::steady_clock::now();
++  auto el = [&]() { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
++  // 変数上下限: H = HiGHS (行からの抽出 + 全部の 0-1 列のプロービング、60 秒まで + 当方の 2 非零の行のもの)、O = 当方のものだけ
++  const double tcap = getenv("HIGHS_PATHCMP_PROBE") ? atof(getenv("HIGHS_PATHCMP_PROBE")) : 60.0;
++  const int nseed = getenv("HIGHS_PATHCMP_SEEDS") ? atoi(getenv("HIGHS_PATHCMP_SEEDS")) : 3;
++  for (int arm = 0; arm < 2; ++arm) {
++    HighsImplications& im = md.implications;
++    if (arm == 0) {
++      // 当方だけ (先に回す: プロービングが大域の境界を変えるため)
++      im.reset();
++    } else {
++      im.reset();
++      md.cliquetable.extractCliques(mip, false);
++      int np = 0;
++      for (HighsInt j : md.integral_cols) {
++        if (el() > tcap) break;
++        if (!md.getDomain().isBinary(j) || md.getDomain().isFixed(j)) continue;
++        HighsInt nr = 0;
++        im.runProbing(j, nr);
++        ++np;
++        if (md.getDomain().infeasible()) break;
++      }
++      int nfix = 0;
++      for (HighsInt j = 0; j < lp.num_col_; ++j)
++        nfix += md.getDomain().col_lower_[j] != lp.col_lower_[j] || md.getDomain().col_upper_[j] != lp.col_upper_[j];
++      fprintf(o, "I probed %d sec %.2f infeasible %d boundchg %d\n", np, el(), (int)md.getDomain().infeasible(), nfix);
++      if (md.getDomain().infeasible()) break;
++    }
++    for (auto& v : ov) {
++      if (v.ub) im.addVUB(v.c, v.y, v.d, v.e); else im.addVLB(v.c, v.y, v.d, v.e);
++    }
++    for (int sd = 0; sd < nseed; ++sd) {
++      HighsTransformedLp tl(lpr, im, worker.getGlobalDomain());
++      if (worker.getGlobalDomain().infeasible()) { fprintf(o, "I infeasible\n"); break; }
++      if (sd == 0)
++        for (HighsInt j = 0; j < lp.num_col_; ++j) {
++          if (tl.vub(j).first != -1) fprintf(o, "VB %d 1 %d %d %.17g %.17g\n", arm, (int)j, (int)tl.vub(j).first, tl.vub(j).second.coef, tl.vub(j).second.constant);
++          if (tl.vlb(j).first != -1) fprintf(o, "VB %d 0 %d %d %.17g %.17g\n", arm, (int)j, (int)tl.vlb(j).first, tl.vlb(j).second.coef, tl.vlb(j).second.constant);
++        }
++      HighsLpAggregator agg(lpr);
++      HighsCutPool pool(lp.num_col_, 10, 1 << 30, 0);
++      HighsPathSeparator sep(mip);
++      sep.randgen.initialise(sd + 1);
++      std::vector<PathCmpRec> rec;
++      g_pathcmp = &rec;
++      for (auto& q : g_pathcmp_stat) q = 0;
++      double t1 = el();
++      sep.separateLpSolution(lpr, agg, tl, pool);
++      fprintf(o, "S %d %d sec %.3f starts %lld steps %lld success %lld mix %lld cuts %d\n", arm, sd, el() - t1, g_pathcmp_stat[0], g_pathcmp_stat[1], g_pathcmp_stat[2], g_pathcmp_stat[3], (int)pool.getNumCuts());
++      g_pathcmp = nullptr;
++      for (auto& r : rec) {
++        HighsInt len; const HighsInt* ci; const double* cv;
++        pool.getCut(r.cut, len, ci, cv);
++        fprintf(o, "K %d %d %d %d %d", arm, sd, r.mix, r.step, (int)r.base.size());
++        for (auto& b : r.base) fprintf(o, " %d %.17g", b.first, b.second);
++        fprintf(o, " %.17g %d", pool.getRhs()[r.cut], (int)len);
++        for (HighsInt q = 0; q < len; ++q) fprintf(o, " %d %.17g", (int)ci[q], cv[q]);
++        fprintf(o, "\n");
++      }
++    }
++  }
++  fclose(o);
++  _exit(0);
++}
++
+ void HighsMipSolverData::evaluateRootNode(HighsMipWorker& worker) {
+   const bool compute_analytic_centre =
+       mipsolver.options_mip_->mip_find_analytic_centre;
+@@ -2272,6 +2385,8 @@
+       status == HighsLpRelaxation::Status::kUnbounded)
+     return clockOff(profiling);
+ 
++  if (!mipsolver.submip && getenv("HIGHS_PATHCMP_IN")) pathcmpRun(mipsolver, worker);
++
+   firstlpsol = getLp().getSolution().col_value;
+   firstlpsolobj = getLp().getObjective();
+   rootlpsolobj = firstlpsolobj;
+diff -ru /tmp/claude-0/s/862524094415/scratchpad/hsrc/highs_orig/mip/HighsPathSeparator.cpp /tmp/claude-0/s/862524094415/scratchpad/hsrc/highspy-1.16.1/highs/mip/HighsPathSeparator.cpp
+--- x/highs/mip/HighsPathSeparator.cpp
++++ x/highs/mip/HighsPathSeparator.cpp
+@@ -16,6 +16,8 @@
+ #include "mip/HighsMipSolverData.h"
+ #include "mip/HighsTransformedLp.h"
+ 
++std::vector<PathCmpRec>* g_pathcmp = nullptr;
++long long g_pathcmp_stat[4] = {0, 0, 0, 0};
+ enum class RowType : int8_t {
+   kUnusuable = -2,
+   kGeq = -1,
+@@ -200,6 +202,7 @@
+     bool success = false;
+ 
+     for (HighsInt s = 0; s != 2; ++s) {
++      if (g_pathcmp) ++g_pathcmp_stat[0];
+       assert(lpAggregator.isEmpty());
+       lpAggregator.addRow(i, scales[s]);
+ 
+@@ -350,7 +353,15 @@
+ 
+         // generate cut
+         double rhs = 0;
++        std::vector<std::pair<int, double>> pcBase;
++        if (g_pathcmp) {
++          ++g_pathcmp_stat[1];
++          for (size_t q = 0; q < baseRowInds.size(); ++q)
++            pcBase.emplace_back((int)baseRowInds[q], baseRowVals[q]);
++        }
+         success = cutGen.generateCut(transLp, baseRowInds, baseRowVals, rhs);
++        if (g_pathcmp && success)
++          g_pathcmp->push_back({(int)cutpool.getNumCuts() - 1, 0, (int)currPathLen, pcBase});
+ 
+         lpAggregator.getCurrentAggregation(baseRowInds, baseRowVals, true);
+         if (!aggregatedPath.empty() || bestOutArcCol != -1 ||
+@@ -359,7 +370,15 @@
+ 
+         // generate reverse cut
+         rhs = 0;
+-        success |= cutGen.generateCut(transLp, baseRowInds, baseRowVals, rhs);
++        {
++          bool ok2 = cutGen.generateCut(transLp, baseRowInds, baseRowVals, rhs);
++          if (g_pathcmp && ok2) {
++            for (auto& e : pcBase) e.second = -e.second;
++            g_pathcmp->push_back({(int)cutpool.getNumCuts() - 1, 0, (int)currPathLen, pcBase});
++          }
++          success |= ok2;
++          if (g_pathcmp && success) ++g_pathcmp_stat[2];
++        }
+ 
+         if (success || (bestOutArcCol == -1 && bestInArcCol == -1)) break;
+ 
+@@ -531,9 +550,15 @@
+                 cutVals.resize(numInds);
+                 inds.resize(numInds);
+ 
+-                if (transLp.untransform(cutVals, inds, rhs))
+-                  success |= cutGen.finalizeAndAddCut(transLp.getGlobaldom(),
++                if (transLp.untransform(cutVals, inds, rhs)) {
++                  bool okm = cutGen.finalizeAndAddCut(transLp.getGlobaldom(),
+                                                       inds, cutVals, rhs);
++                  if (g_pathcmp && okm) {
++                    ++g_pathcmp_stat[3];
++                    g_pathcmp->push_back({(int)cutpool.getNumCuts() - 1, 1, (int)aggregatedPath.size(), {}});
++                  }
++                  success |= okm;
++                }
+ 
+                 // printf("cut is violated for k = %d\n", k);
+                 break;
+diff -ru /tmp/claude-0/s/862524094415/scratchpad/hsrc/highs_orig/mip/HighsPathSeparator.h /tmp/claude-0/s/862524094415/scratchpad/hsrc/highspy-1.16.1/highs/mip/HighsPathSeparator.h
+--- x/highs/mip/HighsPathSeparator.h
++++ x/highs/mip/HighsPathSeparator.h
+@@ -20,8 +20,15 @@
+ 
+ /// Helper class to compute single-row relaxations from the current LP
+ /// relaxation by substituting bounds and aggregating rows
++#include <utility>
++#include <vector>
++// 診断 (enomoto_solver cutcount_20261230/path): カットごとの集約行 (列は 0..n、行の活動量は n+i) の控え
++struct PathCmpRec { int cut; int mix; int step; std::vector<std::pair<int, double>> base; };
++extern std::vector<PathCmpRec>* g_pathcmp;
++extern long long g_pathcmp_stat[4];  // 始点と向き, 作ろうとした段, 成功した段, 混合の成功
++
+ class HighsPathSeparator : public HighsSeparator {
+- private:
++ public:
+   HighsRandom randgen;
+ 
+  public:
+diff -ru /tmp/claude-0/s/862524094415/scratchpad/hsrc/highs_orig/mip/HighsTransformedLp.h /tmp/claude-0/s/862524094415/scratchpad/hsrc/highspy-1.16.1/highs/mip/HighsTransformedLp.h
+--- x/highs/mip/HighsTransformedLp.h
++++ x/highs/mip/HighsTransformedLp.h
+@@ -65,6 +65,10 @@
+ 
+   const HighsDomain& getGlobaldom() const { return globaldom_; }
+ 
++  // 診断 (cutcount_20261230/path)
++  const std::pair<HighsInt, HighsImplications::VarBound>& vub(HighsInt c) const { return bestVub[c]; }
++  const std::pair<HighsInt, HighsImplications::VarBound>& vlb(HighsInt c) const { return bestVlb[c]; }
++
+   void initMultiRowTransform() {
+     boundTypes.assign(boundTypes.size(), BoundType::kUnused);
+   }
