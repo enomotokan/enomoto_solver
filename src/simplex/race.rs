@@ -302,7 +302,7 @@ pub(super) fn solve_alternate(std: Arc<StdForm>, opts: crate::types::LpOptions) 
     let debug = env_str!("ENOMOTO_DEBUG_RACE").is_some();
     let t0 = std::time::Instant::now();
     let r = crate::cancel::AltRace::new(tunable!("ENOMOTO_T_LP_ALT_RATIO", crate::params::simplex::LP_ALT_RATIO, f64).max(1.0));
-    let gate = crate::interior_point::boxed::alt_ipm_work(0.0, std.cols.nnz()) as u64;
+    let gate = crate::interior_point::boxed::alt_ipm_work(None, std.cols.nnz(), std.n_total, std.n_rows) as u64;
     let bound = crate::cancel::SharedBound::new(std.n_total, std.n_rows);
     type Ipm = (std::thread::JoinHandle<Option<SimplexResult>>, f64);
     let ipm: std::rc::Rc<std::cell::RefCell<Option<Ipm>>> = Default::default();
