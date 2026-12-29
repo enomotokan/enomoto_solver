@@ -7,5 +7,5 @@ run() { # 組 問題 腕 種
   local n=rw_$1_$2_$3_s$4; grep -q "^$n " rw.out 2>/dev/null && return
   env ENOMOTO_T_MIP_SEED=$4 $v timeout 420 python3 log2.py $f 300 4 $n 2> logs/$n.log >> rw.out || echo "$n 落 $?" >> rw.out; gzip -f logs/$n.log; }
 k=0; pair() { if [ $((k%2)) = 0 ]; then run $1 $2 def $3; run $1 $2 rw $3; else run $1 $2 rw $3; run $1 $2 def $3; fi; k=$((k+1)); }
-for s in 1 2 3; do for p in $(cat rw17.txt); do pair p58 $p $s; done; done
+for s in 1 2 3; do for p in $(cat rw16.txt); do pair p58 $p $s; done; done
 rm -f $G
