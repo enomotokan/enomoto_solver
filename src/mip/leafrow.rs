@@ -154,6 +154,13 @@ struct St {
     ns: u64,
     cas_ns: u64,
     run_ns: u64,
+    /// 根のカットの溜め ([`super::cutrow`]): 影の矛盾・整数列の締めが出たときの決定の数 (0, 1, 2〜4, 5 以上)
+    sc_dep: [u64; 4],
+    st_dep: [u64; 4],
+    /// 影の矛盾を今の道と同じ解析にかけた数、学ぶ節の長さの和・段の数 (LBD) の和、長さの上限を越えた (決定の否定になる) 数
+    sh: [u64; 4],
+    /// 影の矛盾のすぐ下で実際に起きた最初の衝突と組にした数、影の節の長さ・段の和、実際の節の長さ・段の和、影の方が短い数・長い数
+    pair: [u64; 7],
 }
 
 /// 影の溜め 1 つ (葉の行、または木の行)
@@ -182,6 +189,9 @@ struct Pool {
     now: u64,
     active: bool,
     t_run: Option<Instant>,
+    /// 影の矛盾の節の (長さ, 段の数) (下の実際の衝突を待っている)、いまの衝突がその相手か
+    wait: Option<(u64, u64)>,
+    hit: bool,
     s: St,
 }
 
@@ -268,6 +278,8 @@ impl Pool {
                 now: 0,
                 active: false,
                 t_run: None,
+                wait: None,
+                hit: false,
                 s: St::default(),
             }
     }
@@ -310,6 +322,7 @@ impl Pool {
         self.pos = self.pos.min(low);
         if self.dead.is_some_and(|a| a > low) {
             self.dead = None;
+            self.wait = None;
         }
         if self.cdead.is_some_and(|a| a > low) {
             self.cdead = None;
@@ -383,6 +396,23 @@ impl Pool {
         self.s.proj_ok += (nc > 0 && !inf && proj > rhs + 1e-6 * (1.0 + rhs.abs())) as u64;
         self.insert(c, rhs, base.map(|b| (1.0, b, false)), learned);
         self.s.ns += t.elapsed().as_nanos() as u64;
+    }
+
+    /// 根のカット ([`super::cutrow`]) を溜める
+    fn add_cut(&mut self, p: &MipProblem, c: super::cutrow::Item) {
+        if let Some(x) = super::linlearn::check_sol().filter(|x| x.len() == p.n && p.is_feasible(x, 1e-9) && p.objective(x) - p.offset < c.limit) {
+            let (a, m) = c.coefs.iter().fold((0.0f64, 0.0f64), |(a, m), &(j, v)| (a + v * x[j], m + (v * x[j]).abs()));
+            self.s.chk[0] += 1;
+            self.s.chk[1] += (a > c.rhs + 1e-6 * (1.0 + c.rhs.abs() + m)) as u64;
+        }
+        let ni = c.coefs.iter().filter(|e| p.is_int[e.0]).count() as u64;
+        self.s.made[1] += 1;
+        self.s.ints += ni;
+        self.s.ints_max = self.s.ints_max.max(ni);
+        self.s.terms += c.coefs.len() as u64;
+        self.s.conts += c.coefs.len() as u64 - ni;
+        self.s.cont_rows += (ni < c.coefs.len() as u64) as u64;
+        self.insert(c.coefs.to_vec(), c.rhs, None, false);
     }
 
     fn insert(&mut self, c: Vec<(usize, f64)>, rhs: f64, base: Option<(f64, f64, bool)>, learned: bool) {
@@ -459,21 +489,27 @@ impl Pool {
         self.s.conf_leafcl += clause.is_some_and(|c| self.is_leaf_clause(c)) as u64;
         if self.active {
             self.s.dead_conf += self.dead.is_some() as u64;
+            self.hit = self.dead.is_some() && self.wait.is_some();
             self.s.casd[1] += (self.dead.is_none() && self.cdead.is_some()) as u64;
         }
     }
 
     /// 今の道の伝播が固定点に着いた節点 (矛盾なし) で、溜めた行を調べる。`u` は今の打ち切り値
-    fn check(&mut self, d: &Domain, low: usize, p: &MipProblem, u: f64) {
+    fn check(&mut self, d: &Domain, low: usize, p: &MipProblem, u: f64, dep: usize) -> Option<(Vec<(usize, f64)>, f64)> {
+        let dep = match dep {
+            0 | 1 => dep,
+            2..=4 => 2,
+            _ => 3,
+        };
         let t0 = Instant::now();
         self.sync(low);
         if !self.active {
-            return;
+            return None;
         }
         self.s.fix += 1;
         if self.dead.is_some() {
             self.s.dead_fix += 1;
-            return;
+            return None;
         }
         self.s.casd[0] += self.cdead.is_some() as u64;
         let at = d.stack_len();
@@ -573,8 +609,11 @@ impl Pool {
             let proj: f64 = w.coefs.iter().map(|&(j, a)| a * match (p.is_int[j], a > 0.0) { (true, true) => d.lo[j], (true, false) => d.up[j], (false, true) => p.col_lo[j], (false, false) => p.col_up[j] }).sum();
             self.s.sc_proj += (proj > rhs + 1e-6 * (1.0 + rhs.abs())) as u64;
             self.dead = Some(at);
+            self.wait = None;
+            self.s.sc_dep[dep] += 1;
+            let row = self.rows[r as usize].coefs.to_vec();
             self.s.ns += t0.elapsed().as_nanos() as u64;
-            return;
+            return Some((row, rhs));
         }
         let (mut any, mut any0) = (false, false);
         // 同じ境界を締める行のうち、残す形の行でも同じだけ締まるもの
@@ -602,6 +641,7 @@ impl Pool {
                 self.s.keep_st += kb.get(&(j, up)).is_some_and(|&b| if up { b <= v + 1e-9 } else { b >= v - 1e-9 }) as u64;
                 self.s.st[w.base.is_none() as usize][rt as usize] += 1;
                 self.s.st_learned += w.learned as u64;
+                self.s.st_dep[dep] += 1;
                 any = true;
                 any0 |= !rt;
             } else {
@@ -637,6 +677,7 @@ impl Pool {
             }
             self.s.cas_ns += t.elapsed().as_nanos() as u64;
         }
+        None
     }
 
     fn report(&self, kind: &str, lin: [u64; 3]) {
@@ -646,11 +687,11 @@ impl Pool {
         }
         let t = [self.tag[0].load(Relaxed), self.tag[1].load(Relaxed)];
         eprintln!(
-            "LEAFROW: {{\"kind\": \"{kind}\", \"who\": \"{}\", \"rows\": {}, \"kept\": {}, \"keep_sc\": {}, \"keep_st\": {}, \"keep_terms\": {}, \"ever\": {}, \"leaves\": {}, \"runs\": {}, \"active_runs\": {}, \"made\": {:?}, \"learned\": {:?}, \"dup\": {}, \"evicted\": {}, \"max_rows\": {}, \"max_nnz\": {}, \"ints\": {}, \"ints_max\": {}, \"terms\": {}, \"cont_rows\": {}, \"conts\": {}, \"cont_inf\": {}, \"proj_ok\": {}, \"cl\": {}, \"cl_len\": {}, \"cl_max\": {}, \"conf\": {}, \"conf_leafcl\": {}, \"conf_proof\": {}, \"lin_leaf\": {:?}, \"prop_cl\": {}, \"prop_leafcl\": {}, \"fix\": {}, \"sc\": {:?}, \"sc_src\": {:?}, \"sc_learned\": {}, \"sc_proj\": {}, \"dead\": [{}, {}, {}], \"bad_sol\": {}, \"chk\": {:?}, \"st\": {:?}, \"st_cont\": {}, \"st_fix\": {}, \"st_learned\": {}, \"cas\": [{}, {}, {}], \"cas_dead\": {:?}, \"retarget\": {}, \"checks\": {}, \"check_terms\": {}, \"secs\": {:.4}, \"cas_secs\": {:.4}, \"run_secs\": {:.4}}}",
+            "LEAFROW: {{\"kind\": \"{kind}\", \"who\": \"{}\", \"rows\": {}, \"kept\": {}, \"keep_sc\": {}, \"keep_st\": {}, \"keep_terms\": {}, \"ever\": {}, \"leaves\": {}, \"runs\": {}, \"active_runs\": {}, \"made\": {:?}, \"learned\": {:?}, \"dup\": {}, \"evicted\": {}, \"max_rows\": {}, \"max_nnz\": {}, \"ints\": {}, \"ints_max\": {}, \"terms\": {}, \"cont_rows\": {}, \"conts\": {}, \"cont_inf\": {}, \"proj_ok\": {}, \"cl\": {}, \"cl_len\": {}, \"cl_max\": {}, \"conf\": {}, \"conf_leafcl\": {}, \"conf_proof\": {}, \"lin_leaf\": {:?}, \"prop_cl\": {}, \"prop_leafcl\": {}, \"fix\": {}, \"sc\": {:?}, \"sc_src\": {:?}, \"sc_learned\": {}, \"sc_proj\": {}, \"dead\": [{}, {}, {}], \"bad_sol\": {}, \"chk\": {:?}, \"st\": {:?}, \"st_cont\": {}, \"st_fix\": {}, \"st_learned\": {}, \"cas\": [{}, {}, {}], \"cas_dead\": {:?}, \"retarget\": {}, \"checks\": {}, \"check_terms\": {}, \"secs\": {:.4}, \"cas_secs\": {:.4}, \"run_secs\": {:.4}, \"sc_dep\": {:?}, \"st_dep\": {:?}, \"sh\": {:?}, \"pair\": {:?}}}",
             std::thread::current().name().unwrap_or("?"), self.clock, s.kept, s.keep_sc, s.keep_st, s.keep_terms, s.ever, s.leaves, s.runs, s.active_runs, s.made, s.learned, s.dup, s.evicted, s.max_rows, s.max_nnz, s.ints, s.ints_max, s.terms,
             s.cont_rows, s.conts, s.cont_inf, s.proj_ok, s.cl, s.cl_len, s.cl_max, s.conf, s.conf_leafcl, s.conf_proof, lin, t[0], t[1], s.fix, s.sc, s.sc_src, s.sc_learned, s.sc_proj,
             s.dead_fix, s.dead_conf, s.dead_leaf, s.bad_sol, s.chk, s.st, s.st_cont, s.st_fix, s.st_learned, s.cas, s.cas_conf, s.cas_conf_rt, s.casd, s.retarget, s.checks, s.check_terms,
-            s.ns as f64 * 1e-9, s.cas_ns as f64 * 1e-9, s.run_ns as f64 * 1e-9
+            s.ns as f64 * 1e-9, s.cas_ns as f64 * 1e-9, s.run_ns as f64 * 1e-9, s.sc_dep, s.st_dep, s.sh, s.pair
         );
     }
 }
@@ -659,6 +700,16 @@ impl Pool {
 pub(crate) struct LeafRow {
     leaf: Pool,
     tree: Option<Pool>,
+    /// 根のカットの種類ごとの溜め ([`super::cutrow`])。あるときは葉の行を溜めない
+    cuts: Vec<Pool>,
+    /// 問題の (番地, 列, 行) とその指紋、取り込んだ数
+    sig: Option<((usize, usize, usize), u64)>,
+    from: usize,
+    /// 今の道の学んだ節の [数, 長さの和, 段の和]、影の矛盾の解析に使った秒
+    cl: [u64; 3],
+    ana_ns: u64,
+    /// 今の道の知識の [手間, 成果] ([`Self::set_others`])
+    others: [u64; 2],
 }
 
 /// 木の行も影で溜めるか (複数スレッドだけ。既定の `RCROW=re` は根の LP の行しか作らないので、`=1` と同じ所で作って影の溜めだけに入れる)
@@ -669,13 +720,35 @@ pub(crate) fn tree_on() -> bool {
 impl LeafRow {
     pub(crate) fn make() -> Option<Box<LeafRow>> {
         // 試作とは同じ後戻りの印 ([`Domain::take_low_water_lr`]) を使うので、一緒には回さない
-        (every() > 0 && mode().is_none()).then(|| Box::new(LeafRow { leaf: Pool::make(), tree: tree_on().then(Pool::make) }))
+        (every() > 0 && mode().is_none()).then(|| Box::new(LeafRow { leaf: Pool::make(), tree: tree_on().then(Pool::make), cuts: if super::cutrow::on() { super::cutrow::NAMES.iter().map(|_| Pool::make()).collect() } else { Vec::new() }, sig: None, from: 0, cl: [0; 3], ana_ns: 0, others: [0; 2] }))
     }
     fn each(&mut self) -> impl Iterator<Item = &mut Pool> {
-        std::iter::once(&mut self.leaf).chain(self.tree.as_mut())
+        std::iter::once(&mut self.leaf).chain(self.tree.as_mut()).chain(self.cuts.iter_mut())
     }
     pub(crate) fn begin_run(&mut self, p: &MipProblem) {
         self.each().for_each(|q| q.begin_run(p));
+        if self.cuts.is_empty() {
+            return;
+        }
+        let k = (p as *const MipProblem as usize, p.n, p.m);
+        if self.sig.is_none_or(|s| s.0 != k) {
+            let s = super::cutrow::sig(p);
+            if self.sig.is_some_and(|o| o.1 != s) {
+                self.from = 0;
+                for q in self.cuts.iter_mut() {
+                    let s = std::mem::take(&mut q.s);
+                    *q = Pool::make();
+                    q.s = s;
+                    q.begin_run(p);
+                }
+            }
+            self.sig = Some((k, s));
+        }
+        let v = super::cutrow::since(self.sig.unwrap().1, self.from);
+        self.from += v.len();
+        for c in v {
+            self.cuts[c.kind as usize].add_cut(p, c);
+        }
     }
     pub(crate) fn end_run(&mut self) {
         self.each().for_each(Pool::end_run);
@@ -689,7 +762,9 @@ impl LeafRow {
         self.each().for_each(|q| q.on_sol(low));
     }
     pub(crate) fn add(&mut self, p: &MipProblem, d: &Domain, c: Vec<(usize, f64)>, rhs: f64, learned: bool) {
-        self.leaf.add(p, d, c, rhs, learned);
+        if self.cuts.is_empty() {
+            self.leaf.add(p, d, c, rhs, learned);
+        }
     }
     /// 木の行を足す (`u` は今の打ち切り値)。足した後の、影の溜めが何か出した回数を返す (行を作る取り分の勘定用)
     pub(crate) fn add_tree(&mut self, rows: Vec<super::rcrow::RcRow>, u: f64) -> u64 {
@@ -715,14 +790,58 @@ impl LeafRow {
         let low = d.take_low_water_lr();
         self.each().for_each(|q| q.on_conflict(low, proof, clause));
     }
-    pub(crate) fn check(&mut self, d: &mut Domain, p: &MipProblem, u: f64) {
+    /// 返すのは、根のカットの影の矛盾の (種類, 行, 右辺)
+    pub(crate) fn check(&mut self, d: &mut Domain, p: &MipProblem, u: f64, dep: usize) -> Vec<(usize, Vec<(usize, f64)>, f64)> {
         let low = d.take_low_water_lr();
-        self.each().for_each(|q| q.check(d, low, p, u));
+        let k0 = 1 + self.tree.is_some() as usize;
+        self.each().enumerate().filter_map(|(k, q)| q.check(d, low, p, u, dep).filter(|_| k >= k0).map(|(c, r)| (k - k0, c, r))).collect()
+    }
+    /// 影の矛盾の解析に、LCG の秒の 1 割まで使ってよいか
+    pub(crate) fn ana_ok(&self) -> bool {
+        self.ana_ns * 10 <= self.leaf.s.run_ns + self.leaf.t_run.map_or(0, |t| t.elapsed().as_nanos() as u64)
+    }
+    /// 影の矛盾 `k` を解析した: 節の長さ・段の数 (上限を越えたら決定の否定で `over`)
+    pub(crate) fn note_shadow(&mut self, k: usize, len: u64, lbd: u64, over: bool, ns: u64) {
+        self.ana_ns += ns;
+        let q = &mut self.cuts[k];
+        for (a, b) in q.s.sh.iter_mut().zip([1, len, lbd, over as u64]) {
+            *a += b;
+        }
+        q.wait = Some((len, lbd));
+    }
+    /// 今の道の衝突から学んだ節 (長さ・段の数)
+    pub(crate) fn note_learned(&mut self, len: u64, lbd: u64) {
+        for (a, b) in self.cl.iter_mut().zip([1, len, lbd]) {
+            *a += b;
+        }
+        for q in self.cuts.iter_mut() {
+            if std::mem::take(&mut q.hit) {
+                let (l, b) = q.wait.take().unwrap();
+                for (a, v) in q.s.pair.iter_mut().zip([1, l, b, len, lbd, (l < len) as u64, (l > len) as u64]) {
+                    *a += v;
+                }
+            }
+        }
+    }
+    pub(crate) fn set_others(&mut self, work: u64, gain: u64) {
+        self.others[0] += work;
+        self.others[1] = gain;
     }
     pub(crate) fn report(&self, lin: [u64; 3]) {
         self.leaf.report("leaf", lin);
         if let Some(q) = &self.tree {
             q.report("tree", [0; 3]);
+        }
+        for (k, q) in self.cuts.iter().enumerate() {
+            if q.clock > 0 {
+                q.report(super::cutrow::NAMES[k], [0; 3]);
+            }
+        }
+        if self.cuts.iter().any(|q| q.clock > 0) {
+            eprintln!(
+                "CUTROW: {{\"who\": \"{}\", \"cl\": {:?}, \"others\": {:?}, \"ana_secs\": {:.4}, \"run_secs\": {:.4}, \"conf\": {}, \"fix\": {}}}",
+                std::thread::current().name().unwrap_or("?"), self.cl, self.others, self.ana_ns as f64 * 1e-9, self.leaf.s.run_ns as f64 * 1e-9, self.leaf.s.conf, self.leaf.s.fix
+            );
         }
     }
 }
