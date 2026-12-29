@@ -3439,6 +3439,18 @@ impl Engine {
                             continue;
                         }
                         let q = d.stack_len();
+                        // 差分で持つ活動量から、何も締まらないと分かる行: 読まずに、調べたときと同じに数える
+                        if seen_rows.as_mut().is_some_and(|s| s.act_skip(r, &d, &lin)) {
+                            debug_assert!(matches!(d.clone().tighten_le_row(p, lin.row(r).0.iter().copied(), lin.row(r).1, lin_step, false, |_| {}), LeRowTighten::Done(0)));
+                            crate::ticks::lcg_count(7, lin.row(r).0.len() as u64 + 1);
+                            lin.st[10] += 1;
+                            lin.st[11] += 1;
+                            lin.note_check(r, false);
+                            if let Some(s) = seen_rows.as_mut() {
+                                s.row_note(r, q, lin.row(r).1, lin_step, &LeRowTighten::Done(0));
+                            }
+                            continue;
+                        }
                         let res = {
                             let (c, rhs) = lin.row(r);
                             let tl = &mut table;
@@ -5128,7 +5140,35 @@ struct RowSeen {
     /// 巻き戻しの記録 (通し番号, その後の最も短い長さ)。番号も長さも昇順
     lows: Vec<(u64, usize)>,
     now: u64,
+    /// 学んだ行ごとの、差分で直す最小活動度 ([`RowAct`])
+    act: Vec<RowAct>,
+    /// `act` に入れた変更 (列, 上限側か, 前の値, 新しい値)。記録の始めから `scanned` まで。後戻りで `act` を戻すため
+    log: Vec<(u32, bool, f64, f64)>,
+    /// 後戻りで、`log` のうちまだ生きている長さ (次の [`Self::begin`] で戻す)
+    keep: usize,
+    /// `act` に差分を足した変更の延べ数
+    ops: u64,
+    /// 記録の始めでの上下限 (最初に要るときに作る)
+    base: Option<(Vec<f64>, Vec<f64>)>,
 }
+
+/// 学んだ行 `Σ c x ≤ u` の、差分で直す最小活動度と、締まりうるかの見分けに使う値 ([`RowSeen::act_skip`])。
+///
+/// 行の調べの大半は、余裕 `u − 最小活動度` が大きくて何も締まらない (supportcase26 の 4T で読んだ項の 99%、air05 で 98%。analysis/rework_20261228 の 7 節)。
+/// 余裕が `cap = max |c| × 記録の始めでの列の幅` 以上なら、今の幅はそれ以下なので、行を読まなくても何も締まらないと分かる。
+/// 差分の丸めのずれは `(足した回数 + 項の数) × 4ε × Σ |c| max(|下限|, |上限|)` で上から見積もり、その分だけ余裕を少なく見る
+#[derive(Clone, Copy)]
+struct RowAct {
+    act: f64,
+    /// 無限なら使わない (上下限が無限の列を含む行)
+    cap: f64,
+    mag: f64,
+    ops0: u64,
+    /// 0 = まだ見ていない、1 = 1 回調べた、2 = 値を作った
+    st: u8,
+}
+
+const NO_ACT: RowAct = RowAct { act: 0.0, cap: f64::INFINITY, mag: 0.0, ops0: 0, st: 0 };
 
 #[derive(Clone, Copy)]
 struct Seen {
@@ -5147,7 +5187,7 @@ impl RowSeen {
         for &(j, c) in obj {
             sign[j] = if c > 0.0 { 1 } else { -1 };
         }
-        RowSeen { sign, obj: None, rows: Vec::new(), rel: Vec::new(), scanned: 0, lows: Vec::new(), now: 0 }
+        RowSeen { sign, obj: None, rows: Vec::new(), rel: Vec::new(), scanned: 0, lows: Vec::new(), now: 0, act: Vec::new(), log: Vec::new(), keep: 0, ops: 0, base: None }
     }
 
     /// 前に見てからの巻き戻しを取り込む
@@ -5159,6 +5199,7 @@ impl RowSeen {
         }
         self.lows.push((self.now, low));
         self.scanned = self.scanned.min(low);
+        self.keep = self.keep.min(low);
     }
 
     /// 通し番号 `no` の時に長さ `at` だった記録が、そのまま今の記録の始めの部分か
@@ -5189,12 +5230,22 @@ impl RowSeen {
         if all {
             self.rows.clear();
             self.rel.clear();
+            self.act.clear();
+            self.log.truncate(self.keep);
         }
         self.rows.resize(lin.len(), NOT_SEEN);
         self.rel.resize(lin.len(), 0);
+        self.act.resize(lin.len(), NO_ACT);
+        // 後戻りした変更の分を `act` から引く
+        while self.log.len() > self.keep {
+            let (j, up, old, new) = self.log.pop().unwrap();
+            self.shift(lin, j as usize, up, new, old);
+        }
         if all {
             // 覚えがないので、今までの変更は見なくてよい
+            self.log.extend(d.changes_full(self.scanned).map(|(j, up, old, new)| (j as u32, up, old, new)));
             self.scanned = d.stack_len();
+            self.keep = self.scanned;
         }
         self.scan(d, lin);
     }
@@ -5205,14 +5256,85 @@ impl RowSeen {
         if from == d.stack_len() {
             return;
         }
-        for (k, (j, up, _)) in d.changes_since(from).enumerate() {
-            for &e in lin.rows_of(j) {
+        for (k, (j, up, old, new)) in d.changes_full(from).enumerate() {
+            let (rs, cs) = lin.terms_of(j);
+            for (&e, &c) in rs.iter().zip(cs) {
                 if (e & 1 == 1) == up {
-                    self.rel[(e >> 1) as usize] = from + k + 1;
+                    let r = (e >> 1) as usize;
+                    self.rel[r] = from + k + 1;
+                    self.act[r].act += c * (new - old);
                 }
             }
+            self.ops += 1;
+            self.log.push((j as u32, up, old, new));
         }
         self.scanned = d.stack_len();
+        self.keep = self.scanned;
+    }
+
+    /// 列 `j` の境界を `from` から `to` に変えた分を、効く行の `act` に足す
+    fn shift(&mut self, lin: &super::linlearn::LinPool, j: usize, up: bool, from: f64, to: f64) {
+        let (rs, cs) = lin.terms_of(j);
+        for (&e, &c) in rs.iter().zip(cs) {
+            if (e & 1 == 1) == up {
+                self.act[(e >> 1) as usize].act += c * (to - from);
+            }
+        }
+        self.ops += 1;
+    }
+
+    /// 学んだ行 `r` を読まずに「何も締まらない」と分かるか ([`RowAct`])。[`Self::scan`] の後に呼ぶ。
+    /// 1 度しか調べない行のために値を作らないよう、2 度目に調べるときに作る
+    fn act_skip(&mut self, r: u32, d: &Domain, lin: &super::linlearn::LinPool) -> bool {
+        debug_assert!(self.scanned == d.stack_len() && self.log.len() == self.scanned);
+        let i = r as usize;
+        if self.act[i].st < 2 {
+            self.act[i].st += 1;
+            if self.act[i].st < 2 {
+                return false;
+            }
+            self.act_make(i, d, lin);
+        }
+        let (row, u) = lin.row(r);
+        // `margin` を引いた余裕 `g` で、[`Domain::tighten_le_row`] の「締めない」の条件 (|c| × 幅 ≤ 余裕 + 1e-9 (1 + |余裕|)) が全部の列で成り立つか
+        let ok = |a: &RowAct, margin: f64| {
+            let g = u - a.act - margin;
+            g >= 0.0 && a.cap <= g + 1e-9 * (1.0 + g)
+        };
+        let margin = |a: &RowAct, ops: u64| ((ops - a.ops0) as f64 + row.len() as f64) * 4.0 * f64::EPSILON * a.mag;
+        let a = self.act[i];
+        if !a.cap.is_finite() || !ok(&a, 0.0) {
+            return false;
+        }
+        if ok(&a, margin(&a, self.ops)) {
+            return true;
+        }
+        // 見積もったずれのためだけに決まらない: 値を作り直す
+        self.act_make(i, d, lin);
+        let a = self.act[i];
+        a.cap.is_finite() && ok(&a, margin(&a, self.ops))
+    }
+
+    fn act_make(&mut self, i: usize, d: &Domain, lin: &super::linlearn::LinPool) {
+        let (blo, bup) = self.base.get_or_insert_with(|| {
+            let (mut lo, mut up) = (d.lo.clone(), d.up.clone());
+            for (j, upper, old, _) in d.changes_full(0).rev() {
+                if upper {
+                    up[j] = old;
+                } else {
+                    lo[j] = old;
+                }
+            }
+            (lo, up)
+        });
+        let (mut act, mut cap, mut mag) = (0.0f64, 0.0f64, 0.0f64);
+        for &(j, c) in lin.row(i as u32).0 {
+            act += c * if c > 0.0 { d.lo[j] } else { d.up[j] };
+            let m = c.abs() * blo[j].abs().max(bup[j].abs());
+            mag += m;
+            cap = if super::domain::act_fin(m) { cap.max(c.abs() * (bup[j] - blo[j])) } else { f64::INFINITY };
+        }
+        self.act[i] = RowAct { act, cap, mag, ops0: self.ops, st: 2 };
     }
 
     /// 学んだ行 `r` を飛ばしてよいか (よければ、前の結果が「無限の項が 2 つ以上」だったか)
