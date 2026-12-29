@@ -15100,6 +15100,7 @@ fn cutrow_kind(c: &Candidate) -> u8 {
         (sepprof::SRC_MCF, _) => k::MCF,
         (sepprof::SRC_TAB, _) => k::TABLEAU,
         (sepprof::SRC_EXTRA, SUB_MTZ) => k::MTZ,
+        (sepprof::SRC_EXTRA, SUB_BALCUT) => k::BALCUT,
         _ => k::OTHER,
     }
 }
