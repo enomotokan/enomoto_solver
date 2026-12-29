@@ -844,6 +844,7 @@ pub(super) fn ipm_feasibility(std: &StdForm) -> Option<bool> {
 /// 元の解を戻す。双対 LP で解けなかったら元の問題で解く (`ENOMOTO_T_XO_DUALIZE=0` で双対化しない)。
 pub(super) fn solve_ipm_crossover(std: &StdForm) -> Option<SimplexResult> {
     let _tk = crate::mip::tkscan::span2("xover");
+    crate::ticks::debug_line("xo_start");
     if tunable!("ENOMOTO_T_XO_DUALIZE", 1u8, u8) != 0 {
         XO_GAVE_UP.with(|g| g.set(false));
         if let Some(r) = solve_ipm_crossover_dualized(std) {
@@ -860,7 +861,9 @@ pub(super) fn solve_ipm_crossover(std: &StdForm) -> Option<SimplexResult> {
         let secs = env_str!("ENOMOTO_DEBUG_XO_POINT_SECS").and_then(|v| v.parse().ok()).unwrap_or(1e6);
         return solve_ipm_crossover_with(std, &XoOptions { given_point: Some((&x, &y, secs)), ..Default::default() });
     }
-    solve_ipm_crossover_with(std, &XoOptions::default())
+    let r = solve_ipm_crossover_with(std, &XoOptions::default());
+    crate::ticks::debug_line("xo_end");
+    r
 }
 
 /// 双対 LP を内点法 + クロスオーバーで解いて元の解を戻す。対象外・諦めたときは `None`。
@@ -1245,6 +1248,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
     crate::phase_timing::mark("ipm_end");
     if xo.given_point.is_none() {
         XO_IPM_END.with(|t| t.set(Some(Instant::now())));
+        crate::ticks::debug_line("ipm_end");
         xo_stamp(0);
     }
     let ipm_secs = xo.given_point.map_or(t0.elapsed().as_secs_f64(), |g| g.2);
@@ -2490,6 +2494,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         crate::phase_timing::record("xo_megiddo_bound", ms.to_bound as f64);
         crate::phase_timing::record("xo_megiddo_unresolved", ms.unresolved as f64);
         crate::phase_timing::mark("megiddo_end");
+        crate::ticks::debug_line("megiddo_end");
         // 時間切れで押し出せなかった超基底が多ければ、クロスオーバーを諦めて二段解法で解き直す
         // (`ENOMOTO_T_XO_MEGIDDO_GIVEUP`、既定 100、0 で諦めない)。境界に置いた列が基底解を大きく動かし (ex10 を双対化せずに
         // 解いたとき: 残り 330 本で主実行不能 3.3 万)、そこからの修復・仕上げは二段解法を一から解くより遅い (600 秒で終わらない)。
