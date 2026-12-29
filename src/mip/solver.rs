@@ -7332,6 +7332,7 @@ pub(crate) fn heur1t(c: char) -> bool {
 /// - `f`: `n`・`c`・`p`・`q` と、サブ MIP の中の暫定解なしの RENS を、打ち切り値が有限 (外側に粗い暫定解がある) のサブ MIP でも効かせる
 ///   (HiGHS には打ち切り値による門がない。analysis/rootrins_20261229)。
 /// - `q`: 根の被約費用のサブ MIP を、解のないサブ MIP の中でも入れ子で回す (同上)。
+/// - `i`: サブ MIP が自分で解を 1 つ見つけた後でも、中の RENS (と `q`) を回す。なければ丸めの粗い解 1 つで入れ子が止まる (neos-933966・turia)。
 pub(crate) fn nesths(c: char) -> bool {
     env_str!("ENOMOTO_MIP_NESTHS").is_some_and(|v| v.contains(c))
 }
