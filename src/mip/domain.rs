@@ -2717,7 +2717,37 @@ impl Domain {
             }
         }
         let walk = Walk(std::cell::Cell::new(0));
+        // 試作 `ENOMOTO_MIP_PRCAP` の `w` ([`super::prelcg::prcap`]、既定は切): 鎖を歩かず、(列, 側) ごとに位置の順に並べた変更を二分探索で引く。
+        // 返す変更と、手間に足す歩数 (鎖で歩いたはずの数 = 1 + `before` 以後の変更の数) は鎖と同じ。境界が 1 ずつ動く整数の輪で記録が長いと、
+        // 解析の 1 歩ごとに鎖を長く歩き直していた (fuzz_enum の生成元 40163 4T で前処理の LCG の手間の 99%、analysis/hang10035)
+        let sorted = super::prelcg::prcap('w');
+        let (off, at) = if sorted {
+            let mut off = vec![0usize; 2 * p.n + 1];
+            for c in &self.stack {
+                off[2 * c.col + c.upper as usize + 1] += 1;
+            }
+            for key in 0..2 * p.n {
+                off[key + 1] += off[key];
+            }
+            let mut fill = off.clone();
+            let mut at = vec![0usize; end];
+            for (k, c) in self.stack.iter().enumerate() {
+                let key = 2 * c.col + c.upper as usize;
+                at[fill[key]] = k;
+                fill[key] += 1;
+            }
+            (off, at)
+        } else {
+            (Vec::new(), Vec::new())
+        };
         let latest_before = |j: usize, upper: bool, before: usize| -> Option<usize> {
+            if sorted {
+                let key = 2 * j + upper as usize;
+                let s = &at[off[key]..off[key + 1]];
+                let i = s.partition_point(|&k| k < before);
+                walk.0.set(walk.0.get() + 1 + (s.len() - i) as u64);
+                return (i > 0).then(|| s[i - 1]);
+            }
             let mut k = if upper { last_up[j] } else { last_lo[j] };
             let mut steps = 1u64;
             while k != NONE && k >= before {
