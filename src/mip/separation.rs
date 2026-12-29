@@ -9989,7 +9989,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return None;
         }
         let mut m = self.sep.tls.genmemo.take().unwrap_or_default();
-        m.begin(vars, nrows);
+        let vb = [&self.smat.vbounds, &self.smat.vbounds_impl_tree].into_iter().flatten().find(|a| vars.vb.is_some_and(|v| std::ptr::eq(v, std::sync::Arc::as_ptr(a))));
+        m.begin(vars, nrows, vb);
         Some(m)
     }
 
