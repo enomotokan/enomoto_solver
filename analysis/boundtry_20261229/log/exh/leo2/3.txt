@@ -1,0 +1,41 @@
+BOUNDTRY: solve start
+MIP: new incumbent 4.6926730480e8 at node 0 (0.04s) [tree]
+MIP: root LP basis from the presolve LP probing: none
+MIP: SHRINK presolve end: restart 0, t 0.280s, incumbent 4.6926730480e8, fixed integer columns 0, free columns 11099 of 11099, root reduced-cost fixings 0
+MIP: solving the root LP (0.29s)
+MIP: root LP 3.8642129321e8 (499 iters, 0.38s)
+MIP: root LP size: rows 581, free columns 11099, nonzeros 200495
+MIP: root LP work: 0.119496 tick-s (499 iters, 0.087s)
+MIP: SHRINK root LP end: restart 0, t 0.377s, incumbent 4.6926730480e8, fixed integer columns 0, free columns 11099 of 11099, root reduced-cost fixings 0
+MIP: new incumbent 4.3685444464e8 at node 0 (14.01s) [root reduced cost]
+MIP: restart check: newly fixed 310, integer columns 11099, free at the root 11099, threshold 111.0, root LP 0.09s
+MIP: new incumbent 4.3288927360e8 at node 101 (30.05s) [tree ALNS-CP random]
+MIP: new incumbent 4.3249164416e8 at node 201 (32.06s) [tree ALNS-CP graph]
+MIP: new incumbent 4.3213404208e8 at node 501 (37.01s) [tree ALNS-CP random]
+MIP: new incumbent 4.2577252144e8 at node 701 (41.56s) [tree ALNS-CP graph]
+MIP: new incumbent 4.2466522144e8 at node 1201 (51.35s) [tree ALNS-CP rins]
+MIP: new incumbent 4.2287696208e8 at node 1301 (52.83s) [tree ALNS-CP random]
+MIP: new incumbent 4.2221306784e8 at node 1401 (55.19s) [tree ALNS-CP rins]
+MIP: new incumbent 4.1819455776e8 at node 1501 (57.83s) [tree ALNS-CP random]
+MIP: new incumbent 4.1698128544e8 at node 2001 (66.04s) [tree ALNS-CP random]
+MIP: restart check: newly fixed 1255, integer columns 11099, free at the root 11099, threshold 111.0, root LP 0.09s
+MIP: restart 1 (1255 of 11099 integer columns newly fixed at the root, 55 cuts kept) (82.66s)
+MIP: restart 1: pseudocost observations: columns up 127, down 858, both 126 (free integer columns 9844); observations up 217, down 3162; nodes 3000
+MIP: restart cuts mapped through the presolve by substitution: 380 of 380 kept (without substitution 380)
+MIP: restart 1: started from the mapped pseudocost: columns up 127, down 858, both 126; observations up 217, down 3162
+MIP: new incumbent 4.1698128544e8 at node 0 (0.04s) [tree]
+MIP: root LP basis from the presolve LP probing: none
+MIP: root LP basis from before the restart: 610 of 612 rows matched
+MIP: SHRINK presolve end: restart 1, t 0.359s, incumbent 4.1698128544e8, fixed integer columns 0, free columns 9844 of 9844, root reduced-cost fixings 1250
+MIP: solving the root LP (0.38s)
+MIP: root LP after the restart: Optimal, 721 iters (0.51s)
+MIP: root LP 3.9172346988e8 (721 iters, 0.51s)
+MIP: root LP size: rows 612, free columns 9844, nonzeros 213867
+MIP: root LP work: 0.202495 tick-s (721 iters, 0.128s)
+MIP: SHRINK root LP end: restart 1, t 0.507s, incumbent 4.1698128544e8, fixed integer columns 0, free columns 9844 of 9844, root reduced-cost fixings 1250
+MIP: restart check: newly fixed 61, integer columns 9844, free at the root 9844, threshold 111.0, root LP 0.13s
+MIP: new incumbent 4.1555751744e8 at node 12901 (167.81s) [tree ALNS-CP rins]
+MIP: new incumbent 4.1518365024e8 at node 13801 (180.36s) [tree ALNS-CP rins]
+MIP: new incumbent 4.1268279952e8 at node 14201 (186.47s) [tree ALNS-CP graph]
+{"status": "time_limit", "objective": 412682799.5200001, "bound": 396837019.04, "nodes": 19544, "time": 305.701}
+rc 0

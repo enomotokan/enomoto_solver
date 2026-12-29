@@ -91,6 +91,64 @@ pub struct PropagateResult {
     pub infeasible: bool,
 }
 
+/// 伝播の 2 パス目からで、前に見てからどの列の境界も動いていない行を飛ばすための印。行の処理は行・右辺・その列の境界だけで決まるので、
+/// 境界が前に見始めたときのままの行は、もう一度見ても何も変えない (その行自身が前に境界を変えたなら、その列の時刻が新しいので見直す。
+/// `min_passes` を越えたパスは変える条件が狭まるだけ)。analysis/slowsolved_20261229/preround
+struct Unmoved {
+    /// 境界を変えるたびに進む時刻
+    clock: u64,
+    /// 列の境界を最後に変えた時刻 (0 = まだ)
+    col_at: Vec<u64>,
+    /// 行を最後に見始めた時刻 (0 = まだ)。1 パスだけなら空
+    row_at: Vec<u64>,
+}
+
+impl Unmoved {
+    fn new(cols: usize, rows: usize, max_passes: usize) -> Self {
+        let on = max_passes > 1;
+        Unmoved { clock: 1, col_at: vec![0; if on { cols } else { 0 }], row_at: vec![0; if on { rows } else { 0 }] }
+    }
+
+    /// 行 `i` (列は `cols`) を飛ばしてよいか。飛ばさないなら、見始めた時刻を控える
+    #[inline]
+    fn skip<I: Iterator<Item = usize>>(&mut self, i: usize, cols: impl FnOnce() -> I) -> bool {
+        let Some(at) = self.row_at.get_mut(i) else { return false };
+        if *at != 0 && cols().all(|j| self.col_at[j] <= *at) {
+            return true;
+        }
+        *at = self.clock;
+        false
+    }
+
+    /// 行 `i` を、始めに見て何も変えなかった行とみなす (まだどの列も変えていないとき)
+    fn mark(&mut self, i: usize) {
+        debug_assert_eq!(self.clock, 1);
+        self.row_at[i] = 1;
+    }
+
+    /// 行 `i` を最後に見始めてから、その列 `cols` の境界が動いていないか
+    fn quiet(&self, i: usize, cols: &[usize]) -> bool {
+        self.row_at[i] != 0 && cols.iter().all(|&j| self.col_at[j] <= self.row_at[i])
+    }
+
+    /// 列 `j` の境界を変えた
+    #[inline]
+    fn moved(&mut self, j: usize) {
+        if let Some(c) = self.col_at.get_mut(j) {
+            self.clock += 1;
+            *c = self.clock;
+        }
+    }
+
+    /// 行 `i` を番号 `k` (`<= i`) に詰める
+    #[inline]
+    fn keep(&mut self, i: usize, k: usize) {
+        if let Some(&at) = self.row_at.get(i) {
+            self.row_at[k] = at;
+        }
+    }
+}
+
 /// `G x <= h` を、単一変数の境界行 (→ `lb`/`ub`) と多変数行 (→ `rows`/`rhs`)
 /// に分離する。
 ///
@@ -112,7 +170,7 @@ pub fn extract_bounds(n: usize, g: &FaerCsr, h: &[f64]) -> (Vec<f64>, Vec<f64>, 
         if cols.len() == 1 {
             let (j, v) = (cols[0], gr.values_of_row(i)[0]);
             // v * x_j <= h_i を x_j の境界値に直したもの
-            let bound = int_inward(ints.as_deref(), j, h[i] / v, v > 0.0, h[i], v, super::rowerr::single(j, v), || super::introw::single(j, v, h[i]), || 0.0);
+            let bound = single_bound(ints.as_deref(), j, v, h[i]);
             if v > 0.0 {
                 if bound < ub[j] {
                     ub[j] = bound;
@@ -138,7 +196,7 @@ pub fn extract_bounds_only(n: usize, g: &FaerCsr, h: &[f64]) -> (Vec<f64>, Vec<f
         let cols = gr.col_indices_of_row_raw(i);
         if cols.len() == 1 {
             let (j, v) = (cols[0], gr.values_of_row(i)[0]);
-            let bound = int_inward(ints.as_deref(), j, h[i] / v, v > 0.0, h[i], v, super::rowerr::single(j, v), || super::introw::single(j, v, h[i]), || 0.0);
+            let bound = single_bound(ints.as_deref(), j, v, h[i]);
             if v > 0.0 {
                 if bound < ub[j] {
                     ub[j] = bound;
@@ -366,6 +424,16 @@ fn int_inward(mask: Option<&Vec<bool>>, k: usize, c: f64, upper: bool, b: f64, a
     if upper { out - 1.0 } else { out + 1.0 }
 }
 
+/// 1 列の行 `v x_j <= h` が表す `x_j` の境界 (`v > 0` なら上限)。整数列は [`int_inward`] で丸める。連続列と、すでに整数の値は動かないので、行の誤差の表を見ない
+#[inline]
+pub(crate) fn single_bound(mask: Option<&Vec<bool>>, j: usize, v: f64, h: f64) -> f64 {
+    let c = h / v;
+    if !mask.is_some_and(|m| m.get(j).copied().unwrap_or(false)) || !c.is_finite() || c as i64 as f64 == c {
+        return c;
+    }
+    int_inward(mask, j, c, v > 0.0, h, v, super::rowerr::single(j, v), || super::introw::single(j, v, h), || 0.0)
+}
+
 /// [`abs_activity`] の、読む境界が無限の項と締める列 `skip` の項を飛ばす版 ([`relax_rounding`] の尺度)。
 /// `skip` の項は候補の計算に入らない (`finite_sum - a_k bound_k` の桁落ちは [`refine_candidate`] が k を除いた和を直接求めて避ける) ので、
 /// 尺度に入れると誤差を過大に見積もる (`dominant_term_bound_avoids_cancellation`: a_k bound_k = -1e12 で下限が 0.9 緩みすぎた)
@@ -533,6 +601,7 @@ pub fn propagate_split(n: usize, mut lb: Vec<f64>, mut ub: Vec<f64>, mut rows: V
     let mut passes_used = 0usize;
     let mut converged = false;
     let mut work = 0usize;
+    let mut seen = Unmoved::new(n, rows.len(), limit.max_passes);
     for _pass in 0..limit.max_passes {
         if infeasible {
             break;
@@ -547,8 +616,14 @@ pub fn propagate_split(n: usize, mut lb: Vec<f64>, mut ub: Vec<f64>, mut rows: V
         let n_rows_before = rows.len();
         let mut kept_rows = Vec::with_capacity(rows.len());
         let mut kept_rhs = Vec::with_capacity(rhs.len());
-        for (row, b) in std::mem::take(&mut rows).into_iter().zip(std::mem::take(&mut rhs)) {
+        for (i, (row, b)) in std::mem::take(&mut rows).into_iter().zip(std::mem::take(&mut rhs)).enumerate() {
             work += row.len();
+            if seen.skip(i, || row.iter().map(|t| t.0)) {
+                seen.keep(i, kept_rows.len());
+                kept_rows.push(row);
+                kept_rhs.push(b);
+                continue;
+            }
             // 代入で桁落ちした行の誤差 ([`super::rowerr`]。ふつうは 0)
             let row_err = super::rowerr::get(row.iter().copied());
             // 有限な項だけの最小/最大活動度の和
@@ -634,11 +709,17 @@ pub fn propagate_split(n: usize, mut lb: Vec<f64>, mut ub: Vec<f64>, mut rows: V
                 for &(j, v) in &row {
                     if v > 0.0 {
                         if forcing_fixes(slack, v, scale, ub[j] - lb[j]) {
+                            if ub[j] != lb[j] {
+                                seen.moved(j);
+                            }
                             ub[j] = lb[j];
                         } else {
                             all = false;
                         }
                     } else if forcing_fixes(slack, v, scale, ub[j] - lb[j]) {
+                        if ub[j] != lb[j] {
+                            seen.moved(j);
+                        }
                         lb[j] = ub[j];
                     } else {
                         all = false;
@@ -680,6 +761,7 @@ pub fn propagate_split(n: usize, mut lb: Vec<f64>, mut ub: Vec<f64>, mut rows: V
                         if tightens_ub(ub[k], candidate) {
                             significant |= significant_change(ub[k], candidate, limit.sig_reltol);
                             ub[k] = candidate;
+                            seen.moved(k);
                             changed = true;
                         } else if row_err > 0.0 {
                             super::rowerr::count(2);
@@ -694,6 +776,7 @@ pub fn propagate_split(n: usize, mut lb: Vec<f64>, mut ub: Vec<f64>, mut rows: V
                         if tightens_lb(lb[k], candidate) {
                             significant |= significant_change(lb[k], candidate, limit.sig_reltol);
                             lb[k] = candidate;
+                            seen.moved(k);
                             changed = true;
                         } else if row_err > 0.0 {
                             super::rowerr::count(2);
@@ -702,6 +785,7 @@ pub fn propagate_split(n: usize, mut lb: Vec<f64>, mut ub: Vec<f64>, mut rows: V
                 }
             }
 
+            seen.keep(i, kept_rows.len());
             kept_rows.push(row);
             kept_rhs.push(b);
         }
@@ -987,7 +1071,87 @@ pub struct EqPropagateResult {
 /// rowsingleton/doubleton/colsingleton に任せる。等式にしか現れない無限境界の
 /// 列に有限境界を与え、傾き・切片二段解法の M 側処理を減らすのが目的。
 /// パスの打ち切りは [`PassLimit`] を参照 (`usize` なら従来どおり最大その数のパス、変化がなければ打ち切り)。
+#[allow(dead_code)] // `run_extended` は [`propagate_equalities_mem`] を呼ぶ
 pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f64], passes: impl Into<PassLimit>) -> EqPropagateResult {
+    propagate_equalities_mem(a, b, lb, ub, passes, None)
+}
+
+/// 前の回りの等式の伝播が、最後に見て何も変えなかった行の控え ([`propagate_equalities_mem`])。同じ中身の行で、列の境界も行の誤差も
+/// 控えたときのままなら、もう一度見ても何も変わらないので飛ばす (analysis/slowsolved_20261229/preround)
+#[derive(Default)]
+pub struct EqMemory {
+    a: Option<FaerCsr>,
+    b: Vec<f64>,
+    /// 行ごとの誤差 ([`super::rowerr`])
+    err: Vec<f64>,
+    /// 変えなかった行の中身の指紋 → 行の番号 (同じ指紋なら後の行。使う前に中身を比べる)
+    rows: std::collections::HashMap<u64, usize, std::hash::BuildHasherDefault<super::redundancy::IdentityU64Hasher>>,
+    /// 終わりの境界
+    lb: Vec<f64>,
+    ub: Vec<f64>,
+}
+
+/// 行の中身 (列・係数・右辺のビット) の指紋
+fn row_print(cols: &[usize], vals: &[f64], b: f64) -> u64 {
+    let mix = |h: u64, x: u64| (h.rotate_left(5) ^ x).wrapping_mul(0x517c_c1b7_2722_0a95);
+    cols.iter().zip(vals).fold(b.to_bits(), |h, (&j, &v)| mix(mix(h, j as u64), v.to_bits()))
+}
+
+/// 行 `i` の誤差 (表が空なら 0)
+#[inline]
+fn eq_row_err(a: &FaerCsr, i: usize) -> f64 {
+    if !super::rowerr::any() {
+        return 0.0;
+    }
+    let ar = a.as_ref();
+    super::rowerr::get(ar.col_indices_of_row_raw(i).iter().copied().zip(ar.values_of_row(i).iter().copied()))
+}
+
+/// 値の並びがビット単位で同じか
+fn same_bits(x: &[f64], y: &[f64]) -> bool {
+    x.len() == y.len() && x.iter().zip(y).all(|(u, v)| u.to_bits() == v.to_bits())
+}
+
+impl EqMemory {
+    /// 控えの行と同じで、列の境界も誤差も控えのままの行に、見た印を付ける
+    fn recall(&self, a: &FaerCsr, b: &[f64], lb: &[f64], ub: &[f64], seen: &mut Unmoved) {
+        let Some(old) = self.a.as_ref().filter(|_| self.lb.len() == lb.len()) else { return };
+        let (or, ar) = (old.as_ref(), a.as_ref());
+        // 控えの後に境界の動いた列
+        let moved: Vec<bool> = (0..lb.len()).map(|j| lb[j].to_bits() != self.lb[j].to_bits() || ub[j].to_bits() != self.ub[j].to_bits()).collect();
+        for i in 0..ar.nrows() {
+            let (cols, vals) = (ar.col_indices_of_row_raw(i), ar.values_of_row(i));
+            if cols.iter().any(|&j| moved[j]) {
+                continue;
+            }
+            let Some(&k) = self.rows.get(&row_print(cols, vals, b[i])) else { continue };
+            if or.col_indices_of_row_raw(k) == cols && same_bits(or.values_of_row(k), vals) && b[i].to_bits() == self.b[k].to_bits() && eq_row_err(a, i).to_bits() == self.err[k].to_bits() {
+                seen.mark(i);
+            }
+        }
+    }
+
+    /// 終わった伝播の、最後に見てから列の境界の動いていない行を控える
+    fn store(&mut self, a: &FaerCsr, b: &[f64], lb: &[f64], ub: &[f64], err: Vec<f64>, seen: &Unmoved) {
+        let ar = a.as_ref();
+        self.rows.clear();
+        for i in 0..ar.nrows() {
+            let cols = ar.col_indices_of_row_raw(i);
+            if seen.quiet(i, cols) {
+                self.rows.insert(row_print(cols, ar.values_of_row(i), b[i]), i);
+            }
+        }
+        self.a = Some(a.clone());
+        self.b = b.to_vec();
+        self.err = err;
+        self.lb = lb.to_vec();
+        self.ub = ub.to_vec();
+    }
+}
+
+/// [`propagate_equalities`] の、前の回りの控え `mem` を使って変わらない行を飛ばす版 (境界・作業量・パス数は同じ。
+/// 飛ばした行は `forcing_rows` に数えない)。終わりに控えを今の分に替える
+pub fn propagate_equalities_mem(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f64], passes: impl Into<PassLimit>, mem: Option<&mut EqMemory>) -> EqPropagateResult {
     let limit: PassLimit = passes.into();
     let ar = a.as_ref();
     // 相対改善閾値 (`ENOMOTO_T_EQPROP_RELTOL`、0 で無効)。
@@ -1010,6 +1174,10 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
     let whole = tunable!("ENOMOTO_T_FORCING_WHOLE", 1usize, usize) != 0;
     // 行 i を既に強制行として数えたか (forcing_rows の重複カウント防止)
     let mut forcing_seen = vec![false; ar.nrows()];
+    let mut seen = Unmoved::new(ar.ncols(), ar.nrows(), if mem.is_some() { usize::MAX } else { limit.max_passes });
+    if let Some(m) = &mem {
+        m.recall(a, b, lb, ub, &mut seen);
+    }
     for _pass in 0..limit.max_passes {
         res.passes_used += 1;
         // `min_passes` を超えたパスでは有意な境界の変化だけを適用する (`PassLimit` 参照)。
@@ -1019,8 +1187,12 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
         // このパスで有意な変化 (`PassLimit` 参照) があったか
         let mut significant = false;
         for i in 0..ar.nrows() {
+            if seen.skip(i, || ar.col_indices_of_row_raw(i).iter().copied()) {
+                res.work += ar.col_indices_of_row_raw(i).len();
+                continue;
+            }
             let bi = b[i];
-            let row_err = if super::rowerr::any() { super::rowerr::get(csr_row_iter(a, i).collect::<Vec<_>>().into_iter()) } else { 0.0 };
+            let row_err = eq_row_err(a, i);
             let row_len = ar.col_indices_of_row_raw(i).len();
             res.work += row_len;
             // 有限な項だけの最小/最大活動度の和
@@ -1105,6 +1277,9 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
                         changed += 1;
                         significant = true;
                     }
+                    if lb[j] != ub[j] {
+                        seen.moved(j);
+                    }
                     if v > 0.0 {
                         ub[j] = lb[j];
                     } else {
@@ -1137,6 +1312,9 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
                         res.fixed_cols += 1;
                         changed += 1;
                         significant = true;
+                    }
+                    if lb[j] != ub[j] {
+                        seen.moved(j);
                     }
                     if v > 0.0 {
                         lb[j] = ub[j];
@@ -1178,6 +1356,7 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
                             if tightens_ub(ub[k], candidate) {
                                 significant |= significant_change(ub[k], candidate, limit.sig_reltol);
                                 ub[k] = candidate;
+                                seen.moved(k);
                                 changed += 1;
                                 res.tightened += 1;
                             } else if row_err > 0.0 {
@@ -1191,6 +1370,7 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
                         if tightens_lb(lb[k], candidate) {
                             significant |= significant_change(lb[k], candidate, limit.sig_reltol);
                             lb[k] = candidate;
+                            seen.moved(k);
                             changed += 1;
                             res.tightened += 1;
                         } else if row_err > 0.0 {
@@ -1217,6 +1397,7 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
                             if tightens_lb(lb[k], candidate) {
                                 significant |= significant_change(lb[k], candidate, limit.sig_reltol);
                                 lb[k] = candidate;
+                                seen.moved(k);
                                 changed += 1;
                                 res.tightened += 1;
                             } else if row_err > 0.0 {
@@ -1230,6 +1411,7 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
                         if tightens_ub(ub[k], candidate) {
                             significant |= significant_change(ub[k], candidate, limit.sig_reltol);
                             ub[k] = candidate;
+                            seen.moved(k);
                             changed += 1;
                             res.tightened += 1;
                         } else if row_err > 0.0 {
@@ -1244,6 +1426,7 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
                 if lb[k] > ub[k] {
                     // 許容誤差 (`crossing_tol`、既定は相対形) 以内の交差: 1 点に揃える (連続列は `ENOMOTO_T_CROSS_SWAP` なら狭い区間)。
                     settle_crossing(k, &mut lb[k], &mut ub[k]);
+                    seen.moved(k);
                 }
             }
         }
@@ -1255,6 +1438,16 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
             break;
         }
     }
+    if let Some(m) = mem {
+        if res.passes_used <= limit.min_passes {
+            // 伝播の間は誤差の表に行が増えないので、終わりに読んでも見たときの値
+            let errs = (0..ar.nrows()).map(|i| eq_row_err(a, i)).collect();
+            m.store(a, b, lb, ub, errs, &seen);
+        } else {
+            // 小さな変化を捨てるパスまで回ったので、「変えなかった」は次の回りの普通のパスには当てはまらない
+            *m = EqMemory::default();
+        }
+    }
     res
 }
 
@@ -1262,6 +1455,61 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
 #[cfg(test)]
 mod eqprop_tests {
     use super::*;
+
+    /// 乱数の等式系を、行の削除・変更・追加と境界の変更をはさんで何度も伝播し、控えを使う版が使わない版とビット単位で同じ境界・作業量・パス数になる
+    #[test]
+    fn memory_does_not_change_the_result() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut rnd = move |m: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 20) as usize % m
+        };
+        let (mut kept, mut tightened) = (0usize, 0usize);
+        for case in 0..1500 {
+            let n = 4 + rnd(12);
+            let _guard = (case % 2 == 0).then(|| crate::presolve::set_int_mask_for_test((0..n).map(|_| rnd(2) == 0).collect()));
+            let mut new_row = || -> (Vec<(usize, f64)>, f64) {
+                let mut c: Vec<usize> = (0..2 + rnd(3)).map(|_| rnd(n)).collect();
+                c.sort_unstable();
+                c.dedup();
+                (c.into_iter().map(|j| (j, [1.0, -1.0, 2.0, -3.0, 0.7][rnd(5)])).collect(), rnd(12) as f64)
+            };
+            let mut rows: Vec<_> = (0..3 + case % 8).map(|_| new_row()).collect();
+            let mut lb: Vec<f64> = (0..n).map(|j| if (case + j) % 5 == 0 { f64::NEG_INFINITY } else { 0.0 }).collect();
+            let mut ub: Vec<f64> = (0..n).map(|j| if (case + j) % 7 == 0 { f64::INFINITY } else { 9.0 + (j % 4) as f64 }).collect();
+            let mut mem = EqMemory::default();
+            for round in 0..6 {
+                let a = csr_from_rows(&rows.iter().map(|r| r.0.clone()).collect::<Vec<_>>(), n);
+                let b: Vec<f64> = rows.iter().map(|r| r.1).collect();
+                let limit = if case % 3 == 0 { PassLimit { min_passes: 1, max_passes: 6, sig_reltol: 1e-3, max_work: usize::MAX } } else { PassLimit::fixed(1 + case % 3) };
+                let (mut l1, mut u1, mut l2, mut u2) = (lb.clone(), ub.clone(), lb.clone(), ub.clone());
+                kept += mem.rows.len();
+                let r1 = propagate_equalities(&a, &b, &mut l1, &mut u1, limit);
+                let r2 = propagate_equalities_mem(&a, &b, &mut l2, &mut u2, limit, Some(&mut mem));
+                assert_eq!((r1.infeasible, r1.fixed_cols, r1.tightened, r1.converged, r1.passes_used), (r2.infeasible, r2.fixed_cols, r2.tightened, r2.converged, r2.passes_used), "case {case} round {round}");
+                if r1.infeasible {
+                    break;
+                }
+                assert!(same_bits(&l1, &l2) && same_bits(&u1, &u2) && r1.work == r2.work, "case {case} round {round}");
+                tightened += r1.tightened;
+                (lb, ub) = (l1, u1);
+                let k = (case + round) % rows.len();
+                match (case + round) % 4 {
+                    0 if rows.len() > 2 => drop(rows.remove(k)),
+                    1 => rows[k].1 += 1.0,
+                    2 => ub[k % n] = ub[k % n].min(6.0).max(lb[k % n]),
+                    _ => {
+                        let mut r = rows[k].clone();
+                        r.0[0].1 += 1.0;
+                        rows.push(r);
+                    }
+                }
+            }
+        }
+        assert!(kept > 2000 && tightened > 1000, "kept {kept} tightened {tightened}");
+    }
 
     /// 等式の強制行で各項が対応する側の境界に固定され、統計が正しく数えられることを確認。
     #[test]
