@@ -86,6 +86,7 @@ pub(crate) mod lockfill;
 pub(crate) mod proprepair;
 pub(crate) mod clauselen;
 pub(crate) mod lcgwaste;
+pub(crate) mod cutrow;
 pub(crate) mod leafrow;
 pub(crate) mod submipbank;
 pub(crate) mod rowdeg;
@@ -176,6 +177,7 @@ pub(crate) mod linpre;
 pub(crate) mod seplearn;
 pub(crate) mod sepalloc;
 pub(crate) mod treedepth;
+pub(crate) mod treeedge;
 pub(crate) mod adapt;
 pub(crate) mod rlppu;
 pub(crate) mod lcgzero;
@@ -188,6 +190,7 @@ pub(crate) mod mcf;
 mod hidnet;
 pub(crate) mod clique;
 pub(crate) mod alldiff;
+pub(crate) mod cycrule;
 pub(crate) mod compsplit;
 pub(crate) mod subcompact;
 pub(crate) mod vbclq;
@@ -1478,6 +1481,10 @@ fn solve_mip_inner(
     if let (Some((_, cp)), Some(f)) = (&canon, env_str!("ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2").filter(|_| !params.submip)) {
         let _ = std::fs::write(format!("{f}.perm"), cp.iter().map(|j| format!("{j}\n")).collect::<String>());
     }
+    // 診断用のデバッグ解 (`ENOMOTO_MIP_DEBUG_SOL`) も並べ直す (前は元の並びのまま当てていて、並べ直した問題では実行不能の点になっていた)
+    if !params.submip {
+        linlearn::set_debug_perm(canon.as_ref().map(|(_, cp)| cp.clone()));
+    }
     // 診断用の開始解 (`ENOMOTO_MIP_START_FILE`) も並べ直す
     if let Some((_, cp)) = &canon {
         RESTART_SOL.with(|s| {
@@ -1642,6 +1649,9 @@ fn solve_mip_inner(
     let r = if params.submip { r } else { patch_user_cutoff(r, params.cutoff, params.verbose) };
     if !params.submip && trace_inc_on() {
         trace_inc_final(r.objective);
+    }
+    if !params.submip {
+        cycrule::report();
     }
     // 診断 (試作 `ENOMOTO_MIP_LIFTEXPL`・`ENOMOTO_MIP_LIFTEXPL_DIAG`、`ENOMOTO_MIP_LOG` のとき): 説明の持ち上げの数と、衝突の長さ・LBD の分布
     if !params.submip && params.verbose && (env_str!("ENOMOTO_MIP_LIFTEXPL").is_some() || domain::liftexpl_diag()) {
@@ -4600,6 +4610,7 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     if outer {
         drop(tk_all);
         tkscan::report();
+        domain::lerow_inf_report();
         crate::simplex::mip_lp::binv_keep_report();
     }
     // 試作 `ENOMOTO_MIP_LCGSHARE` の診断 (analysis/lcg_20261202 の 29 節): LCG の秒・当たりと、木から渡した数・LCG で効いた数
@@ -6766,7 +6777,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 std::process::exit(0);
             }
             if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_SOL").filter(|_| !params.submip) {
-                let x0: Vec<f64> = std::fs::read_to_string(f).unwrap().lines().map(|l| l.trim().parse().unwrap()).collect();
+                let x0: Vec<f64> = linlearn::debug_perm(std::fs::read_to_string(f).unwrap().lines().map(|l| l.trim().parse().unwrap()).collect());
                 let xd: Vec<f64> = (0..prob.n).map(|j| if prob.col_lo[j] == prob.col_up[j] { prob.col_lo[j] } else { x0[j] }).collect();
                 eprintln!("MIP_DEBUG_SOL: reduced objective {} feasible {}", prob.objective(&xd), prob.is_feasible(&xd, 1e-6));
                 // 試作 `ENOMOTO_MIP_LINLEARN` の診断 (`ENOMOTO_MIP_LINLEARN_CHECK`): LCG のスレッドからも見えるように写す
@@ -7048,7 +7059,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             let _mem3 = Mem3Level::push(p, &params, None);
             // 診断用: 前処理なしの求解でもデバッグ解を置く
             if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_SOL").filter(|_| !params.submip) {
-                let xd: Vec<f64> = std::fs::read_to_string(f).unwrap().lines().map(|l| l.trim().parse().unwrap()).collect();
+                let xd: Vec<f64> = linlearn::debug_perm(std::fs::read_to_string(f).unwrap().lines().map(|l| l.trim().parse().unwrap()).collect());
                 eprintln!("MIP_DEBUG_SOL: (no presolve) objective {} feasible {}", p.objective(&xd), p.is_feasible(&xd, 1e-6));
                 linlearn::set_check_sol(&xd);
                 solver::DEBUG_SOL.with(|d| *d.borrow_mut() = Some(xd));
@@ -8486,7 +8497,10 @@ fn dom_implication_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
     }
     // 文字 (j, sj) が (k, sk) を支配するか
     let dominates = |j: usize, sj: f64, k: usize, sk: f64| -> bool {
-        if sj * prob.cost[j] > sk * prob.cost[k] + 1e-9 * (1.0 + prob.cost[k].abs()) {
+        // 許すのは比べる 2 つの値の丸めの分だけ。1e-9 (1 + 大きさ) では、費用や係数が 1e9 のとき 1 単位の差を見逃し、含意の行が最適解を切る
+        // (既定の支配の固定 [`domcol_worst_tol`] と同じ。analysis/kumeu_cut_20261228)
+        let ulps = |x: f64, y: f64| 4.0 * f64::EPSILON * (x.abs() + y.abs());
+        if sj * prob.cost[j] > sk * prob.cost[k] + ulps(prob.cost[j], prob.cost[k]) {
             return false;
         }
         let (cj, ck) = (&cols[j], &cols[k]);
@@ -8503,7 +8517,7 @@ fn dom_implication_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
                 b += 1;
                 (cj[a - 1].0, sj * cj[a - 1].1, sk * ck[b - 1].1)
             };
-            let tol = 1e-9 * (1.0 + aj.abs().max(ak.abs()));
+            let tol = ulps(aj, ak);
             if prob.row_up[i].is_finite() && aj > ak + tol {
                 return false;
             }
