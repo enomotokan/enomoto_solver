@@ -14,13 +14,13 @@ pub(crate) fn optimal_too() -> bool {
     *V.get_or_init(|| mode() != 0 && env_str!("ENOMOTO_MIP_PRUNECHK").is_some_and(|v| v.contains('o')))
 }
 
-/// 札の `s` (試作、`1s` で入): 時間・反復の上限で止まった LP の双対の下界 (強分枝の子・根の LP) も、元の行と境界から確かめる
+/// 札の `s` (既定で入、`1` で切): 時間・反復の上限で止まった LP の双対の下界 (強分枝の子・根の LP) も、元の行と境界から確かめる
 pub(crate) fn stopped_too() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| mode() != 0 && env_str!("ENOMOTO_MIP_PRUNECHK").is_some_and(|v| v.contains('s')))
+    *V.get_or_init(|| mode() != 0 && env_str!("ENOMOTO_MIP_PRUNECHK").is_none_or(|v| v.contains('s')))
 }
 
-/// 検算を使うか。`1` (既定): 使う、`0`: 使わない、`d`: 数えるだけ (結論は変えない)
+/// 検算を使うか。`1s` (既定)・`1`: 使う、`0`: 使わない、`d`: 数えるだけ (結論は変えない)
 pub(crate) fn mode() -> u8 {
     static V: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
     *V.get_or_init(|| match env_str!("ENOMOTO_MIP_PRUNECHK") {

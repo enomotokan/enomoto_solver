@@ -1,3 +1,28 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 9df1562bc3..35cb8e89e7 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -190,7 +190,7 @@ checksum = "252afb9ae5eaa683babdc6a068b3f5726eb19e05070c731f9b2a23a7c3e8ed34"
+ 
+ [[package]]
+ name = "enomoto_core"
+-version = "0.3.9"
++version = "0.3.10"
+ dependencies = [
+  "faer 0.20.2",
+  "faer 0.24.4",
+diff --git a/Cargo.toml b/Cargo.toml
+index 2428535085..8c16956f54 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -1,6 +1,6 @@
+ [package]
+ name = "enomoto_core"
+-version = "0.3.9"
++version = "0.3.10"
+ edition = "2021"
+ license = "MIT"
+ authors = ["Kan Enomoto"]
 diff --git a/src/mip/compsplit.rs b/src/mip/compsplit.rs
 index a0d516f5ec..22802e423a 100644
 --- a/src/mip/compsplit.rs
@@ -92,11 +117,102 @@ index a0d516f5ec..22802e423a 100644
 +        assert_eq!(relaxed_bound(&comp(inf, 0.0), 1e9, None).0, f64::NEG_INFINITY);
 +    }
 +}
+diff --git a/src/mip/lcg.rs b/src/mip/lcg.rs
+index 2876d4c917..ca9796fc13 100644
+--- a/src/mip/lcg.rs
++++ b/src/mip/lcg.rs
+@@ -2729,8 +2729,11 @@ impl Engine {
+             return (Out { end: End::Timeout, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, node_lp_proofs: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 15], learned_img: Vec::new(), fj: [0; 4], learned_lbd: Vec::new() }, Under::Budget);
+         }
+         let t0 = crate::ticks::total();
+-        // 線形の学び (c-MIR・線形の解析) にも探索の期限を見せる ([`super::linlearn::DeadlineScope`])
+-        let _lin_dl = super::linlearn::DeadlineScope::new(prm.deadline);
++        // 線形の学び (c-MIR・線形の解析) にも探索の期限と止めの合図を見せる ([`super::linlearn::DeadlineScope`])。
++        // 期限を渡さない呼び出し (前処理の PRELCG など) でも、求解の期限 (前処理の期限、[`super::presolve_deadline`]) を線形の学びにだけ見せる。
++        // `prm.deadline` 自体は変えない (伝播の中の手間の予算の判定・壁時計の安全網は期限のないときだけ働くので、渡すと期限の前の道筋が変わる)。
++        // 期限・合図の前の道筋は変わらない (analysis/hang10035)
++        let _lin_dl = super::linlearn::DeadlineScope::new(prm.deadline.or_else(super::presolve_deadline), prm.stop);
+         // `ENOMOTO_MIP_LCGTKX` (既定は入): LCG の間の伝播 (PROP の生の数) に LCG 用の上乗せの重み (数の種類 6) を、予算の判定でその場で足す
+         // (LCGBANK は呼び出しの後で足すので、呼び出しの中の判定に効かなかった)。呼び出しの後で数 6 に足す ([`Self::run_under`])
+         let (tkx_w6, prop0) = if lcgtkx() { (crate::ticks::lx_weight(6), crate::ticks::raw_one(crate::ticks::PROP)) } else { (0.0, 0) };
 diff --git a/src/mip/linlearn.rs b/src/mip/linlearn.rs
-index 4b3f1d3442..6e9eeaedfe 100644
+index 4b3f1d3442..92bfb379bd 100644
 --- a/src/mip/linlearn.rs
 +++ b/src/mip/linlearn.rs
-@@ -1130,9 +1130,12 @@ const NONE: usize = usize::MAX;
+@@ -150,20 +150,26 @@ thread_local! {
+     /// (roi5alpha10n8 の目的の行の c-MIR が 1 回で 10 秒を越え、求解の期限をまたいだ。analysis/deadline_20261213)。期限を過ぎたら
+     /// 強めずに (学ばずに) 戻る。期限の前の道筋は変わらない
+     static LIN_DL: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
++    /// LCG の探索の止めの合図 (`Params::stop` の番地、0 はなし。[`DeadlineScope`] で置き、置いた範囲の中でだけ読む)。期限と同じ間隔で見る。
++    /// PRECHAIN のスレッドの LCG は止めの合図で終わるが、解析の中では見ていなかったので、0.3.9 で本体が `Chain::stop_join` で待ち続けた
++    /// (fuzz_enum の 10035 を並べ替えた種 160 の 4T。analysis/hang10035)
++    static LIN_STOP: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+ }
+ 
+-/// [`LIN_DL`] を置き、抜けるときに前の値に戻す
+-pub(crate) struct DeadlineScope(Option<std::time::Instant>);
++/// [`LIN_DL`]・[`LIN_STOP`] を置き、抜けるときに前の値に戻す
++pub(crate) struct DeadlineScope(Option<std::time::Instant>, usize);
+ 
+ impl DeadlineScope {
+-    pub(crate) fn new(dl: Option<std::time::Instant>) -> Self {
+-        DeadlineScope(LIN_DL.with(|c| c.replace(dl)))
++    pub(crate) fn new(dl: Option<std::time::Instant>, stop: Option<&std::sync::atomic::AtomicBool>) -> Self {
++        let sp = stop.map_or(0, |f| f as *const std::sync::atomic::AtomicBool as usize);
++        DeadlineScope(LIN_DL.with(|c| c.replace(dl)), LIN_STOP.with(|c| c.replace(sp)))
+     }
+ }
+ 
+ impl Drop for DeadlineScope {
+     fn drop(&mut self) {
+         LIN_DL.with(|c| c.set(self.0));
++        LIN_STOP.with(|c| c.set(self.1));
+     }
+ }
+ 
+@@ -178,9 +184,10 @@ pub(crate) fn linmir_tick() -> bool {
+     env_def!("ENOMOTO_MIP_LINMIR_TICK", "1").is_some()
+ }
+ 
+-/// 期限を見る数え ([`LIN_DL`] がなければ期限は見ない)。[`linmir_tick`] なら手間も数える
++/// 期限を見る数え ([`LIN_DL`] も [`LIN_STOP`] もなければ何も見ない)。[`linmir_tick`] なら手間も数える
+ struct DlCheck {
+     dl: Option<std::time::Instant>,
++    stop: usize,
+     tick: bool,
+     work: u64,
+     next: u64,
+@@ -188,21 +195,25 @@ struct DlCheck {
+ 
+ impl DlCheck {
+     fn new() -> Self {
+-        DlCheck { dl: LIN_DL.with(|c| c.get()), tick: linmir_tick(), work: 0, next: DL_CHUNK }
++        DlCheck { dl: LIN_DL.with(|c| c.get()), stop: LIN_STOP.with(|c| c.get()), tick: linmir_tick(), work: 0, next: DL_CHUNK }
+     }
+ 
+-    /// 手間 `w` を足し、期限を過ぎていれば true
++    /// 手間 `w` を足し、期限を過ぎたか止めの合図が立っていれば true
+     fn past(&mut self, w: u64) -> bool {
+         if self.tick {
+             crate::ticks::lcg_count(12, w);
+         }
+-        let Some(dl) = self.dl else { return false };
++        if self.dl.is_none() && self.stop == 0 {
++            return false;
++        }
+         self.work = self.work.saturating_add(w.max(1));
+         if self.work < self.next {
+             return false;
+         }
+         self.next = self.work.saturating_add(DL_CHUNK);
+-        std::time::Instant::now() >= dl
++        // SAFETY: `stop` は [`DeadlineScope`] が置いた `Params::stop` の番地で、その範囲 (探索の呼び出しの中) でだけ読む
++        let stopped = self.stop != 0 && unsafe { &*(self.stop as *const std::sync::atomic::AtomicBool) }.load(std::sync::atomic::Ordering::Relaxed);
++        stopped || self.dl.is_some_and(|dl| std::time::Instant::now() >= dl)
+     }
+ }
+ 
+@@ -1130,9 +1141,12 @@ const NONE: usize = usize::MAX;
  /// 段 2 の作業領域 (解析ごとに使い回す)
  #[derive(Default)]
  pub(crate) struct Work {
@@ -112,7 +228,7 @@ index 4b3f1d3442..6e9eeaedfe 100644
      glo: Vec<f64>,
      gup: Vec<f64>,
      v: Vec<f64>,
-@@ -1145,11 +1148,10 @@ pub(crate) struct Work {
+@@ -1145,11 +1159,10 @@ pub(crate) struct Work {
  
  impl Work {
      fn latest_before(&self, j: usize, upper: bool, before: usize) -> Option<usize> {
@@ -128,7 +244,7 @@ index 4b3f1d3442..6e9eeaedfe 100644
      }
  
      fn change_at(&self, j: usize, upper: bool, pos: usize) -> Option<usize> {
-@@ -1456,16 +1458,15 @@ fn analyze_in(
+@@ -1456,16 +1469,15 @@ fn analyze_in(
      let end = d.stack_len();
      // `ENOMOTO_MIP_DET1T` の `k` (既定) (LCGBANK の LCG の間だけ): 下の索引の確保と走査、後片付け (列 × 2 + 記録の長さ × 2)
      crate::ticks::lcg_count(12, (2 * n + 2 * end) as u64);
@@ -149,7 +265,7 @@ index 4b3f1d3442..6e9eeaedfe 100644
      for k in 0..end {
          let (j, upper, _, reason) = d.trail_entry(k);
          if j >= n {
-@@ -1474,26 +1475,31 @@ fn analyze_in(
+@@ -1474,26 +1486,31 @@ fn analyze_in(
          if reason == -1 {
              ws.dec.push(k);
          }
@@ -195,10 +311,39 @@ index 4b3f1d3442..6e9eeaedfe 100644
      res
  }
 diff --git a/src/mip/mod.rs b/src/mip/mod.rs
-index c994f8c03c..0452e289fe 100644
+index c994f8c03c..ab008bd792 100644
 --- a/src/mip/mod.rs
 +++ b/src/mip/mod.rs
-@@ -16530,6 +16530,10 @@ fn domcol_worst_tol(rhs: f64, act: f64) -> f64 {
+@@ -15940,6 +15940,11 @@ pub(crate) fn fz2_fix(c: char) -> bool {
+     }
+ }
+ 
++/// `ENOMOTO_T_NORMROW_ABS` (既定 1、0 で以前の動き): 整数の行を割って右辺を丸める余裕を、元の行の右辺の量で見るか ([`normalize_integer_rows`])
++fn normrow_abs() -> bool {
++    tunable!("ENOMOTO_T_NORMROW_ABS", 1usize, usize) != 0
++}
++
+ /// 整数列だけで係数が整数の片側の行を係数の最大公約数で割り、右辺を整数に丸める (`<=` は切り下げ、`>=` は切り上げ。
+ /// 整数解では左辺が整数なので成り立つ)。例: `2 y0 + 2 y1 >= 2` -> `y0 + y1 >= 1`。割った (または丸めた) 行の数を返す。
+ fn normalize_integer_rows(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &mut [f64], is_int: &[bool]) -> usize {
+@@ -15963,9 +15968,13 @@ fn normalize_integer_rows(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], ro
+         // `1 - 2e-9` が 0 に切り下がり、許容誤差の内 (違反 2e-9) で実行可能な点を厳密に切る (右辺 `1 - 1e-9` は 1 に残るので、
+         // 違反 1e-9 は通し 2e-9 は切る不揃いになる。analysis/fuzz_tiny_worse_20261103.md)
+         let rt = if fz2_fix('n') { 1e-6 } else { 1e-9 };
+-        let rt = rt + crate::presolve::rowerr::get(&rows[i]) / g;
+-        // 右辺の丸め (1 ulp の減り) の分を足す: 右辺が 1e10 級だと 1 ulp が 1e-6 を越え、1 小さい整数に切り下がる (`ENOMOTO_T_NORMROW_ULP`、既定 4、0 で前の動き)
+-        let rt = rt + tunable!("ENOMOTO_T_NORMROW_ULP", 4.0f64, f64) * f64::EPSILON * if u.is_finite() { u.abs() } else { l.abs() } / g;
++        // 右辺の丸め (1 ulp の減り) の分を足す: 右辺が 1e10 級だと 1 ulp が 1e-6 を越え、1 小さい整数に切り下がる (`ENOMOTO_T_NORMROW_ULP`、既定 4、0 で前の動き)。
++        // 余裕はどれも元の行の右辺の量なので、割った後では 1 / g にする: 割った後の右辺に 1e-6 を足すと、g が 1e6 を越える行 `2e6 x <= 2e6 k - 1` の
++        // 右辺が k に切り上がって 1 単位の破れを許し、前処理の後の問題の「解」が元の問題で退けられて、実行可能な問題を実行不能と返していた。
++        // `ENOMOTO_T_NORMROW_ABS=0` で以前の動き (割った後の 1e-6。analysis/kumeu_cut_20261228)
++        let b = if u.is_finite() { u } else { l };
++        let ulp = tunable!("ENOMOTO_T_NORMROW_ULP", 4.0f64, f64) * f64::EPSILON * b.abs();
++        let rt = if normrow_abs() { rt / g } else { rt } + (crate::presolve::rowerr::get(&rows[i]) + ulp) / g;
+         let (nl, nu) = if u.is_finite() { (l, (u / g + rt).floor()) } else { ((l / g - rt).ceil(), u) };
+         if g > 1.0 || (u.is_finite() && nu != u) || (l.is_finite() && nl != l) {
+             for e in rows[i].iter_mut() {
+@@ -16530,6 +16539,10 @@ fn domcol_worst_tol(rhs: f64, act: f64) -> f64 {
      if tunable!("ENOMOTO_T_DOMCOL_WORST_ABS", 1usize, usize) == 0 {
          return 1e-9 * (1.0 + rhs.abs());
      }
@@ -209,7 +354,7 @@ index c994f8c03c..0452e289fe 100644
      1e-9 + 4.0 * f64::EPSILON * (rhs.abs() + act)
  }
  
-@@ -16543,6 +16547,10 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
+@@ -16543,6 +16556,10 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
      // 最適解がある: y_k を下げた分を y_j に移す) は、移す量が y_j の型に合う限り型によらない。整数の y_j が連続の y_k を支配することは
      // 使わない (HiGHS の dominatedColumns と同じ)。衝突グラフ (候補 (a)) は 0-1 列だけ。
      let gen = pregd('g');
@@ -220,7 +365,7 @@ index c994f8c03c..0452e289fe 100644
      // `ENOMOTO_MIP_HUGEACT` ([`domain::act_fin`]): 絶対値が 1e15 を越える境界は無限と同じに見る (9.2e17 のような巨大な有限の境界の列は調べない)
      let elig: Vec<bool> = (0..n).map(|j| binary[j] || (gen && clo[j] < cup[j] && domain::act_fin(clo[j]) && domain::act_fin(cup[j]))).collect();
      // 文字 (j, s) が 0 (top = false) か w (top = true) のときの x の値
-@@ -16621,7 +16629,9 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
+@@ -16621,7 +16638,9 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
          if prob.is_int[j] && !prob.is_int[k] {
              return false;
          }
@@ -231,7 +376,7 @@ index c994f8c03c..0452e289fe 100644
              return false;
          }
          let (cj, ck) = (&cols[j], &cols[k]);
-@@ -16638,7 +16648,8 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
+@@ -16638,7 +16657,8 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
                  b += 1;
                  (cj[a - 1].0, sj * cj[a - 1].1, sk * ck[b - 1].1)
              };
@@ -241,7 +386,7 @@ index c994f8c03c..0452e289fe 100644
              if prob.row_up[i].is_finite() && aj > ak + tol {
                  return false;
              }
-@@ -16653,9 +16664,17 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
+@@ -16653,9 +16673,17 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
      // 列の最悪の値でも満たされるなら y_k = 0 にできる (支配の補題で y_j = 1 か y_k = 0 の最適解があり、y_j = 1 の側でも
      // y_k を 0 に下げて行は破れず目的も悪くならない)。physiciansched6-2 には係数も費用も同じ 0-1 列が 3 本ずつの組が 13 あり、
      // HiGHS は各組の 2 本をこれで 0 に固定する (3 本の和が 1 を超えても得をしない)
@@ -260,7 +405,7 @@ index c994f8c03c..0452e289fe 100644
              return false;
          }
          let (xj, xk) = (x_at(j, sj, true), x_at(k, sk, false));
-@@ -16780,7 +16799,7 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
+@@ -16780,7 +16808,7 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
                      continue 'rev;
                  }
                  // 文字 y_k の費用が負なら worst_case_ok が通らないので飛ばす
@@ -367,10 +512,10 @@ index 31483616ae..a9167ca4b8 100644
                  if !lo[j].is_finite() || !up[j].is_finite() {
                      return None;
 diff --git a/src/simplex/lpcheck.rs b/src/simplex/lpcheck.rs
-index 03429acfe6..73d723f080 100644
+index 03429acfe6..1bd86eb376 100644
 --- a/src/simplex/lpcheck.rs
 +++ b/src/simplex/lpcheck.rs
-@@ -585,6 +585,25 @@ mod tests {
+@@ -585,6 +585,35 @@ mod tests {
          }
      }
  
@@ -380,6 +525,16 @@ index 03429acfe6..73d723f080 100644
 +    fn dominance_sees_a_unit_in_billion_coefficients() {
 +        for threads in [1, 4] {
 +            check_mips_t(&[("wideint_mip_2000016", 3.0)], threads);
++        }
++    }
++
++    /// 係数の最大公約数 g が 1e6 を越える行 `g a x <= g k - 1` を割るとき、割った後の右辺に足した余裕 1e-6 で k に切り上がり、1 単位の破れを許した
++    /// 前処理の後の問題の「解」が元の問題で退けられて、実行可能な問題を実行不能と返していた (0.3.8・0.3.9 も同じ。
++    /// `mip::normalize_integer_rows`、analysis/kumeu_cut_20261228/bigdiv.py の種)
++    #[test]
++    fn dividing_a_row_keeps_the_slack_in_row_units() {
++        for threads in [1, 4] {
++            check_mips_t(&[("bigdiv_mip_9855", -11.0), ("bigdiv_mip_4599", -12.0)], threads);
 +        }
 +    }
 +
@@ -396,6 +551,31 @@ index 03429acfe6..73d723f080 100644
      /// 前処理で生じる目的の定数を測る点で、代入の値が境界へ丸められて定数が 6.64 ずれ、最適解を目的の上限で切っていた (`PostsolveStep::apply_affine`)
      #[test]
      fn objective_constant_is_measured_without_clamping() {
+diff --git a/tests/data/lp_bugs/bigdiv_mip_4599.txt b/tests/data/lp_bugs/bigdiv_mip_4599.txt
+new file mode 100644
+index 0000000000..0b968a277b
+--- /dev/null
++++ b/tests/data/lp_bugs/bigdiv_mip_4599.txt
+@@ -0,0 +1,8 @@
++4 3
++0.0 5.0 -3.0 i
++0.0 1.0 1.0 i
++0.0 2.0 -2.0 i
++0.0 1.0 -3.0 i
++-inf 3999998.0 2 1 -4000000.0 0 2000000.0
++0.0 inf 2 0 2000000.0 1 -4000000.0
++-inf 2000000.0 3 1 6000000.0 0 -2000000.0 3 4000000.0
+diff --git a/tests/data/lp_bugs/bigdiv_mip_9855.txt b/tests/data/lp_bugs/bigdiv_mip_9855.txt
+new file mode 100644
+index 0000000000..62df78f3ef
+--- /dev/null
++++ b/tests/data/lp_bugs/bigdiv_mip_9855.txt
+@@ -0,0 +1,5 @@
++2 2
++0.0 5.0 -2.0 i
++0.0 5.0 -3.0 i
++-inf 1799999998.0 2 0 300000000.0 1 300000000.0
++3599999998.0 inf 2 0 900000000.0 1 300000000.0
 diff --git a/tests/data/lp_bugs/tinycost_mip_2409.txt b/tests/data/lp_bugs/tinycost_mip_2409.txt
 new file mode 100644
 index 0000000000..264022b528
