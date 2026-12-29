@@ -3328,6 +3328,7 @@ impl Engine {
                         || (nh & 255 == 0 && wall_net.get().is_some_and(|w| std::time::Instant::now() >= w))
                 };
                 let wc0 = super::domain::work_cuts();
+                let u0 = used();
                 match d.propagate_stop(p, &mut halt) {
                     // `ENOMOTO_MIP_LCGCREEP` ([`lcg_creep`]): 上限のない整数列どうしの押し上げが終わらない。この回をやめ、記録を捨てる
                     Some(true) if d.creeping(p, s0, wc0, "search") => {
@@ -3599,7 +3600,9 @@ impl Engine {
                 }
                 prop_pos = s0;
                 // `ENOMOTO_MIP_LCGCREEP` の `n` (既定): 押し上げは節の溜めの伝播の中でも起きるので、1 周の終わりで見る。この回をやめ、記録を捨てる
-                if d.creeping_far(p, s0, wc0) {
+                // 試作 `ENOMOTO_MIP_PRCAP` の `b` ([`super::prelcg::prcap`]): 手間の予算だけの呼び出し (前処理の LCG) で、打ち切られた伝播が
+                // 回の残りの予算の中で固定点に着かないと見込めたら、同じくやめる
+                if d.creeping_far(p, s0, wc0) || (prm.deadline.is_none() && super::prelcg::prcap('b') && d.creeping_over(p, s0, wc0, used() - u0, prm.budget_ticks - used())) {
                     heap_reinsert(&mut heap, p, &d, base, &act);
                     d.backtrack_to(p, base);
                     let tlen = if lcgtbl { 0 } else { decs.first().map_or(table.len(), |&(_, t)| t) };

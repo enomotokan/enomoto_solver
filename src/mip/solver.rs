@@ -10655,6 +10655,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         sms_machines: None,
         psplit: None,
         ls_chains: None,
+        flowsplit: None,
         cut_int: if env_str!("ENOMOTO_MIP_NO_IMPLINT").is_some() {
                 p.is_int.clone()
             } else if super::implint_tu::tu2_on() {
@@ -15537,6 +15538,34 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let phase = self.lcg_phase();
         Some(super::lcg::Engine::new(p, &dom, phase, true))
+    }
+
+    /// 診断 `ENOMOTO_MIP_FORMSTAGE` の `xL` (analysis/boundtry_20261229、数え用): 根のカットの終わりから、求解の始め (前処理を含む) から
+    /// そこまでと同じ秒だけ全体の LCG を回し、閉じたら真を返す。暫定解が出たら (打ち切り値より良い解があるので) そこで止める
+    fn boundtry_lcg(&mut self, lb: f64) -> bool {
+        let t0 = Instant::now();
+        let since = t0.saturating_duration_since(self.start).as_secs_f64();
+        // 前処理の秒は `self.start` に入らないので、残りの秒と上限の差から全体の経過を出す
+        // `S` の予算 b のほうが大きければ b まで (段 S が切る式をなくして早く終わっても、b を倍にすれば LCG の秒も増えるように)
+        let budget = (self.params.tl_base - self.secs_left()).max(since).max(tunable!("ENOMOTO_T_MIP_BOUNDTRY_SECS", 0.0, f64));
+        eprintln!("FORMSTAGE L: root loop end lb {lb:.10e} incumbent {:?} secs {budget:.3}", self.incumbent.as_ref().map(|i| i.0));
+        // 打ち切り値より良い解が出たか (根のヒューリスティクスは打ち切り値以上の解も受け入れるので、値で見る)
+        let good = |me: &Self| me.incumbent.as_ref().is_some_and(|(z, _)| *z < me.params.cutoff);
+        let mut closed = self.dom.root_dead;
+        while !closed && !good(self) && !self.time_up() {
+            let left = budget - t0.elapsed().as_secs_f64();
+            if left <= 0.0 {
+                break;
+            }
+            let (used, _) = self.hybrid_lcg_run(left);
+            closed = self.dom.root_dead;
+            if used <= 0.0 && !closed {
+                break;
+            }
+        }
+        let conf = self.hy_lcg.as_ref().map_or(0, |e| e.total_conflicts());
+        eprintln!("FORMSTAGE L: lcg closed {closed} incumbent {:?} conflicts {conf} lcg secs {:.3}", self.incumbent.as_ref().map(|i| i.0), t0.elapsed().as_secs_f64());
+        closed
     }
 
     /// 試作 `ENOMOTO_MIP_HYBRID` の `g` (`t` の腕 [`super::hybrid::ARM_LCG`]): 根の定義域から始めた LCG の探索役を持ち続け、
@@ -21580,6 +21609,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if root_objcol_early() {
                     self.root_objcol_start();
                 }
+                // 試作 `ENOMOTO_MIP_FLOWSPLIT` の `b`・`c`: ほかのカットより先に足す
+                let fs_on = super::flowsplit::on() && !self.params.submip && self.snap.is_none() && self.params.restarts == 0;
+                let mut fs_used = 0.0;
+                if fs_on && super::flowsplit::before() {
+                    fs_used += self.flowsplit_before();
+                }
+                let (fs_o, fs_tk) = (self.lp.objective(), crate::ticks::total());
                 let mut cut_ok = no_root_cuts() || sc_first || self.root_cut_loop(root_iters);
                 // `ENOMOTO_MIP_RR2_RESUME` ([`rr2_resume_on`]、既定は入): `m` でループを抜けたら、根の終わりの判定 (`e` の式) をここで当て、
                 // 再スタートしないなら早めの再スタートを取り消し、この根では `m` を止めてカットのループを続け直す
@@ -21624,6 +21660,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if super::formstage::at('x') && !self.params.submip && self.snap.is_none() {
                     self.join_fj_thread();
                     let lb = self.root_bound_now(root_obj);
+                    if super::formstage::at('S') {
+                        // 秒の予算 (0 なら、そこまでにかかった秒)
+                        let b = tunable!("ENOMOTO_T_MIP_BOUNDTRY_SECS", 0.0, f64);
+                        let b = if b > 0.0 { b } else { self.params.tl_base - self.secs_left() };
+                        if self.boundtry_simple(b) {
+                            return self.finish_root_gap("simple cut loop after the root cuts (FORMSTAGE S)", self.prune_limit());
+                        }
+                    }
+                    if super::formstage::at('L') && self.boundtry_lcg(lb) {
+                        return self.finish_root_gap("LCG after the root cuts (FORMSTAGE L)", self.prune_limit());
+                    }
                     return self.finish(MipStatus::NodeLimit, lb);
                 }
                 // 診断 `ENOMOTO_MIP_RLT_LOG` ([`super::rlt`]): RLT カットの数と下界の伸びを測って終える (`b` はループの後の値だけ)
@@ -21658,8 +21705,31 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.impcut_run(Some((o_cut, tk_cut)));
                 }
                 // 試作 `ENOMOTO_MIP_FLOWSPLIT` (既定は切、[`super::flowsplit`]): 流れを行き先ごとに分けた書き換えからのカットを足す
-                if cut_ok && super::flowsplit::on() && !self.params.submip && self.snap.is_none() && self.params.restarts == 0 && !self.time_up() && !self.root_gap_closed() {
-                    self.flowsplit_run(o_cut, tk_cut);
+                if cut_ok && fs_on {
+                    let (mut o, mut tk) = (fs_o, fs_tk);
+                    let mut last = 0.0;
+                    while cut_ok && super::flowsplit::after() && !self.time_up() && !self.root_gap_closed() {
+                        let (o1, tk1) = (self.lp.objective(), crate::ticks::total());
+                        let (up, w) = self.flowsplit_run(o, tk, 0.0);
+                        fs_used += w;
+                        if !up || !super::flowsplit::back() {
+                            break;
+                        }
+                        // `c`: 伸びたらカットのループへ戻す。足した分と戻した分を合わせた速さ (伸び ÷ 手間) が前の周より悪ければ終わり
+                        (o, tk) = (self.lp.objective(), crate::ticks::total());
+                        cut_ok = self.root_cut_loop(root_iters);
+                        let rate = (self.lp.objective() - o1) / (crate::ticks::total() - tk1 + w).max(1.0);
+                        if self.params.verbose {
+                            eprintln!("MIP: FLOWSPLIT: back to the cut loop: obj {:.10e}, rate {rate:.3e} (last {last:.3e})", self.p.sense_sign * (self.lp.objective() + self.p.offset));
+                        }
+                        if rate < last {
+                            break;
+                        }
+                        last = rate;
+                    }
+                    if self.params.verbose {
+                        eprintln!("MIP: FLOWSPLIT: end: obj {:.10e}, ticks {:.4e} (flowsplit {fs_used:.4e} more), at {:.2}s", self.p.sense_sign * (self.lp.objective() + self.p.offset), crate::ticks::total(), self.start.elapsed().as_secs_f64());
+                    }
                     // `e`: 下界の伸びを測って終える
                     if super::flowsplit::measure_only() {
                         self.join_fj_thread();
