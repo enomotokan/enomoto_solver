@@ -10695,7 +10695,6 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         sms_machines: None,
         psplit: None,
         ls_chains: None,
-        flowsplit: None,
         cut_int: if env_str!("ENOMOTO_MIP_NO_IMPLINT").is_some() {
                 p.is_int.clone()
             } else if super::implint_tu::tu2_on() {
@@ -21730,13 +21729,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if root_objcol_early() {
                     self.root_objcol_start();
                 }
-                // 試作 `ENOMOTO_MIP_FLOWSPLIT` の `b`・`c`: ほかのカットより先に足す
-                let fs_on = super::flowsplit::on() && !self.params.submip && self.snap.is_none() && self.params.restarts == 0;
-                let mut fs_used = 0.0;
-                if fs_on && super::flowsplit::before() {
-                    fs_used += self.flowsplit_before();
-                }
-                let (fs_o, fs_tk) = (self.lp.objective(), crate::ticks::total());
                 let mut cut_ok = no_root_cuts() || sc_first || self.root_cut_loop(root_iters);
                 // `ENOMOTO_MIP_RR2_RESUME` ([`rr2_resume_on`]、既定は入): `m` でループを抜けたら、根の終わりの判定 (`e` の式) をここで当て、
                 // 再スタートしないなら早めの再スタートを取り消し、この根では `m` を止めてカットのループを続け直す
@@ -21824,39 +21816,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 試作 `ENOMOTO_MIP_IMPCUT` (既定は切): 同じ行をカットとして残す
                 if cut_ok && super::impcut::live().is_some() && !self.params.submip && self.snap.is_none() && self.params.restarts == 0 && !self.time_up() && !self.root_gap_closed() {
                     self.impcut_run(Some((o_cut, tk_cut)));
-                }
-                // 試作 `ENOMOTO_MIP_FLOWSPLIT` (既定は切、[`super::flowsplit`]): 流れを行き先ごとに分けた書き換えからのカットを足す
-                if cut_ok && fs_on {
-                    let (mut o, mut tk) = (fs_o, fs_tk);
-                    let mut last = 0.0;
-                    while cut_ok && super::flowsplit::after() && !self.time_up() && !self.root_gap_closed() {
-                        let (o1, tk1) = (self.lp.objective(), crate::ticks::total());
-                        let (up, w) = self.flowsplit_run(o, tk, 0.0);
-                        fs_used += w;
-                        if !up || !super::flowsplit::back() {
-                            break;
-                        }
-                        // `c`: 伸びたらカットのループへ戻す。足した分と戻した分を合わせた速さ (伸び ÷ 手間) が前の周より悪ければ終わり
-                        (o, tk) = (self.lp.objective(), crate::ticks::total());
-                        cut_ok = self.root_cut_loop(root_iters);
-                        let rate = (self.lp.objective() - o1) / (crate::ticks::total() - tk1 + w).max(1.0);
-                        if self.params.verbose {
-                            eprintln!("MIP: FLOWSPLIT: back to the cut loop: obj {:.10e}, rate {rate:.3e} (last {last:.3e})", self.p.sense_sign * (self.lp.objective() + self.p.offset));
-                        }
-                        if rate < last {
-                            break;
-                        }
-                        last = rate;
-                    }
-                    if self.params.verbose {
-                        eprintln!("MIP: FLOWSPLIT: end: obj {:.10e}, ticks {:.4e} (flowsplit {fs_used:.4e} more), at {:.2}s", self.p.sense_sign * (self.lp.objective() + self.p.offset), crate::ticks::total(), self.start.elapsed().as_secs_f64());
-                    }
-                    // `e`: 下界の伸びを測って終える
-                    if super::flowsplit::measure_only() {
-                        self.join_fj_thread();
-                        let lb = self.root_bound_now(root_obj);
-                        return self.finish(MipStatus::NodeLimit, lb);
-                    }
                 }
                 if let Some((it0, o0)) = rr_start {
                     // 主のループが 1 ラウンドも記録せずに終わっても写しを始めさせる
