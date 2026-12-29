@@ -1011,6 +1011,13 @@ fn dense_cols_of(col_ptr: &[usize], p: usize) -> Vec<usize> {
     dense_cols
 }
 
+/// 試作 `ENOMOTO_IPM_NORMAL_LB2` (既定は切、`=1` で使う。analysis/rootheavy_20261228): 正規方程式のパターンができた所で、並べ替えの前に、因子が上限を
+/// 越える・拡大系に負けると分かるものをやめる。選ばれる系は前と同じ。sorrell3 (21 秒)・gfd-schedulen180f7d50m30k18 (29 秒) は捨てる系の並べ替えに
+/// 内点法のほとんどの時間を使っていた
+fn normal_lb2() -> bool {
+    env_str!("ENOMOTO_IPM_NORMAL_LB2").is_some_and(|v| v != "0" && v != "off")
+}
+
 /// 正規方程式の分解の演算量 ([`chol_flops`] と同じ数え方) の下限。外さない列 1 本に非零が `k` 個あれば、`M = A D Aᵀ` はその `k` 行の間が全部埋まる
 /// (`k` 本の団) ので、並べ替えによらず、因子にはその行の列が少なくとも `k, k-1, …, 1` 個の非零で入る。パターンを組み立てずに求まる
 fn normal_flops_lower_bound(a: &FaerCsr) -> f64 {
@@ -1050,6 +1057,12 @@ pub(crate) fn take_too_large() -> bool {
 impl NormalKkt {
     /// `A` (`p x n`) から作る。組の数が多すぎれば `None`。
     pub fn new(a: &FaerCsr) -> Option<Self> {
+        Self::new_unless(a, &mut |_| false)
+    }
+
+    /// [`Self::new`] と同じ。ただし、パターンができたら並べ替えの前に、演算数の下限を `lost` に渡し、真なら `None` で返る
+    /// (試作 `ENOMOTO_IPM_NORMAL_LB2`、[`normal_lb2`])。下限: 因子の列ごとの非零の和はパターンの三角の非零の数 `z` 以上なので、2 乗の和は `z² / p` 以上
+    fn new_unless(a: &FaerCsr, lost: &mut dyn FnMut(f64) -> bool) -> Option<Self> {
         let p = a.nrows();
         let n = a.ncols();
         let mut cnt = vec![0usize; n + 1];
@@ -1127,6 +1140,20 @@ impl NormalKkt {
             }
         }
         let symbolic_base = SymbolicSparseColMat::<usize>::new_checked(p, p, m_ptr, None, m_rows);
+        if normal_lb2() {
+            let z = symbolic_base.compute_nnz();
+            if z > max_factor_nnz() {
+                // 因子の非零はパターンの非零以上なので、並べ替えても上限を越える
+                if dbg {
+                    eprintln!("NormalKkt: pattern nnz={z} exceeds {} already ({:.2}s); giving up before the ordering", max_factor_nnz(), t0.elapsed().as_secs_f64());
+                }
+                NORMAL_TOO_LARGE.with(|c| c.set(true));
+                return None;
+            }
+            if lost(z as f64 * z as f64 / p.max(1) as f64) {
+                return None;
+            }
+        }
         // 各組の行き先 (CSC の値の位置) を列内の二分探索で求める (組の順は `trip_start` と同じ)。
         let col_ptrs = symbolic_base.col_ptrs();
         let row_idx = symbolic_base.row_indices();
@@ -2071,7 +2098,23 @@ impl IpmKkt {
                 }
                 aug = Some(ak);
             }
-            let nk = NormalKkt::new(a);
+            // 試作 `ENOMOTO_IPM_NORMAL_LB2`: パターンから出した演算数の下限だけで下の比べに負けると分かれば、並べ替えをしない (選ばれる系は同じ)
+            let mut lost = false;
+            let nk = NormalKkt::new_unless(a, &mut |lb| {
+                if r > 0.0 && lb >= 1e9 {
+                    if let Some(k) = aug.get_or_insert_with(|| AugKkt::try_new(a, max_factor_nnz())) {
+                        let fl_a = chol_flops(&k.chol_symbolic);
+                        lost = lb > r * fl_a;
+                        if lost && env_str!("ENOMOTO_DEBUG_IPM").is_some() {
+                            eprintln!("IpmKkt: normal flops >= {lb:.2e} (pattern) vs augmented {fl_a:.2e} (ratio {r}): normal equations not ordered");
+                        }
+                    }
+                }
+                lost
+            });
+            if lost {
+                return aug.flatten().map(IpmKkt::Aug);
+            }
             crate::memguard::trace(&format!("IpmKkt::new: NormalKkt::new returned {}", nk.is_some()));
             if let Some(nk) = nk {
                 let fl_n = chol_flops(&nk.chol_symbolic);

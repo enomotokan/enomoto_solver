@@ -1,0 +1,24 @@
+BOUNDTRY: solve start
+MIP: root LP basis from the presolve LP probing: none
+MIP: SHRINK presolve end: restart 0, t 1.180s, incumbent none, fixed integer columns 0, free columns 11099 of 11099, root reduced-cost fixings 0
+MIP: solving the root LP (1.38s)
+MIP: root LP 3.8642129321e8 (499 iters, 1.47s)
+MIP: root LP size: rows 582, free columns 11099, nonzeros 211594
+MIP: root LP work: 0.119912 tick-s (499 iters, 0.090s)
+MIP: SHRINK root LP end: restart 0, t 1.475s, incumbent none, fixed integer columns 0, free columns 11099 of 11099, root reduced-cost fixings 0
+MIP: restart check: newly fixed 3787, integer columns 11099, free at the root 11099, threshold 111.0, root LP 0.09s
+MIP: restart 1 (3787 of 11099 integer columns newly fixed at the root, 72 cuts kept) (27.55s)
+MIP: restart 1: pseudocost observations: columns up 0, down 0, both 0 (free integer columns 7312); observations up 0, down 0; nodes 0
+MIP: restart cuts mapped through the presolve by substitution: 746 of 746 kept (without substitution 746)
+MIP: root LP basis from the presolve LP probing: none
+MIP: root LP basis from before the restart: 654 of 654 rows matched
+MIP: SHRINK presolve end: restart 1, t 1.186s, incumbent none, fixed integer columns 0, free columns 7312 of 7312, root reduced-cost fixings 0
+MIP: solving the root LP (1.21s)
+MIP: root LP after the restart: Optimal, 2 iters (1.22s)
+MIP: root LP 3.9230627926e8 (2 iters, 1.22s)
+MIP: root LP size: rows 654, free columns 7312, nonzeros 193345
+MIP: root LP work: 0.003052 tick-s (2 iters, 0.013s)
+MIP: SHRINK root LP end: restart 1, t 1.222s, incumbent none, fixed integer columns 0, free columns 7312 of 7312, root reduced-cost fixings 0
+MIP: restart check: newly fixed 100, integer columns 7312, free at the root 7312, threshold 111.0, root LP 0.01s
+{"status": "node_limit", "objective": null, "bound": 393044026.5897726, "nodes": 1, "time": 39.75}
+rc 0
