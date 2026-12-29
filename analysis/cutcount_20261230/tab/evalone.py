@@ -48,7 +48,7 @@ def arm(ks):
     N = h.getNumRow() - m
     if N == 0: return dict(z=z0, ok=True, n=0)
     hb2 = highspy.HighsBasis(); hb2.col_status, hb2.row_status, hb2.valid = list(B0.col_status), list(B0.row_status) + [S.kBasic] * N, True
-    h.setBasis(hb2); h.zeroAllClocks(); h.run(); i = h.getInfo(); ms = h.modelStatusToString(h.getModelStatus()); z = i.objective_function_value if ms in ("Optimal", "Time limit reached") else None
+    h.setBasis(hb2); h.setOptionValue("time_limit", h.getRunTime() + TL); h.run(); i = h.getInfo(); ms = h.modelStatusToString(h.getModelStatus()); z = i.objective_function_value if ms in ("Optimal", "Time limit reached") else None
     r = dict(z=z, ok=ms == "Optimal", st=ms, n=N, it=i.simplex_iteration_count, sec=time.perf_counter() - t1); h.deleteRows(N, np.arange(m, m + N, dtype=np.int32)); h.setBasis(B0); return r
 out["arm"] = {"+".join(ks): arm(ks) for ks in (("C",), ("C", "G"), ("C", "G", "L"), ("C", "G", "R"), ("C", "G", "R", "RL"), ("C", "G", "L", "R", "RL"), ("G",), ("G", "L"), ("G", "R"))}
 print(json.dumps(out, ensure_ascii=False))
