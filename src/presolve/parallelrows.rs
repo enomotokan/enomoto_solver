@@ -96,6 +96,14 @@ pub fn merge_parallel_rows(a: &FaerCsr, b: &[f64], g: &FaerCsr, h: &[f64], n: us
                 let lower = -h[j] / s;
                 let upper = h[i];
                 let tol = TOL * (1.0 + upper.abs().max(lower.abs()));
+                // 整数だけの 2 行 ([`super::introw`]) は、許容の内の差でも本物: 同じ大きさなら実行不能、そうでなければ 1 本にまとめない
+                if lower != upper && (lower - upper).abs() <= tol && super::introw::data(&rows[i], h[i]) && super::introw::data(&rows[j], h[j]) {
+                    if s == 1.0 && lower > upper {
+                        infeasible = true;
+                        break 'groups;
+                    }
+                    continue;
+                }
                 if lower > upper + tol {
                     infeasible = true;
                     break 'groups;
