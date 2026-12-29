@@ -23,6 +23,8 @@
 //!   `BOUNDS` に何か書かれたらその値 (書かれなかった側は既定の `0`・`+inf`)。
 //! - `RANGES`: `E` 行は値の符号で上下どちらに広げるかを決め、`L`/`G` 行は絶対値で広げる。
 //! - `BOUNDS` の重複した指定 (同じ列の同じ側を 2 回) は後のものを捨てる。
+//! - 列の境界・行の右辺・範囲を当てた後の行の両端で、絶対値 1e20 以上の値は無限大とみなす。下限が `+inf`・上限が `-inf` になる
+//!   逆向きの値はエラー ([`crate::types::normalize_bounds`])。係数はそのまま。
 //! - `UP` で負の値を与え、下限が書かれていなければ下限を `-inf` にする (多くの読み手の約束。
 //!   HiGHS は下限 0 のまま)。
 //!
@@ -361,6 +363,13 @@ fn parse_mps_with(text: &str, fixed: bool) -> Result<MpsData, String> {
             d.col_ub[j] = 1.0;
         }
     }
+    // 1e20 以上の境界・右辺は無限大。RANGES を当てた後の値で見る (HiGHS と同じ)
+    for j in 0..d.col_names.len() {
+        (d.col_lb[j], d.col_ub[j]) = crate::types::normalize_bounds(d.col_lb[j], d.col_ub[j]).map_err(|e| format!("the column {:?}: {e}", d.col_names[j]))?;
+    }
+    for i in 0..d.row_names.len() {
+        (d.row_lo[i], d.row_hi[i]) = crate::types::normalize_bounds(d.row_lo[i], d.row_hi[i]).map_err(|e| format!("the row {:?}: {e}", d.row_names[i]))?;
+    }
     // 行の非零を行方向に並べ直す (列番号の昇順)
     d.rows = vec![Vec::new(); d.row_names.len()];
     for (j, e) in entries.iter().enumerate() {
@@ -613,6 +622,47 @@ ENDATA
         assert_eq!((d.row_lo[0], d.row_hi[0]), (2.0, f64::INFINITY));
         assert!(d.is_int[0]);
         assert_eq!((d.col_lb[0], d.col_ub[0]), (0.0, 1.0));
+    }
+
+    /// 絶対値 1e20 以上の境界・右辺・範囲は無限大。逆向きはエラー。どれも HiGHS 1.16.1 で読んだ結果と同じ。係数はそのまま
+    #[test]
+    fn huge_bounds_are_infinite() {
+        let inf = f64::INFINITY;
+        let read = |kind: &str, rest: &str| parse_mps(&format!("NAME x\nROWS\n N obj\n {kind} c\nCOLUMNS\n a obj 1e25 c 1e22\n{rest}ENDATA\n"));
+        for (kind, rest, want) in [
+            ("L", "RHS\n R c 1e30\n", Some((-inf, inf))),
+            ("L", "RHS\n R c 1e20\n", Some((-inf, inf))),
+            ("L", "RHS\n R c 9.9e19\n", Some((-inf, 9.9e19))),
+            ("L", "RHS\n R c -1e30\n", None),
+            ("G", "RHS\n R c -1e30\n", Some((-inf, inf))),
+            ("G", "RHS\n R c 1e30\n", None),
+            ("E", "RHS\n R c 1e30\n", None),
+            ("E", "RHS\n R c -1e30\n", None),
+            ("L", "RHS\n R c 5\nRANGES\n R c 1e30\n", Some((-inf, 5.0))),
+            ("G", "RHS\n R c 5\nRANGES\n R c -1e30\n", Some((5.0, inf))),
+            ("E", "RHS\n R c 5\nRANGES\n R c 1e30\n", Some((5.0, inf))),
+            ("E", "RHS\n R c 5\nRANGES\n R c -1e30\n", Some((-inf, 5.0))),
+            ("L", "RHS\n R c 1e30\nRANGES\n R c 4\n", None),
+            ("E", "RHS\n R c 9e19\nRANGES\n R c 9e19\n", Some((9e19, inf))),
+        ] {
+            let got = read(kind, rest).ok().map(|d| {
+                assert_eq!((d.cost[0], d.rows[0][0].1), (1e25, 1e22), "係数は変えない");
+                (d.row_lo[0], d.row_hi[0])
+            });
+            assert_eq!(got, want, "{kind} {rest:?}");
+        }
+        for (b, want) in [
+            ("UP B a 1e30", Some((0.0, inf))),
+            ("UP B a -1e30", None),
+            ("LO B a -1e30", Some((-inf, inf))),
+            ("LO B a 1e30", None),
+            ("FX B a 1e30", None),
+            ("LI B a -1e30", Some((-inf, inf))),
+            ("UI B a 1e30", Some((0.0, inf))),
+        ] {
+            assert_eq!(read("G", &format!("BOUNDS\n {b}\n")).ok().map(|d| (d.col_lb[0], d.col_ub[0])), want, "{b}");
+        }
+        assert!(read("G", "BOUNDS\n LO B a 1e30\n").unwrap_err().contains("the column \"a\""));
     }
 
     #[test]

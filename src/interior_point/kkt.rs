@@ -1011,11 +1011,11 @@ fn dense_cols_of(col_ptr: &[usize], p: usize) -> Vec<usize> {
     dense_cols
 }
 
-/// 試作 `ENOMOTO_IPM_NORMAL_LB2` (既定は切、`=1` で使う。analysis/rootheavy_20261228): 正規方程式のパターンができた所で、並べ替えの前に、因子が上限を
+/// `ENOMOTO_IPM_NORMAL_LB2` (2026-12-29 から既定、`0`・`off` で切る。analysis/rootheavy_20261228): 正規方程式のパターンができた所で、並べ替えの前に、因子が上限を
 /// 越える・拡大系に負けると分かるものをやめる。選ばれる系は前と同じ。sorrell3 (21 秒)・gfd-schedulen180f7d50m30k18 (29 秒) は捨てる系の並べ替えに
 /// 内点法のほとんどの時間を使っていた
 fn normal_lb2() -> bool {
-    env_str!("ENOMOTO_IPM_NORMAL_LB2").is_some_and(|v| v != "0" && v != "off")
+    env_def!("ENOMOTO_IPM_NORMAL_LB2", "1").is_some()
 }
 
 /// 正規方程式の分解の演算量 ([`chol_flops`] と同じ数え方) の下限。外さない列 1 本に非零が `k` 個あれば、`M = A D Aᵀ` はその `k` 行の間が全部埋まる
@@ -1061,7 +1061,7 @@ impl NormalKkt {
     }
 
     /// [`Self::new`] と同じ。ただし、パターンができたら並べ替えの前に、演算数の下限を `lost` に渡し、真なら `None` で返る
-    /// (試作 `ENOMOTO_IPM_NORMAL_LB2`、[`normal_lb2`])。下限: 因子の列ごとの非零の和はパターンの三角の非零の数 `z` 以上なので、2 乗の和は `z² / p` 以上
+    /// (`ENOMOTO_IPM_NORMAL_LB2`、[`normal_lb2`])。下限: 因子の列ごとの非零の和はパターンの三角の非零の数 `z` 以上なので、2 乗の和は `z² / p` 以上
     fn new_unless(a: &FaerCsr, lost: &mut dyn FnMut(f64) -> bool) -> Option<Self> {
         let p = a.nrows();
         let n = a.ncols();
@@ -2098,7 +2098,7 @@ impl IpmKkt {
                 }
                 aug = Some(ak);
             }
-            // 試作 `ENOMOTO_IPM_NORMAL_LB2`: パターンから出した演算数の下限だけで下の比べに負けると分かれば、並べ替えをしない (選ばれる系は同じ)
+            // `ENOMOTO_IPM_NORMAL_LB2`: パターンから出した演算数の下限だけで下の比べに負けると分かれば、並べ替えをしない (選ばれる系は同じ)
             let mut lost = false;
             let nk = NormalKkt::new_unless(a, &mut |lb| {
                 if r > 0.0 && lb >= 1e9 {
