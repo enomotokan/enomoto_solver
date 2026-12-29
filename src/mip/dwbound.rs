@@ -8,7 +8,7 @@
 //!   ブロックは 1 つの価格付けにまとめる (1 つずつ照合する)。価格付けはこのソルバーのサブ MIP。
 //! - 下界の作り方: 双対 π を 2 の冪の刻みに丸め、被約費用 c − Aᵀπ と右辺の和の丸めの誤差を数えて引き、ブロックごとに価格付けの MIP の
 //!   双対の下界 (途中の解の値は使わない) から許容誤差の分を引いて足す。π が何でも成り立つ式なので、列生成の途中でも正しい。
-//!   求解を閉じる結論 (打ち切り値に届いた・実行不能) に使う前には、同じ π で前処理なしで解き直し ([`Dw::verify`])、小さい方を使う。
+//!   木に渡す下界 (後から打ち切り値が下がっても求解を閉じうる) と実行不能の結論は、同じ π で前処理なしで解き直し ([`Dw::prove`])、小さい方を使う。
 //! - 実行不能: 暫定解がなければ、先に費用 0 で同じことをし、下界が正なら実行不能。
 //! - やめどき: 制限付き主問題の値は、この列生成で届く下界の上限。それが今の全体の下界以下になったらやめる (決め打ちの回数はない)。
 //! - 1 スレッド: 番の貯えは「木の手間 × w」。w は 1 から始め、番ごとに、手間あたりの下界の伸びが木より大きければ 2 倍、小さければ半分にする。
@@ -464,6 +464,12 @@ pub(super) struct Dw {
     cand_best: f64,
     /// [`rmp_on`]: 列だけの整数問題をもう解いたか
     rmp_done: bool,
+    /// 前処理なしの解き直し ([`Self::verify`]) を通った下界の最大。木に渡してよいのはこれだけ ([`Self::prove`])
+    proven: f64,
+    /// 手間の上限なしで解き直しを済ませた下界の値 (同じ値を解き直さない)
+    tried: f64,
+    /// 直前の解き直しの、終わった時の `work` と手間
+    prove_at: (f64, f64),
 }
 
 /// ブロックの正準の並び: 色 ([`colors`] の `full`) を細分化し、同じ色の列が残れば色の値が一番小さい組の 1 つに印を付けて細分化し直す、を全部の列の色が分かれるまで続ける。
@@ -643,6 +649,9 @@ impl Dw {
             out: Vec::new(),
             cand_best: INF,
             rmp_done: false,
+            proven: -INF,
+            tried: -INF,
+            prove_at: (0.0, 0.0),
         });
         d.reset(zero);
         d.work = crate::ticks::total() - tk0;
@@ -683,6 +692,7 @@ impl Dw {
         self.big = if zero { 1.0 } else { 10.0 * self.center.iter().fold(cm, |a, &v| a.max(v.abs())) };
         (self.best, self.z, self.gap, self.miss, self.started) = (-INF, INF, 5e-3, 0, 0);
         self.best_pi = self.center.clone();
+        (self.proven, self.tried) = (-INF, -INF);
         self.trend.clear();
         self.pass = None;
         let (nl, nb, nm) = (self.nl, self.blocks.len(), self.mcols.len());
@@ -857,7 +867,11 @@ impl Dw {
             eprintln!("DWPRICE\t{id}\t{k}\t{pre}\t{:?}\t{:?}\t{:?}\t{gap}", r.status, r.objective, r.best_bound);
         }
         self.stats[0] += 1;
-        self.max_price = self.max_price.max(crate::ticks::total() - tk);
+        if pre {
+            self.max_price = self.max_price.max(crate::ticks::total() - tk);
+        }
+        #[cfg(test)]
+        let r = tests::broken(pre, r);
         let lb = match r.status {
             MipStatus::Optimal | MipStatus::TimeLimit | MipStatus::NodeLimit => {
                 if r.status != MipStatus::Optimal {
@@ -936,6 +950,10 @@ impl Dw {
             }
             if self.pass.is_none() && self.bound() > self.told && self.bound() > glb().0 {
                 self.told = self.bound();
+                break Step::Bound;
+            }
+            // 打ち切り値が後から下がり、解き直していない下界に届いた: 呼び手が解き直す ([`Self::prove`])
+            if self.unproven_closes(glb().1) {
                 break Step::Bound;
             }
             if self.work - w0 >= budget {
@@ -1159,30 +1177,70 @@ impl Dw {
 
     /// 一番良い π で、前処理なしで解き直した下界 (小さい方)。外に出す値はこれを通す
     pub(super) fn verify(&mut self, deadline: Option<Instant>) -> f64 {
+        self.verify_within(INF, deadline).0
+    }
+
+    /// [`Self::verify`]。手間が `budget` を越えたらやめる。戻り値は、下界と、打ち切らずに終えたか (打ち切っても下界は正しいが弱い)
+    fn verify_within(&mut self, budget: f64, deadline: Option<Instant>) -> (f64, bool) {
         if self.best == -INF {
-            return -INF;
+            return (-INF, true);
         }
+        let tk = crate::ticks::total();
+        let mut full = true;
         let pi = self.best_pi.clone();
-        let Some(mut s) = self.pi_part(&pi) else { return -INF };
+        let Some(mut s) = self.pi_part(&pi) else { return (-INF, true) };
         for k in 0..self.blocks.len() {
+            let left = budget - (crate::ticks::total() - tk);
+            if left <= 0.0 {
+                return (-INF, false);
+            }
             let (o, slack) = self.red_cost(k, &pi);
-            let (st, lb, _) = self.mip(k, o.clone(), 1e-6, false, INF, deadline);
+            let (st, lb, _) = self.mip(k, o.clone(), 1e-6, false, left, deadline);
+            full &= st == MipStatus::Optimal;
             let ok = matches!(st, MipStatus::Optimal | MipStatus::TimeLimit | MipStatus::NodeLimit);
             let v = if ok { slack.map_or(-INF, |e| self.safe_lb(k, &o, lb) - e) } else { -INF };
             if !v.is_finite() {
-                return -INF;
+                return (-INF, full);
             }
             s.mul_add(self.blocks[k].members.len() as f64, v);
         }
-        s.below().min(self.best)
+        (s.below().min(self.best), full)
     }
 
-    /// [`Self::verify`] の手間を数えに入れる
-    fn verify_timed(&mut self, deadline: Option<Instant>) -> f64 {
+    /// 解き直していない下界が、打ち切り値 `lim` に届いているか
+    fn unproven_closes(&self, lim: f64) -> bool {
+        let b = self.bound();
+        lim.is_finite() && b >= lim && b > self.proven && b != self.tried
+    }
+
+    /// 木に渡す下界: 今の一番良い下界を解き直し ([`Self::verify`])、通った値の最大を返す。
+    /// 渡した下界は、後から打ち切り値が下がったときに求解を閉じるので、解き直していない値を渡してはいけない
+    /// (前は、渡した時に打ち切り値に届いていた下界だけを解き直していた。analysis/slowsolved_20261229/dwverify)。
+    /// - 打ち切り値 `lim` に届いていれば、手間の上限なしで解き直す (これで求解が閉じる)。
+    /// - 届いていなければ、手間は列生成と根の手間の大きい方まで。`now` でなければ、直前の解き直しと同じだけ列生成が進むまで待つ
+    ///   (解き直しの合計を列生成の手間と同じくらいに抑える)
+    fn prove(&mut self, lim: f64, now: bool, deadline: Option<Instant>) -> f64 {
+        let b = self.bound();
+        if b <= self.proven || b == self.tried {
+            return self.proven;
+        }
+        let closes = self.unproven_closes(lim);
+        if !closes && !now && self.work - self.prove_at.0 < self.prove_at.1 {
+            return self.proven;
+        }
         let tk = crate::ticks::total();
-        let v = self.verify(deadline);
-        self.work += crate::ticks::total() - tk;
-        v
+        let (v, full) = self.verify_within(if closes { INF } else { self.work.max(self.root) }, deadline);
+        let used = crate::ticks::total() - tk;
+        self.work += used;
+        self.prove_at = (self.work, used);
+        if closes || full {
+            self.tried = b;
+        }
+        if full && v < b - 1e-6 * b.abs().max(1.0) && solver::log_env() {
+            eprintln!("MIP: DWBOUND: the bound {b:.10e} was not confirmed by the solves without presolve: {v:.10e}");
+        }
+        self.proven = self.proven.max(v);
+        self.proven
     }
 
     /// ブロックごとの点の組から元の問題の解を作り、実行可能で前より良ければ候補に入れる
@@ -1622,45 +1680,54 @@ impl<L: MipLp> Solver<'_, L> {
         }
         let tk = crate::ticks::total();
         let mut slot = sh.dw.lock().unwrap();
-        let need = slot.as_ref()?.ask(self.global_lower_bound().max(self.bisect_lb), self.prune_limit());
+        let lim0 = self.prune_limit();
+        // 列生成の下界 (解き直していない値も) を、番の進め方を決めるのにだけ使う
+        let own = |d: &Dw, lim: f64| d.bound().min(lim);
+        if slot.as_ref()?.unproven_closes(lim0) {
+            // 番の外で打ち切り値が下がり、解き直していない下界に届いた
+            let sn = crate::ticks::snap();
+            let v = slot.as_mut()?.prove(lim0, true, self.deadline);
+            crate::ticks::restore(&sn);
+            if self.dw_take_bound(v, "verified") {
+                drop(slot);
+                return Some(self.finish_root_gap("column generation bound (DWBOUND)", self.bisect_lb));
+            }
+        }
+        let g0 = self.global_lower_bound().max(self.bisect_lb).max(own(slot.as_ref()?, lim0));
+        let need = slot.as_ref()?.ask(g0, lim0);
         let mut left = self.dw_turn.as_ref()?.due(tk, need)?;
         let mut d = slot.take()?;
         let sn = crate::ticks::snap();
-        let lb0 = self.global_lower_bound().max(self.bisect_lb);
+        let lb0 = g0;
         let ub0 = self.dw_ub();
         let (w0, t0) = (d.work, Instant::now());
         let deadline = self.deadline;
         let mut closed = false;
         let end = loop {
-            let (g, lim) = (self.global_lower_bound().max(self.bisect_lb), self.prune_limit());
+            let lim = self.prune_limit();
+            let g = self.global_lower_bound().max(self.bisect_lb).max(own(&d, lim));
             let w1 = d.work;
             d.want_below(self.incumbent.as_ref().map(|(z, _)| *z));
             let st = d.run(left, &|| (g, lim), deadline, &|| false);
             left -= d.work - w1;
             self.dw_take_points(std::mem::take(&mut d.out));
+            let w1 = d.work;
+            let v = d.prove(self.prune_limit(), matches!(st, Step::Done), deadline);
+            left -= d.work - w1;
+            if self.dw_take_bound(v, "found") {
+                closed = true;
+                break st;
+            }
             if matches!(st, Step::Bound) {
-                let mut v = d.bound();
-                if v >= self.prune_limit() {
-                    v = d.verify_timed(deadline);
-                }
-                if self.dw_take_bound(v, "found") {
-                    closed = true;
-                    break st;
-                }
                 continue;
             }
             break st;
         };
-        // 試作 `ENOMOTO_MIP_DWRMP`: 列だけの整数問題の解で、前に受け取った下界が打ち切り値に届いたか (届いたら確かめてから閉じる)
-        if rmp_on() && matches!(end, Step::Done) && d.rmp_done && self.prune_limit().is_finite() && d.bound() >= self.prune_limit() {
-            let v = d.verify_timed(deadline);
-            closed = self.dw_take_bound(v, "verified after DWRMP");
-        }
         let used = d.work - w0;
         let done = matches!(end, Step::Done);
         let wait = d.wait && matches!(end, Step::More);
         crate::ticks::restore(&sn);
-        let lb1 = self.global_lower_bound().max(self.bisect_lb);
+        let lb1 = self.global_lower_bound().max(self.bisect_lb).max(own(&d, self.prune_limit()));
         let ub1 = self.dw_ub();
         let (open, lim) = (self.queue.weight_exact([]), self.prune_limit());
         let turn = self.dw_turn.as_mut().unwrap();
@@ -1735,10 +1802,21 @@ impl<L: MipLp> Solver<'_, L> {
         // 木に戻っていた間は、この従も木の手間を使った
         let mut tw = if first { 0.0 } else { (crate::ticks::total() - f64::from_bits(sh.left_at.load(Relaxed))).max(0.0) * threads as f64 };
         let t0 = Instant::now();
-        let look = || (f64::from_bits(sh.tree_lb.load(Relaxed)).max(f64::from_bits(sh.lb.load(Relaxed))), f64::from_bits(sh.lim.load(Relaxed)).min(best()));
+        // 列生成の下界 (解き直していない値も)。番の進め方を決めるのにだけ使い、木には渡さない
+        let prov = std::cell::Cell::new(d.bound());
+        let look = || {
+            let lim = f64::from_bits(sh.lim.load(Relaxed)).min(best());
+            (f64::from_bits(sh.tree_lb.load(Relaxed)).max(f64::from_bits(sh.lb.load(Relaxed))).max(prov.get().min(lim)), lim)
+        };
+        let publish = |d: &mut Dw, now: bool| {
+            let v = d.prove(look().1, now, deadline);
+            if v > f64::from_bits(sh.lb.load(Relaxed)) {
+                sh.lb.store(v.to_bits(), Release);
+            }
+        };
         // 番の始めの全体の下界と列生成の手間、番の残り
         let glb = || look().0.max(sh.lb0);
-        let mut last = f64::from_bits(sh.lb.load(Relaxed)).max(sh.lb0);
+        let mut last = f64::from_bits(sh.lb.load(Relaxed)).max(prov.get()).max(sh.lb0);
         let (mut b0, mut u0) = (glb(), d.work);
         let mut left = if !ex { INF } else if first { d.root } else { d.ask(look().0, look().1).max(f64::MIN_POSITIVE) }; // 正の値なら 1 歩は進む
         let end = loop {
@@ -1747,25 +1825,25 @@ impl<L: MipLp> Solver<'_, L> {
             let st = d.run(left, &look, deadline, stop);
             left -= d.work - w1;
             sh.out.lock().unwrap().append(&mut d.out);
+            prov.set(d.bound());
             match st {
                 Step::Bound => {
-                    let mut v = d.bound();
-                    if v >= look().1 {
-                        v = d.verify_timed(deadline);
-                    }
-                    if v > f64::from_bits(sh.lb.load(Relaxed)) {
-                        sh.lb.store(v.to_bits(), Release);
-                    }
+                    let w1 = d.work;
+                    publish(&mut d, false);
+                    left -= d.work - w1;
                 }
                 Step::Infeasible => {
                     sh.infeasible.store(true, Release);
                     break "infeasible";
                 }
-                Step::Done => break "finished",
+                Step::Done => {
+                    publish(&mut d, true);
+                    break "finished";
+                }
                 Step::More if ex && !stop() && deadline.is_none_or(|t| Instant::now() < t) => {
                     let used = d.work - u0;
                     tw += used * threads.saturating_sub(1) as f64;
-                    let own = f64::from_bits(sh.lb.load(Relaxed));
+                    let own = f64::from_bits(sh.lb.load(Relaxed)).max(prov.get());
                     let gain = |a: f64, b: f64| if b > a && a.is_finite() { b - a } else { 0.0 };
                     let up = (gain(last, b0), gain(b0, own));
                     last = glb();
@@ -1783,6 +1861,8 @@ impl<L: MipLp> Solver<'_, L> {
                     rt.1 = w;
                     drop(rt);
                     if w < 1.0 || d.wait {
+                        // 木に戻っている間は打ち切り値が下がっても解き直せないので、先に済ませる
+                        publish(&mut d, true);
                         let tk = crate::ticks::total();
                         // この番に使った手間 (次の価格付けの見込みの方が大きければそれ) を、重みで割った分だけ木に回す
                         let rest = used.max(d.ask(look().0, look().1)) / w.max(f64::MIN_POSITIVE);
@@ -1815,6 +1895,76 @@ impl<L: MipLp> Solver<'_, L> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// 前処理つきの価格付けの下界に足す誤り (前処理の誤りの代わり)
+        static BROKEN: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+    }
+
+    pub(super) fn broken(pre: bool, mut r: MipResult) -> MipResult {
+        let e = BROKEN.with(|b| b.get());
+        if pre && e != 0.0 {
+            r.best_bound += e;
+            r.objective = r.objective.map(|z| z + e);
+        }
+        r
+    }
+
+    /// 2 台の同じ機械に 5 つの仕事を割り当てる問題と、総当たりの最適値
+    fn two_machines() -> (MipProblem, f64) {
+        let (w, c) = ([3.0, 4.0, 5.0, 2.0, 4.0], [7.0, 3.0, 5.0, 2.0, 6.0]);
+        let (n, cap) = (12, 10.0); // 機械ごとに仕事 5 つと、使ったかの列
+        let id = |m: usize, j: usize| 6 * m + j;
+        let mut rows: Vec<Vec<(usize, f64)>> = (0..5).map(|j| vec![(id(0, j), 1.0), (id(1, j), 1.0)]).collect();
+        let (mut lo, mut up) = (vec![1.0; 5], vec![1.0; 5]);
+        for m in 0..2 {
+            rows.push((0..5).map(|j| (id(m, j), w[j])).chain([(id(m, 5), -cap)]).collect());
+            // 2 つ目の資源 (容量 7)
+            rows.push((0..5).map(|j| (id(m, j), [2.0, 1.0, 3.0, 4.0, 2.0][j])).collect());
+            // 仕事 1 と 4 は同じ機械に置けない
+            rows.push(vec![(id(m, 1), 1.0), (id(m, 4), 1.0)]);
+            lo.extend([-INF; 3]);
+            up.extend([0.0, 7.0, 1.0]);
+        }
+        let cost: Vec<f64> = (0..n).map(|k| if k % 6 == 5 { 10.0 } else { c[k % 6] }).collect();
+        let best = (0u32..1 << n)
+            .filter(|b| rows.iter().zip(lo.iter().zip(&up)).all(|(r, (&l, &u))| {
+                let a: f64 = r.iter().filter(|e| b >> e.0 & 1 == 1).map(|e| e.1).sum();
+                l <= a && a <= u
+            }))
+            .map(|b| (0..n).filter(|k| b >> k & 1 == 1).map(|k| cost[k]).sum::<f64>())
+            .fold(INF, f64::min);
+        (MipProblem::from_rows(vec![0.0; n], vec![1.0; n], cost, 0.0, 1.0, vec![true; n], rows, lo, up), best)
+    }
+
+    /// 価格付けの下界が誤っていても、木に渡す下界は最適値を越えない。打ち切り値が途中で下がっても同じ
+    /// (前は、渡した時に打ち切り値に届いていない下界を解き直さずに渡し、後から下がった打ち切り値でそのまま閉じえた)
+    #[test]
+    fn bounds_given_to_the_tree_are_verified() {
+        let (p, opt) = two_machines();
+        for (e, drop_at) in [(0.0, 0), (0.0, 3), (4.0, 0), (4.0, 3), (4.0, 10), (4.0, usize::MAX)] {
+            BROKEN.with(|b| b.set(e));
+            let d = Dw::new(&p, 1e9, None, false, 0).unwrap();
+            let sh = DwShared::new(d, -INF);
+            let calls = std::cell::Cell::new(0usize);
+            let best = || {
+                calls.set(calls.get() + 1);
+                if calls.get() > drop_at { opt + 0.5 } else { opt + 1000.0 }
+            };
+            for _ in 0..50 {
+                if sh.done.load(Acquire) {
+                    break;
+                }
+                Solver::<TwoStageLp>::dw_role(&sh, 2, &best, None, &|| false);
+                let lb = f64::from_bits(sh.lb.load(Acquire));
+                assert!(lb <= opt + 1e-6, "誤り {e}, 下がる所 {drop_at}: 下界 {lb} が最適値 {opt} を越えた");
+            }
+            assert!(sh.done.load(Acquire) && !sh.infeasible.load(Acquire));
+            let lb = f64::from_bits(sh.lb.load(Acquire));
+            assert!(e != 0.0 || lb > -INF, "下がる所 {drop_at}: 下界が渡らない");
+        }
+        BROKEN.with(|b| b.set(0.0));
+    }
 
     #[test]
     fn acc_counts_rounding() {
