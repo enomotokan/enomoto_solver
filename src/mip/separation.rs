@@ -882,9 +882,11 @@ pub(super) mod sepprof {
     pub const SRC_MCF: u8 = 9;
     /// 試作 `ENOMOTO_MIP_MUSHAGG` の候補 (以前は `SRC_ROWS` に数えていた。`ENOMOTO_MIP_MODKVB` も使っていたが 2026-11-18 に削除)
     pub const SRC_MODK: u8 = 10;
-    pub const NSRC: usize = 11;
+    /// 試作 `ENOMOTO_MIP_RLT` ([`super::super::rlt`]): 行に隠れた積からの RLT カット
+    pub const SRC_RLT: u8 = 11;
+    pub const NSRC: usize = 12;
     pub const SRC_FACE: u8 = 16;
-    pub const SRC_NAMES: [&str; NSRC] = ["extra", "rows", "zerohalf", "clique", "implbd", "path_highs", "path", "tableau", "pool", "mcf", "modk"];
+    pub const SRC_NAMES: [&str; NSRC] = ["extra", "rows", "zerohalf", "clique", "implbd", "path_highs", "path", "tableau", "pool", "mcf", "modk", "rlt"];
     /// 段階 (時間)。separate() の中の段階は今の頂点 (0..) と面の頂点 (+ NSEP) を分ける
     pub const T_SETUP: usize = 0;
     pub const T_ROWS: usize = 1;
@@ -12227,6 +12229,32 @@ impl<'a, L: MipLp> Solver<'a, L> {
         tag(&mut cands[nsrc0..], sepprof::SRC_IMPLBD);
         nsrc0 = cands.len();
         sepprof::lap(sepprof::T_IMPLBD, &mut lap);
+        // 試作 `ENOMOTO_MIP_RLT` ([`super::rlt`]、既定は切): 行に隠れた積からの RLT カット。根の今の頂点だけ (面の頂点・サブ MIP・ノードでは使わない)
+        if !light && fidx == 0 && !self.params.submip && super::rlt::on() && self.sep_src_on(sepprof::SRC_RLT, light) {
+            let n0 = cands.len();
+            for r in self.rlt_cands(x, &sglo, &sgup) {
+                push(Some(r), &mut cands, self);
+            }
+            let raw = cands.len() - n0;
+            // `o`: 族の中だけで HiGHS 流に選び (IBYLD の `h` と同じ形)、残ったものは全体の選びを通さずに入れる
+            if super::rlt::opt('o') && raw > 0 {
+                let v = cands.split_off(n0);
+                let saved = (self.sep.cutsel_best, self.sep.cutsel_factor);
+                (self.sep.cutsel_best, self.sep.cutsel_factor) = self.rlt_sel.unwrap_or((0.0, 0.9));
+                let mut kept = self.select_cuts_highs(v, usize::MAX, x, tunable!("ENOMOTO_T_CUTSEL_HIGHS_MAXPAR", 0.5, f64));
+                self.rlt_sel = Some((self.sep.cutsel_best, self.sep.cutsel_factor));
+                (self.sep.cutsel_best, self.sep.cutsel_factor) = saved;
+                for c in &mut kept {
+                    c.forced = true;
+                }
+                cands.extend(kept);
+            }
+            if self.params.verbose {
+                eprintln!("MIP: RLT: {raw} candidates, {} after its own selection, nonzeros {}", cands.len() - n0, cands[n0..].iter().map(|c| c.coefs.len()).sum::<usize>());
+            }
+        }
+        tag(&mut cands[nsrc0..], sepprof::SRC_RLT);
+        nsrc0 = cands.len();
         // 試作 `ENOMOTO_MIP_MUSHAGG` (既定では使わない): 変数上下限を持たない一般整数列を消す 2 本の行の集約 ([`mush_agg_cuts`])。根だけ
         if let Some(mode) = mushagg_mode() {
             if !light && !self.params.submip {

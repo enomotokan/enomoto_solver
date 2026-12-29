@@ -2936,6 +2936,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     wclock0: f64,
     /// `ENOMOTO_MIP_IBAGG` ([`super::ibagg`]、既定で入る): 集約した結びつきの行を分けた組 (最初に使うときに作る)
     pub(super) ibagg_links: Option<std::rc::Rc<Vec<super::ibagg::Link>>>,
+    /// 試作 `ENOMOTO_MIP_RLT` ([`super::rlt`]): 見つけた積の関係 (最初の分離で 1 度だけ作る) と、族の中の選びの状態
+    pub(super) rlt_prods: Option<std::rc::Rc<super::rlt::Prods>>,
+    pub(super) rlt_sel: Option<(f64, f64)>,
     /// 目的関数の非零の係数 (目的関数の伝播用、最初に使うときに作る)
     obj_cols: Option<std::rc::Rc<Vec<(usize, f64)>>>,
     /// 試作 `ENOMOTO_MIP_OBJCLQ` の `g`・`n` ([`super::objclq::Part`]): 費用つきの 0-1 列の文字のクリークへの分け方 (求解ごとに 1 回作る)
@@ -11392,6 +11395,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         multi_ticks: 0.0,
         wclock0: crate::ticks::work_clock(),
         ibagg_links: None,
+        rlt_prods: None,
+        rlt_sel: None,
         obj_cols: None,
         objclq_part: None,
         objprop_umin: f64::INFINITY,
