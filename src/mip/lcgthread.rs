@@ -1056,7 +1056,7 @@ pub(crate) fn solve_leaf(lp_slot: &mut Option<crate::simplex::mip_lp::TwoStageLp
     // 連続列の値が葉の LP の最適か (LP が最適で終わらなかったときの `x` は始めの点のまま)
     let mut opt = true;
     if !p.is_int.iter().all(|&b| b) {
-        let lp = lp_slot.get_or_insert_with(|| crate::simplex::mip_lp::TwoStageLp::new(&p.col_lo, &p.col_up, &p.cost, &p.rows, &p.row_lo, &p.row_up));
+        let lp = lp_slot.get_or_insert_with(|| crate::simplex::mip_lp::TwoStageLp::new_arc(&p.col_lo, &p.col_up, &p.cost, p.rows.arc(), &p.row_lo, &p.row_up));
         // `f`: 連続列も葉の定義域の範囲にする (証明の行が葉の境界で破れるように。試作 `LCGF` と同じ)。`f` なしは元の境界
         // (今の既定の `resolve_continuous` と同じ)
         for j in 0..p.n {

@@ -28,7 +28,7 @@
 use crate::mip::lp::{LpStatus, SolveLimits};
 use crate::mip::lp_api::MipLp;
 use crate::mip::problem::MipProblem;
-use crate::simplex::mip_lp::{LpShare, TwoStageLp};
+use crate::simplex::mip_lp::{LpShare, RowsOf, TwoStageLp};
 use crate::interior_point::pdlp::{solve_pdlp_from, PdlpOptions};
 use std::time::Instant;
 
@@ -253,7 +253,7 @@ impl ContLp {
                     u[j] = x[j];
                 }
             }
-            TwoStageLp::new_shared(&l, &u, &p.cost, &p.rows, &p.row_lo, &p.row_up, share.clone())
+            TwoStageLp::new_shared(&l, &u, &p.cost, RowsOf::Arc(p.rows.arc()), &p.row_lo, &p.row_up, share.clone())
         });
         for j in 0..p.n {
             if p.is_int[j] {
