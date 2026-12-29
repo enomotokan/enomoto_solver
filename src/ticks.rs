@@ -92,6 +92,7 @@ pub fn refund(k: usize, n: u64) {
 #[inline]
 pub fn lp_touch(k: usize, n: usize) {
     let md = lp_touch_mode();
+    shadow(LP, n as f64);
     if md > 0 {
         LT.with(|x| x[k].set(x[k].get().wrapping_add(n as u64)));
         if md > 1 {
@@ -159,6 +160,23 @@ thread_local! {
     /// 試作 `ENOMOTO_LP_ALT1T` の交互の片側か ([`crate::cancel::with_alt`] の間だけ真)。真の間は、二段解法の手間を [`tickfill`] の `y`・`l` の形 (疎な道は実際に触った数、
     /// 比のテストなどの走査も) で数える。既定の数え方は行の多い LP で実際の 5 倍以上に数えることがあり、交代の時が外れる
     static ALT_TICKS: Cell<bool> = const { Cell::new(false) };
+    /// 試作 `ENOMOTO_MIP_G5SEQ_CONT` の `t`: 上の数え方との差 (重み付き) を、手間の合計 ([`total`]) には入れずに別に数えるか。整数の問題の根の LP では、
+    /// 合計の数え方を変えると後の予算まで変わるので、交互の時計 ([`alt_clock`]) だけに足す
+    static ALT_SHADOW: Cell<bool> = const { Cell::new(false) };
+    static SHADOW: Cell<f64> = const { Cell::new(0.0) };
+}
+
+/// [`ALT_SHADOW`] を置き、前の値を返す
+pub fn set_alt_shadow(on: bool) -> bool {
+    ALT_SHADOW.with(|v| v.replace(on))
+}
+
+/// [`ALT_SHADOW`] の間だけ、部分 `k` の手間の差 `n` を [`SHADOW`] に足す
+#[inline]
+pub fn shadow(k: usize, n: f64) {
+    if ALT_SHADOW.with(|v| v.get()) {
+        SHADOW.with(|s| s.set(s.get() + weights()[k] * n));
+    }
 }
 
 /// [`ALT_TICKS`] を置き、前の値を返す
@@ -169,7 +187,7 @@ pub fn set_alt_ticks(on: bool) -> bool {
 /// 1 スレッドの交互の時計 (1 ≒ 1 ns、決定的): このスレッドの手間の合計に、内点法の仕事の量 ([`ipmc`]) を [`ic_weights`] で足したもの
 pub fn alt_clock() -> f64 {
     let w = ic_weights();
-    total() + IC.with(|x| (0..IC_N).map(|k| w[k] * x[k].get()).sum::<f64>())
+    total() + SHADOW.with(|s| s.get()) + IC.with(|x| (0..IC_N).map(|k| w[k] * x[k].get()).sum::<f64>())
 }
 
 thread_local! {

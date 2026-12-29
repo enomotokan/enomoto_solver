@@ -48,10 +48,10 @@ pub(super) fn has(c: char) -> bool {
     letters().contains(c)
 }
 
-/// 試作 `ENOMOTO_MIP_DWRMP` (既定は切、analysis/slowsolved_20261229/dwrmp): 列生成が終わった時に打ち切り値との隙間が残っていれば、
+/// `ENOMOTO_MIP_DWRMP` (既定 `1`、`=0` で切。2026-12-29 に既定化、analysis/slowsolved_20261229/proto): 列生成が終わった時に打ち切り値との隙間が残っていれば、
 /// 集めた列だけの整数問題を 1 回解く ([`Dw::column_mip`])
 fn rmp_on() -> bool {
-    env_str!("ENOMOTO_MIP_DWRMP").is_some_and(|v| !matches!(v, "" | "0" | "off"))
+    env_def!("ENOMOTO_MIP_DWRMP", "1").is_some_and(|v| !v.is_empty())
 }
 
 // ---------------------------------------------------------------- 検出
