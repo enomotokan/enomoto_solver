@@ -15546,7 +15546,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let t0 = Instant::now();
         let since = t0.saturating_duration_since(self.start).as_secs_f64();
         // 前処理の秒は `self.start` に入らないので、残りの秒と上限の差から全体の経過を出す
-        let budget = (self.params.tl_base - self.secs_left()).max(since);
+        // `S` の予算 b のほうが大きければ b まで (段 S が切る式をなくして早く終わっても、b を倍にすれば LCG の秒も増えるように)
+        let budget = (self.params.tl_base - self.secs_left()).max(since).max(tunable!("ENOMOTO_T_MIP_BOUNDTRY_SECS", 0.0, f64));
         eprintln!("FORMSTAGE L: root loop end lb {lb:.10e} incumbent {:?} secs {budget:.3}", self.incumbent.as_ref().map(|i| i.0));
         // 打ち切り値より良い解が出たか (根のヒューリスティクスは打ち切り値以上の解も受け入れるので、値で見る)
         let good = |me: &Self| me.incumbent.as_ref().is_some_and(|(z, _)| *z < me.params.cutoff);
