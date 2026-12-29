@@ -10486,7 +10486,7 @@ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
             }
         }
         let all_int = (0..n).all(|k| c2[k] == 0.0 || is_int[k]);
-        let coefs: Vec<f64> = c2.iter().filter(|v| **v != 0.0).map(|v| v.abs()).collect();
+        let coefs: Vec<(f64, f64)> = (0..n).filter(|&k| c2[k] != 0.0).map(|k| (c2[k].abs(), col_lo[k].abs().max(col_up[k].abs()))).collect();
         if cs_rows.len() < costed_cont || !all_int || MipProblem::step_of(&coefs).is_none() {
             if cs != Some("n") {
                 for &(r, l, u, _, _) in &cs_rows {

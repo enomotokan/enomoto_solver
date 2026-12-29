@@ -551,11 +551,12 @@ mod tests {
     }
 
     /// 費用 -5e-10・幅 1e9 の整数列を、支配の固定が「費用は負でない」とみて 0 に固定し、-40 を最適と返していた (0.3.8 も同じ。
-    /// `mip::dominated_binary_fixings_b` の `cost_negative`、analysis/kumeu_cut_20261228)
+    /// `mip::dominated_binary_fixings_b` の `cost_negative`、analysis/kumeu_cut_20261228)。2409 は、同じような費用を目的の刻みが 0 とみなし、
+    /// -0.0305 を最適と返していた (`mip::problem` の `step_error_ok`)
     #[test]
     fn a_tiny_cost_on_a_wide_column_is_not_zero() {
         for threads in [1, 4] {
-            check_mips_t(&[("tinycost_mip_87", -40.1666666675)], threads);
+            check_mips_t(&[("tinycost_mip_87", -40.1666666675), ("tinycost_mip_2409", -0.2303000009)], threads);
         }
     }
 
