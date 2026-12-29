@@ -1,0 +1,73 @@
+diff --git a/src/presolve/propagate.rs b/src/presolve/propagate.rs
+index 5596453df9..d4599bebb5 100644
+--- a/src/presolve/propagate.rs
++++ b/src/presolve/propagate.rs
+@@ -311,6 +311,14 @@ fn int_inward(mask: Option<&Vec<bool>>, k: usize, c: f64, upper: bool, b: f64, a
+     }
+     let out = if upper { c.ceil() } else { c.floor() };
+     let d = (out - c).abs();
++    // 内側の整数がすぐ隣 (1e-6 以内) なら、整数列なのでその整数にする。端数のまま残すと、強制行がその端数 (-9e-10) に固定し、係数 1e5 の行を
++    // 9e-5 破って実行不能と結論していた (scripts/mip_fuzz_wideint.py の種 1542)。丸めほどの差 (相対 1e-12) は動かさない
++    // (`ENOMOTO_T_PRESOLVE_INT_SNAP=0` で従来)
++    let near = c.round();
++    let e = if upper { c - near } else { near - c };
++    if e > 1e-12 * (1.0 + c.abs()) && e <= 1e-6 && tunable!("ENOMOTO_T_PRESOLVE_INT_SNAP", 1usize, usize) != 0 {
++        return near;
++    }
+     // 外側の整数まで 1e-6 を越えるなら、後の丸めが内側にする
+     if d == 0.0 || d > 1e-6 || d * ak.abs() <= 1e-6 || tunable!("ENOMOTO_T_PRESOLVE_INT_INWARD", 1usize, usize) == 0 {
+         return c;
+@@ -809,6 +817,11 @@ mod tests {
+         // 連続列・ふつうの端数はそのまま
+         assert_eq!(f(1, 0.999999358, true, 9999993.58, 1e7), 0.999999358);
+         assert_eq!(f(0, 0.5, true, 5e6, 1e7), 0.5);
++        // 内側の整数のすぐ隣 (1e-6 以内) はその整数。丸めほどの差と、連続列は動かさない
++        assert_eq!(f(0, -9e-10, false, 0.0, -1.0), 0.0);
++        assert_eq!(f(0, 3.0 + 1.1e-7, true, 3.0, 1.0), 3.0);
++        assert_eq!(f(0, 3.0 + 4e-16, true, 3.0, 1.0), 3.0 + 4e-16);
++        assert_eq!(f(1, -9e-10, false, 0.0, -1.0), -9e-10);
+     }
+ 
+     /// 最小活動度が右辺に一致する強制行で、全変数が下限に固定され行が削除されることを確認。
+diff --git a/src/simplex/lpcheck.rs b/src/simplex/lpcheck.rs
+index 01de72163e..b1c398516c 100644
+--- a/src/simplex/lpcheck.rs
++++ b/src/simplex/lpcheck.rs
+@@ -537,6 +537,15 @@ mod tests {
+         }
+     }
+ 
++    /// 2 行 2 列、係数 3e5・5e4。伝播が整数列の境界を -9e-10 のような端数で残し、強制行がその端数に固定して、解のある問題を実行不能としていた
++    /// (1T・4T とも。`presolve::propagate::int_inward` の `ENOMOTO_T_PRESOLVE_INT_SNAP`)
++    #[test]
++    fn integer_bounds_next_to_an_integer_are_snapped() {
++        for threads in [1, 4] {
++            check_mips_t(&[("bigm_mip_snap299999", 0.0), ("bigm_mip_snap50000", 0.0)], threads);
++        }
++    }
++
+     /// 64476・85703 は、1e7 どうしを引いたカットの右辺の丸め (1.9e-9) を見込まず (`ENOMOTO_T_CUT_NOISE_FIN`)、92489 は、双対が 1e9 を越える LP の下界で
+     /// 本物の被約費用を 0 とみなし (`slope_intercept_dual::lb_tiny`)、最適解を失っていた (analysis/widecoef_20261224 の 74 節)
+     #[test]
+diff --git a/tests/data/lp_bugs/bigm_mip_snap299999.txt b/tests/data/lp_bugs/bigm_mip_snap299999.txt
+new file mode 100644
+index 0000000000..180e8c9096
+--- /dev/null
++++ b/tests/data/lp_bugs/bigm_mip_snap299999.txt
+@@ -0,0 +1,5 @@
++2 2
++2 3 0 i
++0 1 0 i
++900000 inf 2 0 300000 1 1
++-inf 3 2 0 1 1 299999
+diff --git a/tests/data/lp_bugs/bigm_mip_snap50000.txt b/tests/data/lp_bugs/bigm_mip_snap50000.txt
+new file mode 100644
+index 0000000000..f326e37548
+--- /dev/null
++++ b/tests/data/lp_bugs/bigm_mip_snap50000.txt
+@@ -0,0 +1,5 @@
++2 2
++2 3 0 i
++0 1 0 i
++150000 inf 2 0 50000 1 1
++-inf 3 2 0 1 1 50000
