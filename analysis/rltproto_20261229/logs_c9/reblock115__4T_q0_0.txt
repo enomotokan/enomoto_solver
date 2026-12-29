@@ -1,0 +1,72 @@
+MIP: PRECHAIN L: incumbent -3.5282003622e7 to the presolve LCG
+MIP: PRECHAIN L: incumbent -3.5282003622e7 to the presolve LCG
+MIP: new incumbent -3.5282003622e7 at node 0 (0.01s) [tree]
+MIP: root LP basis from the presolve LP probing: none
+MIP: SHRINK presolve end: restart 0, t 0.012s, incumbent -3.5282003622e7, fixed integer columns 0, free columns 1106 of 1106, root reduced-cost fixings 0
+MIP: root LP -3.8816392863e7 (3046 iters, 0.37s)
+MIP: root LP size: rows 4422, free columns 1106, nonzeros 12931
+MIP: root LP work: 0.258376 tick-s (3046 iters, 0.352s)
+MIP: SHRINK root LP end: restart 0, t 0.367s, incumbent -3.5282003622e7, fixed integer columns 0, free columns 1106 of 1106, root reduced-cost fixings 0
+MIP: new incumbent -3.5341720827e7 at node 0 (0.38s) [Local-MIP]
+CUTSTOP {"reason":"no_cands","restarts":0,"bg":false,"second":false,"rounds":1,"max_rounds":25,"phase2":false,"stall":0,"intobj_stall":0,"obj0":-3.8816392863e7,"obj1":-3.8816392863e7,"lp_ok":true,"inc":-3.5341720827e7,"nfrac":878,"fsum":258.8753,"nint":1106,"ncuts":0,"t_loop":0.062,"t":0.433,"sense":1,"tk_loop":65455768,"tk_lp":258375608}
+MIP: cut loop done: 0 cuts added, 0 in LP, pool 0 cuts (0 nonzeros), obj -3.8816392863e7 -> -3.8816392863e7
+MIP: LMBOOST: not used (Local-MIP improvements 1, last at 0.38s, incumbent only from the FJ thread true, gap 0.098, 0.43s)
+MIP: background cuts: determ BgDeterm { win: 5, eps: 0.0001, unit: 3046, work_iters: 60920, rate: 0.0, cont: true, gap_eps: 0.0 } (root LP 3046 iters)
+MIP: background cuts: basis with the column values not passed (root LP 0.35s)
+CUTSTOP {"reason":"no_cands","restarts":0,"bg":true,"second":false,"rounds":1,"max_rounds":1000,"phase2":false,"stall":0,"intobj_stall":0,"obj0":-3.8816392863e7,"obj1":-3.8816392863e7,"lp_ok":true,"inc":null,"nfrac":878,"fsum":258.8753,"nint":1106,"ncuts":0,"t_loop":0.046,"t":0.125,"sense":1,"tk_loop":13401153,"tk_lp":38470759}
+MIP:   interior rounding: ENOMOTO_MIP_HO4_ACFIX=d: LP bounds global true, dual true, -L 6.210e1; fixed 0 integer columns at the lower bound and 0 at the upper bound, tightened 0+0 (newly fixed 0, incumbent columns cut off Some(0), work 1.36, 0.36s)
+MIP: after root heuristics: incumbent Some(-35341720.826879315) (6.21s)
+MIP: background cuts: determ: waited 0.00s (safety cap 0.35s, done, background end own stall), 0 rounds, 0 LP iters (0.00 x 3046 of cap 60920), obj None (6.21s)
+MIP: background cuts: rounds so far []
+MIP: background cuts: root LP re-solved before replacing the cuts: Optimal, 1 iters (6.21s)
+MIP: background cuts: 1 rounds, obj -3.8816392863e7 not above -3.8816392863e7; not used (waited 0.00s)
+MIP: root objective probing: skipped (gap 8.952e-2 (LP -3.8816392863e7, incumbent -3.5341720827e7), 878 fractional binaries)
+MIP: restart check: newly fixed 0, integer columns 1106, free at the root 1106, threshold 11.5, root LP 0.35s
+MIP: new incumbent -3.5359896126e7 at node 1 (6.39s) [tree (LCG thread)]
+MIP: restart check: newly fixed 8, integer columns 1106, free at the root 1106, threshold 11.5, root LP 0.35s
+MIP: ROOTRESTART2 tree work: 9.45s (no root progress, elapsed; root LP -3.881639e7, root bound -3.881639e7, incumbent -3.535990e7, cut loop 0.06s, left 590.55s)
+MIP: SHRINK root end: restart 0, t 8.087s, incumbent -3.5359896126e7, fixed integer columns 8, free columns 1098 of 1106, root reduced-cost fixings 0
+MIP: new incumbent -3.5368529697e7 at node 12 (8.57s) [tree (LCG thread)]
+MIP: new incumbent -3.5384934780e7 at node 101 (9.53s) [tree ALNS-CP random]
+MIP: new incumbent -3.5834021321e7 at node 751 (11.55s) [tree rounding]
+MIP: new incumbent -3.5838694366e7 at node 758 (11.58s) [tree (LCG thread)]
+MIP: new incumbent -3.6018228398e7 at node 2671 (16.24s) [tree rounding]
+MIP: new incumbent -3.6037249915e7 at node 2688 (16.30s) [tree (LCG thread)]
+MIP: new incumbent -3.6228195523e7 at node 3125 (16.96s) [tree]
+MIP: new incumbent -3.6247084000e7 at node 3138 (16.99s) [tree]
+MIP: new incumbent -3.6266483849e7 at node 3172 (17.05s) [tree]
+MIP: new incumbent -3.6285372326e7 at node 3183 (17.08s) [tree]
+MIP: new incumbent -3.6290067587e7 at node 3202 (17.14s) [tree (LCG thread)]
+MIP: new incumbent -3.6344431666e7 at node 5051 (21.32s) [other thread: tree rounding]
+MIP: new incumbent -3.6356529324e7 at node 5062 (21.37s) [other thread (tree)]
+MIP: new incumbent -3.6517183777e7 at node 5104 (21.48s) [other thread: tree ALNS-CP rins]
+MIP: new incumbent -3.6579992359e7 at node 5123 (21.58s) [other thread: tree ALNS-CP graph]
+MIP: new incumbent -3.6586150966e7 at node 5171 (21.81s) [other thread: tree ALNS-CP rins]
+MIP: new incumbent -3.6614294222e7 at node 5356 (22.45s) [other thread: tree ALNS-CP rins]
+MIP: new incumbent -3.6628604874e7 at node 5520 (23.09s) [other thread: tree ALNS-CP graph]
+MIP: warning: a generated cut cuts off the incumbent (rejected)
+MIP: warning: a generated cut cuts off the incumbent (rejected)
+MIP: warning: a generated cut cuts off the incumbent (rejected)
+MIP: warning: a generated cut cuts off the incumbent (rejected)
+MIP: warning: a generated cut cuts off the incumbent (rejected)
+MIP: new incumbent -3.6656935461e7 at node 5982 (25.60s) [other thread: tree ALNS-CP random]
+MIP: new incumbent -3.6686074807e7 at node 6253 (26.86s) [other thread: tree ALNS-CP graph]
+MIP: new incumbent -3.6693122591e7 at node 6289 (27.12s) [other thread: tree ALNS-CP graph]
+MIP: new incumbent -3.6697773464e7 at node 6304 (27.20s) [other thread: tree ALNS-CP rins]
+MIP: new incumbent -3.6700405126e7 at node 6320 (27.35s) [other thread: tree ALNS-CP random]
+MIP: new incumbent -3.6761826296e7 at node 6489 (28.23s) [other thread: tree ALNS-CP graph]
+MIP: new incumbent -3.6766856948e7 at node 6510 (28.37s) [other thread: tree ALNS-CP graph]
+MIP: new incumbent -3.6775994028e7 at node 22659 (101.14s) [other thread: tree ALNS-CP rins]
+MIP: warning: a generated cut cuts off the incumbent (rejected)
+MIP: warning: a generated cut cuts off the incumbent (rejected)
+MIP: warning: a generated cut cuts off the incumbent (rejected)
+MIP: new incumbent -3.6795530771e7 at node 22847 (101.92s) [other thread: tree ALNS-CP random]
+MIP: new incumbent -3.6798093480e7 at node 56496 (236.77s) [tree ALNS-CP random]
+MIP: PLUNGEDEEP phi: skipped (no incumbent) 0, cutoff drops 27; sibling [n 69697 dPhi/ticks 5.427e-8 (closed 1.524e-10 rise 3.798e-11 udrop 5.408e-8) dPhi1/ticks 1.273e-3 udrop dives 16 udrop sum 3.024e4] queue [n 8065 dPhi/ticks 1.842e-7 (closed 7.712e-8 rise 9.919e-8 udrop 7.867e-9) dPhi1/ticks -4.909e-3 udrop dives 11 udrop sum 1.532e3]
+MIP: PAR4ROLE: helpers a 0 b 0, helper solutions 0, accepted as incumbent 0, s heuristics while waiting 0 found 0
+MIP: leaves with all integer columns fixed and no LP result (all threads, cumulative): 0; closed by a fresh LP: infeasible 0 at the prune limit 0 new incumbent 0; left unresolved 0
+MIP: cuts violated by the incumbent (all threads): incumbent inside the bounds 0, outside 8
+MIP: PRECHAIN L summary: incumbents to the LCG 2 (first at 0.91s), LCG under the cutoff: 0 conflicts, 0 learned (0 units), LCG solutions to Local-MIP 0, cutoff-based LCG bounds to FJ 0, LP probing with a cutoff 0 (children cut by the cutoff 0, reduced-cost fixings 0)
+MIP: POLISH_STRICT=2: incumbent polishes 0 (replaced 0), 0.000s; polished on acceptance (POLISH_NEED) 0
+MIP: ORIGCHK: checked 49 incumbents in the original problem, 0 violated it beyond rounding, 0 polished there (value replaced), 0 rejected, 0 not checked before the deadline, 0 not mappable, 0.005s; integral node LPs branched instead of closed 0
+{"status": "time_limit", "objective": -36798093.47953422, "bound": -36938203.05618685, "nodes": 670249, "time": 600.020154408001, "first": 0.089553935}
