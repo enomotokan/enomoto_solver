@@ -146,6 +146,8 @@ fn rewrite_row(accum: &mut SparseAccum, row: &[(usize, f64)], rhs: f64, le: bool
     // 一般経路: 共有の疎アキュムレータに合算し、列の昇順で取り出す。
     accum.reset();
     let mut new_rhs = rhs;
+    // 足した項の大きさの和 (残りの見分けの、手間のかからない足切り)
+    let mut total = 0.0f64;
     // 未処理の項 (代入で新たに生じた項もここに積む)
     let mut queue: Vec<(usize, f64)> = row.to_vec();
     // 代入で生じた項に続けて使った代入 (消した列, 掛けた係数)。行の誤差の表 ([`super::rowerr`]) を使うときだけ集める
@@ -163,6 +165,7 @@ fn rewrite_row(accum: &mut SparseAccum, row: &[(usize, f64)], rhs: f64, le: bool
                 queue.push((k, t));
             }
         } else {
+            total += v.abs();
             accum.add(j, v);
         }
     }
@@ -175,7 +178,18 @@ fn rewrite_row(accum: &mut SparseAccum, row: &[(usize, f64)], rhs: f64, le: bool
             && tunable!("ENOMOTO_T_DOUBLETON_RESIDUE", 1usize, usize) != 0
             && v.abs() <= 8.0 * f64::EPSILON * summed_magnitude(row, subs, by_var, j)
     };
-    let all = accum.take_sorted(0.0);
+    let mut all = accum.take_sorted(0.0);
+    // TOL を越える残り ([`crate::sparse::residue_top`]) も落とす。不等式の行では、列の範囲で項が取りうる最小の分だけ右辺を緩める
+    let top = crate::sparse::residue_top(total);
+    if top > TOL {
+        all.retain(|&(j, v)| {
+            let drop = v.abs() > TOL && v.abs() <= top && v.abs() <= crate::sparse::residue_top(summed_magnitude(row, subs, by_var, j));
+            if drop && le && lb[j].is_finite() && ub[j].is_finite() {
+                new_rhs -= (v * lb[j]).min(v * ub[j]);
+            }
+            !drop
+        });
+    }
     let fine = finest(&all);
     let out: Vec<(usize, f64)> = all.into_iter().filter(|&(j, v)| keep(j, v, fine) && !residue(j, v)).collect();
     if super::rowerr::on() {
