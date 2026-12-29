@@ -498,6 +498,12 @@ pub(crate) fn g5seq_cont_q() -> bool {
     env_str!("ENOMOTO_MIP_G5SEQ_CONT").is_some_and(|v| v.contains('q'))
 }
 
+/// 試作 `ENOMOTO_MIP_G5SEQ_CONT` の `t` (既定では使わない。analysis/rootheavy_20261228): 内点法 + クロスオーバーを始める時を、G5SEQ の反復の上限でなく
+/// 手間の見込みで決める ([`crate::cancel::WorkRace::new_alt`])
+fn g5seq_cont_t() -> bool {
+    env_str!("ENOMOTO_MIP_G5SEQ_CONT").is_some_and(|v| v.contains('t'))
+}
+
 thread_local! {
     /// [`g5seq_cont_q`] の端数の比べに使う (整数の列の印, 整数とみなす距離)
     static G5Q_INT: std::cell::RefCell<Option<(Vec<bool>, f64)>> = const { std::cell::RefCell::new(None) };
@@ -3323,6 +3329,10 @@ impl TwoStageLp {
         let nnz: usize = self.rows.iter().map(|r| r.len()).sum();
         // `q`: 尺度つきの写し (LP の写し 1 つ) を作る前にも実測の確かめをする
         let scale_room = !guarded || crate::memguard::factor_check_scope(|| crate::memguard::room_for("scaled copy", crate::memguard::est_lp(self.rows.len(), self.n, nnz)));
+        // `t`: 係数の幅が広く尺度の比べを使わない LP (`tw`) でも、二段解法 1 本と内点法を交互に進める
+        if g5seq_cont_t() && !guarded && self.tw.is_some() && cap.iteration_limit < lim.iteration_limit {
+            return self.seq_scale_cont(lim, l, debug, t0);
+        }
         let st = if g5seq_scale_on() && self.tw.is_none() && cap.iteration_limit < lim.iteration_limit && scale_room {
             if !guarded && (g5seq_cont_q() || (g5seq_cont_on() && env_str!("ENOMOTO_MIP_G5SEQ_SCALE_CAP").is_some_and(|v| v != "0" && v != "off"))) {
                 return self.seq_scale_cont(lim, l, debug, t0);
@@ -4407,7 +4417,13 @@ impl TwoStageLp {
     /// 内点法 + クロスオーバー (標準形の写し、別スレッド) と手間 ([`crate::cancel::WorkRace`]) で交互に進め、先に結論を出した方を採る。
     /// 上限の前に比べが結論を出せば内点法は始めない。どちらも結論を出せなければ二段解法を続ける (今の上限の後と同じ)
     fn seq_scale_cont(&mut self, lim: &SolveLimits, l: u64, debug: bool, t0: std::time::Instant) -> LpStatus {
-        let race = crate::cancel::WorkRace::new(1);
+        // `t`: 反復の上限でなく、内点法 1 回の手間の見込みで門を開ける (LP の交互 `ENOMOTO_LP_ALT1T` と同じ規則・時計)
+        let race = if g5seq_cont_t() {
+            let gate = crate::interior_point::boxed::alt_ipm_work(None, self.std.cols.nnz(), self.std.n_total, self.std.n_rows) as u64;
+            crate::cancel::WorkRace::new_alt(tunable!("ENOMOTO_T_LP_ALT_RATIO", crate::params::simplex::LP_ALT_RATIO, f64).max(1.0), gate)
+        } else {
+            crate::cancel::WorkRace::new(1)
+        };
         let q = g5seq_cont_q();
         if q && env_str!("ENOMOTO_MIP_G5SEQ_CONT").is_some_and(|v| v.contains('w')) {
             race.set_grace_self();
@@ -4452,7 +4468,13 @@ impl TwoStageLp {
                 };
                 (got, Some(tg))
             });
-            let res = self.seq_scale_race_cont(lim, l, debug, t0, Some(race.clone()));
+            let res = if self.tw.is_some() {
+                crate::cancel::join_work_race(&race, 1);
+                let st = self.solve_once(lim);
+                if st.concluded() || st == LpStatus::TimeLimit { Ok(st) } else { Err(st) }
+            } else {
+                self.seq_scale_race_cont(lim, l, debug, t0, Some(race.clone()))
+            };
             crate::cancel::leave_work_race();
             race.finish(1, res.is_ok());
             let (got, tg) = h.join().unwrap_or((None, None));
@@ -4461,11 +4483,12 @@ impl TwoStageLp {
         let ipm_won = race.won(0);
         if debug {
             eprintln!(
-                "MIP G5SEQ cont: {} ({:?}, ipm_crossover {}, gate {}) at {:.3}s",
+                "MIP G5SEQ cont: {} ({:?}, ipm_crossover {}, gate {}, work [ipm, two-phase] {:?}) at {:.3}s",
                 if ipm_won { "ipm_crossover won" } else if res.is_ok() { "the scale race concluded first" } else { "no side concluded" },
                 res,
                 if got.is_some() { "found a vertex" } else { "no vertex" },
                 t_gate.map_or("closed".to_string(), |t| format!("opened {:.3}s ago", t.elapsed().as_secs_f64())),
+                race.work(),
                 t0.elapsed().as_secs_f64()
             );
         }

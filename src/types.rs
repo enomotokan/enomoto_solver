@@ -349,3 +349,19 @@ pub struct MipSettings {
     /// LP (整数変数のないモデル) では使わない
     pub seed: Option<u64>,
 }
+
+/// 変数の境界・行の右辺・範囲で、絶対値がこれ以上の値は無限大とみなす (HiGHS の `infinite_bound` の既定と同じ)。
+/// 係数と目的の係数には使わない。
+pub const INFINITE_BOUND: f64 = 1e20;
+
+/// 下限・上限の組を、[`INFINITE_BOUND`] 以上を無限大とみなしてそろえる。下限が `+inf`・上限が `-inf` になる逆向きの値は、
+/// HiGHS (モデルを受け付けずにエラー) と同じく `Err` (理由)。NaN はそのまま返す。
+pub fn normalize_bounds(lo: f64, hi: f64) -> Result<(f64, f64), String> {
+    if lo >= INFINITE_BOUND {
+        return Err(format!("the lower bound {lo:e} is +infinity (values of 1e20 or more in absolute value are treated as infinite)"));
+    }
+    if hi <= -INFINITE_BOUND {
+        return Err(format!("the upper bound {hi:e} is -infinity (values of 1e20 or more in absolute value are treated as infinite)"));
+    }
+    Ok((if lo <= -INFINITE_BOUND { f64::NEG_INFINITY } else { lo }, if hi >= INFINITE_BOUND { f64::INFINITY } else { hi }))
+}

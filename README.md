@@ -295,6 +295,7 @@ The conventions follow HiGHS:
 - `RANGES` on an `E` row widens it upward or downward by the sign of the value; on `L`/`G` rows by its absolute value. A row with a range becomes two constraints, `<=` and `>=`.
 - Repeated entries of the same column and row in `COLUMNS` are added up. A second `RANGES` value for the same row, or a second bound on the same side of the same column, is ignored.
 - References to undefined rows or columns are skipped with a warning.
+- Variable bounds, right-hand sides and ranges of 1e20 or more in absolute value are treated as infinite (also in `add_variable` and `add_constraint`). A lower bound that becomes `+inf` or an upper bound that becomes `-inf` raises `ValueError`. Coefficients are read as written.
 
 Unlike HiGHS:
 
