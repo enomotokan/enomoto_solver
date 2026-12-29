@@ -1157,6 +1157,8 @@ pub(super) struct SepState {
     pub(super) sep_adapt: super::separation::SepAdapt,
     /// 分離器ごとの効き目の計測 (`ENOMOTO_MIP_SEPSTAT`、[`super::seplearn::SepLearn`])
     pub(super) sl: super::seplearn::SepLearn,
+    /// 試作 `ENOMOTO_MIP_MTZ` の数え: 木のノードで足して、まだ解き直していない行の番号
+    pub(super) mtz_pending: Vec<u64>,
     /// 試作 `ENOMOTO_MIP_TAB_HIGHS_SIG` (gate2、analysis/gate2_20261117/tab): 根の最初の tableau の分離で測った作業量から決めた
     /// 行の選び方。0 = まだ決めていない、1 = 既定、2 = HiGHS の選び方、3 = HiGHS の選び方で fill の予算なし (値 `n`)
     pub(super) tab_sig: u8,
@@ -3692,11 +3694,71 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 本体の間だけ、分解できた基底の控え ([`crate::simplex::mip_lp::back`]) を持つ
     fn root_cut_loop_back(&mut self, root_iters: u64) -> bool {
         self.lp.set_basis_back(true);
-        let ok = self.root_cut_loop_inner(root_iters);
+        let ok = self.mtz_front() && self.root_cut_loop_inner(root_iters);
         if let Some(m) = self.sep.tls.genmemo.as_ref().filter(|_| self.params.verbose && !self.params.submip) {
             eprintln!("MIP: GENMEMO: {} of {} single-row aggregations reused as empty, {} bytes", m.stat[1], m.stat[0], m.bytes());
         }
         self.lp.set_basis_back(false);
+        ok
+    }
+
+    /// 試作 `ENOMOTO_MIP_MTZ` の `f`・`F` ([`super::mtz::front`]、analysis/reform_20261229/4_mtz の 3.3): 外側の根で、普通のカットのループの前に
+    /// 順番の式からのカットだけを、破れがなくなる (新しいカットが出なくなる) まで回す。途中の行は外さず、終わりに効いていないものを外す。
+    /// LP が最適にならなければそのラウンドの行を外して前の状態に戻し、そこで終える。戻しても最適にならないときだけ偽を返す
+    fn mtz_front(&mut self) -> bool {
+        if !super::mtz::front() || self.params.submip || self.snap.is_some() || self.sep.cut_cont.is_some() {
+            return true;
+        }
+        let (t0, o0, it0) = (std::time::Instant::now(), self.lp.objective(), self.lp.total_iterations());
+        let mut seen: crate::fixhash::HashSet<u64> = Default::default();
+        let (mut rounds, mut ncut, mut sep, mut why) = (0usize, 0usize, 0.0f64, "no violated cut");
+        let mut ok = true;
+        while !self.time_up() {
+            let x = self.lp.col_values();
+            let t = std::time::Instant::now();
+            let cands: Vec<Candidate> = super::mtz::separate(self.p, &x, self.params.verbose)
+                .into_iter()
+                .filter_map(|(c, r)| conf_candidate(c, r, &x))
+                .filter(|c| !seen.contains(&c.coefs.fingerprint(c.rhs)))
+                .collect();
+            let chosen = select_cuts(cands, usize::MAX, self.p);
+            sep += t.elapsed().as_secs_f64();
+            if chosen.is_empty() {
+                break;
+            }
+            seen.extend(chosen.iter().map(|c| c.coefs.fingerprint(c.rhs)));
+            let (n0, saved) = (self.lp.num_rows(), self.lp.save_state());
+            let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = chosen.into_iter().map(|c| (c.coefs.to_vec(), f64::NEG_INFINITY, c.rhs)).collect();
+            self.add_cut_rows(&rows);
+            let st = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
+            if st != LpStatus::Optimal {
+                why = "LP not optimal";
+                let remove: Vec<bool> = (0..self.lp.num_rows()).map(|i| i >= n0).collect();
+                self.delete_lp_rows(&remove);
+                self.lp.restore_state(&saved);
+                ok = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() }) == LpStatus::Optimal;
+                break;
+            }
+            rounds += 1;
+            ncut += rows.len();
+        }
+        if ok {
+            let n = self.lp.num_rows();
+            self.remove_inactive_cuts();
+            if self.lp.num_rows() < n {
+                ok = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() }) == LpStatus::Optimal;
+            }
+        }
+        if self.params.verbose {
+            eprintln!(
+                "MIP: MTZ front: {rounds} rounds, {ncut} cuts, obj {:.10e} -> {:.10e}, {} iters, {:.3}s (separation {sep:.3}s), {} rows left; {why}",
+                o0 + self.p.offset,
+                self.lp.objective() + self.p.offset,
+                self.lp.total_iterations() - it0,
+                t0.elapsed().as_secs_f64(),
+                self.lp.num_rows() - self.p.m
+            );
+        }
         ok
     }
 
@@ -8790,6 +8852,21 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.p.m + (2 * self.p.m).max(tunable!("ENOMOTO_T_MIP_NODE_ROWS_MIN", 500usize, usize))
     }
 
+    /// 試作 `ENOMOTO_MIP_MTZ` の数え ([`super::mtz::TREE`]): 木で足した行が、解き直した後の LP で効いているか
+    pub(super) fn mtz_tree_note(&mut self) {
+        let ids = std::mem::take(&mut self.sep.mtz_pending);
+        if ids.is_empty() {
+            return;
+        }
+        self.sync_cut_age();
+        let b = self.lp.basis_ref();
+        for (k, id) in self.cut_ids.iter().enumerate().rev().take_while(|e| *e.1 >= ids[0]) {
+            if ids.contains(id) {
+                super::mtz::tree_add(if b.row[self.p.m + k] == VarStatus::Basic { 5 } else { 4 }, 1);
+            }
+        }
+    }
+
     fn node_cut_round_global(&mut self, x: &[f64]) -> bool {
         let p = self.p;
         let max_rows = self.node_max_rows();
@@ -8871,6 +8948,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.smat.tree_sep_fc = false;
             }
         }
+        let mtz_at: Vec<usize> = (0..chosen.len()).filter(|&k| chosen[k].src & 0xF == sepprof::SRC_EXTRA && chosen[k].sub == SUB_MTZ).collect();
         if chosen.is_empty() {
             self.sstat.nsep_stage[4] += 1;
             if sl_on {
@@ -8900,6 +8978,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.remove_aged_cuts();
         }
         self.tr_make_room(rows.len());
+        super::mtz::tree_add(3, mtz_at.len() as u64);
+        self.sep.mtz_pending = mtz_at.iter().map(|&k| self.next_cut_id + k as u64).collect();
         self.add_cut_rows(&rows);
         if sl_on {
             self.sep.sl.bind(self.next_cut_id);
@@ -12133,8 +12213,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 試作 `ENOMOTO_MIP_MTZ` ([`super::mtz`]、analysis/reform_20261229/4_mtz): 順番の式からのカット
         let nz0 = cands.len();
-        if super::mtz::on() && !self.params.submip {
+        if super::mtz::in_loop() && !self.params.submip && !(light && super::mtz::root_only()) {
+            let t = std::time::Instant::now();
             cands.extend(super::mtz::separate(p, x, self.params.verbose).into_iter().filter_map(|(c, r)| conf_candidate(c, r, x)));
+            if light {
+                let n = (cands.len() - nz0) as u64;
+                for (k, v) in [(0, 1), (1, (n > 0) as u64), (2, n), (6, t.elapsed().as_nanos() as u64)] {
+                    super::mtz::tree_add(k, v);
+                }
+            }
         }
         let nz1 = cands.len();
         tag(&mut cands, sepprof::SRC_EXTRA);
@@ -15100,6 +15187,7 @@ fn cutrow_kind(c: &Candidate) -> u8 {
         (sepprof::SRC_MCF, _) => k::MCF,
         (sepprof::SRC_TAB, _) => k::TABLEAU,
         (sepprof::SRC_EXTRA, SUB_MTZ) => k::MTZ,
+        (sepprof::SRC_EXTRA, SUB_BALCUT) => k::BALCUT,
         _ => k::OTHER,
     }
 }
