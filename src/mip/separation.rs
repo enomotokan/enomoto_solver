@@ -882,9 +882,11 @@ pub(super) mod sepprof {
     pub const SRC_MCF: u8 = 9;
     /// 試作 `ENOMOTO_MIP_MUSHAGG` の候補 (以前は `SRC_ROWS` に数えていた。`ENOMOTO_MIP_MODKVB` も使っていたが 2026-11-18 に削除)
     pub const SRC_MODK: u8 = 10;
-    pub const NSRC: usize = 11;
+    /// 試作 `ENOMOTO_MIP_RLT` ([`super::super::rlt`]): 行に隠れた積からの RLT カット
+    pub const SRC_RLT: u8 = 11;
+    pub const NSRC: usize = 12;
     pub const SRC_FACE: u8 = 16;
-    pub const SRC_NAMES: [&str; NSRC] = ["extra", "rows", "zerohalf", "clique", "implbd", "path_highs", "path", "tableau", "pool", "mcf", "modk"];
+    pub const SRC_NAMES: [&str; NSRC] = ["extra", "rows", "zerohalf", "clique", "implbd", "path_highs", "path", "tableau", "pool", "mcf", "modk", "rlt"];
     /// 段階 (時間)。separate() の中の段階は今の頂点 (0..) と面の頂点 (+ NSEP) を分ける
     pub const T_SETUP: usize = 0;
     pub const T_ROWS: usize = 1;
@@ -991,6 +993,14 @@ pub(super) mod sepprof {
             }
             *lap = now;
         }
+    }
+    /// [`lap`] の、段階を持たない分離器の形: 時間と手間を分離器 `src` に直接足す ([`super::super::seplearn`] だけ)
+    pub fn lap_src(src: u8, lap: &mut std::time::Instant) {
+        let now = std::time::Instant::now();
+        let t = crate::ticks::total_with_diag();
+        let d = LAST_TICKS.with(|c| t - c.replace(t));
+        super::super::seplearn::add_src(src, (now - *lap).as_secs_f64(), d);
+        *lap = now;
     }
     pub fn report(tag: &str) {
         if !on() {
@@ -1268,6 +1278,8 @@ pub(super) struct SepMats {
     pub(super) depdrop_aux: Option<std::sync::Arc<Vec<(Vec<(usize, f64)>, f64)>>>,
     /// 試作 `ENOMOTO_MIP_SMS` の `q` ([`super::sms`]): 見つけた単一機械 (最初の分離で作る)
     pub(super) sms_machines: Option<Vec<super::sms::Machine>>,
+    /// 試作 `ENOMOTO_MIP_PSPLIT` ([`super::psplit`]) の離接
+    pub(super) psplit: Option<super::psplit::State>,
     /// 試作 `ENOMOTO_MIP_LSCUT` ([`super::lscut`]): 見つけたロットサイズの鎖 (最初の分離で作る)
     pub(super) ls_chains: Option<Vec<super::lscut::Chain>>,
     /// カット生成で整数として扱う列 (整数列と暗黙の整数列、[`MipProblem::implied_integers`])。
@@ -5075,7 +5087,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.sep.sep_pass = round;
             self.sep.sep_adapt.ran = 0;
             // `ENOMOTO_MIP_SEPSTAT`: 分離器ごとの計測 ([`super::seplearn`])
-            let sl_on = self.sep.sl.stat && !self.params.submip && job.is_none();
+            let sl_on = self.sep.sl.stat && !self.params.submip && (job.is_none() || super::rlt::on());
             if sl_on {
                 self.sep.sl.begin_call(false);
             }
@@ -11856,6 +11868,26 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 push(Some(raw), &mut cands, self);
             }
         }
+        // 試作 `ENOMOTO_MIP_PSPLIT` ([`super::psplit`]、analysis/reform_20261229/3_psplit): 大 M の離接の凸包からのカット
+        if super::psplit::on() && (!light || super::psplit::has('t')) && !self.params.submip {
+            if self.smat.psplit.is_none() {
+                let t0 = std::time::Instant::now();
+                let st = super::psplit::detect(p);
+                if self.params.verbose {
+                    eprintln!("MIP: PSPLIT: {} disjunctions ({:.3}s)", st.ds.len(), t0.elapsed().as_secs_f64());
+                }
+                self.smat.psplit = Some(st);
+            }
+            let dl = sep_deadline(self.deadline);
+            let st = self.smat.psplit.as_mut().unwrap();
+            let cs = super::psplit::cuts(st, &sglo, &sgup, x, dl);
+            if self.params.verbose && !cs.is_empty() {
+                eprintln!("MIP: PSPLIT: {} cuts (calls {}, LPs {}, cuts {}, {:.3}s)", cs.len(), st.stat.0, st.stat.1, st.stat.2, st.stat.3);
+            }
+            for raw in cs {
+                push(Some(raw), &mut cands, self);
+            }
+        }
         // 試作 `ENOMOTO_MIP_LSCUT` ([`super::lscut`]、analysis/lscut_20261204): ロットサイズの鎖の (l,S) 不等式 (根・木とも)
         if super::lscut::lscut_on() && !self.params.submip {
             if self.smat.ls_chains.is_none() {
@@ -12205,6 +12237,35 @@ impl<'a, L: MipLp> Solver<'a, L> {
         tag(&mut cands[nsrc0..], sepprof::SRC_IMPLBD);
         nsrc0 = cands.len();
         sepprof::lap(sepprof::T_IMPLBD, &mut lap);
+        // 試作 `ENOMOTO_MIP_RLT` ([`super::rlt`]、既定は切): 行に隠れた積からの RLT カット。根の今の頂点だけ (面の頂点・サブ MIP・ノードでは使わない)
+        if !light && fidx == 0 && !self.params.submip && super::rlt::on() && self.sep_src_on(sepprof::SRC_RLT, light) {
+            let n0 = cands.len();
+            for r in self.rlt_cands(x, &sglo, &sgup) {
+                push(Some(r), &mut cands, self);
+            }
+            let raw = cands.len() - n0;
+            // `o`: 族の中だけで HiGHS 流に選び (IBYLD の `h` と同じ形)、残ったものは全体の選びを通さずに入れる
+            if super::rlt::opt('o') && raw > 0 {
+                let v = cands.split_off(n0);
+                let saved = (self.sep.cutsel_best, self.sep.cutsel_factor);
+                (self.sep.cutsel_best, self.sep.cutsel_factor) = self.rlt_sel.unwrap_or((0.0, 0.9));
+                let mut kept = self.select_cuts_highs(v, usize::MAX, x, tunable!("ENOMOTO_T_CUTSEL_HIGHS_MAXPAR", 0.5, f64));
+                self.rlt_sel = Some((self.sep.cutsel_best, self.sep.cutsel_factor));
+                (self.sep.cutsel_best, self.sep.cutsel_factor) = saved;
+                for c in &mut kept {
+                    c.forced = true;
+                }
+                cands.extend(kept);
+            }
+            if self.params.verbose {
+                eprintln!("MIP: RLT: {raw} candidates, {} after its own selection, nonzeros {}", cands.len() - n0, cands[n0..].iter().map(|c| c.coefs.len()).sum::<usize>());
+            }
+        }
+        tag(&mut cands[nsrc0..], sepprof::SRC_RLT);
+        nsrc0 = cands.len();
+        if super::rlt::on() {
+            sepprof::lap_src(sepprof::SRC_RLT, &mut lap);
+        }
         // 試作 `ENOMOTO_MIP_MUSHAGG` (既定では使わない): 変数上下限を持たない一般整数列を消す 2 本の行の集約 ([`mush_agg_cuts`])。根だけ
         if let Some(mode) = mushagg_mode() {
             if !light && !self.params.submip {
