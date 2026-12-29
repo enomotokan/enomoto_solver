@@ -17,7 +17,7 @@ use super::solver::Solver;
 use std::time::{Duration, Instant};
 
 impl<'a, L: MipLp> Solver<'a, L> {
-    /// 試作 `ENOMOTO_MIP_HO4_ACFIX=d` (analysis/highsonly_20261123、既定では使わない): 費用 0 の根の LP (カット込み) を内点法で解き
+    /// `ENOMOTO_MIP_HO4_ACFIX=d` (analysis/highsonly_20261123、2026-12-29 に `df` で既定に。analysis/acfix_20261226): 費用 0 の根の LP (カット込み) を内点法で解き
     /// (費用つきの内点法より先に、同じ予算で)、その双対 `y` で境界に張り付く整数列を固定する。どの `y` でも、LP の実行可能な点は
     /// `Σ_j d_j (x_j - 境界) = -L(y)` (`d = -A^T y`、各項は 0 以上) を満たすので、`d_j > 0` の整数列は `x_j - 下限 <= -L / d_j`
     /// (上限側も同じ) で、これが 1 未満なら固定してよい。費用 0・上界 0 の被約費用の固定で、LP を解かずに正しい
@@ -35,9 +35,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 固定 + 締めの本数 F を数える ([`crate::interior_point::boxed::with_iter_observer`]、どの反復の双対でも証明は正しい)。`k` は
         // 道筋を変えず F の推移を記録に出すだけ。`p` は、F の最大が `ENOMOTO_T_MIP_HO4_ACFIX_PLAT` (既定 5) 反復のあいだ増えなければ止め、
         // F の最大の反復の双対で固定する (止めた点は受け取りの許容に届かず `None` になりうるので、最大の双対を手元に持つ)
-        let acf = env_str!("ENOMOTO_MIP_HO4_ACFIX").unwrap_or_default();
+        let acf = acfix_val().unwrap_or_default();
         let (obs_k, obs_p) = (acf.contains('k'), acf.contains('p'));
-        // 試作 `ENOMOTO_MIP_HO4_ACFIX` の `f` (既定では使わない、analysis/acfix_20261226): 証明の下界 L(y) は、構造列の被約費用 d_j が
+        // `ENOMOTO_MIP_HO4_ACFIX` の `f` (`df` で既定、analysis/acfix_20261226): 証明の下界 L(y) は、構造列の被約費用 d_j が
         // 境界の無限の側を向くと (d_j > 0 で下限が無限、d_j < 0 で上限が無限) -∞ になる。片側だけ無限の列は d_j の符号が良ければ有限なので、
         // 無限の側に導いた有限の境界 ([`acfix_derived_bounds`]: 大域の境界と、行の活動度から 1 回で導く境界) を入れても両側とも無限のままの
         // 自由な構造列があるときだけ、内点法を回さない (その列は d_j がちょうど 0 でないと必ず -∞ で、内点法の双対ではまずちょうど 0 にならない)
@@ -173,10 +173,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (mut nlo, mut nup, mut nlt, mut nut) = (0usize, 0usize, 0usize, 0usize);
         // LP の境界が大域の境界を含むときだけ (LP の境界が狭い列があれば、示せるのは今の LP の領域の中での固定)。証明は LP の境界で
         // 書かれる (`x_j - LP の下限 <= -L / d_j`) ので、固定・締めも LP の境界から測る (大域の境界より広くても正しい)
-        let same = if super::dualstack::on('c') { self.lp_covers_dom() } else { (0..p.n).all(|j| {
+        let same = (0..p.n).all(|j| {
             let (l, u) = self.lp.col_bounds(j);
             l <= self.dom.global_lo[j] && u >= self.dom.global_up[j]
-        }) };
+        });
         let mut gap = f64::NAN;
         // 固定の前から範囲の外にある暫定解の列 (被約費用の固定は暫定解そのものを切ることがある)
         let inc_out0 = if self.params.verbose { self.incumbent.as_ref().map_or(0, |(_, x)| (0..p.n).filter(|&j| p.is_int[j] && (x[j] < self.dom.global_lo[j] - 1e-5 || x[j] > self.dom.global_up[j] + 1e-5)).count() as i64) } else { 0 };
@@ -208,7 +208,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         // `t` (確かめ用): 詳しいログなしでも 1 行出す (fuzz で働いた回数を数える)
-        if !self.params.verbose && env_str!("ENOMOTO_MIP_HO4_ACFIX").is_some_and(|v| v.contains('t')) {
+        if !self.params.verbose && acfix_val().is_some_and(|v| v.contains('t')) {
             let (dmax, dpos) = ip.acdual.as_ref().map_or((0.0, 0), |(_, d)| {
                 let ints = (0..p.n).filter(|&j| p.is_int[j]);
                 (ints.clone().map(|j| d[j].abs()).fold(0.0f64, f64::max), ints.filter(|&j| d[j].abs() > 1e-6).count())
@@ -328,12 +328,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
         }
-        // 試作 `ENOMOTO_MIP_HO4_ACFIX` (analysis/highs_only_20261105/G4.md、既定では使わない): HiGHS の
+        // 試作 `ENOMOTO_MIP_HO4_ACFIX` の `d` なしの形 (analysis/highs_only_20261105/G4.md、既定では使わない。既定の `df` では `d` の道を通る): HiGHS の
         // `finishAnalyticCenterComputation` と同じく、費用 0 の根の LP (カット込み) の解析的中心で境界から
         // `ENOMOTO_T_MIP_HO4_ACFIX_TOL` (既定 1e-6) 以内にある整数列を、その境界に大域的に固定する (解析的中心は実行可能領域の
         // 相対的な内部の点なので、そこで境界にある列は LP の実行可能領域全体でその値。カットは整数解を切らないので整数解でも同じ)。
         // satellites2-60-fs では HiGHS が根で 11955 列をこれで固定し (40.3%)、再スタートで 12852 x 31721 -> 6047 x 12408 になる
-        let acfix = !self.params.submip && self.snap.is_none() && env_str!("ENOMOTO_MIP_HO4_ACFIX").is_some();
+        let acfix = !self.params.submip && self.snap.is_none() && acfix_val().is_some();
         if (mode != 0 || (acfix && !acfix_d())) && !past() {
             if let Some(ip) = self.lp.interior_point(true, false, deadline) {
                 if acfix && acfix_d() {
@@ -563,10 +563,16 @@ fn acfix_count_q<L: MipLp>(p: &crate::mip::problem::MipProblem, dom: &super::dom
 
 /// 試作 `ENOMOTO_MIP_HO4_ACFIX` の `w` ([`Solver::acfix_dual`] の内点法を zrc × 根の LP の手間までにする)
 pub(super) fn acfix_w() -> bool {
-    env_str!("ENOMOTO_MIP_HO4_ACFIX").is_some_and(|v| v.contains('w'))
+    acfix_val().is_some_and(|v| v.contains('w'))
 }
 
-/// 試作 `ENOMOTO_MIP_HO4_ACFIX` の `d` ([`Solver::acfix_dual`])
+/// `ENOMOTO_MIP_HO4_ACFIX` の値。既定 `df` (費用 0 の内点法の証明で固定 `d` + 狭めた `f`。利用者の承認 2026-12-29、analysis/acfix_20261226 の 10 節)。
+/// `=0`・`off` で前の形 (切)。ほかの文字 (`k`・`p`・`w`・`t` など) は試作のまま、値を書けば既定の `df` は外れる (要るなら `df` も書く)
+pub(crate) fn acfix_val() -> Option<&'static str> {
+    env_def!("ENOMOTO_MIP_HO4_ACFIX", "df")
+}
+
+/// `ENOMOTO_MIP_HO4_ACFIX` の `d` ([`Solver::acfix_dual`]、既定で入)。`DUALSTACK` の `c` (同じ費用 0 の内点の双対) はこちらに一本化した
 pub(super) fn acfix_d() -> bool {
-    env_str!("ENOMOTO_MIP_HO4_ACFIX").is_some_and(|v| v.contains('d')) || super::solver::rootrestart2('a') || super::dualstack::on('c')
+    acfix_val().is_some_and(|v| v.contains('d')) || super::solver::rootrestart2('a')
 }
