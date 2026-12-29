@@ -6,7 +6,7 @@ from pathlib import Path
 D = Path(__file__).resolve().parent; WT = D.parents[1]
 out, tl, ths, perms, val, *names = sys.argv[1:]; O = D / out; LG = D / ("logs_" + O.stem); LG.mkdir(exist_ok=True)
 done = {(r["problem"], r["th"], r["perm"], r["arm"]) for r in map(json.loads, O.read_text().splitlines())} if O.exists() else set()
-KEEP = re.compile(r"^(MIP: RLT:|CUTSTOP|MIP: cut loop done|MIP: root LP |MIP: IBYLD (?!h|round)|\{|MIP: restart|MIP: background cuts)|panicked|incumbent")
+KEEP = re.compile(r"^(MIP: RLT:|SEPLEARN root .* root rlt|SEPLEARN root .* root: |CUTSTOP|MIP: cut loop done|MIP: root LP |MIP: IBYLD (?!h|round)|\{|MIP: restart|MIP: background cuts)|panicked|incumbent")
 def mps(n, q):
     src = WT / ".miplib_cache" / f"{n}.mps"
     if q == 0: return src
