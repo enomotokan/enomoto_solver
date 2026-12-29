@@ -10444,6 +10444,9 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         super::rootcpu::mark(&format!("pre restarts {}", params.restarts), super::outer_elapsed().unwrap_or(f64::NAN));
     }
     let mut dom = Domain::new(p);
+    if !params.submip {
+        super::cycrule::report_graph(p);
+    }
     // 試作 `ENOMOTO_MIP_LEARN2` の `p` ([`super::learn2`]): 問題の衝突の組を含意の表に入れ、木の伝播に使う (固定済みの 0-1 列も待ち行列に積む)
     if super::learn2('p') && !params.submip && !p.conflict_edges.is_empty() {
         // 固定の列 (前処理で代入して消した列の置き場を含む) に触れる組は入れない。`ENOMOTO_MIP_PREMARG` の `r` がプロービングを省くと、
