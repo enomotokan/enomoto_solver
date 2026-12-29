@@ -28,8 +28,9 @@ def go(j):
     p, seed, tl, tag, extra = j
     if (tag, p, seed) in done: return
     with LK: mps = rb.fetch(p, MAIN / ".miplib_cache")
-    extra = dict(extra); th = str(extra.pop("THREADS", 1))
+    extra = dict(extra); th = str(extra.pop("THREADS", 1)); nap = float(extra.pop("SLEEP", 0))  # SLEEP: 走る前に休む秒 (順番の偏りの A/A)
     env = dict(env0, ENOMOTO_T_MIP_SEED=str(seed), ENOMOTO_MIP_THREADS=th, **extra)
+    if nap: time.sleep(nap)
     t0 = time.time()
     try:
         r = subprocess.run([sys.executable, "-c", RSS, sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", str(tl), "--threads", th], env=env, cwd="/", capture_output=True, text=True, timeout=tl * 3 + 300)
