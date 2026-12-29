@@ -1,0 +1,21 @@
+MIP: root LP basis from the presolve LP probing: none
+MIP: root LP 1.2881021611e3 (209 iters, 0.04s)
+MIP: root LP size: rows 434, free columns 436, nonzeros 1264
+MIP: root LP work: 0.003196 tick-s (209 iters, 0.007s)
+MIP: cut loop done: 3096 cuts added, 236 in LP, pool 5301 cuts (35338 nonzeros), obj 1.2881021611e3 -> 1.3937999615e3
+RLT: root loop end obj 1.3937999615e3 ok true restarts 0 at 7.00
+RLT: detect n 436 m 434 nnz 1264 time 0.004 at 7.00 obj 1.3937999615e3 products 5205 (eq 0, both 0, under 3028, over 2177; int*int 0) relations 5632 [rel+rel 0, rel+ib 0, rel+clq 0, rel+row2 0, rel+bnd 792, ib+row2 4840] cand 5632 redundant 0 clique_exact 0 ib_row2_pairs 4840 rows3 396 rows2 38
+RLT: check 0 incumbent 2.201879e3 cut off by 0 of 158 (worst -2.35e-9)
+RLT: sep 0 time 0.007 viol_prod 951 mults 222 evals 42975 direct 18 full 1 mixtight 60 mix 79 clq_only 0 two 0/0/0/0 eff2 0.00e0 0.00e0 0.00e0 0.00e0 eff 1.56e-1 6.25e-5 3.99e-4 2.07e-1 cuts 158 eff>1e-3 38 selected 75 (10 0 32 33)
+RLT: round 0 Optimal obj 1.3938655800e3 gain 6.561851e-2 rows 75 lp 0.00 at 0.02
+RLT: check 1 incumbent 2.201879e3 cut off by 0 of 79 (worst -1.60e-9)
+RLT: sep 1 time 0.013 viol_prod 983 mults 243 evals 44102 direct 19 full 0 mixtight 11 mix 49 clq_only 0 two 0/0/0/0 eff2 0.00e0 0.00e0 0.00e0 0.00e0 eff 2.03e-1 0.00e0 2.81e-4 1.99e-1 cuts 79 eff>1e-3 40 selected 32 (11 0 7 14)
+RLT: round 1 Optimal obj 1.3938680444e3 gain 6.808295e-2 rows 75 lp 0.00 at 0.03
+RLT: check 2 incumbent 2.201879e3 cut off by 0 of 6 (worst -1.54e-10)
+RLT: sep 2 time 0.011 viol_prod 830 mults 246 evals 36806 direct 1 full 0 mixtight 1 mix 4 clq_only 0 two 0/0/0/0 eff2 0.00e0 0.00e0 0.00e0 0.00e0 eff 1.53e-5 0.00e0 1.04e-5 1.51e-5 cuts 6 eff>1e-3 0 selected 5 (1 0 1 3)
+RLT: round 2 Optimal obj 1.3938680444e3 gain 6.808295e-2 rows 61 lp 0.00 at 0.05
+RLT: check 3 incumbent 2.201879e3 cut off by 0 of 0 (worst -inf)
+RLT: sep 3 time 0.011 viol_prod 832 mults 246 evals 36887 direct 0 full 0 mixtight 0 mix 0 clq_only 0 two 0/0/0/0 eff2 0.00e0 0.00e0 0.00e0 0.00e0 eff 0.00e0 0.00e0 0.00e0 0.00e0 cuts 0 eff>1e-3 0 selected 0 (0 0 0 0)
+RLT: end obj 1.3937999615e3 -> 1.3938680444e3 rounds 3 sep 0.042 lp 0.008 total 0.057 ticks 4.283e6
+{"status": "node_limit", "objective": 2201.8793960230078, "bound": 1393.7999614801695, "nodes": 0, "time": 7.201599570000326, "first": 0.019582766}
+END rc 0 secs 7.4

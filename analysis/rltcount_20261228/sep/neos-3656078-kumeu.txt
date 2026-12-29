@@ -1,0 +1,19 @@
+MIP: root LP basis from the presolve LP probing: none
+MIP: root LP -1.6109075709e4 (32929 iters, 61.32s)
+MIP: root LP size: rows 13152, free columns 12017, nonzeros 46871
+MIP: root LP work: 14.576019 tick-s (32929 iters, 60.588s)
+MIP: cut loop done: 3646 cuts added, 829 in LP, pool 3765 cuts (13612 nonzeros), obj -1.6109075709e4 -> -1.3737004678e4
+RLT: root loop end obj -1.3737004678e4 ok true restarts 0 at 374.69
+RLT: detect n 12017 m 13152 nnz 46871 time 0.372 at 375.06 obj -1.3737004678e4 products 106928 (eq 0, both 637, under 88110, over 18181; int*int 106194) relations 117926 [rel+rel 0, rel+ib 66, rel+clq 67, rel+row2 32, rel+bnd 13933, ib+row2 103828] cand 264685 redundant 13892 clique_exact 132618 ib_row2_pairs 235173 rows3 4164 rows2 7471
+RLT: check 0 incumbent -9.474000e3 cut off by 0 of 841 (worst -1.31e-10)
+RLT: sep 0 time 0.044 viol_prod 1356 mults 1628 evals 13062 direct 129 full 168 mixtight 146 mix 398 clq_only 0 two 13/125/41/57 eff2 5.99e-1 4.46e-1 3.42e-1 3.81e-1 eff 5.99e-1 4.46e-1 4.15e-1 5.25e-1 cuts 841 eff>1e-3 687 selected 336 (20 43 111 162)
+RLT: round 0 Optimal obj -1.3729712264e4 gain 7.292414e0 rows 336 lp 4.09 at 4.52
+RLT: check 1 incumbent -9.474000e3 cut off by 0 of 636 (worst -1.41e-10)
+RLT: sep 1 time 0.061 viol_prod 1450 mults 1722 evals 13747 direct 116 full 40 mixtight 124 mix 356 clq_only 0 two 3/33/11/6 eff2 5.64e-2 2.15e-1 2.13e-2 2.15e-1 eff 4.03e-1 2.15e-1 1.60e-1 4.03e-1 cuts 636 eff>1e-3 515 selected 247 (78 7 75 87)
+RLT: round 1 Optimal obj -1.3728480542e4 gain 8.524136e0 rows 340 lp 48.61 at 53.21
+RLT: check 2 incumbent -9.474000e3 cut off by 0 of 471 (worst -1.50e-10)
+RLT: sep 2 time 0.067 viol_prod 1177 mults 1587 evals 11380 direct 73 full 21 mixtight 62 mix 315 clq_only 0 two 4/15/6/17 eff2 8.04e-2 2.23e-1 1.09e-2 2.23e-1 eff 5.54e-1 6.00e-1 4.75e-1 5.54e-1 cuts 471 eff>1e-3 427 selected 187 (48 6 37 96)
+RLT: round 2 TimeLimit obj -1.3728480542e4 gain 8.524136e0 rows 293 lp 6.72 at 60.01
+RLT: end obj -1.3737004678e4 -> -1.3728480542e4 rounds 2 sep 0.172 lp 59.422 total 60.006 ticks 2.355e10
+{"status": "node_limit", "objective": -9923.999999999996, "bound": -13736.999999999998, "nodes": 0, "time": 451.8900889590004, "first": 79.31087761}
+END rc 0 secs 452.2

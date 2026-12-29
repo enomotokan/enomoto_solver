@@ -917,6 +917,7 @@ impl Dw {
     /// 番を回す: 手間 `budget` に着くか、全体の下界を越えるか、終わるまで。`glb` は全体の下界、`lim` は打ち切り値 (どちらも定数項こみ)
     pub(super) fn run(&mut self, budget: f64, glb: &dyn Fn() -> (f64, f64), deadline: Option<Instant>, stop: &dyn Fn() -> bool) -> Step {
         let tk0 = crate::ticks::total();
+        let t0c = Instant::now();
         let w0 = self.work;
         self.wait = false;
         let r = loop {
@@ -970,6 +971,9 @@ impl Dw {
             }
         };
         self.work = w0 + crate::ticks::total() - tk0;
+        if crate::mip::carrydiag::on() {
+            crate::mip::carrydiag::dw_note(self.work, t0c.elapsed().as_secs_f64(), if self.zero { -INF } else { self.bound() }, self.limit_value(), self.stats[2], self.stats[0], glb().0);
+        }
         r
     }
 

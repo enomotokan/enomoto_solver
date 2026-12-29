@@ -15362,6 +15362,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eng.set_fj01(if super::hybrid::lcgfj('f') { 2 } else { 1 });
             }
         }
+        if !self.params.submip && self.pool_tid == 0 {
+            if let Some(e) = self.hy_lcg.as_mut() {
+                super::carrydiag::attach(e);
+            }
+        }
         self.hy_lcg.is_some()
     }
 
@@ -19898,6 +19903,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: LCG1 l: logic view: {}", v.summary());
             }
             self.logic = Some(v);
+        }
+        if !self.params.submip && self.snap.is_none() && super::carrydiag::pending() {
+            super::carrydiag::arrive(self.p.n);
         }
         // 試作 `ENOMOTO_MIP_LCG1` の `k`: 再スタート前のリテラルの衝突 (この問題の空間へ写したもの)
         if let Some(lits) = if self.params.submip { None } else { super::RESTART_LITS.with(|s| s.borrow_mut().take()) } {
@@ -26500,7 +26508,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // [`Self::fractional`] は固定済みとして見ないので整数解に見える。暫定解にならずにノードを閉じて最適解を失っていた
                     // (fuzz_symdyn の種 91、analysis/wrong_widden_20261117 の 13 節)。外れた列の LP の境界を定義域に合わせて解き直す
                     let stale: Vec<usize> = (0..self.p.n).filter(|&j| self.p.is_int[j] && (x[j] < self.dom.lo[j] - FEASTOL || x[j] > self.dom.up[j] + FEASTOL)).collect();
-                    if !stale.is_empty() && env_str!("ENOMOTO_MIP_NO_STALE_LP_CHECK").is_none() {
+                    // LP の境界が定義域ともう同じなら、外れは追いつき遅れでなく LP の数値の誤差 (係数 1e9 の行など)。解き直しても同じ解が出て
+                    // 終わらないので、下の整数解の扱い (受け取り・分枝・未解決) に進む (scripts/mip_fuzz_wideint.py の種 818)
+                    let behind = stale.iter().any(|&j| self.lp.col_bounds(j) != (self.dom.lo[j], self.dom.up[j]));
+                    if behind && env_str!("ENOMOTO_MIP_NO_STALE_LP_CHECK").is_none() {
                         STALE_LP_BOUNDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         for j in stale {
                             self.lp.set_col_bounds(j, self.dom.lo[j], self.dom.up[j]);
@@ -31295,13 +31306,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.lcgt.is_some() {
             return self.lcgt_drain();
         }
-        let eng = match self.hy_lcg.take() {
+        let mut eng = match self.hy_lcg.take() {
             Some(e) => e,
             None => match self.lcg_root_engine() {
                 Some(e) => e,
                 None => return false,
             },
         };
+        if !self.params.submip && self.pool_tid == 0 {
+            super::carrydiag::attach(&mut eng);
+        }
         let p = self.p;
         let logic = Some(super::logic::LogicView::build(p, &self.dom.global_lo, &self.dom.global_up));
         // 試作 `ENOMOTO_MIP_CUBE`: 依頼を試す探索役の始めの定義域 (根の定義域。伝播で矛盾すれば渡さない)
@@ -44969,6 +44983,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_LCGTHREAD`: この求解の LCG のスレッドを止める (再スタートの後の求解は自分のスレッドを起こす。止めないと
         // この `Solver` が戻るまで回り続け、再スタートのたびに 1 本ずつ増えた)
         self.lcgt_stop();
+        if super::carrydiag::on() && !self.params.submip && self.pool_tid == 0 {
+            let tree: Vec<Vec<super::conflict_pool::Lit>> = self.lit_conflicts.live().map(|c| c.to_vec()).collect();
+            let (mut eng, np, tr, k, nd) = (self.hy_lcg.take(), self.dual_proofs.len(), self.force_restart && self.nodes > 1, self.params.restarts + 1, self.nodes as u64);
+            self.tg_dom = None;
+            super::carrydiag::at_restart(eng.as_mut(), tree, np, tr, k, nd, |c| self.cl_global(c));
+            self.tg_dom = None;
+            super::carrydiag::map(&|j, u, v| {
+                if j >= newp.n {
+                    return Err(());
+                }
+                if super::lit_vs_bounds(newp.col_lo[j], newp.col_up[j], newp.is_int[j], u, v)? { Ok(None) } else { Ok(Some((j, u, v))) }
+            });
+        }
         let lp_iters_before = self.lp.total_iterations();
         if gap4('r') {
             self.lp = L::new(&[], &[], &[], &[], &[], &[]);
@@ -45042,6 +45069,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         let mut r = solve_child(&newp, params);
+        if !self.params.submip {
+            super::carrydiag::dw_end();
+        }
         // `ENOMOTO_MIP_RESTART_LPFAIL_NOCUTS` (既定): 再スタートの後の根の LP が解けずに諦めたら、持ち込んだカットの行を除いて解き直す
         if r.status == MipStatus::NotSolved && super::RESTART_ROOT_LP_FAILED.with(|f| f.replace(false)) {
             if let Some((q, sol)) = nocuts {

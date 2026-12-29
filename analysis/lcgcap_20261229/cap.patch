@@ -1,0 +1,55 @@
+diff --git a/src/mip/lcg.rs b/src/mip/lcg.rs
+index 7b29021730..fed235a9f5 100644
+--- a/src/mip/lcg.rs
++++ b/src/mip/lcg.rs
+@@ -740,7 +740,7 @@ pub trait Host {
+     fn on_learn(&mut self, _len: usize) {}
+     /// 連続列のある葉 (整数列が全部決まった定義域) の確かめ
+     fn leaf(&mut self, d: &Domain) -> Leaf;
+-    /// 直前の [`Self::leaf`] が、LP の手間の上限で止まって答えを出せなかったか (試作 `ENOMOTO_MIP_LCGLEAFCAP`)。真なら、探索役はその葉を確かめられない葉に
++    /// 直前の [`Self::leaf`] が、LP の手間の上限で止まって答えを出せなかったか (`ENOMOTO_MIP_LCGLEAFCAP`、既定)。真なら、探索役はその葉を確かめられない葉に
+     /// 数えず (数えると以後は閉じられない)、予算切れと同じにこの回を終える
+     fn leaf_cut(&mut self) -> bool {
+         false
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index 3f925196c8..a4b577570c 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -3358,13 +3358,20 @@ fn print_nodelp_stats(tid: usize, st: &[[u64; 22]; 5]) {
+     }
+ }
+ 
+-/// 試作 `ENOMOTO_MIP_LCGLEAFCAP=1` (既定は切、analysis/objub_20261226 の 12.28 節): 1 スレッドの LCG の葉の LP ([`Solver::lcg_leaf_lp`]) が、この回の枠の残り・根の LP の
+-/// 手間・これまでに解けた葉の LP の最大の手間のどれも超えたら、全スラック基底 (根の LP と同じ出発) から解き直す。それも、この葉に使った手間の 2 倍で終わらなければ、その回の LCG を予算切れとして終える
++/// `ENOMOTO_MIP_LCGLEAFCAP` (2026-12-29 から既定、`=0` で切。analysis/lcgcap_20261229、前の試作は analysis/objub_20261226 の 12.28 節): 1 スレッドの LCG の葉の LP ([`Solver::lcg_leaf_lp`]) が、この回の枠の残り・根の LP の
++/// 手間 (根の LP の前は、求解の始めからここまでの手間)・これまでに解けた葉の LP の最大の手間のどれも超えたら、全スラック基底 (根の LP と同じ出発) から解き直す。それも、この葉に使った手間の 2 倍で終わらなければ、その回の LCG を予算切れとして終える
+ /// (次に止まるまでの上限は倍々)。葉の LP は求解の期限しか見ないので、カットを積んだ基底からの LP が足踏みすると、15.8 秒の枠の LCG が
+-/// 期限までの 443 手間秒を使っていた (neos-3656078-kumeu 1T)
++/// 期限までの 443 手間秒を使っていた (neos-3656078-kumeu 1T)。既定の設定でも、momentum1 1T で 0.41 手間秒の枠の葉の LP 1 本が 278 秒回り、
++/// 同じ葉は全スラック基底から 188 反復・0.03 手間秒で実行不能と分かる
+ fn lcgleafcap() -> bool {
+     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGLEAFCAP").is_some_and(|v| v != "0" && v != "off"))
++    *V.get_or_init(|| env_def!("ENOMOTO_MIP_LCGLEAFCAP", "1").is_some_and(|v| v != "0" && v != "off"))
++}
++
++/// 試験用 `ENOMOTO_MIP_LCGLEAFCAP=f`: 葉の LP の上限を 0 から始め、止まった葉で回を終えてやり直す道をどの葉でも通す (fuzz 用)
++fn lcgleafcap_zero() -> bool {
++    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGLEAFCAP").is_some_and(|v| v == "f"))
+ }
+ 
+ /// `ENOMOTO_MIP_NODELP_BFRT_GROUP` (analysis/lpwarm_20261118・lpwarm_20261211): 木のノードの LP だけ `ENOMOTO_SIMPLEX_BFRT_GROUP=gz` で解く。
+@@ -16332,8 +16339,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         let lim = SolveLimits { deadline: self.deadline, ..Default::default() };
+         // 枠が手間で決まっていない回 (無限大) では上限を置かない
+         let (ot, otk) = (Instant::now(), crate::ticks::total());
+-        let cap = self.root_lp_ticks.max(self.lcg_leaf_lim.0 - crate::ticks::total()).max(self.lcg_leaf_lim.1);
+-        let st = if lcgleafcap() && self.root_lp_ticks > 0.0 && cap.is_finite() {
++        // 根の LP の前 (手間が未知) は、代わりに求解の始めからここまでの手間を使う (control30-5-10-4 1T: 根の LP の前の葉の LP が、0.04 手間秒の枠で 40 手間秒)
++        let base = if self.root_lp_ticks > 0.0 { self.root_lp_ticks } else { crate::ticks::total() - rr2_tk0() };
++        let cap = if lcgleafcap_zero() { 0.0 } else { base.max(self.lcg_leaf_lim.0 - crate::ticks::total()).max(self.lcg_leaf_lim.1) };
++        let st = if lcgleafcap() && cap.is_finite() {
+             let tk0 = crate::ticks::total();
+             // 診断 `ENOMOTO_MIP_DEBUG_DUMP_LEAF_LP=ディレクトリ`: 上限に当たった葉の LP を、出発の基底・重みと一緒に書き出す
+             let dump = env_str!("ENOMOTO_MIP_DEBUG_DUMP_LEAF_LP").map(|dir| (dir, self.lp.basis_cols(), self.lp.dse_weights()));
