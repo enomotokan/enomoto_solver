@@ -288,3 +288,73 @@ fn solve_race_small(std: Arc<StdForm>, opts: crate::types::LpOptions) -> Simplex
         _ => rs,
     }
 }
+
+/// 試作 `ENOMOTO_LP_ALT1T` (既定は切、`=1` で使う。analysis/rootheavy_20261228 の「1 スレッドの自動の交互」): `threads=1` の `auto` で
+/// [`solve_alternate`] を使うか
+pub(crate) fn alt1t_on() -> bool {
+    env_str!("ENOMOTO_LP_ALT1T").is_some_and(|v| v != "0" && v != "off")
+}
+
+/// 1 スレッドで、二段解法と内点法 + クロスオーバーを決定的な手間の時計で交互に進め、先に結論を出した側を採る ([`crate::cancel::AltRace`])。
+/// 二段解法はこのスレッドで始め、手間が内点法の手間の下限 (因子が埋まらないとき) に着いたら内点法のスレッドを作って KKT 系の記号分解まで
+/// 進め、そこで出た見込みに二段解法の手間が着いたら、倍々で番を交代する。内点法のスレッドは、返る前に必ず待つ (1 スレッドの約束を守る)。
+pub(super) fn solve_alternate(std: Arc<StdForm>, opts: crate::types::LpOptions) -> SimplexResult {
+    let debug = env_str!("ENOMOTO_DEBUG_RACE").is_some();
+    let t0 = std::time::Instant::now();
+    let r = crate::cancel::AltRace::new(tunable!("ENOMOTO_T_LP_ALT_RATIO", crate::params::simplex::LP_ALT_RATIO, f64).max(1.0));
+    let gate = crate::interior_point::boxed::alt_ipm_work(0.0, std.cols.nnz()) as u64;
+    let bound = crate::cancel::SharedBound::new(std.n_total, std.n_rows);
+    type Ipm = (std::thread::JoinHandle<Option<SimplexResult>>, f64);
+    let ipm: std::rc::Rc<std::cell::RefCell<Option<Ipm>>> = Default::default();
+    let start: Box<dyn FnOnce()> = {
+        let (std, r, bound, ipm) = (std.clone(), r.clone(), bound.clone(), ipm.clone());
+        let r1 = r.clone();
+        let (deadline, outer, id, tr) = (crate::cancel::deadline(), crate::cancel::current(), crate::solve_id::own(), super::lu::tiny_root());
+        Box::new(move || {
+            crate::phase_timing::mark("alt_ipm_start");
+            let h = std::thread::Builder::new().name("enomoto-alt-ipm".into()).spawn(move || {
+                let run = || {
+                    let _tr = super::lu::TinyRoot::put(tr);
+                    let _w = crate::ticks::ipm_work_guard();
+                    crate::solve_id::with(id, || {
+                        crate::cancel::with_deadline(deadline, || {
+                            crate::cancel::with_token(outer, || {
+                                crate::cancel::with_bound(Some(bound), || {
+                                    crate::cancel::with_alt(&r, 0, None, || crossover::solve_ipm_crossover(&std), |x| x.as_ref().is_some_and(|x| x.status != Status::NotSolved))
+                                })
+                            })
+                        })
+                    })
+                };
+                // プールを作れなくても、側 0 の終わりの印は `with_alt` が付ける
+                match rayon::ThreadPoolBuilder::new().num_threads(1).thread_name(|_| "enomoto-alt-ipm-pool".into()).build() {
+                    Ok(p) => p.install(run),
+                    Err(_) => run(),
+                }
+            });
+            if h.is_err() {
+                r1.finish(0, false);
+            }
+            *ipm.borrow_mut() = h.ok().map(|h| (h, t0.elapsed().as_secs_f64()));
+        })
+    };
+    let concluded = |x: &SimplexResult| x.status != Status::NotSolved;
+    let rs = crate::cancel::with_alt(&r, 1, Some((gate, start)), || crate::cancel::with_bound(Some(bound), || solve_simplex_block(&std, &opts)), concluded);
+    let Some((h, t_ipm)) = ipm.borrow_mut().take() else { return rs };
+    let ri = h.join().ok().flatten();
+    if debug {
+        let w = r.work();
+        eprintln!("ALT1T: ipm thread at {t_ipm:.3}s, two-phase {:?}, ipm {:?}, work ipm {:.3e} two-phase {:.3e}, {} switches, held ipm {:.3}s two-phase {:.3}s, {:.3}s", rs.status, ri.as_ref().map(|x| x.status.clone()), w[0] as f64, w[1] as f64, r.switches.load(Ordering::Relaxed), r.nanos[0].load(Ordering::Relaxed) as f64 * 1e-9, r.nanos[1].load(Ordering::Relaxed) as f64 * 1e-9, t0.elapsed().as_secs_f64());
+    }
+    let (engine, res) = match ri {
+        Some(x) if !concluded(&rs) && concluded(&x) => (Engine::IpmCrossover, x),
+        _ if concluded(&rs) => (Engine::Simplex, rs),
+        _ => return rs,
+    };
+    crate::phase_timing::mark(match engine {
+        Engine::Simplex => "race_simplex_won",
+        Engine::IpmCrossover => "race_ipm_crossover_won",
+    });
+    user_log!("{} finished first ({:.2}s)", engine.label(), t0.elapsed().as_secs_f64());
+    res
+}

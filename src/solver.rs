@@ -38,7 +38,7 @@ fn solve_lp_plain(
             (result.status, result.x)
         }
         RootSolver::Auto => {
-            let result = simplex::solve_lp_dual_with(variables, objective, constraints, LpOptions { auto_race: opts.threads >= 2, ..opts });
+            let result = simplex::solve_lp_dual_with(variables, objective, constraints, LpOptions { auto_race: opts.threads >= 2, auto_alt: opts.threads < 2 && simplex::race::alt1t_on(), ..opts });
             (result.status, result.x)
         }
         RootSolver::IpmCrossover => {
