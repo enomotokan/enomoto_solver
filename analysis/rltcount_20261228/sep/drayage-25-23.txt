@@ -1,0 +1,19 @@
+MIP: root LP basis from the presolve LP probing: none
+MIP: root LP 9.9718790531e4 (425 iters, 0.24s)
+MIP: root LP size: rows 623, free columns 1046, nonzeros 5324
+MIP: root LP work: 0.010106 tick-s (425 iters, 0.015s)
+MIP: cut loop: integral objective, LP bound unchanged for 5 rounds; stop
+MIP: cut loop done: 72 cuts added, 42 in LP, pool 887 cuts (8522 nonzeros), obj 9.9718790531e4 -> 1.0012199055e5
+RLT: root loop end obj 1.0012199055e5 ok true restarts 0 at 0.81
+RLT: detect n 1046 m 623 nnz 5324 time 0.001 at 0.81 obj 1.0012199055e5 products 162 (eq 0, both 0, under 35, over 127; int*int 0) relations 260 [rel+rel 0, rel+ib 0, rel+clq 117, rel+row2 0, rel+bnd 141, ib+row2 2] cand 1226 redundant 24 clique_exact 942 ib_row2_pairs 686 rows3 133 rows2 100
+RLT: check 0 incumbent 3.593589e5 cut off by 0 of 43 (worst -7.20e3)
+RLT: sep 0 time 0.000 viol_prod 8 mults 12 evals 197 direct 1 full 24 mixtight 3 mix 15 clq_only 0 two 0/0/0/0 eff2 0.00e0 0.00e0 0.00e0 0.00e0 eff 9.49e-2 9.49e-2 1.87e-1 1.74e-1 cuts 43 eff>1e-3 39 selected 19 (1 5 1 12)
+RLT: round 0 Optimal obj 1.0012199055e5 gain 0.000000e0 rows 19 lp 0.01 at 0.02
+RLT: check 1 incumbent 3.593589e5 cut off by 0 of 55 (worst -5.71e2)
+RLT: sep 1 time 0.000 viol_prod 10 mults 17 evals 253 direct 2 full 27 mixtight 7 mix 19 clq_only 0 two 0/0/0/0 eff2 0.00e0 0.00e0 0.00e0 0.00e0 eff 5.86e-1 5.86e-1 1.61e-1 1.46e-1 cuts 55 eff>1e-3 55 selected 28 (2 3 5 18)
+RLT: round 1 Optimal obj 1.0012199055e5 gain 0.000000e0 rows 33 lp 0.01 at 0.03
+RLT: check 2 incumbent 3.593589e5 cut off by 0 of 0 (worst -inf)
+RLT: sep 2 time 0.000 viol_prod 6 mults 11 evals 140 direct 0 full 0 mixtight 0 mix 0 clq_only 0 two 0/0/0/0 eff2 0.00e0 0.00e0 0.00e0 0.00e0 eff 0.00e0 0.00e0 0.00e0 0.00e0 cuts 0 eff>1e-3 0 selected 0 (0 0 0 0)
+RLT: end obj 1.0012199055e5 -> 1.0012199055e5 rounds 2 sep 0.001 lp 0.022 total 0.037 ticks 7.500e6
+{"status": "node_limit", "objective": 112593.33000183105, "bound": 100121.99054718026, "nodes": 0, "time": 1.3054485050006406, "first": 0.190558496}
+END rc 0 secs 1.6
