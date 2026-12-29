@@ -36,7 +36,9 @@ pub(crate) mod liftspp;
 pub(crate) mod scceq;
 // `ENOMOTO_MIP_PAIRROW` (連続列の部分が同じ行の引き算、analysis/pairrow_20261225)
 pub(crate) mod pairrow;
+pub(crate) mod mtz;
 pub(crate) mod vallink;
+pub(crate) mod psplit;
 pub(crate) mod eqlit;
 pub(crate) mod symbrk;
 pub(crate) mod symkeep;
@@ -4178,6 +4180,10 @@ thread_local! {
     /// 再スタートの後の求解 (サブ MIP でない) の根の LP が二段解法でも内点法でも解けずに諦めたか ([`solver::Solver`] が立て、再スタートした
     /// 側が [`restart_lpfail_nocuts`] の解き直しの判定に使う)
     pub(crate) static RESTART_ROOT_LP_FAILED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// 根のカットの後の LP が、カットを外しても解けずに諦めたか ([`solver::Solver`] が立てる)
+    pub(crate) static ROOT_CUTS_FAILED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// 立っている間、根のカットを回さない ([`ROOT_CUTS_FAILED`] の後の解き直し)
+    pub(crate) static ROOT_CUTS_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// 最後のプロービング ([`probe`]) が固定した列の数 ([`represolve_after_probe`] の条件に使う)
     pub(crate) static PROBE_FIXED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// 試作 `ENOMOTO_MIP_PRR_PRECHECK` ([`represolve_after_probe`]): かけ直しの前処理の深さ・入る前の行の数・捨てる割合。その深さの
@@ -4346,7 +4352,10 @@ fn best_guard(p: &MipProblem, mut r: solver::MipResult, params: &MipParams) -> s
     if params.verbose || env_str!("ENOMOTO_DEBUG_BESTGUARD").is_some() {
         eprintln!("MIP: BESTGUARD: returning {z:.10e} ({:?}), but {zb:.10e} was found and checked in the original problem", r.status);
     }
-    let gap = params.abs_gap.max(params.rel_gap * zb.abs().max(1.0));
+    // 控えた解は元の問題で確かめてある (整数・境界は厳密に、行の破れは丸めの幅の内。[`origchk::keep_best`]) ので、すぐ下の LP の裁定で返す場合を除き、そちらを返す。
+    // ここで決めるのは状態だけ。「最適」の証明は、返す値 `z` を分母にしたギャップで成り立っている。控えた解の値を分母にすると、相対ギャップの指定が大きいとき正しい証明を取り消す
+    // (mip_fuzz_rootbd の種 40193: 0.5 で値 18・下界 9 の証明を、控えた 11 との差 7 > 0.5 * 11 で取り消していた)
+    let gap = proof_tol((params.abs_gap, params.rel_gap), z);
     if mode >= 2 && r.status == MipStatus::Optimal && z - zb > gap {
         // 時間は `repair_postsolved` の下限 (2 秒) だけ
         let zn = repair_postsolved(p, &xb, MipParams { time_limit: 0.0, ..params.clone() }).map(|xn| p.objective(&xn));
@@ -4464,6 +4473,7 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
         PRR_APPLIED.with(|f| f.set(false));
         PRR_OFF.with(|f| f.set(false));
         ROOT_LP_FAILED.with(|f| f.set(false));
+        ROOT_CUTS_FAILED.with(|f| f.set(false));
         ROOTFAIL_RETRY.with(|f| f.set(if use_presolve && rootfail_nopre() { 1 } else { 0 }));
     }
     // `ENOMOTO_MIP_HNFPRE_LAT` の文字 `k` (既定で入る。`0`・`off` で切る): markshare 型を目的値の水準ごとの格子点の列挙で解く ([`latk`])。
@@ -4670,6 +4680,38 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
             PRR_OFF.with(|f| f.set(true));
             let r2 = solve_problem_inner(p, MipParams { time_limit: left, ..params }, use_presolve);
             PRR_OFF.with(|f| f.set(false));
+            // 解き直しが暫定解を失ったときは元の暫定解を残す
+            if r2.x.is_some() || r.x.is_none() {
+                r = solver::MipResult { nodes: r.nodes + r2.nodes, lp_iterations: r.lp_iterations + r2.lp_iterations, ..r2 };
+            }
+        }
+    }
+    // `ENOMOTO_T_MIP_ROOTCUT_RETRY` (既定 1、0 で前の形。analysis/kumeu_cut_20261228): 根のカットの後の LP が、カットを外しても最適にも確かな
+    // 実行不能にもならずに諦めた (`NotSolved`) なら、残りの時間で根のカットなしで解き直す。根のカットの間に「暫定解より良い解」だけを残すよう
+    // 狭めた境界のもとで LP が正しく実行不能になっても、係数 1e9 の行の 1 単位の食い違いは証明の隙間が信用の線を下回るので閉じられず、木にも
+    // 進まなかった (mip_fuzz_wideint の種 6044061)。葉まで分枝すれば、整数の値を決めた厳密な確かめで閉じられる
+    if prr && r.status == MipStatus::NotSolved && ROOT_CUTS_FAILED.with(|f| f.get()) && tunable!("ENOMOTO_T_MIP_ROOTCUT_RETRY", 1usize, usize) != 0 {
+        let left = params.time_limit - t0.elapsed().as_secs_f64();
+        if left > 0.0 && !crate::cancel::is_cancelled() {
+            if params.verbose {
+                eprintln!("MIP: ROOTCUT_RETRY: the LP after the root cuts failed; solving again without root cuts ({left:.2}s left)");
+            }
+            solver::ROOT_BASIS.with(|t| *t.borrow_mut() = None);
+            solver::ROOT_DSE.with(|t| *t.borrow_mut() = None);
+            solver::ROOT_BASIS_ROWS.with(|t| *t.borrow_mut() = None);
+            solver::ROOT_BASIS_SAVED.with(|t| *t.borrow_mut() = None);
+            ORBITOPES.with(|t| *t.borrow_mut() = None);
+            SYM_ORIG.with(|t| *t.borrow_mut() = None);
+            SYM_LEX_GENS.with(|t| *t.borrow_mut() = None);
+            SYM_SST_CHAIN.with(|t| *t.borrow_mut() = None);
+            SYM_OF_GENS.with(|t| *t.borrow_mut() = None);
+            SYM_ALL_GENS.with(|t| *t.borrow_mut() = None);
+            symdyn::reset();
+            SYM_CUT_GENS.with(|t| *t.borrow_mut() = None);
+            RESTART_SOL.with(|s| *s.borrow_mut() = r.x.clone().filter(|x| x.len() == p.n));
+            ROOT_CUTS_OFF.with(|f| f.set(true));
+            let r2 = solve_problem_inner(p, MipParams { time_limit: left, ..params }, use_presolve);
+            ROOT_CUTS_OFF.with(|f| f.set(false));
             // 解き直しが暫定解を失ったときは元の暫定解を残す
             if r2.x.is_some() || r.x.is_none() {
                 r = solver::MipResult { nodes: r.nodes + r2.nodes, lp_iterations: r.lp_iterations + r2.lp_iterations, ..r2 };
@@ -10487,7 +10529,7 @@ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
             }
         }
         let all_int = (0..n).all(|k| c2[k] == 0.0 || is_int[k]);
-        let coefs: Vec<f64> = c2.iter().filter(|v| **v != 0.0).map(|v| v.abs()).collect();
+        let coefs: Vec<(f64, f64)> = (0..n).filter(|&k| c2[k] != 0.0).map(|k| (c2[k].abs(), col_lo[k].abs().max(col_up[k].abs()))).collect();
         if cs_rows.len() < costed_cont || !all_int || MipProblem::step_of(&coefs).is_none() {
             if cs != Some("n") {
                 for &(r, l, u, _, _) in &cs_rows {
@@ -17569,6 +17611,22 @@ mod tests {
         let b = guard(u64::MAX - 2, 1.0, &[1.0, 1e8, 1e8, 1.0 - 2e-5]);
         assert_eq!((b.status, b.objective, b.best_bound), (MipStatus::Optimal, Some(1.0), 1.0));
         assert_eq!(b.x, Some(vec![0.0, 0.0, 0.0, 1.0]));
+    }
+
+    /// 相対ギャップを指定した「最適」は、返す値を分母にしたギャップの内で控えた解に負けていても取り消さず、控えた解を返す。越えて負けていれば取り消す
+    #[test]
+    fn best_guard_measures_the_gap_at_the_returned_value() {
+        let p = MipProblem::from_rows(vec![0.0], vec![30.0], vec![1.0], 0.0, 1.0, vec![true], vec![vec![(0, 1.0)]], vec![5.0], vec![f64::INFINITY]);
+        let guard = |id: u64, kept: f64| {
+            let params = MipParams { chain_id: id, rel_gap: 0.5, ..Default::default() };
+            origchk::keep_best(id, &p, &[kept], kept);
+            let r = solver::MipResult { status: MipStatus::Optimal, x: Some(vec![18.0]), objective: Some(18.0), best_bound: 9.0, nodes: 0, lp_iterations: 0 };
+            let r = best_guard(&p, r, &params);
+            (r.status, r.objective, r.best_bound)
+        };
+        assert_eq!(guard(u64::MAX - 3, 11.0), (MipStatus::Optimal, Some(11.0), 9.0));
+        assert_eq!(guard(u64::MAX - 4, 9.0), (MipStatus::Optimal, Some(9.0), 9.0));
+        assert_eq!(guard(u64::MAX - 5, 8.0), (MipStatus::NotSolved, Some(8.0), f64::NEG_INFINITY));
     }
 
     /// 利用者の打ち切り値より良くない解は返さない ([`patch_user_cutoff`]、analysis/ti6_20261124 の再現: misc07 に打ち切り値 1000 を与えると

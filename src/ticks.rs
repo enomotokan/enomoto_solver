@@ -1029,6 +1029,13 @@ pub fn snap() -> Snap {
     Snap(raw(), lcg_raw(), lcg_raw_all(), DIAG.with(|c| c.get()))
 }
 
+impl Snap {
+    /// LP の反復と LU の手間 (生の数)
+    pub fn lp_work(&self) -> u64 {
+        self.0[LP] + self.0[LU]
+    }
+}
+
 pub fn restore(s: &Snap) {
     RAW.with(|r| (0..NK).for_each(|k| r[k].set(s.0[k])));
     LX.with(|x| (0..LX_N).for_each(|k| x[k].set(s.1[k])));

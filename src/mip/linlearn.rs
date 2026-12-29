@@ -456,6 +456,8 @@ pub(crate) struct LinPool {
     rows: Vec<Row>,
     /// 列 → その列を含む行 (番号 × 2 + 係数が負なら 1)
     cols: super::listmap::ListMap,
+    /// `cols` の並びの番号ごとの、同じ順の係数 (行の活動量を差分で直すため。[`super::lcg`] の `RowSeen`)
+    cols_a: Vec<Vec<f64>>,
     cap: usize,
     keys: crate::fixhash::HashSet<u64>,
     clock: u64,
@@ -493,7 +495,7 @@ pub(crate) struct LinPool {
 
 impl Default for LinPool {
     fn default() -> Self {
-        LinPool { rows: Vec::new(), cols: Default::default(), cap: 0, keys: Default::default(), clock: 0, all: false, fresh: Vec::new(), st: [0; 13], s2: [0; s2::N], us: [0; 4], cs: [0; 3], ws: Work::default(), ext_st: [0; 6], has_ext: false, credit: 0.0, gate_n: 0, dep_mode: false, leaf_mode: false, leaf_st: [0; 3] }
+        LinPool { rows: Vec::new(), cols: Default::default(), cols_a: Vec::new(), cap: 0, keys: Default::default(), clock: 0, all: false, fresh: Vec::new(), st: [0; 13], s2: [0; s2::N], us: [0; 4], cs: [0; 3], ws: Work::default(), ext_st: [0; 6], has_ext: false, credit: 0.0, gate_n: 0, dep_mode: false, leaf_mode: false, leaf_st: [0; 3] }
     }
 }
 
@@ -569,6 +571,20 @@ impl LinPool {
     /// 列 `j` を含む行 (番号 × 2 + 係数が負なら 1)
     pub(crate) fn rows_of(&self, j: usize) -> &[u32] {
         self.cols.get(j)
+    }
+
+    /// [`Self::rows_of`] と、同じ順の係数
+    pub(crate) fn terms_of(&self, j: usize) -> (&[u32], &[f64]) {
+        self.cols.slot(j).map_or((&[], &[]), |s| (self.cols.list(s), &self.cols_a[s]))
+    }
+
+    fn push_col(&mut self, j: usize, e: u32, a: f64) {
+        self.cols.push(j, e);
+        let s = self.cols.slot(j).unwrap();
+        if s == self.cols_a.len() {
+            self.cols_a.push(Vec::new());
+        }
+        self.cols_a[s].push(a);
     }
 
     /// 行 `r` が締め (`tightened` 本) か矛盾に使われた
@@ -741,7 +757,7 @@ impl LinPool {
         let r = self.rows.len() as u32;
         crate::noconst::see_pool(1, self.rows.len() + 1);
         for &(j, a) in &coefs {
-            self.cols.push(j, r << 1 | u32::from(a < 0.0));
+            self.push_col(j, r << 1 | u32::from(a < 0.0), a);
         }
         let card = ext.is_none() && card_k(p, &coefs, rhs).is_some();
         let dep = self.dep_mode || ext.is_some();
@@ -784,9 +800,11 @@ impl LinPool {
             self.rows.push(w);
         }
         self.cols = super::listmap::ListMap::new(n);
-        for (r, w) in self.rows.iter().enumerate() {
-            for &(j, a) in w.coefs.iter() {
-                self.cols.push(j, (r as u32) << 1 | u32::from(a < 0.0));
+        self.cols_a.clear();
+        for r in 0..self.rows.len() {
+            let c = self.rows[r].coefs.clone();
+            for &(j, a) in c.iter() {
+                self.push_col(j, (r as u32) << 1 | u32::from(a < 0.0), a);
             }
         }
         self.all = true;
@@ -1150,9 +1168,12 @@ fn kept_key(j: usize, upper: bool) -> u64 {
 /// 段 2 の作業領域 (解析ごとに使い回す)
 #[derive(Default)]
 pub(crate) struct Work {
-    last_lo: Vec<usize>,
-    last_up: Vec<usize>,
-    prev: Vec<usize>,
+    /// 記録の変更を (列, 上限か) ごとに位置の順に並べたもの: 鍵 `2 * 列 + 上限か` の位置は `at[off[鍵]..off[鍵 + 1]]`。
+    /// 前は列ごとの鎖 (最新から前へたどる) で、`pos` の前の変更を引くたびに鎖を `pos` まで歩いていた。境界が 1 ずつ動く
+    /// 整数の輪で記録が 40 万件になると、解析の 1 歩ごとに鎖を長く歩き直し (歩数 × 非零 × 鎖の長さ)、前処理の LCG が
+    /// 時間の上限でも返らなかった (fuzz_enum の seed 10035、4T。analysis/hang10035)。二分探索なら 1 回 O(log)、引く位置は前と同じ
+    off: Vec<usize>,
+    at: Vec<usize>,
     glo: Vec<f64>,
     gup: Vec<f64>,
     v: Vec<f64>,
@@ -1166,11 +1187,10 @@ pub(crate) struct Work {
 
 impl Work {
     fn latest_before(&self, j: usize, upper: bool, before: usize) -> Option<usize> {
-        let mut k = if upper { self.last_up[j] } else { self.last_lo[j] };
-        while k != NONE && k >= before {
-            k = self.prev[k];
-        }
-        (k != NONE).then_some(k)
+        let key = 2 * j + upper as usize;
+        let s = &self.at[self.off[key]..self.off[key + 1]];
+        let i = s.partition_point(|&k| k < before);
+        (i > 0).then(|| s[i - 1])
     }
 
     fn change_at(&self, j: usize, upper: bool, pos: usize) -> Option<usize> {
@@ -1477,16 +1497,15 @@ fn analyze_in(
     let end = d.stack_len();
     // `ENOMOTO_MIP_DET1T` の `k` (既定) (LCGBANK の LCG の間だけ): 下の索引の確保と走査、後片付け (列 × 2 + 記録の長さ × 2)
     crate::ticks::lcg_count(12, (2 * n + 2 * end) as u64);
-    if ws.last_lo.len() < n {
-        ws.last_lo.resize(n, NONE);
-        ws.last_up.resize(n, NONE);
+    if ws.v.len() < n {
         ws.v.resize(n, 0.0);
         ws.on.resize(n, false);
     }
-    ws.prev.clear();
-    ws.prev.resize(end, NONE);
     ws.dec.clear();
     ws.kept.clear();
+    // 鍵ごとの数を数えて累積し (off)、位置の順に詰める (at)。詰める間は off[鍵] を次に書く所に使い、後で 1 つずらして戻す
+    ws.off.clear();
+    ws.off.resize(2 * n + 1, 0);
     for k in 0..end {
         let (j, upper, _, reason) = d.trail_entry(k);
         if j >= n {
@@ -1495,26 +1514,31 @@ fn analyze_in(
         if reason == -1 {
             ws.dec.push(k);
         }
-        let l = if upper { &mut ws.last_up[j] } else { &mut ws.last_lo[j] };
-        ws.prev[k] = *l;
-        *l = k;
+        ws.off[2 * j + upper as usize + 1] += 1;
     }
+    for key in 0..2 * n {
+        ws.off[key + 1] += ws.off[key];
+    }
+    ws.at.clear();
+    ws.at.resize(ws.off[2 * n], NONE);
+    for k in 0..end {
+        let (j, upper, _, _) = d.trail_entry(k);
+        if j < n {
+            let key = 2 * j + upper as usize;
+            ws.at[ws.off[key]] = k;
+            ws.off[key] += 1;
+        }
+    }
+    for key in (1..=2 * n).rev() {
+        ws.off[key] = ws.off[key - 1];
+    }
+    ws.off[0] = 0;
     d.root_bounds_into(&mut ws.glo, &mut ws.gup);
     for j in 0..n {
         ws.glo[j] = ws.glo[j].max(d.global_lo[j]);
         ws.gup[j] = ws.gup[j].min(d.global_up[j]);
     }
     let res = run2(ws, s2, p, d, start, look, max_len, end, obj);
-    for k in 0..end {
-        let (j, upper, _, _) = d.trail_entry(k);
-        if j < n {
-            if upper {
-                ws.last_up[j] = NONE;
-            } else {
-                ws.last_lo[j] = NONE;
-            }
-        }
-    }
     ws.clear_acc();
     res
 }
