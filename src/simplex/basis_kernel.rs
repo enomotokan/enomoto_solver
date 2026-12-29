@@ -739,23 +739,8 @@ pub(super) fn factorize_basis(
             eprintln!("FT_FILL m={m} updates={} lu_nnz_at_build={} u_nnz={u} r_nnz={r}", p.update_count(), p.lu_nnz_baseline());
         }
     }
-    // 行リストはスレッドローカルに再利用する(再確保せずクリアするので各行の容量が残る)。
-    // 中身と順序は新規作成と同一。
-    thread_local! {
-        static ROWS: std::cell::RefCell<Vec<Vec<(usize, f64)>>> = const { std::cell::RefCell::new(Vec::new()) };
-        /// 基底位置 → 変数番号の作業配列(同じくスレッドローカルに再利用)。
-        static BASIS_OF: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
-    }
-    let mut rows = ROWS.with(|r| std::mem::take(&mut *r.borrow_mut()));
-    rows.truncate(m);
-    for row in rows.iter_mut() {
-        row.clear();
-    }
-    rows.resize_with(m, Vec::new);
     // 基底位置 → 変数番号の逆引き(基底位置を持つ変数はちょうど `m` 個)。
-    let mut basis_of = BASIS_OF.with(|b| std::mem::take(&mut *b.borrow_mut()));
-    basis_of.clear();
-    basis_of.resize(m, usize::MAX);
+    let mut basis_of = vec![usize::MAX; m];
     for j in 0..std.n_total {
         if let Some(col) = basis_pos[j] {
             basis_of[col] = j;
@@ -764,19 +749,36 @@ pub(super) fn factorize_basis(
     // `std.cols` による列駆動の構築(`nnz(A_B)` の手間)。基底位置 `col` の昇順に訪れるので
     // 各行の要素は列番号順に並び、`KernelMatrix::new` の安定ソートが並べ替えなしで済む
     // (整列済み入力なので分解結果は変数番号順に積んだ場合と同一)。
+    // 行ごとの `Vec` をスレッドに残すと、行の多い LP で (1 行の入れ物 24 バイト + 最小の確保 64 バイト) × 行数 × スレッド数の
+    // メモリが分解の後も残るので、1 本の配列に詰めて行のスライスを渡し、分解が終わったら捨てる。
+    let mut start = vec![0usize; m + 2];
+    for &j in basis_of.iter().filter(|&&j| j != usize::MAX) {
+        for &(i, _) in std.cols.col(j) {
+            start[i + 2] += 1;
+        }
+    }
+    for i in 2..m + 2 {
+        start[i] += start[i - 1];
+    }
+    // `start[i + 1]` を行 `i` の次に書く位置として使う (詰め終わると `start[i]..start[i + 1]` が行 `i`)
+    let mut flat = vec![(0usize, 0.0f64); start[m + 1]];
     for (col, &j) in basis_of.iter().enumerate() {
         if j == usize::MAX {
             continue;
         }
         for &(i, v) in std.cols.col(j) {
-            rows[i].push((col, v));
+            flat[start[i + 1]] = (col, v);
+            start[i + 1] += 1;
         }
     }
-    BASIS_OF.with(|b| *b.borrow_mut() = basis_of);
+    drop(basis_of);
+    let rows: Vec<&[(usize, f64)]> = (0..m).map(|i| &flat[start[i]..start[i + 1]]).collect();
+    drop(start);
     let r = sparse_lu::factorize_diagonal(m, &rows)
         .map(sparse_lu::FtLu::new)
         .or_else(|| sparse_lu::factorize_reusing(m, &rows, prev));
-    ROWS.with(|r| *r.borrow_mut() = rows);
+    drop(rows);
+    drop(flat);
     r.map(|lu| {
         if let Some(t0) = t_build {
             let secs = t0.elapsed().as_secs_f64();
