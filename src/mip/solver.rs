@@ -6789,7 +6789,7 @@ fn farkas_ratio<L: MipLp>(lp: &L, n: usize, fixed_exact: bool) -> f64 {
         rlo += a;
         rhi += b;
     }
-    let tiny = 1e-9 * (1.0 + ymax);
+    let tiny = crate::simplex::slope_intercept_dual::lb_tiny(ymax);
     let (mut zlo, mut zhi, mut zsum) = (0.0f64, 0.0f64, 0.0f64);
     for (j, &zj) in z.iter().enumerate() {
         if zj.abs() <= tiny {
