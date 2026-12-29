@@ -898,7 +898,7 @@ impl Dw {
         let lo: Vec<f64> = q.col_lo.iter().map(|&v| z(v)).collect();
         let up: Vec<f64> = q.col_up.iter().map(|&v| z(v)).collect();
         let f = |v: f64| if v.is_finite() { 0.0 } else { v };
-        let mut lp = TwoStageLp::new(&lo, &up, o, &q.rows, &q.row_lo.iter().map(|&v| f(v)).collect::<Vec<_>>(), &q.row_up.iter().map(|&v| f(v)).collect::<Vec<_>>());
+        let mut lp = TwoStageLp::new_arc(&lo, &up, o, q.rows.arc(), &q.row_lo.iter().map(|&v| f(v)).collect::<Vec<_>>(), &q.row_up.iter().map(|&v| f(v)).collect::<Vec<_>>());
         self.stats[3] += 1;
         (lp.solve(&SolveLimits { deadline, ..Default::default() }) == LpStatus::Optimal && lp.objective() < -1e-9).then(|| lp.col_values())
     }
