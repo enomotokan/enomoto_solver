@@ -649,6 +649,15 @@ mod tests {
         }
     }
 
+    /// 37083 は、flow cover の右辺に残った丸め (1.9e-9) を表の行が 1.1e8 倍で使い、0-1 列の下限を 1 に上げて最適解を切っていた (開発の枝の 1T)。
+    /// `ENOMOTO_T_CUT_NOISE_FIN` と `ENOMOTO_T_MIP_TAB_CUT_AMP` のどちらかがあれば正しい (analysis/prunechk_20261228 の 7 節)
+    #[test]
+    fn rounded_cut_rhs_is_not_amplified_by_the_tableau() {
+        for threads in [1, 4] {
+            check_mips_t(&[("bigm_mip_37083", -8.439515980741822)], threads);
+        }
+    }
+
     /// 相対ギャップを指定すると、成分ごとの差の合計が許容に収まるまで解き直す。LP の許容の差 (7e-7) は許容を狭めても縮まず、終わらなかった
     /// (`mip::compsplit`。直す前は時間の上限がなければ永久に回る)
     #[test]
