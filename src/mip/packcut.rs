@@ -878,7 +878,7 @@ fn agg_cuts(pk: &Pack, z: &[f64], end: Instant) -> (Vec<Cut>, u64, bool) {
         }
         q
     });
-    let mut seen: std::collections::HashSet<Vec<u32>> = Default::default();
+    let mut seen: crate::fixhash::HashSet<Vec<u32>> = Default::default();
     for s0 in 0..nb {
         let mut inj = vec![false; nb];
         let mut colin: HashMap<u32, ()> = HashMap::default();
