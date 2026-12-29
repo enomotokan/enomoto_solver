@@ -351,6 +351,13 @@ pub fn prebuild_kkt_flops(a: &FaerCsr) -> Option<f64> {
     Some(fl)
 }
 
+/// 試作 `ENOMOTO_LP_ALT1T`: 内点法 1 回の手間の見込み (反復の数の見込み [`crate::params::simplex::LP_ALT_IPM_ITERS`] × 反復ごとに
+/// [`crate::ticks::ipm_add`] で数える手間)。`flops` が 0 なら、因子が埋まらないときの下限
+pub(crate) fn alt_ipm_work(flops: f64, nnz: usize) -> f64 {
+    let it = tunable!("ENOMOTO_T_LP_ALT_ITERS", crate::params::simplex::LP_ALT_IPM_ITERS, f64);
+    it * crate::ticks::weights()[crate::ticks::HEUR] * (tunable!("ENOMOTO_T_IPM_TICKS_PER_FLOP", 0.03, f64) * flops + 4.0 * nnz as f64)
+}
+
 /// [`prebuild_kkt_flops`] で作って使われなかった KKT 系を捨てる (別の行列が同じ番地に来て取り違えないように)。
 pub fn clear_prebuilt_kkt() {
     PREBUILT_KKT.with(|c| *c.borrow_mut() = None);
@@ -458,6 +465,8 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
             rel_res: (f64::INFINITY, f64::INFINITY, f64::INFINITY),
         };
     };
+    // 試作 `ENOMOTO_LP_ALT1T`: 数値分解の演算数が分かったので、手間の見込みを出し、二段解法がそこまで使うまで待つ
+    crate::cancel::alt_reserve(alt_ipm_work(kkt.factor_flops(), a.compute_nnz()));
     // 診断 (ENOMOTO_DEBUG_IPM): 設定 (`Aᵀ`・正規方程式か拡大系の組み立て・並べ替え・記号分解) の秒と、分解・求解の集計の始まり
     let setup_secs = t_kkt.elapsed().as_secs_f64();
     if debug {
