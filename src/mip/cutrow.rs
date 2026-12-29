@@ -23,6 +23,7 @@ pub(crate) const TABLEAU: u8 = 8;
 pub(crate) const MTZ: u8 = 9;
 pub(crate) const PSPLIT: u8 = 10;
 pub(crate) const FLOWSPLIT: u8 = 11;
+pub(crate) const BALCUT: u8 = 12;
 pub(crate) const OTHER: u8 = 13;
 
 pub(crate) fn on() -> bool {
