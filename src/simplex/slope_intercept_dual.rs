@@ -3258,8 +3258,19 @@ fn polish_fresh_d(std: &StdForm, lu: &sparse_lu::FtLu, basis: &[usize], active_c
 /// 理論上 0 で、`|g_j| <= 1e-9 max(Σ_i |rho_i a_ij|, ‖rho‖∞ ‖a_j‖∞)`(後退安定な LU の残差の水準)なら 0 とみなし、
 /// 非基底列は比率テストと同じく `|g_j| <= TOL` を 0 とみなす。
 /// LU が不安定(pilot87 を閾値 1e-3 で解くとき)や `x_B` が壊れているときの誤った `Infeasible` を防ぐ。
+/// `rho` の要素がどれも 1 より小さい行 (係数の大きい行) では、絶対の `TOL` で証明の行・列が全部落ちて何も言えない。そのときは 0 とみなす線を
+/// `rho` の大きさに合わせてもう一度だけ確かめる
 #[inline(never)]
 fn infeasibility_certified(std: &StdForm, basis_pos: &[Option<usize>], nb_status: &[Option<NbStatus>], rho: &[f64], r: usize, bound: impl Fn(usize) -> (f64, f64)) -> bool {
+    if infeasibility_certified_tol(std, basis_pos, nb_status, rho, r, &bound, TOL) {
+        return true;
+    }
+    let rho_max = rho.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+    rho_max <= TOL && rho_max > 0.0 && infeasibility_certified_tol(std, basis_pos, nb_status, rho, r, &bound, TOL * rho_max)
+}
+
+#[inline(never)]
+fn infeasibility_certified_tol(std: &StdForm, basis_pos: &[Option<usize>], nb_status: &[Option<NbStatus>], rho: &[f64], r: usize, bound: &dyn Fn(usize) -> (f64, f64), zero_tol: f64) -> bool {
     let m = std.n_rows;
     let n = std.n_total;
     let mut g = vec![0.0f64; n];
@@ -3273,7 +3284,7 @@ fn infeasibility_certified(std: &StdForm, basis_pos: &[Option<usize>], nb_status
         let ri = rho[i];
         // PRICE と同じく `|rho_i| <= TOL` の行は使わない(証明に使う `y` を `rho` から作り直すだけなので、
         // `g` と `t` を同じ `y` から計算する限り証明としての正しさは変わらない)。
-        if ri.abs() <= TOL {
+        if ri.abs() <= zero_tol {
             continue;
         }
         t += ri * std.b[i];
@@ -3307,7 +3318,7 @@ fn infeasibility_certified(std: &StdForm, basis_pos: &[Option<usize>], nb_status
         } else {
             // 非基底列: 比率テスト(`chuzc1_filter`)と同じく `|alpha_j| <= TOL` は 0 とみなす(M1' の雑音判定は
             // `rho` の誤差についての判定で、この `y` による証明の正しさとは関係しないので使わない)。
-            gj.abs() <= TOL
+            gj.abs() <= zero_tol
         };
         if dropped {
             let (ea, eb) = ((gj * l).abs(), (gj * u).abs());
@@ -9986,6 +9997,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
             }
         }};
     }
+    let mut fine_row: Option<usize> = None;
     let polish_proglb = env_str!("ENOMOTO_SIMPLEX_POLISH_PROGLB").is_some_and(|v| v != "0");
     let max_iters = super::max_iters_for(m, n_total);
     for iter_idx in 0..max_iters {
@@ -10696,10 +10708,14 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
 
         // 行方向の疎 PRICE: `rho` の非ゼロ行だけを走査して `a_p = rho^T A` を作る
         // (固定列は除外。基底列は除外しない)。`rho_sq` は作業 #5 の雑音判定用の `‖rho‖^2`(`|rho_i| > TOL` の行)。
+        // `fine_row`: この行は候補が 1 本もなかったので、係数を 0 とみなす線を rho の大きさに合わせて作り直す (係数 2e9 の行のスラックの係数は
+        // 5e-10 で、絶対の `TOL` では落ちる)
+        let fine = fine_row == Some(r);
+        let zero_tol = if fine { TOL * rho.iter().fold(0.0f64, |a, v| a.max(v.abs())).min(1.0) } else { TOL };
         let mut rho_sq = 0.0f64;
         for &i in &rho_rows {
             let rv = rho[i];
-            if rv.abs() <= TOL && !price_drop.keep(std, i, rv) {
+            if rv.abs() <= zero_tol && !price_drop.keep(std, i, rv) {
                 continue;
             }
             rho_sq += rv * rv;
@@ -10732,7 +10748,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
         for &j in &touched_cols {
             let Some(status) = nb_status[j] else { continue };
             let alpha_j = a_p[j];
-            if alpha_j.abs() <= TOL {
+            if alpha_j.abs() <= zero_tol {
                 continue;
             }
             if noise_thr > 0.0 && alpha_j.abs() <= noise_thr * polish_col_inf_norm[j] {
@@ -10777,9 +10793,26 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
             touched_cols.clear();
             // Eligible が空: 行 `r` の逸脱がその行の丸め誤差程度(RHS の大きさで尺度付け)なら
             // noise_feasible として以後除外し、そうでなければ真に実行不能と結論する。
-            if needed <= tunable!("ENOMOTO_T_PRIMAL_FEAS_TOL", PRIMAL_FEAS_TOL, f64) * std.b[r].abs().max(1.0) {
+            // 右辺は行の単位、`needed` は基底変数の単位なので、係数の大きい行 (2e9 x) では 1 単位の境界破りも右辺の 1e-9 倍に入る。
+            // 1e-6 を越える逸脱は、行の値の丸めの見積もり ([`row_value_noise`]) の内のときだけ雑音とみなす
+            // (`ENOMOTO_T_POLISH_NOISE_UNIT`、0 で従来。scripts/mip_fuzz_wideint.py の種 2009592: 境界 [6, 6] の列が 5)
+            let in_rhs = needed <= tunable!("ENOMOTO_T_PRIMAL_FEAS_TOL", PRIMAL_FEAS_TOL, f64) * std.b[r].abs().max(1.0);
+            let noise = in_rhs
+                && (needed <= 1e-6 || tunable!("ENOMOTO_T_POLISH_NOISE_UNIT", 1u8, u8) == 0 || {
+                    let nb = |j: usize| match nb_status[j] {
+                        Some(NbStatus::Lower) => std.lb[j],
+                        Some(NbStatus::Upper) => std.ub[j],
+                        _ => 0.0,
+                    };
+                    needed <= row_value_noise(std, basis_pos, &rho, nb)
+                });
+            if noise {
                 noise_feasible[basis[r]] = true;
                 infeasible_rows.set(r, false);
+                continue;
+            }
+            if in_rhs && !fine {
+                fine_row = Some(r);
                 continue;
             }
             polish_infeas_check!(r, needed);
@@ -10972,6 +11005,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
             dse.update_after_pivot(r, &alpha_full, &dse_tau, &rho);
         }
         // 基底交換: `basis[r]` が離基して境界に、`q` が入基する。
+        fine_row = None;
         let leaving_var = basis[r];
         nb_status[leaving_var] = Some(if d_dir > 0 { NbStatus::Lower } else { NbStatus::Upper });
         basis_pos[leaving_var] = None;
