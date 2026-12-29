@@ -4725,6 +4725,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     } else {
                         min_rounds = min_rounds0;
                         cap_base += cap_clock_sep() - c0;
+                        self.psplit_cap_reset();
                     }
                     if self.rch_part('W') {
                         widen_on = false;
@@ -4732,6 +4733,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 } else {
                     min_rounds = min_rounds0;
                     cap_base += cap_clock_sep() - c0;
+                    self.psplit_cap_reset();
                     // `ZEROKEEP`: 1 ラウンド目で両方の伸びが 0 で決まったときだけ、既定の側の 1 ラウンド目の終わりの状態から続ける
                     let zero = m == 1 && early == "after round 1" && hd[0].0 <= tol && hp[0].0 <= tol;
                     if zkeep && zero && !resumed {
@@ -4756,6 +4758,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // `probe_r` で使わない (比べの状態を捨てた) ときは、時間の上限の起点を比べにかかった時間だけ後ろにずらす (比べがなかったのと同じ判定)
                 if !on && nr == 0 && matches!(clique_cuts_mode(), Some("probe_r") | Some("probe_f")) {
                     cap_base += cap_clock_sep() - c0;
+                    self.psplit_cap_reset();
                 }
                 // `probe_f` (`probe_r` に足す形): 使わないと決めたら判定を既定の fallback に任せる (ループの後で [`Self::clique_fallback_trial`])。
                 // 使わない問題の道筋は比べの時間を除いて既定と同じになる (既定の fallback の試しは衝突グラフを作って残すので、`probe_r` の
@@ -11378,6 +11381,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
     }
 
+    /// 試作 `ENOMOTO_MIP_PSPLIT`: 比べの時間を丸ごと上限から外した所で呼ぶ (中で使った分を二重に引かない)
+    fn psplit_cap_reset(&mut self) {
+        if let Some(st) = self.smat.psplit.as_mut() {
+            st.cap_used = 0.0;
+        }
+    }
+
     fn separate(&mut self, x: &[f64], light: bool) -> Vec<Candidate> {
         let _tk = crate::mip::tkscan::span("separate");
         PATHDIAG_LIGHT.with(|c| c.set(light));
@@ -11968,6 +11978,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 for raw in cs {
                     if let Some(c) = psplit_candidate(raw, x) {
                         cands.push(c);
+                    }
+                }
+            } else if !light {
+                // 済んだ後: LP から消えて、今の点を切るようになったものを出し直す
+                for raw in &self.smat.psplit.as_ref().unwrap().kept {
+                    let (v, big) = raw.coefs.iter().fold((-raw.rhs, 1.0f64), |(v, b), &(j, a)| (v + a * x[j], b.max(a.abs())));
+                    if v > 1e-6 * big.max(raw.rhs.abs()) {
+                        cands.extend(psplit_candidate(raw.clone(), x));
                     }
                 }
             }
