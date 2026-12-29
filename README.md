@@ -191,8 +191,15 @@ The same applies to models with integer variables. When phase A shows that the r
 |---|---|
 | `"auto"` (default; `None` is the same) | If `threads` is 2 or more, run the slope–intercept dual two-phase method (1 thread) and the proximal interior-point method + crossover (the remaining threads) in parallel and adopt the side that reaches a conclusion first. With `threads=1`, solve with the two-phase method only. |
 | `"simplex"` | The slope–intercept dual two-phase method only. |
-| `"ipm_crossover"` | The proximal interior-point method + crossover only. If the interior-point method does not converge, the problem is solved again by the two-phase method. |
+| `"ipm_crossover"` | The proximal interior-point method + crossover, carried through to the end (the crossover push has no time limit of its own). The two-phase method takes over only in the cases listed below, and the log states the reason in one line. |
 | `"interior"` | A proximal interior-point method (IP-PMM) with its own independent presolve. It does not give a basic solution and is intended for verification. |
+
+With `"ipm_crossover"`, the problem is solved again by the two-phase method only when
+
+- the interior-point method does not converge (including the case where the vertex obtained from its best point is far from feasible);
+- the interior-point method suggests that the problem is infeasible or unbounded;
+- the interior-point method cannot be run because its factor is too large;
+- the crossover cannot continue numerically (no basis can be selected, or the basis becomes singular).
 
 Whatever the method, infeasibility and unboundedness are decided by the two-phase method. With `"auto"`, the interior-point method + crossover side is adopted only when it yields a basic solution whose optimality has been confirmed by the simplex method.
 
