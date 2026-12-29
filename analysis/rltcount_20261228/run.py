@@ -8,7 +8,7 @@ out, let, par, tl, *rest = sys.argv[1:]; O = D / out; O.mkdir(exist_ok=True); P 
 env = dict(os.environ, PYTHONPATH=str(WT / "python"), OPENBLAS_NUM_THREADS="1", ENOMOTO_T_MIP_SEED="1", ENOMOTO_MIP_LOG="1")
 if let != "-": env["ENOMOTO_MIP_RLT_LOG"] = let
 env.update(a.split("=", 1) for a in rest if "=" in a); names = [n for a in rest if "=" not in a for n in P.get(a, [a])]
-KEEP = ("RLT:", "MIP: root LP ", "MIP: presolved", "MIP: cut loop", "CUTSTOP")
+KEEP = ("RLT:", "MIP: root LP ", "MIP: presolved", "MIP: cut loop", "MIP: root cuts", "CUTSTOP")
 def one(n):
     f = O / f"{n}.txt"
     if f.exists(): return
