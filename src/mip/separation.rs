@@ -869,6 +869,8 @@ pub(super) static CUT_PROBE_CHOICE: crate::solve_id::PerSolve<u8> = crate::solve
 const SUB_BIGMCYC: u8 = 201;
 /// 試作 `ENOMOTO_MIP_MTZ` ([`super::mtz`]) の候補の `sub` の印
 const SUB_MTZ: u8 = 202;
+/// 試作 `ENOMOTO_MIP_BALCUT` ([`super::balcut`]) の候補の `sub` の印
+const SUB_BALCUT: u8 = 203;
 
 pub(super) mod sepprof {
     use std::cell::RefCell;
@@ -1194,6 +1196,8 @@ pub(super) struct SepState {
     pub(super) sep_local: bool,
     /// 試作 `ENOMOTO_MIP_FORMSTAGE` ([`super::formstage`]): 定式化を強めるカットの族だけを分離する間だけ真
     pub(super) form_only: bool,
+    /// 試作 `ENOMOTO_MIP_BALCUT` の `f` ([`super::balcut`]): つり合いの行のカットだけを分離する間だけ真 (`form_only` も真)
+    pub(super) bal_only: bool,
     /// 同、後の段から根のカットのループに戻った回か (カットの選び方の比べをやり直さない)
     pub(super) form_back: bool,
     /// 試作 `ENOMOTO_MIP_MPSEP` (既定では使わない、analysis/mpsep_20261106.md): 分離する点が LP の頂点でないとき、[`Self::separate`] が
@@ -3404,6 +3408,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
     pub(super) fn root_cut_loop(&mut self, root_iters: u64) -> bool {
         let (f, e) = (super::psplit::at('f'), super::psplit::at('e'));
         let outer = !self.params.submip && self.snap.is_none() && self.sep.cut_cont.is_none() && !CLIQUE_FB_SECOND.with(|c| c.get());
+        // 試作 `ENOMOTO_MIP_BALCUT` の `f` ([`super::balcut`]): ループの前に、つり合いの行のカットだけの段
+        if outer && super::balcut::has('f') && !super::formstage::at('f') && super::balcut::applies(self.p) {
+            self.sep.bal_only = true;
+            let r = self.form_stage("balcut");
+            self.sep.bal_only = false;
+            if r.is_none() {
+                return false;
+            }
+        }
         if outer && super::formstage::log() {
             return self.root_cut_loop_form(root_iters);
         }
@@ -12011,6 +12024,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
         tag(&mut cands, sepprof::SRC_EXTRA);
         for c in cands[nz0..nz1].iter_mut() {
             c.sub = SUB_MTZ;
+        }
+        // 試作 `ENOMOTO_MIP_BALCUT` ([`super::balcut`]、analysis/balcut_20261229): つり合いの等式と同時に使えない組のカット。外側の根だけ
+        if super::balcut::on() && !light && self.nodes == 0 && !self.params.submip && self.snap.is_none() && (self.sep.form_only || super::balcut::has('1')) && super::balcut::applies(p) {
+            let g = self.clique_graph_get();
+            let (d, credit) = (self.deadline, self.root_lp_ticks);
+            let r = super::balcut::separate(p, x, Some(&g), credit, self.params.verbose, &mut || d.is_some_and(|d| std::time::Instant::now() >= d));
+            cands.extend(r.into_iter().filter_map(|(c, r)| conf_candidate(c, r, x)).map(|mut c| {
+                (c.src, c.sub) = (sepprof::SRC_EXTRA, SUB_BALCUT);
+                c
+            }));
+        }
+        if self.sep.bal_only {
+            return cands;
         }
         if nb0 != usize::MAX {
             for c in cands[nb0..nz0].iter_mut() {

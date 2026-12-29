@@ -37,6 +37,7 @@ pub(crate) mod scceq;
 // `ENOMOTO_MIP_PAIRROW` (連続列の部分が同じ行の引き算、analysis/pairrow_20261225)
 pub(crate) mod pairrow;
 pub(crate) mod intbin;
+pub(crate) mod balcut;
 pub(crate) mod mtz;
 pub(crate) mod vallink;
 pub(crate) mod psplit;
@@ -87,6 +88,8 @@ pub(crate) mod proprepair;
 pub(crate) mod clauselen;
 pub(crate) mod lcgwaste;
 pub(crate) mod cutrow;
+// 診断 `ENOMOTO_MIP_DEBUG_PACKLCG` (analysis/packlcg_20261229、既定では使わない)
+pub(crate) mod packlcg;
 pub(crate) mod leafrow;
 pub(crate) mod submipbank;
 pub(crate) mod rowdeg;
