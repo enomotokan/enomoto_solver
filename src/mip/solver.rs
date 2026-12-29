@@ -19953,6 +19953,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.rlt_detect_only();
             std::process::exit(0);
         }
+        // 診断 `ENOMOTO_MIP_PACKCUT_LOG` の `D` ([`super::packcut`]): 箱詰め型の構造の検出だけ数えて、プロセスを終える
+        if super::packcut::has('D') && !self.params.submip && self.snap.is_none() && self.params.restarts == 0 {
+            self.packcut_detect_only();
+            std::process::exit(0);
+        }
         // 試作 `ENOMOTO_MIP_TUBR`: I' を先に求める (カットの `c`・`g`、ヒューリスティクスの `l`・`s` が根から使う)
         if tubr_on() {
             self.tubr_get();
@@ -21552,6 +21557,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if super::rlt::has('b') && !self.params.submip && self.snap.is_none() && self.params.restarts == 0 {
                     self.rlt_run(true);
                 }
+                // 診断 `ENOMOTO_MIP_PACKCUT_LOG` の `b` ([`super::packcut`]): ループの前に箱詰め型の式を足して残す
+                if super::packcut::has('b') && !self.params.submip && self.snap.is_none() && self.params.restarts == 0 {
+                    self.packcut_run(true);
+                }
                 let sc_first = self.sumcut_first();
                 // 試作 `ENOMOTO_MIP_ROOT_OBJCOL=2` ([`Self::root_objcol_start`])
                 if root_objcol_early() {
@@ -21603,6 +21612,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     eprintln!("RLT: root loop end obj {:.10e} ok {cut_ok} restarts {} at {:.2}", self.lp.objective() + self.p.offset, self.params.restarts, self.start.elapsed().as_secs_f64());
                     if cut_ok && !super::rlt::has('b') {
                         self.rlt_run(false);
+                    }
+                    let lb = self.root_bound_now(root_obj);
+                    return self.finish(MipStatus::NodeLimit, lb);
+                }
+                // 診断 `ENOMOTO_MIP_PACKCUT_LOG` ([`super::packcut`]): 箱詰め型の式の数と下界の伸びを測って終える (`b` はループの後の値だけ)
+                if super::packcut::log().is_some() && !self.params.submip && self.snap.is_none() {
+                    self.join_fj_thread();
+                    eprintln!("PACKCUT: root loop end obj {:.10e} ok {cut_ok} restarts {} at {:.2}", self.lp.objective() + self.p.offset, self.params.restarts, self.start.elapsed().as_secs_f64());
+                    if cut_ok && !super::packcut::has('b') {
+                        self.packcut_run(false);
                     }
                     let lb = self.root_bound_now(root_obj);
                     return self.finish(MipStatus::NodeLimit, lb);
@@ -52109,6 +52128,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if super::cuts::cmirclq_on() {
                 let st: Vec<u64> = super::cuts::CMIRCLQ_STATS.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
                 eprintln!("MIP: CMIRCLQ (all threads): 0-1 terms seen {}, substituted by a clique {}, clique literals {}, neighbor lookups {}", st[0], st[1], st[2], st[3]);
+            }
+            if super::cuts::intbin_on('1') {
+                let st: Vec<u64> = super::cuts::INTBIN_STATS.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
+                eprintln!("MIP: INTBIN (all threads): rows with a fractional general integer term {}, cuts made by value {}, better than the plain c-MIR {}, plain c-MIR found nothing {}, values evaluated {}", st[0], st[1], st[2], st[3], st[4]);
             }
             if super::cutclq::gub_on() {
                 let st: Vec<u64> = super::cutclq::GUB_STATS.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();

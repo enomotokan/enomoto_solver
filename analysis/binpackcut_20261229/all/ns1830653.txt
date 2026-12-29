@@ -1,0 +1,21 @@
+MIP: root LP basis from the presolve LP probing: none
+MIP: root LP 4.5343333333e3 (1772 iters, 0.19s)
+MIP: root LP size: rows 1346, free columns 587, nonzeros 18274
+MIP: root LP work: 0.103405 tick-s (1772 iters, 0.140s)
+MIP: cut loop done: 165 cuts added, 26 in LP, pool 188 cuts (2405 nonzeros), obj 4.5343333333e3 -> 7.4118235294e3
+PACKCUT: root loop end obj 7.4118235294e3 ok true restarts 0 at 0.97
+PACKCUT: detect n 587 m 1346 at 0.97 obj 7.4118235294e3 pack 1 partrows 169 items 22 used 22 bins 34 y1 0 ymany 2 strict 0 relaxed 34 exact 32 avgcols 17.5 avgitems 5.5 maxweights 3 card 161 loose 639 one 230
+PACKCUT: check 0 incumbent 3.285900e4 outside 0 cut off by 0 of 7
+PACKCUT: sep 0 time 0.014 bins M 0 D 0 D>M 0 Dnc>M 0 K 0 K>M 0 K>MD 0 agg 0 clq 7 eff 0.00e0 0.00e0 0.00e0 0.00e0 kstat KStat { tried: 34, inside: 34, fail: 0, unlifted: 0, lps: 191 } aggev 9246 cuts 7 sel 7 tags [("clq", 7)]
+PACKCUT: round 0 Optimal obj 7.4118235294e3 gain 1.818989e-12 rows 7 lp 0.00 at 0.02
+PACKCUT: check 1 incumbent 3.285900e4 outside 0 cut off by 0 of 1
+PACKCUT: sep 1 time 0.012 bins M 0 D 0 D>M 0 Dnc>M 0 K 0 K>M 0 K>MD 0 agg 0 clq 1 eff 0.00e0 0.00e0 0.00e0 0.00e0 kstat KStat { tried: 34, inside: 34, fail: 0, unlifted: 0, lps: 189 } aggev 10184 cuts 1 sel 1 tags [("clq", 1)]
+PACKCUT: round 1 Optimal obj 7.4118235294e3 gain -9.094947e-13 rows 4 lp 0.00 at 0.04
+PACKCUT: check 2 incumbent 3.285900e4 outside 0 cut off by 0 of 3
+PACKCUT: sep 2 time 0.013 bins M 0 D 0 D>M 0 Dnc>M 0 K 0 K>M 0 K>MD 0 agg 0 clq 3 eff 0.00e0 0.00e0 0.00e0 0.00e0 kstat KStat { tried: 34, inside: 34, fail: 0, unlifted: 0, lps: 201 } aggev 9782 cuts 3 sel 3 tags [("clq", 3)]
+PACKCUT: round 2 Optimal obj 7.4118235294e3 gain -9.094947e-13 rows 7 lp 0.00 at 0.05
+PACKCUT: check 3 incumbent 3.285900e4 outside 0 cut off by 0 of 0
+PACKCUT: sep 3 time 0.014 bins M 0 D 0 D>M 0 Dnc>M 0 K 0 K>M 0 K>MD 0 agg 0 clq 0 eff 0.00e0 0.00e0 0.00e0 0.00e0 kstat KStat { tried: 34, inside: 34, fail: 0, unlifted: 0, lps: 210 } aggev 9782 cuts 0 sel 0 tags []
+PACKCUT: end obj 7.4118235294e3 -> 7.4118235294e3 rounds 3 sep 0.052 lp 0.010 total 0.068 last -9.095e-13
+{"status": "node_limit", "objective": 35622.0, "bound": 10174.823529411771, "nodes": 0, "time": 2.6307420780003667, "first": 0.135009657}
+END rc 0 secs 2.7

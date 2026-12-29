@@ -67,3 +67,15 @@ ACFIX の全列挙 fuzz (`../acfix_20261226/fuzz_enum.py`) の 4T で、seed 100
   - その 3 スレッドは `prechain::worker → fjlcg::PLcg::run → lcg::Engine::run_under → linlearn::LinPool::analyze → Work::change_at`。
   - 止めの合図は解析の中では見ないので、鎖の走査が終わるまで返らない。根は 10035 (ブランチ版) と同じ鎖の二次の走査で、6485a79be6 で消える。
 - 5 秒を少し越える time_limit の 20 通りは、上限に当たってから 0.36 秒以内に返っており、誤りとは数えていない。
+
+## 線形の学びに求解の期限と止めの合図を見せる (d8b126c942、HEAD5 の頼みの (1))
+
+- prelcg の 3 か所 (1641・1663・3890 行) は `Params { deadline: None }` で LCG を呼ぶ。そのため前処理では、c-MIR と線形の解析が期限を見なかった。
+- `Params::deadline` を渡すと、期限のないときだけ働く「伝播の中の手間の予算の判定 (`gate.over`)」と「手間の予算の 10 倍の壁時計の安全網 (`wall_net`)」が外れる。期限に当たらない走でも道筋が変わるので、渡さない。
+- 代わりに `lcg::Engine::run_under_inner` の `DeadlineScope` で、`prm.deadline` がなければ前処理の期限 (`presolve_deadline`、求解の時間の上限) を線形の学び (`LIN_DL`) にだけ見せる。これで 3 か所がまとめて覆える。
+- 止めの合図 (`Params::stop`) も `DeadlineScope` で置き (`LIN_STOP`)、`DlCheck::past` が期限と同じ間隔 (手間 2^22 ごと) で見る。
+  - 0.3.9 の種 160 では、PRECHAIN の LCG が解析の中で止めの合図を見ず、本体が `Chain::stop_join` で待ち続けた。
+- 確かめ:
+  - check_default 全部一致。
+  - 10035 (4T・tl 5) 1.37 秒、並べ替え 160 1.37 秒、40163 は 5.10 秒で time_limit。
+  - P58 1T・種 1・ノード上限 200・時間上限 120 秒で、直す前 (a17fa801d1) と状態・目的値・ノード数・LP の反復が 58 問とも同じ (`res_pathcmp_t1.jsonl`。optimal 29・node_limit 29、時間の上限に当たった走はない)。
