@@ -34,6 +34,10 @@ pub(crate) fn mode() -> u8 {
 const SCALE: f64 = 1048576.0;
 /// 使わない辺の長さ
 const NEG: i64 = i64::MIN / 4;
+/// 長さの和 (1 本の長さが 1e18 までありうるので、64 ビットでは 10 本ほどであふれる)
+type Sum = i128;
+/// 届かない
+const FAR: Sum = Sum::MIN / 4;
 
 fn fix(v: f64) -> i64 {
     if v < -1e12 {
@@ -54,12 +58,19 @@ pub(crate) struct Edge {
     a: f64,
     /// 右辺 − 節点の列・固定の列の最小の寄与 (u・v を除く)
     b: f64,
-    /// 文字の並び ([`Data::lits`]) の範囲
-    lits: (u32, u32),
     /// 長さがこれを越えたら使う
     red: i64,
     /// 文字 1 つで伸びうる長さの最大
     jump: i64,
+}
+
+/// 同じ行の同じ側から出た辺の組 (文字の並びが同じ。組の中の辺の数は行の長さ以下)
+#[derive(Debug)]
+struct Group {
+    /// 文字の並び ([`Data::lits`]) の範囲
+    lits: (u32, u32),
+    /// 辺の番号の範囲
+    edges: (u32, u32),
 }
 
 pub(crate) struct Data {
@@ -68,9 +79,10 @@ pub(crate) struct Data {
     pub(crate) edges: Vec<Edge>,
     /// (列, 符号をそろえた係数)
     lits: Vec<(u32, f64)>,
+    groups: Vec<Group>,
     out: Vec<Vec<u32>>,
     inn: Vec<Vec<u32>>,
-    /// 列 → 文字として入る辺
+    /// 列 → 文字として入る組 (辺ごとに持つと、行の長さの 2 乗になる)
     of_col: super::listmap::ListMap,
     /// 列が節点か・行が辺の行か (診断)
     pub(crate) is_node: Vec<bool>,
@@ -147,7 +159,7 @@ fn detect(p: &MipProblem) -> Option<Data> {
                     let ml = if left > 0 { fix(f64::INFINITY) } else { fix((fin - if mu.is_finite() { mu } else { 0.0 } - if mv.is_finite() { mv } else { 0.0 } - b) / a) };
                     let red = fix(p.col_lo[v] - p.col_up[u]) + 1;
                     if ml > red {
-                        edges.push(Edge { u: u as u32, v: v as u32, row: i as u32, le, a, b, lits: (0, 0), red, jump: 0 });
+                        edges.push(Edge { u: u as u32, v: v as u32, row: i as u32, le, a, b, red, jump: 0 });
                         maxlen.push(ml);
                     }
                 }
@@ -191,7 +203,7 @@ fn detect(p: &MipProblem) -> Option<Data> {
     comp.iter().for_each(|&c| size[c as usize] += 1);
     let mut keep = vec![false; edges.len()];
     let mut comps = 0usize;
-    let mut pi = vec![0i64; node.len()];
+    let mut pi: Vec<Sum> = vec![0; node.len()];
     let mut par = vec![u32::MAX; node.len()];
     for (c, ks) in by.iter().enumerate() {
         if !ks.is_empty() && positive_cycle(&edges, &maxlen, ks, size[c] as usize, &mut pi, &mut par) {
@@ -213,24 +225,44 @@ fn detect(p: &MipProblem) -> Option<Data> {
         on[node[e.u as usize] as usize] = true;
         on[node[e.v as usize] as usize] = true;
     }
-    let mut last = ((u32::MAX, true), (0u32, 0u32));
-    edges.retain_mut(|e| {
+    // 組ごとに、節点・固定の列の最小の寄与の和 (無限の数と有限の和) を 1 度だけ作り、辺ごとに u・v の分を引く
+    let low = |j: usize, c: f64| if c > 0.0 { c * p.col_lo[j] } else { c * p.col_up[j] };
+    let other = |j: usize| on[j] || p.col_lo[j] >= p.col_up[j];
+    let mut groups: Vec<Group> = Vec::new();
+    let mut last = (u32::MAX, true);
+    let (mut inf, mut fin, mut jump) = (0usize, 0.0f64, 0.0f64);
+    let mut kept: Vec<Edge> = Vec::with_capacity(edges.len());
+    for mut e in edges {
         let s = if e.le { 1.0 } else { -1.0 };
-        let r = &p.rows[e.row as usize];
-        let (u, v) = (node[e.u as usize] as usize, node[e.v as usize] as usize);
-        if last.0 != (e.row, e.le) {
-            let t = lits.len() as u32;
-            lits.extend(r.iter().filter(|x| !on[x.0] && p.col_lo[x.0] < p.col_up[x.0]).map(|&(j, c)| (j as u32, s * c)));
-            last = ((e.row, e.le), (t, lits.len() as u32));
+        if last != (e.row, e.le) {
+            last = (e.row, e.le);
+            (inf, fin, jump) = (0, 0.0, 0.0);
+            let l0 = lits.len() as u32;
+            for &(j, c) in &p.rows[e.row as usize] {
+                if other(j) {
+                    let m = low(j, s * c);
+                    if m.is_finite() {
+                        fin += m;
+                    } else {
+                        inf += 1;
+                    }
+                } else {
+                    lits.push((j as u32, s * c));
+                    jump = jump.max(c.abs() * (p.col_up[j] - p.col_lo[j]));
+                }
+            }
+            groups.push(Group { lits: (l0, lits.len() as u32), edges: (kept.len() as u32, kept.len() as u32) });
         }
-        e.lits = last.1;
-        for &(j, c) in r.iter().filter(|x| x.0 != u && x.0 != v && (on[x.0] || p.col_lo[x.0] >= p.col_up[x.0])) {
-            e.b -= if s * c > 0.0 { s * c * p.col_lo[j] } else { s * c * p.col_up[j] };
+        let (mu, mv) = (low(node[e.u as usize] as usize, e.a), low(node[e.v as usize] as usize, -e.a));
+        if inf > usize::from(!mu.is_finite()) + usize::from(!mv.is_finite()) {
+            continue;
         }
-        let jump = lits[e.lits.0 as usize..e.lits.1 as usize].iter().map(|&(j, c)| c.abs() * (p.col_up[j as usize] - p.col_lo[j as usize])).fold(0.0, f64::max) / e.a;
-        e.jump = fix(jump) + 1;
-        e.b.is_finite()
-    });
+        e.b -= fin - if mu.is_finite() { mu } else { 0.0 } - if mv.is_finite() { mv } else { 0.0 };
+        e.jump = fix(jump / e.a) + 1;
+        kept.push(e);
+        groups.last_mut().unwrap().edges.1 = kept.len() as u32;
+    }
+    let edges = kept;
     let (mut out, mut inn) = (vec![Vec::new(); node.len()], vec![Vec::new(); node.len()]);
     let mut of_col = super::listmap::ListMap::new(p.n);
     let (mut is_node, mut edge_row) = (vec![false; p.n], vec![false; p.m]);
@@ -240,29 +272,43 @@ fn detect(p: &MipProblem) -> Option<Data> {
         is_node[node[e.u as usize] as usize] = true;
         is_node[node[e.v as usize] as usize] = true;
         edge_row[e.row as usize] = true;
-        for &(j, _) in &lits[e.lits.0 as usize..e.lits.1 as usize] {
-            of_col.push(j as usize, k as u32);
+    }
+    for (g, w) in groups.iter().enumerate().filter(|x| x.1.edges.0 < x.1.edges.1) {
+        for &(j, _) in &lits[w.lits.0 as usize..w.lits.1 as usize] {
+            of_col.push(j as usize, g as u32);
         }
     }
-    Some(Data { node, edges, lits, out, inn, of_col, is_node, edge_row, comps })
+    Some(Data { node, edges, lits, groups, out, inn, of_col, is_node, edge_row, comps })
 }
 
-/// 辺 `ks` (1 つの強連結成分) に、長さ `len` の和が正の輪があるか (Bellman–Ford の最長路。親の輪が見えたら終わる)
-fn positive_cycle(edges: &[Edge], len: &[i64], ks: &[u32], n: usize, pi: &mut [i64], par: &mut [u32]) -> bool {
+/// 辺 `ks` (1 つの強連結成分) に、長さ `len` の和が正の輪があるか (Bellman–Ford の最長路。親の輪が見えたら終わる)。
+/// 前の回から変わった節点から出る辺だけを見る
+fn positive_cycle(edges: &[Edge], len: &[i64], ks: &[u32], n: usize, pi: &mut [Sum], par: &mut [u32]) -> bool {
+    let mut out: crate::fixhash::HashMap<u32, Vec<u32>> = Default::default();
+    ks.iter().for_each(|&k| out.entry(edges[k as usize].u).or_default().push(k));
+    let mut cur: Vec<u32> = Vec::new();
+    ks.iter().for_each(|&k| if cur.last() != Some(&edges[k as usize].u) { cur.push(edges[k as usize].u) });
+    cur.sort_unstable();
+    cur.dedup();
     for round in 0..=n {
-        let mut ch = false;
-        for &k in ks {
-            let e = &edges[k as usize];
-            let t = pi[e.u as usize] + len[k as usize];
-            if t > pi[e.v as usize] {
-                pi[e.v as usize] = t;
-                par[e.v as usize] = k;
-                ch = true;
+        let mut nx: Vec<u32> = Vec::new();
+        for &x in &cur {
+            for &k in out.get(&x).map_or(&[][..], |v| v) {
+                let v = edges[k as usize].v;
+                let t = pi[x as usize] + Sum::from(len[k as usize]);
+                if t > pi[v as usize] {
+                    pi[v as usize] = t;
+                    par[v as usize] = k;
+                    nx.push(v);
+                }
             }
         }
-        if !ch {
+        if nx.is_empty() {
             return false;
         }
+        nx.sort_unstable();
+        nx.dedup();
+        cur = nx;
         // 親をたどって輪があるか (輪は正の輪)。2 の冪の回だけ見る
         if round & (round + 1) == 0 || round == n {
             let mut seen: crate::fixhash::HashMap<u32, u32> = Default::default();
@@ -286,18 +332,18 @@ fn positive_cycle(edges: &[Edge], len: &[i64], ks: &[u32], n: usize, pi: &mut [i
 /// 1 つの始点からの最長路 (使っている辺だけ)
 #[derive(Clone, Default)]
 struct Dist {
-    d: Vec<i64>,
+    d: Vec<Sum>,
     par: Vec<u32>,
     list: Vec<u32>,
 }
 
 impl Dist {
     fn new(n: usize) -> Self {
-        Dist { d: vec![NEG; n], par: vec![u32::MAX; n], list: Vec::new() }
+        Dist { d: vec![FAR; n], par: vec![u32::MAX; n], list: Vec::new() }
     }
     fn clear(&mut self) {
         for &v in &self.list {
-            self.d[v as usize] = NEG;
+            self.d[v as usize] = FAR;
             self.par[v as usize] = u32::MAX;
         }
         self.list.clear();
@@ -310,6 +356,8 @@ pub(crate) enum Step {
     Conflict(Vec<u32>),
     /// 閉じると正になりうる輪
     Fix(Vec<u32>),
+    /// 手間が行の伝播に追いついた (続きは後で)
+    Pause,
     Done,
 }
 
@@ -319,14 +367,16 @@ pub(crate) struct State {
     /// 辺の今の長さと、使っているか
     len: Vec<i64>,
     act: Vec<bool>,
-    pi: Vec<i64>,
+    pi: Vec<Sum>,
     /// (記録の長さ, 辺, 前の長さ, 前に使っていたか)
     log: Vec<(u32, u32, i64, bool)>,
     /// 境界が変わって、長さを調べ直す列
     pending: Vec<u32>,
     pend_mark: Vec<bool>,
-    /// 調べ直す辺 (まだ見ていないもの)
+    /// 調べ直す組 (まだ見ていないもの)
     todo: Vec<u32>,
+    /// 見ている途中の組 (番号, 次の辺, 文字の最小の寄与の和)
+    grp: Option<(u32, u32, f64)>,
     /// 今の辺で閉じうる辺 (前から順に返す)
     cand: Vec<u32>,
     /// 今の辺 (`cand` の輪が通る辺)
@@ -335,6 +385,10 @@ pub(crate) struct State {
     bwd: Dist,
     /// 手間 (読んだ項・辺の数)
     pub(crate) work: u64,
+    /// これまでの行の伝播の手間。輪の手間 `work` がこれを越えたら、行の側が追いつくまで休む (合わせて 2 倍までに収まり、行の伝播を待たせない)
+    pub(crate) grant: u64,
+    /// 今の伝播で `grant` に足し終えた手間
+    pub(crate) mark: usize,
     /// 輪の行 (記録の長さ, 行, 右辺)。変更の理由と矛盾の説明に使い、後戻りで捨てる
     pub(crate) rows: Vec<(u32, Arc<(Vec<(usize, f64)>, f64)>)>,
     pub(crate) sh: Option<Box<Shadow>>,
@@ -356,25 +410,27 @@ pub(crate) struct Shadow {
 impl State {
     pub(crate) fn new(p: &MipProblem, data: Arc<Data>) -> Self {
         let (n, m) = (data.node.len(), data.edges.len());
-        let mut s = State {
+        State {
             len: vec![NEG; m],
             act: vec![false; m],
             pi: vec![0; n],
             log: Vec::new(),
             pending: Vec::new(),
             pend_mark: vec![false; p.n],
-            todo: (0..m as u32).rev().collect(),
+            todo: (0..data.groups.len() as u32).rev().collect(),
+            grp: None,
             cand: Vec::new(),
             cur: 0,
             fwd: Dist::new(n),
             bwd: Dist::new(n),
             work: 0,
+            // 診断は全部を数える
+            grant: if mode() == 2 { u64::MAX / 2 } else { 0 },
+            mark: 0,
             rows: Vec::new(),
             sh: (mode() == 2).then(|| Box::new(Shadow { row_at: vec![0; p.m], ..Default::default() })),
             data,
-        };
-        s.work += m as u64;
-        s
+        }
     }
 
     #[inline]
@@ -386,7 +442,7 @@ impl State {
     }
 
     pub(crate) fn idle(&self) -> bool {
-        self.pending.is_empty() && self.todo.is_empty() && self.cand.is_empty()
+        self.pending.is_empty() && self.todo.is_empty() && self.grp.is_none() && self.cand.is_empty()
     }
 
     /// 記録を `pos` まで戻したとき: 辺の長さと輪の行を戻す
@@ -402,7 +458,10 @@ impl State {
         while self.rows.last().is_some_and(|r| r.0 as usize >= pos) {
             self.rows.pop();
         }
-        // 待ちの列・辺は残す (調べ直しは今の境界から計算し直すので、いつでも正しい)
+        // 待ちの列・組は残す (調べ直しは今の境界から計算し直すので、いつでも正しい)。途中の組は和が古いので始めから見直す
+        if let Some((g, ..)) = self.grp.take() {
+            self.todo.push(g);
+        }
         self.cand.clear();
     }
 
@@ -415,19 +474,33 @@ impl State {
     pub(crate) fn next(&mut self, lo: &[f64], up: &[f64], at: usize) -> Step {
         let data = self.data.clone();
         loop {
+            if self.work > self.grant {
+                return Step::Pause;
+            }
             if let Some(f) = self.cand.pop() {
                 return Step::Fix(self.cycle(&data, f));
             }
-            let Some(e) = self.todo.pop() else {
-                let Some(j) = self.pending.pop() else { return Step::Done };
-                self.pend_mark[j as usize] = false;
-                self.todo.extend_from_slice(data.of_col.get(j as usize));
+            let Some((g, e, r)) = self.grp else {
+                let Some(g) = self.todo.pop() else {
+                    let Some(j) = self.pending.pop() else { return Step::Done };
+                    self.pend_mark[j as usize] = false;
+                    self.todo.extend_from_slice(data.of_col.get(j as usize));
+                    continue;
+                };
+                let w = &data.groups[g as usize];
+                let ls = &data.lits[w.lits.0 as usize..w.lits.1 as usize];
+                self.work += ls.len() as u64 + 1;
+                let r = ls.iter().map(|&(j, c)| if c > 0.0 { c * lo[j as usize] } else { c * up[j as usize] }).sum();
+                self.grp = Some((g, w.edges.0, r));
                 continue;
             };
+            if e >= data.groups[g as usize].edges.1 {
+                self.grp = None;
+                continue;
+            }
+            self.grp = Some((g, e + 1, r));
+            self.work += 1;
             let ed = &data.edges[e as usize];
-            let ls = &data.lits[ed.lits.0 as usize..ed.lits.1 as usize];
-            self.work += ls.len() as u64 + 1;
-            let r: f64 = ls.iter().map(|&(j, c)| if c > 0.0 { c * lo[j as usize] } else { c * up[j as usize] }).sum();
             let l = fix((r - ed.b) / ed.a);
             let (l0, a0) = (self.len[e as usize], self.act[e as usize]);
             if l <= l0 {
@@ -462,7 +535,7 @@ impl State {
             } else if ed.jump > 1 && !data.inn[ed.u as usize].is_empty() {
                 // まだ使わない辺が伸びた: この辺で閉じる輪だけ見る
                 self.search(&data, ed.v, true);
-                if self.fwd.d[ed.u as usize] > NEG && self.fwd.d[ed.u as usize] + l + ed.jump > 0 {
+                if self.fwd.d[ed.u as usize] > FAR && self.fwd.d[ed.u as usize] + Sum::from(l) + Sum::from(ed.jump) > 0 {
                     self.cand.push(e);
                 }
             }
@@ -473,13 +546,13 @@ impl State {
     fn raise(&mut self, data: &Data, e: u32) -> bool {
         let ed = &data.edges[e as usize];
         self.fwd.clear();
-        let need = self.pi[ed.u as usize] + self.len[e as usize] - self.pi[ed.v as usize];
+        let need = self.pi[ed.u as usize] + Sum::from(self.len[e as usize]) - self.pi[ed.v as usize];
         if need <= 0 {
             return false;
         }
         // `fwd.d` は上げる量 γ。大きい順に決める
         let mut heap = std::collections::BinaryHeap::new();
-        let mut done: Vec<(u32, i64)> = Vec::new();
+        let mut done: Vec<(u32, Sum)> = Vec::new();
         self.fwd.d[ed.v as usize] = need;
         self.fwd.list.push(ed.v);
         heap.push((need, ed.v));
@@ -491,16 +564,16 @@ impl State {
                 return true;
             }
             done.push((x, g));
-            self.fwd.d[x as usize] = i64::MAX;
+            self.fwd.d[x as usize] = Sum::MAX;
             for &k in &data.out[x as usize] {
                 self.work += 1;
                 if !self.act[k as usize] || k == e {
                     continue;
                 }
                 let y = data.edges[k as usize].v as usize;
-                let g2 = self.pi[x as usize] + g + self.len[k as usize] - self.pi[y];
+                let g2 = self.pi[x as usize] + g + Sum::from(self.len[k as usize]) - self.pi[y];
                 if g2 > 0 && g2 > self.fwd.d[y] {
-                    if self.fwd.d[y] == NEG {
+                    if self.fwd.d[y] == FAR {
                         self.fwd.list.push(y as u32);
                     }
                     self.fwd.d[y] = g2;
@@ -524,10 +597,10 @@ impl State {
         // 縮めた長さ (≥ 0) の小さい順
         ds.d[r as usize] = 0;
         ds.list.push(r);
-        heap.push((std::cmp::Reverse(0i64), r));
+        heap.push((std::cmp::Reverse(0 as Sum), r));
         let pr = self.pi[r as usize];
         while let Some((std::cmp::Reverse(q), x)) = heap.pop() {
-            let real = |y: u32, q: i64| if fw { self.pi[y as usize] - pr - q } else { pr - self.pi[y as usize] - q };
+            let real = |y: u32, q: Sum| if fw { self.pi[y as usize] - pr - q } else { pr - self.pi[y as usize] - q };
             if real(x, q) < ds.d[x as usize] {
                 continue;
             }
@@ -538,9 +611,9 @@ impl State {
                 }
                 let e = &data.edges[k as usize];
                 let y = if fw { e.v } else { e.u };
-                let d = ds.d[x as usize] + self.len[k as usize];
+                let d = ds.d[x as usize] + Sum::from(self.len[k as usize]);
                 if d > ds.d[y as usize] {
-                    if ds.d[y as usize] == NEG {
+                    if ds.d[y as usize] == FAR {
                         ds.list.push(y);
                     }
                     ds.d[y as usize] = d;
@@ -556,20 +629,20 @@ impl State {
         let ed = &data.edges[e as usize];
         self.search(data, ed.v, true);
         self.search(data, ed.u, false);
-        let le = self.len[e as usize];
+        let le = Sum::from(self.len[e as usize]);
         for i in 0..self.fwd.list.len() {
             let x = self.fwd.list[i] as usize;
             for &k in &data.out[x] {
                 self.work += 1;
                 let f = &data.edges[k as usize];
                 let b = self.bwd.d[f.v as usize];
-                if b > NEG && f.jump > 1 && self.len[k as usize] > NEG && k != e && b + le + self.fwd.d[x] + self.len[k as usize] + f.jump > 0 {
+                if b > FAR && f.jump > 1 && self.len[k as usize] > NEG && k != e && b + le + self.fwd.d[x] + Sum::from(self.len[k as usize]) + Sum::from(f.jump) > 0 {
                     self.cand.push(k);
                 }
             }
         }
         // `e` 自身の残りの文字
-        if ed.jump > 1 && self.fwd.d[ed.u as usize] > NEG && self.fwd.d[ed.u as usize] + le + ed.jump > 0 {
+        if ed.jump > 1 && self.fwd.d[ed.u as usize] > FAR && self.fwd.d[ed.u as usize] + le + Sum::from(ed.jump) > 0 {
             self.cand.push(e);
         }
     }
@@ -837,8 +910,13 @@ mod tests {
                     }
                     if !d.has_pending() {
                         // 長さを一から計算し、真の辺だけの最長路 (Floyd) で確かめる
+                        let lits_of = |e: &Edge| {
+                            let k = data.edges.iter().position(|x| std::ptr::eq(x, e)).unwrap() as u32;
+                            let w = data.groups.iter().find(|w| w.edges.0 <= k && k < w.edges.1).unwrap();
+                            &data.lits[w.lits.0 as usize..w.lits.1 as usize]
+                        };
                         let raw = |e: &Edge, fix: Option<(usize, bool)>| -> f64 {
-                            let r: f64 = data.lits[e.lits.0 as usize..e.lits.1 as usize]
+                            let r: f64 = lits_of(e)
                                 .iter()
                                 .map(|&(j, c)| {
                                     let j = j as usize;
@@ -869,7 +947,7 @@ mod tests {
                         }
                         assert!((0..m).all(|a| dist[a][a] <= tol), "seed {seed}: a positive cycle is left (h {h}, {dist:?})");
                         for e in &data.edges {
-                            for &(j, _) in &data.lits[e.lits.0 as usize..e.lits.1 as usize] {
+                            for &(j, _) in lits_of(e) {
                                 let j = j as usize;
                                 if d.lo[j] == d.up[j] {
                                     continue;

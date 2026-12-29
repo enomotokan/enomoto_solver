@@ -751,7 +751,7 @@ pub fn axpy_row(accum: &mut SparseAccum, row: &[(usize, f64)], pivot: &[(usize, 
 
 /// [`axpy_row`] の、不等式行で微小係数を捨てても行を締めない版 (前処理の代入消去用。analysis/proprow_20261212 の種 639)。
 /// `|v| <= tol` の項 `v x_k` は従来どおり捨てる。ただし `ineq_rhs` が `Some(h)` (`row . x <= h` の不等式行) で、列 `k` の境界が有限で、
-/// 寄与の幅 `|v| * max(|lb_k|, |ub_k|)` が [`AXPY_NEGLIGIBLE`] を超えるなら、右辺を安全側に緩める (`h -= min(v lb_k, v ub_k)`)。
+/// 寄与の幅 `|v| * max(|lb_k|, |ub_k|)` が [`AXPY_NEGLIGIBLE`] (小さい係数のある行ではその分だけ小さい線) を超えるなら、右辺を安全側に緩める (`h -= min(v lb_k, v ub_k)`)。
 ///
 /// 従来は右辺を変えずに捨てていたので、打ち消しで 1e-10 ほど残った係数 (上限 5 の列) を捨てた不等式行が、係数 1e-8 の列の上限を
 /// 締めすぎ、伝播が実行可能な点を切っていた。等式行 (`None`) では、境界が有限で項の大きさが `tol` を越え、丸めの残りでない係数は残し
@@ -804,6 +804,14 @@ pub fn axpy_row_safe(
         return out;
     };
     let all = accum.take_sorted(0.0);
+    // 黙って落とした項も、同じ行のほかの列の境界を 項 / |係数| だけ動かす。等式の側と同じく、一番小さい係数の列でも `tol` を越えて動かない項だけを
+    // 右辺を動かさずに落とす (項 8e-13 を落とした行の係数 9.4e-9 の列が 1.2e-5 ずれ、最適解を切った。fuzz_smallcoef の種 9311407、
+    // analysis/widecoef_20261224 の 79 節)。`ENOMOTO_T_AXPY_NEGLIGIBLE_FINE=0` で絶対の線だけの前の形
+    let negligible = if all.iter().any(|&(_, v)| v.abs() <= tol) && tunable!("ENOMOTO_T_AXPY_NEGLIGIBLE_FINE", 1usize, usize) != 0 {
+        AXPY_NEGLIGIBLE.min(tol * all.iter().map(|e| e.1.abs()).filter(|&v| v > tol).fold(1.0, f64::min))
+    } else {
+        AXPY_NEGLIGIBLE
+    };
     let mut out = Vec::with_capacity(all.len());
     for (k, v) in all {
         if v.abs() > tol && !residue(k, v) {
@@ -811,7 +819,7 @@ pub fn axpy_row_safe(
             continue;
         }
         let (l, u) = (lb[k], ub[k]);
-        if l.is_finite() && u.is_finite() && v.abs() * l.abs().max(u.abs()) > AXPY_NEGLIGIBLE && env_str!("ENOMOTO_PRESOLVE_NEARPAR") != Some("0") {
+        if l.is_finite() && u.is_finite() && v.abs() * l.abs().max(u.abs()) > negligible && env_str!("ENOMOTO_PRESOLVE_NEARPAR") != Some("0") {
             *h -= (v * l).min(v * u);
         }
     }

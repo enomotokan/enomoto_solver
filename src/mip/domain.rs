@@ -430,6 +430,10 @@ impl Domain {
     #[cfg(test)]
     pub(crate) fn cyc_attach(&mut self, p: &MipProblem) -> bool {
         self.cyc = super::cycrule::data(p).map(|d| Box::new(super::cycrule::State::new(p, d)));
+        // 取りこぼしも見るので、手間で休ませない
+        if let Some(c) = &mut self.cyc {
+            c.grant = u64::MAX / 2;
+        }
         self.cyc.is_some()
     }
 
@@ -447,6 +451,7 @@ impl Domain {
     fn cyc_run(&mut self, p: &MipProblem, stop: &mut Option<&mut dyn FnMut() -> bool>, work: &mut usize) -> bool {
         use super::cycrule::{add, Step};
         let Some(mut st) = self.cyc.take() else { return true };
+        st.grant += (*work - st.mark) as u64;
         let (w0, saved) = (st.work, self.cur_reason);
         let mut going = true;
         while !st.idle() {
@@ -455,7 +460,7 @@ impl Domain {
                 break;
             }
             let (c, conf) = match st.next(&self.lo, &self.up, self.stack.len()) {
-                Step::Done => break,
+                Step::Done | Step::Pause => break,
                 Step::Conflict(c) => (c, true),
                 Step::Fix(c) => (c, false),
             };
@@ -503,6 +508,7 @@ impl Domain {
         if st.sh.is_none() {
             *work += w as usize;
         }
+        st.mark = *work;
         self.cyc = Some(st);
         going
     }
@@ -1669,6 +1675,9 @@ impl Domain {
         super::dyncount::inc_main(super::dyncount::PROP_CALLS);
         let mut work = 0usize;
         let (cyc_s0, mut cyc_cut) = (self.stack.len(), false);
+        if let Some(c) = &mut self.cyc {
+            c.mark = 0;
+        }
         loop {
             // 含意を先に伝播する (固定された 2 値列の文字と同時に成り立たない文字の列を、反対の値に固定する)。
             // 理由は記録しない (衝突解析では決定と同じに扱われるが、矛盾する境界の組としては正しいまま)
@@ -1862,6 +1871,9 @@ impl Domain {
                 cyc_cut = true;
                 break;
             }
+        }
+        if let Some(c) = &mut self.cyc {
+            c.grant += (work - c.mark) as u64;
         }
         // 走査した行の長さはまとめて足す (伝播の途中では読まないので、行ごとに足すのと同じ)
         DEBUG_WORK.with(|w| w.set(w.get() + work as u64));
