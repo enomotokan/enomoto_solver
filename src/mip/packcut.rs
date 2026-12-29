@@ -329,7 +329,7 @@ impl Pack {
 
 /// DFF の種類とパラメータ (p/q は容量に対する割合)
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Dff {
+pub(crate) enum Dff {
     /// そのまま
     Id,
     /// u^(k)
@@ -344,7 +344,7 @@ enum Dff {
 
 impl Dff {
     /// f(1) に当たる値と、重み w を写す関数。使えないパラメータなら `None`
-    fn top(self, c: i64) -> Option<i64> {
+    pub(crate) fn top(self, c: i64) -> Option<i64> {
         match self {
             Dff::Id => Some(c),
             Dff::U(k) => (k >= 1).then(|| c.checked_mul(k)).flatten(),
@@ -353,7 +353,7 @@ impl Dff {
             Dff::Ccm(p, q) => (p > 0 && 2 * i128::from(p) <= i128::from(q)).then(|| 2 * (q / p)),
         }
     }
-    fn map(self, w: i64, c: i64) -> i64 {
+    pub(crate) fn map(self, w: i64, c: i64) -> i64 {
         let (w_, c_) = (i128::from(w), i128::from(c));
         match self {
             Dff::Id => w,
@@ -380,7 +380,7 @@ impl Dff {
 }
 
 /// 試すパラメータ: 重みの境目 (w, w + 1, C − w, C − w + 1) と、その 1/m
-fn params(ws: &[i64], c: i64, kmax: i64, mmax: i64) -> Vec<Dff> {
+pub(crate) fn params(ws: &[i64], c: i64, kmax: i64, mmax: i64) -> Vec<Dff> {
     let mut v = vec![Dff::Id];
     v.extend((1..=kmax).map(Dff::U));
     let mut eps: Vec<i64> = ws.iter().flat_map(|&w| [w, w + 1, c - w, c - w + 1]).filter(|&e| e > 0 && 2 * e <= c).collect();
@@ -1216,6 +1216,86 @@ impl<L: MipLp> Solver<'_, L> {
             let s = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
             eprintln!("PACKCUT: kept {} rows {s:?} obj {:.10e}", kept.len(), self.lp.objective() + off);
         }
+    }
+}
+
+impl<L: MipLp> Solver<'_, L> {
+    /// 診断 `ENOMOTO_MIP_FORMSTAGE` の `S` (analysis/boundtry_20261229、数え用): [`Self::packcut_run`] の `mc` を箱の行に限らず全部の行に広げたもの。
+    /// 今の c-MIR ([`generate_cuts`]) とクリークの分離を、`secs` 秒まで素直に全部足しては緩んだ行を外して解き直す。LP が実行不能なら真
+    pub(super) fn boundtry_simple(&mut self, secs: f64) -> bool {
+        let p = self.p;
+        let t = Instant::now();
+        let end = t + Duration::from_secs_f64(secs);
+        let end = self.deadline.map_or(end, |d| d.min(end));
+        let g = self.clique_graph_get();
+        let (lo, up) = (self.dom.global_lo.clone(), self.dom.global_up.clone());
+        let base = self.lp.num_rows();
+        let (o0, mut o1, mut nr, mut dead, mut why) = (self.lp.objective(), self.lp.objective(), 0usize, false, "time");
+        'main: while Instant::now() < end {
+            let z = self.lp.col_values();
+            if z.len() != p.n {
+                why = "no LP point";
+                break;
+            }
+            let mut cuts: Vec<Cut> = Vec::new();
+            {
+                let vars = CutVars { lo: &lo, up: &up, is_int: &p.is_int, x: &z, vb: None, imp: None };
+                for i in 0..p.m {
+                    if Instant::now() > end {
+                        break 'main;
+                    }
+                    let row: &[(usize, f64)] = &p.rows[i];
+                    // 緩んだ側からは作らない (余りが係数の最大以上の行は割り切りで破れにくい。全部の行を回す秒を抑えるための絞り)
+                    let act: f64 = row.iter().map(|&(j, a)| a * z[j]).sum();
+                    let big = row.iter().map(|t| t.1.abs()).fold(0.0, f64::max);
+                    if p.row_up[i].is_finite() && p.row_up[i] - act < big {
+                        for c in generate_cuts(&vars, row, p.row_up[i], false, true) {
+                            cuts.extend(finish(c.coefs, c.rhs, &z, Fam::Mir, false, "mir"));
+                        }
+                    }
+                    if p.row_lo[i].is_finite() && act - p.row_lo[i] < big {
+                        let neg: Vec<(usize, f64)> = row.iter().map(|&(j, a)| (j, -a)).collect();
+                        for c in generate_cuts(&vars, &neg, -p.row_lo[i], false, true) {
+                            cuts.extend(finish(c.coefs, c.rhs, &z, Fam::Mir, false, "mir"));
+                        }
+                    }
+                }
+            }
+            for c in g.separate(&z, 500) {
+                cuts.extend(finish(c.coefs, c.rhs, &z, Fam::Clq, true, "clq"));
+            }
+            let sel = select(cuts, 500, p.n);
+            if sel.is_empty() {
+                why = "no cuts";
+                break;
+            }
+            let m1 = self.lp.num_rows();
+            if m1 > base {
+                let b = self.lp.basis();
+                let rm: Vec<bool> = (0..m1).map(|i| i >= base && b.row[i] == VarStatus::Basic).collect();
+                if rm.iter().any(|&q| q) {
+                    self.lp.delete_rows(&rm);
+                }
+            }
+            let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = sel.into_iter().map(|c| (c.row, f64::NEG_INFINITY, c.rhs)).collect();
+            self.lp.add_rows(&rows);
+            let s = self.lp.solve(&SolveLimits { deadline: Some(end), ..Default::default() });
+            nr += 1;
+            match s {
+                LpStatus::Optimal => o1 = self.lp.objective(),
+                LpStatus::Infeasible => {
+                    dead = true;
+                    why = "infeasible";
+                    break;
+                }
+                _ => {
+                    why = "LP stopped";
+                    break;
+                }
+            }
+        }
+        eprintln!("FORMSTAGE S: simple loop {why} rounds {nr} obj {:.10e} -> {:.10e} rows {} secs {:.3}", o0 + p.offset, o1 + p.offset, self.lp.num_rows() - base, t.elapsed().as_secs_f64());
+        dead
     }
 }
 
