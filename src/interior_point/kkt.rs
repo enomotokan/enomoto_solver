@@ -147,6 +147,8 @@ fn symbolic_with_ordering(pat: &SymbolicSparseColMat<usize>, dbg: bool, limit: u
 }
 
 fn symbolic_with_ordering_inner(pat: &SymbolicSparseColMat<usize>, dbg: bool, limit: usize) -> Option<SymbolicCholesky<usize>> {
+    let size = (pat.compute_nnz() + pat.nrows()) as f64;
+    crate::cancel::alt_chunk(crate::ticks::IC_AMD, size);
     // `ENOMOTO_IPM_ORDER_DETACH` (既定オン、2026-11-29、`0` か `off` で前の形): 並べ替え (AMD・METIS) と記号分解は faer・METIS の中で
     // 止めの合図を見ないので、パターンの非零が `ENOMOTO_T_CHOL_ORDER_DETACH_NNZ` (既定 200 万) 以上で、このスレッドに止めの合図
     // (トークンか期限) があるときは、別スレッドで計算して 5 ms ごとに [`crate::cancel::is_cancelled`] を見ながら待つ。合図が立ったら結果を
@@ -176,15 +178,19 @@ fn symbolic_with_ordering_inner(pat: &SymbolicSparseColMat<usize>, dbg: bool, li
         let state = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0));
         let st = state.clone();
         std::thread::spawn(move || {
-            let r = symbolic_with_ordering_core(&pat, dbg, limit, par);
+            let mut metis = false;
+            let r = symbolic_with_ordering_core(&pat, dbg, limit, par, &mut metis);
             if st.swap(1, std::sync::atomic::Ordering::AcqRel) == 2 {
                 ORDER_ABANDONED.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
             }
-            let _ = tx.send(r);
+            let _ = tx.send((r, metis));
         });
         loop {
             match rx.recv_timeout(std::time::Duration::from_millis(5)) {
-                Ok(r) => return r,
+                Ok((r, metis)) => {
+                    count_metis(size, metis);
+                    return r;
+                }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                     if crate::cancel::is_cancelled() {
                         if state.compare_exchange(0, 2, std::sync::atomic::Ordering::AcqRel, std::sync::atomic::Ordering::Acquire).is_ok() {
@@ -198,7 +204,17 @@ fn symbolic_with_ordering_inner(pat: &SymbolicSparseColMat<usize>, dbg: bool, li
             }
         }
     }
-    symbolic_with_ordering_core(pat, dbg, limit, rayon::current_num_threads() > 1)
+    let mut metis = false;
+    let r = symbolic_with_ordering_core(pat, dbg, limit, rayon::current_num_threads() > 1, &mut metis);
+    count_metis(size, metis);
+    r
+}
+
+/// METIS を試したら、その仕事の量を数える ([`crate::ticks::ipmc`]。別スレッドで並べ替えたときも、待っていたスレッドで数える)
+fn count_metis(size: f64, tried: bool) {
+    if tried {
+        crate::ticks::ipmc(crate::ticks::IC_METIS, size);
+    }
 }
 
 /// 呼び手が待つのをやめて、まだ別スレッドで回っている並べ替え ([`symbolic_with_ordering`]) の数
@@ -217,7 +233,7 @@ fn order_busy(size: usize) -> bool {
         && size >= tunable!("ENOMOTO_T_CHOL_ORDER_DETACH_NNZ", 2_000_000usize, usize).max(1)
 }
 
-fn symbolic_with_ordering_core(pat: &SymbolicSparseColMat<usize>, dbg: bool, limit: usize, par: bool) -> Option<SymbolicCholesky<usize>> {
+fn symbolic_with_ordering_core(pat: &SymbolicSparseColMat<usize>, dbg: bool, limit: usize, par: bool, metis: &mut bool) -> Option<SymbolicCholesky<usize>> {
     let mode = tunable!("ENOMOTO_T_CHOL_ORDER", 2u8, u8);
     let min_n = tunable!("ENOMOTO_T_CHOL_ORDER_MIN_N", 1000usize, usize);
     let amd = || factorize_symbolic_cholesky::<usize>(pat.as_ref(), Side::Upper, SymmetricOrdering::Amd, chol_symbolic_params()).ok();
@@ -260,6 +276,7 @@ fn symbolic_with_ordering_core(pat: &SymbolicSparseColMat<usize>, dbg: bool, lim
         }
         return a;
     }
+    *metis = true;
     let (nd, t_nd) = pre_nd.unwrap_or_else(metis_symbolic);
     if mode == 1 {
         if dbg {
@@ -1080,6 +1097,7 @@ impl NormalKkt {
         trip_start.push(n_trip);
         let dbg = env_str!("ENOMOTO_DEBUG_IPM").is_some();
         let t0 = std::time::Instant::now();
+        crate::cancel::alt_chunk(crate::ticks::IC_TRIP, (n_trip + p) as f64);
         // `M = Σ_j a_j a_j^T + I` (疎な列だけ) の上三角のパターンを、組を並べ替えずに列ごとに作る (Gustavson)。
         // 列 `c` の行 `r <= c` は、行 `c` に非零を持つ疎な列 `j` の非零の行のうち `c` 以下のもの。
         let mut m_ptr = vec![0usize; p + 1];
@@ -2105,6 +2123,51 @@ impl IpmKkt {
         }
     }
 
+    /// 求解 1 回の仕事の量 (種類、量) ([`crate::ticks::ipmc`])
+    pub fn solve_work(&self, nnz: usize, dim: usize) -> [(usize, f64); 4] {
+        use crate::ticks::*;
+        // 密な列: 右辺ごとに `W` (か疎な `V`) を 2 度かけ、k 次の密な三角求解を 2 度
+        let wood = match self {
+            IpmKkt::Normal(k) => {
+                let kd = k.dense_cols.len();
+                2 * if k.use_v { k.v_cols.iter().map(|c| c.0.len()).sum::<usize>() } else { k.p * kd } + kd * kd
+            }
+            IpmKkt::Aug(_) => 0,
+        };
+        [(IC_TRI, 2.0 * self.factor_nnz() as f64), (IC_VEC, (2 * nnz + dim) as f64), (IC_NSOL, 1.0), (IC_WOOD, wood as f64)]
+    }
+
+    /// 数値分解 1 回 (内点法の反復 1 回) の仕事の量 (種類、量) ([`crate::ticks::ipmc`])。`n` は列の数。疎な `V` を使うかは作るまで分からないので、
+    /// 前の分解で使っていればその非零で数える
+    pub fn factor_work(&self, n: usize) -> [(usize, f64); 6] {
+        use crate::ticks::*;
+        let [fl, asm, btri, wood] = match self {
+            IpmKkt::Normal(k) => {
+                let kd = k.dense_cols.len();
+                let nz: usize = k.dense_cols.iter().map(|&j| k.col_ptr[j + 1] - k.col_ptr[j]).sum();
+                let (tri, wood) = if k.use_v {
+                    let v = k.v_cols.iter().map(|c| c.0.len()).sum::<usize>() as f64;
+                    (v * k.factor_nnz() as f64 / k.p.max(1) as f64, v * v / k.p.max(1) as f64)
+                } else {
+                    ((2 * kd) as f64 * k.factor_nnz() as f64, (kd * nz) as f64)
+                };
+                [chol_flops(&k.chol_symbolic), (k.dest.len() + k.values.len()) as f64, tri, wood + (kd as f64).powi(3) / 3.0]
+            }
+            IpmKkt::Aug(k) => [chol_flops(&k.chol_symbolic), 0.0, 0.0, 0.0],
+        };
+        let dim = n + match self {
+            IpmKkt::Normal(k) => k.p,
+            IpmKkt::Aug(k) => k.dim() - n,
+        };
+        [(IC_FLOPS, fl), (IC_ASM, asm), (IC_BTRI, btri), (IC_WOOD, wood), (IC_FNZ, self.factor_nnz() as f64), (IC_DIM, dim as f64)]
+    }
+
+    fn count_factor(&self, n: usize) {
+        for (k, v) in self.factor_work(n) {
+            crate::ticks::ipmc(k, v);
+        }
+    }
+
     /// 数値分解の演算量の見積もり (記号分解から決まる)。
     pub fn factor_flops(&self) -> f64 {
         match self {
@@ -2120,6 +2183,7 @@ impl IpmKkt {
         // 分解は rayon のプールの全部を使う (主のほか プールの数 − 1 本)
         let _hold = crate::mip::fj::ParHold::enter(if !inner_seq() && crate::mip::fj::parhold('r') { rayon::current_num_threads().saturating_sub(1) } else { 0 });
         let t0 = ipm_prof_on().then(std::time::Instant::now);
+        self.count_factor(top.len());
         let ok = match self {
             IpmKkt::Normal(k) => k.factor(top, delta),
             IpmKkt::Aug(k) => {
@@ -2210,6 +2274,9 @@ impl IpmKkt {
 
     fn solve_plain(&mut self, a: &FaerCsr, at: &FaerCsr, rhs: &mut [f64]) {
         let t0 = ipm_prof_on().then(std::time::Instant::now);
+        for (k, v) in self.solve_work(a.compute_nnz(), rhs.len()) {
+            crate::ticks::ipmc(k, v);
+        }
         match self {
             IpmKkt::Normal(k) => k.solve_in_place(a, at, rhs),
             IpmKkt::Aug(k) => k.solve_in_place(rhs),

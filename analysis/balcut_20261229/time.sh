@@ -6,4 +6,7 @@ python3 run.py $O/time.jsonl 4 600 $(a "neos859080 rout swath1 neos-1456979 supp
 python3 run.py $O/time.jsonl 1 600 $(a "neos859080 rout swath1 neos-1456979 supportcase33 swath3" 4 "s1 q1") $(a tbfp-network 4 s1)
 D=neos-2746589-doon; python3 run.py $O/time.jsonl 1 600 $(a $D 4 "s1 s2 s3 s4") $(for s in s1 s2; do printf " $D:4:$s:0+c2011.95 $D:4:$s:f+c2011.95"; done)
 python3 run.py $O/time.jsonl 4 600 $(a "neos-4387871-tavua tbfp-network peg-solitaire-a3 satellites2-40 satellites2-60-fs neos-3216931-puriri neos-3656078-kumeu" 1 s1)
+# 害が見えた問題 (s1・q1 の比の幾何平均が 1.1 以上: swath3 4T、swath1 4T と 1T、supportcase33 1T) に種を足す
+python3 run.py $O/time.jsonl 4 600 $(a "swath3 swath1 supportcase33" 1 "s2 q2 s3")
+python3 run.py $O/time.jsonl 1 600 $(a "swath3 swath1 supportcase33" 4 "s2 q2 s3")
 echo ALLDONE
