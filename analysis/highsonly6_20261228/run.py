@@ -21,9 +21,11 @@ print("RES "+json.dumps(dict(status="time_limit" if s=="time limit reached" else
 X = {"nof": {"ENOMOTO_MIP_TREEEFF": "rpshg"}, "df": {"ENOMOTO_MIP_HO4_ACFIX": "df"}, "allh": {"ENOMOTO_MIP_RESTART_ALL_HEURS": "1"}, "solr": {"ENOMOTO_MIP_CUTNOCAP": "r"}, "r": {"ENOMOTO_MIP_CUTNOCAP": "r"}, "cut": {"ENOMOTO_MIP_RR2UB": "wr"}}
 # r・solr の CUTNOCAP は今のコードにない札だった (= ours・sol の回し直し)。c・solc: 根のカットの回数・裏の手間・裏の待ちの上限を外す (止めるのは停滞と根の時間 60 秒)
 NC = {"ENOMOTO_T_MIP_CUT_ROUNDS": "1000", "ENOMOTO_T_MIP_BG_DETERM_WORK": "200", "ENOMOTO_MIP_BG_DETERM_WAITCUT": "0"}
+X.update(rr={"ENOMOTO_MIP_ROOTRESTART2": "0"}, rrds={"ENOMOTO_MIP_ROOTRESTART2": "0", "ENOMOTO_MIP_DUALSTACK": "1"})  # rr: 根の再スタートの判定を前の形 (固定の割合だけ) に戻す
 X.update(c=NC, solc=NC, ds={"ENOMOTO_MIP_DUALSTACK": "1"}, dsc={"ENOMOTO_MIP_DUALSTACK": "1", "ENOMOTO_MIP_RR2UB": "wr"})  # ds: 双対を重ねて固定を増やす試作、dsc: それ + 打ち切り値
-SO = b"".join(f.read_bytes() for f in (W / "python").rglob("*.so"))
-if bad := {k for v in X.values() for k in v if k.encode() not in SO} - {"ENOMOTO_MIP_CUTNOCAP"}: sys.exit(f"### この版にない札: {bad}")
+X["dfc"] = {"ENOMOTO_MIP_HO4_ACFIX": "df", "ENOMOTO_MIP_RR2UB": "wr"}  # df: 解析的中心の双対で固定、dfc: それ + 打ち切り値
+sys.path.insert(0, str(M / "scripts")); from check_flags import check
+if bad := set(check((W / "SRC").read_text().strip(), {k for v in X.values() for k in v})[0]) - {"ENOMOTO_MIP_CUTNOCAP"}: sys.exit(f"### この版にない札: {bad}")
 # cut: 当方の前処理 (双対の簡約) が渡した最適解 z* を実行不能として落とす 3 問で、解を持っているときの刈り込みの上限だけを渡す
 # (目的が整数の satellites2 は z* - 0.5、ほかは z* - 1e-4 |z*| = HiGHS と同じ相対ギャップ)。証明できると status は infeasible になる
 CUT = {"satellites2-60-fs": -19.5, "neos-873061": 113.6634249761 * (1 - 1e-4), "s250r10": -0.17178048342316427 * (1 + 1e-4)}
@@ -43,8 +45,8 @@ U += [(p, q, (x,)) for q in (0, 2, 3) for p, x in (("rd-rplusc-21", "nof"), ("sa
 U += [(p, q, ("sol", "hsol") if i % 2 else ("hsol", "sol")) for i, q in enumerate((0, 2)) for p in P]  # (3) 同じ最適解を最初に渡す
 U += [(p, q, ("allh",)) for q in (0, 2) for p in ("s250r10", "nexp-150-20-8-5")]  # 再スタートの後に、前に失敗したヒューリスティクスも回す
 U += [(p, q, ("cut",)) for q in (0, 2) for p in CUT] + [("nexp-150-20-8-5", q, ("solr", "r") if q else ("r", "solr")) for q in (0, 2)]
-U = [(p, q, w) for q in (0, 2) for p in ("neos-873061", "satellites2-60-fs") for w in (("ds",), ("dsc",))] + [("nexp-150-20-8-5", q, ("solc", "c") if q else ("c", "solc")) for q in (0, 2)] + U
-U.sort(key=lambda u: not (u[2][0] in ("sol", "hsol", "cut", "solr", "r", "ds", "dsc", "c", "solc") and u[0] in P[:3] + P[5:]))  # 再スタートの 4 問の sol・hsol を先に (並び 2 の後に順だけ変えた)
+U = [("neos-873061", q, w) for q in (2, 0) for w in (("rr",), ("rrds",))] + [(p, q, w) for q in (0, 2) for p in ("neos-873061", "satellites2-60-fs") for w in (("ds",), ("dsc",))] + [(p, q, w) for q in (0, 2) for p in ("neos-873061", "satellites2-60-fs") for w in (("df",), ("dfc",))] + [("nexp-150-20-8-5", q, ("solc", "c") if q else ("c", "solc")) for q in (0, 2)] + U
+U.sort(key=lambda u: not (u[2][0] in ("rr", "rrds", "sol", "hsol", "cut", "solr", "r", "ds", "dsc", "df", "dfc", "c", "solc") and u[0] in P[:3] + P[5:]))  # 再スタートの 4 問の sol・hsol を先に (並び 2 の後に順だけ変えた)
 for p, q, ws in U:
     ws = [w for w in ws if (p, q, w) not in done]
     if not ws: continue
@@ -52,11 +54,12 @@ for p, q, ws in U:
     mps = src = M / f".miplib_cache/{p}.mps"
     if q: mps = TMP / f"{p}__q{q}.mps"; mps.exists() or subprocess.run([sys.executable, "-I", str(D.parent / "frac_20261226/permute_mps.py"), str(src), str(mps), str(q)], check=True)
     for w in ws:
+        done.add((p, q, w))
         x0 = give(p, q) if w in ("sol", "hsol", "solr", "solc") else ""
         env = {a: b for a, b in os.environ.items() if not a.startswith("ENOMOTO_")}; env["OPENBLAS_NUM_THREADS"] = "1"
         if w not in ("highs", "hsol"):
             if x0: env["ENOMOTO_MIP_START_FILE"] = x0
-            if w in ("cut", "dsc"): env["ENOMOTO_MIP_CUTOFF"] = repr(CUT[p])
+            if w in ("cut", "dsc", "dfc"): env["ENOMOTO_MIP_CUTOFF"] = repr(CUT[p])
             env.update(X.get(w, {}), ENOMOTO_T_COEF_TIGHTEN_EXACT="2", PYTHONPATH=str(W / "python"), ENOMOTO_T_MIP_SEED="1", ENOMOTO_MIP_LOG="1")
             if q: env["ENOMOTO_MIP_REORDER"] = "0"
             cmd = [sys.executable, str(D.parent / "rel240g_20261228/worker.py"), "ours", str(mps), "600", "4", "1e-4"]

@@ -1,29 +1,29 @@
 diff --git a/src/mip/solver.rs b/src/mip/solver.rs
-index 59096a3801..465340a4bc 100644
+index 64b3820ce8..e4a034bfe1 100644
 --- a/src/mip/solver.rs
 +++ b/src/mip/solver.rs
-@@ -20763,13 +20763,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -20793,6 +20793,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
          let lcg_closed = self.lcgt.as_ref().map(|h| h.sh.closed.clone()).filter(|_| !self.params.submip && crate::cancel::inherit().flag().is_none());
          // 試作 `ENOMOTO_LU_TINY_ROOT` ([`crate::simplex::lu::TinyRoot`]): 主の根の最初の LP の間だけ、FTRAN・BTRAN の 1e-14 以下の値を捨てる
          let tiny_root = matches!(root_kind, Some(3) | Some(4)).then(|| crate::simplex::lu::TinyRoot::put(true));
--        // 診断 `ENOMOTO_MIP_ROOTLP_BDSTOP=log` ([`crate::simplex::slope_intercept_dual::rootbd_set`])
--        let rbd = env_str!("ENOMOTO_MIP_ROOTLP_BDSTOP").is_some_and(|v| v == "log").then(|| {
-+        // 試作 `ENOMOTO_MIP_ROOTLP_BDSTOP` ([`crate::simplex::slope_intercept_dual::rootbd_set`])
++        // 試作 `ENOMOTO_MIP_ROOTLP_BDSTOP` ([`crate::simplex::mip_lp::RootBd`])
 +        let rbd = env_str!("ENOMOTO_MIP_ROOTLP_BDSTOP").filter(|&v| safebd && v != "0" && v != "off").map(|_| {
-             let lim = self.prune_limit();
-             let ok = lim.is_finite() && self.root_gap_closed_at(f64::INFINITY);
--            let id = crate::simplex::slope_intercept_dual::rootbd_set(ok.then(|| lim - self.p.offset));
-+            let id = crate::simplex::slope_intercept_dual::rootbd_set(ok.then(|| (lim - self.p.offset, (crate::simplex::mip_lp::safebd_addr(), self.lp.num_rows(), self.p.n))));
-             (id, lim, ok, Instant::now(), self.start.elapsed().as_secs_f64())
-         });
++            let lim = self.prune_limit();
++            let ok = lim.is_finite() && self.root_gap_closed_at(f64::INFINITY);
++            static NEXT_ROOTBD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++            (NEXT_ROOTBD.fetch_add(1, std::sync::atomic::Ordering::Relaxed), lim, ok, Instant::now(), self.start.elapsed().as_secs_f64())
++        });
 +        // 同じ試作: 届いた側が同時実行の相手を止める合図。LCG の専用スレッドの印があればそれ (今の根の LP の止める合図)、なければ新しく置く
 +        // (外側から渡された合図には触らない)
 +        let rbd_halt = rbd.is_some().then(|| lcg_closed.clone().or_else(|| crate::cancel::inherit().flag().is_none().then(Default::default))).flatten();
-+        crate::simplex::slope_intercept_dual::rootbd_halt_set(rbd_halt.clone());
++        let rbd_fired = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
++        if let Some((id, lim, _, t0, _)) = rbd.filter(|r| r.2) {
++            crate::simplex::mip_lp::rootbd_set(Some(crate::simplex::mip_lp::RootBd { cut: lim - self.p.offset, t0, id, dim: (self.lp.num_rows(), self.p.n), halt: rbd_halt.clone(), fired: rbd_fired.clone() }));
++        }
          let mut root_st = if let Some(st) = self.rootlp3_solve(rootlp3.as_ref()) {
              st
          } else if let Some(st) = self.rootlp_presolve_solve(root_kind) {
-@@ -20795,7 +20799,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -20818,7 +20832,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
          } else if super::hybrid::has('p') && mip_threads() == 1 && root_kind == Some(4) && !proof_only() && self.fj_thread.is_none() {
              // 試作 `ENOMOTO_MIP_HYBRID` の `p` ([`Self::with_root_lp_ls`]): 1 スレッドの根の LP の反復の合間に局所探索を時分けで回す
              self.with_root_lp_ls(|s| s.lp.solve(&SolveLimits { deadline: s.deadline, ..Default::default() }))
@@ -32,22 +32,22 @@ index 59096a3801..465340a4bc 100644
              crate::cancel::with_halt(Some(c.clone()), || self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() }))
          } else {
              self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() })
-@@ -20813,15 +20817,42 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -20836,7 +20850,40 @@ impl<'a, L: MipLp> Solver<'a, L> {
          if let Some(p) = rootpert_prev {
              crate::simplex::set_root_perturb_mult(p);
          }
-+        let mut rbd_fired = false;
-         if let Some((id, lim, ok, t, at)) = rbd {
-             crate::simplex::slope_intercept_dual::rootbd_set(None);
-+            rbd_fired = crate::simplex::slope_intercept_dual::rootbd_halt_set(None);
-             let z = if root_st == LpStatus::Optimal { self.lp.objective() + self.p.offset } else { f64::NAN };
--            eprintln!(
++        if let Some((id, lim, ok, t, at)) = rbd {
++            crate::simplex::mip_lp::rootbd_set(None);
++            // 合図を立てたのがこの試作なら戻す (LCG のスレッドの「閉じた」の印を借りているので、残すと後の判定が LCG の証明と取り違える)
++            if rbd_fired.load(std::sync::atomic::Ordering::Acquire) {
++                rbd_halt.as_ref().inspect(|c| c.store(false, std::sync::atomic::Ordering::Release));
++            }
++            let z = if root_st == LpStatus::Optimal { self.lp.objective() + self.p.offset } else { f64::NAN };
 +            if crate::diag_on() { eprintln!(
-                 "ROOTBD end id={id} submip={} restarts={} tid={} snap={} at={at:.3} secs={:.4} st={root_st:?} inc={:?} lim={lim:.10e} can={ok} obj={z:.10e} closed={} rows={} cols={} nnzbasis={:?}",
-                 self.params.submip, self.params.restarts, self.pool_tid, self.snap.is_some(), t.elapsed().as_secs_f64(), self.incumbent.as_ref().map(|(z, _)| *z), ok && z >= lim, self.lp.num_rows(), self.p.n, root_kind
--            );
++                "ROOTBD end id={id} submip={} restarts={} tid={} snap={} at={at:.3} secs={:.4} st={root_st:?} inc={:?} lim={lim:.10e} can={ok} obj={z:.10e} closed={} rows={} cols={} nnzbasis={:?}",
++                self.params.submip, self.params.restarts, self.pool_tid, self.snap.is_some(), t.elapsed().as_secs_f64(), self.incumbent.as_ref().map(|(z, _)| *z), ok && z >= lim, self.lp.num_rows(), self.p.n, root_kind
 +            ); }
-         }
++        }
          let safebd_lb = if safebd { crate::simplex::mip_lp::safebd_end().filter(|&(m, ..)| m == self.lp.num_rows()).map(|(_, v, e)| safebd_rounded(v, e, self.p.offset)) } else { None };
 +        // 試作 `ENOMOTO_MIP_ROOTLP_BDSTOP`: 途中の双対の安全な下界が打ち切り値に届いて止まったなら、根を閉じる
 +        if rbd.is_some_and(|r| r.2) && root_st == LpStatus::TimeLimit && !self.time_up() && env_str!("ENOMOTO_MIP_ROOTLP_BDSTOP") != Some("log") {
@@ -65,10 +65,6 @@ index 59096a3801..465340a4bc 100644
 +                self.join_fj_thread();
 +                return self.finish_root_gap("Lagrangian bound of the unfinished root LP", z);
 +            }
-+            if rbd_fired {
-+                // 合図を立てたのはこの試作なので戻す
-+                rbd_halt.as_ref().inspect(|c| c.store(false, std::sync::atomic::Ordering::Release));
-+            }
 +            if !lcg_closed.as_ref().is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire)) {
 +                // 確かめ直しで届かなかった (丸めの余裕の違いなど): 打ち切り値なしで続きを解く
 +                root_st = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
@@ -78,26 +74,95 @@ index 59096a3801..465340a4bc 100644
              if xo_int {
                  crate::simplex::set_xo_int_hint(None);
 diff --git a/src/simplex/mip_lp.rs b/src/simplex/mip_lp.rs
-index fe5d04d38e..04fbff675b 100644
+index c3acd1f7d3..2046973236 100644
 --- a/src/simplex/mip_lp.rs
 +++ b/src/simplex/mip_lp.rs
-@@ -384,6 +384,11 @@ fn safebd_sink() -> (Option<SafebdSink>, f64) {
-     (SAFEBD_SINK.with(|c| c.borrow().clone()), crate::simplex::root_perturb_mult())
- }
- 
-+/// このスレッドの下界の置き場の番地 (なければ 0)。根の LP のスレッドとその写しかどうかの印に使う ([`sid::rootbd_set`])
-+pub(crate) fn safebd_addr() -> usize {
-+    SAFEBD_SINK.with(|c| c.borrow().as_ref().map_or(0, |s| Arc::as_ptr(s) as *const () as usize))
+@@ -360,7 +360,39 @@ pub(crate) fn rootlp_safebd_on() -> bool {
+ /// [`rootlp_safebd_on`] の下界の置き場 (行の数, 下界 (LP の座標、定数を含む)) の最大。同じ LP の写し (尺度つき・同時実行の別スレッドの二段解法
+ /// など) の下界はどれも同じ LP の最適値の下界なので、最大を採ってよい。写しを解く別スレッドにも [`SafebdScope`] で渡す
+ /// 3 つ目は、行の右辺の丸めで下界が動きうる幅 ([`TwoStageLp::rhs_round`])
+-pub(crate) type SafebdSink = Arc<std::sync::Mutex<Option<(usize, f64, f64)>>>;
++#[derive(Default)]
++pub(crate) struct SafebdSinkIn {
++    rec: std::sync::Mutex<Option<(usize, f64, f64)>>,
++    /// 試作 `ENOMOTO_MIP_ROOTLP_BDSTOP`: 途中の下界がここに届いたら求解を止める打ち切り値 ([`rootbd_set`])
++    stop: std::sync::Mutex<Option<RootBd>>,
++}
++pub(crate) type SafebdSink = Arc<SafebdSinkIn>;
++
++/// 試作 `ENOMOTO_MIP_ROOTLP_BDSTOP` (既定は切。analysis/rootbd_20261228): 根の LP の途中で、双対からの安全な下界が打ち切り値に届いたら止める (`1`)。
++/// `log` は届いた時刻を出すだけで止めない。届くまでの道筋はどちらも変わらない。根の LP の置き場 ([`SafebdSink`]) に持たせるので、この LP を解くスレッドと
++/// 同時実行の写しだけに伝わり、並行して別の LP (整数を解の値に固定した LP・同じプロセスの別の求解) を解くスレッドには当たらない
++#[derive(Clone)]
++pub(crate) struct RootBd {
++    /// 打ち切り値 (LP の座標、LP の定数を含む)
++    pub cut: f64,
++    pub t0: std::time::Instant,
++    pub id: u64,
++    /// 根の LP の行・列の数 (同じスレッドが解く縮めた LP などに当てない)
++    pub dim: (usize, usize),
++    /// 届いた側が、安全な下界を記録した後に立てる、同時実行の相手 (内点法など) を止める合図 (主の側が渡したもの)
++    pub halt: Option<Arc<std::sync::atomic::AtomicBool>>,
++    /// `halt` を立てたのがこの試作か
++    pub fired: Arc<std::sync::atomic::AtomicBool>,
 +}
 +
- /// 別スレッドで写しを解く間、そのスレッドに根の LP の文脈 ([`safebd_sink`]) を置き、抜けるときに前の値へ戻す
- struct SafebdScope(Option<SafebdSink>, f64);
++/// このスレッドの置き場に [`RootBd`] を置く・外す
++pub(crate) fn rootbd_set(v: Option<RootBd>) {
++    SAFEBD_SINK.with(|c| {
++        if let Some(s) = c.borrow().as_ref() {
++            *s.stop.lock().unwrap_or_else(|e| e.into_inner()) = v;
++        }
++    });
++}
  
-@@ -730,6 +735,56 @@ fn xolazy_record(winner: &'static str, t0: std::time::Instant, stamp: Option<&su
+ thread_local! {
+     /// [`rootlp_safebd_on`]: このスレッドの求解が時間・反復の上限で止まったら下界を記録する置き場 (なければ記録しない)
+@@ -369,13 +401,13 @@ thread_local! {
+ 
+ /// [`rootlp_safebd_on`]: このスレッドで、これからの求解が時間・反復の上限で止まったときの下界を記録し始める
+ pub(crate) fn safebd_begin() {
+-    SAFEBD_SINK.with(|c| *c.borrow_mut() = Some(Arc::new(std::sync::Mutex::new(None))));
++    SAFEBD_SINK.with(|c| *c.borrow_mut() = Some(Arc::default()));
+ }
+ 
+ /// `ENOMOTO_MIP_SBCAPLB` (既定、強分枝の子の LP、`crate::mip::solver`): 前の置き場を退けて新しい置き場で記録を始める (戻すのは [`safebd_pop`])。
+ /// 根の LP の記録 ([`safebd_begin`]) の最中に呼ばれても、そちらの置き場を壊さない
+ pub(crate) fn safebd_push() -> Option<SafebdSink> {
+-    SAFEBD_SINK.with(|c| c.replace(Some(Arc::new(std::sync::Mutex::new(None)))))
++    SAFEBD_SINK.with(|c| c.replace(Some(Arc::default())))
+ }
+ 
+ thread_local! {
+@@ -390,12 +422,12 @@ pub(crate) fn take_stop_rc() -> Option<(usize, f64, Vec<f64>)> {
+ 
+ /// [`safebd_push`] の記録をやめて前の置き場に戻し、記録した下界の最大 (行の数, 下界 (LP の座標、定数を含む), 右辺の丸めの幅) を返す
+ pub(crate) fn safebd_pop(prev: Option<SafebdSink>) -> Option<(usize, f64, f64)> {
+-    SAFEBD_SINK.with(|c| c.replace(prev)).and_then(|s| *s.lock().unwrap_or_else(|e| e.into_inner()))
++    SAFEBD_SINK.with(|c| c.replace(prev)).and_then(|s| *s.rec.lock().unwrap_or_else(|e| e.into_inner()))
+ }
+ 
+ /// [`rootlp_safebd_on`]: 記録をやめ、記録した下界の最大 (行の数, 下界, 右辺の丸めの幅) を返す (別スレッドの写しが後から書いても、もう読まない)
+ pub(crate) fn safebd_end() -> Option<(usize, f64, f64)> {
+-    SAFEBD_SINK.with(|c| c.borrow_mut().take()).and_then(|s| *s.lock().unwrap_or_else(|e| e.into_inner()))
++    SAFEBD_SINK.with(|c| c.borrow_mut().take()).and_then(|s| *s.rec.lock().unwrap_or_else(|e| e.into_inner()))
+ }
+ 
+ /// このスレッドの根の LP の文脈 (下界の置き場と、試作 `ENOMOTO_MIP_ROOTLP_PERTURB` の摂動の係数)。別スレッドに渡す用
+@@ -423,7 +455,7 @@ impl Drop for SafebdScope {
+ 
+ /// 置き場に下界を足す (同じ行の数の値との最大)
+ fn safebd_record(s: &SafebdSink, m: usize, lb: f64, round: f64) {
+-    let mut g = s.lock().unwrap_or_else(|e| e.into_inner());
++    let mut g = s.rec.lock().unwrap_or_else(|e| e.into_inner());
+     if !g.is_some_and(|(m0, v0, _)| m0 == m && v0 >= lb) {
+         *g = Some((m, lb, round));
+     }
+@@ -749,6 +781,56 @@ fn xolazy_record(winner: &'static str, t0: std::time::Instant, stamp: Option<&su
      RACE_DIAG.with(|r| *r.borrow_mut() = Some(d));
  }
  
-+/// [`TwoStageLp::std_lower_bound_safe`] の中身 (二段解法の途中の確かめ [`sid::rootbd_set`] でも使う)
++/// [`TwoStageLp::std_lower_bound_safe`] の中身 (二段解法の途中の確かめ [`RootBd`] でも使う)
 +pub(crate) fn lower_bound_safe_at(std: &StdForm, y: &[f64]) -> f64 {
 +    if y.len() != std.n_rows || y.iter().any(|v| !v.is_finite()) {
 +        return f64::NEG_INFINITY;
@@ -150,7 +215,7 @@ index fe5d04d38e..04fbff675b 100644
  /// 標準形の行の双対 `y` (どの `y` でもよい) からラグランジュ緩和の下界 `L(y) = b·y + Σ_j min_{l_j <= x_j <= u_j} (c - A^T y)_j x_j`
  /// (標準形の目的の単位、浮動小数の誤差の余裕を引いた値) と構造列の被約費用を返す。無限の境界の向きに被約費用がある列があれば `L = -inf`。
  fn lagrange_std(std: &StdForm, n: usize, y: &[f64]) -> Option<(f64, Vec<f64>)> {
-@@ -3393,53 +3448,7 @@ impl TwoStageLp {
+@@ -3603,53 +3685,7 @@ impl TwoStageLp {
      /// `min_{d ∈ [d_j - e_j, d_j + e_j]} d x_j` を採る。和の誤差は項の絶対値の和 × (項の数 + 1) ε で抑えて引く。
      /// 無限の境界の向きの被約費用は [`Self::std_lower_bound`] と同じ (`1e-9 (1 + max |y|)` 以下なら 0) で、越えれば -inf
      fn std_lower_bound_safe(&self, y: &[f64]) -> f64 {
@@ -205,135 +270,88 @@ index fe5d04d38e..04fbff675b 100644
      }
  
      /// 行の右辺に乗る丸めで、双対値 `y` の下界が動きうる幅 `4ε Σ |y_i b_i|` (`crate::mip::solver` の `lp_bound_rounded` と同じ見積り)
-@@ -5052,6 +5061,11 @@ impl TwoStageLp {
-         self.solve_inner_std(lim)
-     }
- 
-+    /// 試作 `ENOMOTO_MIP_ROOTLP_BDSTOP` ([`sid::rootbd_set`]): どの LP か (このスレッドの `ROOTLP_SAFEBD` の置き場の番地 (なければ 0), 行の数, 列の数)
-+    pub(crate) fn rootbd_key(&self) -> (usize, usize, usize) {
-+        (safebd_addr(), self.rows.len(), self.n)
-+    }
-+
-     fn solve_inner_std(&mut self, lim: &SolveLimits) -> LpStatus {
-         let n = self.n;
-         // 目的値の定数 (平行移動の分): c·x = c·x' + c·shift
-@@ -5065,7 +5079,8 @@ impl TwoStageLp {
-         let it0 = sid::ext_iterations();
-         sid::xprof("between");
-         sid::set_ext_control(Some(ctrl));
--        sid::rootbd_enter(const_obj);
-+        // 定数の丸めの分だけ打ち切り値を高く (届きにくく) する
-+        sid::rootbd_enter(const_obj - (n as f64 + 1.0) * f64::EPSILON * (0..n).map(|j| (self.cost[j] * self.shift[j]).abs()).sum::<f64>(), &self.std, self.rootbd_key());
-         // `ENOMOTO_MIP_LP_RESUME` (試作、既定では使わない): 時間・反復の上限で止まった求解の基底・DSE 重み・非基底列の
-         // 置き場所を残し、次の求解をそこから始める (続きを解く)。従来は打ち切られた求解の進みを捨て、次の求解は前の最適
-         // 基底から単位重みでやり直していた (根のカットのループの「LP を続ける」がやり直しになっていた、
-@@ -5323,6 +5338,7 @@ impl TwoStageLp {
+@@ -5283,6 +5319,9 @@ impl TwoStageLp {
+         sid::request_stop_state(resume_on);
+         let safebd = safebd_sink().0;
+         sid::request_stop_duals(safebd.is_some());
++        // 試作 `ENOMOTO_MIP_ROOTLP_BDSTOP` ([`RootBd`])。定数の丸めの分だけ打ち切り値を高く (届きにくく) する
++        let rootbd = safebd.as_ref().and_then(|s| s.stop.lock().unwrap_or_else(|e| e.into_inner()).clone()).filter(|b| b.dim == (self.rows.len(), n));
++        sid::rootbd_enter(rootbd.as_ref().map(|b| (b.cut - const_obj + (n as f64 + 1.0) * f64::EPSILON * (0..n).map(|j| (self.cost[j] * self.shift[j]).abs()).sum::<f64>(), b.t0, b.id)), &self.std);
+         sid::set_ext_progress(PROGRESS_STOP_ONCE.with(|c| c.take()).map(|(from, window, frac, start)| sid::ExtProgress { from, window, frac, start: start - const_obj }));
+         sid::set_fast_reopt(env_str!("ENOMOTO_MIP_NO_FAST_REOPT").is_none());
+         sid::request_duals(true);
+@@ -5396,6 +5435,7 @@ impl TwoStageLp {
+                 _ => sid::solve_slope_intercept_dual(&self.std, &opts),
+             },
+         };
++        let rootbd_stopped = sid::rootbd_enter(None, &self.std);
+         sid::xprof("wrapper");
+         // 解・双対・基底が変わる (非最適で終わっても双対は変わりうる)
+         self.clear_memo();
+@@ -5532,6 +5572,13 @@ impl TwoStageLp {
                      }
                      if lb.is_finite() {
                          safebd_record(sink, self.rows.len(), lb, self.rhs_round(&yb));
-+                        sid::rootbd_fire();
++                        // 根の LP が続いている間だけ合図を立てる (主の側が置き場から外した後は立てない。[`rootbd_set`] と同じ錠の中で見る)
++                        if rootbd_stopped {
++                            if let Some(RootBd { halt: Some(h), fired, .. }) = &*sink.stop.lock().unwrap_or_else(|e| e.into_inner()) {
++                                fired.store(true, std::sync::atomic::Ordering::Release);
++                                h.store(true, std::sync::atomic::Ordering::Release);
++                            }
++                        }
                          // 試作 `ENOMOTO_MIP_SBLPP` (既定は切): 下界を作った y の被約費用を、強分枝の共通の締めに渡す ([`take_stop_rc`])
                          if env_str!("ENOMOTO_MIP_SBLPP").is_some() && yb.len() == self.rows.len() {
                              let d = self.reduced_costs_for(&yb);
 diff --git a/src/simplex/slope_intercept_dual.rs b/src/simplex/slope_intercept_dual.rs
-index 1c157fd69c..8b99ba9cd9 100644
+index 666621585f..d8e7bbecd6 100644
 --- a/src/simplex/slope_intercept_dual.rs
 +++ b/src/simplex/slope_intercept_dual.rs
-@@ -2409,29 +2409,60 @@ pub(crate) fn request_stop_duals(on: bool) {
+@@ -2413,6 +2413,21 @@ pub(crate) fn request_stop_duals(on: bool) {
      WANT_STOP_DUALS.with(|w| w.set(on));
  }
  
--/// 診断 `ENOMOTO_MIP_ROOTLP_BDSTOP=log` (既定は切、道筋は変えない。analysis/rootbd_20261228): 根の LP の途中で、双対からの下界が
--/// 打ち切り値にいつ届くかを数える。(打ち切り値 (LP の座標、LP の定数を含む), 始めの時刻, 番号)
--static ROOTBD: std::sync::Mutex<Option<(f64, std::time::Instant, u64)>> = std::sync::Mutex::new(None);
-+/// 試作 `ENOMOTO_MIP_ROOTLP_BDSTOP` (既定は切。analysis/rootbd_20261228): 根の LP の途中で、双対からの下界が打ち切り値に届いたら止める (`1`)。
-+/// `log` は届いた時刻を出すだけで止めない。届くまでの道筋はどちらも変わらない。(打ち切り値 (LP の座標、LP の定数を含む), 始めの時刻, 番号, どの LP か)。
-+/// どの LP か = (`ROOTLP_SAFEBD` の置き場の番地, 行の数, 列の数)。置き場は根の LP のスレッドと同時実行の写しだけが持つので、並行して別の LP
-+/// (整数を解の値に固定した LP など) を解くスレッドには当たらない
-+static ROOTBD: std::sync::Mutex<Option<(f64, std::time::Instant, u64, (usize, usize, usize))>> = std::sync::Mutex::new(None);
- static ROOTBD_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
- 
- thread_local! {
--    /// [`ROOTBD`]: このスレッドの次の求解の (打ち切り値 (標準形の座標), 始めの時刻, 番号)
--    static ROOTBD_HERE: std::cell::Cell<Option<(f64, std::time::Instant, u64)>> = const { std::cell::Cell::new(None) };
-+    /// このスレッドの直前の求解が [`ROOTBD`] で止まったか
-+    static ROOTBD_STOPPED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-+    /// [`ROOTBD`]: このスレッドの次の求解の (打ち切り値 (標準形の座標), 始めの時刻, 番号, その標準形の番地)。同じスレッドが内側で解く
-+    /// 別の標準形 (クロスオーバーの修復の費用をずらした写し・尺度つきの写し) には、この打ち切り値を当ててはいけない
++thread_local! {
++    /// 試作 `ENOMOTO_MIP_ROOTLP_BDSTOP` ([`crate::simplex::mip_lp::RootBd`]): このスレッドの今の求解の (打ち切り値 (標準形の座標), 始めの時刻, 番号,
++    /// その標準形の番地)。同じスレッドが内側で解く別の標準形 (クロスオーバーの修復の費用をずらした写し・尺度つきの写し) には、この打ち切り値を
++    /// 当ててはいけないので番地で見分ける。求解が終わったら外す ([`rootbd_enter`]。番地は別の LP に使い回される)
 +    static ROOTBD_HERE: std::cell::Cell<Option<(f64, std::time::Instant, u64, usize)>> = const { std::cell::Cell::new(None) };
++    /// このスレッドの直前の求解が [`ROOTBD_HERE`] で止まったか
++    static ROOTBD_STOPPED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 +}
 +
-+/// [`ROOTBD`]: 届いて止まった側が立てる、同時実行の相手 (内点法など) を止める合図と、それを自分が立てたかの印。合図は主の側が渡したものだけを使う
-+static ROOTBD_HALT: std::sync::Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> = std::sync::Mutex::new(None);
-+static ROOTBD_FIRED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-+
-+/// [`ROOTBD_HALT`] を置く・外す。外すときは、この間に [`rootbd_fire`] が立てたかを返す
-+pub(crate) fn rootbd_halt_set(h: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>) -> bool {
-+    *ROOTBD_HALT.lock().unwrap_or_else(|e| e.into_inner()) = h;
-+    ROOTBD_FIRED.swap(false, std::sync::atomic::Ordering::AcqRel)
++/// [`ROOTBD_HERE`] を置く・外す。[`ROOTBD_STOPPED`] の値を返して下ろす
++pub(crate) fn rootbd_enter(v: Option<(f64, std::time::Instant, u64)>, std: &StdForm) -> bool {
++    ROOTBD_HERE.with(|c| c.set(v.map(|(cut, t, id)| (cut, t, id, std as *const StdForm as usize))));
++    ROOTBD_STOPPED.with(|c| c.replace(false))
 +}
 +
-+/// このスレッドの直前の求解が [`ROOTBD`] で止まっていれば、相手を止める合図を立てる (安全な下界を記録した後に呼ぶ)
-+pub(crate) fn rootbd_fire() {
-+    if ROOTBD_STOPPED.with(|c| c.replace(false)) {
-+        if let Some(h) = &*ROOTBD_HALT.lock().unwrap_or_else(|e| e.into_inner()) {
-+            ROOTBD_FIRED.store(true, std::sync::atomic::Ordering::Release);
-+            h.store(true, std::sync::atomic::Ordering::Release);
-+        }
-+    }
- }
- 
- /// [`ROOTBD`] を置く・外す。番号を返す
--pub(crate) fn rootbd_set(cut: Option<f64>) -> u64 {
-+pub(crate) fn rootbd_set(cut: Option<(f64, (usize, usize, usize))>) -> u64 {
-     static ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-     let id = ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
--    *ROOTBD.lock().unwrap_or_else(|e| e.into_inner()) = cut.map(|c| (c, std::time::Instant::now(), id));
-+    *ROOTBD.lock().unwrap_or_else(|e| e.into_inner()) = cut.map(|(c, k)| (c, std::time::Instant::now(), id, k));
-     ROOTBD_ON.store(cut.is_some(), std::sync::atomic::Ordering::Release);
-     id
- }
- 
--/// 求解の前に、このスレッドの打ち切り値を標準形の座標に直して置く
--pub(crate) fn rootbd_enter(const_obj: f64) {
-+/// [`ROOTBD`]: 届いたら止めるか (`log` なら止めない)
-+fn rootbd_stops() -> bool {
-+    ROOTBD_HERE.with(|c| c.get()).is_some() && env_str!("ENOMOTO_MIP_ROOTLP_BDSTOP").is_some_and(|v| v != "log")
-+}
-+
-+/// 求解の前に、このスレッドの打ち切り値を標準形の座標に直して置く。`key` は [`ROOTBD`] の「どの LP か」
-+pub(crate) fn rootbd_enter(const_obj: f64, std: &StdForm, key: (usize, usize, usize)) {
-+    ROOTBD_STOPPED.with(|c| c.set(false));
-     let v = if ROOTBD_ON.load(std::sync::atomic::Ordering::Acquire) { *ROOTBD.lock().unwrap_or_else(|e| e.into_inner()) } else { None };
--    ROOTBD_HERE.with(|c| c.set(v.map(|(a, t, i)| (a - const_obj, t, i))));
-+    ROOTBD_HERE.with(|c| c.set(v.filter(|v| v.3 == key && key.0 != 0).map(|(a, t, i, _)| (a - const_obj, t, i, std as *const StdForm as usize))));
- }
- 
  /// 外部の打ち切りで止まったときの状態を取り出す ([`request_stop_state`])。
-@@ -6533,7 +6564,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
+ pub(crate) fn take_stop_state() -> Option<(Vec<usize>, Vec<f64>, Vec<i8>)> {
+     LAST_STOP_STATE.with(|l| l.borrow_mut().take())
+@@ -6524,6 +6539,10 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
      let lc_lag = dcl::lag_on();
      let mut lc_lag_hit = false;
      let lc_skip = dcl::skip_on().then(dcl::CutSkip::new);
--    let mut rbd = ROOTBD_HERE.with(|c| c.get());
 +    let mut rbd = ROOTBD_HERE.with(|c| c.get()).filter(|r| r.3 == std as *const StdForm as usize);
-     // 下界を 1 回見る手間のうち、手間の時計に載らない列の走査の分
-     let rbd_scan = if rbd.is_some() { (0..std.n_total).map(|j| std.cols.col(j).len() as u64 + 1).sum::<u64>() } else { 0 };
-     let (mut rbd_mark, mut rbd_cost) = (if rbd.is_some() { crate::ticks::snap().lp_work() } else { 0 }, rbd_scan);
-@@ -6675,7 +6706,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
++    // 下界を 1 回見る手間のうち、手間の時計に載らない列の走査の分
++    let rbd_scan = if rbd.is_some() { (0..std.n_total).map(|j| std.cols.col(j).len() as u64 + 1).sum::<u64>() } else { 0 };
++    let (mut rbd_mark, mut rbd_cost) = (if rbd.is_some() { crate::ticks::snap().lp_work() } else { 0 }, rbd_scan);
+     for iter_idx in 0..max_iters {
+         // 手間の単位 ([`crate::ticks`]): 1 反復 = 行の数 + 前の反復の BTRAN の非零 + 価格付けで触った数
+         drop_watch.iter();
+@@ -6661,6 +6680,42 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
+                 lc.add(dcl::LAG, 1);
              }
          }
-         // 診断 [`ROOTBD`]: 前に見てからの手間が、見る手間の 50 倍たまるごとに下界を見る (手間の時計・LU の時計は元に戻す)
--        if let Some((cut, t0, id)) = rbd {
++        // 試作 [`ROOTBD_HERE`]: 前に見てからの手間が、見る手間の 50 倍 (試験用に `ENOMOTO_T_ROOTBD_EVERY` で変える。0 なら毎反復) たまるごとに下界を見る (手間の時計・LU の時計は元に戻す)
 +        if let Some((cut, t0, id, _)) = rbd {
-             let w = crate::ticks::snap().lp_work();
-             if w.saturating_sub(rbd_mark) >= 50 * rbd_cost {
-                 let (tk, st) = (crate::ticks::snap(), lu.synth_tick());
-@@ -6683,8 +6714,22 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
-                 if x_b_slope.iter().any(|&s| s != 0.0) || cur_obj().is_none_or(|z| z >= cut) {
-                     let b = lower_bound_from_basis(std, &basis, &lu);
-                     rbd_cost = (crate::ticks::snap().lp_work() - w + rbd_scan).max(1);
--                    if b >= cut {
--                        eprintln!("ROOTBD hit id={id} t={:.4} iter={iter_idx} phase={phase:?} bound={b:.10e} cut={cut:.10e}", t0.elapsed().as_secs_f64());
++            let w = crate::ticks::snap().lp_work();
++            if w.saturating_sub(rbd_mark) >= tunable!("ENOMOTO_T_ROOTBD_EVERY", 50u64, u64) * rbd_cost {
++                let (tk, st) = (crate::ticks::snap(), lu.synth_tick());
++                // 今の基底解の目的値は下界以上 (弱双対): 届いていなければ BTRAN を省く
++                if x_b_slope.iter().any(|&s| s != 0.0) || cur_obj().is_none_or(|z| z >= cut) {
++                    let b = lower_bound_from_basis(std, &basis, &lu);
++                    rbd_cost = (crate::ticks::snap().lp_work() - w + rbd_scan).max(1);
 +                    // 届いたら、丸めの分を引いた値 (右辺の丸めの幅も) でもう一度見る
 +                    let hit = b >= cut && BOUND_DUALS.with(|y| {
 +                        let y = y.borrow();
@@ -344,12 +362,41 @@ index 1c157fd69c..8b99ba9cd9 100644
 +                        if crate::diag_on() {
 +                            eprintln!("ROOTBD hit id={id} t={:.4} iter={iter_idx} phase={phase:?} bound={b:.10e} cut={cut:.10e}", t0.elapsed().as_secs_f64());
 +                        }
-+                        if rootbd_stops() {
++                        // `log` なら届いた時刻を出すだけで止めない
++                        if env_str!("ENOMOTO_MIP_ROOTLP_BDSTOP") != Some("log") {
 +                            // 時間切れと同じ止め方にする: 双対は `BOUND_DUALS` に残っていて、呼ぶ側が `ROOTLP_SAFEBD` と同じ安全側の下界を作る
 +                            EXT_STOP.with(|x| x.set(ExtStop::TimeLimit));
 +                            ROOTBD_STOPPED.with(|c| c.set(true));
 +                            return None;
 +                        }
-                         rbd = None;
-                     }
-                 } else {
++                        rbd = None;
++                    }
++                } else {
++                    rbd_cost = n_orig as u64 / 8 + 1;
++                }
++                crate::ticks::restore(&tk);
++                lu.restore_synth_tick(st);
++                rbd_mark = w;
++            }
++        }
+         if ext_check(iter_idx, phase == Phase::B, ext_bound) {
+             xprof("main_ext");
+             if profile_phases {
+diff --git a/src/ticks.rs b/src/ticks.rs
+index 6ccdc1631e..c3d6f7173f 100644
+--- a/src/ticks.rs
++++ b/src/ticks.rs
+@@ -1024,6 +1024,13 @@ pub fn snap() -> Snap {
+     Snap(raw(), lcg_raw(), lcg_raw_all(), DIAG.with(|c| c.get()))
+ }
+ 
++impl Snap {
++    /// LP の反復と LU の手間 (生の数)
++    pub fn lp_work(&self) -> u64 {
++        self.0[LP] + self.0[LU]
++    }
++}
++
+ pub fn restore(s: &Snap) {
+     RAW.with(|r| (0..NK).for_each(|k| r[k].set(s.0[k])));
+     LX.with(|x| (0..LX_N).for_each(|k| x[k].set(s.1[k])));

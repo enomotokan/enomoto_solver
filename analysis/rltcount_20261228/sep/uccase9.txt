@@ -1,0 +1,16 @@
+MIP: root LP basis from the presolve LP probing: none
+MIP: root LP -3.7906046903e6 (17578 iters, 38.24s)
+MIP: root LP size: rows 30483, free columns 22710, nonzeros 234094
+MIP: root LP work: 13.159838 tick-s (17578 iters, 25.479s)
+MIP: cut loop done: 1879 cuts added, 619 in LP, pool 17579 cuts (1393919 nonzeros), obj -3.7906046903e6 -> -3.7905359603e6
+RLT: root loop end obj -3.7905359603e6 ok true restarts 0 at 174.29
+RLT: detect n 22710 m 30483 nnz 234094 time 0.093 at 174.38 obj -3.7905359603e6 products 17823 (eq 0, both 158, under 9136, over 8529; int*int 3687) relations 18683 [rel+rel 0, rel+ib 0, rel+clq 0, rel+row2 0, rel+bnd 10761, ib+row2 7922] cand 38992 redundant 2716 clique_exact 13858 ib_row2_pairs 20172 rows3 5698 rows2 15861
+RLT: check 0 incumbent -1.459925e6 cut off by 0 of 50 (worst -1.00e-10)
+RLT: sep 0 time 0.051 viol_prod 902 mults 1224 evals 24426 direct 0 full 0 mixtight 14 mix 36 clq_only 0 two 0/0/0/0 eff2 0.00e0 0.00e0 0.00e0 0.00e0 eff 0.00e0 0.00e0 3.36e-2 2.45e-2 cuts 50 eff>1e-3 32 selected 50 (0 0 14 36)
+RLT: round 0 Optimal obj -3.7905359229e6 gain 3.735550e-2 rows 50 lp 6.02 at 6.19
+RLT: check 1 incumbent -1.459925e6 cut off by 0 of 18 (worst -1.00e-10)
+RLT: sep 1 time 0.041 viol_prod 946 mults 1294 evals 29509 direct 0 full 0 mixtight 5 mix 13 clq_only 0 two 0/0/0/0 eff2 0.00e0 0.00e0 0.00e0 0.00e0 eff 0.00e0 0.00e0 1.08e-3 1.02e-3 cuts 18 eff>1e-3 3 selected 18 (0 0 5 13)
+RLT: round 1 TimeLimit obj -3.7905359229e6 gain 3.735550e-2 rows 51 lp 53.75 at 60.00
+RLT: end obj -3.7905359603e6 -> -3.7905359229e6 rounds 1 sep 0.092 lp 59.774 total 60.002 ticks 2.751e10
+{"status": "node_limit", "objective": 2341499.01715519, "bound": 10888.313005994074, "nodes": 0, "time": 243.62536256099884, "first": 3.66433665}
+END rc 0 secs 244.3
