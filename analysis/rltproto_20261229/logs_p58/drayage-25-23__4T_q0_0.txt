@@ -1,0 +1,46 @@
+MIP: PRECHAIN L: incumbent 1.1997967163e5 to the presolve LCG
+MIP: new incumbent 1.1997967163e5 at node 0 (0.05s) [tree]
+MIP: root LP basis from the presolve LP probing: none
+MIP: SHRINK presolve end: restart 0, t 0.055s, incumbent 1.1997967163e5, fixed integer columns 0, free columns 1046 of 1046, root reduced-cost fixings 0
+MIP: root LP 9.9718790531e4 (425 iters, 0.08s)
+MIP: root LP size: rows 623, free columns 1046, nonzeros 5324
+MIP: root LP work: 0.010100 tick-s (425 iters, 0.026s)
+MIP: SHRINK root LP end: restart 0, t 0.084s, incumbent 1.1997967163e5, fixed integer columns 0, free columns 1046 of 1046, root reduced-cost fixings 0
+MIP: new incumbent 1.1212052999e5 at node 0 (0.12s) [Local-MIP]
+MIP: new incumbent 1.1111853344e5 at node 0 (0.22s) [tree (LCG thread)]
+MIP: OBJPROBE r: round 0: randomized rounding none (incumbent Some(111118.53343963617) -> Some(111118.53343963617), 0.00s, 0.22s)
+MIP: OBJPROBE r: round 1: randomized rounding none (incumbent Some(111118.53343963617) -> Some(111118.53343963617), 0.00s, 0.24s)
+MIP: OBJPROBE r: round 2: randomized rounding none (incumbent Some(111118.53343963617) -> Some(111118.53343963617), 0.00s, 0.26s)
+MIP: OBJPROBE r: round 3: randomized rounding none (incumbent Some(111118.53343963617) -> Some(111118.53343963617), 0.00s, 0.27s)
+MIP: OBJPROBE r: round 4: randomized rounding none (incumbent Some(111118.53343963617) -> Some(111118.53343963617), 0.00s, 0.29s)
+MIP: OBJPROBE r: round 5: randomized rounding none (incumbent Some(111118.53343963617) -> Some(111118.53343963617), 0.00s, 0.30s)
+MIP: OBJPROBE r: round 6: randomized rounding none (incumbent Some(111118.53343963617) -> Some(111118.53343963617), 0.00s, 0.32s)
+CUTSTOP {"reason":"intobj_stall","restarts":0,"bg":false,"second":false,"rounds":7,"max_rounds":25,"phase2":false,"stall":5,"intobj_stall":5,"obj0":9.9718790531e4,"obj1":1.0012199055e5,"lp_ok":true,"inc":1.1111853344e5,"nfrac":74,"fsum":16.3978,"nint":962,"ncuts":26,"t_loop":0.235,"t":0.323,"sense":1,"tk_loop":221453938,"tk_lp":10100012}
+MIP: cut loop done: 50 cuts added, 26 in LP, pool 859 cuts (7931 nonzeros), obj 9.9718790531e4 -> 1.0012199055e5
+MIP: LMBOOST: not used (Local-MIP improvements 1, last at 0.12s, incumbent only from the FJ thread false, gap 0.099, 0.32s)
+MIP: ROOTRESTART2 tree work: 6.46s (root rate; root LP 9.971879e4, root bound 1.001220e5, incumbent 1.111185e5, cut loop 0.24s, left 299.52s)
+MIP: background cuts: determ BgDeterm { win: 5, eps: 0.0001, unit: 1000, work_iters: 20000, rate: 0.0, cont: true, gap_eps: 0.0 } (root LP 425 iters)
+MIP: background cuts: basis with the column values not passed (root LP 0.03s)
+MIP:   interior rounding: ENOMOTO_MIP_HO4_ACFIX=d: LP bounds global true, dual true, -L 1.742e1; fixed 0 integer columns at the lower bound and 0 at the upper bound, tightened 0+0 (newly fixed 55, incumbent columns cut off Some(0), work 0.01, 0.02s)
+CUTSTOP {"reason":"stopped","restarts":0,"bg":true,"second":false,"rounds":7,"max_rounds":1000,"phase2":false,"stall":9,"intobj_stall":0,"obj0":1.0012199055e5,"obj1":1.0012199055e5,"lp_ok":true,"inc":null,"nfrac":66,"fsum":10.5363,"nint":956,"ncuts":40,"t_loop":0.072,"t":0.079,"sense":1,"tk_loop":57711951,"tk_lp":2745234}
+MIP: new incumbent 1.0251478992e5 at node 0 (0.44s) [RENS]
+MIP: ROOTRESTART2 tree work: 1.41s (root rate; root LP 9.971879e4, root bound 1.001220e5, incumbent 1.025148e5, cut loop 0.24s, left 299.40s)
+MIP: new incumbent 1.0134427471e5 at node 0 (0.73s) [root reduced cost]
+MIP: after root heuristics: incumbent Some(101344.27471160883) (0.74s)
+MIP: background cuts: determ: waited 0.00s (safety cap 0.24s, done, background end stalled), 6 rounds, 444 LP iters (0.44 x 1000 of cap 20000), obj Some(100121.99054718012) (0.74s)
+MIP: background cuts: rounds so far [100122.0 at 0.34s, 100122.0 at 0.35s, 100122.0 at 0.37s, 100122.0 at 0.37s, 100122.0 at 0.38s, 100122.0 at 0.40s]
+MIP: background cuts: root LP re-solved before replacing the cuts: Optimal, 1 iters (0.74s)
+MIP: background cuts: 6 rounds, obj 1.0012199055e5 not above 1.0012199055e5; not used (waited 0.00s)
+MIP: root objective probing: skipped (gap 1.206e-2 (LP 1.0012199055e5, incumbent 1.0134427471e5), 74 fractional binaries)
+MIP: restart check: newly fixed 544, integer columns 1011, free at the root 1011, threshold 43.6, root LP 0.03s
+MIP: ROOTRESTART2 tree work: 0.72s (root rate; root LP 9.971879e4, root bound 1.001220e5, incumbent 1.013443e5, cut loop 0.24s, left 299.11s)
+MIP: SHRINK root end: restart 0, t 0.776s, incumbent 1.0134427471e5, fixed integer columns 545, free columns 501 of 1046, root reduced-cost fixings 485
+MIP: new incumbent 1.0128264702e5 at node 3 (1.01s) [tree (LCG thread)]
+MIP: PLUNGEDEEP phi: skipped (no incumbent) 0, cutoff drops 0; sibling [n 65 dPhi/ticks 3.747e-9 (closed 4.736e-10 rise 3.273e-9 udrop 0.000e0) dPhi1/ticks -1.489e-4 udrop dives 0 udrop sum 0.000e0] queue [n 22 dPhi/ticks 7.307e-9 (closed 6.021e-9 rise 1.287e-9 udrop 0.000e0) dPhi1/ticks 4.667e-5 udrop dives 0 udrop sum 0.000e0]
+MIP: PAR4ROLE: helpers a 0 b 0, helper solutions 0, accepted as incumbent 0, s heuristics while waiting 0 found 0
+MIP: leaves with all integer columns fixed and no LP result (all threads, cumulative): 0; closed by a fresh LP: infeasible 0 at the prune limit 0 new incumbent 0; left unresolved 0
+MIP: cuts violated by the incumbent (all threads): incumbent inside the bounds 0, outside 0
+MIP: PRECHAIN L summary: incumbents to the LCG 1 (first at 0.05s), LCG under the cutoff: 57 conflicts, 57 learned (0 units), LCG solutions to Local-MIP 0, cutoff-based LCG bounds to FJ 0, LP probing with a cutoff 0 (children cut by the cutoff 0, reduced-cost fixings 0)
+MIP: POLISH_STRICT=2: incumbent polishes 0 (replaced 0), 0.000s; polished on acceptance (POLISH_NEED) 1
+MIP: ORIGCHK: checked 6 incumbents in the original problem, 0 violated it beyond rounding, 0 polished there (value replaced), 0 rejected, 0 not checked before the deadline, 0 not mappable, 0.199s; integral node LPs branched instead of closed 0
+{"status": "optimal", "objective": 101282.64701843262, "bound": 101272.51875373078, "nodes": 533, "time": 2.5401970500024618, "first": 0.064933935}

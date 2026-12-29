@@ -21618,6 +21618,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if cut_ok && super::impcut::live().is_some() && !self.params.submip && self.snap.is_none() && self.params.restarts == 0 && !self.time_up() && !self.root_gap_closed() {
                     self.impcut_run(Some((o_cut, tk_cut)));
                 }
+                // 試作 `ENOMOTO_MIP_FLOWSPLIT` (既定は切、[`super::flowsplit`]): 流れを行き先ごとに分けた書き換えからのカットを足す
+                if cut_ok && super::flowsplit::on() && !self.params.submip && self.snap.is_none() && self.params.restarts == 0 && !self.time_up() && !self.root_gap_closed() {
+                    self.flowsplit_run(o_cut, tk_cut);
+                    // `e`: 下界の伸びを測って終える
+                    if super::flowsplit::measure_only() {
+                        self.join_fj_thread();
+                        let lb = self.root_bound_now(root_obj);
+                        return self.finish(MipStatus::NodeLimit, lb);
+                    }
+                }
                 if let Some((it0, o0)) = rr_start {
                     // 主のループが 1 ラウンドも記録せずに終わっても写しを始めさせる
                     if let Some(j) = self.rr_signal.take() {
@@ -52099,6 +52109,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if super::cuts::cmirclq_on() {
                 let st: Vec<u64> = super::cuts::CMIRCLQ_STATS.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
                 eprintln!("MIP: CMIRCLQ (all threads): 0-1 terms seen {}, substituted by a clique {}, clique literals {}, neighbor lookups {}", st[0], st[1], st[2], st[3]);
+            }
+            if super::cuts::intbin_on('1') {
+                let st: Vec<u64> = super::cuts::INTBIN_STATS.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
+                eprintln!("MIP: INTBIN (all threads): rows with a fractional general integer term {}, cuts made by value {}, better than the plain c-MIR {}, plain c-MIR found nothing {}, values evaluated {}", st[0], st[1], st[2], st[3], st[4]);
             }
             if super::cutclq::gub_on() {
                 let st: Vec<u64> = super::cutclq::GUB_STATS.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
