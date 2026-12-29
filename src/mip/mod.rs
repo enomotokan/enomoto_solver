@@ -4178,6 +4178,10 @@ thread_local! {
     /// 再スタートの後の求解 (サブ MIP でない) の根の LP が二段解法でも内点法でも解けずに諦めたか ([`solver::Solver`] が立て、再スタートした
     /// 側が [`restart_lpfail_nocuts`] の解き直しの判定に使う)
     pub(crate) static RESTART_ROOT_LP_FAILED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// 根のカットの後の LP が、カットを外しても解けずに諦めたか ([`solver::Solver`] が立てる)
+    pub(crate) static ROOT_CUTS_FAILED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// 立っている間、根のカットを回さない ([`ROOT_CUTS_FAILED`] の後の解き直し)
+    pub(crate) static ROOT_CUTS_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// 最後のプロービング ([`probe`]) が固定した列の数 ([`represolve_after_probe`] の条件に使う)
     pub(crate) static PROBE_FIXED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// 試作 `ENOMOTO_MIP_PRR_PRECHECK` ([`represolve_after_probe`]): かけ直しの前処理の深さ・入る前の行の数・捨てる割合。その深さの
@@ -4467,6 +4471,7 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
         PRR_APPLIED.with(|f| f.set(false));
         PRR_OFF.with(|f| f.set(false));
         ROOT_LP_FAILED.with(|f| f.set(false));
+        ROOT_CUTS_FAILED.with(|f| f.set(false));
         ROOTFAIL_RETRY.with(|f| f.set(if use_presolve && rootfail_nopre() { 1 } else { 0 }));
     }
     // `ENOMOTO_MIP_HNFPRE_LAT` の文字 `k` (既定で入る。`0`・`off` で切る): markshare 型を目的値の水準ごとの格子点の列挙で解く ([`latk`])。
@@ -4673,6 +4678,38 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
             PRR_OFF.with(|f| f.set(true));
             let r2 = solve_problem_inner(p, MipParams { time_limit: left, ..params }, use_presolve);
             PRR_OFF.with(|f| f.set(false));
+            // 解き直しが暫定解を失ったときは元の暫定解を残す
+            if r2.x.is_some() || r.x.is_none() {
+                r = solver::MipResult { nodes: r.nodes + r2.nodes, lp_iterations: r.lp_iterations + r2.lp_iterations, ..r2 };
+            }
+        }
+    }
+    // `ENOMOTO_T_MIP_ROOTCUT_RETRY` (既定 1、0 で前の形。analysis/kumeu_cut_20261228): 根のカットの後の LP が、カットを外しても最適にも確かな
+    // 実行不能にもならずに諦めた (`NotSolved`) なら、残りの時間で根のカットなしで解き直す。根のカットの間に「暫定解より良い解」だけを残すよう
+    // 狭めた境界のもとで LP が正しく実行不能になっても、係数 1e9 の行の 1 単位の食い違いは証明の隙間が信用の線を下回るので閉じられず、木にも
+    // 進まなかった (mip_fuzz_wideint の種 6044061)。葉まで分枝すれば、整数の値を決めた厳密な確かめで閉じられる
+    if prr && r.status == MipStatus::NotSolved && ROOT_CUTS_FAILED.with(|f| f.get()) && tunable!("ENOMOTO_T_MIP_ROOTCUT_RETRY", 1usize, usize) != 0 {
+        let left = params.time_limit - t0.elapsed().as_secs_f64();
+        if left > 0.0 && !crate::cancel::is_cancelled() {
+            if params.verbose {
+                eprintln!("MIP: ROOTCUT_RETRY: the LP after the root cuts failed; solving again without root cuts ({left:.2}s left)");
+            }
+            solver::ROOT_BASIS.with(|t| *t.borrow_mut() = None);
+            solver::ROOT_DSE.with(|t| *t.borrow_mut() = None);
+            solver::ROOT_BASIS_ROWS.with(|t| *t.borrow_mut() = None);
+            solver::ROOT_BASIS_SAVED.with(|t| *t.borrow_mut() = None);
+            ORBITOPES.with(|t| *t.borrow_mut() = None);
+            SYM_ORIG.with(|t| *t.borrow_mut() = None);
+            SYM_LEX_GENS.with(|t| *t.borrow_mut() = None);
+            SYM_SST_CHAIN.with(|t| *t.borrow_mut() = None);
+            SYM_OF_GENS.with(|t| *t.borrow_mut() = None);
+            SYM_ALL_GENS.with(|t| *t.borrow_mut() = None);
+            symdyn::reset();
+            SYM_CUT_GENS.with(|t| *t.borrow_mut() = None);
+            RESTART_SOL.with(|s| *s.borrow_mut() = r.x.clone().filter(|x| x.len() == p.n));
+            ROOT_CUTS_OFF.with(|f| f.set(true));
+            let r2 = solve_problem_inner(p, MipParams { time_limit: left, ..params }, use_presolve);
+            ROOT_CUTS_OFF.with(|f| f.set(false));
             // 解き直しが暫定解を失ったときは元の暫定解を残す
             if r2.x.is_some() || r.x.is_none() {
                 r = solver::MipResult { nodes: r.nodes + r2.nodes, lp_iterations: r.lp_iterations + r2.lp_iterations, ..r2 };
@@ -10490,7 +10527,7 @@ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
             }
         }
         let all_int = (0..n).all(|k| c2[k] == 0.0 || is_int[k]);
-        let coefs: Vec<f64> = c2.iter().filter(|v| **v != 0.0).map(|v| v.abs()).collect();
+        let coefs: Vec<(f64, f64)> = (0..n).filter(|&k| c2[k] != 0.0).map(|k| (c2[k].abs(), col_lo[k].abs().max(col_up[k].abs()))).collect();
         if cs_rows.len() < costed_cont || !all_int || MipProblem::step_of(&coefs).is_none() {
             if cs != Some("n") {
                 for &(r, l, u, _, _) in &cs_rows {
