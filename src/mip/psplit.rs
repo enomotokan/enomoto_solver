@@ -26,6 +26,12 @@ pub(crate) fn has(c: char) -> bool {
     env_str!("ENOMOTO_MIP_PSPLIT").is_some_and(|v| v != "0" && v != "off" && v.contains(c))
 }
 
+/// `ENOMOTO_MIP_PSPLIT_AT`: 根でまとめて作るカットを足す場所。`f` = 根のカットのループの前、`e` = 後、`fe` = 前と後 (後で LP の値が上がったら
+/// ループに 1 度戻す)。空ならループの中 (はじめの形)
+pub(crate) fn at(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_PSPLIT_AT").is_some_and(|v| v.contains(c))
+}
+
 pub(crate) fn on() -> bool {
     env_str!("ENOMOTO_MIP_PSPLIT").is_some_and(|v| v != "0" && v != "off")
 }
@@ -64,6 +70,8 @@ pub(crate) struct State {
     pub kept: Vec<RawCut>,
     /// 手間切れで終わった拡張の LP の (P, 基底)。次はここから続ける
     warm: Option<(usize, Basis)>,
+    /// 根のカットのループの前の、元の行だけの LP の基底 (`ENOMOTO_MIP_PSPLIT_AT` の `e` で拡張の LP の始めに使う)
+    pub root: Option<Basis>,
     call: u32,
     /// 分離の回数・解いた LP・カット・秒
     pub stat: (u32, u64, u64, f64),
@@ -187,7 +195,7 @@ pub(crate) fn detect(p: &MipProblem) -> State {
             r.iter().for_each(|e| par[e.0] = e.0 as u32);
         }
     }
-    State { ds: out, done: false, next_work: 0.0, cap_used: 0.0, kept: Vec::new(), warm: None, call: 0, stat: (0, 0, 0, 0.0) }
+    State { ds: out, done: false, next_work: 0.0, cap_used: 0.0, kept: Vec::new(), warm: None, root: None, call: 0, stat: (0, 0, 0, 0.0) }
 }
 
 /// `max { c x : a x ≤ b (μ), 箱 }` の弱双対 `μ b + Σ_j max_箱 (c_j − μ a_j) x_j` を最小にする μ ≥ 0。`a` は (列, 係数)。箱が無限の列は、残りがその側で

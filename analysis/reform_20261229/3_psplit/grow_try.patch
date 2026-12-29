@@ -1,0 +1,214 @@
+diff --git a/src/mip/psplit.rs b/src/mip/psplit.rs
+index e13443456c..0ae25a00dd 100644
+--- a/src/mip/psplit.rs
++++ b/src/mip/psplit.rs
+@@ -56,6 +56,17 @@ pub(crate) struct Disj {
+     next: u32,
+ }
+ 
++/// 拡張の LP (元の行 + 離接ごとの写し)。途中で止めても、次は続きから解く
++#[derive(Clone)]
++struct Ext {
++    lp: TwoStageLp,
++    parts: usize,
++    /// 離接ごとの (部分和, つなぎの行の始め, 条件の行の番号)
++    #[allow(clippy::type_complexity)]
++    at: Vec<(Vec<Vec<(usize, f64)>>, usize, Vec<usize>)>,
++    m: usize,
++}
++
+ /// 分離器の状態 (問題ごとに 1 つ)
+ #[derive(Clone)]
+ pub(crate) struct State {
+@@ -68,8 +79,8 @@ pub(crate) struct State {
+     pub cap_used: f64,
+     /// まとめて作ったカット。カットの選び方の比べの中で作ると、負けた側と一緒に LP から消える (b1c1s1 の種 3) ので、取っておいて今の点を切るものを出し直す
+     pub kept: Vec<RawCut>,
+-    /// 手間切れで終わった拡張の LP の (P, 基底)。次はここから続ける
+-    warm: Option<(usize, Basis)>,
++    /// 解き終わっていない拡張の LP。次はここから続ける
++    ext: Option<Ext>,
+     /// 根のカットのループの前の、元の行だけの LP の基底 (`ENOMOTO_MIP_PSPLIT_AT` の `e` で拡張の LP の始めに使う)
+     pub root: Option<Basis>,
+     call: u32,
+@@ -195,7 +206,7 @@ pub(crate) fn detect(p: &MipProblem) -> State {
+             r.iter().for_each(|e| par[e.0] = e.0 as u32);
+         }
+     }
+-    State { ds: out, done: false, next_work: 0.0, cap_used: 0.0, kept: Vec::new(), warm: None, root: None, call: 0, stat: (0, 0, 0, 0.0) }
++    State { ds: out, done: false, next_work: 0.0, cap_used: 0.0, kept: Vec::new(), ext: None, root: None, call: 0, stat: (0, 0, 0, 0.0) }
+ }
+ 
+ /// `max { c x : a x ≤ b (μ), 箱 }` の弱双対 `μ b + Σ_j max_箱 (c_j − μ a_j) x_j` を最小にする μ ≥ 0。`a` は (列, 係数)。箱が無限の列は、残りがその側で
+@@ -458,9 +469,8 @@ impl Disj {
+     }
+ }
+ 
+-/// 元の LP に、離接ごとの写しを足した拡張の LP を解き (手間 `budget` まで)、値と、離接ごとに双対から作ったカットを返す。
+-/// 双対の残りは h_k の双対の解になっているので、カットを足した LP の値は拡張の LP の値に届く
+-fn whole(p: &MipProblem, ds: &[Disj], parts: usize, lo: &[f64], up: &[f64], budget: f64, basis: Option<&Basis>, warm: &mut Option<(usize, Basis)>, deadline: Option<std::time::Instant>) -> Option<(f64, Vec<RawCut>)> {
++/// 元の LP に、離接ごとの写しを足した拡張の LP を作る。根の基底 `basis` (元の行だけの LP の最適基底) があれば、双対実行可能なそこから始める
++fn build(p: &MipProblem, ds: &[Disj], parts: usize, lo: &[f64], up: &[f64], basis: Option<&Basis>) -> Ext {
+     let (mut cl, mut cu, mut cc) = (lo.to_vec(), up.to_vec(), p.cost.clone());
+     let mut rows: Vec<Vec<(usize, f64)>> = p.rows.to_vec();
+     let (mut rl, mut ru) = (p.row_lo.clone(), p.row_up.clone());
+@@ -566,26 +576,44 @@ fn whole(p: &MipProblem, ds: &[Disj], parts: usize, lo: &[f64], up: &[f64], budg
+         }
+         at.push((dirs, first, conds));
+     }
+-    crate::ticks::with_budget(budget, || {
+-        let mut lp = TwoStageLp::new(&cl, &cu, &cc, &rows, &rl, &ru);
+-        // 根の基底から始める: 足した行の論理変数を基底に、足した列 (費用 0・自由) を 0 に置けば双対実行可能のまま
+-        // 前に手間切れで終わった同じ P の LP があれば、そこから続ける (境界が変わって形が違うものは使わない)
+-        if let Some((_, b)) = warm.take().filter(|w| w.0 == parts && w.1.col.len() == cl.len() && w.1.row.len() == rows.len()) {
+-            lp.set_basis(&b);
+-        } else if let Some(b) = basis.filter(|b| b.col.len() == p.n && b.row.len() == p.m) {
+-            let mut b = b.clone();
+-            b.col.resize(cl.len(), VarStatus::Zero);
+-            b.row.resize(rows.len(), VarStatus::Basic);
+-            lp.set_basis(&b);
+-        }
+-        if lp.solve(&SolveLimits { deadline, ..Default::default() }) != LpStatus::Optimal {
+-            *warm = Some((parts, lp.basis()));
+-            return None;
++    let mut lp = TwoStageLp::new(&cl, &cu, &cc, &rows, &rl, &ru);
++    // 足した行の論理変数を基底に、足した列 (費用 0) を下限 (自由なら 0) に置けば双対実行可能のまま
++    if let Some(b) = basis.filter(|b| b.col.len() == p.n && b.row.len() == p.m) {
++        let mut b = b.clone();
++        b.col.extend(cl[p.n..].iter().map(|l| if l.is_finite() { VarStatus::Lower } else { VarStatus::Zero }));
++        b.row.resize(rows.len(), VarStatus::Basic);
++        lp.set_basis(&b);
++    }
++    Ext { lp, parts, at, m: rows.len() }
++}
++
++impl Ext {
++    /// 手間 `budget` だけ (続きから) 解く。返り値は (解けたか, 双対の目的値, 双対)。止まったときは、止まった双対とその値 (解けないと分かったら `None`)
++    fn step(&mut self, budget: f64, deadline: Option<std::time::Instant>) -> Option<(bool, f64, Vec<f64>)> {
++        use crate::simplex::mip_lp::{safebd_pop, safebd_push, FORCE_RESUME_ONCE, STOP_Y};
++        let sink = safebd_push();
++        STOP_Y.with(|c| *c.borrow_mut() = Some((-INF, Vec::new(), -INF)));
++        FORCE_RESUME_ONCE.with(|c| c.set(true));
++        let st = crate::ticks::with_budget(budget, || self.lp.solve(&SolveLimits { deadline, ..Default::default() }));
++        FORCE_RESUME_ONCE.with(|c| c.set(false));
++        safebd_pop(sink);
++        let (_, y, z) = STOP_Y.with(|c| c.borrow_mut().take()).unwrap_or_default();
++        match st {
++            LpStatus::Optimal => Some((true, self.lp.objective(), self.lp.row_duals())),
++            LpStatus::IterationLimit | LpStatus::TimeLimit => Some((false, z, y)),
++            _ => None,
++        }
++    }
++
++    /// 双対 `y` から離接ごとに 1 本のカット。どんな `y` でも正しい ([`Disj::from_duals`])。最適な双対なら、足した LP の値は拡張の LP の値に届く
++    fn cuts(&self, ds: &[Disj], y: &[f64], lo: &[f64], up: &[f64]) -> Vec<RawCut> {
++        let (parts, at) = (self.parts, &self.at);
++        if y.len() != self.m {
++            return Vec::new();
+         }
+-        let y = lp.row_duals();
+         let ymax = y.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+         let mut out = Vec::new();
+-        for (d, (dirs, first, conds)) in ds.iter().zip(&at) {
++        for (d, (dirs, first, conds)) in ds.iter().zip(at) {
+             let (l, u): (Vec<f64>, Vec<f64>) = d.cols.iter().map(|&j| (lo[j], up[j])).unzip();
+             let yl = &y[*first..first + dirs.len()];
+             if yl.iter().all(|v| v.abs() <= 1e-9 * ymax) {
+@@ -619,8 +647,59 @@ fn whole(p: &MipProblem, ds: &[Disj], parts: usize, lo: &[f64], up: &[f64], budg
+                 out.push(RawCut { coefs, rhs, kind: 0 });
+             }
+         }
+-        Some((lp.objective(), out))
+-    })
++        out
++    }
++}
++
++/// `ENOMOTO_MIP_PSPLIT_AT` の段で、拡張の LP を区切りごとに (1 口 `unit` から) 解き進め、双対の値が伸びる間だけ次の口を足す。`z0` は元の LP の値。
++/// 止めたところの双対からカットを作り、[`State::kept`] に足す。解き終わらなければ LP を残し、次に呼ばれたら続きから
++#[allow(clippy::too_many_arguments)]
++pub(crate) fn grow(p: &MipProblem, st: &mut State, lo: &[f64], up: &[f64], z0: f64, unit: f64, deadline: Option<std::time::Instant>, verbose: bool) {
++    let nmax = st.ds.iter().map(|d| d.cols.len()).max().unwrap_or(0);
++    if nmax == 0 {
++        st.done = true;
++        return;
++    }
++    let parts = [('2', 2), ('4', 4), ('8', 8)].into_iter().find(|e| has(e.0)).map_or(0, |e| e.1);
++    let k0 = crate::ticks::total();
++    let mut e = st.ext.take().unwrap_or_else(|| build(p, &st.ds, parts, lo, up, st.root.as_ref()));
++    if verbose {
++        eprintln!("MIP: PSPLIT grow: root {:.10e}, unit {unit:.3e}, build {:.3e}", z0 + p.offset, crate::ticks::total() - k0);
++    }
++    let mut last = z0;
++    let mut y = Vec::new();
++    let (mut q, mut b) = (0, unit);
++    loop {
++        let k = crate::ticks::total();
++        let Some((ok, z, v)) = e.step(b, deadline) else {
++            st.done = true;
++            break;
++        };
++        q += 1;
++        if v.len() == e.m {
++            y = v;
++        }
++        if verbose {
++            eprintln!("MIP: PSPLIT grow {q}: optimal {ok}, z {:.10e} (+{:.3e}), work {:.3e} of {b:.3e}, total {:.3e}", z + p.offset, z - last, crate::ticks::total() - k, crate::ticks::total() - k0);
++        }
++        st.done = ok;
++        let up_ = z > last + 1e-6 * last.abs().max(1.0);
++        last = last.max(z);
++        if ok || crate::ticks::over() || deadline.is_some_and(|d| std::time::Instant::now() >= d) || !(up_ || at('T') && crate::ticks::total() - k0 < 2e10) {
++            break;
++        }
++        if at('d') {
++            b *= 2.0;
++        }
++    }
++    let c = e.cuts(&st.ds, &y, lo, up);
++    if verbose {
++        eprintln!("MIP: PSPLIT grow: {} cuts, done {}", c.len(), st.done);
++    }
++    st.kept.extend(c);
++    if !st.done {
++        st.ext = Some(e);
++    }
+ }
+ 
+ /// まとめて作るカット。P を 2 から倍にして、値が一番高い P のものを使う (同じ値なら小さい P)。手間は、ここまでの求解の手間まで
+@@ -639,7 +718,15 @@ pub(crate) fn whole_cuts(p: &MipProblem, st: &mut State, lo: &[f64], up: &[f64],
+             break;
+         }
+         let (t, k0) = (std::time::Instant::now(), crate::ticks::total());
+-        let r = whole(p, &st.ds, q, lo, up, left, basis, &mut st.warm, deadline);
++        let mut e = st.ext.take().filter(|e| e.parts == q).unwrap_or_else(|| build(p, &st.ds, q, lo, up, basis));
++        let r = match e.step(left, deadline) {
++            Some((true, z, y)) => Some((z, e.cuts(&st.ds, &y, lo, up))),
++            Some(_) => {
++                st.ext = Some(e);
++                None
++            }
++            None => None,
++        };
+         if verbose {
+             eprintln!("MIP: PSPLIT: whole LP, P = {q}: {:?} with {} cuts, {:.3}s, work {:.2e} of {left:.2e}", r.as_ref().map(|e| e.0 + p.offset), r.as_ref().map_or(0, |e| e.1.len()), t.elapsed().as_secs_f64(), crate::ticks::total() - k0);
+         }
+diff --git a/src/mip/separation.rs b/src/mip/separation.rs
+index 6454570648..712c2e4fc6 100644
+--- a/src/mip/separation.rs
++++ b/src/mip/separation.rs
+@@ -3444,8 +3444,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         if !self.smat.psplit.as_ref().unwrap().done {
+             let (lo, up) = (self.dom.global_lo.clone(), self.dom.global_up.clone());
+             let st = self.smat.psplit.as_mut().unwrap();
+-            let b = st.root.clone();
+-            super::psplit::whole_cuts(self.p, st, &lo, &up, b.as_ref(), self.deadline, self.params.verbose);
++            if super::psplit::at('g') {
++                super::psplit::grow(self.p, st, &lo, &up, o0, self.root_lp_ticks.max(1.0), self.deadline, self.params.verbose);
++            } else {
++                let b = st.root.clone();
++                super::psplit::whole_cuts(self.p, st, &lo, &up, b.as_ref(), self.deadline, self.params.verbose);
++            }
+         }
+         let k1 = crate::ticks::total();
+         let (mut rounds, mut added) = (0, 0);
