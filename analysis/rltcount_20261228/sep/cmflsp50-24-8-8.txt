@@ -1,0 +1,11 @@
+MIP: root LP basis from the presolve LP probing: none
+MIP: root LP 5.4633108509e7 (7918 iters, 1.45s)
+MIP: root LP size: rows 3460, free columns 15957, nonzeros 154510
+MIP: root LP work: 0.871169 tick-s (7918 iters, 0.893s)
+MIP: cut loop done: 24 cuts added, 13 in LP, pool 24 cuts (248671 nonzeros), obj 5.4633108509e7 -> 5.4688705928e7
+RLT: root loop end obj 5.4688705928e7 ok true restarts 0 at 98.95
+RLT: detect n 15957 m 3460 nnz 154510 time 0.017 at 98.97 obj 5.4688705928e7 products 5134 (eq 0, both 0, under 5134, over 0; int*int 5134) relations 5134 [rel+rel 0, rel+ib 0, rel+clq 0, rel+row2 0, rel+bnd 0, ib+row2 5134] cand 10422 redundant 104 clique_exact 50 ib_row2_pairs 10318 rows3 52 rows2 1230
+RLT: sep 0 time 0.016 viol_prod 2442 mults 507 evals 10275 direct 0 full 0 mixtight 0 mix 0 clq_only 0 two 0/0/0/0 eff2 0.00e0 0.00e0 0.00e0 0.00e0 eff 0.00e0 0.00e0 0.00e0 0.00e0 cuts 0 eff>1e-3 0 selected 0 (0 0 0 0)
+RLT: end obj 5.4688705928e7 -> 5.4688705928e7 rounds 0 sep 0.016 lp 0.000 total 0.034 ticks 0.000e0
+{"status": "node_limit", "objective": null, "bound": 54688705.928359374, "nodes": 0, "time": 102.45405837900034, "first": null}
+END rc 0 secs 102.6
