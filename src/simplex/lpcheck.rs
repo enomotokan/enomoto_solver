@@ -69,14 +69,13 @@ fn pow2_inv(v: f64) -> f64 {
 
 /// 元の問題を、2 の冪の縮尺だけをかけて標準形にする (前処理・平行移動なし)。`cols_too` なら行と列を交互にそろえ、偽なら行だけ。
 /// 上側だけ有限な列は符号を反転する (単体法の約束)。戻り値は標準形と、`x_j = d_j x'_j` の縮尺 (反転した列は負)
-fn exact_form(variables: &[VariableData], objective: &Objective, constraints: &[ConstraintRow], cols_too: bool) -> (StdForm, Vec<f64>) {
+fn exact_form(variables: &[VariableData], objective: &Objective, constraints: &[ConstraintRow], cols_too: bool, skip: bool) -> (StdForm, Vec<f64>) {
     let mut std = build_std_form(variables, objective, constraints);
     let (m, n) = (std.n_rows, std.n_total);
     let ns = n - m;
     let mut dr = vec![1.0f64; m];
     let mut dc = vec![1.0f64; ns];
-    // 行の大きさに数える列 ([`skip_fixed`])
-    let skip = skip_fixed();
+    // 行の大きさに数える列 (`skip` なら固定列を除く、[`skip_fixed`])
     let sized: Vec<bool> = (0..ns).map(|j| !skip || std.lb[j] != std.ub[j]).collect();
     let norm = |i: usize, dc: &[f64]| {
         let of = |all: bool| std.rows.row(i).iter().filter(|t| t.0 < ns && (all || sized[t.0])).fold(0.0f64, |a, &(j, v)| a.max((v * dc[j]).abs()));
@@ -124,8 +123,8 @@ fn exact_form(variables: &[VariableData], objective: &Objective, constraints: &[
 }
 
 /// `exact_form` を解いて元の座標に戻す。結論が出なければ `NotSolved`
-fn solve_exact(variables: &[VariableData], objective: &Objective, constraints: &[ConstraintRow], opts: &LpOptions, cols_too: bool) -> SimplexResult {
-    let (std, dc) = exact_form(variables, objective, constraints, cols_too);
+fn solve_exact(variables: &[VariableData], objective: &Objective, constraints: &[ConstraintRow], opts: &LpOptions, cols_too: bool, skip: bool) -> SimplexResult {
+    let (std, dc) = exact_form(variables, objective, constraints, cols_too, skip);
     let mut r = slope_intercept_dual::solve_slope_intercept_dual(&std, opts).unwrap_or(SimplexResult { status: Status::NotSolved, x: None });
     if let Some(x) = r.x.as_mut() {
         x.truncate(dc.len());
@@ -236,10 +235,10 @@ fn lp_proves_infeasible(variables: &[VariableData], constraints: &[ConstraintRow
 /// LP を解き ([`solve_lp_dual_full_status`])、答えを元の問題で確かめる。疑わしければ解き直す (モジュールの説明)
 pub(super) fn solve(variables: &[VariableData], objective: &Objective, constraints: &[ConstraintRow], opts: LpOptions) -> SimplexResult {
     let dbg = env_str!("ENOMOTO_DEBUG_LPCHECK").is_some();
-    // 試験用 `ENOMOTO_T_LPCHECK_FORCE=k` (1: 行と列をそろえる、2: 行だけ): 初めから k 番目の別の道だけで解く (別の道そのものの検査用)
+    // 試験用 `ENOMOTO_T_LPCHECK_FORCE=k` (1: 行と列をそろえる、2: 行だけ、3・4: 同じで行の大きさに固定列を数えない): 初めから k 番目の別の道だけで解く (別の道そのものの検査用)
     let force = tunable!("ENOMOTO_T_LPCHECK_FORCE", 0usize, usize);
     if force > 0 {
-        return solve_exact(variables, objective, constraints, &opts, force == 1);
+        return solve_exact(variables, objective, constraints, &opts, force % 2 == 1, force > 2);
     }
     // 前処理で縮まなければ解かない約束の呼び出し ([`PRESOLVE_GATE`]) の `NotSolved` は、数値の問題ではない
     let gated = PRESOLVE_GATE.with(|g| g.get()).is_some();
@@ -266,11 +265,17 @@ pub(super) fn solve(variables: &[VariableData], objective: &Objective, constrain
     let mut result = first;
     // 解き直しが出した「有限の最適解がない」の結論 (前処理なしの道なので、前処理の誤りは入らない)
     let mut none = None;
-    for cols_too in [true, false] {
-        let r = solve_exact(variables, objective, constraints, &opts, cols_too);
+    // 行の大きさに固定列を数えない縮尺は後に試す: 大きい固定列の項を右辺に持つ行では、残りの小さい係数に許容を合わせると倍精度の丸めが許容を越えて
+    // 解けない (smallcoef_mip_664 の仕上げの LP。analysis/widecoef_20261224 の 80 節)。固定列がなければ同じ縮尺なので省く
+    let fixed = skip_fixed() && variables.iter().any(|v| v.lb == v.ub);
+    for (cols_too, skip) in [(true, false), (false, false), (true, true), (false, true)] {
+        if skip && !fixed {
+            break;
+        }
+        let r = solve_exact(variables, objective, constraints, &opts, cols_too, skip);
         let v = r.x.as_ref().map_or(f64::INFINITY, |x| row_violation(variables, constraints, x));
         if dbg {
-            eprintln!("LPCHECK: scaling {}: {:?} (violation {v:.2e})", if cols_too { "rows+columns" } else { "rows" }, r.status);
+            eprintln!("LPCHECK: scaling {}{}: {:?} (violation {v:.2e})", if cols_too { "rows+columns" } else { "rows" }, if skip { " without fixed columns" } else { "" }, r.status);
         }
         match r.status {
             Status::Optimal if v < best => {
@@ -651,6 +656,23 @@ mod tests {
     fn big_m_switching_systems_relax_the_dropped_terms() {
         for threads in [1, 4] {
             check_mips_t(&[("bigm_mip_51234", -2505.2862630647282), ("bigm_mip_51646", -41.63953153111041), ("bigm_mip_55096", -81673.44238263331), ("bigm_mip_6215", 1.1637867763886753), ("bigm_mip_6524", -5.310896877200664)], threads);
+        }
+    }
+
+    /// 大 M の行の許容の内で良く見える点の値で木が枝を閉じ、研磨で値が上がって「結論なし」になっていた問題 (同じ生成器の `--wide` の種)。その整数の選び方を
+    /// 除いて残りを解けば証明できる (`mip::Part`、`ENOMOTO_T_MIP_EXCLUDE`)。期待の値は有理数の LP で求めた厳密な最適値
+    #[test]
+    fn excluding_the_settled_choice_closes_the_proof() {
+        for threads in [1, 4] {
+            check_mips_t(&[("bigm_mip_97278", 9.07438360229815), ("bigm_mip_94799", 0.4058710736581001), ("bigm_mip_101453", -3.456547623249116)], threads);
+        }
+    }
+
+    /// 係数 1e9 級の整数の行の、幅 1 の範囲を等式とみなすと最適解を切る (`presolve::redundancy` の `pair_width_ok`。先端は `ENOMOTO_T_OPPOSITE_PAIR_ABS=2` で正しい)
+    #[test]
+    fn a_unit_range_of_a_billion_row_is_not_an_equality() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wideint_mip_3001152", 2.0), ("wideint_mip_3006806", -37.0)], threads);
         }
     }
 
