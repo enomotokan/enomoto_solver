@@ -426,6 +426,11 @@ pub enum LeRowTighten {
     Done(usize),
 }
 
+/// 伝播 1 回の手間の上限。`ENOMOTO_T_DOMAIN_PROP_WORK_MULT` (試作、CLQPRB) はその倍率 (既定 20)
+pub(crate) fn prop_limit(p: &MipProblem) -> usize {
+    tunable!("ENOMOTO_T_DOMAIN_PROP_WORK_MULT", 20usize, usize) * (p.m + p.n) + 100_000
+}
+
 impl Domain {
     #[cfg(test)]
     pub(crate) fn cyc_attach(&mut self, p: &MipProblem) -> bool {
@@ -451,8 +456,9 @@ impl Domain {
     fn cyc_run(&mut self, p: &MipProblem, stop: &mut Option<&mut dyn FnMut() -> bool>, work: &mut usize) -> bool {
         use super::cycrule::{add, Step};
         let Some(mut st) = self.cyc.take() else { return true };
-        st.grant += (*work - st.mark) as u64;
-        let (w0, saved) = (st.work, self.cur_reason);
+        st.earn((*work - st.mark) as u64);
+        st.settle();
+        let (w0, s0, saved) = (st.work, st.split, self.cur_reason);
         let mut going = true;
         while !st.idle() {
             if stop.as_mut().is_some_and(|f| f()) {
@@ -460,12 +466,22 @@ impl Domain {
                 break;
             }
             let (c, conf) = match st.next(&self.lo, &self.up, self.stack.len()) {
-                Step::Done | Step::Pause => break,
+                Step::Done => break,
+                Step::Pause => {
+                    // 途中で成果が出ていれば上限が伸びている
+                    st.settle();
+                    if st.work > st.grant {
+                        break;
+                    }
+                    continue;
+                }
                 Step::Conflict(c) => (c, true),
                 Step::Fix(c) => (c, false),
             };
+            let rw = st.work;
             let Some((row, rhs)) = st.row(p, &c, &|i| self.row_err(i)) else { continue };
             st.work += row.len() as u64;
+            st.split[3] += st.work - rw;
             if st.sh.is_some() {
                 self.cyc_shadow(p, st.sh.as_mut().unwrap(), &row, rhs, conf);
                 continue;
@@ -487,12 +503,16 @@ impl Domain {
             match res {
                 LeRowTighten::Infeasible => {
                     add(self.conf_src, 8, 1);
+                    st.found(1, 1);
                     if self.conflict.is_none() {
                         self.conflict = Some(ConflictSrc::Cyc(id));
                     }
                     self.infeasible = true;
                 }
-                LeRowTighten::Done(n) if n > 0 => add(self.conf_src, 10, n as u64),
+                LeRowTighten::Done(n) if n > 0 => {
+                    add(self.conf_src, 10, n as u64);
+                    st.found(1, n as u64);
+                }
                 _ => {
                     st.rows.pop();
                     add(self.conf_src, 18, u64::from(conf));
@@ -503,6 +523,10 @@ impl Domain {
             }
         }
         let w = st.work - w0;
+        let sp = [0, 1, 3].map(|k| st.split[k] - s0[k]);
+        for (k, v) in [(20, sp[0]), (21, sp[1]), (22, w - sp.iter().sum::<u64>().min(w)), (23, sp[2])] {
+            add(self.conf_src, k, v);
+        }
         add(self.conf_src, 17, w);
         // 診断では手間の時計を進めない (道筋を変えない)
         if st.sh.is_none() {
@@ -790,12 +814,38 @@ impl Domain {
     /// 手間の上限で打ち切られ、`from` より後に動いた列が全部まだ固定されていない整数列で、固定までに要る周の数 (残りの幅 ÷ この周に縮んだ幅) が、
     /// どの列も行と列の数の和を超えるなら真 (行から列へ 1 度ずつ伝わる連鎖の長さの程度を超える)。台のメモリの量によらない
     pub fn creeping_far(&self, p: &MipProblem, from: usize, cuts0: u64) -> bool {
-        if !super::lcg::lcg_creep_far() || work_cuts() == cuts0 || self.stack.len() <= from {
+        if !super::lcg::lcg_creep_far() {
             return false;
+        }
+        let Some((rounds, nc)) = self.far_rounds(p, from, cuts0) else { return false };
+        let r = rounds > (p.n + p.m) as f64;
+        if r && env_str!("ENOMOTO_MIP_LOG").is_some() {
+            eprintln!("MIP: LCGCREEP (search, far): {nc} integer columns need {rounds:.3e} more rounds of {} changes ({} rows + columns)", self.stack.len() - from, p.n + p.m);
+        }
+        r
+    }
+
+    /// 試作 `ENOMOTO_MIP_PRCAP` の `b` ([`super::prelcg::prcap`]): [`Self::creeping_far`] と同じ形 (手間の上限で打ち切られ、動いた列が
+    /// 全部まだ固定されていない整数列) で、固定までに要る周の数 × この周の手間 `spent` が、回の残りの予算 `rest` を超えるなら真。
+    /// 行と列の数の和の代わりに残りの予算と比べる (伝播が予算の中で終わらないと見込めたら、終わるのを待たずにやめる)
+    pub fn creeping_over(&self, p: &MipProblem, from: usize, cuts0: u64, spent: f64, rest: f64) -> bool {
+        let Some((rounds, nc)) = self.far_rounds(p, from, cuts0) else { return false };
+        let r = rounds * spent > rest;
+        if r && env_str!("ENOMOTO_MIP_LOG").is_some() {
+            eprintln!("MIP: PRCAP b: {nc} integer columns need {rounds:.3e} more rounds of {spent:.3e} ticks, over the rest of the budget {rest:.3e}");
+        }
+        r
+    }
+
+    /// [`Self::creeping_far`] と [`Self::creeping_over`] の共通: 打ち切られた伝播で `from` より後に動いた列が全部まだ固定されていない整数列なら、
+    /// (固定までに要る周の数の最小 (残りの幅 ÷ この周に縮んだ幅), 動いた列の数)
+    fn far_rounds(&self, p: &MipProblem, from: usize, cuts0: u64) -> Option<(f64, usize)> {
+        if work_cuts() == cuts0 || self.stack.len() <= from {
+            return None;
         }
         let ch = &self.stack[from..];
         if ch.iter().any(|c| !p.is_int[c.col] || self.lo[c.col] >= self.up[c.col]) {
-            return false;
+            return None;
         }
         // 列ごとの縮んだ幅 (変更 1 件ごとの動きの和)
         let mut mv: std::collections::BTreeMap<usize, f64> = Default::default();
@@ -803,11 +853,7 @@ impl Domain {
             *mv.entry(c.col).or_default() += (c.new - c.old).abs();
         }
         let rounds = mv.iter().map(|(&j, &m)| if m.is_finite() { (self.up[j] - self.lo[j]) / m } else { 0.0 }).fold(f64::INFINITY, f64::min);
-        let r = rounds > (p.n + p.m) as f64;
-        if r && env_str!("ENOMOTO_MIP_LOG").is_some() {
-            eprintln!("MIP: LCGCREEP (search, far): {} integer columns need {rounds:.3e} more rounds of {} changes ({} rows + columns)", mv.len(), ch.len(), p.n + p.m);
-        }
-        r
+        Some((rounds, mv.len()))
     }
 
     /// 前回呼んでから記録が最も短くなったときの長さを返し、今の長さから数え直す。
@@ -1670,8 +1716,7 @@ impl Domain {
             return Some(false);
         }
         let mut stopped = false;
-        // `ENOMOTO_T_DOMAIN_PROP_WORK_MULT` (試作、CLQPRB): 伝播 1 回の手間の上限の倍率 (既定 20)
-        let nnz_limit = tunable!("ENOMOTO_T_DOMAIN_PROP_WORK_MULT", 20usize, usize) * (p.m + p.n) + 100_000;
+        let nnz_limit = prop_limit(p);
         super::dyncount::inc_main(super::dyncount::PROP_CALLS);
         let mut work = 0usize;
         let (cyc_s0, mut cyc_cut) = (self.stack.len(), false);
@@ -1854,8 +1899,13 @@ impl Domain {
                     }
                 }
                 self.cur_reason = i as i32;
+                let r0 = self.stack.len();
                 let ok = self.propagate_row(p, i, use_up, use_lo);
                 self.cur_reason = -1;
+                if let Some(c) = &mut self.cyc {
+                    let n = self.stack[r0.min(self.stack.len())..].iter().filter(|x| !c.data.is_node[x.col]).count();
+                    c.found(0, n as u64 + u64::from(!ok));
+                }
                 if !ok {
                     self.infeasible = true;
                     break;
@@ -1873,7 +1923,7 @@ impl Domain {
             }
         }
         if let Some(c) = &mut self.cyc {
-            c.grant += (work - c.mark) as u64;
+            c.earn((work - c.mark) as u64);
         }
         // 走査した行の長さはまとめて足す (伝播の途中では読まないので、行ごとに足すのと同じ)
         DEBUG_WORK.with(|w| w.set(w.get() + work as u64));

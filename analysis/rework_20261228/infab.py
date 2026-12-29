@@ -1,6 +1,6 @@
 """試作 `ENOMOTO_MIP_LEROWINF` の両腕 (off・on、同じ .so) を続けて直列に比べる。最大の常駐メモリも記録する (8.4 節)。
 python3 infab.py run <python/> <結果.jsonl> <秒> <スレッド数> <並び:種,..> <問題,..> [NAME=値,..]   … 並びは x1 (元)・q1・q2 (両腕とも ENOMOTO_MIP_REORDER=0)。済んだ組は飛ばす。
-  始める腕は組ごとに入れ替える。NAME=値 は両腕に足す環境変数で、付けると標準エラーを <結果.jsonl>.log/ に残す
+  始める腕は組ごとに入れ替える。札ありの値は環境変数 INFAB_ON (省けば 1)。NAME=値 は両腕に足す環境変数で、付けると標準エラーを <結果.jsonl>.log/ に残す
 python3 infab.py sum <結果.jsonl> [<並び:種,..>]   … スレッド数ごとの (秒 + 10) の比、問題の塊のブートストラップ 95%、解けた数、目的値の食い違い"""
 import json, math, os, random, subprocess, sys, tempfile, time
 R = "/home/user/enomoto_solver"; A = sys.argv
@@ -14,7 +14,7 @@ if A[1] == "run":
             for a in (("off", "on") if (i + iq + int(T) // 4) % 2 == 0 else ("on", "off")):
                 if (p, q, sd, T, a, TL) in done: continue
                 env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
-                env.update(OPENBLAS_NUM_THREADS="1", PYTHONHASHSEED="0", PYTHONPATH=P, ENOMOTO_T_MIP_SEED=sd, ENOMOTO_MIP_LEROWINF="1" if a == "on" else "0", **EX)
+                env.update(OPENBLAS_NUM_THREADS="1", PYTHONHASHSEED="0", PYTHONPATH=P, ENOMOTO_T_MIP_SEED=sd, ENOMOTO_MIP_LEROWINF=os.environ.get("INFAB_ON", "1") if a == "on" else "0", **EX)
                 if q != "x1": env["ENOMOTO_MIP_REORDER"] = "0"
                 f = f"{R}/.miplib_cache/{p}{'' if q == 'x1' else '__' + q}.mps"
                 with tempfile.TemporaryFile("w+") as so, tempfile.TemporaryFile("w+") as se:
