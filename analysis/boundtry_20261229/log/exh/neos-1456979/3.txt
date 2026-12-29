@@ -1,0 +1,53 @@
+BOUNDTRY: solve start
+MIP: new incumbent 4.2500000000e2 at node 0 (0.01s) [tree]
+MIP: root LP basis from the presolve LP probing: none
+MIP: SHRINK presolve end: restart 0, t 0.139s, incumbent 4.2500000000e2, fixed integer columns 0, free columns 4595 of 4595, root reduced-cost fixings 0
+MIP: new incumbent 4.0100000000e2 at node 0 (0.16s) [tree (LCG)]
+MIP: new incumbent 3.8200000000e2 at node 0 (0.16s) [tree (LCG)]
+MIP: solving the root LP (0.20s)
+MIP: root LP 1.5400000000e2 (646 iters, 0.34s)
+MIP: root LP size: rows 6590, free columns 4595, nonzeros 35324
+MIP: root LP work: 0.219102 tick-s (646 iters, 0.140s)
+MIP: SHRINK root LP end: restart 0, t 0.341s, incumbent 3.8200000000e2, fixed integer columns 0, free columns 4595 of 4595, root reduced-cost fixings 0
+MIP: restart check: newly fixed 0, integer columns 4420, free at the root 4420, threshold 44.2, root LP 0.14s
+MIP: new incumbent 3.6500000000e2 at node 101 (23.57s) [tree ALNS-CP random]
+MIP: new incumbent 3.6300000000e2 at node 101 (23.71s) [tree (LCG)]
+MIP: new incumbent 3.4000000000e2 at node 201 (27.06s) [tree ALNS-CP random]
+MIP: new incumbent 3.1600000000e2 at node 301 (40.32s) [tree ALNS-CP graph]
+MIP: new incumbent 3.0900000000e2 at node 401 (41.77s) [tree ALNS-CP random]
+MIP: new incumbent 3.0300000000e2 at node 501 (44.52s) [tree ALNS-CP graph]
+MIP: new incumbent 2.9200000000e2 at node 601 (46.15s) [tree ALNS-CP rins]
+MIP: new incumbent 2.7900000000e2 at node 701 (48.41s) [tree ALNS-CP random]
+MIP: new incumbent 2.3400000000e2 at node 801 (51.41s) [tree ALNS-CP rins]
+MIP: new incumbent 2.3200000000e2 at node 901 (56.07s) [tree ALNS-CP graph]
+MIP: new incumbent 2.2100000000e2 at node 1101 (59.36s) [tree ALNS-CP rins]
+MIP: new incumbent 2.1900000000e2 at node 1201 (62.66s) [tree ALNS-CP random]
+MIP: new incumbent 2.1400000000e2 at node 1301 (67.65s) [tree ALNS-CP random]
+MIP: new incumbent 2.0200000000e2 at node 1401 (70.24s) [tree ALNS-CP graph]
+MIP: new incumbent 1.9700000000e2 at node 1901 (87.22s) [tree ALNS-CP graph]
+MIP: new incumbent 1.9500000000e2 at node 2001 (90.47s) [tree ALNS-CP random]
+MIP: new incumbent 1.9300000000e2 at node 2101 (94.64s) [tree ALNS-CP graph]
+MIP: new incumbent 1.8900000000e2 at node 2201 (99.26s) [tree ALNS-CP random]
+MIP: new incumbent 1.8800000000e2 at node 3001 (126.60s) [tree ALNS-CP random]
+MIP: restart check: newly fixed 430, integer columns 4420, free at the root 4420, threshold 44.2, root LP 0.14s
+MIP: restart 1 (430 of 4420 integer columns newly fixed at the root, 406 cuts kept) (135.29s)
+MIP: restart 1: pseudocost observations: columns up 110, down 712, both 105 (free integer columns 3990); observations up 177, down 3161; nodes 3200
+MIP: restart cuts mapped through the presolve by substitution: 1617 of 1617 kept (without substitution 1617)
+MIP: restart 1: started from the mapped pseudocost: columns up 110, down 712, both 105; observations up 177, down 3161
+MIP: new incumbent 1.8800000000e2 at node 0 (0.03s) [tree]
+MIP: root LP basis from the presolve LP probing: none
+MIP: root LP basis from before the restart: 5866 of 6266 rows matched
+MIP: SHRINK presolve end: restart 1, t 0.321s, incumbent 1.8800000000e2, fixed integer columns 430, free columns 4165 of 4595, root reduced-cost fixings 430
+MIP: solving the root LP (0.44s)
+MIP: root LP after the restart: Optimal, 1394 iters (0.80s)
+MIP: root LP 1.6300000000e2 (1394 iters, 0.80s)
+MIP: root LP size: rows 6266, free columns 4165, nonzeros 36125
+MIP: root LP work: 0.226523 tick-s (1394 iters, 0.354s)
+MIP: SHRINK root LP end: restart 1, t 0.796s, incumbent 1.8800000000e2, fixed integer columns 430, free columns 4165 of 4595, root reduced-cost fixings 430
+MIP: restart check: newly fixed 35, integer columns 4420, free at the root 3990, threshold 44.2, root LP 0.35s
+MIP: new incumbent 1.8100000000e2 at node 3444 (118.50s) [tree]
+MIP: new incumbent 1.8000000000e2 at node 3971 (134.74s) [tree]
+MIP: new incumbent 1.7900000000e2 at node 4855 (171.55s) [tree]
+MIP: new incumbent 1.7700000000e2 at node 4885 (174.45s) [tree ALNS-CP graph]
+{"status": "time_limit", "objective": 177.0, "bound": 172.0, "nodes": 8188, "time": 321.615}
+rc 0

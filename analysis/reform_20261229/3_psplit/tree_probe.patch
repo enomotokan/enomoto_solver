@@ -1,0 +1,127 @@
+diff --git a/src/mip/psplit.rs b/src/mip/psplit.rs
+index d82fadbc1d..215cb18e10 100644
+--- a/src/mip/psplit.rs
++++ b/src/mip/psplit.rs
+@@ -486,8 +486,8 @@ impl Disj {
+ 
+ /// 元の LP に、離接ごとの写しを足した拡張の LP を解き (手間 `budget` まで)、値と、離接ごとに双対から作ったカットを返す。
+ /// 双対の残りは h_k の双対の解になっているので、カットを足した LP の値は拡張の LP の値に届く
+-fn whole(p: &MipProblem, ds: &[Disj], parts: usize, lo: &[f64], up: &[f64], budget: f64, basis: Option<&Basis>, warm: &mut Option<(usize, Basis)>, deadline: Option<std::time::Instant>) -> Option<(f64, Vec<RawCut>)> {
+-    let (mut cl, mut cu, mut cc) = (lo.to_vec(), up.to_vec(), p.cost.clone());
++pub(crate) fn whole(p: &MipProblem, ds: &[Disj], parts: usize, xb: (&[f64], &[f64]), lo: &[f64], up: &[f64], budget: f64, basis: Option<&Basis>, warm: &mut Option<(usize, Basis)>, deadline: Option<std::time::Instant>) -> Option<(f64, Vec<RawCut>)> {
++    let (mut cl, mut cu, mut cc) = (xb.0.to_vec(), xb.1.to_vec(), p.cost.clone());
+     let mut rows: Vec<Vec<(usize, f64)>> = p.rows.to_vec();
+     let (mut rl, mut ru) = (p.row_lo.clone(), p.row_up.clone());
+     // 離接ごとの (部分和, つなぎの行の始め, 条件の行の番号)
+@@ -605,10 +605,13 @@ fn whole(p: &MipProblem, ds: &[Disj], parts: usize, lo: &[f64], up: &[f64], budg
+             b.row.resize(rows.len(), VarStatus::Basic);
+             lp.set_basis(&b);
+         }
+-        if lp.solve(&SolveLimits { deadline, ..Default::default() }) != LpStatus::Optimal {
++        let st = lp.solve(&SolveLimits { deadline, ..Default::default() });
++        if st != LpStatus::Optimal {
++            eprintln!("TREEPS whole {st:?}");
+             *warm = Some((parts, lp.basis()));
+             return None;
+         }
++        *warm = Some((parts, lp.basis()));
+         let y = lp.row_duals();
+         let ymax = y.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+         let mut out = Vec::new();
+@@ -668,7 +671,7 @@ pub(crate) fn whole_cuts(p: &MipProblem, st: &mut State, lo: &[f64], up: &[f64],
+             break;
+         }
+         let (t, k0) = (std::time::Instant::now(), crate::ticks::total());
+-        let r = whole(p, &st.ds, q, lo, up, left, basis, &mut st.warm, deadline);
++        let r = whole(p, &st.ds, q, (lo, up), lo, up, left, basis, &mut st.warm, deadline);
+         if verbose {
+             eprintln!("MIP: PSPLIT: whole LP, P = {q}: {:?} with {} cuts, {:.3}s, work {:.2e} of {left:.2e}", r.as_ref().map(|e| e.0 + p.offset), r.as_ref().map_or(0, |e| e.1.len()), t.elapsed().as_secs_f64(), crate::ticks::total() - k0);
+         }
+diff --git a/src/mip/separation.rs b/src/mip/separation.rs
+index d1e866daf9..0f82cbedb1 100644
+--- a/src/mip/separation.rs
++++ b/src/mip/separation.rs
+@@ -14988,7 +14988,7 @@ fn inc_outside(inc: &[f64], lo: &[f64], up: &[f64]) -> bool {
+ 
+ impl RawCut {
+     /// 点 `x` が破っているか (許容 1e-6 × 係数と右辺の大きさ)
+-    fn violated(&self, x: &[f64]) -> bool {
++    pub(super) fn violated(&self, x: &[f64]) -> bool {
+         let (v, big) = self.coefs.iter().fold((-self.rhs, 1.0f64), |(v, b), &(j, a)| (v + a * x[j], b.max(a.abs())));
+         v > 1e-6 * big.max(self.rhs.abs())
+     }
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index 802ae16b2d..4095b6788b 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -14382,6 +14382,60 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         root_obj.max(self.cur_lb).max(self.root_lb).max(self.root_cut_lb)
+     }
+ 
++    /// 診断 DBG_TREEPS=間隔: 節の LP 解の所で拡張の LP を解き、大域のカット・局所のカットで届く下界を出す
++    fn dbg_treeps(&mut self) {
++        use std::cell::RefCell;
++        type W = Option<(usize, super::lp::Basis)>;
++        thread_local!(static T: RefCell<Option<(MipProblem, super::psplit::State, W, W, f64, u64)>> = const { RefCell::new(None) });
++        let k: u64 = std::env::var("DBG_TREEPS").unwrap().parse().unwrap();
++        T.with(|t| {
++            let mut t = t.borrow_mut();
++            if t.is_none() {
++                let mut q = self.p.clone();
++                let mut rows = q.rows.to_vec();
++                for i in self.p.m..self.lp.num_rows() {
++                    let (l, u) = self.lp.row_bounds(i);
++                    rows.push(self.lp.row(i));
++                    q.row_lo.push(l);
++                    q.row_up.push(u);
++                }
++                q.m = rows.len();
++                q.rows = rows.into();
++                let d = super::psplit::detect(self.p);
++                eprintln!("TREEPS start: {} disj, rows {} + {}", d.ds.len(), self.p.m, q.m - self.p.m);
++                *t = Some((q, d, None, None, crate::ticks::total(), self.node_lps));
++            }
++            let (q, d, w1, w2, tk, n0) = t.as_mut().unwrap();
++            if self.node_lps % k != 0 { return; }
++            let per = (crate::ticks::total() - *tk) / (self.node_lps - *n0).max(1) as f64;
++            let v0 = self.lp.objective();
++            let (gl, gu) = (self.dom.global_lo.clone(), self.dom.global_up.clone());
++            let (l, u): (Vec<f64>, Vec<f64>) = (0..self.p.n).map(|j| self.lp.col_bounds(j)).unzip();
++            let fixed = (0..self.p.n).filter(|&j| self.p.is_int[j] && l[j] == u[j] && gl[j] < gu[j]).count();
++            let b = (self.lp.num_rows() == q.m).then(|| self.lp.basis());
++            let c0 = crate::ticks::total();
++            let r1 = super::psplit::whole(q, &d.ds, 0, (&l, &u), &gl, &gu, 6e10, b.as_ref(), w1, self.deadline);
++            let c1 = crate::ticks::total();
++            let dead1 = if r1.is_none() { "none" } else { "ok" };
++            // 大域のカットを節の LP の行に足して解き直した値 (r1 の値に届くか)
++            let vc = r1.as_ref().map(|r| {
++                let (mut rows, mut rl, mut ru) = (q.rows.to_vec(), q.row_lo.clone(), q.row_up.clone());
++                for c in &r.1 { rows.push(c.coefs.clone()); rl.push(f64::NEG_INFINITY); ru.push(c.rhs); }
++                let mut lp = crate::simplex::mip_lp::TwoStageLp::new(&l, &u, &q.cost, &rows, &rl, &ru);
++                let s = lp.solve(&SolveLimits::default());
++                let x = self.lp.col_values();
++                (s, lp.objective(), r.1.len(), r.1.iter().filter(|c| c.violated(&x)).count())
++            });
++            let c2 = crate::ticks::total();
++            let r2 = super::psplit::whole(q, &d.ds, 0, (&l, &u), &l, &u, 6e10, b.as_ref(), w2, self.deadline);
++            let c3 = crate::ticks::total();
++            let off = self.p.offset;
++            eprintln!("TREEPS node {} lps {} fixed {fixed} v0 {:.6e} glob {:?} {dead1} cut {:?} loc {:?} limit {:.6e} work glob {:.2e} loc {:.2e} node {:.2e}", self.nodes, self.node_lps, v0 + off, r1.as_ref().map(|r| r.0 + off), vc.map(|v| (v.0, v.1 + off, v.2, v.3)), r2.map(|r| r.0 + off), self.prune_limit() + off, c1 - c0, c3 - c2, per);
++            *tk = crate::ticks::total();
++            *n0 = self.node_lps;
++        });
++    }
++
+     pub(super) fn prune_limit(&self) -> f64 {
+         self.prune_limit_ex(true)
+     }
+@@ -26442,6 +26496,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 }
+                 self.node_lps += 1;
+                 self.node_lp_rows += self.lp.num_rows() as u64;
++                if st == LpStatus::Optimal && !self.params.submip && std::env::var("DBG_TREEPS").is_ok() {
++                    self.dbg_treeps();
++                }
+                 if densecut_diag() && !self.params.submip {
+                     self.densecut_sample();
+                 }

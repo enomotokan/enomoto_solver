@@ -1,0 +1,30 @@
+MIP: PRECHAIN L: incumbent -9.0000000000e0 to the presolve LCG
+MIP: new incumbent -9.0000000000e0 at node 0 (0.00s) [tree]
+MIP: root LP basis from the presolve LP probing: none
+MIP: SHRINK presolve end: restart 0, t 0.002s, incumbent -9.0000000000e0, fixed integer columns 1608, free columns 316 of 1924, root reduced-cost fixings 0
+MIP: root LP -1.0000000000e1 (141 iters, 0.01s)
+MIP: root LP size: rows 720, free columns 316, nonzeros 2353
+MIP: root LP work: 0.003159 tick-s (141 iters, 0.004s)
+MIP: SHRINK root LP end: restart 0, t 0.010s, incumbent -9.0000000000e0, fixed integer columns 1608, free columns 316 of 1924, root reduced-cost fixings 0
+MIP: RLT: detect 0.002s work 0.001 of budget 2.125 products 426 (eq 414, both 1, under 10, over 1; int*int 426) relations 2506 [rel+rel 828, rel+ib 0, rel+clq 0, rel+row2 0, rel+bnd 1659, ib+row2 19] cand 5030 redundant 18 clique_exact 0 ib_row2_pairs 38 rows3 556 rows2 125
+MIP: RLT: sep 0.000s work 0.000 viol_prod 22 evals 410 direct 1 full 4 (two-sided 4) mixtight 11 mix 17
+MIP: RLT: 15 candidates, 15 after its own selection, nonzeros 396
+MIP: OBJPROBE r: round 0: randomized rounding none (incumbent Some(-9.0) -> Some(-9.0), 0.00s, 0.03s)
+MIP: RLT: sep 0.000s work 0.000 viol_prod 20 evals 346 direct 0 full 0 (two-sided 0) mixtight 8 mix 14
+MIP: RLT: 9 candidates, 9 after its own selection, nonzeros 351
+MIP: warning: a generated cut cuts off the incumbent (rejected)
+MIP: warning: a generated cut cuts off the incumbent (rejected)
+MIP: warning: a generated cut cuts off the incumbent (rejected)
+MIP: warning: a generated cut cuts off the incumbent (rejected)
+MIP: warning: a generated cut cuts off the incumbent (rejected)
+MIP: warning: a generated cut cuts off the incumbent (rejected)
+SEPLEARN root restarts 0 root: gain 0.000000e0 sep secs 0.011 ticks 4574412
+SEPLEARN root restarts 0 root rlt        calls 2 cands 24 chosen 4 act1 0 gain 0.0000e0 (0.0%) surv 0/0 (0%) secs 0.003 ticks 1611438 work 1159 skipped 0 capped 0 score 0.90
+MIP: the LCG thread (after the cut loop) -9.9999909990e0 closed the gap to the prune limit -9.9999909990e0 (incumbent Some(-9.0), 0.04s)
+MIP: PAR4ROLE: helpers a 0 b 0, helper solutions 0, accepted as incumbent 0, s heuristics while waiting 0 found 0
+MIP: leaves with all integer columns fixed and no LP result (all threads, cumulative): 0; closed by a fresh LP: infeasible 0 at the prune limit 0 new incumbent 0; left unresolved 0
+MIP: cuts violated by the incumbent (all threads): incumbent inside the bounds 0, outside 6
+MIP: PRECHAIN L summary: incumbents to the LCG 1 (first at 0.23s), LCG under the cutoff: 6788 conflicts, 6665 learned (0 units), LCG solutions to Local-MIP 0, cutoff-based LCG bounds to FJ 0, LP probing with a cutoff 0 (children cut by the cutoff 0, reduced-cost fixings 0)
+MIP: POLISH_STRICT=2: incumbent polishes 0 (replaced 0), 0.000s; polished on acceptance (POLISH_NEED) 0
+MIP: ORIGCHK: checked 1 incumbents in the original problem, 0 violated it beyond rounding, 0 polished there (value replaced), 0 rejected, 0 not checked before the deadline, 0 not mappable, 0.000s; integral node LPs branched instead of closed 0
+{"status": "optimal", "objective": -9.0, "bound": -9.0, "nodes": 0, "time": 3.2441355790069792, "first": 0.098342352}

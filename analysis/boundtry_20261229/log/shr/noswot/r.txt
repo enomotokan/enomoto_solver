@@ -1,0 +1,25 @@
+BOUNDTRY: solve start
+MIP: new incumbent -4.0000000000e1 at node 0 (0.00s) [tree]
+MIP: root LP basis from the presolve LP probing: none
+MIP: SHRINK presolve end: restart 0, t 0.004s, incumbent -4.0000000000e1, fixed integer columns 0, free columns 120 of 120, root reduced-cost fixings 0
+MIP: ROOTLCG: before the root LP: closed false (0.00s in this call, 0.01s)
+MIP: solving the root LP (0.01s)
+MIP: ROOTLCG l: in the root LP: 0 LCG runs, 0.00s, closed false, solutions 0, learned 0; LCG hits/n 0/1 (0.01s); this LP only: wall 0.00s, counted 0.00s
+MIP: root LP -4.3000000000e1 (81 iters, 0.01s)
+MIP: root LP size: rows 171, free columns 120, nonzeros 680
+MIP: root LP work: 0.001032 tick-s (81 iters, 0.001s)
+MIP: SHRINK root LP end: restart 0, t 0.009s, incumbent -4.0000000000e1, fixed integer columns 0, free columns 120 of 120, root reduced-cost fixings 0
+MIP: ROOTLCG: after the root LP: closed false (0.00s in this call, 0.01s)
+MIP: ROOTLCG: cut round 0: closed false (0.00s in this call, 0.01s)
+MIP: ROOTLCG: cut round 1: closed false (0.00s in this call, 0.02s)
+MIP: ROOTLCG: cut round 2: closed false (0.00s in this call, 0.03s)
+MIP: ROOTLCG: cut round 3: closed false (0.00s in this call, 0.04s)
+MIP: ROOTLCG: cut round 4: closed false (0.00s in this call, 0.05s)
+MIP: ROOTLCG: cut round 5: closed false (0.00s in this call, 0.06s)
+FORMSTAGE R: root cuts end after presolve 1: free columns 120, first 120
+MIP: ROOTLCG: after the root heuristics: closed false (0.00s in this call, 0.06s)
+MIP: restart check: newly fixed 0, integer columns 95, free at the root 95, threshold 1.0, root LP 0.00s
+MIP: new incumbent -4.1000000000e1 at node 12 (0.84s) [dwbound]
+MIP: the column generation bound (DWBOUND) -4.1999958999e1 closed the gap to the prune limit -4.1999958999e1 (incumbent Some(-41.0), 3.54s)
+{"status": "optimal", "objective": -41.0, "bound": -41.0, "nodes": 1399, "time": 3.565}
+rc 0
