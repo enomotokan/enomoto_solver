@@ -1,0 +1,55 @@
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index a1328c7ccc..a810a11c6b 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -4768,6 +4768,29 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
+         };
+         let z = [z0, prechain_orig.as_ref().map(|x| p.objective(x))].into_iter().flatten().fold(params.cutoff, f64::min);
+         let left = PRESOLVE_DEADLINE.with(|d| d.get()).map_or(f64::INFINITY, |d| d.saturating_duration_since(std::time::Instant::now()).as_secs_f64());
++        // 手持ちの解 (元の問題の空間): 開始解を後処理で戻したものと `prechain_orig` の良い方
++        let y0 = {
++            let back = match &presolved {
++                Some(Presolved::Reduced { prob, scaling, postsolve, .. }) => solver::START_SOL.with(|s| s.borrow().clone()).filter(|y| y.len() == prob.n && prob.n == p.n).map(|mut y| {
++                    for step in postsolve.iter().rev() {
++                        step.apply(&mut y);
++                    }
++                    crate::presolve::scaling::unscale_x(scaling, &y)
++                }),
++                _ => solver::START_SOL.with(|s| s.borrow().clone()),
++            };
++            [back, prechain_orig.clone()].into_iter().flatten().filter(|y| y.len() == p.n && p.is_feasible(y, 1e-6)).min_by(|a, b| p.objective(a).total_cmp(&p.objective(b)))
++        };
++        // 目的値の下限 (どの列も安い側の境界。前処理の後の問題の境界の方が良ければそれ)
++        let box_lb = |q: &MipProblem| q.offset + (0..q.n).filter(|&j| q.cost[j] != 0.0).map(|j| q.cost[j] * if q.cost[j] > 0.0 { q.col_lo[j] } else { q.col_up[j] }).sum::<f64>();
++        let lb = match &presolved {
++            Some(Presolved::Reduced { prob, .. }) => box_lb(p).max(box_lb(prob)),
++            _ => box_lb(p),
++        };
++        if env_str!("ENOMOTO_MIP_PENTIER_DIAG").is_some() {
++            pentier::pre_diag(p, z, y0.as_deref(), lb);
++            std::process::exit(0);
++        }
+         if let Some(y) = pentier::pre_fj(p, z, left, params.seed, params.verbose) {
+             let mapped = match &presolved {
+                 Some(Presolved::Reduced { prob, scaling, .. }) if prob.n == p.n => {
+diff --git a/src/mip/pentier.rs b/src/mip/pentier.rs
+index b4dd46642f..b72e624520 100644
+--- a/src/mip/pentier.rs
++++ b/src/mip/pentier.rs
+@@ -101,6 +101,16 @@ pub(crate) fn pre_on() -> bool {
+     enabled() && on('p')
+ }
+ 
++/// 診断: 手持ちの解 `y` が罰金の段に払っている額の割合を並べる
++pub(crate) fn pre_diag(p: &MipProblem, z: f64, y: Option<&[f64]>, lb: f64) {
++    let tiers = pen_tiers(p, &p.col_lo, &p.col_up, None, z);
++    let k0 = if tiers.is_empty() { 0 } else { gap_k(&tiers) };
++    let ratio = (1..tiers.len()).map(|k| tiers[k - 1].0 / tiers[k].0).fold(1.0, f64::max);
++    let pay = |k: usize| y.map(|y| tiers[..k].iter().flat_map(|(c, t)| t.iter().map(move |&j| c * (y[j] - p.col_lo[j]))).sum::<f64>());
++    let zy = y.map(|y| p.objective(y));
++    eprintln!("PENDIAG tiers {} k0 {k0} ratio {ratio} z {z} zy {} lb {lb} pay_k0 {} pay_all {} ticks {:.4e}", tiers.len(), zy.map_or(f64::NAN, |v| v), pay(k0).map_or(f64::NAN, |v| v), pay(tiers.len()).map_or(f64::NAN, |v| v), crate::ticks::total());
++}
++
+ /// 部品 `p`: 前処理の後・根の LP の前に、元の問題 `p` で罰金の列を費用の大きい段から下限に固定して FJ・Local-MIP を回す (固定した問題の解は元の問題の解)。
+ /// 前処理が高い費用の列を消して費用をほかの列に移すと、前処理の後では段が見えない (neos-935234 の費用 1000 の 139 列) ので、元の問題を使う。
+ /// 1 回の試しは、今の解の値 `z_start` と前の試しの解より良い最初の解まで。手間は取り分の残り ([`credit`]) と `cap` 秒分まで。良い解があれば返す
