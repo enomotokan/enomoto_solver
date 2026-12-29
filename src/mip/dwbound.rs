@@ -468,7 +468,7 @@ pub(super) struct Dw {
     proven: f64,
     /// 手間の上限なしで解き直しを済ませた下界の値 (同じ値を解き直さない)
     tried: f64,
-    /// 直前の解き直しの、終わった時の `work` と手間
+    /// 解き直しの手間の合計と、次の解き直しの見込み ([`Self::prove`])
     prove_at: (f64, f64),
 }
 
@@ -1217,22 +1217,31 @@ impl Dw {
     /// 渡した下界は、後から打ち切り値が下がったときに求解を閉じるので、解き直していない値を渡してはいけない
     /// (前は、渡した時に打ち切り値に届いていた下界だけを解き直していた。analysis/slowsolved_20261229/dwverify)。
     /// - 打ち切り値 `lim` に届いていれば、手間の上限なしで解き直す (これで求解が閉じる)。
-    /// - 届いていなければ、手間は列生成と根の手間の大きい方まで。`now` でなければ、直前の解き直しと同じだけ列生成が進むまで待つ
-    ///   (解き直しの合計を列生成の手間と同じくらいに抑える)
-    fn prove(&mut self, lim: f64, now: bool, deadline: Option<Instant>) -> f64 {
+    /// - 届いていなければ、解き直しの合計が全体の手間 (`all` と列生成の手間の和) の 1/16 を越えない範囲で解き直す。
+    ///   手間の上限で終わったら、次は 2 倍の上限が取れるまで待つ。`now` (列生成を終えるので後では解き直せない) なら、
+    ///   列生成と根の手間の大きい方まで使う
+    fn prove(&mut self, lim: f64, all: f64, now: bool, deadline: Option<Instant>) -> f64 {
         let b = self.bound();
         if b <= self.proven || b == self.tried {
             return self.proven;
         }
         let closes = self.unproven_closes(lim);
-        if !closes && !now && self.work - self.prove_at.0 < self.prove_at.1 {
+        let cap = if closes {
+            INF
+        } else if now {
+            self.work.max(self.root)
+        } else {
+            (all + self.work) / 16.0 - self.prove_at.0
+        };
+        if cap <= if now { 0.0 } else { self.prove_at.1 } {
             return self.proven;
         }
         let tk = crate::ticks::total();
-        let (v, full) = self.verify_within(if closes { INF } else { self.work.max(self.root) }, deadline);
+        let (v, full) = self.verify_within(cap, deadline);
         let used = crate::ticks::total() - tk;
         self.work += used;
-        self.prove_at = (self.work, used);
+        // 終わった解き直しの次は同じ手間、途中で切れた解き直しの次は 2 倍の手間を見込む
+        self.prove_at = (self.prove_at.0 + used, if full { used } else { 2.0 * used });
         if closes || full {
             self.tried = b;
         }
@@ -1459,6 +1468,8 @@ pub(super) struct DwShared {
     lb0: f64,
     left_at: std::sync::atomic::AtomicU64,
     resume_at: std::sync::atomic::AtomicU64,
+    /// 木に戻っている間の、解き直していない下界 (なければ −∞)
+    own: std::sync::atomic::AtomicU64,
     /// 物差しと今の重み (木に戻っている間も持ち越す)
     rate: std::sync::Mutex<(DwRate, f64, DwCarry)>,
 }
@@ -1470,6 +1481,7 @@ impl DwShared {
             lb0,
             left_at: std::sync::atomic::AtomicU64::new(0),
             resume_at: std::sync::atomic::AtomicU64::new(0),
+            own: std::sync::atomic::AtomicU64::new((-INF).to_bits()),
             rate: std::sync::Mutex::new((DwRate::default(), 1.0, [0.0; 4])),
             dw: std::sync::Mutex::new(Some(d)),
             lb: std::sync::atomic::AtomicU64::new((-INF).to_bits()),
@@ -1483,7 +1495,9 @@ impl DwShared {
 
     /// 役の従が木に戻っている間か (文字 `e`)。役の従だけが呼ぶ
     pub(super) fn resting(&self) -> bool {
-        has('e') && crate::ticks::total() < f64::from_bits(self.resume_at.load(Relaxed))
+        has('e')
+            && crate::ticks::total() < f64::from_bits(self.resume_at.load(Relaxed))
+            && f64::from_bits(self.own.load(Relaxed)) < f64::from_bits(self.lim.load(Relaxed))
     }
 }
 
@@ -1686,7 +1700,7 @@ impl<L: MipLp> Solver<'_, L> {
         if slot.as_ref()?.unproven_closes(lim0) {
             // 番の外で打ち切り値が下がり、解き直していない下界に届いた
             let sn = crate::ticks::snap();
-            let v = slot.as_mut()?.prove(lim0, true, self.deadline);
+            let v = slot.as_mut()?.prove(lim0, tk, true, self.deadline);
             crate::ticks::restore(&sn);
             if self.dw_take_bound(v, "verified") {
                 drop(slot);
@@ -1712,7 +1726,7 @@ impl<L: MipLp> Solver<'_, L> {
             left -= d.work - w1;
             self.dw_take_points(std::mem::take(&mut d.out));
             let w1 = d.work;
-            let v = d.prove(self.prune_limit(), matches!(st, Step::Done), deadline);
+            let v = d.prove(self.prune_limit(), tk, matches!(st, Step::Done), deadline);
             left -= d.work - w1;
             if self.dw_take_bound(v, "found") {
                 closed = true;
@@ -1809,7 +1823,7 @@ impl<L: MipLp> Solver<'_, L> {
             (f64::from_bits(sh.tree_lb.load(Relaxed)).max(f64::from_bits(sh.lb.load(Relaxed))).max(prov.get().min(lim)), lim)
         };
         let publish = |d: &mut Dw, now: bool| {
-            let v = d.prove(look().1, now, deadline);
+            let v = d.prove(look().1, crate::ticks::total(), now, deadline);
             if v > f64::from_bits(sh.lb.load(Relaxed)) {
                 sh.lb.store(v.to_bits(), Release);
             }
@@ -1861,8 +1875,10 @@ impl<L: MipLp> Solver<'_, L> {
                     rt.1 = w;
                     drop(rt);
                     if w < 1.0 || d.wait {
-                        // 木に戻っている間は打ち切り値が下がっても解き直せないので、先に済ませる
-                        publish(&mut d, true);
+                        publish(&mut d, false);
+                        // 解き直していない下界に打ち切り値が届いたら、休みを切り上げて解き直す ([`DwShared::resting`])
+                        let own = if d.unproven_closes(d.bound()) { d.bound() } else { -INF };
+                        sh.own.store(own.to_bits(), Relaxed);
                         let tk = crate::ticks::total();
                         // この番に使った手間 (次の価格付けの見込みの方が大きければそれ) を、重みで割った分だけ木に回す
                         let rest = used.max(d.ask(look().0, look().1)) / w.max(f64::MIN_POSITIVE);
