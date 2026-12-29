@@ -1,0 +1,28 @@
+BOUNDTRY: solve start
+MIP: new incumbent 1.5120000000e3 at node 0 (0.08s) [tree]
+MIP: root LP basis from the presolve LP probing: none
+MIP: SHRINK presolve end: restart 0, t 1.519s, incumbent 1.5120000000e3, fixed integer columns 0, free columns 76798 of 76798, root reduced-cost fixings 0
+MIP: new incumbent 1.5110000000e3 at node 0 (2.22s) [tree (LCG)]
+MIP: ROOTLCG: before the root LP: closed false (0.72s in this call, 2.24s)
+MIP: solving the root LP (2.24s)
+MIP: new incumbent 1.5100000000e3 at node 0 (6.87s) [ROOTLCG]
+MIP: ROOTLCG l: in the root LP: 2 LCG runs, 4.74s, closed false, solutions 13, learned 95; LCG hits/n 3/3 (6.90s); this LP only: wall 3.36s, counted 3.65s
+MIP: root LP 1.4707500000e3 (8784 iters, 6.90s)
+MIP: root LP size: rows 4568, free columns 76798, nonzeros 199369
+MIP: root LP work: 4.724906 tick-s (8784 iters, 4.655s)
+MIP: SHRINK root LP end: restart 0, t 6.902s, incumbent 1.5100000000e3, fixed integer columns 0, free columns 76798 of 76798, root reduced-cost fixings 0
+MIP: ROOTLCG: after the root LP: closed false (0.00s in this call, 6.90s)
+MIP: ROOTLCG: cut round 0: closed false (1.23s in this call, 31.72s)
+MIP: ROOTLCG: cut round 1: closed false (1.22s in this call, 36.41s)
+MIP: ROOTLCG: cut round 2: closed false (0.00s in this call, 39.93s)
+MIP: ROOTLCG: cut round 3: closed false (1.24s in this call, 47.92s)
+MIP: ROOTLCG: cut round 4: closed false (0.00s in this call, 48.87s)
+MIP: ROOTLCG: cut round 5: closed false (1.34s in this call, 52.10s)
+MIP: ROOTLCG: cut round 6: closed false (0.00s in this call, 53.77s)
+MIP: ROOTLCG: cut round 7: closed false (0.00s in this call, 55.34s)
+FORMSTAGE R: root cuts end after presolve 1: free columns 74352, first 76798
+MIP: ROOTLCG: after the root heuristics: closed false (0.00s in this call, 55.41s)
+MIP: new incumbent 1.4730000000e3 at node 0 (61.26s) [RENS]
+MIP: the root LP bound after cuts and heuristics 1.4730000000e3 closed the gap to the prune limit 1.4720014730e3 (incumbent Some(1473.0), 61.27s)
+{"status": "optimal", "objective": 1473.0, "bound": 1473.0, "nodes": 0, "time": 78.706}
+rc 0

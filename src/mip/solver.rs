@@ -551,11 +551,11 @@ fn diag_optval() -> Option<f64> {
     env_str!("ENOMOTO_MIP_DIAG_OPTVAL").and_then(|v| v.parse::<f64>().ok())
 }
 
-/// 試作 `ENOMOTO_MIP_ROOTLPRND` (既定は切、analysis/slowsolved_20261229/rootlprnd): 根の LP の直後 (LCG とカットの前) に、軽い丸め
+/// `ENOMOTO_MIP_ROOTLPRND` (既定 `a`、`=0` で切。2026-12-29 に既定化、analysis/slowsolved_20261229/proto): 根の LP の直後 (LCG とカットの前) に、軽い丸め
 /// (ZI round・rounding・shifting。simple rounding はカットのループの前に前から呼んでいる) を 1 回呼ぶ。
 /// `n` = 暫定解がないときだけ、`a` = いつも。手間の合計が根の LP の手間を越えたら打ち切る
 fn rootlprnd() -> Option<char> {
-    env_str!("ENOMOTO_MIP_ROOTLPRND").and_then(|v| v.chars().find(|c| matches!(c, 'a' | 'n')))
+    env_def!("ENOMOTO_MIP_ROOTLPRND", "a").and_then(|v| v.chars().find(|c| matches!(c, 'a' | 'n')))
 }
 
 /// [`rootlprnd`] の記録
@@ -2190,7 +2190,7 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) root_lp_secs: f64,
     /// 根の LP の手間 (主のスレッド、[`crate::ticks::total`] の差。`ENOMOTO_T_MIP_TICKS_MPSEP_MOVE_FRAC` の基準)
     pub(super) root_lp_ticks: f64,
-    /// 試作 `ENOMOTO_MIP_ROOTLPRND` の間だけ: 丸めに使った手間 ([`Self::rlr_spend`])
+    /// `ENOMOTO_MIP_ROOTLPRND` の間だけ: 丸めに使った手間 ([`Self::rlr_spend`])
     rlr_used: Option<f64>,
     /// 同: 根の LP の直後に丸めた LP 解と定義域 (カットの後も同じ点なら、同じ丸めを呼び直さない)
     rlr_done: Option<Box<RlrDone>>,
@@ -21580,7 +21580,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: LCGGAP: root LP dual degeneracy d {d:.4} (basic + zero reduced cost / rows {ratio:.4})");
             }
         }
-        // 試作 `ENOMOTO_MIP_ROOTLPRND` ([`rootlprnd`]): 軽い丸めを、LCG とカットの前に 1 回
+        // `ENOMOTO_MIP_ROOTLPRND` ([`rootlprnd`]): 軽い丸めを、LCG とカットの前に 1 回
         if rootlprnd().is_some_and(|c| c == 'a' || self.incumbent.is_none()) && !self.params.submip && self.snap.is_none() && self.pool_tid == 0 && !proof_only() && !self.time_up() {
             self.root_lp_rounding();
             if self.root_cut_gap_closed(root_obj) {
@@ -21812,6 +21812,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             );
                         }
                     }
+                }
+                // 診断 `ENOMOTO_MIP_DIAG_MIR2=b` (separation.rs の `mir2sep`): 根のカットのループが終わった所で測って終える
+                if cut_ok && !self.early_restart && !self.params.submip && self.snap.is_none() && env_str!("ENOMOTO_MIP_DIAG_MIR2") == Some("b") {
+                    self.mir2_run("b");
                 }
                 // 試作 `ENOMOTO_MIP_SUMCUT` ([`super::sumcut`]): 子は根のカットのループまでで終える。本体は子の行を足して、もう一度カットのループを回す
                 if super::sumcut::lossless() && !self.params.submip && self.snap.is_none() {

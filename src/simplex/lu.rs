@@ -5547,6 +5547,9 @@ impl FtLu {
             crate::ticks::refund(crate::ticks::LUM, lum);
             crate::ticks::refund(crate::ticks::LU, lu);
             crate::ticks::add(crate::ticks::LU, real);
+        } else {
+            crate::ticks::shadow(crate::ticks::LUM, -(lum as f64));
+            crate::ticks::shadow(crate::ticks::LU, real as f64 - lu as f64);
         }
     }
 

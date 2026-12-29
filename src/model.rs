@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use crate::mip::solve_mip;
 
-use crate::types::{Coeffs, ConstraintRow, LinearExpr, LpOptions, Objective, RootSolver, RowSense, Sense, VarType, VariableData, MipSettings};
+use crate::types::{normalize_bounds, Coeffs, ConstraintRow, LinearExpr, LpOptions, Objective, RootSolver, RowSense, Sense, VarType, VariableData, MipSettings};
 
 /// モデルの蓄積状態: 登録済みの全変数、(1 つだけの) 目的関数、全制約。
 /// `add_variable` / `set_objective` / `add_constraint` で追加・更新され、
@@ -68,7 +68,8 @@ impl PyModel {
     /// 二値変数は呼び出し側が境界 `[0, 1]` の整数変数として登録する。
     ///
     /// `lb`/`ub` は `+/-inf` でもよい (自由変数・片側非有界の変数。例: MPS の
-    /// `FR`/`MI`/`PL` 境界)。不正なのは NaN と `lb > ub` だけで、その場合は `ValueError`。
+    /// `FR`/`MI`/`PL` 境界)。絶対値 1e20 以上は無限大とみなす ([`normalize_bounds`])。不正なのは NaN・`lb > ub`・
+    /// 下限が `+inf` か上限が `-inf` のときで、その場合は `ValueError`。
     fn add_variable(&mut self, vtype: &str, lb: f64, ub: f64) -> PyResult<usize> {
         let vt = VarType::parse(vtype)?;
         if lb.is_nan() || ub.is_nan() {
@@ -81,8 +82,14 @@ impl PyModel {
                 "invalid bounds: lower bound {lb} is greater than upper bound {ub}"
             )));
         }
+        let (lb, ub) = normalize_bounds(lb, ub).map_err(|e| PyValueError::new_err(format!("invalid bounds: {e}")))?;
         self.variables.push(VariableData { vtype: vt, lb, ub });
         Ok(self.variables.len() - 1)
+    }
+
+    /// 変数 `j` の (無限大をそろえた後の) 境界。
+    fn bounds_of(&self, j: usize) -> PyResult<(f64, f64)> {
+        self.variables.get(j).map(|v| (v.lb, v.ub)).ok_or_else(|| PyValueError::new_err(format!("no variable {j}")))
     }
 
     /// 登録済みの変数の数。
@@ -101,9 +108,22 @@ impl PyModel {
 
     /// 制約を 1 行追加する (`sense` は `"<="` / `">="` / `"=="`)。Python 側で
     /// `expr <sense> rhs` の 1 行に正規化済みの `Constraint` 1 つにつき 1 回呼ばれる。
+    /// `rhs` の絶対値が 1e20 以上なら無限大とみなし、何も縛らない行 (`<= +inf`・`>= -inf`) は捨てる (`read_mps` と同じ)。
+    /// 満たせない向きの無限大と `== ±inf` は `ValueError` (HiGHS もエラー)。
     fn add_constraint(&mut self, coeffs: Vec<(usize, f64)>, sense: &str, rhs: f64) -> PyResult<()> {
         let sense = RowSense::parse(sense)?;
         let expr = to_linear_expr(coeffs, 0.0, self.variables.len())?;
+        if !rhs.is_nan() {
+            let (lo, hi) = match sense {
+                RowSense::Le => (f64::NEG_INFINITY, rhs),
+                RowSense::Ge => (rhs, f64::INFINITY),
+                RowSense::Eq => (rhs, rhs),
+            };
+            let (lo, hi) = normalize_bounds(lo, hi).map_err(|e| PyValueError::new_err(format!("invalid right-hand side: {e}")))?;
+            if lo == f64::NEG_INFINITY && hi == f64::INFINITY {
+                return Ok(());
+            }
+        }
         self.constraints.push(ConstraintRow { expr, sense, rhs });
         Ok(())
     }
