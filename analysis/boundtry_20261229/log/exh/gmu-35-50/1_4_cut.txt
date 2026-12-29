@@ -1,0 +1,41 @@
+BOUNDTRY: solve start
+MIP: new incumbent -1.9932702667e6 at node 0 (0.01s) [tree]
+MIP: root LP basis from the presolve LP probing: none
+MIP: SHRINK presolve end: restart 0, t 0.023s, incumbent -1.9932702667e6, fixed integer columns 0, free columns 955 of 955, root reduced-cost fixings 0
+MIP: solving the root LP (0.03s)
+MIP: root LP -2.6080703157e6 (605 iters, 0.05s)
+MIP: root LP size: rows 359, free columns 955, nonzeros 7745
+MIP: root LP work: 0.013712 tick-s (605 iters, 0.017s)
+MIP: SHRINK root LP end: restart 0, t 0.049s, incumbent -1.9932702667e6, fixed integer columns 0, free columns 955 of 955, root reduced-cost fixings 0
+MIP: new incumbent -2.5496919417e6 at node 0 (0.31s) [root reduced cost]
+MIP: restart check: newly fixed 252, integer columns 950, free at the root 950, threshold 11.0, root LP 0.02s
+MIP: restart 1 (252 of 950 integer columns newly fixed at the root, 7 cuts kept) (0.32s)
+MIP: restart 1: pseudocost observations: columns up 0, down 0, both 0 (free integer columns 698); observations up 0, down 0; nodes 0
+MIP: restart cuts mapped through the presolve by substitution: 104 of 104 kept (without substitution 104)
+MIP: new incumbent -2.5496919417e6 at node 0 (0.01s) [tree]
+MIP: root LP basis from the presolve LP probing: none
+MIP: root LP basis from before the restart: 288 of 300 rows matched
+MIP: SHRINK presolve end: restart 1, t 0.027s, incumbent -2.5496919417e6, fixed integer columns 0, free columns 703 of 703, root reduced-cost fixings 0
+MIP: solving the root LP (0.03s)
+MIP: root LP after the restart: Optimal, 689 iters (0.05s)
+MIP: root LP -2.6080703138e6 (689 iters, 0.05s)
+MIP: root LP size: rows 300, free columns 703, nonzeros 7165
+MIP: root LP work: 0.014842 tick-s (689 iters, 0.019s)
+MIP: SHRINK root LP end: restart 1, t 0.051s, incumbent -2.5496919417e6, fixed integer columns 0, free columns 703 of 703, root reduced-cost fixings 0
+MIP: restart check: newly fixed 6, integer columns 698, free at the root 698, threshold 11.0, root LP 0.02s
+MIP: restart 2 (6 of 698 integer columns newly fixed at the root, 8 cuts kept) (0.53s)
+MIP: restart 2: pseudocost observations: columns up 0, down 0, both 0 (free integer columns 692); observations up 0, down 0; nodes 0
+MIP: restart cuts mapped through the presolve by substitution: 222 of 222 kept (without substitution 164)
+MIP: root LP basis from the presolve LP probing: none
+MIP: root LP basis from before the restart: 296 of 305 rows matched
+MIP: SHRINK presolve end: restart 2, t 0.028s, incumbent none, fixed integer columns 0, free columns 696 of 696, root reduced-cost fixings 0
+MIP: solving the root LP (0.03s)
+MIP: root LP after the restart: Optimal, 466 iters (0.05s)
+MIP: root LP -2.6080703088e6 (466 iters, 0.05s)
+MIP: root LP size: rows 305, free columns 696, nonzeros 8406
+MIP: root LP work: 0.009492 tick-s (466 iters, 0.013s)
+MIP: SHRINK root LP end: restart 2, t 0.048s, incumbent none, fixed integer columns 0, free columns 696 of 696, root reduced-cost fixings 0
+MIP: new incumbent -2.5982878835e6 at node 0 (0.29s) [FP stage 3 LS]
+MIP: restart check: newly fixed 1, integer columns 692, free at the root 692, threshold 11.0, root LP 0.01s
+{"status": "node_limit", "objective": null, "bound": -2608070.3069, "nodes": 1, "time": 1.529}
+rc 0

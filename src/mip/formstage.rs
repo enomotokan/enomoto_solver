@@ -37,7 +37,7 @@ thread_local! {
     static FREE0: std::cell::Cell<(u32, usize)> = const { std::cell::Cell::new((0, 0)) };
 }
 
-/// `R`: 外側の求解の前処理の終わりごとに、自由な列の数 `free` を伝える
+/// `R`: 外側の求解の前処理の終わりごとに (解の値を入れたかけ直しの前も)、自由な列の数 `free` を伝える
 pub(super) fn presolved(free: usize) {
     FREE0.with(|c| {
         let (k, f) = c.get();

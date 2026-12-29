@@ -1,0 +1,26 @@
+BOUNDTRY: solve start
+MIP: root LP basis from the presolve LP probing: none
+MIP: SHRINK presolve end: restart 0, t 0.384s, incumbent none, fixed integer columns 0, free columns 9619 of 9619, root reduced-cost fixings 0
+MIP: solving the root LP (0.39s)
+MIP: root LP 2.8767542442e3 (262 iters, 0.43s)
+MIP: root LP size: rows 4728, free columns 9619, nonzeros 49068
+MIP: root LP work: 0.021633 tick-s (262 iters, 0.034s)
+MIP: SHRINK root LP end: restart 0, t 0.427s, incumbent none, fixed integer columns 0, free columns 9619 of 9619, root reduced-cost fixings 0
+MIP: restart check: newly fixed 4144, integer columns 5315, free at the root 5315, threshold 66.1, root LP 0.03s
+MIP: restart: substituted the fixed columns into the carried cuts (276 -> 273 cuts)
+MIP: restart: fixed 1 columns of width within tolerance
+MIP: restart 1 (4144 of 5315 integer columns newly fixed at the root, 273 cuts kept) (13.01s)
+MIP: restart 1: pseudocost observations: columns up 0, down 0, both 0 (free integer columns 1171); observations up 0, down 0; nodes 0
+MIP: restart cuts mapped through the presolve by substitution: 271 of 273 kept (without substitution 203)
+MIP: root LP basis from the presolve LP probing: none
+MIP: root LP basis from before the restart: 1557 of 1586 rows matched
+MIP: SHRINK presolve end: restart 1, t 0.046s, incumbent none, fixed integer columns 0, free columns 2176 of 2176, root reduced-cost fixings 0
+MIP: solving the root LP (0.11s)
+MIP: root LP after the restart: Optimal, 886 iters (0.16s)
+MIP: root LP 9.0353650234e3 (886 iters, 0.16s)
+MIP: root LP size: rows 1586, free columns 2176, nonzeros 11461
+MIP: root LP work: 0.058139 tick-s (886 iters, 0.056s)
+MIP: SHRINK root LP end: restart 1, t 0.164s, incumbent none, fixed integer columns 0, free columns 2176 of 2176, root reduced-cost fixings 0
+MIP: the root LP bound 9.1656167329e3 closed the gap to the prune limit 1.0113728603e4 (incumbent None, 0.67s)
+{"status": "infeasible", "objective": null, "bound": null, "nodes": 0, "time": 22.076}
+rc 0
