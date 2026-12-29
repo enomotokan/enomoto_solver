@@ -185,6 +185,7 @@ pub(crate) mod mcf;
 mod hidnet;
 pub(crate) mod clique;
 pub(crate) mod alldiff;
+pub(crate) mod cycrule;
 pub(crate) mod compsplit;
 pub(crate) mod subcompact;
 pub(crate) mod vbclq;
@@ -1639,6 +1640,9 @@ fn solve_mip_inner(
     let r = if params.submip { r } else { patch_user_cutoff(r, params.cutoff, params.verbose) };
     if !params.submip && trace_inc_on() {
         trace_inc_final(r.objective);
+    }
+    if !params.submip {
+        cycrule::report();
     }
     // 診断 (試作 `ENOMOTO_MIP_LIFTEXPL`・`ENOMOTO_MIP_LIFTEXPL_DIAG`、`ENOMOTO_MIP_LOG` のとき): 説明の持ち上げの数と、衝突の長さ・LBD の分布
     if !params.submip && params.verbose && (env_str!("ENOMOTO_MIP_LIFTEXPL").is_some() || domain::liftexpl_diag()) {

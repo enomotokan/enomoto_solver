@@ -1452,6 +1452,9 @@ fn reason_row(p: &MipProblem, d: &Domain, look: &dyn Fn(i32) -> Option<(Vec<(usi
         let sign = if upper == (rp > 0.0) { 1.0 } else { -1.0 };
         let e = if sign > 0.0 { p.row_up[r] } else { -p.row_lo[r] } + used_row_err(d, r);
         (row.iter().map(|&(j, a)| (j, sign * a)).collect::<Vec<_>>(), e)
+    } else if let Some((c, rhs)) = d.cyc_reason_row(reason) {
+        crate::ticks::lcg_count(12, c.len() as u64);
+        (c.clone(), *rhs)
     } else if reason == OBJ_REASON || cut_reason_id(reason).is_some() {
         let (c, rhs) = look(reason)?;
         if rhs.is_nan() {
@@ -1571,6 +1574,10 @@ fn run2(
             -p.row_lo[i] + used_row_err(d, i)
         }
         ConflictStart::Src(ConflictSrc::Col(_)) => f64::NAN,
+        ConflictStart::Src(ConflictSrc::Cyc(i)) => d.cyc_row(i).map_or(f64::NAN, |(c, r)| {
+            c.iter().for_each(|&(j, a)| ws.add(j, a));
+            *r
+        }),
         ConflictStart::Proof(c, r) => {
             for &(j, a) in c {
                 ws.add(j, a);
