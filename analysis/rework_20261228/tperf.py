@@ -17,7 +17,17 @@ def load(f):
     for l in gzip.open(f, "rt"):
         m = re.match(r"\s*(.*?)\s+(\d+)\s+(\d+\.\d+):\s*[0-9a-f]+\s*(.*)$", l)
         if m: yield m[1], int(m[2]), float(m[3]), m[4].strip() or "?"
-def short(s): return re.sub(r"<_core::|_core::", "", s)[:90]
+def short(s):  # v0 マングル名から、識別子 (長さ + 名前) だけを並べる
+    if not s.startswith("_R"): return s[:60]
+    out, i = [], 2
+    while i < len(s):
+        m = re.compile(r"(\d+)_?").match(s, i)
+        if not m: i += 1; continue
+        n = int(m[1]); w = s[m.end():m.end() + n]
+        if n and len(w) == n and re.match(r"[A-Za-z_]", w): out.append(w); i = m.end() + n
+        else: i = m.end()
+    out = [w for w in out if w not in ("_core", "core", "mip", "alloc", "std")]
+    return "::".join(out[:4])[:70] + ("{closure}" if "NC" in s[:12] else "")
 A = sys.argv
 if A[1] == "run":
     os.makedirs(A[3], exist_ok=True)
