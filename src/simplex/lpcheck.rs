@@ -579,6 +579,20 @@ mod tests {
         }
     }
 
+    /// 代入で落とした項 8e-13 の分だけ不等式の行が締まり、係数 9.4e-9 の列の境界が 1.2e-5 交差して、最適解を切って 9 を返していた
+    /// (`sparse::axpy_row_safe`、fuzz_smallcoef の種 9311407)。厳密な最適値は 4、行の許容の内の値は 3
+    #[test]
+    fn a_dropped_term_does_not_tighten_a_row_with_a_small_coefficient() {
+        let (vars, obj, cons) = load("smallcoef_mip_9311407");
+        for threads in [1, 4] {
+            let set = MipSettings { rel_gap: Some(1e-9), threads: Some(threads), ..Default::default() };
+            let r = crate::mip::solve_mip(&vars, &obj, &cons, crate::types::RootSolver::Simplex, LpOptions::default(), set);
+            assert_eq!(r.status, Status::Optimal);
+            let got = value(&obj, &r.x.unwrap());
+            assert!((3.0 - 1e-5..=4.0 + 1e-5).contains(&got), "{got}");
+        }
+    }
+
     /// 連続だけの LP: 2 の冪でない倍率を掛けた丸めが、係数 1e7 の固定列を右辺へ移したときに 5e-9 の交差になり、前処理がそれを小さい係数で割って
     /// 最適でない点を「最適」と返していた (0.3.8・0.3.9 も。`presolve::scaling` の `pow2`)。8x7・8x9 は縮めた例、82519 は fuzz_switch の種、
     /// 983・5298 は `lpfuzz.py` の種、23268 は行の破れを固定列の係数で割って見落とした例 ([`skip_fixed`]) (analysis/widecoef_20261224 の 78 節)
