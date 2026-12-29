@@ -2328,7 +2328,7 @@ impl Domain {
         // 試作 `ENOMOTO_MIP_LCG1` の `i`: 含意表の伝播による変更 `k` の説明。締めた 0-1 列 j の文字 (上限 0 なら x_j = 1 (文字 2j)、
         // 下限 1 なら x_j = 0 (文字 2j+1)) と同時に成り立たない文字のうち、`k` より前に成り立っていたもの 1 つ。大域的に成り立てば説明は空
         // (`Some(None)`)、見つからなければ `None` (含意表が置き換えられたときなど。遡れない変更として扱う)
-        let impl_expl = |k: usize| -> Option<Option<usize>> {
+        let impl_expl0 = |k: usize| -> Option<Option<usize>> {
             let c = &self.stack[k];
             let adj = self.impl_adj.as_ref()?;
             let lit = 2 * c.col + usize::from(!c.upper);
@@ -2350,6 +2350,23 @@ impl Domain {
                 }
             }
             found.map(Some)
+        };
+        // 同じ変更の説明は、遡れるかの確かめ (`resolvable`) と説明を取るとき (`explain_change0`) に続けて作り、作った回数の 5〜6 割が作り直しだった
+        // (analysis/rework_20261228 の 7 節)。解析の間は記録も大域の境界も変わらないので、位置の下 6 ビットの枠に最後の答えを覚えて使い回す。
+        // 鎖を遡った歩数 (`walk`、手間の数え) は、作り直したときと同じだけ足す
+        let impl_memo: [std::cell::Cell<(usize, Option<Option<usize>>, u64)>; 64] = [const { std::cell::Cell::new((NONE, None, 0)) }; 64];
+        let impl_expl = |k: usize| -> Option<Option<usize>> {
+            let slot = &impl_memo[k & 63];
+            let (k0, r, steps) = slot.get();
+            if k0 == k {
+                debug_assert_eq!(r, impl_expl0(k));
+                walk.0.set(walk.0.get() + steps);
+                return r;
+            }
+            let w0 = walk.0.get();
+            let r = impl_expl0(k);
+            slot.set((k, r, walk.0.get() - w0));
+            r
         };
         // プロービングの融合の段 3 (`P`): 片側の含意の表の伝播による変更 `k` の説明 ([`BIMPL_REASON`])。向き (締めた列 y の含意
         // x_j = v ⇒ y の境界のうち、値が変更以上に強いもの) なら、x_j = v を成り立たせた変更。対偶 (0-1 列 x_j を 1 − v に締めた) なら、
