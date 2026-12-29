@@ -48,6 +48,7 @@ mod sumfold;
 pub(crate) mod sumcut;
 pub(crate) mod impcut;
 pub(crate) mod rlt;
+pub(crate) mod enumrel;
 /// `ENOMOTO_MIP_ZEROSIDE`: 暫定解がない間、目的を 0 にした根の問題を横で解いて最初の解を渡す
 pub(crate) mod zeroside;
 pub(crate) mod structype;
@@ -6632,6 +6633,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             let _sumcut = if outer_first(&params) && !early_sol && comp_r.is_none() && hnf_subst_map.is_empty() { sumcut::start(p, &prob, &postsolve, &scaling.d, &remaining(params)) } else { None };
             let prob = if comp_r.is_none() && !early_sol && (!params.submip || subb::sub_tables()) && params.restarts == 0 && env_str!("ENOMOTO_MIP_NO_SYMMETRY").is_none() && !sumcut::lossless() && !sym_late {
                 // 試作 `ENOMOTO_MIP_PRELCG` の段 1b: 軌道で広げた同値の行は対称性の処理の後に足す ([`prelcg::take_pending_rows`])
+                enumrel::SYM_FROM.with(|c| c.set(prob.m));
                 prelcg::take_pending_rows(add_symmetry_rows(prob, &params, &mut postsolve, false))
             } else if sym_restart {
                 add_symmetry_rows(prob, &params, &mut postsolve, true)
@@ -15325,6 +15327,9 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
     };
     let mut out: Vec<(usize, bool, f64)> = Vec::new();
     let (mut done, mut nsol) = (0usize, 0usize);
+    // 診断 `ENOMOTO_MIP_ENUMREL` の `e` ([`enumrel`]): 列挙の始めの定義域を写しておき、終わった後に同じ行を写しで数え直す
+    let mut rel_d = (enumrel::has('e') || enumrel::has('w')).then(|| dom.clone());
+    let mut rel_rows = 0usize;
     // ログで、PRBEXT の延長で基準の上限を越えたことを出したか (1 回だけ出す)
     let mut enum_ext_logged = false;
     // `ENOMOTO_MIP_PRBEXT2` の `g`: この呼び出しで見つけた同値の列のまとまり (素集合。使うときだけ作る)
@@ -15449,6 +15454,7 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
         };
         // 1 行の列挙の途中で前処理の止めの合図が立ったら、この行の解は不完全なので捨てて、列挙をやめる (定義域は `rec` の戻しで元の点に戻っている)
         let Some(row) = row else { break };
+        rel_rows = t_row + 1;
         let par_key = if par_k > 1 { par_keys.pop_front().flatten() } else { None };
         let Some((vars, key, sols, mut tight)) = row else { continue };
         let key = key.or(par_key);
@@ -15562,6 +15568,9 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
             par_st[2],
             par_st[3]
         );
+    }
+    if let Some(mut d) = rel_d.take() {
+        enumrel::presolve_diag(prob, &mut d, &keep[..rel_rows], pc.0, conf.map_or(0, |c| c.cl.len()));
     }
     if memo_chk {
         eprintln!("MIP: MEMOCHK: {} rows the memo would skip: enumerated {}, with gain {}, without gain {}", memo_rows.len(), memo_chk_n[0] + memo_chk_n[1], memo_chk_n[1], memo_chk_n[0]);

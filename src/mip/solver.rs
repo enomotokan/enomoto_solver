@@ -10348,6 +10348,14 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
             super::alldiff::diag(p, params.restarts, m);
         }
     }
+    // 診断 `ENOMOTO_MIP_ENUMREL` の `r`・`x`・`t` ([`super::enumrel`]): 木に入る前の問題で行を列挙し、捨てている関係を集める
+    let _enumrel_guard = (super::enumrel::has('r') && !params.submip && params.restarts == 0 && snap.is_none()).then(|| {
+        super::enumrel::root(p, params.cutoff);
+        super::enumrel::Guard
+    });
+    if _enumrel_guard.is_some() && super::enumrel::has('x') {
+        return MipResult { status: MipStatus::NodeLimit, x: None, objective: None, best_bound: f64::NEG_INFINITY, nodes: 0, lp_iterations: 0 };
+    }
     let _alldiff_guard = (!params.submip).then_some(super::alldiff::NodeDiagGuard);
     // 診断 `ENOMOTO_MIP_ROOTCPU_DIAG` ([`super::rootcpu`]): 前処理の後、求解を始める時点の CPU の数え
     if super::rootcpu::on() && !params.submip {
@@ -25369,6 +25377,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 ok
             });
+            // 診断 `ENOMOTO_MIP_ENUMREL` の `t` ([`super::enumrel`]、境界は変えない): 列挙の関係で増える固定・矛盾を数える
+            if prop_ok && super::enumrel::has('t') && !self.params.submip && self.params.restarts == 0 {
+                super::enumrel::node(self.p, &self.dom, self.incumbent.as_ref());
+            }
             // 診断 `ENOMOTO_MIP_ALLDIFF_DIAG=n` (境界は変えない): 伝播の後にマッチングの伝播で増える固定・矛盾を数える
             if prop_ok && !self.params.submip {
                 super::alldiff::node_diag(self.p, &self.dom);
@@ -50388,6 +50400,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     fn finish(&mut self, status: MipStatus, best_bound: f64) -> MipResult {
+        if !self.params.submip && super::enumrel::has('t') {
+            super::enumrel::finish(self.incumbent.as_ref());
+        }
         // `ENOMOTO_MIP_ZEROSIDE`: 根の LP の途中で期限が来ても、子が見つけた解を捨てない (ns1644855 の 1 スレッド)
         if matches!(status, MipStatus::TimeLimit | MipStatus::NodeLimit | MipStatus::NotSolved) {
             self.zeroside_poll();
