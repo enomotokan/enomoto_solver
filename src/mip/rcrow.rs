@@ -54,10 +54,15 @@ pub(crate) struct RcRow {
 /// 密な被約費用 `d` (列の数だけ) と定数 `konst` = Σ y_i b_i、誤差の見積もり `err` (許容を掛ける前) から、安全に丸めた行を作る。
 /// 列の境界は問題の境界 (`p.col_lo`・`p.col_up`。LCG の始めの定義域より広いので、どこでも正しい)。作れなければ `None`
 pub(crate) fn build(p: &MipProblem, d: &[f64], konst: f64, err: f64) -> Option<RcRow> {
+    build_sparse(p, d.iter().copied().enumerate().take(p.n), konst, err)
+}
+
+/// [`build`] の、(列, 係数) の並びから作る形 (試作 `ENOMOTO_MIP_LEAFROW` の葉の行も使う)
+pub(crate) fn build_sparse(p: &MipProblem, d: impl Iterator<Item = (usize, f64)> + Clone, konst: f64, err: f64) -> Option<RcRow> {
     let tol = tunable!("ENOMOTO_T_MIP_PROOF_NUM_TOL", 1e-9, f64);
     let mut err = err;
     let mut dmax = 0.0f64;
-    for (j, &dj) in d.iter().enumerate().take(p.n) {
+    for (j, dj) in d.clone() {
         if dj == 0.0 {
             continue;
         }
@@ -81,7 +86,7 @@ pub(crate) fn build(p: &MipProblem, d: &[f64], konst: f64, err: f64) -> Option<R
     let mut adj = 0.0f64;
     let mut adj_abs = 0.0f64;
     let mut int_rhs = true;
-    for (j, &dj) in d.iter().enumerate().take(p.n) {
+    for (j, dj) in d.clone() {
         if dj == 0.0 {
             continue;
         }
