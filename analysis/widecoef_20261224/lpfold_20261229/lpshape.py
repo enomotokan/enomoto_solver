@@ -1,4 +1,4 @@
-"""LP の前処理の札 (ENOMOTO_T_ROWERR_LPPRE) の切と入で、前処理の後の大きさ・答え・秒を比べる: python3 lpshape.py 出力 並列 回数 mps..."""
+"""LP の前処理の札 (ENOMOTO_T_SCALE_POW2・ENOMOTO_T_LPCHECK_FIXED) の切と入で、前処理の後の大きさ・答え・秒を比べる: python3 lpshape.py 出力 並列 回数 mps..."""
 import sys,os,subprocess,json,time,re
 from concurrent.futures import ThreadPoolExecutor
 P='''import sys,time
@@ -7,7 +7,7 @@ m=Model(); m.readModel(sys.argv[1])
 for v in m.variables: v.vtype=float
 t=time.perf_counter(); s=m.solve(threads=1,time_limit=float(sys.argv[2])); print("R",s.status,repr(s.objective),time.perf_counter()-t)'''
 def run(a):
-    f,v=a; e=dict(os.environ,ENOMOTO_T_ROWERR_LPPRE=v)
+    f,v=a; e=dict(os.environ,ENOMOTO_T_SCALE_POW2=v,ENOMOTO_T_LPCHECK_FIXED=v)
     o=subprocess.run([sys.executable,'-c',P,f,'120'],env=e,capture_output=True,text=True).stdout
     r=[l for l in o.splitlines() if l.startswith('R ')]; p=[re.sub(r' \(.*','',l) for l in o.splitlines() if l.startswith('Presolve')]
     return os.path.basename(f),v,r[-1].split()[1:] if r else ['落ちた','nan','0'],p[-1:] 
