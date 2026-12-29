@@ -42,7 +42,7 @@ if __name__ == "__main__":
             for j in g:
                 p, q = j["p"], j["q"]; mps = j.get("mps") or CA / (f"{p}__q{q}.mps" if q else f"{p}.mps")
                 env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}; env.update(OPENBLAS_NUM_THREADS="1", PYTHONPATH=str(SRC / "python"))
-                if j["s"] == "ours": env.update(ENOMOTO_MIP_LOG="1", ENOMOTO_T_MIP_SEED="1", **({"ENOMOTO_MIP_REORDER": "0"} if q else {}), **j.get("env", {}))
+                if j["s"] == "ours": env.update(ENOMOTO_MIP_LOG="1", ENOMOTO_T_MIP_SEED="1", **{**({"ENOMOTO_MIP_REORDER": "0"} if q else {}), **j.get("env", {})})
                 elif j.get("hp"): env.update(PYTHONPATH=os.environ["BL_HP"], **j.get("env", {}))  # 診断版の HiGHS (highs_sep.patch + highs_dump.patch)
                 f = LOGS / f"{p}_q{q}_{j['arm']}.log.gz"
                 try: r = subprocess.run([sys.executable, "-c", W, j["s"], str(mps), str(j["tl"]), json.dumps(j.get("opt", {}))], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=j["tl"] * 2 + 200); t = r.stdout.decode(errors="replace")
