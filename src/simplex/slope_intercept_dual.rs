@@ -10816,7 +10816,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                 continue;
             }
             polish_infeas_check!(r, needed);
-            // 試作 `ENOMOTO_MIP_PRUNECHK`: 検算のため、仕上げで出た実行不能にも証明の射線を残す
+            // `ENOMOTO_MIP_PRUNECHK`: 検算のため、仕上げで出た実行不能にも証明の射線を残す
             if super::prunechk::mode() == 2 && WANT_DUALS.with(|w| w.get()) {
                 LAST_RAY.with(|l| *l.borrow_mut() = Some(rho.to_vec()));
             }
@@ -10855,7 +10855,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
             }
             touched_cols.clear();
             polish_infeas_check!(r, needed);
-            // 試作 `ENOMOTO_MIP_PRUNECHK`: 検算のため、仕上げで出た実行不能にも証明の射線を残す
+            // `ENOMOTO_MIP_PRUNECHK`: 検算のため、仕上げで出た実行不能にも証明の射線を残す
             if super::prunechk::mode() == 2 && WANT_DUALS.with(|w| w.get()) {
                 LAST_RAY.with(|l| *l.borrow_mut() = Some(rho.to_vec()));
             }
