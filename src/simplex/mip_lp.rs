@@ -2991,7 +2991,7 @@ impl TwoStageLp {
         r
     }
 
-    /// 試作 `ENOMOTO_MIP_PRUNECHK` ([`super::prunechk`]) の関門: 求解の結論 `st` (打ち切り値以上・実行不能) を元の行と境界から確かめる。
+    /// `ENOMOTO_MIP_PRUNECHK` ([`super::prunechk`]) の関門: 求解の結論 `st` (打ち切り値以上・実行不能) を元の行と境界から確かめる。
     /// 確かめられなければ、標準形を今の行と境界から作り直して打ち切り値なしで 1 回だけ解き直し (`retry`)、それでもだめなら `Error`
     /// (呼び手は LP の値なしで分ける)
     pub(crate) fn prunechk(&mut self, st: LpStatus, lim: &SolveLimits, retry: bool) -> LpStatus {
@@ -5558,6 +5558,14 @@ impl TwoStageLp {
                     // 定数 (列のずらし) の和も丸めの分だけ下げる
                     let cm: f64 = (0..n).map(|j| (self.cost[j] * self.shift[j]).abs()).sum();
                     let lb = self.std_lower_bound_safe(&yb) + const_obj - (n as f64 + 1.0) * f64::EPSILON * cm;
+                    // 試作 `ENOMOTO_MIP_PRUNECHK` の `s`: 今の行と境界からも確かめる (標準形の右辺は行の追加・境界の変更で差分で更新した値)
+                    let lb = if lb.is_finite() && super::prunechk::stopped_too() {
+                        let v = super::prunechk::View { rows: &self.rows, row_lo: &self.row_lo, row_up: &self.row_up, lo: &self.lo, up: &self.up };
+                        let y: Vec<f64> = yb.iter().zip(&self.sigma).map(|(y, s)| y * s).collect();
+                        super::prunechk::stopped_bound(&v, &self.cost, &y, lb)
+                    } else {
+                        lb
+                    };
                     if env_str!("ENOMOTO_MIP_DEBUG_SAFEBD").is_some() {
                         eprintln!("SAFEBD: {stop:?} after {} iterations; Lagrangian bound {lb:.10e} (duals {})", self.iters, yb.len());
                     }

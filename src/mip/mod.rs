@@ -36,6 +36,7 @@ pub(crate) mod liftspp;
 pub(crate) mod scceq;
 // `ENOMOTO_MIP_PAIRROW` (連続列の部分が同じ行の引き算、analysis/pairrow_20261225)
 pub(crate) mod pairrow;
+pub(crate) mod vallink;
 pub(crate) mod eqlit;
 pub(crate) mod symbrk;
 pub(crate) mod symkeep;
@@ -10886,7 +10887,22 @@ impl Drop for EnumClockGuard {
     }
 }
 
+/// 前処理の入口。試作 `ENOMOTO_MIP_VALLINK` の `s` ([`vallink`]) は、最初の呼び出しで行を値ごとの行に書き換えてから本体に渡す
 fn presolve_mip(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Option<f64>) -> Option<Presolved> {
+    let at = vallink::Enter::new();
+    if at.0 && !submip && vallink::has('s') && !presolve_stop() {
+        if let Some(q) = vallink::run(p, verbose, "s") {
+            // 書き換えた行は元の行より強いので、残りの前処理が何も変えなくても書き換えた問題を返す
+            return presolve_mip_body(&q, verbose, submip, lp_probe_secs).or_else(|| {
+                let scaling = crate::presolve::scaling::Scaling { d: vec![1.0; q.n], e_a: Vec::new(), e_g: Vec::new() };
+                Some(Presolved::Reduced { prob: q, postsolve: Vec::new(), scaling })
+            });
+        }
+    }
+    presolve_mip_body(p, verbose, submip, lp_probe_secs)
+}
+
+fn presolve_mip_body(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Option<f64>) -> Option<Presolved> {
     let _enum_clock = EnumClockGuard::new();
     // 試作 `ENOMOTO_MIP_INTSING` の `h` (既定はオフ、[`crate::presolve::colsingleton::INTSING_HOLD`]): 最上段の呼び出しの間は INTSING を保留し、
     // 支配される 0-1 列の固定の後のかけ直しで消す。入れ子の呼び出し (かけ直し) は状態をそのまま受け継ぐ
@@ -11539,6 +11555,22 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
                     return Some(Presolved::Reduced { prob: prob2, postsolve, scaling: pre.scaling });
                 }
                 None => return Some(Presolved::Reduced { prob, postsolve: pre.postsolve_log, scaling: pre.scaling }),
+            }
+        }
+    }
+    // 試作 `ENOMOTO_MIP_VALLINK` の `e` ([`vallink`]): 縮約の後の行を値ごとの行に書き換え、前処理をかけ直す (書き換えた行はもう当てはまらない)
+    if !submip && !PRESOLVE_IN_SUBMIP.with(|f| f.get()) && vallink::has('e') && !vallink::in_nested() {
+        if let Some(q) = vallink::run(&prob, verbose, "e") {
+            prob = q;
+            match vallink::nested(|| presolve_mip_depth(&prob, verbose, submip, lp_probe_secs, depth)) {
+                Some(Presolved::Infeasible) => return Some(Presolved::Infeasible),
+                Some(Presolved::Reduced { prob: prob2, postsolve: post2, scaling: sc2 }) => {
+                    debug_assert!(sc2.d.iter().chain(&pre.scaling.d).all(|&d| d == 1.0));
+                    let mut postsolve = pre.postsolve_log;
+                    postsolve.extend(post2);
+                    return Some(Presolved::Reduced { prob: prob2, postsolve, scaling: pre.scaling });
+                }
+                None => {}
             }
         }
     }
