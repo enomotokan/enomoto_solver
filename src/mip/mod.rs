@@ -1904,6 +1904,84 @@ fn solve_mip_inner(
         };
         (r.nodes, r.lp_iterations) = (nodes, lp_iterations);
     }
+    // `ENOMOTO_T_MIP_EXCLUDE` (既定 32 = 解く回数の上限、0 で使わない): 上の解き直しも「結論なし」で終わったら、手元の解の整数の選び方を除いた
+    // 残り ([`Part::without`]) を解く。大 M の行では許容の内の破れが目的値をギャップの許容より大きく動かし、木は同じ選び方の良く見える点の値で
+    // 枝を閉じるので、何度解き直しても研磨で値が上がって証明が崩れる (analysis/control30_20261228/fuzz_switch.py の種 2734)。除いた選び方の値は整数を固定した
+    // LP の最適値で決まるので、残りの下界が一番良い値に届けば「最適」と言える
+    let rounds = tunable!("ENOMOTO_T_MIP_EXCLUDE", 32usize, usize);
+    let mut excluded = false;
+    if rounds > 0 && !params.submip && r.status == MipStatus::NotSolved && r.x.is_some() && !params.cutoff.is_finite() && p.is_int.iter().any(|&b| b) {
+        // 整数を固定した LP の最適解とその値 (解けない・元の問題の許容を破るなら `None`)
+        let settle = |x: &[f64]| -> Option<(f64, Vec<f64>)> {
+            let fixed: Vec<VariableData> = variables
+                .iter()
+                .enumerate()
+                .map(|(j, v)| if p.is_int[j] { VariableData { vtype: VarType::Continuous, lb: x[j].round(), ub: x[j].round() } } else { v.clone() })
+                .collect();
+            let dl = params.time_limit.is_finite().then(|| t_entry + std::time::Duration::from_secs_f64(params.time_limit.clamp(0.0, 1e9)));
+            let s = crate::cancel::with_deadline(dl, || solve_lp(&fixed, objective, constraints, RootSolver::Simplex, LpOptions::default()));
+            let mut y = s.x.filter(|_| s.status == Status::Optimal)?;
+            for j in (0..p.n).filter(|&j| p.is_int[j]) {
+                y[j] = x[j].round();
+            }
+            p.is_feasible(&y, domain::FEASTOL).then(|| (exact_objective(&p, &y), y))
+        };
+        let within = |z: f64, lb: f64| z - lb <= proof_tol((params.abs_gap, params.rel_gap), z);
+        // 残りの部分 (整数列の範囲と足した行) と、その中で見つけた点 (まだ解いていなければ `None`)
+        let mut parts = vec![(Part { lo: p.col_lo.clone(), up: p.col_up.clone(), rows: Vec::new() }, r.x.clone())];
+        let mut best: Option<(f64, Vec<f64>)> = None;
+        let (mut lb_all, mut solves, mut iters) = (f64::INFINITY, 0usize, 0u64);
+        // 手間の上限 (LP の反復): ここまでの求解の 4 倍と 1 万
+        let cap = 4 * r.lp_iterations as u64 + 10_000;
+        let proved = loop {
+            let Some((part, x)) = parts.pop() else { break true };
+            if let Some(x) = x {
+                let Some(s) = settle(&x) else { break false };
+                if best.as_ref().is_none_or(|b| s.0 < b.0) {
+                    best = Some(s);
+                }
+                let Some(rest) = part.without(&p.is_int, &x) else { break false };
+                parts.extend(rest.into_iter().map(|q| (q, None)));
+                continue;
+            }
+            let z = best.as_ref().map_or(f64::INFINITY, |b| b.0);
+            if solves >= rounds || iters > cap || left(params.time_limit) <= 0.0 {
+                break false;
+            }
+            let (mut rows, mut lo, mut up) = ((*p.rows).clone(), p.row_lo.clone(), p.row_up.clone());
+            for (row, rhs) in &part.rows {
+                rows.push(row.clone());
+                lo.push(*rhs);
+                up.push(f64::INFINITY);
+            }
+            let q = MipProblem::from_rows(part.lo.clone(), part.up.clone(), p.cost.clone(), p.offset, p.sense_sign, p.is_int.clone(), rows, lo, up);
+            let r2 = careful_np(&q, None, true);
+            solves += 1;
+            iters += r2.lp_iterations as u64;
+            (r.nodes, r.lp_iterations) = (r.nodes + r2.nodes, r.lp_iterations + r2.lp_iterations);
+            // この部分のすべての選び方の下界
+            let lb = match r2.status {
+                MipStatus::Infeasible => f64::INFINITY,
+                MipStatus::Optimal => r2.best_bound.min(r2.objective.unwrap_or(f64::NEG_INFINITY)),
+                _ => f64::NEG_INFINITY,
+            };
+            let done = within(z, lb);
+            if params.verbose || env_str!("ENOMOTO_DEBUG_BESTGUARD").is_some() {
+                eprintln!("MIP: EXCLUDE: solve {solves}: best settled {z:.10e}, a part of the other integer choices {:?} bound {lb:.10e}: {}, {} parts left", r2.status, if done { "closed" } else { "not closed" }, parts.len());
+            }
+            if done {
+                lb_all = lb_all.min(lb);
+            } else if r2.x.is_some() {
+                parts.push((part, r2.x));
+            } else {
+                break false;
+            }
+        };
+        if let Some((z, x)) = best.filter(|_| proved) {
+            excluded = true;
+            r = solver::MipResult { status: MipStatus::Optimal, objective: Some(z), best_bound: if params.gap_given() { lb_all.min(z) } else { z }, x: Some(x), ..r };
+        }
+    }
     if !params.submip {
         // 確かめる時間がなくて退けた点があれば、木を閉じていても「最適」「実行不能」とは言わない ([`origchk::late_min`])
         if let Some(zl) = origchk::late_min(params.chain_id) {
@@ -1912,7 +1990,7 @@ fn solve_mip_inner(
             }
             r.best_bound = r.best_bound.min(zl);
         }
-        r = best_guard(&p, r, &params);
+        r = best_guard(&p, r, &params, excluded);
     }
     // `ENOMOTO_MIP_BOUND_STEP` (試作、既定では使わない): 元の問題の目的値が刻みの格子 (`offset + k * step`) にしか乗らなければ、
     // 報告の下界を格子の点に切り上げる (木の中の切り上げ [`solver::Solver::step_lb`] は前処理後の問題の刻みで行う。こちらは
@@ -2028,6 +2106,17 @@ fn max_violation(p: &MipProblem, x: &[f64]) -> f64 {
         v = upd(upd(v, p.row_lo[i] - a), a - p.row_up[i]);
     }
     v
+}
+
+/// 点 `x` の行の破れ (誤差補償つきの和) が、倍精度で書いた値の丸め `ε (|右辺| + Σ_連続列 |a_j x_j|)` の内か。整数列の値は厳密なので、その項 (大 M の行の
+/// `M w`) は丸めに数えない: 数えると、M = 1e7 の行を 1e-8 破って良く見える点まで丸めの内になる
+fn within_roundoff(p: &MipProblem, x: &[f64]) -> bool {
+    (0..p.n).all(|j| x[j] >= p.col_lo[j] && x[j] <= p.col_up[j])
+        && p.rows.iter().enumerate().all(|(i, row)| {
+            let a = exact_sum(row.iter().map(|&(j, c)| c * x[j]));
+            let mag: f64 = row.iter().filter(|&&(j, _)| !p.is_int[j]).map(|&(j, c)| (c * x[j]).abs()).sum();
+            [p.row_lo[i] - a, a - p.row_up[i]].iter().zip([p.row_lo[i], p.row_up[i]]).all(|(&d, b)| d <= if b.is_finite() { f64::EPSILON * (b.abs() + mag) } else { 0.0 })
+        })
 }
 
 /// 受け取る暫定解 `x` (漏れの見積り `est`) を、返す前の 1 回だけの研磨 (`ENOMOTO_MIP_POLISH_FINAL`) の既定でもこの場で研磨するか
@@ -3203,6 +3292,52 @@ fn unproved_infeasible(p: &MipProblem, presolve: bool) -> bool {
     !crate::simplex::lpcheck::proves_infeasible(&p.col_lo, &p.col_up, &|j| p.is_int[j], &rows)
 }
 
+/// 整数の選び方の一部: 列の範囲と、足した行 `(係数, 下限)`
+#[derive(Clone)]
+struct Part {
+    lo: Vec<f64>,
+    up: Vec<f64>,
+    rows: Vec<(Vec<(usize, f64)>, f64)>,
+}
+
+impl Part {
+    /// 点 `x` の整数の選び方だけを除いた残りを、重ならない部分に分ける。範囲の端にない整数列は、その値より下・上・その値に固定、に順に分け、最後 (端にない列を
+    /// すべて固定した部分) には、端にある列のどれかが 1 以上離れる行 `Σ (x_j - lo_j) + Σ (up_j - x_j) >= 1` を足す。大きい数で 1 の差を表せなければ `None`
+    fn without(mut self, is_int: &[bool], x: &[f64]) -> Option<Vec<Part>> {
+        let (mut out, mut row, mut rhs) = (Vec::new(), Vec::new(), 1.0);
+        for j in (0..x.len()).filter(|&j| is_int[j]) {
+            let (v, l, u) = (x[j].round(), self.lo[j], self.up[j]);
+            if l == u {
+                continue;
+            }
+            if v.abs() >= 1e9 || v < l || v > u {
+                return None;
+            }
+            if v == l {
+                row.push((j, 1.0));
+                rhs += v;
+            } else if v == u {
+                row.push((j, -1.0));
+                rhs -= v;
+            } else {
+                let (mut below, mut above) = (self.clone(), self.clone());
+                below.up[j] = v - 1.0;
+                above.lo[j] = v + 1.0;
+                out.extend([below, above]);
+                (self.lo[j], self.up[j]) = (v, v);
+            }
+        }
+        if !row.is_empty() {
+            if rhs.abs() >= 1e9 {
+                return None;
+            }
+            self.rows.push((row, rhs));
+            out.push(self);
+        }
+        Some(out)
+    }
+}
+
 fn polish_solution(variables: &[VariableData], objective: &Objective, constraints: &[ConstraintRow], p: &MipProblem, x: &mut Vec<f64>, lp: bool) -> f64 {
     for j in 0..p.n {
         if p.is_int[j] {
@@ -4359,7 +4494,7 @@ fn proof_tol(gaps: (f64, f64), z: f64) -> f64 {
 /// LP でも良いまま、LP が解けない、または LP の値が返す値より 1e-6 を越えて悪い (返す値の方もすき間を使っている。fuzz_smallcoef 種 643: 3.99986、
 /// 厳密には 4) ときは「結論なし」にする (lp_fuzz_wide の種 9045137: 正しい最適 162.507497 を 162.506359 の点が
 /// 取り消していた。analysis/widecoef_20261224 の 49 節)。`ENOMOTO_T_MIP_BESTGUARD=0` で守りを使わない、1 で LP の裁定なし (2026-12-27 から既定 2)
-fn best_guard(p: &MipProblem, mut r: solver::MipResult, params: &MipParams) -> solver::MipResult {
+fn best_guard(p: &MipProblem, mut r: solver::MipResult, params: &MipParams, excluded: bool) -> solver::MipResult {
     let Some((zb, xb)) = origchk::take_best(params.chain_id) else { return r };
     let mode = tunable!("ENOMOTO_T_MIP_BESTGUARD", 2usize, usize);
     if mode == 0 || r.status == MipStatus::Unbounded || at_or_above(zb, params.cutoff) || xb.len() != p.n || !p.is_feasible(&xb, domain::FEASTOL) {
@@ -4376,7 +4511,10 @@ fn best_guard(p: &MipProblem, mut r: solver::MipResult, params: &MipParams) -> s
     // ここで決めるのは状態だけ。「最適」の証明は、返す値 `z` を分母にしたギャップで成り立っている。控えた解の値を分母にすると、相対ギャップの指定が大きいとき正しい証明を取り消す
     // (mip_fuzz_rootbd の種 40193: 0.5 で値 18・下界 9 の証明を、控えた 11 との差 7 > 0.5 * 11 で取り消していた)
     let gap = proof_tol((params.abs_gap, params.rel_gap), z);
-    if mode >= 2 && r.status == MipStatus::Optimal && z - zb > gap {
+    // `excluded` (選び方を除く解き直し `ENOMOTO_T_MIP_EXCLUDE` で付けた証明) では、控えた解の行の破れが丸めの内 ([`within_roundoff`]) なら裁定で退けない:
+    // 固定した LP の値の方が、係数の小さい行の許容の分だけ悪いことがある (fuzz_smallcoef 種 9340062: 1.50000328、厳密な最適は控えの 1.50000009)。
+    // ふつうの証明には使わない: 活動量 1e9 の行の丸めの内で良く見えるだけの点が、正しい答えを取り消す (種 9310967: 厳密な最適 -55 に対して -55.001)
+    if mode >= 2 && r.status == MipStatus::Optimal && z - zb > gap && !(excluded && within_roundoff(p, &xb)) {
         // 時間は `repair_postsolved` の下限 (2 秒) だけ
         let zn = repair_postsolved(p, &xb, MipParams { time_limit: 0.0, ..params.clone() }).map(|xn| p.objective(&xn));
         if params.verbose || env_str!("ENOMOTO_DEBUG_BESTGUARD").is_some() {
@@ -10974,7 +11112,7 @@ impl Drop for EnumClockGuard {
     }
 }
 
-/// 前処理の入口。試作 `ENOMOTO_MIP_VALLINK` の `s` ([`vallink`]) は、最初の呼び出しで行を値ごとの行に書き換えてから本体に渡す
+/// 前処理の入口。`ENOMOTO_MIP_VALLINK` の `s` (既定では入らない) ([`vallink`]) は、最初の呼び出しで行を値ごとの行に書き換えてから本体に渡す
 fn presolve_mip(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Option<f64>) -> Option<Presolved> {
     let at = vallink::Enter::new();
     if at.0 && !submip && vallink::has('s') && !presolve_stop() {
@@ -11645,7 +11783,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
             }
         }
     }
-    // 試作 `ENOMOTO_MIP_VALLINK` の `e` ([`vallink`]): 縮約の後の行を値ごとの行に書き換え、前処理をかけ直す (書き換えた行はもう当てはまらない)
+    // `ENOMOTO_MIP_VALLINK` の `e` (既定で入。[`vallink`]): 縮約の後の行を値ごとの行に書き換え、前処理をかけ直す (書き換えた行はもう当てはまらない)
     if !submip && !PRESOLVE_IN_SUBMIP.with(|f| f.get()) && vallink::has('e') && !vallink::in_nested() {
         if let Some(q) = vallink::run(&prob, verbose, "e") {
             prob = q;
@@ -17638,6 +17776,27 @@ mod tests {
         assert_eq!(e.status, MipStatus::Optimal);
     }
 
+    /// [`Part::without`] の部分は、与えた選び方だけを除き、ほかの選び方をちょうど 1 度ずつ含む (分けた部分をもう 1 度分けても同じ)
+    #[test]
+    fn parts_cover_every_other_choice_once() {
+        let (lo, up, is_int) = (vec![0.0, -1.0, 0.0, 2.0, 0.0], vec![3.0, 1.0, 1.0, 2.0, 9.5], [true, true, true, true, false]);
+        let choices: Vec<Vec<f64>> = (0..24).map(|k| vec![(k % 4) as f64, (k / 4 % 3) as f64 - 1.0, (k / 12) as f64, 2.0, 0.5]).collect();
+        let has = |q: &Part, x: &[f64]| (0..5).all(|j| q.lo[j] <= x[j] && x[j] <= q.up[j]) && q.rows.iter().all(|(r, b)| r.iter().map(|&(j, c)| c * x[j]).sum::<f64>() >= *b);
+        for x in &choices {
+            let parts = Part { lo: lo.clone(), up: up.clone(), rows: Vec::new() }.without(&is_int, x).unwrap();
+            for y in &choices {
+                assert_eq!(parts.iter().filter(|q| has(q, y)).count(), (x != y) as usize, "{x:?} {y:?}");
+            }
+            for (k, part) in parts.iter().enumerate() {
+                let Some(y) = choices.iter().find(|y| has(part, y)) else { continue };
+                let rest = part.clone().without(&is_int, y).unwrap();
+                for z in choices.iter().filter(|z| has(part, z)) {
+                    assert_eq!(rest.iter().filter(|q| has(q, z)).count(), (y != z) as usize, "{x:?} part {k} {y:?} {z:?}");
+                }
+            }
+        }
+    }
+
     /// 返す直前の守り ([`best_guard`]): 控えた解が本当に良ければ「最適」を取り消し、大きい値の打ち消しの丸めの幅を使って良く見えているだけなら
     /// 取り消さない。問題は min y, u - v + 0.01 y >= 0.01, u <= v (0 <= u, v <= 1e8, 0 <= y <= 10、ほかに 0-1 の列が 1 本)、最適は y = 1
     #[test]
@@ -17650,7 +17809,7 @@ mod tests {
             let params = MipParams { chain_id: id, ..Default::default() };
             origchk::keep_best(id, &p, kept, kept[3]);
             let r = solver::MipResult { status: MipStatus::Optimal, x: Some(vec![0.0, 0.0, 0.0, y]), objective: Some(y), best_bound: y, nodes: 0, lp_iterations: 0 };
-            let r = best_guard(&p, r, &params);
+            let r = best_guard(&p, r, &params, false);
             assert!(origchk::take_best(id).is_none());
             r
         };
@@ -17673,7 +17832,7 @@ mod tests {
             let params = MipParams { chain_id: id, rel_gap: 0.5, ..Default::default() };
             origchk::keep_best(id, &p, &[kept], kept);
             let r = solver::MipResult { status: MipStatus::Optimal, x: Some(vec![18.0]), objective: Some(18.0), best_bound: 9.0, nodes: 0, lp_iterations: 0 };
-            let r = best_guard(&p, r, &params);
+            let r = best_guard(&p, r, &params, false);
             (r.status, r.objective, r.best_bound)
         };
         assert_eq!(guard(u64::MAX - 3, 11.0), (MipStatus::Optimal, Some(11.0), 9.0));

@@ -1,14 +1,17 @@
 """../reform_20261229/3_psplit/sec.py の写し。既定 (def) と試作 (ps = 環境変数 PSE "A=B,C=D"、既定 ENOMOTO_MIP_FORMSTAGE=f) の秒を、1 本ずつ交互に比べる (../1_flowsplit/sec.py をこの比べ用に直したもの)。
 PROBS="問題 ..." TH=1 python3 sec.py run <版の python/> <結果.jsonl> <秒> <並び x1.1,x1.2,x1.3,q1.1,q2.1 (並び.種)>  /  python3 sec.py sum <結果.jsonl> <秒>
-並べ替え (q1・q2) は .miplib_cache に無ければ analysis/frac_20261226/permute_mps.py で作り、両腕とも ENOMOTO_MIP_REORDER=0 で走らせる。"""
-import json, math, os, subprocess, sys
-R = os.path.abspath(os.path.dirname(os.path.abspath(__file__)) + "/../../.."); ARMS = {"def": {}, "ps": dict(x.split("=") for x in os.environ.get("PSE", "ENOMOTO_MIP_FORMSTAGE=f").split(","))}
+並べ替え (q1・q2) は .miplib_cache に無ければ analysis/frac_20261226/permute_mps.py で作り、両腕とも ENOMOTO_MIP_REORDER=0 で走らせる。<結果.jsonl>.pause があれば、次の問題の前で待つ (待っている間は .paused がある)。"""
+import json, math, os, subprocess, sys, time
+R = os.path.abspath(os.path.dirname(os.path.abspath(__file__)) + "/../.."); ARMS = {"def": {}, "ps": dict(x.split("=") for x in os.environ.get("PSE", "ENOMOTO_MIP_FORMSTAGE=f").split(","))}
 if sys.argv[1] == "run":
     P, O, TL, QS = sys.argv[2], sys.argv[3], float(sys.argv[4]), sys.argv[5].split(","); PR = os.environ["PROBS"].split() if "PROBS" in os.environ else [p for p in json.load(open(R + "/analysis/lcggain_20261208/p58.json"))]; TH = os.environ.get("TH", "1")
     done = {(d["p"], d["q"], d["arm"], d["tl"], d["th"]) for d in map(json.loads, open(O))} if os.path.exists(O) else set()
     for iq, q in enumerate(QS):
         w, seed = q.split(".")
         for i, p in enumerate(PR):
+            while os.path.exists(O + ".pause"):  # 問題の区切りで止める口 (push などの間)
+                open(O + ".paused", "w").close(); time.sleep(2)
+            if os.path.exists(O + ".paused"): os.remove(O + ".paused")
             f = f"{R}/.miplib_cache/{p}{'' if w == 'x1' else '__' + w}.mps"
             if not os.path.exists(f): subprocess.run([sys.executable, "-I", f"{R}/analysis/frac_20261226/permute_mps.py", f"{R}/.miplib_cache/{p}.mps", f, w[1:]], check=True)
             for a in (("def", "ps") if (i + iq) % 2 else ("ps", "def")):
