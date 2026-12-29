@@ -694,7 +694,7 @@ impl MipProblem {
 
     /// [`Self::objective_step_bounds`] の整数列の印を `int_mask` に替えたもの (暗黙の整数列を整数として扱うときに使う)。
     pub fn objective_step_mask(&self, int_mask: &[bool], bounds: Option<(&[f64], &[f64])>) -> Option<f64> {
-        let mut coefs: Vec<f64> = Vec::new();
+        let mut coefs: Vec<(f64, f64)> = Vec::new();
         for j in 0..self.n {
             if self.cost[j] != 0.0 {
                 // 整数値に固定された列は整数列と同じに扱う (寄与 c_j v_j は刻みの整数倍)
@@ -702,7 +702,8 @@ impl MipProblem {
                 if !int_mask[j] && !fixed_int {
                     return None;
                 }
-                coefs.push(self.cost[j].abs());
+                let (lo, up) = bounds.map_or((self.col_lo[j], self.col_up[j]), |(lo, up)| (lo[j], up[j]));
+                coefs.push((self.cost[j].abs(), lo.abs().max(up.abs())));
             }
         }
         step_of_coefs(&coefs)
@@ -712,8 +713,8 @@ impl MipProblem {
     /// `(lo, up)` で整数値に固定された列) と連続部 (それ以外) に分ける。整数部に刻み `s` があり、連続部の列が全部有界なら
     /// `(s, m, M, 連続部の列の数)` を返す (`m`・`M` は連続部 `Σ c_j x_j` の最小・最大)。目的値は `offset + k s + [m, M]` にしか乗らない。
     /// 整数部の費用がなければ `None` (連続部だけの目的は刻みがない)
-    /// 係数 (絶対値) の共通の刻み ([`step_of_coefs`])
-    pub fn step_of(coefs: &[f64]) -> Option<f64> {
+    /// (係数の絶対値, 列の値の絶対値の上限) の共通の刻み ([`step_of_coefs`])
+    pub fn step_of(coefs: &[(f64, f64)]) -> Option<f64> {
         step_of_coefs(coefs)
     }
 
@@ -725,7 +726,7 @@ impl MipProblem {
                 continue;
             }
             if int_mask[j] || (lo[j] == up[j] && lo[j] == lo[j].round()) {
-                coefs.push(c.abs());
+                coefs.push((c.abs(), lo[j].abs().max(up[j].abs())));
             } else {
                 if !lo[j].is_finite() || !up[j].is_finite() {
                     return None;
@@ -790,8 +791,22 @@ fn integral_bound(v: f64, loose: bool) -> bool {
 
 /// 係数 (絶対値) の共通の刻み: 1〜1000 倍 (11 通り) して全部整数になれば、その gcd を倍率で割ったもの ([`step_of_coefs_table`])。
 /// 見つからなければ 10 進表記の形 ([`step_of_coefs_dec`]、`ENOMOTO_MIP_OBJSTEP_DEC`、2026-12-04 に既定化。`0`・`off` で切る)。
-fn step_of_coefs(coefs: &[f64]) -> Option<f64> {
-    step_of_coefs_table(coefs).or_else(|| if super::solver::objstep_dec() { step_of_coefs_dec(coefs) } else { None })
+/// どちらの形も係数の端数を 1e-9 (相対) まで許すので、端数 × 列の値の大きさの和が刻みに比べて無視できること ([`step_error_ok`]) を確かめてから使う
+fn step_of_coefs(cw: &[(f64, f64)]) -> Option<f64> {
+    let coefs: Vec<f64> = cw.iter().map(|t| t.0).collect();
+    step_of_coefs_table(&coefs).filter(|&s| step_error_ok(cw, s)).or_else(|| if super::solver::objstep_dec() { step_of_coefs_dec(&coefs).filter(|&s| step_error_ok(cw, s)) } else { None })
+}
+
+/// 刻み `s` の格子からの目的値のずれの上限 `Σ |c_j - k_j s| w_j` (w_j は列の値の絶対値の上限) が `1e-6 s` 以内か。係数だけを見ると、費用 3e-10・
+/// 上限 1e9 の整数列を費用 0 とみなし、ほかの費用の刻み 5 で「暫定解より良い値は 5 下しかない」と閉じて、0.2 悪い値を最適と返していた
+/// (analysis/kumeu_cut_20261228)。倍精度の丸めほどの端数 (4 ε c_j) は、データの書き表し方の分なので数えない (列が無限でもよい)。
+/// `ENOMOTO_T_OBJSTEP_RANGE=0` で以前の動き
+fn step_error_ok(cw: &[(f64, f64)], s: f64) -> bool {
+    if tunable!("ENOMOTO_T_OBJSTEP_RANGE", 1usize, usize) == 0 {
+        return true;
+    }
+    let e: f64 = cw.iter().map(|&(c, w)| ((c - (c / s).round() * s).abs(), c, w)).filter(|&(e, c, _)| e > 4.0 * f64::EPSILON * c).map(|(e, _, w)| e * w).sum();
+    e <= 1e-6 * s
 }
 
 /// [`step_of_coefs`] の倍率の表の形 (環境変数によらない)。
@@ -1049,6 +1064,15 @@ mod tests {
     }
 
     /// 試作 `ENOMOTO_MIP_OBJSTEP_DEC` の刻み: triptim1 の目的の係数 (前処理の後) と、表の形でも出る場合・出ない場合
+    #[test]
+    fn a_tiny_cost_on_a_wide_column_refines_the_step() {
+        // 費用 5 と 3e-10: 値が 1 までの列なら刻み 5 (ずれ 3e-10)、1e9 までなら 5 は使えない
+        assert_eq!(super::step_of_coefs(&[(5.0, 10.0), (3e-10, 1.0)]), Some(5.0));
+        assert!(super::step_of_coefs(&[(5.0, 10.0), (3e-10, 1e9)]).is_none_or(|s| s < 1e-9));
+        // 丸めほどの端数は、列が無限でも刻みを消さない
+        assert_eq!(super::step_of_coefs(&[(0.1 + 0.2, f64::INFINITY), (0.1, f64::INFINITY)]), Some(0.1));
+    }
+
     #[test]
     fn step_of_coefs_dec_cases() {
         let s = super::step_of_coefs_dec(&[1.0, 1.0, 1.0, 0.001, 0.001, 0.005, 0.0001, 1.3]).unwrap();

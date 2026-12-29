@@ -1,11 +1,13 @@
 """根の LP が重い 5 問の LP を、解き方ごとに 1T・1 本ずつ直列で解く: python3 lp5.py <当方の版> <LP の置き場> <highspy_extras の置き場> <秒> [問題,…] [腕,…]
 追加の部品があると solver=ipm は HiPO を選ぶので、IPX は solver=ipx で頼む。
 腕: os = 当方の二段解法 (単体)、oi = 当方の内点法 + クロスオーバー、hs = HiGHS 1.16.1 双対単体、hi = 同 IPX、hp = 同 HiPO (highspy-extras 1.16.1)。HiGHS は前処理つき・クロスオーバーつき。
-LP は MIP の前処理の後のもの (../rootheavy_20261228/run.py の dump と同じ札で書き出し)、整数の印は外す。結果 res.jsonl、出力 logs/。済んだ組は飛ばす。計測中の印を置く"""
+LP は MIP の前処理の後のもの (../rootheavy_20261228/run.py の dump と同じ札で書き出し)、整数の印は ../rootheavy_20261228/relax.py で先に外す (印があると当方は MIP として解くので、残っていれば止まる)。結果 res.jsonl、出力 logs/。済んだ組は飛ばす。計測中の印を置く"""
 import atexit, gzip, json, os, signal, subprocess, sys, time
 from pathlib import Path
 D = Path(__file__).resolve().parent; R = D.parents[1]; V, L, X, TL = sys.argv[1:5]; OUT = D / "res.jsonl"; LG = D / "logs"; LG.mkdir(exist_ok=True)
 P = sys.argv[5].split(",") if len(sys.argv) > 5 else ["ns1760995", "ns1644855", "savsched1", "neos-2075418-temuka", "supportcase19"]; A = sys.argv[6].split(",") if len(sys.argv) > 6 else ["hi", "hp", "oi", "hs", "os"]
+for p in P:
+    if any("INTORG" in l for l in open(f"{L}/{p}.mps")): sys.exit(f"{p}: 整数の印が残っている (relax.py で外す)")
 M = R / ".git/measuring"
 if M.exists(): sys.exit("ほかの計測中")
 M.write_text(f"pid {os.getpid()}\nwhat rootlp5\n"); atexit.register(lambda: M.unlink(missing_ok=True)); signal.signal(signal.SIGTERM, lambda *a: sys.exit(143))

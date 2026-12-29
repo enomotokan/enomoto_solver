@@ -3,6 +3,7 @@
 //!
 //! - `e` 前処理の列挙のたびに、同じ行を写しで列挙し直して、関係の数と列挙そのものの内訳 (矛盾・節の長さ・別の回し方の手間) を出す
 //! - `w` `e` に加えて、9〜20 本の行へ広げた時の固定・同値・組を数える
+//! - `W` 木に入る前の問題で、9〜20 本の行も同じように数える
 //! - `r` 外側の最初の求解の木に入る前の問題で列挙し、関係を集める。`x` そこでプロセスを終える
 //! - `t` 集めた関係で、木の途中のノードの定義域の写しを伝播し、追加の固定と矛盾を数える
 //!
@@ -831,6 +832,8 @@ struct Bb {
     /// 組のうち、両方を真にして伝播するだけでは矛盾しないもの
     newp: u64,
     capped: u64,
+    /// 締め・同値のうち、否定を入れて伝播するだけ (1 列・2 列の探り) では出ず、場合分けが要ったもの
+    split: [u64; 2],
 }
 
 /// 解を 1 つ見つける (仮定は定義域に入れてある)。見つけたら `on` を呼ぶ
@@ -899,7 +902,8 @@ fn backbone(p: &MipProblem, d: &mut Domain, vars: &[usize], w: &[f64; 3], stop: 
         if up { d.tighten_lower(p, k, v + 1.0) } else { d.tighten_upper(p, k, v - 1.0) };
         c += 1;
         let mut hit = false;
-        if d.propagate(p) {
+        let open = d.propagate(p);
+        if open {
             hit = find(p, d, vars, &[], &mut c, stop, &mut |d| see(d, vars, pos0, false, &mut cand, &mut seen, &mut sols));
         }
         d.backtrack_to(p, pos);
@@ -908,6 +912,7 @@ fn backbone(p: &MipProblem, d: &mut Domain, vars: &[usize], w: &[f64; 3], stop: 
         }
         if !hit {
             ok.push((key, v));
+            r.split[0] += u64::from(open);
             cand.remove(&key);
         }
     }
@@ -943,7 +948,7 @@ fn backbone(p: &MipProblem, d: &mut Domain, vars: &[usize], w: &[f64; 3], stop: 
                     if q.iter().any(|&x| seen[a * n + b][x]) || (stage == 2 && closed.contains(&(a, b, q[0]))) {
                         continue;
                     }
-                    let mut all = true;
+                    let (mut all, mut sp) = (true, false);
                     for &x in *q {
                         if closed.contains(&(a, b, x)) {
                             continue;
@@ -969,9 +974,11 @@ fn backbone(p: &MipProblem, d: &mut Domain, vars: &[usize], w: &[f64; 3], stop: 
                         closed.insert((a, b, x));
                         r.pairs += 1;
                         r.newp += u64::from(pr);
+                        sp |= pr;
                     }
                     if stage == 1 && all {
                         r.equiv += 1;
+                        r.split[1] += u64::from(sp);
                     }
                 }
             }
@@ -1216,24 +1223,7 @@ pub(crate) fn presolve_diag(p: &MipProblem, d: &mut Domain, keep: &[(usize, Vec<
         any_miss += u64::from(am);
     }
     // 9〜20 本の行
-    let mut wide = String::new();
-    if let Some(mut d) = d00 {
-        let tw = Instant::now();
-        let rows = select(p, &d, 9, 20);
-        let mut b = Bb::default();
-        let mut n = 0;
-        for (_, v0) in &rows {
-            if tw.elapsed().as_secs_f64() > secs_cap() {
-                break;
-            }
-            n += 1;
-            let vars: Vec<usize> = v0.iter().copied().filter(|&j| d.lo[j] < d.up[j]).collect();
-            if vars.len() >= 2 && !backbone(p, &mut d, &vars, &w, 4096, &mut b) {
-                break;
-            }
-        }
-        wide = format!(",\"wide\":{{\"cand\":{},\"rows\":{n},\"secs\":{:.3},\"bb\":{}}}", rows.len(), tw.elapsed().as_secs_f64(), jb(&b));
-    }
+    let wide = d00.map_or(String::new(), |d| wide_rows(p, d, &w));
     eprintln!(
         "ENUMREL: {{\"at\":\"pre\",\"sub\":{},\"n\":{},\"m\":{},\"keep\":{},\"done\":{done},\"conf\":{n_conf},\"span\":[{},{},{:.3}],{},\"E4\":{},\"E4_cls\":{},\"E6\":{},\"E6_diff\":{diff6},\"E3\":{},\"E3_less\":{bb_miss},\"E2\":{},\"E2_len\":{},\"E2_secs\":{e2_secs:.3},\"uniq\":[{},{},{sub},{two},{},{short_use}],\"unit\":[{tested},{any_miss},{dirs},{miss}],\"secs\":{:.3}{wide}}}",
         super::heuristics::SUBMIP_DEPTH.with(|d| d.get()),
@@ -1256,8 +1246,26 @@ pub(crate) fn presolve_diag(p: &MipProblem, d: &mut Domain, keep: &[(usize, Vec<
         t0.elapsed().as_secs_f64()
     );
 }
+/// 9〜20 本の行を backbone の形で調べ、固定・同値・組を数える
+fn wide_rows(p: &MipProblem, mut d: Domain, w: &[f64; 3]) -> String {
+    let tw = Instant::now();
+    let rows = select(p, &d, 9, 20);
+    let mut b = Bb::default();
+    let mut n = 0;
+    for (_, v0) in &rows {
+        if tw.elapsed().as_secs_f64() > secs_cap() {
+            break;
+        }
+        n += 1;
+        let vars: Vec<usize> = v0.iter().copied().filter(|&j| d.lo[j] < d.up[j]).collect();
+        if vars.len() >= 2 && !backbone(p, &mut d, &vars, w, 4096, &mut b) {
+            break;
+        }
+    }
+    format!(",\"wide\":{{\"cand\":{},\"rows\":{n},\"secs\":{:.3},\"bb\":{}}}", rows.len(), tw.elapsed().as_secs_f64(), jb(&b))
+}
 fn jb(b: &Bb) -> String {
-    format!("[{},{},{},{},{},{},{},{}]", ju(&b.props), jf(&b.work), b.fixed, b.tight, b.equiv, b.pairs, b.newp, b.capped)
+    format!("[{},{},{},{},{},{},{},{},{}]", ju(&b.props), jf(&b.work), b.fixed, b.tight, b.equiv, b.pairs, b.newp, b.capped, ju(&b.split))
 }
 
 /// 木で使う関係の集まり
@@ -1460,6 +1468,7 @@ pub(crate) fn root(p: &MipProblem, cutoff: f64) {
     super::lcg::add_engine_knowledge(p, &mut d);
     let ok0 = d.propagate(p);
     let know_fixed = (0..p.n).filter(|&j| p.is_int[j] && d.lo[j] == d.up[j]).count() - base_fixed;
+    let wide = if has('W') && ok0 { wide_rows(p, d.clone(), &w) } else { String::new() };
     let keep = select(p, &d, 2, 8);
     let ts = t0.elapsed().as_secs_f64();
     let mut st = Stat::default();
@@ -1482,7 +1491,7 @@ pub(crate) fn root(p: &MipProblem, cutoff: f64) {
     }
     let ncf = p.conflict_edges.len();
     eprintln!(
-        "ENUMREL: {{\"at\":\"root\",\"n\":{},\"m\":{},\"nnz\":{},\"free\":{free},\"symrows\":{},\"cutoff\":{},\"tree_impl\":{snap0},\"edges\":{ncf},\"implied\":{},\"know_fixed\":{know_fixed},\"enum_fixed\":{fixv},\"keep\":{},\"done\":{done},\"dead\":{dead},\"span\":[{},{}],{},\"secs\":{:.3}}}",
+        "ENUMREL: {{\"at\":\"root\",\"n\":{},\"m\":{},\"nnz\":{},\"free\":{free},\"symrows\":{},\"cutoff\":{},\"tree_impl\":{snap0},\"edges\":{ncf},\"implied\":{},\"know_fixed\":{know_fixed},\"enum_fixed\":{fixv},\"keep\":{},\"done\":{done},\"dead\":{dead},\"span\":[{},{}],{},\"secs\":{:.3}{wide}}}",
         p.n,
         p.m,
         p.nnz,
