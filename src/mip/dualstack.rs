@@ -293,8 +293,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut ev: Vec<(f64, f64)> = Vec::new();
         let (mut tries, mut hits) = (0usize, 0usize);
         let eps = 1e-9;
+        // 準備 (候補集め) と 1 列目 (作業域に初めて触れる分が乗る) の手間は、続けるかを決める 1 列ごとの手間に入れない。入れると 1 列だけで
+        // 止まる (neos-873061: 85414 列の全部で 0.105 秒・固定 40035 本なのに、1 列で止まっていた。analysis/highsonly6_20261228 の 9 節)
+        let mut c0 = 0.0;
         for &(s, k, sg) in &cand {
-            if self.time_up() || !Self::ds_worth(tries, hits, spent(), value) {
+            if tries == 1 {
+                c0 = spent();
+            }
+            if self.time_up() || !Self::ds_worth(tries.saturating_sub(1), hits, spent() - c0, value) {
                 break;
             }
             tries += 1;
