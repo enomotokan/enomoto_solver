@@ -559,6 +559,18 @@ pub(super) fn push_trial_on() -> bool {
     *V.get_or_init(|| env_str!("ENOMOTO_XO_PUSH_TRIAL").is_some_and(|v| v != "0" && v != "off"))
 }
 
+/// `lp_solver="ipm_crossover"` の明示では、押し出しに時間の上限をかけず最後まで続ける (既定。`ENOMOTO_XO_EXPLICIT_FULL=0` で前の形: 内点法の秒 × 2 + 1 秒で
+/// あきらめて二段解法を一から解く)。指定した解き方で解く、という利用者の判断 (2026-12-29、analysis/rootheavy_20261228 の e 節)。
+/// 二段解法に移るのは [`note_why`] の理由があるときだけで、理由をログに 1 行出す
+pub(super) fn explicit_full_on() -> bool {
+    env_str!("ENOMOTO_XO_EXPLICIT_FULL").is_none_or(|v| v != "0" && v != "off")
+}
+
+/// 二段解法で解き直す理由を置く (英語、[`super::solve_ipm_crossover_engine`] がログに出す)
+fn note_why(s: &'static str) {
+    XO_WHY.with(|w| w.set(Some(s)));
+}
+
 /// [`push_trial_on`] の試しの中身: 引数は残りの本数と、押し出しに使った手間・済んだ本数。結論が出たら真 (結果は呼び出し側が持つ)
 struct PushTrial<'a> {
     /// 押し出しがこの手間を使ったら試す
@@ -569,6 +581,10 @@ struct PushTrial<'a> {
 thread_local! {
     /// [`push_trial_on`] の試しに使う LP のオプション (単独の LP の内点法 + クロスオーバーの入口が置く。なければ試さない) と、入口での内点法の手間
     pub(super) static PUSH_TRIAL_OPTS: std::cell::Cell<Option<(crate::types::LpOptions, f64)>> = const { std::cell::Cell::new(None) };
+    /// `lp_solver="ipm_crossover"` を明示した求解の中 (単独の LP の入口が置く。同時実行・MIP の内点法では偽)
+    pub(super) static XO_EXPLICIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// 結論を出せなかった理由 ([`note_why`])
+    pub(super) static XO_WHY: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
     /// 押し出しの時間切れ・基底の特異でクロスオーバーを諦めた印 ([`solve_ipm_crossover`] が元の問題で内点法をやり直さないため)。
     static XO_GAVE_UP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -954,6 +970,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
     // 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `y` ([`crate::memguard::room_for`]): 縮めた問題を作る前。大きさは縮めた行列 (CSR: 非零ごとに番号 8 B・値 8 B、
     // 行の先頭 8 B) と列ごとの配列 6 本 (b・l・u・c・自由な列の番号と目的)
     if !crate::memguard::room_for("reduce_fixed", 16 * std.rows.nnz() as u64 + 8 * m as u64 + 48 * n as u64) {
+        note_why("not enough memory for the interior-point method");
         return None;
     }
     let Reduced { free_cols, a: a_j, b: b_j, l: l_j, u: u_j } = reduce_fixed(std);
@@ -1027,6 +1044,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
     // 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `y`: 内点法 (boxed の solve_box_lp_scaled) に入る前。大きさは転置した行列 (非零ごとに 16 B、列の先頭 8 B) と、
     // 内点法が作る長さ 行 + 列 の f64 の配列 37 本 (solve_box_lp_scaled の中で作る配列の数)
     if !crate::memguard::room_for("IPM", 16 * a_j.compute_nnz() as u64 + 8 * a_j.ncols() as u64 + 37 * 8 * (a_j.nrows() + a_j.ncols()) as u64) {
+        note_why("not enough memory for the interior-point method");
         return None;
     }
     crate::phase_timing::mark("xo_ipm_start");
@@ -1209,6 +1227,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
     // 今の使用量と LP の写し 1 つ分を上限と比べ、越えるならやめる (二段解法だけで続く)
     crate::memguard::trace("IPM end, crossover start");
     if !crate::memguard::room_for_lp(std.n_rows, std.n_total, std.rows.nnz()) {
+        note_why("not enough memory for the crossover");
         return None;
     }
     crate::phase_timing::mark("ipm_end");
@@ -1230,6 +1249,11 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
     let accept_gap = tunable!("ENOMOTO_T_XO_ACCEPT_GAP_REL", prm::IPM_ACCEPT_GAP_REL, f64);
     let accepted = ipm.rel_res.0.max(ipm.rel_res.1) <= prm::IPM_ACCEPT_REL && ipm.rel_res.2 <= accept_gap;
     if ipm.status != Status::Optimal && !(matches!(ipm.status, Status::NotSolved) && accepted) {
+        note_why(match ipm.status {
+            Status::NotSolved if too_large => "the factor of the interior-point method is too large",
+            Status::NotSolved => "the interior-point method did not converge",
+            _ => "the interior-point method suggests that the problem is infeasible or unbounded",
+        });
         return None;
     }
     // 内点法が収束せず (残差で受理して) 進めているか (押し出しの後の頂点の判定で使う)。
@@ -2289,6 +2313,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         eprintln!("CROSSOVER basis selector: reach={} elim={} nnz(L)={} scanned={}", sel.stat[0], sel.stat[1], sel.stat[2], sel.stat[3]);
     }
     if !sel.full() {
+        note_why("the crossover could not find a basis (numerical trouble)");
         return None;
     }
     let mut basis = sel.chosen.clone();
@@ -2319,6 +2344,8 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
             }
         });
     }
+    // ここから先で結論が出ないのは、下で別の理由を置かない限り、基底の分解か仕上げの単体法が数値的に続けられないとき
+    note_why("the crossover failed numerically");
     let mut lu = factorize_basis(std, &basis_pos, None)?;
     // 基底に選ばれず、境界から離れたまま残った基底候補 (超基底変数)。今は上で近い方の境界へ移した
     // 扱いにしてあり、Megiddo 式の押し出しが有効なら、そこから主実行可能性を保って境界へ押し出す。
@@ -2383,7 +2410,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         let secs = if in_race && mfac <= 0.0 { 1e6 } else { mfac * ipm_secs + if mfac > 0.0 { 1.0 } else { 0.0 } };
         // 試作 `ENOMOTO_XO_PUSH_TRIAL` ([`push_trial_on`]): 壁時計の上限の代わりに、同じ形 (内点法の倍数 + 1 秒) を手間で数えた所で二段解法を試す
         let trial_opts = if push_trial_on() && !in_race && !xo.vertex_only && mfac > 0.0 { PUSH_TRIAL_OPTS.with(|p| p.get()) } else { None };
-        let secs = if trial_opts.is_some() { 1e6 } else { secs };
+        let secs = if trial_opts.is_some() || (XO_EXPLICIT.with(|e| e.get()) && explicit_full_on()) { 1e6 } else { secs };
         let mut trial_res: Option<SimplexResult> = None;
         let mut run_trial = |left: usize, used: f64, n_done: usize| -> bool {
             let Some((opts, _)) = trial_opts else { return false };
@@ -2435,6 +2462,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         // 計算資源を取り合う: auto 16 スレッド 112 秒、やり直さなければ 103 秒)。
         let Some(ms) = ms else {
             crate::phase_timing::mark("xo_megiddo_singular");
+            note_why("the basis became singular during the crossover push");
             if tunable!("ENOMOTO_T_XO_SINGULAR_GIVEUP", 1u8, u8) != 0 {
                 XO_GAVE_UP.with(|g| g.set(true));
             }
@@ -2455,6 +2483,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         let giveup = tunable!("ENOMOTO_T_XO_MEGIDDO_GIVEUP", 100usize, usize);
         if giveup > 0 && ms.timed_out >= giveup && !push_finish_on() {
             crate::phase_timing::record("xo_megiddo_timed_out", ms.timed_out as f64);
+            note_why("the crossover push reached its time limit");
             XO_GAVE_UP.with(|g| g.set(true));
             if debug {
                 eprintln!("CROSSOVER megiddo: {} superbasics left at the deadline; giving up the crossover", ms.timed_out);
@@ -2486,6 +2515,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         let np = vertex_primal_infeasible_count(std, &basis_pos, &nb_status, &lu);
         if np > tunable!("ENOMOTO_T_XO_REPAIR_MAX", (m / 50).max(20), usize) {
             crate::phase_timing::record("xo_unconverged_giveup", np as f64);
+            note_why("the interior-point method did not converge (the vertex from its best point is far from feasible)");
             XO_GAVE_UP.with(|g| g.set(true));
             if debug {
                 eprintln!("CROSSOVER vertex from an unconverged interior point has {np} primal infeasibilities; giving up the crossover");
