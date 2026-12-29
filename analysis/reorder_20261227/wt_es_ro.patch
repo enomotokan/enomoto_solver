@@ -1,0 +1,835 @@
+diff --git a/src/mip/clique.rs b/src/mip/clique.rs
+index 60e22a55b9..f442fc6489 100644
+--- a/src/mip/clique.rs
++++ b/src/mip/clique.rs
+@@ -777,14 +777,6 @@ impl CliqueGraph {
+ 
+     /// [`Self::separate`] の本体。始点の文字の数の上限 `max_starts` を変えられる (診断 [`super::clqstr`] は上限なしでも呼ぶ)
+     pub(crate) fn separate_from(&self, x: &[f64], max_cuts: usize, max_starts: usize) -> Vec<RawCut> {
+-        self.separate_work(x, max_cuts, max_starts, f64::INFINITY).0
+-    }
+-
+-    /// [`Self::separate_from`] に手間の上限 `budget` (診断用の手間の単位 [`crate::ticks::diag_add`]) をつけたもの (試作 `ENOMOTO_MIP_CLQSTART`、
+-    /// [`super::separation`] の `clqstart_separate`)。使った手間と調べた始点の数も返す。上限が有限なら、`adj` のほかに長い行から来た候補の分も数える
+-    pub(crate) fn separate_work(&self, x: &[f64], max_cuts: usize, max_starts: usize, budget: f64) -> (Vec<RawCut>, f64, usize) {
+-        let mut nstart = 0usize;
+-        let mut used = 2 * x.len() as u64;
+         let n = x.len();
+         let val = |l: u32| -> f64 {
+             let j = (l / 2) as usize;
+@@ -813,10 +805,9 @@ impl CliqueGraph {
+         }
+         let adjf = |a: u32, b: u32| if rows_on { self.adjacent_rows(a, b) } else { self.adjacent(a, b) };
+         for &u in starts.iter().take(max_starts) {
+-            if cuts.len() >= max_cuts || used as f64 >= budget {
++            if cuts.len() >= max_cuts {
+                 break;
+             }
+-            nstart += 1;
+             // 貪欲: 隣接する文字を値の大きい順に、clique の全員と隣接するものだけ加える
+             let mut cand: Vec<u32> = self.adj[u as usize].iter().copied().filter(|&v| val(v) > 1e-9).collect();
+             if rows_on {
+@@ -829,16 +820,13 @@ impl CliqueGraph {
+             cand.sort_by(|&a, &b| val(b).total_cmp(&val(a)));
+             let mut clique = vec![u];
+             let mut w = val(u);
+-            let nrow = if budget.is_finite() && rows_on { cand.len() } else { 0 };
+             for v in cand {
+                 if clique.iter().all(|&c| adjf(c, v)) {
+                     clique.push(v);
+                     w += val(v);
+                 }
+             }
+-            let work = ((self.adj[u as usize].len() + nrow) * clique.len()) as u64;
+-            used += work;
+-            crate::ticks::diag_add(work);
++            crate::ticks::diag_add((self.adj[u as usize].len() * clique.len()) as u64);
+             if w <= 1.0 + 1e-4 {
+                 continue;
+             }
+@@ -886,7 +874,7 @@ impl CliqueGraph {
+             coefs.sort_by_key(|&(j, _)| j);
+             cuts.push(RawCut { coefs, rhs: 1.0 - neg, kind: 0 });
+         }
+-        (cuts, used as f64, nstart)
++        cuts
+     }
+ }
+ 
+diff --git a/src/mip/clqstr.rs b/src/mip/clqstr.rs
+index 34a25a3df9..358ca0c4e0 100644
+--- a/src/mip/clqstr.rs
++++ b/src/mip/clqstr.rs
+@@ -38,10 +38,8 @@ pub(crate) struct RowStats {
+     pub pair_max: f64,
+     /// `PER_D` で伸ばさなかった組
+     pub skipped: usize,
+-    /// 期限・手間の上限で D を見終わらなかった
++    /// 期限で D を見終わらなかった
+     pub capped: bool,
+-    /// 使った手間 (診断用の手間の単位)
+-    pub work: f64,
+ }
+ 
+ /// 値が正の文字の集合 (昇順)
+@@ -91,51 +89,29 @@ pub(crate) fn as_clique(row: &[(usize, f64)], up: f64, bin: &[bool]) -> Option<V
+     ((up / c + neg - 1.0).abs() <= 1e-9).then(|| lits_of(row))
+ }
+ 
+-/// 試作 `ENOMOTO_MIP_CLQROWSEP` (既定は切。analysis/clqrowsep_20261226): 行から始める分離 ([`separate_rows`]) を根のカットの候補に足す
+-/// ([`super::separation`] の `clqrow_separate`)
+-pub(crate) fn rowsep_on() -> bool {
+-    env_str!("ENOMOTO_MIP_CLQROWSEP").is_some_and(|v| v != "0")
+-}
+-
+-/// 行 (表のクリーク・2 文字の組・`extra` = LP に入っているクリークのカット) から始めて破れるクリークを探す。破れの大きい順に返す。
+-/// 手間 (診断用の手間の単位 [`crate::ticks::diag_add`]) が `budget` に達したら止める。`diag` は数え (診断) の形: D ごとに伸ばす行を `PER_D` までにする
+-pub(crate) fn separate_rows(g: &CliqueGraph, extra: &[Vec<u32>], x: &[f64], deadline: Option<std::time::Instant>, budget: f64, diag: bool) -> (Vec<RawCut>, RowStats) {
++/// 行 (表のクリーク・2 文字の組・`extra` = LP に入っているクリークのカット) から始めて破れるクリークを探す。破れの大きい順に返す
++pub(crate) fn separate_rows(g: &CliqueGraph, extra: &[Vec<u32>], x: &[f64], deadline: std::time::Instant) -> (Vec<RawCut>, RowStats) {
+     let nl = 2 * x.len();
+     let v: Vec<f64> = (0..nl as u32).map(|l| val(x, l)).collect();
+     let pos = |l: u32| v[l as usize] > 1e-9;
+     let mut st = RowStats { pair_max: f64::NEG_INFINITY, ..Default::default() };
+-    let mut used = 2 * nl as u64;
+-    // 値が正の文字だけをたどって、表のクリークごとに値が正の文字を集める (数十行 x 数千列の行を全部は読まない)
+-    let ps: Vec<u32> = (0..nl as u32).filter(|&l| pos(l)).collect();
+-    let mut row_pos: Vec<Vec<u32>> = vec![Vec::new(); g.long_rows().len()];
+-    for &l in &ps {
+-        used += g.rows_of(l).len() as u64;
+-        for &r in g.rows_of(l) {
+-            row_pos[r as usize].push(l);
+-        }
+-    }
+     // 張り付いたクリーク: (値が正の文字、もとの全部の文字)
+-    let mut ts: Vec<(Vec<u32>, &[u32])> = Vec::new();
++    let mut ts: Vec<(Vec<u32>, Vec<u32>)> = Vec::new();
+     let mut seen: HashSet<Vec<u32>> = HashSet::default();
+-    let sum = |s: &[u32]| s.iter().map(|&l| v[l as usize]).sum::<f64>();
+-    for (r, s) in row_pos.iter().enumerate() {
+-        if sum(s) >= 1.0 - 1e-6 && seen.insert(s.clone()) {
+-            ts.push((s.clone(), &g.long_rows()[r]));
+-        }
+-    }
+-    for c in extra {
+-        used += c.len() as u64;
+-        let mut s: Vec<u32> = c.iter().copied().filter(|&l| pos(l)).collect();
+-        s.sort_unstable();
+-        if sum(&s) >= 1.0 - 1e-6 && seen.insert(s.clone()) {
+-            ts.push((s, c));
+-        }
+-    }
+-    for &a in &ps {
+-        used += g.pairs_of(a).len() as u64;
+-        for &b in g.pairs_of(a).iter().filter(|&&b| b > a && v[a as usize] + v[b as usize] >= 1.0 - 1e-6 && pos(b)) {
+-            if seen.insert(vec![a, b]) {
+-                ts.push((vec![a, b], &[]));
++    {
++        let mut take = |c: &[u32]| {
++            let mut s: Vec<u32> = c.iter().copied().filter(|&l| pos(l)).collect();
++            if s.iter().map(|&l| v[l as usize]).sum::<f64>() >= 1.0 - 1e-6 {
++                s.sort_unstable();
++                if seen.insert(s.clone()) {
++                    ts.push((s, c.to_vec()));
++                }
++            }
++        };
++        extra.iter().chain(g.long_rows()).for_each(|c| take(c));
++        for a in (0..nl as u32).filter(|&a| pos(a)) {
++            for &b in g.pairs_of(a).iter().filter(|&&b| b > a && pos(b)) {
++                take(&[a, b]);
+             }
+         }
+     }
+@@ -146,25 +122,21 @@ pub(crate) fn separate_rows(g: &CliqueGraph, extra: &[Vec<u32>], x: &[f64], dead
+             at[l as usize].push(t as u32);
+         }
+     }
++    let mut row_pos: Vec<Vec<u32>> = g.long_rows().iter().map(|c| c.iter().copied().filter(|&l| pos(l)).collect()).collect();
++    row_pos.shrink_to_fit();
+     let mut acc = vec![0.0f64; ts.len()];
+     let mut cnt = vec![0u32; ts.len()];
+     let mut nb = vec![false; nl];
+     let mut out: Vec<(f64, RawCut)> = Vec::new();
+     let mut seen: HashSet<Vec<u32>> = HashSet::default();
+-    let mut mk = super::clique::CrowMark::default();
+-    // 1 つ足した時点の破れは x(D) 以下なので、値の大きい D から
+-    let mut ds: Vec<u32> = ps.iter().copied().filter(|&d| v[d as usize] > VIOL && v[d as usize] < 1.0 - 1e-6).collect();
+-    ds.sort_by(|&a, &b| v[b as usize].total_cmp(&v[a as usize]).then(a.cmp(&b)));
+-    for d in ds {
+-        if (used + mk.work) as f64 >= budget || deadline.is_some_and(|t| std::time::Instant::now() >= t) {
++    for d in (0..nl as u32).filter(|&d| v[d as usize] > 1e-6 && v[d as usize] < 1.0 - 1e-6) {
++        if std::time::Instant::now() >= deadline {
+             st.capped = true;
+             break;
+         }
+         // 値が正の隣
+         let mut near: Vec<u32> = g.pairs_of(d).iter().copied().filter(|&l| pos(l)).collect();
+-        used += g.pairs_of(d).len() as u64;
+         for &r in g.rows_of(d) {
+-            used += row_pos[r as usize].len() as u64;
+             near.extend(row_pos[r as usize].iter().copied().filter(|&l| l / 2 != d / 2));
+         }
+         near.sort_unstable();
+@@ -176,7 +148,6 @@ pub(crate) fn separate_rows(g: &CliqueGraph, extra: &[Vec<u32>], x: &[f64], dead
+         let mut touched: Vec<u32> = Vec::new();
+         for &l in &near {
+             nb[l as usize] = true;
+-            used += at[l as usize].len() as u64;
+             for &t in &at[l as usize] {
+                 if cnt[t as usize] == 0 {
+                     touched.push(t);
+@@ -188,8 +159,8 @@ pub(crate) fn separate_rows(g: &CliqueGraph, extra: &[Vec<u32>], x: &[f64], dead
+         let mut c: Vec<(f64, u32)> = Vec::new();
+         for &t in &touched {
+             let s = &ts[t as usize].0;
+-            let w = v[d as usize] + acc[t as usize] - sum(s);
+-            if w > VIOL && s.binary_search(&d).is_err() {
++            let w = v[d as usize] + acc[t as usize] - 1.0;
++            if s.binary_search(&d).is_err() && w > VIOL {
+                 st.pairs += 1;
+                 st.pairs_nodrop += (cnt[t as usize] as usize == s.len()) as usize;
+                 st.pair_max = st.pair_max.max(w);
+@@ -199,10 +170,8 @@ pub(crate) fn separate_rows(g: &CliqueGraph, extra: &[Vec<u32>], x: &[f64], dead
+             cnt[t as usize] = 0;
+         }
+         c.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+-        if diag {
+-            st.skipped += c.len().saturating_sub(PER_D);
+-            c.truncate(PER_D);
+-        }
++        st.skipped += c.len().saturating_sub(PER_D);
++        c.truncate(PER_D);
+         near.sort_by(|&a, &b| v[b as usize].total_cmp(&v[a as usize]).then(a.cmp(&b)));
+         for (_, t) in c {
+             let (s, full) = &ts[t as usize];
+@@ -212,24 +181,19 @@ pub(crate) fn separate_rows(g: &CliqueGraph, extra: &[Vec<u32>], x: &[f64], dead
+                     q.push(l);
+                 }
+             }
+-            used += (near.len() * q.len()) as u64;
+             let mut key = q.clone();
+             key.sort_unstable();
+             if !seen.insert(key) {
+                 continue;
+             }
+-            // T の値 0 の文字のうち全員と隣接するもの (T の中どうしは隣接しているので、q の T の外の文字とだけ合わせる)
+-            let mut zero: Vec<u32> = full.iter().copied().filter(|&l| !pos(l)).collect();
+-            zero.sort_unstable();
+-            used += full.len() as u64;
+-            for &a in q.iter().filter(|&&a| s.binary_search(&a).is_err()) {
+-                if zero.is_empty() {
+-                    break;
++            let w: f64 = q.iter().map(|&l| v[l as usize]).sum::<f64>() - 1.0;
++            // 値 0 の文字: まず T の残り、続けて D の隣 (いまの分離と同じく 200 個ずつ)
++            let zero = full.iter().copied().chain(g.pairs_of(d).iter().copied().take(200)).chain(g.rows_of(d).iter().flat_map(|&r| g.long_rows()[r as usize].iter().copied()).take(200));
++            for l in zero {
++                if !pos(l) && !q.contains(&l) && q.iter().all(|&a| g.adjacent_rows(a, l)) {
++                    q.push(l);
+                 }
+-                g.retain_adjacent_rows(a, &mut zero, &mut mk);
+             }
+-            let w: f64 = sum(&q) - 1.0;
+-            q.extend(zero);
+             let neg = q.iter().filter(|&&l| l % 2 == 1).count() as f64;
+             let mut coefs: Vec<(usize, f64)> = q.iter().map(|&l| ((l / 2) as usize, if l % 2 == 0 { 1.0 } else { -1.0 })).collect();
+             coefs.sort_by_key(|t| t.0);
+@@ -239,7 +203,6 @@ pub(crate) fn separate_rows(g: &CliqueGraph, extra: &[Vec<u32>], x: &[f64], dead
+             nb[l as usize] = false;
+         }
+     }
+-    st.work = (used + mk.work) as f64;
+     out.sort_by(|a, b| b.0.total_cmp(&a.0));
+     (out.into_iter().map(|t| t.1).collect(), st)
+ }
+@@ -254,57 +217,12 @@ mod tests {
+         let rows = vec![vec![(0, 1.0), (1, 1.0), (2, 1.0)], vec![(0, 1.0), (3, 1.0)], vec![(1, 1.0), (3, 1.0)]];
+         let g = CliqueGraph::build(4, &rows, &[f64::NEG_INFINITY; 3], &[1.0; 3], &[true; 4], &[0.0; 4], &[1.0; 4]);
+         let x = [0.5, 0.4, 0.1, 0.5];
+-        let (c, st) = separate_rows(&g, &[], &x, None, f64::INFINITY, false);
++        let (c, st) = separate_rows(&g, &[], &x, std::time::Instant::now() + std::time::Duration::from_secs(60));
+         assert!(st.tight >= 1 && (st.pair_max - 0.4).abs() < 1e-9, "{} {}", st.tight, st.pair_max);
+         assert_eq!(c[0].coefs.to_vec(), vec![(0, 1.0), (1, 1.0), (3, 1.0)]);
+         assert!((viol(&c[0], &x) - 0.4).abs() < 1e-9);
+-        // 手間の上限が 0 なら何も作らない
+-        assert!(separate_rows(&g, &[], &x, None, 0.0, false).0.is_empty());
+         // 含まれる・含まれない
+         let s = support(&c[0], &x);
+         assert_eq!(covered(&[s.clone(), vec![0, 4]], &[s], 8), vec![true, false]);
+     }
+-
+-    /// 乱数の集合詰め込み (否定の文字も) で、作ったカットがどの 0-1 の実行可能解も切らず、LP 解を切る
+-    #[test]
+-    fn cuts_are_valid() {
+-        let mut r = 0x9e3779b97f4a7c15u64;
+-        let mut rnd = |k: u64| {
+-            r ^= r << 13;
+-            r ^= r >> 7;
+-            r ^= r << 17;
+-            r % k
+-        };
+-        let mut made = 0;
+-        for _ in 0..400 {
+-            let n = 9usize;
+-            let mut rows: Vec<Vec<(usize, f64)>> = Vec::new();
+-            let mut up = Vec::new();
+-            for _ in 0..8 + rnd(8) {
+-                let mut row: Vec<(usize, f64)> = Vec::new();
+-                for j in 0..n {
+-                    if rnd(3) == 0 {
+-                        row.push((j, if rnd(6) == 0 { -1.0 } else { 1.0 }));
+-                    }
+-                }
+-                if row.len() >= 2 {
+-                    up.push(1.0 - row.iter().filter(|t| t.1 < 0.0).count() as f64);
+-                    rows.push(row);
+-                }
+-            }
+-            let m = rows.len();
+-            let g = CliqueGraph::build(n, &rows, &vec![f64::NEG_INFINITY; m], &up, &vec![true; n], &vec![0.0; n], &vec![1.0; n]);
+-            let x: Vec<f64> = (0..n).map(|_| [0.0, 0.25, 0.5, 0.5, 0.75, 1.0][rnd(6) as usize]).collect();
+-            for c in separate_rows(&g, &[], &x, None, f64::INFINITY, false).0 {
+-                made += 1;
+-                assert!(viol(&c, &x) > VIOL);
+-                for b in 0..1u32 << n {
+-                    let y: Vec<f64> = (0..n).map(|j| (b >> j & 1) as f64).collect();
+-                    let ok = rows.iter().zip(&up).all(|(r, u)| r.iter().map(|&(j, a)| a * y[j]).sum::<f64>() <= u + 1e-9);
+-                    assert!(!ok || viol(&c, &y) <= 1e-9, "{rows:?} {:?} {}", c.coefs, c.rhs);
+-                }
+-            }
+-        }
+-        assert!(made > 200, "{made}");
+-    }
+ }
+diff --git a/src/mip/heuristics.rs b/src/mip/heuristics.rs
+index 3fdf3c0ac9..cba157861f 100644
+--- a/src/mip/heuristics.rs
++++ b/src/mip/heuristics.rs
+@@ -2661,10 +2661,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 } else {
+                     tunable!("ENOMOTO_T_MIP_SUBMIP_NODES_MULT_TREE", 1.0, f64)
+                 }) as u64;
+-                // 試作 `ENOMOTO_MIP_SUBSTOP` (v3): 外側の根のサブ MIP はノードの上限を置かず、手間と成果の判定で止める
+-                if super::solver::substop() && !self.params.submip && self.snap.is_none() && self.nodes <= 1 && super::solver::submip_outcome_stop() {
+-                    u64::MAX
+-                } else if super::solver::subcap('n') && !self.params.submip && self.snap.is_none() && self.nodes <= 1 {
++                if super::solver::subcap('n') && !self.params.submip && self.snap.is_none() && self.nodes <= 1 {
+                     nl.min(tunable!("ENOMOTO_T_MIP_SUBCAP_NODES", 200u64, u64) + self.nodes / 20)
+                 } else {
+                     nl
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index e1d3e6ea93..bcfd12eb37 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -1438,7 +1438,8 @@ fn solve_mip_inner(
+     // `ENOMOTO_MIP_FOLD` (2026-11-10 から既定、`0` で止める。analysis/drcr_20261110.md): 色の細分化で畳んで解き、元に戻す ([`fold`])
+     let dispatch_np = |q: &MipProblem, tl: f64| solve_problem(q, MipParams { time_limit: tl, ..params }, false);
+     // 試作 `ENOMOTO_MIP_ORDINV` の `c` ([`canonical_problem`]): 行・列を鍵の順に並べ直して解き、解を元の並びに戻す
+-    let canon = crate::presolve::ordkey::ordinv('c').then(|| canonical_problem(&p));
++    // 試作 `ENOMOTO_MIP_REORDER` ([`reorder_rcm`]、既定オフ): 中身から決めた順 (2 部グラフの逆 Cuthill–McKee) に並べ直して解き、解を元の並びに戻す
++    let canon = if crate::presolve::ordkey::ordinv('c') { Some(canonical_problem(&p)) } else if !params.submip { reorder_rcm(&p, params.verbose) } else { None };
+     let pr = canon.as_ref().map_or(&p, |(q, _)| q);
+     // 診断用の開始解 (`ENOMOTO_MIP_START_FILE`) も並べ直す
+     if let Some((_, cp)) = &canon {
+@@ -3175,6 +3176,153 @@ fn canonical_problem(p: &MipProblem) -> (MipProblem, Vec<usize>) {
+     (reorder_problem(p, &cp, &rp), cp)
+ }
+ 
++/// 試作 `ENOMOTO_MIP_REORDER` の文字 (既定オフ、analysis/reorder_20261227)。名前と入力の順に依らない、中身から決めた順に並べ直す
++/// ([`rcm_orders`])。`a`: いつも並べ直す。`s`: 元の順と並べ直した順の近さ ([`order_spans`] の行の幅 + 列の幅) を比べ、
++/// 元のほうが近い (以下) なら元のまま解く (道筋は既定と同じ)
++fn reorder_mode() -> Option<char> {
++    env_str!("ENOMOTO_MIP_REORDER").and_then(|v| v.chars().next()).filter(|c| matches!(c, 'a' | 's'))
++}
++
++/// 並びの近さ: (行の幅, 列の幅)。行の幅は、非零が 2 つ以上の行ごとの (列の位置の最大 − 最小) / (n − 1) の平均。
++/// 列の幅は同じものを列ごとに行の位置で (/ (m − 1))。`cpos[j]` は列 j の位置、`rpos[i]` は行 i の位置
++fn order_spans(p: &MipProblem, cpos: &[usize], rpos: &[usize]) -> (f64, f64) {
++    let span = |lists: &Vec<Vec<(usize, f64)>>, pos: &[usize], len: usize| {
++        let (mut s, mut k) = (0.0f64, 0usize);
++        for l in lists.iter() {
++            if l.len() < 2 {
++                continue;
++            }
++            let (mut lo, mut hi) = (usize::MAX, 0usize);
++            for &(j, _) in l {
++                lo = lo.min(pos[j]);
++                hi = hi.max(pos[j]);
++            }
++            s += (hi - lo) as f64 / (len.max(2) - 1) as f64;
++            k += 1;
++        }
++        s / k.max(1) as f64
++    };
++    (span(&p.rows, cpos, p.n), span(&p.cols, rpos, p.m))
++}
++
++/// 中身から決めた列の順と行の順 (新しい列 q は元の列 `cp[q]`、新しい行 k は元の行 `rp[k]`)。行と列の 2 部グラフの逆 Cuthill–McKee:
++/// - 頂点の鍵は (次数, 色)。色は [`crate::presolve::ordkey::row_and_column_keys`] (係数・費用・境界・整数性からの色の精密化 8 回)。
++///   鍵が同じ頂点の間だけ入力の番号で崩す
++/// - 成分ごとに、鍵の最小の列から BFS を 2 回して端に近い始点 (最後の段の鍵の最小の列) を選び、そこからの BFS (隣は鍵の順) を逆にする
++/// - 成分どうしは (大きい順, 始点の色)
++fn rcm_orders(p: &MipProblem) -> (Vec<usize>, Vec<usize>) {
++    let (n, m) = (p.n, p.m);
++    let rr: Vec<(Vec<(usize, f64)>, f64, f64)> = (0..m).map(|i| (p.rows[i].clone(), p.row_lo[i], p.row_up[i])).collect();
++    let (rk, ck) = crate::presolve::ordkey::row_and_column_keys(n, &rr, &p.cost, &p.col_lo, &p.col_up, &p.is_int, 0, 8);
++    drop(rr);
++    let tot = n + m;
++    let deg = |u: usize| if u < n { p.cols[u].len() } else { p.rows[u - n].len() };
++    let key = |u: usize| (deg(u), if u < n { ck[u] } else { rk[u - n] }, u);
++    let mut mark = vec![0u32; tot];
++    let mut lvl = vec![0u32; tot];
++    let mut stamp = 0u32;
++    let mut nb: Vec<usize> = Vec::new();
++    let mut bfs = |s: usize, mark: &mut Vec<u32>, lvl: &mut Vec<u32>| -> Vec<usize> {
++        stamp += 1;
++        let mut out = vec![s];
++        mark[s] = stamp;
++        lvl[s] = 0;
++        let mut h = 0;
++        while h < out.len() {
++            let u = out[h];
++            h += 1;
++            nb.clear();
++            if u < n {
++                nb.extend(p.cols[u].iter().map(|&(i, _)| n + i).filter(|&w| mark[w] != stamp));
++            } else {
++                nb.extend(p.rows[u - n].iter().map(|&(j, _)| j).filter(|&w| mark[w] != stamp));
++            }
++            nb.sort_unstable_by_key(|&w| key(w));
++            nb.dedup();
++            for &w in nb.iter() {
++                mark[w] = stamp;
++                lvl[w] = lvl[u] + 1;
++                out.push(w);
++            }
++        }
++        out
++    };
++    let mut start: Vec<usize> = (0..tot).collect();
++    start.sort_unstable_by_key(|&u| key(u));
++    let mut seen = vec![false; tot];
++    let mut comps: Vec<(usize, u64, Vec<usize>)> = Vec::new();
++    for &s in &start {
++        if seen[s] {
++            continue;
++        }
++        let comp = bfs(s, &mut mark, &mut lvl);
++        for &u in &comp {
++            seen[u] = true;
++        }
++        let mut st = comp.iter().copied().filter(|&u| u < n).min_by_key(|&u| key(u)).unwrap_or(s);
++        let mut order = comp;
++        for _ in 0..2 {
++            order = bfs(st, &mut mark, &mut lvl);
++            let top = order.iter().map(|&u| lvl[u]).max().unwrap_or(0);
++            let last = |only_cols: bool| order.iter().copied().filter(|&u| lvl[u] == top && (!only_cols || u < n)).min_by_key(|&u| key(u));
++            let nst = last(true).or_else(|| last(false)).unwrap_or(st);
++            if nst == st {
++                break;
++            }
++            st = nst;
++        }
++        let mut order = bfs(st, &mut mark, &mut lvl);
++        order.reverse();
++        let c = key(st).1;
++        comps.push((usize::MAX - order.len(), c, order));
++    }
++    comps.sort_unstable_by_key(|x| (x.0, x.1));
++    let mut cp = Vec::with_capacity(n);
++    let mut rp = Vec::with_capacity(m);
++    for (_, _, o) in comps {
++        for u in o {
++            if u < n {
++                cp.push(u);
++            } else {
++                rp.push(u - n);
++            }
++        }
++    }
++    (cp, rp)
++}
++
++/// 試作 `ENOMOTO_MIP_REORDER` の入口: 並べ直すなら (並べ直した問題, 列の対応) を返す。`s` で元のほうが近ければ `None` (既定と同じ道筋)
++fn reorder_rcm(p: &MipProblem, verbose: bool) -> Option<(MipProblem, Vec<usize>)> {
++    let mode = reorder_mode()?;
++    let t0 = std::time::Instant::now();
++    let (cp, rp) = rcm_orders(p);
++    let t_order = t0.elapsed().as_secs_f64();
++    let pos = |o: &[usize], len: usize| {
++        let mut v = vec![0usize; len];
++        for (k, &j) in o.iter().enumerate() {
++            v[j] = k;
++        }
++        v
++    };
++    let id_c: Vec<usize> = (0..p.n).collect();
++    let id_r: Vec<usize> = (0..p.m).collect();
++    let (r0, c0) = order_spans(p, &id_c, &id_r);
++    let (r1, c1) = order_spans(p, &pos(&cp, p.n), &pos(&rp, p.m));
++    let keep = mode == 's' && r0 + c0 <= r1 + c1;
++    let out = (!keep).then(|| (reorder_problem(p, &cp, &rp), cp));
++    if verbose {
++        eprintln!(
++            "MIP: REORDER {mode}: rows {} cols {} nnz {}; spans (row, column) original ({r0:.4}, {c0:.4}) reordered ({r1:.4}, {c1:.4}); use {} (order {t_order:.3}s, total {:.3}s)",
++            p.m,
++            p.n,
++            p.nnz,
++            if keep { "original" } else { "reordered" },
++            t0.elapsed().as_secs_f64()
++        );
++    }
++    out
++}
++
+ /// 列を `cp` (新しい列 q は元の列 `cp[q]`)、行を `rp` の順に並べ直した同値な問題
+ fn reorder_problem(p: &MipProblem, cp: &[usize], rp: &[usize]) -> MipProblem {
+     let mut inv = vec![0usize; p.n];
+@@ -4691,14 +4839,12 @@ fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolve
+     }
+     objub::note(u);
+     let mut q = p.clone();
+-    let mut moved = objub::put_kept(&mut q, u);
+-    if !moved && !objub::has('p') {
++    if !objub::has('p') && !objub::put(&mut q, u) {
+         return None;
+     }
+-    // 縮みの見積もり: かけ直すのと同じ、元の問題で測る。waihi では、前処理の後の問題からでは大 M の行をまとめ直せず、縮みが見えない
+-    // (元の問題からなら 84204 行 → 7455 行、前処理の後の問題からでは非零の 2% だけ)
++    // 縮みの見積もりは前処理の後の問題で (なければ元の問題で)。1 列だった目的が別の形になっていたら (`m` でなければ) 測れないので、`k` では採らない
+     let est = match presolved {
+-        Some(Presolved::Reduced { prob, .. }) => Some(objub::estimate(prob, p.clone(), Some(u))),
++        Some(Presolved::Reduced { prob, .. }) => (objub::sole(prob).is_some() || objub::any_objective()).then(|| objub::estimate(prob, prob.clone(), Some(u))),
+         _ => Some(objub::estimate(p, p.clone(), Some(u))),
+     };
+     // `k`: これまでの手間 (前処理) と同じだけは後に続くと見て、減る分 (割合 f) がかけ直しの手間 (残る 1 − f) に見合うときだけ
+@@ -4711,11 +4857,8 @@ fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolve
+         );
+     }
+     // `p`: 見合うときだけ、決まる境界を元の問題で求めて写す (何も締まらなければかけ直さない)
+-    if go && objub::has('p') {
+-        moved |= objub::tighten(&mut q, u, params.verbose);
+-        if !moved {
+-            return None;
+-        }
++    if go && objub::has('p') && !objub::tighten(&mut q, u, params.verbose) {
++        return None;
+     }
+     go.then_some((q, u, x))
+ }
+@@ -10030,20 +10173,6 @@ pub(crate) fn presolve_for_fold(p: &MipProblem, verbose: bool) -> Option<(MipPro
+     }
+ }
+ 
+-/// [`objub::estimate`] 用: 軽い前処理 (プロービング・LP・解探しなし) を 1 回かけた問題 (何も減らなければ `q` のまま)。列の番号は変わらない。
+-/// 実行不能なら `None`。手間は、前処理の巡の上限 × 非零で数える
+-fn light_presolve(q: MipProblem) -> Option<MipProblem> {
+-    crate::ticks::add(crate::ticks::PRE, (crate::params::simplex::PRESOLVE_ROUNDS * q.nnz) as u64);
+-    let size = (q.m, q.n, q.nnz);
+-    let r = presolve_mip(&q, false, false, None);
+-    crate::memguard::set_copy(size.0, size.1, size.2);
+-    match r {
+-        Some(Presolved::Infeasible) => None,
+-        Some(Presolved::Reduced { prob, .. }) => Some(prob),
+-        None => Some(q),
+-    }
+-}
+-
+ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Option<f64>, depth: u32) -> Option<Presolved> {
+     // 診断 `ENOMOTO_MIP_DYNCOUNT` ([`dyncount::PRE_US`]): 入口から要約までの時間
+     let dc_t0 = std::time::Instant::now();
+diff --git a/src/mip/objub.rs b/src/mip/objub.rs
+index 46decdc375..4be2b638b1 100644
+--- a/src/mip/objub.rs
++++ b/src/mip/objub.rs
+@@ -7,8 +7,8 @@
+ //! - `n`: ノードの伝播でも z の境界に打ち切り値を入れる
+ //! - `c`: 解が良くなったら縮みを見積もり直し ([`new_shrink`])、再スタートの損得の式 (`Solver::rr2_value`) で見合えば再スタートする (`a`・`k` と合わせて使う)
+ //! - `m`: 目的がほかの形の問題にも広げる: 行 Σ c x <= U を足して前処理をかけ、前処理の終わりに外す ([`drop_row`]。`l` なら残す)
+-//! - `p`: 目的の形を問わず、一時の写しに行 Σ c x <= U (1 列なら境界) を足して伝播とプロービングをかけ、決まった列の境界
+-//!   だけを問題に写す ([`bounds`])。非零は増えず、外す行もない。目的が連続の列 1 本なら、その境界にも U を入れる ([`put_kept`])
++//! - `p`: 目的の形を問わず、U を問題には入れない。一時の写しに行 Σ c x <= U (1 列なら境界) を足して伝播とプロービングをかけ、決まった列の境界
++//!   だけを問題に写す ([`bounds`])。非零は増えず、外す行もない。見積もりも同じ写しで測る
+ //!
+ //! LP から外してよいのは z 自身の境界だけ (z から締まったほかの列の境界は、それを根拠に消えた行があるので残す)。外した LP の点が
+ //! z > U なら目的の値が打ち切り値を超えるので、刈られる。前処理が目的をほかの列へ移した問題では [`sole`] が `None` になり、外さない。
+@@ -66,8 +66,7 @@ pub(crate) fn any_objective() -> bool {
+ /// 目的の行を足せなければ `None`、`z` 以下の点がないと示せれば `Some(None)`
+ pub(crate) fn bounds(p: &MipProblem, z: f64, verbose: bool) -> Option<Option<(Vec<f64>, Vec<f64>)>> {
+     let mut q = p.clone();
+-    // (1 列の境界は、呼び出し側がもう入れていることがある)
+-    if !put(&mut q, z) && sole(p).is_none() {
++    if !put(&mut q, z) {
+         return None;
+     }
+     if super::quick_probe_fixings(&mut q, false, false).is_none() {
+@@ -207,12 +206,6 @@ pub(crate) fn put(q: &mut MipProblem, z: f64) -> bool {
+     true
+ }
+ 
+-/// 前処理に渡す問題 `q` に、解の値 `z` を入れる: 目的が連続の列 1 本ならいつもその境界 (大 M の係数を締めるのに要る)、そうでなければ
+-/// `m` のときだけ目的の行 (`p` だけなら入れない)。締まれば真
+-pub(crate) fn put_kept(q: &mut MipProblem, z: f64) -> bool {
+-    (sole(q).is_some() || has('m')) && put(q, z)
+-}
+-
+ /// `m`: 目的の行 (係数, 上限)。上限は `z` の丸めの分だけ緩める (`z` を与えた解を外さないため)。自由な費用つきの列がなければ `None`
+ pub(crate) fn row(p: &MipProblem, z: f64) -> Option<(Vec<(usize, f64)>, f64)> {
+     if !any_objective() || !z.is_finite() || !(0..p.n).any(|j| p.cost[j] != 0.0 && p.col_lo[j] < p.col_up[j]) {
+@@ -277,21 +270,19 @@ pub(crate) fn lp_hide(p: &MipProblem, cutoff: f64) -> Option<(usize, bool, f64)>
+     Some((j, upper, if !covered { b } else if upper { f64::INFINITY } else { f64::NEG_INFINITY }))
+ }
+ 
+-/// 縮みの見積もり: `z` があれば解の値として入れて ([`put`]、`p` なら決まった境界も写して)、写しに軽い前処理 (プロービング・LP なし) と早い
+-/// プロービング ([`super::quick_probe_fixings`]) を実際にかけ、減る非零の割合 (決まる列の分と、いつも成り立つようになる行の分) を返す。
+-/// `(割合, 新しく決まる列, 要らなくなる行)`。実行不能なら割合 1。伝播とプロービングだけでは足りない: neos-4532248-waihi では、前処理が
+-/// 大 M の係数を U まで締めて (8.8 万個) 行をまとめた後のプロービングで初めて 76187 列が決まる (締める前は LCG のプロービングでも 1750 列)
+-/// `q` は前処理をかけ直すことになる問題 (再スタートなら `p` の境界を今の大域的なものにした写し、前処理の終わりなら元の問題)。減る割合は
+-/// 今の問題 `p` に対して数える (元の問題のほうが大きければ負にもなる)
++/// 縮みの見積もり: `z` があれば解の値として入れて ([`put`])、行の伝播と前処理の早いプロービング ([`super::quick_probe_fixings`]) だけをし、減る非零の
++/// 割合 (決まる列の分と、いつも成り立つようになる行の分) を返す。`(割合, 新しく決まる列, 要らなくなる行)`。実行不能なら割合 1。
++/// 伝播だけでは足りない: neos-4532248-waihi では伝播が決めるのは 1604 列で、続くプロービング (64 列) が 76187 列を決める
++/// `q` は `p` の境界を今の大域的なものにした写し (なければ `p` の写し)。減る割合は `p` に対して数える
+ pub(crate) fn estimate(p: &MipProblem, mut q: MipProblem, z: Option<f64>) -> (f64, usize, usize) {
+-    // 今の境界で残る非零・行・列の数 (決まった列と、いつも成り立つ行を除く)
+     let live = |q: &MipProblem| {
+         let mut d = super::domain::Domain::new(q);
+         if !d.propagate(q) {
+             return None;
+         }
+         let (mut nnz, mut rows) = (0usize, 0usize);
+-        for i in 0..q.m {
++        // (足した目的の行は数えない)
++        for i in 0..p.m {
+             let (mut lo, mut up, mut k) = (0.0f64, 0.0f64, 0usize);
+             for &(c, a) in &q.rows[i] {
+                 k += (d.lo[c] < d.up[c]) as usize;
+@@ -310,31 +301,24 @@ pub(crate) fn estimate(p: &MipProblem, mut q: MipProblem, z: Option<f64>) -> (f6
+         Some((nnz, rows, (0..q.n).filter(|&c| d.lo[c] < d.up[c]).count()))
+     };
+     let Some(a) = live(p) else { return (1.0, p.n, p.m) };
+-    let share = |b: (usize, usize, usize)| (1.0 - b.0 as f64 / a.0.max(1) as f64, a.2.saturating_sub(b.2), a.1.saturating_sub(b.1));
+-    // `p`: 実際に写す境界を求めて、再スタートのために取っておく
++    // `p`: 実際に写す境界そのもので測り、再スタートのために取っておく
+     if let (true, Some(z)) = (has('p'), z) {
+-        match bounds(&q, z, false) {
++        let b = match bounds(&q, z, false) {
+             Some(Some((lo, up))) => {
+-                FOUND.with(|c| *c.borrow_mut() = Some(([q.n, q.m, q.nnz], lo.clone(), up.clone())));
++                FOUND.with(|c| *c.borrow_mut() = Some(([p.n, p.m, p.nnz], lo.clone(), up.clone())));
+                 (q.col_lo, q.col_up) = (lo, up);
++                live(&q).unwrap_or((0, 0, 0))
+             }
+-            Some(None) => return share((0, 0, 0)),
+-            None => {}
+-        }
++            Some(None) => (0, 0, 0),
++            None => a,
++        };
++        return (1.0 - b.0 as f64 / a.0.max(1) as f64, a.2.saturating_sub(b.2), a.1.saturating_sub(b.1));
+     }
+     if let Some(z) = z {
+-        put_kept(&mut q, z);
++        put(&mut q, z);
+     }
+-    let Some(mut q) = super::light_presolve(q) else { return share((0, 0, 0)) };
+-    if super::quick_probe_fixings(&mut q, false, false).is_none() {
+-        return share((0, 0, 0));
+-    }
+-    // (足した目的の行は数えない)
+-    let q = match z {
+-        Some(z) => drop_row(q, z, false),
+-        None => q,
+-    };
+-    share(live(&q).unwrap_or((0, 0, 0)))
++    let b = super::quick_probe_fixings(&mut q, false, false).and_then(|_| live(&q)).unwrap_or((0, 0, 0));
++    (1.0 - b.0 as f64 / a.0.max(1) as f64, a.2.saturating_sub(b.2), a.1.saturating_sub(b.1))
+ }
+ 
+ #[cfg(test)]
+@@ -351,7 +335,6 @@ mod tests {
+         let (f, c, r) = estimate(&p, p.clone(), Some(5.0));
+         assert_eq!((f, r), (1.0, 4));
+         assert!(c >= 4);
+-        // 緩い上限は、上限なしと同じ縮み (この問題は軽い前処理の双対の固定だけでも縮むので、0 にはならない)
+-        assert_eq!(estimate(&p, p.clone(), Some(20.0)), estimate(&p, p.clone(), None));
++        assert_eq!(estimate(&p, p.clone(), Some(20.0)).0, 0.0);
+     }
+ }
+diff --git a/src/mip/separation.rs b/src/mip/separation.rs
+index dc99170f3f..ef29f745d5 100644
+--- a/src/mip/separation.rs
++++ b/src/mip/separation.rs
+@@ -137,12 +137,6 @@ fn sigmoid(z: f64) -> f64 {
+     1.0 / (1.0 + (-z.clamp(-50.0, 50.0)).exp())
+ }
+ 
+-/// 試作 `ENOMOTO_MIP_CLQSTART` (既定は切。analysis/clqrowsep_20261226): クリークのカットの分離の始点の文字の数の上限 500 をなくし、
+-/// LP の手間との比べで止める ([`Solver::clqstart_separate`])。`ENOMOTO_MIP_SEP_PARALLEL` の分離では働かない
+-fn clqstart_on() -> bool {
+-    env_str!("ENOMOTO_MIP_CLQSTART").is_some_and(|v| v != "0")
+-}
+-
+ /// 試作 `ENOMOTO_MIP_CLQFB_CAP=文字` (SMALLFIX の C3、既定では使わない。analysis/smallfix_20261113.md): 根のカットのループの後の
+ /// clique fallback の試し ([`Solver::clique_fallback_trial`]) の LP に上限を置く。上限で止まったら使わない。
+ /// - `i`: 反復の上限を max(`ENOMOTO_T_MIP_CLQFB_CAP_MINIT` (2000), `ENOMOTO_T_MIP_CLQFB_CAP_MULT` (3) x max(ループの 1 ラウンドの平均の LP の反復, 根の LP の反復)) にする
+@@ -1213,8 +1207,6 @@ struct DccRes {
+ pub(super) struct SepMats {
+     /// clique カット用の 2 値列の衝突グラフ (根で作る)。
+     pub(super) clique_graph: Option<std::sync::Arc<super::clique::CliqueGraph>>,
+-    /// 試作 `ENOMOTO_MIP_CLQSTART`: (根のカットのループの始めの LP の手間 [`crate::ticks::lp_work`], それからのクリークの分離の手間)
+-    pub(super) clqstart: Option<(f64, f64)>,
+     /// 診断 `ENOMOTO_MIP_DIAG_CLQTAB_USE` ([`super::clique::clqtab_use`]、[`Separator::clique_graph_use`]): `clique_graph` と表の入り切りが違う
+     /// 使い道のためのグラフ (元にした `clique_graph` の Arc のアドレス, 表で持つか, グラフ)。元が作り直されたら作り直す
+     pub(super) clique_graph_alt: Option<(usize, bool, std::sync::Arc<super::clique::CliqueGraph>)>,
+@@ -2192,57 +2184,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         out
+     }
+ 
+-    /// 試作 `ENOMOTO_MIP_CLQSTART`・`ENOMOTO_MIP_CLQROWSEP` の手間の上限の残り: 根の LP とその後の LP の解き直しの手間の合計から、
+-    /// これまでにこの 2 つが使った分離の手間を引いたもの ([`crate::ticks::diag_add`] の単位)
+-    fn clqstart_budget(&mut self) -> f64 {
+-        let lp = crate::ticks::lp_work();
+-        let (lp0, spent) = *self.smat.clqstart.get_or_insert((lp, 0.0));
+-        ((self.root_lp_ticks + (lp - lp0)) / tunable!("ENOMOTO_T_TICKS_W_DIAG", 2.0, f64) - spent).max(0.0)
+-    }
+-
+-    fn clqstart_spend(&mut self, used: f64) {
+-        if let Some(t) = self.smat.clqstart.as_mut() {
+-            t.1 += used;
+-        }
+-    }
+-
+-    /// 試作 `ENOMOTO_MIP_CLQSTART` ([`clqstart_on`]): クリークのカットの分離の始点の数の上限 (500) をなくし、分離の手間の合計が
+-    /// 根の LP とその後の LP の解き直しの手間の合計に達したら止める
+-    fn clqstart_separate(&mut self, g: &super::clique::CliqueGraph, x: &[f64], max_cuts: usize) -> Vec<RawCut> {
+-        let budget = self.clqstart_budget();
+-        let (cuts, used, nstart) = g.separate_work(x, max_cuts, usize::MAX, budget);
+-        self.clqstart_spend(used);
+-        if self.params.verbose && !self.params.submip {
+-            eprintln!("MIP: CLQSTART: {} cuts (limit {max_cuts}) from {nstart} starts, work {used:.3e} of budget {budget:.3e}{}", cuts.len(), if used >= budget { " (stopped by work)" } else { "" });
+-        }
+-        cuts
+-    }
+-
+-    /// 試作 `ENOMOTO_MIP_CLQROWSEP` ([`super::clqstr`]): 張り付いたクリークの行を弱めてから強めたカットのうち、いまの分離のクリーク `cur` に
+-    /// 含まれないもの。本数の上限は置かず (選ぶのはほかのカットと同じ選抜)、手間だけで止める
+-    fn clqrow_separate(&mut self, g: &super::clique::CliqueGraph, x: &[f64], cur: &[RawCut]) -> Vec<RawCut> {
+-        use super::clqstr as cs;
+-        let p = self.p;
+-        let t0 = std::time::Instant::now();
+-        let budget = self.clqstart_budget();
+-        let bin: Vec<bool> = (0..p.n).map(|j| p.is_int[j] && self.dom.global_lo[j] >= 0.0 && self.dom.global_up[j] <= 1.0).collect();
+-        let extra: Vec<Vec<u32>> = (p.m..self.lp.num_rows()).filter_map(|i| cs::as_clique(&self.lp.row(i), self.lp.row_bounds(i).1, &bin)).collect();
+-        let (cuts, st) = cs::separate_rows(g, &extra, x, self.deadline, budget, false);
+-        crate::ticks::diag_add(st.work as u64);
+-        self.clqstart_spend(st.work);
+-        let sup = |c: &[RawCut]| -> Vec<Vec<u32>> { c.iter().map(|c| cs::support(c, x)).collect() };
+-        let cov = cs::covered(&sup(&cuts), &sup(cur), 2 * p.n);
+-        let found = cuts.len();
+-        let out: Vec<RawCut> = cuts.into_iter().zip(cov).filter(|t| !t.1).map(|t| t.0).collect();
+-        if self.params.verbose && !self.params.submip {
+-            eprintln!(
+-                "MIP: CLQROWSEP: {} new cuts of {found} (greedy {}), tight {} pairs {}, work {:.3e} of budget {budget:.3e}{} ({:.3}s)",
+-                out.len(), cur.len(), st.tight, st.pairs, st.work, if st.capped { " (stopped by work)" } else { "" }, t0.elapsed().as_secs_f64()
+-            );
+-        }
+-        out
+-    }
+-
+     /// 診断 `ENOMOTO_MIP_DIAG_CLQSTR` ([`super::clqstr`]): 今の根の LP 解で、いまの分離と行から始める形が見つける破れたクリークを数え、
+     /// それぞれを足して解き直した下界を 1 行の JSON で出す。LP は写し、別のスレッドで動かす (手間の時計・道筋に触れない)
+     fn clqstr_diag(&mut self, at: &str) {
+@@ -2278,7 +2219,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                     let all = g.separate_from(&x, usize::MAX, usize::MAX);
+                     let t_all = secs(t);
+                     let t = std::time::Instant::now();
+-                    let (row, st) = cs::separate_rows(&g, &cut_rows(&lp0), &x, Some(dl(120)), f64::INFINITY, true);
++                    let (row, st) = cs::separate_rows(&g, &cut_rows(&lp0), &x, dl(120));
+                     let t_row = secs(t);
+                     let sup = |c: &[RawCut]| -> Vec<Vec<u32>> { c.iter().map(|c| cs::support(c, &x)).collect() };
+                     let (s_cur, s_all, s_row) = (sup(&cur), sup(&all), sup(&row));
+@@ -2305,7 +2246,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                                 _ => g.separate_from(&x, usize::MAX, usize::MAX),
+                             };
+                             if k >= 2 {
+-                                let r = cs::separate_rows(&g, &cut_rows(&lp), &x, Some(dl(60)), f64::INFINITY, true).0;
++                                let r = cs::separate_rows(&g, &cut_rows(&lp), &x, dl(60)).0;
+                                 let (sr, sc) = (r.iter().map(|c| cs::support(c, &x)).collect::<Vec<_>>(), c.iter().map(|c| cs::support(c, &x)).collect::<Vec<_>>());
+                                 let cov = cs::covered(&sr, &sc, 2 * p.n);
+                                 c.extend(r.into_iter().zip(cov).filter(|t| !t.1).map(|t| t.0));
+@@ -11346,10 +11287,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         } else if clique_on {
+             let g = self.clique_graph_use('d');
+             let clq_lim = super::dyncount_cuts::val(super::dyncount_cuts::CLIQUE_MAX, self.clique_sig_max().unwrap_or_else(|| tunable!("ENOMOTO_T_MIP_CLIQUE_MAX", 100usize, usize)));
+-            let clq_raws = if clqstart_on() { self.clqstart_separate(&g, x, clq_lim) } else { g.separate(x, clq_lim) };
++            let clq_raws = g.separate(x, clq_lim);
+             super::dyncount_cuts::mark(super::dyncount_cuts::CLIQUE_MAX, clq_raws.len() > clq_lim / 2, clq_raws.len() >= clq_lim);
+-            let rowsep = if super::clqstr::rowsep_on() { self.clqrow_separate(&g, x, &clq_raws) } else { Vec::new() };
+-            for raw in clq_raws.into_iter().chain(rowsep) {
++            for raw in clq_raws {
+                 push(Some(raw), &mut cands, self);
+             }
+         }
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index b3e44e30d1..b20f80032e 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -10090,7 +10090,6 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
+     // (`p`・`params`・`snap` だけを読むので、構造体の前で作っても値は変わらない)
+     let smat = super::separation::SepMats {
+         clique_graph: None,
+-        clqstart: None,
+         clique_graph_alt: None,
+         cut_clique_adj: crate::fixhash::HashMap::default(),
+         lcgclq_graph: None,
+@@ -23673,8 +23672,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                     && (self.root_submip.is_some() || env_str!("ENOMOTO_MIP_SUBMIP_NOSOL_CAP_ROOT").is_none())
+                     && !(SUBMIP_IN_THREAD.with(|f| f.get()) && env_def!("ENOMOTO_MIP_SUBMIP_NOSOL_CAP_SERIAL", "1").is_some())
+                     && !self.root_submip.as_ref().is_some_and(|c| c.outer_t1)
+-                    // 試作 `ENOMOTO_MIP_SUBSTOP` (v3): 外側の根のサブ MIP は、解のないうちも手間で止める ([`Self::substop_up`])
+-                    && !self.root_submip.as_ref().is_some_and(|c| c.substop_nosol > 0.0)
+                 {
+                     self.dbg_submip_stop("no solution");
+                     return self.finish_limit(MipStatus::NodeLimit, plunge.as_ref());
+@@ -23940,10 +23937,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                             // 改善の見込みのないサブ MIP を早く切り、1 回の時間の上限を短くしなくて済むようにする)
+                             // 成果連動の打ち切り ([`submip_outcome_stop`]): 根のサブ MIP は、解を見つけてから見つけるまでと同じだけ進めて良くならなければ止める
+                             // `ENOMOTO_MIP_SUBA_STOP` の `o` ([`suba_stop`]): 成果連動の打ち切りを使わない
+-                            // 試作 `ENOMOTO_MIP_SUBSTOP` (v3): 外側の根のサブ MIP はノードの数で止めず、手間と成果の判定 ([`Self::substop_up`]、外側の上限より
+-                            // 良い解だけを成果に数える) に任せる。ここの数えは外側の上限より悪い解 (neos-933966 の 327102、外側 319) でも始まり、早く止めていた
+-                            let substop_sub = self.root_submip.as_ref().is_some_and(|c| c.substop_nosol > 0.0);
+-                            if let (true, Some(k), false, false) = (self.root_submip.is_some() || self.outcome_sub(), self.last_improve_node, suba_stop('o'), substop_sub) {
++                            if let (true, Some(k), false) = (self.root_submip.is_some() || self.outcome_sub(), self.last_improve_node, suba_stop('o')) {
+                                 if crate::mip::dyncount_pre::on() {
+                                     let (d, t) = (self.nodes.saturating_sub(k), tunable!("ENOMOTO_T_MIP_SUBMIP_OUTCOME_MIN_NODES", 50u64, u64));
+                                     let hit = d >= k.max(t);
+@@ -23962,7 +23956,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                                     return self.finish_limit(MipStatus::NodeLimit, Some(&n));
+                                 }
+                             }
+-                            let stall_lim = if self.params.submip && !self.exact_submip && !substop_sub { tunable!("ENOMOTO_T_MIP_SUBMIP_STALL", 12u64, u64) } else { 0 };
++                            let stall_lim = if self.params.submip && !self.exact_submip { tunable!("ENOMOTO_T_MIP_SUBMIP_STALL", 12u64, u64) } else { 0 };
+                             // `ENOMOTO_MIP_SUBA_STOP` の `s` ([`suba_stop`]): 暫定解がなくても打ち切り値が有限なら数える (HiGHS)
+                             if stall_lim > 0 && (self.incumbent.is_some() || (suba_stop('s') && self.params.cutoff.is_finite())) {
+                                 if n.estimate >= self.prune_limit() {
+@@ -43604,15 +43598,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         // 試作 `ENOMOTO_MIP_OBJUB` の `a`・`k`: 解の値を目的の列の境界にして渡す (刈りの上限でなく解の値そのもの。暫定解を外さないため)
+         if super::objub::pre_on() && !self.params.submip {
+             let z = self.objub_z();
+-            if super::objub::has('p') {
++            let put = if super::objub::has('p') {
+                 let k = super::objub::apply_to_restart(p, &mut glo, &mut gup, z, self.params.verbose);
+                 if self.params.verbose {
+                     eprintln!("MIP: OBJUB p: restart {}: {k} columns tightened by the solution value {z:.10e}", self.params.restarts + 1);
+                 }
+-            }
+-            let put = if let Some(j) = super::objub::sole(p) {
++                false
++            } else if let Some(j) = super::objub::sole(p) {
+                 super::objub::clamp(p.cost[j], &mut glo[j], &mut gup[j], super::objub::col_value(p, j, z))
+-            } else if let Some((r, b)) = super::objub::row(p, z).filter(|_| super::objub::has('m')) {
++            } else if let Some((r, b)) = super::objub::row(p, z) {
+                 rows.push(r);
+                 row_lo.push(f64::NEG_INFINITY);
+                 row_up.push(b);

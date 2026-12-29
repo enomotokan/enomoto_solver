@@ -887,6 +887,8 @@ pub struct Engine {
     dup: Option<Box<DupDiag>>,
     /// 診断 `ENOMOTO_MIP_DEBUG_LEAFROW` ([`super::leafrow`])
     leafrow: Option<Box<super::leafrow::LeafRow>>,
+    /// 診断 `ENOMOTO_MIP_DEBUG_PACKLCG` ([`super::packlcg`])
+    packlcg: Option<Box<super::packlcg::PackLcg>>,
     /// 試作 `ENOMOTO_MIP_LEAFROW` ([`RawRows`])
     raw: Option<Box<RawRows>>,
     /// 試作 `ENOMOTO_MIP_EQLIT` ([`super::eqlit`]): 同値の文字のまとめの状態 (置いている同値・固定・書き直した行)。行は `rows` の後ろに並べる
@@ -980,6 +982,9 @@ impl Drop for Engine {
     fn drop(&mut self) {
         if let Some(l) = self.leafrow.as_ref() {
             l.report(self.lin.leaf_st);
+        }
+        if let Some(l) = self.packlcg.as_mut() {
+            l.report();
         }
         if let Some(w) = self.raw.as_ref() {
             w.report();
@@ -1494,6 +1499,7 @@ impl Engine {
             lin: super::linlearn::LinPool::new(n, pool_cap()),
             dup: lcgdup().then(|| Box::new(DupDiag::default())),
             leafrow: super::leafrow::LeafRow::make(),
+            packlcg: super::packlcg::PackLcg::make(),
             raw: RawRows::make(n),
         };
         if e.dup.is_some() {
@@ -3239,6 +3245,11 @@ impl Engine {
         if let Some(l) = leafrow.as_mut() {
             l.begin_run(p);
         }
+        // 診断 `ENOMOTO_MIP_DEBUG_PACKLCG`: 箱詰めの判定の影の数え (定義域も溜めも変えない)
+        let mut packlcg = self.packlcg.take();
+        if let Some(l) = packlcg.as_mut() {
+            l.begin_run(p);
+        }
         // 試作 `ENOMOTO_MIP_LEAFROW`: 葉の LP の証明の行の溜め
         let mut raw = self.raw.take();
         if let Some(w) = raw.as_mut() {
@@ -3692,6 +3703,36 @@ impl Engine {
                     }
                 }
             }
+            if let Some(l) = packlcg.as_mut() {
+                if conflict.is_some() {
+                    l.on_conflict(&mut d);
+                } else {
+                    let pre = decs.len() <= assum.len() && decs.iter().all(|&(k, _)| k < d.stack_len() && { let e = d.trail_entry(k); aset.contains(&(e.0, e.1, e.2.to_bits())) });
+                    if let Some(sh) = l.check(&mut d, p, prm.obj, u, decs.len(), pre) {
+                        // 影の矛盾を今の道と同じ解析と、決定だけの切り口にかける (別のスレッドで回し、手間の時計に入れない)
+                        let ta = std::time::Instant::now();
+                        let (dd, tb, obj, ml) = (&mut d, &table, prm.obj, prm.max_len);
+                        let f = super::domain::own(move || {
+                            let look = |r: i32| -> Option<(Vec<(usize, f64)>, f64)> {
+                                if r == OBJ_REASON {
+                                    return u.is_finite().then(|| (obj.to_vec(), u));
+                                }
+                                super::domain::cut_reason_id(r).and_then(|i| i.checked_sub(TAG_OFF)).and_then(|i| tb.get(i)).filter(|w| !is_sym_row(w.1)).map(trow_vec)
+                            };
+                            let v = dd.analyze_multi_bumps(p, ConflictStart::Lits(&sh.why), ml, false, None, Some(&look)).into_iter().next().filter(|c| !c.is_empty())?;
+                            let mut lv: Vec<u32> = dd.lit_pos_levels(&v).iter().map(|&(_, l)| l).filter(|&l| l > 0).collect();
+                            lv.sort_unstable();
+                            lv.dedup();
+                            let fm = std::mem::replace(&mut dd.final_mode, true);
+                            let c = dd.analyze_multi_bumps(p, ConflictStart::Lits(&sh.why), usize::MAX / 8, false, None, Some(&look)).into_iter().next().map_or(0, |c| c.len());
+                            dd.final_mode = fm;
+                            Some((v.len() as u64, lv.len() as u64, c as u64))
+                        });
+                        let r = std::thread::scope(|s| s.spawn(f).join().ok().flatten());
+                        l.note_shadow(r, ta.elapsed().as_nanos() as u64);
+                    }
+                }
+            }
             if let Some(st) = conflict {
                 out.conflicts += 1;
                 // 診断 `ENOMOTO_MIP_DETTRACE` (既定では使わない、analysis/parlcg_20261213 の 9 節): 衝突ごとに、スレッド・衝突の数・手間の部分ごとの生の数・
@@ -3938,6 +3979,12 @@ impl Engine {
                 let marked = sym_used.get();
                 out.sym[2] += marked as u64;
                 if let Some(l) = leafrow.as_mut() {
+                    let mut lv: Vec<u32> = pl.iter().map(|&(_, l)| l).filter(|&l| l > 0).collect();
+                    lv.sort_unstable();
+                    lv.dedup();
+                    l.note_learned(learned.len() as u64, lv.len() as u64);
+                }
+                if let Some(l) = packlcg.as_mut() {
                     let mut lv: Vec<u32> = pl.iter().map(|&(_, l)| l).filter(|&l| l > 0).collect();
                     lv.sort_unstable();
                     lv.dedup();
@@ -4523,6 +4570,11 @@ impl Engine {
                         l.on_sol(&mut d);
                     }
                 }
+                if let (Some(l), Some(x)) = (packlcg.as_mut(), x.as_ref()) {
+                    if p.objective(x) - p.offset < u {
+                        l.on_sol(&mut d, x);
+                    }
+                }
                 if let Some(x) = x {
                     out.solutions += 1;
                     self.primal_frac = 1.0;
@@ -4711,6 +4763,10 @@ impl Engine {
             l.end_run();
         }
         self.leafrow = leafrow;
+        if let Some(l) = packlcg.as_mut() {
+            l.end_run(crate::ticks::lcg_raw_always(&RAW_KINDS).wrapping_sub(lr_w0), self.pool.stats[0][1] + self.pool.stats[0][2] + self.lin.st[4] + self.lin.st[5]);
+        }
+        self.packlcg = packlcg;
         if let Some(w) = raw.as_mut() {
             w.end_run();
         }
