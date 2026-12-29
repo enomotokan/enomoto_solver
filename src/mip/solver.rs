@@ -21813,6 +21813,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                     }
                 }
+                // 診断 `ENOMOTO_MIP_DIAG_MIR2=b` (separation.rs の `mir2sep`): 根のカットのループが終わった所で測って終える
+                if cut_ok && !self.early_restart && !self.params.submip && self.snap.is_none() && env_str!("ENOMOTO_MIP_DIAG_MIR2") == Some("b") {
+                    self.mir2_run("b");
+                }
                 // 試作 `ENOMOTO_MIP_SUMCUT` ([`super::sumcut`]): 子は根のカットのループまでで終える。本体は子の行を足して、もう一度カットのループを回す
                 if super::sumcut::lossless() && !self.params.submip && self.snap.is_none() {
                     self.join_fj_thread();
