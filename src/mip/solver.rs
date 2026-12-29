@@ -19827,6 +19827,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.params.restarts
             );
         }
+        // 診断 `ENOMOTO_MIP_RLT_LOG` の `D` ([`super::rlt`]): 隠れた積の検出だけ数えて、プロセスを終える
+        if super::rlt::has('D') && !self.params.submip && self.snap.is_none() && self.params.restarts == 0 {
+            self.rlt_detect_only();
+            std::process::exit(0);
+        }
         // 試作 `ENOMOTO_MIP_TUBR`: I' を先に求める (カットの `c`・`g`、ヒューリスティクスの `l`・`s` が根から使う)
         if tubr_on() {
             self.tubr_get();
@@ -21371,6 +21376,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let (tk_cut, o_cut) = (crate::ticks::total(), self.lp.objective());
                 let it_cut = self.lp.total_iterations();
                 super::wc_mark("root LP and setup", self.params.submip);
+                // 診断 `ENOMOTO_MIP_RLT_LOG` の `b` ([`super::rlt`]): ループの前に RLT カットを足して残す
+                if super::rlt::has('b') && !self.params.submip && self.snap.is_none() && self.params.restarts == 0 {
+                    self.rlt_run(true);
+                }
                 let sc_first = self.sumcut_first();
                 // 試作 `ENOMOTO_MIP_ROOT_OBJCOL=2` ([`Self::root_objcol_start`])
                 if root_objcol_early() {
@@ -21415,6 +21424,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if self.params.verbose {
                         eprintln!("MIP: SUMCUT: the cut loop after the rows: obj {:.10e} ({:.2}s)", self.lp.objective() + self.p.offset, self.start.elapsed().as_secs_f64());
                     }
+                }
+                // 診断 `ENOMOTO_MIP_RLT_LOG` ([`super::rlt`]): RLT カットの数と下界の伸びを測って終える (`b` はループの後の値だけ)
+                if super::rlt::log().is_some() && !self.params.submip && self.snap.is_none() {
+                    self.join_fj_thread();
+                    eprintln!("RLT: root loop end obj {:.10e} ok {cut_ok} restarts {} at {:.2}", self.lp.objective() + self.p.offset, self.params.restarts, self.start.elapsed().as_secs_f64());
+                    if cut_ok && !super::rlt::has('b') {
+                        self.rlt_run(false);
+                    }
+                    let lb = self.root_bound_now(root_obj);
+                    return self.finish(MipStatus::NodeLimit, lb);
                 }
                 // 診断 `ENOMOTO_MIP_IMPCUT_DIAG` ([`super::impcut`]): 含意をまとめたカットの下界の伸びを測って終える
                 if cut_ok && super::impcut::diag().is_some() && !self.params.submip && self.snap.is_none() {
