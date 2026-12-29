@@ -36,6 +36,7 @@ pub(crate) mod liftspp;
 pub(crate) mod scceq;
 // `ENOMOTO_MIP_PAIRROW` (連続列の部分が同じ行の引き算、analysis/pairrow_20261225)
 pub(crate) mod pairrow;
+pub(crate) mod vallink;
 pub(crate) mod eqlit;
 pub(crate) mod symbrk;
 pub(crate) mod symkeep;
@@ -10886,7 +10887,22 @@ impl Drop for EnumClockGuard {
     }
 }
 
+/// 前処理の入口。試作 `ENOMOTO_MIP_VALLINK` の `s` ([`vallink`]) は、最初の呼び出しで行を値ごとの行に書き換えてから本体に渡す
 fn presolve_mip(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Option<f64>) -> Option<Presolved> {
+    let at = vallink::Enter::new();
+    if at.0 && !submip && vallink::has('s') && !presolve_stop() {
+        if let Some(q) = vallink::run(p, verbose, "s") {
+            // 書き換えた行は元の行より強いので、残りの前処理が何も変えなくても書き換えた問題を返す
+            return presolve_mip_body(&q, verbose, submip, lp_probe_secs).or_else(|| {
+                let scaling = crate::presolve::scaling::Scaling { d: vec![1.0; q.n], e_a: Vec::new(), e_g: Vec::new() };
+                Some(Presolved::Reduced { prob: q, postsolve: Vec::new(), scaling })
+            });
+        }
+    }
+    presolve_mip_body(p, verbose, submip, lp_probe_secs)
+}
+
+fn presolve_mip_body(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Option<f64>) -> Option<Presolved> {
     let _enum_clock = EnumClockGuard::new();
     // 試作 `ENOMOTO_MIP_INTSING` の `h` (既定はオフ、[`crate::presolve::colsingleton::INTSING_HOLD`]): 最上段の呼び出しの間は INTSING を保留し、
     // 支配される 0-1 列の固定の後のかけ直しで消す。入れ子の呼び出し (かけ直し) は状態をそのまま受け継ぐ
@@ -11539,6 +11555,22 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
                     return Some(Presolved::Reduced { prob: prob2, postsolve, scaling: pre.scaling });
                 }
                 None => return Some(Presolved::Reduced { prob, postsolve: pre.postsolve_log, scaling: pre.scaling }),
+            }
+        }
+    }
+    // 試作 `ENOMOTO_MIP_VALLINK` の `e` ([`vallink`]): 縮約の後の行を値ごとの行に書き換え、前処理をかけ直す (書き換えた行はもう当てはまらない)
+    if !submip && !PRESOLVE_IN_SUBMIP.with(|f| f.get()) && vallink::has('e') && !vallink::in_nested() {
+        if let Some(q) = vallink::run(&prob, verbose, "e") {
+            prob = q;
+            match vallink::nested(|| presolve_mip_depth(&prob, verbose, submip, lp_probe_secs, depth)) {
+                Some(Presolved::Infeasible) => return Some(Presolved::Infeasible),
+                Some(Presolved::Reduced { prob: prob2, postsolve: post2, scaling: sc2 }) => {
+                    debug_assert!(sc2.d.iter().chain(&pre.scaling.d).all(|&d| d == 1.0));
+                    let mut postsolve = pre.postsolve_log;
+                    postsolve.extend(post2);
+                    return Some(Presolved::Reduced { prob: prob2, postsolve, scaling: pre.scaling });
+                }
+                None => {}
             }
         }
     }
@@ -16550,6 +16582,10 @@ fn domcol_worst_tol(rhs: f64, act: f64) -> f64 {
     if tunable!("ENOMOTO_T_DOMCOL_WORST_ABS", 1usize, usize) == 0 {
         return 1e-9 * (1.0 + rhs.abs());
     }
+    if tunable!("ENOMOTO_T_DOMCOL_COEF_ABS", 1usize, usize) != 0 {
+        // 行を 1e9 で割った後は絶対の 1e-9 が 1 単位に当たるので、丸めの分だけにする
+        return 16.0 * f64::EPSILON * (rhs.abs() + act);
+    }
     1e-9 + 4.0 * f64::EPSILON * (rhs.abs() + act)
 }
 
@@ -16563,6 +16599,10 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
     // 最適解がある: y_k を下げた分を y_j に移す) は、移す量が y_j の型に合う限り型によらない。整数の y_j が連続の y_k を支配することは
     // 使わない (HiGHS の dominatedColumns と同じ)。衝突グラフ (候補 (a)) は 0-1 列だけ。
     let gen = pregd('g');
+    // 係数の比べの許容は丸めの分 (16 ε × 係数) だけにする (`ENOMOTO_T_DOMCOL_COEF_ABS`、0 で従来の 1e-9 (1 + 係数))。1e-9 だと係数 1e9 と 1e9 + 1 を
+    // (行を 1e9 で割った後なら 1 と 1 + 1e-9 を) 同じとみなし、支配されない列を固定して最適解を切る (scripts/mip_fuzz_wideint.py、
+    // analysis/kumeu_cut_20261228)
+    let coefabs = tunable!("ENOMOTO_T_DOMCOL_COEF_ABS", 1usize, usize) != 0;
     // `ENOMOTO_MIP_HUGEACT` ([`domain::act_fin`]): 絶対値が 1e15 を越える境界は無限と同じに見る (9.2e17 のような巨大な有限の境界の列は調べない)
     let elig: Vec<bool> = (0..n).map(|j| binary[j] || (gen && clo[j] < cup[j] && domain::act_fin(clo[j]) && domain::act_fin(cup[j]))).collect();
     // 文字 (j, s) が 0 (top = false) か w (top = true) のときの x の値
@@ -16664,7 +16704,9 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
         if prob.is_int[j] && !prob.is_int[k] {
             return false;
         }
-        if sj * prob.cost[j] > sk * prob.cost[k] + 1e-9 * (1.0 + prob.cost[k].abs()) {
+        // 費用も同じ (代入の後の費用 3e9 と 3e9 + 1 を同じとみなして、目的の 2 悪い点に固定していた。wideint の種 2000016)
+        let ctol = if coefabs { 16.0 * f64::EPSILON * (prob.cost[j].abs().max(prob.cost[k].abs())) } else { 1e-9 * (1.0 + prob.cost[k].abs()) };
+        if sj * prob.cost[j] > sk * prob.cost[k] + ctol {
             return false;
         }
         let (cj, ck) = (&cols[j], &cols[k]);
@@ -16681,7 +16723,8 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
                 b += 1;
                 (cj[a - 1].0, sj * cj[a - 1].1, sk * ck[b - 1].1)
             };
-            let tol = 1e-9 * (1.0 + aj.abs().max(ak.abs()));
+            let big = aj.abs().max(ak.abs());
+            let tol = if coefabs { 16.0 * f64::EPSILON * big } else { 1e-9 * (1.0 + big) };
             if prob.row_up[i].is_finite() && aj > ak + tol {
                 return false;
             }
@@ -17316,8 +17359,16 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
                 row_up[row] += scale * rhs;
             }
             for &(j, a) in &re {
-                let v = r[row].get(&j).copied().unwrap_or(0.0) + scale * a;
-                if v.abs() <= small {
+                let old = r[row].get(&j).copied().unwrap_or(0.0);
+                let v = old + scale * a;
+                // `small` を越える打ち消しの残り ([`crate::sparse::residue_top`]) も落とし、列の範囲での寄与の分だけ両側を緩める
+                let residue = v.abs() > small && v.abs() <= crate::sparse::residue_top(old.abs() + (scale * a).abs());
+                if residue && row_lo[row] < row_up[row] {
+                    let t = fin(v.abs() * maxb(j));
+                    row_lo[row] -= t;
+                    row_up[row] += t;
+                }
+                if v.abs() <= small || residue {
                     if r[row].remove(&j).is_some() {
                         col_rows[j].remove(&row);
                     }
