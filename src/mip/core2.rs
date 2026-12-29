@@ -38,6 +38,7 @@ fn mag_of(v: &[f64]) -> f64 {
 /// `r` = 目的の列だけの一般の行の倍数で出発の下界を上げる、`R` = どの行でも ([`row_shift`])、
 /// `4` = 複数スレッドのときだけ使う (1 スレッドの道筋は既定と同じ)、
 /// `b` = 複数スレッドで、木が根と同じ時間だけ進んでから始める、`f` = 複数スレッドで、番の重みを「使った時間 ÷ 根の時間」までに抑える ([`Turn::ramp`])、
+/// `g` = 木の下界が出た後は、下界が伸びている間だけ番の外で続けて回す ([`Alloc::lead`])、
 /// `l` = 核を LP のカットにする見込みの診断 (1 スレッドの木の始めで数えて求解を終える、[`super::solver::corecut`])
 fn val() -> &'static str {
     env_str!("ENOMOTO_MIP_CORE2").filter(|v| !matches!(*v, "" | "0" | "off")).unwrap_or("")
@@ -1412,6 +1413,9 @@ pub(crate) struct Alloc {
     /// 休んでいるなら、試し直す経過
     rest: Option<f64>,
     pub rests: u64,
+    /// 文字 `g`: 最後に下界が上がった時までの手間 ([`crate::ticks`]) と、その後の空振りの手間がそれに達したか
+    hit: f64,
+    stall: bool,
     /// 文字 `n`: 最後に回した時点で、残りの時間では木の今の下界に届かない見込みだった ([`Alloc::reach`])
     pub late: bool,
 }
@@ -1424,6 +1428,21 @@ impl Alloc {
     /// 今、役を回すか
     pub(crate) fn want(&self, elapsed: f64) -> bool {
         self.rest.is_none_or(|r| elapsed >= r)
+    }
+
+    /// 文字 `g`: 番 ([`Turn`]) のある間に、番の外で続けて回すか。見込みが木より高い所にあるだけでは足りず、下界がまだ伸びていることも要る
+    /// (止まった下界は、続けて回しても全体の下界を上げない)。休みの明けの試し直しは番の側に任せる (両方でやると、番の重みを下げた分が戻る)
+    pub(crate) fn lead(&self) -> bool {
+        self.rest.is_none() && !self.stall
+    }
+
+    /// 文字 `g`: 1 回回した後の、役の手間の合計と、この回で下界が上がったか。最後の上がりまでと同じ手間を空振りしたら「止まった」とする
+    /// (空振りを、それまでに成果の出た手間以下に抑える。時計ではなく手間なので、台の混み具合で決めが変わらない)
+    pub(crate) fn worked(&mut self, total: f64, raised: bool) {
+        if raised {
+            self.hit = total;
+        }
+        self.stall = total - self.hit >= self.hit;
     }
 
     /// 役の下界が `to` に届くまでの手間の見積もり: 使った時計の後ろ半分の伸びのまま進むとする (もう届いていれば 0、伸びていなければ無限)
@@ -1721,7 +1740,7 @@ fn run(p: &MipProblem, dom: Domain, phase: Vec<f64>, max_len: usize, sh: &Share,
             turn = Some(Turn::new(now, tree, own0, 0.0));
         }
         // 見込みが木を越えていれば続けて回す。文字 `f` では、持ち分が 1 まで育ってから
-        let lead = al.want(now) && (!ramp || al.used >= root);
+        let lead = (if has('g') && turn.is_some() { al.lead() } else { al.want(now) }) && (!ramp || al.used >= root);
         let mut go = lead;
         if let Some(t) = &mut turn {
             if let Some((t0, tr, o, b, l, need)) = cur {
@@ -1772,6 +1791,7 @@ fn run(p: &MipProblem, dom: Domain, phase: Vec<f64>, max_len: usize, sh: &Share,
         let s = r.step(&mut h, &obj, &lim);
         spent += crate::ticks::total() - k0;
         let b = r.bound();
+        al.worked(spent, b > shown && shown.is_finite());
         if b > shown {
             shown = b;
             sh.lb.store(b.to_bits(), Ordering::Release);
@@ -2175,6 +2195,34 @@ mod tests {
         assert!(c.heavier().is_none());
         c.spent(1.0);
         assert_eq!(c.heavier(), Some(0));
+    }
+
+    /// 文字 `g`: 木より高い所で止まった下界では続けて回さず、休みの明けでも番の外では回さない
+    #[test]
+    fn lead_needs_a_growing_bound() {
+        let mut a = Alloc::default();
+        a.note_tree(1.0, 0.0);
+        let run = |a: &mut Alloc, t: usize, lb: f64, raised: bool| {
+            a.after(1.0, lb, t as f64, 100.0, 1.0e6);
+            a.worked(t as f64, raised);
+        };
+        for t in 1..=4 {
+            run(&mut a, t, 10.0 * t as f64, true);
+            assert!(a.lead());
+        }
+        // 上がりが止まる: 最後の上がりまでと同じ手間 (4) を空振りするまでは続ける
+        for t in 5..=8 {
+            run(&mut a, t, 40.0, false);
+            assert_eq!(a.lead(), t < 8);
+        }
+        assert!(a.want(8.0));
+        // また上がれば戻る
+        run(&mut a, 9, 50.0, true);
+        assert!(a.lead());
+        // 木に越されれば休み、明けても番の外では回さない
+        a.note_tree(10.0, 1.0e4);
+        run(&mut a, 10, 51.0, true);
+        assert!(!a.lead() && a.want(20.0));
     }
 
     /// 配分: 木の方が伸びていれば休み、経過が倍になるまで試し直さない。core だけが伸びていれば続ける
