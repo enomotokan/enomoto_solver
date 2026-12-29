@@ -447,9 +447,7 @@ impl<'a> Ev<'a> {
     fn new(pk: &'a Pk, fam: &'a Fam, d: &Domain) -> Ev<'a> {
         let n = fam.bins.len();
         let mut e = Ev { pk, fam, usable: vec![false; n], a: vec![0; n], cc: vec![0; n], pad: vec![0; n], r: vec![0; n], close: vec![None; n], item: vec![], ip: vec![0], lid: vec![], lp: vec![0], eb: vec![], ew: vec![] };
-        let mut at: HashMap<u32, u32> = HashMap::default();
         for (k, &b) in fam.bins.iter().enumerate() {
-            at.insert(b, k as u32);
             let q = &pk.bins[b as usize];
             let Some(c) = q.cap(d) else { continue };
             e.usable[k] = true;
@@ -491,8 +489,8 @@ impl<'a> Ev<'a> {
                     Val::Free => {
                         e.lid.push(l);
                         for (b, w) in &t.bins {
-                            if let Some(&k) = at.get(b) {
-                                e.eb.push(k);
+                            if let Ok(k) = fam.bins.binary_search(b) {
+                                e.eb.push(k as u32);
                                 e.ew.push(*w);
                             }
                         }
@@ -1219,6 +1217,11 @@ impl PackLcg {
         }
         let t0 = Instant::now();
         let clock = self.clock();
+        // 休む節点では、調べ終えた位置を進めない (次に調べる節点で、溜まった変更をまとめて見る)
+        if self.s.base_ns > clock || self.s.ns[CLQ] > clock {
+            self.s.rest[CLQ] += 1;
+            return None;
+        }
         let pk = self.pk.take().unwrap();
         self.now += 1;
         let now = self.now;
@@ -1247,12 +1250,6 @@ impl PackLcg {
             return None;
         }
         self.s.touch += 1;
-        if self.s.base_ns > clock || self.s.ns[CLQ] > clock {
-            self.s.rest[CLQ] += 1;
-            self.s.base_ns += t0.elapsed().as_nanos() as u64;
-            self.pk = Some(pk);
-            return None;
-        }
         let slack = if u.is_finite() {
             let m: f64 = obj.iter().map(|&(j, c)| c * if c > 0.0 { d.lo[j] } else { d.up[j] }).sum();
             u - m + TOL * (1.0 + u.abs())
