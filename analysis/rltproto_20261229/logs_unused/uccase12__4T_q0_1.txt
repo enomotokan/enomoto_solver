@@ -1,0 +1,41 @@
+MIP: root LP basis from the presolve LP probing: none
+MIP: SHRINK presolve end: restart 0, t 0.631s, incumbent none, fixed integer columns 0, free columns 40281 of 40287, root reduced-cost fixings 0
+MIP: root LP 1.1468489819e4 (36487 iters, 6.47s)
+MIP: root LP size: rows 86360, free columns 40281, nonzeros 338023
+MIP: root LP work: 44.863022 tick-s (36487 iters, 5.825s)
+MIP: SHRINK root LP end: restart 0, t 6.470s, incumbent none, fixed integer columns 0, free columns 40281 of 40287, root reduced-cost fixings 0
+MIP: new incumbent 1.4914493657e6 at node 0 (12.39s) [tree (LCG thread)]
+MIP: new incumbent 1.4619694568e5 at node 0 (19.61s) [Local-MIP]
+MIP: RLT: detect 0.102s work 0.053 of budget 107.461 products 48542 (eq 0, both 5106, under 25032, over 18404; int*int 13486) relations 148213 [rel+rel 36288, rel+ib 28560, rel+clq 0, rel+row2 0, rel+bnd 77142, ib+row2 6223] cand 175725 redundant 14492 clique_exact 2008 ib_row2_pairs 7799 rows3 54777 rows2 20061
+MIP: RLT: sep 0.003s work 0.001 viol_prod 132 evals 2954 direct 0 full 0 (two-sided 0) mixtight 14 mix 0
+MIP: RLT: 14 candidates, 14 after its own selection, nonzeros 77
+MIP: RLT: sep 0.003s work 0.001 viol_prod 146 evals 3248 direct 0 full 0 (two-sided 0) mixtight 0 mix 0
+MIP: RLT: 0 candidates, 0 after its own selection, nonzeros 0
+MIP: RLT: sep 0.004s work 0.001 viol_prod 167 evals 3822 direct 0 full 0 (two-sided 0) mixtight 0 mix 14
+MIP: RLT: 14 candidates, 14 after its own selection, nonzeros 77
+MIP: RLT: sep 0.003s work 0.001 viol_prod 104 evals 2506 direct 0 full 0 (two-sided 0) mixtight 0 mix 0
+MIP: RLT: 0 candidates, 0 after its own selection, nonzeros 0
+MIP: RLT: sep 0.003s work 0.001 viol_prod 80 evals 2060 direct 0 full 0 (two-sided 0) mixtight 0 mix 0
+MIP: RLT: 0 candidates, 0 after its own selection, nonzeros 0
+MIP: RLT: sep 0.003s work 0.001 viol_prod 78 evals 2041 direct 0 full 0 (two-sided 0) mixtight 0 mix 0
+MIP: RLT: 0 candidates, 0 after its own selection, nonzeros 0
+MIP: RLT: sep 0.003s work 0.001 viol_prod 146 evals 3248 direct 0 full 0 (two-sided 0) mixtight 0 mix 7
+MIP: RLT: 7 candidates, 7 after its own selection, nonzeros 42
+MIP: RLT: sep 0.003s work 0.001 viol_prod 154 evals 3670 direct 0 full 0 (two-sided 0) mixtight 0 mix 14
+MIP: RLT: 14 candidates, 14 after its own selection, nonzeros 77
+MIP: RLT: sep 0.003s work 0.001 viol_prod 83 evals 2096 direct 0 full 0 (two-sided 0) mixtight 0 mix 0
+MIP: RLT: 0 candidates, 0 after its own selection, nonzeros 0
+MIP: RLT: sep 0.003s work 0.001 viol_prod 97 evals 2538 direct 0 full 0 (two-sided 0) mixtight 0 mix 0
+MIP: RLT: 0 candidates, 0 after its own selection, nonzeros 0
+MIP: new incumbent 1.1469111634e4 at node 0 (30.89s) [tree (LCG thread)]
+SEPLEARN root restarts 0 root: gain 3.518107e-2 sep secs 9.402 ticks 22998016031
+SEPLEARN root restarts 0 root rlt        calls 1 cands 14 chosen 0 act1 0 gain 0.0000e0 (0.0%) surv 0/0 (0%) secs 0.138 ticks 63078340 work 78 skipped 0 capped 0 score 0.10
+CUTSTOP {"reason":"gap_closed","restarts":0,"bg":false,"second":false,"rounds":1,"max_rounds":25,"phase2":false,"stall":0,"intobj_stall":0,"obj0":1.1468489819e4,"obj1":1.1468525000e4,"lp_ok":true,"inc":1.1469111634e4,"nfrac":93,"fsum":33.9667,"nint":9072,"ncuts":14,"t_loop":18.528,"t":30.924,"sense":1,"tk_loop":56430349648,"tk_lp":44863022144}
+MIP: cut loop done: 14 cuts added, 14 in LP, pool 134 cuts (11368 nonzeros), obj 1.1468489819e4 -> 1.1468525000e4
+MIP: the root LP bound 1.1468525000e4 closed the gap to the prune limit 1.1467964723e4 (incumbent Some(11469.11163431), 30.93s)
+MIP: PAR4ROLE: helpers a 0 b 0, helper solutions 0, accepted as incumbent 0, s heuristics while waiting 0 found 0
+MIP: leaves with all integer columns fixed and no LP result (all threads, cumulative): 0; closed by a fresh LP: infeasible 0 at the prune limit 0 new incumbent 0; left unresolved 0
+MIP: cuts violated by the incumbent (all threads): incumbent inside the bounds 0, outside 0
+MIP: POLISH_STRICT=2: incumbent polishes 0 (replaced 0), 0.000s; polished on acceptance (POLISH_NEED) 3
+MIP: ORIGCHK: checked 3 incumbents in the original problem, 0 violated it beyond rounding, 0 polished there (value replaced), 0 rejected, 0 not checked before the deadline, 3 not mappable, 0.000s; integral node LPs branched instead of closed 0
+{"status": "optimal", "objective": 11507.913204310013, "bound": 11507.326570238582, "nodes": 0, "time": 37.168482840999786, "first": 18.264862842}

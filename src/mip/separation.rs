@@ -869,6 +869,8 @@ pub(super) static CUT_PROBE_CHOICE: crate::solve_id::PerSolve<u8> = crate::solve
 const SUB_BIGMCYC: u8 = 201;
 /// 試作 `ENOMOTO_MIP_MTZ` ([`super::mtz`]) の候補の `sub` の印
 const SUB_MTZ: u8 = 202;
+/// 試作 `ENOMOTO_MIP_BALCUT` ([`super::balcut`]) の候補の `sub` の印
+const SUB_BALCUT: u8 = 203;
 
 pub(super) mod sepprof {
     use std::cell::RefCell;
@@ -1192,6 +1194,12 @@ pub(super) struct SepState {
     pub(super) localcut_gfp: crate::fixhash::HashSet<u64>,
     /// 試作 `ENOMOTO_MIP_LOCALCUT` ([`super::separation::localcut_on`]): 分離を局所の境界 (`dom.lo`・`dom.up`) で行う間だけ真
     pub(super) sep_local: bool,
+    /// 試作 `ENOMOTO_MIP_FORMSTAGE` ([`super::formstage`]): 定式化を強めるカットの族だけを分離する間だけ真
+    pub(super) form_only: bool,
+    /// 試作 `ENOMOTO_MIP_BALCUT` の `f` ([`super::balcut`]): つり合いの行のカットだけを分離する間だけ真 (`form_only` も真)
+    pub(super) bal_only: bool,
+    /// 同、後の段から根のカットのループに戻った回か (カットの選び方の比べをやり直さない)
+    pub(super) form_back: bool,
     /// 試作 `ENOMOTO_MIP_MPSEP` (既定では使わない、analysis/mpsep_20261106.md): 分離する点が LP の頂点でないとき、[`Self::separate`] が
     /// LP の行の活動量の代わりに使う値 (その点での行の活動量。1 回使うと消す)
     pub(super) sep_act_override: Option<Vec<f64>>,
@@ -1282,6 +1290,8 @@ pub(super) struct SepMats {
     pub(super) sms_machines: Option<Vec<super::sms::Machine>>,
     /// 試作 `ENOMOTO_MIP_PSPLIT` ([`super::psplit`]) の離接
     pub(super) psplit: Option<super::psplit::State>,
+    /// 試作 `ENOMOTO_MIP_FLOWSPLIT` の `r` ([`super::flowsplit::Sep`])
+    pub(super) flowsplit: Option<super::flowsplit::Sep>,
     /// 試作 `ENOMOTO_MIP_LSCUT` ([`super::lscut`]): 見つけたロットサイズの鎖 (最初の分離で作る)
     pub(super) ls_chains: Option<Vec<super::lscut::Chain>>,
     /// カット生成で整数として扱う列 (整数列と暗黙の整数列、[`MipProblem::implied_integers`])。
@@ -3400,6 +3410,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
     pub(super) fn root_cut_loop(&mut self, root_iters: u64) -> bool {
         let (f, e) = (super::psplit::at('f'), super::psplit::at('e'));
         let outer = !self.params.submip && self.snap.is_none() && self.sep.cut_cont.is_none() && !CLIQUE_FB_SECOND.with(|c| c.get());
+        // 試作 `ENOMOTO_MIP_BALCUT` の `f` ([`super::balcut`]): ループの前に、つり合いの行のカットだけの段
+        if outer && super::balcut::has('f') && !super::formstage::at('f') && super::balcut::applies(self.p) {
+            self.sep.bal_only = true;
+            let r = self.form_stage("balcut");
+            self.sep.bal_only = false;
+            if r.is_none() {
+                return false;
+            }
+        }
+        if outer && super::formstage::log() {
+            return self.root_cut_loop_form(root_iters);
+        }
         if !outer || !super::psplit::on() || !(f || e) {
             let ok = self.root_cut_loop_plain(root_iters);
             if outer && self.params.verbose && env_str!("ENOMOTO_MIP_PSPLIT_AT").is_some() {
@@ -3425,6 +3447,139 @@ impl<'a, L: MipLp> Solver<'a, L> {
         ok
     }
 
+    /// [`super::psplit::whole_cuts`] の手間の予算の 1 つ: 根のカットの時間の上限 ([`Self::root_cut_loop_inner`] の `cut_frac`) と同じ量を手間で
+    fn psplit_cap(&self) -> f64 {
+        tunable!("ENOMOTO_T_MIP_CUT_TIME_FRAC", 0.1, f64) * self.params.frac_tl() * 1e9
+    }
+
+    /// 試作 `ENOMOTO_MIP_FORMSTAGE` ([`super::formstage`]): 前の段 → ループ → (後の段が伸びたら) ループ …
+    fn root_cut_loop_form(&mut self, root_iters: u64) -> bool {
+        let (f, e) = (super::formstage::at('f'), super::formstage::at('e'));
+        if super::rowdeg::on() {
+            super::rowdeg::reset();
+        }
+        let mark = |s: &Self, what: &str| {
+            if s.params.verbose {
+                eprintln!(
+                    "MIP: FORMSTAGE {what}: restarts {}, obj {:.10e}, work {:.4e}, LP iters {}, cut rows {} ({:.2}s)",
+                    s.params.restarts, s.lp.objective() + s.p.offset, crate::ticks::total(), s.lp.total_iterations(), s.lp.num_rows() - s.p.m, s.start.elapsed().as_secs_f64()
+                );
+            }
+        };
+        mark(self, "root cuts begin");
+        // 1 周の伸び ÷ 手間
+        let (o0, k0) = (self.lp.objective(), crate::ticks::total());
+        let rate = |s: &Self, o: f64, k: f64| (s.lp.objective() - o) / (crate::ticks::total() - k).max(1.0);
+        let mut ok = (!f || self.form_stage("before").is_some()) && self.root_cut_loop_plain(root_iters);
+        mark(self, "loop end");
+        let mut last = rate(self, o0, k0);
+        while ok && e && !self.early_restart && !self.time_up() && !self.root_gap_closed() {
+            let (o, k) = (self.lp.objective(), crate::ticks::total());
+            let g = self.form_stage("after");
+            ok = g.is_some();
+            if g != Some(true) || self.time_up() {
+                break;
+            }
+            self.sep.form_back = true;
+            ok = self.root_cut_loop_plain(root_iters);
+            self.sep.form_back = false;
+            let r = rate(self, o, k);
+            if self.params.verbose {
+                eprintln!("MIP: FORMSTAGE back: obj {:.10e} -> {:.10e}, rate {r:.3e} vs the cycle before {last:.3e}", o + self.p.offset, self.lp.objective() + self.p.offset);
+            }
+            if r < last {
+                break;
+            }
+            last = r;
+        }
+        mark(self, "root cuts end");
+        ok
+    }
+
+    /// [`Self::root_cut_loop_form`] の段。返り値は下界が停滞の判定を越えて伸びたか (足した行を外した LP も解けなければ `None`)
+    fn form_stage(&mut self, name: &str) -> Option<bool> {
+        let p = self.p;
+        if clique_sig_mode() && self.smat.clique_auto.is_none() {
+            self.clique_sig_init();
+        }
+        let gained = |a: f64, b: f64| (b - a) / stall_scale(b, a, p.offset, false) > 1e-4;
+        let (o0, k0, i0) = (self.lp.objective(), crate::ticks::total(), self.lp.total_iterations());
+        let (mut so, mut sk) = (o0, k0);
+        let (mut rounds, mut segs) = (0usize, 0usize);
+        let mut fam = [0usize; sepprof::NSRC];
+        let mut why = "time";
+        while !self.time_up() {
+            let x = self.lp.col_values();
+            self.sep.form_only = true;
+            let cands = self.separate(&x, false);
+            self.sep.form_only = false;
+            // 選び方はループの既定の選びと同じ (必ず入れる印のものは通さない)。本数の枠は置かない
+            let (mut chosen, rest): (Vec<Candidate>, Vec<Candidate>) = cands.into_iter().partition(|c| c.forced);
+            chosen.extend(select_cuts(rest, usize::MAX, p));
+            if chosen.is_empty() {
+                why = "no cuts";
+                break;
+            }
+            if env_def!("ENOMOTO_MIP_CUT_CLIQUE_EXTEND", "1").is_some() {
+                self.extend_clique_cuts(&mut chosen, &x, rounds);
+            }
+            for c in &chosen {
+                fam[(c.src % sepprof::SRC_FACE) as usize] += 1;
+            }
+            if super::rowdeg::on() {
+                super::rowdeg::note_added(self.next_cut_id, &chosen.iter().map(|c| super::ibyld::family(c.src)).collect::<Vec<_>>());
+            }
+            let rows: Vec<_> = chosen.into_iter().map(|c| (c.coefs.to_vec(), f64::NEG_INFINITY, c.rhs)).collect();
+            for (c, _, r) in &rows {
+                self.add_to_pool(c, *r);
+            }
+            let m = self.lp.num_rows();
+            let st0 = self.lp.save_state();
+            self.add_cut_rows(&rows);
+            rounds += 1;
+            // 1 回の LP は、そこまでの求解の手間まで
+            let guard = crate::ticks::budget_guard(crate::ticks::total() - self.ticks0);
+            let st = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
+            drop(guard);
+            if st != LpStatus::Optimal {
+                let remove: Vec<bool> = (0..self.lp.num_rows()).map(|i| i >= m).collect();
+                self.delete_lp_rows(&remove);
+                self.lp.restore_state(&st0);
+                if self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() }) != LpStatus::Optimal {
+                    return None;
+                }
+                why = "LP cap";
+                break;
+            }
+            self.remove_inactive_cuts();
+            let (o, k) = (self.lp.objective(), crate::ticks::total());
+            if k - sk >= self.root_lp_ticks {
+                segs += 1;
+                if !gained(so, o) {
+                    why = "no gain";
+                    break;
+                }
+                (so, sk) = (o, k);
+            }
+        }
+        // 効いていない行を外した後の LP (反復 0 のはず)
+        if rounds > 0 && self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() }) != LpStatus::Optimal {
+            return None;
+        }
+        let o1 = self.lp.objective();
+        if rounds > 0 {
+            super::record_root_bound(o1 + p.offset);
+        }
+        if self.params.verbose {
+            let fams: Vec<String> = fam.iter().enumerate().filter(|f| *f.1 > 0).map(|(i, n)| format!("{} {n}", sepprof::SRC_NAMES[i])).collect();
+            eprintln!(
+                "MIP: FORMSTAGE stage {name}: restarts {}, {rounds} rounds, {segs} portions, stop ({why}), added [{}], obj {:.10e} -> {:.10e}, work {:.3e} (root LP {:.3e}), LP iters {}, cut rows {} ({:.2}s)",
+                self.params.restarts, fams.join(", "), o0 + p.offset, o1 + p.offset, crate::ticks::total() - k0, self.root_lp_ticks, self.lp.total_iterations() - i0, self.lp.num_rows() - p.m, self.start.elapsed().as_secs_f64()
+            );
+        }
+        Some(gained(o0, o1))
+    }
+
     fn psplit_init(&mut self) {
         if self.smat.psplit.is_none() {
             let t0 = std::time::Instant::now();
@@ -3437,15 +3592,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// [`Self::root_cut_loop`] の前・後の段: まだなら拡張の LP からカットを作り、今の点を切るものがなくなるまで足して解き直す。
-    /// 返り値は LP の値が上がったか (LP が解けなければ `None`)。同じカットの破れが LP の許容の内側で残っても、値が上がらなければ止める
+    /// 返り値は LP の値がループの停滞の判定を越えて上がったか (LP が解けなければ `None`)。同じカットの破れが LP の許容の内側で残っても、値が上がらなければ止める
     fn psplit_stage(&mut self, name: &str) -> Option<bool> {
         let k0 = crate::ticks::total();
         let o0 = self.lp.objective();
         if !self.smat.psplit.as_ref().unwrap().done {
             let (lo, up) = (self.dom.global_lo.clone(), self.dom.global_up.clone());
+            let cap = self.psplit_cap();
             let st = self.smat.psplit.as_mut().unwrap();
             let b = st.root.clone();
-            super::psplit::whole_cuts(self.p, st, &lo, &up, b.as_ref(), self.deadline, self.params.verbose);
+            super::psplit::whole_cuts(self.p, st, &lo, &up, b.as_ref(), cap, self.deadline, self.params.verbose);
         }
         let k1 = crate::ticks::total();
         let (mut rounds, mut added) = (0, 0);
@@ -3455,6 +3611,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let rows: Vec<_> = self.smat.psplit.as_ref().unwrap().kept.iter().filter(|c| c.violated(&x)).filter_map(|c| psplit_candidate(c.clone(), &x)).map(|c| (c.coefs.to_vec(), f64::NEG_INFINITY, c.rhs)).collect();
             if rows.is_empty() {
                 break;
+            }
+            if super::cutrow::on() {
+                super::cutrow::offer(self.p, rows.iter().map(|(c, _, r)| (super::cutrow::PSPLIT, c.clone(), *r)), self.prune_limit() - self.p.offset);
             }
             self.add_cut_rows(&rows);
             (rounds, added) = (rounds + 1, added + rows.len());
@@ -3474,7 +3633,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.verbose {
             eprintln!("MIP: PSPLIT_AT {name}: {rounds} rounds, {added} cuts, obj {:.10e} -> {:.10e}, work {:.3e} for the extended LP + {:.3e}", o0 + self.p.offset, o1 + self.p.offset, k1 - k0, crate::ticks::total() - k1);
         }
-        Some(o1 > o0 + 1e-6 * o0.abs().max(1.0))
+        // ループの停滞の判定と同じ幅で見る (dcmulti: 相対 3e-6 の伸びでループに戻り、20 周・1.5 秒を使っていた)
+        Some((o1 - o0) / stall_scale(o1, o0, self.p.offset, false) > 1e-4)
     }
 
     fn root_cut_loop_plain(&mut self, root_iters: u64) -> bool {
@@ -3496,7 +3656,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return ok;
         }
         // 診断 `ENOMOTO_MIP_DEBUG_ROWDEG` ([`super::rowdeg`]): 行の族の覚えを消す
-        if super::rowdeg::on() && !self.params.submip {
+        if super::rowdeg::on() && !self.params.submip && !super::formstage::log() {
             super::rowdeg::reset();
         }
         let ok = self.root_cut_loop_tdd(root_iters);
@@ -3552,6 +3712,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // `ENOMOTO_MIP_CUTSEL_PROBE`: 外側の最初の根では前の求解の選択を消す (0 ラウンド目の比べで決め直す)
         // (試作 `ENOMOTO_MIP_GAP2_PROBE1` では clique の fallback の 2 回目のループで消さない。下の `probe_pending` を参照)
         if !self.params.submip && self.snap.is_none() && self.params.restarts == 0 && self.sep.cut_cont.is_none() && env_def!("ENOMOTO_MIP_CUTSEL_PROBE", "rate").is_some()
+            && !self.sep.form_back
             && !(CLIQUE_FB_SECOND.with(|c| c.get()) && env_str!("ENOMOTO_MIP_GAP2_PROBE1").is_some_and(|v| v != "0"))
         {
             CUT_PROBE_CHOICE.update(|_| 0);
@@ -3873,6 +4034,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_GAP2_PROBE1` (既定では使わない。analysis/gap2_rootcost_20261109.md): clique の fallback (と zerohalf の試し) で
         // 続ける 2 回目のループでは、カットの選び方の比べをやり直さず 1 回目の選択 (`CUT_PROBE_CHOICE`) をそのまま使う。
         // neos-960392 では 2 回目の比べに 5.9 秒 (1 ラウンドの分離が 2〜3 秒) かかり、選択は 1 回目と同じ (既定) だった
+        // 試作 `ENOMOTO_MIP_FORMSTAGE`: 後の段から戻った回も同じ
+        let probe_pending = probe_pending && !(self.sep.form_back && CUT_PROBE_CHOICE.get().unwrap_or(0) != 0);
         let probe_pending = probe_pending && !(CLIQUE_FB_SECOND.with(|c| c.get()) && env_str!("ENOMOTO_MIP_GAP2_PROBE1").is_some_and(|v| v != "0") && CUT_PROBE_CHOICE.get().unwrap_or(0) != 0);
         // 下の 2 つの判定の根の LP の秒: 1 スレッドの手間の時計 (`ENOMOTO_MIP_DET1T` の `k`、[`super::solver::rr2_det`]) では手間の秒で数える。
         // 壁時計の秒だと、根の LP の秒が予算の半分の際にある問題で走りごとに比べるかどうかが変わった (mzzv42z 1T、RR2=me の既定化の決定性の確かめ)
@@ -5965,6 +6128,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.sep.nc_root_fp.insert(c.coefs.fingerprint(c.rhs), is_path);
                 }
             }
+            if let Some(st) = self.smat.flowsplit.as_mut() {
+                st.chosen(chosen.iter().filter(|c| c.sub == super::flowsplit::SUB).count(), chosen.len());
+            }
             if self.sep_adapt_on() {
                 let mut acc = [0usize; sepprof::NSRC];
                 for c in &chosen {
@@ -6036,6 +6202,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if sl_on {
                 self.sl_prepare(&chosen, &x);
+            }
+            // 診断 `ENOMOTO_MIP_DEBUG_LEAFROW_CUTS` ([`super::cutrow`]): 足すカットを種類つきで置く (LCG の影の溜めが取り込む)
+            if super::cutrow::on() && !self.params.submip {
+                let lim = self.prune_limit() - self.p.offset;
+                super::cutrow::offer(self.p, chosen.iter().map(|c| (cutrow_kind(c), c.coefs.to_vec(), c.rhs)), lim);
             }
             let row_effs: Vec<f64> = if cl_a { chosen.iter().map(|c| c.efficacy).collect() } else { Vec::new() };
             // 試作 `ENOMOTO_MIP_IBYLD` ([`super::ibyld`]): 足す行の族 (足した後に番号と合わせて覚える)
@@ -11403,11 +11574,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 試作 `ENOMOTO_MIP_FLOWSPLIT` ([`super::flowsplit`]): 根のカットのループの後に、最後の LP に流れを行き先ごとに分けた書き換えを重ねて解き、
-    /// 双対で元の列へ射影したカットのうち、今の点が破るものを足す。`(o0, tk0)` はループの前の下界と時計 (ほかのカットの、手間あたりの伸び)。
+    /// 双対で元の列へ射影したカットのうち、今の点が破るものを足す。下界が上がったかと、使った手間を返す。`(o0, tk0)` はループの前の下界と時計 (ほかのカットの、手間あたりの伸び)。
     /// ループの中で足さない: 目的とほぼ平行なカットなので、LP の解が平らな面に乗り、元の列の少ないカットが進まなくなる
-    pub(super) fn flowsplit_run(&mut self, o0: f64, tk0: f64) {
+    pub(super) fn flowsplit_run(&mut self, o0: f64, tk0: f64, floor: f64) -> (bool, f64) {
         let (p, n) = (self.p, self.p.n);
         let (t0, zb) = (std::time::Instant::now(), self.lp.objective());
+        if super::flowsplit::point() {
+            let used = self.flowsplit_point(o0, tk0, floor);
+            return (self.lp.objective() - zb > 1e-9 * (1.0 + zb.abs()), used);
+        }
         // 比べる相手は、根のカットのループの後半の伸び (前半の易しい伸びはもう済んでいて、代わりに得られるものではない)
         let end = crate::ticks::total();
         let hist: Vec<(f64, f64)> = super::flowsplit::history().into_iter().filter(|h| h.1 >= tk0).collect();
@@ -11419,33 +11594,31 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (rlo, rup): (Vec<f64>, Vec<f64>) = (0..m).map(|i| self.lp.row_bounds(i)).unzip();
         let (lo, up) = (self.dom.global_lo[..n].to_vec(), self.dom.global_up[..n].to_vec());
         let r = super::flowsplit::RootLp { rows: &rows, lo: &rlo, up: &rup, col_lo: &lo, col_up: &up, basis: self.lp.basis(), obj: zb };
-        fs.step(p, &r, end, sep_deadline(self.deadline));
+        fs.step(p, &r, end, floor, sep_deadline(self.deadline));
         let t1 = t0.elapsed().as_secs_f64();
         let x = self.lp.col_values();
         let mut add = Vec::new();
         for raw in fs.chosen() {
-            // 流れの係数は切り替えの係数の 1e-5 倍ほどで、[`finish_cut`] の小さい係数の吸収 (最大の 1e-4 倍以下) にかけると本体が消える。
-            // ここでは係数の幅の上限 (1e6) を超えるものだけを吸収する
-            let Some((coefs, rhs)) = super::flowsplit::absorb(raw, &lo, &up, 1e6) else { continue };
-            let Some(c) = conf_candidate(coefs, rhs, &x) else { continue };
-            // 安全確認: 暫定解を切るカットは (生成の誤りなので) 捨てる
-            let coefs = c.coefs.to_vec();
-            if let Some((_, inc)) = &self.incumbent {
-                if coefs.iter().map(|&(j, v)| v * inc[j]).sum::<f64>() > c.rhs + 1e-6 * (1.0 + c.rhs.abs()) {
-                    eprintln!("MIP: warning: a FLOWSPLIT cut cuts off the incumbent (rejected)");
-                    continue;
-                }
-            }
-            add.push((coefs, f64::NEG_INFINITY, c.rhs));
+            add.extend(self.flowsplit_cut(raw, &lo, &up, &x));
         }
         let k = add.len();
+        if super::cutrow::on() {
+            super::cutrow::offer(p, add.iter().map(|(c, _, r): &(Vec<(usize, f64)>, f64, f64)| (super::cutrow::FLOWSPLIT, c.clone(), *r)), self.prune_limit() - p.offset);
+        }
+        if self.params.verbose && k > 0 {
+            let c = self.flowsplit_par(&add);
+            eprintln!("MIP: FLOWSPLIT: {k} cuts to add: cos to the objective mean {:.3} max {:.3}, mean nnz {:.1}", c.0, c.1, add.iter().map(|a| a.0.len()).sum::<usize>() as f64 / k as f64);
+        }
         if k > 0 {
             let st0 = self.lp.save_state();
             self.add_cut_rows(&add);
-            // 解き直しの手間は、根のカットのループの手間まで
-            let guard = crate::ticks::budget_guard(self.root_lp_ticks.max(end - tk0));
+            // 解き直しの手間は、根のカットのループの手間か、書き換えの LP に使った手間まで (ループの前では前者が 0)
+            let guard = crate::ticks::budget_guard(self.root_lp_ticks.max(end - tk0).max(fs.used()));
             let st = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
             drop(guard);
+            if self.params.verbose && st != LpStatus::Optimal {
+                eprintln!("MIP: FLOWSPLIT: the LP with the cuts ended {st:?}; the cuts are removed");
+            }
             if st == LpStatus::Optimal {
                 self.remove_inactive_cuts();
             } else {
@@ -11459,10 +11632,122 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.verbose && !fs.is_empty() {
             let (s, o) = (p.sense_sign, p.offset);
             eprintln!(
-                "MIP: FLOWSPLIT: before the loop {:.10e}, root loop end {:.10e} -> {:.10e}, {k} of {} cuts added, rows {m} -> {}, {t1:.2}s + LP {:.2}s, at {:.2}s",
-                s * (o0 + o), s * (zb + o), s * (self.lp.objective() + o), fs.cuts.len(), self.lp.num_rows(), t0.elapsed().as_secs_f64() - t1, self.start.elapsed().as_secs_f64()
+                "MIP: FLOWSPLIT: before the loop {:.10e}, root loop end {:.10e} -> {:.10e}, {k} of {} cuts added, rows {m} -> {}, {t1:.2}s + LP {:.2}s, at {:.2}s, ticks {end:.4e} -> {:.4e}",
+                s * (o0 + o), s * (zb + o), s * (self.lp.objective() + o), fs.cuts.len(), self.lp.num_rows(), t0.elapsed().as_secs_f64() - t1, self.start.elapsed().as_secs_f64(), crate::ticks::total()
             );
         }
+        (self.lp.objective() - zb > 1e-9 * (1.0 + zb.abs()), fs.used())
+    }
+
+    /// 射影したカットを LP に足す行に直す。今の点が破らないもの・暫定解を切るもの (生成の誤り) は捨てる
+    fn flowsplit_cut(&self, raw: &super::cuts::RawCut, lo: &[f64], up: &[f64], x: &[f64]) -> Option<(Vec<(usize, f64)>, f64, f64)> {
+        // 流れの係数は切り替えの係数の 1e-5 倍ほどで、[`finish_cut`] の小さい係数の吸収 (最大の 1e-4 倍以下) にかけると本体が消える。
+        // ここでは係数の幅の上限 (1e6) を超えるものだけを吸収する
+        let (coefs, rhs) = super::flowsplit::absorb(raw, lo, up, 1e6)?;
+        let c = conf_candidate(coefs, rhs, x)?;
+        let coefs = c.coefs.to_vec();
+        if let Some((_, inc)) = &self.incumbent {
+            if coefs.iter().map(|&(j, v)| v * inc[j]).sum::<f64>() > c.rhs + 1e-6 * (1.0 + c.rhs.abs()) {
+                eprintln!("MIP: warning: a FLOWSPLIT cut cuts off the incumbent (rejected)");
+                return None;
+            }
+        }
+        Some((coefs, f64::NEG_INFINITY, c.rhs))
+    }
+
+    /// 足す行と目的の向きの近さ (余弦の大きさ) の平均と最大 (表示だけに使う)
+    fn flowsplit_par(&self, add: &[(Vec<(usize, f64)>, f64, f64)]) -> (f64, f64) {
+        let c = &self.p.cost;
+        let nc = c.iter().map(|v| v * v).sum::<f64>().sqrt();
+        let v: Vec<f64> = add.iter().map(|(r, _, _)| (r.iter().map(|&(j, a)| a * c[j]).sum::<f64>() / (nc * r.iter().map(|e| e.1 * e.1).sum::<f64>().sqrt()).max(1e-300)).abs()).collect();
+        (v.iter().sum::<f64>() / v.len().max(1) as f64, v.iter().fold(0.0, |m, a| m.max(*a)))
+    }
+
+    /// 試作 `ENOMOTO_MIP_FLOWSPLIT` の `s`: 今の点を切るカットを足して解き直す、を繰り返す。
+    /// 手間の区切り (最初の 1 周の手間の 1・2・4… 倍) ごとに、手間あたりの下界の伸びが、前の区切りか、根のカットのループの後半 (`(o0, tk0)` から) か、`floor` より落ちたら終わる。使った手間を返す
+    fn flowsplit_point(&mut self, o0: f64, tk0: f64, floor: f64) -> f64 {
+        let (p, n) = (self.p, self.p.n);
+        let mut sep = super::flowsplit::Sep::new(p);
+        if sep.is_empty() {
+            return 0.0;
+        }
+        let hist: Vec<(f64, f64)> = super::flowsplit::history().into_iter().filter(|h| h.1 >= tk0).collect();
+        let end = crate::ticks::total();
+        let (o1, tk1) = hist.iter().rposition(|h| h.1 <= 0.5 * (tk0 + end)).map_or((o0, tk0), |k| hist[k]);
+        let floor = floor.max((self.lp.objective() - o1).max(0.0) / (end - tk1).max(1.0));
+        let (o0, base) = (self.lp.objective(), end);
+        let spent = |sep: &super::flowsplit::Sep| crate::ticks::total() - base + sep.used;
+        // 次に見直す手間 (最初は 1 周の後)
+        let (mut lim, mut seen, mut last) = (0.0, (o0, 0.0), floor);
+        let (mut rounds, mut total, mut par) = (0, 0, (0.0, 0.0));
+        while !self.time_up() && !self.root_gap_closed() {
+            let d = spent(&sep);
+            if rounds > 0 && d >= lim {
+                let o = self.lp.objective();
+                let rate = (o - seen.0) / (d - seen.1).max(1.0);
+                if o - seen.0 <= 1e-9 * (1.0 + o.abs()) || rate < last {
+                    break;
+                }
+                // 比べる相手は普通のカットの速さ。相手がいなければ (ループの前) 自分の前の区切り
+                last = if floor > 0.0 { floor } else { rate };
+                (seen, lim) = ((o, d), 2.0 * d);
+            }
+            let allow = if lim > 0.0 { lim - d } else { base };
+            let x = self.lp.col_values();
+            let raw = sep.round(p, &x, allow, sep_deadline(self.deadline));
+            let (lo, up) = (self.dom.global_lo[..n].to_vec(), self.dom.global_up[..n].to_vec());
+            let add: Vec<_> = raw.iter().filter_map(|r| self.flowsplit_cut(r, &lo, &up, &x)).collect();
+            if add.is_empty() {
+                // 手間の区切りで途中なら続き。切るものがなければ終わり
+                if lim > 0.0 && spent(&sep) >= lim {
+                    continue;
+                }
+                break;
+            }
+            (rounds, total) = (rounds + 1, total + add.len());
+            par = self.flowsplit_par(&add);
+            let (m, st0) = (self.lp.num_rows(), self.lp.save_state());
+            self.add_cut_rows(&add);
+            let guard = crate::ticks::budget_guard(base.max(spent(&sep)));
+            let st = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
+            drop(guard);
+            if st != LpStatus::Optimal {
+                let remove: Vec<bool> = (0..self.lp.num_rows()).map(|i| i >= m).collect();
+                self.delete_lp_rows(&remove);
+                self.lp.restore_state(&st0);
+                self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
+                break;
+            }
+            self.remove_inactive_cuts();
+        }
+        if self.params.verbose {
+            let (s, o) = (p.sense_sign, p.offset);
+            eprintln!(
+                "MIP: FLOWSPLIT: point: {:.10e} -> {:.10e}, {rounds} rounds, {total} cuts, rows {}, work {:.3e} of {base:.3e}, cos to the objective mean {:.3} max {:.3}, at {:.2}s",
+                s * (o0 + o), s * (self.lp.objective() + o), self.lp.num_rows(), spent(&sep), par.0, par.1, self.start.elapsed().as_secs_f64()
+            );
+        }
+        sep.used
+    }
+
+    /// 試作 `ENOMOTO_MIP_FLOWSPLIT` の `b`・`c`: 根のカットのループの前に、伸びの手間あたりの速さが前の周より落ちるまで [`Self::flowsplit_run`] を回す。使った手間を返す
+    pub(super) fn flowsplit_before(&mut self) -> f64 {
+        if super::flowsplit::point() {
+            let (o, tk) = (self.lp.objective(), crate::ticks::total());
+            return self.flowsplit_point(o, tk, 0.0);
+        }
+        let (mut last, mut used) = (0.0, 0.0);
+        while !self.time_up() && !self.root_gap_closed() {
+            let (o, tk) = (self.lp.objective(), crate::ticks::total());
+            let (up, w) = self.flowsplit_run(o, tk, last);
+            used += w;
+            let rate = (self.lp.objective() - o) / (crate::ticks::total() - tk + w).max(1.0);
+            if !up || rate < last {
+                break;
+            }
+            last = rate;
+        }
+        used
     }
 
     /// 試作 `ENOMOTO_MIP_PSPLIT`: 比べの時間を丸ごと上限から外した所で呼ぶ (中で使った分を二重に引かない)
@@ -11856,6 +12141,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
         for c in cands[nz0..nz1].iter_mut() {
             c.sub = SUB_MTZ;
         }
+        // 試作 `ENOMOTO_MIP_BALCUT` ([`super::balcut`]、analysis/balcut_20261229): つり合いの等式と同時に使えない組のカット。外側の根だけ
+        if super::balcut::on() && !light && self.nodes == 0 && !self.params.submip && self.snap.is_none() && (self.sep.form_only || super::balcut::has('1')) && super::balcut::applies(p) {
+            let g = self.clique_graph_get();
+            let (d, credit) = (self.deadline, self.root_lp_ticks);
+            let r = super::balcut::separate(p, x, Some(&g), credit, self.params.verbose, &mut || d.is_some_and(|d| std::time::Instant::now() >= d));
+            cands.extend(r.into_iter().filter_map(|(c, r)| conf_candidate(c, r, x)).map(|mut c| {
+                (c.src, c.sub) = (sepprof::SRC_EXTRA, SUB_BALCUT);
+                c
+            }));
+        }
+        if self.sep.bal_only {
+            return cands;
+        }
         if nb0 != usize::MAX {
             for c in cands[nb0..nz0].iter_mut() {
                 c.sub = SUB_BIGMCYC;
@@ -11865,6 +12163,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 元の行 1 本ずつ (診断用 `ENOMOTO_MIP_DEBUG_NO_ROW_CUTS`: 使わない)
         let row_cuts_m = if env_str!("ENOMOTO_MIP_DEBUG_NO_ROW_CUTS").is_some() { 0 } else { p.m };
         // `ENOMOTO_MIP_SEP_ADAPTIVE`: 飛ばしている分離器は使わない ([`SepAdapt`])
+        // 試作 `ENOMOTO_MIP_FORMSTAGE` ([`super::formstage`]): 段の分離では、元の行の c-MIR・zero-half と、implied bound より後の分離器は使わない
+        let row_cuts_m = if self.sep.form_only { 0 } else { row_cuts_m };
         let row_cuts_m = if row_cuts_m > 0 && !self.sep_src_on(sepprof::SRC_ROWS, light) { 0 } else { row_cuts_m };
         // 試作 `ENOMOTO_MIP_SEPALLOC` の `a` ([`super::sepalloc`]): 外側の主の根のラウンドで、zero-half・経路集約・tableau を
         // 伸びの取り分で配る (飛ばすラウンドと上限の倍率)
@@ -11872,7 +12172,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let alloc_run = |src: u8| !alloc || super::sepalloc::run(src);
         let alloc_scale = |src: u8, v: usize| if alloc { (v as f64 * super::sepalloc::scale(src)).min(usize::MAX as f64 / 4.0) as usize } else { v };
         let zh_ad = zh_adapt_on() && !self.params.submip && self.zh_adapt_keep(light);
-        let zh_on = (env_def!("ENOMOTO_MIP_NO_ZEROHALF", "1").is_none() || super::cutmix::zh_on() || zh_ad) && alloc_run(sepprof::SRC_ZH) && self.sep_src_on(sepprof::SRC_ZH, light);
+        let zh_on = (env_def!("ENOMOTO_MIP_NO_ZEROHALF", "1").is_none() || super::cutmix::zh_on() || zh_ad) && !self.sep.form_only && alloc_run(sepprof::SRC_ZH) && self.sep_src_on(sepprof::SRC_ZH, light);
         let zh_max = alloc_scale(sepprof::SRC_ZH, 100);
         // clique カットの使い方は下の説明を参照
         let clique_on = clique_cuts_mode().is_some_and(|m| {
@@ -12044,17 +12344,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_PSPLIT` ([`super::psplit`]、analysis/reform_20261229/3_psplit): 大 M の離接の凸包からのカット
         if super::psplit::on() && (!light || super::psplit::has('t')) && !self.params.submip {
             self.psplit_init();
-            let inner = !super::psplit::at('f') && !super::psplit::at('e');
+            let inner = !super::psplit::at('f') && !super::psplit::at('e') && (self.sep.form_only || !super::formstage::on());
             let dl = sep_deadline(self.deadline);
             // 済むまで: 拡張の LP の双対からまとめて作り、選びを通さずに全部足す (1 本ずつでは目的が動かないことがある)
             if inner && !light && !self.smat.psplit.as_ref().unwrap().done {
                 let b = (self.lp.num_rows() == p.m).then(|| self.lp.basis());
                 let c0 = cap_clock_sep();
-                let cs = super::psplit::whole_cuts(p, self.smat.psplit.as_mut().unwrap(), &sglo, &sgup, b.as_ref(), dl, self.params.verbose);
+                let cap = self.psplit_cap();
+                let cs = super::psplit::whole_cuts(p, self.smat.psplit.as_mut().unwrap(), &sglo, &sgup, b.as_ref(), cap, dl, self.params.verbose);
                 self.smat.psplit.as_mut().unwrap().cap_used += cap_clock_sep() - c0;
                 // 仕上げ (`finish_cut`) は通さない: 小さい係数の吸収が、大 M の行と同じく幅の広いカットの要の項 (目的の列) を消す
                 for raw in cs {
                     if let Some(c) = psplit_candidate(raw, x) {
+                        super::cutrow::mark(&c.coefs.to_vec(), c.rhs, super::cutrow::PSPLIT);
                         cands.push(c);
                     }
                 }
@@ -12076,6 +12378,23 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     push(Some(raw), &mut cands, self);
                 }
             }
+        }
+        // 試作 `ENOMOTO_MIP_FLOWSPLIT` の `r` ([`super::flowsplit::Sep`]): 流れを行き先ごとに分けた書き換えから、今の点を切るカット
+        if super::flowsplit::in_loop() && !light && !self.params.submip {
+            let mut st = self.smat.flowsplit.take().unwrap_or_else(|| super::flowsplit::Sep::new(p));
+            let due = st.due();
+            if !st.is_empty() && due > 0.0 {
+                let raw = st.round(p, x, due, sep_deadline(self.deadline));
+                let n0 = cands.len();
+                for (coefs, rhs) in raw.iter().filter_map(|r| super::flowsplit::absorb(r, &sglo, &sgup, 1e6)) {
+                    cands.extend(conf_candidate(coefs, rhs, x).map(|c| Candidate { sub: super::flowsplit::SUB, ..c }));
+                }
+                st.shown |= cands.len() > n0;
+                if self.params.verbose {
+                    eprintln!("MIP: FLOWSPLIT: {} candidates of {}, due {due:.3e}, used {:.3e}, taken {:?}", cands.len() - n0, raw.len(), st.used, st.taken());
+                }
+            }
+            self.smat.flowsplit = Some(st);
         }
         // 試作 `ENOMOTO_MIP_LSCUT` ([`super::lscut`]、analysis/lscut_20261204): ロットサイズの鎖の (l,S) 不等式 (根・木とも)
         if super::lscut::lscut_on() && !self.params.submip {
@@ -12426,6 +12745,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         tag(&mut cands[nsrc0..], sepprof::SRC_IMPLBD);
         nsrc0 = cands.len();
         sepprof::lap(sepprof::T_IMPLBD, &mut lap);
+        if self.sep.form_only {
+            return cands;
+        }
         // 試作 `ENOMOTO_MIP_RLT` ([`super::rlt`]、既定は切): 行に隠れた積からの RLT カット。根の今の頂点だけ (面の頂点・サブ MIP・ノードでは使わない)
         if !light && fidx == 0 && !self.params.submip && super::rlt::on() && self.sep_src_on(sepprof::SRC_RLT, light) {
             let n0 = cands.len();
@@ -14761,6 +15083,24 @@ impl RawCut {
     fn violated(&self, x: &[f64]) -> bool {
         let (v, big) = self.coefs.iter().fold((-self.rhs, 1.0f64), |(v, b), &(j, a)| (v + a * x[j], b.max(a.abs())));
         v > 1e-6 * big.max(self.rhs.abs())
+    }
+}
+
+/// 診断 [`super::cutrow`]: 候補の種類
+fn cutrow_kind(c: &Candidate) -> u8 {
+    use super::cutrow as k;
+    match (c.src % sepprof::SRC_FACE, c.sub) {
+        (sepprof::SRC_CLIQUE, _) => k::CLIQUE,
+        (sepprof::SRC_IMPLBD, _) => k::IMPLBD,
+        (sepprof::SRC_ROWS, 1 | 2) => k::COVER,
+        (sepprof::SRC_ROWS, 3) => k::FLOWCOVER,
+        (sepprof::SRC_ROWS, _) => k::CMIR1,
+        (sepprof::SRC_ZH, _) => k::ZEROHALF,
+        (sepprof::SRC_PATH | sepprof::SRC_PATHH, _) => k::PATH,
+        (sepprof::SRC_MCF, _) => k::MCF,
+        (sepprof::SRC_TAB, _) => k::TABLEAU,
+        (sepprof::SRC_EXTRA, SUB_MTZ) => k::MTZ,
+        _ => k::OTHER,
     }
 }
 
