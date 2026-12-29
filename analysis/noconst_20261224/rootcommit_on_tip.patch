@@ -1,0 +1,120 @@
+diff --git a/src/mip/lazyprobe.rs b/src/mip/lazyprobe.rs
+index 02e502ef79..71672b515a 100644
+--- a/src/mip/lazyprobe.rs
++++ b/src/mip/lazyprobe.rs
+@@ -125,6 +125,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         edges.sort_unstable();
+         edges.dedup();
+         let mut changed = false;
++        let at_root = self.dom.stack_len() == 0;
+         for &(j, v) in &fix {
+             if self.dom.lo[j] == self.dom.up[j] {
+                 continue;
+@@ -155,6 +156,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         let mut resolved = false;
+         if changed {
+             if self.dom.propagate(p) {
++                self.root_commit_after(at_root);
+                 self.sync_lp();
+                 let _ = self.lp.solve(&self.limits(u64::MAX));
+                 resolved = true;
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index e785ca78a2..83665dfd79 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -14140,6 +14140,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         self.prune_limit_ex(true)
+     }
+ 
++    /// 根の段 (LP プロービングなど) で、固定を伝播し切った後に呼ぶ: 段の始めに変更の記録が空 (`at_root`) だったなら、伝播で積まれた記録を
++    /// 大域の境界に確定する ([`super::domain::Domain::commit_root`])。確定しないと記録が残り、次の固定が保留 (`pending_global`) に回って今の範囲に
++    /// 効かず (同じ列を固定し続ける)、記録が空のときだけ働く根の段 (`rcloop_round`・`rlpp_round`) も止まる (analysis/noconst_20261224/next.md 6.24)
++    pub(super) fn root_commit_after(&mut self, at_root: bool) {
++        if at_root && self.dom.stack_len() != 0 {
++            self.dom.commit_root();
++        }
++    }
++
+     /// 大域の境界を締める ([`super::domain::Domain::tighten_global`])。前は締まったら中央の知識の倉庫 (`know`、2026-12-13 に外した) にも札つきで写していた
+     #[track_caller]
+     pub(super) fn tighten_global_here(&mut self, j: usize, upper: bool, v: f64) {
+@@ -39119,6 +39128,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         if !self.dom.propagate(p) {
+             self.dom.infeasible = true;
+         } else {
++            self.root_commit_after(pos == 0);
+             self.sync_lp();
+         }
+         n
+@@ -39642,6 +39652,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         };
+         // 試作 `ENOMOTO_MIP_RLPPU` ([`super::rlppu`]): 各回の直前に最新の暫定値で目的の伝播・被約費用の固定が届いているかを数える (`c`)・当てる (`a`)
+         let mut rlppu_st = [0usize; 6];
++        // 根 (変更の記録が空) から始めたか。始めたなら、回りごとに固定と伝播の結果を根に確定する (下)
++        let at_root = self.dom.stack_len() == 0;
+         'outer: loop {
+             rounds += 1;
+             if rlpp && super::rlppu::on() && self.dom.stack_len() == 0 && !self.params.submip {
+@@ -39788,6 +39800,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                         self.lp.set_total_iterations(it0);
+                         break 'outer;
+                     }
++                    self.root_commit_after(at_root);
+                     self.sync_lp();
+                     saved = self.lp.save_state();
+                 }
+@@ -39810,6 +39823,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 self.dom.infeasible = true;
+                 break;
+             }
++            // 確定しないと、2 回り目からの固定が効かず同じ列を固定し続ける (rentacar: 整数列 22 本で 13056 本「固定」)
++            self.root_commit_after(at_root);
+             // どの固定も手元の境界を動かさなかった (変更の記録があって保留に回っただけ) なら、LP は同じままで次の回も同じ列を試すだけなので終える
+             // (`rp_chain` では上で既に入れてある)
+             if !rp_chain && fixes.iter().zip(&b0).all(|(&(j, _), &(l, u))| self.dom.lo[j] == l && self.dom.up[j] == u) {
+@@ -39939,6 +39954,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 self.dom.infeasible = true;
+                 return false;
+             }
++            // 呼ばれるのは変更の記録が空のときだけ (呼び手が確かめる)
++            self.root_commit_after(true);
+             self.sync_lp();
+             self.lp.solve(&self.limits(u64::MAX)) == LpStatus::Optimal
+         } else {
+@@ -39979,6 +39996,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 self.dom.infeasible = true;
+                 return false;
+             }
++            // 呼ばれるのは変更の記録が空のときだけ (呼び手が確かめる)
++            self.root_commit_after(true);
+             self.sync_lp();
+             st[5] += 1;
+             let s = self.lp.solve(&self.limits(u64::MAX));
+@@ -47081,6 +47100,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         let p = self.p;
+         let lim = self.prune_limit();
+         let (mut n, mut skip) = (0usize, 0usize);
++        let at_root = self.dom.stack_len() == 0;
+         for (j, lo, up, cut) in fx {
+             if !(cut >= lim) {
+                 skip += 1;
+@@ -47099,6 +47119,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             if !self.dom.propagate(p) {
+                 self.dom.infeasible = true;
+             } else {
++                self.root_commit_after(at_root);
+                 self.sync_lp();
+                 let st = self.lp.solve(&self.limits(u64::MAX));
+                 if matches!(st, LpStatus::Infeasible | LpStatus::ObjectiveBound) && !self.lpinf_untrusted(st) {
+diff --git a/src/mip/treefix.rs b/src/mip/treefix.rs
+index e5b21f1938..7cf58731ce 100644
+--- a/src/mip/treefix.rs
++++ b/src/mip/treefix.rs
+@@ -164,6 +164,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             if self.dom.infeasible || !self.dom.propagate(p) {
+                 closed = true;
+             } else {
++                self.root_commit_after(true);
+                 self.sync_lp();
+                 let st = self.lp.solve(&self.limits(tunable!("ENOMOTO_T_MIP_TREEFIX_ROOT_ITERS", 50000u64, u64)));
+                 match st {

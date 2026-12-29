@@ -1,0 +1,463 @@
+diff --git a/analysis/slow_coll_20261219/subouter/.gitignore b/analysis/slow_coll_20261219/subouter/.gitignore
+deleted file mode 100644
+index 333c1e910a..0000000000
+--- a/analysis/slow_coll_20261219/subouter/.gitignore
++++ /dev/null
+@@ -1 +0,0 @@
+-logs/
+diff --git a/analysis/slow_coll_20261219/subouter/six.py b/analysis/slow_coll_20261219/subouter/six.py
+deleted file mode 100644
+index 4da7b52005..0000000000
+--- a/analysis/slow_coll_20261219/subouter/six.py
++++ /dev/null
+@@ -1,45 +0,0 @@
+-"""試作 ENOMOTO_MIP_SUBOUTER (hsfast.md の 12 節) を、根のサブ MIP の弱さが出た 6 問で既定と比べる (1T・600 秒・種 1、同じ台で並べる)。
+-使い方 (リポジトリの根から): python3 analysis/slow_coll_20261219/subouter/six.py [秒 (既定 600)] [スレッド数 (既定 1)] [種 (既定 1)]
+-結果は six_t<スレッド>_s<種>.jsonl (同じ (問題, 腕) は飛ばすので、止めても同じコマンドで続きから回る)。ログは logs/ (gzip、コミットしない)。"""
+-import gzip, json, os, platform, subprocess, sys, time
+-from pathlib import Path
+-D = Path(__file__).resolve().parent
+-WT = D.parents[2]
+-(D / "logs").mkdir(exist_ok=True)
+-TL = float(sys.argv[1]) if len(sys.argv) > 1 else 600.0
+-TH = int(sys.argv[2]) if len(sys.argv) > 2 else 1
+-SEED = int(sys.argv[3]) if len(sys.argv) > 3 else 1
+-PROBS = ["neos-555424", "neos-3118745-obra", "neos-4805882-barwon", "uccase8", "supportcase34", "neos-555343"]
+-ARMS = {"def": {}, "so": {"ENOMOTO_MIP_SUBOUTER": "1"}}
+-OUT = D / f"six_t{TH}_s{SEED}.jsonl"
+-done = set()
+-if OUT.exists():
+-    for l in OUT.read_text().splitlines():
+-        r = json.loads(l)
+-        done.add((r["problem"], r["arm"]))
+-commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=WT, capture_output=True, text=True).stdout.strip()
+-for i, p in enumerate(PROBS):
+-    order = list(ARMS) if i % 2 == 0 else list(ARMS)[::-1]
+-    for a in order:
+-        if (p, a) in done:
+-            continue
+-        env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
+-        env.update(ENOMOTO_MIP_THREADS=str(TH), ENOMOTO_T_MIP_SEED=str(SEED), OPENBLAS_NUM_THREADS="1", ENOMOTO_MIP_LOG="1", ENOMOTO_MIP_TRACE_INC="1", **ARMS[a])
+-        log = D / "logs" / f"{p}_{a}_t{TH}_s{SEED}.log"
+-        t0 = time.time()
+-        with open(log, "w") as f:
+-            pr = subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(WT / ".miplib_cache" / f"{p}.mps"),
+-                                 "--time-limit", str(int(TL)), "--threads", str(TH)], cwd=WT, env=env, stdout=subprocess.PIPE, stderr=f, text=True)
+-        js = [l for l in pr.stdout.splitlines() if l.startswith("{")]
+-        res = json.loads(js[-1]) if js else {"status": "crash", "returncode": pr.returncode}
+-        res.pop("x", None); res.pop("trace", None)
+-        inc = [l.split()[1:3] for l in open(log) if l.startswith("MIP-INC")]
+-        row = {"problem": p, "arm": a, "seed": SEED, "threads": TH, "tl": TL, "result": res, "inc": [(float(t), float(z)) for t, z in inc][-30:],
+-               "wall": round(time.time() - t0, 1), "commit": commit, "host": platform.node()}
+-        with open(OUT, "a") as f:
+-            f.write(json.dumps(row) + "\n")
+-        with open(log, "rb") as fi, gzip.open(str(log) + ".gz", "wb") as fo:
+-            fo.write(fi.read())
+-        log.unlink()
+-        print(p, a, res.get("status"), res.get("objective"), res.get("time"), flush=True)
+-print("ALLDONE", flush=True)
+diff --git a/analysis/slow_coll_20261219/subouter/six_t1_s1.jsonl b/analysis/slow_coll_20261219/subouter/six_t1_s1.jsonl
+deleted file mode 100644
+index 12885d3741..0000000000
+--- a/analysis/slow_coll_20261219/subouter/six_t1_s1.jsonl
++++ /dev/null
+@@ -1,12 +0,0 @@
+-{"problem": "neos-555424", "arm": "def", "seed": 1, "threads": 1, "tl": 600.0, "result": {"status": "time_limit", "objective": 1831800.0, "bound": 1286800.0, "nodes": 51007, "time": 600.039176956001, "root_bound": 1286800.0, "root_lp_value": 1286800.0, "root_lp_time": 0.09288776, "first_solution_time": 0.488420635, "first_solution_objective": 3454200.0}, "inc": [[0.4884, 3454200.0], [0.9572, 3445800.0], [1.0869, 3437400.0], [13.9237, 3402600.0], [25.4735, 3122600.0], [26.2438, 2865100.0], [28.4038, 2860900.0], [47.0563, 2858800.0], [72.745, 2852500.0], [79.1986, 2834500.0], [83.6921, 2832400.0], [89.4354, 2824900.0], [92.6081, 2815300.0], [93.7938, 2813200.0], [95.0105, 2811100.0], [100.8797, 2580900.0], [128.2385, 2573400.0], [134.3326, 2343200.0], [160.0152, 2335700.0], [310.3622, 2328200.0], [368.8868, 2093200.0], [404.988, 2085700.0], [481.9675, 2078200.0], [498.8948, 1846800.0], [514.8367, 1839300.0], [522.2669, 1831800.0]], "wall": 600.3, "commit": "a1c64fef79", "host": "vm"}
+-{"problem": "neos-555424", "arm": "so", "seed": 1, "threads": 1, "tl": 600.0, "result": {"status": "time_limit", "objective": 1316800.0, "bound": 1286800.0000000002, "nodes": 219463, "time": 600.0812589160014, "root_bound": 1286800.0, "root_lp_value": 1286800.0, "root_lp_time": 0.090470802, "first_solution_time": 0.480960326, "first_solution_objective": 3454200.0}, "inc": [[0.481, 3454200.0], [0.9458, 3445800.0], [1.0725, 3437400.0], [5.4291, 1324300.0], [6.5384, 1316800.0]], "wall": 600.3, "commit": "a1c64fef79", "host": "vm"}
+-{"problem": "neos-3118745-obra", "arm": "so", "seed": 1, "threads": 1, "tl": 600.0, "result": {"status": "time_limit", "objective": 256.0, "bound": 255.0, "nodes": 463345, "time": 600.1020537200002, "root_bound": 253.83333333333348, "root_lp_value": 253.83333333333348, "root_lp_time": 0.007867326, "first_solution_time": 0.010879816, "first_solution_objective": 604.0}, "inc": [[0.0109, 604.0], [0.0113, 600.0], [0.0121, 593.0], [0.0123, 580.0], [0.0125, 573.0], [0.0309, 276.0], [1.3541, 264.0], [1.8884, 262.0], [24.9223, 261.0], [29.6241, 258.0], [593.1399, 256.0]], "wall": 600.3, "commit": "a1c64fef79", "host": "vm"}
+-{"problem": "neos-3118745-obra", "arm": "def", "seed": 1, "threads": 1, "tl": 600.0, "result": {"status": "time_limit", "objective": 256.0, "bound": 255.0, "nodes": 462799, "time": 600.144822803999, "root_bound": 253.83333333333348, "root_lp_value": 253.83333333333348, "root_lp_time": 0.007674378, "first_solution_time": 0.010190014, "first_solution_objective": 604.0}, "inc": [[0.0102, 604.0], [0.0106, 600.0], [0.0114, 593.0], [0.0116, 580.0], [0.0118, 573.0], [0.031, 276.0], [22.7451, 274.0], [23.7255, 262.0], [24.4914, 261.0], [24.7699, 257.0], [25.5936, 256.0]], "wall": 600.3, "commit": "a1c64fef79", "host": "vm"}
+-{"problem": "neos-4805882-barwon", "arm": "def", "seed": 1, "threads": 1, "tl": 600.0, "result": {"status": "time_limit", "objective": 3030.0, "bound": 2464.8505697468718, "nodes": 5251, "time": 600.0670454010015, "root_bound": 2376.605040020745, "root_lp_value": 1623.6410602285505, "root_lp_time": 0.301096713, "first_solution_time": 0.39562886, "first_solution_objective": 55375.67142855396}, "inc": [[0.3956, 55375.67142855396], [67.4619, 14191.21428571429], [67.7099, 14022.51428571429], [69.1945, 3720.0], [72.8032, 3618.75], [73.0254, 3395.0], [87.2089, 3375.0], [91.8454, 3173.7], [95.8994, 3050.0], [116.0094, 3030.0]], "wall": 600.3, "commit": "a1c64fef79", "host": "vm"}
+-{"problem": "neos-4805882-barwon", "arm": "so", "seed": 1, "threads": 1, "tl": 600.0, "result": {"status": "time_limit", "objective": 3020.0, "bound": 2417.482732581944, "nodes": 6465, "time": 600.0501096189982, "root_bound": 2376.605040020745, "root_lp_value": 1623.6410602285505, "root_lp_time": 0.316511412, "first_solution_time": 0.341111714, "first_solution_objective": 55375.67142855396}, "inc": [[0.3411, 55375.67142855396], [68.5142, 4368.6], [72.225, 3050.0], [580.833, 3035.0], [584.1752, 3020.0]], "wall": 600.3, "commit": "a1c64fef79", "host": "vm"}
+-{"problem": "uccase8", "arm": "so", "seed": 1, "threads": 1, "tl": 600.0, "result": {"status": "time_limit", "objective": 11175.733680050002, "bound": 11159.79063262022, "nodes": 3286, "time": 600.0526257099991, "root_bound": null, "root_lp_value": null, "root_lp_time": null, "first_solution_time": 82.933592139, "first_solution_objective": 11148.085544589987}, "inc": [[82.9336, 11148.08554458999], [128.1837, 11140.87334238], [150.4426, 11138.11413877996], [171.3748, 11136.75839883998], [200.5201, 11134.11051707], [231.2573, 11133.72767715], [253.6231, 11133.29101477001], [268.1871, 11132.35726986], [285.5533, 11131.76286945], [317.457, 11130.39475684], [342.0051, 11129.88239525001], [360.5426, 11129.68066643999], [377.3249, 11129.52168608], [395.4347, 11129.16999357], [421.6543, 11129.11895005], [460.3913, 11128.91850953], [483.1114, 11128.80753663001], [503.2381, 11128.78961456], [554.9115, 11128.78436505]], "wall": 600.4, "commit": "a1c64fef79", "host": "vm"}
+-{"problem": "uccase8", "arm": "def", "seed": 1, "threads": 1, "tl": 600.0, "result": {"status": "time_limit", "objective": 11242.649839693864, "bound": 11160.14552666495, "nodes": 3801, "time": 600.0510833879998, "root_bound": 11158.97587481379, "root_lp_value": 11142.163195513467, "root_lp_time": 5.649430188, "first_solution_time": 62.195997491, "first_solution_objective": 11897.85236451}, "inc": [[62.196, 11897.85236451], [71.6827, 11274.79275381], [112.6937, 11270.37004722], [135.2697, 11267.23891189], [161.0696, 11263.63333959], [175.9912, 11256.52676497001], [192.5341, 11255.79608559], [207.445, 11254.30399642001], [226.3296, 11253.41661639], [237.9139, 11253.01356215001], [249.5801, 11252.8914981], [262.2858, 11252.35955387001], [275.0798, 11250.95387385], [300.9682, 11250.93016594], [339.6967, 11250.87981934], [375.4509, 11250.32069261], [388.7873, 11250.01806359], [412.7723, 11249.34853351], [438.7734, 11248.85000181], [456.0172, 11247.66213421], [489.2058, 11245.1242282], [505.0887, 11245.09212160001], [540.3544, 11244.21124139001], [553.9275, 11243.62891989], [565.5359, 11243.45002314001], [583.0792, 11242.71010759], [600.0041, 11242.64983969408], [600.03, 11242.64983967489]], "wall": 600.3, "commit": "a1c64fef79", "host": "vm"}
+-{"problem": "supportcase34", "arm": "def", "seed": 1, "threads": 1, "tl": 600.0, "result": {"status": "time_limit", "objective": 94.0, "bound": 80.00000000000026, "nodes": 12628, "time": 600.0275480370001, "root_bound": 79.99999999999993, "root_lp_value": 72.66411619588516, "root_lp_time": 1.334746856, "first_solution_time": 3.63608588, "first_solution_objective": 148.0}, "inc": [[3.6361, 148.0], [3.7491, 147.0], [4.2032, 146.0], [4.2299, 145.0], [5.5164, 144.0], [44.5722, 143.0], [47.1672, 141.0], [66.3981, 140.0], [66.6624, 139.0], [91.553, 137.0], [91.78, 136.0], [129.3876, 135.0], [164.4903, 134.0], [179.8946, 126.0], [182.8508, 125.0], [220.5717, 117.0], [224.0698, 114.0], [226.9383, 111.0], [236.9742, 110.0], [249.4957, 107.0], [309.3163, 105.0], [326.0422, 104.0], [337.7162, 101.0], [386.1675, 100.0], [426.3509, 99.0], [460.252, 95.0], [463.5596, 94.0]], "wall": 600.5, "commit": "a1c64fef79", "host": "vm"}
+-{"problem": "supportcase34", "arm": "so", "seed": 1, "threads": 1, "tl": 600.0, "result": {"status": "time_limit", "objective": 90.0, "bound": 80.00000000000026, "nodes": 15825, "time": 600.0239979479993, "root_bound": 79.99999999999993, "root_lp_value": 72.66411619588516, "root_lp_time": 1.517491015, "first_solution_time": 3.854724759, "first_solution_objective": 148.0}, "inc": [[3.8547, 148.0], [3.9766, 147.0], [4.4419, 146.0], [4.4693, 145.0], [5.933, 144.0], [45.7872, 143.0], [48.3164, 141.0], [54.4526, 98.0], [55.4549, 91.0], [58.4711, 90.0]], "wall": 600.4, "commit": "a1c64fef79", "host": "vm"}
+-{"problem": "neos-555343", "arm": "so", "seed": 1, "threads": 1, "tl": 600.0, "result": {"status": "time_limit", "objective": 1557800.0, "bound": 1512800.0000000005, "nodes": 214025, "time": 600.1002293809979, "root_bound": 1512800.0, "root_lp_value": 1332000.0, "root_lp_time": 0.077317639, "first_solution_time": 0.093949163, "first_solution_objective": 3362400.0}, "inc": [[0.0939, 3362400.0], [0.5665, 3111800.0], [3.948, 1572800.0], [4.1929, 1565300.0], [597.9829, 1557800.0]], "wall": 600.3, "commit": "a1c64fef79", "host": "vm"}
+-{"problem": "neos-555343", "arm": "def", "seed": 1, "threads": 1, "tl": 600.0, "result": {"status": "time_limit", "objective": 3036800.0, "bound": 1512800.0000000005, "nodes": 110039, "time": 600.0855483760024, "root_bound": 1512800.0, "root_lp_value": 1332000.0, "root_lp_time": 0.084549494, "first_solution_time": 0.111543615, "first_solution_objective": 3362400.0}, "inc": [[0.1115, 3362400.0], [0.6352, 3111800.0], [216.9524, 3104300.0], [217.6519, 3096800.0], [251.1038, 3089300.0], [359.8009, 3081800.0], [387.456, 3059300.0], [440.4821, 3051800.0], [440.8071, 3044300.0], [487.2214, 3036800.0]], "wall": 600.4, "commit": "a1c64fef79", "host": "vm"}
+diff --git a/src/mip/compsplit.rs b/src/mip/compsplit.rs
+index 2ff94692bb..c8dcb6ddb9 100644
+--- a/src/mip/compsplit.rs
++++ b/src/mip/compsplit.rs
+@@ -334,8 +334,7 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult>
+     // `ENOMOTO_MIP_SUBCOMP=2` (試作): 外側の問題そのものが成分に分かれて解かれているとき (uccase8 など) も、その成分の中の
+     // サブ MIP を分ける (`1` は成分の求解の中のサブ MIP では分けない)。止めるのは成分の求解そのもの (入れ子の深さが同じ) だけ
+     let sub_in_child = sub_ok && env_str!("ENOMOTO_MIP_SUBCOMP").is_some_and(|v| v == "2");
+-    // 試作 `ENOMOTO_MIP_SUBOUTER` (hsfast.md の 12 節): 外側の形で解く根のサブ MIP も、`2` と同じ規則で成分の中でも分ける
+-    let blocked_by_child = if sub_in_child || params.sub_outer { child_blocks_subcomp2() } else { in_child() };
++    let blocked_by_child = if sub_in_child { child_blocks_subcomp2() } else { in_child() };
+     if !on() || blocked_by_child || (params.submip && !sub_ok) || params.restarts > 0 {
+         return None;
+     }
+@@ -394,9 +393,6 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult>
+     // 定数: 元の定数 + 固定された列の費用
+     let constant = p.offset + (0..p.n).filter(|&j| !free(j)).map(|j| p.cost[j] * p.col_lo[j]).sum::<f64>();
+     // 全体の暫定解の記録 ([`super::record_incumbent`]・`ENOMOTO_MIP_TRACE_INC`): 成分の暫定解の値を全体の値にまとめるための表 (求解には使わない)
+-    // サブ MIP の中で分けるとき (`SUBCOMP`・`SUBOUTER`) は外側の成分の表を退避し、終わりに戻す (hsfast.md の 12 節)
+-    let sub_split = params.submip || params.sub_outer;
+-    let outer_trace = if sub_split { super::trace_inc_comp_take() } else { None };
+     super::trace_inc_comp(constant, Some((0..k).map(|c| iso[c].as_ref().map_or(c, |(r, _)| *r)).collect()));
+     let cur = super::trace_inc_cur;
+     // 解く順: 代表の成分を小さい順 (非零の数、同点は先頭の列の番号)
+@@ -637,12 +633,8 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult>
+         }
+     }
+     // 根の LP・根の下界の記録を全体の値にまとめる (記録だけ。結果のない成分は -inf で、まとめた値が有限でなければ置かない)
+-    if sub_split {
+-        super::trace_inc_comp_restore(outer_trace);
+-    } else {
+-        super::comp_root_finish(&res.iter().map(|r| r.as_ref().map_or(f64::NEG_INFINITY, |r| r.best_bound)).collect::<Vec<_>>());
+-        super::trace_inc_comp(0.0, None);
+-    }
++    super::comp_root_finish(&res.iter().map(|r| r.as_ref().map_or(f64::NEG_INFINITY, |r| r.best_bound)).collect::<Vec<_>>());
++    super::trace_inc_comp(0.0, None);
+     Some(combine(p, &comps, res, constant, t0))
+ }
+ 
+diff --git a/src/mip/heuristics.rs b/src/mip/heuristics.rs
+index eb57bee8e3..d5ae8ee7ef 100644
+--- a/src/mip/heuristics.rs
++++ b/src/mip/heuristics.rs
+@@ -2549,17 +2549,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             // 時間・ノードの上限は上で与えた (土台の値は使わない)
+             ..super::solver::MipParams::submip_base(time_limit, 0, self.params.seed)
+         };
+-        // 試作 `ENOMOTO_MIP_SUBOUTER` (既定は切、analysis/slow_coll_20261219/hsfast.md の 12 節): 外側の根の RENS・RINS のサブ MIP は、
+-        // サブ MIP の軽くした設定 (強分岐・根のカット・木の中の発見法・LCG など) を使わず、外側の求解と同じ形で解く
+-        // (neos-555424 の根の RENS のサブ問題は、`params.submip` の読み出しを全部外側の扱いにすると 500 ノードで 1.30e6、サブ MIP の形では
+-        // 1.63〜1.68e6。効く所は 1 か所に集まらない。11 節)。時間・ノードの上限と成果連動の打ち切り ([`super::solver::ROOT_SUBMIP_CTL`]) は今のまま
+-        // 外側の形のサブ MIP の中 (`sub_outer`。成分の子にも引き継ぐ) とサブ MIP の入れ子の中では使わない (使うと中の根の RENS がまた
+-        // 外側の形になり、入れ子が止まらない。neos-3118745-obra の種 3 でスタックが溢れた)
+-        let params = if subouter_on() && !self.params.submip && !self.params.sub_outer && SUBMIP_DEPTH.with(|d| d.get()) == 0 && self.snap.is_none() && self.nodes <= 1 && (self.heur_label.contains("RENS") || self.heur_label.contains("RINS")) {
+-            super::solver::MipParams { submip: false, sub_outer: true, ..params }
+-        } else {
+-            params
+-        };
+         // 今の LP の基底 (列の状態) をサブ MIP の根の LP の初めの基底にする (HiGHS の `rootbasis`。`ENOMOTO_MIP_NO_SUBMIP_BASIS` で
+         // 使わない)。停滞による打ち切り (`ENOMOTO_T_MIP_SUBMIP_STALL`) と合わせて 93 問 (4 スレッド・60 秒、2 回): 主ギャップの和
+         // 13.77 -> 12.99、SGM 38.29 -> 37.66 秒 (analysis/mip_primal_weakness_20261016.md)
+@@ -2640,8 +2629,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 None => h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),
+             }
+         } else {
+-            // 試作 `ENOMOTO_MIP_SUBOUTER`: 外側の形のサブ MIP の間は、外側の求解の途中の状態を持つスレッドごとの欄を退避する
+-            let _so = params.sub_outer.then(super::solver::SubOuterTls::enter);
+             super::solve_problem(&sub, params, env_str!("ENOMOTO_MIP_SUBMIP_NO_PRESOLVE").is_none())
+         };
+         if let Some(prev) = tk_prev {
+@@ -5231,8 +5218,3 @@ fn viol_narrow(a: f64, lo: f64, up: f64) -> f64 {
+ pub(crate) fn infrins_on() -> bool {
+     env_str!("ENOMOTO_MIP_INFRINS").is_some()
+ }
+-
+-/// 試作 `ENOMOTO_MIP_SUBOUTER` (既定は切): 外側の根の RENS・RINS のサブ MIP を外側の求解と同じ形で解く ([`super::solver::MipParams::sub_outer`])
+-pub(crate) fn subouter_on() -> bool {
+-    env_str!("ENOMOTO_MIP_SUBOUTER").is_some_and(|v| v != "0")
+-}
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index a1811a9fb6..fb63ff99e8 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -765,9 +765,6 @@ pub(crate) fn record_incumbent(z: f64) {
+ /// 成分分解の前に作られたものの値は全体の値なので、成分の表を通さずにそのまま記録する。今までは今の成分の値として表に入り、
+ /// 全体の値が二重に足されて最適値より良い値が記録された (mzzv42z の 4T、analysis/mzzv42z_inc_20261219)
+ pub(crate) fn record_incumbent_from(ctx: u64, z: f64) {
+-    if ctx == INC_CTX_SUB {
+-        return;
+-    }
+     let Some(g) = whole_value(ctx, z) else { return };
+     let Ok(mut s) = RUN_STATS.lock() else { return };
+     let t = s.t0.map_or(0.0, |t0| t0.elapsed().as_secs_f64());
+@@ -822,23 +819,9 @@ static COMP_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::ne
+ 
+ /// 暫定解の記録の今の文脈: 成分分解の中ならその表の世代、外なら 0 ([`record_incumbent_from`] に添える)
+ pub(crate) fn inc_ctx() -> u64 {
+-    // 試作 `ENOMOTO_MIP_SUBOUTER` (analysis/slow_coll_20261219/hsfast.md の 12 節): 外側の形で解くサブ MIP (`submip` が偽) の中の値は
+-    // サブ問題の値なので記録しない ([`INC_CTX_SUB`])。中で作られたスレッドも、作られたときのこの文脈で外れる
+-    if in_submip() {
+-        return INC_CTX_SUB;
+-    }
+     INC_TRACE.lock().ok().and_then(|s| s.comp.as_ref().map(|c| c.gen)).unwrap_or(0)
+ }
+ 
+-/// [`inc_ctx`] の、サブ MIP の中の文脈 ([`record_incumbent_from`] は記録しない)
+-const INC_CTX_SUB: u64 = u64::MAX;
+-
+-/// 試作 `ENOMOTO_MIP_SUBOUTER` が入っていて、サブ MIP の中か ([`record_root_bound`]・[`record_root_lp`]・[`record_root_heur_start`] は
+-/// 記録しない。`submip` が偽のサブ MIP も入れ子の深さで外す)。試作が切なら今までどおり (既定の記録は変えない)
+-fn in_submip() -> bool {
+-    heuristics::subouter_on() && heuristics::SUBMIP_DEPTH.with(|d| d.get()) > 0
+-}
+-
+ pub(crate) static INC_TRACE: std::sync::Mutex<IncTrace> = std::sync::Mutex::new(IncTrace { best: f64::INFINITY, comp: None });
+ 
+ thread_local! {
+@@ -901,19 +884,6 @@ pub(crate) fn trace_inc_comp(constant: f64, rep: Option<Vec<usize>>) {
+     }
+ }
+ 
+-/// サブ MIP の中の成分分解 (`ENOMOTO_MIP_SUBCOMP`・`ENOMOTO_MIP_SUBOUTER`) の間、外側の成分の表を退避する (終わりに
+-/// [`trace_inc_comp_restore`] で戻す。退避しないと、外側が成分に分かれている問題 (uccase8) で外側の表を上書きして最後に消す)
+-pub(crate) fn trace_inc_comp_take() -> Option<CompTrace> {
+-    INC_TRACE.lock().ok().and_then(|mut s| s.comp.take())
+-}
+-
+-/// [`trace_inc_comp_take`] で退避した表を戻す
+-pub(crate) fn trace_inc_comp_restore(c: Option<CompTrace>) {
+-    if let Ok(mut s) = INC_TRACE.lock() {
+-        s.comp = c;
+-    }
+-}
+-
+ /// 今解いている成分 ([`trace_inc_comp`] の中。`usize::MAX` で受け取らない)
+ pub(crate) fn trace_inc_cur(c: usize) {
+     if let Ok(mut s) = INC_TRACE.lock() {
+@@ -981,9 +951,6 @@ pub(crate) fn outer_elapsed() -> Option<f64> {
+ 
+ /// 最初の根のヒューリスティクスを始めた時刻を記録する (2 回目以降は何もしない)。
+ pub(crate) fn record_root_heur_start() {
+-    if in_submip() {
+-        return;
+-    }
+     if let Ok(mut s) = RUN_STATS.lock() {
+         if s.root_heur_t.is_none() {
+             s.root_heur_t = s.t0.map(|t0| t0.elapsed().as_secs_f64());
+@@ -1003,9 +970,6 @@ pub(crate) fn root_submip_ref_secs() -> Option<f64> {
+ /// min(暫定解の目的値, その LP の値) なので、ここで切り詰める
+ /// 最初の根の LP の目的値 `z` と秒 `secs` を記録する ([`RunStats::root_lp`]、最初の 1 回だけ)
+ pub(crate) fn record_root_lp(z: f64, secs: f64) {
+-    if in_submip() {
+-        return;
+-    }
+     if comp_root_record(|c, k| {
+         c.root_lp[k].get_or_insert((z, secs));
+     }) {
+@@ -1019,9 +983,6 @@ pub(crate) fn record_root_lp(z: f64, secs: f64) {
+ }
+ 
+ pub(crate) fn record_root_bound(z: f64) {
+-    if in_submip() {
+-        return;
+-    }
+     let cb = comp_best_cur();
+     let clamp = env_str!("ENOMOTO_MIP_ROOT_BOUND_CLAMP").is_none_or(|v| v != "0");
+     if let Some(best) = cb {
+@@ -3212,8 +3173,7 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
+     // 試作 `HYBRID` の `e` ([`sideflow`]): サブ MIP (前処理の中の VB01 など) の中では、1 スレッドの副の流れの呼び口を止める
+     // (サブ MIP の時間の上限を副の流れが食い、VB01 が解に届かなくなる。README 20 節)
+     let _ys = params.submip.then(crate::cancel::suspend_yield);
+-    // 試作 `ENOMOTO_MIP_SUBOUTER` の外側の形のサブ MIP (`sub_outer`) も一番外の求解ではない (共有の状態を戻さない。hsfast.md の 12 節)
+-    let outer = !params.submip && !params.sub_outer && params.restarts == 0;
++    let outer = !params.submip && params.restarts == 0;
+     // `ENOMOTO_MIP_SUBB_SYM` (試作、既定では使わない): サブ MIP の求解の間は外側の対称性の表を退避し、サブ MIP が自分で検出した表を使う
+     // (終わりに外側の表を戻す。[`subb::SymScope`])
+     let _subb_sym = (params.submip && params.restarts == 0 && subb::sym_on()).then(subb::SymScope::enter);
+@@ -3683,7 +3643,7 @@ pub(crate) fn rows_fingerprint(rows: &[Vec<(usize, f64)>]) -> u64 {
+ /// 受け渡し (PRELCG・SCCEQ) を立てる所は、これで守る。子は別のスレッドで根だけ解いて一時停止したまま戻らないことがあり、立てると
+ /// 止める所を通らずに溜まる (analysis/clsimp_20261207 の 6 節、analysis/unify_20261208 の 5 節)
+ fn outer_solve(params: &MipParams) -> bool {
+-    !params.submip && !params.sub_outer && !compsplit::in_child()
++    !params.submip && !compsplit::in_child()
+ }
+ 
+ /// 外側の最初の求解か (再スタートの後の求解でもない)
+@@ -3707,7 +3667,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
+     } else {
+         p
+     };
+-    if objclq::on() && !params.submip && !params.sub_outer && !compsplit::in_child() {
++    if objclq::on() && !params.submip && !compsplit::in_child() {
+         objclq::reset();
+     }
+     if outer_first(&params) {
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index f3039db8b3..423af59ce3 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -131,9 +131,6 @@ pub struct MipParams {
+     pub seed: u64,
+     /// 元の問題の空間で暫定解を確かめる鎖の番号 ([`super::origchk`]、0 なら確かめない)。外側の求解で振り、再スタート・スレッドへは写しで渡る
+     pub chain_id: u64,
+-    /// 試作 `ENOMOTO_MIP_SUBOUTER` (既定は切、analysis/slow_coll_20261219/hsfast.md の 12 節): 外側の根の RENS・RINS のサブ MIP を、
+-    /// `submip` を偽にして外側の求解と同じ形で解いているか。成果連動の打ち切り ([`ROOT_SUBMIP_CTL`]) はこの印でも受け取る
+-    pub sub_outer: bool,
+ }
+ 
+ /// 種の既定値: 環境変数 `ENOMOTO_T_MIP_SEED` (計測の台本用) の値、なければ 0
+@@ -162,7 +159,6 @@ impl MipParams {
+             tl_base: f64::NAN,
+             seed,
+             chain_id: 0,
+-            sub_outer: false,
+         }
+     }
+ 
+@@ -478,7 +474,7 @@ fn light_root_heur(name: &str) -> bool {
+ 
+ impl Default for MipParams {
+     fn default() -> Self {
+-        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0, sub_outer: false }
++        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0 }
+     }
+ }
+ 
+@@ -7961,8 +7957,7 @@ pub fn solve(p: &MipProblem, params: MipParams) -> MipResult {
+         let _ = super::heuristics::frag_t0();
+     }
+     // `ENOMOTO_MIP_ALNS` (既定): 外側の求解の始め (再スタートの後の求解は除く) で、全スレッドで共有する近傍の状態を初めに戻す
+-    // 試作 `ENOMOTO_MIP_SUBOUTER` の外側の形のサブ MIP (`sub_outer`) では戻さない (外側の求解の途中なので。hsfast.md の 12 節)
+-    if !params.submip && !params.sub_outer && params.restarts == 0 {
++    if !params.submip && params.restarts == 0 {
+         super::alns_cp::reset();
+         noderole_reset();
+     }
+@@ -7971,8 +7966,8 @@ pub fn solve(p: &MipProblem, params: MipParams) -> MipResult {
+     // LP の実装は傾き・切片二段解法
+     let run = || solve_with::<crate::simplex::mip_lp::TwoStageLp>(p, params, None, None);
+     // サブ MIP の経過は利用者向けのログに出さない
+-    let r = if params.submip || params.sub_outer { crate::log::suspend(run) } else { run() };
+-    if !params.submip && !params.sub_outer && params.restarts == 0 && super::alns_cp::on() && env_str!("ENOMOTO_MIP_LOG").is_some() {
++    let r = if params.submip { crate::log::suspend(run) } else { run() };
++    if !params.submip && params.restarts == 0 && super::alns_cp::on() && env_str!("ENOMOTO_MIP_LOG").is_some() {
+         super::alns_cp::summary();
+     }
+     // 試作 `ENOMOTO_MIP_NODEROLE`: 回数と役の統計
+@@ -8346,76 +8341,7 @@ pub(super) fn rstrob_band(ratio: f64) -> Option<bool> {
+     (ratio >= 1.0 / b && ratio < b).then_some(go)
+ }
+ 
+-/// 試作 `ENOMOTO_MIP_SUBOUTER` (analysis/slow_coll_20261219/hsfast.md の 12 節): 外側の形のサブ MIP (`sub_outer`、`submip` が偽) を
+-/// 外側の求解と同じスレッドで解く間だけ、外側の求解の途中の状態を持つスレッドごとの欄 (対称性の表・根の基底・再スタートの持ち越し・
+-/// 開始解・根の並列の作業の口など) を空にし、終わりに外側の値へ戻す。サブ MIP の側は `submip` で外していた所を通るので、
+-/// 戻さないと外側の表をサブ問題の表で上書きする (neos-555424 で、外側の再スタートの後の FJ がサブ問題の `SYM_ORIG` (166 列) で
+-/// 解を作り、長さの違う解で落ちた)。サブ MIP に渡す欄 (`SUBMIP_BASIS`・`SUBMIP_PC`・`ROOT_SUBMIP_CTL`) は触らない
+-pub(crate) struct SubOuterTls(Vec<Box<dyn FnOnce()>>);
+-
+-macro_rules! sub_outer_swap {
+-    ($v:ident, $($t:path),* $(,)?) => {
+-        $(
+-            {
+-                let old = $t.with(|c| c.borrow_mut().take());
+-                $v.push(Box::new(move || $t.with(|c| *c.borrow_mut() = old)));
+-            }
+-        )*
+-    };
+-}
+-
+-impl SubOuterTls {
+-    pub(crate) fn enter() -> Self {
+-        let mut v: Vec<Box<dyn FnOnce()>> = Vec::new();
+-        sub_outer_swap!(
+-            v,
+-            FIND_OUT,
+-            FIND_STOP,
+-            PAR4_SH,
+-            CUT_JOB,
+-            BG_ROOT_BASIS,
+-            BG_ROOT_X,
+-            BG_ROOT_DSE,
+-            DEBUG_SOL,
+-            START_SOL,
+-            REF_SOL,
+-            FJ_HINT,
+-            ROOT_BASIS,
+-            PROBE_BASIS_INFO,
+-            ROOT_DSE,
+-            RESTART_BASIS,
+-            ROOT_BASIS_ROWS,
+-            ROOT_BASIS_SAVED,
+-            RESTART_X,
+-            ROLE_POOL,
+-            super::RESTART_SOL,
+-            super::RESTART_LITS,
+-            super::RESTART_CUTS,
+-            super::RESTART_MCF,
+-            super::RESTART_PC,
+-            super::ORBITOPES,
+-            super::SYM_ORIG,
+-            super::SYM_LEX_GENS,
+-            super::SYM_SST_CHAIN,
+-            super::SYM_OF_GENS,
+-            super::SYM_ALL_GENS,
+-            super::SYM_CUT_GENS,
+-        );
+-        SubOuterTls(v)
+-    }
+-}
+-
+-impl Drop for SubOuterTls {
+-    fn drop(&mut self) {
+-        for f in self.0.drain(..).rev() {
+-            f();
+-        }
+-    }
+-}
+-
+ /// 再スタートの回数の上限 (`ENOMOTO_T_MIP_MAX_RESTARTS`、既定 4。[`small1`] の `r` なら `ENOMOTO_T_MIP_SMALL1_RESTARTS`)。
+-/// 試作 `ENOMOTO_MIP_SUBOUTER` の外側の形のサブ MIP (`sub_outer`) は再スタートしない (呼ぶ所で `sub_outer ||` を付けている。再スタートの
+-/// 持ち越し (`RESTART_SOL` など) はスレッドごとの欄で、外側の求解の途中で使うと混ざる。hsfast.md の 12 節)
+ fn max_restarts(p: &MipProblem) -> u32 {
+     if small1(p, 'r') {
+         return tunable!("ENOMOTO_T_MIP_SMALL1_RESTARTS", 10u32, u32);
+@@ -9590,7 +9516,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
+         subcap_t1: None,
+         subcap_leaves0: None,
+         subcap_deferred: std::collections::VecDeque::new(),
+-        root_submip: if params.submip || params.sub_outer { ROOT_SUBMIP_CTL.with(|c| c.borrow_mut().take()) } else { None },
++        root_submip: if params.submip { ROOT_SUBMIP_CTL.with(|c| c.borrow_mut().take()) } else { None },
+         last_improve_node: None,
+         submip_basis: None,
+         submip_pc: None,
+@@ -38824,7 +38750,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+     /// [`Self::maybe_restart`] の閾値を越えている (この根の終わりで再スタートが見込まれる) か。閾値の数え方は [`Self::maybe_restart`] と同じ
+     pub(super) fn restart_expected(&self, extra: usize) -> bool {
+         let p = self.p;
+-        if self.params.submip || self.snap.is_some() || (self.params.sub_outer || self.params.restarts >= max_restarts(p)) || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() || p.nint == 0 {
++        if self.params.submip || self.snap.is_some() || self.params.restarts >= max_restarts(p) || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() || p.nint == 0 {
+             return false;
+         }
+         let newly = self.newly_fixed_ints() + extra;
+@@ -38880,7 +38806,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         if self.params.submip || self.snap.is_some() || self.time_up() || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() {
+             return false;
+         }
+-        if self.params.sub_outer || self.params.restarts >= max_restarts(self.p) {
++        if self.params.restarts >= max_restarts(self.p) {
+             return false;
+         }
+         let nint = self.p.nint;
+@@ -39003,7 +38929,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         if self.params.submip || self.snap.is_some() || self.incumbent.is_none() || self.time_up() || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() {
+             return None;
+         }
+-        if self.params.sub_outer || self.params.restarts >= max_restarts(self.p) {
++        if self.params.restarts >= max_restarts(self.p) {
+             return None;
+         }
+         let would = self.redcost_fixable_now()?;
+@@ -39043,7 +38969,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         if self.params.submip || self.snap.is_some() || self.incumbent.is_none() || self.time_up() || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() {
+             return None;
+         }
+-        if self.params.sub_outer || self.params.restarts >= max_restarts(self.p) {
++        if self.params.restarts >= max_restarts(self.p) {
+             return None;
+         }
+         let p = self.p;
+@@ -39649,7 +39575,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         if self.params.restarts == 0 && !self.params.submip {
+             RCLOOP_PREV_ROOT_LB.with(|c| c.set(f64::NAN));
+         }
+-        if self.params.submip || (self.params.sub_outer || self.params.restarts >= max_restarts(self.p)) || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() || self.time_up() {
++        if self.params.submip || self.params.restarts >= max_restarts(self.p) || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() || self.time_up() {
+             return None;
+         }
+         // 診断 `ENOMOTO_MIP_ROOTRESTART_FORCE` (既定では使わない。analysis/worse_dual2_20261212 の 8 節): 最初の根の終わりで、新たな固定の数によらず
+@@ -44547,7 +44473,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             return false;
+         }
+         self.tr_huge = 0;
+-        if (self.params.sub_outer || self.params.restarts >= max_restarts(self.p)) || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() || self.time_up() {
++        if self.params.restarts >= max_restarts(self.p) || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() || self.time_up() {
+             return false;
+         }
+         // 新たな固定の数の閾値 (`force` でなければ。従を止める前に確かめる)
