@@ -177,6 +177,7 @@ pub(crate) mod linpre;
 pub(crate) mod seplearn;
 pub(crate) mod sepalloc;
 pub(crate) mod treedepth;
+pub(crate) mod treeedge;
 pub(crate) mod adapt;
 pub(crate) mod rlppu;
 pub(crate) mod lcgzero;
