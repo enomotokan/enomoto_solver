@@ -4768,6 +4768,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 round_ctr += nr;
             }
+            // 試作 `ENOMOTO_MIP_PSPLIT`: 拡張の LP は手間の予算を別に持つので、根のカットの時間の上限には数えない (b1c1s1 では 4 秒の上限を使い切っていた)
+            if let Some(st) = self.smat.psplit.as_mut() {
+                cap_base += std::mem::take(&mut st.cap_used);
+            }
             let now = cap_clock_sep();
             let now = if env_str!("ENOMOTO_MIP_SEP_COUNT_CPU").is_some() { now + self.sstat.sep_par_cpu } else { now };
             // `ENOMOTO_MIP_CUT_AGG` の `e` (単独の試作 `ENOMOTO_MIP_CUT_EXTEND` は 2026-11-18 に削除): 根のカットの時間の上限に来ても、直近 3 ラウンドの目的値の伸びが
@@ -11890,14 +11894,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.smat.psplit = Some(st);
             }
             let dl = sep_deadline(self.deadline);
-            // 最初の 1 回だけ: 拡張の LP の双対からまとめて作り、選びを通さずに全部足す (1 本ずつでは目的が動かないことがある)
-            if !light && !std::mem::replace(&mut self.smat.psplit.as_mut().unwrap().done, true) {
-                let cs = super::psplit::whole_cuts(p, self.smat.psplit.as_ref().unwrap(), &sglo, &sgup, dl, self.params.verbose);
-                let n0 = cands.len();
+            // 済むまで: 拡張の LP の双対からまとめて作り、選びを通さずに全部足す (1 本ずつでは目的が動かないことがある)
+            if !light && !self.smat.psplit.as_ref().unwrap().done {
+                let b = (self.lp.num_rows() == p.m).then(|| self.lp.basis());
+                let c0 = cap_clock_sep();
+                let cs = super::psplit::whole_cuts(p, self.smat.psplit.as_mut().unwrap(), &sglo, &sgup, b.as_ref(), dl, self.params.verbose);
+                self.smat.psplit.as_mut().unwrap().cap_used += cap_clock_sep() - c0;
+                // 仕上げ (`finish_cut`) は通さない: 小さい係数の吸収が、大 M の行と同じく幅の広いカットの要の項 (目的の列) を消す
                 for raw in cs {
-                    push(Some(raw), &mut cands, self);
+                    if let Some(c) = psplit_candidate(raw, x) {
+                        cands.push(c);
+                    }
                 }
-                cands[n0..].iter_mut().for_each(|c| c.forced = true);
             }
             if super::psplit::has('l') {
                 let st = self.smat.psplit.as_mut().unwrap();
@@ -14587,6 +14595,21 @@ fn cutinc_box() -> bool {
 /// 暫定解 `inc` が境界 `lo..up` の外にあるか (許容の範囲を超えて外れた列が 1 つでもある)
 fn inc_outside(inc: &[f64], lo: &[f64], up: &[f64]) -> bool {
     inc.iter().zip(lo.iter().zip(up)).any(|(&v, (&l, &u))| v < l - 1e-6 * (1.0 + l.abs()) || v > u + 1e-6 * (1.0 + u.abs()))
+}
+
+/// 試作 `ENOMOTO_MIP_PSPLIT` ([`super::psplit::whole_cuts`]): まとめて作ったカットを、必ず入れる候補にする。係数の幅が 1e6 を超えるものは捨てる
+/// ([`conf_candidate`] と同じ)。尺度は 2 の冪で、最大と最小の係数の幾何平均を 1 に近づける (最大を 1 にすると小さい係数の列の破れが許容に埋もれる)
+fn psplit_candidate(raw: RawCut, x: &[f64]) -> Option<Candidate> {
+    let (lo, hi) = raw.coefs.iter().fold((f64::INFINITY, 0.0f64), |(l, h), &(_, c)| (l.min(c.abs()), h.max(c.abs())));
+    if raw.coefs.is_empty() || hi / lo > 1e6 {
+        return None;
+    }
+    let s = 2f64.powi(-(0.5 * (lo.log2() + hi.log2())).round() as i32);
+    let coefs: Vec<(usize, f64)> = raw.coefs.iter().map(|&(j, c)| (j, c * s)).collect();
+    let rhs = raw.rhs * s;
+    let norm = coefs.iter().map(|e| e.1 * e.1).sum::<f64>().sqrt();
+    let viol = coefs.iter().map(|&(j, c)| c * x[j]).sum::<f64>() - rhs;
+    Some(Candidate { coefs: coefs.into(), rhs, efficacy: (viol / norm).max(1e-5), forced: true, src: 0, sub: 0, kind: 0 })
 }
 
 /// 試作 `ENOMOTO_MIP_CONFCUT`: 衝突・証明の行 `coefs x <= rhs` (係数は列の昇順) を分離の候補にする。[`finish_cut_impl`] の終わりと同じく、
