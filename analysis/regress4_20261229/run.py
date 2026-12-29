@@ -18,7 +18,7 @@ SO = {a: next((w / "python").rglob("_core*.so")) for a, w in WT.items()}
 MD5 = {a: hashlib.md5(f.read_bytes()).hexdigest()[:10] for a, f in SO.items()}
 SRC = {a: subprocess.run(["git", "-C", str(w), "rev-parse", "--short=10", "HEAD"], capture_output=True, text=True).stdout.strip() for a, w in WT.items()}
 # 測る台本を同じプロセスで動かし、終わりに実際に読み込まれた .so の場所を出す
-WRAP = "import sys,runpy,atexit\natexit.register(lambda: print('SO', sorted({l.split()[-1] for l in open('/proc/self/maps') if '_core' in l}), file=sys.stderr))\nsys.argv=sys.argv[1:]\nrunpy.run_path(sys.argv[0], run_name='__main__')"
+WRAP = "import sys,runpy,atexit\natexit.register(lambda: print('SO', sorted({l.split()[-1] for l in open('/proc/self/maps') if 'enomoto_solver/_core' in l}), file=sys.stderr))\nsys.argv=sys.argv[1:]\nrunpy.run_path(sys.argv[0], run_name='__main__')"
 env0 = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
 for i, (p, q, s) in enumerate(JOBS):
     if (p, q, s) in done: continue
@@ -31,6 +31,7 @@ for i, (p, q, s) in enumerate(JOBS):
             r = subprocess.run([sys.executable, "-c", WRAP, str(WT["tip"] / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(M / f".miplib_cache/{f}.mps"), "--time-limit", str(TL), "--threads", T], env=env, cwd="/", capture_output=True, text=True, errors="replace", timeout=TL * 3)
             js = [l for l in r.stdout.splitlines() if l.startswith("{")]; err = r.stderr; res = json.loads(js[-1]) if js else {"status": "crash", "rc": r.returncode}
         except subprocess.TimeoutExpired as e: res = {"status": "hang"}; err = (e.stderr or b"").decode(errors="replace")
+        if res["status"] == "crash": sys.exit("落ち: " + err[-1500:])
         so = [l for l in err.splitlines() if l.startswith("SO ")]
         with gzip.open(LOGS / f"{NAME}_{a}_{p}_{q}_s{s}.log.gz", "wt") as g: g.write(err)
         if res["status"] not in ("hang", "crash") and (not so or so[-1] != f"SO ['{SO[a]}']"): sys.exit(f"違う .so: {so} ({a})")
