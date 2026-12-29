@@ -17,7 +17,7 @@ diff -ru /tmp/claude-0/s/862524094415/scratchpad/hsrc/highs_orig/mip/HighsMipSol
  #include "mip/HighsMipSolverData.h"
  
  #include <random>
-@@ -2198,6 +2207,110 @@
+@@ -2198,6 +2207,120 @@
    if (clock2_running) profiling->stop(kMipClockEvaluateRootNode2);
  }
  
@@ -31,6 +31,7 @@ diff -ru /tmp/claude-0/s/862524094415/scratchpad/hsrc/highs_orig/mip/HighsMipSol
 +  std::vector<double> x;
 +  struct V { int ub, c, y; double d, e; };
 +  std::vector<V> ov;
++  std::vector<std::pair<int, double>> r0;  // 渡した行の始めの項 (HiGHS は元の行を拡大縮小するので、倍率を戻すのに使う)
 +  {
 +    std::ifstream f(getenv("HIGHS_PATHCMP_IN"));
 +    std::string l;
@@ -42,6 +43,11 @@ diff -ru /tmp/claude-0/s/862524094415/scratchpad/hsrc/highs_orig/mip/HighsMipSol
 +        std::string a, b, i, v;
 +        s >> a >> b >> i >> v;
 +        x.push_back(atof(v.c_str()));
++      } else if (t == "R") {
++        std::string a, b, ac, w; int k, j = -1;
++        s >> a >> b >> ac >> k;
++        if (k > 0) s >> j >> w;
++        r0.emplace_back(j, k > 0 ? atof(w.c_str()) : 1.0);
 +      } else if (t == "V") {
 +        V v; std::string a, b;
 +        s >> v.ub >> v.c >> v.y >> a >> b;
@@ -60,6 +66,10 @@ diff -ru /tmp/claude-0/s/862524094415/scratchpad/hsrc/highs_orig/mip/HighsMipSol
 +  sol.col_value = x;
 +  sol.row_value = act;
 +  fprintf(o, "I ncol %d nrow %d obj %.12g\n", (int)lp.num_col_, (int)lp.num_row_, lpr.getObjective());
++  std::vector<double> rsc(lp.num_row_, 1.0);
++  for (HighsInt j = 0; j < lp.num_col_; ++j)
++    for (HighsInt k = lp.a_matrix_.start_[j]; k < lp.a_matrix_.start_[j + 1]; ++k)
++      if (r0[lp.a_matrix_.index_[k]].first == j) rsc[lp.a_matrix_.index_[k]] = lp.a_matrix_.value_[k] / r0[lp.a_matrix_.index_[k]].second;
 +  auto t0 = std::chrono::steady_clock::now();
 +  auto el = [&]() { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
 +  // 変数上下限: H = HiGHS (行からの抽出 + 全部の 0-1 列のプロービング、60 秒まで + 当方の 2 非零の行のもの)、O = 当方のものだけ
@@ -114,7 +124,7 @@ diff -ru /tmp/claude-0/s/862524094415/scratchpad/hsrc/highs_orig/mip/HighsMipSol
 +        HighsInt len; const HighsInt* ci; const double* cv;
 +        pool.getCut(r.cut, len, ci, cv);
 +        fprintf(o, "K %d %d %d %d %d", arm, sd, r.mix, r.step, (int)r.base.size());
-+        for (auto& b : r.base) fprintf(o, " %d %.17g", b.first, b.second);
++        for (auto& b : r.base) fprintf(o, " %d %.17g", b.first, b.first < lp.num_col_ ? b.second : b.second * rsc[b.first - lp.num_col_]);
 +        fprintf(o, " %.17g %d", pool.getRhs()[r.cut], (int)len);
 +        for (HighsInt q = 0; q < len; ++q) fprintf(o, " %d %.17g", (int)ci[q], cv[q]);
 +        fprintf(o, "\n");
@@ -128,7 +138,7 @@ diff -ru /tmp/claude-0/s/862524094415/scratchpad/hsrc/highs_orig/mip/HighsMipSol
  void HighsMipSolverData::evaluateRootNode(HighsMipWorker& worker) {
    const bool compute_analytic_centre =
        mipsolver.options_mip_->mip_find_analytic_centre;
-@@ -2272,6 +2385,8 @@
+@@ -2272,6 +2395,8 @@
        status == HighsLpRelaxation::Status::kUnbounded)
      return clockOff(profiling);
  

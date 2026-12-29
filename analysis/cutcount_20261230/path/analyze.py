@@ -72,7 +72,7 @@ def one(f):
             if (a, s) in S: add(f"{a}nm.{s}", [k for k in S[a, s] if k[2] == 0], False)
     J = lambda *q: [k for a in q for k in S.get(a, [])]  # noqa: E731
     add("now", J((100, 0), (110, 0)), False)
-    add("99+H", J((99, 0), (1, 0)), False); add("99+O", J((99, 0), (103, 0), (107, 0)), False); add("99+OO", J((99, 0), (100, 1), (110, 1)), False); add("99+121", J((99, 0), (121, 0)), False)
+    add("99+H", J((99, 0), (1, 0)), False); add("99+O", J((99, 0), (103, 0), (107, 0)), False); add("99+OO", J((99, 0), (100, 1), (110, 1)), False); add("99+117", J((99, 0), (117, 0)), False); add("99+116", J((99, 0), (116, 0)), False); add("99+113", J((99, 0), (113, 0)), False)
     r.update(A=A, bad=bad, nchk=nchk, sec=time.time() - T0); return r
 def safe(f):
     try: return one(f)
