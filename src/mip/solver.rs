@@ -10727,6 +10727,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         localcut_gfp: crate::fixhash::HashSet::default(),
         sep_local: false,
         form_only: false,
+        bal_only: false,
         form_back: false,
         sep_act_override: None,
         path_collect: None,
