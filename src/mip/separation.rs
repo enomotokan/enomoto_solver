@@ -3410,6 +3410,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     pub(super) fn root_cut_loop(&mut self, root_iters: u64) -> bool {
         let (f, e) = (super::psplit::at('f'), super::psplit::at('e'));
         let outer = !self.params.submip && self.snap.is_none() && self.sep.cut_cont.is_none() && !CLIQUE_FB_SECOND.with(|c| c.get());
+        // 診断 `ENOMOTO_MIP_DIAG_MIR2=a` ([`mir2sep`]): 根の LP の直後で測って終える
+        if outer && env_str!("ENOMOTO_MIP_DIAG_MIR2") == Some("a") {
+            self.mir2_run("a");
+        }
         // 試作 `ENOMOTO_MIP_BALCUT` の `f` ([`super::balcut`]): ループの前に、つり合いの行のカットだけの段
         if outer && super::balcut::has('f') && !super::formstage::at('f') && super::balcut::applies(self.p) {
             self.sep.bal_only = true;
@@ -11711,6 +11715,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let fidx = if sepprof::AT_FACE.with(|c| c.get()) { 1 } else { 0 };
         let src_off = if fidx == 1 { sepprof::SRC_FACE } else { 0 };
         let tag = |cands: &mut [Candidate], src: u8| {
+            if super::cuts::mir2::recording() {
+                super::cuts::mir2::tag(src);
+            }
             for c in cands.iter_mut() {
                 c.src = src + src_off;
             }
@@ -11901,6 +11908,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let cut_imp = self.smat.cut_imp.clone();
         let imp = if cut_imp.is_empty() { None } else { Some(&cut_imp[..]) };
         let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &xv, vb: if env_str!("ENOMOTO_MIP_NO_VB").is_some() { None } else { vb.as_deref() }, imp };
+        if super::cuts::mir2::recording() {
+            super::cuts::mir2::keep(&vars, &lp_rows[..mr]);
+        }
         // 試作 `ENOMOTO_MIP_HNFCUT` の `l`: 論理変数 (LP の行の活動量) の合同式を表に足す ([`super::hnfcut::extend_logicals`])
         if super::hnfcut::on() {
             super::hnfcut::extend_logicals(&lp_rows[..mr], &is_int, &lo, &up, n);
@@ -14494,6 +14504,9 @@ thread_local! {
 pub(super) fn pathdiag_set_depth(d: usize) {
     PATHDIAG_DEPTH.with(|c| c.set(d));
 }
+
+#[path = "mir2sep.rs"]
+mod mir2sep;
 
 fn finish_cut(
     mut raw: RawCut,
