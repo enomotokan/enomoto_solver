@@ -88,6 +88,8 @@ pub(crate) mod proprepair;
 pub(crate) mod clauselen;
 pub(crate) mod lcgwaste;
 pub(crate) mod cutrow;
+// 診断 `ENOMOTO_MIP_DEBUG_PACKLCG` (analysis/packlcg_20261229、既定では使わない)
+pub(crate) mod packlcg;
 pub(crate) mod leafrow;
 pub(crate) mod submipbank;
 pub(crate) mod rowdeg;
@@ -2248,6 +2250,8 @@ pub(super) fn refine_fixed(p: &MipProblem, x: &[f64]) -> Refined {
             // 連続列のない行は、ここで決まる
             if !p.rows[i].iter().any(|&(j, a)| a != 0.0 && !p.is_int[j]) && {
                 let w = domain::FEASTOL + 8.0 * f64::EPSILON * p.rows[i].iter().map(|&(j, a)| (a * x[j]).abs()).sum::<f64>();
+                // 厳密な整数の行は 1 の単位で ([`problem::exact_int_row`])
+                let w = if w > 0.5 && problem::introw_on() && p.exact_int_row(i) { 0.5 } else { w };
                 lo[i] > w || up[i] < -w
             } {
                 return Refined::Infeasible;
