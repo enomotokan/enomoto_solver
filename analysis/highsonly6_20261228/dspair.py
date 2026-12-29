@@ -1,9 +1,9 @@
 # DUALSTACK=1 と既定 (ACFIX=df) の秒の比べ (1T・上限 300 秒・種 1)。問題は dscount.jsonl から: 組 A = 1 回で空きの整数列の 1% 以上を足した、組 B = 段の秒が根の 5% を超える (害の側、A を除く)。
-# 使い方: python3 dspair.py 作業木 [--q=0] [--set=A|B|AB] [--mins=90] / python3 dspair.py sum  (続きから回る。q1・q2 は並べ替え + REORDER=0)
+# 使い方: python3 dspair.py 作業木 [--q=0] [--set=A|B|AB] [--mins=90] [--on=giam] [--skip=p,…] / python3 dspair.py sum [--on=giam]  (続きから回る。q1・q2 は並べ替え + REORDER=0)
 import gzip, json, math, os, re, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-D = Path(__file__).parent; M = D.parent.parent; O = D / "dspair.jsonl"; LD = D / "logs_dspair"; TMP = Path("/tmp/claude-0/s/453630643649/scratchpad/perm58")
+D = Path(__file__).parent; M = D.parent.parent; ON = next((a[5:] for a in sys.argv if a.startswith("--on=")), "1"); O = D / ("dspair.jsonl" if ON == "1" else f"dspair_{ON}.jsonl"); LD = D / ("logs_dspair" if ON == "1" else f"logs_dspair_{ON}"); TMP = Path("/tmp/claude-0/s/453630643649/scratchpad/perm58")
 C = [json.loads(l) for l in open(D / "dscount.jsonl")]
 A = [r["p"] for r in C if any(u[2] - u[1] >= max(1, .01 * u[0]) for u in r["used"])]
 B = [r["p"] for r in C if r["p"] not in A and r["used"] and sum(u[10] for u in r["used"]) > .05 * (r["root"] or r["time"] or 1e9)]
@@ -27,7 +27,7 @@ def run(p, who):
     if (p, Q, who) in done: return
     mps = src = M / f".miplib_cache/{p}.mps"
     env = {a: b for a, b in os.environ.items() if not a.startswith("ENOMOTO_")} | dict(OPENBLAS_NUM_THREADS="1", ENOMOTO_T_COEF_TIGHTEN_EXACT="2", PYTHONPATH=str(W / "python"), ENOMOTO_T_MIP_SEED="1", ENOMOTO_MIP_LOG="1")
-    if who == "on": env["ENOMOTO_MIP_DUALSTACK"] = "1"
+    if who == "on": env["ENOMOTO_MIP_DUALSTACK"] = ON
     if Q:
         env["ENOMOTO_MIP_REORDER"] = "0"; mps = TMP / f"{p}__q{Q}.mps"
         if not mps.exists(): subprocess.run([sys.executable, "-I", str(D.parent / "frac_20261226/permute_mps.py"), str(src), str(mps), str(Q)], check=True)
@@ -40,7 +40,7 @@ def pair(ip):
     i, p = ip
     if time.time() - T0 > mins * 60: return
     for w in (("on", "off") if i % 2 else ("off", "on")): run(p, w)
-P = (A if "A" in ST else []) + (B if "B" in ST else []); mk = M / ".git/measuring"; mk.write_text(f"pid {os.getpid()}\nwhat dspair\n")
+P = (A if "A" in ST else []) + (B if "B" in ST else []); P = [p for p in P if p not in opt("--skip=", "").split(",")]; mk = M / ".git/measuring"; mk.write_text(f"pid {os.getpid()}\nwhat dspair\n")
 try:
     with ThreadPoolExecutor(3) as ex: list(ex.map(pair, enumerate(P)))
 finally: mk.unlink(missing_ok=True)
