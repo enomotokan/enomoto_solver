@@ -5570,7 +5570,13 @@ impl RawRows {
         let t = std::time::Instant::now();
         let k0 = crate::ticks::lcg_raw_always(&RAW_KINDS);
         let r = self.prop_in(p, d, table, u, others, k0);
-        self.own += crate::ticks::lcg_raw_always(&RAW_KINDS).wrapping_sub(k0);
+        let w = crate::ticks::lcg_raw_always(&RAW_KINDS).wrapping_sub(k0);
+        self.own += w;
+        // 行を締める手間 (種類 7) が手間の時計に入らない所 (LCGBANK の外) では、伝播の手間として数える。数えないと、決定なしで矛盾する探索役が
+        // 予算を使わずに呼ばれ続ける (根の LCG。fuzz_enum の種 3250 で 4182 回)
+        if !crate::ticks::lcg_extra() {
+            crate::ticks::add(crate::ticks::PROP, w + 1);
+        }
         self.ns += t.elapsed().as_nanos() as u64;
         r
     }

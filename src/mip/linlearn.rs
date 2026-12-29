@@ -779,7 +779,18 @@ impl LinPool {
         if !rhs.is_finite() {
             return 3;
         }
-        check_ext(p, &r.coefs, rhs, if k.limit.is_some() { u } else { f64::INFINITY });
+        // 検算: 今解いている問題で実行可能なデバッグ解 (部分問題では範囲の外のことがある) が、目的の行なら打ち切り値より良いとき、行を破らないこと
+        if let Some(x) = check_sol().filter(|x| x.len() == p.n && p.is_feasible(x, 1e-9)) {
+            let z = p.objective(&x) - p.offset;
+            if k.limit.is_none() || z < u - 1e-6 * (1.0 + u.abs()) {
+                let a: f64 = r.coefs.iter().map(|&(j, c)| c * x[j]).sum();
+                CHECK_STATS[0].fetch_add(1, Ordering::Relaxed);
+                if a > rhs + 1e-6 * (1.0 + rhs.abs()) {
+                    CHECK_STATS[1].fetch_add(1, Ordering::Relaxed);
+                    eprintln!("LINLEARN_CHECK: leaf row cuts off the debug solution (objective {z:.10e}, limit {u:.10e}, proof {k:?}): {a:.10e} > {rhs:.10e}, len {}", r.coefs.len());
+                }
+            }
+        }
         let key = leaf_key(&r.coefs, k.limit.is_some());
         if let Some(&i) = self.leaf_keys.get(&key) {
             let w = &mut self.rows[i as usize];
