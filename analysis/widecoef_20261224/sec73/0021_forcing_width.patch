@@ -1,0 +1,92 @@
+diff --git a/src/presolve/propagate.rs b/src/presolve/propagate.rs
+index 73188abcc6..1d8e219f4e 100644
+--- a/src/presolve/propagate.rs
++++ b/src/presolve/propagate.rs
+@@ -257,12 +257,18 @@ fn forcing_reaches(slack: f64, b: f64, row: impl Iterator<Item = (usize, f64)>,
+ /// 境界の伝播の絶対の許容 `PROPAGATE_EPS` 以内のときだけ固定する。係数の小さい列 (|v| が 1e-9 など) は余裕が丸め誤差ほどでも
+ /// 定義域の幅ほど動けるので、固定するとその列を境界の内側で使う解を捨てる (fuzz_smallcoef の種 28: 係数 -1.1e-9 の列を上限
+ /// 4.95e-4 に固定し、解の 1.9e-12 を捨てて実行不能と判定。種 287: 係数 -2.35e-9 の列を下限 999999.99967 に固定し、解の 1e6 を捨てた)。
++/// `width` は列の境界の幅。余裕だけで幅の半分以上を動ける列は、固定先に寄せる理由がないので固定しない。
+ /// 固定しない列は、続く境界の強化で締まる。`ENOMOTO_T_FORCING_MOVE=0` で従来どおり全項を固定する。
+ #[inline]
+-fn forcing_fixes(slack: f64, v: f64, scale: f64) -> bool {
++fn forcing_fixes(slack: f64, v: f64, scale: f64, width: f64) -> bool {
+     if tunable!("ENOMOTO_T_FORCING_MOVE", 1usize, usize) == 0 {
+         return true;
+     }
++    // 残った余裕だけで定義域の端から端まで動ける列 (幅 `width`) には、行は何も強いていない。幅が 6e-11 の列を上限に固定し、別の行の
++    // 3395 / 7e-9 倍でほかの列が 28 動いて最適点を失っていた (fuzz_smallcoef の種 9340213)。`ENOMOTO_T_FORCING_WIDTH=0` で従来
++    if slack > 0.0 && width > 0.0 && slack >= 0.5 * width * v.abs() && tunable!("ENOMOTO_T_FORCING_WIDTH", 1usize, usize) != 0 {
++        return false;
++    }
+     (slack.max(0.0) + 4.0 * f64::EPSILON * scale) / v.abs() <= PROPAGATE_EPS
+ }
+ 
+@@ -595,12 +601,12 @@ pub fn propagate_split(n: usize, mut lb: Vec<f64>, mut ub: Vec<f64>, mut rows: V
+                 let mut all = true;
+                 for &(j, v) in &row {
+                     if v > 0.0 {
+-                        if forcing_fixes(slack, v, scale) {
++                        if forcing_fixes(slack, v, scale, ub[j] - lb[j]) {
+                             ub[j] = lb[j];
+                         } else {
+                             all = false;
+                         }
+-                    } else if forcing_fixes(slack, v, scale) {
++                    } else if forcing_fixes(slack, v, scale, ub[j] - lb[j]) {
+                         lb[j] = ub[j];
+                     } else {
+                         all = false;
+@@ -1036,7 +1042,7 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
+                     if v == 0.0 {
+                         continue;
+                     }
+-                    if !forcing_fixes(slack, v, scale) {
++                    if !forcing_fixes(slack, v, scale, ub[j] - lb[j]) {
+                         all = false;
+                         continue;
+                     }
+@@ -1068,7 +1074,7 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
+                     if v == 0.0 {
+                         continue;
+                     }
+-                    if !forcing_fixes(slack, v, scale) {
++                    if !forcing_fixes(slack, v, scale, ub[j] - lb[j]) {
+                         all = false;
+                         continue;
+                     }
+diff --git a/src/simplex/lpcheck.rs b/src/simplex/lpcheck.rs
+index 19bb652284..03429acfe6 100644
+--- a/src/simplex/lpcheck.rs
++++ b/src/simplex/lpcheck.rs
+@@ -546,6 +546,15 @@ mod tests {
+         }
+     }
+ 
++    /// 3 行 5 列。幅が 6e-11 に縮んだ列を、何も強いていない強制行が上限に固定し、係数 7e-9 の行でほかの列が 28 動いて最適点を失っていた
++    /// (1T・4T とも 0 を最適と返した。`presolve::propagate::forcing_fixes` の `ENOMOTO_T_FORCING_WIDTH`)
++    #[test]
++    fn forcing_rows_leave_columns_they_do_not_force() {
++        for threads in [1, 4] {
++            check_mips_t(&[("bigm_mip_forcing5", -28.0)], threads);
++        }
++    }
++
+     /// 64476・85703 は、1e7 どうしを引いたカットの右辺の丸め (1.9e-9) を見込まず (`ENOMOTO_T_CUT_NOISE_FIN`)、92489 は、双対が 1e9 を越える LP の下界で
+     /// 本物の被約費用を 0 とみなし (`slope_intercept_dual::lb_tiny`)、最適解を失っていた (analysis/widecoef_20261224 の 74 節)
+     #[test]
+diff --git a/tests/data/lp_bugs/bigm_mip_forcing5.txt b/tests/data/lp_bugs/bigm_mip_forcing5.txt
+new file mode 100644
+index 0000000000..7d448cf18d
+--- /dev/null
++++ b/tests/data/lp_bugs/bigm_mip_forcing5.txt
+@@ -0,0 +1,9 @@
++5 3
++0 1 0 i
++0 7 -4 i
++0 1000000 0
++0 1 0
++0 1 0 i
++99972 inf 2 2 1 1 -4
++-0.0007465690254364872 -0.0007465690254364872 2 2 -7.465690254364872e-09 3 -3395
++0 0 2 3 2.8366890860454587e-09 0 -4
