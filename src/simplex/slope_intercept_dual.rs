@@ -5131,6 +5131,18 @@ fn solve_slope_intercept_dual_retrying(std: &StdForm, opts: &crate::types::LpOpt
     if res.is_some() || !(singular || uncertified) {
         return res;
     }
+    // `ENOMOTO_SIMPLEX_RETRY_EXTSTOP=1` (analysis/lpstall_20261228/stall.md の 9 節、既定は切): 1 回目が呼び手の打ち切り (反復の上限・目的値・時刻・止めの合図) で終わっていれば、
+    // 破綻ではないので解き直さない。途中で特異になって巻き戻しで直った求解は `SINGULAR_BAILOUT` が立ったまま残るので、その後に打ち切られた求解もここに来る
+    let stop1 = EXT_CTRL.with(|x| x.get()).map_or(ExtStop::None, |_| EXT_STOP.with(|x| x.get()));
+    if stop1 != ExtStop::None || crate::cancel::is_cancelled() {
+        let skip = env_def!("ENOMOTO_SIMPLEX_RETRY_EXTSTOP", "0").is_some_and(|v| v != "0");
+        if env_str!("ENOMOTO_DIAG_RETRYEXT").is_some() {
+            eprintln!("RETRYEXT m {} stop {stop1:?} singular {singular} uncertified {uncertified} {}", std.n_rows, if skip { "skipped" } else { "retried" });
+        }
+        if skip {
+            return res;
+        }
+    }
     // `ENOMOTO_MIP_OVERRUN3` の `l` (既定、2026-11-22 から。analysis/mittelmann_ready_20261103/overrun.md・analysis/shelved_20261122): 1 回目の後で期限 (`ExtControl` の時刻の上限、
     // スレッドの期限) を過ぎているか止めの合図が立っていれば解き直さない (結論なしで返す。呼び出し側は期限で止まったのと同じに扱う)。
     // sorrell3 の根の LP は期限の後にこの解き直しを始め、最初の LU 分解 (`warm_start_basis`) に数秒かかっていた

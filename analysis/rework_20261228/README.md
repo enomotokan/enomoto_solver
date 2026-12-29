@@ -75,3 +75,39 @@ app1-1 では見た行のほぼ全部が効いていて、飛ばせる行がな�
 
 この関数が重い問題 (neos859080・nursesched-sprint02) では飛ばせる項目が 2〜3% しかない。飛ばせる割合が高い seymour1 では、この関数は命令の 1.5% だけ。
 さらに、値が変わらない項目でも `update_good` が前の遅れ (重みの更新の後で一覧を直していない分) を直すことがあるので、飛ばすと道筋が変わる。作らない。
+
+## 5. 先端の確認 (2026-12-29、HEAD5 の依頼)
+
+3 つの直しを入れた先端 f92761d91a で: check_default は 6 問とも基準と一致。`fuzz_all.sh` の 1T (18 本) と 4T (くり返し 4 本 + 18 本) で誤り 0・panic 0
+(smallcoef の BAD 7 件は調べ済みの同じもの。くり返しは 160 種 × 30 回で BAD・VIO 0、回によって値か状態が変わった種 2、結論なし 2 回)。
+
+## 6. 4T の LCG スレッドと、長く回る問題 (測る前に書く、HEAD5 の依頼)
+
+この台は命令数の計数器が使えないので 2 段で数える。版は先端 f92761d91a のビルド、種 1。
+
+1. **perf で重い所を見つける** (`tperf.py`、cpu-clock、標本ごとに時刻とスレッドの名前)。
+   - (A) 4T・60 秒・直列: bnatt500・ns1116954・cvs16r128-89・neos-3046615-murg・supportcase26・nursesched-sprint02・mzzv11・bppc4-08・lectsched-5-obj・air05。
+     `lcg` のスレッドの中だけで関数の割合を出す。選び方: LCG の割合が 1T で高かったもの (mzzv11・nursesched-sprint02・air05) と、0-1 の可否・割り当て・詰め込み・巡回の問題
+   - (B) 1T・300 秒: supportcase26・assign1-5-8・roll3000・neos-1456979 (どれも 1T・60 秒で解けない P58)。走を 5 つの時間に等分し、関数の割合が後ろほど増えるものを拾う。
+     割合は道筋の移り (根から木へ) でも変わるので、木に入ってからの区間どうし (2〜5 番目) で比べ、1 節あたり・1 回あたりの長さも診断で確かめてから「重くなる」と言う
+2. **命令数で行まで見る**: (A) で LCG のスレッドの上位の関数を、callgrind の `--separate-threads=yes` でスレッド別に採る。(B) で後ろほど増えた関数は、節点の上限を 2 つ (小・大) にして cachegrind で比べる。
+
+4T は道筋が回ごとに変わるので、(A) の直しは 1T の道筋の一致と、入力をそろえた単体の比べで確かめる。
+
+**1 段目の結果 (2026-12-29)**: (A) は `lcg_thread.md`、行ごとは `tline.py`。(B) は `time5.md`。初めの走は `perf script` に `ip` を付けず関数名が取れなかったので採り直した。
+
+(A) 4T・60 秒の `lcg` のスレッドの中 (標本 200 以上の 8 問の平均、同じ走の揺れは見ていない):
+
+| 所 | 重い問題 |
+|---|---|
+| 衝突解析の、行による説明 (`analyze_multi_bumps` の `explain`) | mzzv11 32%、nursesched-sprint02 29%、air05 16% |
+| 衝突解析の、含意による説明 (`impl_expl`) | bnatt500 13%、nursesched-sprint02 9%、air05 8%、mzzv11 5% |
+| 学んだ線形の行の調べ (`run_under_inner` の中の `tighten_le_row`) | air05・supportcase26 (関数の全体で 44%・43%) |
+| 節の伝播 (`LitConflictPool::propagate_tag`) | cvs16r128-89 51%、bnatt500 15%、lectsched-5-obj 9% |
+| 行の伝播 (`propagate_impl` + `update_activity_mark`) | bppc4-08 67%、lectsched-5-obj 49%、bnatt500 37% |
+
+節の整理は、上位に出てこない (平均 1% 未満)。
+
+(B) 1T・300 秒で、木に入ってからの 2 番目と 5 番目の割合の差 (割合なので、ほかの所が軽くなっても増える。まだ「重くなる」とは言えない):
+supportcase26 `LitConflictPool` 1.5 → 4.5%、`FtLu` 5.6 → 11.5%。neos-1456979 `LitConflictPool` 0.1 → 0.9%、`FtLu` 19.8 → 26.0%。
+assign1-5-8 `tighten_le_row` 2.1 → 3.5%。roll3000 (70 秒で解けた) `Solver` の中の LP の側 0.6 → 5.1%、`LitConflictPool` 0.1 → 1.6%。
