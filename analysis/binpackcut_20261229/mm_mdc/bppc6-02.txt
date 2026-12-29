@@ -1,0 +1,19 @@
+MIP: root LP basis from the presolve LP probing: none
+MIP: root LP 1.0834000000e2 (1984 iters, 0.57s)
+MIP: root LP size: rows 309, free columns 4783, nonzeros 188143
+MIP: root LP work: 0.510319 tick-s (1984 iters, 0.299s)
+MIP: cut loop done: 11 cuts added, 2 in LP, pool 11 cuts (37641 nonzeros), obj 1.0834000000e2 -> 1.0900000000e2
+PACKCUT: root loop end obj 1.0900000000e2 ok true restarts 0 at 8.97
+PACKCUT: detect n 4783 m 309 at 8.98 obj 1.0900000000e2 pack 1 partrows 20 items 20 used 20 bins 289 y1 0 ymany 0 strict 0 relaxed 289 exact 289 avgcols 633.5 avgitems 19.4 maxweights 15 card 0 loose 0 one 20
+PACKCUT: check 0 incumbent 1.240000e2 outside 1 cut off by 753 of 4647
+PACKCUT: sep 0 time 0.141 bins M 287 D 287 D>M 115 Dnc>M 70 K 0 K>M 0 K>MD 0 agg 0 clq 0 eff 7.35e-2 1.57e-1 1.57e-1 0.00e0 kstat KStat { tried: 0, inside: 0, fail: 0, unlifted: 0, lps: 0 } aggev 0 cuts 4647 sel 280 tags [("mir", 287), ("u", 287), ("comp", 3461), ("mt", 164), ("phi", 161), ("ccm", 287)]
+PACKCUT: round 0 Optimal obj 1.0900000000e2 gain 0.000000e0 rows 280 lp 0.68 at 0.83
+PACKCUT: check 1 incumbent 1.240000e2 outside 1 cut off by 879 of 5103
+PACKCUT: sep 1 time 0.155 bins M 287 D 287 D>M 103 Dnc>M 103 K 0 K>M 0 K>MD 0 agg 0 clq 0 eff 2.52e-1 6.95e-2 6.95e-2 0.00e0 kstat KStat { tried: 0, inside: 0, fail: 0, unlifted: 0, lps: 0 } aggev 0 cuts 5103 sel 316 tags [("mir", 287), ("u", 287), ("comp", 3874), ("mt", 155), ("phi", 213), ("ccm", 287)]
+PACKCUT: round 1 Optimal obj 1.0900000000e2 gain 0.000000e0 rows 376 lp 1.04 at 2.04
+PACKCUT: check 2 incumbent 1.240000e2 outside 1 cut off by 2074 of 4916
+PACKCUT: sep 2 time 0.164 bins M 270 D 280 D>M 134 Dnc>M 134 K 0 K>M 0 K>MD 0 agg 0 clq 0 eff 2.70e-2 2.69e-2 2.62e-2 0.00e0 kstat KStat { tried: 0, inside: 0, fail: 0, unlifted: 0, lps: 0 } aggev 0 cuts 4916 sel 238 tags [("comp", 3735), ("mt", 165), ("phi", 193), ("ccm", 280), ("mir", 270), ("u", 273)]
+PACKCUT: round 2 Infeasible obj 1.0900000000e2 gain 0.000000e0 rows 377 lp 1.94 at 4.15
+PACKCUT: end obj 1.0900000000e2 -> 1.0900000000e2 rounds 2 sep 0.289 lp 3.659 total 4.149 last 0.000e0
+{"status": "node_limit", "objective": 124.0, "bound": 109.0, "nodes": 0, "time": 17.92165718600154, "first": 4.013466509}
+END rc 0 secs 18.1

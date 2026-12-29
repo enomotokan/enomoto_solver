@@ -36,10 +36,12 @@ pub(crate) fn on() -> bool {
     env_str!("ENOMOTO_MIP_PSPLIT").is_some_and(|v| v != "0" && v != "off")
 }
 
-/// 1 つの塊。場合 0..g.len() は `z = 列`、`rest` なら最後に `1 − Σ g` の場合が付く
+/// 1 つの塊。場合 0..g.len() は `z = 列` (`neg` なら `1 − 列`)、`rest` なら最後に `1 − Σ z` の場合が付く
 #[derive(Clone)]
 pub(crate) struct Disj {
     g: Vec<usize>,
+    /// 前処理は等式 `y + z = 1` のどちらの列を残すかを並びで決めるので、組の行 `Σ z = 1` の一部が `1 − y` に置き換わっていることがある
+    neg: Vec<bool>,
     rest: bool,
     /// 条件に出る列
     cols: Vec<usize>,
@@ -102,22 +104,31 @@ pub(crate) fn detect(p: &MipProblem) -> State {
             }
         }
     }
-    // 組 (行, 列, 等式か)
-    let mut groups: Vec<(usize, Vec<usize>, bool)> = Vec::new();
+    // 組 (行, 列, 列が 1 − z か, 等式か)
+    #[allow(clippy::type_complexity)]
+    let mut groups: Vec<(usize, Vec<usize>, Vec<bool>, bool)> = Vec::new();
     let mut in_eq = vec![false; p.n];
     for i in 0..p.m {
-        let (r, u) = (&p.rows[i], p.row_up[i]);
-        if r.len() >= 2 && u > 0.0 && u.is_finite() && r.iter().all(|&(j, a)| a == u && bin(j)) {
-            let eq = p.row_lo[i] == u;
-            r.iter().for_each(|&(j, _)| in_eq[j] |= eq);
-            groups.push((i, r.iter().map(|e| e.0).collect(), eq));
+        let r = &p.rows[i];
+        if r.len() < 2 || !r.iter().all(|&(j, a)| a.abs() == r[0].1.abs() && bin(j)) {
+            continue;
+        }
+        // 側ごとに `Σ ±c y ≤ u` と読み、負の項を c (z − 1) と書き直すと `Σ z ≤ u / c + 負の項の数`。右辺がちょうど 1 のものが組
+        for (sg, u) in [(1.0, p.row_up[i]), (-1.0, -p.row_lo[i])] {
+            let neg: Vec<bool> = r.iter().map(|e| sg * e.1 < 0.0).collect();
+            if u == r[0].1.abs() * (1.0 - neg.iter().filter(|&&v| v).count() as f64) {
+                let eq = p.row_lo[i] == p.row_up[i];
+                r.iter().for_each(|&(j, _)| in_eq[j] |= eq);
+                groups.push((i, r.iter().map(|e| e.0).collect(), neg, eq));
+                break;
+            }
         }
     }
-    groups.extend((0..p.n).filter(|&j| bin(j) && !in_eq[j]).map(|j| (usize::MAX, vec![j], false)));
+    groups.extend((0..p.n).filter(|&j| bin(j) && !in_eq[j]).map(|j| (usize::MAX, vec![j], vec![false], false)));
     let mut out = Vec::new();
     let mut pos = vec![u32::MAX; p.n];
     let mut par: Vec<u32> = (0..p.n as u32).collect();
-    for (own, g, eq) in groups {
+    for (own, g, neg, eq) in groups {
         let nk = g.len() + usize::from(!eq);
         // 触る行: 行 → 組の列の (場合, 係数)
         let mut hit: std::collections::BTreeMap<usize, Vec<(usize, f64)>> = Default::default();
@@ -138,8 +149,17 @@ pub(crate) fn detect(p: &MipProblem) -> State {
                     continue;
                 }
                 let hi = if act[i][s].1 > 0 { INF } else { act[i][s].0 - zs.iter().map(|e| (sg * e.1).max(0.0)).sum::<f64>() };
-                let mut rhs = vec![b; nk];
-                zs.iter().for_each(|&(k, a)| rhs[k] -= sg * a);
+                // z_k = 1 のとき、1 − z の列は k のほかが全部 1
+                let mut base = b;
+                if zs.iter().any(|e| neg[e.0]) {
+                    zs.iter().filter(|e| neg[e.0]).for_each(|e| base -= sg * e.1);
+                    if b.fract() != 0.0 || zs.iter().any(|e| e.1.fract() != 0.0) {
+                        // 整数でない和は丸めの分だけ右辺を緩める
+                        base += f64::EPSILON * (zs.len() + 2) as f64 * (b.abs() + zs.iter().map(|e| e.1.abs()).sum::<f64>());
+                    }
+                }
+                let mut rhs = vec![base; nk];
+                zs.iter().for_each(|&(k, a)| rhs[k] -= if neg[k] { -sg * a } else { sg * a });
                 let cs: Vec<(usize, f64)> = rhs.iter().copied().enumerate().filter(|&(_, r)| hi > r + 1e-6 * (1.0 + r.abs())).collect();
                 if cs.is_empty() || (cs.len() == nk && cs.iter().all(|c| c.1 == cs[0].1)) {
                     continue;
@@ -189,7 +209,7 @@ pub(crate) fn detect(p: &MipProblem) -> State {
             }
             let free = (0..nk).filter(|k| !cases.contains_key(k)).collect();
             let parts = if has('n') { 0 } else if has('4') { 4 } else if has('8') { 8 } else { 2 };
-            out.push(Disj { g: g.clone(), rest: !eq, cols, rows: rs, cases: cases.into_iter().collect(), free, parts, miss: 0, next: 0 });
+            out.push(Disj { g: g.clone(), neg: neg.clone(), rest: !eq, cols, rows: rs, cases: cases.into_iter().collect(), free, parts, miss: 0, next: 0 });
         }
         for r in &rows {
             r.iter().for_each(|e| par[e.0] = e.0 as u32);
@@ -240,7 +260,8 @@ fn best_mu(c: &[f64], a: &[(usize, f64)], b: f64, lo: &[f64], up: &[f64]) -> Opt
 impl Disj {
     /// 場合 `k` の z の値
     fn z(&self, k: usize, x: &[f64]) -> f64 {
-        if k < self.g.len() { x[self.g[k]] } else { 1.0 - self.g.iter().map(|&j| x[j]).sum::<f64>() }
+        let v = |k: usize| if self.neg[k] { 1.0 - x[self.g[k]] } else { x[self.g[k]] };
+        if k < self.g.len() { v(k) } else { 1.0 - (0..self.g.len()).map(v).sum::<f64>() }
     }
 
     /// 場合の条件 `cs` と箱の上の `c x` の、上からの押さえ。μ は座標ごとに最小にする (始めは `mu`)
@@ -350,7 +371,10 @@ impl Disj {
         let h0 = if self.rest { h[self.g.len()] } else { h.iter().copied().sum::<f64>() / nk as f64 };
         let mut coefs: Vec<(usize, f64)> = self.cols.iter().zip(&lam).map(|(&j, &v)| (j, v)).collect();
         // Σ g = 1 の組では Σ h_k z_k = h0 + Σ (h_k − h0) z_k と書いて係数を小さくする
-        coefs.extend(self.g.iter().zip(&h).map(|(&j, &v)| (j, h0 - v)));
+        coefs.extend(self.g.iter().zip(&h).zip(&self.neg).map(|((&j, &v), &n)| (j, if n { v - h0 } else { h0 - v })));
+        // 1 − y の項 (h_k − h0)(1 − y) の定数を右辺へ (丸めの分だけ緩める)
+        let (add, abs) = h.iter().zip(&self.neg).filter(|e| *e.1).fold((0.0f64, 0.0f64), |(s, e), (&v, _)| (s + (v - h0), e + (v - h0).abs()));
+        let h0 = h0 + add + 1e-14 * abs;
         // 丸めの残りの小さい係数は、箱の上のその項の最小を右辺から引いて落とす (Σ c x ≤ h なら、落とした残りは ≤ h − min c_j x_j)
         let big = coefs.iter().fold(0.0f64, |m, e| m.max(e.1.abs()));
         let mut h0 = h0;
@@ -476,7 +500,8 @@ fn whole(p: &MipProblem, ds: &[Disj], parts: usize, lo: &[f64], up: &[f64], budg
             for &k in ks {
                 if k < d.g.len() { own[k] += f } else { c += f; own.iter_mut().for_each(|v| *v -= f) }
             }
-            r.extend(d.g.iter().zip(own).filter(|e| e.1 != 0.0).map(|(&j, v)| (j, v)));
+            c += own.iter().zip(&d.neg).filter(|e| *e.1).map(|e| e.0).sum::<f64>();
+            r.extend(d.g.iter().zip(own).zip(&d.neg).filter(|e| e.0 .1 != 0.0).map(|((&j, v), &n)| (j, if n { -v } else { v })));
             c
         };
         let mut push = |mut r: Vec<(usize, f64)>, l: f64, u: f64, rows: &mut Vec<Vec<(usize, f64)>>| {
@@ -623,8 +648,9 @@ fn whole(p: &MipProblem, ds: &[Disj], parts: usize, lo: &[f64], up: &[f64], budg
     })
 }
 
-/// まとめて作るカット。P を 2 から倍にして、値が一番高い P のものを使う (同じ値なら小さい P)。手間は、ここまでの求解の手間まで
-pub(crate) fn whole_cuts(p: &MipProblem, st: &mut State, lo: &[f64], up: &[f64], basis: Option<&Basis>, deadline: Option<std::time::Instant>, verbose: bool) -> Vec<RawCut> {
+/// まとめて作るカット。P を 2 から倍にして、値が一番高い P のものを使う (同じ値なら小さい P)。手間は、ここまでの求解の手間
+/// (`ENOMOTO_T_MIP_PSPLIT_WORK` 倍、既定 1) と `cap` (根のカットの時間の上限と同じ量) の大きい方まで
+pub(crate) fn whole_cuts(p: &MipProblem, st: &mut State, lo: &[f64], up: &[f64], basis: Option<&Basis>, cap: f64, deadline: Option<std::time::Instant>, verbose: bool) -> Vec<RawCut> {
     if crate::ticks::total() < st.next_work {
         return Vec::new();
     }
@@ -634,7 +660,8 @@ pub(crate) fn whole_cuts(p: &MipProblem, st: &mut State, lo: &[f64], up: &[f64],
     let mut best: Option<(f64, Vec<RawCut>)> = None;
     let mut q = fixed.unwrap_or(2);
     while nmax > 0 {
-        let left = (1.0 + tunable!("ENOMOTO_T_MIP_PSPLIT_WORK", 1.0, f64)) * start - crate::ticks::total();
+        let w = tunable!("ENOMOTO_T_MIP_PSPLIT_WORK", 1.0, f64);
+        let left = start + (w * start).max(cap) - crate::ticks::total();
         if left <= 0.0 {
             break;
         }
