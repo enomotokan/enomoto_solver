@@ -66,7 +66,7 @@ pub(crate) struct GenMemo {
     x: Vec<f64>,
     int: Vec<bool>,
     imp: Option<Vec<bool>>,
-    /// 前の回の変数上下限の表 (求解の持つ表の共有。写すと列ごとの空の入れ物だけで bohle の 0.3 GB)
+    /// 前の回の変数上下限の表 (求解の持つ表の共有。写さない)
     vb: Option<Arc<VarBounds>>,
     /// 列そのものが最後に変わった回と、変数上下限の相手まで含めて最後に変わった回
     own: Vec<u32>,
