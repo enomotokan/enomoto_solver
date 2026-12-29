@@ -22,7 +22,14 @@ pub(crate) fn point_ok(variables: &[VariableData], constraints: &[ConstraintRow]
     row_violation(variables, constraints, x) <= ROW_TOL
 }
 
-/// 点 `x` が元の行・境界を破る量の最大 (行は最大係数、境界はその値に対する相対。行の値の計算の丸めの分は引く)。行の破れは、`x` のままと
+/// 固定列 (上下限が同じ) の項を行の大きさに数えないか。固定列の項は定数なので、その係数で割ると許容が係数の分だけ緩む: `x23 - 0.319 x6 + … - 1e6 w >= -1e6`
+/// (w = 1 が固定) を 4.0e-5 破る点が 4e-11 の破れに見えて、許容を越えた点を「最適」と返した (`lpfuzz.py` の種 23268、analysis/widecoef_20261224 の 78 節)。
+/// 動ける列のない行だけは全部の列で測る。`ENOMOTO_T_LPCHECK_FIXED=0` で以前の動き
+fn skip_fixed() -> bool {
+    tunable!("ENOMOTO_T_LPCHECK_FIXED", 1usize, usize) != 0
+}
+
+/// 点 `x` が元の行・境界を破る量の最大 (行は動ける列の最大係数、境界はその値に対する相対。行の値の計算の丸めの分は引く)。行の破れは、`x` のままと
 /// 境界の中へ寄せた点との大きい方を見る: 境界を許容の内で破って行を守る点は、係数が大きいと目的値を許容よりずっと良く見せる
 /// (scripts/lp_fuzz_wide.py の LP の種 104594: 上限 10 の列の 8e-6 のはみ出しで目的値が 0.047 ずれた)
 fn row_violation(variables: &[VariableData], constraints: &[ConstraintRow], x: &[f64]) -> f64 {
@@ -30,14 +37,18 @@ fn row_violation(variables: &[VariableData], constraints: &[ConstraintRow], x: &
     for (v, &xj) in variables.iter().zip(x) {
         worst = worst.max((v.lb - xj) / v.lb.abs().max(1.0)).max((xj - v.ub) / v.ub.abs().max(1.0));
     }
+    let skip = skip_fixed();
     for r in constraints {
+        let all = !skip || r.expr.coeffs.iter().all(|(&j, _)| variables[j].lb == variables[j].ub);
         let (mut act, mut abs, mut big) = (r.expr.constant, r.expr.constant.abs() + r.rhs.abs(), 1.0f64);
         let mut inside = act;
         for (&j, &v) in r.expr.coeffs.iter() {
             act += v * x[j];
             inside += v * x[j].max(variables[j].lb).min(variables[j].ub);
             abs += (v * x[j]).abs();
-            big = big.max(v.abs());
+            if all || variables[j].lb != variables[j].ub {
+                big = big.max(v.abs());
+            }
         }
         for a in [act, inside] {
             let d = match r.sense {
@@ -64,6 +75,14 @@ fn exact_form(variables: &[VariableData], objective: &Objective, constraints: &[
     let ns = n - m;
     let mut dr = vec![1.0f64; m];
     let mut dc = vec![1.0f64; ns];
+    // 行の大きさに数える列 ([`skip_fixed`])
+    let skip = skip_fixed();
+    let sized: Vec<bool> = (0..ns).map(|j| !skip || std.lb[j] != std.ub[j]).collect();
+    let norm = |i: usize, dc: &[f64]| {
+        let of = |all: bool| std.rows.row(i).iter().filter(|t| t.0 < ns && (all || sized[t.0])).fold(0.0f64, |a, &(j, v)| a.max((v * dc[j]).abs()));
+        let v = of(false);
+        if v > 0.0 { v } else { of(true) }
+    };
     if cols_too {
         for _ in 0..RUIZ_ITERS {
             for j in 0..ns {
@@ -71,13 +90,13 @@ fn exact_form(variables: &[VariableData], objective: &Objective, constraints: &[
                 dc[j] *= pow2_inv(v.sqrt());
             }
             for i in 0..m {
-                let v = std.rows.row(i).iter().filter(|t| t.0 < ns).fold(0.0f64, |a, &(j, v)| a.max((v * dc[j]).abs())) * dr[i];
+                let v = norm(i, &dc) * dr[i];
                 dr[i] *= pow2_inv(v.sqrt());
             }
         }
     }
     for i in 0..m {
-        dr[i] *= pow2_inv(std.rows.row(i).iter().filter(|t| t.0 < ns).fold(0.0f64, |a, &(j, v)| a.max((v * dc[j]).abs())) * dr[i]);
+        dr[i] *= pow2_inv(norm(i, &dc) * dr[i]);
     }
     for j in 0..ns {
         if std.lb[j] == f64::NEG_INFINITY && std.ub[j].is_finite() {
@@ -560,6 +579,34 @@ mod tests {
         }
     }
 
+    /// 代入で落とした項 8e-13 の分だけ不等式の行が締まり、係数 9.4e-9 の列の境界が 1.2e-5 交差して、最適解を切って 9 を返していた
+    /// (`sparse::axpy_row_safe`、fuzz_smallcoef の種 9311407)。厳密な最適値は 4、行の許容の内の値は 3
+    #[test]
+    fn a_dropped_term_does_not_tighten_a_row_with_a_small_coefficient() {
+        let (vars, obj, cons) = load("smallcoef_mip_9311407");
+        for threads in [1, 4] {
+            let set = MipSettings { rel_gap: Some(1e-9), threads: Some(threads), ..Default::default() };
+            let r = crate::mip::solve_mip(&vars, &obj, &cons, crate::types::RootSolver::Simplex, LpOptions::default(), set);
+            assert_eq!(r.status, Status::Optimal);
+            let got = value(&obj, &r.x.unwrap());
+            assert!((3.0 - 1e-5..=4.0 + 1e-5).contains(&got), "{got}");
+        }
+    }
+
+    /// 連続だけの LP: 2 の冪でない倍率を掛けた丸めが、係数 1e7 の固定列を右辺へ移したときに 5e-9 の交差になり、前処理がそれを小さい係数で割って
+    /// 最適でない点を「最適」と返していた (0.3.8・0.3.9 も。`presolve::scaling` の `pow2`)。8x7・8x9 は縮めた例、82519 は fuzz_switch の種、
+    /// 983・5298 は `lpfuzz.py` の種、23268 は行の破れを固定列の係数で割って見落とした例 ([`skip_fixed`]) (analysis/widecoef_20261224 の 78 節)
+    #[test]
+    fn folding_a_big_fixed_term_does_not_cut_the_lp_optimum() {
+        for (name, z) in [("bigfix_lp_8x7", 0.0), ("bigfix_lp_8x9", 0.0), ("bigfix_lp_82519", -1168.159717159), ("bigfix_lp_983", -997.7009427338), ("bigfix_lp_5298", -233.2163674573), ("bigfix_lp_23268", -1656.5401236961816)] {
+            let (vars, obj, cons) = load(name);
+            let r = crate::solver::solve_lp(&vars, &obj, &cons, crate::types::RootSolver::Simplex, LpOptions::default());
+            assert_eq!(r.status, Status::Optimal, "{name}");
+            let got = value(&obj, &r.x.unwrap());
+            assert!((got - z).abs() <= 1e-6 * (1.0 + z.abs()), "{name}: {got} != {z}");
+        }
+    }
+
     /// 根のカットの後の LP が正しく実行不能でも、証明の隙間が信用の線を下回ると、値 -6 は正しいのに `not_solved` で終えていた (1T。
     /// `mip::solve_problem` の `ROOTCUT_RETRY`、scripts/mip_fuzz_wideint.py の種 6044061)
     #[test]
@@ -613,6 +660,15 @@ mod tests {
     fn big_m_switching_systems_survive_the_tableau_scaling() {
         for threads in [1, 4] {
             check_mips_t(&[("bigm_mip_76486", -48040.43476421337), ("bigm_mip_79987", -273.41055040614305)], threads);
+        }
+    }
+
+    /// 37083 は、flow cover の右辺に残った丸め (1.9e-9) を表の行が 1.1e8 倍で使い、0-1 列の下限を 1 に上げて最適解を切っていた (開発の枝の 1T)。
+    /// `ENOMOTO_T_CUT_NOISE_FIN` と `ENOMOTO_T_MIP_TAB_CUT_AMP` のどちらかがあれば正しい (analysis/prunechk_20261228 の 7 節)
+    #[test]
+    fn rounded_cut_rhs_is_not_amplified_by_the_tableau() {
+        for threads in [1, 4] {
+            check_mips_t(&[("bigm_mip_37083", -8.439515980741822)], threads);
         }
     }
 
@@ -834,8 +890,16 @@ mod tests {
     /// 許容 1e-6 のすき間を使って少しだけ良い点が、正しい最適の証明を取り消していた (`mip::best_guard` の LP の裁定)
     #[test]
     fn points_using_the_tolerance_do_not_cancel_the_proof() {
+        // 9045137 は、行の丸めの大きさ (右辺 1.9e7 の行で 9e-9) の破れだけで値が 1.1e-3 動く: 厳密な最適は 162.5075、行を 1e-8 緩めた厳密な最適は
+        // 162.50624。162.5064 も「最適」として正しい (研磨の点の破れも 1.1e-8 で、どちらが残るかは丸めで決まる)
+        let (vars, obj, cons) = load("wide_mip_9045137");
         for threads in [1, 4] {
-            check_mips_t(&[("wide_mip_9045137", 162.5075), ("wide_mip_3305684", 187292.35608771042)], threads);
+            let set = MipSettings { rel_gap: Some(0.0), threads: Some(threads), ..Default::default() };
+            let r = crate::mip::solve_mip(&vars, &obj, &cons, crate::types::RootSolver::Simplex, LpOptions::default(), set);
+            assert_eq!(r.status, Status::Optimal, "wide_mip_9045137");
+            let got = value(&obj, &r.x.unwrap());
+            assert!((162.50623..=162.50751).contains(&got), "wide_mip_9045137: {got}");
+            check_mips_t(&[("wide_mip_3305684", 187292.35608771042)], threads);
         }
     }
 
