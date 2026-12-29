@@ -1,8 +1,8 @@
-"""既定 (def) と試作 (ps = ENOMOTO_MIP_PSPLIT、札は PSF、既定 n) の秒を、1 本ずつ交互に比べる (../1_flowsplit/sec.py をこの比べ用に直したもの)。
+"""既定 (def) と試作 (ps = 環境変数 PSE "A=B,C=D"、既定 ENOMOTO_MIP_PSPLIT=n) の秒を、1 本ずつ交互に比べる (../1_flowsplit/sec.py をこの比べ用に直したもの)。
 PROBS="問題 ..." TH=1 python3 sec.py run <版の python/> <結果.jsonl> <秒> <並び x1.1,x1.2,x1.3,q1.1,q2.1 (並び.種)>  /  python3 sec.py sum <結果.jsonl> <秒>
 並べ替え (q1・q2) は .miplib_cache に無ければ analysis/frac_20261226/permute_mps.py で作り、両腕とも ENOMOTO_MIP_REORDER=0 で走らせる。"""
 import json, math, os, subprocess, sys
-R = os.path.abspath(os.path.dirname(os.path.abspath(__file__)) + "/../../.."); ARMS = {"def": {}, "ps": {"ENOMOTO_MIP_PSPLIT": os.environ.get("PSF", "n")}}
+R = os.path.abspath(os.path.dirname(os.path.abspath(__file__)) + "/../../.."); ARMS = {"def": {}, "ps": dict(x.split("=") for x in os.environ.get("PSE", "ENOMOTO_MIP_PSPLIT=n").split(","))}
 if sys.argv[1] == "run":
     P, O, TL, QS = sys.argv[2], sys.argv[3], float(sys.argv[4]), sys.argv[5].split(","); PR = os.environ["PROBS"].split(); TH = os.environ.get("TH", "1")
     done = {(d["p"], d["q"], d["arm"], d["tl"], d["th"]) for d in map(json.loads, open(O))} if os.path.exists(O) else set()
