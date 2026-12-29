@@ -1,0 +1,31 @@
+MIP: new incumbent 0.0000000000e0 at node 0 (0.82s) [tree]
+MIP: root LP basis from the presolve LP probing: none
+MIP: SHRINK presolve end: restart 0, t 0.819s, incumbent 0.0000000000e0, fixed integer columns 0, free columns 4914 of 4914, root reduced-cost fixings 0
+MIP: root LP -3.0900000000e2 (4309 iters, 3.37s)
+MIP: root LP size: rows 12513, free columns 4914, nonzeros 130347
+MIP: root LP work: 1.728413 tick-s (4309 iters, 2.544s)
+MIP: SHRINK root LP end: restart 0, t 3.369s, incumbent 0.0000000000e0, fixed integer columns 0, free columns 4914 of 4914, root reduced-cost fixings 0
+MIP: new incumbent -3.0840000000e2 at node 0 (5.31s) [Local-MIP]
+CUTSTOP {"reason":"stall","restarts":0,"bg":false,"second":false,"rounds":7,"max_rounds":25,"phase2":false,"stall":10,"intobj_stall":0,"obj0":-3.0900000000e2,"obj1":-3.0900000000e2,"lp_ok":true,"inc":-3.0840000000e2,"nfrac":146,"fsum":32.7164,"nint":2457,"ncuts":85,"t_loop":5.104,"t":8.487,"sense":1,"tk_loop":4435078828,"tk_lp":1728412902}
+MIP: cut loop done: 262 cuts added, 85 in LP, pool 758 cuts (116175 nonzeros), obj -3.0900000000e2 -> -3.0900000000e2
+MIP: LMBOOST: not used (Local-MIP improvements 1, last at 5.31s, incumbent only from the FJ thread true, gap 0.002, 8.49s)
+MIP: background cuts: determ BgDeterm { win: 5, eps: 0.0001, unit: 4309, work_iters: 86180, rate: 0.0, cont: true, gap_eps: 0.0 } (root LP 4309 iters)
+MIP: background cuts: basis with the column values passed (root LP 2.54s)
+MIP: after root heuristics: incumbent Some(-308.4) (10.60s)
+MIP: background cuts: determ: waited 0.00s (safety cap 5.11s, no gain (S4_BGZERO), background end -), 5 rounds, 1852 LP iters (0.43 x 4309 of cap 86180), obj Some(-309.00000000000006) (10.60s)
+MIP: background cuts: rounds so far [-309.0 at 9.02s, -309.0 at 9.33s, -309.0 at 9.67s, -309.0 at 10.20s, -309.0 at 10.39s]
+CUTSTOP {"reason":"stopped","restarts":0,"bg":true,"second":false,"rounds":7,"max_rounds":1000,"phase2":false,"stall":9,"intobj_stall":0,"obj0":-3.0900000000e2,"obj1":-3.0900000000e2,"lp_ok":true,"inc":null,"nfrac":115,"fsum":29.8023,"nint":2457,"ncuts":54,"t_loop":1.798,"t":1.991,"sense":1,"tk_loop":1603511717,"tk_lp":72878854}
+MIP: background cuts: root LP re-solved before replacing the cuts: Optimal, 1 iters (10.65s)
+MIP: background cuts: 6 rounds, obj -3.0900000000e2 not above -3.0900000000e2; not used (waited 0.04s)
+MIP: root objective probing: skipped (gap 1.942e-3 (LP -3.0900000000e2, incumbent -3.0840000000e2), 146 fractional binaries)
+MIP: restart check: newly fixed 0, integer columns 2457, free at the root 2457, threshold 24.6, root LP 2.54s
+MIP: SHRINK root end: restart 0, t 11.862s, incumbent -3.0840000000e2, fixed integer columns 0, free columns 4914 of 4914, root reduced-cost fixings 0
+MIP: new incumbent -3.0900000000e2 at node 3 (23.58s) [tree (LCG thread)]
+MIP: PLUNGEDEEP phi: skipped (no incumbent) 0, cutoff drops 0; sibling [n 0 dPhi/ticks 0.000e0 (closed 0.000e0 rise 0.000e0 udrop 0.000e0) dPhi1/ticks 0.000e0 udrop dives 0 udrop sum 0.000e0] queue [n 0 dPhi/ticks 0.000e0 (closed 0.000e0 rise 0.000e0 udrop 0.000e0) dPhi1/ticks 0.000e0 udrop dives 0 udrop sum 0.000e0]
+MIP: PAR4ROLE: helpers a 0 b 0, helper solutions 0, accepted as incumbent 0, s heuristics while waiting 0 found 0
+MIP: leaves with all integer columns fixed and no LP result (all threads, cumulative): 0; closed by a fresh LP: infeasible 0 at the prune limit 0 new incumbent 0; left unresolved 0
+MIP: cuts violated by the incumbent (all threads): incumbent inside the bounds 0, outside 0
+MIP: PRECHAIN L summary: incumbents to the LCG 0 (first at -), LCG under the cutoff: 0 conflicts, 0 learned (0 units), LCG solutions to Local-MIP 1, cutoff-based LCG bounds to FJ 0, LP probing with a cutoff 0 (children cut by the cutoff 0, reduced-cost fixings 0)
+MIP: POLISH_STRICT=2: incumbent polishes 0 (replaced 0), 0.000s; polished on acceptance (POLISH_NEED) 35
+MIP: ORIGCHK: checked 3 incumbents in the original problem, 0 violated it beyond rounding, 0 polished there (value replaced), 0 rejected, 0 not checked before the deadline, 0 not mappable, 0.003s; integral node LPs branched instead of closed 0
+{"status": "optimal", "objective": -308.999999999995, "bound": -309.00000000000114, "nodes": 6, "time": 24.182125554005324, "first": 0.210425639}

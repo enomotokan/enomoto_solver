@@ -1,0 +1,21 @@
+MIP: root LP basis from the presolve LP probing: none
+MIP: root LP 0.0000000000e0 (6884 iters, 6.02s)
+MIP: root LP size: rows 5237, free columns 14363, nonzeros 153406
+MIP: root LP work: 5.216839 tick-s (6884 iters, 5.252s)
+MIP: cut loop done: 99 cuts added, 71 in LP, pool 143 cuts (175553 nonzeros), obj 0.0000000000e0 -> 0.0000000000e0
+PACKCUT: root loop end obj 0.0000000000e0 ok true restarts 0 at 30.17
+PACKCUT: detect n 14363 m 5237 at 30.23 obj 0.0000000000e0 pack 1 partrows 1290 items 5 used 5 bins 6 y1 0 ymany 6 strict 0 relaxed 6 exact 0 avgcols 20.0 avgitems 2.0 maxweights 16 card 3867 loose 36 one 1290
+PACKCUT: sep 0 time 0.003 bins M 6 D 0 D>M 0 Dnc>M 0 K 0 K>M 0 K>MD 0 agg 0 clq 6 eff 2.84e-2 0.00e0 0.00e0 0.00e0 kstat KStat { tried: 0, inside: 0, fail: 0, unlifted: 0, lps: 0 } aggev 0 cuts 12 sel 12 tags [("mir", 6), ("clq", 6)]
+PACKCUT: round 0 LP over 10 s, retry with 6 rows
+PACKCUT: round 0 LP over 10 s, retry with 3 rows
+PACKCUT: round 0 Optimal obj 0.0000000000e0 gain 0.000000e0 rows 3 lp 21.97 at 22.04
+PACKCUT: sep 1 time 0.003 bins M 6 D 0 D>M 0 Dnc>M 0 K 0 K>M 0 K>MD 0 agg 0 clq 7 eff 6.53e-2 0.00e0 0.00e0 0.00e0 kstat KStat { tried: 0, inside: 0, fail: 0, unlifted: 0, lps: 0 } aggev 0 cuts 13 sel 13 tags [("mir", 6), ("clq", 7)]
+PACKCUT: round 1 LP over 10 s, retry with 6 rows
+PACKCUT: round 1 LP over 10 s, retry with 3 rows
+PACKCUT: round 1 LP over 10 s, retry with 1 rows
+PACKCUT: round 1 Optimal obj 0.0000000000e0 gain 0.000000e0 rows 4 lp 31.95 at 53.99
+PACKCUT: sep 2 time 0.003 bins M 6 D 0 D>M 0 Dnc>M 0 K 0 K>M 0 K>MD 0 agg 0 clq 7 eff 3.37e-2 0.00e0 0.00e0 0.00e0 kstat KStat { tried: 0, inside: 0, fail: 0, unlifted: 0, lps: 0 } aggev 0 cuts 13 sel 13 tags [("mir", 6), ("clq", 7)]
+PACKCUT: round 2 TimeLimit obj 0.0000000000e0 gain 0.000000e0 rows 17 lp 6.03 at 60.02
+PACKCUT: end obj 0.0000000000e0 -> 0.0000000000e0 rounds 2 sep 0.009 lp 59.949 total 60.024 last 0.000e0
+{"status": "node_limit", "objective": null, "bound": 0.0, "nodes": 0, "time": 97.64111594399947, "first": null}
+END rc 0 secs 97.8
