@@ -989,6 +989,15 @@ mod tests {
         assert!(make(true, 5.0).is_feasible(&[0.0, 1.0], 1e-6));
         assert!(make(false, 5.0).is_feasible(&x, 1e-6));
         assert!(!make(true, f64::INFINITY).exact_int_row(0));
+        // 公約数を掛けても割っても、整数で割り切れる限り同じ結論。割って端数になった行は厳密ではなく、前の許容のまま
+        let scaled = |f: f64| {
+            let mut p = make(true, 5.0);
+            p.rows[0].iter_mut().for_each(|e| e.1 *= f);
+            p.row_lo[0] *= f;
+            p
+        };
+        assert!(scaled(6.0).exact_int_row(0) && !scaled(6.0).is_feasible(&x, 1e-6));
+        assert!(!scaled(1.0 / 3.0).exact_int_row(0));
         // Σ|a| max|境界| が 2^53 を越える行も前のまま
         assert!(!make(true, 1e6).exact_int_row(0));
     }
