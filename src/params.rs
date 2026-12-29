@@ -113,6 +113,13 @@ pub(crate) mod simplex {
     /// 机上の秒はほとんど変わらない。
     pub(crate) const LP_ALT_IPM_ITERS: f64 = 33.0;
 
+    /// 1 スレッドの交互の時計で、内点法の仕事の量 1 単位あたりのナノ秒 ([`crate::ticks::IC_NAMES`] の順)。LP 240 問の内点法の秒への当てはめ
+    /// (analysis/rootheavy_20261228/lptick_fit.py)。
+    pub(crate) const LP_ALT_IC_W: [f64; 12] = [34.1, 313.0, 440.0, 0.0203, 0.866, 1.38, 1.79, 0.155, 1.01, 1.63, 0.0, 208.0];
+
+    /// 内点法 1 反復あたりの求解の回数の見込み (`ENOMOTO_T_LP_ALT_SOLVES`)。
+    pub(crate) const LP_ALT_IPM_SOLVES: f64 = 2.5;
+
     /// 1 スレッドの交互で、相手の何倍の手間になったら番を渡すか (`ENOMOTO_T_LP_ALT_RATIO`)。倍々なので切り替えの数は手間の対数で済む。
     pub(crate) const LP_ALT_RATIO: f64 = 2.0;
 
