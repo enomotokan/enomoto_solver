@@ -10712,6 +10712,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         zh_adapt_off: false,
         sep_adapt: super::separation::SepAdapt::with_node_off(snap.as_ref().map_or(0, |sn| sn.sep_node_off)),
         sl: snap.as_ref().map_or_else(Default::default, |sn| sn.sepl.clone()),
+        mtz_pending: Vec::new(),
         tab_sig: 0,
         tab_memo: crate::fixhash::HashMap::default(),
         tab_memo_mode: 0,
@@ -27877,6 +27878,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // `ENOMOTO_T_MIP_TREE_SEP_ROUNDS` (既定 5) ラウンドまで繰り返す。分離しても加わらなければそのノードでは打ち止め
                 // 試作 `ENOMOTO_MIP_STRONGLP1`: 強い LP の木の作業者は、潜りの子でも毎ノード、時間の予算なしに根と同じラウンド数まで分離する
                 // (LP の値が伸びる間。伸びの規則は既定と同じ 1.01 倍)
+                self.mtz_tree_note();
                 let ts_max = if self.slp1s { tunable!("ENOMOTO_T_MIP_CUT_ROUNDS", 25usize, usize) } else { tunable!("ENOMOTO_T_MIP_TREE_SEP_ROUNDS", 5usize, usize) };
                 let ts_due = self.tree_sep && !hcm_sep && node.depth > 0 && (plunge_depth == 0 || self.slp1s) && ts_rounds < ts_max && {
                     let feastol = 1e-6 * node_obj.abs().max(1.0);
@@ -52033,6 +52035,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if super::lcgthread::harm_on() {
                 let c = &self.lit_conflicts;
                 eprintln!("MIP: LCGHARM tree: lcg clauses added {} conflicts {} tightened {} distinct used {}", c.lcg_stats[2], c.lcg_stats[0], c.lcg_stats[1], c.lcg_used_n);
+            }
+            if !self.params.submip {
+                if let Some(l) = super::mtz::tree_line() {
+                    eprintln!("{l}");
+                }
             }
             if super::bigmcyc_eff() && !self.params.submip {
                 if let Some(e) = super::BIGMCYC_EFF.lock().unwrap().as_ref() {
