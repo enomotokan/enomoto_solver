@@ -8,7 +8,11 @@
 //! - λ の選び方 ([`Disj::separate`]): 今の点を場合ごとの写しの和に分ける小さい LP (はみ出しの和を最小にする) の双対。列を P 組に分け、行の部分和ごとに
 //!   写しを 1 本持つ。P = 1 は締めた大 M と同じ、P = 列の数で凸包。
 //!
-//! 値の文字: `1` (P を 2 から始め、切れない離接だけ倍にする)、`2`・`4`・`8` (P を固定)、`n` (凸包)。`b` は 0-1 列だけの塊も使う。`t` は木の中でも分ける。
+//! - 2 つの作り方: 最初の分離で拡張の LP 全体を 1 回解いて双対からまとめて作る ([`whole_cuts`]、既定の形) と、毎回今の点を離接ごとに切る (`l`)。
+//!   1 つの離接だけを切っても目的が動かない問題 (traininstance) があるので、まとめて作る方が強い。
+//!
+//! 値の文字: `1` (P を 2 から倍にして一番高い値のもの)、`2`・`4`・`8` (P を固定)、`n` (凸包)。`b` は 0-1 列だけの塊も使う。`l` は離接ごとの分離も使う
+//! (`t` は木の中でも)。
 
 use super::cuts::RawCut;
 use super::lp::{LpStatus, SolveLimits};
@@ -50,6 +54,8 @@ pub(crate) struct Disj {
 #[derive(Clone)]
 pub(crate) struct State {
     pub ds: Vec<Disj>,
+    /// まとめて作る形を済ませたか
+    pub done: bool,
     call: u32,
     /// 分離の回数・解いた LP・カット・秒
     pub stat: (u32, u64, u64, f64),
@@ -173,7 +179,7 @@ pub(crate) fn detect(p: &MipProblem) -> State {
             r.iter().for_each(|e| par[e.0] = e.0 as u32);
         }
     }
-    State { ds: out, call: 0, stat: (0, 0, 0, 0.0) }
+    State { ds: out, done: false, call: 0, stat: (0, 0, 0, 0.0) }
 }
 
 /// `max { c x : a x ≤ b (μ), 箱 }` の弱双対 `μ b + Σ_j max_箱 (c_j − μ a_j) x_j` を最小にする μ ≥ 0。`a` は (列, 係数)。箱が無限の列は、残りがその側で
@@ -268,19 +274,10 @@ impl Disj {
         best
     }
 
-    /// 点 `x` を切るカットを 1 本作る。`parts` は組の数。返り値の 2 つ目は組の数がもう列の数に届いているか
-    fn separate(&self, parts: usize, glo: &[f64], gup: &[f64], x: &[f64], lps: &mut u64) -> Option<RawCut> {
+    /// 部分和の表: 列を `p` 組に分けたときの向きと、行ごとの (向き, 倍率)
+    #[allow(clippy::type_complexity)]
+    fn dirs(&self, p: usize) -> (Vec<Vec<(usize, f64)>>, Vec<Vec<(usize, f64)>>) {
         let nc = self.cols.len();
-        let p = if parts == 0 { nc } else { parts.min(nc) };
-        let zc: Vec<f64> = self.cases.iter().map(|c| self.z(c.0, x).max(0.0)).collect();
-        let zf: f64 = self.free.iter().map(|&k| self.z(k, x).max(0.0)).sum();
-        let tot = zf + zc.iter().sum::<f64>();
-        // 1 つの場合が 1 なら、点はその場合の条件を満たしている (元の行が LP にある)
-        if tot <= 0.0 || zc.iter().fold(zf, |m, &v| m.max(v)) >= tot - 1e-6 {
-            return None;
-        }
-        let lo: Vec<f64> = self.cols.iter().map(|&j| glo[j]).collect();
-        let up: Vec<f64> = self.cols.iter().map(|&j| gup[j]).collect();
         // 部分和 (行の組ごと。比例するものは 1 つにまとめる)
         let mut dirs: Vec<Vec<(usize, f64)>> = Vec::new();
         let mut key: HashMap<Vec<(usize, u64)>, usize> = HashMap::default();
@@ -298,6 +295,65 @@ impl Disj {
             }
             use_.push(u);
         }
+        (dirs, use_)
+    }
+
+    /// つなぎの行の双対 `yl` (向きごと) と、条件の行の双対 `yc` (場合・条件の順) からカット `coefs x ≤ h0` を作る。双対は μ の出発点に使うだけで、
+    /// 正しさは [`Self::support`] の押さえが持つ
+    #[allow(clippy::type_complexity)]
+    fn from_duals(&self, dirs: &[Vec<(usize, f64)>], yl: &[f64], yc: &[f64], lo: &[f64], up: &[f64]) -> Option<(Vec<(usize, f64)>, f64)> {
+        let nc = self.cols.len();
+        // λ を列の上に戻し、2 の冪の刻みに丸める (箱が無限の列で、残りがちょうど 0 になるように)
+        let snap = |v: f64, g: f64| (v / g).round() * g;
+        let mx = yl.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        if !(mx > 0.0 && mx.is_finite()) {
+            return None;
+        }
+        let g = 2f64.powi(mx.log2().floor() as i32 - 24);
+        let mut lam = vec![0.0; nc];
+        for (d, &v) in dirs.iter().zip(yl) {
+            d.iter().for_each(|&(j, a)| lam[j] += snap(v, g) * a);
+        }
+        // 場合ごとの押さえ
+        let nk = self.g.len() + usize::from(self.rest);
+        let mut h = vec![INF; nk];
+        let mut q = 0;
+        for cs in &self.cases {
+            let mut mu: Vec<f64> = (0..cs.1.len()).map(|t| snap((-yc[q + t]).max(0.0), g)).collect();
+            q += cs.1.len();
+            h[cs.0] = self.support(&lam, &cs.1, &mut mu, lo, up);
+        }
+        if !self.free.is_empty() {
+            let v = self.support(&lam, &[], &mut [], lo, up);
+            self.free.iter().for_each(|&k| h[k] = v);
+        }
+        if h.iter().any(|v| !v.is_finite()) {
+            return None;
+        }
+        // λx ≤ Σ h_k z_k。`1 − Σ g` の場合の h は定数と列の係数に分ける
+        let h0 = if self.rest { h[self.g.len()] } else { h.iter().copied().sum::<f64>() / nk as f64 };
+        let mut coefs: Vec<(usize, f64)> = self.cols.iter().zip(&lam).map(|(&j, &v)| (j, v)).collect();
+        // Σ g = 1 の組では Σ h_k z_k = h0 + Σ (h_k − h0) z_k と書いて係数を小さくする
+        coefs.extend(self.g.iter().zip(&h).map(|(&j, &v)| (j, h0 - v)));
+        coefs.retain(|e| e.1 != 0.0);
+        coefs.sort_unstable_by_key(|e| e.0);
+        Some((coefs, h0))
+    }
+
+    /// 点 `x` を切るカットを 1 本作る。`parts` は組の数。返り値の 2 つ目は組の数がもう列の数に届いているか
+    fn separate(&self, parts: usize, glo: &[f64], gup: &[f64], x: &[f64], lps: &mut u64) -> Option<RawCut> {
+        let nc = self.cols.len();
+        let p = if parts == 0 { nc } else { parts.min(nc) };
+        let zc: Vec<f64> = self.cases.iter().map(|c| self.z(c.0, x).max(0.0)).collect();
+        let zf: f64 = self.free.iter().map(|&k| self.z(k, x).max(0.0)).sum();
+        let tot = zf + zc.iter().sum::<f64>();
+        // 1 つの場合が 1 なら、点はその場合の条件を満たしている (元の行が LP にある)
+        if tot <= 0.0 || zc.iter().fold(zf, |m, &v| m.max(v)) >= tot - 1e-6 {
+            return None;
+        }
+        let lo: Vec<f64> = self.cols.iter().map(|&j| glo[j]).collect();
+        let up: Vec<f64> = self.cols.iter().map(|&j| gup[j]).collect();
+        let (dirs, use_) = self.dirs(p);
         // 分ける LP: 写し w (部分和 e・場合 c)、はみ出し s±。Σ_c w + s⁺ − s⁻ = α_e(x*)、場合の条件 Σ w ≤ b z*、最小化 Σ (s⁺ + s⁻) / 幅
         let ne = dirs.len();
         let (mut cl, mut cu, mut cc) = (Vec::new(), Vec::new(), Vec::new());
@@ -359,44 +415,140 @@ impl Disj {
             return None;
         }
         let y = lp.row_duals();
-        // λ を列の上に戻し、2 の冪の刻みに丸める (箱が無限の列で、残りがちょうど 0 になるように)
-        let snap = |v: f64, g: f64| (v / g).round() * g;
-        let mx = y[..ne].iter().fold(0.0f64, |m, v| m.max(v.abs()));
-        if !(mx > 0.0 && mx.is_finite()) {
-            return None;
-        }
-        let g = 2f64.powi(mx.log2().floor() as i32 - 24);
-        let mut lam = vec![0.0; nc];
-        for (d, &v) in dirs.iter().zip(&y[..ne]) {
-            d.iter().for_each(|&(j, a)| lam[j] += snap(v, g) * a);
-        }
-        // 場合ごとの押さえ
-        let nk = self.g.len() + usize::from(self.rest);
-        let mut h = vec![INF; nk];
-        let mut q = ne;
-        for cs in &self.cases {
-            let mut mu: Vec<f64> = (0..cs.1.len()).map(|t| snap((-y[q + t]).max(0.0), g)).collect();
-            q += cs.1.len();
-            h[cs.0] = self.support(&lam, &cs.1, &mut mu, &lo, &up);
-        }
-        if !self.free.is_empty() {
-            let v = self.support(&lam, &[], &mut [], &lo, &up);
-            self.free.iter().for_each(|&k| h[k] = v);
-        }
-        if h.iter().any(|v| !v.is_finite()) {
-            return None;
-        }
-        // λx ≤ Σ h_k z_k。`1 − Σ g` の場合の h は定数と列の係数に分ける
-        let h0 = if self.rest { h[self.g.len()] } else { h.iter().copied().sum::<f64>() / nk as f64 };
-        let mut coefs: Vec<(usize, f64)> = self.cols.iter().zip(&lam).map(|(&j, &v)| (j, v)).collect();
-        // Σ g = 1 の組では Σ h_k z_k = h0 + Σ (h_k − h0) z_k と書いて係数を小さくする
-        coefs.extend(self.g.iter().zip(&h).map(|(&j, &v)| (j, h0 - v)));
-        coefs.retain(|e| e.1 != 0.0);
-        coefs.sort_unstable_by_key(|e| e.0);
+        let (coefs, h0) = self.from_duals(&dirs, &y[..ne], &y[ne..], &lo, &up)?;
         let a: f64 = coefs.iter().map(|&(j, v)| v * x[j]).sum();
         let nrm = coefs.iter().map(|e| e.1 * e.1).sum::<f64>().sqrt();
         (a > h0 + 1e-6 * (nrm + h0.abs())).then_some(RawCut { coefs, rhs: h0, kind: 0 })
     }
+}
+
+/// 元の LP に、離接ごとの写しを足した拡張の LP を解き (手間 `budget` まで)、値と、離接ごとに双対から作ったカットを返す。
+/// 双対の残りは h_k の双対の解になっているので、カットを足した LP の値は拡張の LP の値に届く
+fn whole(p: &MipProblem, ds: &[Disj], parts: usize, lo: &[f64], up: &[f64], budget: f64, deadline: Option<std::time::Instant>) -> Option<(f64, Vec<RawCut>)> {
+    let (mut cl, mut cu, mut cc) = (lo.to_vec(), up.to_vec(), p.cost.clone());
+    let mut rows: Vec<Vec<(usize, f64)>> = p.rows.to_vec();
+    let (mut rl, mut ru) = (p.row_lo.clone(), p.row_up.clone());
+    // 離接ごとの (部分和, つなぎの行の始め, 条件の行の番号)
+    let mut at = Vec::with_capacity(ds.len());
+    for d in ds {
+        let nc = d.cols.len();
+        let (dirs, use_) = d.dirs(if parts == 0 { nc } else { parts.min(nc) });
+        // f·(Σ_{k∈ks} z_k) を (項, 定数) で足す
+        let zt = |ks: &[usize], f: f64, r: &mut Vec<(usize, f64)>| -> f64 {
+            let mut c = 0.0;
+            let mut own = vec![0.0; d.g.len()];
+            for &k in ks {
+                if k < d.g.len() { own[k] += f } else { c += f; own.iter_mut().for_each(|v| *v -= f) }
+            }
+            r.extend(d.g.iter().zip(own).filter(|e| e.1 != 0.0).map(|(&j, v)| (j, v)));
+            c
+        };
+        let mut push = |mut r: Vec<(usize, f64)>, l: f64, u: f64, rows: &mut Vec<Vec<(usize, f64)>>| {
+            r.sort_unstable_by_key(|e| e.0);
+            rows.push(r);
+            rl.push(l);
+            ru.push(u);
+            rows.len() - 1
+        };
+        let mut link: Vec<Vec<(usize, f64)>> = dirs.iter().map(|v| v.iter().map(|&(j, a)| (d.cols[j], -a)).collect()).collect();
+        let wide: Vec<(f64, f64)> = dirs.iter().map(|v| {
+            v.iter().fold((0.0, 0.0), |(l, u), &(j, a)| {
+                let (x, y) = (a * lo[d.cols[j]], a * up[d.cols[j]]);
+                (l + x.min(y), u + x.max(y))
+            })
+        }).collect();
+        let mut used: Vec<Vec<usize>> = vec![Vec::new(); dirs.len()];
+        let mut copy = |e: usize, ks: &[usize], rows: &mut Vec<Vec<(usize, f64)>>, link: &mut Vec<Vec<(usize, f64)>>| {
+            let v = cl.len();
+            cl.push(-INF);
+            cu.push(INF);
+            cc.push(0.0);
+            link[e].push((v, 1.0));
+            // lo z ≤ w ≤ hi z
+            for (b, s) in [(wide[e].0, 1.0), (wide[e].1, -1.0)] {
+                if b.is_finite() {
+                    let mut r = vec![(v, s)];
+                    let c = zt(ks, -s * b, &mut r);
+                    push(r, -c, INF, rows);
+                }
+            }
+            v
+        };
+        let mut conds = Vec::new();
+        let mut pend = Vec::new();
+        for (k, cs) in &d.cases {
+            let mut col: HashMap<usize, usize> = HashMap::default();
+            for &(q, b) in cs {
+                let mut r = Vec::new();
+                for &(e, s) in &use_[q] {
+                    let v = *col.entry(e).or_insert_with(|| { used[e].push(*k); copy(e, &[*k], &mut rows, &mut link) });
+                    r.push((v, s));
+                }
+                pend.push((r, *k, b));
+            }
+        }
+        let nk = d.g.len() + usize::from(d.rest);
+        for e in 0..dirs.len() {
+            let ks: Vec<usize> = (0..nk).filter(|k| !used[e].contains(k)).collect();
+            if !ks.is_empty() {
+                copy(e, &ks, &mut rows, &mut link);
+            }
+        }
+        for (mut r, k, b) in pend {
+            let c = zt(&[k], -b, &mut r);
+            conds.push(push(r, -INF, -c, &mut rows));
+        }
+        let first = rows.len();
+        for r in link {
+            push(r, 0.0, 0.0, &mut rows);
+        }
+        at.push((dirs, first, conds));
+    }
+    crate::ticks::with_budget(budget, || {
+        let mut lp = TwoStageLp::new(&cl, &cu, &cc, &rows, &rl, &ru);
+        if lp.solve(&SolveLimits { deadline, ..Default::default() }) != LpStatus::Optimal {
+            return None;
+        }
+        let y = lp.row_duals();
+        let mut out = Vec::new();
+        for (d, (dirs, first, conds)) in ds.iter().zip(&at) {
+            let (l, u): (Vec<f64>, Vec<f64>) = d.cols.iter().map(|&j| (lo[j], up[j])).unzip();
+            let yc: Vec<f64> = conds.iter().map(|&i| y[i]).collect();
+            if let Some((coefs, rhs)) = d.from_duals(dirs, &y[*first..first + dirs.len()], &yc, &l, &u) {
+                out.push(RawCut { coefs, rhs, kind: 0 });
+            }
+        }
+        Some((lp.objective(), out))
+    })
+}
+
+/// まとめて作るカット。P を 2 から倍にして、値が一番高い P のものを使う (同じ値なら小さい P)。手間は、ここまでの求解の手間まで
+pub(crate) fn whole_cuts(p: &MipProblem, st: &State, lo: &[f64], up: &[f64], deadline: Option<std::time::Instant>, verbose: bool) -> Vec<RawCut> {
+    let nmax = st.ds.iter().map(|d| d.cols.len()).max().unwrap_or(0);
+    let fixed = [('n', 0), ('2', 2), ('4', 4), ('8', 8)].into_iter().find(|e| has(e.0)).map(|e| e.1);
+    let start = crate::ticks::total();
+    let mut best: Option<(f64, Vec<RawCut>)> = None;
+    let mut q = fixed.unwrap_or(2);
+    while nmax > 0 {
+        let left = 2.0 * start - crate::ticks::total();
+        if left <= 0.0 {
+            break;
+        }
+        let (t, k0) = (std::time::Instant::now(), crate::ticks::total());
+        let r = whole(p, &st.ds, q, lo, up, left, deadline);
+        if verbose {
+            eprintln!("MIP: PSPLIT: whole LP, P = {q}: {:?} with {} cuts, {:.3}s, work {:.2e} of {left:.2e}", r.as_ref().map(|e| e.0 + p.offset), r.as_ref().map_or(0, |e| e.1.len()), t.elapsed().as_secs_f64(), crate::ticks::total() - k0);
+        }
+        let Some(r) = r else { break };
+        if best.as_ref().is_none_or(|b| r.0 > b.0 + 1e-9 * (1.0 + b.0.abs())) {
+            best = Some(r);
+        }
+        if fixed.is_some() || q >= nmax {
+            break;
+        }
+        q *= 2;
+    }
+    best.map_or(Vec::new(), |b| b.1)
 }
 
 /// 今の点を切るカットを集める
