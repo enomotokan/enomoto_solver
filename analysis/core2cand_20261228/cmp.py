@@ -1,5 +1,6 @@
 """腕の比べ (交互・直列): python cmp.py 仕事.json 結果.jsonl [並列 1]
 仕事 = [[問題, スレッド, 秒, 種, 腕の名, {環境変数}], ...] (この順に流す。同じ (問題, 種) の腕は続けて置き、順を入れ替えておく)。途中から再開できる。
+環境変数 RUN_SECS を過ぎたら、組 (2 走) の切れ目で止める (間に push するため。並列 1・2 腕の仕事だけ)。終わりまで済めば ALL_DONE を出す。
 並列 > 1 は道筋の同じことを見る用 (秒は比べない)。計測の間は <git dir>/measuring を置く。版は PYTHONPATH (なければ入っている wheel)。"""
 import concurrent.futures as cf, gzip, json, os, subprocess, sys, threading, time
 from pathlib import Path
@@ -9,12 +10,16 @@ L = D / "logs"; L.mkdir(exist_ok=True); lk = threading.Lock()
 git = lambda *a: subprocess.run(["git", *a], cwd=WT, capture_output=True, text=True).stdout.strip()
 rev = git("rev-parse", "--short=10", "HEAD"); mark = Path(git("rev-parse", "--absolute-git-dir")) / "measuring"
 key = lambda p, th, tl, s, t: (p, th, tl, s, t)
+LIM, T00, stop = float(os.environ.get("RUN_SECS", "inf")), time.time(), [False]
 done = {key(r["problem"], r["threads"], r["tl"], r["seed"], r["tag"]) for r in map(json.loads, OUT.read_text().splitlines())} if OUT.exists() else set()
 
 
-def one(j):
-    p, th, tl, seed, tag, e = j
+def one(kj):
+    k_, (p, th, tl, seed, tag, e) = kj
     if key(p, th, tl, seed, tag) in done:
+        return
+    stop[0] |= k_ % 2 == 0 and time.time() - T00 > LIM
+    if stop[0]:
         return
     env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
     env.update(OPENBLAS_NUM_THREADS="1", ENOMOTO_MIP_THREADS=str(th), ENOMOTO_T_MIP_SEED=str(seed), ENOMOTO_MIP_TRACE_INC="1", ENOMOTO_MIP_LOG="1", **e)
@@ -36,6 +41,7 @@ def one(j):
 mark.write_text(f"pid {os.getpid()}\nwhat core2 cmp.py {sys.argv[1]}\n")
 try:
     with cf.ThreadPoolExecutor(par) as ex:
-        list(ex.map(one, J))
+        list(ex.map(one, enumerate(J)))
+    print("STOP" if stop[0] else "ALL_DONE", flush=True)
 finally:
     mark.unlink(missing_ok=True)

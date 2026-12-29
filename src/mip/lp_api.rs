@@ -9,6 +9,10 @@ use std::borrow::Cow;
 pub trait MipLp: Clone + Send + 'static {
     type State: Clone + Send;
     fn new(col_lo: &[f64], col_up: &[f64], cost: &[f64], rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64]) -> Self;
+    /// [`Self::new`] と同じ LP を、問題の行を写さずに作る ([`TwoStageLp::new_arc`])
+    fn new_arc(col_lo: &[f64], col_up: &[f64], cost: &[f64], rows: &std::sync::Arc<Vec<Vec<(usize, f64)>>>, row_lo: &[f64], row_up: &[f64]) -> Self {
+        Self::new(col_lo, col_up, cost, rows, row_lo, row_up)
+    }
     fn num_rows(&self) -> usize;
     fn total_iterations(&self) -> u64;
     /// 反復の累計を書き戻す (予算の数え方に入れたくない求解の分を戻す)。
@@ -225,6 +229,9 @@ macro_rules! forward_impl {
             type State = $st;
             fn new(col_lo: &[f64], col_up: &[f64], cost: &[f64], rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64]) -> Self {
                 <$t>::new(col_lo, col_up, cost, rows, row_lo, row_up)
+            }
+            fn new_arc(col_lo: &[f64], col_up: &[f64], cost: &[f64], rows: &std::sync::Arc<Vec<Vec<(usize, f64)>>>, row_lo: &[f64], row_up: &[f64]) -> Self {
+                <$t>::new_arc(col_lo, col_up, cost, rows, row_lo, row_up)
             }
             fn num_rows(&self) -> usize { <$t>::num_rows(self) }
             fn total_iterations(&self) -> u64 { <$t>::total_iterations(self) }
