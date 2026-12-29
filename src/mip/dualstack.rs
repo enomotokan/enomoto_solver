@@ -1,5 +1,5 @@
 //! 試作 `ENOMOTO_MIP_DUALSTACK` (既定は切。analysis/acfix_20261226・analysis/rootfix_20261225): 根の LP の双対を何通りか作って重ね、
-//! 被約費用による大域の固定を増やす。`=1` は `gica`。
+//! 被約費用による大域の固定を増やす。`=1` は `gia`。
 //!
 //! どの行の双対 `y` でも、`L(y) = Σ_i y_i × (符号に合う行の側) + Σ_j min_{境界} d_j x_j` (`d = c − A^T y`) は LP の下界なので、
 //! `L(y) + |d_j| × t > U` なら整数列 `j` は (`d_j` の向きの) 境界から `t` 以上動けない。頂点の双対だけだと、退化した LP では固定できる列の
@@ -8,7 +8,7 @@
 //! - `g` 退化双対: 境界に張り付いた基底の整数列 `k` を 1 動かす LP の、双対単体法の最初の 1 歩 (境界の反転つき)。HiGHS の
 //!   `computeBasicDegenerateDuals` に当たる (あちらは反転なし)。LP は解かない
 //! - `i` 内点法の双対 (根の発見法 interior rounding がもともと解く費用つきの点。`ENOMOTO_MIP_FIXMORE=u` と同じ)
-//! - `c` 費用 0 の内点法の双対 (`ENOMOTO_MIP_HO4_ACFIX=d` を入れるのと同じ。打ち切り値が要らない)
+//! - (`c` 費用 0 の内点法の双対は `ENOMOTO_MIP_HO4_ACFIX=df` に一本化して既定にした (2026-12-29)。同じコードの道で、打ち切り値が要らないので重ねる必要もない)
 //! - `a` 狙った双対: 固定にいちばん近い列を 1 動かした LP を温めて解き、その双対を全部の列に当てる
 //! - `x`・`X` 確かめ用: わざと `L` を打ち切り値との差の 3 割・6 割だけ高く言う (fuzz が誤りを捕まえられるかを見る)
 //!
@@ -23,7 +23,7 @@ use super::lp_api::MipLp;
 use super::solver::Solver;
 
 pub(crate) fn on(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_DUALSTACK").is_some_and(|v| v != "0" && v != "off" && (v.contains(c) || (v == "1" && "gica".contains(c))))
+    env_str!("ENOMOTO_MIP_DUALSTACK").is_some_and(|v| v != "0" && v != "off" && (v.contains(c) || (v == "1" && "gia".contains(c))))
 }
 
 /// どれかの段が入っているか
@@ -46,7 +46,7 @@ pub(crate) struct Store {
     /// 下限から上へ動けない根拠・上限から下へ動けない根拠
     lo: Vec<Ev>,
     up: Vec<Ev>,
-    /// 段ごとの [回数, 新しい固定] (g, i, c, a)
+    /// 段ごとの [回数, 新しい固定] (g, i, c, a)。`c` は `HO4_ACFIX=df` に一本化したので 0 のまま
     st: [[usize; 2]; 4],
     /// 前に回したときの (打ち切り値, LP の行の数)。同じなら回さない
     last: Option<(f64, usize)>,
@@ -293,8 +293,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut ev: Vec<(f64, f64)> = Vec::new();
         let (mut tries, mut hits) = (0usize, 0usize);
         let eps = 1e-9;
+        // 準備 (候補集め) と 1 列目 (作業域に初めて触れる分が乗る) の手間は、続けるかを決める 1 列ごとの手間に入れない。入れると 1 列だけで
+        // 止まる (neos-873061: 85414 列の全部で 0.105 秒・固定 40035 本なのに、1 列で止まっていた。analysis/highsonly6_20261228 の 9 節)
+        let mut c0 = 0.0;
         for &(s, k, sg) in &cand {
-            if self.time_up() || !Self::ds_worth(tries, hits, spent(), value) {
+            if tries == 1 {
+                c0 = spent();
+            }
+            if self.time_up() || !Self::ds_worth(tries.saturating_sub(1), hits, spent() - c0, value) {
                 break;
             }
             tries += 1;
