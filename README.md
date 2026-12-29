@@ -144,7 +144,7 @@ print(x.value, y.value)             # 3.0 7.0
 
 | `threads` | LP (`lp_solver="auto"`) | MIP |
 |---|---|---|
-| 1 | Solved by the slope–intercept dual two-phase method only. | Both the relaxations and the tree search are solved on 1 thread. |
+| 1 | Starts with the slope–intercept dual two-phase method. If it has not finished by the time its work reaches the estimated work of one interior-point solve, it alternates with the proximal interior-point method + crossover, adopting the side that reaches a conclusion first (only one of them runs at any moment). | Both the relaxations and the tree search are solved on 1 thread. |
 | k ≥ 2 | Solved at the same time by the two-phase method (1 thread) and the proximal interior-point method + crossover (k − 1 threads), adopting the side that reaches a conclusion first. | Relaxations that cannot be warm-started (the root, etc.) are solved at the same time in the same way as on the left, and after the root is processed the tree is shared among k threads for the search ("Parallel search" below). |
 
 In parallel execution, the threads are divided before starting into separate pools for the two-phase method (1 thread) and for the interior-point method + crossover (the rest), so the two methods never take each other's threads. If the two-phase method finishes first, its basic solution is used as it is; if the interior-point method + crossover finishes first, the optimal basis obtained in the crossover's finish (the main loop of the two-phase method) is used as it is. The losing side is stopped, and its termination is not waited for.
@@ -189,7 +189,7 @@ The same applies to models with integer variables. When phase A shows that the r
 
 | `lp_solver` | Method |
 |---|---|
-| `"auto"` (default; `None` is the same) | If `threads` is 2 or more, run the slope–intercept dual two-phase method (1 thread) and the proximal interior-point method + crossover (the remaining threads) in parallel and adopt the side that reaches a conclusion first. With `threads=1`, solve with the two-phase method only. |
+| `"auto"` (default; `None` is the same) | If `threads` is 2 or more, run the slope–intercept dual two-phase method (1 thread) and the proximal interior-point method + crossover (the remaining threads) in parallel and adopt the side that reaches a conclusion first. With `threads=1`, start with the two-phase method and, if it does not finish within the estimated work of one interior-point solve, alternate between the two methods. The switches are decided by the amount of work, not by the clock, so the same problem is solved along the same path every time. |
 | `"simplex"` | The slope–intercept dual two-phase method only. |
 | `"ipm_crossover"` | The proximal interior-point method + crossover, carried through to the end (the crossover push has no time limit of its own). The two-phase method takes over only in the cases listed below, and the log states the reason in one line. |
 | `"interior"` | A proximal interior-point method (IP-PMM) with its own independent presolve. It does not give a basic solution and is intended for verification. |

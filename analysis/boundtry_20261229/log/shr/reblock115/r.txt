@@ -1,0 +1,56 @@
+BOUNDTRY: solve start
+MIP: new incumbent -3.4030206339e7 at node 0 (0.01s) [tree]
+MIP: root LP basis from the presolve LP probing: none
+MIP: SHRINK presolve end: restart 0, t 0.046s, incumbent -3.4030206339e7, fixed integer columns 0, free columns 1106 of 1106, root reduced-cost fixings 0
+MIP: new incumbent -3.4156605378e7 at node 0 (0.06s) [tree (LCG)]
+MIP: new incumbent -3.4177193100e7 at node 0 (0.06s) [tree (LCG)]
+MIP: new incumbent -3.4193950548e7 at node 0 (0.07s) [tree (LCG)]
+MIP: ROOTLCG: before the root LP: closed false (0.05s in this call, 0.09s)
+MIP: solving the root LP (0.09s)
+MIP: new incumbent -3.4355835326e7 at node 0 (0.56s) [ROOTLCG]
+MIP: ROOTLCG l: in the root LP: 5 LCG runs, 0.28s, closed false, solutions 6, learned 256; LCG hits/n 2/6 (0.56s); this LP only: wall 0.25s, counted 0.24s
+MIP: root LP -3.8816392863e7 (1656 iters, 0.56s)
+MIP: root LP size: rows 4422, free columns 1106, nonzeros 12931
+MIP: root LP work: 0.473378 tick-s (1656 iters, 0.471s)
+MIP: SHRINK root LP end: restart 0, t 0.565s, incumbent -3.4355835326e7, fixed integer columns 0, free columns 1106 of 1106, root reduced-cost fixings 0
+MIP: ROOTLCG: after the root LP: closed false (0.00s in this call, 0.57s)
+FORMSTAGE R: root cuts end after presolve 1: free columns 1106, first 1106
+MIP: ROOTLCG: after the root heuristics: closed false (0.08s in this call, 0.71s)
+MIP: restart check: newly fixed 0, integer columns 1106, free at the root 1106, threshold 11.5, root LP 0.47s
+MIP: new incumbent -3.4503078315e7 at node 101 (13.54s) [tree ALNS-CP random]
+MIP: new incumbent -3.5097330001e7 at node 202 (14.53s) [tree ALNS-CP rins]
+MIP: new incumbent -3.5102791977e7 at node 202 (14.55s) [tree (LCG)]
+MIP: new incumbent -3.5115215093e7 at node 202 (14.56s) [tree (LCG)]
+MIP: new incumbent -3.5544818639e7 at node 202 (14.61s) [tree (LCG)]
+MIP: new incumbent -3.5925709998e7 at node 318 (15.30s) [tree ALNS-CP graph]
+MIP: new incumbent -3.5963032472e7 at node 418 (15.94s) [tree ALNS-CP random]
+MIP: new incumbent -3.5982241958e7 at node 518 (16.13s) [tree ALNS-CP graph]
+MIP: new incumbent -3.6012709711e7 at node 618 (16.79s) [tree ALNS-CP rins]
+MIP: new incumbent -3.6050347440e7 at node 1119 (17.68s) [tree ALNS-CP random]
+MIP: new incumbent -3.6122957219e7 at node 1219 (17.95s) [tree ALNS-CP graph]
+MIP: new incumbent -3.6204928551e7 at node 1320 (18.67s) [tree ALNS-CP random]
+MIP: new incumbent -3.6276325464e7 at node 1500 (19.12s) [tree ALNS-CP graph]
+MIP: new incumbent -3.6317889002e7 at node 1614 (19.64s) [tree ALNS-CP rins]
+MIP: new incumbent -3.6403943930e7 at node 1714 (19.88s) [tree ALNS-CP random]
+MIP: new incumbent -3.6472646433e7 at node 1814 (20.17s) [tree ALNS-CP graph]
+MIP: new incumbent -3.6547139348e7 at node 2704 (24.91s) [tree ALNS-CP graph]
+MIP: new incumbent -3.6578691431e7 at node 3722 (29.48s) [tree ALNS-CP random]
+MIP: new incumbent -3.6617102480e7 at node 4253 (31.74s) [tree ALNS-CP graph]
+MIP: new incumbent -3.6650221794e7 at node 4353 (32.58s) [tree ALNS-CP random]
+MIP: new incumbent -3.6660341715e7 at node 9231 (51.54s) [tree ALNS-CP graph]
+MIP: new incumbent -3.6692142535e7 at node 22958 (98.47s) [tree ALNS-CP rins]
+MIP: new incumbent -3.6717473876e7 at node 23741 (100.81s) [tree ALNS-CP random]
+MIP: new incumbent -3.6722504528e7 at node 23843 (101.29s) [tree ALNS-CP random]
+MIP: new incumbent -3.6756041625e7 at node 24043 (102.17s) [tree ALNS-CP graph]
+MIP: new incumbent -3.6759227868e7 at node 24402 (103.99s) [tree ALNS-CP graph]
+MIP: new incumbent -3.6761927200e7 at node 24603 (104.86s) [tree ALNS-CP random]
+MIP: new incumbent -3.6765994825e7 at node 36616 (143.39s) [tree]
+MIP: new incumbent -3.6768655638e7 at node 38602 (149.23s) [tree ALNS-CP graph]
+MIP: new incumbent -3.6768715754e7 at node 39189 (151.78s) [tree ALNS-CP graph]
+MIP: new incumbent -3.6772457686e7 at node 39661 (153.06s) [tree ALNS-CP rins]
+MIP: new incumbent -3.6774767409e7 at node 39742 (153.38s) [tree ALNS-CP random]
+MIP: new incumbent -3.6784961271e7 at node 39823 (153.88s) [tree ALNS-CP random]
+MIP: new incumbent -3.6785016747e7 at node 48879 (187.61s) [tree ALNS-CP random]
+MIP: new incumbent -3.6787641555e7 at node 50762 (194.52s) [tree ALNS-CP graph]
+{"status": "time_limit", "objective": -36787641.55452464, "bound": -37092420.88502614, "nodes": 77939, "time": 300.012}
+rc 0

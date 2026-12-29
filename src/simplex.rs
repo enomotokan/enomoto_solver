@@ -1807,7 +1807,7 @@ fn solve_presolved(std: StdForm, opts: &crate::types::LpOptions) -> SimplexResul
     let subs = split_std_form(&std, &groups);
     drop(std);
     if opts.auto_alt {
-        // 試作 `ENOMOTO_LP_ALT1T`: 1 スレッドなので組を順に解く
+        // `ENOMOTO_LP_ALT1T`: 1 スレッドなので組を順に解く
         let results = subs.into_iter().map(|s| solve_block(s, opts)).collect();
         return assemble_split(n_orig, &groups, results);
     }
@@ -1866,7 +1866,7 @@ fn block_races(std: &StdForm, opts: &crate::types::LpOptions) -> bool {
 /// 1 つの組 (分けない問題全体を含む) を、[`block_races`] なら同時実行で、そうでなければ選ばれたエンジンで解く。
 fn solve_block(std: StdForm, opts: &crate::types::LpOptions) -> SimplexResult {
     if opts.auto_alt {
-        // 試作 `ENOMOTO_LP_ALT1T`: 1 スレッドで二段解法と内点法 + クロスオーバーを交互に進める
+        // `ENOMOTO_LP_ALT1T`: 1 スレッドで二段解法と内点法 + クロスオーバーを交互に進める
         return race::solve_alternate(std::sync::Arc::new(std), *opts);
     }
     if block_races(&std, opts) {
