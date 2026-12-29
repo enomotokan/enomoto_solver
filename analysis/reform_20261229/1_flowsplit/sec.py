@@ -37,4 +37,4 @@ else:
         print(s, len(k), "組 比 %.3f" % g([L[p][q] for p, q in k]), "解けた", n(k, "def"), "→", n(k, "fs"), "ノード数が同じ", same)
     m = [list(v.values()) for v in L.values()]; r = random.Random(1); b = sorted(g(sum((r.choice(m) for _ in m), [])) for _ in range(4000)); print("95%% [%.3f, %.3f]" % (b[100], b[3899]))
     w = sorted((sum(v.values()) / len(v), p) for p, v in L.items())
-    for x, p in w[:6] + w[-8:]: print("  %-22s %.2f" % (p, math.exp(x)), " ".join(f"{q}:{t(D[p,q,'def']):.1f}→{t(D[p,q,'fm']):.1f}" for q in L[p]))
+    for x, p in w[:6] + w[-8:]: print("  %-22s %.2f" % (p, math.exp(x)), " ".join(f"{q}:{t(D[p,q,'def']):.1f}→{t(D[p,q,'fs']):.1f}" for q in L[p]))

@@ -550,6 +550,16 @@ mod tests {
         }
     }
 
+    /// 係数の最大公約数 g が 1e6 を越える行 `g a x <= g k - 1` を割るとき、割った後の右辺に足した余裕 1e-6 で k に切り上がり、1 単位の破れを許した
+    /// 前処理の後の問題の「解」が元の問題で退けられて、実行可能な問題を実行不能と返していた (0.3.8 も同じ種類で誤る。
+    /// `mip::normalize_integer_rows`、analysis/kumeu_cut_20261228/bigdiv.py の種)
+    #[test]
+    fn dividing_a_row_keeps_the_slack_in_row_units() {
+        for threads in [1, 4] {
+            check_mips_t(&[("bigdiv_mip_9855", -11.0), ("bigdiv_mip_4599", -12.0)], threads);
+        }
+    }
+
     /// 根のカットの後の LP が正しく実行不能でも、証明の隙間が信用の線を下回ると、値 -6 は正しいのに `not_solved` で終えていた (1T。
     /// `mip::solve_problem` の `ROOTCUT_RETRY`、scripts/mip_fuzz_wideint.py の種 6044061)
     #[test]
