@@ -772,6 +772,11 @@ pub fn axpy_row_safe(
     accum.load(row);
     accum.axpy(-factor, pivot);
     accum.remove(drop_col);
+    let big = |r: &[(usize, f64)]| r.iter().fold(0.0f64, |m, t| m.max(t.1.abs()));
+    let top = residue_top(big(row) + factor.abs() * big(pivot));
+    let at = |r: &[(usize, f64)], k: usize| r.iter().find(|t| t.0 == k).map_or(0.0, |t| t.1.abs());
+    // `tol` を越える打ち消しの残り ([`residue_top`])
+    let residue = |k: usize, v: f64| v.abs() > tol && v.abs() <= top && v.abs() <= residue_top(at(row, k) + factor.abs() * at(pivot, k));
     let Some(h) = ineq_rhs else {
         // 等式行: 右辺を緩められないので、列の値で項が前処理の許容を越え、かつ係数が丸めの残り (打ち消した 2 項の大きさの数 ε) ではない
         // 微小係数は残す (1e-9 以下の係数でも列が 1e5 まで動けば項は 1e-4 になり、落とすと別の問題になる。scripts/lp_fuzz_wide.py の LP の
@@ -780,8 +785,8 @@ pub fn axpy_row_safe(
         if mode == 0 {
             return accum.take_sorted(tol);
         }
-        let at = |r: &[(usize, f64)], k: usize| r.iter().find(|t| t.0 == k).map_or(0.0, |t| t.1.abs());
         let mut out = accum.take_sorted(0.0);
+        out.retain(|&(k, v)| !residue(k, v));
         // `2` (既定): 落とした項は、同じ行のほかの列の値を 項 / |係数| だけ動かす。一番小さい係数の列でも `tol` を越えて動かないときだけ落とす
         // (項 1.0e-11 を落とした行の係数 2.8e-8 の列が 3.6e-4 ずれ、整数列の値 1 つと最適解を切った。fuzz_smallcoef の種 9317430、
         // analysis/widecoef_20261224 の 68 節)。`1` は行の単位で `tol` まで落とす前の形
@@ -801,7 +806,7 @@ pub fn axpy_row_safe(
     let all = accum.take_sorted(0.0);
     let mut out = Vec::with_capacity(all.len());
     for (k, v) in all {
-        if v.abs() > tol {
+        if v.abs() > tol && !residue(k, v) {
             out.push((k, v));
             continue;
         }
@@ -811,6 +816,14 @@ pub fn axpy_row_safe(
         }
     }
     out
+}
+
+/// 大きさの和が `sum` の項を打ち消した結果が、係数ではなく丸めの残りとみなせる上限 (8 ε 倍)。係数が 5e5 を越える行では残りが 1e-9 を越え、
+/// 絶対の線では係数として残る。8.4e8 の係数を打ち消した残り 1.2e-7 を伝播が係数とみなし、`x <= 0 / 1.2e-7` で最適解を切っていた
+/// (scripts/mip_fuzz_wideint.py の種 6001531)。`ENOMOTO_T_RESIDUE_REL=0` で従来 (1e-9 を越えるものは全部残す)
+#[inline]
+pub fn residue_top(sum: f64) -> f64 {
+    if tunable!("ENOMOTO_T_RESIDUE_REL", 1usize, usize) == 0 { 0.0 } else { 8.0 * f64::EPSILON * sum }
 }
 
 /// [`axpy_row_safe`] で、右辺を動かさずに捨ててよい項の寄与の幅の上限。
@@ -1806,6 +1819,22 @@ mod tests {
 
     /// 打ち消しで残った微小係数を捨てるとき、寄与の幅が無視できなければ不等式行は右辺を緩め、等式行・無限の境界は従来どおり捨てること
     /// (analysis/proprow_20261212 の種 639: 1e-10 の係数を右辺を変えずに捨て、伝播が実行可能な点を切っていた)。
+    /// 係数 8.4e8 を打ち消した残り (1.2e-7) は係数ではない。1e-9 を越えても落とし、本物の 1e-7 (打ち消しのない項) は残す
+    #[test]
+    fn axpy_row_safe_drops_a_residue_of_large_coefficients() {
+        let (lb, ub) = (vec![0.0; 3], vec![10.0; 3]);
+        let pivot = [(0, 1.0), (1, -835779897.0), (2, 1e-7)];
+        let row = [(0, 1.0), (1, -835779897.0 + 1.1920928955078125e-7)];
+        assert_ne!(row[1].1, pivot[1].1);
+        let mut accum = SparseAccum::new(3);
+        let mut h = 5.0;
+        for eq in [false, true] {
+            let out = axpy_row_safe(&mut accum, &row, &pivot, 1.0, 0, 1e-9, &lb, &ub, (!eq).then_some(&mut h));
+            assert_eq!(out, vec![(2, -1e-7)], "eq {eq}");
+        }
+        assert!(h >= 5.0);
+    }
+
     #[test]
     fn axpy_row_safe_relaxes_or_keeps_tiny_coefficients() {
         // row - 1 * pivot: 列 0 は 1e-10 が残り (境界 [1, 5])、列 1 は 1e-20 が残る (境界 [0, 1]、無視できる)、列 2 は消す列
