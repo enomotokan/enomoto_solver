@@ -279,7 +279,22 @@ x2 は 26b40d75ad で測った。この版は x の版 (8f9537bdbd) から src �
 
 ### 9.5 検査 (PAIRROW の「最適解が前処理の後に残るか」、`../presolcut_20261228/run.py`、版 es_rw4、1T・30 秒)
 
-(9.5 の表は検査が済んでから入れる)
+対象は、解を持っている 174 問 × 種 0〜4 × REORDER 2 通り (`/home/user/pcw2`)。結果は `pcheck/isa.jsonl`・`pcheck/fmr.jsonl`、まとめは `python3 ../presolcut_20261228/sum.py <結果>`。
+
+| 腕 | 組 | ok | ok_solved | ok_b | cut | unknown |
+|---|---|---|---|---|---|---|
+| isa | 1740 | 1672 | 20 | 48 | 0 | 0 |
+| fmr | 1740 | 1672 | 20 | 48 | 0 | 0 |
+
+- 2 腕とも、最適解 (または同じ良さの点) が前処理の後に残る。誤りの疑い (cut) も、決まらない組 (unknown) もない。
+- 検査の 174 問に入るのは、FM が働く 22 問のうち 12 問、isa が働く 19 問のうち 13 問。satellites2-40 と map の 2 問は入っていない (解のファイルがない)。
+- fuzz 一式 (`scripts/fuzz_all.sh`、1T、版 9a12bd5346、ログは commit しない): fmr と既定は全部同じで、誤答 0 (fuzz_smallcoef の不一致は調べ済みの 7 つの種)。
+  **isa は fuzz_smallcoef で新しい誤答が 5 つ** (種 340・421・559・610・1858、2000 問中)。既定で解き直すと 5 つとも HiGHS と一致し、isa だけが最適解を切った値を最適と返す
+  (例: 種 610 は HiGHS −85.9、isa −69)。種 610 で ineqsingleton が固定したのは、費用 0.001 の連続列 1 本 (+4.4e-8・−6.3e-8 の小さい係数で 2 行に出る) を 0 にするものだけ。
+  HiGHS の最適解はこの列を正にして、小さい係数の分の余裕を使う。小さい係数を扱う別の規則との組み合わせで、この列が 1 行だけの列に見えたとみる (元までは追っていない)。
+  札は既定で切なので、いまの既定には害がない。ただし、切ったまま閉じる理由に「小さい係数の問題で正しくない」が加わる。
+  再現 (版 9a12bd5346、1T): `PYTHONPATH=<版>/python OPENBLAS_NUM_THREADS=1 ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_REL_GAP=1e-9 ENOMOTO_MIP_INEQ_SINGLETON_ALL=1 python3 analysis/highsfix_20261211/fuzz_smallcoef.py 1 610`
+  (`BAD 610 Optimal -85.9 optimal -69.0` と出る。札を外すと bad 0。`ENOMOTO_DEBUG_INEQ_SINGLETON=1` で ineqsingleton の固定の数が出る)。
 
 ### 9.6 判定: 切のまま閉じる
 
@@ -287,4 +302,5 @@ x2 は 26b40d75ad で測った。この版は x の版 (8f9537bdbd) から src �
 - fmr の大きな縮みは satellites の 1 系統 (2 問) だけ。その系統でも、根の LP は速くなるが、根の全体・下界・解に揃った得がない。
 - rah (行の許し) は大きさを変えない。
 - P58 は前処理の後の形がほぼ変わらないので、秒を測る理由がない。
+- isa は fuzz_smallcoef で誤答を出す (§9.5)。使うなら先に直す。
 - 札は残す (既定は切)。§8 の Probing (C328〜C360) は、この後の別の仕事にする。
