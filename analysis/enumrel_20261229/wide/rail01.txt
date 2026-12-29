@@ -1,0 +1,14 @@
+MIP: PRBENUM b: stopped choosing the rows at the probing work cap after 2384 of 20203 candidate rows
+MIP: PRBEXT: the enumeration runs past the base cap 1.150e9 (work 1.191e9, extended cap 2.377e9, row 16 of 2384, first P true)
+MIP: ENUM: 2222 of 2384 rows, tightened 4136, fixed 4136, gain 4160, solutions 12586; threads 1, batches 0 rows 0 (tightenings already known 0, rows redone 0)
+MIP: PRBENUM m: skipped 2121 unchanged rows without gain in an earlier enumeration (17720 candidate rows left)
+MIP: PRBENUM b: stopped choosing the rows at the probing work cap after 3104 of 17720 candidate rows
+MIP: PRBENUM b: stopped the enumeration at the probing work cap after 16 of 3104 rows: gain 7
+MIP: ENUM: 16 of 3104 rows, tightened 6, fixed 6, gain 7, solutions 96; threads 1, batches 0 rows 0 (tightenings already known 0, rows redone 0)
+MIP: PRBENUM m: skipped 2151 unchanged rows without gain in an earlier enumeration (17690 candidate rows left)
+MIP: PRBENUM b: stopped choosing the rows at the probing work cap after 3120 of 17690 candidate rows
+MIP: PRBENUM b: stopped the enumeration at the probing work cap after 16 of 3120 rows: gain 0
+MIP: ENUM: 16 of 3120 rows, tightened 0, fixed 0, gain 0, solutions 104; threads 1, batches 0 rows 0 (tightenings already known 0, rows redone 0)
+ENUMREL: {"at":"root","n":83533,"m":24484,"nnz":219770,"free":83533,"symrows":0,"cutoff":false,"tree_impl":false,"edges":2332189,"implied":0,"know_fixed":0,"enum_fixed":0,"keep":19802,"done":16,"dead":false,"span":[19691,false],"rows":16,"enum":[204,0,118,3.7630e6,0.0000e0],"enum_secs":0.0793,"tight":0,"equiv":0,"A":[616417, 50456, 50456, 50456, 0, 0, 0, 17323],"A_rows":12,"Bi":[12, 0, 0],"Bi_rows":0,"Bo":[0, 0, 0, 0, 0],"Bo_cols":0,"C":[12, 12, 0, 0],"C_rows":0,"P":[360, 360, 0, 0, 0, 0, 126],"P_rows":0,"xprops":[228, 0],"xwork":[7.3053e6,0.0000e0],"xsecs":[3.1678e1,1.4413e-3,2.6531e-3],"pair_ops":11052,"pair_secs":0.00004,"secs":61.934,"wide":{"cand":3601,"rows":2307,"secs":30.009,"bb":[[78773, 156, 132166],[1.5721e9,1.3171e6,1.9111e9],160,160,1,122488,12,0,[0, 1]]}}
+{"status": "node_limit", "objective": null, "bound": null, "nodes": 0, "time": 96.56679755199912, "first": null, "nonfinite": {"bound": "-inf"}}
+END rc 0 secs 97.0

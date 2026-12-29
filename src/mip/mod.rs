@@ -36,6 +36,7 @@ pub(crate) mod liftspp;
 pub(crate) mod scceq;
 // `ENOMOTO_MIP_PAIRROW` (連続列の部分が同じ行の引き算、analysis/pairrow_20261225)
 pub(crate) mod pairrow;
+pub(crate) mod intbin;
 pub(crate) mod mtz;
 pub(crate) mod vallink;
 pub(crate) mod psplit;
@@ -51,6 +52,8 @@ mod sumfold;
 pub(crate) mod sumcut;
 pub(crate) mod impcut;
 pub(crate) mod rlt;
+// 診断 `ENOMOTO_MIP_PACKCUT_LOG` (analysis/binpackcut_20261229、既定では使わない)
+pub(crate) mod packcut;
 pub(crate) mod enumrel;
 /// `ENOMOTO_MIP_ZEROSIDE`: 暫定解がない間、目的を 0 にした根の問題を横で解いて最初の解を渡す
 pub(crate) mod zeroside;
@@ -156,6 +159,7 @@ pub(crate) mod hnf;
 pub(crate) mod hnflat;
 pub(crate) mod latk;
 mod flowsplit;
+mod formstage;
 mod ibagg;
 mod ibyld;
 pub(crate) mod hnfcut;
@@ -1473,6 +1477,10 @@ fn solve_mip_inner(
     // 診断 `ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2=ファイル`: 書き出す列は並べ直した後の番号なので、入力の列の番号を `ファイル.perm` に書く
     if let (Some((_, cp)), Some(f)) = (&canon, env_str!("ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2").filter(|_| !params.submip)) {
         let _ = std::fs::write(format!("{f}.perm"), cp.iter().map(|j| format!("{j}\n")).collect::<String>());
+    }
+    // 診断用のデバッグ解 (`ENOMOTO_MIP_DEBUG_SOL`) も並べ直す (前は元の並びのまま当てていて、並べ直した問題では実行不能の点になっていた)
+    if !params.submip {
+        linlearn::set_debug_perm(canon.as_ref().map(|(_, cp)| cp.clone()));
     }
     // 診断用の開始解 (`ENOMOTO_MIP_START_FILE`) も並べ直す
     if let Some((_, cp)) = &canon {
@@ -6557,6 +6565,11 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 Some(m) if factor_ok && !m.contains('q') => factor_step(prob, m, params.verbose, p.nnz, tk_pre),
                 _ => prob,
             };
+            // 試作 `ENOMOTO_MIP_INTBIN` の `x`・`y` (既定オフ、[`intbin`]): 範囲の狭い整数列を値ごとの 0-1 列で書く (FACTOR と同じ場所・同じ条件)
+            let prob = match intbin::mode() {
+                Some(m) if factor_ok => intbin_step(prob, m, params.verbose),
+                _ => prob,
+            };
             // 診断用: クリーク行の拡張の後の問題 (`ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2=ファイル`)
             // 成分分解の子の問題 ([`compsplit::in_child`]) では書かない: 子が外側の問題の書き出しを上書きしていた (seymour1、analysis/lpstrong_20261218)
             if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2").filter(|_| !params.submip && params.restarts == 0 && !compsplit::in_child()) {
@@ -6757,7 +6770,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 std::process::exit(0);
             }
             if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_SOL").filter(|_| !params.submip) {
-                let x0: Vec<f64> = std::fs::read_to_string(f).unwrap().lines().map(|l| l.trim().parse().unwrap()).collect();
+                let x0: Vec<f64> = linlearn::debug_perm(std::fs::read_to_string(f).unwrap().lines().map(|l| l.trim().parse().unwrap()).collect());
                 let xd: Vec<f64> = (0..prob.n).map(|j| if prob.col_lo[j] == prob.col_up[j] { prob.col_lo[j] } else { x0[j] }).collect();
                 eprintln!("MIP_DEBUG_SOL: reduced objective {} feasible {}", prob.objective(&xd), prob.is_feasible(&xd, 1e-6));
                 // 試作 `ENOMOTO_MIP_LINLEARN` の診断 (`ENOMOTO_MIP_LINLEARN_CHECK`): LCG のスレッドからも見えるように写す
@@ -7039,7 +7052,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             let _mem3 = Mem3Level::push(p, &params, None);
             // 診断用: 前処理なしの求解でもデバッグ解を置く
             if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_SOL").filter(|_| !params.submip) {
-                let xd: Vec<f64> = std::fs::read_to_string(f).unwrap().lines().map(|l| l.trim().parse().unwrap()).collect();
+                let xd: Vec<f64> = linlearn::debug_perm(std::fs::read_to_string(f).unwrap().lines().map(|l| l.trim().parse().unwrap()).collect());
                 eprintln!("MIP_DEBUG_SOL: (no presolve) objective {} feasible {}", p.objective(&xd), p.is_feasible(&xd, 1e-6));
                 linlearn::set_check_sol(&xd);
                 solver::DEBUG_SOL.with(|d| *d.borrow_mut() = Some(xd));
@@ -7233,6 +7246,19 @@ fn pre_staged<T>(name: &'static str, prob: &mut MipProblem, f: impl FnOnce(&mut 
         premarg::end(mk, fixed_nnz(prob) as f64 - z0 as f64);
     }
     r
+}
+
+/// [`intbin::apply`] をかけ、元の列の点で持っている解も新しい列の分だけ伸ばす
+fn intbin_step(prob: MipProblem, m: &str, verbose: bool) -> MipProblem {
+    let Some((q, sp)) = intbin::apply(&prob, m, verbose) else { return prob };
+    for s in [&solver::START_SOL, &solver::REF_SOL, &solver::DEBUG_SOL] {
+        s.with(|t| {
+            if let Some(x) = t.borrow_mut().as_mut() {
+                intbin::extend_point(x, prob.n, &sp);
+            }
+        });
+    }
+    q
 }
 
 /// 試作 `ENOMOTO_MIP_FACTOR` ([`factor`]): くくり出した問題を返す (塊がなければ `prob` のまま)。前処理の後の空間の開始解・参照解・デバッグ解に
@@ -8464,7 +8490,10 @@ fn dom_implication_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
     }
     // 文字 (j, sj) が (k, sk) を支配するか
     let dominates = |j: usize, sj: f64, k: usize, sk: f64| -> bool {
-        if sj * prob.cost[j] > sk * prob.cost[k] + 1e-9 * (1.0 + prob.cost[k].abs()) {
+        // 許すのは比べる 2 つの値の丸めの分だけ。1e-9 (1 + 大きさ) では、費用や係数が 1e9 のとき 1 単位の差を見逃し、含意の行が最適解を切る
+        // (既定の支配の固定 [`domcol_worst_tol`] と同じ。analysis/kumeu_cut_20261228)
+        let ulps = |x: f64, y: f64| 4.0 * f64::EPSILON * (x.abs() + y.abs());
+        if sj * prob.cost[j] > sk * prob.cost[k] + ulps(prob.cost[j], prob.cost[k]) {
             return false;
         }
         let (cj, ck) = (&cols[j], &cols[k]);
@@ -8481,7 +8510,7 @@ fn dom_implication_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
                 b += 1;
                 (cj[a - 1].0, sj * cj[a - 1].1, sk * ck[b - 1].1)
             };
-            let tol = 1e-9 * (1.0 + aj.abs().max(ak.abs()));
+            let tol = ulps(aj, ak);
             if prob.row_up[i].is_finite() && aj > ak + tol {
                 return false;
             }
@@ -15966,6 +15995,11 @@ pub(crate) fn fz2_fix(c: char) -> bool {
     }
 }
 
+/// `ENOMOTO_T_NORMROW_ABS` (既定 1、0 で以前の動き): 整数の行を割って右辺を丸める余裕を、元の行の右辺の量で見るか ([`normalize_integer_rows`])
+fn normrow_abs() -> bool {
+    tunable!("ENOMOTO_T_NORMROW_ABS", 1usize, usize) != 0
+}
+
 /// 整数列だけで係数が整数の片側の行を係数の最大公約数で割り、右辺を整数に丸める (`<=` は切り下げ、`>=` は切り上げ。
 /// 整数解では左辺が整数なので成り立つ)。例: `2 y0 + 2 y1 >= 2` -> `y0 + y1 >= 1`。割った (または丸めた) 行の数を返す。
 fn normalize_integer_rows(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &mut [f64], is_int: &[bool]) -> usize {
@@ -15990,10 +16024,14 @@ fn normalize_integer_rows(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], ro
         // 違反 1e-9 は通し 2e-9 は切る不揃いになる。analysis/fuzz_tiny_worse_20261103.md)
         let rt = if fz2_fix('n') { 1e-6 } else { 1e-9 };
         let row_err = crate::presolve::rowerr::get(rows[i].iter().copied());
-        let rt = if row_err > 0.0 { rt + row_err / g } else { rt };
-        // 右辺の大きさの丸め (`ENOMOTO_T_NORMROW_ULP` 倍の ε、2026-12-28 から既定 4、0 で前の動き): 右辺 64783999999 が前の段で 1 ulp (7.6e-6) 減ると 1e-6 では拾えず
-        // 1 小さい整数に切り下がり、最適解を切る (analysis/kumeu_cut_20261228)
-        let rt = rt + tunable!("ENOMOTO_T_NORMROW_ULP", 4.0f64, f64) * f64::EPSILON * if u.is_finite() { u.abs() } else { l.abs() } / g;
+        // 前の段の丸めは右辺の 4 ulp とみる。右辺 64783999999 が前の段で 1 ulp (7.6e-6) 減ると 1e-6 では拾えず、1 小さい整数に切り下がって最適解を
+        // 切っていた。誤差の表 ([`crate::presolve::rowerr`]) に入れない誤差の上限 `4 ε × 行の尺度` を使うと、上限 9.2e17 の列を持つ行の右辺が丸まらなくなり、
+        // 終わらない問題が出る (scripts/mip_fuzz_bigbound.py)。
+        // 余裕はどれも元の行の右辺の量なので、割った後では 1 / g にする: 割った後の右辺に 1e-6 を足すと、g が 1e6 を越える行 `2e6 x <= 2e6 k - 1` の
+        // 右辺が k に切り上がって 1 単位の破れを許し、前処理の後の問題の「解」が元の問題で退けられて、実行可能な問題を実行不能と返していた。
+        // `ENOMOTO_T_NORMROW_ABS=0` で以前の動き (割った後の 1e-6。analysis/kumeu_cut_20261228)
+        let b = if u.is_finite() { u } else { l };
+        let rt = if normrow_abs() { rt / g } else { rt } + (row_err + 4.0 * f64::EPSILON * b.abs()) / g;
         let (nl, nu) = if u.is_finite() { (l, (u / g + rt).floor()) } else { ((l / g - rt).ceil(), u) };
         if g > 1.0 || (u.is_finite() && nu != u) || (l.is_finite() && nl != l) {
             for e in rows[i].iter_mut() {
@@ -16043,7 +16081,8 @@ fn unit_integer_rows(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_up:
         }
         // `<=` の向き
         let b = if u.is_finite() { u } else { -l };
-        let k = (b / c + 1e-6 + err).floor();
+        // 1e-6 は元の行の右辺の余裕なので、割る数が 1 より大きければ割る ([`normalize_integer_rows`] と同じ)
+        let k = (b / c + if normrow_abs() { (1e-6 + 4.0 * f64::EPSILON * b.abs()) / c.max(1.0) } else { 1e-6 } + err).floor();
         if c * (k + 1.0 - err) - b <= 1e-6 * (1.0 + b.abs()) {
             continue;
         }
