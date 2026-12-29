@@ -18,7 +18,7 @@ def perm(p, q):
     return f
 for p in sys.argv[7:]:
     for cond in ["s" + s for s in seeds] + ["q" + q for q in qs]:
-        if cond != "s1" and os.path.exists(out):  # 種 1 で全部の腕が時間切れなら、残りの種・並べ替えは飛ばす
+        if cond != "s1" and os.path.exists(out) and not os.environ.get("MTZ_NOSKIP"):  # 種 1 で全部の腕が時間切れなら、残りの種・並べ替えは飛ばす
             z = [r["status"] for r in map(json.loads, open(out)) if (r["p"], r["th"], r["cond"]) == (p, int(th), "s1") and r["arm"] in arms]
             if len(z) == len(arms) and all(v == "time_limit" for v in z): print(p, cond, "skip", flush=True); continue
         for a in arms:
