@@ -1,0 +1,21 @@
+MIP: new incumbent 2.9600000000e2 at node 0 (0.03s) [tree]
+MIP: root LP basis from the presolve LP probing: none
+MIP: SHRINK presolve end: restart 0, t 0.031s, incumbent 2.9600000000e2, fixed integer columns 0, free columns 12439 of 12439, root reduced-cost fixings 0
+MIP: root LP 1.2903424250e2 (3012 iters, 1.83s)
+MIP: root LP size: rows 12624, free columns 12439, nonzeros 67795
+MIP: root LP work: 1.068678 tick-s (3012 iters, 1.789s)
+MIP: SHRINK root LP end: restart 0, t 1.826s, incumbent 2.9600000000e2, fixed integer columns 0, free columns 12439 of 12439, root reduced-cost fixings 0
+MIP: new incumbent 2.1400000000e2 at node 0 (2.01s) [tree (LCG thread)]
+MIP: RLT: detect 0.016s work 0.007 of budget 1.666 products 11173 (eq 0, both 157, under 8017, over 2999; int*int 2871) relations 12007 [rel+rel 0, rel+ib 0, rel+clq 73, rel+row2 0, rel+bnd 11934, ib+row2 0] cand 18068 redundant 810 clique_exact 1546 ib_row2_pairs 0 rows3 4290 rows2 4
+MIP: RLT: sep 0.017s work 0.011 viol_prod 1353 evals 103970 direct 123 full 755 (two-sided 244) mixtight 5080 mix 746
+MIP: RLT: 6704 candidates, 6704 after its own selection, nonzeros 26951
+SEPLEARN root restarts 0 root: gain 2.372203e-1 sep secs 0.137 ticks 83557811
+SEPLEARN root restarts 0 root rlt        calls 1 cands 6704 chosen 44 act1 6 gain 1.7369e-1 (73.2%) surv 0/0 (0%) secs 0.037 ticks 17867008 work 27617 skipped 0 capped 0 score 0.62
+MIP: the LCG thread (after the cut loop) 2.1300021412e2 closed the gap to the prune limit 2.1300021412e2 (incumbent Some(214.0), 3.31s)
+MIP: PAR4ROLE: helpers a 0 b 0, helper solutions 0, accepted as incumbent 0, s heuristics while waiting 0 found 0
+MIP: leaves with all integer columns fixed and no LP result (all threads, cumulative): 0; closed by a fresh LP: infeasible 0 at the prune limit 0 new incumbent 0; left unresolved 0
+MIP: cuts violated by the incumbent (all threads): incumbent inside the bounds 0, outside 0
+MIP: PRECHAIN L summary: incumbents to the LCG 0 (first at -), LCG under the cutoff: 0 conflicts, 0 learned (0 units), LCG solutions to Local-MIP 1, cutoff-based LCG bounds to FJ 0, LP probing with a cutoff 0 (children cut by the cutoff 0, reduced-cost fixings 0)
+MIP: POLISH_STRICT=2: incumbent polishes 0 (replaced 0), 0.000s; polished on acceptance (POLISH_NEED) 1
+MIP: ORIGCHK: checked 2 incumbents in the original problem, 0 violated it beyond rounding, 0 polished there (value replaced), 0 rejected, 0 not checked before the deadline, 0 not mappable, 0.002s; integral node LPs branched instead of closed 0
+{"status": "optimal", "objective": 214.0, "bound": 214.0, "nodes": 0, "time": 4.122014164997381, "first": 0.18821127}
