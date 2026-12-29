@@ -106,7 +106,7 @@ LP の結論が元の例は 4 例とも直った (1T):
 - 0.3.9 の候補で直した 76486 と同じ型 (analysis/widecoef_20261224 の 73・74 節)。その直し `ENOMOTO_T_CUT_NOISE_FIN`・`ENOMOTO_T_MIP_TAB_CUT_AMP` が
   先端に入っていなかった。手元で当てると、どちらか片方だけでも正しくなり、両方切ると誤答に戻る (SWEEP-BRANCH も同じ結果)。
 - `MIP_INT_ROWERR=0`・`COEF_TIGHTEN_EXACT=0` で正しくなったのは道筋が変わるためで、原因ではない。
-- 先端へは SWEEP-BRANCH がほかの直しとまとめて入れる。回帰試験の例は `data/bigm_mip_37083.txt` (`switch_dump.py` で作った)。その push の後に tests へ移す。
+- 先端へは SWEEP-BRANCH がほかの直しとまとめて入れた (c2bba40d4f)。回帰試験 `rounded_cut_rhs_is_not_amplified_by_the_tableau` (例は `switch_dump.py` で作った)。
 
 ## 8. 上限で止まった LP の下界も検算する (`ENOMOTO_MIP_PRUNECHK=1s`、測定の後に既定で入に。`=1` で切)
 
