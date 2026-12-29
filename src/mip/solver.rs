@@ -15538,6 +15538,33 @@ impl<'a, L: MipLp> Solver<'a, L> {
         Some(super::lcg::Engine::new(p, &dom, phase, true))
     }
 
+    /// 診断 `ENOMOTO_MIP_FORMSTAGE` の `xL` (analysis/boundtry_20261229、数え用): 根のカットの終わりから、求解の始め (前処理を含む) から
+    /// そこまでと同じ秒だけ全体の LCG を回し、閉じたら真を返す。暫定解が出たら (打ち切り値より良い解があるので) そこで止める
+    fn boundtry_lcg(&mut self, lb: f64) -> bool {
+        let t0 = Instant::now();
+        let since = t0.saturating_duration_since(self.start).as_secs_f64();
+        // 前処理の秒は `self.start` に入らないので、残りの秒と上限の差から全体の経過を出す
+        let budget = (self.params.tl_base - self.secs_left()).max(since);
+        eprintln!("FORMSTAGE L: root loop end lb {lb:.10e} incumbent {:?} secs {budget:.3}", self.incumbent.as_ref().map(|i| i.0));
+        // 打ち切り値より良い解が出たか (根のヒューリスティクスは打ち切り値以上の解も受け入れるので、値で見る)
+        let good = |me: &Self| me.incumbent.as_ref().is_some_and(|(z, _)| *z < me.params.cutoff);
+        let mut closed = self.dom.root_dead;
+        while !closed && !good(self) && !self.time_up() {
+            let left = budget - t0.elapsed().as_secs_f64();
+            if left <= 0.0 {
+                break;
+            }
+            let (used, _) = self.hybrid_lcg_run(left);
+            closed = self.dom.root_dead;
+            if used <= 0.0 && !closed {
+                break;
+            }
+        }
+        let conf = self.hy_lcg.as_ref().map_or(0, |e| e.total_conflicts());
+        eprintln!("FORMSTAGE L: lcg closed {closed} incumbent {:?} conflicts {conf} lcg secs {:.3}", self.incumbent.as_ref().map(|i| i.0), t0.elapsed().as_secs_f64());
+        closed
+    }
+
     /// 試作 `ENOMOTO_MIP_HYBRID` の `g` (`t` の腕 [`super::hybrid::ARM_LCG`]): 根の定義域から始めた LCG の探索役を持ち続け、
     /// 選ばれるたびに窓の秒 `secs` だけ (最初の 1 回は次の再スタートまで) 続きから回す。閉じたら根に戻るたびに矛盾にする (`root_dead`)。戻り値は (使った秒, 当たり)。
     /// 当たりは暫定解が良くなったか閉じたか
@@ -21623,6 +21650,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if super::formstage::at('x') && !self.params.submip && self.snap.is_none() {
                     self.join_fj_thread();
                     let lb = self.root_bound_now(root_obj);
+                    if super::formstage::at('L') && self.boundtry_lcg(lb) {
+                        return self.finish_root_gap("LCG after the root cuts (FORMSTAGE L)", self.prune_limit());
+                    }
                     return self.finish(MipStatus::NodeLimit, lb);
                 }
                 // 診断 `ENOMOTO_MIP_RLT_LOG` ([`super::rlt`]): RLT カットの数と下界の伸びを測って終える (`b` はループの後の値だけ)
