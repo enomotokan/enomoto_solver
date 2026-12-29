@@ -27,15 +27,34 @@ pub(crate) fn every() -> u64 {
 }
 
 thread_local! {
-    /// このスレッドで最後に作った証明の行が目的の証明か (その打ち切り値)、Farkas か (`None`)
-    static LAST: Cell<Option<f64>> = const { Cell::new(None) };
+    /// このスレッドで最後に作った証明の行の種類
+    static LAST: Cell<Kind> = const { Cell::new(Kind { limit: None, rhs: 0.0, tol: 0.0 }) };
+}
+
+/// 証明の行の種類: 目的の証明ならその打ち切り値 (Farkas なら `None`)、右辺 (誤差の余裕を足す前) と数値誤差の見積もり
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Kind {
+    pub limit: Option<f64>,
+    pub rhs: f64,
+    pub tol: f64,
+}
+
+/// 最後に作った証明の行の種類を読む (作った側と同じスレッドで、作った直後に)
+pub(crate) fn last_kind() -> Kind {
+    LAST.with(|l| l.get())
+}
+
+/// 試作 `ENOMOTO_MIP_LEAFROW` (既定は切、analysis/leafrow_20261229 の 9 節): LCG の葉の LP の証明の行を元の形で残し ([`super::linlearn::LinPool::add_leaf`])、
+/// ほかの伝播が全部止まった節点で伝播に使う。値 `1` (`k` を含めば、捨てず・間引かない比べ用)
+pub(crate) fn mode() -> Option<&'static str> {
+    env_str!("ENOMOTO_MIP_LEAFROW").filter(|v| !matches!(*v, "" | "0" | "off"))
 }
 
 /// 証明の行を作る側 (`proof_row`) が、行の種類を置く
 #[inline]
-pub(crate) fn note_kind(obj: bool, limit: f64) {
-    if every() > 0 {
-        LAST.with(|l| l.set(obj.then_some(limit)));
+pub(crate) fn note_kind(obj: bool, limit: f64, rhs: f64, tol: f64) {
+    if every() > 0 || mode().is_some() {
+        LAST.with(|l| l.set(Kind { limit: obj.then_some(limit), rhs, tol }));
     }
 }
 
@@ -334,7 +353,7 @@ impl Pool {
     /// 葉の証明の行 `c x <= rhs` (今の境界で破れている) を溜める。`learned` は今の道が c-MIR の行を溜めに入れたか
     fn add(&mut self, p: &MipProblem, d: &Domain, c: Vec<(usize, f64)>, rhs: f64, learned: bool) {
         let t = Instant::now();
-        let base = LAST.with(|l| l.take()).map(|lim| lim - rhs);
+        let base = last_kind().limit.map(|lim| lim - rhs);
         let k = base.is_none() as usize;
         if let Some(x) = super::linlearn::check_sol().filter(|x| x.len() == p.n && base.is_none_or(|b| p.objective(x) - p.offset < b + rhs)) {
             let (a, m) = c.iter().fold((0.0f64, 0.0f64), |(a, m), &(j, v)| (a + v * x[j], m + (v * x[j]).abs()));
@@ -649,7 +668,8 @@ pub(crate) fn tree_on() -> bool {
 
 impl LeafRow {
     pub(crate) fn make() -> Option<Box<LeafRow>> {
-        (every() > 0).then(|| Box::new(LeafRow { leaf: Pool::make(), tree: tree_on().then(Pool::make) }))
+        // 試作とは同じ後戻りの印 ([`Domain::take_low_water_lr`]) を使うので、一緒には回さない
+        (every() > 0 && mode().is_none()).then(|| Box::new(LeafRow { leaf: Pool::make(), tree: tree_on().then(Pool::make) }))
     }
     fn each(&mut self) -> impl Iterator<Item = &mut Pool> {
         std::iter::once(&mut self.leaf).chain(self.tree.as_mut())
