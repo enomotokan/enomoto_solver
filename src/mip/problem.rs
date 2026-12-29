@@ -44,6 +44,13 @@ impl<T: Clone> std::ops::DerefMut for Shared<T> {
     }
 }
 
+impl<T> Shared<T> {
+    /// 共有の中身 (LP が問題の行をそのまま持つときに使う。[`crate::simplex::mip_lp::TwoStageLp::new_arc`])
+    pub fn arc(&self) -> &std::sync::Arc<T> {
+        &self.0
+    }
+}
+
 impl<T: Clone> Shared<T> {
     /// 中身を取り出す (ほかに写しがなければ写さない)
     pub fn into_inner(self) -> T {
@@ -938,7 +945,7 @@ mod tests {
                 }
             }
             // LP: 列 3 を固定しないときは連続 [0, 2] (費用 0 のときだけここに来る)
-            let mut lp = TwoStageLp::new(&lo, &up, &p.cost, &p.rows, &p.row_lo, &p.row_up);
+            let mut lp = TwoStageLp::new_arc(&lo, &up, &p.cost, p.rows.arc(), &p.row_lo, &p.row_up);
             lp.set_objective_grid(Some(step));
             if lp.solve(&SolveLimits::default()) != crate::mip::lp::LpStatus::Optimal || !best.is_finite() {
                 continue;
