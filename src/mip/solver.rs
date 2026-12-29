@@ -10721,6 +10721,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         confcut_fp: crate::fixhash::HashMap::default(),
         localcut_gfp: crate::fixhash::HashSet::default(),
         sep_local: false,
+        form_only: false,
+        form_back: false,
         sep_act_override: None,
         path_collect: None,
         dom_ready: 0,
@@ -21605,6 +21607,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if self.params.verbose {
                         eprintln!("MIP: SUMCUT: the cut loop after the rows: obj {:.10e} ({:.2}s)", self.lp.objective() + self.p.offset, self.start.elapsed().as_secs_f64());
                     }
+                }
+                // 試作 `ENOMOTO_MIP_FORMSTAGE` の `x` ([`super::formstage`]): 最初の根のカットの終わりまでを測って終える
+                if super::formstage::at('x') && !self.params.submip && self.snap.is_none() {
+                    self.join_fj_thread();
+                    let lb = self.root_bound_now(root_obj);
+                    return self.finish(MipStatus::NodeLimit, lb);
                 }
                 // 診断 `ENOMOTO_MIP_RLT_LOG` ([`super::rlt`]): RLT カットの数と下界の伸びを測って終える (`b` はループの後の値だけ)
                 if super::rlt::log().is_some() && !self.params.submip && self.snap.is_none() {
