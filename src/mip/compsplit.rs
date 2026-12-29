@@ -29,6 +29,56 @@ thread_local! {
     /// 根だけの段の成分の求解の一時停止の合図 (`super::install_resume_hook` が成分の求解 (サブ MIP でない段) のときだけ取り出す。
     /// RENS の `RESUME_LINK` とは別にして、成分の前処理・根のヒューリスティクスのサブ MIP が取らないようにする)
     pub(crate) static COMP_LINK: std::cell::RefCell<Option<super::solver::ResumeChild>> = const { std::cell::RefCell::new(None) };
+    /// 試作 `ENOMOTO_MIP_COMPSPLIT_REBASIS`: 成分の求解が根の LP の最適基底を置く所 (受け取る側がいるときだけ [`keep_root`] が置く)
+    static KEEP_OUT: std::cell::RefCell<Option<RootKeep>> = const { std::cell::RefCell::new(None) };
+    /// 試作 `ENOMOTO_MIP_COMPSPLIT_REBASIS`: 今の成分の求解の [`KEEP_OUT`] を受け取る側がいるか
+    static KEEP_WANT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// 試作 `ENOMOTO_MIP_COMPSPLIT_REBASIS`: 同じ成分を全体の尺度で解き直すときに渡す、1 回目の根の LP の控え ([`take_root`] が取り出す)
+    static KEEP_IN: std::cell::RefCell<Option<RootKeep>> = const { std::cell::RefCell::new(None) };
+}
+
+/// 試作 `ENOMOTO_MIP_COMPSPLIT_REBASIS` (既定では使わない、analysis/slowsolved_20261229/rebasis): 全体の尺度で成分を 1 回だけ解き直すとき、
+/// 1 回目の根の LP の最適基底を使う。前処理は決まった動きなので、同じ成分の前処理の後の行はふつう同じになる (行の指紋で確かめ、違えば使わない)。
+/// 値の文字 `r`: 根の LP をその基底から解く。`s`: 開始解を受け取るときの整数を固定した LP もその基底から解く (基底なしだと時間の上限で
+/// 止まって漏れの見積りが取れず、1 回目で研磨した解をもう一度研磨していた)。`s` だけでも根の LP は同じ基底から解く (`rs` と同じ)
+pub(super) fn rebasis(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_COMPSPLIT_REBASIS").is_some_and(|v| v.contains(c))
+}
+
+/// [`rebasis`] の控え: 1 回目の根の LP の最適基底と、予算の物差しに使う根の LP の反復・手間・秒
+pub(super) struct RootKeep {
+    /// 行の指紋 ([`super::rows_fingerprint`]) と列の数
+    pub(super) fp: u64,
+    pub(super) n: usize,
+    pub(super) basis: super::lp::Basis,
+    pub(super) dse: Option<Vec<(u32, f32)>>,
+    pub(super) iters: u64,
+    pub(super) ticks: f64,
+    pub(super) secs: f64,
+}
+
+/// 根の LP を最適に解いた直後に、受け取る側がいれば控えを置く
+pub(super) fn keep_root(f: impl FnOnce() -> RootKeep) {
+    if in_child() && KEEP_WANT.with(|w| w.replace(false)) {
+        KEEP_OUT.with(|s| *s.borrow_mut() = Some(f()));
+    }
+}
+
+/// 1 回目の根の LP の控えを取り出す (1 回だけ)。行か列の数が違えば捨てる
+pub(super) fn take_root(p: &MipProblem) -> Option<RootKeep> {
+    if !in_child() {
+        return None;
+    }
+    let k = KEEP_IN.with(|s| s.borrow_mut().take())?;
+    (k.n == p.n && k.basis.row.len() == p.m && k.fp == super::rows_fingerprint(&p.rows)).then_some(k)
+}
+
+/// [`solve_child`] を、根の LP の控えを受け取る形で解く (`want` が偽なら控えは取らない)
+fn solve_child_keep(comp: &Comp, off: f64, child: MipParams, ticks: Option<f64>, start: Option<Vec<f64>>, want: bool) -> (MipResult, f64, Option<RootKeep>) {
+    KEEP_WANT.with(|w| w.set(want));
+    let (r, used) = solve_child(comp, off, child, ticks, start);
+    KEEP_WANT.with(|w| w.set(false));
+    (r, used, KEEP_OUT.with(|s| s.borrow_mut().take()))
 }
 
 /// `ENOMOTO_MIP_COMPSPLIT` の値 (既定 `1`、2026-12-01 に既定化。`0` か `off` で切る (`None`))。値の文字 `d`・`r`・`w`・`p`・`x` は選べる形で残す。
@@ -581,6 +631,9 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
     let mut root_only = vec![false; k];
     // 根だけの段で一時停止している成分の求解 (落とすと止めの合図を出してスレッドの終わりを待つ)
     let mut paused: Vec<Option<super::solver::PausedSubmip>> = (0..k).map(|_| None).collect();
+    // 試作 `ENOMOTO_MIP_COMPSPLIT_REBASIS`: 全体の尺度で解き直すかもしれない成分 (値の見当なしで解くもの) の根の LP の控え
+    let keep_on = scale.tight && (rebasis('r') || rebasis('s'));
+    let keeps: Vec<std::sync::Mutex<Option<RootKeep>>> = (0..k).map(|_| std::sync::Mutex::new(None)).collect();
     for (round, &phase) in phases.iter().enumerate() {
         if todo.is_empty() || infeasible {
             break;
@@ -610,7 +663,10 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
                 let prev = LpTls { race: 1, seq: crate::simplex::mip_lp::g5seq_on() }.install();
                 // 全体の暫定解の記録で、このスレッドの値がどの成分のものかを分かるようにする
                 super::trace_inc_thread_cur(*c);
-                let (r, used) = solve_child(&comps[*c], off[*c], child, Some(*b), st.clone());
+                let (r, used, kp) = solve_child_keep(&comps[*c], off[*c], child, Some(*b), st.clone(), keep_on && off[*c] == 0.0);
+                if kp.is_some() {
+                    *keeps[*c].lock().unwrap_or_else(|e| e.into_inner()) = kp;
+                }
                 record_comp(&r, off[*c], params.submip);
                 super::trace_inc_thread_cur(usize::MAX);
                 prev.install();
@@ -672,7 +728,11 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
                     let known = |d: usize| v.iter().rev().find(|t: &&(usize, MipResult, f64, f64)| t.0 == d).map(|t| &t.1).or(res[d].as_ref());
                     off[c] = scale.offset_by(c, known);
                     super::trace_inc_comp_off(c, off[c]);
-                    solve_child(&comps[c], off[c], child, tk, st)
+                    let (r, used, kp) = solve_child_keep(&comps[c], off[c], child, tk, st, keep_on && off[c] == 0.0);
+                    if kp.is_some() {
+                        *keeps[c].lock().unwrap_or_else(|e| e.into_inner()) = kp;
+                    }
+                    (r, used)
                 };
                 record_comp(&r, off[c], params.submip);
                 // 根の LP を終えられずに時間切れになった成分の下界を、次の成分が残りの時間を使い切る前に LP 緩和で補う ([`relaxed_bound`])
@@ -762,7 +822,9 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
             let lb = z - (params.rel_gap * z.abs()).max(params.abs_gap).max(1e-9 * z.abs().max(1.0));
             let old = MipResult { status: MipStatus::TimeLimit, best_bound: old.best_bound.min(lb), ..old };
             res[c] = Some(if has_time() {
+                KEEP_IN.with(|s| *s.borrow_mut() = keeps[c].lock().unwrap_or_else(|e| e.into_inner()).take());
                 let (r, _) = solve_child(&comps[c], o, child, tk, old.x.clone());
+                KEEP_IN.with(|s| *s.borrow_mut() = None);
                 record_comp(&r, o, params.submip);
                 merge(Some(old), r)
             } else {
