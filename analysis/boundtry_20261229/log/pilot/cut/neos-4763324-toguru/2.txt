@@ -1,0 +1,25 @@
+BOUNDTRY: solve start
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: VBLIFT l: dropped 0 terms in 0 rows using 53361 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 231 rows (52899 rows emptied)
+MIP: presolve: VBLIFT g: reverted 0 rows (merged rows 231)
+MIP: presolve: rows 106954 -> 106723, free columns 53593 -> 53593, nonzeros 266805 -> 213675, postsolve steps 0 (parallel columns merged: 0 integer, 0 continuous)
+MIP: presolve: 0 dominated binaries fixed (0.46s)
+MIP: presolve: DUALEQ made 0 rows equations (0 with two columns) (late, 0.01s)
+MIP: presolve: DUALEQ_CS=1: 0 rows by costed continuous column singletons
+MIP: root LP basis from the presolve LP probing: none
+MIP: solving the root LP (0.82s)
+MIP: root LP 1.4837266719e3 (4948 iters, 3.85s)
+MIP: root LP size: rows 53824, free columns 53593, nonzeros 213675
+MIP: root LP work: 4.377180 tick-s (4948 iters, 3.029s)
+MIP: cut round 0: 23 cuts (of 600, sep 0.62s, LP 587 iters), LP rows 53847 (cut rows mean nnz 1011), obj 1.4897648377e3 (5.11s)
+MIP: cut round 0: CUTFLAT rate: rate 4.213e0/s (1.43s) vs average 1.039e0/s (5.81s) -> progress (reldiff 4.05e-3)
+MIP: cut round 1: root cut time cap check: clock 1.433s of cap 17.15s (min rounds 0)
+MIP: cut round 1: 32 cuts (of 529, sep 0.97s, LP 469 iters), LP rows 53870 (cut rows mean nnz 644), obj 1.4923599938e3 (7.00s)
+MIP: cut round 1: CUTFLAT rate: rate 1.919e0/s (1.35s) vs average 1.205e0/s (7.16s) -> progress (reldiff 1.74e-3)
+FORMSTAGE S: simple loop no cuts rounds 0 obj 1.4923599938e3 -> 1.4923599938e3 rows 0 secs 0.043
+FORMSTAGE L: root loop end lb 1.4923599938e3 incumbent Some(7247.064213847674) secs 55.447
+FORMSTAGE L: lcg closed false incumbent Some(7247.064213847674) conflicts 3408 lcg secs 55.448
+{"status": "node_limit", "objective": null, "bound": 1492.359993819974, "nodes": 0, "time": 64.76}
+rc 0
