@@ -3410,6 +3410,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     pub(super) fn root_cut_loop(&mut self, root_iters: u64) -> bool {
         let (f, e) = (super::psplit::at('f'), super::psplit::at('e'));
         let outer = !self.params.submip && self.snap.is_none() && self.sep.cut_cont.is_none() && !CLIQUE_FB_SECOND.with(|c| c.get());
+        // 診断 `ENOMOTO_MIP_DIAG_MIR2=a` ([`mir2sep`]): 根の LP の直後で測って終える
+        if outer && env_str!("ENOMOTO_MIP_DIAG_MIR2") == Some("a") {
+            self.mir2_run("a");
+        }
         // 試作 `ENOMOTO_MIP_BALCUT` の `f` ([`super::balcut`]): ループの前に、つり合いの行のカットだけの段
         if outer && super::balcut::has('f') && !super::formstage::at('f') && super::balcut::applies(self.p) {
             self.sep.bal_only = true;
@@ -3673,6 +3677,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let ok = self.root_cut_loop_tdd(root_iters);
         self.ibyld_end();
+        if super::tabstr::on() && !self.params.submip && self.snap.is_none() {
+            super::tabstr::end(self.params.restarts as usize);
+        }
         ok
     }
 
@@ -4472,6 +4479,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let rr2_m = !self.params.submip && job.is_none() && self.snap.is_none() && super::solver::rootrestart2('m') && super::early_restart_on();
         let t_rr2 = std::time::Instant::now();
         let tk_rr2 = crate::ticks::total();
+        // 試作 `ENOMOTO_MIP_LOOPCUT` ([`Solver::loopcut_due`]): 前の周の頭の (ループの手間, LP の値)
+        let loopcut = rr2_m && self.sep.cut_cont.is_none() && super::solver::loopcut_mode().is_some();
+        let (lc_obj0, mut lc_prev) = (self.lp.objective(), (0.0f64, self.lp.objective()));
         let l63_min = tunable!("ENOMOTO_T_MIP_LOSE6_3_CUTRESTART_MIN", 3usize, usize);
         // 試作 `ENOMOTO_MIP_CUTPIPE` ([`cutpipe_mode`]): 前のラウンドの LP の間に先回りで分離した候補 (今の頂点, 面の頂点) と、数 (使ったラウンド, 先回りの候補, 使えた候補)
         let cutpipe = cutpipe_mode().filter(|_| !self.params.submip && job.is_none());
@@ -4522,6 +4532,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         eprintln!("MIP: early restart: {nw} integer columns fixable by reduced costs at cut round {round_ctr} (newly fixed {}), leaving the cut loop (ENOMOTO_MIP_ROOTRESTART2 m, {:.2}s)", self.newly_fixed_ints(), self.start.elapsed().as_secs_f64());
                     }
                     cutstop = "early_restart";
+                    break;
+                }
+            }
+            if loopcut && round_ctr >= 1 && !self.early_restart {
+                let el = if super::solver::rr2_det() { (crate::ticks::total() - tk_rr2) * 1e-9 } else { t_rr2.elapsed().as_secs_f64() };
+                let (per, o) = (el / round_ctr as f64, self.lp.objective());
+                // もう 1 周の得: 直前の周と同じだけ下界が伸びるとして減る木の手間 (根の速さで換算、[`Solver::rr2_tree_work`] と同じ) − その周の手間
+                let avg = (o - lc_obj0) / round_ctr as f64;
+                let more = if avg > 0.0 { per * ((o - lc_prev.1) / avg).max(0.0) } else { 0.0 } - (el - lc_prev.0);
+                lc_prev = (el, o);
+                if self.loopcut_due(el, per * max_rounds.saturating_sub(round_ctr) as f64, more, round_ctr) {
+                    cutstop = "loopcut";
                     break;
                 }
             }
@@ -5856,6 +5878,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 });
             }
             let cand_nnz: usize = cands.iter().map(|c| c.coefs.len()).sum();
+            // 診断 `ENOMOTO_MIP_TABSTR_DUMP` ([`super::tabstr`]): 候補とその LP を覚える
+            if super::tabstr::on() && !self.params.submip && self.snap.is_none() && job.is_none() {
+                let cs: Vec<(u8, f64, Vec<(usize, f64)>)> = cands.iter().chain(face_cands.iter()).map(|c| (c.src, c.rhs, c.coefs.iter().collect())).collect();
+                super::tabstr::note(self.params.restarts as usize, round == 0, p, &self.lp, &x, &self.smat.cut_int, &cs);
+            }
             // 診断 (`ENOMOTO_MIP_DEBUG_DUMP_CANDS=ディレクトリ`): 根のこのラウンドの候補を `<ディレクトリ>/cands_r<ラウンド>.txt` に
             // 1 行 1 本 (`分離器の番号 効き目 右辺 列:係数 ...`、`sum a x <= 右辺`) で書く。選んだものは `chosen_r<ラウンド>.txt`
             let dump_cands = env_str!("ENOMOTO_MIP_DEBUG_DUMP_CANDS").filter(|_| !self.params.submip && job.is_none());
@@ -11696,6 +11723,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let fidx = if sepprof::AT_FACE.with(|c| c.get()) { 1 } else { 0 };
         let src_off = if fidx == 1 { sepprof::SRC_FACE } else { 0 };
         let tag = |cands: &mut [Candidate], src: u8| {
+            if super::cuts::mir2::recording() {
+                super::cuts::mir2::tag(src);
+            }
             for c in cands.iter_mut() {
                 c.src = src + src_off;
             }
@@ -11886,6 +11916,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let cut_imp = self.smat.cut_imp.clone();
         let imp = if cut_imp.is_empty() { None } else { Some(&cut_imp[..]) };
         let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &xv, vb: if env_str!("ENOMOTO_MIP_NO_VB").is_some() { None } else { vb.as_deref() }, imp };
+        if super::cuts::mir2::recording() {
+            super::cuts::mir2::keep(&vars, &lp_rows[..mr]);
+        }
         // 試作 `ENOMOTO_MIP_HNFCUT` の `l`: 論理変数 (LP の行の活動量) の合同式を表に足す ([`super::hnfcut::extend_logicals`])
         if super::hnfcut::on() {
             super::hnfcut::extend_logicals(&lp_rows[..mr], &is_int, &lo, &up, n);
@@ -14479,6 +14512,9 @@ thread_local! {
 pub(super) fn pathdiag_set_depth(d: usize) {
     PATHDIAG_DEPTH.with(|c| c.set(d));
 }
+
+#[path = "mir2sep.rs"]
+mod mir2sep;
 
 fn finish_cut(
     mut raw: RawCut,

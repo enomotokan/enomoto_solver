@@ -90,17 +90,18 @@ class Model:
     # -- 変数 --------------------------------------------------------------
     def add_variable(self, vtype, lb: float, ub: float, name: Optional[str] = None) -> "Variable":  # noqa: F821
         """型 ``vtype`` (``float`` -> 連続、``int`` -> 整数。文字列 ``"continuous"`` / ``"integer"`` も可)、
-        下限 ``lb``・上限 ``ub`` (``±math.inf`` 可) の変数をこのモデルに作って返す。
+        下限 ``lb``・上限 ``ub`` (``±math.inf`` 可。絶対値 1e20 以上は無限大とみなす) の変数をこのモデルに作って返す。
 
             x = M.add_variable(float, 0, 10)
             b = M.add_variable(int, 0, 1, name="b")
 
-        型が不正なら ValueError / TypeError、境界が NaN や ``lb > ub`` なら ValueError。"""
+        型が不正なら ValueError / TypeError、境界が NaN・``lb > ub``・下限 +inf・上限 -inf なら ValueError。"""
         from .types import normalize_vtype
         from .variable import Variable
 
         norm_vtype = normalize_vtype(vtype)
         index = self._core.add_variable(norm_vtype, float(lb), float(ub))
+        lb, ub = self._core.bounds_of(index)
         v = Variable._attach(self, index, norm_vtype, lb, ub, name)
         self._variables.append(v)
         return v
@@ -124,11 +125,12 @@ class Model:
         self._core.set_objective(f.nonzero_terms(), f.constant, sense)
 
     def add_constraint(self, g: Constraint) -> None:
-        """制約 ``g`` を追加する。"""
+        """制約 ``g`` を追加する。右辺の絶対値 1e20 以上は無限大とみなし、何も縛らない制約は解くときに外す。
+        満たせない向き (``f >= inf`` など) と ``f == ±inf`` は ValueError。"""
         if not isinstance(g, Constraint):
             raise TypeError(f"Model.add_constraint expects a Constraint, got {type(g).__name__}")
-        self._constraints.append(g)
         self._core.add_constraint(g.nonzero_terms(), g.sense, g.rhs)
+        self._constraints.append(g)
 
     # -- 論理の制約 (0-1 変数の文字。1 次の行に直して add_constraint と同じ口で渡す) -------------
     # 文字は 0-1 変数 x か否定 ~x。並びは可変長の引数で渡す (list は M.add_or(*lits) のように展開する)。
@@ -231,6 +233,7 @@ class Model:
         範囲のある行 (``RANGES``) は ``<=`` と ``>=`` の 2 本の制約になる。係数はファイルどおりに読む
         (HiGHS のように絶対値 1e-9 以下の係数を捨てることはしない)。定義されていない行・列への
         参照は警告 (``warnings.warn``) を出して飛ばす。二次の項・半連続変数・SOS は ValueError。
+        境界・右辺・範囲の絶対値 1e20 以上の値は無限大とみなす (HiGHS と同じ。係数はそのまま)。
         読み込んだ後に ``add_variable`` や ``add_constraint`` で変数・制約を足してもよい。
         変数・目的関数・制約のどれかが既にある Model では ValueError。"""
         from .variable import Variable

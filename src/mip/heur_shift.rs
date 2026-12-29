@@ -86,7 +86,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if frac0 == 0 || !p.is_int.iter().any(|&b| b) {
             return false;
         }
-        // 試作 `ENOMOTO_MIP_ROOTLPRND`: 用意 (行の活動量・破れの一覧・定義域の写し) の手間
+        // `ENOMOTO_MIP_ROOTLPRND`: 用意 (行の活動量・破れの一覧・定義域の写し) の手間
         if self.rlr_spend(crate::ticks::LUM, (p.nnz + m + n) as u64) {
             return false;
         }
@@ -172,7 +172,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut best_key = (usize::MAX, usize::MAX);
         let mut nonimprove = 0usize;
         let mut nfrac = frac0;
-        // 試作 `ENOMOTO_MIP_ROOTLPRND`: 前の歩までに数えた `work`
+        // `ENOMOTO_MIP_ROOTLPRND`: 前の歩までに数えた `work`
         let mut told = 0u64;
         for step in 0..max_steps {
             if self.rlr_spend(crate::ticks::HEUR, work - told) {

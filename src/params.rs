@@ -108,10 +108,10 @@ pub(crate) mod simplex {
     /// 同時実行で二段解法に割り当てるスレッド数 (残りを内点法 + クロスオーバーに)。二段解法の反復の本体は逐次。
     pub(crate) const RACE_SIMPLEX_THREADS: usize = 1;
 
-    /// 内点法の手間の見込みに使う反復の数 (`ENOMOTO_T_LP_ALT_ITERS`、試作 `ENOMOTO_LP_ALT1T`)。LP 緩和 222 問の内点法の反復の平均
-    /// (analysis/rootheavy_20261228/lp240_sim.py)。二段解法の手間がこの見込みに達するまで内点法を始めない。見込みを 0.5〜2 倍にしても
-    /// 机上の秒はほとんど変わらない。
-    pub(crate) const LP_ALT_IPM_ITERS: f64 = 33.0;
+    /// 内点法の手間の見込みに使う反復の数 (`ENOMOTO_T_LP_ALT_ITERS`、試作 `ENOMOTO_LP_ALT1T`)。二段解法の手間がこの見込みに達するまで内点法を始めない。
+    /// 「反復 + 押し出しの実際の手間 ÷ 反復 1 回の手間」の中央 (LP 緩和 240 問の 0.5 秒以上、終わらなかった問題は下限として入れた。
+    /// analysis/rootheavy_20261228/lp240_xratio.py)。32〜64 で机上の秒はほとんど変わらない。
+    pub(crate) const LP_ALT_IPM_ITERS: f64 = 48.0;
 
     /// 1 スレッドの交互の時計で、内点法の仕事の量 1 単位あたりのナノ秒 ([`crate::ticks::IC_NAMES`] の順)。LP 240 問の内点法の秒への当てはめ
     /// (analysis/rootheavy_20261228/lptick_fit.py)。

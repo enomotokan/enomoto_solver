@@ -9,7 +9,7 @@ EX = ["neos-1122047", "neos-911970", "neos-960392", "thor50dday", "mushroom-best
 MARK = M / ".git/measuring"
 if MARK.exists(): sys.exit("ほかの計測中")
 from check_flags import check
-if bad := check(SRC, {k for _, v in ARMS for k in v})[0]: sys.exit(f"ない札: {bad}")
+if bad := check(SRC, {k for _, v in ARMS for k in v if k != 'PYTHONPATH'})[0]: sys.exit(f"ない札: {bad}")
 MARK.write_text(f"pid {os.getpid()}\nwhat slowsolved proto\n"); atexit.register(lambda: MARK.unlink(missing_ok=True)); (D / "logs").mkdir(exist_ok=True); O = D / "res.jsonl"; L = threading.Lock(); PD = M / ".miplib_cache/perm"; PD.mkdir(exist_ok=True)
 done = {(r["p"], r["q"], r["th"], r["arm"], r["tl"]) for r in map(json.loads, open(O))} if O.exists() else set()
 C = '''import sys,time,json
