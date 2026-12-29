@@ -53,6 +53,7 @@ for p, q, ws in U:
     mps = src = M / f".miplib_cache/{p}.mps"
     if q: mps = TMP / f"{p}__q{q}.mps"; mps.exists() or subprocess.run([sys.executable, "-I", str(D.parent / "frac_20261226/permute_mps.py"), str(src), str(mps), str(q)], check=True)
     for w in ws:
+        done.add((p, q, w))
         x0 = give(p, q) if w in ("sol", "hsol", "solr", "solc") else ""
         env = {a: b for a, b in os.environ.items() if not a.startswith("ENOMOTO_")}; env["OPENBLAS_NUM_THREADS"] = "1"
         if w not in ("highs", "hsol"):
