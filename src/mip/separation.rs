@@ -6221,6 +6221,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let dump_dir = env_str!("ENOMOTO_MIP_DEBUG_DUMP_CUT_LP").filter(|_| !self.params.submip && job.is_none());
             let dump_state = dump_dir.as_ref().filter(|_| env_str!("ENOMOTO_MIP_DEBUG_CUT_LP_RESOLVE").is_some_and(|v| v.contains('v'))).map(|_| self.lp.save_state());
             let dump_basis = dump_dir.as_ref().map(|_| (self.lp.basis_cols(), self.lp.dse_weights()));
+            // 書くのは求解の前の写し (先回りの分離 [`Self::cutpipe_solve`] を切らずに済み、道筋が変わらない)。`ENOMOTO_T_MIP_DEBUG_DUMP_CUT_LP_MIN` = k:
+            // k 反復以上かかった LP だけを書く (既定 0 で全部)
+            let dump_pre = dump_dir.as_ref().map(|_| self.lp.clone());
             // `ENOMOTO_MIP_CUT_DSE_EXACT` (試作、既定では使わない): カットを足した LP を、引き継いだ DSE 重みではなく出発の基底の
             // 厳密な重み (行ごとに BTRAN 1 回) から解く。引き継いだ重みは求解をまたいで更新を重ねるうちに厳密な値から大きく
             // 外れ (physiciansched6-2 では 1e8〜1e9 の重みが数百行)、カットを足した LP の反復が数倍〜十数倍に増えることがある
@@ -6276,7 +6279,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 crate::simplex::mip_lp::FORCE_RESUME_ONCE.with(|c| c.set(true));
             }
             // 試作 `ENOMOTO_MIP_CUTPIPE` ([`cutpipe_mode`]): 空いたコアがあれば LP を別のスレッドで解き、その間に x_k を先回りで分離する
-            let pipe_go = cutpipe.is_some() && dump_dir.is_none() && super::fj::free_cores() >= 1 && !crate::ticks::has_gate() && !self.sep.tls.probe_tk.1.is_finite() && !self.time_up() && pipe_sl.1 >= pipe_sl.0;
+            let pipe_go = cutpipe.is_some() && super::fj::free_cores() >= 1 && !crate::ticks::has_gate() && !self.sep.tls.probe_tk.1.is_finite() && !self.time_up() && pipe_sl.1 >= pipe_sl.0;
             let mut st = if pipe_go {
                 let (st, spec, sl) = self.cutpipe_solve(&x, SolveLimits { iteration_limit: solve_lim, cutoff: cut_cutoff, deadline: lp_deadline });
                 pipe_spec = Some(spec);
@@ -6446,10 +6449,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                 }
             }
-            if let Some(dir) = &dump_dir {
+            if let Some(dir) = dump_dir.as_ref().filter(|_| self.lp.total_iterations() - it0 >= tunable!("ENOMOTO_T_MIP_DEBUG_DUMP_CUT_LP_MIN", 0u64, u64)) {
                 let prefix = format!("{dir}/cutlp_r{round}_{st:?}");
                 let (b, w) = dump_basis.as_ref().unwrap();
-                let r = self.lp.dump_lp(&prefix, b.as_deref(), w.as_deref());
+                let r = dump_pre.as_ref().unwrap().dump_lp(&prefix, b.as_deref(), w.as_deref());
                 eprintln!("MIP: cut round {round}: LP {st:?} after {} iters ({:.3}s), written to {prefix}.mps/.bas ({r:?})", self.lp.total_iterations() - it0, t_lp0.elapsed().as_secs_f64());
                 // 診断 (`ENOMOTO_MIP_DEBUG_CUT_LP_RESOLVE`): 上限で止まった LP を、同じスレッドで新しい LP として解き直す
                 if (st == LpStatus::TimeLimit || (dump_state.is_some() && self.lp.total_iterations() - it0 > lim)) && env_str!("ENOMOTO_MIP_DEBUG_CUT_LP_RESOLVE").is_some() {
@@ -9986,7 +9989,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return None;
         }
         let mut m = self.sep.tls.genmemo.take().unwrap_or_default();
-        m.begin(vars, nrows);
+        let vb = [&self.smat.vbounds, &self.smat.vbounds_impl_tree].into_iter().flatten().find(|a| vars.vb.is_some_and(|v| std::ptr::eq(v, std::sync::Arc::as_ptr(a))));
+        m.begin(vars, nrows, vb);
         Some(m)
     }
 

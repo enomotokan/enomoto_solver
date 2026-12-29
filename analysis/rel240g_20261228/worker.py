@@ -14,5 +14,7 @@ else:
     from enomoto_solver import benchmark_highs as bh
     m, _, _, _ = bh._read_our_model(Path(mps)); t = time.perf_counter(); q = m.solve(None, False, tl, gap, None, th); t = time.perf_counter() - t
     r = dict(status=q["status"], objective=q["objective"], bound=q["best_bound"], nodes=q["nodes"], time=t, first=q.get("first_solution_time"))
-fin = lambda v: v if not isinstance(v, float) or abs(v) < 1e29 else None  # noqa: E731 (inf・nan は JSON に出さない)
-print(json.dumps({k: fin(v) if v == v else None for k, v in r.items()}))
+# inf・nan (1e29 以上も) は JSON に出さず null にし、どれだったかを別の欄 nonfinite に文字で残す (例 {"bound": "-inf"})。該当がなければ欄を付けない
+kind = lambda v: None if not isinstance(v, float) or abs(v) < 1e29 else "nan" if v != v else "+inf" if v > 0 else "-inf"  # noqa: E731
+bad = {k: kind(v) for k, v in r.items() if kind(v)}
+print(json.dumps({**{k: None if k in bad else v for k, v in r.items()}, **({"nonfinite": bad} if bad else {})}))
