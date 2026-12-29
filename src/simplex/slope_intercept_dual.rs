@@ -1525,6 +1525,10 @@ fn ext_check(iter_idx: usize, stage_b: bool, bound: impl FnOnce() -> f64) -> boo
             }
             let b = pre.unwrap_or_else(|| (bound.take().unwrap())());
             bval = Some(b);
+            // 診断 (`ENOMOTO_MIP_DIAG_CUTPROG=1`、既定は切): 進みの判定が見た値
+            if env_str!("ENOMOTO_MIP_DIAG_CUTPROG").is_some_and(|v| v == "1") {
+                eprintln!("CUTPROG: iter {iter_idx} stage_b {stage_b} bound {b:.12e} last {:.12e} start {:.12e} window {} frac {}", last.unwrap_or(f64::NAN), pr.start, pr.window, pr.frac);
+            }
             // 下界が求まらない (双対実行可能でない基底などで -inf) ときは、この回は見送る (前の値も残す)
             if !b.is_finite() {
                 bval = None;
