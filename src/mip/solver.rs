@@ -6624,6 +6624,11 @@ pub(super) fn cutfail_check() -> bool {
     env_def!("ENOMOTO_MIP_CUTFAIL_CHECK", "1").is_some()
 }
 
+/// 根のカットを回さないか: `ENOMOTO_MIP_NO_CUTS`、または根のカットの後の LP が解けずに諦めた求解の解き直し ([`super::ROOT_CUTS_OFF`])
+fn no_root_cuts() -> bool {
+    env_str!("ENOMOTO_MIP_NO_CUTS").is_some() || super::ROOT_CUTS_OFF.with(|f| f.get())
+}
+
 /// [`cutfail_check`] の試験用の値 `t`: カットの LP の失敗を装い、確かめの道を必ず通す (fuzz 用)
 pub(super) fn cutfail_test() -> bool {
     env_def!("ENOMOTO_MIP_CUTFAIL_CHECK", "1").is_some_and(|v| v.contains('t'))
@@ -12602,6 +12607,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         INFCHK_NOHEUR.with(|c| c.get()) && !self.params.submip && self.incumbent.is_none()
     }
 
+    /// 根のカットの後の LP が解けずに諦めることを、外側の求解 (`mip::solve_problem` の `ROOTCUT_RETRY`) に知らせる
+    fn note_root_cuts_failed(&self) {
+        if !self.params.submip && self.snap.is_none() {
+            super::ROOT_CUTS_FAILED.with(|f| f.set(true));
+        }
+    }
+
     /// `ENOMOTO_MIP_CUTINF` ([`cutinf_on`]): 直前の根のカットの LP の実行不能が、問題全体の実行不能の証明になるか。Farkas の射線 y の足し合わせ
     /// `yᵀr` (行の境界から見た範囲) と `zᵀx` (`z = yᵀA`、大域の境界から見た範囲) が離れていることを、丸めを外向きに取って確かめる。
     /// - 行は、元の行 (番号 < m) は LP の写しでなく問題のものを使い、残りは LP のカットの行 (大域的に成り立つもの)。局所的な行が LP にあれば使わない
@@ -13052,7 +13064,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 頂点の移動は既定の入れ替えの上限 (`ENOMOTO_T_MIP_OPTFACE_PIVOTS`) で、時間は期限までの安全網だけ (候補が尽きて止まるので、着く頂点は時刻によらない)。
     /// 別の頂点が無ければ (最適面が 1 点) 起こさない。写しの設定 (分離のスレッド数・基底と列の値の渡し方) は既定の写しと同じ形
     fn rootrace_spawn(&mut self, root_iters: u64) -> Option<BgCuts> {
-        if !(self.snap.is_none() && !self.params.submip && self.params.threads > 1 && self.params.restarts == 0 && env_str!("ENOMOTO_MIP_NO_CUTS").is_none() && !self.fractional(&self.lp.col_values()).is_empty()) {
+        if !(self.snap.is_none() && !self.params.submip && self.params.threads > 1 && self.params.restarts == 0 && !no_root_cuts() && !self.fractional(&self.lp.col_values()).is_empty()) {
             return None;
         }
         let mode = env_str!("ENOMOTO_MIP_BG_CUTS").or(if env_str!("ENOMOTO_MIP_NO_BG_CUTS").is_none() { Some("1") } else { None })?;
@@ -21477,7 +21489,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if root_objcol_early() {
                     self.root_objcol_start();
                 }
-                let mut cut_ok = env_str!("ENOMOTO_MIP_NO_CUTS").is_some() || sc_first || self.root_cut_loop(root_iters);
+                let mut cut_ok = no_root_cuts() || sc_first || self.root_cut_loop(root_iters);
                 // `ENOMOTO_MIP_RR2_RESUME` ([`rr2_resume_on`]、既定は入): `m` でループを抜けたら、根の終わりの判定 (`e` の式) をここで当て、
                 // 再スタートしないなら早めの再スタートを取り消し、この根では `m` を止めてカットのループを続け直す
                 if cut_ok && rr2_resume_on() && self.rr2_m_left && self.early_restart && !self.time_up() {
@@ -21585,6 +21597,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         return self.finish_root_gap("root bound after the cut loop", self.root_bound_now(root_obj));
                     }
                     self.join_fj_thread();
+                    self.note_root_cuts_failed();
                     let st = if self.time_up() { MipStatus::TimeLimit } else { MipStatus::NotSolved };
                     return self.finish(st, root_obj);
                 }
@@ -21597,6 +21610,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             return self.finish_root_gap("root bound after the cut loop", self.root_bound_now(root_obj));
                         }
                         self.join_fj_thread();
+                        self.note_root_cuts_failed();
                         let st = if self.time_up() { MipStatus::TimeLimit } else { MipStatus::NotSolved };
                         return self.finish(st, root_obj);
                     }
@@ -21813,7 +21827,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if let Some(b) = rr_bg {
             bg_cuts = Some(b);
-        } else if self.snap.is_none() && !self.params.submip && self.params.threads > 1 && env_str!("ENOMOTO_MIP_NO_CUTS").is_none() && !self.fractional(&self.lp.col_values()).is_empty() {
+        } else if self.snap.is_none() && !self.params.submip && self.params.threads > 1 && !no_root_cuts() && !self.fractional(&self.lp.col_values()).is_empty() {
             let bg_mode = env_str!("ENOMOTO_MIP_BG_CUTS").or(if env_str!("ENOMOTO_MIP_NO_BG_CUTS").is_none() { Some("1") } else { None });
             // 試作 `ENOMOTO_MIP_ROOTSTOP` の `b`: 再スタートが見込まれる根では裏のカットを起こさない
             let bg_mode = bg_mode.filter(|_| !(super::rootstop::on('b') && self.rootstop_skip_bg()));
@@ -52088,7 +52102,7 @@ impl ObjLat {
             if lo[j] == up[j] {
                 base += c * lo[j];
             } else if int_mask[j] {
-                coefs.push(c.abs());
+                coefs.push((c.abs(), lo[j].abs().max(up[j].abs())));
             } else {
                 if !lo[j].is_finite() || !up[j].is_finite() {
                     return None;
