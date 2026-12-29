@@ -1,4 +1,4 @@
-//! 試作 `ENOMOTO_MIP_PRUNECHK` (既定は切。analysis/prunechk_20261228): 枝を捨てる前の、LP の結論の検算。
+//! `ENOMOTO_MIP_PRUNECHK` (既定で入、`0` で切。analysis/prunechk_20261228): 枝を捨てる前の、LP の結論の検算。
 //!
 //! 双対単体法の結論 (下界が打ち切り値以上・実行不能) を、その LP の行の重み y と、今の行・右辺・列の境界の元の値だけから計算し直した
 //! ラグランジュの下界で確かめる。求解の途中で差分で更新した量 (標準形の右辺・列のずらし・活動量・被約費用) は使わない。
@@ -14,22 +14,27 @@ pub(crate) fn optimal_too() -> bool {
     *V.get_or_init(|| mode() != 0 && env_str!("ENOMOTO_MIP_PRUNECHK").is_some_and(|v| v.contains('o')))
 }
 
-/// 検算を使うか。`1`: 使う、`d`: 数えるだけ (結論は変えない)
+/// 札の `s` (試作、`1s` で入): 時間・反復の上限で止まった LP の双対の下界 (強分枝の子・根の LP) も、元の行と境界から確かめる
+pub(crate) fn stopped_too() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| mode() != 0 && env_str!("ENOMOTO_MIP_PRUNECHK").is_some_and(|v| v.contains('s')))
+}
+
+/// 検算を使うか。`1` (既定): 使う、`0`: 使わない、`d`: 数えるだけ (結論は変えない)
 pub(crate) fn mode() -> u8 {
     static V: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
     *V.get_or_init(|| match env_str!("ENOMOTO_MIP_PRUNECHK") {
-        None => 0,
         Some(v) if matches!(&v[..], "" | "0" | "off") => 0,
         Some(v) if v.contains('d') => 1,
-        Some(_) => 2,
+        _ => 2,
     })
 }
 
 /// 数え (全スレッド): [打ち切り値で止めた LP の検算, 最適値が打ち切り値以上の LP の検算, 実行不能の検算,
 /// それぞれ落ちた数 ×3, 倍精度では落ちて倍々精度で通った数, 解き直し, 解き直して通った, 打ち切り値より下の最適になった, 上限で止まった,
 /// 結論なしにした, 検算で見た非零, 検算のナノ秒, 解き直しのナノ秒, 打ち切り値より下の最適の検算, 値を下げた, 下界がなかった,
-/// 行の重みを磨いて通った, 解き直しても同じ結論 (前の状態に戻した)]
-pub(crate) static ST: [AtomicU64; 20] = [const { AtomicU64::new(0) }; 20];
+/// 行の重みを磨いて通った, 解き直しても同じ結論 (前の状態に戻した), 上限で止まった LP の下界の検算, その下界を下げた]
+pub(crate) static ST: [AtomicU64; 22] = [const { AtomicU64::new(0) }; 22];
 
 pub(crate) fn add(k: usize, v: u64) {
     ST[k].fetch_add(v, Relaxed);
@@ -38,8 +43,8 @@ pub(crate) fn add(k: usize, v: u64) {
 pub(crate) fn report() {
     let s: Vec<u64> = ST.iter().map(|v| v.load(Relaxed)).collect();
     eprintln!(
-        "MIP: PRUNECHK (all threads, cumulative): checked objbound {} optimal {} infeasible {}; failed {} {} {}; passed in double-double {}; re-solved {}: passed {} below the cutoff {} limit {} no conclusion {}; nonzeros {}; check {:.3}s re-solve {:.3}s; optimal below the cutoff checked {} lowered {} without a bound {}; passed after dropping loose rows {} same conclusion after the re-solve {}",
-        s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8], s[9], s[10], s[11], s[12], s[13] as f64 * 1e-9, s[14] as f64 * 1e-9, s[15], s[16], s[17], s[18], s[19]
+        "MIP: PRUNECHK (all threads, cumulative): checked objbound {} optimal {} infeasible {}; failed {} {} {}; passed in double-double {}; re-solved {}: passed {} below the cutoff {} limit {} no conclusion {}; nonzeros {}; check {:.3}s re-solve {:.3}s; optimal below the cutoff checked {} lowered {} without a bound {}; passed after dropping loose rows {} same conclusion after the re-solve {}; stopped at a limit checked {} lowered {}",
+        s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8], s[9], s[10], s[11], s[12], s[13] as f64 * 1e-9, s[14] as f64 * 1e-9, s[15], s[16], s[17], s[18], s[19], s[20], s[21]
     );
 }
 
@@ -159,6 +164,26 @@ pub(crate) fn bound_ok(v: &View, cost: &[f64], y: &[f64], cutoff: f64) -> bool {
     let ok = bound(v, Some(cost), y, 1.0, tiny, true) >= need;
     add(6, ok as u64);
     ok
+}
+
+/// 上限で止まった LP の重み `y` からの下界 `lb` (標準形の右辺から計算したもの) を、元の行と境界からも計算し、許容を越えて足りなければそちらを返す。
+/// どちらも同じ y の下界なので、足りないのは標準形の右辺・ずらしの誤差か、丸めの引きしろ
+pub(crate) fn stopped_bound(v: &View, cost: &[f64], y: &[f64], lb: f64) -> f64 {
+    let t0 = std::time::Instant::now();
+    add(20, 1);
+    let r = if bound_ok(v, cost, y, lb) {
+        lb
+    } else {
+        add(21, 1);
+        let ymax = y.iter().fold(0.0f64, |a, t| a.max(t.abs()));
+        let b = if y.len() < v.rows.len() || !ymax.is_finite() { f64::NEG_INFINITY } else { bound(v, Some(cost), y, 1.0, tiny(ymax), true) };
+        if env_str!("ENOMOTO_MIP_DEBUG_PRUNECHK").is_some() {
+            eprintln!("PRUNECHK stopped: m {} n {} bound {lb:.12e} -> {b:.12e}", v.rows.len(), v.lo.len());
+        }
+        if mode() == 2 { b.min(lb) } else { lb }
+    };
+    add(13, t0.elapsed().as_nanos() as u64);
+    r
 }
 
 /// 落ちた `y` を磨いた重み (変える所がなければ `None`)。どんな y でも正しい下界なので、選び方は結論の正しさに関わらない。

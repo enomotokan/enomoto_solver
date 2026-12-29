@@ -11676,6 +11676,21 @@ thread_local! {
     static RR2_HEUR: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((f64::NAN, f64::NAN)) };
     /// 試作 `ENOMOTO_MIP_RR2FIX` の `b` ([`rr2fix`]): 最初の根で裏のカットを待って取り込んだ手間の合計 ([`rr2_now`] の時計の秒)
     static RR2_BGW: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+    /// 試作 `ENOMOTO_MIP_RR2COST` ([`rr2cost`]): 再スタートの費用の見積もり (縮みだけを入れ、実測の比を掛ける前) の、
+    /// (今の根へ来た再スタートのもの, 今の根で最後に通した判定のもの)。まだなら NaN
+    static RR2_PRED: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((f64::NAN, f64::NAN)) };
+}
+
+/// 試作 `ENOMOTO_MIP_RR2COST=<文字>` (既定は切。analysis/highsonly6_20261228 の 7 節、HEAD5 の依頼 2026-12-29): 根の再スタートの判定
+/// ([`Solver::rr2_value`]) の費用 C ([`Solver::rr2_restart_cost`]) に、列が減って次の根が軽くなる分を入れる。今の C は今の根の前処理・LP・カットの
+/// ループの秒そのままなので、最初の根では木の手間の下限 (これまでにかかった手間) とほぼ同じになり、整数列の 77% が固まっても通らない
+/// (nexp-150-20-8-5・neos-873061。実測 ÷ 見積もりは 19 走の中央値で 0.21)。
+/// - `s`: C に残る割合 (1 − 縮む割合 s) を掛ける
+/// - `r`: `s` に加え、前の再スタートで分かった「実測 ÷ `s` の見積もり」も掛ける (最初の再スタートの前は `s` と同じ)
+///
+/// 新しい決め打ちの値はない。時計は [`rr2_now`] のまま (1 スレッドは手間の秒)
+pub(crate) fn rr2cost(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_RR2COST").is_some_and(|v| v.contains(c) || (c == 's' && v.contains('r')))
 }
 
 /// 試作 `ENOMOTO_MIP_ROOTRESTART2`: 判定の秒を手間の秒 ([`crate::ticks::total`] × 1e-9) で数えるか。`ENOMOTO_MIP_DET1T` の `k` (既定) の 1 スレッド。
@@ -15360,6 +15375,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if super::hybrid::lcgfj('*') && !self.params.submip {
             if let Some(eng) = self.hy_lcg.as_mut() {
                 eng.set_fj01(if super::hybrid::lcgfj('f') { 2 } else { 1 });
+            }
+        }
+        if !self.params.submip && self.pool_tid == 0 {
+            if let Some(e) = self.hy_lcg.as_mut() {
+                super::carrydiag::attach(e);
             }
         }
         self.hy_lcg.is_some()
@@ -19898,6 +19918,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: LCG1 l: logic view: {}", v.summary());
             }
             self.logic = Some(v);
+        }
+        if !self.params.submip && self.snap.is_none() && super::carrydiag::pending() {
+            super::carrydiag::arrive(self.p.n);
         }
         // 試作 `ENOMOTO_MIP_LCG1` の `k`: 再スタート前のリテラルの衝突 (この問題の空間へ写したもの)
         if let Some(lits) = if self.params.submip { None } else { super::RESTART_LITS.with(|s| s.borrow_mut().take()) } {
@@ -26500,7 +26523,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // [`Self::fractional`] は固定済みとして見ないので整数解に見える。暫定解にならずにノードを閉じて最適解を失っていた
                     // (fuzz_symdyn の種 91、analysis/wrong_widden_20261117 の 13 節)。外れた列の LP の境界を定義域に合わせて解き直す
                     let stale: Vec<usize> = (0..self.p.n).filter(|&j| self.p.is_int[j] && (x[j] < self.dom.lo[j] - FEASTOL || x[j] > self.dom.up[j] + FEASTOL)).collect();
-                    if !stale.is_empty() && env_str!("ENOMOTO_MIP_NO_STALE_LP_CHECK").is_none() {
+                    // LP の境界が定義域ともう同じなら、外れは追いつき遅れでなく LP の数値の誤差 (係数 1e9 の行など)。解き直しても同じ解が出て
+                    // 終わらないので、下の整数解の扱い (受け取り・分枝・未解決) に進む (scripts/mip_fuzz_wideint.py の種 818)
+                    let behind = stale.iter().any(|&j| self.lp.col_bounds(j) != (self.dom.lo[j], self.dom.up[j]));
+                    if behind && env_str!("ENOMOTO_MIP_NO_STALE_LP_CHECK").is_none() {
                         STALE_LP_BOUNDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         for j in stale {
                             self.lp.set_col_bounds(j, self.dom.lo[j], self.dom.up[j]);
@@ -31295,13 +31321,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.lcgt.is_some() {
             return self.lcgt_drain();
         }
-        let eng = match self.hy_lcg.take() {
+        let mut eng = match self.hy_lcg.take() {
             Some(e) => e,
             None => match self.lcg_root_engine() {
                 Some(e) => e,
                 None => return false,
             },
         };
+        if !self.params.submip && self.pool_tid == 0 {
+            super::carrydiag::attach(&mut eng);
+        }
         let p = self.p;
         let logic = Some(super::logic::LogicView::build(p, &self.dom.global_lo, &self.dom.global_up));
         // 試作 `ENOMOTO_MIP_CUBE`: 依頼を試す探索役の始めの定義域 (根の定義域。伝播で矛盾すれば渡さない)
@@ -43964,11 +43993,28 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (_, last) = RR2_STATE.with(|c| c.get());
         let cut = RR2_CUT_SECS.with(|c| c.get());
         let cut = if cut.is_finite() { cut.max(0.0) } else { 0.0 };
-        let (c, _) = self.rr2_restart_cost();
+        let (c0, measured) = self.rr2_restart_cost();
+        // 試作 `ENOMOTO_MIP_RR2COST` ([`rr2cost`]): 残る割合と、前の再スタートの実測の比を掛ける
+        let (mut c, mut ratio) = (c0, 1.0);
+        if rr2cost('s') {
+            c = (c0 * (1.0 - s).clamp(0.0, 1.0)).max(1e-3);
+            let prev = RR2_PRED.with(|p| p.get().0);
+            if rr2cost('r') && measured && prev.is_finite() {
+                ratio = c0 / prev;
+            }
+        }
+        let pred = c;
+        c *= ratio;
         let g = if s > 0.0 && w > 0.0 { (w * s / c).ln() } else { f64::NEG_INFINITY };
         let sig = 1.0 / (1.0 + (-g).exp());
         if self.params.verbose {
             eprintln!("MIP: ROOTRESTART2 {tag}: next stage {w:.2}s x shrink {s:.4} vs restart cost {c:.2}s{} (cut loop {cut:.2}s): sigmoid {sig:.3} -> restart {}", if last.is_finite() { " (measured)" } else { " (estimated)" }, sig >= 0.5);
+            if rr2cost('s') {
+                eprintln!("MIP: RR2COST {tag}: cost {c0:.2}s x remaining {:.4} x measured ratio {ratio:.3} = {c:.2}s (restart without it: {})", 1.0 - s, w * s >= c0);
+            }
+        }
+        if sig >= 0.5 && tag != RR2_EXPECT {
+            RR2_PRED.with(|p| p.set((p.get().0, pred)));
         }
         // `ENOMOTO_MIP_RSTPREV` (既定 `nr`、[`rstprev`]): 前の根の再スタートが成果を出していなければ通さない。通すなら今の根の記録を残す
         if sig >= 0.5 && tag != RR2_EXPECT && !self.params.submip && self.snap.is_none() && rstprev_any() {
@@ -44128,6 +44174,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.submip || self.params.restarts == 0 {
             if !self.params.submip {
                 RR2_STATE.with(|c| c.set((f64::NAN, f64::NAN)));
+                RR2_PRED.with(|c| c.set((f64::NAN, f64::NAN)));
                 RR2_CUT_SECS.with(|c| c.set(f64::NAN));
                 if self.snap.is_none() {
                     RR2_HEUR.with(|c| c.set((f64::NAN, f64::NAN)));
@@ -44140,6 +44187,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (t0, _) = RR2_STATE.with(|c| c.get());
         if let (true, Some(now)) = (t0.is_finite(), rr2_now()) {
             RR2_STATE.with(|c| c.set((f64::NAN, now - t0)));
+            RR2_PRED.with(|c| c.set((c.get().1, f64::NAN)));
         }
     }
 
@@ -44969,6 +45017,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_LCGTHREAD`: この求解の LCG のスレッドを止める (再スタートの後の求解は自分のスレッドを起こす。止めないと
         // この `Solver` が戻るまで回り続け、再スタートのたびに 1 本ずつ増えた)
         self.lcgt_stop();
+        if super::carrydiag::on() && !self.params.submip && self.pool_tid == 0 {
+            let tree: Vec<Vec<super::conflict_pool::Lit>> = self.lit_conflicts.live().map(|c| c.to_vec()).collect();
+            let (mut eng, np, tr, k, nd) = (self.hy_lcg.take(), self.dual_proofs.len(), self.force_restart && self.nodes > 1, self.params.restarts + 1, self.nodes as u64);
+            self.tg_dom = None;
+            super::carrydiag::at_restart(eng.as_mut(), tree, np, tr, k, nd, |c| self.cl_global(c));
+            self.tg_dom = None;
+            super::carrydiag::map(&|j, u, v| {
+                if j >= newp.n {
+                    return Err(());
+                }
+                if super::lit_vs_bounds(newp.col_lo[j], newp.col_up[j], newp.is_int[j], u, v)? { Ok(None) } else { Ok(Some((j, u, v))) }
+            });
+        }
         let lp_iters_before = self.lp.total_iterations();
         if gap4('r') {
             self.lp = L::new(&[], &[], &[], &[], &[], &[]);
@@ -45042,6 +45103,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         let mut r = solve_child(&newp, params);
+        if !self.params.submip {
+            super::carrydiag::dw_end();
+        }
         // `ENOMOTO_MIP_RESTART_LPFAIL_NOCUTS` (既定): 再スタートの後の根の LP が解けずに諦めたら、持ち込んだカットの行を除いて解き直す
         if r.status == MipStatus::NotSolved && super::RESTART_ROOT_LP_FAILED.with(|f| f.replace(false)) {
             if let Some((q, sol)) = nocuts {
