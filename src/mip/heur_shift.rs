@@ -86,6 +86,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if frac0 == 0 || !p.is_int.iter().any(|&b| b) {
             return false;
         }
+        // 試作 `ENOMOTO_MIP_ROOTLPRND`: 用意 (行の活動量・破れの一覧・定義域の写し) の手間
+        if self.rlr_spend(crate::ticks::LUM, (p.nnz + m + n) as u64) {
+            return false;
+        }
         // 行の範囲と活動量 (IntShift では整数列だけの活動量と、連続列の動ける幅で広げた範囲)
         let (mut lo, mut up) = (p.row_lo.clone(), p.row_up.clone());
         let mut act = vec![0.0f64; m];
@@ -168,7 +172,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut best_key = (usize::MAX, usize::MAX);
         let mut nonimprove = 0usize;
         let mut nfrac = frac0;
+        // 試作 `ENOMOTO_MIP_ROOTLPRND`: 前の歩までに数えた `work`
+        let mut told = 0u64;
         for step in 0..max_steps {
+            if self.rlr_spend(crate::ticks::HEUR, work - told) {
+                return false;
+            }
+            told = work;
             if step % 64 == 63 && self.time_up() {
                 return false;
             }

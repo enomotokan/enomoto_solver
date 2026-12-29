@@ -545,6 +545,22 @@ fn diag_optval() -> Option<f64> {
     env_str!("ENOMOTO_MIP_DIAG_OPTVAL").and_then(|v| v.parse::<f64>().ok())
 }
 
+/// 試作 `ENOMOTO_MIP_ROOTLPRND` (既定は切、analysis/slowsolved_20261229/rootlprnd): 根の LP の直後 (LCG とカットの前) に、軽い丸め
+/// (ZI round・rounding・shifting。simple rounding はカットのループの前に前から呼んでいる) を 1 回呼ぶ。
+/// `n` = 暫定解がないときだけ、`a` = いつも。手間の合計が根の LP の手間を越えたら打ち切る
+fn rootlprnd() -> Option<char> {
+    env_str!("ENOMOTO_MIP_ROOTLPRND").and_then(|v| v.chars().find(|c| matches!(c, 'a' | 'n')))
+}
+
+/// [`rootlprnd`] の記録
+struct RlrDone {
+    x: Vec<f64>,
+    lo: Vec<f64>,
+    up: Vec<f64>,
+    /// 最後まで回した丸めの名前
+    ran: Vec<&'static str>,
+}
+
 fn light_root_heur(name: &str) -> bool {
     matches!(name, "trivial" | "simple rounding" | "ZI round" | "randomized rounding" | "shift-and-propagate")
 }
@@ -2164,6 +2180,10 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) root_lp_secs: f64,
     /// 根の LP の手間 (主のスレッド、[`crate::ticks::total`] の差。`ENOMOTO_T_MIP_TICKS_MPSEP_MOVE_FRAC` の基準)
     pub(super) root_lp_ticks: f64,
+    /// 試作 `ENOMOTO_MIP_ROOTLPRND` の間だけ: 丸めに使った手間 ([`Self::rlr_spend`])
+    rlr_used: Option<f64>,
+    /// 同: 根の LP の直後に丸めた LP 解と定義域 (カットの後も同じ点なら、同じ丸めを呼び直さない)
+    rlr_done: Option<Box<RlrDone>>,
     /// 研磨の LP を冷たく解いた手間の和と回数 ([`Self::polish_cold_ref`])
     polish_cold: (f64, u32),
     /// 暫定解が Feasibility Jump で見つけたものだけか (`ENOMOTO_MIP_FJ2_KEEP_NOINC` の判定に使う)
@@ -5517,7 +5537,8 @@ fn memcap_judge(rss: f64, short: f64, long: f64, limit: f64, fr: &[f64; 3]) -> (
 /// `ENOMOTO_MIP_MEMCAP` の見張りのスレッドを (まだなら) 立てる。プロセスが終わるまで回る。段階が上がると、次の順に減らす:
 /// 1. 返却済みの領域を OS に返す ([`crate::memguard::trim`]。道筋は変わらない)。段階 1 からのほか、使えるメモリの 1 割を越えて、前に返した後より
 ///    2 割育ったときにも返す (スレッドごとの置き場に空きがたまる。splice1k1 の 4T では RSS 4.3 GB のうち使用中は約 2 GB)。かけた時間と返した分を
-///    取り直す時間の 50 倍 (手間を 2% までに抑える) と 0.5 秒がたつまで次はしない
+///    取り直す時間の 50 倍 (手間を 2% までに抑える) と 0.5 秒がたつまで次はしない。初めて返すときに、大きい確保を mmap に回すよう切り替える
+///    ([`crate::memguard::mmap_large`])
 /// 2. 段階 2 から、根の FJ/Local-MIP のスレッドを止める ([`super::prechain::mem_shed`])。木の側は開いたノードの持ち物を捨てる ([`Solver::memcap_check`])
 /// 3. 段階 3 が 4 回続くか、次の 1 回までに使い切る勢いなら、求解を終わらせる ([`crate::cancel::set_mem_halt`])。FJ のスレッド・木の従がいる間は、
 ///    退くのを待つ ([`Solver::memcap_stop`]) 分だけ遅らせる (20 回)
@@ -5560,6 +5581,8 @@ pub(super) fn memcap_start() {
                 // 使えるメモリの 1 割を越えたら、前に返した後より 2 割育つたびに空きを返す (段階 1 からは育ちを見ない)
                 let grown = tick && rss as f64 > 0.1 * limit && rss as f64 > 1.2 * trimmed as f64;
                 if (lv >= 1 || grown) && on && t >= trim_at {
+                    // 先に大きい確保を mmap に回し (初めの 1 回だけ)、これからの隙間を減らす
+                    crate::memguard::mmap_large();
                     crate::memguard::trim();
                     let t1 = Instant::now();
                     let mut cost = t1 - t;
@@ -7299,6 +7322,9 @@ pub(crate) fn heur1t(c: char) -> bool {
 /// - `e`: `r` で延ばす枠を、外側の求解がそこまでに使った手間 (前処理を含む) までにする。根の LP の軽い問題では `ROOTCAP` の枠がほぼ無制限で、
 ///   空振りが根を大きく延ばした (germanrr の並べ替え q1: 枠 389・使った手間 181 tick-s、入れ子なしは 10)。
 /// - `b`: `r` で延ばした枠の中で暫定解が出たら、枠を延ばす前の長さに戻す (もう過ぎていればそこで止める)。
+/// - `f`: `n`・`c`・`p`・`q` と、サブ MIP の中の暫定解なしの RENS を、打ち切り値が有限 (外側に粗い暫定解がある) のサブ MIP でも効かせる
+///   (HiGHS には打ち切り値による門がない。analysis/rootrins_20261229)。
+/// - `q`: 根の被約費用のサブ MIP を、解のないサブ MIP の中でも入れ子で回す (同上)。
 pub(crate) fn nesths(c: char) -> bool {
     env_str!("ENOMOTO_MIP_NESTHS").is_some_and(|v| v.contains(c))
 }
@@ -10712,6 +10738,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         zh_adapt_off: false,
         sep_adapt: super::separation::SepAdapt::with_node_off(snap.as_ref().map_or(0, |sn| sn.sep_node_off)),
         sl: snap.as_ref().map_or_else(Default::default, |sn| sn.sepl.clone()),
+        mtz_pending: Vec::new(),
         tab_sig: 0,
         tab_memo: crate::fixhash::HashMap::default(),
         tab_memo_mode: 0,
@@ -11054,6 +11081,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         dfsbb_last_depth: 0,
         root_lp_secs: 0.0,
         root_lp_ticks: 0.0,
+        rlr_used: None,
+        rlr_done: None,
         polish_cold: (0.0, 0),
         inc_only_fj: false,
         ref_sol: None,
@@ -14261,6 +14290,66 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.gap_given() {
             self.root_proven = self.root_proven.max(lb.min(self.prune_limit()));
         }
+    }
+
+    /// 試作 [`rootlprnd`]: 丸めの手間を数える。合計が根の LP の手間を越えたら真。[`rootlprnd`] の外では何もしない
+    #[inline]
+    pub(super) fn rlr_spend(&mut self, part: usize, n: u64) -> bool {
+        let Some(u) = self.rlr_used.as_mut() else { return false };
+        *u += crate::ticks::weight(part) * n as f64;
+        crate::ticks::add(part, n);
+        *u > self.root_lp_ticks
+    }
+
+    /// 試作 [`rootlprnd`]: 根の LP の解で軽い丸めを 1 回ずつ。乱数の状態は戻すので、解が出なければ後の道筋は手間の数えの分しか変わらない
+    fn root_lp_rounding(&mut self) {
+        let x = self.lp.col_values();
+        if self.fractional(&x).is_empty() {
+            return;
+        }
+        let (t0, rng0) = (Instant::now(), self.rng);
+        let z0 = self.incumbent.as_ref().map(|(z, _)| *z);
+        let mut d = Box::new(RlrDone { x, lo: self.dom.lo.clone(), up: self.dom.up.clone(), ran: Vec::new() });
+        self.rlr_used = Some(0.0);
+        let mut hit: Vec<&'static str> = Vec::new();
+        for name in ["ZI round", "rounding", "shifting"] {
+            if self.time_up() || (name == "ZI round" && env_str!("ENOMOTO_MIP_NO_ZIROUND").is_some()) || (name != "ZI round" && !shift_heurs_on()) {
+                continue;
+            }
+            self.heur_label = "root LP rounding";
+            let ok = match name {
+                "ZI round" => self.zi_round(&d.x),
+                "rounding" => self.lock_rounding(&d.x),
+                _ => self.shifting(&d.x),
+            };
+            self.heur_label = "";
+            if ok {
+                hit.push(name);
+            }
+            if self.rlr_used.is_some_and(|u| u > self.root_lp_ticks) {
+                break;
+            }
+            d.ran.push(name);
+        }
+        let used = self.rlr_used.take().unwrap_or(0.0);
+        if self.params.verbose {
+            eprintln!(
+                "MIP: ROOTLPRND: ran {:?} found {hit:?}, incumbent {z0:?} -> {:?}, work {:.6} of root LP {:.6} tick-s ({:.4}s, {:.2}s)",
+                d.ran,
+                self.incumbent.as_ref().map(|(z, _)| *z),
+                used * 1e-9,
+                self.root_lp_ticks * 1e-9,
+                t0.elapsed().as_secs_f64(),
+                self.start.elapsed().as_secs_f64()
+            );
+        }
+        self.rng = rng0;
+        self.rlr_done = Some(d);
+    }
+
+    /// 試作 [`rootlprnd`]: 同じ LP 解・同じ定義域で最後まで回した後なら飛ばす
+    fn rlr_same(&self, name: &str, x: &[f64]) -> bool {
+        self.rlr_done.as_ref().is_some_and(|d| d.ran.contains(&name) && d.x == x && d.lo == self.dom.lo && d.up == self.dom.up)
     }
 
     /// カットの後の根の LP の値 `root_obj` も使って根を閉じるか ([`Self::root_gap_closed_at`]。`ENOMOTO_MIP_NO_ROOT_CUT_GAP_EXIT` なら使わない)
@@ -21422,6 +21511,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: LCGGAP: root LP dual degeneracy d {d:.4} (basic + zero reduced cost / rows {ratio:.4})");
             }
         }
+        // 試作 `ENOMOTO_MIP_ROOTLPRND` ([`rootlprnd`]): 軽い丸めを、LCG とカットの前に 1 回
+        if rootlprnd().is_some_and(|c| c == 'a' || self.incumbent.is_none()) && !self.params.submip && self.snap.is_none() && self.pool_tid == 0 && !proof_only() && !self.time_up() {
+            self.root_lp_rounding();
+            if self.root_cut_gap_closed(root_obj) {
+                self.join_fj_thread();
+                return self.finish_root_gap("root LP bound after ROOTLPRND", self.root_bound_now(root_obj));
+            }
+        }
         // 試作 `ENOMOTO_MIP_LPLCG` ([`super::lplcg`]): 根の LP の値が刈りの上限に届かなければ、カットの前に LCG を回す (閉じれば根を閉じる)
         if super::lplcg() && !self.params.submip && self.snap.is_none() && self.pool_tid == 0 && !self.lcgt_active() && self.incumbent.is_some() && self.obj_step.is_some() && !self.dom.root_dead && !self.dom.infeasible && root_obj < self.prune_limit() && !self.time_up() && self.hy_lcg_ensure() {
             let t0 = Instant::now();
@@ -22740,13 +22837,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                 }
                 heur!("simple rounding", self.simple_rounding(&x));
-                if env_str!("ENOMOTO_MIP_NO_ZIROUND").is_none() {
+                if env_str!("ENOMOTO_MIP_NO_ZIROUND").is_none() && !self.rlr_same("ZI round", &x) {
                     heur!("ZI round", self.zi_round(&x));
                 }
                 // `ENOMOTO_MIP_SHIFT_HEURS`: SCIP の rounding・shifting・intshifting ([`super::heur_shift`])
                 if shift_heurs_on() {
-                    heur!("rounding", self.lock_rounding(&x));
-                    heur!("shifting", self.shifting(&x));
+                    if !self.rlr_same("rounding", &x) {
+                        heur!("rounding", self.lock_rounding(&x));
+                    }
+                    if !self.rlr_same("shifting", &x) {
+                        heur!("shifting", self.shifting(&x));
+                    }
                     if shift_heurs_int() {
                         heur!("int shifting", self.int_shifting(&x));
                     }
@@ -27877,6 +27978,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // `ENOMOTO_T_MIP_TREE_SEP_ROUNDS` (既定 5) ラウンドまで繰り返す。分離しても加わらなければそのノードでは打ち止め
                 // 試作 `ENOMOTO_MIP_STRONGLP1`: 強い LP の木の作業者は、潜りの子でも毎ノード、時間の予算なしに根と同じラウンド数まで分離する
                 // (LP の値が伸びる間。伸びの規則は既定と同じ 1.01 倍)
+                self.mtz_tree_note();
                 let ts_max = if self.slp1s { tunable!("ENOMOTO_T_MIP_CUT_ROUNDS", 25usize, usize) } else { tunable!("ENOMOTO_T_MIP_TREE_SEP_ROUNDS", 5usize, usize) };
                 let ts_due = self.tree_sep && !hcm_sep && node.depth > 0 && (plunge_depth == 0 || self.slp1s) && ts_rounds < ts_max && {
                     let feastol = 1e-6 * node_obj.abs().max(1.0);
@@ -36635,6 +36737,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 試作 `ENOMOTO_MIP_NESTHS` の文字 `c` が、この (サブ MIP の) 求解で効くか ([`nesths`]、`k` で外側に暫定解があるときのサブ MIP を外す)
     pub(super) fn nest_on(&self, c: char) -> bool {
         nesths(c) && !self.params.nest_off
+    }
+
+    /// 試作 `ENOMOTO_MIP_NESTHS` の `n`・`c`・`p`・`q` を効かせてよい打ち切り値か (打ち切り値なし、または `f`)
+    pub(super) fn nest_cut_ok(&self) -> bool {
+        self.params.cutoff.is_infinite() || self.nest_on('f')
     }
 
     fn dbg_submip_stop(&self, why: &str) {
@@ -52033,6 +52140,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if super::lcgthread::harm_on() {
                 let c = &self.lit_conflicts;
                 eprintln!("MIP: LCGHARM tree: lcg clauses added {} conflicts {} tightened {} distinct used {}", c.lcg_stats[2], c.lcg_stats[0], c.lcg_stats[1], c.lcg_used_n);
+            }
+            if !self.params.submip {
+                for l in [super::mtz::all_line(), super::mtz::tree_line()].into_iter().flatten() {
+                    eprintln!("{l}");
+                }
             }
             if super::bigmcyc_eff() && !self.params.submip {
                 if let Some(e) = super::BIGMCYC_EFF.lock().unwrap().as_ref() {
