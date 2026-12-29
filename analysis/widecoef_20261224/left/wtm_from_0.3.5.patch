@@ -1,0 +1,101 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 20c58b95eb..df439f5244 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -190,7 +190,7 @@ checksum = "252afb9ae5eaa683babdc6a068b3f5726eb19e05070c731f9b2a23a7c3e8ed34"
+ 
+ [[package]]
+ name = "enomoto_core"
+-version = "0.3.5"
++version = "0.3.4"
+ dependencies = [
+  "faer 0.20.2",
+  "faer 0.24.4",
+diff --git a/Cargo.toml b/Cargo.toml
+index 8f3ffb2727..554b17894e 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -1,6 +1,6 @@
+ [package]
+ name = "enomoto_core"
+-version = "0.3.5"
++version = "0.3.4"
+ edition = "2021"
+ license = "MIT"
+ authors = ["Kan Enomoto"]
+diff --git a/docs/improvement_history.md b/docs/improvement_history.md
+index f5fcccf631..48335ed14b 100644
+--- a/docs/improvement_history.md
++++ b/docs/improvement_history.md
+@@ -14360,24 +14360,3 @@ analysis/wrongans_20261224/README.md (直し 3・4、8be29760b)、analysis/inter
+   - 大 M の境界の丸め (`INT_INWARD`) が正しい解を落とし、最適でない値を「最適」と返す例が残る (種 9629: −977.785、正しくは −987.91)。
+     避け方: `ENOMOTO_T_PRESOLVE_INT_INWARD=0`。
+   - 広い係数の乱数で、返した点が元の行を満たすと確かめられない例が残る (lp_fuzz_wide.py の `WIDE_EQ=all`、種 5832。0.3.3 では 4T だけ)。
+-
+-## 2026-12-26: 版 0.3.5。成分に分かれる問題の異常終了・誤った最適値などの直し (0.3.4 にこの直しだけを入れた版)
+-
+-記録: 作業ブランチの analysis/infeas_20261224/release035/README.md、analysis/rlppleak_20261226/README.md、analysis/widecoef_20261224/README.md の 34・35 節。
+-
+-- 直し 1: 独立な部分 (成分) に分かれる問題を 2 スレッド以上で解くと、異常終了するか、最適でない値を「最適」と返すことがあった。根の LP プロービングの
+-  手伝いのスレッドが見つけた固定が、根の途中で解き終わった成分から次の成分へ残り、列の番号が違う問題に当てはまっていた。求解ごとに持ち主を決め、
+-  どの出口でも手伝いを止めて捨てる (`src/mip/solver.rs` の `RlppGuard`)。1 スレッドでは起きない。前の版での避け方: `threads=1`。
+-- 直し 2: 行の疎化が大きい行どうしを打ち消し、丸めの誤差が残った小さい行を後の段が正しいとみなして、最適解を切っていた
+-  (lp_fuzz_wide.py の MIP の種 804)。誤差が効く書き換えを見送る。`ENOMOTO_T_MIP_SPARSIFY_CANCEL=0` で前の形。
+-- 直し 3: 2 項の等式の代入で桁落ちした行の誤差を数えず、整数列の境界を 1 つ締めすぎていた (fuzz_smallcoef.py の種 3749)。桁落ちした行の誤差を表に
+-  持ち、伝播と係数の締めで見込む (`src/presolve/rowerr.rs`)。`ENOMOTO_T_ROWERR=0` で前の形。
+-- 直し 4: 行の伝播で境界を締めるとき、行の活動量の足し算の丸めを見込んでいなかった (lp_fuzz_wide.py の種 3545、fuzz_smallcoef.py の種 2734・5404)。
+-  誤差を見込んで締める (`src/mip/domain.rs` の `int_row_err`)。`ENOMOTO_T_MIP_INT_ROWERR=0` で前の形。
+-- 残る点 (どれも 0.3.4 にもある。作業ブランチでは直っている)。避け方は、この版で例の問題を 1T・4T で 1 回ずつ解いて確かめた:
+-  - 解があるのに「実行不能」と答える例 (fuzz_frac.py の種 8804)。避け方: `ENOMOTO_MIP_NO_PRESOLVE=1`。
+-  - 最適でない値を「最適」と返す例 (同 種 9629: −977.785、正しくは −987.91)。避け方: `ENOMOTO_T_PRESOLVE_INT_INWARD=0` か `ENOMOTO_MIP_NO_PRESOLVE=1`。
+-  - 係数の幅がとても広い問題で、元の行を満たすと確かめられない点を「最適」と返す例 (lp_fuzz_wide.py の `WIDE_EQ=all`、種 5832: 1T で 403102.66、正しくは 403132.55)。
+-    上の 2 つの環境変数では避けられない。
+-  - 種 804 は、既定の乱数の種では正しい値を返すが、乱数の種 (`seed`) を 0〜100 に振ると、1T の 4 つ (10・69・92・94) と 4T の 1 つで
+-    最適でない値 (377772.004 か 377773.495、正しくは 377766.147) を返す。1T の 4 つは `ENOMOTO_MIP_NO_PRESOLVE=1` で正しい値になる。
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index 2f9524d174..bb023a9dd2 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -10673,7 +10673,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
+     /// `Infeasible` (信用する)。実行可能 (最適) なら、その基底を `self.lp` に移して解き直した状態を返す (それでも実行不能なら `Error`
+     /// = 結論なし)。それ以外 (時間・反復の上限など) は `Error`。温め始動・全論理変数基底の双対単体法が実行不能と判定した LP でも、
+     /// 一から作った LP は実行可能と出ることがある (analysis/wrong_widden_20261117 の 2 節)
+-    fn lpinf_fresh_check(&mut self, lim: &SolveLimits) -> LpStatus {
++    ///
++    /// 係数の範囲が広い問題で、一から作った LP の証明も際どいときの扱い (`ENOMOTO_T_MIP_NODEINF`、既定 3、0 で以前の動き): 根の LP (`root`) は
++    /// `Error` にして後の安全網 (尺度を調整した二段解法) に回し、ノードの LP は同じ解法で解き直して裁定する (scripts/lp_fuzz_wide.py の MIP の
++    /// 種 1346 の 4T の誤答)
++    fn lpinf_fresh_check(&mut self, lim: &SolveLimits, root: bool) -> LpStatus {
+         lpinf_count(0);
+         let n = self.p.n;
+         let m = self.lp.num_rows();
+@@ -10682,7 +10686,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         let (clo, cup): (Vec<f64>, Vec<f64>) = (0..n).map(|j| self.lp.col_bounds(j)).unzip();
+         let mut fresh = L::new(&clo, &cup, &self.lp.costs(), &rows, &rlo, &rup);
+         let it0 = fresh.total_iterations();
+-        let st = fresh.solve(&SolveLimits { iteration_limit: lim.iteration_limit, deadline: lim.deadline, ..Default::default() });
++        let mut st = fresh.solve(&SolveLimits { iteration_limit: lim.iteration_limit, deadline: lim.deadline, ..Default::default() });
++        if st == LpStatus::Infeasible && tunable!("ENOMOTO_T_MIP_NODEINF", 3usize, usize) >= 3 && super::domain::wide_range(self.p) && lp_farkas_marginal(&fresh, n) {
++            st = if root { LpStatus::Error } else { fresh.solve_scaled_rescue(&SolveLimits { iteration_limit: lim.iteration_limit, deadline: lim.deadline, ..Default::default() }).unwrap_or(st) };
++        }
+         self.node_iters += fresh.total_iterations() - it0;
+         match st {
+             LpStatus::Infeasible => LpStatus::Infeasible,
+@@ -18256,7 +18263,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         // として下の安全網 (尺度を調整した二段解法・内点法) に回す (analysis/wrong_widden_20261117)
+         if self.lpinf_untrusted(root_st) && !self.time_up() {
+             lpinf_count(3);
+-            root_st = self.lpinf_fresh_check(&SolveLimits { deadline: self.deadline, ..Default::default() });
++            root_st = self.lpinf_fresh_check(&SolveLimits { deadline: self.deadline, ..Default::default() }, true);
+             if self.params.verbose {
+                 eprintln!("MIP: root LP marginally infeasible; checked with a fresh LP: {root_st:?}");
+             }
+@@ -22682,7 +22689,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 let mut lpinf_marg = false;
+                 if self.lpinf_untrusted(st) {
+                     lpinf_marg = true;
+-                    st = { let _g = det_l_guard(); self.lpinf_fresh_check(&capped(self, u64::MAX)) };
++                    st = { let _g = det_l_guard(); self.lpinf_fresh_check(&capped(self, u64::MAX), false) };
+                     if st == LpStatus::TimeLimit && !self.time_up() {
+                         st = LpStatus::Error;
+                     }
