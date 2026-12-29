@@ -1225,6 +1225,11 @@ fn run_phase2_incremental(std: &StdForm, t: &mut Tableau, lu: &mut sparse_lu::Ft
     // 計測用 (`ENOMOTO_DEBUG_PROGRESS=1`): 1000 反復ごとに経過時間・目的値・双対実行不能の列数を出す。
     let progress = env_str!("ENOMOTO_DEBUG_PROGRESS").is_some();
     let progress_t0 = std::time::Instant::now();
+    // 止める行が 1 本もなく非有界と結論しそうになったら、`min_pivot` を入る列の大きさに合わせて比率テストをやり直す。係数 2e9 の行のスラックを
+    // 入れると基底の列は 5e-10 しか動かず、絶対の下限では止める行が見えなくて、全部の列に有限の上下限のある問題を非有界と返していた
+    // (scripts/mip_fuzz_wideint.py の種 1007439・3010883。`ENOMOTO_T_PRIMAL_RAY_FINE=0` で従来)
+    let mut fine_ratio = tunable!("ENOMOTO_T_PRIMAL_RAY_FINE", 1u8, u8) == 0;
+    let mut min_pivot_now: Option<f64> = None;
     for _iter in 0..max_iters {
         // 分枝限定法の LP の時刻・反復の上限 (`ExtControl`)。打ち切りは `None` (理由は `ext_stop` に記録される)
         if slope_intercept_dual::ext_primal_stop(_iter) {
@@ -1375,6 +1380,7 @@ fn run_phase2_incremental(std: &StdForm, t: &mut Tableau, lu: &mut sparse_lu::Ft
         // (pilot87 の 1 列を整数にした MIP の根: 目的値が 301.8 から 2e19 へ、7 万反復以上止まらない)。
         let rel_piv = tunable!("ENOMOTO_T_PRIMAL_REL_PIVOT", 1e-5f64, f64);
         let piv_floor = if rel_piv > 0.0 { rel_piv * alpha_rows.iter().map(|&i| alpha[i].abs()).fold(0.0, f64::max) } else { 0.0 };
+        let min_pivot = min_pivot_now.map_or(min_pivot, |k| min_pivot.min(k * alpha_rows.iter().map(|&i| alpha[i].abs()).fold(0.0, f64::max)));
         for &i in &alpha_rows {
             let rate = -best_dir * alpha[i];
             if rate.abs() <= min_pivot {
@@ -1413,6 +1419,12 @@ fn run_phase2_incremental(std: &StdForm, t: &mut Tableau, lu: &mut sparse_lu::Ft
         let theta = match leaving_row {
             None => {
                 if !alpha1.is_finite() {
+                    if fresh_now && !fine_ratio {
+                        fine_ratio = true;
+                        min_pivot_now = Some(1e-9);
+                        need_fresh = true;
+                        continue;
+                    }
                     if fresh_now {
                         return Some(Status::Unbounded);
                     }
