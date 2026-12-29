@@ -1297,10 +1297,10 @@ pub(crate) fn proof_row(lp: &crate::simplex::mip_lp::TwoStageLp, p: &MipProblem,
         }
         coefs.push((j, dj));
     }
-    super::leafrow::note_kind(obj, limit);
     let rhs = if obj { limit - konst } else { -konst };
     let minact: f64 = coefs.iter().map(|&(j, a)| if a > 0.0 { a * lo[j] } else { a * up[j] }).sum();
     let tol = num_err * tunable!("ENOMOTO_T_MIP_PROOF_NUM_TOL", 1e-9, f64);
+    super::leafrow::note_kind(obj, limit, rhs, tol);
     (minact.is_finite() && rhs.is_finite() && minact > rhs + tol).then_some((coefs, rhs, tol))
 }
 

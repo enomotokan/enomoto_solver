@@ -1,0 +1,19 @@
+MIP: new incumbent -2.2670106667e2 at node 0 (2.72s) [tree]
+MIP: root LP basis from the presolve LP probing: none
+MIP: SHRINK presolve end: restart 0, t 2.720s, incumbent -2.2670106667e2, fixed integer columns 0, free columns 2050 of 2050, root reduced-cost fixings 0
+MIP: root LP -2.3775740786e2 (4264 iters, 2.87s)
+MIP: root LP size: rows 2739, free columns 2050, nonzeros 16879
+MIP: root LP work: 0.174638 tick-s (4264 iters, 0.148s)
+MIP: SHRINK root LP end: restart 0, t 2.874s, incumbent -2.2670106667e2, fixed integer columns 0, free columns 2050 of 2050, root reduced-cost fixings 0
+MIP: new incumbent -2.3773541235e2 at node 0 (4.50s) [Local-MIP]
+CUTSTOP {"reason":"gap_closed","restarts":0,"bg":false,"second":false,"rounds":0,"max_rounds":25,"phase2":false,"stall":0,"intobj_stall":0,"obj0":-2.3775740786e2,"obj1":-2.3775740786e2,"lp_ok":true,"inc":-2.3773541235e2,"nfrac":42,"fsum":15.4091,"nint":2050,"ncuts":0,"t_loop":1.625,"t":4.501,"sense":1,"tk_loop":971379679,"tk_lp":174638107}
+MIP: cut loop done: 0 cuts added, 0 in LP, pool 0 cuts (0 nonzeros), obj -2.3775740786e2 -> -2.3775740786e2
+MIP: new incumbent -2.3773640988e2 at node 0 (5.63s) [Local-MIP]
+MIP: the root LP bound -2.3775740786e2 closed the gap to the prune limit -2.3776018352e2 (incumbent Some(-237.73640987800002), 5.63s)
+MIP: PAR4ROLE: helpers a 0 b 0, helper solutions 0, accepted as incumbent 0, s heuristics while waiting 0 found 0
+MIP: leaves with all integer columns fixed and no LP result (all threads, cumulative): 0; closed by a fresh LP: infeasible 0 at the prune limit 0 new incumbent 0; left unresolved 0
+MIP: cuts violated by the incumbent (all threads): incumbent inside the bounds 0, outside 0
+MIP: PRECHAIN L summary: incumbents to the LCG 0 (first at -), LCG under the cutoff: 58 conflicts, 0 learned (0 units), LCG solutions to Local-MIP 0, cutoff-based LCG bounds to FJ 0, LP probing with a cutoff 0 (children cut by the cutoff 0, reduced-cost fixings 0)
+MIP: POLISH_STRICT=2: incumbent polishes 0 (replaced 0), 0.000s; polished on acceptance (POLISH_NEED) 0
+MIP: ORIGCHK: checked 3 incumbents in the original problem, 0 violated it beyond rounding, 0 polished there (value replaced), 0 rejected, 0 not checked before the deadline, 0 not mappable, 5.437s; integral node LPs branched instead of closed 0
+{"status": "optimal", "objective": -237.736409878, "bound": -237.75740785827256, "nodes": 0, "time": 8.160042832998442, "first": 0.202508606}
