@@ -1,0 +1,32 @@
+MIP: root LP basis from the presolve LP probing: none
+MIP: SHRINK presolve end: restart 0, t 0.071s, incumbent none, fixed integer columns 0, free columns 1908 of 1908, root reduced-cost fixings 0
+MIP: root LP 0.0000000000e0 (1282 iters, 0.33s)
+MIP: root LP size: rows 3835, free columns 1908, nonzeros 16014
+MIP: root LP work: 0.236946 tick-s (1282 iters, 0.237s)
+MIP: SHRINK root LP end: restart 0, t 0.333s, incumbent none, fixed integer columns 0, free columns 1908 of 1908, root reduced-cost fixings 0
+MIP: OBJPROBE r: round 0: randomized rounding none (incumbent None -> None, 0.00s, 0.92s)
+MIP: OBJPROBE r: round 1: randomized rounding none (incumbent None -> None, 0.00s, 1.08s)
+MIP: OBJPROBE r: round 2: randomized rounding none (incumbent None -> None, 0.00s, 1.18s)
+MIP: OBJPROBE r: round 3: randomized rounding none (incumbent None -> None, 0.00s, 1.29s)
+MIP: OBJPROBE r: round 4: randomized rounding none (incumbent None -> None, 0.00s, 1.39s)
+MIP: OBJPROBE r: round 5: randomized rounding none (incumbent None -> None, 0.00s, 1.82s)
+MIP: OBJPROBE r: round 6: randomized rounding none (incumbent None -> None, 0.00s, 1.89s)
+MIP: OBJPROBE r: round 7: randomized rounding none (incumbent None -> None, 0.00s, 1.94s)
+MIP: OBJPROBE r: round 8: randomized rounding none (incumbent None -> None, 0.00s, 2.01s)
+MIP: OBJPROBE r: round 9: randomized rounding none (incumbent None -> None, 0.00s, 2.06s)
+CUTSTOP {"reason":"stall","restarts":0,"bg":false,"second":false,"rounds":12,"max_rounds":102,"phase2":false,"stall":10,"intobj_stall":0,"obj0":0.0000000000e0,"obj1":0.0000000000e0,"lp_ok":true,"inc":null,"nfrac":734,"fsum":189.6738,"nint":1908,"ncuts":270,"t_loop":1.836,"t":2.201,"sense":1,"tk_loop":1911804934,"tk_lp":236946384}
+MIP: cut loop done: 332 cuts added, 270 in LP, pool 1201 cuts (3676 nonzeros), obj 0.0000000000e0 -> 0.0000000000e0
+MIP: LMBOOST: not used (Local-MIP improvements 0, last at 0.00s, incumbent only from the FJ thread false, gap 0.000, 2.20s)
+MIP:   interior rounding: ENOMOTO_MIP_HO4_ACFIX=d: LP bounds global true, dual true, -L 1.312e-4; fixed 0 integer columns at the lower bound and 0 at the upper bound, tightened 0+0 (newly fixed 0, incumbent columns cut off None, work 0.03, 0.11s)
+MIP:   no-incumbent RENS (sub-MIP depth 0) try 1: target 0.80, fixing rate 0.56, found false (2.54s)
+MIP: after root heuristics: incumbent None (9.03s)
+MIP: restart check: newly fixed 0, integer columns 1908, free at the root 1908, threshold 24.1, root LP 0.24s
+MIP: new incumbent 1.0000000000e0 at node 3 (16.21s) [tree (LCG)]
+MIP: LCG: Closed after 0.02s (budget 6.30e8 ticks): conflicts 42 decisions 52 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 41 (added 2, skipped 0, pass p None, used 0 of 538 passed), incumbent Some(1.0), longest step 0.001s
+MIP: PLUNGEDEEP phi: skipped (no incumbent) 0, cutoff drops 0; sibling [n 0 dPhi/ticks 0.000e0 (closed 0.000e0 rise 0.000e0 udrop 0.000e0) dPhi1/ticks 0.000e0 udrop dives 0 udrop sum 0.000e0] queue [n 0 dPhi/ticks 0.000e0 (closed 0.000e0 rise 0.000e0 udrop 0.000e0) dPhi1/ticks 0.000e0 udrop dives 0 udrop sum 0.000e0]
+MIP: PAR4ROLE: helpers a 0 b 0, helper solutions 0, accepted as incumbent 0, s heuristics while waiting 0 found 0
+MIP: leaves with all integer columns fixed and no LP result (all threads, cumulative): 0; closed by a fresh LP: infeasible 0 at the prune limit 0 new incumbent 0; left unresolved 0
+MIP: cuts violated by the incumbent (all threads): incumbent inside the bounds 0, outside 0
+MIP: POLISH_STRICT=2: incumbent polishes 0 (replaced 0), 0.000s; polished on acceptance (POLISH_NEED) 1
+MIP: ORIGCHK: checked 1 incumbents in the original problem, 0 violated it beyond rounding, 0 polished there (value replaced), 0 rejected, 0 not checked before the deadline, 0 not mappable, 0.932s; integral node LPs branched instead of closed 0
+{"status": "optimal", "objective": 1.0, "bound": 1.0, "nodes": 5, "time": 21.583656660000997, "first": 21.145298104}
