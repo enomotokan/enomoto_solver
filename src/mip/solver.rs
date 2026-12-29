@@ -10723,6 +10723,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         confcut_fp: crate::fixhash::HashMap::default(),
         localcut_gfp: crate::fixhash::HashSet::default(),
         sep_local: false,
+        form_only: false,
+        form_back: false,
         sep_act_override: None,
         path_collect: None,
         dom_ready: 0,
@@ -11775,6 +11777,8 @@ thread_local! {
     /// 試作 `ENOMOTO_MIP_RR2COST` ([`rr2cost`]): 再スタートの費用の見積もり (縮みだけを入れ、実測の比を掛ける前) の、
     /// (今の根へ来た再スタートのもの, 今の根で最後に通した判定のもの)。まだなら NaN
     static RR2_PRED: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((f64::NAN, f64::NAN)) };
+    /// 試作 `ENOMOTO_MIP_RR2COST` の `a`・`u` ([`rr2cost`]): 今の根の始まり ([`rr2_now`] の時計。最初の根は 0、ほかは前の根で再スタートを決めた時刻)
+    static RR2_ROOT0: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
 }
 
 /// 試作 `ENOMOTO_MIP_RR2COST=<文字>` (既定は切。analysis/highsonly6_20261228 の 7 節、HEAD5 の依頼 2026-12-29): 根の再スタートの判定
@@ -11783,6 +11787,9 @@ thread_local! {
 /// (nexp-150-20-8-5・neos-873061。実測 ÷ 見積もりは 19 走の中央値で 0.21)。
 /// - `s`: C に残る割合 (1 − 縮む割合 s) を掛ける
 /// - `r`: `s` に加え、前の再スタートで分かった「実測 ÷ `s` の見積もり」も掛ける (最初の再スタートの前は `s` と同じ)
+/// - `a`・`u` (`s`・`r` と組にする): C に、今の根の始まり ([`RR2_ROOT0`]) から判定までのほかの手間 (根の発見法と裏のカットの待ち) も数える。
+///   h80x6320d 4T の 2 回目の根は 7.2 秒かかるのに、C に入るのは 2.65 秒だけで、残りの 4.7 秒は発見法だった (同 11 節)。
+///   `a` は残る割合を全部に掛け、`u` は足した分には掛けない (発見法の手間は列の数でなくノード数・手間の上限で決まり、列ほどは減らない)
 ///
 /// 新しい決め打ちの値はない。時計は [`rr2_now`] のまま (1 スレッドは手間の秒)
 pub(crate) fn rr2cost(c: char) -> bool {
@@ -16590,10 +16597,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             coefs.push((j, dj));
         }
-        super::leafrow::note_kind(obj, limit);
         let rhs = if obj { limit - konst } else { -konst };
         let minact: f64 = coefs.iter().map(|&(j, a)| if a > 0.0 { a * d.lo[j] } else { a * d.up[j] }).sum();
         let tol = num_err * tunable!("ENOMOTO_T_MIP_PROOF_NUM_TOL", 1e-9, f64);
+        super::leafrow::note_kind(obj, limit, rhs, tol);
         (minact.is_finite() && rhs.is_finite() && minact > rhs + tol).then_some((coefs, rhs))
     }
 
@@ -19956,6 +19963,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.rlt_detect_only();
             std::process::exit(0);
         }
+        // 診断 `ENOMOTO_MIP_PACKCUT_LOG` の `D` ([`super::packcut`]): 箱詰め型の構造の検出だけ数えて、プロセスを終える
+        if super::packcut::has('D') && !self.params.submip && self.snap.is_none() && self.params.restarts == 0 {
+            self.packcut_detect_only();
+            std::process::exit(0);
+        }
         // 試作 `ENOMOTO_MIP_TUBR`: I' を先に求める (カットの `c`・`g`、ヒューリスティクスの `l`・`s` が根から使う)
         if tubr_on() {
             self.tubr_get();
@@ -21555,6 +21567,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if super::rlt::has('b') && !self.params.submip && self.snap.is_none() && self.params.restarts == 0 {
                     self.rlt_run(true);
                 }
+                // 診断 `ENOMOTO_MIP_PACKCUT_LOG` の `b` ([`super::packcut`]): ループの前に箱詰め型の式を足して残す
+                if super::packcut::has('b') && !self.params.submip && self.snap.is_none() && self.params.restarts == 0 {
+                    self.packcut_run(true);
+                }
                 let sc_first = self.sumcut_first();
                 // 試作 `ENOMOTO_MIP_ROOT_OBJCOL=2` ([`Self::root_objcol_start`])
                 if root_objcol_early() {
@@ -21600,12 +21616,28 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         eprintln!("MIP: SUMCUT: the cut loop after the rows: obj {:.10e} ({:.2}s)", self.lp.objective() + self.p.offset, self.start.elapsed().as_secs_f64());
                     }
                 }
+                // 試作 `ENOMOTO_MIP_FORMSTAGE` の `x` ([`super::formstage`]): 最初の根のカットの終わりまでを測って終える
+                if super::formstage::at('x') && !self.params.submip && self.snap.is_none() {
+                    self.join_fj_thread();
+                    let lb = self.root_bound_now(root_obj);
+                    return self.finish(MipStatus::NodeLimit, lb);
+                }
                 // 診断 `ENOMOTO_MIP_RLT_LOG` ([`super::rlt`]): RLT カットの数と下界の伸びを測って終える (`b` はループの後の値だけ)
                 if super::rlt::log().is_some() && !self.params.submip && self.snap.is_none() {
                     self.join_fj_thread();
                     eprintln!("RLT: root loop end obj {:.10e} ok {cut_ok} restarts {} at {:.2}", self.lp.objective() + self.p.offset, self.params.restarts, self.start.elapsed().as_secs_f64());
                     if cut_ok && !super::rlt::has('b') {
                         self.rlt_run(false);
+                    }
+                    let lb = self.root_bound_now(root_obj);
+                    return self.finish(MipStatus::NodeLimit, lb);
+                }
+                // 診断 `ENOMOTO_MIP_PACKCUT_LOG` ([`super::packcut`]): 箱詰め型の式の数と下界の伸びを測って終える (`b` はループの後の値だけ)
+                if super::packcut::log().is_some() && !self.params.submip && self.snap.is_none() {
+                    self.join_fj_thread();
+                    eprintln!("PACKCUT: root loop end obj {:.10e} ok {cut_ok} restarts {} at {:.2}", self.lp.objective() + self.p.offset, self.params.restarts, self.start.elapsed().as_secs_f64());
+                    if cut_ok && !super::packcut::has('b') {
+                        self.packcut_run(false);
                     }
                     let lb = self.root_bound_now(root_obj);
                     return self.finish(MipStatus::NodeLimit, lb);
@@ -44529,12 +44561,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let cut = if cut.is_finite() { cut.max(0.0) } else { 0.0 };
         let (c0, measured) = self.rr2_restart_cost();
         // 試作 `ENOMOTO_MIP_RR2COST` ([`rr2cost`]): 残る割合と、前の再スタートの実測の比を掛ける
-        let (mut c, mut ratio) = (c0, 1.0);
+        let (mut c, mut ratio, mut rest) = (c0, 1.0, 0.0);
         if rr2cost('s') {
-            c = (c0 * (1.0 - s).clamp(0.0, 1.0)).max(1e-3);
+            // `a`・`u`: 今の根のほかの手間 (発見法と裏の待ち)
+            if let (true, Some(now)) = (rr2cost('a') || rr2cost('u'), rr2_now()) {
+                rest = (now - RR2_ROOT0.with(|c| c.get()) - c0).max(0.0);
+            }
+            let left = (1.0 - s).clamp(0.0, 1.0);
+            c = (c0 * left + if rr2cost('u') { rest } else { rest * left }).max(1e-3);
             let prev = RR2_PRED.with(|p| p.get().0);
             if rr2cost('r') && measured && prev.is_finite() {
-                ratio = c0 / prev;
+                ratio = (c0 + rest) / prev;
             }
         }
         let pred = c;
@@ -44544,7 +44581,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.verbose {
             eprintln!("MIP: ROOTRESTART2 {tag}: next stage {w:.2}s x shrink {s:.4} vs restart cost {c:.2}s{} (cut loop {cut:.2}s): sigmoid {sig:.3} -> restart {}", if last.is_finite() { " (measured)" } else { " (estimated)" }, sig >= 0.5);
             if rr2cost('s') {
-                eprintln!("MIP: RR2COST {tag}: cost {c0:.2}s x remaining {:.4} x measured ratio {ratio:.3} = {c:.2}s (restart without it: {})", 1.0 - s, w * s >= c0);
+                eprintln!("MIP: RR2COST {tag}: cost {c0:.2}s (+ heuristics and waits {rest:.2}s) x remaining {:.4} x measured ratio {ratio:.3} = {c:.2}s (restart without it: {})", 1.0 - s, w * s >= c0);
             }
         }
         if sig >= 0.5 && tag != RR2_EXPECT {
@@ -44710,6 +44747,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 RR2_STATE.with(|c| c.set((f64::NAN, f64::NAN)));
                 RR2_PRED.with(|c| c.set((f64::NAN, f64::NAN)));
                 RR2_CUT_SECS.with(|c| c.set(f64::NAN));
+                RR2_ROOT0.with(|c| c.set(0.0));
                 if self.snap.is_none() {
                     RR2_HEUR.with(|c| c.set((f64::NAN, f64::NAN)));
                     RR2_BGW.with(|c| c.set(0.0));
@@ -44722,6 +44760,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if let (true, Some(now)) = (t0.is_finite(), rr2_now()) {
             RR2_STATE.with(|c| c.set((f64::NAN, now - t0)));
             RR2_PRED.with(|c| c.set((c.get().1, f64::NAN)));
+            RR2_ROOT0.with(|c| c.set(t0));
+        } else {
+            // 決めた時刻の記録がない再スタート (木の中からなど) は、この根の LP の終わりから数える
+            RR2_ROOT0.with(|c| c.set(rr2_now().unwrap_or(0.0)));
         }
     }
 

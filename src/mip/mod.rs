@@ -52,6 +52,8 @@ mod sumfold;
 pub(crate) mod sumcut;
 pub(crate) mod impcut;
 pub(crate) mod rlt;
+// 診断 `ENOMOTO_MIP_PACKCUT_LOG` (analysis/binpackcut_20261229、既定では使わない)
+pub(crate) mod packcut;
 pub(crate) mod enumrel;
 /// `ENOMOTO_MIP_ZEROSIDE`: 暫定解がない間、目的を 0 にした根の問題を横で解いて最初の解を渡す
 pub(crate) mod zeroside;
@@ -157,6 +159,7 @@ pub(crate) mod hnf;
 pub(crate) mod hnflat;
 pub(crate) mod latk;
 mod flowsplit;
+mod formstage;
 mod ibagg;
 mod ibyld;
 pub(crate) mod hnfcut;
@@ -1475,6 +1478,10 @@ fn solve_mip_inner(
     // 診断 `ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2=ファイル`: 書き出す列は並べ直した後の番号なので、入力の列の番号を `ファイル.perm` に書く
     if let (Some((_, cp)), Some(f)) = (&canon, env_str!("ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2").filter(|_| !params.submip)) {
         let _ = std::fs::write(format!("{f}.perm"), cp.iter().map(|j| format!("{j}\n")).collect::<String>());
+    }
+    // 診断用のデバッグ解 (`ENOMOTO_MIP_DEBUG_SOL`) も並べ直す (前は元の並びのまま当てていて、並べ直した問題では実行不能の点になっていた)
+    if !params.submip {
+        linlearn::set_debug_perm(canon.as_ref().map(|(_, cp)| cp.clone()));
     }
     // 診断用の開始解 (`ENOMOTO_MIP_START_FILE`) も並べ直す
     if let Some((_, cp)) = &canon {
@@ -6764,7 +6771,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 std::process::exit(0);
             }
             if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_SOL").filter(|_| !params.submip) {
-                let x0: Vec<f64> = std::fs::read_to_string(f).unwrap().lines().map(|l| l.trim().parse().unwrap()).collect();
+                let x0: Vec<f64> = linlearn::debug_perm(std::fs::read_to_string(f).unwrap().lines().map(|l| l.trim().parse().unwrap()).collect());
                 let xd: Vec<f64> = (0..prob.n).map(|j| if prob.col_lo[j] == prob.col_up[j] { prob.col_lo[j] } else { x0[j] }).collect();
                 eprintln!("MIP_DEBUG_SOL: reduced objective {} feasible {}", prob.objective(&xd), prob.is_feasible(&xd, 1e-6));
                 // 試作 `ENOMOTO_MIP_LINLEARN` の診断 (`ENOMOTO_MIP_LINLEARN_CHECK`): LCG のスレッドからも見えるように写す
@@ -7046,7 +7053,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             let _mem3 = Mem3Level::push(p, &params, None);
             // 診断用: 前処理なしの求解でもデバッグ解を置く
             if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_SOL").filter(|_| !params.submip) {
-                let xd: Vec<f64> = std::fs::read_to_string(f).unwrap().lines().map(|l| l.trim().parse().unwrap()).collect();
+                let xd: Vec<f64> = linlearn::debug_perm(std::fs::read_to_string(f).unwrap().lines().map(|l| l.trim().parse().unwrap()).collect());
                 eprintln!("MIP_DEBUG_SOL: (no presolve) objective {} feasible {}", p.objective(&xd), p.is_feasible(&xd, 1e-6));
                 linlearn::set_check_sol(&xd);
                 solver::DEBUG_SOL.with(|d| *d.borrow_mut() = Some(xd));
@@ -8484,7 +8491,10 @@ fn dom_implication_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
     }
     // 文字 (j, sj) が (k, sk) を支配するか
     let dominates = |j: usize, sj: f64, k: usize, sk: f64| -> bool {
-        if sj * prob.cost[j] > sk * prob.cost[k] + 1e-9 * (1.0 + prob.cost[k].abs()) {
+        // 許すのは比べる 2 つの値の丸めの分だけ。1e-9 (1 + 大きさ) では、費用や係数が 1e9 のとき 1 単位の差を見逃し、含意の行が最適解を切る
+        // (既定の支配の固定 [`domcol_worst_tol`] と同じ。analysis/kumeu_cut_20261228)
+        let ulps = |x: f64, y: f64| 4.0 * f64::EPSILON * (x.abs() + y.abs());
+        if sj * prob.cost[j] > sk * prob.cost[k] + ulps(prob.cost[j], prob.cost[k]) {
             return false;
         }
         let (cj, ck) = (&cols[j], &cols[k]);
@@ -8501,7 +8511,7 @@ fn dom_implication_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
                 b += 1;
                 (cj[a - 1].0, sj * cj[a - 1].1, sk * ck[b - 1].1)
             };
-            let tol = 1e-9 * (1.0 + aj.abs().max(ak.abs()));
+            let tol = ulps(aj, ak);
             if prob.row_up[i].is_finite() && aj > ak + tol {
                 return false;
             }
