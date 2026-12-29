@@ -520,6 +520,45 @@ mod tests {
         }
     }
 
+    /// 係数 1e9 の行の LP の解が列の境界を 1e-6 より越えると、境界の追いつき遅れと読んで同じ LP を解き直し続け、1T が終わらなかった
+    /// (`mip::solver` の stale の輪、scripts/mip_fuzz_wideint.py の種 818)
+    #[test]
+    fn stale_bound_check_does_not_loop_on_lp_noise() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wideint_mip_818", -28.0)], threads);
+        }
+    }
+
+    /// 支配の判定が係数 1e9 と 1e9 - 1 (行を割った後は 1 と 1 - 1e-9) を同じとみなし、支配されない列を固定して最適解を切っていた
+    /// (`mip::dominated_binary_fixings_b`、0.3.8 も。scripts/mip_fuzz_wideint.py の種 13194・3009371)
+    #[test]
+    fn dominance_sees_a_unit_in_billion_coefficients() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wideint_mip_13194", -4.0), ("wideint_mip_3009371", -2.0)], threads);
+        }
+    }
+
+    /// 係数 1e9 の行の 1 単位を許容 1e-9 に隠していた所 (scripts/mip_fuzz_wideint.py)。1542: 整数列の端数の境界、2000016: 支配の費用の比べ、
+    /// 3006018: 幅 1 の範囲の行を等式とみなす、1007439・3010883: 主単体法の非有界の誤判定、2009592・1009303: 仕上げの雑音の単位、
+    /// 6001531: 係数を打ち消した残り 1.2e-7 (1 ulp) を係数として伝播。
+    /// intbound_snap_300000: 1542 と同じ誤りが普通の係数で出る例 (0.3.8 も実行不能と返す。係数 5e4 から)。
+    /// smallcoef_mip_width: 幅 6e-11 の列を、行の余裕の内で動けるのに強制行が固定する (0.3.8 も 0 と返す)
+    #[test]
+    fn a_unit_in_billion_rows_is_kept() {
+        for threads in [1, 4] {
+            check_mips_t(&[("intbound_snap_300000", 0.0), ("bigm_mip_snap2140", -20.0), ("smallcoef_mip_width", -28.0), ("wideint_mip_6001531", 5.0), ("wideint_mip_1542", -7.0), ("wideint_mip_2000016", 3.0), ("wideint_mip_3006018", -8.0), ("wideint_mip_1007439", -32.0), ("wideint_mip_3010883", -32.0), ("wideint_mip_2009592", -9.0), ("wideint_mip_1009303", -11.0)], threads);
+        }
+    }
+
+    /// 費用 -5e-10・幅 1e9 の整数列を、支配の固定が「費用は負でない」とみて 0 に固定し、-40 を最適と返していた (0.3.8 も同じ。
+    /// `mip::dominated_binary_fixings_b` の `cost_negative`、analysis/kumeu_cut_20261228)
+    #[test]
+    fn a_tiny_cost_on_a_wide_column_is_not_zero() {
+        for threads in [1, 4] {
+            check_mips_t(&[("tinycost_mip_87", -40.1666666675)], threads);
+        }
+    }
+
     /// 整数列の係数の比 1 / 1e9 を整数 0 とみなすと、等式にした行 `1e9 x0 + x3 = 57e9` が x3 = 0 を強いて最適解を切り、1 を最適と返していた
     /// (0.3.1〜0.3.8、`mip::dual_row_equalities`。analysis/kumeu_cut_20261228)。12 行の方は整数行の正規化の丸め (既定では発見法が先に解を見つける)
     #[test]
