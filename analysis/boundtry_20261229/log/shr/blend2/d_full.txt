@@ -1,0 +1,39 @@
+BOUNDTRY: solve start
+MIP: root LP basis from the presolve LP probing: none
+MIP: SHRINK presolve end: restart 0, t 0.011s, incumbent none, fixed integer columns 0, free columns 267 of 267, root reduced-cost fixings 0
+MIP: ROOTLCG: before the root LP: closed false (0.01s in this call, 0.02s)
+MIP: solving the root LP (0.02s)
+MIP: ROOTLCG l: in the root LP: 0 LCG runs, 0.00s, closed false, solutions 0, learned 0; LCG hits/n 0/1 (0.02s); this LP only: wall 0.00s, counted 0.00s
+MIP: root LP 7.0439990704e0 (216 iters, 0.02s)
+MIP: root LP size: rows 119, free columns 267, nonzeros 1372
+MIP: root LP work: 0.003292 tick-s (216 iters, 0.005s)
+MIP: SHRINK root LP end: restart 0, t 0.023s, incumbent none, fixed integer columns 0, free columns 267 of 267, root reduced-cost fixings 0
+MIP: ROOTLCG: after the root LP: closed false (0.00s in this call, 0.02s)
+MIP: ROOTLCG: cut round 0: closed false (0.00s in this call, 0.03s)
+MIP: new incumbent 8.1039210000e0 at node 0 (0.03s) [tree]
+MIP: ROOTLCG: cut round 1: closed false (0.01s in this call, 0.04s)
+MIP: ROOTLCG: after the root heuristics: closed false (0.00s in this call, 0.04s)
+MIP: new incumbent 7.5989850000e0 at node 0 (0.09s) [root reduced cost]
+MIP: restart check: newly fixed 129, integer columns 244, free at the root 244, threshold 2.4, root LP 0.01s
+MIP: restart 1 (129 of 244 integer columns newly fixed at the root, 5 cuts kept) (0.10s)
+MIP: restart 1: pseudocost observations: columns up 0, down 0, both 0 (free integer columns 115); observations up 0, down 0; nodes 0
+MIP: restart cuts mapped through the presolve by substitution: 8 of 8 kept (without substitution 6)
+MIP: new incumbent 7.5989850000e0 at node 0 (0.00s) [tree]
+MIP: root LP basis from the presolve LP probing: none
+MIP: root LP basis from before the restart: 62 of 66 rows matched
+MIP: SHRINK presolve end: restart 1, t 0.007s, incumbent 7.5989850000e0, fixed integer columns 0, free columns 127 of 127, root reduced-cost fixings 13
+MIP: ROOTLCG: before the root LP: closed false (0.00s in this call, 0.01s)
+MIP: solving the root LP (0.01s)
+MIP: ROOTLCG l: in the root LP: 0 LCG runs, 0.00s, closed false, solutions 0, learned 0; LCG hits/n 0/1 (0.01s); this LP only: wall 0.00s, counted 0.00s
+MIP: root LP after the restart: Optimal, 132 iters (0.01s)
+MIP: root LP 7.0440067716e0 (132 iters, 0.01s)
+MIP: root LP size: rows 66, free columns 127, nonzeros 721
+MIP: root LP work: 0.001656 tick-s (132 iters, 0.002s)
+MIP: SHRINK root LP end: restart 1, t 0.012s, incumbent 7.5989850000e0, fixed integer columns 0, free columns 127 of 127, root reduced-cost fixings 13
+MIP: ROOTLCG: after the root LP: closed false (0.00s in this call, 0.01s)
+MIP: ROOTLCG: cut round 0: closed false (0.00s in this call, 0.01s)
+MIP: ROOTLCG: cut round 1: closed false (0.00s in this call, 0.01s)
+MIP: ROOTLCG: after the root heuristics: closed false (0.00s in this call, 0.02s)
+MIP: restart check: newly fixed 4, integer columns 115, free at the root 115, threshold 2.4, root LP 0.00s
+{"status": "optimal", "objective": 7.598985, "bound": 7.5982251015, "nodes": 139, "time": 0.938}
+rc 0
