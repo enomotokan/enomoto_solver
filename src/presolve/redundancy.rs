@@ -850,8 +850,13 @@ fn reduce_inequalities_reference(g: &FaerCsr, h: &[f64], n: usize) -> (FaerCsr, 
 /// いたので、右辺が 1e9 の整数行で幅 1 (= 解が 1 つ違う) の範囲の行を等式にし、実行可能な問題を実行不能と判定した
 /// (`1e9 <= x - y <= 1e9 + 1` と `x - y = 2z`)。`ENOMOTO_T_OPPOSITE_PAIR_ABS=0` で従来の判定。
 fn pair_width_ok(diff: f64, norm_h: f64, min_norm: f64, tol: f64) -> bool {
-    if tunable!("ENOMOTO_T_OPPOSITE_PAIR_ABS", 1usize, usize) == 0 {
+    if tunable!("ENOMOTO_T_OPPOSITE_PAIR_ABS", 2usize, usize) == 0 {
         return diff <= tol * (1.0 + norm_h.abs());
+    }
+    // 整数最適化では丸めの分だけ。先頭の係数 1e9 で割ると行の 1 単位が 1e-9 になり `tol * min_norm` に入るが、1e9 と 1e9 - 1 の列は打ち消し合って
+    // その 1 単位を使い分ける (scripts/mip_fuzz_wideint.py の種 2000016・3006018)。`ENOMOTO_T_OPPOSITE_PAIR_ABS=1` で従来
+    if crate::presolve::int_mask().is_some() && tunable!("ENOMOTO_T_OPPOSITE_PAIR_ABS", 2usize, usize) >= 2 {
+        return diff <= 1e-15 * min_norm.min(1.0) + 16.0 * f64::EPSILON * norm_h.abs();
     }
     diff <= tol * min_norm + 4.0 * f64::EPSILON * norm_h.abs()
 }
