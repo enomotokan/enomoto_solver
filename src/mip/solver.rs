@@ -6063,6 +6063,13 @@ fn heurshare_on() -> bool {
     env_str!("ENOMOTO_MIP_HEURSHARE").is_some_and(|v| v != "0")
 }
 
+/// `ENOMOTO_MIP_ROLEWOPEN` (既定オフ、analysis/primal20_20261229): ヒューリスティクス役に入ったスレッドは、自分のノードを共有の
+/// 待ち行列に移したのに、書いてあった重み ([`ThreadSlot`] の `wopen`・`wcuts`) を残すので、役の間は同じノードが二重に数えられる。
+/// 札を立てると、役に入る時に 0 に書き直す (`ENOMOTO_MIP_HEURSHARE` は札がなくても書き直す)
+fn role_clears_weight() -> bool {
+    heurshare_on() || env_str!("ENOMOTO_MIP_ROLEWOPEN").is_some_and(|v| v != "0")
+}
+
 /// 大近傍探索 1 回の成果: 目的の改善 (間隙まで) × 呼ぶ前の未処理の重み
 fn share_gain(ev: &TriggerEval, z0: f64, z1: f64) -> f64 {
     if ev.gap.is_finite() && z0.is_finite() { (z0 - z1).clamp(0.0, ev.gap) * ev.w.min(1.0) } else { 0.0 }
@@ -30309,7 +30316,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut fails = 0u64;
         // 試作 `ENOMOTO_MIP_HEURSHARE`: 手間を足した最後の時刻
         let mut t_acct = t_role;
-        if heurshare_on() {
+        if role_clears_weight() {
             // 自分のノードは共有の待ち行列に移したので、自分の重みを 0 に書き直す (残すと同じノードを二重に数え、木の成果が負に見える)
             self.publish_tree_weight(None);
         }
