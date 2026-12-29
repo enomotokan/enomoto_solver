@@ -1171,18 +1171,20 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
         }
     }
     let v_budget = |s: &State| -> f64 {
+        // 試作 `ENOMOTO_MIP_PRCAP` の `a`: 前の回の used を、その回の予算で頭打ちにして長さの元にする
+        let last_used = if prcap('a') { s.last_used.min(s.last_len) } else { s.last_used };
         if s.v_retry {
-            return s.last_used;
+            return last_used;
         }
         let e_lcg = s.last_gain / s.last_used.max(1.0);
         let e_pre = s.pre_gain / s.pre_ticks.max(1.0);
         if s.last_gain > 0.0 && e_lcg > e_pre {
-            2.0 * s.last_used
+            2.0 * last_used
         } else if has('G') {
             // `G`: 見える成果で続けられなくても、前の回より学んだ節の長さ・LBD の中央値が下がった、または手間あたりの除いた空間が
             // 増えたなら、倍の長さで続ける。ただし兆しだけで続けた回の手間の合計は LCG 以外の手間 (`other`) を越えない
             match (s.g_prev, s.g_last) {
-                (Some((l0, b0, r0)), Some((l1, b1, r1))) if l1 < l0 || b1 < b0 || r1 > r0 => (2.0 * s.last_used).min(other - s.g_spent).max(0.0),
+                (Some((l0, b0, r0)), Some((l1, b1, r1))) if l1 < l0 || b1 < b0 || r1 > r0 => (2.0 * last_used).min(other - s.g_spent).max(0.0),
                 _ => 0.0,
             }
         } else {
@@ -1217,7 +1219,8 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
             let skipped = LPP_SKIPPED.with(|f| f.replace(false));
             let el = now - s.last_end;
             let b = if has('U') {
-                let cap = 2.0 * s.st.per_round.iter().map(|r| r[1]).fold(0.0, f64::max);
+                // 試作 `ENOMOTO_MIP_PRCAP` の `a` ([`prcap`]): 回の used の代わりに min(used, その回の予算) を使う
+                let cap = 2.0 * s.st.per_round.iter().map(|r| if prcap('a') { r[1].min(r[0]) } else { r[1] }).fold(0.0, f64::max);
                 if skipped { cap } else { el.min(cap) }
             } else if skipped {
                 el.max(s.last_used)
@@ -3356,6 +3359,14 @@ pub(crate) fn orbedge() -> bool {
 fn prgrow_diag() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_PRGROW").is_some_and(|v| v.contains('d')))
+}
+
+/// 試作 `ENOMOTO_MIP_PRCAP` (既定は切、analysis/hang10035、HEAD5 の頼みの (3))。前処理の LCG の 1 回は 1 本の衝突の解析の途中では
+/// 止まらないので、used が予算を大きく越えることがある (40163 4T: 予算 5.99e6 に used 2.68e9)。次の回の長さはその used の倍から
+/// 始まり、PRGROW で伸びて 65 秒かかった。
+/// - `a`: 次の回の長さの元を、前の回の used ではなく min(used, その回の予算) にする (`U` の 2×これまでの回の最大、`V`・`G` の 2×前の回)
+pub(crate) fn prcap(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_PRCAP").is_some_and(|v| v.contains(c))
 }
 
 pub(crate) fn prgrow() -> bool {
