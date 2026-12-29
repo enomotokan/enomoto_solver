@@ -1,0 +1,19 @@
+MIP: ENUM: 778 of 781 rows, tightened 69, fixed 69, gain 77, solutions 4984; threads 1, batches 0 rows 0 (tightenings already known 0, rows redone 0)
+MIP: PRBENUM m: skipped 751 unchanged rows without gain in an earlier enumeration (3207 candidate rows left)
+MIP: ENUM: 778 of 778 rows, tightened 0, fixed 0, gain 9, solutions 4961; threads 1, batches 0 rows 0 (tightenings already known 0, rows redone 0)
+MIP: PRBENUM m: skipped 1467 unchanged rows without gain in an earlier enumeration (2378 candidate rows left)
+MIP: ENUM: 406 of 406 rows, tightened 0, fixed 0, gain 9, solutions 3007; threads 1, batches 0 rows 0 (tightenings already known 0, rows redone 0)
+MIP: PRBENUM m: skipped 1829 unchanged rows without gain in an earlier enumeration (2005 candidate rows left)
+MIP: ENUM: 384 of 384 rows, tightened 0, fixed 0, gain 0, solutions 2943; threads 1, batches 0 rows 0 (tightenings already known 0, rows redone 0)
+ENUMREL: {"at":"root","n":1908,"m":3834,"nnz":16012,"free":1908,"symrows":0,"cutoff":false,"tree_impl":false,"edges":43234,"implied":0,"know_fixed":0,"enum_fixed":0,"keep":770,"done":770,"dead":false,"span":[0,false],"rows":770,"enum":[8344,2,4940,2.8476e6,1.9470e3],"enum_secs":0.0606,"tight":0,"equiv":0,"A":[140917, 1666, 1666, 1610, 0, 0, 0, 1110],"A_rows":151,"Bi":[373, 373, 0],"Bi_rows":373,"Bo":[75, 75, 39, 39, 0],"Bo_cols":86,"C":[768, 758, 10, 0],"C_rows":0,"P":[5356, 12, 5341, 3, 0, 0, 5353],"P_rows":2,"xprops":[6886, 13],"xwork":[3.6874e6,2.1101e4],"xsecs":[8.2337e-2,7.7930e-3,1.5362e-2],"pair_ops":170620,"pair_secs":0.00044,"secs":0.171,"wide":{"cand":0,"rows":0,"secs":0.000,"bb":[[0, 0, 0],[0.0000e0,0.0000e0,0.0000e0],0,0,0,0,0,0,[0, 0]]}}
+ENUMREL: {"at":"rootfix","rel":45390,"A":0,"As":0,"Bi":0,"Bo":0,"C":0,"P":0,"ABCP":0,"D":0,"all":0}
+MIP: PRBENUM m: skipped 1 unchanged rows without gain in an earlier enumeration (2392 candidate rows left)
+MIP: PRBENUM m: skipped 1 unchanged rows without gain in an earlier enumeration (2538 candidate rows left)
+MIP: PRBENUM m: skipped 3 unchanged rows without gain in an earlier enumeration (3306 candidate rows left)
+MIP: PRBENUM m: skipped 29 unchanged rows without gain in an earlier enumeration (2144 candidate rows left)
+ENUMREL: {"at":"tree","seen":1,"nodes":1,"free":1900,"base":[0, 0],"A":[5,0,1,0.000],"As":[5,0,1,0.000],"Bi":[0,0,0,0.000],"Bo":[0,0,0,0.000],"C":[0,0,0,0.000],"P":[0,0,0,0.000],"ABCP":[5,0,1,0.000],"D":[0,0,0,0.000],"all":[5,0,1,0.000],"rel_fired":[[556, 0], [373, 0], [114, 0], [0, 0], [3, 0], [43234, 0], [1110, 5]],"inc":1,"inc_bad":[0, 0, 0, 0, 0, 0, 0],"secs":[0.00,3.68]}
+ENUMREL: {"at":"tree","seen":2,"nodes":2,"free":3783,"base":[0, 0],"A":[26,0,2,0.000],"As":[23,0,2,0.000],"Bi":[0,0,0,0.000],"Bo":[0,0,0,0.000],"C":[0,0,0,0.000],"P":[0,0,0,0.000],"ABCP":[26,0,2,0.000],"D":[0,0,0,0.001],"all":[26,0,2,0.001],"rel_fired":[[556, 3], [373, 0], [114, 0], [0, 0], [3, 0], [43234, 12], [1110, 6]],"inc":1,"inc_bad":[0, 0, 0, 0, 0, 0, 0],"secs":[0.00,4.81]}
+ENUMREL: {"at":"tree","seen":4,"nodes":4,"free":7441,"base":[0, 0],"A":[161,0,4,0.001],"As":[139,0,4,0.001],"Bi":[0,0,0,0.000],"Bo":[0,0,0,0.000],"C":[0,0,0,0.000],"P":[0,0,0,0.000],"ABCP":[161,0,4,0.001],"D":[19,0,2,0.001],"all":[180,0,4,0.001],"rel_fired":[[556, 8], [373, 2], [114, 0], [0, 0], [3, 0], [43234, 36], [1110, 45]],"inc":1,"inc_bad":[0, 0, 0, 0, 0, 0, 0],"secs":[0.01,8.40]}
+ENUMREL: {"at":"end","seen":4,"nodes":4,"free":7441,"base":[0, 0],"A":[161,0,4,0.001],"As":[139,0,4,0.001],"Bi":[0,0,0,0.000],"Bo":[0,0,0,0.000],"C":[0,0,0,0.000],"P":[0,0,0,0.000],"ABCP":[161,0,4,0.001],"D":[19,0,2,0.001],"all":[180,0,4,0.001],"rel_fired":[[556, 8], [373, 2], [114, 0], [0, 0], [3, 0], [43234, 36], [1110, 45]],"inc":1,"inc_bad":[0, 0, 0, 0, 0, 0, 0],"secs":[0.01,8.71]}
+{"status": "optimal", "objective": 1.0, "bound": 1.0, "nodes": 7, "time": 13.680406162000509, "first": 7.971315071}
+END rc 0 secs 13.8
