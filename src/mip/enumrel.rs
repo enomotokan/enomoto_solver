@@ -740,7 +740,7 @@ fn relations(p: &MipProblem, d: &mut Domain, row: usize, vars: &[usize], lv: &[L
             let fin = |l: &Leaf, k: usize| {
                 let lo = l.ch.get(&(2 * k as u64)).copied().unwrap_or(d.lo[k]).max(d.lo[k]);
                 let up = l.ch.get(&(2 * k as u64 + 1)).copied().unwrap_or(d.up[k]).min(d.up[k]);
-                (up - lo <= 1e-9 * (1.0 + lo.abs())).then_some(lo)
+                (lo.is_finite() && up - lo <= 1e-9 * (1.0 + lo.abs())).then_some(lo)
             };
             let mut ks: Vec<usize> = lv[0].ch.keys().map(|k| (k >> 1) as usize).filter(|&k| d.lo[k] < d.up[k] && !vars.contains(&k)).collect();
             ks.sort_unstable();
@@ -1676,6 +1676,18 @@ mod tests {
             }
             break;
         }
+        // 行の外にもなる列の 1 本を、ときどき上下限のないものにする (点は格子の中だけを見る)。
+        // 2 本以上だと `x <= y - 1, y <= x - 1` のような行で境界が限りなく動き、手間の上限のない `Tree::run` が止まらない
+        if nb < n && rng.below(2) == 0 {
+            let j = nb + rng.below((n - nb) as u64) as usize;
+            let k = rng.below(3);
+            if k != 0 {
+                lo[j] = f64::NEG_INFINITY;
+            }
+            if k != 1 {
+                up[j] = f64::INFINITY;
+            }
+        }
         let c = vec![0.0; n];
         (MipProblem::from_rows(lo, up, c, 0.0, 1.0, int, rows, rl, ru), pts)
     }
@@ -1756,6 +1768,7 @@ mod tests {
                 assert!(!pts.iter().any(|x| c.iter().all(|&l| (x[(l / 2) as usize] > 0.5) == (l % 2 == 0))), "case {case}: 学んだ節が実行可能な点を切った {c:?}");
             }
             out.iter().for_each(|r| cnt[r.0 as usize] += 1);
+            assert!(out.iter().all(|r| match &r.1 { Rel::Imp(_, _, _, v) => v.is_finite(), Rel::Eq(e, v) => v.is_finite() && e.iter().all(|x| x.1.is_finite()), Rel::Nog(_) => true }), "case {case}: 有限でない係数の関係");
             let mut t = Tree::new(p.n, out);
             for x in &pts {
                 for i in 0..t.rel.len() {
