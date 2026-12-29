@@ -77,8 +77,8 @@ pub struct ParallelColsResult {
     pub lb: Vec<f64>,
     /// 上限 (併合先は `z` の範囲に拡大、消去列は 0)
     pub ub: Vec<f64>,
-    /// 消去列を除いた `G` の実制約行
-    pub real_rows: Vec<Vec<(usize, f64)>>,
+    /// 消去列を含んでいた `G` の実制約行 `(行番号, 消去列を除いた行)`。ほかの行は変わらない
+    pub changed_real_rows: Vec<(usize, Vec<(usize, f64)>)>,
     /// ポストソルブ用の併合記録 (発見順)
     pub substitutions: Vec<Substitution>,
 }
@@ -93,7 +93,7 @@ pub fn merge_parallel_columns(n: usize, a: &FaerCsr, real_rows: &[Vec<(usize, f6
         c: c.to_vec(),
         lb: lb.to_vec(),
         ub: ub.to_vec(),
-        real_rows: real_rows.to_vec(),
+        changed_real_rows: Vec::new(),
         substitutions: Vec::new(),
     })
 }
@@ -116,23 +116,22 @@ pub fn merge_parallel_columns_if_any(n: usize, a: &FaerCsr, real_rows: &[Vec<(us
     let dbg_col: Option<usize> = std::env::var("ENOMOTO_DEBUG_PARALLELCOLS_COL").ok().and_then(|v| v.parse().ok());
 
     // この呼び出し内だけの通し行番号: `a` の行が 0..n_a_rows、`real_rows` がその後。
-    // 圧縮列形式へ直接流し込む。行順に出力するので各列は行番号昇順になる (署名計算の前提)。
-    let columns = CscMat::from_entry_stream(n_a_rows + real_rows.len(), n, |emit| {
+    let each_entry = |f: &mut dyn FnMut(usize, usize, f64)| {
         for i in 0..n_a_rows {
             for (&j, &v) in ar.col_indices_of_row_raw(i).iter().zip(ar.values_of_row(i)) {
                 if v != 0.0 {
-                    emit(i, j, v);
+                    f(i, j, v);
                 }
             }
         }
         for (gi, row) in real_rows.iter().enumerate() {
             for &(j, v) in row {
                 if v != 0.0 {
-                    emit(n_a_rows + gi, j, v);
+                    f(n_a_rows + gi, j, v);
                 }
             }
         }
-    });
+    };
 
     // 正規化した署名 (行番号, 係数/先頭係数 のビット列) で列を群に分ける。
     // 署名を実体化せず、安価な乗算ハッシュで候補群を引き、群の代表列の署名を再計算して要素ごとに厳密比較する。
@@ -179,6 +178,54 @@ pub fn merge_parallel_columns_if_any(n: usize, a: &FaerCsr, real_rows: &[Vec<(us
                 ri == ci && if tol_mode { let (x, y) = (rv * rep_inv, cv * inv); (x - y).abs() <= 1e-12 * x.abs().max(1.0) } else { (rv * rep_inv).to_bits() == (cv * inv).to_bits() }
             })
     };
+    // 候補条件: 下限が有限 (上限は `+inf` でもよい)、固定されていない (実制約行に現れることは下で見る)。
+    let eligible = |j: usize| lb[j].is_finite() && !((ub[j] - lb[j]).abs() < TOL) && !(crate::presolve::is_int_col(j) && !(par_int && int_bounds(j)));
+    // 同じ署名の相手がいない列は群の大きさが 1 で、併合に関わらない。行を 1 度流し読みして列ごとに署名のハッシュを作り、同じハッシュの列が
+    // ほかにもある列だけを下の群分けに回す (列の形を作るのもその列だけ)。ハッシュの下の桁の衝突で余分に残るのは害がない (署名は下で厳密に比べる)。
+    // `ORDINV` の `p` は許容誤差で比べるので、全部の列を回す
+    let keep: Vec<bool> = if tol_mode {
+        (0..n).map(eligible).collect()
+    } else {
+        let mut keep: Vec<bool> = (0..n).map(eligible).collect();
+        // (先頭係数の逆数、ハッシュ)。逆数の 0 はまだ現れていない印
+        let mut st: Vec<(f64, u64)> = vec![(0.0, 0); n];
+        each_entry(&mut |i, j, v| {
+            if keep[j] {
+                let (inv, hash) = &mut st[j];
+                if *hash == 0 {
+                    *inv = 1.0 / v;
+                    *hash = 1;
+                }
+                *hash = (hash.rotate_left(5) ^ i as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
+                *hash = (hash.rotate_left(5) ^ (v * *inv).to_bits()).wrapping_mul(0x517c_c1b7_2722_0a95) | 1;
+            }
+        });
+        let bits = (16 * n.max(4)).next_power_of_two();
+        let shift = 64 - bits.trailing_zeros();
+        let (mut once, mut twice) = (vec![0u64; bits / 64 + 1], vec![0u64; bits / 64 + 1]);
+        let slot = |hash: u64| {
+            let k = (hash.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> shift) as usize;
+            (k / 64, 1u64 << (k % 64))
+        };
+        for &(_, hash) in st.iter().filter(|s| s.1 != 0) {
+            let (w, m) = slot(hash);
+            twice[w] |= once[w] & m;
+            once[w] |= m;
+        }
+        for (kp, &(_, hash)) in keep.iter_mut().zip(&st) {
+            let (w, m) = slot(hash);
+            *kp = hash != 0 && twice[w] & m != 0;
+        }
+        keep
+    };
+    // 圧縮列形式へ直接流し込む。行順に出力するので各列は行番号昇順になる (署名計算の前提)。
+    let columns = CscMat::from_entry_stream(n_a_rows + real_rows.len(), n, |emit| {
+        each_entry(&mut |i, j, v| {
+            if keep[j] {
+                emit(i, j, v);
+            }
+        })
+    });
     let mut scan: Vec<usize> = (0..n).collect();
     if okeys.is_some() {
         scan.sort_by_key(|&j| super::ordkey::sort_key(&okeys, j));
@@ -188,8 +235,7 @@ pub fn merge_parallel_columns_if_any(n: usize, a: &FaerCsr, real_rows: &[Vec<(us
         if dbg_col == Some(j) {
             eprintln!("DEBUG_PARALLELCOLS_COL {j}: nnz {} lb {} ub {} int {} c {} col {:?}", col.len(), lb[j], ub[j], crate::presolve::is_int_col(j), c[j], &col[..col.len().min(6)]);
         }
-        // 候補条件: 実制約行に現れる、下限が有限 (上限は `+inf` でもよい)、固定されていない。
-        if col.is_empty() || !lb[j].is_finite() || (ub[j] - lb[j]).abs() < TOL || (crate::presolve::is_int_col(j) && !(par_int && int_bounds(j))) {
+        if !keep[j] || col.is_empty() {
             continue;
         }
         // 先頭係数の逆数 (正規化用)
@@ -230,8 +276,8 @@ pub fn merge_parallel_columns_if_any(n: usize, a: &FaerCsr, real_rows: &[Vec<(us
     let mut new_ub = ub.to_vec();
     let mut new_c = c.to_vec();
     let mut substitutions = Vec::new();
-    // 消去された列の集合
-    let mut eliminated: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
+    // 消去された列の印
+    let mut eliminated = vec![false; n];
 
     // 併合先の選び直し (既定で使う。`ENOMOTO_PRESOLVE_PARALLEL_NO_ALL_KEPT` で使わない): 群の先頭の列と併合できない列 (費用の比が違う、整数性が違う) があっても、
     // 残りの列の中で併合先を選び直して続ける。以前は先頭の列だけを併合先にしたので、先頭が費用の違う列だと群全体が併合されな
@@ -312,7 +358,7 @@ pub fn merge_parallel_columns_if_any(n: usize, a: &FaerCsr, real_rows: &[Vec<(us
                 cur_ub += hi;
                 used[var] = true;
                 any_merged = true;
-                eliminated.insert(var);
+                eliminated[var] = true;
             }
             if any_merged {
                 new_lb[kept] = cur_lb;
@@ -325,30 +371,38 @@ pub fn merge_parallel_columns_if_any(n: usize, a: &FaerCsr, real_rows: &[Vec<(us
     if all_kept {
         crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::PARALLEL_KEPT_TRIES, max_tries_used as f64, kept_tries as f64);
     }
-    if eliminated.is_empty() {
+    if substitutions.is_empty() {
         return None;
     }
 
     // 消去列は係数・境界を 0 にし (列番号は残す)、全行からその項を取り除く。
-    for &j in &eliminated {
-        new_c[j] = 0.0;
-        new_lb[j] = 0.0;
-        new_ub[j] = 0.0;
+    for s in &substitutions {
+        new_c[s.var] = 0.0;
+        new_lb[s.var] = 0.0;
+        new_ub[s.var] = 0.0;
     }
-
-    let new_a_rows: Vec<Vec<(usize, f64)>> = csr_rows(a).into_iter().map(|row| row.into_iter().filter(|&(j, _)| !eliminated.contains(&j)).collect()).collect();
-    let new_real_rows: Vec<Vec<(usize, f64)>> = real_rows.iter().map(|row| row.iter().copied().filter(|&(j, _)| !eliminated.contains(&j)).collect()).collect();
 
     // 桁落ちした行の誤差を引き継ぐ (併合する相手の列が残るので、列が 1 本だけになる行は同じ 2 列の行だけ。不等式の右辺はここでは持たないので緩めない)
-    if super::rowerr::any() || super::rowerr::small_any() {
-        for (old, new) in csr_rows(a).iter().zip(&new_a_rows).chain(real_rows.iter().zip(&new_real_rows)) {
-            if new.len() < old.len() {
-                let _ = super::rowerr::without_col(old, new, 0.0, 0.0);
-            }
+    let note_err = super::rowerr::any() || super::rowerr::small_any();
+    let strip = |row: &[(usize, f64)]| -> Option<Vec<(usize, f64)>> {
+        if !row.iter().any(|&(j, _)| eliminated[j]) {
+            return None;
+        }
+        let new: Vec<(usize, f64)> = row.iter().copied().filter(|&(j, _)| !eliminated[j]).collect();
+        if note_err {
+            let _ = super::rowerr::without_col(row, &new, 0.0, 0.0);
+        }
+        Some(new)
+    };
+    let mut a_rows = csr_rows(a);
+    for row in a_rows.iter_mut() {
+        if let Some(new) = strip(row) {
+            *row = new;
         }
     }
+    let changed_real_rows = real_rows.iter().enumerate().filter_map(|(i, row)| strip(row).map(|new| (i, new))).collect();
 
-    Some(ParallelColsResult { a: crate::sparse::csr_from_rows(&new_a_rows, n), c: new_c, lb: new_lb, ub: new_ub, real_rows: new_real_rows, substitutions })
+    Some(ParallelColsResult { a: crate::sparse::csr_from_rows(&a_rows, n), c: new_c, lb: new_lb, ub: new_ub, changed_real_rows, substitutions })
 }
 
 #[cfg(test)]

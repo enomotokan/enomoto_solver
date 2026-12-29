@@ -14,7 +14,7 @@
 //! 空の制約になるので出力しない (両側無限の「自由列シングルトン」は置換行 0 本)。
 
 use crate::presolve::propagate::GView;
-use crate::sparse::{FaerCsr, csr_from_rows, csr_is_canonical, csr_rows};
+use crate::sparse::{CsrRowBuilder, FaerCsr, csr_from_rows, csr_is_canonical};
 use crate::params::presolve::{IMPLIED_TOL, SUBSTITUTION_PIVOT_RATIO, TOL};
 
 /// 代入式 `x[var] = (rhs - Σ terms[k].1 * x[terms[k].0]) / coeff`。
@@ -160,7 +160,10 @@ pub fn eliminate_singleton_equalities(n: usize, a: &FaerCsr, b: &[f64], g: &Faer
 ///
 /// `n`: 変数数、`a`/`b`: 等式制約、`gv`: 不等式制約 (箱制約込み)、`c`: 目的係数。
 pub fn eliminate_singleton_equalities_view(n: usize, a: &FaerCsr, b: &[f64], gv: GView<'_>, c: &[f64]) -> EliminationResult {
-    let a_rows: Vec<Vec<(usize, f64)>> = csr_rows(a);
+    let ar = a.as_ref();
+    // 候補の列を含む行だけを写す
+    let mut row: Vec<(usize, f64)> = Vec::new();
+    let mut row_of = usize::MAX;
 
     // 各変数の箱制約。G の多変数行はコピーせずその場で出現回数だけ数える。
     let (lb, ub) = gv.bounds(n);
@@ -168,12 +171,12 @@ pub fn eliminate_singleton_equalities_view(n: usize, a: &FaerCsr, b: &[f64], gv:
     // 実制約 (A の行 + G の多変数行) での各変数の出現回数。G の単一変数行は箱制約なので数えない。
     let mut appearances = vec![0usize; n];
     // 各変数が最後に現れた A の行 (出現 1 回の変数ではその唯一の行)。
-    let mut owning_a_row = vec![None; n];
-    for (i, row) in a_rows.iter().enumerate() {
-        for &(j, v) in row {
+    let mut owning_a_row = vec![usize::MAX; n];
+    for i in 0..ar.nrows() {
+        for (&j, &v) in ar.col_indices_of_row_raw(i).iter().zip(ar.values_of_row(i)) {
             if v != 0.0 {
                 appearances[j] += 1;
-                owning_a_row[j] = Some(i);
+                owning_a_row[j] = i;
             }
         }
     }
@@ -203,7 +206,7 @@ pub fn eliminate_singleton_equalities_view(n: usize, a: &FaerCsr, b: &[f64], gv:
     }
 
     // 代入に使って削除する A の行。
-    let mut eliminated_rows = vec![false; a_rows.len()];
+    let mut eliminated_rows = vec![false; ar.nrows()];
     let mut substitutions = Vec::new();
     let mut extra_g_rows = Vec::new();
     let mut extra_h = Vec::new();
@@ -247,12 +250,21 @@ pub fn eliminate_singleton_equalities_view(n: usize, a: &FaerCsr, b: &[f64], gv:
         if appearances[j] != 1 {
             continue;
         }
+        let i = owning_a_row[j];
+        if i == usize::MAX {
+            continue; // 唯一の出現が G 側
+        }
+        if row_of != i {
+            row.clear();
+            row.extend(crate::sparse::csr_row_iter(a, i));
+            row_of = i;
+        }
+        let row = &row;
         let is_int_col = int_mask.as_ref().is_some_and(|m| m[j]);
         if is_int_col {
             let ok = int_sing
-                && owning_a_row[j].is_some_and(|i| {
+                && {
                     let m = int_mask.as_ref().unwrap();
-                    let row = &a_rows[i];
                     let aj = row.iter().find(|&&(k, _)| k == j).map_or(0.0, |&(_, v)| v);
                     let counting = int_sing_cnt && ub[j] - lb[j] > 1.5 && c[j] != 0.0 && row.iter().all(|&(k, v)| k == j || v * aj < 0.0);
                     let same_bin = int_sing_same && lb[j] == 0.0 && ub[j] == 1.0 && row.iter().all(|&(k, v)| k == j || v * aj > 0.0);
@@ -260,15 +272,14 @@ pub fn eliminate_singleton_equalities_view(n: usize, a: &FaerCsr, b: &[f64], gv:
                         && !counting
                         && !same_bin
                         && row.iter().all(|&(k, v)| if k == j { (v.abs() - 1.0).abs() <= 1e-12 } else { m[k] && is_integral(v) && (!int_sing_def || v * aj < 0.0) })
-                });
+                };
             if !ok {
                 continue;
             }
             // 保留するのは、費用を移すと費用 ≥ 0 の列の費用が負になる列だけ (支配の逆向きの経路を壊す形)。ほかは今まで通りここで消す
             if int_sing_hold && new_c[j] != 0.0 && {
-                let i = owning_a_row[j].unwrap();
-                let aj = a_rows[i].iter().find(|&&(k, _)| k == j).map_or(0.0, |&(_, v)| v);
-                a_rows[i].iter().any(|&(k, v)| k != j && new_c[k] >= 0.0 && new_c[k] - new_c[j] * v / aj < -1e-9 * (1.0 + new_c[k].abs()))
+                let aj = row.iter().find(|&&(k, _)| k == j).map_or(0.0, |&(_, v)| v);
+                row.iter().any(|&(k, v)| k != j && new_c[k] >= 0.0 && new_c[k] - new_c[j] * v / aj < -1e-9 * (1.0 + new_c[k].abs()))
             } {
                 INTSING_HELD.with(|h| h.set(h.get() + 1));
                 continue;
@@ -286,9 +297,8 @@ pub fn eliminate_singleton_equalities_view(n: usize, a: &FaerCsr, b: &[f64], gv:
         if keep_costed && c[j] != 0.0 && !keep_costed_cont {
             continue;
         }
-        let Some(i) = owning_a_row[j] else { continue }; // 唯一の出現が G 側
         // (`c` はさらに上下限の片方が無限の列だけ。timtab1 の有界のスラック 6 本を残すと 1 スレッドで 44.6 → 64.2 秒)
-        if keep_costed && keep_costed_cont && c[j] != 0.0 && !(lb[j].is_finite() && ub[j].is_finite()) && int_mask.as_ref().is_some_and(|m| a_rows[i].iter().all(|&(k, _)| k == j || !m[k])) {
+        if keep_costed && keep_costed_cont && c[j] != 0.0 && !(lb[j].is_finite() && ub[j].is_finite()) && int_mask.as_ref().is_some_and(|m| row.iter().all(|&(k, _)| k == j || !m[k])) {
             continue;
         }
         if eliminated_rows[i] {
@@ -296,7 +306,6 @@ pub fn eliminate_singleton_equalities_view(n: usize, a: &FaerCsr, b: &[f64], gv:
             // `j` は変数として残り、その代入式の項になる。
             continue;
         }
-        let row = &a_rows[i];
         let coeff = row.iter().find(|&&(k, _)| k == j).unwrap().1;
         if coeff.abs() < TOL {
             continue;
@@ -373,17 +382,21 @@ pub fn eliminate_singleton_equalities_view(n: usize, a: &FaerCsr, b: &[f64], gv:
         eprintln!("INTSING_LOG: eliminated {tot} integer singletons of {n_int} integer columns ({:.2}%), mean row len {:.1}: {:?}", 100.0 * tot as f64 / n_int.max(1) as f64, intsing_len as f64 / tot as f64, intsing_stats);
     }
 
-    let mut new_a_rows = Vec::with_capacity(a_rows.len());
-    let mut new_b = Vec::with_capacity(b.len());
-    for (i, row) in a_rows.into_iter().enumerate() {
-        if !eliminated_rows[i] {
-            new_a_rows.push(row);
-            new_b.push(b[i]);
-        }
-    }
-
     // 何も消去せず `a` が既に正準形なら、再構築せずそのまま複製する。
-    let new_a = if substitutions.is_empty() && csr_is_canonical(a) { a.clone() } else { csr_from_rows(&new_a_rows, n) };
+    let (new_a, new_b) = if substitutions.is_empty() && csr_is_canonical(a) {
+        (a.clone(), b.to_vec())
+    } else {
+        let keep = || (0..ar.nrows()).filter(|&i| !eliminated_rows[i]);
+        let mut builder = CsrRowBuilder::with_capacity(n, ar.nrows() - substitutions.len(), a.compute_nnz());
+        // 行に重複した列があって積めなければ、行の一覧から作る
+        let direct = keep().all(|i| {
+            row.clear();
+            row.extend(crate::sparse::csr_row_iter(a, i));
+            builder.push_row(&row)
+        });
+        let new_a = if direct { builder.finish() } else { csr_from_rows(&keep().map(|i| crate::sparse::csr_row_vec(a, i)).collect::<Vec<_>>(), n) };
+        (new_a, keep().map(|i| b[i]).collect())
+    };
     EliminationResult {
         a: new_a,
         b: new_b,
