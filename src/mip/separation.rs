@@ -3679,6 +3679,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let x = self.lp.col_values();
             let _ = self.separate(&x[..self.p.n], false);
         }
+        if super::tabstr::on() && !self.params.submip && self.snap.is_none() {
+            super::tabstr::end(self.params.restarts as usize);
+        }
         ok
     }
 
@@ -5877,6 +5880,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 });
             }
             let cand_nnz: usize = cands.iter().map(|c| c.coefs.len()).sum();
+            // 診断 `ENOMOTO_MIP_TABSTR_DUMP` ([`super::tabstr`]): 候補とその LP を覚える
+            if super::tabstr::on() && !self.params.submip && self.snap.is_none() && job.is_none() {
+                let cs: Vec<(u8, f64, Vec<(usize, f64)>)> = cands.iter().chain(face_cands.iter()).map(|c| (c.src, c.rhs, c.coefs.iter().collect())).collect();
+                super::tabstr::note(self.params.restarts as usize, round == 0, p, &self.lp, &x, &self.smat.cut_int, &cs);
+            }
             // 診断 (`ENOMOTO_MIP_DEBUG_DUMP_CANDS=ディレクトリ`): 根のこのラウンドの候補を `<ディレクトリ>/cands_r<ラウンド>.txt` に
             // 1 行 1 本 (`分離器の番号 効き目 右辺 列:係数 ...`、`sum a x <= 右辺`) で書く。選んだものは `chosen_r<ラウンド>.txt`
             let dump_cands = env_str!("ENOMOTO_MIP_DEBUG_DUMP_CANDS").filter(|_| !self.params.submip && job.is_none());
