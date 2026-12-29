@@ -1,0 +1,23 @@
+BOUNDTRY: solve start
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: VBLIFT l: dropped 0 terms in 0 rows using 48005 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 231 rows (47543 rows emptied)
+MIP: presolve: VBLIFT g: reverted 0 rows (merged rows 231)
+MIP: presolve: rows 106955 -> 96012, free columns 53593 -> 48237, nonzeros 319936 -> 240026, postsolve steps 0 (parallel columns merged: 0 integer, 0 continuous)
+MIP: presolve: 0 dominated binaries fixed (0.51s)
+MIP: presolve: DUALEQ made 0 rows equations (0 with two columns) (late, 0.01s)
+MIP: presolve: DUALEQ_CS=1: 0 rows by costed continuous column singletons
+MIP: root LP basis from the presolve LP probing: none
+MIP: solving the root LP (3.94s)
+MIP: root LP 1.4837266719e3 (4703 iters, 6.62s)
+MIP: root LP size: rows 48242, free columns 48237, nonzeros 240230
+MIP: root LP work: 3.758463 tick-s (4703 iters, 2.683s)
+MIP: cut round 0: 5 cuts (of 449, sep 1.33s, LP 142 iters), LP rows 48247 (cut rows mean nnz 2515), obj 1.4845498500e3 (8.11s)
+MIP: cut round 0: CUTFLAT rate: rate 4.544e-2/s (18.11s) vs average 3.764e-2/s (21.87s) -> progress (reldiff 5.54e-4)
+MIP: cut round 1: root cut time cap check: clock 18.114s of cap 7.76s (min rounds 0) -> stop
+FORMSTAGE S: simple loop no cuts rounds 0 obj 1.4845498500e3 -> 1.4845498500e3 rows 0 secs 0.024
+FORMSTAGE L: root loop end lb 1.4845498500e3 incumbent None secs 58.968
+FORMSTAGE L: lcg closed false incumbent None conflicts 762 lcg secs 57.807
+{"status": "node_limit", "objective": null, "bound": 1484.5498500126369, "nodes": 0, "time": 77.591}
+rc 0
