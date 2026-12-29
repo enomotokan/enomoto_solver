@@ -38,6 +38,7 @@ pub(crate) mod scceq;
 pub(crate) mod pairrow;
 pub(crate) mod mtz;
 pub(crate) mod vallink;
+pub(crate) mod psplit;
 pub(crate) mod eqlit;
 pub(crate) mod symbrk;
 pub(crate) mod symkeep;
