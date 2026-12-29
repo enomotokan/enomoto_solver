@@ -10,14 +10,24 @@ def one(x):
     if os.path.exists(f + ".gz"): return
     env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}; env.update(OPENBLAS_NUM_THREADS="1", PYTHONHASHSEED="0", PYTHONPATH=P, ENOMOTO_T_MIP_SEED="1")
     r = subprocess.run([PERF, "record", "-q", "-F", "199", "-o", f + ".data", "--", sys.executable, f"{R}/scripts/run_miplib_benchmark.py", "--worker-ours", f"{R}/.miplib_cache/{p}.mps", "--time-limit", TL, "--threads", T], env=env, capture_output=True, text=True, cwd="/")
-    o = subprocess.run([PERF, "script", "-F", "comm,tid,time,sym", "-i", f + ".data"], capture_output=True, text=True).stdout
+    o = subprocess.run([PERF, "script", "-F", "comm,tid,time,ip,sym", "-i", f + ".data"], capture_output=True, text=True).stdout
     with gzip.open(f + ".gz", "wt") as g: g.write(o)
     os.remove(f + ".data"); d = next((l for l in reversed(r.stdout.splitlines()) if l.startswith("{")), "{}"); open(f + ".json", "w").write(d); print(p, d[:110], flush=True)
 def load(f):
     for l in gzip.open(f, "rt"):
-        m = re.match(r"\s*(.*?)\s+(\d+)\s+(\d+\.\d+):\s*(.*)$", l)
+        m = re.match(r"\s*(.*?)\s+(\d+)\s+(\d+\.\d+):\s*[0-9a-f]+\s*(.*)$", l)
         if m: yield m[1], int(m[2]), float(m[3]), m[4].strip() or "?"
-def short(s): return re.sub(r"<_core::|_core::", "", s)[:90]
+def short(s):  # v0 マングル名から、識別子 (長さ + 名前) だけを並べる
+    if not s.startswith("_R"): return s[:60]
+    out, i = [], 2
+    while i < len(s):
+        m = re.compile(r"(\d+)_?").match(s, i)
+        if not m: i += 1; continue
+        n = int(m[1]); w = s[m.end():m.end() + n]
+        if n and len(w) == n and re.match(r"[A-Za-z_]", w): out.append(w); i = m.end() + n
+        else: i = m.end()
+    out = [w for w in out if w not in ("_core", "core", "mip", "alloc", "std")]
+    return "::".join(out[:4])[:70] + ("{closure}" if "NC" in s[:12] else "")
 A = sys.argv
 if A[1] == "run":
     os.makedirs(A[3], exist_ok=True)
