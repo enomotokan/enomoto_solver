@@ -8490,7 +8490,10 @@ fn dom_implication_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
     }
     // 文字 (j, sj) が (k, sk) を支配するか
     let dominates = |j: usize, sj: f64, k: usize, sk: f64| -> bool {
-        if sj * prob.cost[j] > sk * prob.cost[k] + 1e-9 * (1.0 + prob.cost[k].abs()) {
+        // 許すのは比べる 2 つの値の丸めの分だけ。1e-9 (1 + 大きさ) では、費用や係数が 1e9 のとき 1 単位の差を見逃し、含意の行が最適解を切る
+        // (既定の支配の固定 [`domcol_worst_tol`] と同じ。analysis/kumeu_cut_20261228)
+        let ulps = |x: f64, y: f64| 4.0 * f64::EPSILON * (x.abs() + y.abs());
+        if sj * prob.cost[j] > sk * prob.cost[k] + ulps(prob.cost[j], prob.cost[k]) {
             return false;
         }
         let (cj, ck) = (&cols[j], &cols[k]);
@@ -8507,7 +8510,7 @@ fn dom_implication_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
                 b += 1;
                 (cj[a - 1].0, sj * cj[a - 1].1, sk * ck[b - 1].1)
             };
-            let tol = 1e-9 * (1.0 + aj.abs().max(ak.abs()));
+            let tol = ulps(aj, ak);
             if prob.row_up[i].is_finite() && aj > ak + tol {
                 return false;
             }
