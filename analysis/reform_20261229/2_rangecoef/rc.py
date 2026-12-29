@@ -62,7 +62,7 @@ def pairs(a):
                 f = np.nonzero(~o)[0]
                 if len(f): r = abs(v[f[0]] / w[f[0]])
                 p, s, zs = np.abs(v), np.abs(w) * r, zw * r; g = np.maximum(p, s); e = 1e-9 * (1 + g)
-                if np.all(np.abs(p - np.where(o, np.minimum(g, zv), g)) <= e) and np.all(np.abs(s - np.where(o, np.minimum(g, zs), g)) <= e): 
+                if np.all(np.abs(p - np.where(o, np.minimum(g, zv), g)) <= e) and np.all(np.abs(s - np.where(o, np.minimum(g, zs), g)) <= e):
                     # 1 本に戻した行: 大きさ g まで戻し、それぞれの右辺を締めの逆に動かす
                     used |= {x, y}; hv, hw = [np.where(t > 0, a["ub"][c], a["lb"][c]) for t in (v, w)]; G = np.sign(v) * g; n.append((i, k, c, G, -(bw * r + float(np.dot(-G - w * r, hw))), bv + float(np.dot(G - v, hv))))
     return n
