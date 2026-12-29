@@ -595,6 +595,9 @@ pub fn run_extended(
     // 前処理全体の開始時刻 (プロファイル表示用)。
     let wall_t0 = std::time::Instant::now();
 
+    // LP の前処理では、桁落ちした行の誤差の表をこの 1 回だけのものにする
+    let _rowerr = rowerr::lp_scope();
+
     let sc = timed_step!("scaling::compute", scaling::compute(n, a, g, c, ruiz_iters));
     let (mut a, mut g, mut b, mut h, mut c) = timed_step!("scaling::apply", scaling::apply(&sc, a, g, b, h, c));
 

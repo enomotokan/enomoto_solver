@@ -550,6 +550,20 @@ mod tests {
         }
     }
 
+    /// 連続だけの LP: 係数 1e7 の固定列を右辺へ移した丸め 3e-9 を、前処理が小さい係数で割って境界を締め、最適でない点を「最適」と返していた
+    /// (0.3.8・0.3.9 も。`presolve::rowerr` の `lp_scope`・`seen`)。8x7 は最小の例、8x9 は列の上限が大きくて誤差を捨てる例、82519 は fuzz_switch の種、
+    /// 983 は境界が後で狭まる例、5298 は 1 列だけの行の小さい誤差の例 (analysis/widecoef_20261224 の 78 節、`lpfuzz.py` の種)
+    #[test]
+    fn folding_a_big_fixed_term_does_not_cut_the_lp_optimum() {
+        for (name, z) in [("bigfix_lp_8x7", 0.0), ("bigfix_lp_8x9", 0.0), ("bigfix_lp_82519", -1168.159717159), ("bigfix_lp_983", -997.7009427338), ("bigfix_lp_5298", -233.2163674573)] {
+            let (vars, obj, cons) = load(name);
+            let r = crate::solver::solve_lp(&vars, &obj, &cons, crate::types::RootSolver::Simplex, LpOptions::default());
+            assert_eq!(r.status, Status::Optimal, "{name}");
+            let got = value(&obj, &r.x.unwrap());
+            assert!((got - z).abs() <= 1e-6 * (1.0 + z.abs()), "{name}: {got} != {z}");
+        }
+    }
+
     /// 整数列の係数の比 1 / 1e9 を整数 0 とみなすと、等式にした行 `1e9 x0 + x3 = 57e9` が x3 = 0 を強いて最適解を切り、1 を最適と返していた
     /// (0.3.1〜0.3.8、`mip::dual_row_equalities`。analysis/kumeu_cut_20261228)。12 行の方は整数行の正規化の丸め (既定では発見法が先に解を見つける)
     #[test]

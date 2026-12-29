@@ -30,10 +30,21 @@ thread_local! {
     static DEPTH: Cell<usize> = const { Cell::new(0) };
 }
 
-/// 登録するか (MIP の前処理の中だけ。LP の前処理では何もしない)
+/// 登録するか。MIP の前処理と、LP の前処理 (`ENOMOTO_T_ROWERR_LPPRE`、2026-12-29 から既定 1、0 で前の形): 1e7 の固定列を右辺へ移した丸め 3e-9 を、
+/// 係数 1.3e-6 の列の境界に押しつけ、最適でない点を LP の「最適」と返していた (fuzz_switch の種 82519 の整数を固定した LP。
+/// analysis/widecoef_20261224 の 78 節)
 #[inline]
 pub(crate) fn on() -> bool {
-    tunable!("ENOMOTO_T_ROWERR", 1usize, usize) != 0 && super::INT_MASK.with(|m| m.borrow().is_some())
+    tunable!("ENOMOTO_T_ROWERR", 1usize, usize) != 0 && (lp_on() || super::INT_MASK.with(|m| m.borrow().is_some()))
+}
+
+fn lp_on() -> bool {
+    tunable!("ENOMOTO_T_ROWERR_LPPRE", 1usize, usize) != 0
+}
+
+/// LP の前処理 1 回の範囲: 空の表から始め、終わりに元の表 (MIP の途中で解く LP なら、その MIP の表) へ戻す。MIP の前処理では何もしない
+pub(crate) fn lp_scope() -> Option<Carried> {
+    (lp_on() && super::INT_MASK.with(|m| m.borrow().is_none())).then(|| Carried::enter(None))
 }
 
 pub(crate) fn count(k: usize) {
@@ -193,6 +204,11 @@ fn put(row: &[(usize, f64)], err: f64, known: bool) -> f64 {
                 *e = e.max(err);
             });
         }
+        // LP の前処理: 1 列だけの行の小さい誤差は、覚える所がないのでここで右辺を緩める。捨てると、その列が次の代入で係数 7.5e-6 の列に置き換わり、
+        // 2e-12 の交差が 5e-7 の締めすぎになった (analysis/widecoef_20261224 の 78 節、`lpfuzz.py` の種 5298)
+        if row.len() == 1 && seen_lp() {
+            return err;
+        }
         return 0.0;
     }
     count(if err > PROPAGATE_EPS * small { 0 } else { 11 });
@@ -223,6 +239,20 @@ fn scale(row: &[(usize, f64)], rhs: f64, lb: &[f64], ub: &[f64]) -> f64 {
     })
 }
 
+/// 読む側 (`propagate` の `relax_rounding`) が、いつ読んでも必ず見積もりに入れる丸めの尺度: 右辺だけ。締める列そのものの項は読む側が除き、
+/// ほかの列の項は境界が後で狭まると小さくなる。今の境界の [`scale`] と比べると、境界がまだ広い (9.5e8) うちに 1e7 の固定列を畳んだ行の誤差を
+/// 「見積もりで足りる」とみて捨て、境界が狭まった後、右辺がどちらも -7e-12 の向かい合う 2 行が、伝播のたびに境界を 3e-7 ずつ際限なく締めた。
+/// `ENOMOTO_T_ROWERR_SEEN` (既定 1: LP の前処理だけ、2: MIP でも、0: 前の形)
+fn seen(row: &[(usize, f64)], rhs: f64, lb: &[f64], ub: &[f64]) -> f64 {
+    if seen_lp() { rhs.abs() } else { scale(row, rhs, lb, ub) }
+}
+
+/// `ENOMOTO_T_ROWERR_SEEN` ([`seen`]) がこの前処理で効くか
+fn seen_lp() -> bool {
+    let mode = tunable!("ENOMOTO_T_ROWERR_SEEN", 1usize, usize);
+    mode >= 2 || (mode == 1 && super::INT_MASK.with(|m| m.borrow().is_none()))
+}
+
 /// 代入 `new = old - factor * pivot` (右辺も) の後に呼ぶ。桁落ちしていれば表に入れる。元の行・ピボット行の誤差は引き継ぐ。
 /// 返り値は [`put`] と同じ
 #[allow(clippy::too_many_arguments)]
@@ -246,7 +276,7 @@ pub(crate) struct Rewrite<'a> {
 
 impl<'a> Rewrite<'a> {
     pub(crate) fn new(old: &'a [(usize, f64)], old_rhs: f64, new: &'a [(usize, f64)], new_rhs: f64, lb: &'a [f64], ub: &'a [f64]) -> Self {
-        Rewrite { old, new, lb, ub, scale_old: scale(old, old_rhs, lb, ub), scale_new: scale(new, new_rhs, lb, ub), err_old: None }
+        Rewrite { old, new, lb, ub, scale_old: scale(old, old_rhs, lb, ub), scale_new: seen(new, new_rhs, lb, ub), err_old: None }
     }
 
     pub(crate) fn note(&mut self, pivot: &[(usize, f64)], pivot_rhs: f64, factor: f64) -> f64 {
@@ -374,7 +404,7 @@ pub(crate) fn folded(old: &[(usize, f64)], new: &[(usize, f64)], new_rhs: f64, m
     }
     let known = get(old.iter().copied()) > 0.0;
     let err = from_err(old.iter().copied()) + f64::EPSILON * moved;
-    if err > 4.0 * f64::EPSILON * scale(new, new_rhs, lb, ub) || known { put(new, err, known) } else { 0.0 }
+    if err > 4.0 * f64::EPSILON * seen(new, new_rhs, lb, ub) || known { put(new, err, known) } else { 0.0 }
 }
 
 /// 列の番号を付け替えた問題 (`mip::subcompact`) の行の表を作る。指紋は列の番号を含むので、元の番号の表のままでは引けない。
@@ -484,12 +514,19 @@ mod tests {
         assert_eq!(from_err(piv.iter().copied()), 0.0);
     }
 
-    /// 固定列を右辺へ移して桁落ちした行の誤差は、印を入れたときだけ表に入る (既定は前と同じ)
+    /// LP の前処理でも、固定列を右辺へ移して桁落ちした行の誤差は表に入り、範囲 ([`lp_scope`]) の外へは出ない
     #[test]
-    fn folded_rows_are_not_tagged_by_default() {
+    fn folded_rows_are_tagged_only_inside_the_lp_scope() {
         reset();
-        let r = folded(&[(0, 1e-7), (1, 5661.0), (2, 1e-6)], &[(0, 1e-7), (2, 1e-6)], 2.37, 1e6, &[0.0; 3], &[1e6; 3]);
-        assert!(r == 0.0 && !any());
+        {
+            let _s = lp_scope();
+            let new = [(0, 1e-7), (2, 1e-6)];
+            let r = folded(&[(0, 1e-7), (1, 5661.0), (2, 1e-6)], &new, 2.37, 1e6, &[0.0; 3], &[1e6; 3]);
+            assert!(r == 0.0 && any() && get(new.iter().copied()) > 0.0);
+            // 1 列だけの行は、小さい誤差でも右辺を緩める量を返す
+            assert!(folded(&[(0, 1.0), (1, 1e3)], &[(0, 1.0)], 2.37, 1e3, &[0.0; 3], &[1e6; 3]) > 0.0);
+        }
+        assert!(!any() && small(&[(0, 1.0)]) == 0.0);
     }
 
     /// 1 行を何本ものピボット行で書き換えるとき、[`Rewrite`] の使い回しが、代入ごとに全部計り直した式と、返り値も表も同じになる
@@ -524,7 +561,7 @@ mod tests {
                         let from = from_err(old.iter().copied()) + f.abs() * from_err(p.iter().copied());
                         let known = get(old.iter().copied()) > 0.0 || get(p.iter().copied()) > 0.0;
                         let err = from + f64::EPSILON * (scale(&old, old_rhs, &lb, &ub) + f.abs() * scale(p, 1e8, &lb, &ub));
-                        if err > 4.0 * f64::EPSILON * scale(&new, new_rhs, &lb, &ub) { put(&new, err, known) } else { 0.0 }
+                        if err > 4.0 * f64::EPSILON * seen(&new, new_rhs, &lb, &ub) { put(&new, err, known) } else { 0.0 }
                     };
                     e.to_bits()
                 }).collect();
