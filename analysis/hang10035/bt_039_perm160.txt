@@ -1,0 +1,131 @@
+[New LWP 26178]
+[New LWP 26177]
+[New LWP 26176]
+[New LWP 26175]
+[New LWP 26174]
+[New LWP 26173]
+[New LWP 26172]
+[Thread debugging using libthread_db enabled]
+Using host libthread_db library "/lib/x86_64-linux-gnu/libthread_db.so.1".
+syscall () at ../sysdeps/unix/sysv/linux/x86_64/syscall.S:38
+
+Thread 8 (Thread 0x7f58b6fbf6c0 (LWP 26172) "enomoto-0"):
+#0  syscall () at ../sysdeps/unix/sysv/linux/x86_64/syscall.S:38
+#1  0x00007f58b8a486a5 in <std::sys::sync::condvar::futex::Condvar>::wait () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#2  0x00007f58b8a1b7f3 in <rayon_core::sleep::Sleep>::sleep::<<rayon_core::registry::WorkerThread>::wait_until_cold::{closure#0}> () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#3  0x00007f58b8a1ab43 in <rayon_core::registry::WorkerThread>::wait_until_cold () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#4  0x00007f58b8a1a54b in <rayon_core::registry::ThreadBuilder>::run () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#5  0x00007f58b8a1718a in std::sys::backtrace::__rust_begin_short_backtrace::<<rayon_core::registry::DefaultSpawn as rayon_core::registry::ThreadSpawn>::spawn::{closure#0}, ()> () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#6  0x00007f58b8a1d60d in <std::thread::lifecycle::spawn_unchecked<<rayon_core::registry::DefaultSpawn as rayon_core::registry::ThreadSpawn>::spawn::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#7  0x00007f58b8a64fdf in <std::sys::thread::unix::Thread>::new::thread_start () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#8  0x00007f58be29cb64 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#9  0x00007f58be329e8c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 7 (Thread 0x7f58b6dbe6c0 (LWP 26173) "enomoto-1"):
+#0  syscall () at ../sysdeps/unix/sysv/linux/x86_64/syscall.S:38
+#1  0x00007f58b8a486a5 in <std::sys::sync::condvar::futex::Condvar>::wait () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#2  0x00007f58b8a1b7f3 in <rayon_core::sleep::Sleep>::sleep::<<rayon_core::registry::WorkerThread>::wait_until_cold::{closure#0}> () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#3  0x00007f58b8a1ab43 in <rayon_core::registry::WorkerThread>::wait_until_cold () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#4  0x00007f58b8a1a54b in <rayon_core::registry::ThreadBuilder>::run () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#5  0x00007f58b8a1718a in std::sys::backtrace::__rust_begin_short_backtrace::<<rayon_core::registry::DefaultSpawn as rayon_core::registry::ThreadSpawn>::spawn::{closure#0}, ()> () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#6  0x00007f58b8a1d60d in <std::thread::lifecycle::spawn_unchecked<<rayon_core::registry::DefaultSpawn as rayon_core::registry::ThreadSpawn>::spawn::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#7  0x00007f58b8a64fdf in <std::sys::thread::unix::Thread>::new::thread_start () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#8  0x00007f58be29cb64 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#9  0x00007f58be329e8c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 6 (Thread 0x7f58b6bbd6c0 (LWP 26174) "enomoto-2"):
+#0  0x00007f58be298e31 in __futex_abstimed_wait_common64 (private=128, cancel=true, abstime=0x0, op=265, expected=26176, futex_word=0x7f58b67bb990) at ./nptl/futex-internal.c:57
+#1  __futex_abstimed_wait_common (cancel=true, private=128, abstime=0x0, clockid=0, expected=26176, futex_word=0x7f58b67bb990) at ./nptl/futex-internal.c:87
+#2  __GI___futex_abstimed_wait_cancelable64 (futex_word=futex_word@entry=0x7f58b67bb990, expected=26176, clockid=clockid@entry=0, abstime=abstime@entry=0x0, private=private@entry=128) at ./nptl/futex-internal.c:139
+#3  0x00007f58be29e863 in __pthread_clockjoin_ex (threadid=140018995410624, thread_return=0x0, clockid=0, abstime=0x0, block=<optimized out>) at ./nptl/pthread_join_common.c:102
+#4  0x00007f58b8a4a641 in <std::sys::thread::unix::Thread>::join () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#5  0x00007f58b8716275 in <std::thread::lifecycle::JoinInner<()>>::join () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#6  0x00007f58b837e387 in <_core::mip::prechain::Chain>::stop_join () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#7  0x00007f58b837dbd9 in <_core::mip::prechain::Chain>::finish () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#8  0x00007f58b8415b04 in _core::mip::prechain::attach () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#9  0x00007f58b78c9eda in <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::attach_prechain () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#10 0x00007f58b77fe9b7 in <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::run () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#11 0x00007f58b76439d0 in _core::mip::solver::solve_with::<_core::simplex::mip_lp::TwoStageLp> () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#12 0x00007f58b793709e in _core::mip::solver::solve () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#13 0x00007f58b85d997c in _core::mip::solve_problem_inner () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#14 0x00007f58b8563d39 in _core::mip::solve_problem () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#15 0x00007f58b8420afd in _core::mip::compsplit::solve_child () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#16 0x00007f58b84279a9 in _core::mip::compsplit::try_solve () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#17 0x00007f58b85d2416 in _core::mip::solve_problem_inner () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#18 0x00007f58b8563d39 in _core::mip::solve_problem () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#19 0x00007f58b8541d1e in _core::mip::solve_mip_inner::{closure#14} () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+
+Thread 5 (Thread 0x7f58b69bc6c0 (LWP 26175) "enomoto-3"):
+#0  syscall () at ../sysdeps/unix/sysv/linux/x86_64/syscall.S:38
+#1  0x00007f58b8a486a5 in <std::sys::sync::condvar::futex::Condvar>::wait () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#2  0x00007f58b8a1b7f3 in <rayon_core::sleep::Sleep>::sleep::<<rayon_core::registry::WorkerThread>::wait_until_cold::{closure#0}> () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#3  0x00007f58b8a1ab43 in <rayon_core::registry::WorkerThread>::wait_until_cold () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#4  0x00007f58b8a1a54b in <rayon_core::registry::ThreadBuilder>::run () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#5  0x00007f58b8a1718a in std::sys::backtrace::__rust_begin_short_backtrace::<<rayon_core::registry::DefaultSpawn as rayon_core::registry::ThreadSpawn>::spawn::{closure#0}, ()> () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#6  0x00007f58b8a1d60d in <std::thread::lifecycle::spawn_unchecked<<rayon_core::registry::DefaultSpawn as rayon_core::registry::ThreadSpawn>::spawn::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#7  0x00007f58b8a64fdf in <std::sys::thread::unix::Thread>::new::thread_start () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#8  0x00007f58be29cb64 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#9  0x00007f58be329e8c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 4 (Thread 0x7f58b67bb6c0 (LWP 26176) "enomoto-2"):
+#0  0x00007f58b8495959 in <_core::mip::linlearn::Work>::change_at () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#1  0x00007f58b8490825 in <_core::mip::linlearn::LinPool>::analyze () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#2  0x00007f58b7eb7685 in <_core::mip::lcg::Engine>::run_under_inner () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#3  0x00007f58b7ec3d3f in <_core::mip::lcg::Engine>::run_under () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#4  0x00007f58b8368a42 in <_core::mip::fjlcg::PLcg>::run () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#5  0x00007f58b841bece in _core::mip::prechain::worker () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#6  0x00007f58b8667984 in std::sys::backtrace::__rust_begin_short_backtrace::<_core::mip::prechain::spawn::{closure#2}::{closure#0}, ()> () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#7  0x00007f58b86fb2c7 in <std::thread::lifecycle::spawn_unchecked<_core::mip::prechain::spawn::{closure#2}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#8  0x00007f58b8a64fdf in <std::sys::thread::unix::Thread>::new::thread_start () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#9  0x00007f58be29cb64 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#10 0x00007f58be329e8c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 3 (Thread 0x7f58b65ba6c0 (LWP 26177) "enomoto-2"):
+#0  0x00007f58b8495959 in <_core::mip::linlearn::Work>::change_at () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#1  0x00007f58b84908c7 in <_core::mip::linlearn::LinPool>::analyze () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#2  0x00007f58b7eb7685 in <_core::mip::lcg::Engine>::run_under_inner () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#3  0x00007f58b7ec3d3f in <_core::mip::lcg::Engine>::run_under () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#4  0x00007f58b8368a42 in <_core::mip::fjlcg::PLcg>::run () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#5  0x00007f58b841bece in _core::mip::prechain::worker () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#6  0x00007f58b8667984 in std::sys::backtrace::__rust_begin_short_backtrace::<_core::mip::prechain::spawn::{closure#2}::{closure#0}, ()> () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#7  0x00007f58b86fb2c7 in <std::thread::lifecycle::spawn_unchecked<_core::mip::prechain::spawn::{closure#2}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#8  0x00007f58b8a64fdf in <std::sys::thread::unix::Thread>::new::thread_start () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#9  0x00007f58be29cb64 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#10 0x00007f58be329e8c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 2 (Thread 0x7f58b63b96c0 (LWP 26178) "enomoto-2"):
+#0  0x00007f58b8495959 in <_core::mip::linlearn::Work>::change_at () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#1  0x00007f58b8495693 in <_core::mip::linlearn::Work>::acc_slack () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#2  0x00007f58b849065a in <_core::mip::linlearn::LinPool>::analyze () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#3  0x00007f58b7eb7685 in <_core::mip::lcg::Engine>::run_under_inner () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#4  0x00007f58b7ec3d3f in <_core::mip::lcg::Engine>::run_under () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#5  0x00007f58b8368a42 in <_core::mip::fjlcg::PLcg>::run () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#6  0x00007f58b841bece in _core::mip::prechain::worker () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#7  0x00007f58b8667984 in std::sys::backtrace::__rust_begin_short_backtrace::<_core::mip::prechain::spawn::{closure#2}::{closure#0}, ()> () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#8  0x00007f58b86fb2c7 in <std::thread::lifecycle::spawn_unchecked<_core::mip::prechain::spawn::{closure#2}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#9  0x00007f58b8a64fdf in <std::sys::thread::unix::Thread>::new::thread_start () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#10 0x00007f58be29cb64 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#11 0x00007f58be329e8c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 1 (Thread 0x7f58be432740 (LWP 26170) "python3"):
+#0  syscall () at ../sysdeps/unix/sysv/linux/x86_64/syscall.S:38
+#1  0x00007f58b8a486a5 in <std::sys::sync::condvar::futex::Condvar>::wait () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#2  0x00007f58b8a1d789 in <rayon_core::latch::LockLatch>::wait_and_reset () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#3  0x00007f58b7fb55fb in <std::thread::local::LocalKey<rayon_core::latch::LockLatch>>::with::<<rayon_core::registry::Registry>::in_worker_cold<<rayon_core::thread_pool::ThreadPool>::install<<_core::model::PyModel>::solve::{closure#1}::{closure#0}, _core::types::SolveResult>::{closure#0}, _core::types::SolveResult>::{closure#0}, _core::types::SolveResult> () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#4  0x00007f58b86343dc in <rayon_core::registry::Registry>::in_worker::<<rayon_core::thread_pool::ThreadPool>::install<<_core::model::PyModel>::solve::{closure#1}::{closure#0}, _core::types::SolveResult>::{closure#0}, _core::types::SolveResult> () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#5  0x00007f58b806352a in <_core::model::PyModel>::solve () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#6  0x00007f58b8064fbf in <_core::model::PyModel>::__pymethod_solve__ () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#7  0x00007f58b805011d in pyo3::impl_::trampoline::trampoline::<pyo3::impl_::trampoline::fastcall_with_keywords::{closure#0}, *mut pyo3_ffi::object::PyObject> () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#8  0x00007f58b80ee450 in <pyo3::impl_::pyclass::PyClassImplCollector<_core::model::PyModel> as pyo3::impl_::pyclass::PyMethods<_core::model::PyModel>>::py_methods::ITEMS::trampoline () from /home/user/es_memtip/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#9  0x000000000165f31f in method_vectorcall_FASTCALL_KEYWORDS ()
+#10 0x000000000165f3a0 in PyObject_Vectorcall ()
+#11 0x000000000161bdb1 in _PyEval_EvalFrameDefault ()
+#12 0x000000000168f110 in PyEval_EvalCode ()
+#13 0x000000000168802f in run_eval_code_obj ()
+#14 0x00000000016c42c1 in run_mod ()
+#15 0x00000000017fe9ab in _PyRun_File ()
+#16 0x00000000017fde42 in _PyRun_SimpleFile ()
+#17 0x0000000001800746 in _PyRun_AnyFile ()
+#18 0x0000000001800682 in pymain_run_file_obj ()
+#19 0x0000000001800578 in pymain_run_file ()
+[Inferior 1 (process 26170) detached]
