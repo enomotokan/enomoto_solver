@@ -417,6 +417,9 @@ pub(crate) struct Shared {
     pend_on: AtomicBool,
     /// `ENOMOTO_MIP_RCROW` (既定 `re`) ([`super::rcrow`]): 木のスレッドが作った被約費用の行 (LCG のスレッドが区切りの頭で取り込む)
     rc_in: Mutex<Vec<super::rcrow::RcRow>>,
+    /// 診断 `ENOMOTO_MIP_DEBUG_LEAFROW_TREE` ([`super::leafrow`]): 影の溜めだけに入れる木の行と、[作るのに使った µs, 影で何か出した回数]
+    lr_in: Mutex<Vec<super::rcrow::RcRow>>,
+    lr_st: [AtomicU64; 2],
     /// `RCROW` の数え: 0 作った行、1 作るのに使った秒 (µs、全スレッドの和)、2〜7 LCG の溜めの外の行の数え
     /// ([`super::lcg::Engine::lin_ext_stats`]: 足した, 重なり, 矛盾, 締め, 締め直し, 生きている。LCG のスレッドが区切りごとに写す)
     rc_st: [AtomicU64; 8],
@@ -597,13 +600,24 @@ impl Shared {
     /// `ENOMOTO_MIP_RCROW` (既定 `re`) (木の側、どのスレッドからでも): 行を作ってよいか。作る秒の和が、(外の行が LCG で使われた数 + 1) /
     /// (それ + LCG の矛盾の数 + 1) × `budget_secs` (求解の秒 × スレッド数) 以下のときだけ (閾値なし)
     pub(crate) fn rc_allow(&self, elapsed: f64) -> bool {
+        self.rc_allow_by(elapsed, self.rc_st[4].load(Ordering::Relaxed) + self.rc_st[5].load(Ordering::Relaxed), self.rc_st[1].load(Ordering::Relaxed))
+    }
+    /// 診断 [`super::leafrow`] の木の行: [`Self::rc_allow`] と同じ取り分で作ってよいか
+    pub(crate) fn lr_allow(&self, elapsed: f64) -> bool {
+        self.rc_allow_by(elapsed, self.lr_st[1].load(Ordering::Relaxed), self.lr_st[0].load(Ordering::Relaxed))
+    }
+    pub(crate) fn lr_push(&self, row: Option<super::rcrow::RcRow>, us: u64) {
+        self.lr_st[0].fetch_add(us, Ordering::Relaxed);
+        self.lr_in.lock().unwrap().extend(row);
+    }
+    fn rc_allow_by(&self, elapsed: f64, used: u64, us: u64) -> bool {
         let budget_secs = elapsed * self.cores.load(Ordering::Relaxed).max(1) as f64;
         if self.closed.load(Ordering::Relaxed) {
             return false;
         }
-        let used = (self.rc_st[4].load(Ordering::Relaxed) + self.rc_st[5].load(Ordering::Relaxed)) as f64;
+        let used = used as f64;
         let conf = self.stats[1].load(Ordering::Relaxed) as f64;
-        let spent = self.rc_st[1].load(Ordering::Relaxed) as f64 * 1e-6;
+        let spent = us as f64 * 1e-6;
         spent <= (used + 1.0) / (used + conf + 1.0) * budget_secs
     }
     /// `ENOMOTO_MIP_RCROW` (既定 `re`) (木の側): 作った行を渡す (`us` は作るのに使った µs。行がなくても秒は数える)
@@ -1283,6 +1297,7 @@ pub(crate) fn proof_row(lp: &crate::simplex::mip_lp::TwoStageLp, p: &MipProblem,
         }
         coefs.push((j, dj));
     }
+    super::leafrow::note_kind(obj, limit);
     let rhs = if obj { limit - konst } else { -konst };
     let minact: f64 = coefs.iter().map(|&(j, a)| if a > 0.0 { a * lo[j] } else { a * up[j] }).sum();
     let tol = num_err * tunable!("ENOMOTO_T_MIP_PROOF_NUM_TOL", 1e-9, f64);
@@ -1442,6 +1457,13 @@ pub(crate) fn spawn(
                             eng.add_lin_rows(p, rows, u);
                         }
                         eng.lin_retarget(p, u);
+                    }
+                }
+                if super::leafrow::tree_on() {
+                    let u = h.limit();
+                    if u.is_finite() {
+                        let rows = std::mem::take(&mut *sh.lr_in.lock().unwrap());
+                        sh.lr_st[1].store(eng.leafrow_tree(rows, u), Ordering::Relaxed);
                     }
                 }
                 // 試作 `ENOMOTO_MIP_TREEGIVE` の `g`: 木が送った Global の組を含意の表に足す (行と問題の境界だけから出ると確かめた組なので、
