@@ -4350,6 +4350,10 @@ pub(crate) fn tiny_cnt_on() -> bool {
     static V: OnceLock<bool> = OnceLock::new();
     *V.get_or_init(|| env_str!("ENOMOTO_DEBUG_LU_TINYCNT").is_some())
 }
+/// 診断 `ENOMOTO_DIAG_FTRANKIND` 用: FTRAN の `U` 段の数え (起点, うち 1e-14 以下, 起点の eta の要素, うち 1e-14 以下の分)。`ENOMOTO_DEBUG_LU_TINYCNT` と併用
+pub(crate) fn tiny_cnt_ftran() -> [u64; 4] {
+    TINY_CNT.with(|c| { let v = c.get(); [v[0], v[1], v[2], v[3]] })
+}
 /// 診断 `ENOMOTO_DEBUG_LU_TINYCNT`: 双対の求解 1 回ごとに [`TINY_CNT`] を 1 行出す (`LUTINY m 微秒 数え 8 つ root 印`)
 pub(crate) struct TinyLog(Option<(usize, std::time::Instant)>);
 impl TinyLog {
@@ -8601,6 +8605,11 @@ impl FtLu {
     /// 診断用: 分解直後の非零数 (`fill` の基準値)。
     pub fn lu_nnz_baseline(&self) -> usize {
         self.lu_nnz
+    }
+
+    /// 診断 `ENOMOTO_DIAG_FTRANKIND` 用: [L の非零, U の非零, R の非零, R の本数]
+    pub(crate) fn diag_shape(&self) -> [usize; 4] {
+        [(0..self.base.m).map(|s| self.base.l_col.seg(s).len()).sum(), self.fill - self.r_nnz_total, self.r_nnz_total, self.r_etas.n_headers()]
     }
 
     pub fn fill_count(&self) -> usize {

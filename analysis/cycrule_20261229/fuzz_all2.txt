@@ -1,0 +1,18 @@
+# 6000 0 1 small A=1
+kind small th 1 seeds 0..5999 optimal 4943 infeasible 1057 other 0 bad 0 114s slowest 2.0s seed 2315
+# 2000 10000 1 ring A=1
+kind ring th 1 seeds 10000..11999 optimal 1561 infeasible 439 other 0 bad 0 12s slowest 0.1s seed 10757
+# 2000 20000 1 ring ENOMOTO_MIP_REORDER=0
+kind ring th 1 seeds 20000..21999 optimal 1542 infeasible 458 other 0 bad 0 11s slowest 0.1s seed 20966
+# 3000 100000 1 small ENOMOTO_MIP_REORDER=0
+kind small th 1 seeds 100000..102999 optimal 2471 infeasible 529 other 0 bad 0 60s slowest 1.1s seed 101474
+# 3000 200000 1 small ENOMOTO_MIP_MTZ=s
+kind small th 1 seeds 200000..202999 optimal 2497 infeasible 503 other 0 bad 0 55s slowest 2.1s seed 202642
+# 2000 300000 4 small A=1
+kind small th 4 seeds 300000..301999 optimal 1620 infeasible 380 other 0 bad 0 16s slowest 0.9s seed 301762
+# 1000 10000 4 ring A=1
+kind ring th 4 seeds 10000..10999 optimal 785 infeasible 215 other 0 bad 0 7s slowest 0.0s seed 10061
+# 1000 40000 4 ring A=1
+kind ring th 4 seeds 40000..40999 optimal 773 infeasible 227 other 0 bad 0 7s slowest 0.1s seed 40452
+# 2000 400000 1 small ENOMOTO_MIP_PRELCG=0 ENOMOTO_MIP_PROBE=0
+kind small th 1 seeds 400000..401999 optimal 1677 infeasible 323 other 0 bad 0 11s slowest 1.5s seed 400113
