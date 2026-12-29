@@ -86,6 +86,9 @@ pub(crate) fn begin() {
     if super::xolazy::clear() {
         left.push("xolazy");
     }
+    if super::mtz::clear() {
+        left.push("mtz::DATA");
+    }
     if super::rowsym::clear() {
         left.push("rowsym::HEUR");
     }
