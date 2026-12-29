@@ -5240,6 +5240,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     break;
                 }
             }
+            // 同じく `u`: 平均の率が最大だった所までの手間 (支度を含む) と同じだけ使っても更新がなければ止める
+            if self.params.submip && self.nest_cut_ok() && ext_hist.len() >= 3 && self.nest_on('u') {
+                let at = |i: usize| nest_setup + ext_t[i] - ext_t[0];
+                let rate = |i: usize| (ext_hist[i] - ext_hist[0]) / at(i).max(1e-9);
+                let last = ext_hist.len() - 1;
+                let best = (1..=last).fold(1, |b, i| if rate(i) >= rate(b) { i } else { b });
+                if !(rate(best) > 0.0) || at(last) >= 2.0 * at(best) {
+                    cutstop = "nesths_twice";
+                    break;
+                }
+            }
             if cut_hard && self.params.verbose && now - cap_base > time_cap && round >= 1 && round < min_rounds0 {
                 eprintln!("MIP: cut round {round}: CUTHARD: root cut time cap reached ({:.3}s of {time_cap:.2}s) before the minimum rounds {min_rounds0} -> stop", now - cap_base);
             }

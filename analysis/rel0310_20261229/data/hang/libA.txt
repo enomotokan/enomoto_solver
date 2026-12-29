@@ -1,0 +1,290 @@
+[New LWP 886]
+[New LWP 885]
+[New LWP 884]
+[New LWP 873]
+[New LWP 872]
+[New LWP 871]
+[New LWP 870]
+[New LWP 649]
+[New LWP 648]
+[New LWP 638]
+[New LWP 637]
+[New LWP 32484]
+[New LWP 31495]
+[New LWP 31494]
+[New LWP 31493]
+[New LWP 30844]
+[New LWP 30843]
+[New LWP 30842]
+[New LWP 30841]
+[Thread debugging using libthread_db enabled]
+Using host libthread_db library "/lib/x86_64-linux-gnu/libthread_db.so.1".
+syscall () at ../sysdeps/unix/sysv/linux/x86_64/syscall.S:38
+
+Thread 20 (Thread 0x7f9296df66c0 (LWP 30841) "enomoto-0"):
+#0  syscall () at ../sysdeps/unix/sysv/linux/x86_64/syscall.S:38
+#1  0x00007f92aa443695 in <std::sys::sync::condvar::futex::Condvar>::wait () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#2  0x00007f92aa41b753 in <rayon_core::sleep::Sleep>::sleep::<<rayon_core::registry::WorkerThread>::wait_until_cold::{closure#0}> () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#3  0x00007f92aa419811 in <rayon_core::registry::WorkerThread>::wait_until_cold () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#4  0x00007f92aa418f1b in <rayon_core::registry::ThreadBuilder>::run () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#5  0x00007f92aa41baca in std::sys::backtrace::__rust_begin_short_backtrace::<<rayon_core::registry::DefaultSpawn as rayon_core::registry::ThreadSpawn>::spawn::{closure#0}, ()> () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#6  0x00007f92aa415ccd in <std::thread::lifecycle::spawn_unchecked<<rayon_core::registry::DefaultSpawn as rayon_core::registry::ThreadSpawn>::spawn::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#7  0x00007f92aa4628df in <std::sys::thread::unix::Thread>::new::thread_start () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#8  0x00007f92afe9c874 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#9  0x00007f92aff29b0c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 19 (Thread 0x7f9296bf56c0 (LWP 30842) "enomoto-0"):
+#0  syscall () at ../sysdeps/unix/sysv/linux/x86_64/syscall.S:38
+#1  0x00007f92aa443695 in <std::sys::sync::condvar::futex::Condvar>::wait () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#2  0x00007f92aa41b753 in <rayon_core::sleep::Sleep>::sleep::<<rayon_core::registry::WorkerThread>::wait_until_cold::{closure#0}> () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#3  0x00007f92aa419811 in <rayon_core::registry::WorkerThread>::wait_until_cold () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#4  0x00007f92aa418f1b in <rayon_core::registry::ThreadBuilder>::run () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#5  0x00007f92aa41baca in std::sys::backtrace::__rust_begin_short_backtrace::<<rayon_core::registry::DefaultSpawn as rayon_core::registry::ThreadSpawn>::spawn::{closure#0}, ()> () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#6  0x00007f92aa415ccd in <std::thread::lifecycle::spawn_unchecked<<rayon_core::registry::DefaultSpawn as rayon_core::registry::ThreadSpawn>::spawn::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#7  0x00007f92aa4628df in <std::sys::thread::unix::Thread>::new::thread_start () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#8  0x00007f92afe9c874 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#9  0x00007f92aff29b0c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 18 (Thread 0x7f92969f46c0 (LWP 30843) "enomoto-0"):
+#0  syscall () at ../sysdeps/unix/sysv/linux/x86_64/syscall.S:38
+#1  0x00007f92aa443695 in <std::sys::sync::condvar::futex::Condvar>::wait () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#2  0x00007f92aa41b753 in <rayon_core::sleep::Sleep>::sleep::<<rayon_core::registry::WorkerThread>::wait_until_cold::{closure#0}> () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#3  0x00007f92aa419811 in <rayon_core::registry::WorkerThread>::wait_until_cold () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#4  0x00007f92aa418f1b in <rayon_core::registry::ThreadBuilder>::run () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#5  0x00007f92aa41baca in std::sys::backtrace::__rust_begin_short_backtrace::<<rayon_core::registry::DefaultSpawn as rayon_core::registry::ThreadSpawn>::spawn::{closure#0}, ()> () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#6  0x00007f92aa415ccd in <std::thread::lifecycle::spawn_unchecked<<rayon_core::registry::DefaultSpawn as rayon_core::registry::ThreadSpawn>::spawn::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#7  0x00007f92aa4628df in <std::sys::thread::unix::Thread>::new::thread_start () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#8  0x00007f92afe9c874 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#9  0x00007f92aff29b0c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 17 (Thread 0x7f92967f36c0 (LWP 30844) "enomoto-0"):
+#0  syscall () at ../sysdeps/unix/sysv/linux/x86_64/syscall.S:38
+#1  0x00007f92aa443695 in <std::sys::sync::condvar::futex::Condvar>::wait () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#2  0x00007f92aa41b753 in <rayon_core::sleep::Sleep>::sleep::<<rayon_core::registry::WorkerThread>::wait_until_cold::{closure#0}> () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#3  0x00007f92aa419811 in <rayon_core::registry::WorkerThread>::wait_until_cold () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#4  0x00007f92aa418f1b in <rayon_core::registry::ThreadBuilder>::run () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#5  0x00007f92aa41baca in std::sys::backtrace::__rust_begin_short_backtrace::<<rayon_core::registry::DefaultSpawn as rayon_core::registry::ThreadSpawn>::spawn::{closure#0}, ()> () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#6  0x00007f92aa415ccd in <std::thread::lifecycle::spawn_unchecked<<rayon_core::registry::DefaultSpawn as rayon_core::registry::ThreadSpawn>::spawn::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#7  0x00007f92aa4628df in <std::sys::thread::unix::Thread>::new::thread_start () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#8  0x00007f92afe9c874 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#9  0x00007f92aff29b0c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 16 (Thread 0x7f9297dfe6c0 (LWP 31493) "python3"):
+#0  0x00007f92afe98b41 in __futex_abstimed_wait_common64 (private=32658, cancel=true, abstime=0x0, op=393, expected=0, futex_word=0x109d8c10) at ./nptl/futex-internal.c:57
+#1  __futex_abstimed_wait_common (cancel=true, private=32658, abstime=0x0, clockid=0, expected=0, futex_word=0x109d8c10) at ./nptl/futex-internal.c:87
+#2  __GI___futex_abstimed_wait_cancelable64 (futex_word=futex_word@entry=0x109d8c10, expected=expected@entry=0, clockid=clockid@entry=0, abstime=abstime@entry=0x0, private=private@entry=0) at ./nptl/futex-internal.c:139
+#3  0x00007f92afe9b5bd in __pthread_cond_wait_common (abstime=0x0, clockid=0, mutex=0x109d8bc0, cond=0x109d8be8) at ./nptl/pthread_cond_wait.c:503
+#4  ___pthread_cond_wait (cond=0x109d8be8, mutex=0x109d8bc0) at ./nptl/pthread_cond_wait.c:627
+#5  0x00007f92af0b9047 in std::condition_variable::wait(std::unique_lock<std::mutex>&) () from /lib/x86_64-linux-gnu/libstdc++.so.6
+#6  0x00007f92af5c5ef9 in ?? () from venv/lib/python3.13/site-packages/highspy/_core.cpython-313-x86_64-linux-gnu.so
+#7  0x00007f92af0ecdb4 in ?? () from /lib/x86_64-linux-gnu/libstdc++.so.6
+#8  0x00007f92afe9c874 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#9  0x00007f92aff29b0c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 15 (Thread 0x7f92975fd6c0 (LWP 31494) "python3"):
+#0  0x00007f92afe98b41 in __futex_abstimed_wait_common64 (private=32658, cancel=true, abstime=0x0, op=393, expected=0, futex_word=0x10c6f210) at ./nptl/futex-internal.c:57
+#1  __futex_abstimed_wait_common (cancel=true, private=32658, abstime=0x0, clockid=0, expected=0, futex_word=0x10c6f210) at ./nptl/futex-internal.c:87
+#2  __GI___futex_abstimed_wait_cancelable64 (futex_word=futex_word@entry=0x10c6f210, expected=expected@entry=0, clockid=clockid@entry=0, abstime=abstime@entry=0x0, private=private@entry=0) at ./nptl/futex-internal.c:139
+#3  0x00007f92afe9b5bd in __pthread_cond_wait_common (abstime=0x0, clockid=0, mutex=0x10c6f1c0, cond=0x10c6f1e8) at ./nptl/pthread_cond_wait.c:503
+#4  ___pthread_cond_wait (cond=0x10c6f1e8, mutex=0x10c6f1c0) at ./nptl/pthread_cond_wait.c:627
+#5  0x00007f92af0b9047 in std::condition_variable::wait(std::unique_lock<std::mutex>&) () from /lib/x86_64-linux-gnu/libstdc++.so.6
+#6  0x00007f92af5c5ef9 in ?? () from venv/lib/python3.13/site-packages/highspy/_core.cpython-313-x86_64-linux-gnu.so
+#7  0x00007f92af0ecdb4 in ?? () from /lib/x86_64-linux-gnu/libstdc++.so.6
+#8  0x00007f92afe9c874 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#9  0x00007f92aff29b0c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 14 (Thread 0x7f92965f26c0 (LWP 31495) "python3"):
+#0  0x00007f92afe98b41 in __futex_abstimed_wait_common64 (private=32658, cancel=true, abstime=0x0, op=393, expected=0, futex_word=0x10cac610) at ./nptl/futex-internal.c:57
+#1  __futex_abstimed_wait_common (cancel=true, private=32658, abstime=0x0, clockid=0, expected=0, futex_word=0x10cac610) at ./nptl/futex-internal.c:87
+#2  __GI___futex_abstimed_wait_cancelable64 (futex_word=futex_word@entry=0x10cac610, expected=expected@entry=0, clockid=clockid@entry=0, abstime=abstime@entry=0x0, private=private@entry=0) at ./nptl/futex-internal.c:139
+#3  0x00007f92afe9b5bd in __pthread_cond_wait_common (abstime=0x0, clockid=0, mutex=0x10cac5c0, cond=0x10cac5e8) at ./nptl/pthread_cond_wait.c:503
+#4  ___pthread_cond_wait (cond=0x10cac5e8, mutex=0x10cac5c0) at ./nptl/pthread_cond_wait.c:627
+#5  0x00007f92af0b9047 in std::condition_variable::wait(std::unique_lock<std::mutex>&) () from /lib/x86_64-linux-gnu/libstdc++.so.6
+#6  0x00007f92af5c5ef9 in ?? () from venv/lib/python3.13/site-packages/highspy/_core.cpython-313-x86_64-linux-gnu.so
+#7  0x00007f92af0ecdb4 in ?? () from /lib/x86_64-linux-gnu/libstdc++.so.6
+#8  0x00007f92afe9c874 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#9  0x00007f92aff29b0c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 13 (Thread 0x7f9297fff6c0 (LWP 32484) "memcap"):
+#0  0x00007f92afeec8df in __GI___clock_nanosleep (clock_id=1, flags=0, req=0x7f9297ffec58, rem=0x7f9297ffec58) at ../sysdeps/unix/sysv/linux/clock_nanosleep.c:78
+#1  0x00007f92aa45e177 in std::thread::functions::sleep () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#2  0x00007f92a9be56b2 in _core::mip::solver::memcap_start::{closure#0}::{closure#0} () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#3  0x00007f92a9b5dd06 in std::sys::backtrace::__rust_begin_short_backtrace::<_core::mip::solver::memcap_start::{closure#0}::{closure#0}, !> () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#4  0x00007f92a9bdf708 in std::thread::lifecycle::spawn_unchecked::<_core::mip::solver::memcap_start::{closure#0}::{closure#0}, !>::{closure#1}::{closure#0} () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#5  0x00007f92a9c6938e in <core::panic::unwind_safe::AssertUnwindSafe<std::thread::lifecycle::spawn_unchecked<_core::mip::solver::memcap_start::{closure#0}::{closure#0}, !>::{closure#1}::{closure#0}> as core::ops::function::FnOnce<()>>::call_once () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#6  0x00007f92a9bf8148 in <std::thread::lifecycle::spawn_unchecked<_core::mip::solver::memcap_start::{closure#0}::{closure#0}, !>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#7  0x00007f92aa4628df in <std::sys::thread::unix::Thread>::new::thread_start () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#8  0x00007f92afe9c874 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#9  0x00007f92aff29b0c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 12 (Thread 0x7f92947e66c0 (LWP 637) "enomoto-0"):
+#0  syscall () at ../sysdeps/unix/sysv/linux/x86_64/syscall.S:38
+#1  0x00007f92aa443695 in <std::sys::sync::condvar::futex::Condvar>::wait () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#2  0x00007f92aa41b753 in <rayon_core::sleep::Sleep>::sleep::<<rayon_core::registry::WorkerThread>::wait_until_cold::{closure#0}> () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#3  0x00007f92aa419811 in <rayon_core::registry::WorkerThread>::wait_until_cold () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#4  0x00007f92aa418f1b in <rayon_core::registry::ThreadBuilder>::run () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#5  0x00007f92aa41baca in std::sys::backtrace::__rust_begin_short_backtrace::<<rayon_core::registry::DefaultSpawn as rayon_core::registry::ThreadSpawn>::spawn::{closure#0}, ()> () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#6  0x00007f92aa415ccd in <std::thread::lifecycle::spawn_unchecked<<rayon_core::registry::DefaultSpawn as rayon_core::registry::ThreadSpawn>::spawn::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#7  0x00007f92aa4628df in <std::sys::thread::unix::Thread>::new::thread_start () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#8  0x00007f92afe9c874 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#9  0x00007f92aff29b0c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 11 (Thread 0x7f92951eb6c0 (LWP 638) "enomoto-1"):
+#0  syscall () at ../sysdeps/unix/sysv/linux/x86_64/syscall.S:38
+#1  0x00007f92aa443695 in <std::sys::sync::condvar::futex::Condvar>::wait () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#2  0x00007f92aa41b753 in <rayon_core::sleep::Sleep>::sleep::<<rayon_core::registry::WorkerThread>::wait_until_cold::{closure#0}> () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#3  0x00007f92aa419811 in <rayon_core::registry::WorkerThread>::wait_until_cold () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#4  0x00007f92aa418f1b in <rayon_core::registry::ThreadBuilder>::run () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#5  0x00007f92aa41baca in std::sys::backtrace::__rust_begin_short_backtrace::<<rayon_core::registry::DefaultSpawn as rayon_core::registry::ThreadSpawn>::spawn::{closure#0}, ()> () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#6  0x00007f92aa415ccd in <std::thread::lifecycle::spawn_unchecked<<rayon_core::registry::DefaultSpawn as rayon_core::registry::ThreadSpawn>::spawn::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#7  0x00007f92aa4628df in <std::sys::thread::unix::Thread>::new::thread_start () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#8  0x00007f92afe9c874 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#9  0x00007f92aff29b0c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 10 (Thread 0x7f92a89bf6c0 (LWP 648) "enomoto-2"):
+#0  syscall () at ../sysdeps/unix/sysv/linux/x86_64/syscall.S:38
+#1  0x00007f92aa443695 in <std::sys::sync::condvar::futex::Condvar>::wait () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#2  0x00007f92aa41b753 in <rayon_core::sleep::Sleep>::sleep::<<rayon_core::registry::WorkerThread>::wait_until_cold::{closure#0}> () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#3  0x00007f92aa419811 in <rayon_core::registry::WorkerThread>::wait_until_cold () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#4  0x00007f92aa418f1b in <rayon_core::registry::ThreadBuilder>::run () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#5  0x00007f92aa41baca in std::sys::backtrace::__rust_begin_short_backtrace::<<rayon_core::registry::DefaultSpawn as rayon_core::registry::ThreadSpawn>::spawn::{closure#0}, ()> () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#6  0x00007f92aa415ccd in <std::thread::lifecycle::spawn_unchecked<<rayon_core::registry::DefaultSpawn as rayon_core::registry::ThreadSpawn>::spawn::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#7  0x00007f92aa4628df in <std::sys::thread::unix::Thread>::new::thread_start () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#8  0x00007f92afe9c874 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#9  0x00007f92aff29b0c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 9 (Thread 0x7f92a83bc6c0 (LWP 649) "enomoto-3"):
+#0  __tls_get_addr () at ../sysdeps/x86_64/tls_get_addr.S:35
+#1  0x00007f92aa16f22c in mi_zalloc_aligned () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#2  0x00007f92a98bbbc0 in _core::simplex::slope_intercept_dual::warm_start_basis () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#3  0x00007f92a9818946 in _core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl::<false> () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#4  0x00007f92a98d1fa6 in _core::simplex::slope_intercept_dual::solve_slope_intercept_dual () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#5  0x00007f92a9fabfe5 in <_core::simplex::mip_lp::TwoStageLp>::solve_inner0 () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#6  0x00007f92a9fa8001 in <_core::simplex::mip_lp::TwoStageLp>::solve_once () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#7  0x00007f92a925b6f3 in <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::run () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#8  0x00007f92a9042090 in _core::mip::solver::solve_with::<_core::simplex::mip_lp::TwoStageLp> () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#9  0x00007f92a93327d6 in _core::mip::solver::solve () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#10 0x00007f92a9d289f5 in _core::mip::solve_problem_inner () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#11 0x00007f92a9caf1ac in _core::mip::solve_problem () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#12 0x00007f92a9c85f03 in _core::mip::solve_mip_inner::{closure#14} () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#13 0x00007f92a9cc4c71 in _core::mip::solve_mip_inner () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#14 0x00007f92a9d66168 in _core::mip::solve_mip () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#15 0x00007f92a968fe07 in _core::log::with_sink::<_core::types::SolveResult, <_core::model::PyModel>::solve::{closure#1}::{closure#0}::{closure#0}> () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#16 0x00007f92a9c412db in <rayon_core::job::StackJob<rayon_core::latch::LatchRef<rayon_core::latch::LockLatch>, <rayon_core::registry::Registry>::in_worker_cold<<rayon_core::thread_pool::ThreadPool>::install<<_core::model::PyModel>::solve::{closure#1}::{closure#0}, _core::types::SolveResult>::{closure#0}, _core::types::SolveResult>::{closure#0}::{closure#0}, _core::types::SolveResult> as rayon_core::job::Job>::execute () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#17 0x00007f92aa4198b8 in <rayon_core::registry::WorkerThread>::wait_until_cold () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#18 0x00007f92aa418f1b in <rayon_core::registry::ThreadBuilder>::run () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#19 0x00007f92aa41baca in std::sys::backtrace::__rust_begin_short_backtrace::<<rayon_core::registry::DefaultSpawn as rayon_core::registry::ThreadSpawn>::spawn::{closure#0}, ()> () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#20 0x00007f92aa415ccd in <std::thread::lifecycle::spawn_unchecked<<rayon_core::registry::DefaultSpawn as rayon_core::registry::ThreadSpawn>::spawn::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#21 0x00007f92aa4628df in <std::sys::thread::unix::Thread>::new::thread_start () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#22 0x00007f92afe9c874 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#23 0x00007f92aff29b0c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 8 (Thread 0x7f92a87be6c0 (LWP 870) "enomoto-parsb-0"):
+#0  syscall () at ../sysdeps/unix/sysv/linux/x86_64/syscall.S:38
+#1  0x00007f92aa443695 in <std::sys::sync::condvar::futex::Condvar>::wait () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#2  0x00007f92aa41b753 in <rayon_core::sleep::Sleep>::sleep::<<rayon_core::registry::WorkerThread>::wait_until_cold::{closure#0}> () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#3  0x00007f92aa419811 in <rayon_core::registry::WorkerThread>::wait_until_cold () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#4  0x00007f92aa418f1b in <rayon_core::registry::ThreadBuilder>::run () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#5  0x00007f92aa41baca in std::sys::backtrace::__rust_begin_short_backtrace::<<rayon_core::registry::DefaultSpawn as rayon_core::registry::ThreadSpawn>::spawn::{closure#0}, ()> () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#6  0x00007f92aa415ccd in <std::thread::lifecycle::spawn_unchecked<<rayon_core::registry::DefaultSpawn as rayon_core::registry::ThreadSpawn>::spawn::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#7  0x00007f92aa4628df in <std::sys::thread::unix::Thread>::new::thread_start () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#8  0x00007f92afe9c874 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#9  0x00007f92aff29b0c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 7 (Thread 0x7f92a85bd6c0 (LWP 871) "enomoto-parsb-0"):
+#0  syscall () at ../sysdeps/unix/sysv/linux/x86_64/syscall.S:38
+#1  0x00007f92aa443695 in <std::sys::sync::condvar::futex::Condvar>::wait () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#2  0x00007f92aa41b753 in <rayon_core::sleep::Sleep>::sleep::<<rayon_core::registry::WorkerThread>::wait_until_cold::{closure#0}> () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#3  0x00007f92aa419811 in <rayon_core::registry::WorkerThread>::wait_until_cold () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#4  0x00007f92aa418f1b in <rayon_core::registry::ThreadBuilder>::run () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#5  0x00007f92aa41baca in std::sys::backtrace::__rust_begin_short_backtrace::<<rayon_core::registry::DefaultSpawn as rayon_core::registry::ThreadSpawn>::spawn::{closure#0}, ()> () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#6  0x00007f92aa415ccd in <std::thread::lifecycle::spawn_unchecked<<rayon_core::registry::DefaultSpawn as rayon_core::registry::ThreadSpawn>::spawn::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#7  0x00007f92aa4628df in <std::sys::thread::unix::Thread>::new::thread_start () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#8  0x00007f92afe9c874 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#9  0x00007f92aff29b0c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 6 (Thread 0x7f9295df16c0 (LWP 872) "enomoto-parsb-0"):
+#0  syscall () at ../sysdeps/unix/sysv/linux/x86_64/syscall.S:38
+#1  0x00007f92aa443695 in <std::sys::sync::condvar::futex::Condvar>::wait () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#2  0x00007f92aa41b753 in <rayon_core::sleep::Sleep>::sleep::<<rayon_core::registry::WorkerThread>::wait_until_cold::{closure#0}> () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#3  0x00007f92aa419811 in <rayon_core::registry::WorkerThread>::wait_until_cold () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#4  0x00007f92aa418f1b in <rayon_core::registry::ThreadBuilder>::run () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#5  0x00007f92aa41baca in std::sys::backtrace::__rust_begin_short_backtrace::<<rayon_core::registry::DefaultSpawn as rayon_core::registry::ThreadSpawn>::spawn::{closure#0}, ()> () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#6  0x00007f92aa415ccd in <std::thread::lifecycle::spawn_unchecked<<rayon_core::registry::DefaultSpawn as rayon_core::registry::ThreadSpawn>::spawn::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#7  0x00007f92aa4628df in <std::sys::thread::unix::Thread>::new::thread_start () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#8  0x00007f92afe9c874 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#9  0x00007f92aff29b0c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 5 (Thread 0x7f9295bf06c0 (LWP 873) "enomoto-parsb-0"):
+#0  syscall () at ../sysdeps/unix/sysv/linux/x86_64/syscall.S:38
+#1  0x00007f92aa443695 in <std::sys::sync::condvar::futex::Condvar>::wait () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#2  0x00007f92aa41b753 in <rayon_core::sleep::Sleep>::sleep::<<rayon_core::registry::WorkerThread>::wait_until_cold::{closure#0}> () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#3  0x00007f92aa419811 in <rayon_core::registry::WorkerThread>::wait_until_cold () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#4  0x00007f92aa418f1b in <rayon_core::registry::ThreadBuilder>::run () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#5  0x00007f92aa41baca in std::sys::backtrace::__rust_begin_short_backtrace::<<rayon_core::registry::DefaultSpawn as rayon_core::registry::ThreadSpawn>::spawn::{closure#0}, ()> () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#6  0x00007f92aa415ccd in <std::thread::lifecycle::spawn_unchecked<<rayon_core::registry::DefaultSpawn as rayon_core::registry::ThreadSpawn>::spawn::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#7  0x00007f92aa4628df in <std::sys::thread::unix::Thread>::new::thread_start () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#8  0x00007f92afe9c874 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#9  0x00007f92aff29b0c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 4 (Thread 0x7f924ffff6c0 (LWP 884) "e-tree"):
+#0  0x00007f92afeec8df in __GI___clock_nanosleep (clock_id=1, flags=0, req=0x7f924ffd9408, rem=0x7f924ffd9408) at ../sysdeps/unix/sysv/linux/clock_nanosleep.c:78
+#1  0x00007f92aa45e177 in std::thread::functions::sleep () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#2  0x00007f92a9298172 in <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::pool_acquire () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#3  0x00007f92a9267517 in <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::run () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#4  0x00007f92a9042090 in _core::mip::solver::solve_with::<_core::simplex::mip_lp::TwoStageLp> () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#5  0x00007f92a9b651f1 in std::sys::backtrace::__rust_begin_short_backtrace::<<_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::start_workers::{closure#6}, _core::mip::solver::MipResult> () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#6  0x00007f92a9bfb651 in <std::thread::lifecycle::spawn_unchecked<<_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::start_workers::{closure#6}, _core::mip::solver::MipResult>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#7  0x00007f92aa4628df in <std::sys::thread::unix::Thread>::new::thread_start () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#8  0x00007f92afe9c874 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#9  0x00007f92aff29b0c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 3 (Thread 0x7f922bfff6c0 (LWP 885) "e-tree"):
+#0  0x00007f92afeec8df in __GI___clock_nanosleep (clock_id=1, flags=0, req=0x7f922bfd9408, rem=0x7f922bfd9408) at ../sysdeps/unix/sysv/linux/clock_nanosleep.c:78
+#1  0x00007f92aa45e177 in std::thread::functions::sleep () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#2  0x00007f92a9298172 in <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::pool_acquire () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#3  0x00007f92a9267517 in <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::run () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#4  0x00007f92a9042090 in _core::mip::solver::solve_with::<_core::simplex::mip_lp::TwoStageLp> () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#5  0x00007f92a9b651f1 in std::sys::backtrace::__rust_begin_short_backtrace::<<_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::start_workers::{closure#6}, _core::mip::solver::MipResult> () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#6  0x00007f92a9bfb651 in <std::thread::lifecycle::spawn_unchecked<<_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::start_workers::{closure#6}, _core::mip::solver::MipResult>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#7  0x00007f92aa4628df in <std::sys::thread::unix::Thread>::new::thread_start () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#8  0x00007f92afe9c874 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#9  0x00007f92aff29b0c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 2 (Thread 0x7f9217fff6c0 (LWP 886) "e-tree"):
+#0  0x00007f92afeec8df in __GI___clock_nanosleep (clock_id=1, flags=0, req=0x7f9217fd9408, rem=0x7f9217fd9408) at ../sysdeps/unix/sysv/linux/clock_nanosleep.c:78
+#1  0x00007f92aa45e177 in std::thread::functions::sleep () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#2  0x00007f92a9298172 in <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::pool_acquire () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#3  0x00007f92a9267517 in <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::run () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#4  0x00007f92a9042090 in _core::mip::solver::solve_with::<_core::simplex::mip_lp::TwoStageLp> () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#5  0x00007f92a9b651f1 in std::sys::backtrace::__rust_begin_short_backtrace::<<_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::start_workers::{closure#6}, _core::mip::solver::MipResult> () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#6  0x00007f92a9bfb651 in <std::thread::lifecycle::spawn_unchecked<<_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::start_workers::{closure#6}, _core::mip::solver::MipResult>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#7  0x00007f92aa4628df in <std::sys::thread::unix::Thread>::new::thread_start () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#8  0x00007f92afe9c874 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#9  0x00007f92aff29b0c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 1 (Thread 0x7f92b00ad740 (LWP 30554) "python3"):
+#0  syscall () at ../sysdeps/unix/sysv/linux/x86_64/syscall.S:38
+#1  0x00007f92aa443695 in <std::sys::sync::condvar::futex::Condvar>::wait () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#2  0x00007f92aa41af09 in <rayon_core::latch::LockLatch>::wait_and_reset () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#3  0x00007f92a97da2bb in <std::thread::local::LocalKey<rayon_core::latch::LockLatch>>::with::<<rayon_core::registry::Registry>::in_worker_cold<<rayon_core::thread_pool::ThreadPool>::install<<_core::model::PyModel>::solve::{closure#1}::{closure#0}, _core::types::SolveResult>::{closure#0}, _core::types::SolveResult>::{closure#0}, _core::types::SolveResult> () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#4  0x00007f92a9b1ea9c in <rayon_core::registry::Registry>::in_worker::<<rayon_core::thread_pool::ThreadPool>::install<<_core::model::PyModel>::solve::{closure#1}::{closure#0}, _core::types::SolveResult>::{closure#0}, _core::types::SolveResult> () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#5  0x00007f92a9c93618 in <_core::model::PyModel>::solve () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#6  0x00007f92a9c9be01 in <_core::model::PyModel>::__pymethod_solve__ () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#7  0x00007f92a9c7c56f in pyo3::impl_::trampoline::trampoline::<pyo3::impl_::trampoline::fastcall_with_keywords::{closure#0}, *mut pyo3_ffi::object::PyObject> () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#8  0x00007f92a9d77050 in <pyo3::impl_::pyclass::PyClassImplCollector<_core::model::PyModel> as pyo3::impl_::pyclass::PyMethods<_core::model::PyModel>>::py_methods::ITEMS::trampoline () from libA/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so
+#9  0x0000000001659769 in method_vectorcall_FASTCALL_KEYWORDS ()
+#10 0x000000000165980a in PyObject_Vectorcall ()
+#11 0x000000000161f3c2 in _PyEval_EvalFrameDefault ()
+#12 0x00000000016905d0 in PyEval_EvalCode ()
+#13 0x000000000168b2af in run_eval_code_obj ()
+#14 0x00000000016beb01 in run_mod ()
+#15 0x000000000181a5ab in _PyRun_File ()
+#16 0x0000000001819a42 in _PyRun_SimpleFile ()
+#17 0x000000000177f206 in _PyRun_AnyFile ()
+#18 0x000000000177f13c in pymain_run_file_obj ()
+#19 0x000000000177f02e in pymain_run_file ()
+#20 0x000000000177df8f in Py_RunMain ()
+#21 0x000000000177dc54 in pymain_main ()
+#22 0x000000000177dab8 in main ()
+[Inferior 1 (process 30554) detached]

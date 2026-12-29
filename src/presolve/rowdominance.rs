@@ -261,12 +261,10 @@ pub fn find_dominated_sides(n: usize, rows: &[Vec<(usize, f64)>], row_lo: &[f64]
     // neos-2075418-temuka は 1467 万組を終わりまで足して 15 秒かけていた (analysis/prespeed_20261224 の 4 節)
     let straddle: Vec<bool> = (0..m).map(|i| qual(i) && rows[i].iter().all(|&(j, _)| col_lo[j] <= 0.0 && col_up[j] >= 0.0)).collect();
     // 側 q が側 p を支配するか。両方の行の列を、行の中で列の番号の順に並べて合わせる (係数 0 の項は飛ばす)
-    // 桁落ちした行は、支配する側・される側の誤差の分だけ外しにくくする ([`super::rowerr::guard`]、表が空なら 0)
-    let errs: Vec<f64> = if super::rowerr::any() { rows.iter().map(|r| super::rowerr::guard(r)).collect() } else { Vec::new() };
     let dominates = |q: (usize, bool), p: (usize, bool)| -> bool {
         let (sq, sp) = (if q.1 { 1.0 } else { -1.0 }, if p.1 { 1.0 } else { -1.0 });
         let hq = if q.1 { row_up[q.0] } else { -row_lo[q.0] };
-        let hp = if p.1 { row_up[p.0] } else { -row_lo[p.0] } - if errs.is_empty() { 0.0 } else { errs[p.0] + errs[q.0] };
+        let hp = if p.1 { row_up[p.0] } else { -row_lo[p.0] };
         // h_q + Σ max(−d_k x_k) <= h_p
         let mut lhs = hq;
         let early = straddle[q.0] && straddle[p.0];
