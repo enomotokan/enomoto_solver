@@ -6950,6 +6950,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                 }
             }
+            if super::flowsplit::on() && !self.params.submip && self.snap.is_none() {
+                super::flowsplit::note(self.lp.objective());
+            }
             if self.params.verbose {
                 let cut_nnz: usize = (p.m..self.lp.num_rows()).map(|i| self.lp.row_ref(i).len()).sum();
                 let ncut_rows = self.lp.num_rows() - p.m;
@@ -11302,7 +11305,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     pub(super) fn flowsplit_run(&mut self, o0: f64, tk0: f64) {
         let (p, n) = (self.p, self.p.n);
         let (t0, zb) = (std::time::Instant::now(), self.lp.objective());
-        let mut fs = super::flowsplit::FlowSplit::new(p, o0, tk0);
+        // 比べる相手は、根のカットのループの後半の伸び (前半の易しい伸びはもう済んでいて、代わりに得られるものではない)
+        let end = crate::ticks::total();
+        let (o1, tk1) = super::flowsplit::history().into_iter().rfind(|h| h.1 >= tk0 && h.1 <= 0.5 * (tk0 + end)).unwrap_or((o0, tk0));
+        let mut fs = super::flowsplit::FlowSplit::new(p, o1, tk1);
         let m = self.lp.num_rows();
         let rows: Vec<Vec<(usize, f64)>> = (0..m).map(|i| self.lp.row(i)).collect();
         let (rlo, rup): (Vec<f64>, Vec<f64>) = (0..m).map(|i| self.lp.row_bounds(i)).unzip();
@@ -11312,7 +11318,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let t1 = t0.elapsed().as_secs_f64();
         let x = self.lp.col_values();
         let mut add = Vec::new();
-        for raw in &fs.cuts {
+        for raw in fs.chosen() {
             // 流れの係数は切り替えの係数の 1e-5 倍ほどで、[`finish_cut`] の小さい係数の吸収 (最大の 1e-4 倍以下) にかけると本体が消える。
             // ここでは係数の幅の上限 (1e6) を超えるものだけを吸収する
             let Some((coefs, rhs)) = super::flowsplit::absorb(raw, &lo, &up, 1e6) else { continue };
@@ -11331,7 +11337,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if k > 0 {
             let st0 = self.lp.save_state();
             self.add_cut_rows(&add);
-            if self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() }) == LpStatus::Optimal {
+            // 解き直しの手間は、根のカットのループの手間まで
+            let guard = crate::ticks::budget_guard(self.root_lp_ticks.max(end - tk0));
+            let st = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
+            drop(guard);
+            if st == LpStatus::Optimal {
                 self.remove_inactive_cuts();
             } else {
                 // 解けなければ足した行を外して戻る
