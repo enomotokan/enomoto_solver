@@ -802,6 +802,17 @@ impl<L: MipLp> Solver<'_, L> {
                 let bad = cuts.iter().filter(|c| v(c) > 1e-5 * (1.0 + c.rhs.abs())).count();
                 let worst = cuts.iter().map(v).fold(f64::NEG_INFINITY, f64::max);
                 eprintln!("RLT: check {r} incumbent {:.6e} cut off by {bad} of {} (worst {worst:.2e})", zi + off, cuts.len());
+                // 暫定解より良い解だけを残す締めで、暫定解が上下限の外に出ていることがある (その式が切るのは正当)。
+                // 上下限を暫定解まで広げて検出からやり直し、それでも切るかを見る
+                let out = (0..p.n).filter(|&j| xi[j] < lo[j] - 1e-6 || xi[j] > up[j] + 1e-6).count();
+                if bad > 0 {
+                    let l2: Vec<f64> = (0..p.n).map(|j| lo[j].min(xi[j])).collect();
+                    let u2: Vec<f64> = (0..p.n).map(|j| up[j].max(xi[j])).collect();
+                    let pr2 = detect(p, &l2, &u2, &g, 30_000_000, &|| Instant::now() > end);
+                    let (c2, _) = separate(p, &l2, &u2, &g, &pr2, &z, &opt, &|| Instant::now() > end);
+                    let b2 = c2.iter().filter(|c| v(c) > 1e-5 * (1.0 + c.rhs.abs())).count();
+                    eprintln!("RLT: check {r} incumbent outside bounds in {out} columns; with widened bounds cut off by {b2} of {}", c2.len());
+                }
             }
             let nc = cuts.len();
             let e3 = cuts.iter().filter(|c| c.eff > 1e-3).count();
