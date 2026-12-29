@@ -374,3 +374,14 @@ h ÷ 既定 の (秒+10)。秒は 既定 / h。種 1 は ⑤ の値。
 - 違うのは、下界 0 を 2 まで上げる証明を根で済ませるか (0〜1 節点、5〜7 秒) と、木で済ませるか (1155〜2259 節点、17〜19 秒) だけ。
 - 既定でも q6 は木に入る (618 節点、15.7 秒)。h の q6 は根で閉じる (0 節点)。h の並べ直しが悪いというより、どちらに落ちるかが並びに敏感な問題。
 - h の順は q5 と q6 で同じ所に着かない (同点の崩れ方が入力の順に残る)。
+
+## 閉じる前に残した作業木の差分 (GU3W、2026-12-29)
+
+台を閉じる前に、未コミットの差分を patch にした (`git diff HEAD`)。stash は 0 件。どれも、これまでに push した patch (`git ls-files '*.patch' '*.diff'` の全部) と patch-id が同じものはない。
+
+| 作業木 | 元の版 | patch | 中身 |
+|---|---|---|---|
+| es_h | 382fa97d1a88884b65226ccf70faa01c4b7a0d54 | `wt_es_h.patch` | ⑤〜⑦ の門 h の版。ORDERKIND の `analysis/orderkind_20261228/reorder_kinds.patch` を当てたもの (いまのそのファイルは 382fa97d1 にそのままは当たらない。後で直されたらしい) |
+| es_ro | 006e1c4a6c4022d44453073ac41e56431b07f548 | `wt_es_ro.patch` | REORDER の初めの試し (クリークの行からの分離 `CLQROWSEP` などの周り、7 ファイル) |
+| es_pc | 8def45de40dd3ed731d2a19b3a2c36005bac1984 | `../frac_20261226/wt_es_pc.patch` | 診断 `ENOMOTO_MIP_HYWDIAG` (擬似費用の床の案 w。振る舞いは変えない) |
+| es_sr | a378c588fe1d8592f320d1fb6cfa42404b3ad11c | `../frac_20261226/wt_es_sr.patch` | 試作 `ENOMOTO_MIP_ALNSSR` (z・l など。index に載せていた差分) |
