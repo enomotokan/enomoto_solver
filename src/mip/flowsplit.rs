@@ -11,13 +11,13 @@
 //! - 深さ T: 行き先から枝 T 本までだけ分け、その先の節点は自由な出どころとみなす (つり合いの行を落とすだけなので正しい)。
 //! - 列は増やさない: 今の根の LP に書き換えを足した LP を、今の基底から双対単体法で解き、足した行を双対の値で網ごとに足し合わせて f・g を消す。
 //!   双対がどんな値でも (途中で止めても) 正しい: 向きに合わない符号の行は 0 にし、f の係数に残った正の誤差は f_ak ≤ d_k の分を右辺から引く。
-//! - 呼ぶ所: 根のカットのループの後に 1 回だけ (`Solver::flowsplit_run`)。ループの中で足すと、目的とほぼ平行なカットのために LP の解が平らな面に乗り、ほかのカットが進まなくなる。
+//! - 呼ぶ所: 根のカットのループの外だけ (既定は後に 1 回。`Solver::flowsplit_run`)。ループの中で足すと、目的とほぼ平行なカットのために LP の解が平らな面に乗り、ほかのカットが進まなくなる。
 //! - 手間: それまでの求解の手間 × w を越えない。w は 1 から始め、深さを 1 つ終えるか手間が尽きるごとに、手間あたりの下界の伸びが根のカットのループの後半より大きければ倍にして続ける。
 //!   そうでなければ、終えた深さなら w を 1 以下に戻して半分にし、途中で尽きたならそこで終わる。LP を解き終えても根の下界から少しも伸びていなければ、すぐ終わる。
-//!   途中の伸びは双対単体法の目的値 (最後まで解けば射影したカットで得られる下界) で見る。深さは倍々に広げ、大きさが変わらなくなったら終わる。時計は手間の数えだけなので、走るたびに同じになる。
+//!   1 つの LP を続けるのは、速さが前の回より落ちるまで。途中の伸びは双対単体法の目的値 (最後まで解けば射影したカットで得られる下界) で見る。深さは倍々に広げ、大きさが変わらなくなったら終わる。時計は手間の数えだけなので、走るたびに同じになる。
 //! - 向き: 行き先ごと (sign = 1) と出どころごと (sign = −1) を別々に進める。
 //!
-//! 文字: `v` = 経過を出す、`e` = 足した後の下界を出して求解を終える (測り用)。
+//! 文字: `b` = 根のカットのループの前にだけ、`c` = 前と後の両方で足し、後で伸びたらループへ戻す (なければ後にだけ)、`v` = 経過を出す、`s` = 足すカットを、今の点を切る形 ([`Sep`]) にする (前・後のどちらでも)、`a` = `c` の前の側をやめて後にだけ足し、伸びたらループへ戻す、`r` = 根のカットのループの中で、点を切る形を候補に出し、ほかのカットと同じ選びにかける ([`Sep::due`])、`p` = 根の双対を行き先の組に分けて別々のカットにする ([`split`])、`e` = 足した後の下界を出して求解を終える (測り用)。
 
 use super::cuts::RawCut;
 use super::lp::{Basis, LpStatus, SolveLimits, VarStatus};
@@ -51,8 +51,36 @@ pub(super) fn history() -> Vec<(f64, f64)> {
     HISTORY.with(|h| h.take())
 }
 
+/// 根のカットのループの中の候補の出どころの印
+pub(super) const SUB: u8 = 204;
+
+/// 根のカットのループの中で、ほかのカットと同じ候補として出すか
+pub(super) fn in_loop() -> bool {
+    letters().contains('r')
+}
+
+/// 根のカットのループの前に足すか
+pub(super) fn before() -> bool {
+    letters().contains(['b', 'c']) && !letters().contains('a')
+}
+
+/// 根のカットのループの後に足すか
+pub(super) fn after() -> bool {
+    on() && !letters().contains(['b', 'r'])
+}
+
+/// 後で伸びたら、根のカットのループへ戻すか
+pub(super) fn back() -> bool {
+    letters().contains('c')
+}
+
 pub(super) fn measure_only() -> bool {
     letters().contains('e')
+}
+
+/// 今の点を切る向きの双対から作るか ([`Sep`])
+pub(super) fn point() -> bool {
+    letters().contains('s')
 }
 
 pub(super) fn on() -> bool {
@@ -375,6 +403,15 @@ struct Block {
     ends: Vec<usize>,
     /// 足した列の上限 (妥当な値。f_ak ≤ d_k)
     ub: Vec<f64>,
+    /// 行の持ち主の行き先 (`NONE` は行き先をまたぐ行)
+    own: Vec<u32>,
+}
+
+impl Block {
+    /// 列と行の数。深さを広げても変わらなければ分け終わり (列が増えず、つり合いの行だけ増えることもある)
+    fn size(&self) -> usize {
+        self.ub.len() + self.rows.len()
+    }
 }
 
 impl Side {
@@ -460,6 +497,7 @@ impl Side {
                     }
                     b.rows.push((row, -INF, up));
                 }
+                b.own.resize(b.rows.len(), k as u32);
                 for &i in nodes.iter().filter(|&&i| open(i)) {
                     let mut row = bal.remove(&i).unwrap_or_default();
                     if self.d[i] < 0.0 {
@@ -470,6 +508,7 @@ impl Side {
                     }
                     let r = if i == k { dk } else { 0.0 };
                     b.rows.push((row, r, r));
+                    b.own.push(k as u32);
                 }
             }
             for &e in &used {
@@ -488,6 +527,7 @@ impl Side {
         for (i, l) in srct.into_iter().enumerate().filter(|e| !e.1.is_empty()) {
             b.rows.push((l.into_iter().map(|c| (c, 1.0)).collect(), -INF, -self.d[i]));
         }
+        b.own.resize(b.rows.len(), NONE);
         if b.rows.len() > row0 {
             b.ends.push(b.rows.len());
         }
@@ -569,15 +609,19 @@ impl FlowSplit {
         self.arms.is_empty()
     }
 
-    /// 手間 `base` (それまでの求解の手間) の w 倍まで、伸びが割に合う間だけ進めて、できたカットを `cuts` に足す。足した数を返す
-    pub(super) fn step(&mut self, p: &MipProblem, r: &RootLp, base: f64, deadline: Option<Instant>) -> usize {
+    /// 手間 `base` (それまでの求解の手間) の w 倍まで、伸びの速さ (伸び ÷ 手間) がほかのカットと `floor` (前の周の速さ) に負けない間だけ進めて、
+    /// できたカットを `cuts` に足す。足した数を返す
+    pub(super) fn step(&mut self, p: &MipProblem, r: &RootLp, base: f64, floor: f64, deadline: Option<Instant>) -> usize {
         let mut out = std::mem::take(&mut self.cuts);
         let n0 = out.len();
         let mut root = r.obj;
         // ほかのカットの、手間あたりの下界の伸び
         let rate = (r.obj - self.prev.0).max(0.0) / (ticks::total() - self.prev.1).max(1.0);
+        let rate = rate.max(floor);
         let tol = 1e-9 * (1.0 + root.abs());
         for a in &mut self.arms {
+            // 今の深さで、前に手間が尽きたときの値と、その回の速さ (伸び ÷ 手間)
+            let (mut seen, mut last) = (root, 0.0);
             loop {
                 let allow = a.w * base - a.used;
                 if a.done || !(allow > 0.0) || deadline.is_some_and(|d| Instant::now() >= d) {
@@ -590,20 +634,25 @@ impl FlowSplit {
                 ticks::restore(&snap);
                 a.used += d;
                 a.spent += d;
-                let up = |obj: f64, spent: f64| obj - root > tol && obj - root > rate * spent;
+                let up = |gain: f64, spent: f64| gain > tol && gain > rate * spent;
                 match st {
                     Step::Skip => {}
                     Step::Out => break,
-                    // 途中で尽きた: 伸びが割に合っていれば続きから
-                    Step::Stop(z) if up(z, a.spent) => a.w *= 2.0,
+                    // 途中で尽きた: この回の伸びが割に合い、速さが前の回より落ちていなければ続きから
+                    Step::Stop(z) if up(z - seen, d) && z - seen >= last * d => {
+                        a.w *= 2.0;
+                        last = (z - seen) / d.max(1.0);
+                        seen = z;
+                    }
                     Step::Stop(_) => break,
                     // 解き終えても根から少しも伸びない
                     Step::Done(obj) if obj <= r.obj + tol => break,
                     Step::Done(obj) => {
                         // 割に合わなければ、貯めた分は捨てる
-                        a.w = if up(obj, a.spent) { 2.0 * a.w } else { 0.5 * a.w.min(1.0) };
+                        a.w = if up(obj - root, a.spent) { 2.0 * a.w } else { 0.5 * a.w.min(1.0) };
                         a.spent = 0.0;
                         root = root.max(obj);
+                        (seen, last) = (root, 0.0);
                     }
                 }
             }
@@ -611,6 +660,11 @@ impl FlowSplit {
         let k = out.len() - n0;
         self.cuts = out;
         k
+    }
+
+    /// 使った手間 (時計は戻してあるので、別に数える)
+    pub(super) fn used(&self) -> f64 {
+        self.arms.iter().map(|a| a.used).sum()
     }
 
     /// 足すカット: 向きごとに、いちばん高い下界を出した 1 組 (浅い深さの組はそれより弱い)
@@ -672,7 +726,7 @@ impl Arm {
             if ticks::over() {
                 return Step::Out;
             }
-            if blk.ub.len() == self.last {
+            if blk.size() == self.last {
                 // 大きさが変わらない: 全部分け終わった (まだ 1 本も効く組がなければ、網の大きさまで広げてみる)
                 self.done = self.last > 0 || self.sides.iter().all(|s| s.d.len() <= self.depth);
                 self.depth *= 2;
@@ -717,7 +771,11 @@ impl Arm {
         if y.len() == e.m0 + e.blk.rows.len() {
             let mut s = 0;
             for &t in &e.blk.ends {
-                out.extend(project(&e.blk.rows[s..t], &y[e.m0 + s..e.m0 + t], p.n, &e.blk.ub));
+                if letters().contains('p') {
+                    split(&e.blk.rows[s..t], &e.blk.own[s..t], &e.blk.ub, &y[e.m0 + s..e.m0 + t], p.n, out);
+                } else {
+                    out.extend(project(e.blk.rows[s..t].iter().zip(y[e.m0 + s..e.m0 + t].iter().copied()), p.n, &e.blk.ub));
+                }
                 s = t;
             }
         }
@@ -729,7 +787,7 @@ impl Arm {
         }
         match st {
             LpStatus::Optimal => {
-                self.last = e.blk.ub.len();
+                self.last = e.blk.size();
                 self.depth *= 2;
                 self.ext = None;
                 Step::Done(obj)
@@ -744,12 +802,205 @@ impl Arm {
     }
 }
 
-/// 足した行を双対 y で足し合わせて `Σ c x ≥ r` を作り、足した列 (番号 ≥ n、0 以上、上限 ub) を消す
-fn project(rows: &[Row], y: &[f64], n: usize, ub: &[f64]) -> Option<RawCut> {
+/// 今の LP の点 x を固定した小さい LP からカットを作る (文字 `s`)。
+/// 網ごとに、書き換えの行の元の列を x の値で置き、行き先 k ごとの届かない需要 u_k ≥ 0 の和を最小にする。和が正なら双対がカットになる。
+/// 根の LP に重ねて解くと双対は目的に合わせて網全体をまとめ、目的とほぼ平行な 1 本になる。こちらは x を切る向きだけで決まるので、そうならない。
+/// 双対は行き先の組に分ける: またぐ行 (`Σ_k f_ak ≤ φ_a`) を同時に要る行き先どうしだけをつなぎ、つながらない組は別のカットにする (和は元のカットと同じか、それより強い)
+#[derive(Clone)]
+pub(super) struct Sep {
+    sides: Vec<SepSide>,
+    pub(super) used: f64,
+    /// `r`: 作ったときの時計、候補を出した周で選ばれた本数 (自分, 全部)
+    start: f64,
+    taken: (usize, usize),
+    /// この周に候補を出したか
+    pub(super) shown: bool,
+}
+
+#[derive(Clone)]
+struct SepSide {
+    side: Side,
+    depth: usize,
+    last: usize,
+    lp: Option<(TwoStageLp, Block)>,
+    done: bool,
+}
+
+impl Sep {
+    pub(super) fn new(p: &MipProblem) -> Self {
+        let fs = FlowSplit::new(p, INF, 0.0);
+        let sides = fs.arms.into_iter().flat_map(|a| a.sides).map(|side| SepSide { side, depth: 1, last: 0, lp: None, done: false }).collect();
+        Sep { sides, used: 0.0, start: ticks::total(), taken: (0, 0), shown: false }
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.sides.is_empty()
+    }
+
+    /// `r`: この周に使ってよい手間。ループ全体の手間のうち、候補を出した周の選びで採られた割合の分まで (まだ試されていなければ全体と同じまで)
+    pub(super) fn due(&self) -> f64 {
+        (ticks::total() - self.start) * (1 + self.taken.0) as f64 / (1 + self.taken.1) as f64 - self.used
+    }
+
+    /// `r`: 選びの結果 (自分の本数, 全部の本数)
+    pub(super) fn chosen(&mut self, own: usize, all: usize) {
+        if std::mem::take(&mut self.shown) {
+            self.taken = (self.taken.0 + own, self.taken.1 + all);
+        }
+    }
+
+    pub(super) fn taken(&self) -> (usize, usize) {
+        self.taken
+    }
+
+    /// 点 x を切るカットを、手間 `allow` までで作る。破るもののない網は、破るものが出るか分け終わるまで深さを倍にする
+    pub(super) fn round(&mut self, p: &MipProblem, x: &[f64], allow: f64, deadline: Option<Instant>) -> Vec<RawCut> {
+        let mut out = Vec::new();
+        let (t0, snap) = (ticks::total(), ticks::snap());
+        ticks::with_budget(allow, || {
+            for s in &mut self.sides {
+                while !s.done && !ticks::over() && !s.round(p, x, deadline, &mut out) {}
+            }
+        });
+        self.used += ticks::total() - t0;
+        // ループの中では、ほかの分離と同じく時計に数える
+        if !in_loop() {
+            ticks::restore(&snap);
+        }
+        out
+    }
+}
+
+impl SepSide {
+    /// 今の深さで 1 回。この網をこの周で終えるなら `true`
+    fn round(&mut self, p: &MipProblem, x: &[f64], deadline: Option<Instant>, out: &mut Vec<RawCut>) -> bool {
+        let n = p.n;
+        if self.lp.is_none() {
+            let mut b = Block::default();
+            self.side.block(p, self.depth, &mut b);
+            if ticks::over() {
+                return true;
+            }
+            if b.size() == self.last {
+                self.done = self.last > 0 || self.side.d.len() <= self.depth;
+                self.depth *= 2;
+                return false;
+            }
+            // 列: 足した列、行き先ごとの届かない需要
+            let k = b.ub.len();
+            let (mut up, mut cost) = (b.ub.clone(), vec![0.0; k]);
+            let rows: Vec<Vec<(usize, f64)>> = b
+                .rows
+                .iter()
+                .map(|(r, lo, hi)| {
+                    let mut v: Vec<(usize, f64)> = r.iter().filter(|e| e.0 >= n).map(|&(j, a)| (j - n, a)).collect();
+                    v.sort_unstable_by_key(|e| e.0);
+                    if lo == hi && *lo > 0.0 {
+                        v.push((up.len(), 1.0));
+                        up.push(*lo);
+                        cost.push(1.0);
+                    }
+                    v
+                })
+                .collect();
+            let (lo, hi): (Vec<f64>, Vec<f64>) = b.rows.iter().map(|r| (r.1, r.2)).unzip();
+            self.lp = Some((TwoStageLp::new(&vec![0.0; up.len()], &up, &cost, &rows, &lo, &hi), b));
+        }
+        let (lp, b) = self.lp.as_mut().unwrap();
+        // 1 本ずつ変えると、そのたびに標準形を作り直すので、変わる行をまとめて変える
+        let ch: Vec<(usize, f64, f64)> = b
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|r| r.1.1 != r.1.2)
+            .map(|(i, (r, lo, hi))| (i, *lo, (hi - r.iter().filter(|e| e.0 < n).map(|&(j, a)| a * x[j]).sum::<f64>()).max(0.0)))
+            .filter(|&(i, _, hi)| hi != lp.row_bounds(i).1)
+            .collect();
+        ticks::add(ticks::SEP, b.rows.iter().map(|r| r.0.len() as u64).sum());
+        lp.set_row_bounds_many(&ch);
+        let st = lp.solve(&SolveLimits { deadline, ..Default::default() });
+        if st != LpStatus::Optimal {
+            // 途中で尽きた (続きは次の周)。それ以外は、この網をやめる
+            self.done = !matches!(st, LpStatus::IterationLimit | LpStatus::TimeLimit);
+            return true;
+        }
+        let total: f64 = b.rows.iter().filter(|r| r.1 == r.2 && r.1 > 0.0).map(|r| r.1).sum();
+        let (z, k0) = (lp.objective(), out.len());
+        if z > 1e-7 * total {
+            split(&b.rows, &b.own, &b.ub, &lp.row_duals(), n, out);
+        }
+        if letters().contains('v') {
+            eprintln!("MIP: FLOWSPLIT: point: net {} depth {} cols {} rows {}: unmet {z:.6e} of {total:.6e}, {} cuts", self.side.net, self.depth, b.ub.len(), b.rows.len(), out.len() - k0);
+        }
+        if out.len() == k0 {
+            self.last = b.size();
+            self.depth *= 2;
+            self.lp = None;
+            return false;
+        }
+        true
+    }
+}
+
+/// 双対 `y` を行き先の組に分け、組ごとにカットを作る。またぐ行の双対は、その組の足した列を消すのに要る最小にする
+fn split(rows: &[Row], own: &[u32], ub: &[f64], y: &[f64], n: usize, out: &mut Vec<RawCut>) {
     let ymax = y.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+    let eps = 1e-9 * ymax;
+    // 行き先の行だけでの、足した列の係数と持ち主
+    let (mut need, mut who) = (vec![0.0f64; ub.len()], vec![NONE; ub.len()]);
+    let mut comp: std::collections::BTreeMap<u32, u32> = Default::default();
+    for (i, (r, lo, _)) in rows.iter().enumerate().filter(|(i, _)| own[*i] != NONE) {
+        if y[i].abs() <= eps || (y[i] > 0.0 && !lo.is_finite()) {
+            continue;
+        }
+        comp.insert(own[i], own[i]);
+        for &(j, a) in r.iter().filter(|e| e.0 >= n) {
+            need[j - n] += y[i] * a;
+            who[j - n] = own[i];
+        }
+    }
+    fn find(c: &mut std::collections::BTreeMap<u32, u32>, mut k: u32) -> u32 {
+        while c[&k] != k {
+            let g = c[&c[&k]];
+            c.insert(k, g);
+            k = g;
+        }
+        k
+    }
+    let cross: Vec<usize> = (0..rows.len()).filter(|&i| own[i] == NONE).collect();
+    for &i in &cross {
+        let mut f = NONE;
+        for &(j, _) in rows[i].0.iter().filter(|e| e.0 >= n && need[e.0 - n] > eps) {
+            let c = find(&mut comp, who[j - n]);
+            if f == NONE {
+                f = c;
+            } else {
+                comp.insert(c, f);
+            }
+        }
+    }
+    let mut part: std::collections::BTreeMap<u32, Vec<(usize, f64)>> = Default::default();
+    for i in 0..rows.len() {
+        if own[i] != NONE {
+            if comp.contains_key(&own[i]) && y[i].abs() > eps {
+                part.entry(find(&mut comp, own[i])).or_default().push((i, y[i]));
+            }
+        } else if let Some((w, k)) = rows[i].0.iter().filter(|e| e.0 >= n && need[e.0 - n] > eps).map(|e| (need[e.0 - n], who[e.0 - n])).max_by(|a, b| a.0.total_cmp(&b.0)) {
+            // またぐ行は `Σ f ≤ ..`: 係数は 1 なので、要る最大がそのまま双対の大きさ
+            part.entry(find(&mut comp, k)).or_default().push((i, -w));
+        }
+    }
+    for (_, l) in part {
+        out.extend(project(l.iter().map(|&(i, w)| (&rows[i], w)), n, ub));
+    }
+}
+
+/// 足した行を双対 y で足し合わせて `Σ c x ≥ r` を作り、足した列 (番号 ≥ n、0 以上、上限 ub) を消す
+fn project<'a>(rows: impl Iterator<Item = (&'a Row, f64)> + Clone, n: usize, ub: &[f64]) -> Option<RawCut> {
+    let ymax = rows.clone().fold(0.0f64, |a, v| a.max(v.1.abs()));
     let mut c: std::collections::BTreeMap<usize, f64> = Default::default();
     let mut r = 0.0;
-    for ((row, lo, up), &w) in rows.iter().zip(y) {
+    for ((row, lo, up), w) in rows {
         let b = if w > 0.0 { *lo } else { *up };
         if w.abs() <= 1e-11 * ymax || !b.is_finite() {
             continue;
@@ -879,7 +1130,8 @@ mod tests {
     /// 作ったカットを、整数の割り当て全部と残りの LP で確かめる: どの割り当てでも左辺の最大が右辺を越えない。深さの途中で手間が尽きて止めた双対からのカットも含む
     #[test]
     fn cuts_keep_all_integer_points() {
-        let (mut ncut, mut nviol) = (0, 0);
+        // 分けた形 ([`split`]) は点を切る形の中で確かめる
+        let (mut ncut, mut nviol, mut nsep, mut nfin) = (0, 0, 0, 0);
         for seed in 0..6000u64 {
             let mut g = Rng(seed * 7919 + 13);
             let p = problem(&mut g);
@@ -893,13 +1145,43 @@ mod tests {
             let mut cuts = Vec::new();
             for q in 0..12 {
                 ticks::add(ticks::SEP, 1000);
-                fs.step(&p, &r, (if seed % 3 == 0 { 300u64 } else { 100_000 } << (q / 3)) as f64, None);
+                fs.step(&p, &r, (if seed % 3 == 0 { 300u64 } else { 100_000 } << (q / 3)) as f64, 0.0, None);
             }
             // 幅をきつくした形 (吸収・引き上げが多く働く) も同じ突き合わせにかける
             for w in [1e6, 3.0] {
                 cuts.extend(fs.cuts.iter().filter_map(|c| absorb(c, &p.col_lo, &p.col_up, w)).map(|(coefs, rhs)| RawCut { coefs, rhs, kind: 0 }));
             }
+            let whole: Vec<Row> = fs.chosen().map(|c| (c.coefs.clone(), -INF, c.rhs)).collect();
             cuts.append(&mut fs.cuts);
+            // 点を切る形 (`s`): 足しては解き直す
+            let (mut sep, mut xs, mut fresh) = (Sep::new(&p), x.clone(), true);
+            for _ in 0..60 {
+                let c = sep.round(&p, &xs, 1e12, None);
+                lp.add_rows(&c.iter().map(|c| (c.coefs.clone(), -INF, c.rhs)).collect::<Vec<_>>());
+                nsep += c.len();
+                let fin = c.is_empty();
+                cuts.extend(c);
+                if fin && !fresh {
+                    // 深くすると切り替えの組の枝が増えて D が大きくなり、浅いときより弱い組もある。点が動いた後に浅い深さでまた破れるものがないか、始めから見直す
+                    (sep, fresh) = (Sep::new(&p), true);
+                    continue;
+                }
+                fresh &= fin;
+                if fin {
+                    // 分け終わるまで切った点は、根の双対のカットを足した LP の値に届く
+                    let mut q = TwoStageLp::new(&p.col_lo, &p.col_up, &p.cost, &p.rows, &p.row_lo, &p.row_up);
+                    q.add_rows(&whole);
+                    if sep.sides.iter().all(|s| s.done) && q.solve(&SolveLimits::default()) == LpStatus::Optimal {
+                        assert!(lp.objective() >= q.objective() - 1e-5 * (1.0 + q.objective().abs()), "種 {seed}: {} < {}", lp.objective(), q.objective());
+                    }
+                    nfin += 1;
+                    break;
+                }
+                if lp.solve(&SolveLimits::default()) != LpStatus::Optimal {
+                    break;
+                }
+                xs = lp.col_values();
+            }
             let ints: Vec<usize> = (0..p.n).filter(|&j| p.is_int[j]).collect();
             for c in cuts {
                 ncut += 1;
@@ -925,7 +1207,7 @@ mod tests {
                 }
             }
         }
-        assert!(ncut > 1000 && nviol > 300, "カット {ncut} 本、根の解を切るもの {nviol} 本");
+        assert!(ncut > 1000 && nviol > 300 && nsep > 300 && nfin > 1000, "カット {ncut} 本、根の解を切るもの {nviol} 本、点を切る形 {nsep} 本・終わり {nfin}");
     }
 
     /// 需要 2・3 の 2 期、x_t ≤ 100 y_t、在庫つき: 書き換えた LP は段取り 2 回か 1 回 + 在庫の最適値になる
@@ -950,7 +1232,7 @@ mod tests {
         let mut rows = Vec::new();
         for _ in 0..8 {
             ticks::add(ticks::SEP, 10_000_000);
-            fs.step(&p, &r, 1e8, None);
+            fs.step(&p, &r, 1e8, 0.0, None);
         }
         rows.extend(fs.cuts.drain(..).map(|c| (c.coefs, -INF, c.rhs)));
         lp.add_rows(&rows);

@@ -389,6 +389,17 @@ pub(crate) struct State {
     pub(crate) grant: u64,
     /// 今の伝播で `grant` に足し終えた手間
     pub(crate) mark: usize,
+    /// 成果 ÷ 手間 (行の伝播, 輪)。古い分は半分ずつ忘れる。成果は矛盾と、節点でない列の締め (節点の列は輪が動かさないので両方で数えない)
+    gain: [f64; 2],
+    cost: [f64; 2],
+    /// 手間の合計がこれを越えたら、成果と手間を半分にする
+    window: f64,
+    /// ここまでに見た輪の手間
+    seen: u64,
+    /// 始めの一巡で残っている組の数 (内訳の数え)
+    first: usize,
+    /// 手間の内訳: 始めの一巡の長さの計算、差分の長さの計算、道の探索、輪の行作り
+    pub(crate) split: [u64; 4],
     /// 輪の行 (記録の長さ, 行, 右辺)。変更の理由と矛盾の説明に使い、後戻りで捨てる
     pub(crate) rows: Vec<(u32, Arc<(Vec<(usize, f64)>, f64)>)>,
     pub(crate) sh: Option<Box<Shadow>>,
@@ -427,9 +438,45 @@ impl State {
             // 診断は全部を数える
             grant: if mode() == 2 { u64::MAX / 2 } else { 0 },
             mark: 0,
+            gain: [0.0; 2],
+            // 始めに伝播 1 回の手間の上限の分を持たせる (0 から始めると、小さい問題で輪を見つける前に休む)
+            cost: [super::domain::prop_limit(p) as f64, 0.0],
+            window: 4.0 * super::domain::prop_limit(p) as f64,
+            seen: 0,
+            first: data.groups.len(),
+            split: [0; 4],
             rows: Vec::new(),
             sh: (mode() == 2).then(|| Box::new(Shadow { row_at: vec![0; p.m], ..Default::default() })),
             data,
+        }
+    }
+
+    /// 行の伝播の手間 `w` を足す
+    pub(crate) fn earn(&mut self, w: u64) {
+        self.cost[0] += w as f64;
+        self.grant = self.grant.saturating_add(w);
+    }
+
+    /// 成果を足す (`k` は 0 行、1 輪)
+    pub(crate) fn found(&mut self, k: usize, n: u64) {
+        self.gain[k] += n as f64;
+    }
+
+    /// 輪が今使ってよい手間: 行の伝播の手間 × max(1, √(成果の比))。成果 ÷ 手間が行の伝播とつりあう所まで使う。
+    /// 成果が出ていない間も行の伝播と同じ手間までは試すので、あとで効き始めれば戻る
+    pub(crate) fn settle(&mut self) {
+        if self.grant >= u64::MAX / 2 {
+            return;
+        }
+        self.cost[1] += (self.work - self.seen) as f64;
+        self.seen = self.work;
+        let m = if tunable!("ENOMOTO_T_CYC_ADAPT", 1u8, u8) == 0 { 1.0 } else { ((self.gain[1] + 1.0) / (self.gain[0] + 1.0)).sqrt().max(1.0) };
+        let room = self.cost[0] * m - self.cost[1];
+        self.grant = if room < 0.0 { self.work - 1 } else { self.work + room as u64 };
+        if self.cost[0] + self.cost[1] > self.window {
+            for v in self.gain.iter_mut().chain(&mut self.cost) {
+                *v *= 0.5;
+            }
         }
     }
 
@@ -490,6 +537,8 @@ impl State {
                 let w = &data.groups[g as usize];
                 let ls = &data.lits[w.lits.0 as usize..w.lits.1 as usize];
                 self.work += ls.len() as u64 + 1;
+                self.split[usize::from(self.first == 0)] += ls.len() as u64 + 1;
+                self.first = self.first.saturating_sub(1);
                 let r = ls.iter().map(|&(j, c)| if c > 0.0 { c * lo[j as usize] } else { c * up[j as usize] }).sum();
                 self.grp = Some((g, w.edges.0, r));
                 continue;
@@ -533,8 +582,12 @@ impl State {
                 self.act[e as usize] = true;
                 self.close(&data, e);
             } else if ed.jump > 1 && !data.inn[ed.u as usize].is_empty() {
-                // まだ使わない辺が伸びた: この辺で閉じる輪だけ見る
-                self.search(&data, ed.v, true);
+                // まだ使わない辺が伸びた: この辺で閉じる輪だけ見る。道 v ⇝ u の長さは π(u) − π(v) を越えないので、それで足りなければ探さない
+                let room = self.pi[ed.u as usize] - self.pi[ed.v as usize] + Sum::from(l) + Sum::from(ed.jump);
+                if room <= 0 {
+                    continue;
+                }
+                self.search(&data, ed.v, true, room);
                 if self.fwd.d[ed.u as usize] > FAR && self.fwd.d[ed.u as usize] + Sum::from(l) + Sum::from(ed.jump) > 0 {
                     self.cand.push(e);
                 }
@@ -589,8 +642,9 @@ impl State {
         false
     }
 
-    /// 使っている辺だけの最長路 (`fw` なら `r` から、でなければ `r` へ)
-    fn search(&mut self, data: &Data, r: u32, fw: bool) {
+    /// 使っている辺だけの最長路 (`fw` なら `r` から、でなければ `r` へ)。縮めた長さ (π の差 − 道の長さ) が `room` 以上の点は、
+    /// 輪を正にできないので見ない
+    fn search(&mut self, data: &Data, r: u32, fw: bool, room: Sum) {
         let ds = if fw { &mut self.fwd } else { &mut self.bwd };
         ds.clear();
         let mut heap = std::collections::BinaryHeap::new();
@@ -612,13 +666,14 @@ impl State {
                 let e = &data.edges[k as usize];
                 let y = if fw { e.v } else { e.u };
                 let d = ds.d[x as usize] + Sum::from(self.len[k as usize]);
-                if d > ds.d[y as usize] {
+                let q = if fw { self.pi[y as usize] - pr - d } else { pr - self.pi[y as usize] - d };
+                if q < room && d > ds.d[y as usize] {
                     if ds.d[y as usize] == FAR {
                         ds.list.push(y);
                     }
                     ds.d[y as usize] = d;
                     ds.par[y as usize] = k;
-                    heap.push((std::cmp::Reverse(if fw { self.pi[y as usize] - pr - d } else { pr - self.pi[y as usize] - d }), y));
+                    heap.push((std::cmp::Reverse(q), y));
                 }
             }
         }
@@ -627,17 +682,32 @@ impl State {
     /// 新しく使う辺 `e` を通る道で閉じうる辺を `cand` に集める
     fn close(&mut self, data: &Data, e: u32) {
         let ed = &data.edges[e as usize];
-        self.search(data, ed.v, true);
-        self.search(data, ed.u, false);
         let le = Sum::from(self.len[e as usize]);
-        for i in 0..self.fwd.list.len() {
-            let x = self.fwd.list[i] as usize;
-            for &k in &data.out[x] {
+        // `e` の縮めた長さ (≥ 0)。辺 k: x → y が閉じうるのは、道の縮めた長さの和 + これ < 長さ + 伸び + π(x) − π(y) のときだけ
+        let re = self.pi[ed.v as usize] - self.pi[ed.u as usize] - le;
+        self.search(data, ed.v, true, Sum::MAX);
+        let mut room: Sum = 0;
+        for &x in &self.fwd.list {
+            let qx = self.pi[x as usize] - self.pi[ed.v as usize] - self.fwd.d[x as usize];
+            for &k in &data.out[x as usize] {
                 self.work += 1;
                 let f = &data.edges[k as usize];
-                let b = self.bwd.d[f.v as usize];
-                if b > FAR && f.jump > 1 && self.len[k as usize] > NEG && k != e && b + le + self.fwd.d[x] + Sum::from(self.len[k as usize]) + Sum::from(f.jump) > 0 {
-                    self.cand.push(k);
+                if f.jump > 1 && self.len[k as usize] > NEG {
+                    room = room.max(Sum::from(self.len[k as usize]) + Sum::from(f.jump) + self.pi[x as usize] - self.pi[f.v as usize] - qx - re);
+                }
+            }
+        }
+        if room > 0 {
+            self.search(data, ed.u, false, room);
+            for i in 0..self.fwd.list.len() {
+                let x = self.fwd.list[i] as usize;
+                for &k in &data.out[x] {
+                    self.work += 1;
+                    let f = &data.edges[k as usize];
+                    let b = self.bwd.d[f.v as usize];
+                    if b > FAR && f.jump > 1 && self.len[k as usize] > NEG && k != e && b + le + self.fwd.d[x] + Sum::from(self.len[k as usize]) + Sum::from(f.jump) > 0 {
+                        self.cand.push(k);
+                    }
                 }
             }
         }
@@ -710,14 +780,14 @@ impl State {
 }
 
 /// 診断の数え [木, LCG][項目]
-pub(crate) static CNT: [[AtomicU64; 20]; 2] = [const { [const { AtomicU64::new(0) }; 20] }; 2];
+pub(crate) static CNT: [[AtomicU64; 24]; 2] = [const { [const { AtomicU64::new(0) }; 24] }; 2];
 /// 直前の矛盾の、輪の節の長さ (診断。解析の側が読んで今の節と比べる)
 thread_local! {
     pub(crate) static LAST: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
-pub(crate) const NAMES: [&str; 20] = [
+pub(crate) const NAMES: [&str; 24] = [
     "calls", "changes", "chg_work", "scan_work", "rep_changes", "rep_work", "rescan_work", "prop_conf", "cyc_conf", "cyc_conf_missed", "cyc_fix", "cyc_fix_missed", "conf_gap_changes", "cmp_n", "cmp_cyc_len", "cmp_clause_len",
-    "cmp_half", "rule_work", "tol_reject", "row_len",
+    "cmp_half", "rule_work", "tol_reject", "row_len", "w_first", "w_len", "w_path", "w_row",
 ];
 
 pub(crate) fn add(src: u8, k: usize, v: u64) {
