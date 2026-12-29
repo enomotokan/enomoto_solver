@@ -52110,6 +52110,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let st: Vec<u64> = super::cuts::CMIRCLQ_STATS.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
                 eprintln!("MIP: CMIRCLQ (all threads): 0-1 terms seen {}, substituted by a clique {}, clique literals {}, neighbor lookups {}", st[0], st[1], st[2], st[3]);
             }
+            if super::cuts::intbin_on('1') {
+                let st: Vec<u64> = super::cuts::INTBIN_STATS.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
+                eprintln!("MIP: INTBIN (all threads): rows with a fractional general integer term {}, cuts made by value {}, better than the plain c-MIR {}, plain c-MIR found nothing {}, values evaluated {}", st[0], st[1], st[2], st[3], st[4]);
+            }
             if super::cutclq::gub_on() {
                 let st: Vec<u64> = super::cutclq::GUB_STATS.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
                 eprintln!("MIP: GUBCOVER (all threads): knapsacks tried {}, GUB covers made {}, merged groups {}, adjacency checks {}", st[0], st[1], st[2], st[3]);
