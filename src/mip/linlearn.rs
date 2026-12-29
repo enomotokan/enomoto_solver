@@ -447,6 +447,8 @@ struct Row {
     /// 打ち切り値 (目的の上界) に頼って学んだかもしれない行 (入れたときの [`LinPool::dep_mode`]。外の行も立てる)。
     /// 試作 `ENOMOTO_MIP_LINPRE` ([`super::linpre`]) は、立っていない行だけを前処理に返す
     dep: bool,
+    /// 診断 [`super::leafrow`]: 葉の LP の証明から学んだ行
+    leaf: bool,
 }
 
 /// 学んだ線形の行の溜め (LCG の探索役が持つ)
@@ -486,11 +488,14 @@ pub(crate) struct LinPool {
     /// これから入れる行を打ち切り値に頼るものとして印を付ける (前処理の LCG が、打ち切り値で探す間と、溜めの節が打ち切り値に頼る間に立てる)。
     /// 印のない行は、元の行と列の境界・整数性だけから導いた行 (実行可能性だけの推論)
     pub(crate) dep_mode: bool,
+    /// 診断 [`super::leafrow`]: これから学ぶ行は葉の LP の証明からのもの、その行の [溜めに入れた, 矛盾, 締め (境界の数)]
+    pub(crate) leaf_mode: bool,
+    pub(crate) leaf_st: [u64; 3],
 }
 
 impl Default for LinPool {
     fn default() -> Self {
-        LinPool { rows: Vec::new(), cols: Default::default(), cols_a: Vec::new(), cap: 0, keys: Default::default(), clock: 0, all: false, fresh: Vec::new(), st: [0; 13], s2: [0; s2::N], us: [0; 4], cs: [0; 3], ws: Work::default(), ext_st: [0; 6], has_ext: false, credit: 0.0, gate_n: 0, dep_mode: false }
+        LinPool { rows: Vec::new(), cols: Default::default(), cols_a: Vec::new(), cap: 0, keys: Default::default(), clock: 0, all: false, fresh: Vec::new(), st: [0; 13], s2: [0; s2::N], us: [0; 4], cs: [0; 3], ws: Work::default(), ext_st: [0; 6], has_ext: false, credit: 0.0, gate_n: 0, dep_mode: false, leaf_mode: false, leaf_st: [0; 3] }
     }
 }
 
@@ -593,6 +598,10 @@ impl LinPool {
                 self.ext_st[2] += 1;
             }
             self.ext_st[3] += tightened as u64;
+        }
+        if w.leaf {
+            self.leaf_st[1] += conflict as u64;
+            self.leaf_st[2] += tightened as u64;
         }
         w.uses = w.uses.saturating_add(1);
         if !w.used_ever {
@@ -752,7 +761,8 @@ impl LinPool {
         }
         let card = ext.is_none() && card_k(p, &coefs, rhs).is_some();
         let dep = self.dep_mode || ext.is_some();
-        self.rows.push(Row { coefs: coefs.into(), rhs, lbd, uses: 0, age: self.clock, used_ever: false, card, ext, dep });
+        self.rows.push(Row { coefs: coefs.into(), rhs, lbd, uses: 0, age: self.clock, used_ever: false, card, ext, dep, leaf: self.leaf_mode });
+        self.leaf_st[0] += self.leaf_mode as u64;
         self.st[1] += 1;
         if !self.all {
             self.fresh.push(r);
