@@ -8,7 +8,8 @@ P = [f.stem for f in (W / "sol").glob("*.json") if json.load(open(f))["ok"]]
 if os.environ.get("PROBS"): P = [p for p in P if p in open(os.environ["PROBS"]).read().split()]
 P.sort(key=lambda p: ((M / f".miplib_cache/{p}.mps").stat().st_size, p))
 done = {(r["p"], r["seed"], r["reo"]) for r in map(json.loads, out.open())} if out.exists() else set()
-lim = lambda: resource.setrlimit(resource.RLIMIT_AS, (8 << 30, 8 << 30))
+_b = int(os.environ.get("MEMGB", "8")) << 30  # 仮想メモリの上限。4T では 8 だとスレッドを作れないことがある (swath1・swath3)
+lim = lambda: resource.setrlimit(resource.RLIMIT_AS, (_b, _b))
 
 
 def one(k):
