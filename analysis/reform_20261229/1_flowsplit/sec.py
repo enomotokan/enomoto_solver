@@ -1,7 +1,7 @@
-"""既定 (def) と試作 (fs = ENOMOTO_MIP_FLOWSPLIT=1、後だけ。fb = 1b、前だけ。環境変数 ARMS で選び、sum は最後の腕を def と比べる) の秒を、1 本ずつ交互に比べる (analysis/smallnode_20261228/p58.py をこの比べ用に直したもの)。
+"""既定 (def) と試作 (fs = ENOMOTO_MIP_FLOWSPLIT=1、後だけ。fb = 1b、前だけ。pt = 1bs、前に点を切る形。lp = 1r、周の中の候補。環境変数 ARMS で選び、sum は最後の腕を def と比べる) の秒を、1 本ずつ交互に比べる (analysis/smallnode_20261228/p58.py をこの比べ用に直したもの)。
 PROBS="問題 ..." TH=1 python3 sec.py run <版の python/> <結果.jsonl> <秒> <並び x1,q1,q2> [種]  /  python3 sec.py sum <結果.jsonl> <秒>"""
 import json, math, os, random, subprocess, sys
-R = "/home/user/enomoto_solver"; PR = os.environ.get("PROBS", "").split(); TH = os.environ.get("TH", "1"); ARMS = {"def": {}, "fs": {"ENOMOTO_MIP_FLOWSPLIT": "1"}, "fb": {"ENOMOTO_MIP_FLOWSPLIT": "1b"}}; USE = os.environ.get("ARMS", "def,fs").split(","); FS = USE[-1]
+R = "/home/user/enomoto_solver"; PR = os.environ.get("PROBS", "").split(); TH = os.environ.get("TH", "1"); ARMS = {"def": {}, "fs": {"ENOMOTO_MIP_FLOWSPLIT": "1"}, "fb": {"ENOMOTO_MIP_FLOWSPLIT": "1b"}, "pt": {"ENOMOTO_MIP_FLOWSPLIT": "1bs"}, "lp": {"ENOMOTO_MIP_FLOWSPLIT": "1r"}}; USE = os.environ.get("ARMS", "def,fs").split(","); FS = USE[-1]
 if sys.argv[1] == "run":
     P, O, TL, QS = sys.argv[2], sys.argv[3], float(sys.argv[4]), sys.argv[5].split(","); SEED = sys.argv[6] if len(sys.argv) > 6 else "1"
     done = {(d["p"], d["q"], d["arm"], d["tl"], d.get("seed", "1")) for d in map(json.loads, open(O))} if os.path.exists(O) else set()

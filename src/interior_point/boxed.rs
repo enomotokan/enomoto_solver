@@ -260,6 +260,9 @@ pub struct WarmStart<'a> {
     pub lower_bound: Option<&'a (dyn Fn() -> f64 + Sync)>,
     pub bound_gap: f64,
     pub bound_pres: f64,
+    /// 試作 (`ENOMOTO_T_XO_IPM_RETRY_UNCONV`): 正則化が下限に達した後、最良の残差が最後に良くなってからの反復数が、そこまでに
+    /// 使った反復数を越えたら停滞とみなして止める (呼び出し側が尺度をそろえて解き直す)。
+    pub stale_stop: bool,
 }
 
 /// 双対実行可能と分かっているとき、乗数の大きさがこの倍数を超えたら発散とみなして証明を確かめる。
@@ -293,6 +296,7 @@ pub fn solve_box_lp_warm(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64]
         lower_bound: w.lower_bound,
         bound_gap: w.bound_gap,
         bound_pres: w.bound_pres,
+        stale_stop: w.stale_stop,
         obj_scale: beta * gamma,
     });
     let mut r = solve_box_lp_scaled(a, &bs, &cs, &ls, &us, max_iters, warm_s.as_ref());
@@ -351,11 +355,18 @@ pub fn prebuild_kkt_flops(a: &FaerCsr) -> Option<f64> {
     Some(fl)
 }
 
-/// 試作 `ENOMOTO_LP_ALT1T`: 内点法 1 回の手間の見込み (反復の数の見込み [`crate::params::simplex::LP_ALT_IPM_ITERS`] × 反復ごとに
-/// [`crate::ticks::ipm_add`] で数える手間)。`flops` が 0 なら、因子が埋まらないときの下限
-pub(crate) fn alt_ipm_work(flops: f64, nnz: usize) -> f64 {
+/// 試作 `ENOMOTO_LP_ALT1T`: 内点法 1 回の手間の見込み (反復の数の見込み [`crate::params::simplex::LP_ALT_IPM_ITERS`] × 反復ごとの仕事の量を
+/// [`crate::ticks::ic_weights`] で足したもの)。`kkt` が `None` なら、分解の前に分かる量 (行列の非零と次元) だけの下限
+pub(crate) fn alt_ipm_work(kkt: Option<&IpmKkt>, nnz: usize, n: usize, p: usize) -> f64 {
     let it = tunable!("ENOMOTO_T_LP_ALT_ITERS", crate::params::simplex::LP_ALT_IPM_ITERS, f64);
-    it * crate::ticks::weights()[crate::ticks::HEUR] * (tunable!("ENOMOTO_T_IPM_TICKS_PER_FLOP", 0.03, f64) * flops + 4.0 * nnz as f64)
+    let sol = tunable!("ENOMOTO_T_LP_ALT_SOLVES", crate::params::simplex::LP_ALT_IPM_SOLVES, f64);
+    let w = crate::ticks::ic_weights();
+    use crate::ticks::{IC_DIM, IC_NSOL, IC_VEC};
+    let one = match kkt {
+        Some(k) => k.factor_work(n).iter().map(|&(i, v)| w[i] * v).sum::<f64>() + sol * k.solve_work(nnz, n + p).iter().map(|&(i, v)| w[i] * v).sum::<f64>(),
+        None => w[IC_DIM] * (n + p) as f64 + sol * (w[IC_VEC] * (2 * nnz + n + p) as f64 + w[IC_NSOL]),
+    };
+    it * one
 }
 
 /// [`prebuild_kkt_flops`] で作って使われなかった KKT 系を捨てる (別の行列が同じ番地に来て取り違えないように)。
@@ -419,6 +430,8 @@ struct WarmScaled<'a> {
     lower_bound: Option<&'a (dyn Fn() -> f64 + Sync)>,
     bound_gap: f64,
     bound_pres: f64,
+    /// [`WarmStart::stale_stop`]
+    stale_stop: bool,
     /// 目的値の縮尺 `β γ` (内部の目的値 = 元の目的値 / (β γ))。
     obj_scale: f64,
 }
@@ -466,7 +479,7 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
         };
     };
     // 試作 `ENOMOTO_LP_ALT1T`: 数値分解の演算数が分かったので、手間の見込みを出し、二段解法がそこまで使うまで待つ
-    crate::cancel::alt_reserve(alt_ipm_work(kkt.factor_flops(), a.compute_nnz()));
+    crate::cancel::alt_reserve(alt_ipm_work(Some(&kkt), a.compute_nnz(), a.ncols(), a.nrows()));
     // 診断 (ENOMOTO_DEBUG_IPM): 設定 (`Aᵀ`・正規方程式か拡大系の組み立て・並べ替え・記号分解) の秒と、分解・求解の集計の始まり
     let setup_secs = t_kkt.elapsed().as_secs_f64();
     if debug {
@@ -705,6 +718,10 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
     // これまでで最良の反復点 (相対残差の最大が最小のもの): 数値的に破綻したときに返す。
     let mut best: Option<(f64, Vec<f64>, Vec<f64>, Vec<f64>, (f64, f64, f64))> = None;
 
+    // `best` を取った反復 ([`WarmStart::stale_stop`])
+    let mut best_it = 0usize;
+    let stale_stop = warm.is_some_and(|w| w.stale_stop);
+
     let mut prev_p = f64::INFINITY;
     let mut prev_d = f64::INFINITY;
     let mut stall = 0usize;
@@ -908,7 +925,15 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
                 }
             }
         }
+        if stale_stop && it > 2 * best_it && rho <= rho_min * REG_FLOOR_SLACK && delta <= delta_min * REG_FLOOR_SLACK && best.as_ref().is_some_and(|b| worst >= b.0) {
+            if debug {
+                eprintln!("IPM it={it} no better point since it={best_it}; stopping to retry with prescaling");
+            }
+            crate::phase_timing::mark("ipm_stale_stop");
+            break;
+        }
         if best.as_ref().map_or(true, |b| worst < b.0) {
+            best_it = it;
             let mut rc = vec![0.0; n];
             for k in 0..lo.len() {
                 rc[lo.idx[k]] += lo.z[k];

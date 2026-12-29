@@ -57,6 +57,15 @@ pub(crate) fn tree_line() -> Option<String> {
     })
 }
 
+/// 根も木も合わせた数え (診断の表示だけ): 破れのあった分離の回数、見つけた本数
+static ALL: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// [`ALL`] を 1 行にする (1 本も見つけていなければ `None`)
+pub(crate) fn all_line() -> Option<String> {
+    let v = ALL.each_ref().map(|a| a.load(std::sync::atomic::Ordering::Relaxed));
+    (v[1] > 0).then(|| format!("MIP: MTZ all: {} separations with violated cuts, {} cuts found", v[0], v[1]))
+}
+
 const EPS: f64 = 1e-9;
 
 struct Arc {
@@ -90,7 +99,7 @@ thread_local! {
 
 /// 求解の終わりに作り置きを消す ([`super::solvestate`])
 pub(crate) fn clear() -> bool {
-    TREE.iter().for_each(|a| a.store(0, std::sync::atomic::Ordering::Relaxed));
+    TREE.iter().chain(&ALL).for_each(|a| a.store(0, std::sync::atomic::Ordering::Relaxed));
     DATA.with(|c| c.borrow_mut().take()).is_some()
 }
 
@@ -653,6 +662,10 @@ pub(crate) fn separate(p: &MipProblem, x: &[f64], verbose: bool) -> Vec<Row> {
     }
     let mut r = cuts(&d, x, has('l'), has('s'), has('c'));
     r.truncate(tunable!("ENOMOTO_T_MIP_MTZ_MAX", 300usize, usize));
+    if !r.is_empty() {
+        ALL[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        ALL[1].fetch_add(r.len() as u64, std::sync::atomic::Ordering::Relaxed);
+    }
     r.into_iter().map(|e| e.1).collect()
 }
 
