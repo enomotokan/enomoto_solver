@@ -323,3 +323,6 @@ lotsize の隙間の比の違いは、ほとんど上限の違いによる。tav
 
 HEAD5 の決めのとおり、試作 (`src/mip/flowsplit.rs`、`separation.rs`・`solver.rs`・`simplex/mip_lp.rs` の呼び出し、`scripts/mip_fuzz_flowsplit.py`) を外した。
 戻すときの版は `e674491ccb` (試作の src は `777ccc1a0c` が最後の変更)。`cutrow.rs` の種類の名前の表には、記録の番号をずらさないために席だけを残した。
+
+道筋の一致 (`pathsame.py` → `pathsame.txt`、P58 と 10 節の問題で計 65 問、1T・40 秒・種 1、外す前 `384b150ecb` と後): カットの周と暫定解の行がすべて同じ。時間切れの問題は短いほうの終わりまで。最適まで解けた問題はノード数と目的値も同じ。
+`pathsame.txt` の「違い」3 問 (mas74・berkel・50v-10) は比べ方のせい: 終わりの集計の行が「new incumbent」を含むので混ざり、時間切れの位置の差が違いに数えられた。その行を除くと 3 問とも同じ (berkel・50v-10 は 60 秒で 2 回ずつ測り直しても同じ)。
