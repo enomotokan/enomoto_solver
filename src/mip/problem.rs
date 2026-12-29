@@ -101,6 +101,8 @@ pub struct MipProblem {
     /// プロービングで見つけた 0-1 列の含意を、同時には真にならない文字の組として持つ (文字 `2j` は `x_j = 1`、
     /// `2j + 1` は `x_j = 0`)。衝突グラフ ([`super::clique::CliqueGraph`]) の辺に加える。
     pub conflict_edges: Vec<(u32, u32)>,
+    /// 試作 `ENOMOTO_MIP_TREEEDGE` ([`super::treeedge`]): 上の組の隣接。木が初めて使うときに作り、全部のスレッドで共有する
+    pub(crate) tree_adj: std::sync::OnceLock<std::sync::Arc<super::treeedge::Adj>>,
     /// プロービングで見つけた含意 `x_j = v ⇒ x_k <= b` (上限) / `x_k >= b` (下限): (j, v, k, 上限か, b)。
     /// implied bound カットの分離に使う。
     pub implied_bounds: Vec<(u32, bool, u32, bool, f64)>,
@@ -207,6 +209,7 @@ impl MipProblem {
             row_up: self.row_up.clone(),
             cols: self.cols.clone(),
             conflict_edges: Vec::new(),
+            tree_adj: Default::default(),
             implied_bounds: Vec::new(),
             nnz: self.nnz,
             nint: self.nint,
@@ -408,7 +411,7 @@ impl MipProblem {
         debug_assert_eq!(cols.len(), n);
         let nnz = rows.iter().map(|r| r.len()).sum();
         let nint = is_int.iter().filter(|&&b| b).count();
-        MipProblem { n, m, col_lo, col_up, cost, offset, sense_sign, is_int, rows, row_lo, row_up, cols, conflict_edges: Vec::new(), implied_bounds: Vec::new(), nnz, nint, pre: None, col_tags: None, lost_int: 0 }
+        MipProblem { n, m, col_lo, col_up, cost, offset, sense_sign, is_int, rows, row_lo, row_up, cols, conflict_edges: Vec::new(), tree_adj: Default::default(), implied_bounds: Vec::new(), nnz, nint, pre: None, col_tags: None, lost_int: 0 }
     }
 
     /// 整数列と暗黙の整数列 (連続列だが、整数解では必ず整数値になるもの) の印。カット生成で整数として扱う
@@ -647,15 +650,25 @@ impl MipProblem {
         })
     }
 
+    /// 行 `i` が「厳密な整数の行」([`exact_int_row`]) か
+    pub(crate) fn exact_int_row(&self, i: usize) -> bool {
+        let fin = |b: f64| if b.is_finite() { b } else { 0.0 };
+        exact_int_row(self.rows[i].iter().copied(), fin(self.row_lo[i]), fin(self.row_up[i]), |j| self.is_int[j], &self.col_lo, &self.col_up)
+    }
+
     /// 点 `x` が許容誤差 `tol` で実行可能か (整数性も確かめる)。行・境界の許容誤差は
     /// 絶対値 `tol` に、右辺の大きさに比例する丸め誤差分 (`1e-9 |rhs|`) を足したもの。
     pub fn is_feasible(&self, x: &[f64], tol: f64) -> bool {
         let abs = feas_abs_on();
+        let unit = introw_on();
+        // 整数の列に端数が残るか (残れば、返すときに丸める点でも厳密な整数の行を確かめる)
+        let mut frac = false;
         for j in 0..self.n {
             let v = x[j];
             if !v.is_finite() {
                 return false;
             }
+            frac |= self.is_int[j] && v != v.round();
             if v < self.col_lo[j] - feas_tol(tol, self.col_lo[j]) || v > self.col_up[j] + feas_tol(tol, self.col_up[j]) {
                 return false;
             }
@@ -674,6 +687,14 @@ impl MipProblem {
                 let w = tol + 8.0 * f64::EPSILON * self.rows[i].iter().map(|&(j, a)| (a * x[j]).abs()).sum::<f64>();
                 if act < self.row_lo[i] - w || act > self.row_up[i] + w {
                     FEASABS_REJECT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    return false;
+                }
+            }
+            // 厳密な整数の行 ([`exact_int_row`]) は 1 の単位で: 列の端数 1e-6 に係数 1e11 が掛かると 1 の破れが隠れ、丸めて返すと現れる
+            // (analysis/introw_20261229)
+            if unit {
+                let act = if frac { self.rows[i].iter().map(|&(j, a)| a * x[j].round()).sum() } else { act };
+                if (act < self.row_lo[i] - 0.5 || act > self.row_up[i] + 0.5) && self.exact_int_row(i) {
                     return false;
                 }
             }
@@ -902,6 +923,45 @@ pub(crate) fn feas_abs_on() -> bool {
     tunable!("ENOMOTO_T_MIP_FEASABS", 1usize, usize) != 0
 }
 
+/// `ENOMOTO_T_MIP_INTROW` (既定 1、0 で以前の動き。analysis/introw_20261229): 厳密な整数の行 ([`exact_int_row`]) の破れを 1 の単位で判定する。
+/// 受け入れ・伝播・衝突の説明・前処理が同じ札を見る (片方だけ厳しいと、食い違って「結論なし」になる)
+pub(crate) fn introw_on() -> bool {
+    tunable!("ENOMOTO_T_MIP_INTROW", 1usize, usize) != 0
+}
+
+/// 厳密な整数の行か: 列が全部整数で境界が有限の整数、係数と右辺 `lo`・`up` (無限の側は 0 を渡す) が整数、`Σ|a| max|境界| + |右辺|` が 2^53 以下。
+/// このとき活動は倍精度で誤差なしに出て、破れは 0 か 1 以上なので、許容は 0 と 1 の真ん中 0.5 を越えなくてよい。
+/// 許容が 0.5 を越えうる所 (係数か右辺が 1e6 級以上の行) でだけ呼ぶ
+#[cold]
+pub(crate) fn exact_int_row(row: impl Iterator<Item = (usize, f64)>, lo: f64, up: f64, is_int: impl Fn(usize) -> bool, col_lo: &[f64], col_up: &[f64]) -> bool {
+    let int = |v: f64| v.is_finite() && v == v.trunc();
+    let mut s = lo.abs().max(up.abs());
+    if !int(lo) || !int(up) {
+        return false;
+    }
+    for (j, a) in row {
+        if a == 0.0 {
+            continue;
+        }
+        if !is_int(j) || !int(a) || !int(col_lo[j]) || !int(col_up[j]) {
+            return false;
+        }
+        s += a.abs() * col_lo[j].abs().max(col_up[j].abs());
+    }
+    s <= 2.0f64.powi(53) && introw_hit()
+}
+
+/// 1 の単位の判定が効いた (前の許容と答えが変わりうる) 回数。0 の求解は札を切ったのと同じ道筋。診断 `ENOMOTO_DEBUG_INTROW` で最初の 1 回を出す
+static INTROW_HITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// [`INTROW_HITS`] を数えて真を返す
+pub(crate) fn introw_hit() -> bool {
+    if INTROW_HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0 && env_str!("ENOMOTO_DEBUG_INTROW").is_some() {
+        eprintln!("INTROW: a row was judged by units");
+    }
+    true
+}
+
 /// `FEASABS` が落とした (相対の項だけで通っていた) 点の確かめの回数。診断 `ENOMOTO_DEBUG_FEASABS` で出す
 pub(crate) static FEASABS_REJECT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -914,6 +974,24 @@ fn feas_tol(tol: f64, b: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 厳密な整数の行の 1 の破れ (右辺 1.76e11) は、列の端数 1e-11 に隠れていても受け入れない。連続列が混ざる行・境界が無限の行は前の許容のまま
+    /// (analysis/introw_20261229 の `big` 種 829)
+    #[test]
+    fn exact_int_rows_are_judged_by_units() {
+        let make = |int1: bool, up1: f64| {
+            MipProblem::from_rows(vec![0.0, 1.0], vec![1.0, up1], vec![1.0, 1.0], 0.0, 1.0, vec![true, int1], vec![vec![(0, -99999999999.0), (1, 1e11)]], vec![2.0], vec![f64::INFINITY])
+        };
+        // 活動 −(1e11 − 1) + 1e11 (1 + 1e-11) = 2 に見えるが、丸めると 1
+        let x = [1.0, 1.0 + 1e-11];
+        assert!(make(true, 5.0).exact_int_row(0));
+        assert!(!make(true, 5.0).is_feasible(&x, 1e-6));
+        assert!(make(true, 5.0).is_feasible(&[0.0, 1.0], 1e-6));
+        assert!(make(false, 5.0).is_feasible(&x, 1e-6));
+        assert!(!make(true, f64::INFINITY).exact_int_row(0));
+        // Σ|a| max|境界| が 2^53 を越える行も前のまま
+        assert!(!make(true, 1e6).exact_int_row(0));
+    }
 
     /// `ENOMOTO_T_DUAL_TOL_NOISE` (既定 16) の目的値の格子 ([`crate::simplex::mip_lp::TwoStageLp::set_objective_grid`]): MIP の Solver が LP に渡す
     /// 刻み (刈りの刻み `obj_step`、[`MipProblem::objective_step_mask`] に整数値に固定された列を足したもの) は、目的の定数項 (前処理の

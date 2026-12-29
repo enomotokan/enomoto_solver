@@ -238,7 +238,7 @@ fn detect(p: &MipProblem) -> Data {
 }
 
 /// 強連結成分の番号 (Tarjan、再帰なし)
-fn scc(adj: &[Vec<u32>]) -> Vec<u32> {
+pub(crate) fn scc(adj: &[Vec<u32>]) -> Vec<u32> {
     let n = adj.len();
     let (mut idx, mut low, mut comp) = (vec![u32::MAX; n], vec![0u32; n], vec![u32::MAX; n]);
     let (mut st, mut t, mut nc) = (Vec::new(), 0u32, 0u32);

@@ -150,6 +150,87 @@ pub(crate) fn pivlog_take() -> [u64; 20] {
     PIVLOG.with(|p| std::mem::take(&mut *p.borrow_mut()))
 }
 
+/// 診断 `ENOMOTO_DIAG_FTRANKIND=K` (analysis/rootlp5_20261229 の 6 節): `K` 反復ごとに、融合した FTRAN の 3 本 (入る列・DSE の `tau`・
+/// 境界の反転) を、写した因子で 1 本ずつ解き直して計る。本体の因子・値・時計には触らないので道筋は変わらない。
+/// `ENOMOTO_DEBUG_LU_TINYCNT` を併用すると `U` 段で触った要素数も出る
+mod ftran_kind {
+    use super::sparse_lu::{tiny_cnt_ftran, FtLu, GpScratch};
+    use std::time::Instant;
+    /// [回数, 右辺の非零, 結果の非零, うち 1e-14 超, 超疎の ns, 全走査の ns, U の起点, うち屑, U の要素, うち屑の分]
+    #[derive(Default)]
+    struct Acc {
+        kind: [[f64; 10]; 3],
+        shape: [f64; 4],
+        fused_ns: f64,
+        n: f64,
+    }
+    thread_local!(static ACC: std::cell::RefCell<Acc> = std::cell::RefCell::new(Acc::default()));
+
+    pub(super) fn every() -> usize {
+        static V: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+        *V.get_or_init(|| env_str!("ENOMOTO_DIAG_FTRANKIND").and_then(|v| v.parse().ok()).unwrap_or(0))
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn sample(lu: &FtLu, m: usize, col: &[(usize, f64)], rho: &[f64], flip: Option<&[f64]>, fused_ns: usize) {
+        let lu = lu.clone();
+        let sp = |v: &[f64]| -> Vec<(usize, f64)> { v.iter().enumerate().filter(|x| *x.1 != 0.0).map(|(i, &x)| (i, x)).collect() };
+        let rhs = [Some(col.to_vec()), Some(sp(rho)), flip.map(sp)];
+        let (mut scratch, mut out, mut gp) = (vec![0.0; m], vec![0.0; m], GpScratch::new(m));
+        ACC.with(|a| {
+            let mut a = a.borrow_mut();
+            a.n += 1.0;
+            a.fused_ns += fused_ns as f64;
+            for (s, v) in a.shape.iter_mut().zip(lu.diag_shape()) {
+                *s += v as f64;
+            }
+            for (k, b) in rhs.iter().enumerate() {
+                let Some(b) = b else { continue };
+                let mut ns = [0.0; 2];
+                let mut cnt = [0u64; 4];
+                for (h, t) in ns.iter_mut().enumerate() {
+                    gp.u_hyper = h == 0;
+                    // 1 回目はキャッシュを温めるだけ
+                    for rep in 0..2 {
+                        let c0 = tiny_cnt_ftran();
+                        let t0 = Instant::now();
+                        lu.solve_sparse_into_hyper(b, &mut scratch, &mut gp, &mut out);
+                        *t = t0.elapsed().as_nanos() as f64;
+                        if h == 0 && rep == 0 {
+                            let c1 = tiny_cnt_ftran();
+                            for i in 0..4 {
+                                cnt[i] = c1[i] - c0[i];
+                            }
+                        }
+                    }
+                }
+                let nz = out.iter().filter(|v| **v != 0.0).count();
+                let big = out.iter().filter(|v| v.abs() > 1e-14).count();
+                let add = [1.0, b.len() as f64, nz as f64, big as f64, ns[0], ns[1], cnt[0] as f64, cnt[1] as f64, cnt[2] as f64, cnt[3] as f64];
+                for (x, y) in a.kind[k].iter_mut().zip(add) {
+                    *x += y;
+                }
+            }
+        });
+    }
+
+    pub(super) fn report(m: usize) {
+        let a = ACC.with(|a| std::mem::take(&mut *a.borrow_mut()));
+        if a.n == 0.0 {
+            return;
+        }
+        let s = a.shape.map(|v| v / a.n);
+        eprintln!("FTRANKIND m {m} samples {} fused_us {:.1} nnz_L {:.0} nnz_U {:.0} nnz_R {:.0} n_R {:.1}", a.n, a.fused_ns / a.n / 1e3, s[0], s[1], s[2], s[3]);
+        for (name, k) in ["aq", "dse", "bfrt"].iter().zip(&a.kind) {
+            if k[0] > 0.0 {
+                let p = |i: usize| k[i] / k[0];
+                eprintln!("FTRANKIND {name} n {} rhs {:.1} nnz {:.1} big {:.1} hyper_us {:.1} full_us {:.1} u_src {:.0} u_src_tiny {:.0} u_el {:.0} u_el_tiny {:.0}", k[0], p(1), p(2), p(3), p(4) / 1e3, p(5) / 1e3, p(6), p(7), p(8), p(9));
+            }
+        }
+    }
+}
+
 /// `ENOMOTO_PROF_PHASES_EXT` 診断用のフェーズ別計時カウンタ(`simplex::prof_phases` の拡張版)。
 /// [`solve_slope_intercept_dual`] の主ループの時間がどこで使われるかを測る。値はすべてナノ秒または
 /// 回数の累計で、`reset` で 0 に戻し `report` で標準エラーに出力する。制御フローには使わない。
@@ -3088,7 +3169,7 @@ impl Drop for LuClockLog {
 /// を、構造の列とスラックに分けて数え、大きい順に 5 本を出す
 fn lb_bad_report(std: &StdForm, basis: &[usize], y: &[f64]) {
     let ymax = y.iter().fold(0.0f64, |a, v| a.max(v.abs()));
-    let tiny = 1e-9 * (1.0 + ymax);
+    let tiny = lb_tiny(ymax);
     let n = std.n_total - std.n_rows;
     let basic: crate::fixhash::HashSet<usize> = basis.iter().copied().collect();
     let mut v: Vec<(f64, usize)> = Vec::new();
@@ -3103,6 +3184,19 @@ fn lb_bad_report(std: &StdForm, basis: &[usize], y: &[f64]) {
     let nb = v.iter().filter(|x| basic.contains(&x.1)).count();
     let top: Vec<String> = v.iter().take(5).map(|&(d, j)| format!("{}{} d={d:.2e} [{}, {}]{}", if j < n { "x" } else { "row " }, if j < n { j } else { j - n }, std.lb[j], std.ub[j], if basic.contains(&j) { " basic" } else { "" })).collect();
     eprintln!("LB_BAD ymax {ymax:.3e} tiny {tiny:.1e}: structural {ns} slack {} (basic {nb}); {}", v.len() - ns, top.join("; "));
+}
+
+/// 双対の下界で、境界が無限の向きの被約費用を 0 とみなす大きさ。双対の最大 `ymax` の 1e-9 倍だが、`ENOMOTO_T_LB_TINY_CAP` (既定 1e-6、0 で上限なし) までにする
+/// (丸めの大きさ 1e-14 (1 + ymax) は下回らない)。big-M の行の双対は 1e9 を越え、上限がないと 1 を越える本物の被約費用まで捨てて、下界が真の値より大きくなる
+/// (fuzz_switch の種 92489: 最適解を含む強分枝の子を「打ち切りに達した」と刈っていた。analysis/widecoef_20261224 の 74 節)
+pub(crate) fn lb_tiny(ymax: f64) -> f64 {
+    let t = 1e-9 * (1.0 + ymax);
+    let cap = tunable!("ENOMOTO_T_LB_TINY_CAP", 1e-6, f64);
+    if cap > 0.0 {
+        t.min(cap.max(1e-14 * (1.0 + ymax)))
+    } else {
+        t
+    }
 }
 
 /// 今の基底の双対 `y = B^{-T} c_B` (真の費用) から、元の問題の最適値の下界
@@ -3157,7 +3251,7 @@ fn bound_duals(std: &StdForm, basis: &[usize], lu: &sparse_lu::FtLu) -> Vec<f64>
 /// 双対 `y` での下界 `L(y)` (式は [`lower_bound_from_basis`])
 fn lower_bound_at(std: &StdForm, y: &[f64]) -> f64 {
     let ymax = y.iter().fold(0.0f64, |a, v| a.max(v.abs()));
-    let tiny = 1e-9 * (1.0 + ymax);
+    let tiny = lb_tiny(ymax);
     let mut lb: f64 = std.b.iter().zip(y).map(|(b, y)| b * y).sum();
     // 診断 `ENOMOTO_MIP_NODECUT_STAT` ([`ExtLive`] を付けた求解): 下界が -inf になる列 (境界が無限で被約費用の符号が逆) を
     // 飛ばした値 (正しい下界ではない) を [`LB_RELAXED`] に残す (その列がなければ途中で止まっていた反復の見積もり用)
@@ -6740,6 +6834,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             xprof("main_ext");
             if profile_phases {
                 prof_phases::report(wall_t0.elapsed().as_nanos() as usize);
+                ftran_kind::report(m);
             }
             // 時間・反復の上限で止まるときは、求められていれば今の基底・DSE 重み・非基底列の置き場所を残す (続きを解くため)
             if WANT_STOP_STATE.with(|w| w.get()) && matches!(ext_stop(), ExtStop::TimeLimit | ExtStop::IterationLimit) {
@@ -7065,6 +7160,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 if z1 < -Z_SLOPE_TOL && !opts.distinguish_infeasible_unbounded {
                     if profile_phases {
                         prof_phases::report(wall_t0.elapsed().as_nanos() as usize);
+                        ftran_kind::report(m);
                     }
                     return Some(SimplexResult { status: Status::InfeasibleOrUnbounded, x: None });
                 }
@@ -7124,6 +7220,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             }
             if profile_phases {
                 prof_phases::report(wall_t0.elapsed().as_nanos() as usize);
+                ftran_kind::report(m);
             }
             if noise_diag {
                 eprintln!("DEBUG_EXT: degenerate_pivots={diag_degen} max_run={diag_degen_max_run} cost_shifts={diag_shift_events} shifted_cols={diag_shift_cols} harris2_shifts={diag_h2_shifts} xb_mismatch={:.3e}@{}", diag_xb_mismatch.0, diag_xb_mismatch.1);
@@ -7727,6 +7824,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             }
             if profile_phases {
                 prof_phases::report(wall_t0.elapsed().as_nanos() as usize);
+                ftran_kind::report(m);
             }
             if phase == Phase::A {
                 // 傾き問題は `x^1 = 0` で実行可能(論文 7.1 節)なので段階 A が実行不能を証明することは
@@ -8142,6 +8240,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             }
             if profile_phases {
                 prof_phases::report(wall_t0.elapsed().as_nanos() as usize);
+                ftran_kind::report(m);
             }
             if phase == Phase::A {
                 // 段階 A は実行不能を証明できない(傾き問題は `x^1 = 0` で実行可能、論文 7.1 節)ので数値的破綻として `None`。
@@ -8444,6 +8543,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         lc.gate(dcl::DRHS, kernel.density_col().expected(), crate::params::lu::EXPECTED_DENSE_FRACTION);
         // 部分 `tau` は DSE 重み更新が入る列の非ゼロ行だけを読む場合(フリップ結果の併合なし)に限る。
         kernel.ftran_track().partial_tau = partial_tau && !combined_pending;
+        let mut kind_t: Option<usize> = None;
         timed!(profile_phases, prof_phases::FTRAN, {
             if profile_phases && kernel.density_col().predicts_dense() && !lu.should_use_dense_solve(std.cols.col(q).len()) {
                 prof_phases::DENSITY_GATE_FTRANS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -8464,9 +8564,11 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 FtranFuse::None
             };
             let lc_t0 = lc.now();
+            let kind_t0 = (ftran_kind::every() > 0 && iter_idx % ftran_kind::every() == 0).then(std::time::Instant::now);
             let (a_nnz, b_nnz, c_nnz) =
                 kernel.ftran_fused::<BIG>(&lu, std.cols.col(q), fuse, &mut alpha_full, &mut tau, &mut combined_alpha_base, Some(&mut rho_steps), par_ftran_dense);
             lc.add_ns(dcl::SOLVEUS + 1, lc_t0);
+            kind_t = kind_t0.map(|t| t.elapsed().as_nanos() as usize);
             if let Some(c) = c_nnz {
                 combined_base_nnz = c;
             }
@@ -8486,6 +8588,9 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 prof_phases::DENSITY_COL_AQ_PPT.store((kernel.density_col().expected() * 1000.0) as usize, std::sync::atomic::Ordering::Relaxed);
             }
         });
+        if let Some(ns) = kind_t {
+            ftran_kind::sample(&lu, m, std.cols.col(q), &rho, combined_deferred.then_some(&combined_base[..]), ns);
+        }
         if combined_deferred {
             combined_nnz = combined_base_nnz + combined_slope_nnz;
             density_bfrt.record(combined_base_nnz, m);
@@ -9474,6 +9579,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     }
     if profile_phases {
         prof_phases::report(wall_t0.elapsed().as_nanos() as usize);
+        ftran_kind::report(m);
     }
     if env_str!("ENOMOTO_DEBUG_DISCARD_MAX").is_some() {
         eprintln!("DISCARD_MAX {discards_since_pivot_max} iters={max_iters} m={m} exhausted");
