@@ -1,0 +1,126 @@
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index c6bf02d393..3bdb0a7811 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -10063,6 +10063,16 @@ fn dependent_equalities(p: &MipProblem, params: &MipParams) -> Option<Vec<bool>>
+         } else {
+             crate::presolve::redundancy::independent_equality_rows_until(&eq_rows, p.n, &mut stop)
+         };
++        // 試作 `ENOMOTO_MIP_DEPROW` (`s`: 短い行を落とす、`l`: 長い行を落とす。analysis/noconst_20261224/next.md 6.26 節)
++        let (mut keep, mut work) = (keep, work);
++        if let Some(m) = env_str!("ENOMOTO_MIP_DEPROW") {
++            if let Some(r) = keep.as_ref().map(|k| k.len()).filter(|&r| r < eq_rows.len()) {
++                match crate::presolve::redundancy::independent_rows_by_length(&eq_rows, p.n, r, m.contains('s'), &mut work) {
++                    Some(k) => keep = Some(k),
++                    None => eprintln!("MIP: DEPROW: the rank differs, not used"),
++                }
++            }
++        }
+         crate::ticks::add(crate::ticks::PRE, work);
+         // やめたときは全部の等式を残す (独立とみなす)
+         let stopped = keep.is_none();
+@@ -14094,8 +14104,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
+     /// 根の段 (LP プロービングなど) で、固定を伝播し切った後に呼ぶ: 段の始めに変更の記録が空 (`at_root`) だったなら、伝播で積まれた記録を
+     /// 大域の境界に確定する ([`super::domain::Domain::commit_root`])。確定しないと記録が残り、次の固定が保留 (`pending_global`) に回って今の範囲に
+     /// 効かず (同じ列を固定し続ける)、記録が空のときだけ働く根の段 (`rcloop_round`・`rlpp_round`) も止まる (analysis/noconst_20261224/next.md 6.24)
++    #[track_caller]
+     pub(super) fn root_commit_after(&mut self, at_root: bool) {
++        // 診断 (analysis/noconst_20261224/next.md 6.25.1): `ENOMOTO_T_ROOTCOMMIT=0` で確定しない。確定する (はずの) 所を記録に出す
+         if at_root && self.dom.stack_len() != 0 {
++            let on = tunable!("ENOMOTO_T_ROOTCOMMIT", 1usize, usize) != 0;
++            if env_str!("ENOMOTO_MIP_LOG").is_some() {
++                eprintln!("ROOTCOMMIT on {on} at {} stack {} submip {}", std::panic::Location::caller().line(), self.dom.stack_len(), self.params.submip);
++            }
++            if !on {
++                return;
++            }
+             self.dom.commit_root();
+         }
+     }
+diff --git a/src/presolve/redundancy.rs b/src/presolve/redundancy.rs
+index 679f2023cf..fc5dcc4119 100644
+--- a/src/presolve/redundancy.rs
++++ b/src/presolve/redundancy.rs
+@@ -106,6 +106,82 @@ pub(crate) fn independent_equality_rows_until(rows: &[(Vec<(usize, f64)>, f64)],
+     (keep, w)
+ }
+ 
++/// 試作 `ENOMOTO_MIP_DEPROW` (analysis/noconst_20261224/next.md 6.26 節): 従属な等式のうちどれを落とすかを、行の長さで選ぶ。
++/// 落とせる行の組は 1 通りではない (従属の関係に出る行ならどれでも同じ解の集合)。`rows` を長い順 (`drop_short`) か短い順に 1 本ずつ
++/// それまでの行で消去し、残りが (拡大した) 元のノルムの `DEP_TOL` 倍以下になった行を落とす。貪欲なので、落とす行の長さの合計は最小 (最大) になる。
++/// 残した行の数が `rank` (Markowitz 消去の答え) と違えば、丸めで判定が割れているので `None`。`w` に触れた要素の数を足す。
++pub(crate) fn independent_rows_by_length(rows: &[(Vec<(usize, f64)>, f64)], n: usize, rank: usize, drop_short: bool, w: &mut u64) -> Option<Vec<usize>> {
++    use std::cmp::Reverse;
++    let mut order: Vec<usize> = (0..rows.len()).collect();
++    order.sort_by_key(|&i| if drop_short { (Reverse(rows[i].0.len()), i) } else { (Reverse(usize::MAX - rows[i].0.len()), i) });
++    let mut cnt = vec![0usize; n + 1];
++    for (r, _) in rows {
++        for &(j, _) in r {
++            cnt[j] += 1;
++        }
++    }
++    cnt[n] = usize::MAX; // 右辺の列は最後に選ぶ
++    // 列 -> その列をピボットに持つ行 (pivots の添字)
++    let mut piv_of = vec![usize::MAX; n + 1];
++    let mut pivots: Vec<Vec<(usize, f64)>> = Vec::new(); // 先頭がピボット、値は 1 に正規化
++    let mut x = vec![0.0f64; n + 1];
++    let mut seen = vec![false; n + 1];
++    let mut keep = Vec::new();
++    for i in order {
++        let (r, rhs) = &rows[i];
++        let mut touched: Vec<usize> = Vec::new();
++        // それまでのピボットの行は自分より前のピボットの列を持たないので、番号の若い順に消せば各ピボット 1 度で済む
++        let mut heap = std::collections::BinaryHeap::new();
++        let mut norm = 0.0f64;
++        for (j, v) in r.iter().copied().chain(std::iter::once((n, *rhs))).filter(|t| t.1 != 0.0) {
++            x[j] = v;
++            seen[j] = true;
++            touched.push(j);
++            norm += v * v;
++            if piv_of[j] != usize::MAX {
++                heap.push(Reverse(piv_of[j]));
++            }
++        }
++        let tol = DEP_TOL * norm.sqrt();
++        *w += touched.len() as u64;
++        while let Some(Reverse(k)) = heap.pop() {
++            let f = x[pivots[k][0].0];
++            x[pivots[k][0].0] = 0.0;
++            if f.abs() <= tol {
++                continue;
++            }
++            *w += pivots[k].len() as u64;
++            for &(j, v) in &pivots[k][1..] {
++                if !seen[j] {
++                    seen[j] = true;
++                    touched.push(j);
++                    if piv_of[j] != usize::MAX {
++                        heap.push(Reverse(piv_of[j]));
++                    }
++                }
++                x[j] -= f * v;
++            }
++        }
++        let mx = touched.iter().map(|&j| x[j].abs()).fold(0.0, f64::max);
++        if mx > tol {
++            // 閾値ピボット: 最大の 0.1 倍以上のうち、列の数が最も少ないもの
++            let pj = touched.iter().copied().filter(|&j| x[j].abs() >= 0.1 * mx).min_by_key(|&j| (cnt[j], j)).unwrap();
++            let pv = x[pj];
++            let mut row = vec![(pj, 1.0)];
++            row.extend(touched.iter().filter(|&&j| j != pj && x[j].abs() > tol).map(|&j| (j, x[j] / pv)));
++            piv_of[pj] = pivots.len();
++            pivots.push(row);
++            keep.push(i);
++        }
++        for j in touched {
++            x[j] = 0.0;
++            seen[j] = false;
++        }
++    }
++    keep.sort_unstable();
++    (keep.len() == rank).then_some(keep)
++}
++
+ /// [`reduce_equalities`] の重複行除去 ([`dedupe_rows`]) だけを行い、
+ /// ランク判定はしない版。`run_extended` の既定動作
+ /// (`ENOMOTO_REDEQ_MODE` で切替)。
