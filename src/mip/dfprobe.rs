@@ -153,7 +153,7 @@ fn redundant(p: &MipProblem, i: usize, d: &Dom) -> (bool, bool) {
     let (l, u) = (p.row_lo[i], p.row_up[i]);
     let ok = |b: f64, a: f64, short: f64| b.is_infinite() || short <= 0.0 || {
         let mag: f64 = p.rows[i].iter().map(|&(j, c)| (c * d.lo[j]).abs().max((c * d.up[j]).abs())).filter(|v| v.is_finite()).sum();
-        short <= super::rowdrop_tol(TOL * (1.0 + b.abs() + a.abs()), b.abs() + mag)
+        short <= super::rowdrop_tol(p, i, TOL * (1.0 + b.abs() + a.abs()), b.abs() + mag)
     };
     (lr && ok(l, mn, l - mn), ur && ok(u, mx, mx - u))
 }
