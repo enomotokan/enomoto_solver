@@ -2937,7 +2937,10 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// `ENOMOTO_MIP_IBAGG` ([`super::ibagg`]、既定で入る): 集約した結びつきの行を分けた組 (最初に使うときに作る)
     pub(super) ibagg_links: Option<std::rc::Rc<Vec<super::ibagg::Link>>>,
     /// 試作 `ENOMOTO_MIP_RLT` ([`super::rlt`]): 見つけた積の関係 (最初の分離で 1 度だけ作る) と、族の中の選びの状態
-    pub(super) rlt_prods: Option<std::rc::Rc<super::rlt::Prods>>,
+    pub(super) rlt_prods: Option<std::sync::Arc<super::rlt::Prods>>,
+    /// RLT の検出と分離に使った手間の累計と、伸び ÷ 手間の比の貯め ([`Solver::rlt_budget`])
+    pub(super) rlt_used: f64,
+    pub(super) rlt_credit: f64,
     pub(super) rlt_sel: Option<(f64, f64)>,
     /// 目的関数の非零の係数 (目的関数の伝播用、最初に使うときに作る)
     obj_cols: Option<std::rc::Rc<Vec<(usize, f64)>>>,
@@ -3280,6 +3283,8 @@ pub(crate) struct TreeSnapshot {
     clq_lazy: Vec<(usize, Vec<u32>)>,
     /// 試作 `ENOMOTO_MIP_GEN_LAZY`: 写しを作ったときに LP で外していた一般の行
     gen_lazy: genlazy::GenLazy,
+    /// 試作 `ENOMOTO_MIP_RLT`: 根で見つけた積の関係 (裏のカットの写しが検出をやり直さない。境界が締まっても関係は成り立つ)
+    rlt_prods: Option<std::sync::Arc<super::rlt::Prods>>,
 }
 
 /// `ENOMOTO_MIP_TREE_ROOT_BASIS` (試作、inv/mzzv42z-r4-20261021、既定では使わない): 木を分け合う従が写しの根の LP を、主の LP の
@@ -11400,7 +11405,9 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         multi_ticks: 0.0,
         wclock0: crate::ticks::work_clock(),
         ibagg_links: None,
-        rlt_prods: None,
+        rlt_prods: snap.as_ref().and_then(|sn| sn.rlt_prods.clone()),
+        rlt_used: 0.0,
+        rlt_credit: 0.0,
         rlt_sel: None,
         obj_cols: None,
         objclq_part: None,
@@ -47325,7 +47332,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 除く含意がなければ写さない
         let orig = self.orig.as_ref().map(|o| if gap4('o') && !(o.conflict_edges.is_empty() && o.implied_bounds.is_empty()) { std::sync::Arc::new(o.clone_without_implications()) } else { o.clone() });
         let root_basis = if tree_root_basis() { Some(self.lp.basis()) } else { None };
-        let snap = TreeSnapshot { serial, p, lo: self.dom.global_lo.clone(), up: self.dom.global_up.clone(), rows, pool, pc: self.pc.clone(), nodes: snodes, valid_below: self.prune_limit(), hcm_auto: self.sep.hcm_auto, sep_node_off: self.sep.sep_adapt.node_off, vb_impl_rootx: self.smat.vb_impl_rootx.clone(), ls_root_x: self.ls_root_x.clone(), sepl: self.sep.sl.for_tree(), orbitopes: (*self.orbitopes).clone(), orig, lex_gens: (*self.lex_gens).clone(), sst_chain: (*self.sst_chain).clone(), of_gens: self.of_gens.clone(), refl_gens: self.symdyn.as_ref().map(|d| d.refl()).unwrap_or_default(), root_basis, clq_lazy: self.clq_lazy.clone(), gen_lazy: self.gen_lazy.clone() };
+        let snap = TreeSnapshot { serial, p, lo: self.dom.global_lo.clone(), up: self.dom.global_up.clone(), rows, pool, pc: self.pc.clone(), nodes: snodes, valid_below: self.prune_limit(), hcm_auto: self.sep.hcm_auto, sep_node_off: self.sep.sep_adapt.node_off, vb_impl_rootx: self.smat.vb_impl_rootx.clone(), ls_root_x: self.ls_root_x.clone(), sepl: self.sep.sl.for_tree(), orbitopes: (*self.orbitopes).clone(), orig, lex_gens: (*self.lex_gens).clone(), sst_chain: (*self.sst_chain).clone(), of_gens: self.of_gens.clone(), refl_gens: self.symdyn.as_ref().map(|d| d.refl()).unwrap_or_default(), root_basis, clq_lazy: self.clq_lazy.clone(), gen_lazy: self.gen_lazy.clone(), rlt_prods: self.rlt_prods.clone() };
         if self.params.verbose && env_str!("ENOMOTO_MIP_BISECT_VERBOSE").is_some() {
             eprintln!("MIP: tree snapshot {serial}: {} nodes, {} cut rows, valid below {:.10e} ({:.1}s)", snap.nodes.len(), snap.rows.len(), snap.valid_below, self.start.elapsed().as_secs_f64());
         }
