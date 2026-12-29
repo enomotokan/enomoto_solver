@@ -1253,6 +1253,8 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
     // 診断: 暫定解の指紋 (値の並びの FNV)。閉じた行に出す
     let pre_fp = pre_inc.as_ref().map(|x| x.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, v| (h ^ v.to_bits()).wrapping_mul(0x100_0000_01b3)));
     let tr0 = crate::ticks::total();
+    // 診断 `ENOMOTO_MIP_PRELCG_PARTS`: この回の手間の種類ごとの内訳 (回の手間の 1% 以上の種類) を回の終わりに出す
+    let parts0 = if env_str!("ENOMOTO_MIP_PRELCG_PARTS").is_some() { crate::ticks::weighted_parts() } else { Vec::new() };
     let _wall = WallNote(std::time::Instant::now());
     let mut dom = Domain::new(prob);
     dom.dbg_sol = crate::presolve::debug_witness_point(prob.n).map(std::sync::Arc::new);
@@ -2254,6 +2256,12 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
     let used = crate::ticks::total() - tr0;
     s.spent += used;
     s.last_used = used;
+    if !parts0.is_empty() {
+        let p1 = crate::ticks::weighted_parts();
+        let mut d: Vec<(&str, f64)> = p1.iter().zip(&parts0).map(|(a, b)| (a.0, a.1 - b.1)).filter(|x| x.1.abs() > 0.01 * used.abs().max(1.0)).collect();
+        d.sort_by(|a, b| b.1.abs().total_cmp(&a.1.abs()));
+        eprintln!("MIP: PRELCG parts: round {}: used {used:.3e}: {}", s.st.rounds, d.iter().map(|(n, v)| format!("{n} {v:.3e}")).collect::<Vec<_>>().join(", "));
+    }
     if has('G') {
         let med = |mut v: Vec<f64>| -> f64 {
             if v.is_empty() {

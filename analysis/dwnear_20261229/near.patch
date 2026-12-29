@@ -1,0 +1,66 @@
+diff --git a/src/mip/dwbound.rs b/src/mip/dwbound.rs
+index bb4cc4ebc4..2e8bc7cd6b 100644
+--- a/src/mip/dwbound.rs
++++ b/src/mip/dwbound.rs
+@@ -305,6 +305,7 @@ fn detect(p: &MipProblem, r: &Rows, cap: f64) -> Option<(u16, Split)> {
+         }
+     }
+     cand.sort_by(|a, b| b.0.total_cmp(&a.0).then(b.1.cmp(&a.1)));
++    let mut near_hit = 0u8;
+     for (_, keep) in &cand {
+         if crate::ticks::total() - tk0 > cap {
+             return None;
+@@ -324,13 +325,52 @@ fn detect(p: &MipProblem, r: &Rows, cap: f64) -> Option<(u16, Split)> {
+         let (cc, rc) = colors(p, r, *keep, false);
+         crate::ticks::add(crate::ticks::HEUR, (6 * nnz + 4 * p.n) as u64);
+         let sig: Vec<u64> = sp.blocks.iter().map(|b| signature(b, &cc, &rc)).collect();
++        // 数え用の文字: `s` = 型ごとの行の数・整数と連続の列の数・非零の数が同じ、`b` = 非零の数を問わない、`p` = 行の型の集まりだけが同じ、`y` = 条件なし
++        let near = |b: &(Vec<usize>, Vec<usize>), lv: usize| -> u64 {
++            let mut k = [0u64; 16];
++            for &i in &b.0 {
++                k[r.kind[i] as usize] += 1;
++            }
++            if lv == 3 {
++                k.iter_mut().for_each(|v| *v = (*v > 0) as u64);
++            }
++            let mut h = k.iter().fold(0u64, |h, &v| mix(h ^ v.wrapping_add(0x9e3779b97f4a7c15)));
++            if lv <= 2 {
++                let ni = b.1.iter().filter(|&&j| p.is_int[j]).count();
++                h = mix(mix(h ^ ni as u64) ^ b.1.len() as u64);
++            }
++            if lv <= 1 {
++                h = mix(h ^ b.0.iter().map(|&i| r.rows[i].len()).sum::<usize>() as u64);
++            }
++            if lv == 4 { 0 } else { h }
++        };
++        let good0 = |b: &(Vec<usize>, Vec<usize>)| b.1.iter().any(|&j| p.is_int[j]) && (b.0.len() >= 2 || !easy(r.kind[b.0[0]]));
++        if has('k') {
++            // 段 0 (いまの条件) 〜 4 (条件なし) のそれぞれで、初めて条件に当たる分け方を出す
++            let ln: usize = sp.link.iter().map(|&i| r.rows[i].len()).sum();
++            for lv in (0..5).filter(|lv| near_hit >> lv & 1 == 0).collect::<Vec<usize>>() {
++                let g: Vec<u64> = if lv == 0 { sig.clone() } else { sp.blocks.iter().map(|b| near(b, lv)).collect() };
++                let mut c: std::collections::BTreeMap<u64, usize> = Default::default();
++                g.iter().for_each(|&s| *c.entry(s).or_default() += 1);
++                let tw: usize = sp.blocks.iter().zip(&g).filter(|(b, s)| (lv == 4 || c[s] >= 2) && good0(b)).map(|(b, _)| b.0.iter().map(|&i| r.rows[i].len()).sum::<usize>()).sum();
++                if tw > 0 && tw >= ln {
++                    near_hit |= 1 << lv;
++                    eprintln!("DWNEAR\t{lv}\t{keep:#x}\t{}\t{}\t{}\t{}\t{tw}\t{ln}", sp.blocks.len(), c.len(), c.values().filter(|&&v| v >= 2).sum::<usize>(), sp.link.len());
++                }
++            }
++            continue;
++        }
++        let sig = match ['s', 'b', 'p', 'y'].iter().position(|&l| has(l)) {
++            Some(t) => sp.blocks.iter().map(|b| near(b, t + 1)).collect(),
++            None => sig,
++        };
+         let mut c: std::collections::BTreeMap<u64, usize> = Default::default();
+         for &s in &sig {
+             *c.entry(s).or_default() += 1;
+         }
+         // 仲間がいて、下界が LP 緩和を越えうるブロックの非零の数が、つなぐ行の非零の数以上
+         let good = |b: &(Vec<usize>, Vec<usize>)| b.1.iter().any(|&j| p.is_int[j]) && (b.0.len() >= 2 || !easy(r.kind[b.0[0]]));
+-        let tw: usize = sp.blocks.iter().zip(&sig).filter(|(b, s)| (c[s] >= 2 || has('x')) && good(b)).map(|(b, _)| b.0.iter().map(|&i| r.rows[i].len()).sum::<usize>()).sum();
++        let tw: usize = sp.blocks.iter().zip(&sig).filter(|(b, s)| (c[s] >= 2 || has('x') || has('y')) && good(b)).map(|(b, _)| b.0.iter().map(|&i| r.rows[i].len()).sum::<usize>()).sum();
+         let ln: usize = sp.link.iter().map(|&i| r.rows[i].len()).sum();
+         if env_str!("ENOMOTO_MIP_DWBOUND_TRACE").is_some() {
+             // 診断: 分け方の候補ごとに、ブロックの (行・列・非零・印の頭) を大きい順に出す
