@@ -355,7 +355,7 @@ pub(crate) fn cmirclq_on() -> bool {
 pub static CMIRCLQ_STATS: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
 
 /// 生成した切除平面 `sum coef_k v_k <= rhs` と、その効き目 (違反量 / 係数のノルム)。
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct RawCut {
     pub coefs: Vec<(usize, f64)>,
     pub rhs: f64,
@@ -399,6 +399,185 @@ fn cmirgen(c: char) -> bool {
         Some(v) => v.to_string(),
     })
     .contains(c)
+}
+
+/// 試作 `ENOMOTO_MIP_INTBIN` (既定は切、analysis/reform_20261229/5_intbin): 範囲の狭い整数列 y を値ごとの 0-1 列に書いて (y = Σ k z_k、Σ z_k <= 1)
+/// c-MIR を作り、z を消して元の列に戻す。`1` = 元の空間の c-MIR と効き目の良い方、`b` = 両方を候補にする
+pub(crate) fn intbin_on(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_INTBIN").is_some_and(|v| v.contains(c) || (c == '1' && v.contains('b')))
+}
+
+/// [`intbin_on`] の診断 (`ENOMOTO_MIP_LOG` で最後に出す): 当てはまる項のある行, カットができた行, 元の c-MIR より良かった行, 元の c-MIR がなかった行, 値を評価した数
+pub static INTBIN_STATS: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
+
+/// MIR の関数 φ(t) = ⌊t⌋ + max(0, frac(t) − f0) / (1 − f0) (連続で、傾きは 0 か 1 / (1 − f0))
+fn mir_phi(t: f64, f0: f64) -> f64 {
+    let fl = t.floor();
+    fl + (t - fl - f0).max(0.0) / (1.0 - f0)
+}
+
+/// 値ごとの係数 G(k) = φ(at k) (k = 0..=w) を下から支える直線 α y + β のうち、`y` での値がいちばん大きいもの (下側の凸包の、`y` を含む辺)。
+/// β は全部の k で G(k) >= α k + β になるように計り直す
+fn intbin_line(at: f64, f0: f64, w: usize, y: f64, hull: &mut Vec<(f64, f64)>) -> (f64, f64) {
+    hull.clear();
+    for k in 0..=w {
+        let p = (k as f64, mir_phi(at * k as f64, f0));
+        while let [.., a, b] = hull[..] {
+            if (b.1 - a.1) * (p.0 - a.0) >= (p.1 - a.1) * (b.0 - a.0) {
+                hull.pop();
+            } else {
+                break;
+            }
+        }
+        hull.push(p);
+    }
+    let i = hull.partition_point(|p| p.0 <= y).clamp(1, hull.len() - 1);
+    let (a, b) = (hull[i - 1], hull[i]);
+    let al = (b.1 - a.1) / (b.0 - a.0);
+    (al, (0..=w).map(|k| mir_phi(at * k as f64, f0) - al * k as f64).fold(f64::INFINITY, f64::min))
+}
+
+/// 値ごとに分ける項か (単純な境界で置き換えた、有限の幅 2 以上の整数列)
+fn intbin_term(t: &Term) -> bool {
+    t.int && t.sub == Sub::Simple && t.yu >= 1.5 && t.yu <= MAX_SCALE
+}
+
+/// δ での z の空間の MIR を元の列に戻した係数 (`c` に項ごとの係数) と右辺・効き目。`all` でなければ LP 値が 0 の項は φ(a) のまま
+/// (効き目の比べ用)、`all` なら LP 値が 0 の項も傾きを上げる (切る量は変わらず、カットは強くなる)。切らなければ `None`
+fn intbin_eval(terms: &[Term], beta: f64, delta: f64, all: bool, c: &mut Vec<f64>, hull: &mut Vec<(f64, f64)>, work: &mut u64) -> Option<(f64, f64)> {
+    let b = beta / delta;
+    let f0 = b - b.floor();
+    if !f0_ok(f0, delta) || b.abs() > MAX_SCALE {
+        return None;
+    }
+    c.clear();
+    let (mut r, mut act, mut norm) = (b.floor(), 0.0, 0.0);
+    *work += terms.len() as u64;
+    for t in terms {
+        let at = t.a / delta;
+        let cj = if !t.int {
+            at / (1.0 - f0)
+        } else if intbin_term(t) && (all || t.yv > 1e-9) {
+            let w = t.yu.round() as usize;
+            *work += 2 * w as u64;
+            let (al, be) = intbin_line(at, f0, w, t.yv, hull);
+            r -= be;
+            al
+        } else {
+            mir_phi(at, f0)
+        };
+        act += cj * t.yv;
+        norm += cj * cj;
+        c.push(cj);
+    }
+    let viol = act - r;
+    (viol > 1e-6 && norm > 0.0).then(|| (r, viol / norm.sqrt()))
+}
+
+/// 値ごとの 0-1 列の空間の c-MIR ([`intbin_on`])。δ の候補は z の係数 |a| k (k は LP 値をはさむ 2 つの値) と、既存の c-MIR と同じ |a|、
+/// 最良のものの 1/2・1/4・1/8。項の向きの反転も既存と同じ手順で試す
+///
+/// 正しさ: y = k は z_k = 1 と同じなので、行 Σ a_j y_j <= b は z で Σ_j Σ_k (a_j k) z_jk <= b。その MIR は Σ_j Σ_k φ(a_j k / δ) z_jk <= ⌊b / δ⌋。
+/// 整数の点では左辺の項 j は G_j(y_j) = φ(a_j y_j / δ) で、α_j k + β_j <= G_j(k) が全部の k で成り立つので、Σ α_j y_j <= ⌊b / δ⌋ − Σ β_j
+fn intbin_cmir(vars: &CutVars, mut terms: Vec<Term>, mut beta: f64) -> Option<RawCut> {
+    use std::sync::atomic::Ordering::Relaxed;
+    if !terms.iter().any(|t| intbin_term(t) && t.yv > 1e-6) {
+        return None;
+    }
+    INTBIN_STATS[0].fetch_add(1, Relaxed);
+    let (mut c, mut hull, mut work) = (Vec::new(), Vec::new(), 0u64);
+    let mut deltas: Vec<f64> = Vec::new();
+    let push = |d: f64, ds: &mut Vec<f64>| {
+        if d > 1e-6 && !ds.iter().any(|&e| (e - d).abs() <= 1e-9 * d) {
+            ds.push(d);
+        }
+    };
+    for t in terms.iter().filter(|t| t.int && t.yv > 1e-6 && t.yv < t.yu - 1e-6) {
+        let a = t.a.abs();
+        push(a, &mut deltas);
+        if intbin_term(t) {
+            push(a * t.yv.floor(), &mut deltas);
+            push(a * t.yv.ceil(), &mut deltas);
+        }
+        if deltas.len() >= 12 {
+            break;
+        }
+    }
+    let mut best: Option<(f64, f64)> = None;
+    for &d in &deltas {
+        if let Some((_, e)) = intbin_eval(&terms, beta, d, false, &mut c, &mut hull, &mut work) {
+            if best.is_none_or(|x| e > x.1) {
+                best = Some((d, e));
+            }
+        }
+    }
+    if let Some((d0, _)) = best {
+        for q in [2.0, 4.0, 8.0] {
+            if let Some((_, e)) = intbin_eval(&terms, beta, d0 / q, false, &mut c, &mut hull, &mut work) {
+                if best.is_none_or(|x| e > x.1) {
+                    best = Some((d0 / q, e));
+                }
+            }
+        }
+    }
+    let mut out = None;
+    if let Some((delta, mut eff)) = best {
+        let mut tried = 0;
+        for i in 0..terms.len() {
+            let t = terms[i];
+            if !t.int || !t.yu.is_finite() || t.yv <= 1e-6 {
+                continue;
+            }
+            tried += 1;
+            if tried > 50 {
+                break;
+            }
+            terms[i] = Term { a: -t.a, comp: !t.comp, yv: t.yu - t.yv, ..t };
+            let b2 = beta - t.a * t.yu;
+            match intbin_eval(&terms, b2, delta, false, &mut c, &mut hull, &mut work) {
+                Some((_, e)) if e > eff + 1e-9 => {
+                    eff = e;
+                    beta = b2;
+                }
+                _ => terms[i] = t,
+            }
+        }
+        if let Some((mut r, _)) = intbin_eval(&terms, beta, delta, true, &mut c, &mut hull, &mut work) {
+            let mut coefs = Vec::with_capacity(terms.len());
+            for (t, &cj) in terms.iter().zip(&c) {
+                if cj != 0.0 {
+                    r += unsubstitute(vars, t, cj, &mut coefs);
+                }
+            }
+            if !coefs.is_empty() {
+                INTBIN_STATS[1].fetch_add(1, Relaxed);
+                out = Some(RawCut { coefs, rhs: r, kind: 0 });
+            }
+        }
+    }
+    crate::ticks::add(crate::ticks::SEP, work);
+    INTBIN_STATS[4].fetch_add(work, Relaxed);
+    terms_put(terms);
+    out
+}
+
+/// 既存の c-MIR の結果 `v` に [`intbin_cmir`] を合わせる
+fn intbin_merge(vars: &CutVars, v: &mut Vec<RawCut>, terms: Vec<Term>, beta: f64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let Some(c) = intbin_cmir(vars, terms, beta) else { return };
+    let Some(o) = v.first() else {
+        INTBIN_STATS[3].fetch_add(1, Relaxed);
+        v.push(c);
+        return;
+    };
+    // 同点 (相対 1e-3 以内) なら元の方 (`cmir_terms_hnfcut` と同じ)
+    if raw_efficacy(vars, &c) > raw_efficacy(vars, o) * (1.0 + 1e-3) + 1e-9 {
+        INTBIN_STATS[2].fetch_add(1, Relaxed);
+        if !intbin_on('b') {
+            v.clear();
+        }
+        v.push(c);
+    }
 }
 
 /// f0 の上限。`u` (既定): 決め打ちの上限を外し、1 − f0 が既存の可能性の許容誤差 ([`super::domain::FEASTOL`]、1e-6) 以下のもの
@@ -582,6 +761,13 @@ pub(crate) fn small_term_relax(bit: usize) -> bool {
     tunable!("ENOMOTO_T_SMALL_TERM_RELAX", 63usize, usize) & bit != 0
 }
 
+/// 集約した行の小さい項を落としてよいかを、1e-6 以下の係数と行の余裕も含めた「残す係数」の最小と比べるか (既定 1、0 で以前の動き: 1e-6 より大きい構造列の
+/// 係数とだけ比べる)。big-M の行 (1e7) を 1e-7 倍した集約で、7.28e-12 x を落とした後に整数列の係数が打ち消し合い、残った 1e-7 を 1 に広げて
+/// カットが最適解を 7.3e-5 切っていた (fuzz_switch の種 79987。analysis/widecoef_20261224 の 73 節)
+pub(crate) fn small_term_all() -> bool {
+    tunable!("ENOMOTO_T_SMALL_TERM_ALL", 1usize, usize) != 0
+}
+
 /// 列の打ち消しの残りを丸めの誤差とみなす幅 (打ち消す前の大きさに対する相対)
 pub(crate) const NOISE_REL: f64 = 64.0 * f64::EPSILON;
 
@@ -657,7 +843,10 @@ impl<'a> RowScan<'a> {
     /// 落としてもカットに効かないか
     fn negligible(&mut self, a: f64, l: f64, u: f64) -> bool {
         let row = self.row;
-        let amin = *self.amin.get_or_insert_with(|| row.iter().filter(|t| t.1.abs() > 1e-6).fold(f64::INFINITY, |m, t| m.min(t.1.abs())));
+        let amin = *self.amin.get_or_insert_with(|| {
+            let lim = if small_term_all() { 1e-12 } else { 1e-6 };
+            row.iter().filter(|t| t.1.abs() > lim).fold(f64::INFINITY, |m, t| m.min(t.1.abs()))
+        });
         amin < f64::INFINITY && a.abs() * l.abs().max(u.abs()) <= 1e-9 * amin
     }
 
@@ -2058,6 +2247,67 @@ fn mir_efficacy(terms: &[Term], beta: f64, delta: f64) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [`intbin_cmir`]: 乱数の 1 行 (幅 1〜6 の整数列 3 本と、ときどき連続列 1 本) で、カットが行の整数解を 1 つも切らず、LP の点を切ること
+    #[test]
+    fn intbin_cut_keeps_all_integer_points() {
+        let mut s = 0x1234_5678_9abc_def1u64;
+        let mut rnd = |n: u64| {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            s % n
+        };
+        let (mut made, mut better) = (0, 0);
+        for _ in 0..60000 {
+            let lo: Vec<f64> = (0..4).map(|_| rnd(5) as f64 - 2.0).collect();
+            let up: Vec<f64> = lo.iter().map(|l| l + 1.0 + rnd(6) as f64).collect();
+            let is_int = [true, true, true, false];
+            let cont = rnd(3) == 0;
+            let mut base: Vec<(usize, f64)> = (0..3).map(|k| (k, (rnd(41) as f64 - 20.0) / [1.0, 2.0, 7.0][rnd(3) as usize])).filter(|t| t.1 != 0.0).collect();
+            if cont {
+                base.push((3, -1.0 - rnd(4) as f64));
+            }
+            if base.is_empty() {
+                continue;
+            }
+            // LP の点: 1 本だけ小数にして、行をちょうど等号で満たす
+            let mut x: Vec<f64> = (0..4).map(|k| lo[k] + rnd((up[k] - lo[k]) as u64 + 1) as f64).collect();
+            let k = base[rnd(base.len() as u64) as usize].0;
+            x[k] = lo[k] + (up[k] - lo[k]) * (1 + rnd(98)) as f64 / 99.0;
+            x[3] = lo[3];
+            let rhs: f64 = base.iter().map(|&(j, a)| a * x[j]).sum();
+            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: None, imp: None };
+            let Some((terms, beta)) = substitute(&vars, &base, rhs) else { continue };
+            let old = cmir_terms(&vars, terms.clone(), beta);
+            let Some(c) = intbin_cmir(&vars, terms, beta) else { continue };
+            made += 1;
+            assert!(raw_efficacy(&vars, &c) > 0.0);
+            better += (raw_efficacy(&vars, &c) > 1.01 * old.map_or(0.0, |o| raw_efficacy(&vars, &o))) as usize;
+            let val = |v: &[(usize, f64)], p: &[f64]| v.iter().map(|&(j, a)| a * p[j]).sum::<f64>();
+            let r = |k: usize| (0..=(up[k] - lo[k]) as usize).map(move |i| i as f64);
+            for a in r(0) {
+                for b in r(1) {
+                    for d in r(2) {
+                        // 連続列は両端と、行を等号にする値
+                        let mut p = [lo[0] + a, lo[1] + b, lo[2] + d, lo[3]];
+                        let mut ends = vec![lo[3], up[3]];
+                        if let Some(&(_, q)) = base.iter().find(|t| t.0 == 3) {
+                            p[3] = 0.0;
+                            ends.push(((rhs - val(&base, &p)) / q).clamp(lo[3], up[3]));
+                        }
+                        for e in ends {
+                            p[3] = e;
+                            if val(&base, &p) <= rhs + 1e-9 {
+                                assert!(val(&c.coefs, &p) <= c.rhs + 1e-6, "{base:?} <= {rhs}, cut {:?} <= {}, point {p:?}", c.coefs, c.rhs);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(made > 10000 && better > 1000, "{made} {better}");
+    }
 
     /// 係数 -9e-13 でも上限 1e12 なら値は -0.9。境界で右辺に移すので、CMIR は実行可能な整数点を切らない
     /// [`base_rhs_noise`] が、最小の |係数| を畳んで [`sum_noise`] に渡す元の形と、ビットまで同じ値を返すこと (乱数の行、係数と点の桁は広く取る)
@@ -4213,7 +4463,12 @@ fn generate_cuts_impl(vars: &CutVars, base: &[(usize, f64)], rhs: f64, flow_cove
     // `ENOMOTO_MIP_EFFFIX` の `e`: 拡張被覆に置き換えた項を渡す (CMIR が項を使い切る前に写す)
     let ec_terms = (super::efffix('e') && ext_cover && !has_cont).then(|| terms_copy(&terms));
     if env_str!("ENOMOTO_MIP_CMIR_SEARCH").is_none() {
-        out.extend(cmir_terms_hnfcut(vars, terms, beta));
+        let ib = intbin_on('1').then(|| terms_copy(&terms));
+        let mut v = cmir_terms_hnfcut(vars, terms, beta);
+        if let Some(t) = ib {
+            intbin_merge(vars, &mut v, t, beta);
+        }
+        out.extend(v);
     } else {
         out.extend(cmir_terms_multi(vars, terms, beta, tunable!("ENOMOTO_T_CMIR_K", 3usize, usize)));
     }

@@ -1,0 +1,16 @@
+MIP: PRBENUM b: stopped choosing the rows at the probing work cap after 3776 of 28080 candidate rows
+MIP: PRBENUM b: stopped the enumeration at the probing work cap after 16 of 3776 rows: gain 0
+MIP: ENUM: 16 of 3776 rows, tightened 0, fixed 0, gain 0, solutions 48; threads 1, batches 0 rows 0 (tightenings already known 0, rows redone 0)
+MIP: PRBENUM m: skipped 16 unchanged rows without gain in an earlier enumeration (28064 candidate rows left)
+MIP: PRBENUM b: stopped choosing the rows at the probing work cap after 10688 of 28064 candidate rows
+MIP: PRBENUM b: stopped the enumeration at the probing work cap after 16 of 10688 rows: gain 0
+MIP: ENUM: 16 of 10688 rows, tightened 0, fixed 0, gain 0, solutions 48; threads 1, batches 0 rows 0 (tightenings already known 0, rows redone 0)
+MIP: PRBENUM m: skipped 32 unchanged rows without gain in an earlier enumeration (28048 candidate rows left)
+MIP: PRBENUM b: stopped choosing the rows at the probing work cap after 3872 of 28048 candidate rows
+MIP: PRBENUM b: stopped the enumeration at the probing work cap after 16 of 3872 rows: gain 0
+MIP: ENUM: 16 of 3872 rows, tightened 0, fixed 0, gain 0, solutions 48; threads 1, batches 0 rows 0 (tightenings already known 0, rows redone 0)
+ENUMREL: {"at":"root","n":23530,"m":43882,"nnz":315250,"free":23530,"symrows":0,"cutoff":false,"tree_impl":false,"edges":111754,"implied":0,"know_fixed":0,"enum_fixed":0,"keep":19500,"done":19500,"dead":false,"span":[66,false],"rows":19500,"enum":[99450,7605,61620,3.6933e7,4.3019e6],"enum_secs":0.4471,"tight":0,"equiv":780,"A":[981107, 3235, 3235, 520, 0, 0, 0, 0],"A_rows":2340,"Bi":[2340, 2340, 0],"Bi_rows":2340,"Bo":[0, 0, 0, 0, 0],"Bo_cols":0,"C":[5460, 4680, 780, 0],"C_rows":0,"P":[31200, 16380, 6695, 8125, 0, 390, 22685],"P_rows":4680,"xprops":[90480, 8905],"xwork":[5.5757e7,1.0354e7],"xsecs":[5.3054e-1,6.5786e-2,7.2544e-3],"pair_ops":430560,"pair_secs":0.00178,"secs":1.411,"wide":{"cand":780,"rows":780,"secs":0.308,"bb":[[19165, 0, 28080],[1.3943e7,0.0000e0,3.3919e7],0,0,0,28080,0,0,[0, 0]]}}
+ENUMREL: {"at":"rootfix","rel":125844,"A":0,"As":0,"Bi":0,"Bo":0,"C":0,"P":0,"ABCP":0,"D":0,"all":0}
+ENUMREL: {"at":"end","seen":0,"nodes":0,"free":0,"base":[0, 0],"A":[0,0,0,0.000],"As":[0,0,0,0.000],"Bi":[0,0,0,0.000],"Bo":[0,0,0,0.000],"C":[0,0,0,0.000],"P":[0,0,0,0.000],"ABCP":[0,0,0,0.000],"D":[0,0,0,0.000],"all":[0,0,0,0.000],"rel_fired":[[3235, 0], [2340, 0], [0, 0], [0, 0], [8515, 0], [111754, 0], [0, 0]],"inc":0,"inc_bad":[0, 0, 0, 0, 0, 0, 0],"secs":[0.00,292.96]}
+{"status": "time_limit", "objective": null, "bound": 112.0, "nodes": 0, "time": 300.0667426709988, "first": null}
+END rc 0 secs 300.3

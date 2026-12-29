@@ -150,20 +150,26 @@ thread_local! {
     /// (roi5alpha10n8 の目的の行の c-MIR が 1 回で 10 秒を越え、求解の期限をまたいだ。analysis/deadline_20261213)。期限を過ぎたら
     /// 強めずに (学ばずに) 戻る。期限の前の道筋は変わらない
     static LIN_DL: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+    /// LCG の探索の止めの合図 (`Params::stop` の番地、0 はなし。[`DeadlineScope`] で置き、置いた範囲の中でだけ読む)。期限と同じ間隔で見る。
+    /// PRECHAIN のスレッドの LCG は止めの合図で終わるが、解析の中では見ていなかったので、0.3.9 で本体が `Chain::stop_join` で待ち続けた
+    /// (fuzz_enum の 10035 を並べ替えた種 160 の 4T。analysis/hang10035)
+    static LIN_STOP: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// [`LIN_DL`] を置き、抜けるときに前の値に戻す
-pub(crate) struct DeadlineScope(Option<std::time::Instant>);
+/// [`LIN_DL`]・[`LIN_STOP`] を置き、抜けるときに前の値に戻す
+pub(crate) struct DeadlineScope(Option<std::time::Instant>, usize);
 
 impl DeadlineScope {
-    pub(crate) fn new(dl: Option<std::time::Instant>) -> Self {
-        DeadlineScope(LIN_DL.with(|c| c.replace(dl)))
+    pub(crate) fn new(dl: Option<std::time::Instant>, stop: Option<&std::sync::atomic::AtomicBool>) -> Self {
+        let sp = stop.map_or(0, |f| f as *const std::sync::atomic::AtomicBool as usize);
+        DeadlineScope(LIN_DL.with(|c| c.replace(dl)), LIN_STOP.with(|c| c.replace(sp)))
     }
 }
 
 impl Drop for DeadlineScope {
     fn drop(&mut self) {
         LIN_DL.with(|c| c.set(self.0));
+        LIN_STOP.with(|c| c.set(self.1));
     }
 }
 
@@ -178,9 +184,10 @@ pub(crate) fn linmir_tick() -> bool {
     env_def!("ENOMOTO_MIP_LINMIR_TICK", "1").is_some()
 }
 
-/// 期限を見る数え ([`LIN_DL`] がなければ期限は見ない)。[`linmir_tick`] なら手間も数える
+/// 期限を見る数え ([`LIN_DL`] も [`LIN_STOP`] もなければ何も見ない)。[`linmir_tick`] なら手間も数える
 struct DlCheck {
     dl: Option<std::time::Instant>,
+    stop: usize,
     tick: bool,
     work: u64,
     next: u64,
@@ -188,21 +195,25 @@ struct DlCheck {
 
 impl DlCheck {
     fn new() -> Self {
-        DlCheck { dl: LIN_DL.with(|c| c.get()), tick: linmir_tick(), work: 0, next: DL_CHUNK }
+        DlCheck { dl: LIN_DL.with(|c| c.get()), stop: LIN_STOP.with(|c| c.get()), tick: linmir_tick(), work: 0, next: DL_CHUNK }
     }
 
-    /// 手間 `w` を足し、期限を過ぎていれば true
+    /// 手間 `w` を足し、期限を過ぎたか止めの合図が立っていれば true
     fn past(&mut self, w: u64) -> bool {
         if self.tick {
             crate::ticks::lcg_count(12, w);
         }
-        let Some(dl) = self.dl else { return false };
+        if self.dl.is_none() && self.stop == 0 {
+            return false;
+        }
         self.work = self.work.saturating_add(w.max(1));
         if self.work < self.next {
             return false;
         }
         self.next = self.work.saturating_add(DL_CHUNK);
-        std::time::Instant::now() >= dl
+        // SAFETY: `stop` は [`DeadlineScope`] が置いた `Params::stop` の番地で、その範囲 (探索の呼び出しの中) でだけ読む
+        let stopped = self.stop != 0 && unsafe { &*(self.stop as *const std::sync::atomic::AtomicBool) }.load(std::sync::atomic::Ordering::Relaxed);
+        stopped || self.dl.is_some_and(|dl| std::time::Instant::now() >= dl)
     }
 }
 
@@ -447,6 +458,8 @@ struct Row {
     /// 打ち切り値 (目的の上界) に頼って学んだかもしれない行 (入れたときの [`LinPool::dep_mode`]。外の行も立てる)。
     /// 試作 `ENOMOTO_MIP_LINPRE` ([`super::linpre`]) は、立っていない行だけを前処理に返す
     dep: bool,
+    /// 診断 [`super::leafrow`]: 葉の LP の証明から学んだ行
+    leaf: bool,
 }
 
 /// 学んだ線形の行の溜め (LCG の探索役が持つ)
@@ -486,11 +499,14 @@ pub(crate) struct LinPool {
     /// これから入れる行を打ち切り値に頼るものとして印を付ける (前処理の LCG が、打ち切り値で探す間と、溜めの節が打ち切り値に頼る間に立てる)。
     /// 印のない行は、元の行と列の境界・整数性だけから導いた行 (実行可能性だけの推論)
     pub(crate) dep_mode: bool,
+    /// 診断 [`super::leafrow`]: これから学ぶ行は葉の LP の証明からのもの、その行の [溜めに入れた, 矛盾, 締め (境界の数)]
+    pub(crate) leaf_mode: bool,
+    pub(crate) leaf_st: [u64; 3],
 }
 
 impl Default for LinPool {
     fn default() -> Self {
-        LinPool { rows: Vec::new(), cols: Default::default(), cols_a: Vec::new(), cap: 0, keys: Default::default(), clock: 0, all: false, fresh: Vec::new(), st: [0; 13], s2: [0; s2::N], us: [0; 4], cs: [0; 3], ws: Work::default(), ext_st: [0; 6], has_ext: false, credit: 0.0, gate_n: 0, dep_mode: false }
+        LinPool { rows: Vec::new(), cols: Default::default(), cols_a: Vec::new(), cap: 0, keys: Default::default(), clock: 0, all: false, fresh: Vec::new(), st: [0; 13], s2: [0; s2::N], us: [0; 4], cs: [0; 3], ws: Work::default(), ext_st: [0; 6], has_ext: false, credit: 0.0, gate_n: 0, dep_mode: false, leaf_mode: false, leaf_st: [0; 3] }
     }
 }
 
@@ -593,6 +609,10 @@ impl LinPool {
                 self.ext_st[2] += 1;
             }
             self.ext_st[3] += tightened as u64;
+        }
+        if w.leaf {
+            self.leaf_st[1] += conflict as u64;
+            self.leaf_st[2] += tightened as u64;
         }
         w.uses = w.uses.saturating_add(1);
         if !w.used_ever {
@@ -752,7 +772,8 @@ impl LinPool {
         }
         let card = ext.is_none() && card_k(p, &coefs, rhs).is_some();
         let dep = self.dep_mode || ext.is_some();
-        self.rows.push(Row { coefs: coefs.into(), rhs, lbd, uses: 0, age: self.clock, used_ever: false, card, ext, dep });
+        self.rows.push(Row { coefs: coefs.into(), rhs, lbd, uses: 0, age: self.clock, used_ever: false, card, ext, dep, leaf: self.leaf_mode });
+        self.leaf_st[0] += self.leaf_mode as u64;
         self.st[1] += 1;
         if !self.all {
             self.fresh.push(r);

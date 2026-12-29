@@ -3395,7 +3395,89 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
     }
 
+    /// 根のカットのループ。試作 `ENOMOTO_MIP_PSPLIT_AT` ([`super::psplit::at`]) では、大 M の離接のカットの段をループの前・後に挟む
+    /// (段の周と手間は、ループの停滞の数えにも時間の上限にも入らない)
     pub(super) fn root_cut_loop(&mut self, root_iters: u64) -> bool {
+        let (f, e) = (super::psplit::at('f'), super::psplit::at('e'));
+        let outer = !self.params.submip && self.snap.is_none() && self.sep.cut_cont.is_none() && !CLIQUE_FB_SECOND.with(|c| c.get());
+        if !outer || !super::psplit::on() || !(f || e) {
+            let ok = self.root_cut_loop_plain(root_iters);
+            if outer && self.params.verbose && env_str!("ENOMOTO_MIP_PSPLIT_AT").is_some() {
+                eprintln!("MIP: PSPLIT_AT: root cuts end, obj {:.10e}, work {:.4e}", self.lp.objective() + self.p.offset, crate::ticks::total());
+            }
+            return ok;
+        }
+        self.psplit_init();
+        if self.lp.num_rows() == self.p.m {
+            self.smat.psplit.as_mut().unwrap().root = Some(self.lp.basis());
+        }
+        let mut ok = (!f || self.psplit_stage("before").is_some()) && self.root_cut_loop_plain(root_iters);
+        if ok && e && !self.early_restart && !self.time_up() {
+            let g = self.psplit_stage("after");
+            ok = g.is_some();
+            if f && g == Some(true) && !self.time_up() {
+                ok = self.root_cut_loop_plain(root_iters);
+            }
+        }
+        if self.params.verbose {
+            eprintln!("MIP: PSPLIT_AT: root cuts end, obj {:.10e}, work {:.4e}", self.lp.objective() + self.p.offset, crate::ticks::total());
+        }
+        ok
+    }
+
+    fn psplit_init(&mut self) {
+        if self.smat.psplit.is_none() {
+            let t0 = std::time::Instant::now();
+            let st = super::psplit::detect(self.p);
+            if self.params.verbose {
+                eprintln!("MIP: PSPLIT: {} disjunctions ({:.3}s)", st.ds.len(), t0.elapsed().as_secs_f64());
+            }
+            self.smat.psplit = Some(st);
+        }
+    }
+
+    /// [`Self::root_cut_loop`] の前・後の段: まだなら拡張の LP からカットを作り、今の点を切るものがなくなるまで足して解き直す。
+    /// 返り値は LP の値が上がったか (LP が解けなければ `None`)。同じカットの破れが LP の許容の内側で残っても、値が上がらなければ止める
+    fn psplit_stage(&mut self, name: &str) -> Option<bool> {
+        let k0 = crate::ticks::total();
+        let o0 = self.lp.objective();
+        if !self.smat.psplit.as_ref().unwrap().done {
+            let (lo, up) = (self.dom.global_lo.clone(), self.dom.global_up.clone());
+            let st = self.smat.psplit.as_mut().unwrap();
+            let b = st.root.clone();
+            super::psplit::whole_cuts(self.p, st, &lo, &up, b.as_ref(), self.deadline, self.params.verbose);
+        }
+        let k1 = crate::ticks::total();
+        let (mut rounds, mut added) = (0, 0);
+        let mut last = o0;
+        loop {
+            let x = self.lp.col_values();
+            let rows: Vec<_> = self.smat.psplit.as_ref().unwrap().kept.iter().filter(|c| c.violated(&x)).filter_map(|c| psplit_candidate(c.clone(), &x)).map(|c| (c.coefs.to_vec(), f64::NEG_INFINITY, c.rhs)).collect();
+            if rows.is_empty() {
+                break;
+            }
+            self.add_cut_rows(&rows);
+            (rounds, added) = (rounds + 1, added + rows.len());
+            if self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() }) != LpStatus::Optimal {
+                return None;
+            }
+            let o = self.lp.objective();
+            if rounds > 1 && o <= last + 1e-9 * last.abs().max(1.0) {
+                break;
+            }
+            last = o;
+        }
+        let o1 = self.lp.objective();
+        if rounds > 0 {
+            super::record_root_bound(o1 + self.p.offset);
+        }
+        if self.params.verbose {
+            eprintln!("MIP: PSPLIT_AT {name}: {rounds} rounds, {added} cuts, obj {:.10e} -> {:.10e}, work {:.3e} for the extended LP + {:.3e}", o0 + self.p.offset, o1 + self.p.offset, k1 - k0, crate::ticks::total() - k1);
+        }
+        Some(o1 > o0 + 1e-6 * o0.abs().max(1.0))
+    }
+
+    fn root_cut_loop_plain(&mut self, root_iters: u64) -> bool {
         // 試作 `ENOMOTO_MIP_SEPALLOC` の `a` ([`super::sepalloc`]): 外側の主の根のループの間だけ配り方の状態を持つ
         let alloc = super::sepalloc::on('a') && !self.params.submip && self.snap.is_none() && self.sep.cut_cont.is_none();
         if !self.params.submip {
@@ -4725,6 +4807,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     } else {
                         min_rounds = min_rounds0;
                         cap_base += cap_clock_sep() - c0;
+                        self.psplit_cap_reset();
                     }
                     if self.rch_part('W') {
                         widen_on = false;
@@ -4732,6 +4815,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 } else {
                     min_rounds = min_rounds0;
                     cap_base += cap_clock_sep() - c0;
+                    self.psplit_cap_reset();
                     // `ZEROKEEP`: 1 ラウンド目で両方の伸びが 0 で決まったときだけ、既定の側の 1 ラウンド目の終わりの状態から続ける
                     let zero = m == 1 && early == "after round 1" && hd[0].0 <= tol && hp[0].0 <= tol;
                     if zkeep && zero && !resumed {
@@ -4756,6 +4840,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // `probe_r` で使わない (比べの状態を捨てた) ときは、時間の上限の起点を比べにかかった時間だけ後ろにずらす (比べがなかったのと同じ判定)
                 if !on && nr == 0 && matches!(clique_cuts_mode(), Some("probe_r") | Some("probe_f")) {
                     cap_base += cap_clock_sep() - c0;
+                    self.psplit_cap_reset();
                 }
                 // `probe_f` (`probe_r` に足す形): 使わないと決めたら判定を既定の fallback に任せる (ループの後で [`Self::clique_fallback_trial`])。
                 // 使わない問題の道筋は比べの時間を除いて既定と同じになる (既定の fallback の試しは衝突グラフを作って残すので、`probe_r` の
@@ -4767,6 +4852,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     CLIQUE_AUTO_FIRST.with(|c| c.set(Some(on)));
                 }
                 round_ctr += nr;
+            }
+            // 試作 `ENOMOTO_MIP_PSPLIT`: 拡張の LP は手間の予算を別に持つので、根のカットの時間の上限には数えない (b1c1s1 では 4 秒の上限を使い切っていた)
+            if let Some(st) = self.smat.psplit.as_mut() {
+                cap_base += std::mem::take(&mut st.cap_used);
             }
             let now = cap_clock_sep();
             let now = if env_str!("ENOMOTO_MIP_SEP_COUNT_CPU").is_some() { now + self.sstat.sep_par_cpu } else { now };
@@ -6963,6 +7052,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         self.root_dual_ids.insert(id);
                     }
                 }
+            }
+            if super::flowsplit::on() && !self.params.submip && self.snap.is_none() {
+                super::flowsplit::note(self.lp.objective());
             }
             if self.params.verbose {
                 let cut_nnz: usize = (p.m..self.lp.num_rows()).map(|i| self.lp.row_ref(i).len()).sum();
@@ -9838,7 +9930,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     } else {
                         let mut nraw = 0usize;
                         let gt0 = (one && memo.is_some()).then(crate::ticks::raw_parts);
-                        base = base_terms(&touched, &agg, n, vars, |g| touched.iter().filter(|&&k| k >= n && agg[k] != 0.0).for_each(|&k| add_col_mag(g, agg[k], &lp_rows[k - n])));
+                        base = base_terms(&touched, &agg, n, f64::INFINITY, vars, |g| touched.iter().filter(|&&k| k >= n && agg[k] != 0.0).for_each(|&k| add_col_mag(g, agg[k], &lp_rows[k - n])));
                         if super::lassoagg::log_on() {
                             super::lassoagg::note(0, base.iter().filter(|&&(k, _)| k < n && !vars.is_int[k] && bound_dist(k) > 0.0).count(), path.len());
                         }
@@ -10182,7 +10274,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 agg[n + i] -= wt;
             }
-            let base = base_terms(&touched, &agg, n, vars, |g| touched.iter().filter(|&&k| k >= n && agg[k] != 0.0).for_each(|&k| add_col_mag(g, agg[k], &lp_rows[k - n])));
+            let base = base_terms(&touched, &agg, n, f64::INFINITY, vars, |g| touched.iter().filter(|&&k| k >= n && agg[k] != 0.0).for_each(|&k| add_col_mag(g, agg[k], &lp_rows[k - n])));
             if log {
                 la::note(2, base.iter().filter(|&&(k, _)| k < n && bdd[k] > 0.0).count(), sup.len());
             }
@@ -10382,7 +10474,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 super::dyncount_cuts::mark(super::dyncount_cuts::PATH_LEN, step >= 3, step + 1 >= path_max_len);
                 if step > 0 || extra {
                     let n_before = cands.len();
-                    let mut base = base_terms(&touched, &agg, n, vars, |g| weights.iter().for_each(|&(i, w)| add_col_mag(g, w, &lp_rows[i])));
+                    let mut base = base_terms(&touched, &agg, n, weights.iter().fold(f64::INFINITY, |m, t| m.min(t.1.abs())), vars, |g| weights.iter().for_each(|&(i, w)| add_col_mag(g, w, &lp_rows[i])));
                     for &(i, w) in &weights {
                         base.push((n + i, -w));
                     }
@@ -11310,6 +11402,76 @@ impl<'a, L: MipLp> Solver<'a, L> {
         (rows, Some(integral))
     }
 
+    /// 試作 `ENOMOTO_MIP_FLOWSPLIT` ([`super::flowsplit`]): 根のカットのループの後に、最後の LP に流れを行き先ごとに分けた書き換えを重ねて解き、
+    /// 双対で元の列へ射影したカットのうち、今の点が破るものを足す。`(o0, tk0)` はループの前の下界と時計 (ほかのカットの、手間あたりの伸び)。
+    /// ループの中で足さない: 目的とほぼ平行なカットなので、LP の解が平らな面に乗り、元の列の少ないカットが進まなくなる
+    pub(super) fn flowsplit_run(&mut self, o0: f64, tk0: f64) {
+        let (p, n) = (self.p, self.p.n);
+        let (t0, zb) = (std::time::Instant::now(), self.lp.objective());
+        // 比べる相手は、根のカットのループの後半の伸び (前半の易しい伸びはもう済んでいて、代わりに得られるものではない)
+        let end = crate::ticks::total();
+        let hist: Vec<(f64, f64)> = super::flowsplit::history().into_iter().filter(|h| h.1 >= tk0).collect();
+        let k1 = hist.iter().rposition(|h| h.1 <= 0.5 * (tk0 + end));
+        let (o1, tk1) = k1.map_or((o0, tk0), |k| hist[k]);
+        let mut fs = super::flowsplit::FlowSplit::new(p, o1, tk1);
+        let m = self.lp.num_rows();
+        let rows: Vec<Vec<(usize, f64)>> = (0..m).map(|i| self.lp.row(i)).collect();
+        let (rlo, rup): (Vec<f64>, Vec<f64>) = (0..m).map(|i| self.lp.row_bounds(i)).unzip();
+        let (lo, up) = (self.dom.global_lo[..n].to_vec(), self.dom.global_up[..n].to_vec());
+        let r = super::flowsplit::RootLp { rows: &rows, lo: &rlo, up: &rup, col_lo: &lo, col_up: &up, basis: self.lp.basis(), obj: zb };
+        fs.step(p, &r, end, sep_deadline(self.deadline));
+        let t1 = t0.elapsed().as_secs_f64();
+        let x = self.lp.col_values();
+        let mut add = Vec::new();
+        for raw in fs.chosen() {
+            // 流れの係数は切り替えの係数の 1e-5 倍ほどで、[`finish_cut`] の小さい係数の吸収 (最大の 1e-4 倍以下) にかけると本体が消える。
+            // ここでは係数の幅の上限 (1e6) を超えるものだけを吸収する
+            let Some((coefs, rhs)) = super::flowsplit::absorb(raw, &lo, &up, 1e6) else { continue };
+            let Some(c) = conf_candidate(coefs, rhs, &x) else { continue };
+            // 安全確認: 暫定解を切るカットは (生成の誤りなので) 捨てる
+            let coefs = c.coefs.to_vec();
+            if let Some((_, inc)) = &self.incumbent {
+                if coefs.iter().map(|&(j, v)| v * inc[j]).sum::<f64>() > c.rhs + 1e-6 * (1.0 + c.rhs.abs()) {
+                    eprintln!("MIP: warning: a FLOWSPLIT cut cuts off the incumbent (rejected)");
+                    continue;
+                }
+            }
+            add.push((coefs, f64::NEG_INFINITY, c.rhs));
+        }
+        let k = add.len();
+        if k > 0 {
+            let st0 = self.lp.save_state();
+            self.add_cut_rows(&add);
+            // 解き直しの手間は、根のカットのループの手間まで
+            let guard = crate::ticks::budget_guard(self.root_lp_ticks.max(end - tk0));
+            let st = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
+            drop(guard);
+            if st == LpStatus::Optimal {
+                self.remove_inactive_cuts();
+            } else {
+                // 解けなければ足した行を外して戻る
+                let remove: Vec<bool> = (0..self.lp.num_rows()).map(|i| i >= m).collect();
+                self.delete_lp_rows(&remove);
+                self.lp.restore_state(&st0);
+                self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
+            }
+        }
+        if self.params.verbose && !fs.is_empty() {
+            let (s, o) = (p.sense_sign, p.offset);
+            eprintln!(
+                "MIP: FLOWSPLIT: before the loop {:.10e}, root loop end {:.10e} -> {:.10e}, {k} of {} cuts added, rows {m} -> {}, {t1:.2}s + LP {:.2}s, at {:.2}s",
+                s * (o0 + o), s * (zb + o), s * (self.lp.objective() + o), fs.cuts.len(), self.lp.num_rows(), t0.elapsed().as_secs_f64() - t1, self.start.elapsed().as_secs_f64()
+            );
+        }
+    }
+
+    /// 試作 `ENOMOTO_MIP_PSPLIT`: 比べの時間を丸ごと上限から外した所で呼ぶ (中で使った分を二重に引かない)
+    fn psplit_cap_reset(&mut self) {
+        if let Some(st) = self.smat.psplit.as_mut() {
+            st.cap_used = 0.0;
+        }
+    }
+
     fn separate(&mut self, x: &[f64], light: bool) -> Vec<Candidate> {
         let _tk = crate::mip::tkscan::span("separate");
         PATHDIAG_LIGHT.with(|c| c.set(light));
@@ -11881,23 +12043,28 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 試作 `ENOMOTO_MIP_PSPLIT` ([`super::psplit`]、analysis/reform_20261229/3_psplit): 大 M の離接の凸包からのカット
         if super::psplit::on() && (!light || super::psplit::has('t')) && !self.params.submip {
-            if self.smat.psplit.is_none() {
-                let t0 = std::time::Instant::now();
-                let st = super::psplit::detect(p);
-                if self.params.verbose {
-                    eprintln!("MIP: PSPLIT: {} disjunctions ({:.3}s)", st.ds.len(), t0.elapsed().as_secs_f64());
-                }
-                self.smat.psplit = Some(st);
-            }
+            self.psplit_init();
+            let inner = !super::psplit::at('f') && !super::psplit::at('e');
             let dl = sep_deadline(self.deadline);
-            // 最初の 1 回だけ: 拡張の LP の双対からまとめて作り、選びを通さずに全部足す (1 本ずつでは目的が動かないことがある)
-            if !light && !std::mem::replace(&mut self.smat.psplit.as_mut().unwrap().done, true) {
-                let cs = super::psplit::whole_cuts(p, self.smat.psplit.as_ref().unwrap(), &sglo, &sgup, dl, self.params.verbose);
-                let n0 = cands.len();
+            // 済むまで: 拡張の LP の双対からまとめて作り、選びを通さずに全部足す (1 本ずつでは目的が動かないことがある)
+            if inner && !light && !self.smat.psplit.as_ref().unwrap().done {
+                let b = (self.lp.num_rows() == p.m).then(|| self.lp.basis());
+                let c0 = cap_clock_sep();
+                let cs = super::psplit::whole_cuts(p, self.smat.psplit.as_mut().unwrap(), &sglo, &sgup, b.as_ref(), dl, self.params.verbose);
+                self.smat.psplit.as_mut().unwrap().cap_used += cap_clock_sep() - c0;
+                // 仕上げ (`finish_cut`) は通さない: 小さい係数の吸収が、大 M の行と同じく幅の広いカットの要の項 (目的の列) を消す
                 for raw in cs {
-                    push(Some(raw), &mut cands, self);
+                    if let Some(c) = psplit_candidate(raw, x) {
+                        cands.push(c);
+                    }
                 }
-                cands[n0..].iter_mut().for_each(|c| c.forced = true);
+            } else if inner && !light {
+                // 済んだ後: LP から消えて、今の点を切るようになったものを出し直す
+                for raw in &self.smat.psplit.as_ref().unwrap().kept {
+                    if raw.violated(x) {
+                        cands.extend(psplit_candidate(raw.clone(), x));
+                    }
+                }
             }
             if super::psplit::has('l') {
                 let st = self.smat.psplit.as_mut().unwrap();
@@ -12490,7 +12657,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                     }
                     touched.sort_unstable();
-                    let mut base = base_terms(&touched, &agg, n, &vars, |g| wts.iter().for_each(|&(i, w)| add_col_mag(g, w, &agg_rows[i])));
+                    let mut base = base_terms(&touched, &agg, n, wts.iter().fold(f64::INFINITY, |m, t| m.min(t.1.abs())), &vars, |g| wts.iter().for_each(|&(i, w)| add_col_mag(g, w, &agg_rows[i])));
                     let mut slk: Vec<(usize, f64)> = wts.iter().filter(|&&(i, _)| aux.is_none() || i < m0).map(|&(i, w)| (n + i, -w)).collect();
                     slk.sort_unstable_by_key(|&(k, _)| k);
                     base.extend(slk);
@@ -12941,7 +13108,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                         base.push((n + i, -wi));
                     }
-                    let ok = wmax / wnz_min <= 1e6 && !(tab_budget && base.len() <= 1);
+                    let ok = wmax / wnz_min <= 1e6 && !(tab_budget && base.len() <= 1) && !cut_rows_amplified(&w[..mr], wmin_keep, self.p.m);
                     for &j in &touched {
                         let v = agg[j];
                         if v.abs() > 1e-11 && ok {
@@ -13142,7 +13309,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     base.push((n + i, -wi));
                 }
                 // 重みの比が大きすぎる集約は数値的に危ないので使わない
-                if wmax / wnz_min > 1e6 || (tab_budget && base.len() <= 1) {
+                if wmax / wnz_min > 1e6 || (tab_budget && base.len() <= 1) || cut_rows_amplified(&w[..mr], wmin_keep, self.p.m) {
                     ok = false;
                 }
                 for &j in &touched {
@@ -14378,7 +14545,12 @@ fn finish_cut_impl_ws(
     // 論理変数を行に戻すと、右辺も係数 × 行の境界の足し合わせになる。1e13 級の行では打ち消した後に丸めが残るので、その幅だけ緩める
     // (生のカットの側の右辺は [`super::cuts::sum_noise`] で緩めてある。analysis/widecoef_20261224 の 33 節)
     if super::cuts::rhs_noise_on(2) && raw.coefs.iter().any(|t| t.0 >= n) {
-        rhs0 += super::cuts::sum_noise(xmag, || dense.iter().fold(0.0f64, |m, t| m.max(t.1.abs())));
+        let amax = dense.iter().fold(0.0f64, |m, t| m.max(t.1.abs()));
+        // 丸めの幅が残す係数の `ENOMOTO_T_CUT_NOISE_FIN` (既定 1e-9、0 で前の 1e-7) 倍を越えるなら緩める。1e7 どうしを引いた右辺に残る 1.9e-9 を見込まないと、
+        // LP の下界が大きく跳ねて最適解を失うことがある (fuzz_switch の種 64476・85703。analysis/widecoef_20261224 の 74 節)
+        let e = 4.0 * f64::EPSILON * xmag;
+        let r = tunable!("ENOMOTO_T_CUT_NOISE_FIN", 1e-9, f64);
+        rhs0 += if r > 0.0 && e.is_finite() && e > r * amax { e } else { super::cuts::sum_noise(xmag, || amax) };
     }
     let mut rhs = rhs0;
     let cmax = dense.iter().fold(0.0f64, |m, &(_, v)| m.max(v.abs()));
@@ -14582,6 +14754,29 @@ fn cutinc_box() -> bool {
 /// 暫定解 `inc` が境界 `lo..up` の外にあるか (許容の範囲を超えて外れた列が 1 つでもある)
 fn inc_outside(inc: &[f64], lo: &[f64], up: &[f64]) -> bool {
     inc.iter().zip(lo.iter().zip(up)).any(|(&v, (&l, &u))| v < l - 1e-6 * (1.0 + l.abs()) || v > u + 1e-6 * (1.0 + u.abs()))
+}
+
+impl RawCut {
+    /// 点 `x` が破っているか (許容 1e-6 × 係数と右辺の大きさ)
+    fn violated(&self, x: &[f64]) -> bool {
+        let (v, big) = self.coefs.iter().fold((-self.rhs, 1.0f64), |(v, b), &(j, a)| (v + a * x[j], b.max(a.abs())));
+        v > 1e-6 * big.max(self.rhs.abs())
+    }
+}
+
+/// 試作 `ENOMOTO_MIP_PSPLIT` ([`super::psplit::whole_cuts`]): まとめて作ったカットを、必ず入れる候補にする。係数の幅が 1e6 を超えるものは捨てる
+/// ([`conf_candidate`] と同じ)。尺度は 2 の冪で、最大と最小の係数の幾何平均を 1 に近づける (最大を 1 にすると小さい係数の列の破れが許容に埋もれる)
+fn psplit_candidate(raw: RawCut, x: &[f64]) -> Option<Candidate> {
+    let (lo, hi) = raw.coefs.iter().fold((f64::INFINITY, 0.0f64), |(l, h), &(_, c)| (l.min(c.abs()), h.max(c.abs())));
+    if raw.coefs.is_empty() || hi / lo > 1e6 {
+        return None;
+    }
+    let s = 2f64.powi(-(0.5 * (lo.log2() + hi.log2())).round() as i32);
+    let coefs: Vec<(usize, f64)> = raw.coefs.iter().map(|&(j, c)| (j, c * s)).collect();
+    let rhs = raw.rhs * s;
+    let norm = coefs.iter().map(|e| e.1 * e.1).sum::<f64>().sqrt();
+    let viol = coefs.iter().map(|&(j, c)| c * x[j]).sum::<f64>() - rhs;
+    Some(Candidate { coefs: coefs.into(), rhs, efficacy: (viol / norm).max(1e-5), forced: true, src: 0, sub: 0, kind: 0 })
 }
 
 /// 試作 `ENOMOTO_MIP_CONFCUT`: 衝突・証明の行 `coefs x <= rhs` (係数は列の昇順) を分離の候補にする。[`finish_cut_impl`] の終わりと同じく、
@@ -15658,7 +15853,7 @@ pub(super) fn g0_adjacent(p: &super::problem::MipProblem, dom: &super::domain::D
 
 /// 集約した行 (`Σ a_k x_k = 0`) に残す項。小さい項 ([`base_term_keep`] が偽) は、落としてもカットに効かないとき ([`keep_tiny_terms`]) だけ落とす。
 /// 行の余裕 (k >= n) は 0 でなければ残す
-fn base_terms(touched: &[usize], agg: &[f64], n: usize, vars: &super::cuts::CutVars, mags: impl FnOnce(&mut ColMag)) -> Vec<(usize, f64)> {
+fn base_terms(touched: &[usize], agg: &[f64], n: usize, wmin: f64, vars: &super::cuts::CutVars, mags: impl FnOnce(&mut ColMag)) -> Vec<(usize, f64)> {
     let thr = 1e-9 * base_amax(touched, agg, vars).max(1.0);
     let mut base = Vec::with_capacity(touched.len());
     let mut tiny = Vec::new();
@@ -15671,9 +15866,18 @@ fn base_terms(touched: &[usize], agg: &[f64], n: usize, vars: &super::cuts::CutV
         }
     }
     if super::cuts::small_term_relax(1) {
-        keep_tiny(&mut base, &mut tiny, n, vars, mags);
+        keep_tiny(&mut base, &mut tiny, n, wmin, vars, mags);
     }
     base
+}
+
+/// tableau の行の重み `w` が、LP に足したカットの行 (元の行 `m0` 本の後ろ) を大きく使っていて、カットの右辺の丸めが整数の丸めに効きうるか。
+/// カットの右辺の丸めは、残す係数の 1e-7 倍以下なら緩めない ([`super::cuts::sum_noise`]) ので、最大係数 1 のカットの右辺は 1e-7 ほど厳しすぎることがある。
+/// `Σ |w_i| 1e-7` が `ENOMOTO_T_MIP_TAB_CUT_AMP` (既定 1e-3、0 で確かめない) を超える行からはカットを作らない。
+/// fuzz_switch の種 76486 (analysis/widecoef_20261224 の 73 節): 右辺が 1.5e-9 厳しいカットを 1.1e8 倍で使い、0-1 列の下限を 1 に上げていた
+fn cut_rows_amplified(w: &[f64], keep: f64, m0: usize) -> bool {
+    let lim = tunable!("ENOMOTO_T_MIP_TAB_CUT_AMP", 1e-3, f64);
+    lim > 0.0 && w.iter().skip(m0).map(|v| v.abs()).filter(|&v| v > keep).sum::<f64>() * 1e-7 > lim
 }
 
 /// tableau の行の [`keep_tiny`]
@@ -15692,7 +15896,7 @@ fn tab_weight_reject(w: &[f64], mr: usize, wmax: f64, wmin_keep: f64, tab_budget
 
 fn keep_tiny_terms(base: &mut Vec<(usize, f64)>, tiny: &mut Vec<(usize, f64)>, n: usize, vars: &super::cuts::CutVars, mags: impl FnOnce(&mut ColMag)) {
     if super::cuts::small_term_relax(2) {
-        keep_tiny(base, tiny, n, vars, mags);
+        keep_tiny(base, tiny, n, f64::INFINITY, vars, mags);
     }
 }
 
@@ -15701,11 +15905,15 @@ fn keep_tiny_terms(base: &mut Vec<(usize, f64)>, tiny: &mut Vec<(usize, f64)>, n
 /// カットのずれは落とす項の値の和 / δ で、δ は残す係数から選ぶ (1e-6 より大きいもの) ので、値の和が残す係数の最小の 1e-9 倍以下なら効かない。
 /// 打ち消しの丸めの誤差 (打ち消す前の大きさの [`super::cuts::NOISE_REL`] 倍以下) の項は係数 0 とみなして落とす。打ち消す前の大きさは、
 /// 効きうる項があるときだけ `mags` で計る
-fn keep_tiny(base: &mut Vec<(usize, f64)>, tiny: &mut Vec<(usize, f64)>, n: usize, vars: &super::cuts::CutVars, mags: impl FnOnce(&mut ColMag)) {
+/// 「残す係数」には行の余裕と 1e-6 以下の係数も入れる ([`super::cuts::small_term_all`])。整数列の係数がカットの中で打ち消し合うと小さい係数だけが
+/// 残り、仕上げが最大係数を 1 に広げるので、大きい係数だけと比べて落とした項が効いてしまう。`wmin` は、この後で足す行の余裕の |係数| の最小
+fn keep_tiny(base: &mut Vec<(usize, f64)>, tiny: &mut Vec<(usize, f64)>, n: usize, wmin: f64, vars: &super::cuts::CutVars, mags: impl FnOnce(&mut ColMag)) {
     if tiny.is_empty() {
         return;
     }
-    let amin = base.iter().filter(|&&(k, a)| k < n && vars.lo[k] != vars.up[k] && a.abs() > 1e-6).fold(f64::INFINITY, |m, &(_, a)| m.min(a.abs()));
+    let all = super::cuts::small_term_all();
+    let keep = |k: usize, a: f64| vars.lo[k] != vars.up[k] && if all { a != 0.0 } else { k < n && a.abs() > 1e-6 };
+    let amin = base.iter().filter(|&&(k, a)| keep(k, a)).fold(if all { wmin } else { f64::INFINITY }, |m, &(_, a)| m.min(a.abs()));
     if amin == f64::INFINITY {
         return;
     }
@@ -15821,7 +16029,7 @@ mod base_amax_tests {
     fn base_keeps_terms_that_matter_for_the_smallest_coefficient() {
         let (lo, up, x, is_int) = ([0.0; 4], [1.0, 10.0, 5.0, 1.0], [0.0; 4], [true; 4]);
         let vars = vars_of(&lo, &up, &is_int, &x);
-        let b = super::base_terms(&[0, 1, 2, 3], &[1.0e7, 1.0, 1.0e-3, 1.0e-13], 4, &vars, |_| {});
+        let b = super::base_terms(&[0, 1, 2, 3], &[1.0e7, 1.0, 1.0e-3, 1.0e-13], 4, f64::INFINITY, &vars, |_| {});
         assert_eq!(b, vec![(0, 1.0e7), (1, 1.0), (2, 1.0e-3)]);
     }
 
@@ -15832,7 +16040,7 @@ mod base_amax_tests {
         let vars = vars_of(&lo, &up, &is_int, &x);
         let mut base = vec![(0, 1.0)];
         let mut tiny = vec![(1, 1.0e-11), (2, 1.0e-12), (3, 1.0e-14), (4, 1.0e-12)];
-        super::keep_tiny(&mut base, &mut tiny, 5, &vars, |g| g.mag.iter_mut().for_each(|m| *m = 1.0));
+        super::keep_tiny(&mut base, &mut tiny, 5, f64::INFINITY, &vars, |g| g.mag.iter_mut().for_each(|m| *m = 1.0));
         assert_eq!(base, vec![(0, 1.0), (1, 1.0e-11), (4, 1.0e-12)]);
     }
 

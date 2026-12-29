@@ -1,0 +1,12 @@
+MIP: PRBENUM b: stopped choosing the rows at the probing work cap after 912 of 113627 candidate rows
+MIP: PRBEXT: the enumeration runs past the base cap 1.150e9 (work 1.223e9, extended cap 2.445e9, row 16 of 912, first P true)
+MIP: ENUM: 811 of 912 rows, tightened 246, fixed 215, gain 315, solutions 2357; threads 1, batches 0 rows 0 (tightenings already known 0, rows redone 0)
+MIP: PRBENUM m: skipped 711 unchanged rows without gain in an earlier enumeration (108370 candidate rows left)
+MIP: PRBENUM b: stopped choosing the rows at the probing work cap after 928 of 108370 candidate rows
+MIP: PRBENUM b: stopped the enumeration at the probing work cap after 16 of 928 rows: gain 3
+MIP: ENUM: 16 of 928 rows, tightened 1, fixed 1, gain 3, solutions 47; threads 1, batches 0 rows 0 (tightenings already known 0, rows redone 0)
+ENUMREL: {"at":"root","n":116617,"m":235522,"nnz":701426,"free":116580,"symrows":0,"cutoff":false,"tree_impl":false,"edges":1612249,"implied":142277,"know_fixed":0,"enum_fixed":62,"keep":69671,"done":2881,"dead":false,"span":[32770,false],"rows":2789,"enum":[15452,40,10475,7.3080e8,7.1932e5],"enum_secs":15.9738,"tight":70,"equiv":33,"A":[22872170, 19688, 19606, 2523, 0, 0, 0, 100],"A_rows":338,"Bi":[46, 34, 0],"Bi_rows":34,"Bo":[45, 16, 183, 183, 0],"Bo_cols":162,"C":[3501, 13, 3488, 0],"C_rows":0,"P":[5833, 3633, 2176, 24, 0, 30, 5733],"P_rows":12,"xprops":[15522, 3512],"xwork":[9.3483e8,5.9977e8],"xsecs":[3.5005e1,6.5300e-2,8.9147e0],"pair_ops":137096,"pair_secs":0.00272,"secs":62.043,"wide":{"cand":156,"rows":156,"secs":1.420,"bb":[[9106, 6, 25512],[5.7160e7,2.2006e4,7.7386e7],81,143,0,11127,0,0,[48, 0]]}}
+ENUMREL: {"at":"rootfix","rel":1632224,"A":0,"As":0,"Bi":0,"Bo":0,"C":0,"P":0,"ABCP":0,"D":0,"all":0}
+ENUMREL: {"at":"end","seen":0,"nodes":0,"free":0,"base":[0, 0],"A":[0,0,0,0.000],"As":[0,0,0,0.000],"Bi":[0,0,0,0.000],"Bo":[0,0,0,0.000],"C":[0,0,0,0.000],"P":[0,0,0,0.000],"ABCP":[0,0,0,0.000],"D":[0,0,0,0.000],"all":[0,0,0,0.000],"rel_fired":[[19588, 0], [34, 0], [199, 0], [0, 0], [54, 0], [1612249, 0], [100, 0]],"inc":1,"inc_bad":[0, 0, 0, 0, 0, 0, 0],"secs":[0.00,194.83]}
+{"status": "optimal", "objective": 1.0, "bound": 0.9999, "nodes": 0, "time": 300.5383934930005, "first": 24.760800958}
+END rc 0 secs 302.1
