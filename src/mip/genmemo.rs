@@ -13,6 +13,7 @@
 //! 出力がほかの状態 (クリークの表・合同式の表) にもよる試作の間と、呼び出しごとの診断の間は使わない ([`on`])。
 
 use super::cuts::{CutVars, VarBounds};
+use std::sync::Arc;
 
 fn mode() -> u8 {
     static M: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
@@ -65,7 +66,8 @@ pub(crate) struct GenMemo {
     x: Vec<f64>,
     int: Vec<bool>,
     imp: Option<Vec<bool>>,
-    vb: Option<VarBounds>,
+    /// 前の回の変数上下限の表 (求解の持つ表の共有。写すと列ごとの空の入れ物だけで bohle の 0.3 GB)
+    vb: Option<Arc<VarBounds>>,
     /// 列そのものが最後に変わった回と、変数上下限の相手まで含めて最後に変わった回
     own: Vec<u32>,
     chg: Vec<u32>,
@@ -88,7 +90,9 @@ fn differ(a: f64, b: f64) -> bool {
 
 impl GenMemo {
     /// 点・境界・変数上下限を前の回と比べ、変わった列に印をつける。1 つの点での分離の始めに呼ぶ
-    pub(crate) fn begin(&mut self, vars: &CutVars, nrows: usize) {
+    /// `vb` は `vars.vb` を持つ `Arc` (なければ中身を写して持つ)
+    pub(crate) fn begin(&mut self, vars: &CutVars, nrows: usize, vb: Option<&Arc<VarBounds>>) {
+        let vb = vb.filter(|a| vars.vb.is_some_and(|v| std::ptr::eq(v, Arc::as_ptr(a))));
         let nt = vars.x.len();
         if self.epoch == u32::MAX - 1 {
             *self = GenMemo { stat: self.stat, ..GenMemo::default() };
@@ -116,18 +120,26 @@ impl GenMemo {
         let lists = |v: &VarBounds, k: usize| -> [Vec<(usize, f64, f64)>; 4] { [&v.vub, &v.vlb, &v.ivub, &v.ivlb].map(|l| l.get(k).cloned().unwrap_or_default()) };
         let same = match (&self.vb, vars.vb) {
             (None, None) => true,
+            // 同じ実体 (`Arc` を持っている間は中身は変わらない)
+            (Some(a), Some(b)) if std::ptr::eq(Arc::as_ptr(a), b) => true,
             (Some(a), Some(b)) => a.vub == b.vub && a.vlb == b.vlb && a.ivub == b.ivub && a.ivlb == b.ivlb,
             _ => false,
         };
         if !same {
             let empty = VarBounds::default();
-            let (a, b) = (self.vb.as_ref().unwrap_or(&empty), vars.vb.unwrap_or(&empty));
+            let (a, b) = (self.vb.as_deref().unwrap_or(&empty), vars.vb.unwrap_or(&empty));
             for k in 0..nt {
                 if lists(a, k) != lists(b, k) {
                     self.own[k] = e;
                 }
             }
-            self.vb = vars.vb.cloned();
+            self.vb = None;
+        }
+        // 中身が同じでも、写しを持っていれば共有に替える
+        match vb {
+            Some(a) => self.vb = Some(a.clone()),
+            None if !same => self.vb = vars.vb.map(|v| Arc::new(v.clone())),
+            None => {}
         }
         self.chg.clear();
         self.chg.extend_from_slice(&self.own);
@@ -228,7 +240,7 @@ mod tests {
                 let r = rows.remove(round % 7);
                 rows.push(r);
             }
-            memo.begin(&vars, rows.len());
+            memo.begin(&vars, rows.len(), None);
             for (i, r) in rows.iter().enumerate() {
                 let neg: Vec<(usize, f64)> = r.iter().map(|&(k, a)| (k, -a)).collect();
                 let slack = r[0].0;

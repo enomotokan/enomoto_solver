@@ -1,0 +1,22 @@
+MIP: root LP basis from the presolve LP probing: none
+MIP: root LP 2.0565885134e5 (3073 iters, 0.82s)
+MIP: root LP size: rows 3871, free columns 1629, nonzeros 12468
+MIP: root LP work: 0.166611 tick-s (3073 iters, 0.281s)
+MIP: cut loop phase 2 (HiGHS cut score) at the round limit 25 (23.75s)
+MIP: cut loop done: 6396 cuts added, 808 in LP, pool 15881 cuts (249360 nonzeros), obj 2.0565885134e5 -> 3.1043972318e5
+RLT: root loop end obj 3.1043972318e5 ok true restarts 0 at 41.25
+RLT: detect n 1629 m 3871 nnz 12468 time 0.017 at 41.27 obj 3.1043972318e5 products 2001 (eq 637, both 1004, under 360, over 0; int*int 360) relations 3789 [rel+rel 80, rel+ib 1240, rel+clq 0, rel+row2 0, rel+bnd 1288, ib+row2 1181] cand 6237 redundant 20 clique_exact 2428 ib_row2_pairs 3609 rows3 1274 rows2 1742
+RLT: check 0 incumbent 1.352630e6 cut off by 0 of 30 (worst -1.00e-10)
+RLT: sep 0 time 0.001 viol_prod 141 mults 199 evals 2349 direct 0 full 30 mixtight 0 mix 0 clq_only 0 two 0/30/0/0 eff2 0.00e0 1.01e-2 0.00e0 0.00e0 eff 0.00e0 1.01e-2 0.00e0 0.00e0 cuts 30 eff>1e-3 21 selected 23 (0 23 0 0)
+RLT: round 0 Optimal obj 3.1044229423e5 gain 2.571045e0 rows 23 lp 0.04 at 0.06
+RLT: check 1 incumbent 1.352630e6 cut off by 0 of 5 (worst -1.00e-10)
+RLT: sep 1 time 0.001 viol_prod 132 mults 190 evals 2227 direct 0 full 5 mixtight 0 mix 0 clq_only 0 two 0/5/0/0 eff2 0.00e0 3.76e-3 0.00e0 0.00e0 eff 0.00e0 3.76e-3 0.00e0 0.00e0 cuts 5 eff>1e-3 5 selected 3 (0 3 0 0)
+RLT: round 1 Optimal obj 3.1044230425e5 gain 2.581065e0 rows 21 lp 0.02 at 0.09
+RLT: check 2 incumbent 1.352630e6 cut off by 0 of 2 (worst -1.01e-10)
+RLT: sep 2 time 0.001 viol_prod 131 mults 188 evals 2206 direct 0 full 2 mixtight 0 mix 0 clq_only 0 two 0/2/0/0 eff2 0.00e0 8.33e-4 0.00e0 0.00e0 eff 0.00e0 8.33e-4 0.00e0 0.00e0 cuts 2 eff>1e-3 0 selected 2 (0 2 0 0)
+RLT: round 2 Optimal obj 3.1044230509e5 gain 2.581906e0 rows 21 lp 0.02 at 0.12
+RLT: check 3 incumbent 1.352630e6 cut off by 0 of 0 (worst -inf)
+RLT: sep 3 time 0.001 viol_prod 131 mults 188 evals 2206 direct 0 full 0 mixtight 0 mix 0 clq_only 0 two 0/0/0/0 eff2 0.00e0 0.00e0 0.00e0 0.00e0 eff 0.00e0 0.00e0 0.00e0 0.00e0 cuts 0 eff>1e-3 0 selected 0 (0 0 0 0)
+RLT: end obj 3.1043972318e5 -> 3.1044230509e5 rounds 3 sep 0.004 lp 0.082 total 0.123 ticks 2.197e7
+{"status": "node_limit", "objective": 1268162.189570017, "bound": 310439.72318190715, "nodes": 0, "time": 46.81714956199994, "first": 5.644228541}
+END rc 0 secs 47.0
