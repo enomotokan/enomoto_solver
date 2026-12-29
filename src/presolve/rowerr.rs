@@ -216,7 +216,7 @@ fn put(row: &[(usize, f64)], err: f64, known: bool) -> f64 {
 }
 
 /// 行の丸めの尺度 `|rhs| + Σ|a_j| max(|l_j|, |u_j|)` (無限の境界の項は除く)
-pub(crate) fn scale(row: &[(usize, f64)], rhs: f64, lb: &[f64], ub: &[f64]) -> f64 {
+fn scale(row: &[(usize, f64)], rhs: f64, lb: &[f64], ub: &[f64]) -> f64 {
     row.iter().fold(rhs.abs(), |s, &(j, v)| {
         let t = v.abs() * lb[j].abs().max(ub[j].abs());
         if t.is_finite() { s + t } else { s }
