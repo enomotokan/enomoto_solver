@@ -29,14 +29,15 @@ def one(n, arm):
         r["end"] = "根で終わり" if a["status"] in ("optimal", "infeasible") else "根のカットの終わりに着かない"; return r
     m = re.search(r"MIP: root LP (-?[\d.e+-]+) \(", e); lp = float(m[1]) if m else L; r["rootlp"] = lp   # ログは最小化の形
     lat = s > 0 and float(s) >= GAP * abs(L); tol = GAP * abs(L); mn = float(s) if lat else tol or float(min(map(abs, mx[0].values())))
-    w = mn if lat else max(L - lp, mn); r["lat"] = lat; B = L; T = tot = a["time"]; fail = math.inf; k = 0; b = a["time"]
+    w = mn if lat else max(L - lp, mn); r["lat"] = lat; B = L; T = tot = a["time"]; fail = hard = math.inf; k = 0; b = a["time"]
     up = lambda x: math.ceil(F(x) / s - F(1, 10**6))   # 格子の番号 (下界の丸めの余裕 1e-6 刻み)
     while tot < CAP:
         if lat: q = up(B) + max(round(w / float(s)), 1) - 1; U = float(q * s); cut = float((q + F(1, 2)) * s); nb = float((q + 1) * s)
         else: U = cut = B + w; nb = float(up(U) * s) if s > 0 else U
-        if U >= fail: 
-            if w <= mn * (1 + 1e-9): break
-            w = max(w / 2, mn); continue
+        if U >= fail:
+            if w > mn * (1 + 1e-9): w = max(w / 2, mn); continue
+            if hard <= U: break   # 目的 <= U の解がある
+            fail = hard; b *= 2; continue   # 予算を倍にして、外れた U をもう一度
         k += 1; x, e = solve(n, G / f"{k}.txt", CAP - tot, LCGOFF | dict(ENOMOTO_MIP_FORMSTAGE="xSL", ENOMOTO_T_MIP_BOUNDTRY_SECS=repr(b), ENOMOTO_MIP_CUTOFF=repr(sg * cut)), repr(sg * U), arm)
         tot += x["time"]; ok = x["status"] == "infeasible"; q1 = re.search(r"FORMSTAGE L: root loop end lb (\S+) incumbent (.*) secs ([\d.]+)", e); q2 = re.search(r"lcg closed (\w+) incumbent (.*) conflicts (\d+) lcg secs ([\d.]+)", e)
         m = re.search(r"MIP: root LP (-?[\d.e+-]+) \(", e); st = ("L" if q1 else "S" if "FORMSTAGE S:" in e else "C" if m else "R" if "solving the root LP" in e else "P") if ok else ""
@@ -46,6 +47,7 @@ def one(n, arm):
             if nb - (o if o is not None else math.inf) > 1e-6 * max(1, abs(o or 0)): r["WRONG"] = [nb, o]; stop.set(); B = nb; break
             B = nb; T = tot; w = w * 2 if fail == math.inf else max((fail - B) / 2, mn)
         else:
+            if x["objective"] is not None: hard = fail = min(hard, fail, U)
             if w <= mn * (1 + 1e-9):
                 if x["objective"] is not None or x["status"].startswith("crash"): break
                 b *= 2   # 最小の幅で外れた: 予算を倍にしてもう一度
