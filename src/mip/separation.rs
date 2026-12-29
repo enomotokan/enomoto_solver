@@ -3432,6 +3432,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         ok
     }
 
+    /// [`super::psplit::whole_cuts`] の手間の予算の 1 つ: 根のカットの時間の上限 ([`Self::root_cut_loop_inner`] の `cut_frac`) と同じ量を手間で
+    fn psplit_cap(&self) -> f64 {
+        tunable!("ENOMOTO_T_MIP_CUT_TIME_FRAC", 0.1, f64) * self.params.frac_tl() * 1e9
+    }
+
     /// 試作 `ENOMOTO_MIP_FORMSTAGE` ([`super::formstage`]): 前の段 → ループ → (後の段が伸びたら) ループ …
     fn root_cut_loop_form(&mut self, root_iters: u64) -> bool {
         let (f, e) = (super::formstage::at('f'), super::formstage::at('e'));
@@ -3578,9 +3583,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let o0 = self.lp.objective();
         if !self.smat.psplit.as_ref().unwrap().done {
             let (lo, up) = (self.dom.global_lo.clone(), self.dom.global_up.clone());
+            let cap = self.psplit_cap();
             let st = self.smat.psplit.as_mut().unwrap();
             let b = st.root.clone();
-            super::psplit::whole_cuts(self.p, st, &lo, &up, b.as_ref(), self.deadline, self.params.verbose);
+            super::psplit::whole_cuts(self.p, st, &lo, &up, b.as_ref(), cap, self.deadline, self.params.verbose);
         }
         let k1 = crate::ticks::total();
         let (mut rounds, mut added) = (0, 0);
@@ -12201,7 +12207,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if inner && !light && !self.smat.psplit.as_ref().unwrap().done {
                 let b = (self.lp.num_rows() == p.m).then(|| self.lp.basis());
                 let c0 = cap_clock_sep();
-                let cs = super::psplit::whole_cuts(p, self.smat.psplit.as_mut().unwrap(), &sglo, &sgup, b.as_ref(), dl, self.params.verbose);
+                let cap = self.psplit_cap();
+                let cs = super::psplit::whole_cuts(p, self.smat.psplit.as_mut().unwrap(), &sglo, &sgup, b.as_ref(), cap, dl, self.params.verbose);
                 self.smat.psplit.as_mut().unwrap().cap_used += cap_clock_sep() - c0;
                 // 仕上げ (`finish_cut`) は通さない: 小さい係数の吸収が、大 M の行と同じく幅の広いカットの要の項 (目的の列) を消す
                 for raw in cs {
