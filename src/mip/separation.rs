@@ -1268,6 +1268,8 @@ pub(super) struct SepMats {
     pub(super) depdrop_aux: Option<std::sync::Arc<Vec<(Vec<(usize, f64)>, f64)>>>,
     /// 試作 `ENOMOTO_MIP_SMS` の `q` ([`super::sms`]): 見つけた単一機械 (最初の分離で作る)
     pub(super) sms_machines: Option<Vec<super::sms::Machine>>,
+    /// 試作 `ENOMOTO_MIP_PSPLIT` ([`super::psplit`]) の離接
+    pub(super) psplit: Option<super::psplit::State>,
     /// 試作 `ENOMOTO_MIP_LSCUT` ([`super::lscut`]): 見つけたロットサイズの鎖 (最初の分離で作る)
     pub(super) ls_chains: Option<Vec<super::lscut::Chain>>,
     /// カット生成で整数として扱う列 (整数列と暗黙の整数列、[`MipProblem::implied_integers`])。
@@ -11851,6 +11853,26 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let mut cs = if super::sms::sms_has('q') { super::sms::queyranne_cuts(self.smat.sms_machines.as_ref().unwrap(), &sglo, x) } else { Vec::new() };
             if super::sms::sms_has('t') {
                 cs.extend(super::sms::triangle_cuts(self.smat.sms_machines.as_ref().unwrap(), x));
+            }
+            for raw in cs {
+                push(Some(raw), &mut cands, self);
+            }
+        }
+        // 試作 `ENOMOTO_MIP_PSPLIT` ([`super::psplit`]、analysis/reform_20261229/3_psplit): 大 M の離接の凸包からのカット
+        if super::psplit::on() && (!light || super::psplit::has('t')) && !self.params.submip {
+            if self.smat.psplit.is_none() {
+                let t0 = std::time::Instant::now();
+                let st = super::psplit::detect(p);
+                if self.params.verbose {
+                    eprintln!("MIP: PSPLIT: {} disjunctions ({:.3}s)", st.ds.len(), t0.elapsed().as_secs_f64());
+                }
+                self.smat.psplit = Some(st);
+            }
+            let dl = sep_deadline(self.deadline);
+            let st = self.smat.psplit.as_mut().unwrap();
+            let cs = super::psplit::cuts(st, &sglo, &sgup, x, dl);
+            if self.params.verbose && !cs.is_empty() {
+                eprintln!("MIP: PSPLIT: {} cuts (calls {}, LPs {}, cuts {}, {:.3}s)", cs.len(), st.stat.0, st.stat.1, st.stat.2, st.stat.3);
             }
             for raw in cs {
                 push(Some(raw), &mut cands, self);
