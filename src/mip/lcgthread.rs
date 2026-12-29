@@ -2082,7 +2082,7 @@ fn leafq_sync(sh: &Shared, p: &MipProblem, h: &mut H, eng: &mut Engine, upto: u6
 }
 
 /// このスレッドの番号 (`/proc/thread-self` の指す先の最後)。読めなければ `None`
-fn own_tid() -> Option<String> {
+pub(crate) fn own_tid() -> Option<String> {
     let l = std::fs::read_link("/proc/thread-self").ok()?;
     Some(l.file_name()?.to_string_lossy().into_owned())
 }
@@ -2101,7 +2101,7 @@ pub(crate) fn rootlcgcore(c: char) -> bool {
     V.get_or_init(|| env_str!("ENOMOTO_MIP_ROOTLCGCORE").filter(|v| !matches!(*v, "" | "0" | "off")).map(|v| v.to_string())).as_deref().is_some_and(|v| v.contains(c))
 }
 
-fn idle_core(me: Option<&str>, cores: usize) -> bool {
+pub(crate) fn idle_core(me: Option<&str>, cores: usize) -> bool {
     let Ok(rd) = std::fs::read_dir("/proc/self/task") else {
         return true;
     };

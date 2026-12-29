@@ -48321,7 +48321,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let mut dom = self.dom.clone();
                 dom.reset_to_root(p);
                 let h = if dom.propagate(p) {
-                    super::core2::spawn(std::sync::Arc::new(p.clone()), dom, self.lcg_phase(), self.conflict_max_len_multi(), self.prune_limit() - p.offset, self.deadline, self.start, self.params.verbose)
+                    super::core2::spawn(std::sync::Arc::new(p.clone()), dom, self.lcg_phase(), self.conflict_max_len_multi(), self.prune_limit() - p.offset, self.deadline, self.start, self.params.threads, self.params.verbose)
                 } else {
                     None
                 };

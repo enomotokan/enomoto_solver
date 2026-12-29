@@ -39,6 +39,7 @@ fn mag_of(v: &[f64]) -> f64 {
 /// `4` = 複数スレッドのときだけ使う (1 スレッドの道筋は既定と同じ)、
 /// `b` = 複数スレッドで、木が根と同じ時間だけ進んでから始める、`f` = 複数スレッドで、番の重みを「使った時間 ÷ 根の時間」までに抑える ([`Turn::ramp`])、
 /// `g` = 木の下界が出た後は、下界が伸びている間だけ番の外で続けて回す ([`Alloc::lead`])、
+/// `i` = 根の間 (LCG の枠の入れ替わりが始まる前) は、空きのコアがあるときだけ回る (LCG のスレッドの文字 `i` と同じ決まり、[`lcgthread::idle_core`])、
 /// `l` = 核を LP のカットにする見込みの診断 (1 スレッドの木の始めで数えて求解を終える、[`super::solver::corecut`])
 fn val() -> &'static str {
     env_str!("ENOMOTO_MIP_CORE2").filter(|v| !matches!(*v, "" | "0" | "off")).unwrap_or("")
@@ -1666,7 +1667,8 @@ impl Host for TH<'_> {
 }
 
 /// 専用のスレッドを起こす (根の定義域 `dom` から)。写しのメモリを持てなければ起こさない
-pub(crate) fn spawn(p: Arc<MipProblem>, dom: Domain, phase: Vec<f64>, max_len: usize, limit: f64, deadline: Option<Instant>, start: Instant, verbose: bool) -> Option<Handle> {
+pub(crate) fn spawn(p: Arc<MipProblem>, dom: Domain, phase: Vec<f64>, max_len: usize, limit: f64, deadline: Option<Instant>, start: Instant, cores: usize, verbose: bool) -> Option<Handle> {
+    // `cores` = 求解のスレッドの数 (文字 `i`)
     let mg = if crate::memguard::on() {
         Some(crate::memguard::acquire(crate::memguard::Kind::Worker, crate::memguard::est_copy(p.m, p.n, p.nnz))?)
     } else {
@@ -1690,7 +1692,7 @@ pub(crate) fn spawn(p: Arc<MipProblem>, dom: Domain, phase: Vec<f64>, max_len: u
         .spawn(crate::mip::domain::own(move || {
             crate::cancel::with_deadline(deadline, move || {
                 crate::cancel::install_halt(sh2.halt.clone());
-                run(&p, dom, phase, max_len, &sh2, deadline, start, verbose);
+                run(&p, dom, phase, max_len, &sh2, deadline, start, cores, verbose);
                 // 役の写しと学んだ節を OS に返す (返さないと主の見張り MEMCAP の勘定に残る)
                 crate::memguard::trim();
                 if let Some(l) = sh2.lcg.lock().unwrap().as_ref() {
@@ -1703,7 +1705,7 @@ pub(crate) fn spawn(p: Arc<MipProblem>, dom: Domain, phase: Vec<f64>, max_len: u
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run(p: &MipProblem, dom: Domain, phase: Vec<f64>, max_len: usize, sh: &Share, deadline: Option<Instant>, start: Instant, verbose: bool) {
+fn run(p: &MipProblem, dom: Domain, phase: Vec<f64>, max_len: usize, sh: &Share, deadline: Option<Instant>, start: Instant, cores: usize, verbose: bool) {
     let Some(mut r) = Core2::new(p, &dom, phase) else {
         if verbose {
             eprintln!("MIP: CORE2: not applicable ({:.2}s)", start.elapsed().as_secs_f64());
@@ -1729,6 +1731,9 @@ fn run(p: &MipProblem, dom: Domain, phase: Vec<f64>, max_len: usize, sh: &Share,
     // 文字 `f`: 根までの時間 (文字 `b` では始めた時点の半分、[`super::solver`] の `core2_tick`)
     let root = start.elapsed().as_secs_f64() * if has('b') { 0.5 } else { 1.0 };
     let ramp = has('f');
+    // 文字 `i`: 自分のスレッドの番号・眠る長さ・休んだ秒の合計
+    let (idle_only, me) = (has('i'), lcgthread::own_tid());
+    let (mut nap, mut waited) = (std::time::Duration::from_micros(500), 0.0f64);
     let stopped = || sh.stop.load(Ordering::Relaxed) || deadline.is_some_and(|d| Instant::now() >= d);
     while !stopped() {
         h.lcg = sh.lcg.lock().unwrap().clone();
@@ -1778,6 +1783,13 @@ fn run(p: &MipProblem, dom: Domain, phase: Vec<f64>, max_len: usize, sh: &Share,
             std::thread::park_timeout(std::time::Duration::from_millis(5));
             continue;
         }
+        // 文字 `i`: 根の段で、ほかのスレッドがコアを全部使っている間は休む。眠る長さは前の区切りの秒で、止める合図 (`stop_join` が起こす) と期限で起きる
+        if idle_only && h.lcg.as_ref().is_some_and(|l| !l.swing.load(Ordering::Relaxed)) && !lcgthread::idle_core(me.as_deref(), cores) {
+            let t = Instant::now();
+            std::thread::park_timeout(deadline.map_or(nap, |d| nap.min(d.saturating_duration_since(t))));
+            waited += t.elapsed().as_secs_f64();
+            continue;
+        }
         // 木の段では LCG の枠を借りる (LCG のスレッドと入れ替わりのスレッドが休む。使うコアの数は同じ)
         if let Some(l) = h.lcg.as_ref().filter(|l| l.swing.load(Ordering::Relaxed)) {
             l.core_busy.store(true, Ordering::Release);
@@ -1790,6 +1802,7 @@ fn run(p: &MipProblem, dom: Domain, phase: Vec<f64>, max_len: usize, sh: &Share,
         let lim = Limits { ticks: if spent > 0.0 { spent } else { f64::INFINITY }, deadline, stop: Some(&sh.stop), max_len };
         let s = r.step(&mut h, &obj, &lim);
         spent += crate::ticks::total() - k0;
+        nap = t.elapsed().max(std::time::Duration::from_micros(500));
         let b = r.bound();
         al.worked(spent, b > shown && shown.is_finite());
         if b > shown {
@@ -1813,7 +1826,7 @@ fn run(p: &MipProblem, dom: Domain, phase: Vec<f64>, max_len: usize, sh: &Share,
         }
     }
     if verbose {
-        eprintln!("MIP: CORE2: end ({:.2}s) used {:.2}s rests {} {}", start.elapsed().as_secs_f64(), al.used, al.rests, r.line());
+        eprintln!("MIP: CORE2: end ({:.2}s) used {:.2}s rests {} {}{}", start.elapsed().as_secs_f64(), al.used, al.rests, r.line(), if idle_only { format!(" root_wait {waited:.2}s") } else { String::new() });
     }
 }
 
