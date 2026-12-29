@@ -1,0 +1,97 @@
+From 72d84c35bfcc2d15415e07d928f5c1fccf439e30 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 28 Dec 2026 19:13:01 +0000
+Subject: [PATCH 15/17] =?UTF-8?q?12:=20=E5=8F=8C=E5=AF=BE=E3=81=AE?=
+ =?UTF-8?q?=E4=B8=8B=E7=95=8C=E3=81=A7=200=20=E3=81=A8=E3=81=BF=E3=81=AA?=
+ =?UTF-8?q?=E3=81=99=E8=A2=AB=E7=B4=84=E8=B2=BB=E7=94=A8=E3=81=AB=E4=B8=8A?=
+ =?UTF-8?q?=E9=99=90=E3=82=92=E4=BB=98=E3=81=91=E3=82=8B=20(LB=5FTINY=5FCA?=
+ =?UTF-8?q?P)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01HrNYnGpTqoTHWTdTvWJwbT
+---
+ src/mip/solver.rs                   |  2 +-
+ src/simplex/mip_lp.rs               |  6 +++---
+ src/simplex/slope_intercept_dual.rs | 15 ++++++++++++++-
+ 3 files changed, 18 insertions(+), 5 deletions(-)
+
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index f3e9b5e0fa..31483616ae 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -5652,7 +5652,7 @@ fn farkas_ratio<L: MipLp>(lp: &L, n: usize, fixed_exact: bool) -> f64 {
+         rlo += a;
+         rhi += b;
+     }
+-    let tiny = 1e-9 * (1.0 + ymax);
++    let tiny = crate::simplex::slope_intercept_dual::lb_tiny(ymax);
+     let (mut zlo, mut zhi, mut zsum) = (0.0f64, 0.0f64, 0.0f64);
+     for (j, &zj) in z.iter().enumerate() {
+         if zj.abs() <= tiny {
+diff --git a/src/simplex/mip_lp.rs b/src/simplex/mip_lp.rs
+index 4969454578..a31ff59747 100644
+--- a/src/simplex/mip_lp.rs
++++ b/src/simplex/mip_lp.rs
+@@ -2716,7 +2716,7 @@ impl TwoStageLp {
+     fn std_lower_bound(&self, y: &[f64]) -> f64 {
+         let std = &self.std;
+         let ymax = y.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+-        let tiny = 1e-9 * (1.0 + ymax);
++        let tiny = sid::lb_tiny(ymax);
+         let mut lb: f64 = std.b.iter().zip(y).map(|(b, y)| b * y).sum();
+         for j in 0..std.n_total {
+             let mut d = std.c[j];
+@@ -2751,7 +2751,7 @@ impl TwoStageLp {
+         }
+         let eps = f64::EPSILON;
+         let ymax = y.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+-        let tiny = 1e-9 * (1.0 + ymax);
++        let tiny = sid::lb_tiny(ymax);
+         let mut lb = 0.0f64;
+         let mut mag = 0.0f64;
+         let mut terms = 0usize;
+@@ -2802,7 +2802,7 @@ impl TwoStageLp {
+         if !(ymax > 0.0) || !ymax.is_finite() {
+             return false;
+         }
+-        let tiny = 1e-9 * (1.0 + ymax);
++        let tiny = sid::lb_tiny(ymax);
+         let yb: f64 = std.b.iter().zip(y).map(|(b, y)| b * y).sum();
+         let (mut zlo, mut zhi, mut mag) = (0.0f64, 0.0f64, yb.abs());
+         let (mut lo_inf, mut hi_inf) = (false, false);
+diff --git a/src/simplex/slope_intercept_dual.rs b/src/simplex/slope_intercept_dual.rs
+index 62a2c62ce2..0d15853f1a 100644
+--- a/src/simplex/slope_intercept_dual.rs
++++ b/src/simplex/slope_intercept_dual.rs
+@@ -2792,6 +2792,19 @@ impl Drop for LuClockLog {
+     }
+ }
+ 
++/// 双対の下界で、境界が無限の向きの被約費用を 0 とみなす大きさ。双対の最大 `ymax` の 1e-9 倍だが、`ENOMOTO_T_LB_TINY_CAP` (既定 1e-6、0 で上限なし) までにする
++/// (丸めの大きさ 1e-14 (1 + ymax) は下回らない)。big-M の行の双対は 1e9 を越え、上限がないと 1 を越える本物の被約費用まで捨てて、下界が真の値より大きくなる
++/// (fuzz_switch の種 92489: 最適解を含む強分枝の子を「打ち切りに達した」と刈っていた。analysis/widecoef_20261224 の 74 節)
++pub(crate) fn lb_tiny(ymax: f64) -> f64 {
++    let t = 1e-9 * (1.0 + ymax);
++    let cap = tunable!("ENOMOTO_T_LB_TINY_CAP", 1e-6, f64);
++    if cap > 0.0 {
++        t.min(cap.max(1e-14 * (1.0 + ymax)))
++    } else {
++        t
++    }
++}
++
+ /// 今の基底の双対 `y = B^{-T} c_B` (真の費用) から、元の問題の最適値の下界
+ /// `L(y) = b·y + Σ_j min_{l_j <= x_j <= u_j} (c - A^T y)_j x_j` を計算する。どの `y` でも正しい下界で、
+ /// 無限の境界の向きに有意な被約費用がある列があれば `-inf` (使えない)。
+@@ -2826,7 +2839,7 @@ fn lower_bound_from_basis(std: &StdForm, basis: &[usize], lu: &sparse_lu::FtLu)
+     // 打ち切りで止めたときに双対証明に使えるよう、この双対を残す
+     BOUND_DUALS.with(|b| b.borrow_mut().clone_from(&y));
+     let ymax = y.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+-    let tiny = 1e-9 * (1.0 + ymax);
++    let tiny = lb_tiny(ymax);
+     let mut lb: f64 = std.b.iter().zip(&y).map(|(b, y)| b * y).sum();
+     // 診断 `ENOMOTO_MIP_NODECUT_STAT` ([`ExtLive`] を付けた求解): 下界が -inf になる列 (境界が無限で被約費用の符号が逆) を
+     // 飛ばした値 (正しい下界ではない) を [`LB_RELAXED`] に残す (その列がなければ途中で止まっていた反復の見積もり用)

@@ -124,7 +124,8 @@ fn heur_set(p: &MipProblem, gens: Vec<Vec<usize>>) {
 
 /// `ENOMOTO_MIP_FINALDROP` ([`super::finaldrop`]): 置換の表と控えた従属な等式を、列を詰めた問題 `q` の番号で作り直す。
 /// 置換は残す列に制限し、残す列と落とす列を入れ替えるものは捨てる
-pub(crate) fn renumber(q: &MipProblem, c: &super::finaldrop::Cols) {
+/// (`done`: 同じ列で詰め終えた問題の組、[`super::squeeze_fixed`])
+pub(crate) fn renumber(q: &MipProblem, c: &super::finaldrop::Cols, done: &[(&MipProblem, &MipProblem)]) {
     if HEUR.read().map_or(true, |h| h.as_ref().is_none_or(|h| h.n != c.map.len())) {
         return;
     }
@@ -135,7 +136,7 @@ pub(crate) fn renumber(q: &MipProblem, c: &super::finaldrop::Cols) {
         (v, r.1 - k, r.2 - k)
     };
     let dep: Vec<(Vec<DepRow>, Vec<DepRow>)> = DEP_ROWS.read().map(|d| d.iter().map(|(a, b)| (a.iter().map(row).collect(), b.iter().map(row).collect())).collect()).unwrap_or_default();
-    let base = h.base.as_ref().map(|b| super::squeeze_fixed(b, 0.0, c.keep, c.map, c.base));
+    let base = h.base.as_ref().map(|b| super::squeeze_fixed(b, 0.0, c.keep, c.map, c.base, done));
     let perms = std::sync::Arc::try_unwrap(h).map_or_else(|h| h.perms.clone(), |h| h.perms);
     // 対合でない置換は逆元を続けて持つ ([`heur_build`]) ので、逆元は飛ばして渡す
     let mut gens: Vec<Vec<usize>> = Vec::new();

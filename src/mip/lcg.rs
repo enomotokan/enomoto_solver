@@ -736,6 +736,8 @@ pub trait Host {
     fn dropped(&self) -> bool {
         false
     }
+    /// 学んだ節の長さを知らせる (試作 `ENOMOTO_MIP_LCGSEGFRUIT`、既定は何もしない)
+    fn on_learn(&mut self, _len: usize) {}
     /// 連続列のある葉 (整数列が全部決まった定義域) の確かめ
     fn leaf(&mut self, d: &Domain) -> Leaf;
     /// 直前の [`Self::leaf`] が、LP の手間の上限で止まって答えを出せなかったか (試作 `ENOMOTO_MIP_LCGLEAFCAP`)。真なら、探索役はその葉を確かめられない葉に
@@ -761,6 +763,8 @@ pub struct Engine {
     /// プロービングの融合の段 2 (親の方針 2026-12-08): [`Engine::probe_sweep`] で、出した衝突の組を長さ 2 の節として溜めに入れて後の列の
     /// 伝播に使い、連続列の両側に共通の境界 ([`ProbeOut::cont`]) と、相手が一般整数・連続列の片側の含意 ([`ProbeOut::implied`]) も出す
     pub probe_full: bool,
+    /// 診断 `ENOMOTO_MIP_DIAG_CARRY` ([`super::carrydiag`])
+    pub(crate) cdiag: Option<Box<super::carrydiag::Eng>>,
     /// `probe_full`: 次の [`Self::probe_sweep`] の始めに、短い 0-1 行の解を全部並べる列挙 (普通のプロービングの列挙の前処理
     /// `enumerate_rows` と同じ手) を 1 回回す (呼ぶ側が巡ごとに立てる。回したら下ろす)
     pub probe_enum: bool,
@@ -1154,7 +1158,7 @@ fn clq_unif(st: &mut u64) -> f64 {
 /// 正規分布の標本 (Box–Muller)
 /// 試作 `=2v` ([`prbclq_viol`]): 今の定義域 `d` の境界で LP を 1 回解き、最適なら列の値を返す (期限は前処理の期限)
 fn clq_lp_point(p: &MipProblem, d: &Domain) -> Option<Vec<f64>> {
-    let mut lp = crate::simplex::mip_lp::TwoStageLp::new(&d.lo, &d.up, &p.cost, &p.rows, &p.row_lo, &p.row_up);
+    let mut lp = crate::simplex::mip_lp::TwoStageLp::new_arc(&d.lo, &d.up, &p.cost, p.rows.arc(), &p.row_lo, &p.row_up);
     let st = lp.solve(&super::lp::SolveLimits { deadline: super::presolve_deadline(), ..Default::default() });
     (st == super::lp::LpStatus::Optimal).then(|| lp.col_values())
 }
@@ -1409,6 +1413,7 @@ impl Engine {
         let has_cont = (0..n).any(|j| !p.is_int[j] && d.lo[j] < d.up[j]);
         let mut e = Engine {
             probe_full: false,
+            cdiag: None,
             probe_enum: false,
             enum_clauses: Vec::new(),
             probe_cap: None,
@@ -3076,6 +3081,10 @@ impl Engine {
         let d0 = super::domain::work_counters();
         let (w0, t0, r0, x0) = (std::time::Instant::now(), crate::ticks::total(), crate::ticks::raw_parts(), crate::ticks::lcg_raw_all());
         let r = self.run_under_inner(p, logic, prm, host, assum);
+        if let Some(cd) = self.cdiag.as_mut() {
+            cd.secs += w0.elapsed().as_secs_f64();
+            cd.ticks += crate::ticks::total() - t0;
+        }
         let r1 = crate::ticks::raw_parts();
         // `ENOMOTO_MIP_LCGTKX`: この呼び出しの間の伝播の上乗せ (数 6) を足す (LCGBANK の呼び手は `LCGTKX` のとき足さない)
         if lcgtkx() {
@@ -3834,6 +3843,9 @@ impl Engine {
                 prop_pos = prop_pos.min(target);
                 let marked = sym_used.get();
                 out.sym[2] += marked as u64;
+                if let Some(cd) = self.cdiag.as_mut() {
+                    cd.note(&learned, !obj_dep);
+                }
                 if global && !tainted && !marked {
                     if let Some(h) = self.hist.as_mut() {
                         h.push(learned.clone());
@@ -3855,6 +3867,7 @@ impl Engine {
                     if conf_node && super::lcglparm::on() {
                         super::lcglparm::note_lp_clause(&learned);
                     }
+                    host.on_learn(learned.len());
                     out.learned.push(learned.clone());
                     let mut lv: Vec<u32> = pl.iter().map(|&(_, l)| l).filter(|&l| l > 0).collect();
                     lv.sort_unstable();

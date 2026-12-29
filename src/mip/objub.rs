@@ -1,4 +1,4 @@
-//! 試作 `ENOMOTO_MIP_OBJUB` (既定は切、analysis/objub_20261226): 解の値 U を、目的の列の境界として前処理と伝播に使う。
+//! `ENOMOTO_MIP_OBJUB` (既定は `kql3h`、`0` で切、analysis/objub_20261226): 解の値 U を、目的の列の境界として前処理と伝播に使う。
 //!
 //! 目的が連続の列 1 本 z だけの問題 (最小最大の形など) が対象 (`m` でそのほかも)。c x <= U − 定数項 は、U より良い解を 1 つも失わない。文字:
 //! - `a`: 前処理の終わりに解があれば、z の境界に U を入れて前処理をかけ直す (いつも)。再スタートに渡す問題にも入れる
@@ -32,7 +32,7 @@ use super::problem::MipProblem;
 
 fn mode() -> Option<&'static str> {
     static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    V.get_or_init(|| env_str!("ENOMOTO_MIP_OBJUB").filter(|v| *v != "0" && *v != "off").map(|v| v.to_string())).as_deref()
+    V.get_or_init(|| Some(env_str!("ENOMOTO_MIP_OBJUB").unwrap_or("kql3h")).filter(|v| *v != "0" && *v != "off").map(|v| v.to_string())).as_deref()
 }
 
 pub(crate) fn has(c: char) -> bool {

@@ -1,13 +1,15 @@
-"""全部の組を回す (環境変数 SCRIPT で check.py の代わりの台本、ARGS でその後の引数、ONLY=0d,1d で組を絞る): python run.py <版> <作業場所> <結果.jsonl> [並列 4]。済みは飛ばす。並べ替えの種 0 (元)〜4 × ENOMOTO_MIP_REORDER の 0・既定 (d)。小さい問題から"""
+"""全部の組を回す (環境変数 SCRIPT で check.py の代わりの台本、ARGS でその後の引数、ONLY=0d,1d で組、PROBS=ファイル で問題を絞る): python run.py <版> <作業場所> <結果.jsonl> [並列 4]。済みは飛ばす。並べ替えの種 0 (元)〜4 × ENOMOTO_MIP_REORDER の 0・既定 (d)。小さい問題から"""
 import json, os, resource, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 D = Path(__file__).resolve().parent; M = D.parents[1]
 ver, W, out = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
 P = [f.stem for f in (W / "sol").glob("*.json") if json.load(open(f))["ok"]]
+if os.environ.get("PROBS"): P = [p for p in P if p in open(os.environ["PROBS"]).read().split()]
 P.sort(key=lambda p: ((M / f".miplib_cache/{p}.mps").stat().st_size, p))
 done = {(r["p"], r["seed"], r["reo"]) for r in map(json.loads, out.open())} if out.exists() else set()
-lim = lambda: resource.setrlimit(resource.RLIMIT_AS, (8 << 30, 8 << 30))
+_b = int(os.environ.get("MEMGB", "8")) << 30  # 仮想メモリの上限。4T では 8 だとスレッドを作れないことがある (swath1・swath3)
+lim = lambda: resource.setrlimit(resource.RLIMIT_AS, (_b, _b))
 
 
 def one(k):
