@@ -1,0 +1,12 @@
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index 46b30126e7..396e82f2d3 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -22500,6 +22500,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                     let w = |name: &str, v: &[f64]| std::fs::write(format!("{f}{name}"), v.iter().map(|a| format!("{a:.17e}\n")).collect::<String>());
+                     let _ = w("_x.txt", &x);
+                     let _ = w("_x0.txt", &x_root0);
++                    let _ = self.lp.dump_lp(&format!("{f}_lp"), None, None);
+                     eprintln!("MIP: root LP solution written to {f}_x.txt (objective {:.6e}, {:.2}s)", self.lp.objective() + self.p.offset, self.start.elapsed().as_secs_f64());
+                 }
+                 // 診断用 (`ENOMOTO_MIP_DEBUG_LMIP_FROM_LP`): Local-MIP (連鎖の手つき) を、LP 解を四捨五入した点から始めたものと、

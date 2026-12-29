@@ -1,0 +1,19 @@
+MIP: root LP basis from the presolve LP probing: none
+MIP: root LP -1.7267704191e-1 (277422 iters, 261.99s)
+MIP: root LP size: rows 8472, free columns 270106, nonzeros 1152453
+MIP: root LP work: 74.734197 tick-s (277422 iters, 253.338s)
+MIP: cut loop done: 49 cuts added, 16 in LP, pool 60 cuts (4774629 nonzeros), obj -1.7267704191e-1 -> -1.7243039897e-1
+PACKCUT: root loop end obj -1.7243039897e-1 ok true restarts 0 at 361.93
+PACKCUT: detect n 270106 m 8472 at 362.18 obj -1.7243039897e-1 pack 1 partrows 1607 items 114 used 62 bins 12 y1 0 ymany 0 strict 12 relaxed 0 exact 12 avgcols 19654.5 avgitems 13487.6 maxweights 39 card 3067 loose 1860 one 1640
+PACKCUT: check 0 incumbent 8.349086e-1 outside 0 cut off by 0 of 5
+PACKCUT: sep 0 time 11.085 bins M 1 D 1 D>M 1 Dnc>M 1 K 2 K>M 2 K>MD 2 agg 0 clq 0 eff 5.51e-6 5.92e-6 5.92e-6 2.85e-3 kstat KStat { tried: 10, inside: 8, fail: 0, unlifted: 0, lps: 71 } aggev 25350 cuts 5 sel 3 tags [("mir", 1), ("ccm", 1), ("comp", 1), ("knap", 2)]
+PACKCUT: round 0 Optimal obj -1.7243039897e-1 gain -5.551115e-17 rows 3 lp 1.52 at 13.00
+PACKCUT: check 1 incumbent 8.349086e-1 outside 0 cut off by 0 of 6
+PACKCUT: sep 1 time 43.675 bins M 0 D 2 D>M 2 Dnc>M 2 K 2 K>M 2 K>MD 2 agg 0 clq 0 eff 0.00e0 3.57e-6 3.57e-6 2.20e-4 kstat KStat { tried: 10, inside: 8, fail: 0, unlifted: 0, lps: 141 } aggev 25675 cuts 6 sel 3 tags [("ccm", 2), ("comp", 2), ("knap", 2)]
+PACKCUT: round 1 Optimal obj -1.7243039897e-1 gain 1.942890e-16 rows 6 lp 2.25 at 59.06
+PACKCUT: check 2 incumbent 8.349086e-1 outside 0 cut off by 0 of 20
+PACKCUT: sep 2 time 60.958 bins M 1 D 1 D>M 0 Dnc>M 0 K 1 K>M 1 K>MD 1 agg 0 clq 0 eff 1.71e-3 9.07e-4 9.07e-4 1.97e-3 kstat KStat { tried: 5, inside: 3, fail: 1, unlifted: 1, lps: 78 } aggev 0 cuts 20 sel 3 tags [("mir", 1), ("u", 1), ("comp", 15), ("phi", 1), ("ccm", 1), ("knap", 1)] STOPPED
+PACKCUT: round 2 TimeLimit obj -1.7243039897e-1 gain 1.942890e-16 rows 8 lp 0.00 at 120.33
+PACKCUT: end obj -1.7243039897e-1 -> -1.7243039897e-1 rounds 2 sep 115.699 lp 3.762 total 120.335 last 1.943e-16
+{"status": "node_limit", "objective": 0.8709085718604109, "bound": -0.17243039897281592, "nodes": 0, "time": 512.545338807, "first": 35.247772089}
+END rc 0 secs 513.7
