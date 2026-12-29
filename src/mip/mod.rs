@@ -86,6 +86,7 @@ pub(crate) mod lockfill;
 pub(crate) mod proprepair;
 pub(crate) mod clauselen;
 pub(crate) mod lcgwaste;
+pub(crate) mod cutrow;
 pub(crate) mod leafrow;
 pub(crate) mod submipbank;
 pub(crate) mod rowdeg;
