@@ -10,6 +10,7 @@ if U != "-" and row:
     c, k, mx = objrow(mps); ix = {n: j for j, n in enumerate(names)}
     m.add_constraint([(ix[n], float(a)) for n, a in c.items()], ">=" if mx else "<=", float(U) - float(k))
 print("BOUNDTRY: solve start", file=sys.stderr, flush=True)
-t = time.perf_counter(); q = m.solve(None, False, tl, 1e-4, None, 1); t = time.perf_counter() - t
+nl = int(sys.argv[5]) if len(sys.argv) > 5 and sys.argv[5] != "-" else None
+t = time.perf_counter(); q = m.solve(None, False, tl, 1e-4, nl, 1); t = time.perf_counter() - t
 f = lambda v: v if isinstance(v, (int, float)) and abs(v) < 1e29 else None  # noqa: E731
 print(json.dumps(dict(status=q["status"], objective=f(q["objective"]), bound=f(q["best_bound"]), nodes=q["nodes"], time=round(t, 3))))
