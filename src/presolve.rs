@@ -37,6 +37,7 @@ pub mod slackcol;
 pub mod freevar;
 pub mod ineqsingleton;
 pub(crate) mod introw;
+pub mod lazyg;
 pub mod ordkey;
 pub mod parallelcols;
 pub mod parallelrows;
@@ -137,6 +138,19 @@ pub fn run_extended_mip(n: usize, a: &FaerCsr, b: &[f64], g: &FaerCsr, h: &[f64]
     INT_MASK.with(|m| *m.borrow_mut() = None);
     ordkey::clear();
     r
+}
+
+/// テスト用: 整数列の印を立てる (返す番人を捨てると下ろす)
+#[cfg(test)]
+pub(crate) fn set_int_mask_for_test(is_int: Vec<bool>) -> impl Drop {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            INT_MASK.with(|m| *m.borrow_mut() = None);
+        }
+    }
+    INT_MASK.with(|m| *m.borrow_mut() = Some(std::rc::Rc::new(is_int)));
+    Reset
 }
 
 /// `ENOMOTO_PRESOLVE_SLACK_COL_RANGE` (2026-11-12 から既定、`=0` で以前の形): 費用 0 のスラック列の消去 ([`slackcol`]) で、
@@ -714,6 +728,8 @@ pub fn run_extended(
     let mut prev_struct: Option<(usize, usize, usize, usize)> = None;
     // 等式行伝播が何も見つけなくなったか (`EQPROP_SKIP_IDLE` 有効時のみ使用)。
     let mut eqprop_idle = false;
+    // 等式行伝播が変えなかった行の控え (回りをまたぐ)
+    let mut eq_mem = propagate::EqMemory::default();
     // G を上下限と多変数行に分離したまま保持するか。G が
     // `rebuild_g_ref(cur_real_rows, cur_real_rhs, lb, ub)` と正確に一致する場合は CSR を作らず
     // `g_split` を立て、G の読み手は分離形式 (`GView::Split` など) を使う。
@@ -781,10 +797,15 @@ pub fn run_extended(
         // `true` の間、G は分離形式 `(cur_real_rows, cur_real_rhs, lb, ub)` でのみ保持され、
         // 変数 `g`/`h` は古い。
         let mut g_split = false;
+        // 代入の消去の直後の `G` ([`lazyg`])。`Some` の間、`G` は `cur_real_rows`/`cur_real_rhs` とこの 1 列の行の一覧で表され
+        // (`g_split` は偽、`g`/`h` は古い)、`lazy_bounds` はそれを読んだ境界 (`extract_bounds` の値)
+        let mut lazy: Option<lazyg::LazyG> = None;
+        let mut lazy_bounds: (Vec<f64>, Vec<f64>) = (Vec::new(), Vec::new());
         // `G := rebuild_g_ref(cur_real_rows, cur_real_rhs, lb, ub)` を設定する。
         // 分離形式で正確に表せる場合は CSR を作らず `g_split = true` にする。
         macro_rules! set_g_from_split {
             ($label:expr) => {
+                lazy = None;
                 if split_enabled && propagate::split_is_canonical(n, &cur_real_rows, &lb, &ub) {
                     g_split = true;
                 } else {
@@ -800,8 +821,19 @@ pub fn run_extended(
             () => {
                 if g_split {
                     propagate::GView::Split { rows: &cur_real_rows, rhs: &cur_real_rhs, lb: &lb, ub: &ub }
+                } else if lazy.is_some() {
+                    propagate::GView::Split { rows: &cur_real_rows, rhs: &cur_real_rhs, lb: &lazy_bounds.0, ub: &lazy_bounds.1 }
                 } else {
                     propagate::GView::Mat { g: &g, h: &h }
+                }
+            };
+        }
+        // 現在の G の行数 (行列にしたときの数)
+        macro_rules! g_nrows {
+            () => {
+                match &lazy {
+                    Some(z) => cur_real_rows.len() + z.singles(),
+                    None => g_view!().nrows(),
                 }
             };
         }
@@ -818,7 +850,9 @@ pub fn run_extended(
             } else {
                 eq_limit
             };
-            let eq = timed_step!("eqprop", propagate::propagate_equalities(&a, &b, &mut lb, &mut ub, eq_limit));
+            // 前の回りの控えで、変わっていない行を飛ばす (`EQPROP_SKIP_IDLE` は強制行の数を見るので、そのときは使わない)
+            let use_mem = max_rounds > 1 && tunable!("ENOMOTO_T_EQPROP_SKIP_IDLE", EQPROP_SKIP_IDLE, usize) == 0;
+            let eq = timed_step!("eqprop", propagate::propagate_equalities_mem(&a, &b, &mut lb, &mut ub, eq_limit, use_mem.then_some(&mut eq_mem)));
             if eq.infeasible || round_int_bounds(&mut lb, &mut ub) {
                 return extended_infeasible(sc, a, b, c, n);
             }
@@ -1138,7 +1172,28 @@ pub fn run_extended(
 
             if inner_idx == 0 && doubleton_active && !dbg_skip("doubleton") {
                 // doubleton 等式の代入消去。`None` は何も変化なし。
-                let dbl = timed_step!("doubleton", doubleton::eliminate_doubleton_equalities_view(n, &a, &b, g_view!(), &c));
+                // `G` が分離形式なら、消去の後も行列に組まずに [`lazyg`] で持つ (扱えない行があれば行列に組む)
+                let dbl = timed_step!("doubleton", {
+                    if g_split {
+                        doubleton::eliminate_doubleton_equalities_split(n, &a, &b, &cur_real_rows, &cur_real_rhs, &lb, &ub, &c).map(|mut p| {
+                            let mut z = lazyg::LazyG::from_bounds(&lb, &ub);
+                            z.drop_vars(p.substitutions.iter().map(|s| s.var), &p.eliminated);
+                            if lazyg::LazyG::can_append(n, &p.extra_rows) && z.absorb_rows(n, &mut p.g_rows, &mut p.g_rhs) {
+                                z.append(n, std::mem::take(&mut p.extra_rows), std::mem::take(&mut p.extra_h), &mut p.g_rows, &mut p.g_rhs);
+                                lazy_bounds = z.bounds();
+                                lazy = Some(z);
+                                cur_real_rows = std::mem::take(&mut p.g_rows);
+                                cur_real_rhs = std::mem::take(&mut p.g_rhs);
+                                // `G` は `lazy` が持つので、`g`/`h` は古いまま
+                                doubleton::DoubletonResult { a: p.a, b: p.b, g: std::mem::replace(&mut g, csr_from_rows(&[], n)), h: std::mem::take(&mut h), c: p.c, substitutions: p.substitutions, unchanged: false }
+                            } else {
+                                p.assemble(n, &lb, &ub)
+                            }
+                        })
+                    } else {
+                        doubleton::eliminate_doubleton_equalities_view(n, &a, &b, g_view!(), &c)
+                    }
+                });
                 crate::mip::dyncount::inc_main(crate::mip::dyncount::PRE_DBL_RUNS);
                 if dbl.as_ref().is_none_or(|d| d.substitutions.is_empty()) {
                     doubleton_empty_streak += 1;
@@ -1184,36 +1239,34 @@ pub fn run_extended(
                 for s in &cs.substitutions {
                     eliminated_this_pass[s.var] = true;
                 }
-                // 新しい G = 現在の G から消去変数の単一要素行を除いたもの + `cs.extra_g_rows`。
-                // CsrRowBuilder に直接組み立てる (分離形式なら多変数行 → 消去されていない列の
-                // 上下限行の順、上下限は下の固定より前の値)。行が拒否された場合
-                // (列の重複) は行リストを明示的に作って構築し直す。
-                let (ng, nh) = {
-                    // 新しい G の行数の上限 (容量確保用)。
-                    let n_rows = if g_split { cur_real_rows.len() + 2 * n } else { g.nrows() } + cs.extra_g_rows.len();
-                    let mut builder = crate::sparse::CsrRowBuilder::with_capacity(n, n_rows, 0);
-                    let mut h_vec: Vec<f64> = Vec::with_capacity(n_rows);
-                    // 全行がビルダーに受け付けられたか。
-                    let mut ok = true;
-                    if g_split {
-                        for (row, &r) in cur_real_rows.iter().zip(&cur_real_rhs) {
-                            ok = ok && builder.push_row(row);
-                            h_vec.push(r);
-                        }
-                        for j in 0..n {
-                            if eliminated_this_pass[j] {
-                                continue;
-                            }
-                            if ub[j].is_finite() {
-                                builder.push_singleton(j, 1.0);
-                                h_vec.push(ub[j]);
-                            }
-                            if lb[j].is_finite() {
-                                builder.push_singleton(j, -1.0);
-                                h_vec.push(-lb[j]);
-                            }
-                        }
-                    } else {
+                // G が分離形式か [`lazyg`] の形で、足す行もその形で持てるなら、行列に組まない (上下限は下の固定より前の値)。
+                let z = if g_split { Some(lazyg::LazyG::from_bounds(&lb, &ub)) } else { lazy.take() };
+                let kept = match z {
+                    Some(mut z) if lazyg::LazyG::can_append(n, &cs.extra_g_rows) => {
+                        z.drop_vars(cs.substitutions.iter().map(|s| s.var), &eliminated_this_pass);
+                        z.append(n, cs.extra_g_rows, cs.extra_h, &mut cur_real_rows, &mut cur_real_rhs);
+                        lazy_bounds = z.bounds();
+                        lazy = Some(z);
+                        g_split = false;
+                        None
+                    }
+                    Some(z) => {
+                        (g, h) = z.materialize(n, &cur_real_rows, &cur_real_rhs);
+                        Some((cs.extra_g_rows, cs.extra_h))
+                    }
+                    None => Some((cs.extra_g_rows, cs.extra_h)),
+                };
+                if let Some((extra_g_rows, extra_h)) = kept {
+                    // 新しい G = 現在の G から消去変数の単一要素行を除いたもの + `extra_g_rows`。
+                    // CsrRowBuilder に直接組み立てる。行が拒否された場合
+                    // (列の重複) は行リストを明示的に作って構築し直す。
+                    let (ng, nh) = {
+                        // 新しい G の行数の上限 (容量確保用)。
+                        let n_rows = g.nrows() + extra_g_rows.len();
+                        let mut builder = crate::sparse::CsrRowBuilder::with_capacity(n, n_rows, 0);
+                        let mut h_vec: Vec<f64> = Vec::with_capacity(n_rows);
+                        // 全行がビルダーに受け付けられたか。
+                        let mut ok = true;
                         let gr = g.as_ref();
                         let mut buf: Vec<(usize, f64)> = Vec::new();
                         for i in 0..gr.nrows() {
@@ -1226,34 +1279,34 @@ pub fn run_extended(
                             ok = ok && builder.push_row(&buf);
                             h_vec.push(h[i]);
                         }
-                    }
-                    for row in &cs.extra_g_rows {
-                        ok = ok && builder.push_row(row);
-                    }
-                    h_vec.extend_from_slice(&cs.extra_h);
-                    if ok {
-                        (builder.finish(), h_vec)
-                    } else {
-                        let (g0, h0) = if g_split { propagate::rebuild_g_ref(n, &cur_real_rows, &cur_real_rhs, &lb, &ub) } else { (g.clone(), h.clone()) };
-                        let gr = g0.as_ref();
-                        let mut g_rows: Vec<Vec<(usize, f64)>> = Vec::new();
-                        let mut h_vec: Vec<f64> = Vec::new();
-                        for i in 0..gr.nrows() {
-                            let row: Vec<(usize, f64)> = csr_row_vec(&g0, i);
-                            if row.len() == 1 && eliminated_this_pass[row[0].0] {
-                                continue;
-                            }
-                            g_rows.push(row);
-                            h_vec.push(h0[i]);
+                        for row in &extra_g_rows {
+                            ok = ok && builder.push_row(row);
                         }
-                        g_rows.extend(cs.extra_g_rows.iter().cloned());
-                        h_vec.extend_from_slice(&cs.extra_h);
-                        (csr_from_rows(&g_rows, n), h_vec)
-                    }
-                };
-                g = ng;
-                h = nh;
-                g_split = false;
+                        h_vec.extend_from_slice(&extra_h);
+                        if ok {
+                            (builder.finish(), h_vec)
+                        } else {
+                            let (g0, h0) = (&g, &h);
+                            let gr = g0.as_ref();
+                            let mut g_rows: Vec<Vec<(usize, f64)>> = Vec::new();
+                            let mut h_vec: Vec<f64> = Vec::new();
+                            for i in 0..gr.nrows() {
+                                let row: Vec<(usize, f64)> = csr_row_vec(g0, i);
+                                if row.len() == 1 && eliminated_this_pass[row[0].0] {
+                                    continue;
+                                }
+                                g_rows.push(row);
+                                h_vec.push(h0[i]);
+                            }
+                            g_rows.extend(extra_g_rows.iter().cloned());
+                            h_vec.extend_from_slice(&extra_h);
+                            (csr_from_rows(&g_rows, n), h_vec)
+                        }
+                    };
+                    g = ng;
+                    h = nh;
+                    g_split = false;
+                }
                 // doubleton と同じ理由で、消去変数の上下限を直ちに `[0, 0]` に固定する。
                 for (j, &e) in eliminated_this_pass.iter().enumerate() {
                     if e {
@@ -1265,7 +1318,7 @@ pub fn run_extended(
             postsolve_log.extend(cs.substitutions.into_iter().map(PostsolveStep::Sub));
 
             // 内側ループの不動点判定。
-            let inner_signature = (a.nrows(), g_view!().nrows());
+            let inner_signature = (a.nrows(), g_nrows!());
             if inner_prev_signature == Some(inner_signature) {
                 break;
             }
@@ -1276,7 +1329,14 @@ pub fn run_extended(
             // G が今回の再構築結果のままで多変数行も正準形なら、往復しても同一なので省略する。
             // 分解しても現在の値がそのまま返るだけか。
             let round_trip = g_split || g_is_rebuilt && cs_unchanged && cur_real_rows.iter().all(|r| r.len() != 1 && r.iter().all(|&(_, v)| v != 0.0) && r.windows(2).all(|w| w[0].0 < w[1].0));
-            if !round_trip {
+            if lazy.is_some() {
+                // 多変数の行はもう `cur_real_rows` にあり、境界は `lazy_bounds`
+                for j in 0..n {
+                    lb[j] = lb[j].max(lazy_bounds.0[j]);
+                    ub[j] = ub[j].min(lazy_bounds.1[j]);
+                }
+                let _ = propagate::fix_crossed_bounds(&mut lb, &mut ub);
+            } else if !round_trip {
                 let (refreshed_lb, refreshed_ub, refreshed_real_rows, refreshed_real_rhs) = timed_step!("extract_bounds(inner)", propagate::extract_bounds(n, &g, &h));
                 for j in 0..n {
                     lb[j] = lb[j].max(refreshed_lb[j]);
@@ -1346,7 +1406,13 @@ pub fn run_extended(
         // 試作 `ENOMOTO_MIP_SPARSIFY` (既定では使わない): 等式の倍を足して行の非零を打ち消す ([`sparsify`]、台が含まれる等式だけ・
         // フィルインなしの保守的な形)。SCIP の前処理の sparsify を外すと neos859080 が当方で解けなくなる (analysis/hang_20261117/README.md)
         if env_str!("ENOMOTO_MIP_SPARSIFY").is_some_and(|v| v != "0") && !dbg_skip("sparsify") {
-            let (gg, hh) = if g_split { propagate::rebuild_g_ref(n, &cur_real_rows, &cur_real_rhs, &lb, &ub) } else { (g.clone(), h.clone()) };
+            let (gg, hh) = if g_split {
+                propagate::rebuild_g_ref(n, &cur_real_rows, &cur_real_rhs, &lb, &ub)
+            } else if let Some(z) = &lazy {
+                z.materialize(n, &cur_real_rows, &cur_real_rhs)
+            } else {
+                (g.clone(), h.clone())
+            };
             let sp = timed_step!("sparsify", sparsify::sparsify(n, &a, &b, &gg, &hh));
             if env_str!("ENOMOTO_DEBUG_AGGREGATOR").is_some() || env_str!("ENOMOTO_MIP_LOG").is_some() {
                 eprintln!("PRESOLVE: sparsify: round={round_idx} rows changed={}", sp.n_rows_changed);
@@ -1382,7 +1448,14 @@ pub fn run_extended(
             // 既定の v2 実装。`None` = 候補なし (問題をコピーせずに判定)。
             // 作業 #10 (D): ピボット比は均衡化前の係数で判定する (`ENOMOTO_T_AGG_PIVOT_UNSCALED=0` で旧版)。
             let col_scale: &[f64] = if tunable!("ENOMOTO_T_AGG_PIVOT_UNSCALED", 1u8, u8) != 0 { &sc.d } else { &[] };
-            timed_step!("aggregator", aggregator::eliminate_implied_free_columns_v2_if_any_scaled(n, &a, &b, &c, &lb, &ub, &cur_real_rows, &cur_real_rhs, aggregator::AggOptions::from_env(), col_scale))
+            timed_step!("aggregator", {
+                aggregator::eliminate_implied_free_columns_v2(n, &a, &b, &c, &lb, &ub, &cur_real_rows, &cur_real_rhs, aggregator::AggOptions::from_env(), col_scale).map(|mut r| {
+                    // 変わった行だけを置き換える
+                    let mut real_rows = std::mem::take(&mut cur_real_rows);
+                    r.apply_real_rows(&mut real_rows);
+                    aggregator::AggregatorResult { a: r.a, b: r.b, c: r.c, substitutions: r.substitutions, real_rows, real_rhs: r.real_rhs }
+                })
+            })
         };
         if let Some(agg) = agg {
             if env_str!("ENOMOTO_DEBUG_AGGREGATOR").is_some() {
@@ -1427,7 +1500,9 @@ pub fn run_extended(
                 c = pc.c;
                 lb = pc.lb;
                 ub = pc.ub;
-                cur_real_rows = pc.real_rows;
+                for (i, row) in pc.changed_real_rows {
+                    cur_real_rows[i] = row;
+                }
                 postsolve_log.extend(pc.substitutions.into_iter().map(PostsolveStep::ParallelCol));
                 // aggregator と同じ理由で G を再設定する。
                 set_g_from_split!("rebuild_g(pc)");
@@ -1443,7 +1518,10 @@ pub fn run_extended(
         debug_presolve_dump(round_idx, "parcols", &lb, &ub);
         // 不等式行の重複削除 (ハッシュによる O(nnz) の安価な処理) を毎ラウンド再実行する。
         // 代入で行が書き換わり、元は異なる 2 行が重複になることがあるため。
-        if g_split {
+        if g_split || lazy.is_some() {
+            if let Some(z) = lazy.as_mut() {
+                z.reduce();
+            }
             if let Some(keep) = timed_step!("reduce_inequalities(round)", redundancy::reduce_inequality_rows(&cur_real_rows, &cur_real_rhs)) {
                 // `keep[i]` が真の行だけを残す。
                 let mut k = keep.iter();
@@ -1461,7 +1539,7 @@ pub fn run_extended(
         // 打ち切る (不動点モードでは既定で有効 `ROUND_STRUCT_STOP_FIXPOINT`、従来モードでは `ROUND_STRUCT_STOP`)。
         let struct_stop_default = if fixpoint_mode { ROUND_STRUCT_STOP_FIXPOINT } else { ROUND_STRUCT_STOP };
         let struct_stop = if tunable!("ENOMOTO_T_ROUND_STRUCT_STOP", struct_stop_default, usize) != 0 {
-            let g_multi = if g_split {
+            let g_multi = if g_split || lazy.is_some() {
                 cur_real_rows.len()
             } else {
                 let gr = g.as_ref();
@@ -1480,7 +1558,12 @@ pub fn run_extended(
         debug_presolve_dump(round_idx, "redund", &lb, &ub);
         debug_presolve_witness(round_idx, "redund", &sc.d, &a, &b, g_view!(), &lb, &ub, &postsolve_log);
         // このラウンドの伝播以外の段の作業量 (各段はほぼ非零数に比例する)。
-        let round_nnz = a.compute_nnz() + if g_split { cur_real_rows.iter().map(|r| r.len()).sum::<usize>() } else { g.compute_nnz() } + n;
+        let g_nnz = match &lazy {
+            Some(z) => cur_real_rows.iter().map(|r| r.len()).sum::<usize>() + z.singles(),
+            None if g_split => cur_real_rows.iter().map(|r| r.len()).sum::<usize>(),
+            None => g.compute_nnz(),
+        };
+        let round_nnz = a.compute_nnz() + g_nnz + n;
         work_used = work_used.saturating_add(round_nnz);
         if pm_on {
             if let Some((nz0, w0)) = pm_prev {
@@ -1490,7 +1573,7 @@ pub fn run_extended(
             pm_prev = Some((round_nnz, work_used));
         }
         if debug_rounds {
-            let g_multi = if g_split {
+            let g_multi = if g_split || lazy.is_some() {
                 cur_real_rows.len()
             } else {
                 let gr = g.as_ref();
@@ -1512,10 +1595,18 @@ pub fn run_extended(
                 wall_t0.elapsed().as_secs_f64() * 1e3
             );
         }
-        let signature = (a.nrows(), g_view!().nrows(), lb.clone(), ub.clone());
-        if g_split {
-            carry = Some((cur_real_rows, cur_real_rhs, lb, ub));
-        }
+        let g_rows = g_nrows!();
+        let signature = if let Some(z) = &lazy {
+            let (zlb, zub) = z.bounds();
+            carry = Some((cur_real_rows, cur_real_rhs, zlb, zub));
+            (a.nrows(), g_rows, lb, ub)
+        } else {
+            let signature = (a.nrows(), g_rows, lb.clone(), ub.clone());
+            if g_split {
+                carry = Some((cur_real_rows, cur_real_rhs, lb, ub));
+            }
+            signature
+        };
         if struct_stop {
             stop_reason = "struct_stop";
             break;

@@ -238,21 +238,56 @@ pub fn eliminate_doubleton_equalities_view(n: usize, a: &FaerCsr, b: &[f64], gv:
 /// 高速経路を使わない本体。候補選択 → 境界保存行の生成 → 全行の書き換え →
 /// `G` の再組み立て → 目的関数への代入、の順に行う。
 fn eliminate_doubleton_equalities_full(n: usize, a: &FaerCsr, b: &[f64], gv: GView<'_>, c: &[f64]) -> DoubletonResult {
-    // 刈り込み済み (ゼロ要素なし) の A の各行
-    let a_rows: Vec<Vec<(usize, f64)>> = csr_rows_pruned(a);
-    // 全ての `rewrite_row` 呼び出しで共有する疎アキュムレータ。
-    let mut accum = SparseAccum::new(n);
-
     // CSR 形のとき extract_bounds の結果を保持する (借用の寿命のため)
     let extracted;
-    // 変数境界と G の多変数行
-    let (lb, ub, real_g_rows, real_g_rhs): (&[f64], &[f64], &[Vec<(usize, f64)>], &[f64]) = match gv {
+    let (lb, ub, rows, rhs): (&[f64], &[f64], &[Vec<(usize, f64)>], &[f64]) = match gv {
         GView::Mat { g, h } => {
             extracted = propagate::extract_bounds(n, g, h);
             (&extracted.0, &extracted.1, &extracted.2, &extracted.3)
         }
         GView::Split { rows, rhs, lb, ub } => (lb, ub, rows, rhs),
     };
+    eliminate_doubleton_equalities_parts(n, a, b, rows, rhs, lb, ub, c).assemble(n, lb, ub)
+}
+
+/// `G` を行列に組む前の二項等式消去の結果 ([`DoubletonParts::assemble`] が行列に組む)
+pub struct DoubletonParts {
+    /// 消去後の等式行列 `A`
+    pub a: FaerCsr,
+    /// 消去後の等式右辺
+    pub b: Vec<f64>,
+    /// 書き換え後の、`G` の多変数の行 (1 列に縮んだ行・空の行もありうる)
+    pub g_rows: Vec<Vec<(usize, f64)>>,
+    /// `g_rows` の右辺
+    pub g_rhs: Vec<f64>,
+    /// 消した列の境界を写した行 (`G` では残った列の境界の行の後に置く)
+    pub extra_rows: Vec<Vec<(usize, f64)>>,
+    /// `extra_rows` の右辺
+    pub extra_h: Vec<f64>,
+    /// 消去後の目的係数
+    pub c: Vec<f64>,
+    /// 発見順の代入記録
+    pub substitutions: Vec<Substitution>,
+    /// 列ごとに、このパスで消したか
+    pub eliminated: Vec<bool>,
+}
+
+/// [`eliminate_doubleton_equalities_view`] の、`G` の分離形を受け取り、行列に組まずに返す版。入力が変わらない場合は `None`
+#[allow(clippy::too_many_arguments)]
+pub fn eliminate_doubleton_equalities_split(n: usize, a: &FaerCsr, b: &[f64], rows: &[Vec<(usize, f64)>], rhs: &[f64], lb: &[f64], ub: &[f64], c: &[f64]) -> Option<DoubletonParts> {
+    if inputs_pass_through_unchanged(n, a, GView::Split { rows, rhs, lb, ub }) {
+        return None;
+    }
+    Some(eliminate_doubleton_equalities_parts(n, a, b, rows, rhs, lb, ub, c))
+}
+
+/// 二項等式消去の本体 (`G` を行列に組む手前まで)
+#[allow(clippy::too_many_arguments)]
+fn eliminate_doubleton_equalities_parts(n: usize, a: &FaerCsr, b: &[f64], real_g_rows: &[Vec<(usize, f64)>], real_g_rhs: &[f64], lb: &[f64], ub: &[f64], c: &[f64]) -> DoubletonParts {
+    // 刈り込み済み (ゼロ要素なし) の A の各行
+    let a_rows: Vec<Vec<(usize, f64)>> = csr_rows_pruned(a);
+    // 全ての `rewrite_row` 呼び出しで共有する疎アキュムレータ。
+    let mut accum = SparseAccum::new(n);
 
     // subs: 発見 (行走査) 順の代入。後処理の復元順序に必要なので並べ替えない。
     // by_var: 変数 → subs 内の添字。
@@ -359,7 +394,7 @@ fn eliminate_doubleton_equalities_full(n: usize, a: &FaerCsr, b: &[f64], gv: GVi
         // 相手変数自身の箱が既に含意する側は省く。相手変数がこのパスで消去されて
         // いない (その箱が引き続き有効な) ときだけ。
         let (r_lo, r_hi) = if colsingleton::skip_implied_bound_rows() && by_var[var_keep].is_none() {
-            colsingleton::terms_range(&[(var_keep, coeff_keep)], &lb, &ub)
+            colsingleton::terms_range(&[(var_keep, coeff_keep)], lb, ub)
         } else {
             (f64::NEG_INFINITY, f64::INFINITY)
         };
@@ -399,42 +434,12 @@ fn eliminate_doubleton_equalities_full(n: usize, a: &FaerCsr, b: &[f64], gv: GVi
     }
 
     let mut new_g_rows = Vec::with_capacity(real_g_rows.len());
-    let mut new_h = Vec::with_capacity(real_g_rhs.len() + 2 * n + extra_h.len());
+    let mut new_h = Vec::with_capacity(real_g_rhs.len());
     for (row, &rhs) in real_g_rows.iter().zip(real_g_rhs) {
         let (new_row, new_rhs) = rewrite_row(&mut accum, row, rhs, true, &subs, &by_var, lb, ub);
         new_g_rows.push(new_row);
         new_h.push(new_rhs);
     }
-    // G = [new_g_rows; 消去されていない変数の境界行; extra_g_rows] を組み立てる。
-    // 境界行は build_a_g/propagate と同じ形 (lb/ub 自体はこのパスで不変)。
-    // CsrRowBuilder で直接組み、ビルダーが行を拒否したら csr_from_rows に戻る (同じ行列)。
-    // bound_rows: (有限か, 変数, 係数, 右辺) の反復子を返すクロージャ (有限のものだけ)。
-    let bound_rows = || (0..n).filter(|&j| by_var[j].is_none()).flat_map(|j| [(ub[j].is_finite(), j, 1.0, ub[j]), (lb[j].is_finite(), j, -1.0, -lb[j])]).filter(|t| t.0);
-    let nnz: usize = new_g_rows.iter().chain(&extra_g_rows).map(|r| r.len()).sum::<usize>() + 2 * n;
-    let mut builder = CsrRowBuilder::with_capacity(n, new_g_rows.len() + 2 * n + extra_g_rows.len(), nnz);
-    // 全行をビルダーに直接積めたか
-    let mut built_directly = new_g_rows.iter().all(|r| builder.push_row(r));
-    if built_directly {
-        for (_, j, v, rhs) in bound_rows() {
-            builder.push_singleton(j, v);
-            new_h.push(rhs);
-        }
-        built_directly = extra_g_rows.iter().all(|r| builder.push_row(r));
-    } else {
-        for (_, _, _, rhs) in bound_rows() {
-            new_h.push(rhs);
-        }
-    }
-    new_h.extend(extra_h);
-    let new_g = if built_directly {
-        builder.finish()
-    } else {
-        let mut all = new_g_rows;
-        all.extend(bound_rows().map(|(_, j, v, _)| vec![(j, v)]));
-        all.extend(extra_g_rows);
-        csr_from_rows(&all, n)
-    };
-
     // 目的関数への代入: c_k -= c_elim * a_k / coeff、c_elim = 0。
     let mut new_c = c.to_vec();
     for sub in &subs {
@@ -447,14 +452,53 @@ fn eliminate_doubleton_equalities_full(n: usize, a: &FaerCsr, b: &[f64], gv: GVi
         }
     }
 
-    DoubletonResult {
+    DoubletonParts {
         a: csr_from_rows(&new_a_rows, n),
         b: new_b,
-        g: new_g,
-        h: new_h,
+        g_rows: new_g_rows,
+        g_rhs: new_h,
+        extra_rows: extra_g_rows,
+        extra_h,
         c: new_c,
         substitutions: subs,
-        unchanged: false,
+        eliminated: by_var.iter().map(|v| v.is_some()).collect(),
+    }
+}
+
+impl DoubletonParts {
+    /// `G` を行列に組む (`lb`/`ub` は消去の入力の境界)
+    pub fn assemble(self, n: usize, lb: &[f64], ub: &[f64]) -> DoubletonResult {
+        let DoubletonParts { a, b, g_rows: new_g_rows, g_rhs: mut new_h, extra_rows: extra_g_rows, extra_h, c, substitutions, eliminated } = self;
+        // G = [new_g_rows; 消去されていない変数の境界行; extra_g_rows] を組み立てる。
+        // 境界行は build_a_g/propagate と同じ形 (lb/ub 自体はこのパスで不変)。
+        // CsrRowBuilder で直接組み、ビルダーが行を拒否したら csr_from_rows に戻る (同じ行列)。
+        // bound_rows: (有限か, 変数, 係数, 右辺) の反復子を返すクロージャ (有限のものだけ)。
+        let bound_rows = || (0..n).filter(|&j| !eliminated[j]).flat_map(|j| [(ub[j].is_finite(), j, 1.0, ub[j]), (lb[j].is_finite(), j, -1.0, -lb[j])]).filter(|t| t.0);
+        let nnz: usize = new_g_rows.iter().chain(&extra_g_rows).map(|r| r.len()).sum::<usize>() + 2 * n;
+        let mut builder = CsrRowBuilder::with_capacity(n, new_g_rows.len() + 2 * n + extra_g_rows.len(), nnz);
+        // 全行をビルダーに直接積めたか
+        let mut built_directly = new_g_rows.iter().all(|r| builder.push_row(r));
+        if built_directly {
+            for (_, j, v, rhs) in bound_rows() {
+                builder.push_singleton(j, v);
+                new_h.push(rhs);
+            }
+            built_directly = extra_g_rows.iter().all(|r| builder.push_row(r));
+        } else {
+            for (_, _, _, rhs) in bound_rows() {
+                new_h.push(rhs);
+            }
+        }
+        new_h.extend(extra_h);
+        let new_g = if built_directly {
+            builder.finish()
+        } else {
+            let mut all = new_g_rows;
+            all.extend(bound_rows().map(|(_, j, v, _)| vec![(j, v)]));
+            all.extend(extra_g_rows);
+            csr_from_rows(&all, n)
+        };
+        DoubletonResult { a, b, g: new_g, h: new_h, c, substitutions, unchanged: false }
     }
 }
 
