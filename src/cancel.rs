@@ -119,10 +119,12 @@ impl IterRace {
             // `f`: 相手の側が結論なしで終わった後だけ (相手がまだ動いているか、結論を出したときは掛けない)
             let other_failed = !b.alive[o].load(Ordering::Acquire) && self.done[o].load(Ordering::Acquire) == u64::MAX;
             // (交互の組は `G5SEQ_CONT` のときだけある。前の形 (`=1`) は上限 `G5SEQ_SCALE_CAP` が立っているときだけ組を作る。`q` は上限によらず作る)
-            if let Some(w) = b.cont.as_ref().filter(|_| it > b.head) {
-                // `ENOMOTO_MIP_G5SEQ_CONT`: 止めずに交互の組の側 1 に入り、内点法の門を開ける
+            if let Some(w) = b.cont.as_ref().filter(|w| it > b.head || w.alt.is_some()) {
+                // `ENOMOTO_MIP_G5SEQ_CONT`: 止めずに交互の組の側 1 に入り、内点法の門を開ける (`t` の門は [`WorkRace::over`] が手間で開ける)
                 join_work_race(w, 1);
-                w.open();
+                if w.alt.is_none() {
+                    w.open();
+                }
             } else if b.cap_after_fail && it > b.head && (!b.cap_only_after_fail || other_failed) {
                 self.stopped[side].store(true, Ordering::Release);
                 return true;
@@ -196,12 +198,26 @@ pub struct WorkRace {
     limit: [AtomicU64; 2],
     /// [`WorkRace::set_grace_self`]
     grace_self: AtomicBool,
+    /// 試作 `ENOMOTO_MIP_G5SEQ_CONT` の `t` ([`WorkRace::new_alt`]): 時計を [`crate::ticks::alt_clock`] にし、門を反復の数でなく側 1 の手間で開け、
+    /// 相手の `alt` 倍の手間で番を渡す ([`AltRace`] と同じ規則)
+    alt: Option<f64>,
+    /// `alt` のとき、側 1 がここまで使うまでは側 0 に番を渡さない (始めは門の値、その後は [`alt_reserve`])
+    need: AtomicU64,
 }
 
 impl WorkRace {
     /// 始めは側 `first` の番
     pub fn new(first: usize) -> Arc<WorkRace> {
-        Arc::new(WorkRace {
+        Arc::new(Self::with(first, None, 0))
+    }
+    /// 手間で門を開ける形 (`ENOMOTO_MIP_G5SEQ_CONT` の `t`)。側 1 の手間が `gate` に着いたら側 0 を始める
+    pub fn new_alt(ratio: f64, gate: u64) -> Arc<WorkRace> {
+        Arc::new(Self::with(1, Some(ratio), gate))
+    }
+    fn with(first: usize, alt: Option<f64>, need: u64) -> WorkRace {
+        WorkRace {
+            alt,
+            need: AtomicU64::new(need),
             prog: [AtomicU64::new(0), AtomicU64::new(0)],
             alive: [AtomicBool::new(true), AtomicBool::new(true)],
             won: [AtomicBool::new(false), AtomicBool::new(false)],
@@ -211,7 +227,15 @@ impl WorkRace {
             grace: AtomicBool::new(false),
             limit: [AtomicU64::new(u64::MAX), AtomicU64::new(u64::MAX)],
             grace_self: AtomicBool::new(false),
-        })
+        }
+    }
+    /// このスレッドの、この組の時計
+    fn clock(&self) -> f64 {
+        if self.alt.is_some() { crate::ticks::alt_clock() } else { crate::ticks::total_with_ipm() }
+    }
+    /// 側ごとの手間 (内点法側, 二段解法側。診断)
+    pub fn work(&self) -> [u64; 2] {
+        [self.prog[0].load(Ordering::Acquire), self.prog[1].load(Ordering::Acquire)]
     }
     /// 試作 `ENOMOTO_MIP_G5SEQ_CONT` の `q`: 先に結論を出した側があっても、負けた側を止めず、勝った側が使ったのと同じ手間だけ
     /// 続けさせる (交互に進めるのと同じ手間の等分で、新しい値は要らない)。負けた側もその間に結論を出せば、持ち主が両方の結果を比べる
@@ -261,11 +285,24 @@ impl WorkRace {
         let w = self.prog[side].fetch_add(dw, Ordering::AcqRel) + dw;
         // 相手が結論を出していれば止める。`grace` (`q`) なら猶予の上限までは続ける (待っている間に相手が勝ったときも同じ。
         // 前は待ちから戻ったところで猶予を見ずに止めていたので、そのとき待っていたスレッドだけが `Error` で止まっていた)
-        let stop_now = |me: &Self| me.won[o].load(Ordering::Acquire) && (!me.grace.load(Ordering::Acquire) || w > me.limit[side].load(Ordering::Acquire));
+        // `t` (`alt`) では、二段解法 (側 1) が勝ったら内点法 (側 0) はすぐ止める: 二段解法が先なら内点法の頂点は使わないので、猶予は無駄になる
+        // (`q` だけの形では rail01 の終わりの 12.5 秒がこの待ち)
+        let stop_now = |me: &Self| {
+            me.won[o].load(Ordering::Acquire) && (!me.grace.load(Ordering::Acquire) || (side == 0 && me.alt.is_some()) || w > me.limit[side].load(Ordering::Acquire))
+        };
         if self.won[o].load(Ordering::Acquire) {
             return stop_now(self);
         }
-        if self.alive[o].load(Ordering::Acquire) && w > self.prog[o].load(Ordering::Acquire) {
+        let lim = self.prog[o].load(Ordering::Acquire);
+        let lim = match self.alt {
+            Some(k) if side == 1 => ((k * lim as f64) as u64).max(self.need.load(Ordering::Acquire)),
+            Some(k) => (k * lim as f64) as u64,
+            None => lim,
+        };
+        if self.alive[o].load(Ordering::Acquire) && w > lim {
+            if self.alt.is_some() && side == 1 {
+                self.open();
+            }
             self.pass_to(o);
             self.wait_turn(side);
         }
@@ -295,8 +332,11 @@ thread_local! {
 /// `f` を組 `r` の側 `side` として、このスレッドで解く (始める前に番を待つ)。終わったら `concluded(&結果)` で結論の印を付けて番を渡す
 pub fn with_work_race<R>(r: Arc<WorkRace>, side: usize, f: impl FnOnce() -> R, concluded: impl FnOnce(&R) -> bool) -> R {
     r.wait_turn(side);
-    let prev = WORK_RACE.with(|t| t.borrow_mut().replace((r.clone(), side, crate::ticks::total_with_ipm())));
+    let prev = WORK_RACE.with(|t| t.borrow_mut().replace((r.clone(), side, r.clock())));
+    // `t`: 双対の押し出しの壁時計の上限を外す ([`alt_on`])
+    let on = ALT_ON.with(|o| o.replace(o.get() || r.alt.is_some()));
     let out = f();
+    ALT_ON.with(|o| o.set(on));
     WORK_RACE.with(|t| *t.borrow_mut() = prev);
     r.finish(side, concluded(&out));
     out
@@ -308,13 +348,17 @@ pub fn join_work_race(r: &Arc<WorkRace>, side: usize) {
     WORK_RACE.with(|t| {
         let mut g = t.borrow_mut();
         if g.is_none() {
-            *g = Some((r.clone(), side, crate::ticks::total_with_ipm()));
+            if r.alt.is_some() {
+                crate::ticks::set_alt_shadow(true);
+            }
+            *g = Some((r.clone(), side, r.clock()));
         }
     });
 }
 
 /// [`join_work_race`] で入った組から抜ける
 pub fn leave_work_race() {
+    crate::ticks::set_alt_shadow(false);
     WORK_RACE.with(|t| *t.borrow_mut() = None);
 }
 
@@ -323,7 +367,7 @@ fn work_race_over() -> bool {
     WORK_RACE.with(|t| {
         let mut g = t.borrow_mut();
         let Some((r, side, last)) = g.as_mut() else { return false };
-        let now = crate::ticks::total_with_ipm();
+        let now = r.clock();
         let dw = (now - *last).max(0.0) as u64;
         *last = now;
         let (r, side) = (r.clone(), *side);
@@ -446,6 +490,16 @@ pub fn alt_chunk(k: usize, n: f64) {
 /// 内点法側 (側 0) が、これからの手間の見込み `work` を申し出る: 側 1 の手間が、ここまでの内点法側の手間 + `work` に着くまで番を渡して待つ
 pub fn alt_reserve(work: f64) {
     if !ALT_ON.with(|o| o.get()) {
+        return;
+    }
+    if let Some(r) = WORK_RACE.with(|t| t.borrow().as_ref().filter(|a| a.1 == 0 && a.0.alt.is_some()).map(|a| a.0.clone())) {
+        work_race_over();
+        let need = r.prog[0].load(Ordering::Acquire) + work.max(0.0) as u64;
+        r.need.store(need, Ordering::Release);
+        if r.alive[1].load(Ordering::Acquire) && !r.won[1].load(Ordering::Acquire) && r.prog[1].load(Ordering::Acquire) < need {
+            r.pass_to(1);
+            r.wait_turn(0);
+        }
         return;
     }
     let Some(r) = ALT.with(|t| t.borrow().as_ref().filter(|a| a.side == 0).map(|a| a.r.clone())) else { return };
