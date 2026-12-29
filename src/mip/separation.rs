@@ -867,6 +867,8 @@ pub(super) static CUT_PROBE_CHOICE: crate::solve_id::PerSolve<u8> = crate::solve
 
 /// 試作 `ENOMOTO_MIP_BIGMCYC` の `e` ([`super::bigmcyc_eff`]): 大 M の順序の節の候補の `sub` の印 (出どころは `SRC_EXTRA`)
 const SUB_BIGMCYC: u8 = 201;
+/// 試作 `ENOMOTO_MIP_MTZ` ([`super::mtz`]) の候補の `sub` の印
+const SUB_MTZ: u8 = 202;
 
 pub(super) mod sepprof {
     use std::cell::RefCell;
@@ -11682,9 +11684,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 super::bigmcyc_note_sep(t_b.elapsed().as_secs_f64(), nv, self.bigmcyc_in_root, self.start.elapsed().as_secs_f64(), self.params.threads, self.params.verbose);
             }
         }
+        // 試作 `ENOMOTO_MIP_MTZ` ([`super::mtz`]、analysis/reform_20261229/4_mtz): 順番の式からのカット
+        let nz0 = cands.len();
+        if super::mtz::on() && !self.params.submip {
+            cands.extend(super::mtz::separate(p, x, self.params.verbose).into_iter().filter_map(|(c, r)| conf_candidate(c, r, x)));
+        }
+        let nz1 = cands.len();
         tag(&mut cands, sepprof::SRC_EXTRA);
+        for c in cands[nz0..nz1].iter_mut() {
+            c.sub = SUB_MTZ;
+        }
         if nb0 != usize::MAX {
-            for c in cands[nb0..].iter_mut() {
+            for c in cands[nb0..nz0].iter_mut() {
                 c.sub = SUB_BIGMCYC;
             }
         }
@@ -11879,13 +11890,24 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.smat.psplit = Some(st);
             }
             let dl = sep_deadline(self.deadline);
-            let st = self.smat.psplit.as_mut().unwrap();
-            let cs = super::psplit::cuts(st, &sglo, &sgup, x, dl);
-            if self.params.verbose && !cs.is_empty() {
-                eprintln!("MIP: PSPLIT: {} cuts (calls {}, LPs {}, cuts {}, {:.3}s)", cs.len(), st.stat.0, st.stat.1, st.stat.2, st.stat.3);
+            // 最初の 1 回だけ: 拡張の LP の双対からまとめて作り、選びを通さずに全部足す (1 本ずつでは目的が動かないことがある)
+            if !light && !std::mem::replace(&mut self.smat.psplit.as_mut().unwrap().done, true) {
+                let cs = super::psplit::whole_cuts(p, self.smat.psplit.as_ref().unwrap(), &sglo, &sgup, dl, self.params.verbose);
+                let n0 = cands.len();
+                for raw in cs {
+                    push(Some(raw), &mut cands, self);
+                }
+                cands[n0..].iter_mut().for_each(|c| c.forced = true);
             }
-            for raw in cs {
-                push(Some(raw), &mut cands, self);
+            if super::psplit::has('l') {
+                let st = self.smat.psplit.as_mut().unwrap();
+                let cs = super::psplit::cuts(st, &sglo, &sgup, x, dl);
+                if self.params.verbose && !cs.is_empty() {
+                    eprintln!("MIP: PSPLIT: {} cuts (calls {}, LPs {}, cuts {}, {:.3}s)", cs.len(), st.stat.0, st.stat.1, st.stat.2, st.stat.3);
+                }
+                for raw in cs {
+                    push(Some(raw), &mut cands, self);
+                }
             }
         }
         // 試作 `ENOMOTO_MIP_LSCUT` ([`super::lscut`]、analysis/lscut_20261204): ロットサイズの鎖の (l,S) 不等式 (根・木とも)
