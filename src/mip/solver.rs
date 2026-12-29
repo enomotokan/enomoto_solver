@@ -5537,7 +5537,8 @@ fn memcap_judge(rss: f64, short: f64, long: f64, limit: f64, fr: &[f64; 3]) -> (
 /// `ENOMOTO_MIP_MEMCAP` の見張りのスレッドを (まだなら) 立てる。プロセスが終わるまで回る。段階が上がると、次の順に減らす:
 /// 1. 返却済みの領域を OS に返す ([`crate::memguard::trim`]。道筋は変わらない)。段階 1 からのほか、使えるメモリの 1 割を越えて、前に返した後より
 ///    2 割育ったときにも返す (スレッドごとの置き場に空きがたまる。splice1k1 の 4T では RSS 4.3 GB のうち使用中は約 2 GB)。かけた時間と返した分を
-///    取り直す時間の 50 倍 (手間を 2% までに抑える) と 0.5 秒がたつまで次はしない
+///    取り直す時間の 50 倍 (手間を 2% までに抑える) と 0.5 秒がたつまで次はしない。初めて返すときに、大きい確保を mmap に回すよう切り替える
+///    ([`crate::memguard::mmap_large`])
 /// 2. 段階 2 から、根の FJ/Local-MIP のスレッドを止める ([`super::prechain::mem_shed`])。木の側は開いたノードの持ち物を捨てる ([`Solver::memcap_check`])
 /// 3. 段階 3 が 4 回続くか、次の 1 回までに使い切る勢いなら、求解を終わらせる ([`crate::cancel::set_mem_halt`])。FJ のスレッド・木の従がいる間は、
 ///    退くのを待つ ([`Solver::memcap_stop`]) 分だけ遅らせる (20 回)
@@ -5580,6 +5581,8 @@ pub(super) fn memcap_start() {
                 // 使えるメモリの 1 割を越えたら、前に返した後より 2 割育つたびに空きを返す (段階 1 からは育ちを見ない)
                 let grown = tick && rss as f64 > 0.1 * limit && rss as f64 > 1.2 * trimmed as f64;
                 if (lv >= 1 || grown) && on && t >= trim_at {
+                    // 先に大きい確保を mmap に回し (初めの 1 回だけ)、これからの隙間を減らす
+                    crate::memguard::mmap_large();
                     crate::memguard::trim();
                     let t1 = Instant::now();
                     let mut cost = t1 - t;
@@ -6058,6 +6061,13 @@ struct MuStats {
 /// ヒステリシスと、役の 20 回の失敗・冷却・暖まりの待ちを置き換える
 fn heurshare_on() -> bool {
     env_str!("ENOMOTO_MIP_HEURSHARE").is_some_and(|v| v != "0")
+}
+
+/// `ENOMOTO_MIP_ROLEWOPEN` (既定オフ、analysis/primal20_20261229): ヒューリスティクス役に入ったスレッドは、自分のノードを共有の
+/// 待ち行列に移したのに、書いてあった重み ([`ThreadSlot`] の `wopen`・`wcuts`) を残すので、役の間は同じノードが二重に数えられる。
+/// 札を立てると、役に入る時に 0 に書き直す (`ENOMOTO_MIP_HEURSHARE` は札がなくても書き直す)
+fn role_clears_weight() -> bool {
+    heurshare_on() || env_str!("ENOMOTO_MIP_ROLEWOPEN").is_some_and(|v| v != "0")
 }
 
 /// 大近傍探索 1 回の成果: 目的の改善 (間隙まで) × 呼ぶ前の未処理の重み
@@ -30306,7 +30316,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut fails = 0u64;
         // 試作 `ENOMOTO_MIP_HEURSHARE`: 手間を足した最後の時刻
         let mut t_acct = t_role;
-        if heurshare_on() {
+        if role_clears_weight() {
             // 自分のノードは共有の待ち行列に移したので、自分の重みを 0 に書き直す (残すと同じノードを二重に数え、木の成果が負に見える)
             self.publish_tree_weight(None);
         }
