@@ -1,4 +1,4 @@
-"""根だけの走: python3 root.py 出力.jsonl 並列数 腕,腕,... 種 制限秒 問題 [問題...] [--only=reason] [--first=1]
+"""根だけの走: python3 root.py 出力.jsonl 並列数 腕,腕,... 種 制限秒 問題 [問題...] [--first=1] [--cap=秒 (1 走の実時間の打ち切り)]
 問題は 名前、名前__q番号 (並べ替え。permute_mps.py)、または problems.json の組の名前 (all・p58)。腕は ARMS の名前。続きから回る。
 木には入らない (ENOMOTO_MIP_NODE_LIMIT=1)。根のカットのループごとに、ラウンドの始めの (下界, 手間, 秒, 行の数) と止まった理由を残す。
 --first=1 なら最初のループが終わったところで自分の子を止める (数えと下界だけが要るとき。根のヒューリスティクスを待たない)。
@@ -17,7 +17,7 @@ ARMS = {"D": {}, "K1": K1, "K2": K2, "S": SEL, "K2S": {**K2, **SEL}, "K1S": {**K
         # 選び方の中身: Sn = 本数の上限だけ、Sr = 質の下限だけ、Sp = 平行度の上限だけ
         "Sn": {T + "ROOT_MAX_CUTS": "500"}, "Sr": {"ENOMOTO_T_CUTSEL_MIN_REL": "0"}, "Sp": {k: v for k, v in SEL.items() if "PAR" in k},
         # クリークの分離器の 1 巡の本数の上限 (型の割合 f を掛ける) を 100 → 1000
-        "C": CLQ, "SC": {**SEL, **CLQ}, "K2C": {**K2, **CLQ}, "K2SC": {**K2, **SEL, **CLQ}}
+        "C": CLQ, "R": {T + "CUT_ROUNDS": "300"}, "SC": {**SEL, **CLQ}, "K2C": {**K2, **CLQ}, "K2SC": {**K2, **SEL, **CLQ}}
 a = [x for x in sys.argv[1:] if not x.startswith("--")]; opt = dict(x[2:].split("=", 1) for x in sys.argv[1:] if x.startswith("--"))
 out, np, arms, seed, tl = a[0], int(a[1]), a[2].split(","), a[3], a[4]; P = json.loads((D.parent / "binpackcut_20261229/problems.json").read_text())
 names = [n for x in a[5:] for n in P.get(x, [x])]
@@ -38,7 +38,7 @@ def one(j):
     if "__q" in p: env["ENOMOTO_MIP_REORDER"] = "0"
     env.update(ARMS[arm]); t0 = time.time(); loops, cur, res, killed = [], [], {}, None
     with subprocess.Popen([sys.executable, str(D.parent / "rel240g_20261228/worker.py"), "ours", str(mps_of(p)), tl, "1", "1e-4"], cwd="/", env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace") as pr:
-        w = threading.Timer(float(tl) + 200, pr.kill); w.start()
+        w = threading.Timer(float(opt.get("cap", float(tl) + 200)), pr.kill); w.start()
         for s in pr.stdout:
             if s.startswith("CUTTK round "):
                 m = re.match(r"CUTTK round (\d+) obj (\S+) tk (\d+) rows (\d+) nnz (\d+) total_tk (\d+) secs (\S+)", s)
