@@ -792,7 +792,7 @@ pub(crate) fn lower_bound_safe_at(std: &StdForm, y: &[f64]) -> f64 {
     }
     let eps = f64::EPSILON;
     let ymax = y.iter().fold(0.0f64, |a, v| a.max(v.abs()));
-    let tiny = 1e-9 * (1.0 + ymax);
+    let tiny = sid::lb_tiny(ymax);
     let mut lb = 0.0f64;
     let mut mag = 0.0f64;
     let mut terms = 0usize;
@@ -3691,7 +3691,7 @@ impl TwoStageLp {
     fn std_lower_bound(&self, y: &[f64]) -> f64 {
         let std = &self.std;
         let ymax = y.iter().fold(0.0f64, |a, v| a.max(v.abs()));
-        let tiny = 1e-9 * (1.0 + ymax);
+        let tiny = sid::lb_tiny(ymax);
         let mut lb: f64 = std.b.iter().zip(y).map(|(b, y)| b * y).sum();
         for j in 0..std.n_total {
             let mut d = std.c[j];
@@ -3740,7 +3740,7 @@ impl TwoStageLp {
         if !(ymax > 0.0) || !ymax.is_finite() {
             return false;
         }
-        let tiny = 1e-9 * (1.0 + ymax);
+        let tiny = sid::lb_tiny(ymax);
         let yb: f64 = std.b.iter().zip(y).map(|(b, y)| b * y).sum();
         let (mut zlo, mut zhi, mut mag) = (0.0f64, 0.0f64, yb.abs());
         let (mut lo_inf, mut hi_inf) = (false, false);

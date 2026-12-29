@@ -2,22 +2,23 @@
 
 使い方: python3 scripts/mip_fuzz_psplit.py 件数 [開始シード]   (札は環境変数でそのまま渡す。例 ENOMOTO_MIP_PSPLIT=1bt)
 - 0-1 列の組 (Σ = 1・≤ 1・単独の y) を 4〜8 本分と、整数か連続の列 2〜4 本 (箱は有限か片側無限)。場合ごとの条件 a x ≤ b + M(1 − z) を、締めた M・緩い M・大きい M で入れる。
-- 0-1 列の全部の組み合わせを並べ、残りは HiGHS (整数列があれば MIP、許容 1e-9) で解いて最も良い値と比べる。値が違うか、返した解が破れていれば bad。"""
+- 0-1 列の全部の組み合わせを並べ、残りは HiGHS (整数列があれば MIP、許容 1e-9) で解いて最も良い値と比べる。値が違うか、返した解が破れていれば bad。
+- FUZZ_BIG=1: 組と列を増やす (小さいままだと根のカットの前に解けて、試作のカットがほとんど出ない)。カットの出た数は ENOMOTO_MIP_LOG=1 の stderr の「PSPLIT: whole」で数える。"""
 import itertools, os, random, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import highspy, numpy as np
 from mip_fuzz_bigm import ours, viol
-inf = float("inf")
+inf = float("inf"); BIG = os.environ.get("FUZZ_BIG") == "1"
 def gen(seed):
     g = random.Random(seed); lo, up, c, it, rows, rlo, rup, G = [], [], [], [], [], [], [], []
     def var(l, u, i, co): lo.append(float(l)); up.append(float(u)); it.append(i); c.append(float(co)); return len(lo) - 1
     def add(r, l, u): rows.append(r); rlo.append(float(l)); rup.append(float(u))
-    nb = 0; want = g.randint(4, 8)
+    nb = 0; want = g.randint(7, 10) if BIG else g.randint(4, 8)
     while nb < want:
         k = g.choice([1, 1, 2, 3, 4]); J = [var(0, 1, True, g.randint(-6, 9)) for _ in range(k)]; nb += k; eq = k > 1 and g.random() < 0.6
         if k > 1: add([(j, 1.0) for j in J], 1 if eq else -inf, 1)
         G.append((J, eq))
-    frac = g.random() < 0.3; X = [var(g.choice([0, 0, -3]), g.choice([5, 10, 10, inf]), g.random() < 0.4, g.randint(-3, 6)) for _ in range(g.randint(2, 4))]
+    frac = g.random() < 0.3; X = [var(g.choice([0, 0, -3]), g.choice([5, 10, 10, inf]), g.random() < 0.4, g.randint(-3, 6)) for _ in range(g.randint(4, 7) if BIG else g.randint(2, 4))]
     for J, eq in G:
         S = g.sample(X, g.randint(2, len(X)))
         for k in range(len(J) + (0 if eq else 1)):
