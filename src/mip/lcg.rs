@@ -1348,7 +1348,7 @@ impl ProbeCap {
 /// プロービングの融合の段 3 (`ENOMOTO_MIP_PRELCG` の `PQ`、[`super::prelcg::engine_knowledge`]): 問題の衝突の組を含意の表に、片側の含意
 /// (`implied_bounds`) を理由つきの伝播子 ([`super::domain::BIMPL_REASON`]) として、探索役の定義域 `d` に入れる (前処理の LCG・LCGTHREAD・
 /// LCGBANK の探索役。木の定義域には入れない)。固定の列に触れるものは入れない。`PQ` でなければ何もしない
-fn add_engine_knowledge(p: &MipProblem, d: &mut Domain) {
+pub(crate) fn add_engine_knowledge(p: &MipProblem, d: &mut Domain) {
     if !super::prelcg::engine_knowledge() {
         return;
     }

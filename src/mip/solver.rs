@@ -10348,6 +10348,14 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
             super::alldiff::diag(p, params.restarts, m);
         }
     }
+    // 診断 `ENOMOTO_MIP_ENUMREL` の `r`・`x`・`t` ([`super::enumrel`]): 木に入る前の問題で行を列挙し、捨てている関係を集める
+    let _enumrel_guard = (super::enumrel::has('r') && !params.submip && params.restarts == 0 && snap.is_none()).then(|| {
+        super::enumrel::root(p, params.cutoff);
+        super::enumrel::Guard
+    });
+    if _enumrel_guard.is_some() && super::enumrel::has('x') {
+        return MipResult { status: MipStatus::NodeLimit, x: None, objective: None, best_bound: f64::NEG_INFINITY, nodes: 0, lp_iterations: 0 };
+    }
     let _alldiff_guard = (!params.submip).then_some(super::alldiff::NodeDiagGuard);
     // 診断 `ENOMOTO_MIP_ROOTCPU_DIAG` ([`super::rootcpu`]): 前処理の後、求解を始める時点の CPU の数え
     if super::rootcpu::on() && !params.submip {
@@ -11676,6 +11684,21 @@ thread_local! {
     static RR2_HEUR: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((f64::NAN, f64::NAN)) };
     /// 試作 `ENOMOTO_MIP_RR2FIX` の `b` ([`rr2fix`]): 最初の根で裏のカットを待って取り込んだ手間の合計 ([`rr2_now`] の時計の秒)
     static RR2_BGW: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+    /// 試作 `ENOMOTO_MIP_RR2COST` ([`rr2cost`]): 再スタートの費用の見積もり (縮みだけを入れ、実測の比を掛ける前) の、
+    /// (今の根へ来た再スタートのもの, 今の根で最後に通した判定のもの)。まだなら NaN
+    static RR2_PRED: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((f64::NAN, f64::NAN)) };
+}
+
+/// 試作 `ENOMOTO_MIP_RR2COST=<文字>` (既定は切。analysis/highsonly6_20261228 の 7 節、HEAD5 の依頼 2026-12-29): 根の再スタートの判定
+/// ([`Solver::rr2_value`]) の費用 C ([`Solver::rr2_restart_cost`]) に、列が減って次の根が軽くなる分を入れる。今の C は今の根の前処理・LP・カットの
+/// ループの秒そのままなので、最初の根では木の手間の下限 (これまでにかかった手間) とほぼ同じになり、整数列の 77% が固まっても通らない
+/// (nexp-150-20-8-5・neos-873061。実測 ÷ 見積もりは 19 走の中央値で 0.21)。
+/// - `s`: C に残る割合 (1 − 縮む割合 s) を掛ける
+/// - `r`: `s` に加え、前の再スタートで分かった「実測 ÷ `s` の見積もり」も掛ける (最初の再スタートの前は `s` と同じ)
+///
+/// 新しい決め打ちの値はない。時計は [`rr2_now`] のまま (1 スレッドは手間の秒)
+pub(crate) fn rr2cost(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_RR2COST").is_some_and(|v| v.contains(c) || (c == 's' && v.contains('r')))
 }
 
 /// 試作 `ENOMOTO_MIP_ROOTRESTART2`: 判定の秒を手間の秒 ([`crate::ticks::total`] × 1e-9) で数えるか。`ENOMOTO_MIP_DET1T` の `k` (既定) の 1 スレッド。
@@ -21161,7 +21184,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 試作 `ENOMOTO_MIP_HO4_ACFIX` の `e` (確かめ用、analysis/highsonly_20261123): 根の LP の直後に必ず [`Self::acfix_dual`] を回す
         // (fuzz の小さい問題は根の内点法の丸めまで進まず、`d` が一度も働かない)
-        if !self.params.submip && self.snap.is_none() && super::heur_ipm::acfix_d() && env_str!("ENOMOTO_MIP_HO4_ACFIX").is_some_and(|v| v.contains('e')) {
+        if !self.params.submip && self.snap.is_none() && super::heur_ipm::acfix_d() && super::heur_ipm::acfix_val().is_some_and(|v| v.contains('e')) {
             self.acfix_dual(Instant::now() + std::time::Duration::from_secs(10), None);
         }
         // 試作 `ENOMOTO_MIP_HO4_ACFIX` の `w` ([`Self::acfix_dual`] の手間の上限): 根の LP の直後に (基底列 + 被約費用 0) / 行数 を測っておく
@@ -25354,6 +25377,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 ok
             });
+            // 診断 `ENOMOTO_MIP_ENUMREL` の `t` ([`super::enumrel`]、境界は変えない): 列挙の関係で増える固定・矛盾を数える
+            if prop_ok && super::enumrel::has('t') && !self.params.submip && self.params.restarts == 0 {
+                super::enumrel::node(self.p, &self.dom, self.incumbent.as_ref());
+            }
             // 診断 `ENOMOTO_MIP_ALLDIFF_DIAG=n` (境界は変えない): 伝播の後にマッチングの伝播で増える固定・矛盾を数える
             if prop_ok && !self.params.submip {
                 super::alldiff::node_diag(self.p, &self.dom);
@@ -43978,11 +44005,28 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (_, last) = RR2_STATE.with(|c| c.get());
         let cut = RR2_CUT_SECS.with(|c| c.get());
         let cut = if cut.is_finite() { cut.max(0.0) } else { 0.0 };
-        let (c, _) = self.rr2_restart_cost();
+        let (c0, measured) = self.rr2_restart_cost();
+        // 試作 `ENOMOTO_MIP_RR2COST` ([`rr2cost`]): 残る割合と、前の再スタートの実測の比を掛ける
+        let (mut c, mut ratio) = (c0, 1.0);
+        if rr2cost('s') {
+            c = (c0 * (1.0 - s).clamp(0.0, 1.0)).max(1e-3);
+            let prev = RR2_PRED.with(|p| p.get().0);
+            if rr2cost('r') && measured && prev.is_finite() {
+                ratio = c0 / prev;
+            }
+        }
+        let pred = c;
+        c *= ratio;
         let g = if s > 0.0 && w > 0.0 { (w * s / c).ln() } else { f64::NEG_INFINITY };
         let sig = 1.0 / (1.0 + (-g).exp());
         if self.params.verbose {
             eprintln!("MIP: ROOTRESTART2 {tag}: next stage {w:.2}s x shrink {s:.4} vs restart cost {c:.2}s{} (cut loop {cut:.2}s): sigmoid {sig:.3} -> restart {}", if last.is_finite() { " (measured)" } else { " (estimated)" }, sig >= 0.5);
+            if rr2cost('s') {
+                eprintln!("MIP: RR2COST {tag}: cost {c0:.2}s x remaining {:.4} x measured ratio {ratio:.3} = {c:.2}s (restart without it: {})", 1.0 - s, w * s >= c0);
+            }
+        }
+        if sig >= 0.5 && tag != RR2_EXPECT {
+            RR2_PRED.with(|p| p.set((p.get().0, pred)));
         }
         // `ENOMOTO_MIP_RSTPREV` (既定 `nr`、[`rstprev`]): 前の根の再スタートが成果を出していなければ通さない。通すなら今の根の記録を残す
         if sig >= 0.5 && tag != RR2_EXPECT && !self.params.submip && self.snap.is_none() && rstprev_any() {
@@ -44142,6 +44186,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.submip || self.params.restarts == 0 {
             if !self.params.submip {
                 RR2_STATE.with(|c| c.set((f64::NAN, f64::NAN)));
+                RR2_PRED.with(|c| c.set((f64::NAN, f64::NAN)));
                 RR2_CUT_SECS.with(|c| c.set(f64::NAN));
                 if self.snap.is_none() {
                     RR2_HEUR.with(|c| c.set((f64::NAN, f64::NAN)));
@@ -44154,6 +44199,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (t0, _) = RR2_STATE.with(|c| c.get());
         if let (true, Some(now)) = (t0.is_finite(), rr2_now()) {
             RR2_STATE.with(|c| c.set((f64::NAN, now - t0)));
+            RR2_PRED.with(|c| c.set((c.get().1, f64::NAN)));
         }
     }
 
@@ -50354,6 +50400,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     fn finish(&mut self, status: MipStatus, best_bound: f64) -> MipResult {
+        if !self.params.submip && super::enumrel::has('t') {
+            super::enumrel::finish(self.incumbent.as_ref());
+        }
         // `ENOMOTO_MIP_ZEROSIDE`: 根の LP の途中で期限が来ても、子が見つけた解を捨てない (ns1644855 の 1 スレッド)
         if matches!(status, MipStatus::TimeLimit | MipStatus::NodeLimit | MipStatus::NotSolved) {
             self.zeroside_poll();
