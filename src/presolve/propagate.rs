@@ -281,10 +281,17 @@ fn forcing_reaches(slack: f64, b: f64, row: impl Iterator<Item = (usize, f64)>, 
 /// 定義域の幅ほど動けるので、固定するとその列を境界の内側で使う解を捨てる (fuzz_smallcoef の種 28: 係数 -1.1e-9 の列を上限
 /// 4.95e-4 に固定し、解の 1.9e-12 を捨てて実行不能と判定。種 287: 係数 -2.35e-9 の列を下限 999999.99967 に固定し、解の 1e6 を捨てた)。
 /// 固定しない列は、続く境界の強化で締まる。`ENOMOTO_T_FORCING_MOVE=0` で従来どおり全項を固定する。
+///
+/// 余裕の内で列が残りの幅 `width` の半分以上動けるなら、行はその列を強制していないので固定しない。幅が 6e-11 に縮んだ列では、上の絶対の線
+/// 1e-9 だけだと反対の端に固定でき、別の行の係数の比 3395 / 7.5e-9 で広がって最適点を失う (fuzz_smallcoef の種 9340213、
+/// smallcoef_mip_width。`ENOMOTO_T_FORCING_WIDTH=0` で従来)
 #[inline]
-fn forcing_fixes(slack: f64, v: f64, scale: f64) -> bool {
+fn forcing_fixes(slack: f64, v: f64, scale: f64, width: f64) -> bool {
     if tunable!("ENOMOTO_T_FORCING_MOVE", 1usize, usize) == 0 {
         return true;
+    }
+    if slack > 0.0 && width > 0.0 && slack >= 0.5 * width * v.abs() && tunable!("ENOMOTO_T_FORCING_WIDTH", 1usize, usize) != 0 {
+        return false;
     }
     (slack.max(0.0) + 4.0 * f64::EPSILON * scale) / v.abs() <= PROPAGATE_EPS
 }
@@ -623,12 +630,12 @@ pub fn propagate_split(n: usize, mut lb: Vec<f64>, mut ub: Vec<f64>, mut rows: V
                 let mut all = true;
                 for &(j, v) in &row {
                     if v > 0.0 {
-                        if forcing_fixes(slack, v, scale) {
+                        if forcing_fixes(slack, v, scale, ub[j] - lb[j]) {
                             ub[j] = lb[j];
                         } else {
                             all = false;
                         }
-                    } else if forcing_fixes(slack, v, scale) {
+                    } else if forcing_fixes(slack, v, scale, ub[j] - lb[j]) {
                         lb[j] = ub[j];
                     } else {
                         all = false;
@@ -1079,13 +1086,13 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
                 // 余裕のうちで動ける列は固定しない ([`forcing_fixes`])。1 列でも残せば、下の境界の強化に回す
                 let slack = bi - finite_sum_inf;
                 let scale = abs_activity(csr_row_iter(a, i), lb, ub, false).max(bi.abs());
-                let keep = whole && csr_row_iter(a, i).any(|(j, v)| v != 0.0 && lb[j] < ub[j] && !forcing_fixes(slack, v, scale));
+                let keep = whole && csr_row_iter(a, i).any(|(j, v)| v != 0.0 && lb[j] < ub[j] && !forcing_fixes(slack, v, scale, ub[j] - lb[j]));
                 let mut all = !keep;
                 for (j, v) in csr_row_iter(a, i) {
                     if v == 0.0 {
                         continue;
                     }
-                    if keep || !forcing_fixes(slack, v, scale) {
+                    if keep || !forcing_fixes(slack, v, scale, ub[j] - lb[j]) {
                         all = false;
                         continue;
                     }
@@ -1112,13 +1119,13 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
                 }
                 let slack = finite_sum_sup - bi;
                 let scale = abs_activity(csr_row_iter(a, i), lb, ub, true).max(bi.abs());
-                let keep = whole && csr_row_iter(a, i).any(|(j, v)| v != 0.0 && lb[j] < ub[j] && !forcing_fixes(slack, v, scale));
+                let keep = whole && csr_row_iter(a, i).any(|(j, v)| v != 0.0 && lb[j] < ub[j] && !forcing_fixes(slack, v, scale, ub[j] - lb[j]));
                 let mut all = !keep;
                 for (j, v) in csr_row_iter(a, i) {
                     if v == 0.0 {
                         continue;
                     }
-                    if keep || !forcing_fixes(slack, v, scale) {
+                    if keep || !forcing_fixes(slack, v, scale, ub[j] - lb[j]) {
                         all = false;
                         continue;
                     }
