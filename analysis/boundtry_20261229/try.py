@@ -9,7 +9,7 @@ from run_opt import opt; from objrow import objrow
 CAP = 300.0; GAP = 1e-4
 LCGOFF = dict(ENOMOTO_MIP_PRELCG="0", ENOMOTO_MIP_ROOTLCG="0", ENOMOTO_MIP_LCGBANK="0", ENOMOTO_MIP_LCGTHREAD="0")
 PKG = Path(os.environ.get("BT_PKG", str(WT / "python")))   # 測る版の置き場 (取り込みで変わらないよう写しを使う)
-BASE = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")} | dict(PYTHONPATH=str(PKG), OPENBLAS_NUM_THREADS="1", ENOMOTO_T_MIP_SEED="1", ENOMOTO_MIP_LOG="1", ENOMOTO_MIP_REORDER="0")
+BASE = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")} | dict(PYTHONPATH=str(PKG), OPENBLAS_NUM_THREADS="1", ENOMOTO_T_MIP_SEED=os.environ.get("BT_SEED", "1"), ENOMOTO_MIP_LOG="1", ENOMOTO_MIP_REORDER="0")
 STEPS = json.loads((D / "steps.json").read_text())   # steps.py
 lock = threading.Lock(); stop = threading.Event()
 def solve(n, log, tl, env, U="-", row="-"):

@@ -5219,6 +5219,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// [`Self::zi_round`] の本体 (`act` は作業用、中身は捨てる)
     fn zi_round_with(&mut self, x: &[f64], act: &mut Vec<f64>) -> bool {
         let p = self.p;
+        // 試作 `ENOMOTO_MIP_ROOTLPRND`: 行の活動量の計算
+        if self.rlr_spend(crate::ticks::LUM, (p.nnz + p.m + p.n) as u64) {
+            return false;
+        }
         let mut x = x.to_vec();
         act.clear();
         act.resize(p.m, 0.0);
@@ -5232,6 +5236,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             crate::ticks::add(crate::ticks::LUM, (p.nnz + p.m + p.n) as u64);
         }
         for _pass in 0..10 {
+            // 試作 `ENOMOTO_MIP_ROOTLPRND`: 1 巡は多くても全部の非零
+            if self.rlr_spend(crate::ticks::LUM, (p.nnz + p.n) as u64) {
+                return false;
+            }
             if fill {
                 crate::ticks::add(crate::ticks::LUM, p.n as u64);
             }

@@ -48,6 +48,12 @@ pub(super) fn has(c: char) -> bool {
     letters().contains(c)
 }
 
+/// 試作 `ENOMOTO_MIP_DWRMP` (既定は切、analysis/slowsolved_20261229/dwrmp): 列生成が終わった時に打ち切り値との隙間が残っていれば、
+/// 集めた列だけの整数問題を 1 回解く ([`Dw::column_mip`])
+fn rmp_on() -> bool {
+    env_str!("ENOMOTO_MIP_DWRMP").is_some_and(|v| !matches!(v, "" | "0" | "off"))
+}
+
 // ---------------------------------------------------------------- 検出
 
 fn find(p: &mut [u32], mut a: u32) -> u32 {
@@ -456,6 +462,8 @@ pub(super) struct Dw {
     /// 見つけた解の候補 (元の問題の列の並び)
     pub(super) out: Vec<Vec<f64>>,
     cand_best: f64,
+    /// [`rmp_on`]: 列だけの整数問題をもう解いたか
+    rmp_done: bool,
 }
 
 /// ブロックの正準の並び: 色 ([`colors`] の `full`) を細分化し、同じ色の列が残れば色の値が一番小さい組の 1 つに印を付けて細分化し直す、を全部の列の色が分かれるまで続ける。
@@ -634,6 +642,7 @@ impl Dw {
             stats: [0; 6],
             out: Vec::new(),
             cand_best: INF,
+            rmp_done: false,
         });
         d.reset(zero);
         d.work = crate::ticks::total() - tk0;
@@ -971,6 +980,11 @@ impl Dw {
             }
         };
         self.work = w0 + crate::ticks::total() - tk0;
+        if rmp_on() && matches!(r, Step::Done) && !self.zero && !self.rmp_done {
+            self.rmp_done = true;
+            self.column_mip(glb().1, deadline);
+            self.work = w0 + crate::ticks::total() - tk0;
+        }
         if crate::mip::carrydiag::on() {
             crate::mip::carrydiag::dw_note(self.work, t0c.elapsed().as_secs_f64(), if self.zero { -INF } else { self.bound() }, self.limit_value(), self.stats[2], self.stats[0], glb().0);
         }
@@ -1173,6 +1187,11 @@ impl Dw {
 
     /// ブロックごとの点の組から元の問題の解を作り、実行可能で前より良ければ候補に入れる
     fn offer(&mut self, xs: &[Vec<&[f64]>]) {
+        self.offer_with(xs, None);
+    }
+
+    /// [`Self::offer`]。`mv` = つなぐ行だけの列の値 (なければ、つなぐ行の足りない分を順に埋める)
+    fn offer_with(&mut self, xs: &[Vec<&[f64]>], mv: Option<&[f64]>) {
         let p = self.p.clone();
         let mut x = self.fixed.clone();
         for (b, v) in self.blocks.iter().zip(xs) {
@@ -1182,8 +1201,12 @@ impl Dw {
                 }
             }
         }
-        // つなぐ行だけの列は、つなぐ行の足りない分を順に埋める
-        if !self.mcols.is_empty() {
+        if let Some(v) = mv {
+            for ((j, _), &a) in self.mcols.iter().zip(v) {
+                x[*j] = a;
+            }
+        } else if !self.mcols.is_empty() {
+            // つなぐ行だけの列は、つなぐ行の足りない分を順に埋める
             let mut act = vec![0.0; self.nl];
             for b in &self.blocks {
                 for m in &b.members {
@@ -1264,6 +1287,81 @@ impl Dw {
         self.offer(&v);
         drop(v);
         self.cols = cols;
+    }
+
+    /// 集めた列だけの整数問題 (制限付き主問題): 列 (ブロックの点) ごとに使う数 (0〜まとめたブロックの数の整数)、つなぐ行だけの列は元のまま。
+    /// 手間は、列生成にそれまで使った手間まで。`lim` (打ち切り値) より良い解だけを探す。解は [`Self::offer_with`] で元の問題に戻して確かめる。
+    /// 極方向は使わない (点だけの整数の組なので、見つかる解はどれも元の問題の解)
+    fn column_mip(&mut self, lim: f64, deadline: Option<Instant>) {
+        // 主問題の LP の値は、この列での値の下限
+        if self.z >= lim || self.cols.is_empty() {
+            return;
+        }
+        let tk = crate::ticks::total();
+        let use_c: Vec<usize> = (0..self.cols.len()).filter(|&t| !self.cols[t].ray).collect();
+        let nb = self.blocks.len();
+        let mut rows: Vec<Vec<(usize, f64)>> = vec![Vec::new(); self.nl + nb];
+        let (mut lo, mut up, mut cost, mut int) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for (v, &t) in use_c.iter().enumerate() {
+            let c = &self.cols[t];
+            let b = &self.blocks[c.b];
+            let mut a: std::collections::BTreeMap<usize, f64> = Default::default();
+            let mut z = 0.0;
+            for (k, &x) in c.x.iter().enumerate().filter(|e| *e.1 != 0.0) {
+                z += b.cost[k] * x;
+                for &(i, w) in &b.link[k] {
+                    *a.entry(i).or_default() += w * x;
+                }
+            }
+            for (i, w) in a.into_iter().filter(|e| e.1.abs() > 1e-12) {
+                rows[i].push((v, w));
+            }
+            rows[self.nl + c.b].push((v, 1.0));
+            lo.push(0.0);
+            up.push(b.members.len() as f64);
+            cost.push(z);
+            int.push(true);
+        }
+        for (j, l) in &self.mcols {
+            let v = cost.len();
+            for &(i, w) in l {
+                rows[i].push((v, w));
+            }
+            lo.push(self.p.col_lo[*j]);
+            up.push(self.p.col_up[*j]);
+            cost.push(self.p.cost[*j]);
+            int.push(self.p.is_int[*j]);
+        }
+        let own = |b: &Block| b.members.len() as f64;
+        let rl: Vec<f64> = self.rl.iter().copied().chain(self.blocks.iter().map(own)).collect();
+        let ru: Vec<f64> = self.ru.iter().copied().chain(self.blocks.iter().map(own)).collect();
+        let q = MipProblem::from_rows(lo, up, cost, self.off.s, 1.0, int, rows, rl, ru);
+        let tl = deadline.map_or(INF, |d| d.saturating_duration_since(Instant::now()).as_secs_f64());
+        let t0 = Instant::now();
+        let r = {
+            let _b = crate::ticks::budget_guard(self.work);
+            solver::solve_exact_isolated(&q, MipParams { cutoff: lim, ..MipParams::submip_base(tl, u64::MAX, self.seed) }, true)
+        };
+        let n0 = self.out.len();
+        if let Some(x) = r.x.as_ref() {
+            let mut pick: Vec<Vec<usize>> = vec![Vec::new(); nb];
+            for (&t, &w) in use_c.iter().zip(x) {
+                pick[self.cols[t].b].extend(std::iter::repeat_n(t, w.round().max(0.0) as usize));
+            }
+            if pick.iter().zip(&self.blocks).all(|(v, b)| v.len() == b.members.len()) {
+                let cols = std::mem::take(&mut self.cols);
+                let v: Vec<Vec<&[f64]>> = pick.iter().map(|p| p.iter().map(|&t| cols[t].x.as_slice()).collect()).collect();
+                self.offer_with(&v, Some(&x[use_c.len()..]));
+                drop(v);
+                self.cols = cols;
+            }
+        }
+        if solver::log_env() {
+            eprintln!(
+                "MIP: DWRMP: {} columns, {} blocks, master LP {:.10e}, own bound {:.10e}, limit {lim:.10e}: {:?} objective {:?} bound {:.10e}, offered {} (work {:.3} of {:.3}, {:.3}s)",
+                use_c.len(), nb, self.z, self.bound(), r.status, r.objective, r.best_bound, self.out.len() > n0, (crate::ticks::total() - tk) * 1e-9, self.work * 1e-9, t0.elapsed().as_secs_f64()
+            );
+        }
     }
 
     /// この列の行が主問題に入っているか (空の行になる極方向だけ入らない)
@@ -1553,6 +1651,11 @@ impl<L: MipLp> Solver<'_, L> {
             }
             break st;
         };
+        // 試作 `ENOMOTO_MIP_DWRMP`: 列だけの整数問題の解で、前に受け取った下界が打ち切り値に届いたか (届いたら確かめてから閉じる)
+        if rmp_on() && matches!(end, Step::Done) && d.rmp_done && self.prune_limit().is_finite() && d.bound() >= self.prune_limit() {
+            let v = d.verify_timed(deadline);
+            closed = self.dw_take_bound(v, "verified after DWRMP");
+        }
         let used = d.work - w0;
         let done = matches!(end, Step::Done);
         let wait = d.wait && matches!(end, Step::More);

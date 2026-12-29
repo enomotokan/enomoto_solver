@@ -1,0 +1,406 @@
+diff --git a/src/mip/domain.rs b/src/mip/domain.rs
+index 303a7ea25..3f3a43f9b 100644
+--- a/src/mip/domain.rs
++++ b/src/mip/domain.rs
+@@ -27,6 +27,22 @@ struct Change {
+     new: f64,
+     /// 理由: 伝播した行 (`>= 0`)、または決定 (分枝・ヒューリスティクス・被約費用固定など、`-1`)。
+     reason: i32,
++    /// 1 本の行の締めだけで無限から有限になった側の変更か ([`Domain::weak`])
++    weak: bool,
++}
++
++/// 試作 `ENOMOTO_MIP_LEROWINF` の `u`: 境界の変更 (決定を除く) の数と、衝突の説明に選ばれた回数を [弱い変更, ほか] で数える ([`Domain::weak_pays`])
++#[derive(Default)]
++struct WeakUse {
++    made: [u64; 2],
++    used: [std::sync::atomic::AtomicU64; 2],
++}
++
++impl Clone for WeakUse {
++    fn clone(&self) -> Self {
++        let u = |i: usize| self.used[i].load(std::sync::atomic::Ordering::Relaxed).into();
++        WeakUse { made: self.made, used: [u(0), u(1)] }
++    }
+ }
+ 
+ /// 双対証明の通し番号を入れた理由の値の始まり ([`Domain::set_proof_tag`])。
+@@ -205,6 +221,15 @@ pub struct Domain {
+     pub mk_lo: Vec<bool>,
+     pub mk_up: Vec<bool>,
+     mk_old: Vec<bool>,
++    /// 試作 `ENOMOTO_MIP_LEROWINF=w`: 1 本の行の締め ([`Self::tighten_le_row`]) だけで無限から有限になった側 (添字は `2 列 + 上限か`、使うまで空)。
++    /// 行の伝播が連続列の境界を採るかの判定 ([`Self::propose_upper`]・[`Self::propose_lower`]) では、この側を無限のままとみなす。大きいだけの境界で幅が
++    /// 有限になると、採る下限が「境界の 0.1%」から「幅の 30%」に変わり、効いていた境界を捨てる (analysis/rework_20261228 の 8.7 節)
++    weak: Vec<bool>,
++    /// 印の変わった記録 (記録の位置, 添字, 前の印)。後戻りで戻す
++    weak_log: Vec<(usize, usize, bool)>,
++    /// 今の締めが 1 本の行によるものか
++    weak_cur: bool,
++    weak_use: WeakUse,
+     /// 印の計算で行を読んだ項の数 (手間の診断)
+     pub mk_work: u64,
+     /// 印の付いている境界の数 (0 の間は、LCG の節の締めでなければ行を読まずに印なしとする)
+@@ -621,6 +646,10 @@ impl Domain {
+             mk_lo: Vec::new(),
+             mk_up: Vec::new(),
+             mk_old: Vec::new(),
++            weak: Vec::new(),
++            weak_log: Vec::new(),
++            weak_cur: false,
++            weak_use: WeakUse::default(),
+             mk_work: 0,
+             mk_cnt: 0,
+             changed_p: Vec::new(),
+@@ -1256,7 +1285,7 @@ impl Domain {
+             self.nonint = true;
+         }
+         if record {
+-            self.stack.push(Change { col: j, upper, old, new: v, reason: self.cur_reason });
++            self.stack.push(Change { col: j, upper, old, new: v, reason: self.cur_reason, weak: false });
+             if self.lcg_flag_on {
+                 self.lcg_flag.resize(self.stack.len() - 1, false);
+                 self.lcg_flag.push(self.lcg_cur);
+@@ -1270,6 +1299,28 @@ impl Domain {
+                 self.mk_old.push(old);
+             }
+         }
++        if self.weak_cur && self.weak.is_empty() {
++            self.weak = vec![false; 2 * p.n];
++        }
++        if let Some(w) = self.weak.get_mut(2 * j + usize::from(upper)) {
++            let v = self.weak_cur && (*w || old.is_infinite());
++            if record && v {
++                self.stack.last_mut().unwrap().weak = true;
++            }
++            if *w != v {
++                if record {
++                    self.weak_log.push((self.stack.len() - 1, 2 * j + usize::from(upper), *w));
++                }
++                *w = v;
++            }
++        }
++        if record && self.cur_reason != -1 {
++            let o = usize::from(!self.stack.last().unwrap().weak);
++            self.weak_use.made[o] += 1;
++            if lerow_inf_diag() {
++                LW[32 + o].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++            }
++        }
+         self.n_set += 1;
+         if let Some(c) = &mut self.cyc {
+             c.note(j);
+@@ -1447,6 +1498,10 @@ impl Domain {
+             self.update_activity_mark(p, c.col, c.upper, cur, c.old, !tf_b);
+             self.mark_changed(c.col);
+         }
++        while let Some(&(_, i, old)) = self.weak_log.last().filter(|t| t.0 >= pos) {
++            self.weak[i] = old;
++            self.weak_log.pop();
++        }
+         while let Some(&(at, i, old)) = self.dcap_log.last() {
+             if at as usize <= pos {
+                 break;
+@@ -1639,6 +1694,7 @@ impl Domain {
+         }
+         self.lcg_flag.clear();
+         self.mk_old.clear();
++        self.weak_log.clear();
+         self.low_water = 0;
+         self.low_water_seen = 0;
+         self.low_water_lr = 0;
+@@ -2084,12 +2140,24 @@ impl Domain {
+         true
+     }
+ 
++    /// 弱い変更 ([`Self::weak`]) 1 つが説明に選ばれた回数が、ほかの変更 1 つの回数以上か (どちらも 1 を足して比べる。始めは試す)
++    fn weak_pays(&self) -> bool {
++        let r = |i: usize| (self.weak_use.used[i].load(std::sync::atomic::Ordering::Relaxed) as f64 + 1.0) / (self.weak_use.made[i] as f64 + 1.0);
++        r(0) >= r(1)
++    }
++
++    /// 列 `j` の境界 (下限, 上限)。1 本の行の締めだけで有限になった側 ([`Self::weak`]) は無限とみなす
++    fn strong_bounds(&self, j: usize) -> (f64, f64) {
++        let weak = |i: usize| self.weak.get(i).copied().unwrap_or(false);
++        (if weak(2 * j) { f64::NEG_INFINITY } else { self.lo[j] }, if weak(2 * j + 1) { f64::INFINITY } else { self.up[j] })
++    }
++
+     /// 伝播で得た上限の候補を、意味のある締め付けなら適用する。絶対値が [`HUGE_ACT`] を越える値は置かない。
+     fn propose_upper(&mut self, p: &MipProblem, j: usize, v: f64) {
+         if !v.is_finite() || v.abs() > HUGE_ACT {
+             return;
+         }
+-        let cur = self.up[j];
++        let (lo, cur) = self.strong_bounds(j);
+         let nv = if p.is_int[j] {
+             (v + FEASTOL).floor()
+         } else {
+@@ -2097,7 +2165,7 @@ impl Domain {
+             let nv = v + 1e-9 * (1.0 + v.abs());
+             // 連続変数は、無限から有限になるか、幅の 30% ([`cont_step_frac`]) 以上締まるときだけ採る (細かい締め付けの連鎖を防ぐ)。
+             if cur.is_finite() {
+-                let range = cur - self.lo[j];
++                let range = cur - lo;
+                 let gain = cur - nv;
+                 if gain > 0.0 {
+                     super::dyncount::inc_main(super::dyncount::S3PROP_CONT_JUDGED);
+@@ -2111,7 +2179,7 @@ impl Domain {
+             }
+             nv
+         };
+-        if nv < cur {
++        if nv < self.up[j] {
+             self.set_bound(p, j, true, nv, true);
+         }
+     }
+@@ -2120,13 +2188,13 @@ impl Domain {
+         if !v.is_finite() || v.abs() > HUGE_ACT {
+             return;
+         }
+-        let cur = self.lo[j];
++        let (cur, up) = self.strong_bounds(j);
+         let nv = if p.is_int[j] {
+             (v - FEASTOL).ceil()
+         } else {
+             let nv = v - 1e-9 * (1.0 + v.abs());
+             if cur.is_finite() {
+-                let range = self.up[j] - cur;
++                let range = up - cur;
+                 let gain = nv - cur;
+                 if gain > 0.0 {
+                     super::dyncount::inc_main(super::dyncount::S3PROP_CONT_JUDGED);
+@@ -2140,7 +2208,7 @@ impl Domain {
+             }
+             nv
+         };
+-        if nv > cur {
++        if nv > self.lo[j] {
+             self.set_bound(p, j, false, nv, true);
+         }
+     }
+@@ -2232,6 +2300,8 @@ impl Domain {
+         before(self);
+         let gap = u - minact;
+         let mut n = 0usize;
++        // 弱い締めが引き合わない間は、幅が無限の側も、弱い締めで有限になった側も締めない
++        let rest = lerow_inf() && lerow_use() && !self.weak_pays();
+         for (j, c) in row.clone() {
+             if (ninf == 1 && j != infj) || (int_only && !p.is_int[j]) {
+                 continue;
+@@ -2244,9 +2314,12 @@ impl Domain {
+             // 幅が無限の連続列は、`cont_frac` の下限が無限になって締めない (`v < up - need` が `inf - inf` の比べで偽)。試作 `ENOMOTO_MIP_LEROWINF` は
+             // 行の伝播 ([`Self::propose_upper`]) と同じく、その側が無限なら有限の新しい境界を採り、有限なら境界の大きさの 0.1% より縮むときに締める
+             let wide = cont_frac > 0.0 && !p.is_int[j] && (up - lo).is_infinite();
++            if rest && cont_frac > 0.0 && !p.is_int[j] && self.weak.get(2 * j + usize::from(c > 0.0)).copied().unwrap_or(false) {
++                continue;
++            }
+             let need = |b: f64| {
+                 let base = 1e-6 * (1.0 + b.abs().min(1e6));
+-                if wide && lerow_inf() {
++                if wide && lerow_inf() && !rest {
+                     if b.is_finite() { 1e-3 * (1.0 + b.abs()) } else { 0.0 }
+                 } else if cont_frac > 0.0 && !p.is_int[j] {
+                     (cont_frac * (up - lo)).max(base)
+@@ -2263,9 +2336,10 @@ impl Domain {
+                 }
+                 let gain = if c > 0.0 { b - v } else { v - b };
+                 if gain > if b.is_finite() { 1e-3 * (1.0 + b.abs()) } else { 0.0 } {
+-                    lerow_inf_note(j, b, v, usize::from(lerow_inf()));
++                    lerow_inf_note(j, b, v, usize::from(lerow_inf() && !rest));
+                 }
+             }
++            self.weak_cur = !p.is_int[j] && lerow_weak();
+             let tight = if c > 0.0 {
+                 let v = if ninf == 0 { lo + gap / c } else { gap / c };
+                 v < up - need(up) && {
+@@ -2285,7 +2359,11 @@ impl Domain {
+                     v > lo + need(lo) && self.tighten_lower(p, j, v)
+                 }
+             };
++            self.weak_cur = false;
+             n += tight as usize;
++            if tight && self.conf_src == 1 {
++                lw_tight(j, c > 0.0, if p.is_int[j] { 2 } else if (if c > 0.0 { up } else { lo }).is_infinite() { 0 } else { 1 });
++            }
+             if self.infeasible {
+                 break;
+             }
+@@ -2904,6 +2982,25 @@ impl Domain {
+             if cut_side.is_some() && res.as_ref().is_some_and(|r| glob_used.get() || r.iter().any(|&k| cut_change(k))) {
+                 super::objub::CUT_USED.with(|c| c.set(true));
+             }
++            if lerow_use() {
++                for &k in res.iter().flatten().filter(|&&k| self.stack[k].reason != -1) {
++                    let o = usize::from(!self.stack[k].weak);
++                    self.weak_use.used[o].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                    if lerow_inf_diag() {
++                        LW[34 + o].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                    }
++                }
++            }
++            if self.conf_src == 1 && lerow_inf_diag() {
++                for &k in res.iter().flatten() {
++                    let c = &self.stack[k];
++                    let row = c.reason == OBJ_REASON || cut_reason_id(c.reason).is_some();
++                    let cls = if p.is_int[c.col] { 2 } else if c.old.is_infinite() { 0 } else { 1 };
++                    if c.reason != -1 {
++                        LW[if row { 10 + cls } else { 13 + cls }].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                    }
++                }
++            }
+             // 足りないときの「関わる変更を全部」は必要量を示さない (伝播したときの組そのもの) ので確かめない
+             if let (Some(t), Some(r), true) = (&dbg_terms, &res, proved.get()) {
+                 self.dbg_check_explain(p, t, m_req, before, skip, r, &glo, &gup);
+@@ -4255,7 +4352,21 @@ fn lerow_inf() -> bool {
+     if let Some(v) = LEROW_INF_TEST.get() {
+         return v;
+     }
+-    env_def!("ENOMOTO_MIP_LEROWINF", "0").is_some_and(|v| v == "1")
++    env_def!("ENOMOTO_MIP_LEROWINF", "0").is_some_and(|v| v == "1" || v.contains('w') || v.contains('u'))
++}
++
++/// 試作 `ENOMOTO_MIP_LEROWINF=w`: [`lerow_inf`] に、弱い境界の印 ([`Domain::weak`]) を足した形
++fn lerow_weak() -> bool {
++    #[cfg(test)]
++    if let Some(v) = LEROW_INF_TEST.get() {
++        return v;
++    }
++    env_def!("ENOMOTO_MIP_LEROWINF", "0").is_some_and(|v| v.contains('w'))
++}
++
++/// 試作 `ENOMOTO_MIP_LEROWINF` の `u`: 弱い締めが説明に使われる割合がほかの変更より低い間は休む ([`Domain::weak_pays`])
++fn lerow_use() -> bool {
++    env_def!("ENOMOTO_MIP_LEROWINF", "0").is_some_and(|v| v.contains('u'))
+ }
+ 
+ #[cfg(test)]
+@@ -4287,12 +4398,60 @@ fn lerow_inf_note(j: usize, b: f64, v: f64, kind: usize) {
+     }
+ }
+ 
++/// LCG の内訳の診断 ([`lerow_inf_diag`] のときだけ)。0〜2 = 1 本の行で締めた回数 (無限の側の連続・有限の側の連続・整数)、3〜5 = そのうち同じ決定の間に
++/// 同じ (列, 側) を 2 度目以降に締めた回数、6 = 1 つの決定での同じ (列, 側) の最大回数、10〜12 = 説明に選ばれた回数 (1 本の行で締めた変更)、
++/// 13〜15 = 同じ (行の伝播などの変更)、20〜 = 時間 (ナノ秒): 20 伝播、21 目的の行、22 学んだ行、23 葉、24 全体、25 解析と後戻りの残り、30〜 = 回数 (決定・葉・矛盾)
++pub(crate) static LW: [std::sync::atomic::AtomicU64; 40] = [const { std::sync::atomic::AtomicU64::new(0) }; 40];
++thread_local! {
++    pub(crate) static LW_LEVEL: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
++    static LW_SEEN: std::cell::RefCell<std::collections::HashMap<(usize, bool), (u64, u64)>> = std::cell::RefCell::new(Default::default());
++}
++
++fn lw_tight(j: usize, up: bool, cls: usize) {
++    use std::sync::atomic::Ordering::Relaxed;
++    if !lerow_inf_diag() {
++        return;
++    }
++    LW[cls].fetch_add(1, Relaxed);
++    let lv = LW_LEVEL.with(|l| l.get());
++    LW_SEEN.with_borrow_mut(|m| {
++        let e = m.entry((j, up)).or_insert((lv, 0));
++        if e.0 != lv {
++            *e = (lv, 0);
++        }
++        e.1 += 1;
++        if e.1 > 1 {
++            LW[3 + cls].fetch_add(1, Relaxed);
++        }
++        LW[6].fetch_max(e.1, Relaxed);
++    });
++}
++
++pub(crate) struct LwTime(Option<std::time::Instant>, usize);
++impl Drop for LwTime {
++    fn drop(&mut self) {
++        if let Some(t) = self.0 {
++            LW[self.1].fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
++        }
++    }
++}
++pub(crate) fn lw_time(k: usize) -> LwTime {
++    LwTime(lerow_inf_diag().then(std::time::Instant::now), k)
++}
++pub(crate) fn lw_level() {
++    if lerow_inf_diag() {
++        LW_LEVEL.with(|l| l.set(l.get() + 1));
++        LW[30].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++    }
++}
++
+ /// 一番外の求解の終わりに、[`lerow_inf_diag`] の数えを 1 行出して消す (列の番号はサブ MIP の分も混ざる)
+ pub(crate) fn lerow_inf_report() {
+     if lerow_inf_diag() {
+         let mut t = LEROW_INF.lock().unwrap();
+         eprintln!("LEROWINF {{\"skip\": {}, \"tight\": {}, \"huge\": {}, \"gt1e6\": {}, \"gt1e10\": {}, \"finite_side\": {}, \"cols\": {}}}", t.0[0], t.0[1], t.0[2], t.0[3], t.0[4], t.0[5], t.1.len());
+         *t = ([0; 6], std::collections::BTreeSet::new());
++        eprintln!("LWCOUNT {:?}", LW.iter().map(|a| a.swap(0, std::sync::atomic::Ordering::Relaxed)).collect::<Vec<_>>());
+     }
+ }
+ 
+diff --git a/src/mip/lcg.rs b/src/mip/lcg.rs
+index 7281f3751..49cc79e67 100644
+--- a/src/mip/lcg.rs
++++ b/src/mip/lcg.rs
+@@ -3244,6 +3244,7 @@ impl Engine {
+         if let Some(w) = raw.as_mut() {
+             w.begin_run(p);
+         }
++        let _lwt_all = super::domain::lw_time(24);
+         let mut under = Under::Budget;
+         // 仮定つきの呼び出しの前後は写しの始めから (前の仮定の決定を残さない)
+         if !assum.is_empty() || self.under {
+@@ -3317,7 +3318,10 @@ impl Engine {
+                         || (nh & 255 == 0 && wall_net.get().is_some_and(|w| std::time::Instant::now() >= w))
+                 };
+                 let wc0 = super::domain::work_cuts();
+-                match d.propagate_stop(p, &mut halt) {
++                let lwt = super::domain::lw_time(20);
++                let pres = d.propagate_stop(p, &mut halt);
++                drop(lwt);
++                match pres {
+                     // `ENOMOTO_MIP_LCGCREEP` ([`lcg_creep`]): 上限のない整数列どうしの押し上げが終わらない。この回をやめ、記録を捨てる
+                     Some(true) if d.creeping(p, s0, wc0, "search") => {
+                         heap_reinsert(&mut heap, p, &d, base, &act);
+@@ -3340,6 +3344,7 @@ impl Engine {
+                     }
+                 }
+                 if u.is_finite() && !prm.obj.is_empty() {
++                    let _lwt = super::domain::lw_time(21);
+                     if COUNT_OBJ_ROW.with(|c| c.get()) {
+                         crate::ticks::add(crate::ticks::PROP, prm.obj.len() as u64);
+                     }
+@@ -3429,6 +3434,7 @@ impl Engine {
+                 }
+                 // 試作 `ENOMOTO_MIP_LINLEARN`: 学んだ線形の行 (境界の変わった列を含むものと新しいもの。整理の後と始めに戻した後は全部) で締める。
+                 // 理由は表の行 (係数, 右辺) にする (受け取った行と同じ形。説明の持ち上げもそのまま使える)。破れていれば、その行から解析する
++                let lwt_lin = super::domain::lw_time(22);
+                 let tlin = lin_conf.then(|| super::linlearn::LinClock::start(super::linlearn::clock_kind::LIN_PROP));
+                 if lin_on && lin.len() > 0 {
+                     // `ENOMOTO_MIP_LCGOBJSTEP` の `g`: 始めからの変更の記録が、全列の上下限の数 (2n) より長い間だけ、行の伝播と同じ締め幅の下限を
+@@ -4263,6 +4269,7 @@ impl Engine {
+                 tbl_next = (2 * (d.stack_len() - base).max(1)).min(TAG_ROOM / 2);
+             }
+             decs.push((d.stack_len(), table.len()));
++            super::domain::lw_level();
+                     out.decisions += 1;
+                     d.set_external(false);
+                     if up {
+@@ -4422,7 +4429,11 @@ impl Engine {
+                     if let Some(l) = leafrow.as_mut() {
+                         l.on_leaf(&mut d);
+                     }
+-                    match host.leaf(&d) {
++                    let lwt = super::domain::lw_time(23);
++                    super::domain::LW[31].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                    let lres = host.leaf(&d);
++                    drop(lwt);
++                    match lres {
+                         Leaf::Feasible(x) => Some(x),
+                         Leaf::Infeasible(Some(pr)) => {
+                             // 証明の行から解析する (次の周の始めで)
+@@ -4659,6 +4670,7 @@ impl Engine {
+                 tbl_next = (2 * (d.stack_len() - base).max(1)).min(TAG_ROOM / 2);
+             }
+             decs.push((d.stack_len(), table.len()));
++            super::domain::lw_level();
+             out.decisions += 1;
+             d.set_external(false);
+             if v < up {
