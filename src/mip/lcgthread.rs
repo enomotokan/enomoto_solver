@@ -1973,6 +1973,7 @@ pub(crate) fn spawn(
                     sh.role.store(ROLE_TREE, Ordering::Release);
                 }
             }
+            super::carrydiag::finish(&mut eng);
             if let Some((t1, k, sec, _)) = td {
                 eprintln!(
                     "MIP: TAINTDIAG end at {:.3}s (LCG thread, total {:.3}s, {k} drops, {:.3}s since the first drop, {sec:.3}s in dropped calls, closed later {}, tainted now {})",
