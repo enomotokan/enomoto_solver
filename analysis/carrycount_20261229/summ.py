@@ -3,7 +3,7 @@ import gzip, json, re, sys
 from pathlib import Path
 D = Path(__file__).resolve().parent; tag, th = sys.argv[1], int(sys.argv[2]); P = json.loads((D / "problems.json").read_text())
 R = [r for r in map(json.loads, open(D / "res.jsonl")) if r["tag"] == tag and r["th"] == th]
-num = r"([-+\d.e]+|inf|-inf)"
+num = r"(-?inf|-?\d[-+\d.e]*)"
 E = re.compile(r"lcg end: conflicts (\d+) secs ([\d.]+) ticks \S+ learned3 (\d+) covered_by_old (\d+) old_refound (\d+) learned_without_cutoff (\d+) old3 (\d+) back (?:None|Some\(\((\d+), ([\d.e-]+)\)\)) t " + num)
 RS = re.compile(r"restart (\d+) (tree|root): nodes (\d+) t " + num + r" lcg len\[.*?\] \[(.*?)\] no_engine (\w+) rowonly (\d+)/(\d+) tree len \[(.*?)\] rowonly (\d+)/(\d+) dual_proofs (\d+)")
 DWL = re.compile(r"dw (drop|back|end): .*?columns (\d+) prices (\d+) work ([\d.]+) secs ([\d.]+) bound " + num + ".*? t " + num)
