@@ -244,6 +244,11 @@ pub fn raw_parts() -> [u64; NK] {
     RAW.with(|r| std::array::from_fn(|k| r[k].get()))
 }
 
+/// [`raw_parts`] で控えた値に戻す (診断の仕事を時計に入れない)
+pub fn raw_restore(c: [u64; NK]) {
+    RAW.with(|r| (0..NK).for_each(|k| r[k].set(c[k])));
+}
+
 /// [`lcg_count`] の数の重み (1 単位あたりの手間)。`ENOMOTO_T_TICKS_W_LX_<名前>` で変えられる。
 /// 既定は analysis/det1t_20261208 (`fit3.py`、`lcgtk_w2.jsonl` + `lcgtk_w3.jsonl`: P58 と lcgproof の 19 問、1 スレッド・種 1・60 秒の
 /// LCG の 1 回 3696 回、29 問) で、LCG の 1 回の壁時計の秒に非負の最小二乗で当てはめた値。
@@ -1022,6 +1027,13 @@ pub struct Snap([u64; NK], [u64; LX_N], [u64; LX_N], u64);
 pub fn snap() -> Snap {
     // 診断用の手間 ([`diag_add`]) も、`ENOMOTO_MIP_SUBMIP_TICKS` の `d` なら [`total`] に入る
     Snap(raw(), lcg_raw(), lcg_raw_all(), DIAG.with(|c| c.get()))
+}
+
+impl Snap {
+    /// LP の反復と LU の手間 (生の数)
+    pub fn lp_work(&self) -> u64 {
+        self.0[LP] + self.0[LU]
+    }
 }
 
 pub fn restore(s: &Snap) {
