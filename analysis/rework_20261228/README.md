@@ -93,3 +93,21 @@ app1-1 では見た行のほぼ全部が効いていて、飛ばせる行がな�
 2. **命令数で行まで見る**: (A) で LCG のスレッドの上位の関数を、callgrind の `--separate-threads=yes` でスレッド別に採る。(B) で後ろほど増えた関数は、節点の上限を 2 つ (小・大) にして cachegrind で比べる。
 
 4T は道筋が回ごとに変わるので、(A) の直しは 1T の道筋の一致と、入力をそろえた単体の比べで確かめる。
+
+**1 段目の結果 (2026-12-29)**: (A) は `lcg_thread.md`、行ごとは `tline.py`。(B) は `time5.md`。初めの走は `perf script` に `ip` を付けず関数名が取れなかったので採り直した。
+
+(A) 4T・60 秒の `lcg` のスレッドの中 (標本 200 以上の 8 問の平均、同じ走の揺れは見ていない):
+
+| 所 | 重い問題 |
+|---|---|
+| 衝突解析の、行による説明 (`analyze_multi_bumps` の `explain`) | mzzv11 32%、nursesched-sprint02 29%、air05 16% |
+| 衝突解析の、含意による説明 (`impl_expl`) | bnatt500 13%、nursesched-sprint02 9%、air05 8%、mzzv11 5% |
+| 学んだ線形の行の調べ (`run_under_inner` の中の `tighten_le_row`) | air05・supportcase26 (関数の全体で 44%・43%) |
+| 節の伝播 (`LitConflictPool::propagate_tag`) | cvs16r128-89 51%、bnatt500 15%、lectsched-5-obj 9% |
+| 行の伝播 (`propagate_impl` + `update_activity_mark`) | bppc4-08 67%、lectsched-5-obj 49%、bnatt500 37% |
+
+節の整理は、上位に出てこない (平均 1% 未満)。
+
+(B) 1T・300 秒で、木に入ってからの 2 番目と 5 番目の割合の差 (割合なので、ほかの所が軽くなっても増える。まだ「重くなる」とは言えない):
+supportcase26 `LitConflictPool` 1.5 → 4.5%、`FtLu` 5.6 → 11.5%。neos-1456979 `LitConflictPool` 0.1 → 0.9%、`FtLu` 19.8 → 26.0%。
+assign1-5-8 `tighten_le_row` 2.1 → 3.5%。roll3000 (70 秒で解けた) `Solver` の中の LP の側 0.6 → 5.1%、`LitConflictPool` 0.1 → 1.6%。
