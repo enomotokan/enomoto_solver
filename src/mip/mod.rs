@@ -37,6 +37,7 @@ pub(crate) mod scceq;
 // `ENOMOTO_MIP_PAIRROW` (連続列の部分が同じ行の引き算、analysis/pairrow_20261225)
 pub(crate) mod pairrow;
 pub(crate) mod intbin;
+pub(crate) mod balcut;
 pub(crate) mod mtz;
 pub(crate) mod vallink;
 pub(crate) mod psplit;
@@ -86,6 +87,7 @@ pub(crate) mod lockfill;
 pub(crate) mod proprepair;
 pub(crate) mod clauselen;
 pub(crate) mod lcgwaste;
+pub(crate) mod cutrow;
 pub(crate) mod leafrow;
 pub(crate) mod submipbank;
 pub(crate) mod rowdeg;
@@ -176,6 +178,7 @@ pub(crate) mod linpre;
 pub(crate) mod seplearn;
 pub(crate) mod sepalloc;
 pub(crate) mod treedepth;
+pub(crate) mod treeedge;
 pub(crate) mod adapt;
 pub(crate) mod rlppu;
 pub(crate) mod lcgzero;
@@ -188,6 +191,7 @@ pub(crate) mod mcf;
 mod hidnet;
 pub(crate) mod clique;
 pub(crate) mod alldiff;
+pub(crate) mod cycrule;
 pub(crate) mod compsplit;
 pub(crate) mod subcompact;
 pub(crate) mod vbclq;
@@ -1646,6 +1650,9 @@ fn solve_mip_inner(
     let r = if params.submip { r } else { patch_user_cutoff(r, params.cutoff, params.verbose) };
     if !params.submip && trace_inc_on() {
         trace_inc_final(r.objective);
+    }
+    if !params.submip {
+        cycrule::report();
     }
     // 診断 (試作 `ENOMOTO_MIP_LIFTEXPL`・`ENOMOTO_MIP_LIFTEXPL_DIAG`、`ENOMOTO_MIP_LOG` のとき): 説明の持ち上げの数と、衝突の長さ・LBD の分布
     if !params.submip && params.verbose && (env_str!("ENOMOTO_MIP_LIFTEXPL").is_some() || domain::liftexpl_diag()) {
@@ -4604,6 +4611,7 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     if outer {
         drop(tk_all);
         tkscan::report();
+        domain::lerow_inf_report();
         crate::simplex::mip_lp::binv_keep_report();
     }
     // 試作 `ENOMOTO_MIP_LCGSHARE` の診断 (analysis/lcg_20261202 の 29 節): LCG の秒・当たりと、木から渡した数・LCG で効いた数

@@ -3,6 +3,7 @@
 使い方: python3 scripts/mip_fuzz_psplit.py 件数 [開始シード]   (札は環境変数でそのまま渡す。例 ENOMOTO_MIP_PSPLIT=1bt)
 - 0-1 列の組 (Σ = 1・≤ 1・単独の y) を 4〜8 本分と、整数か連続の列 2〜4 本 (箱は有限か片側無限)。場合ごとの条件 a x ≤ b + M(1 − z) を、締めた M・緩い M・大きい M で入れる。
 - 0-1 列の全部の組み合わせを並べ、残りは HiGHS (整数列があれば MIP、許容 1e-9) で解いて最も良い値と比べる。値が違うか、返した解が破れていれば bad。
+- FUZZ_NEG=1: 0-1 列の半分ほどを 1 − y に置き換える (組の行 Σ z = 1 に負の係数が混じる形)。
 - FUZZ_BIG=1: 組と列を増やす (小さいままだと根のカットの前に解けて、試作のカットがほとんど出ない)。カットの出た数は ENOMOTO_MIP_LOG=1 の stderr の「PSPLIT: whole」で数える。"""
 import itertools, os, random, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -34,6 +35,11 @@ def gen(seed):
         r = [(j, float(g.randint(-3, 3))) for j in g.sample(range(len(lo)), g.randint(2, 4))]; r = [e for e in r if e[1]]
         if r: add(r, -inf, g.randint(0, 9))
     if any(up[j] == inf for j in X): add([(j, 1.0) for j in X], -inf, 40)
+    if os.environ.get("FUZZ_NEG") == "1":
+        F = {j for j in range(nb) if g.random() < 0.5}
+        for i, r in enumerate(rows):
+            d = sum(v for j, v in r if j in F); rows[i] = [(j, -v if j in F else v) for j, v in r]; rlo[i] -= d; rup[i] -= d
+        for j in F: c[j] = -c[j]
     return (lo, up, c, it, rows, rlo, rup), nb
 def brute(lp, nb):
     lo, up, c, it, rows, rlo, rup = lp; n = len(lo); h = highspy.Highs(); h.setOptionValue("output_flag", False); h.setOptionValue("mip_rel_gap", 0.0); h.setOptionValue("primal_feasibility_tolerance", 1e-9); h.setOptionValue("mip_feasibility_tolerance", 1e-9); h.setOptionValue("threads", 1)
