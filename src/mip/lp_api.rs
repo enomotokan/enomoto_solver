@@ -9,6 +9,10 @@ use std::borrow::Cow;
 pub trait MipLp: Clone + Send + 'static {
     type State: Clone + Send;
     fn new(col_lo: &[f64], col_up: &[f64], cost: &[f64], rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64]) -> Self;
+    /// [`Self::new`] と同じ LP を、問題の行を写さずに作る ([`TwoStageLp::new_arc`])
+    fn new_arc(col_lo: &[f64], col_up: &[f64], cost: &[f64], rows: &std::sync::Arc<Vec<Vec<(usize, f64)>>>, row_lo: &[f64], row_up: &[f64]) -> Self {
+        Self::new(col_lo, col_up, cost, rows, row_lo, row_up)
+    }
     fn num_rows(&self) -> usize;
     fn total_iterations(&self) -> u64;
     /// 反復の累計を書き戻す (予算の数え方に入れたくない求解の分を戻す)。
@@ -226,6 +230,9 @@ macro_rules! forward_impl {
             fn new(col_lo: &[f64], col_up: &[f64], cost: &[f64], rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64]) -> Self {
                 <$t>::new(col_lo, col_up, cost, rows, row_lo, row_up)
             }
+            fn new_arc(col_lo: &[f64], col_up: &[f64], cost: &[f64], rows: &std::sync::Arc<Vec<Vec<(usize, f64)>>>, row_lo: &[f64], row_up: &[f64]) -> Self {
+                <$t>::new_arc(col_lo, col_up, cost, rows, row_lo, row_up)
+            }
             fn num_rows(&self) -> usize { <$t>::num_rows(self) }
             fn total_iterations(&self) -> u64 { <$t>::total_iterations(self) }
             fn set_total_iterations(&mut self, v: u64) { <$t>::set_total_iterations(self, v) }
@@ -302,22 +309,23 @@ forward_impl!(
         TwoStageLp::pdlrc_start(self)
     },
     fn solve_rescue(&mut self, lim: &SolveLimits) -> LpStatus {
-        TwoStageLp::solve_ipm_rescue(self, lim)
+        let st = TwoStageLp::solve_ipm_rescue(self, lim);
+        self.prunechk(st, lim, false)
     },
     fn solve_noise_rescue(&mut self, lim: &SolveLimits) -> Option<LpStatus> {
-        TwoStageLp::solve_noise_rescue(self, lim)
+        TwoStageLp::solve_noise_rescue(self, lim).map(|st| self.prunechk(st, lim, false))
     },
     fn solve_scaled_rescue(&mut self, lim: &SolveLimits) -> Option<LpStatus> {
-        TwoStageLp::solve_scaled_rescue(self, lim)
+        TwoStageLp::solve_scaled_rescue(self, lim).map(|st| self.prunechk(st, lim, false))
     },
     fn solve_from_point(&mut self, xo: &[f64], lim: &SolveLimits) -> Option<LpStatus> {
-        TwoStageLp::solve_from_point(self, xo, lim)
+        TwoStageLp::solve_from_point(self, xo, lim).map(|st| self.prunechk(st, lim, false))
     },
     fn crash_singletons(&mut self, after: f64) -> usize {
         TwoStageLp::crash_singletons(self, after)
     },
     fn solve_from_primal_dual(&mut self, xo: &[f64], pi: &[f64], lim: &SolveLimits) -> Option<LpStatus> {
-        TwoStageLp::solve_from_primal_dual(self, xo, pi, lim)
+        TwoStageLp::solve_from_primal_dual(self, xo, pi, lim).map(|st| self.prunechk(st, lim, false))
     },
     fn request_scale_once(&mut self) {
         TwoStageLp::request_scale_once(self)
@@ -326,7 +334,8 @@ forward_impl!(
         TwoStageLp::drop_basis(self)
     },
     fn solve_race_warm(&mut self, lim: &SolveLimits, threads: usize) -> LpStatus {
-        TwoStageLp::solve_race_warm(self, lim, threads)
+        let st = TwoStageLp::solve_race_warm(self, lim, threads);
+        self.prunechk(st, lim, false)
     },
     fn basis_start_info(&self, col: &[VarStatus]) -> Option<(usize, f64)> {
         TwoStageLp::basis_start_info(self, col)
