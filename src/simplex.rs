@@ -2697,10 +2697,13 @@ pub(super) fn solve_simplex_block(std: &StdForm, opts: &crate::types::LpOptions)
             eprintln!("PRIMAL: fallback to the dual simplex");
         }
     }
-    dualize::solve(std, opts)
+    crate::ticks::debug_line("simplex_start");
+    let r = dualize::solve(std, opts)
         .or_else(|| sifting::solve(std, opts))
         .or_else(|| slope_intercept_dual::solve_slope_intercept_dual(std, opts))
-        .unwrap_or(SimplexResult { status: Status::NotSolved, x: None })
+        .unwrap_or(SimplexResult { status: Status::NotSolved, x: None });
+    crate::ticks::debug_line("simplex_end");
+    r
 }
 
 /// ログの書き先のないスレッドで、内点法 + クロスオーバーの明示から二段解法に移った理由 (求解ごと)
