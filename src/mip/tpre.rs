@@ -58,12 +58,12 @@ pub(crate) fn umax_diag(p: &MipProblem) {
     let caps = [500usize, 2000, 5000, 20000];
     let at = |h: &[(usize, f64)], c: usize| h.iter().filter(|&&(k, _)| k <= c).map(|&(_, v)| v).fold(f64::NEG_INFINITY, f64::max);
     let t0 = std::time::Instant::now();
-    let lp = crate::simplex::mip_lp::TwoStageLp::new(&p.col_lo, &p.col_up, &p.cost, &p.rows, &p.row_lo, &p.row_up);
+    let lp = crate::simplex::mip_lp::TwoStageLp::new_arc(&p.col_lo, &p.col_up, &p.cost, p.rows.arc(), &p.row_lo, &p.row_up);
     let h1 = Arc::new(Mutex::new(Vec::new()));
     let _ = lp.pdlrc_run_iters_hist(iters, Some(h1.clone()), None);
     let t1 = t0.elapsed().as_secs_f64();
     let neg: Vec<f64> = p.cost.iter().map(|c| -c).collect();
-    let lp2 = crate::simplex::mip_lp::TwoStageLp::new(&p.col_lo, &p.col_up, &neg, &p.rows, &p.row_lo, &p.row_up);
+    let lp2 = crate::simplex::mip_lp::TwoStageLp::new_arc(&p.col_lo, &p.col_up, &neg, p.rows.arc(), &p.row_lo, &p.row_up);
     let h2 = Arc::new(Mutex::new(Vec::new()));
     let _ = lp2.pdlrc_run_iters_hist(iters, Some(h2.clone()), None);
     let t2 = t0.elapsed().as_secs_f64() - t1;
@@ -88,7 +88,7 @@ pub(crate) fn start_diag(p: &MipProblem, safety: f64, seed: u64) {
     use std::sync::{Arc, Mutex};
     let mut starts: Vec<(String, Option<Vec<f64>>, f64)> = vec![("default".into(), None, 0.0)];
     let t = std::time::Instant::now();
-    let mut lp = crate::simplex::mip_lp::TwoStageLp::new(&p.col_lo, &p.col_up, &p.cost, &p.rows, &p.row_lo, &p.row_up);
+    let mut lp = crate::simplex::mip_lp::TwoStageLp::new_arc(&p.col_lo, &p.col_up, &p.cost, p.rows.arc(), &p.row_lo, &p.row_up);
     let st = lp.solve(&SolveLimits { iteration_limit: tunable!("ENOMOTO_T_MIP_TPRE_LP_ITERS", 200_000u64, u64), ..Default::default() });
     if st == LpStatus::Optimal {
         starts.push(("lp".into(), Some(lp.col_values()), t.elapsed().as_secs_f64()));
@@ -96,7 +96,7 @@ pub(crate) fn start_diag(p: &MipProblem, safety: f64, seed: u64) {
     let zero = vec![0.0; p.n];
     for (name, cost, it) in [("pdlp500", &p.cost, 500usize), ("pdlp2000", &p.cost, 2000), ("pdlp10000", &p.cost, 10000), ("pdlp0_2000", &zero, 2000)] {
         let t = std::time::Instant::now();
-        let lp = crate::simplex::mip_lp::TwoStageLp::new(&p.col_lo, &p.col_up, cost, &p.rows, &p.row_lo, &p.row_up);
+        let lp = crate::simplex::mip_lp::TwoStageLp::new_arc(&p.col_lo, &p.col_up, cost, p.rows.arc(), &p.row_lo, &p.row_up);
         let xo = Arc::new(Mutex::new(Vec::new()));
         let _ = lp.pdlrc_run_iters_hist(it, None, Some(xo.clone()));
         let x = xo.lock().map(|x| x.clone()).unwrap_or_default();
@@ -262,7 +262,7 @@ pub(crate) fn run(p: &MipProblem, safety: f64, seed: u64, stop: Stop, slot: SolS
     let t0 = std::time::Instant::now();
     let iters = tunable!("ENOMOTO_T_MIP_TPRE_PDLP_ITERS", 2000usize, usize);
     if iters > 0 {
-        let lp = crate::simplex::mip_lp::TwoStageLp::new(&p.col_lo, &p.col_up, &p.cost, &p.rows, &p.row_lo, &p.row_up);
+        let lp = crate::simplex::mip_lp::TwoStageLp::new_arc(&p.col_lo, &p.col_up, &p.cost, p.rows.arc(), &p.row_lo, &p.row_up);
         if let Some(b) = lp.pdlrc_run_iters(iters) {
             out.l = Some(b.lb + p.offset);
             out.l_iters = b.iters;
@@ -285,7 +285,7 @@ pub(crate) fn run(p: &MipProblem, safety: f64, seed: u64, stop: Stop, slot: SolS
         Some(u) => Some(u),
         None if mode().is_some_and(|m| m.contains('d')) => {
             let neg: Vec<f64> = p.cost.iter().map(|c| -c).collect();
-            let lp2 = crate::simplex::mip_lp::TwoStageLp::new(&p.col_lo, &p.col_up, &neg, &p.rows, &p.row_lo, &p.row_up);
+            let lp2 = crate::simplex::mip_lp::TwoStageLp::new_arc(&p.col_lo, &p.col_up, &neg, p.rows.arc(), &p.row_lo, &p.row_up);
             lp2.pdlrc_run_iters(iters).map(|b| -b.lb + p.offset).filter(|u| u.is_finite())
         }
         None => None,
@@ -430,7 +430,7 @@ fn pdlp_start(p: &MipProblem, safety: f64, seed: u64, stop: &Stop, slot: &SolSlo
     if crate::ticks::over() {
         return out;
     }
-    let lp = crate::simplex::mip_lp::TwoStageLp::new(&p.col_lo, &p.col_up, &p.cost, &p.rows, &p.row_lo, &p.row_up);
+    let lp = crate::simplex::mip_lp::TwoStageLp::new_arc(&p.col_lo, &p.col_up, &p.cost, p.rows.arc(), &p.row_lo, &p.row_up);
     let xo = Arc::new(Mutex::new(Vec::new()));
     if let Some(b) = crate::cancel::with_token(Some(stop.clone()), || lp.pdlrc_run_iters_hist(iters, None, Some(xo.clone()))) {
         out.l = Some(b.lb + p.offset);
@@ -614,7 +614,7 @@ pub(crate) fn pt_spawn(p: &MipProblem, threads: usize, seed: u64) -> std::rc::Rc
                     continue;
                 }
                 let cost: Vec<f64> = if zero { vec![0.0; q.n] } else { q.cost.clone() };
-                let lp = crate::simplex::mip_lp::TwoStageLp::new(&q.col_lo, &q.col_up, &cost, &q.rows, &q.row_lo, &q.row_up);
+                let lp = crate::simplex::mip_lp::TwoStageLp::new_arc(&q.col_lo, &q.col_up, &cost, q.rows.arc(), &q.row_lo, &q.row_up);
                 let xo = Arc::new(Mutex::new(Vec::new()));
                 crate::cancel::with_token(Some(pts.stop.clone()), || {
                     let _ = lp.pdlrc_run_iters_hist(iters, None, Some(xo.clone()));
