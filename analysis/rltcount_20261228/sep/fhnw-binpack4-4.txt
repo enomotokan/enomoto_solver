@@ -1,0 +1,22 @@
+MIP: root LP basis from the presolve LP probing: none
+MIP: root LP 0.0000000000e0 (381 iters, 0.05s)
+MIP: root LP size: rows 510, free columns 420, nonzeros 1692
+MIP: root LP work: 0.012365 tick-s (381 iters, 0.024s)
+MIP: cut loop done: 1086 cuts added, 205 in LP, pool 7268 cuts (36013 nonzeros), obj 0.0000000000e0 -> 0.0000000000e0
+RLT: root loop end obj 0.0000000000e0 ok true restarts 0 at 0.90
+RLT: detect n 420 m 510 nnz 1692 time 0.001 at 0.90 obj 0.0000000000e0 products 1388 (eq 0, both 210, under 584, over 594; int*int 74) relations 1598 [rel+rel 0, rel+ib 0, rel+clq 0, rel+row2 0, rel+bnd 612, ib+row2 986] cand 2289 redundant 362 clique_exact 201 ib_row2_pairs 1511 rows3 306 rows2 73
+RLT: sep 0 time 0.002 viol_prod 412 mults 184 evals 12476 direct 56 full 61 mixtight 49 mix 430 clq_only 0 two 6/55/0/28 eff2 3.47e-1 4.80e-1 0.00e0 3.47e-1 eff 7.43e-1 7.43e-1 7.43e-1 6.32e-1 cuts 596 eff>1e-3 595 selected 329 (51 6 30 242)
+RLT: round 0 Optimal obj 0.0000000000e0 gain 0.000000e0 rows 329 lp 0.01 at 0.02
+RLT: sep 1 time 0.002 viol_prod 350 mults 205 evals 9499 direct 29 full 2 mixtight 5 mix 147 clq_only 0 two 0/2/0/8 eff2 0.00e0 2.69e-1 0.00e0 2.44e-2 eff 3.74e-1 2.69e-1 2.68e-1 2.60e-1 cuts 183 eff>1e-3 180 selected 140 (29 2 0 109)
+RLT: round 1 Optimal obj 0.0000000000e0 gain 0.000000e0 rows 170 lp 0.01 at 0.03
+RLT: sep 2 time 0.002 viol_prod 359 mults 211 evals 9850 direct 10 full 1 mixtight 0 mix 34 clq_only 0 two 0/0/0/0 eff2 0.00e0 0.00e0 0.00e0 0.00e0 eff 2.40e-1 2.32e-3 0.00e0 7.92e-2 cuts 45 eff>1e-3 45 selected 35 (9 0 0 26)
+RLT: round 2 Optimal obj 0.0000000000e0 gain 0.000000e0 rows 79 lp 0.00 at 0.04
+RLT: sep 3 time 0.002 viol_prod 337 mults 205 evals 9204 direct 2 full 0 mixtight 0 mix 17 clq_only 0 two 0/0/0/0 eff2 0.00e0 0.00e0 0.00e0 0.00e0 eff 2.82e-2 0.00e0 0.00e0 3.78e-2 cuts 19 eff>1e-3 19 selected 18 (2 0 0 16)
+RLT: round 3 Optimal obj 0.0000000000e0 gain 0.000000e0 rows 69 lp 0.00 at 0.04
+RLT: sep 4 time 0.002 viol_prod 372 mults 212 evals 10357 direct 0 full 0 mixtight 0 mix 5 clq_only 0 two 0/0/0/0 eff2 0.00e0 0.00e0 0.00e0 0.00e0 eff 0.00e0 0.00e0 0.00e0 1.91e-2 cuts 5 eff>1e-3 5 selected 5 (0 0 0 5)
+RLT: round 4 Optimal obj 0.0000000000e0 gain 0.000000e0 rows 63 lp 0.00 at 0.06
+RLT: sep 5 time 0.002 viol_prod 356 mults 212 evals 9891 direct 24 full 2 mixtight 0 mix 125 clq_only 0 two 0/2/0/2 eff2 0.00e0 6.44e-2 0.00e0 5.57e-5 eff 3.34e-1 6.44e-2 0.00e0 1.46e-1 cuts 151 eff>1e-3 149 selected 124 (24 2 0 98)
+RLT: round 5 Optimal obj 0.0000000000e0 gain 0.000000e0 rows 184 lp 0.00 at 0.07
+RLT: end obj 0.0000000000e0 -> 0.0000000000e0 rounds 6 sep 0.012 lp 0.025 total 0.066 ticks 1.685e7
+{"status": "node_limit", "objective": null, "bound": 0.0, "nodes": 0, "time": 10.301941114000329, "first": null}
+END rc 0 secs 10.4
