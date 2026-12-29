@@ -1,5 +1,5 @@
-//! 試作 `ENOMOTO_MIP_VALLINK` (既定は切。HEAD5 経由の利用者の依頼、記録は analysis/bound18_20261229): 「どの値を選んだか」を 1 本の和で
-//! つないでいる等式・不等式を、値ごとの行に分ける。
+//! `ENOMOTO_MIP_VALLINK` (既定は `eq` = 等式 2 組だけを縮約の後で、`=0` で切。記録は analysis/bound18_20261229): 「どの値を選んだか」を 1 本の和で
+//! つないでいる等式・不等式を、値ごとの行に分ける。不等式 (`l`) と 3 組以上 (`d`) は試作で、既定では入らない。
 //!
 //! - 組 = 同時に高々 1 つだけ 1 になる 0-1 列の集まり (`Σx = 1`・`Σx ≤ 1` の行の中の列。1 本だけの列も組)。行の中の組 g の寄与
 //!   `f_g = Σ a_j x_j` は選んだ列の係数 (選ばなければ 0) なので、`P_g(v) = [f_g = v]` は x の 1 次式になる:
@@ -20,7 +20,7 @@ use super::problem::MipProblem;
 use crate::fixhash::HashMap;
 
 pub(crate) fn has(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_VALLINK").is_some_and(|v| v != "0" && v != "off" && (v.contains(c) || (v.contains('1') && (c == 's' || c == 'q'))))
+    env_def!("ENOMOTO_MIP_VALLINK", "eq").is_some_and(|v| v.contains(c) || (v.contains('1') && (c == 's' || c == 'q')))
 }
 
 thread_local! {

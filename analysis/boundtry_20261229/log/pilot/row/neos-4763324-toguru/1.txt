@@ -1,0 +1,29 @@
+BOUNDTRY: solve start
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: VBLIFT l: dropped 0 terms in 0 rows using 48237 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 231 rows (47775 rows emptied)
+MIP: presolve: VBLIFT g: reverted 0 rows (merged rows 231)
+MIP: presolve: rows 106955 -> 96476, free columns 53593 -> 48469, nonzeros 319936 -> 241186, postsolve steps 0 (parallel columns merged: 0 integer, 0 continuous)
+MIP: presolve: 0 dominated binaries fixed (0.55s)
+MIP: presolve: DUALEQ made 0 rows equations (0 with two columns) (late, 0.01s)
+MIP: presolve: DUALEQ_CS=1: 0 rows by costed continuous column singletons
+MIP: root LP basis from the presolve LP probing: none
+MIP: solving the root LP (5.46s)
+MIP: root LP 1.4837266719e3 (4724 iters, 8.26s)
+MIP: root LP size: rows 48479, free columns 48469, nonzeros 241400
+MIP: root LP work: 3.764844 tick-s (4724 iters, 2.799s)
+MIP: cut round 0: 4 cuts (of 449, sep 0.01s, LP 152 iters), LP rows 48483 (cut rows mean nnz 1790), obj 1.4845498500e3 (10.23s)
+MIP: cut round 0: CUTFLAT rate: rate 4.487e-2/s (18.35s) vs average 2.110e-2/s (39.02s) -> progress (reldiff 5.54e-4)
+MIP: cut round 1: root cut time cap check: clock 18.347s of cap 24.10s (min rounds 0)
+MIP: cut round 1: 5 cuts (of 131, sep 1.07s, LP 223 iters), LP rows 48487 (cut rows mean nnz 2133), obj 1.4883444595e3 (20.58s)
+MIP: cut round 1: CUTFLAT rate: rate 9.883e-1/s (3.84s) vs average 1.077e-1/s (42.86s) -> progress (reldiff 2.55e-3)
+MIP: cut round 2: root cut time cap check: clock 22.187s of cap 24.10s (min rounds 0)
+MIP: cut round 2: 4 cuts (of 218, sep 1.17s, LP 139 iters), LP rows 48487 (cut rows mean nnz 2713), obj 1.4890802741e3 (21.95s)
+MIP: cut round 2: CUTFLAT rate: rate 1.924e-1/s (3.83s) vs average 1.147e-1/s (46.69s) -> progress (reldiff 4.94e-4)
+MIP: cut round 3: root cut time cap check: clock 26.012s of cap 24.10s (min rounds 0) -> stop
+FORMSTAGE S: simple loop no cuts rounds 0 obj 1.4890802741e3 -> 1.4890802741e3 rows 0 secs 0.025
+FORMSTAGE L: root loop end lb 1.4890802741e3 incumbent None secs 58.968
+FORMSTAGE L: lcg closed false incumbent None conflicts 984 lcg secs 58.985
+{"status": "node_limit", "objective": null, "bound": 1489.0802740735726, "nodes": 0, "time": 84.225}
+rc 0
