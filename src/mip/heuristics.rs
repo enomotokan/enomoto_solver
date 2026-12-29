@@ -2797,6 +2797,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             },
             fc_submip: self.fc_submip,
             nest_off: if self.params.submip { self.params.nest_off } else { super::solver::nesths('k') && self.incumbent.is_some() },
+            nest_led: self.params.nest_led,
             // 時間・ノードの上限は上で与えた (土台の値は使わない)
             ..super::solver::MipParams::submip_base(time_limit, 0, self.params.seed)
         };
@@ -3515,11 +3516,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             let mut found = false;
             for t in 0..tries {
+                if nested && !self.nest_led_ok() {
+                    break;
+                }
+                let led_t0 = crate::ticks::total();
                 if t > 0 && !nested {
                     self.submip_time_frac = tunable!("ENOMOTO_T_MIP_NOINC_SUBMIP_FRAC2", 0.25, f64);
                 }
                 let z_par = trens.then(|| p.objective(&self.lp.col_values()));
                 let (ok, fr) = self.rens_dive_with(Some(target));
+                if nested {
+                    self.nest_led_note(led_t0, ok);
+                }
                 let outcome = z_par.map(|z| self.trens_update(ok, fr, z, false));
                 if self.params.verbose || (nested && env_str!("ENOMOTO_MIP_DEBUG_NOINC").is_some()) {
                     let depth = SUBMIP_DEPTH.with(|d| d.get());
@@ -4957,8 +4965,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
             && env_str!("ENOMOTO_MIP_NO_LPFACE").is_none()
             && env_str!("ENOMOTO_MIP_LPFACE").is_none_or(|v| v.is_empty() || v == "0")
             && self.lp_face_bounds().is_some_and(|(l, u, _, _)| l == lo && u == up);
+        if nest_q && !self.nest_led_ok() {
+            (self.submip_time_frac, self.submip_time_max, self.sc_twice) = (keep, keep_max, false);
+            return false;
+        }
         let r = self.solve_submip(lo, up, 500);
         self.sc_twice = false;
+        if nest_q {
+            self.nest_led_note(tk, r);
+        }
         crate::mip::dyncount_pre::res(crate::mip::dyncount_pre::K::RRC_RES, r, tk, (1000.0 * fr) as u64);
         self.submip_time_frac = keep;
         self.submip_time_max = keep_max;
