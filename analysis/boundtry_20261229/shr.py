@@ -2,7 +2,7 @@
 import json, sys
 argv = sys.argv[1:]; sys.argv = ["exh.py", argv[0]]
 import importlib; X = importlib.import_module("exh"); T = X.T; import os, re, time, subprocess, hashlib, concurrent.futures as cf
-OUT = T.D / argv[0]; LOG = T.D / "log" / OUT.stem; TL = 300.0
+OUT = T.D / argv[0]; LOG = T.D / "log" / OUT.stem; TL = 300.0; T0 = time.time()
 def run(n, tag, tl, env):
     p = subprocess.run([sys.executable, str(T.D / "worker.py"), str(T.WT / ".miplib_cache" / f"{n}.mps"), repr(tl), "-", "-"], cwd="/", env=T.BASE | env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", timeout=tl * 3 + 1200)
     k = [s[:300] for s in p.stderr.splitlines() if X.KEEP.match(s) or "ROOTLCG" in s or "panicked" in s]; f = LOG / n / f"{tag}.txt"; f.parent.mkdir(parents=True, exist_ok=True)
@@ -14,7 +14,7 @@ def run(n, tag, tl, env):
     if m and q: r["L"] = dict(lb=float(m[1]), inc0=m[2], t=float(m[3]), closed=q[1] == "true", inc1=q[2], conf=int(q[3]), lcg=float(q[4]), free0=int(q[5]), free1=int(q[6]))
     return r
 def job(n):
-    if T.stop.is_set(): return
+    if T.stop.is_set() or time.time() - T0 > 60 * float(os.environ.get('SHR_MIN', '95')): return   # 裏の上限 2 時間の前に、新しい問題を始めるのをやめる
     t0 = time.time(); r = dict(problem=n, opt=T.opt(n), seed=T.BASE["ENOMOTO_T_MIP_SEED"]); E = dict(ENOMOTO_MIP_FORMSTAGE="xRL")
     try:
         a = run(n, "r", TL, E); l = a.get("L")
