@@ -12,9 +12,21 @@
 sol = model.solve(lp_solver="ipm_crossover")
 ```
 
-前処理と後処理は単体法 (`"simplex"`) と同じものを使い、求解の部分だけが入れ替わる。内点法が収束せず
-最良の反復点も粗すぎる場合や、基底が作れない場合は、傾き・切片双対二段解法で解き直す
-(節目 `crossover_fallback` が記録される)。
+前処理と後処理は単体法 (`"simplex"`) と同じものを使い、求解の部分だけが入れ替わる。明示したときは最後までこの解き方で
+解き、傾き・切片双対二段解法で解き直すのは次の場合だけ (節目 `crossover_fallback` が記録され、ログに理由が 1 行出る)。
+
+| 場合 | ログの理由 |
+|---|---|
+| 内点法が収束せず、最良の反復点も粗すぎる | `the interior-point method did not converge` |
+| 収束しない内点法の点から作った頂点の主実行不能が、修復の対象より多い | `the interior-point method did not converge (the vertex from its best point is far from feasible)` |
+| 内点法が実行不能・非有界の見込みと判断した | `the interior-point method suggests that the problem is infeasible or unbounded` |
+| 因子の非零が上限を超えて内点法を回せない | `the factor of the interior-point method is too large` |
+| 一次独立な基底を選べない | `the crossover could not find a basis (numerical trouble)` |
+| 押し出しの途中で基底が特異になった | `the basis became singular during the crossover push` |
+| 基底の分解・仕上げの単体法が数値的に続けられない | `the crossover failed numerically` |
+
+押し出しの時間の上限 (内点法の秒 × 2 + 1 秒) で二段解法に移る前の形は `ENOMOTO_XO_EXPLICIT_FULL=0` で使える。頂点の修復と双対の押し出しの
+時間の上限は残してある (着いたら次の段 = 仕上げの単体法に進むだけで、二段解法を一から解くことはない)。
 
 ## 全体の流れ
 

@@ -550,6 +550,25 @@ mod tests {
         }
     }
 
+    /// 根のカットの後の LP が正しく実行不能でも、証明の隙間が信用の線を下回ると、値 -6 は正しいのに `not_solved` で終えていた (1T。
+    /// `mip::solve_problem` の `ROOTCUT_RETRY`、scripts/mip_fuzz_wideint.py の種 6044061)
+    #[test]
+    fn an_untrusted_infeasible_cut_lp_is_solved_again() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wideint_mip_6044061", -6.0)], threads);
+        }
+    }
+
+    /// 費用 -5e-10・幅 1e9 の整数列を、支配の固定が「費用は負でない」とみて 0 に固定し、-40 を最適と返していた (0.3.8 も同じ。
+    /// `mip::dominated_binary_fixings_b` の `cost_negative`、analysis/kumeu_cut_20261228)。2409 は、同じような費用を目的の刻みが 0 とみなし、
+    /// -0.0305 を最適と返していた (`mip::problem` の `step_error_ok`)
+    #[test]
+    fn a_tiny_cost_on_a_wide_column_is_not_zero() {
+        for threads in [1, 4] {
+            check_mips_t(&[("tinycost_mip_87", -40.1666666675), ("tinycost_mip_2409", -0.2303000009)], threads);
+        }
+    }
+
     /// 整数列の係数の比 1 / 1e9 を整数 0 とみなすと、等式にした行 `1e9 x0 + x3 = 57e9` が x3 = 0 を強いて最適解を切り、1 を最適と返していた
     /// (0.3.1〜0.3.8、`mip::dual_row_equalities`。analysis/kumeu_cut_20261228)。12 行の方は整数行の正規化の丸め (既定では発見法が先に解を見つける)
     #[test]
@@ -575,6 +594,37 @@ mod tests {
     fn big_m_switching_systems_relax_the_dropped_terms() {
         for threads in [1, 4] {
             check_mips_t(&[("bigm_mip_51234", -2505.2862630647282), ("bigm_mip_51646", -41.63953153111041), ("bigm_mip_55096", -81673.44238263331), ("bigm_mip_6215", 1.1637867763886753), ("bigm_mip_6524", -5.310896877200664)], threads);
+        }
+    }
+
+    /// 79987 は、1e7 の行を 1e-7 倍した集約で小さい項を落とし (`mip::cuts::small_term_all`)、76486 は、右辺が丸めの分だけ厳しいカットを表の行が 1e8 倍で使って
+    /// (`mip/separation.rs` の `cut_rows_amplified`)、最適解を切っていた (0.3.8 の 1T。analysis/widecoef_20261224 の 73 節)
+    #[test]
+    fn big_m_switching_systems_survive_the_tableau_scaling() {
+        for threads in [1, 4] {
+            check_mips_t(&[("bigm_mip_76486", -48040.43476421337), ("bigm_mip_79987", -273.41055040614305)], threads);
+        }
+    }
+
+    /// 相対ギャップを指定すると、成分ごとの差の合計が許容に収まるまで解き直す。LP の許容の差 (7e-7) は許容を狭めても縮まず、終わらなかった
+    /// (`mip::compsplit`。直す前は時間の上限がなければ永久に回る)
+    #[test]
+    fn component_gap_rounds_stop_when_the_gap_does_not_shrink() {
+        for threads in [1, 4] {
+            let (vars, obj, cons) = load("bigm_mip_76554");
+            let set = MipSettings { rel_gap: Some(1e-9), time_limit: Some(60.0), threads: Some(threads), ..Default::default() };
+            let r = crate::mip::solve_mip(&vars, &obj, &cons, crate::types::RootSolver::Simplex, LpOptions::default(), set);
+            assert_eq!(r.status, Status::Optimal);
+            assert!((value(&obj, &r.x.unwrap()) + 3.10895374).abs() <= 1e-6);
+        }
+    }
+
+    /// 64476・85703 は、1e7 どうしを引いたカットの右辺の丸め (1.9e-9) を見込まず (`ENOMOTO_T_CUT_NOISE_FIN`)、92489 は、双対が 1e9 を越える LP の下界で
+    /// 本物の被約費用を 0 とみなし (`slope_intercept_dual::lb_tiny`)、最適解を失っていた (analysis/widecoef_20261224 の 74 節)
+    #[test]
+    fn big_m_switching_systems_keep_valid_bounds() {
+        for threads in [1, 4] {
+            check_mips_t(&[("bigm_mip_64476", 56.238242055543694), ("bigm_mip_85703", -6910.836021923362), ("bigm_mip_92489", -242962.82762589896)], threads);
         }
     }
 
