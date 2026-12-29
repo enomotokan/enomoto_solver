@@ -13,12 +13,13 @@ def mps(n, q):
     f = WT / ".miplib_cache/perm" / f"{n}__q{q}.mps"; f.parent.mkdir(exist_ok=True)
     if not f.exists(): subprocess.run([sys.executable, "-I", str(D.parent / "frac_20261226/permute_mps.py"), str(src), str(f), str(q)], check=True)
     return f
+B0 = os.environ.get("AB_BASE", "0")  # 比べる元の腕 (既定は RLT を切ったもの)
 i = 0
 for n in names:
     for q in map(int, perms.split(",")):
         for th in ths.split(","):
             i += 1
-            for arm in (("0", val) if i % 2 else (val, "0")):
+            for arm in ((B0, val) if i % 2 else (val, B0)):
                 if (n, int(th), q, arm) in done: continue
                 env = dict(os.environ, PYTHONPATH=str(WT / "python"), OPENBLAS_NUM_THREADS="1", ENOMOTO_T_MIP_SEED="1", ENOMOTO_MIP_LOG="1", ENOMOTO_MIP_CUTSTOP_LOG="1", ENOMOTO_MIP_REORDER="0", ENOMOTO_MIP_RLT=arm)
                 s = subprocess.run([sys.executable, str(D.parent / "rel240g_20261228/worker.py"), "ours", str(mps(n, q)), tl, th, "1e-4"], cwd="/", env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace").stdout

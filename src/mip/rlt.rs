@@ -31,7 +31,7 @@ pub(crate) fn has(c: char) -> bool {
 }
 
 /// 試作 `ENOMOTO_MIP_RLT=<文字>` (既定は切。HEAD5 の依頼 2026-12-29、利用者の承認): 根のカットのループの始めから、この式を分離器の 1 つとして混ぜる。
-/// `1` ほかの族と同じ選びに掛ける、`o` 族の中だけで選んで全部入れる、`f` 全項が関係で置き換わる式だけ (緩い式を使わない)、`a` 片側の関係だけの式。
+/// `1` ほかの族と同じ選びに掛ける、`o` 族の中だけで選んで全部入れる、`f` 全項が関係で置き換わる式だけ (緩い式を使わない)、`a` 片側の関係だけの式、`m` 緩い式を行ごとの 1 本に絞らない。
 /// サブ MIP・面の頂点・ノードでは使わない。カットの溜めの印は Below(今の刈りの上限) ([`super::knowscope`]、溜めに入れる側で付く)
 fn mode() -> Option<&'static str> {
     env_str!("ENOMOTO_MIP_RLT").filter(|v| *v != "0" && *v != "off")
@@ -425,6 +425,8 @@ pub(crate) struct Cut {
     clq_only: bool,
     /// 使った関係の積に、上と下の両側の関係があるものが 1 つ以上ある (偽なら片側だけの積の関係だけでできた式)
     two: bool,
+    /// 掛けた行 (関係どうしの式は `u32::MAX`)
+    src: u32,
 }
 
 /// 上下限からの式 (McCormick)。`under` なら a·b の下、偽なら上の、点 `z` で一番きついもの
@@ -592,7 +594,7 @@ pub(crate) fn separate(p: &MipProblem, lo: &[f64], up: &[f64], g: &CliqueGraph, 
                 wk.lin(&h, -1.0, &mut k);
                 if let Some((row, rhs, eff)) = wk.take(k, lo, up, z) {
                     if eff > min_eff {
-                        let c = Cut { row, rhs, eff, cls: Cls::Direct, clq_only: false, two: e[0].is_some() && e[1].is_some() };
+                        let c = Cut { row, rhs, eff, cls: Cls::Direct, clq_only: false, two: e[0].is_some() && e[1].is_some(), src: u32::MAX };
                         note(&mut st, &c);
                         out.push(c);
                     }
@@ -814,7 +816,7 @@ pub(crate) fn separate(p: &MipProblem, lo: &[f64], up: &[f64], g: &CliqueGraph, 
             let Some((row, rhs, eff)) = wk.take(k0, lo, up, z) else { continue };
             let cls = if n_loose > 0 { Cls::Mix } else if n_tight > 0 { Cls::MixTight } else { Cls::Full };
             if eff > min_eff {
-                let c = Cut { row, rhs, eff, cls, clq_only: n_rel == 0, two };
+                let c = Cut { row, rhs, eff, cls, clq_only: n_rel == 0, two, src: r as u32 };
                 note(&mut st, &c);
                 if (!opt.only_full || cls == Cls::Full) && !(opt.one_sided && two) {
                     out.push(c);
@@ -925,8 +927,20 @@ impl<L: MipLp> Solver<'_, L> {
         if self.params.verbose {
             eprintln!("MIP: RLT: sep {:.3}s work {:.3} viol_prod {} evals {} direct {} full {} (two-sided {}) mixtight {} mix {}", t.elapsed().as_secs_f64(), (crate::ticks::total() - tks) * 1e-9, st.viol_prod, st.evals, st.n[0], st.n[1], st.n2[1], st.n[2], st.n[3]);
         }
+        // 緩い置き換え (McCormick) の混じる式は、1 つの行から一番効き目の大きい 1 本だけ (集約の族の `keep_best` と同じ考え)。行 × 列ごとに向きの違う短い式が
+        // 出るので、全体の選びでは絞れない (istanbul-no-cutoff で 26 万本が LP に入り 311 本しか残らなかった、analysis/rltproto_20261229 の 5 節)。`m` で絞らない
+        let mut top: Vec<Option<usize>> = vec![None; if opt('m') { 0 } else { p.m }];
+        if !opt('m') {
+            for (i, c) in cuts.iter().enumerate().filter(|(_, c)| matches!(c.cls, Cls::Mix | Cls::MixTight)) {
+                let t = &mut top[c.src as usize];
+                if t.is_none_or(|k| c.eff > cuts[k].eff) {
+                    *t = Some(i);
+                }
+            }
+        }
+        let cuts = cuts.into_iter().enumerate().filter(|(i, c)| opt('m') || !matches!(c.cls, Cls::Mix | Cls::MixTight) || top[c.src as usize] == Some(*i)).map(|(_, c)| c);
         self.rlt_used += crate::ticks::total() - tk0;
-        cuts.into_iter().map(|c| super::cuts::RawCut { coefs: c.row, rhs: c.rhs, kind: 0 }).collect()
+        cuts.map(|c| super::cuts::RawCut { coefs: c.row, rhs: c.rhs, kind: 0 }).collect()
     }
 
     /// `D`: 検出だけ数えて終える
