@@ -583,13 +583,15 @@ pub(crate) struct Core2 {
     obj_row: bool,
     /// 前に解が出たときの打ち切り値 (同じ値のまま解が続けば、受け手が解を断っている)
     sat_at: f64,
-    /// 文字 `h`: 重い層へ戻るか、使った手間と LB の記録、行き詰まった層 (閾値, 試した区切り, その手間)、戻っている間は (元の閾値, 層の番号)、最後に戻り終えた時の手間
+    /// 文字 `h`: 重い層へ戻るか、使った手間と LB の記録、行き詰まった層 (閾値, 試した区切り, その手間)、戻っている間は (元の閾値, 層の番号)、最後に層を下りたか戻り終えた時の手間
     heavy: bool,
     work: f64,
     hist: Hist,
     stall: Vec<(f64, u64, f64)>,
     back: Option<(f64, usize)>,
     back_at: f64,
+    /// 文字 `h`: この回で層を下りたか、戻った層を終えた (回の手間を足した後に `back_at` を置く)
+    moved: bool,
     pub st: Stats,
 }
 
@@ -738,6 +740,7 @@ impl Core2 {
             stall: Vec::new(),
             back: None,
             back_at: 0.0,
+            moved: false,
             st: Stats::default(),
         };
         r.top_tau();
@@ -1017,7 +1020,7 @@ impl Core2 {
 
     /// 文字 `h`: 行き詰まった重い層のうち、戻って試し直すもの。軽い層の核は 1 個の上がりが小さいが尽きないので、下りたままだと重い項がいくつ要るかの
     /// 証明に戻らない (puriri: 重み約 1 万の項が 7 つ要るのに、並びによって 4〜6 つで止まる)。「層の重み ÷ 次の試しの手間 (前の倍)」が、
-    /// 今の下界の伸びの速さ (使った手間の後ろ半分) を越える層のうち一番のもの。前に戻ってから、前の試しと同じ手間を今の層に使うまでは戻らない
+    /// 今の下界の伸びの速さ (使った手間の後ろ半分) を越える層のうち一番のもの。層を下りてから・前に戻ってから、前の試しと同じ手間を今の層に使うまでは戻らない
     fn heavier(&self) -> Option<usize> {
         let rate = self.hist.forecast(self.work, 0.0).1;
         let v = |e: &(f64, u64, f64)| e.0 / (2.0 * e.2).max(1.0);
@@ -1035,7 +1038,7 @@ impl Core2 {
                 }
             }
             self.tau = tau;
-            self.back_at = self.work;
+            self.moved = true;
         }
     }
 
@@ -1043,11 +1046,20 @@ impl Core2 {
     pub(crate) fn step(&mut self, host: &mut dyn Host, obj: &[(usize, f64)], lim: &Limits) -> Step {
         let k = crate::ticks::total();
         let s = self.step_in(host, obj, lim);
-        self.work += crate::ticks::total() - k;
+        self.spent(crate::ticks::total() - k);
         if self.heavy && self.lb.is_finite() {
             self.hist.note(self.work, self.lb);
         }
         s
+    }
+
+    /// 1 回の手間を足す。層を動かした回は、その回の手間まで含めた所から次の層の手間を数える (含めないと、行き詰まった試し自身の手間で
+    /// [`Core2::heavier`] の待ちが満ち、軽い層を一度も試さずに重い層を倍々で繰り返す: rahue・splice1k1 の q1 で核 0 個)
+    fn spent(&mut self, d: f64) {
+        self.work += d;
+        if std::mem::take(&mut self.moved) {
+            self.back_at = self.work;
+        }
     }
 
     fn step_in(&mut self, host: &mut dyn Host, obj: &[(usize, f64)], lim: &Limits) -> Step {
@@ -1193,6 +1205,7 @@ impl Core2 {
                         let sp = self.stall.iter().filter(|e| e.0 == tau).map(|e| e.1).fold(self.span, u64::max);
                         self.stall.retain(|e| e.0 != tau);
                         self.stall.push((tau, sp, cost));
+                        self.moved = true;
                         return Step::More;
                     }
                     self.span = self.span.saturating_mul(2);
@@ -2144,6 +2157,24 @@ mod tests {
         let p = MipProblem::from_rows(vec![0.0; 3], vec![1.0, 1.0, 9.0], vec![0.0, 0.0, 2.0], 0.0, 1.0, vec![true, true, false], vec![vec![(0, -2.0), (1, -3.0), (2, 1.0)]], vec![1.0], vec![1.0]);
         let o = expand(&p, &p.col_lo, &p.col_up);
         assert_eq!((o.c, o.base, o.exact), (vec![4.0, 6.0, 0.0], 2.0, true));
+    }
+
+    /// 文字 `h`: 戻った層で行き詰まったら、その試しと同じ手間を元の層に使うまでは戻らない
+    #[test]
+    fn heavier_waits_for_the_lighter_layer() {
+        let p = MipProblem::from_rows(vec![0.0; 2], vec![1.0; 2], vec![1.0, 2.0], 0.0, 1.0, vec![true; 2], vec![vec![(0, 1.0), (1, 1.0)]], vec![1.0], vec![f64::INFINITY]);
+        let (mut c, _) = drive(&p, 1.0, true, Wide::Off).unwrap();
+        c.tau = 5.0;
+        (c.hist, c.work, c.back_at, c.moved) = (Hist::default(), 100.0, 0.0, false);
+        c.stall = vec![(7.0, 1, 10.0)];
+        c.back = Some((5.0, 0));
+        c.leave(Some(20.0));
+        c.spent(20.0);
+        assert!(c.heavier().is_none());
+        c.spent(19.0);
+        assert!(c.heavier().is_none());
+        c.spent(1.0);
+        assert_eq!(c.heavier(), Some(0));
     }
 
     /// 配分: 木の方が伸びていれば休み、経過が倍になるまで試し直さない。core だけが伸びていれば続ける
