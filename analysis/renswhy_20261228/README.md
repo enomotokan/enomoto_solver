@@ -293,6 +293,8 @@ x2 は 26b40d75ad で測った。この版は x の版 (8f9537bdbd) から src �
   (例: 種 610 は HiGHS −85.9、isa −69)。種 610 で ineqsingleton が固定したのは、費用 0.001 の連続列 1 本 (+4.4e-8・−6.3e-8 の小さい係数で 2 行に出る) を 0 にするものだけ。
   HiGHS の最適解はこの列を正にして、小さい係数の分の余裕を使う。小さい係数を扱う別の規則との組み合わせで、この列が 1 行だけの列に見えたとみる (元までは追っていない)。
   札は既定で切なので、いまの既定には害がない。ただし、切ったまま閉じる理由に「小さい係数の問題で正しくない」が加わる。
+  再現 (版 9a12bd5346、1T): `PYTHONPATH=<版>/python OPENBLAS_NUM_THREADS=1 ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_REL_GAP=1e-9 ENOMOTO_MIP_INEQ_SINGLETON_ALL=1 python3 analysis/highsfix_20261211/fuzz_smallcoef.py 1 610`
+  (`BAD 610 Optimal -85.9 optimal -69.0` と出る。札を外すと bad 0。`ENOMOTO_DEBUG_INEQ_SINGLETON=1` で ineqsingleton の固定の数が出る)。
 
 ### 9.6 判定: 切のまま閉じる
 
