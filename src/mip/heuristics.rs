@@ -184,14 +184,31 @@ fn main_has_incumbent() -> bool {
     FJ_HAS_INC.with(|f| f.borrow().as_ref().is_some_and(|a| a.load(std::sync::atomic::Ordering::Relaxed)))
 }
 
+/// [`Solver::rand`] の状態を 1 つ進める (xorshift64*)
+#[inline]
+pub(super) fn rng_next(mut x: u64) -> u64 {
+    x ^= x >> 12;
+    x ^= x << 25;
+    x ^= x >> 27;
+    x
+}
+
+/// 状態 `x` の乱数の 53 ビットの整数 ([`rng_value`] の 2^53 倍)
+#[inline]
+pub(super) fn rng_bits(x: u64) -> u64 {
+    x.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 11
+}
+
+/// 状態 `x` の乱数の値 (0 以上 1 未満)
+#[inline]
+pub(super) fn rng_value(x: u64) -> f64 {
+    (rng_bits(x) as f64) / ((1u64 << 53) as f64)
+}
+
 impl<'a, L: MipLp> Solver<'a, L> {
     pub(super) fn rand(&mut self) -> f64 {
-        let mut x = self.rng;
-        x ^= x >> 12;
-        x ^= x << 25;
-        x ^= x >> 27;
-        self.rng = x;
-        ((x.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 11) as f64) / ((1u64 << 53) as f64)
+        self.rng = rng_next(self.rng);
+        rng_value(self.rng)
     }
 
     /// 単純丸め。小数の整数列をすべて lock のない向きに丸められれば、その点を試す。
