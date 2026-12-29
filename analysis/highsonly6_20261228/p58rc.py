@@ -1,4 +1,4 @@
-# 試作 ENOMOTO_MIP_RR2COST=r の切・入を P58 で比べる。使い方: python3 p58rc.py 作業木 T [--mins=95] [--q=0]  (続きから回る。q1・q2 は並べ替え (permute_mps.py) + REORDER=0)
+# 試作 ENOMOTO_MIP_RR2COST=r の切・入を P58 で比べる。使い方: python3 p58rc.py 作業木 T [--mins=95] [--q=0]  (続きから回る、版ごとに別。q1・q2 は並べ替え (permute_mps.py) + REORDER=0)
 # 1T は道筋が決まるので「入」を先に流し、判定が替わった (flip) 問題だけ「切」も流す。4T は flip した問題だけ切・入の順を替えて 2 組 (種 1・2)
 import gzip, json, os, re, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
@@ -10,7 +10,7 @@ P = sorted({m[1] for f in (D.parent / "acfix_20261226/logs_p58t").glob("pp_def_t
 SRC = (W / "SRC").read_text().strip()
 sys.path.insert(0, str(M / "scripts")); from check_flags import check
 if bad := check(SRC, {"ENOMOTO_MIP_RR2COST"})[0]: sys.exit(f"### この版にない札: {bad}")
-R = {(r["p"], r["t"], r["s"], r["who"]): r for r in map(json.loads, open(O)) if r.get("q", 0) == Q} if O.exists() else {}
+R = {(r["p"], r["t"], r["s"], r["who"]): r for r in map(json.loads, open(O)) if r.get("q", 0) == Q and r["src"] == SRC} if O.exists() else {}
 def flips(log):  # 判定が、札なしの式と違った回数 (増えた, 減った)
     up = dn = 0; dec = None
     for l in log.splitlines():
@@ -28,7 +28,7 @@ def run(p, s, who):
         if not mps.exists(): subprocess.run([sys.executable, "-I", str(D.parent / "frac_20261226/permute_mps.py"), str(src), str(mps), str(Q)], check=True)
     x = subprocess.run([sys.executable, str(D.parent / "rel240g_20261228/worker.py"), "ours", str(mps), str(LIM), str(T), "1e-4"], cwd="/", env=env, capture_output=True, text=True)
     (D / "logs_p58rc").mkdir(exist_ok=True)
-    with gzip.open(D / f"logs_p58rc/{p}{f'_q{Q}' if Q else ''}_t{T}_s{s}_{who}.log.gz", "wt") as f: f.write(x.stdout + "\n" + x.stderr)
+    with gzip.open(D / f"logs_p58rc/{SRC[:6]}_{p}{f'_q{Q}' if Q else ''}_t{T}_s{s}_{who}.log.gz", "wt") as f: f.write(x.stdout + "\n" + x.stderr)
     L = [l[l.index("{"):] for l in x.stdout.splitlines() if l.startswith(("RES {", "{"))]; r = json.loads(L[-1]) if L else dict(status="crash", rc=x.returncode)
     r = dict(p=p, q=Q, t=T, s=s, who=who, **r, flip=flips(x.stderr), nrst=len(re.findall(r"^MIP: restart \d+ \(", x.stderr, re.M)), src=SRC, at=time.strftime("%m-%d %H:%M"))
     R[p, T, s, who] = r; open(O, "a").write(json.dumps(r) + "\n"); print(p, T, s, who, r["status"], r.get("nodes"), round(r.get("time", -1), 2), "flip", r["flip"], flush=True); return r

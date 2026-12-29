@@ -1,9 +1,9 @@
-# p58rc.jsonl の集計: 判定が替わった問題の時間の比 (+1 秒)、切の走で見送った後の木が 2 秒未満の問題での損の合計。使い方: python3 p58sum.py T [q]
+# p58rc.jsonl の集計: 判定が替わった問題の時間の比 (+1 秒)、切の走で見送った後の木が 2 秒未満の問題での損の合計。使い方: python3 p58sum.py T [q] [版の頭]
 import gzip, json, math, re, sys
 from pathlib import Path
-D = Path(__file__).parent; T = int(sys.argv[1]); Q = int(sys.argv[2]) if len(sys.argv) > 2 else 0; R = {(r["p"], r["s"], r["who"]): r for r in map(json.loads, open(D / "p58rc.jsonl")) if r["t"] == T and r.get("q", 0) == Q}
+D = Path(__file__).parent; T = int(sys.argv[1]); Q = int(sys.argv[2]) if len(sys.argv) > 2 else 0; V = sys.argv[3] if len(sys.argv) > 3 else "36ac85"; R = {(r["p"], r["s"], r["who"]): r for r in map(json.loads, open(D / "p58rc.jsonl")) if r["t"] == T and r.get("q", 0) == Q and r["src"].startswith(V)}
 def tree(p, s):  # 切の走: 見送った最後の根からの木の秒
-    x = gzip.open(D / f"logs_p58rc/{p}{f'_q{Q}' if Q else ''}_t{T}_s{s}_off.log.gz", "rt").read(); m = re.search(r"TRSTAT: tree start outer (\S+)", x)
+    x = gzip.open(D / f"logs_p58rc/{V[:6]}_{p}{f'_q{Q}' if Q else ''}_t{T}_s{s}_off.log.gz", "rt").read(); m = re.search(r"TRSTAT: tree start outer (\S+)", x)
     return max(R[p, s, "off"]["time"] - float(m[1]), 0.0) if m else 0.0
 g = []; loss = 0.0
 for (p, s, w), a in sorted(R.items()):
