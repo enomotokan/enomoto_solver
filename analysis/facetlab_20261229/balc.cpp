@@ -69,3 +69,7 @@ extern "C" int balc(int n, int m, const int *rs, const int *ri, const double *rv
 end:
   stat[0] = el(); stat[1] = np; stat[2] = nr; stat[3] = P.work; long long nd = 0; for (int j = 0; j < n; j++) nd += dead[j]; stat[4] = nd; return nc;
 }
+// ノードの境界の伝播 (lb・ub を締めて書き戻す)。矛盾なら 0
+extern "C" int nprop(int n, int m, const int *rs, const int *ri, const double *rv, double *lb, double *ub, const double *rl, const double *ru, const unsigned char *isint, int j) {
+  Prob P; P.n = n; P.m = m; P.rs = rs; P.ri = ri; P.rv = rv; P.lb = lb; P.ub = ub; P.rl = rl; P.ru = ru; P.isint = isint; P.cap = 2000000000LL; P.init(); if (!P.prop(j)) return 0;
+  for (int k = 0; k < n; k++) { lb[k] = P.lo[k]; ub[k] = P.up[k]; } return 1; }
