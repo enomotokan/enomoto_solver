@@ -267,6 +267,9 @@ pub struct LpOptions {
     /// 真なら (`RootSolver::Auto` で `threads >= 2`)、前処理後の問題を傾き・切片双対二段解法と
     /// 内点法 + クロスオーバーで同時に解く (行数が `ENOMOTO_T_RACE_MIN_ROWS` (既定 0) 未満の組は二段解法だけ)。
     pub auto_race: bool,
+    /// 真なら (`RootSolver::Auto` で `threads` が 1 以下、試作 `ENOMOTO_LP_ALT1T`)、二段解法から始め、手間が内点法の見込みに達したら内点法 +
+    /// クロスオーバーと 1 スレッドで交互に進める (`simplex::race::solve_alternate`)。
+    pub auto_alt: bool,
     /// この求解に使うスレッドの数 (`Model.solve(threads=...)` をこのプロセスが使える CPU の数で頭打ちにしたもの。
     /// 0 は 1 と同じ)。求解全体はこの数のスレッドの rayon プールで動き、同時実行では二段解法に 1、
     /// 内点法 + クロスオーバーに残りを割り当てる。
