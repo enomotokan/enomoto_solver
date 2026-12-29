@@ -12,3 +12,6 @@ for r in sorted(R, key=lambda r: (not r.get("win"), not r.get("B", 0) > (r.get("
 c = collections.Counter(r.get("end") for r in R); print("\n終わり方:", dict(c)); T = [r for r in R if r.get("tries")]
 print("試した問題", len(T), "/ 上がった", sum(r["B"] > r["L"] for r in T), "/ 効く", sum(bool(r.get("win")) for r in T), "/ はっきり効く", sum(bool(r.get("win")) and (r.get("close") or 0) >= .05 for r in T), "/ 誤り", sum("WRONG" in r for r in R))
 print("当たりの段 (試しの数):", dict(collections.Counter(x["stage"] for r in T for x in r["tries"] if x["ok"])), " 最初の試しの段 (問題の数):", dict(collections.Counter(r["tries"][0]["stage"] or "外れ" for r in T)), " LCG まで回して外れ:", sum(not x["ok"] and x["conf"] is not None for r in T for x in r["tries"]), " 解が見つかって外れ:", sum(not x["ok"] and x["sol"] for r in T for x in r["tries"]))
+G = lambda r: max(1e-4 * abs(r["B"]), 1e-6)   # 参考 (判定の線には使わない): (a)・(c)・既定 300 秒のどれよりも上の問題
+x = [r["problem"] for r in T if r.get("win") and r.get("c300") is not None and r.get("c300_status") != "optimal" and r["B"] - max(r["L"], r["c"], r["c300"]) > G(r)]
+print("参考: 既定 300 秒の下界よりも上", len(x), " ".join(x))

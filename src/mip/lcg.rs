@@ -740,7 +740,7 @@ pub trait Host {
     fn on_learn(&mut self, _len: usize) {}
     /// 連続列のある葉 (整数列が全部決まった定義域) の確かめ
     fn leaf(&mut self, d: &Domain) -> Leaf;
-    /// 直前の [`Self::leaf`] が、LP の手間の上限で止まって答えを出せなかったか (試作 `ENOMOTO_MIP_LCGLEAFCAP`)。真なら、探索役はその葉を確かめられない葉に
+    /// 直前の [`Self::leaf`] が、LP の手間の上限で止まって答えを出せなかったか (`ENOMOTO_MIP_LCGLEAFCAP`、既定)。真なら、探索役はその葉を確かめられない葉に
     /// 数えず (数えると以後は閉じられない)、予算切れと同じにこの回を終える
     fn leaf_cut(&mut self) -> bool {
         false

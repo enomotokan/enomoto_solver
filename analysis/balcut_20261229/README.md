@@ -77,10 +77,25 @@ implied bound と clique があれば足りる。必須ではない (種 3 は 6
 当方の根は、それまで Local-MIP の解 (4196 → 3400 台など、最適 2008.2 からは遠い) を 1 つずつ受け取って 40 秒前後を使っている。
 次の手がかり: **同じ近傍で当方のサブ MIP が解を出せない理由** (中の前処理・根のカット・中のヒューリスティクスの違い) と、始まりの遅さ。まだ調べていない。
 
+### 3.1 作り直し方 (ほかの人が続けられるように)
+
+- `doon/doon.bal.mps.gz`: 出発点。facetlab の `addcuts.py` が書いた、式を足した doon (HiGHS の前処理の後)。
+- `doon/doon.base.mps.gz`・`doon.cut.mps.gz`: 表の「何も渡さない」と「HiGHS の根のカット」。`bal.mps` を HiGHS (4T・種 1) が解くとき、最初のやり直しの直前の問題 (もう 1 度の前処理の後、18242 行 40134 列) と、それに根のカット 81 本を行として足したもの。上下限は根の固定を入れる前のもの。
+- 作り方: PyPI の `highspy-1.16.1.tar.gz` を空の置き場に広げ、`patch -p1 < doon_highs.patch`、空の `app/CMakeLists.txt` と `highs.pc.in` を置く (配布物に無いため)。`doon_hdrv.cpp` を `drv.cpp` の名前で隣に置き `doon_build.sh` でビルド。
+  `HDUMP=doon ./hdrv doon.bal.mps 1 4 170 2147483647 1e-4 ログ` で `doon.base.mps`・`doon.cut.mps` が出る。引数は「MPS 種 スレッド 秒 最大ノード 相対ギャップ ログ」。`HSKIP=ic` などで族を切る。`NORRC=1` で rootReducedCost、`NORENS=1` で RENS を切る。
+- 打ち切り値: `ENOMOTO_MIP_CUTOFF=2011.95` (解 2012 の少し下。最適値 2008.2 を知らなくても置ける値)。
+- 当方の走らせ方: `ENOMOTO_T_MIP_SEED=種 ENOMOTO_MIP_LOG=1 python3 analysis/rel240g_20261228/worker.py ours MPS 300 4 1e-4`。版は eae1140a8b のビルド、`OPENBLAS_NUM_THREADS=1`。
+- 当方のログ 3 回: `doon/o_base_s1.log.gz`・`o_base_s2.log.gz`・`o_cut_s1.log.gz`。`grep "reduced cost"` で近傍の大きさ・始まり・終わりが出る。HiGHS のログ: `full_s0.log.gz` (最後まで)、`h_NORRC_1.log.gz`・`h_NORENS_1.log.gz` (根だけ、1T)。
+
 ## 4. 秒の計測の並べ方 (測る前に書いた。0 節からの変更)
 
-- 腕は `0` と `f` を先に測る。根の数えで、効く 4 問のどれでも `f` が `1` 以上、関係の薄い問題へのカットも `f` が少ないため。`1` は秒を測らない (3 つの腕を直列で測ると 20 時間を超える見込み)。
-- 1T は 2 本ずつ並列 (`0` と `f` を隣に並べ、負荷を同じにする)。4T は直列。
-- 害の側: mzzv42z・neos859080・net12・supportcase33・swath1・swath3・rout (rel240g に無いので解けるかは不明)、4T はほかに tbfp-network・peg-solitaire-a3。効く側: doon・neos-1456979・neos-4387871-tavua。
-- 並びは s1・q1・s2・q2・s3 の順に、1 つの並びを全部の問題で終えてから次へ。5 つが終わるまで判定しない。
+10 時間かかる見込みだったので、HEAD5 の依頼で縮めた (この節は 1 度書き直した。書き直した時点で秒の結果は 1 つも見ていない)。台本は `time.sh`。
+
+- 腕は `0` と `f`。根の数えで、効く 4 問のどれでも `f` が `1` 以上、関係の薄い問題へのカットも `f` が少ないため。
+- 秒を測るのは `f` でカットが出た 14 問。`f` で 0 本の 4 問 (mzzv42z・net12・dws008-01・neos-5195221-niemur) と、もともと出ない 62 問は測らない。道筋の一致は、札なし対前の版を 8 問、`f` 対札なしを mzzv42z・net12 で見る。
+- 害の側で 600 秒以内に解けるもの (neos859080・rout・swath1・supportcase33・swath3) と neos-1456979: 1T (4 本並列、`0` と `f` を隣に) と 4T (直列)、s1・q1。tbfp-network は 4T の s1 だけ。
+- doon: 4T・直列・600 秒、s1〜s4。ほかに打ち切り値 2011.95 を渡して s1・s2。
+- 600 秒で解けないもの (tavua・peg-solitaire-a3・satellites2-40・satellites2-60-fs・puriri・kumeu、1T の tbfp-network): 1T の s1 だけ、4 本並列、下界と解で比べる。4T は測らない。
+- 害が見えた問題 (どちらかのスレッド数で、s1・q1 の (秒 + 10) の比の幾何平均が 1.1 以上) だけ、s2・q2・s3 を足す。
+- 0 節の合格の線 (5 つの並び) はこの形では判定できない。ここで言えるのは「害が見えたか」と「doon に効くか」まで。
 - 使う版は、試作を入れた時点のビルド (eae1140a8b)。
