@@ -1,0 +1,46 @@
+BOUNDTRY: solve start
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: tightened 2509 coefficients (skipped 0 in rows redundant within tolerance), normalized 1 integer rows
+MIP: presolve: VBLIFT l: dropped 0 terms in 0 rows using 0 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 0 rows (0 rows emptied)
+MIP: presolve: VBLIFT g: reverted 0 rows (merged rows 0)
+MIP: presolve: merged 7 parallel rows (0 new equations)
+MIP: presolve: rows 594 -> 582, free columns 11100 -> 11099, nonzeros 219960 -> 211594, postsolve steps 1 (parallel columns merged: 0 integer, 0 continuous)
+MIP: presolve: 1 dominated binaries fixed (0.12s)
+MIP: presolve: the dominated binary fixings dropped (1 < 0.1 x 11099 free columns)
+MIP: presolve: DUALEQ made 0 rows equations (0 with two columns) (late, 0.00s)
+MIP: presolve: DUALEQ_CS=1: 0 rows by costed continuous column singletons
+MIP: root LP basis from the presolve LP probing: none
+MIP: solving the root LP (1.23s)
+MIP: root LP 3.8642129321e8 (499 iters, 1.32s)
+MIP: root LP size: rows 582, free columns 11099, nonzeros 211594
+MIP: root LP work: 0.119912 tick-s (499 iters, 0.090s)
+MIP: cut round 0: 18 cuts (of 243, sep 0.01s, LP 100 iters), LP rows 600 (cut rows mean nnz 1165), obj 3.8705898854e8 (5.07s)
+MIP: cut round 0: CUTFLAT rate: rate 2.041e6/s (0.31s) vs average 1.214e5/s (5.25s) -> progress (reldiff 1.65e-3)
+MIP: cut round 1: root cut time cap check: clock 0.312s of cap 19.78s (min rounds 0)
+MIP: cut round 1: 23 cuts (of 246, sep 0.23s, LP 227 iters), LP rows 615 (cut rows mean nnz 1534), obj 3.9038344155e8 (5.37s)
+MIP: cut round 1: CUTFLAT rate: rate 1.337e7/s (0.25s) vs average 7.199e5/s (5.50s) -> progress (reldiff 8.52e-3)
+MIP: cut round 2: root cut time cap check: clock 0.561s of cap 19.78s (min rounds 0)
+MIP: cut round 2: 27 cuts (of 257, sep 0.21s, LP 120 iters), LP rows 633 (cut rows mean nnz 1381), obj 3.9154228450e8 (5.63s)
+MIP: cut round 2: CUTFLAT rate: rate 6.946e6/s (0.17s) vs average 9.031e5/s (5.67s) -> progress (reldiff 2.96e-3)
+MIP: cut round 3: root cut time cap check: clock 0.728s of cap 19.78s (min rounds 0)
+MIP: cut round 3: 28 cuts (of 253, sep 0.20s, LP 136 iters), LP rows 649 (cut rows mean nnz 1484), obj 3.9210085358e8 (5.88s)
+MIP: cut round 3: CUTFLAT rate: rate 4.035e6/s (0.14s) vs average 9.778e5/s (5.81s) -> progress (reldiff 1.42e-3)
+MIP: cut round 4: root cut time cap check: clock 0.866s of cap 19.78s (min rounds 0)
+MIP: cut round 4: 23 cuts (of 233, sep 0.18s, LP 71 iters), LP rows 652 (cut rows mean nnz 1313), obj 3.9228927205e8 (6.09s)
+MIP: cut round 4: CUTFLAT rate: rate 1.563e6/s (0.12s) vs average 9.897e5/s (5.93s) -> progress (reldiff 4.80e-4)
+MIP: cut round 5: root cut time cap check: clock 0.987s of cap 19.78s (min rounds 0)
+MIP: cut round 5: 23 cuts (of 255, sep 0.20s, LP 72 iters), LP rows 667 (cut rows mean nnz 1312), obj 3.9239004027e8 (6.32s)
+MIP: cut round 5: CUTFLAT rate: rate 8.139e5/s (0.12s) vs average 9.861e5/s (6.05s) -> progress (reldiff 2.57e-4)
+MIP: cut round 6: root cut time cap check: clock 1.111s of cap 19.78s (min rounds 0)
+MIP: cut round 6: CUTINF: the cut LP is infeasible; not proved (margin None, incumbent false, 6.56s)
+MIP: cut round 6: LP status Infeasible, removed the cuts (Optimal; cut LP 79 iters 0.02s, re-solve 2 iters 0.01s, 6.57s)
+MIP: cut round 7: root cut time cap check: clock 1.228s of cap 19.78s (min rounds 0)
+MIP: cut round 7: mpsep gate: optimal face width 16 (threshold 291, 582 rows) -> narrow; stop
+MIP: cut round 7: CUTINF: the cut LP is infeasible; not proved (margin None, incumbent false, 6.78s)
+MIP: cut round 7: LP status Infeasible, removed the cuts (Optimal; cut LP 79 iters 0.02s, re-solve 2 iters 0.01s, 6.80s)
+FORMSTAGE S: simple loop infeasible rounds 1 obj 3.9239004027e8 -> 3.9239004027e8 rows 16 secs 0.038
+MIP: the simple cut loop after the root cuts (FORMSTAGE S) 3.9246887174e8 closed the gap to the prune limit 3.9246887174e8 (incumbent None, 6.84s)
+{"status": "infeasible", "objective": null, "bound": null, "nodes": 0, "time": 7.66}
+rc 0
