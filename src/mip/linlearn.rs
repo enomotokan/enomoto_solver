@@ -105,6 +105,23 @@ pub(crate) fn set_check_sol(x: &[f64]) {
     }
 }
 
+/// 診断: 行・列を並べ直した問題 (`ENOMOTO_MIP_REORDER`) の列の対応 (新しい列 q は元の列 `cp[q]`)
+static DEBUG_PERM: std::sync::Mutex<Option<Vec<usize>>> = std::sync::Mutex::new(None);
+
+pub(crate) fn set_debug_perm(cp: Option<Vec<usize>>) {
+    if env_str!("ENOMOTO_MIP_DEBUG_SOL").is_some() {
+        *DEBUG_PERM.lock().unwrap() = cp;
+    }
+}
+
+/// デバッグ解 (元の列の並び) を、解いている問題の列の並びにする
+pub(crate) fn debug_perm(x: Vec<f64>) -> Vec<f64> {
+    match DEBUG_PERM.lock().unwrap().as_ref().filter(|cp| cp.len() == x.len()) {
+        Some(cp) => cp.iter().map(|&j| x[j]).collect(),
+        None => x,
+    }
+}
+
 /// 診断用のデバッグ解を `ENOMOTO_MIP_DEBUG_SOL` のファイルから読んで置く (前処理なしの求解の始めに呼ぶ。列の数が `p` と同じときだけ)
 pub(crate) fn set_check_sol_file(p: &MipProblem) {
     if !((on() || super::rcrow::on()) && check_on()) {
@@ -112,7 +129,7 @@ pub(crate) fn set_check_sol_file(p: &MipProblem) {
     }
     let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_SOL") else { return };
     let Ok(t) = std::fs::read_to_string(f) else { return };
-    let x: Vec<f64> = t.lines().filter_map(|l| l.trim().parse().ok()).collect();
+    let x: Vec<f64> = debug_perm(t.lines().filter_map(|l| l.trim().parse().ok()).collect());
     if x.len() == p.n {
         eprintln!("LINLEARN_CHECK: debug solution set (n {}, objective {}, feasible {})", p.n, p.objective(&x), p.is_feasible(&x, 1e-6));
         *CHECK_SOL.lock().unwrap() = Some(x);
@@ -150,20 +167,26 @@ thread_local! {
     /// (roi5alpha10n8 の目的の行の c-MIR が 1 回で 10 秒を越え、求解の期限をまたいだ。analysis/deadline_20261213)。期限を過ぎたら
     /// 強めずに (学ばずに) 戻る。期限の前の道筋は変わらない
     static LIN_DL: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+    /// LCG の探索の止めの合図 (`Params::stop` の番地、0 はなし。[`DeadlineScope`] で置き、置いた範囲の中でだけ読む)。期限と同じ間隔で見る。
+    /// PRECHAIN のスレッドの LCG は止めの合図で終わるが、解析の中では見ていなかったので、0.3.9 で本体が `Chain::stop_join` で待ち続けた
+    /// (fuzz_enum の 10035 を並べ替えた種 160 の 4T。analysis/hang10035)
+    static LIN_STOP: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// [`LIN_DL`] を置き、抜けるときに前の値に戻す
-pub(crate) struct DeadlineScope(Option<std::time::Instant>);
+/// [`LIN_DL`]・[`LIN_STOP`] を置き、抜けるときに前の値に戻す
+pub(crate) struct DeadlineScope(Option<std::time::Instant>, usize);
 
 impl DeadlineScope {
-    pub(crate) fn new(dl: Option<std::time::Instant>) -> Self {
-        DeadlineScope(LIN_DL.with(|c| c.replace(dl)))
+    pub(crate) fn new(dl: Option<std::time::Instant>, stop: Option<&std::sync::atomic::AtomicBool>) -> Self {
+        let sp = stop.map_or(0, |f| f as *const std::sync::atomic::AtomicBool as usize);
+        DeadlineScope(LIN_DL.with(|c| c.replace(dl)), LIN_STOP.with(|c| c.replace(sp)))
     }
 }
 
 impl Drop for DeadlineScope {
     fn drop(&mut self) {
         LIN_DL.with(|c| c.set(self.0));
+        LIN_STOP.with(|c| c.set(self.1));
     }
 }
 
@@ -178,9 +201,10 @@ pub(crate) fn linmir_tick() -> bool {
     env_def!("ENOMOTO_MIP_LINMIR_TICK", "1").is_some()
 }
 
-/// 期限を見る数え ([`LIN_DL`] がなければ期限は見ない)。[`linmir_tick`] なら手間も数える
+/// 期限を見る数え ([`LIN_DL`] も [`LIN_STOP`] もなければ何も見ない)。[`linmir_tick`] なら手間も数える
 struct DlCheck {
     dl: Option<std::time::Instant>,
+    stop: usize,
     tick: bool,
     work: u64,
     next: u64,
@@ -188,21 +212,25 @@ struct DlCheck {
 
 impl DlCheck {
     fn new() -> Self {
-        DlCheck { dl: LIN_DL.with(|c| c.get()), tick: linmir_tick(), work: 0, next: DL_CHUNK }
+        DlCheck { dl: LIN_DL.with(|c| c.get()), stop: LIN_STOP.with(|c| c.get()), tick: linmir_tick(), work: 0, next: DL_CHUNK }
     }
 
-    /// 手間 `w` を足し、期限を過ぎていれば true
+    /// 手間 `w` を足し、期限を過ぎたか止めの合図が立っていれば true
     fn past(&mut self, w: u64) -> bool {
         if self.tick {
             crate::ticks::lcg_count(12, w);
         }
-        let Some(dl) = self.dl else { return false };
+        if self.dl.is_none() && self.stop == 0 {
+            return false;
+        }
         self.work = self.work.saturating_add(w.max(1));
         if self.work < self.next {
             return false;
         }
         self.next = self.work.saturating_add(DL_CHUNK);
-        std::time::Instant::now() >= dl
+        // SAFETY: `stop` は [`DeadlineScope`] が置いた `Params::stop` の番地で、その範囲 (探索の呼び出しの中) でだけ読む
+        let stopped = self.stop != 0 && unsafe { &*(self.stop as *const std::sync::atomic::AtomicBool) }.load(std::sync::atomic::Ordering::Relaxed);
+        stopped || self.dl.is_some_and(|dl| std::time::Instant::now() >= dl)
     }
 }
 
@@ -447,6 +475,12 @@ struct Row {
     /// 打ち切り値 (目的の上界) に頼って学んだかもしれない行 (入れたときの [`LinPool::dep_mode`]。外の行も立てる)。
     /// 試作 `ENOMOTO_MIP_LINPRE` ([`super::linpre`]) は、立っていない行だけを前処理に返す
     dep: bool,
+    /// 診断 [`super::leafrow`]: 葉の LP の証明から学んだ行
+    leaf: bool,
+    /// 試作 `ENOMOTO_MIP_LEAFROW` ([`LinPool::add_leaf`]): この行を調べた手間 (読んだ項の数) と、出した矛盾・締めの数、捨てた印
+    work: u64,
+    gain: u64,
+    dead: bool,
 }
 
 /// 学んだ線形の行の溜め (LCG の探索役が持つ)
@@ -486,11 +520,27 @@ pub(crate) struct LinPool {
     /// これから入れる行を打ち切り値に頼るものとして印を付ける (前処理の LCG が、打ち切り値で探す間と、溜めの節が打ち切り値に頼る間に立てる)。
     /// 印のない行は、元の行と列の境界・整数性だけから導いた行 (実行可能性だけの推論)
     pub(crate) dep_mode: bool,
+    /// 診断 [`super::leafrow`]: これから学ぶ行は葉の LP の証明からのもの、その行の [溜めに入れた, 矛盾, 締め (境界の数)]
+    pub(crate) leaf_mode: bool,
+    pub(crate) leaf_st: [u64; 3],
+    /// 試作 `ENOMOTO_MIP_LEAFROW`: 係数の指紋 → 行の番号
+    leaf_keys: crate::fixhash::HashMap<u64, u32>,
+}
+
+/// 葉の行の指紋 (係数だけ。右辺は締まった方を残すので見ない。目的の行と Farkas の行は分ける)
+fn leaf_key(c: &[(usize, f64)], obj: bool) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hs = std::collections::hash_map::DefaultHasher::new();
+    obj.hash(&mut hs);
+    for &(j, a) in c {
+        (j, a.to_bits()).hash(&mut hs);
+    }
+    hs.finish()
 }
 
 impl Default for LinPool {
     fn default() -> Self {
-        LinPool { rows: Vec::new(), cols: Default::default(), cols_a: Vec::new(), cap: 0, keys: Default::default(), clock: 0, all: false, fresh: Vec::new(), st: [0; 13], s2: [0; s2::N], us: [0; 4], cs: [0; 3], ws: Work::default(), ext_st: [0; 6], has_ext: false, credit: 0.0, gate_n: 0, dep_mode: false }
+        LinPool { rows: Vec::new(), cols: Default::default(), cols_a: Vec::new(), cap: 0, keys: Default::default(), clock: 0, all: false, fresh: Vec::new(), st: [0; 13], s2: [0; s2::N], us: [0; 4], cs: [0; 3], ws: Work::default(), ext_st: [0; 6], has_ext: false, credit: 0.0, gate_n: 0, dep_mode: false, leaf_mode: false, leaf_st: [0; 3], leaf_keys: Default::default() }
     }
 }
 
@@ -593,6 +643,10 @@ impl LinPool {
                 self.ext_st[2] += 1;
             }
             self.ext_st[3] += tightened as u64;
+        }
+        if w.leaf {
+            self.leaf_st[1] += conflict as u64;
+            self.leaf_st[2] += tightened as u64;
         }
         w.uses = w.uses.saturating_add(1);
         if !w.used_ever {
@@ -721,6 +775,91 @@ impl LinPool {
         self.rows.iter().filter(|w| !w.dep && w.ext.is_none()).map(|w| (w.coefs.to_vec(), w.rhs, w.used_ever)).collect()
     }
 
+    /// 試作 `ENOMOTO_MIP_LEAFROW`: 葉の LP の証明の行を、元の形のまま安全に丸めて ([`super::rcrow::build`] と同じ) 足す。
+    /// 目的の証明 (`limit` あり) は右辺を `σ U − base` で持ち ([`Self::retarget`] で締め直す)、Farkas は右辺が決まった行。
+    /// 係数が同じ行は 1 本にして右辺の締まった方を残す。捨てた行がもう 1 度証明されたら戻す (その葉の LP は、行があれば要らなかった)。
+    /// `tol` は証明の行の数値誤差の見積もり、`u` は今の打ち切り値。返すのは [新しい, 重なり, 戻した, 作れない] のどれか
+    pub(crate) fn add_leaf(&mut self, p: &MipProblem, d: &Domain, c: &[(usize, f64)], k: super::leafrow::Kind, u: f64) -> usize {
+        // 目的: Σ c x ≤ U − (limit − rhs)、Farkas: Σ c x ≤ 0 − (−rhs)
+        let konst = k.limit.unwrap_or(0.0) - k.rhs;
+        let tol = tunable!("ENOMOTO_T_MIP_PROOF_NUM_TOL", 1e-9, f64);
+        let err = if tol > 0.0 { k.tol / tol } else { 0.0 } + k.rhs.abs() + k.limit.unwrap_or(0.0).abs();
+        let Some(r) = super::rcrow::build_sparse(p, c.iter().copied(), konst, err) else { return 3 };
+        let at = if k.limit.is_some() { u } else { 0.0 };
+        let rhs = super::rcrow::rhs_at(r.scale, r.base, r.int_rhs, at);
+        if !rhs.is_finite() {
+            return 3;
+        }
+        // 検算: 今解いている問題で実行可能なデバッグ解 (部分問題では範囲の外のことがある) が、目的の行なら打ち切り値より良いとき、行を破らないこと
+        if let Some(x) = check_sol().filter(|x| x.len() == p.n && p.is_feasible(x, 1e-9)) {
+            let z = p.objective(&x) - p.offset;
+            if k.limit.is_none() || z < u - 1e-6 * (1.0 + u.abs()) {
+                let a: f64 = r.coefs.iter().map(|&(j, c)| c * x[j]).sum();
+                CHECK_STATS[0].fetch_add(1, Ordering::Relaxed);
+                if a > rhs + 1e-6 * (1.0 + rhs.abs()) {
+                    CHECK_STATS[1].fetch_add(1, Ordering::Relaxed);
+                    eprintln!("LINLEARN_CHECK: leaf row cuts off the debug solution (objective {z:.10e}, limit {u:.10e}, proof {k:?}): {a:.10e} > {rhs:.10e}, len {}", r.coefs.len());
+                }
+            }
+        }
+        let key = leaf_key(&r.coefs, k.limit.is_some());
+        if let Some(&i) = self.leaf_keys.get(&key) {
+            let w = &mut self.rows[i as usize];
+            let back = std::mem::take(&mut w.dead);
+            // もう 1 度証明された = この行の情報がこの葉で要った
+            w.gain += u64::from(back);
+            if back || rhs < w.rhs {
+                if rhs < w.rhs {
+                    w.rhs = rhs;
+                    w.ext = w.ext.map(|_| (r.scale, r.base, r.int_rhs));
+                }
+                self.fresh.push(i);
+            }
+            return if back { 2 } else { 1 };
+        }
+        let lits: Vec<Lit> = r.coefs.iter().filter(|&&(j, _)| p.is_int[j]).map(|&(j, a)| if a > 0.0 { (j, false, d.lo[j]) } else { (j, true, d.up[j]) }).collect();
+        let mut lv: Vec<u32> = d.lit_pos_levels(&lits).into_iter().map(|(_, l)| l).filter(|&l| l > 0).collect();
+        lv.sort_unstable();
+        lv.dedup();
+        let n0 = self.rows.len();
+        self.add_with(p, r.coefs, rhs, lv.len().max(1) as u32, k.limit.map(|_| (r.scale, r.base, r.int_rhs)));
+        if self.rows.len() == n0 && !self.all {
+            return 1;
+        }
+        self.leaf_keys.insert(key, self.rows.len() as u32 - 1);
+        self.has_ext |= k.limit.is_some();
+        0
+    }
+
+    /// 葉の行 `r` を調べた: 手間 `work`、出した矛盾・締め `gain`。今の行の効き (成果 + 1) / (手間 + 1) が、ほかの知識の効き `other` より悪ければ捨てる
+    pub(crate) fn leaf_note(&mut self, r: u32, work: u64, gain: u64, other: f64) -> bool {
+        let w = &mut self.rows[r as usize];
+        w.work += work;
+        w.gain += gain;
+        w.dead = gain == 0 && (w.gain as f64 + 1.0) / (w.work as f64 + 1.0) < other;
+        w.dead
+    }
+
+    pub(crate) fn leaf_dead(&self, r: u32) -> bool {
+        self.rows[r as usize].dead
+    }
+
+    /// 生きている葉の行の [本数, 手間の和, 成果の和]
+    pub(crate) fn leaf_sum(&self) -> [u64; 3] {
+        self.rows.iter().filter(|w| !w.dead).fold([0; 3], |a, w| [a[0] + 1, a[1] + w.work, a[2] + w.gain])
+    }
+
+    /// 捨てた印の行が生きた行より多ければ詰める (手間は積んだ行の数で償却)。詰めたら真 (行の番号が変わる)
+    pub(crate) fn leaf_compact(&mut self, n: usize) -> bool {
+        let live = self.rows.iter().filter(|w| !w.dead).count();
+        if self.rows.len() - live <= live {
+            return false;
+        }
+        let v: Vec<bool> = self.rows.iter().map(|w| !w.dead).collect();
+        self.keep_rows(n, &v, false);
+        true
+    }
+
     fn add(&mut self, p: &MipProblem, coefs: Vec<(usize, f64)>, rhs: f64, lbd: u32) {
         self.add_with(p, coefs, rhs, lbd, None)
     }
@@ -752,7 +891,8 @@ impl LinPool {
         }
         let card = ext.is_none() && card_k(p, &coefs, rhs).is_some();
         let dep = self.dep_mode || ext.is_some();
-        self.rows.push(Row { coefs: coefs.into(), rhs, lbd, uses: 0, age: self.clock, used_ever: false, card, ext, dep });
+        self.rows.push(Row { coefs: coefs.into(), rhs, lbd, uses: 0, age: self.clock, used_ever: false, card, ext, dep, leaf: self.leaf_mode, work: 0, gain: 0, dead: false });
+        self.leaf_st[0] += self.leaf_mode as u64;
         self.st[1] += 1;
         if !self.all {
             self.fresh.push(r);
@@ -765,14 +905,19 @@ impl LinPool {
         let mut idx: Vec<usize> = (0..self.rows.len()).collect();
         idx.sort_by(|&a, &b| rank(&self.rows[a]).total_cmp(&rank(&self.rows[b])).then(self.rows[a].age.cmp(&self.rows[b].age)));
         let k = idx.len() / 2;
-        let mut drop = vec![false; self.rows.len()];
+        let mut keep = vec![true; self.rows.len()];
         for &i in &idx[..k] {
-            drop[i] = true;
+            keep[i] = false;
         }
+        self.keep_rows(n, &keep, true);
+    }
+
+    /// `keep` の行だけを残して番号を詰める (`reset` なら使われた数を 0 に戻す)
+    fn keep_rows(&mut self, n: usize, keep: &[bool], reset: bool) {
         let old = std::mem::take(&mut self.rows);
         self.keys.clear();
         for (i, mut w) in old.into_iter().enumerate() {
-            if drop[i] {
+            if !keep[i] {
                 self.st[7] += 1;
                 continue;
             }
@@ -786,11 +931,16 @@ impl LinPool {
                 None => w.rhs.to_bits().hash(&mut hs),
             }
             self.keys.insert(hs.finish());
-            w.uses = 0;
+            if reset {
+                w.uses = 0;
+            }
             self.rows.push(w);
         }
         self.cols = super::listmap::ListMap::new(n);
         self.cols_a.clear();
+        if !self.leaf_keys.is_empty() {
+            self.leaf_keys = self.rows.iter().enumerate().map(|(r, w)| (leaf_key(&w.coefs, w.ext.is_some()), r as u32)).collect();
+        }
         for r in 0..self.rows.len() {
             let c = self.rows[r].coefs.clone();
             for &(j, a) in c.iter() {
@@ -1442,6 +1592,9 @@ fn reason_row(p: &MipProblem, d: &Domain, look: &dyn Fn(i32) -> Option<(Vec<(usi
         let sign = if upper == (rp > 0.0) { 1.0 } else { -1.0 };
         let e = if sign > 0.0 { p.row_up[r] } else { -p.row_lo[r] } + used_row_err(d, r);
         (row.iter().map(|&(j, a)| (j, sign * a)).collect::<Vec<_>>(), e)
+    } else if let Some((c, rhs)) = d.cyc_reason_row(reason) {
+        crate::ticks::lcg_count(12, c.len() as u64);
+        (c.clone(), *rhs)
     } else if reason == OBJ_REASON || cut_reason_id(reason).is_some() {
         let (c, rhs) = look(reason)?;
         if rhs.is_nan() {
@@ -1561,6 +1714,10 @@ fn run2(
             -p.row_lo[i] + used_row_err(d, i)
         }
         ConflictStart::Src(ConflictSrc::Col(_)) => f64::NAN,
+        ConflictStart::Src(ConflictSrc::Cyc(i)) => d.cyc_row(i).map_or(f64::NAN, |(c, r)| {
+            c.iter().for_each(|&(j, a)| ws.add(j, a));
+            *r
+        }),
         ConflictStart::Proof(c, r) => {
             for &(j, a) in c {
                 ws.add(j, a);

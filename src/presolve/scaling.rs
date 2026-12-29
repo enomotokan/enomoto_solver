@@ -98,7 +98,20 @@ fn col_norm_fold_parallel(mat: faer::sparse::SparseRowMatRef<usize, f64>, d: &[f
 /// Ruiz 均衡化のスケール係数を計算する。`iters` は Ruiz 反復回数。
 /// 目的係数 `c` も列ノルムに含める。
 pub fn compute(n: usize, a: &FaerCsr, g: &FaerCsr, c: &[f64], iters: usize) -> Scaling {
-    compute_impl(n, a, g, c, iters, tunable!("ENOMOTO_T_SCALE_UNIT_FAST", SCALE_UNIT_FAST, usize) != 0)
+    let mut s = compute_impl(n, a, g, c, iters, tunable!("ENOMOTO_T_SCALE_UNIT_FAST", SCALE_UNIT_FAST, usize) != 0);
+    if iters > 0 && tunable!("ENOMOTO_T_SCALE_POW2", 1usize, usize) != 0 {
+        for v in s.d.iter_mut().chain(&mut s.e_a).chain(&mut s.e_g) {
+            *v = pow2(*v);
+        }
+    }
+    s
+}
+
+/// 一番近い (比で) 2 の冪。掛けても仮数が変わらない。2 の冪でない倍率は、掛けた時点で係数・右辺のそれぞれに丸めを入れる: `x + 1e7 w <= 1e7 + 0.0036` と
+/// `x - 1e7 w >= -1e7 + 0.0036` は w = 1 で x を挟むだけなのに、倍率を掛けた後に w を右辺へ移すと 5e-9 交差し、前処理がそれを小さい係数で割って
+/// 最適解を切り、LP が最適でない点を「最適」と返していた (0.3.9 まで。analysis/widecoef_20261224 の 78 節)。`ENOMOTO_T_SCALE_POW2=0` で前の形
+fn pow2(v: f64) -> f64 {
+    if v > 0.0 && v.is_finite() { v.log2().round().clamp(-1000.0, 1000.0).exp2() } else { v }
 }
 
 /// [`compute`] の本体。`unit_fast` が真なら G の単一要素行 (箱制約行) を

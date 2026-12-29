@@ -108,6 +108,14 @@ pub(crate) mod simplex {
     /// 同時実行で二段解法に割り当てるスレッド数 (残りを内点法 + クロスオーバーに)。二段解法の反復の本体は逐次。
     pub(crate) const RACE_SIMPLEX_THREADS: usize = 1;
 
+    /// 内点法の手間の見込みに使う反復の数 (`ENOMOTO_T_LP_ALT_ITERS`、試作 `ENOMOTO_LP_ALT1T`)。LP 緩和 222 問の内点法の反復の平均
+    /// (analysis/rootheavy_20261228/lp240_sim.py)。二段解法の手間がこの見込みに達するまで内点法を始めない。見込みを 0.5〜2 倍にしても
+    /// 机上の秒はほとんど変わらない。
+    pub(crate) const LP_ALT_IPM_ITERS: f64 = 33.0;
+
+    /// 1 スレッドの交互で、相手の何倍の手間になったら番を渡すか (`ENOMOTO_T_LP_ALT_RATIO`)。倍々なので切り替えの数は手間の対数で済む。
+    pub(crate) const LP_ALT_RATIO: f64 = 2.0;
+
     /// 内点法 + クロスオーバーを独立な成分ごとに分けて行うときの、1 つで解く成分の変数の数の下限
     /// (`ENOMOTO_T_XO_SPLIT_MIN_VARS`、0 で分けない)。これより小さい成分はまとめて解く。
     pub(crate) const XO_SPLIT_MIN_VARS: usize = 1000;

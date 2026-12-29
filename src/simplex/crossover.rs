@@ -1049,6 +1049,11 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
     }
     crate::phase_timing::mark("xo_ipm_start");
     let _ = crate::interior_point::kkt::take_too_large();
+    // 下のやり直し (`ENOMOTO_XO_IPM_RETRY_PC`) をするか
+    let retry_pc = if xo.given_point.is_none() && pc.is_none() && pdlp_mode == 0 && cost_perturb == 0.0 { tunable!("ENOMOTO_XO_IPM_RETRY_PC", 3u8, u8) } else { 0 };
+    // 試作 `ENOMOTO_T_XO_IPM_RETRY_UNCONV=1` (既定 0、analysis/rootlp5_20261229 の 4・5 節): やり直しを「受理できないとき」でなく「収束しなかったとき」に
+    // 走らせる。停滞は [`WarmStart::stale_stop`] で見つけ、受理できる点があれば、やり直しが収束したときだけ置き換える
+    let retry_unconv = retry_pc != 0 && tunable!("ENOMOTO_T_XO_IPM_RETRY_UNCONV", 0u8, u8) != 0;
     let mut ipm = if let Some((gx, gy, _)) = xo.given_point {
         BoxIpmResult {
             status: Status::Optimal,
@@ -1082,13 +1087,14 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         }
         r
     } else if pdlp_mode == 0 {
-        if xo.dual_center.is_some() || xo.dual_feasible_known || bound_gap > 0.0 {
+        if xo.dual_center.is_some() || xo.dual_feasible_known || bound_gap > 0.0 || retry_unconv {
             let warm = WarmStart {
                 y: xo.dual_center,
                 dual_feasible_known: xo.dual_feasible_known,
                 lower_bound: if bound_gap > 0.0 { Some(&lb_fn) } else { None },
                 bound_gap,
                 bound_pres: tunable!("ENOMOTO_T_XO_BOUND_PRES", prm::IPM_ACCEPT_REL, f64),
+                stale_stop: retry_unconv,
                 ..Default::default()
             };
             solve_box_lp_warm(&a_j, &b_j, &c_j, &l_j, &u_j, max_iters, Some(&warm))
@@ -1144,7 +1150,6 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
     // 列があり、そろえない内点法は相補性 1e-60 でもギャップ 0.25 のまま 172 反復で破綻したが、k = 2・3 なら数ミリ秒で収束した。
     crate::interior_point::boxed::clear_prebuilt_kkt();
     let too_large = crate::interior_point::kkt::take_too_large() && ipm.status == Status::NotSolved && ipm.iters == 0;
-    let retry_pc = if xo.given_point.is_none() && pc.is_none() && pdlp_mode == 0 && cost_perturb == 0.0 { tunable!("ENOMOTO_XO_IPM_RETRY_PC", 3u8, u8) } else { 0 };
     if retry_pc != 0 && !crate::cancel::is_cancelled() && !(xo.dual_feasible_known && ipm.status == Status::Infeasible) {
         let acc_gap = tunable!("ENOMOTO_T_XO_ACCEPT_GAP_REL", prm::IPM_ACCEPT_GAP_REL, f64);
         let ok = ipm.rel_res.0.max(ipm.rel_res.1) <= prm::IPM_ACCEPT_REL && ipm.rel_res.2 <= acc_gap;
@@ -1154,7 +1159,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         if same && debug {
             eprintln!("CROSSOVER ipm: KKT factor too large; not retrying with prescaling mode {retry_pc} (same pattern)");
         }
-        if ipm.status != Status::Optimal && !(ipm.status == Status::NotSolved && ok) && !same {
+        if ipm.status != Status::Optimal && (retry_unconv || !(ipm.status == Status::NotSolved && ok)) && !same {
             if debug {
                 eprintln!("CROSSOVER ipm status={:?} iters={} rel_res={:?}; retrying with prescaling mode {retry_pc}", ipm.status, ipm.iters, ipm.rel_res);
             }
@@ -1180,7 +1185,14 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
                 *v /= d;
             }
             r.iters += ipm.iters;
-            ipm = r;
+            if r.status != Status::Optimal && ipm.status == Status::NotSolved && ok {
+                if debug {
+                    eprintln!("CROSSOVER ipm retry status={:?} iters={} rel_res={:?}; keeping the first point", r.status, r.iters, r.rel_res);
+                }
+                ipm.iters = r.iters;
+            } else {
+                ipm = r;
+            }
         }
     }
     // 試験用 (`ENOMOTO_T_XO_IPM_RETRY_PDLP=k`、0 でしない。課題 PDLG): 内点法が受理できる点に達しなければ、PDLP を k 反復 (許容 1e-4)
@@ -1889,7 +1901,8 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
     // どちらも 0 で無効。残りの階数は仕上げの単体法が埋める (既定値は Netlib + Kennington の比較で
     // 決めた: docs/crossover.md)。
     let skip_frac = tunable!("ENOMOTO_T_XO_DUAL_SKIP_FRAC", prm::DUAL_SKIP_FRAC, f64);
-    let time_factor = tunable!("ENOMOTO_T_XO_DUAL_TIME_FACTOR", prm::DUAL_TIME_FACTOR, f64);
+    // 1 スレッドの交互 (試作 `ENOMOTO_LP_ALT1T`) では壁時計の上限をかけない (相手の番の時間まで数えてしまい、走りごとに道筋が変わる。長引いても相手が受け持つ)
+    let time_factor = if crate::cancel::alt_on() { 0.0 } else { tunable!("ENOMOTO_T_XO_DUAL_TIME_FACTOR", prm::DUAL_TIME_FACTOR, f64) };
     let t_dual0 = Instant::now();
     let skip_dual = !proj_push || (n_active as f64) < skip_frac * m as f64;
     if skip_dual && debug {
@@ -2789,7 +2802,8 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         // とき (共有の下界がある) は、主の押し出し (`ENOMOTO_T_XO_MEGIDDO_TIME_FACTOR_RACE`) と同じく上限をかけない。opm2-z10-s4 の根の LP:
         // 上限 (内点法 13.5 秒の 1 倍 + 1 秒) で候補 12.3 万列のうち 10.6 万列を残し、双対実行不能 1,593 列から仕上げの主単体法が停滞して頂点なし。
         // 上限なしなら押し出し 88 秒で仕上げ 0 反復。
-        let no_limit = crate::cancel::bound().is_some() && env_str!("ENOMOTO_XO_DUAL_MEGIDDO_RACE_NOLIMIT").is_some_and(|v| v != "0");
+        // 1 スレッドの交互 (試作 `ENOMOTO_LP_ALT1T`) も上限をかけない (壁時計は相手の番の時間まで数え、走りごとに道筋が変わる)
+        let no_limit = crate::cancel::alt_on() || (crate::cancel::bound().is_some() && env_str!("ENOMOTO_XO_DUAL_MEGIDDO_RACE_NOLIMIT").is_some_and(|v| v != "0"));
         let secs = if no_limit { 1e6 } else { (mfac * ipm_secs + if mfac > 0.0 { 1.0 } else { 0.0 }).clamp(0.0, 1e6) };
         let deadline = Instant::now() + std::time::Duration::from_secs_f64(secs);
         let t_push = Instant::now();
