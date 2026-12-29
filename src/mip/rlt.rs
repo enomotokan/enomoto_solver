@@ -7,6 +7,7 @@
 //! - `1` 外側の最初の根のカットのループが終わった所で、検出・分離・下界の伸び (破れた式を足して LP を解き直す) を測り、木に入らずに終える
 //! - `b` 根のカットのループの前に同じことをして、効いている行をカットとして残し、ループへ進む (ループの後で終える)
 //! - `n` 分離は 1 ラウンドだけ (LP に足さない)、`f` 全項が関係で置き換わった式だけを足す、`d` 1 本の関係と上下限だけの式 (掛け算をしない) だけを足す、
+//!   `a` 片側の関係しかない積だけでできた式だけを足す (`f` と一緒に使うと、全項が片側の関係で置き換わった式だけ)、
 //!   `q` 衝突グラフと x·x = x だけで破れる式も探す
 //!
 //! ## 検出
@@ -372,6 +373,8 @@ pub(crate) struct Cut {
     pub(crate) cls: Cls,
     /// 関係の項を 1 つも使わない (衝突グラフと x·x = x だけ)
     clq_only: bool,
+    /// 使った関係の積に、上と下の両側の関係があるものが 1 つ以上ある (偽なら片側だけの積の関係だけでできた式)
+    two: bool,
 }
 
 /// 上下限からの式 (McCormick)。`under` なら a·b の下、偽なら上の、点 `z` で一番きついもの
@@ -397,6 +400,8 @@ pub(crate) struct SepOpt {
     pub(crate) direct: bool,
     pub(crate) clq: bool,
     pub(crate) only_full: bool,
+    /// 両側の関係のある積を使う式を返さない
+    pub(crate) one_sided: bool,
 }
 
 #[derive(Default, Debug, Clone)]
@@ -409,6 +414,9 @@ pub(crate) struct SepStat {
     n: [usize; 4],
     max_eff: [f64; 4],
     clq_only: usize,
+    /// [`Cut::two`] の式: 型ごと
+    n2: [usize; 4],
+    max_eff2: [f64; 4],
     stopped: bool,
 }
 
@@ -488,6 +496,10 @@ pub(crate) fn separate(p: &MipProblem, lo: &[f64], up: &[f64], g: &CliqueGraph, 
         st.n[i] += 1;
         st.max_eff[i] = st.max_eff[i].max(c.eff);
         st.clq_only += usize::from(c.clq_only);
+        if c.two {
+            st.n2[i] += 1;
+            st.max_eff2[i] = st.max_eff2[i].max(c.eff);
+        }
     };
     for &(i, j) in &keys {
         let v = &pr.rels[i as usize..j as usize];
@@ -525,7 +537,7 @@ pub(crate) fn separate(p: &MipProblem, lo: &[f64], up: &[f64], g: &CliqueGraph, 
                 wk.lin(&h, -1.0, &mut k);
                 if let Some((row, rhs, eff)) = wk.take(k, lo, up, z) {
                     if eff > min_eff {
-                        let c = Cut { row, rhs, eff, cls: Cls::Direct, clq_only: false };
+                        let c = Cut { row, rhs, eff, cls: Cls::Direct, clq_only: false, two: e[0].is_some() && e[1].is_some() };
                         note(&mut st, &c);
                         out.push(c);
                     }
@@ -632,6 +644,7 @@ pub(crate) fn separate(p: &MipProblem, lo: &[f64], up: &[f64], g: &CliqueGraph, 
             // 破れ = Σ (置き換えの値 − 積の値) − 余裕 × 因子
             let mut viol = -slack * (sig * zv + phi);
             let (mut n_loose, mut n_tight, mut n_rel, mut ok) = (0u32, 0u32, 0u32, true);
+            let mut two = false;
             let mut k0 = -b * phi;
             wk.add(v, -b * sig);
             for &(j, a) in &p.rows[r] {
@@ -660,7 +673,8 @@ pub(crate) fn separate(p: &MipProblem, lo: &[f64], up: &[f64], g: &CliqueGraph, 
                     wk.lin(&l, q, &mut k0);
                     continue;
                 }
-                let rel = best.get(&pair(v as u32, j as u32)).and_then(|e| e[usize::from(!under)]);
+                let ent = best.get(&pair(v as u32, j as u32));
+                let rel = ent.and_then(|e| e[usize::from(!under)]);
                 let mc = mccormick(v as u32, j as u32, lo, up, z, under);
                 let mv = mc.as_ref().map(|l| l.at(z));
                 let use_rel = match (rel, mv) {
@@ -677,6 +691,7 @@ pub(crate) fn separate(p: &MipProblem, lo: &[f64], up: &[f64], g: &CliqueGraph, 
                 viol += d;
                 if use_rel {
                     n_rel += 1;
+                    two |= ent.is_some_and(|e| e[0].is_some() && e[1].is_some());
                 } else if d < -1e-9 {
                     n_loose += 1;
                 } else {
@@ -695,9 +710,9 @@ pub(crate) fn separate(p: &MipProblem, lo: &[f64], up: &[f64], g: &CliqueGraph, 
             let Some((row, rhs, eff)) = wk.take(k0, lo, up, z) else { continue };
             let cls = if n_loose > 0 { Cls::Mix } else if n_tight > 0 { Cls::MixTight } else { Cls::Full };
             if eff > min_eff {
-                let c = Cut { row, rhs, eff, cls, clq_only: n_rel == 0 };
+                let c = Cut { row, rhs, eff, cls, clq_only: n_rel == 0, two };
                 note(&mut st, &c);
-                if !opt.only_full || cls == Cls::Full {
+                if (!opt.only_full || cls == Cls::Full) && !(opt.one_sided && two) {
                     out.push(c);
                 }
             }
@@ -769,7 +784,7 @@ impl<L: MipLp> Solver<'_, L> {
             p.n, p.m, p.nnz, t.elapsed().as_secs_f64(), self.start.elapsed().as_secs_f64(), o0 + off, pr.summary(p)
         );
         let only_d = has('d');
-        let opt = SepOpt { mult: !only_d, direct: !has('f'), clq: has('q'), only_full: has('f') };
+        let opt = SepOpt { mult: !only_d, direct: !has('f'), clq: has('q'), only_full: has('f'), one_sided: has('a') };
         let base = self.lp.num_rows();
         let rounds = tunable!("ENOMOTO_T_MIP_RLT_ROUNDS", 50, usize);
         let per = tunable!("ENOMOTO_T_MIP_RLT_ROWS", 500, usize);
@@ -781,13 +796,20 @@ impl<L: MipLp> Solver<'_, L> {
             let (cuts, st) = separate(p, &lo, &up, &g, &pr, &z, &opt, &|| Instant::now() > end);
             let dt = t1.elapsed().as_secs_f64();
             t_sep += dt;
+            // 確かめ: 今の暫定解 (この問題の実行可能解) を切る式の数 (0 のはず)
+            if let Some((zi, xi)) = self.incumbent.as_ref() {
+                let v = |c: &Cut| c.row.iter().map(|&(j, a)| a * xi[j]).sum::<f64>() - c.rhs;
+                let bad = cuts.iter().filter(|c| v(c) > 1e-5 * (1.0 + c.rhs.abs())).count();
+                let worst = cuts.iter().map(v).fold(f64::NEG_INFINITY, f64::max);
+                eprintln!("RLT: check {r} incumbent {:.6e} cut off by {bad} of {} (worst {worst:.2e})", zi + off, cuts.len());
+            }
             let nc = cuts.len();
             let e3 = cuts.iter().filter(|c| c.eff > 1e-3).count();
             let sel = select(cuts, per, p.n);
             let cl = |c: Cls| sel.iter().filter(|q| q.cls == c).count();
             eprintln!(
-                "RLT: sep {r} time {dt:.3} viol_prod {} mults {} evals {} direct {} full {} mixtight {} mix {} clq_only {} eff {:.2e} {:.2e} {:.2e} {:.2e} cuts {nc} eff>1e-3 {e3} selected {} ({} {} {} {}){}",
-                st.viol_prod, st.mults, st.evals, st.n[0], st.n[1], st.n[2], st.n[3], st.clq_only, st.max_eff[0], st.max_eff[1], st.max_eff[2], st.max_eff[3],
+                "RLT: sep {r} time {dt:.3} viol_prod {} mults {} evals {} direct {} full {} mixtight {} mix {} clq_only {} two {}/{}/{}/{} eff2 {:.2e} {:.2e} {:.2e} {:.2e} eff {:.2e} {:.2e} {:.2e} {:.2e} cuts {nc} eff>1e-3 {e3} selected {} ({} {} {} {}){}",
+                st.viol_prod, st.mults, st.evals, st.n[0], st.n[1], st.n[2], st.n[3], st.clq_only, st.n2[0], st.n2[1], st.n2[2], st.n2[3], st.max_eff2[0], st.max_eff2[1], st.max_eff2[2], st.max_eff2[3], st.max_eff[0], st.max_eff[1], st.max_eff[2], st.max_eff[3],
                 sel.len(), cl(Cls::Direct), cl(Cls::Full), cl(Cls::MixTight), cl(Cls::Mix), if st.stopped { " STOPPED" } else { "" }
             );
             if sel.is_empty() || has('n') {
@@ -941,7 +963,7 @@ mod tests {
                     let (a, b) = (rng.below(pts.len() as u64) as usize, rng.below(pts.len() as u64) as usize);
                     z = (0..n).map(|j| 0.5 * (pts[a][j] + pts[b][j])).collect();
                 }
-                let opt = SepOpt { mult: true, direct: true, clq: rng.below(2) == 0, only_full: false };
+                let opt = SepOpt { mult: true, direct: true, clq: rng.below(2) == 0, only_full: false, one_sided: false };
                 let (cuts, _) = separate(&p, &lo, &up, &g, &pr, &z, &opt, &|| false);
                 for q in &cuts {
                     ncut += 1;
