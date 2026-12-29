@@ -1,0 +1,22 @@
+MIP: new incumbent -3.7190000000e3 at node 0 (0.01s) [tree]
+MIP: root LP basis from the presolve LP probing: none
+MIP: SHRINK presolve end: restart 0, t 0.015s, incumbent -3.7190000000e3, fixed integer columns 0, free columns 1257 of 1257, root reduced-cost fixings 0
+MIP: root LP -3.7250000000e3 (77 iters, 0.04s)
+MIP: root LP size: rows 2875, free columns 1257, nonzeros 18320
+MIP: root LP work: 0.004520 tick-s (77 iters, 0.015s)
+MIP: SHRINK root LP end: restart 0, t 0.038s, incumbent -3.7190000000e3, fixed integer columns 0, free columns 1257 of 1257, root reduced-cost fixings 0
+MIP: RLT: detect 0.007s work 0.002 of budget 1.621 products 408 (eq 0, both 0, under 0, over 408; int*int 408) relations 917 [rel+rel 0, rel+ib 0, rel+clq 0, rel+row2 0, rel+bnd 917, ib+row2 0] cand 10098 redundant 1714 clique_exact 6550 ib_row2_pairs 0 rows3 1683 rows2 0
+MIP: RLT: sep 0.004s work 0.003 viol_prod 83 evals 32255 direct 0 full 526 (two-sided 0) mixtight 789 mix 331
+MIP: RLT: 719 candidates, 719 after its own selection, nonzeros 5825
+SEPLEARN root restarts 0 root: gain 6.000000e0 sep secs 0.023 ticks 12902696
+SEPLEARN root restarts 0 root rlt        calls 1 cands 719 chosen 22 act1 0 gain 0.0000e0 (0.0%) surv 0/0 (0%) secs 0.012 ticks 4253189 work 6636 skipped 0 capped 0 score 0.10
+CUTSTOP {"reason":"gap_closed","restarts":0,"bg":false,"second":false,"rounds":1,"max_rounds":25,"phase2":false,"stall":0,"intobj_stall":0,"obj0":-3.7250000000e3,"obj1":-3.7190000000e3,"lp_ok":true,"inc":-3.7190000000e3,"nfrac":0,"fsum":-0.0000,"nint":1257,"ncuts":24,"t_loop":0.037,"t":0.078,"sense":1,"tk_loop":46688756,"tk_lp":4520083}
+MIP: cut loop done: 24 cuts added, 24 in LP, pool 606 cuts (5322 nonzeros), obj -3.7250000000e3 -> -3.7190000000e3
+MIP: the root LP bound -3.7190000000e3 closed the gap to the prune limit -3.7199962810e3 (incumbent Some(-3719.0), 0.10s)
+MIP: PAR4ROLE: helpers a 0 b 0, helper solutions 0, accepted as incumbent 0, s heuristics while waiting 0 found 0
+MIP: leaves with all integer columns fixed and no LP result (all threads, cumulative): 0; closed by a fresh LP: infeasible 0 at the prune limit 0 new incumbent 0; left unresolved 0
+MIP: cuts violated by the incumbent (all threads): incumbent inside the bounds 0, outside 0
+MIP: PRECHAIN L summary: incumbents to the LCG 0 (first at -), LCG under the cutoff: 398 conflicts, 0 learned (0 units), LCG solutions to Local-MIP 1, cutoff-based LCG bounds to FJ 0, LP probing with a cutoff 0 (children cut by the cutoff 0, reduced-cost fixings 0)
+MIP: POLISH_STRICT=2: incumbent polishes 0 (replaced 0), 0.000s; polished on acceptance (POLISH_NEED) 0
+MIP: ORIGCHK: checked 1 incumbents in the original problem, 0 violated it beyond rounding, 0 polished there (value replaced), 0 rejected, 0 not checked before the deadline, 0 not mappable, 0.002s; integral node LPs branched instead of closed 0
+{"status": "optimal", "objective": -3719.0, "bound": -3719.0, "nodes": 0, "time": 4.872982594999485, "first": 1.6378749510000001}

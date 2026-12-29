@@ -1998,13 +1998,13 @@ pub(crate) static DSE_LAZY_CHECK: [std::sync::atomic::AtomicU64; 3] = [const { s
 /// `ENOMOTO_MIP_DSE_LAZY` の数え ([`DseState::need`]、`ENOMOTO_MIP_LOG` で印字): [後回しにした求解, その始めに未知だった行 (前の求解から未知のまま引き継いだ行も重ねて数える), 後で埋めた行]
 pub(crate) static DSE_LAZY_STATS: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 
-/// 試作 `ENOMOTO_MIP_DSE_LAZY` (既定では使わない。analysis/dselazy_20261225): 出発の基底の厳密な DSE 重みを全部の行で作らず、
-/// 行が実行不能になって離基の候補に入ったときに、そのときの基底で作る。`1`・`check` (照合つき) は全部の求解、
-/// `t`・`tcheck` は双子の LP の後に本体で仕上げる求解 ([`DseLazyScope`]) の中だけ。
+/// `ENOMOTO_MIP_DSE_LAZY` (2026-12-29 から `t` が既定、`=0` で切。利用者の承認、HEAD5 経由。analysis/dselazy_20261225・noinc5_20261227 の 4 節):
+/// 出発の基底の厳密な DSE 重みを全部の行で作らず、行が実行不能になって離基の候補に入ったときに、そのときの基底で作る。
+/// `t`・`tcheck` (照合つき) は双子の LP の後に本体で仕上げる求解 ([`DseLazyScope`]) の中だけ、`1`・`check` は全部の求解。
 fn dse_lazy_mode() -> u8 {
     static V: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-    *V.get_or_init(|| match env_str!("ENOMOTO_MIP_DSE_LAZY") {
-        None | Some("0") => 0,
+    *V.get_or_init(|| match env_def!("ENOMOTO_MIP_DSE_LAZY", "t") {
+        None => 0,
         _ if !dse_exact_sparse() => 0,
         Some("t" | "tcheck") => 1,
         Some(_) => 2,

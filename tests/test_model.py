@@ -582,3 +582,70 @@ def test_rows_written_in_a_tiny_unit_are_kept():
     m.set_objective(-1 * x)
     m.add_constraint(2e-15 * x <= 1e-15)
     assert m.solve(log=False).objective == pytest.approx(-0.5)
+
+
+# -- 絶対値 1e20 以上の境界・右辺は無限大 (HiGHS と同じ。係数はそのまま) ---------------------------------
+
+
+@pytest.mark.parametrize("vtype", [float, int])
+def test_huge_bounds_are_infinite(vtype):
+    M = Model()
+    x = M.add_variable(vtype, -1e30, 1e20)
+    assert (x.lb, x.ub) == (-math.inf, math.inf)
+    M.set_objective(1 * x)
+    s = M.solve(log=False, distinguish_infeasible_unbounded=True)
+    assert s.status == "unbounded" and s.objective is None
+    # 線より下の値は有限のまま
+    y = M.add_variable(vtype, -9.9e19, 9.9e19)
+    assert (y.lb, y.ub) == (-9.9e19, 9.9e19)
+
+
+@pytest.mark.parametrize("vtype", [float, int])
+def test_huge_right_hand_sides_are_infinite(vtype):
+    M = Model()
+    x = M.add_variable(vtype, 0, math.inf)
+    M.set_objective(1 * x, sense="maximize")
+    M.add_constraint(x <= 1e30)
+    M.add_constraint(x >= -1e30)
+    assert M.solve(log=False, distinguish_infeasible_unbounded=True).status == "unbounded"
+    # 何も縛らない行があっても、ほかの行はそのまま効く
+    M.add_constraint(x <= 7)
+    s = M.solve(log=False)
+    assert s.status == "optimal" and approx(s.objective, 7)
+
+
+def test_huge_values_on_the_wrong_side_are_rejected():
+    M = Model()
+    x = M.add_variable(float, 0, 1)
+    for lb, ub in [(1e30, math.inf), (-math.inf, -1e30), (1e20, 1e20), (math.inf, math.inf)]:
+        with pytest.raises(ValueError):
+            M.add_variable(float, lb, ub)
+    for g in [x >= 1e30, x <= -1e30, x == 1e30, x == -1e30]:
+        with pytest.raises(ValueError):
+            M.add_constraint(g)
+    # 断った制約は残らない
+    M.set_objective(1 * x, sense="maximize")
+    s = M.solve(log=False)
+    assert s.status == "optimal" and approx(s.objective, 1)
+
+
+@pytest.mark.parametrize("marker", [False, True])
+def test_mps_huge_values(tmp_path, marker):
+    """MPS の境界・右辺・範囲の 1e30 は無限大。範囲行は残った片側だけの制約になる"""
+    on, off = ("    M1 'MARKER' 'INTORG'\n", "    M2 'MARKER' 'INTEND'\n") if marker else ("", "")
+    head = "NAME t\nROWS\n N obj\n L c\n G r\nCOLUMNS\n" + on + "    x obj 1 c 1\n    x r 1\n" + off
+    p = tmp_path / "a.mps"
+
+    def solve(tail):
+        p.write_text(head + tail + "ENDATA\n")
+        M = Model()
+        M.readModel(str(p))
+        return M.solve(log=False, distinguish_infeasible_unbounded=True)
+
+    s = solve("RHS\n    R c 1e30 r -1e30\nBOUNDS\n LO B x -1e30\n")
+    assert s.status == "unbounded"
+    # r は [-5, +inf): 範囲 1e30 で上側は無限、下側は効く
+    s = solve("RHS\n    R c 1e30 r -5\nRANGES\n    R r 1e30\nBOUNDS\n LO B x -1e30\n")
+    assert s.status == "optimal" and approx(s.objective, -5)
+    with pytest.raises(ValueError):
+        solve("RHS\n    R r 1e30\n")
