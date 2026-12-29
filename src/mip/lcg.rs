@@ -885,6 +885,8 @@ pub struct Engine {
     lin: super::linlearn::LinPool,
     /// 診断 `ENOMOTO_MIP_LCGDUP` ([`DupDiag`])
     dup: Option<Box<DupDiag>>,
+    /// 診断 `ENOMOTO_MIP_DEBUG_LEAFROW` ([`super::leafrow`])
+    leafrow: Option<Box<super::leafrow::LeafRow>>,
     /// 試作 `ENOMOTO_MIP_EQLIT` ([`super::eqlit`]): 同値の文字のまとめの状態 (置いている同値・固定・書き直した行)。行は `rows` の後ろに並べる
     eq: super::eqlit::State,
     /// `rows` のうち [`Self::set_rows`] で置いた行 (前に並べる)
@@ -974,6 +976,9 @@ impl DupDiag {
 
 impl Drop for Engine {
     fn drop(&mut self) {
+        if let Some(l) = self.leafrow.as_ref() {
+            l.report(self.lin.leaf_st);
+        }
         if let Some(dd) = self.dup.as_ref() {
             // `rm`: 形 5 の縮約の数 (縮約した組、縮約の前の変更、除いた変更。プロセス全体の累計)
             let rm: Vec<u64> = super::domain::REC_MIN.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
@@ -1483,6 +1488,7 @@ impl Engine {
             hist: super::lcgwaste::on().then(Vec::new),
             lin: super::linlearn::LinPool::new(n, pool_cap()),
             dup: lcgdup().then(|| Box::new(DupDiag::default())),
+            leafrow: super::leafrow::LeafRow::make(),
         };
         if e.dup.is_some() {
             e.pool.rm_why = Some(Default::default());
@@ -2895,6 +2901,11 @@ impl Engine {
         k
     }
 
+    /// 診断 [`super::leafrow`]: 木の行を影の溜めに足す (探索には使わない)。影の溜めが何か出した回数を返す
+    pub(crate) fn leafrow_tree(&mut self, rows: Vec<super::rcrow::RcRow>, u: f64) -> u64 {
+        self.leafrow.as_mut().map_or(0, |l| l.add_tree(rows, u))
+    }
+
     /// 試作 `ENOMOTO_MIP_RCROW`: 外の行の右辺を打ち切り値 `u` で締め直す。締まった行があれば写しを始めまで戻す。締まった行の数を返す
     pub fn lin_retarget(&mut self, p: &MipProblem, u: f64) -> usize {
         if self.closed || !self.lin.has_ext || self.d.is_none() {
@@ -3210,6 +3221,11 @@ impl Engine {
         // 段 2 (`c`): 衝突を線形の制約のままでも解析する
         let lin_conf = super::linlearn::conf_on();
         let mut lin = std::mem::take(&mut self.lin);
+        // 診断 `ENOMOTO_MIP_DEBUG_LEAFROW`: 葉の証明の行の影の溜め (定義域も溜めも変えない)
+        let mut leafrow = self.leafrow.take();
+        if let Some(l) = leafrow.as_mut() {
+            l.begin_run(p);
+        }
         let mut under = Under::Budget;
         // 仮定つきの呼び出しの前後は写しの始めから (前の仮定の決定を残さない)
         if !assum.is_empty() || self.under {
@@ -3255,6 +3271,8 @@ impl Engine {
             let u = host.limit().min(cutoff);
             obj_dep |= u.is_finite();
             conf_node = false;
+            // 次の矛盾が葉の LP の証明の行そのものから始まるか (診断)
+            let conf_leaf = pend_proof.is_some() && !pend_node;
             let conflict: Option<Start> = 'prop: loop {
                 // 葉の LP の証明の行 (前の周で受け取った。定義域は変えていないので破れたまま)
                 if let Some((c, r)) = pend_proof.take() {
@@ -3500,7 +3518,11 @@ impl Engine {
                 }
                 let tcl = lin_conf.then(|| super::linlearn::LinClock::start(super::linlearn::clock_kind::CL_PROP));
                 let tl = &mut table;
+                let lrr = leafrow.as_deref();
                 let mut tagger = |c: &Clause, dd: &mut Domain| {
+                    if let Some(l) = lrr {
+                        l.note_prop(l.is_leaf_clause(&c.to_vec()));
+                    }
                     tl.push(own(encode_cl(c, -f64::NAN)));
                     dd.set_cut_tag(TAG_OFF + tl.len() - 1);
                 };
@@ -3610,6 +3632,12 @@ impl Engine {
                 }
             };
             prop_pos = d.stack_len();
+            if let Some(l) = leafrow.as_mut() {
+                match &conflict {
+                    Some(st) => l.on_conflict(&mut d, conf_leaf, if let Start::Lits(c) = st { Some(c) } else { None }),
+                    None => l.check(&mut d, p, u),
+                }
+            }
             if let Some(st) = conflict {
                 out.conflicts += 1;
                 // 診断 `ENOMOTO_MIP_DETTRACE` (既定では使わない、analysis/parlcg_20261213 の 9 節): 衝突ごとに、スレッド・衝突の数・手間の部分ごとの生の数・
@@ -3855,6 +3883,9 @@ impl Engine {
                 prop_pos = prop_pos.min(target);
                 let marked = sym_used.get();
                 out.sym[2] += marked as u64;
+                if let Some(l) = leafrow.as_mut().filter(|_| conf_leaf) {
+                    l.note_clause(&learned);
+                }
                 if let Some(cd) = self.cdiag.as_mut() {
                     cd.note(&learned, !obj_dep);
                 }
@@ -4328,13 +4359,23 @@ impl Engine {
                 // 葉: 整数列が全部決まった
                 let mut bounded_leaf = false;
                 let x: Option<Vec<f64>> = if has_cont {
+                    if let Some(l) = leafrow.as_mut() {
+                        l.on_leaf(&mut d);
+                    }
                     match host.leaf(&d) {
                         Leaf::Feasible(x) => Some(x),
                         Leaf::Infeasible(Some(pr)) => {
                             // 証明の行から解析する (次の周の始めで)
                             out.proof_leaves += 1;
                             pend_node = false;
+                            let raw = leafrow.as_ref().map(|_| pr.clone());
+                            let k0 = lin.st[1] + lin.st[8];
+                            lin.leaf_mode = true;
                             pend_proof = Some(if lin_on { lin.learn(p, &d, pr.0, pr.1) } else { pr });
+                            lin.leaf_mode = false;
+                            if let (Some(l), Some((c, r))) = (leafrow.as_mut(), raw) {
+                                l.add(p, &d, c, r, lin.st[1] + lin.st[8] > k0);
+                            }
                             continue;
                         }
                         Leaf::Infeasible(None) => {
@@ -4414,6 +4455,11 @@ impl Engine {
                     }
                 };
                 let leaf_sol = x.is_some();
+                if let (Some(l), Some(x)) = (leafrow.as_mut(), x.as_ref()) {
+                    if p.objective(x) - p.offset < u {
+                        l.on_sol(&mut d);
+                    }
+                }
                 if let Some(x) = x {
                     out.solutions += 1;
                     self.primal_frac = 1.0;
@@ -4597,6 +4643,10 @@ impl Engine {
         self.prop_pos = prop_pos;
         self.rows_all = rows_all;
         self.lin = lin;
+        if let Some(l) = leafrow.as_mut() {
+            l.end_run();
+        }
+        self.leafrow = leafrow;
         self.tainted = tainted;
         self.taint_from = taint_from;
         self.issued = issued;

@@ -1,6 +1,6 @@
 """根の LP が重い 5 問の LP を、解き方ごとに 1T・1 本ずつ直列で解く: python3 lp5.py <当方の版> <LP の置き場> <highspy_extras の置き場> <秒> [問題,…] [腕,…]
 追加の部品があると solver=ipm は HiPO を選ぶので、IPX は solver=ipx で頼む。
-腕: os = 当方の二段解法 (単体)、oi = 当方の内点法 + クロスオーバー、hs = HiGHS 1.16.1 双対単体、hi = 同 IPX、hp = 同 HiPO (highspy-extras 1.16.1)。HiGHS は前処理つき・クロスオーバーつき。
+腕: oa = oi を拡大系だけで (ENOMOTO_IPM_AUGMENTED=1)、os = 当方の二段解法 (単体)、oi = 当方の内点法 + クロスオーバー、hs = HiGHS 1.16.1 双対単体、hi = 同 IPX、hp = 同 HiPO (highspy-extras 1.16.1)。HiGHS は前処理つき・クロスオーバーつき。
 LP は MIP の前処理の後のもの (../rootheavy_20261228/run.py の dump と同じ札で書き出し)、整数の印は ../rootheavy_20261228/relax.py で先に外す (印があると当方は MIP として解くので、残っていれば止まる)。結果 res.jsonl、出力 logs/。済んだ組は飛ばす。計測中の印を置く"""
 import atexit, gzip, json, os, signal, subprocess, sys, time
 from pathlib import Path
@@ -33,7 +33,7 @@ for p in P:
     for a in A:
         if (p, a, TL) in done: continue
         f = f"{L}/{p}.mps"
-        if a[0] == "o": c = [sys.executable, "-c", OURS, f, TL, {"os": "simplex", "oi": "ipm_crossover"}[a], V]; e = base | dict(PYTHONPATH=V + "/python", ENOMOTO_DEBUG_IPM="1", ENOMOTO_DEBUG_CROSSOVER="1", ENOMOTO_IPM_PROF="1")
+        if a[0] == "o": c = [sys.executable, "-c", OURS, f, TL, {"os": "simplex", "oi": "ipm_crossover", "oa": "ipm_crossover"}[a], V]; e = base | dict(PYTHONPATH=V + "/python", ENOMOTO_DEBUG_IPM="1", ENOMOTO_DEBUG_CROSSOVER="1", ENOMOTO_IPM_PROF="1") | (dict(ENOMOTO_IPM_AUGMENTED="1") if a == "oa" else {})
         else: c = [sys.executable, "-c", HI, f, TL, {"hs": "simplex", "hi": "ipx", "hp": "hipo"}[a]]; e = base | dict(PYTHONPATH=X)
         with gzip.open(LG / f"{p}_{a}.log.gz", "wt") as g:
             q = subprocess.Popen(c, env=e, cwd="/", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace"); t0 = time.time(); r = {}

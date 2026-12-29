@@ -33,8 +33,8 @@ def write(f, c, lb, ub, it, R, L, U, off):
         elif it[j]: w(f" PL BND C{j}\n")
     w("ENDATA\n"); o.close()
 def pick(a, cap=10.0):
-    """分ける列: 幅の小さい順に、増える非零の合計が cap × 元の非零 を越えないところまで"""
-    w = np.round(a["ub"]) - np.round(a["lb"]); nz = np.diff(a["st"]); J = [int(j) for j in np.nonzero((a["integ"] > 0) & np.isfinite(a["lb"]) & np.isfinite(a["ub"]) & (w >= 2) & (w < 1e6))[0]]; J.sort(key=lambda j: (w[j], j)); s, out = 0, []
+    """分ける列: 幅の小さい順に、増える非零の合計が cap × 元の非零 を越えないところまで。幅 1000 を越える列は LP が重くなりすぎるので道具では分けない"""
+    w = np.round(a["ub"]) - np.round(a["lb"]); nz = np.diff(a["st"]); J = [int(j) for j in np.nonzero((a["integ"] > 0) & np.isfinite(a["lb"]) & np.isfinite(a["ub"]) & (w >= 2) & (w <= 1000))[0]]; J.sort(key=lambda j: (w[j], j)); s, out = 0, []
     for j in J:
         s += (nz[j] + 2) * w[j]
         if s > cap * max(len(a["v"]), 1) or s > 3e6: break  # 3e6 はこの Python の道具のメモリの都合
@@ -92,4 +92,7 @@ def implied(a):
 def get(f):
     h = load(f); a = arrays(h); a["off"] = h.getLp().offset_; implied(a); return a
 if __name__ == "__main__":
-    a = get(sys.argv[1]); S = pick(a, float(sys.argv[4]) if len(sys.argv) > 4 else 10.0); r = build(a, sys.argv[3], S); write(sys.argv[2], *r[:8]); print(len(S), "列を分けた、強めた行", r[8])
+    a = get(sys.argv[1]); fr = sys.argv[3] == "fsub"
+    if fr:  # 根の LP で小数の列だけを分ける
+        sys.argv[3] = "sub"; h = load(sys.argv[1]); lp = h.getLp(); lp.integrality_ = []; h.passModel(lp); h.run(); x = np.array(h.getSolution().col_value); keep = np.abs(x - np.round(x)) > 1e-6
+    S = pick(a, float(sys.argv[4]) if len(sys.argv) > 4 else 10.0); S = [j for j in S if not fr or keep[j]]; r = build(a, sys.argv[3], S); write(sys.argv[2], *r[:8]); print(len(S), "列を分けた、強めた行", r[8])
