@@ -1,0 +1,61 @@
+MIP: new incumbent 7.6000000000e1 at node 0 (0.00s) [tree]
+MIP: root LP basis from the presolve LP probing: none
+MIP: SHRINK presolve end: restart 0, t 0.002s, incumbent 7.6000000000e1, fixed integer columns 0, free columns 476 of 476, root reduced-cost fixings 0
+MIP: root LP 3.4136438176e1 (233 iters, 0.01s)
+MIP: root LP size: rows 327, free columns 476, nonzeros 919
+MIP: root LP work: 0.003696 tick-s (233 iters, 0.005s)
+MIP: SHRINK root LP end: restart 0, t 0.008s, incumbent 7.6000000000e1, fixed integer columns 0, free columns 476 of 476, root reduced-cost fixings 0
+MIP: new incumbent 7.1000000000e1 at node 0 (0.01s) [tree]
+MIP: new incumbent 7.0000000000e1 at node 0 (0.01s) [Local-MIP]
+MIP: RLT: detect 0.000s work 0.000 of budget 0.015 products 124 (eq 0, both 0, under 120, over 4; int*int 112) relations 124 [rel+rel 0, rel+ib 0, rel+clq 0, rel+row2 0, rel+bnd 8, ib+row2 116] cand 193 redundant 14 clique_exact 0 ib_row2_pairs 171 rows3 11 rows2 262
+MIP: RLT: sep 0.000s work 0.000 viol_prod 1 evals 2 direct 0 full 0 (two-sided 0) mixtight 0 mix 0
+MIP: RLT: 0 candidates, 0 after its own selection, nonzeros 0
+MIP: OBJPROBE r: round 0: randomized rounding none (incumbent Some(70.0) -> Some(70.0), 0.00s, 0.02s)
+MIP: RLT: gain 0.000e0 work 0.000 vs others 2.395e1 0.000: rate ratio 0.000e0 credit 0.000
+MIP: RLT: 0 candidates, 0 after its own selection, nonzeros 0
+MIP: OBJPROBE r: round 1: randomized rounding none (incumbent Some(70.0) -> Some(70.0), 0.00s, 0.03s)
+MIP: RLT: gain 0.000e0 work 0.000 vs others 2.646e1 0.001: rate ratio 0.000e0 credit 0.000
+MIP: RLT: 0 candidates, 0 after its own selection, nonzeros 0
+MIP: OBJPROBE r: round 2: randomized rounding none (incumbent Some(70.0) -> Some(70.0), 0.00s, 0.04s)
+MIP: RLT: gain 0.000e0 work 0.000 vs others 2.938e1 0.002: rate ratio 0.000e0 credit 0.000
+MIP: RLT: 0 candidates, 0 after its own selection, nonzeros 0
+MIP: OBJPROBE r: round 3: randomized rounding none (incumbent Some(70.0) -> Some(70.0), 0.00s, 0.05s)
+MIP: RLT: gain 0.000e0 work 0.000 vs others 3.138e1 0.004: rate ratio 0.000e0 credit 0.000
+MIP: RLT: 0 candidates, 0 after its own selection, nonzeros 0
+MIP: OBJPROBE r: round 4: randomized rounding none (incumbent Some(70.0) -> Some(70.0), 0.00s, 0.06s)
+MIP: RLT: gain 0.000e0 work 0.000 vs others 3.338e1 0.005: rate ratio 0.000e0 credit 0.000
+MIP: RLT: 0 candidates, 0 after its own selection, nonzeros 0
+MIP: OBJPROBE r: round 5: randomized rounding none (incumbent Some(70.0) -> Some(70.0), 0.00s, 0.07s)
+MIP: RLT: gain 0.000e0 work 0.000 vs others 3.340e1 0.007: rate ratio 0.000e0 credit 0.000
+MIP: RLT: 0 candidates, 0 after its own selection, nonzeros 0
+MIP: OBJPROBE r: round 6: randomized rounding none (incumbent Some(70.0) -> Some(70.0), 0.00s, 0.08s)
+MIP: RLT: gain 0.000e0 work 0.000 vs others 3.340e1 0.010: rate ratio 0.000e0 credit 0.000
+MIP: RLT: 0 candidates, 0 after its own selection, nonzeros 0
+MIP: RLT: gain 0.000e0 work 0.000 vs others 3.340e1 0.010: rate ratio 0.000e0 credit 0.000
+MIP: RLT: 0 candidates, 0 after its own selection, nonzeros 0
+MIP: OBJPROBE r: round 7: randomized rounding none (incumbent Some(70.0) -> Some(70.0), 0.00s, 0.10s)
+MIP: new incumbent 6.9000000000e1 at node 0 (0.10s) [Local-MIP]
+SEPLEARN root restarts 0 root: gain 3.340475e1 sep secs 0.041 ticks 12119848
+SEPLEARN root restarts 0 root rlt        calls 8 cands 0 chosen 0 act1 0 gain 0.0000e0 (0.0%) surv 0/0 (0%) secs 0.007 ticks 83276 work 8 skipped 0 capped 0 score 0.10
+CUTSTOP {"reason":"early_restart","restarts":0,"bg":false,"second":false,"rounds":8,"max_rounds":25,"phase2":false,"stall":3,"intobj_stall":2,"obj0":3.4136438176e1,"obj1":6.7541187063e1,"lp_ok":true,"inc":6.9000000000e1,"nfrac":14,"fsum":3.7291,"nint":271,"ncuts":104,"t_loop":0.085,"t":0.097,"sense":1,"tk_loop":28034475,"tk_lp":3696449}
+MIP: cut loop done: 141 cuts added, 104 in LP, pool 408 cuts (3639 nonzeros), obj 3.4136438176e1 -> 6.7541187063e1
+MIP: ROOTRESTART2 tree work: 0.13s (RR2FIX w: elapsed so far without the root heuristics and the background cut wait; root LP 3.413644e1, root bound 6.754119e1, incumbent 6.900000e1, cut loop 0.09s, left 299.87s)
+MIP: RLT: gain 0.000e0 work 0.000 vs others 3.340e1 0.012: rate ratio 0.000e0 credit 0.000
+MIP: RLT: 0 candidates, 0 after its own selection, nonzeros 0
+MIP: OBJPROBE r: round 0: randomized rounding none (incumbent Some(69.0) -> Some(69.0), 0.00s, 0.11s)
+MIP: RLT: gain 0.000e0 work 0.000 vs others 3.340e1 0.015: rate ratio 0.000e0 credit 0.000
+MIP: RLT: 0 candidates, 0 after its own selection, nonzeros 0
+MIP: RLT: gain 0.000e0 work 0.000 vs others 3.340e1 0.015: rate ratio 0.000e0 credit 0.000
+MIP: RLT: 0 candidates, 0 after its own selection, nonzeros 0
+SEPLEARN root restarts 0 root: gain 3.440409e1 sep secs 0.056 ticks 17760150
+SEPLEARN root restarts 0 root rlt        calls 10 cands 0 chosen 0 act1 0 gain 0.0000e0 (0.0%) surv 0/0 (0%) secs 0.007 ticks 83276 work 10 skipped 0 capped 0 score 0.10
+CUTSTOP {"reason":"gap_closed","restarts":0,"bg":false,"second":false,"rounds":2,"max_rounds":25,"phase2":false,"stall":0,"intobj_stall":0,"obj0":6.7541187063e1,"obj1":6.8540531218e1,"lp_ok":true,"inc":6.9000000000e1,"nfrac":5,"fsum":1.1389,"nint":187,"ncuts":109,"t_loop":0.028,"t":0.125,"sense":1,"tk_loop":12251037,"tk_lp":3696449}
+MIP: cut loop done: 15 cuts added, 109 in LP, pool 478 cuts (4900 nonzeros), obj 6.7541187063e1 -> 6.8540531218e1
+MIP: the root LP bound 6.8540531218e1 closed the gap to the prune limit 6.8000069030e1 (incumbent Some(69.0), 0.13s)
+MIP: PAR4ROLE: helpers a 0 b 0, helper solutions 0, accepted as incumbent 0, s heuristics while waiting 0 found 0
+MIP: leaves with all integer columns fixed and no LP result (all threads, cumulative): 0; closed by a fresh LP: infeasible 0 at the prune limit 0 new incumbent 0; left unresolved 0
+MIP: cuts violated by the incumbent (all threads): incumbent inside the bounds 0, outside 0
+MIP: PRECHAIN L summary: incumbents to the LCG 0 (first at -), LCG under the cutoff: 6 conflicts, 0 learned (0 units), LCG solutions to Local-MIP 1, cutoff-based LCG bounds to FJ 0, LP probing with a cutoff 0 (children cut by the cutoff 0, reduced-cost fixings 0)
+MIP: POLISH_STRICT=2: incumbent polishes 0 (replaced 0), 0.000s; polished on acceptance (POLISH_NEED) 1
+MIP: ORIGCHK: checked 4 incumbents in the original problem, 0 violated it beyond rounding, 0 polished there (value replaced), 0 rejected, 0 not checked before the deadline, 0 not mappable, 0.000s; integral node LPs branched instead of closed 0
+{"status": "optimal", "objective": 69.0, "bound": 69.0, "nodes": 0, "time": 0.16404418100137264, "first": 0.011886738}

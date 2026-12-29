@@ -258,6 +258,8 @@ pub struct Domain {
     low_water: usize,
     /// [`Self::take_low_water_seen`] の側の同じ値 (LCG の「調べ済みの行」の判定用。[`Self::take_low_water`] とは別に下げる)
     low_water_seen: usize,
+    /// [`Self::take_low_water_lr`] の側の同じ値 (診断 [`super::leafrow`] 用)
+    low_water_lr: usize,
     /// 根に戻ったときに適用する大域的な境界の締め付け (列, 上限か, 値)。
     pending_global: Vec<(usize, bool, f64)>,
     /// `ENOMOTO_MIP_GLOBALFIX` (2026-11-25 から既定) の `b`: 根の伝播が矛盾した (打ち切り値より良い解がない)。以後 `reset_to_root` のたびに矛盾にする
@@ -467,6 +469,7 @@ impl Domain {
             bimpl_reason: false,
             low_water: 0,
             low_water_seen: 0,
+            low_water_lr: 0,
             pending_global: Vec::new(),
             root_dead: false,
             dbg_sol: None,
@@ -579,6 +582,11 @@ impl Domain {
         self.stack[pos.min(self.stack.len())..].iter().map(|c| (c.col, c.upper, c.new))
     }
 
+    /// [`Self::changes_since`] に、変える前の値を足したもの (列, 上限側か, 前の値, 新しい値)
+    pub(crate) fn changes_full(&self, pos: usize) -> impl DoubleEndedIterator<Item = (usize, bool, f64, f64)> + '_ {
+        self.stack[pos.min(self.stack.len())..].iter().map(|c| (c.col, c.upper, c.old, c.new))
+    }
+
     /// `ENOMOTO_MIP_LCGCREEP` ([`super::lcg::lcg_creep`]) の守り。固定点まで伝播をくり返す所 (LCG の探索・空間の見積もり・プロービング・
     /// 節の簡単化・節の溜めと論理の制約の伝播・木のノード) で共通に使う: 1 回の伝播が手間の上限で打ち切られ (`cuts0` は前の [`work_cuts`])、記録の位置 `from` より後に動いた列が
     /// 1 つ以上あり、全部が今も片側の無限な整数列なら真。上限のない整数列どうしの押し上げは固定点に着かないので、呼ぶ側はくり返しをやめる
@@ -628,6 +636,13 @@ impl Domain {
     pub(crate) fn take_low_water_seen(&mut self) -> usize {
         let l = self.low_water_seen.min(self.stack.len());
         self.low_water_seen = self.stack.len();
+        l
+    }
+
+    /// [`Self::take_low_water_seen`] と同じ形の、診断 [`super::leafrow`] 用
+    pub(crate) fn take_low_water_lr(&mut self) -> usize {
+        let l = self.low_water_lr.min(self.stack.len());
+        self.low_water_lr = self.stack.len();
         l
     }
 
@@ -1223,6 +1238,7 @@ impl Domain {
     pub fn backtrack_to(&mut self, p: &MipProblem, pos: usize) {
         self.low_water = self.low_water.min(pos);
         self.low_water_seen = self.low_water_seen.min(pos);
+        self.low_water_lr = self.low_water_lr.min(pos);
         // 診断 `ENOMOTO_MIP_NODEPROF` (analysis/effaudit_20261204): 戻した変更の数とその列の非零の数
         if super::nodeprof::on() && self.stack.len() > pos {
             super::nodeprof::count("dom_undo", (self.stack.len() - pos) as u64);
@@ -1433,6 +1449,7 @@ impl Domain {
         self.mk_old.clear();
         self.low_water = 0;
         self.low_water_seen = 0;
+        self.low_water_lr = 0;
         self.global_lo.clone_from(&self.lo);
         self.global_up.clone_from(&self.up);
     }
@@ -2328,7 +2345,7 @@ impl Domain {
         // 試作 `ENOMOTO_MIP_LCG1` の `i`: 含意表の伝播による変更 `k` の説明。締めた 0-1 列 j の文字 (上限 0 なら x_j = 1 (文字 2j)、
         // 下限 1 なら x_j = 0 (文字 2j+1)) と同時に成り立たない文字のうち、`k` より前に成り立っていたもの 1 つ。大域的に成り立てば説明は空
         // (`Some(None)`)、見つからなければ `None` (含意表が置き換えられたときなど。遡れない変更として扱う)
-        let impl_expl = |k: usize| -> Option<Option<usize>> {
+        let impl_expl0 = |k: usize| -> Option<Option<usize>> {
             let c = &self.stack[k];
             let adj = self.impl_adj.as_ref()?;
             let lit = 2 * c.col + usize::from(!c.upper);
@@ -2350,6 +2367,23 @@ impl Domain {
                 }
             }
             found.map(Some)
+        };
+        // 同じ変更の説明は、遡れるかの確かめ (`resolvable`) と説明を取るとき (`explain_change0`) に続けて作り、作った回数の 5〜6 割が作り直しだった
+        // (analysis/rework_20261228 の 7 節)。解析の間は記録も大域の境界も変わらないので、位置の下 6 ビットの枠に最後の答えを覚えて使い回す。
+        // 鎖を遡った歩数 (`walk`、手間の数え) は、作り直したときと同じだけ足す
+        let impl_memo: [std::cell::Cell<(usize, Option<Option<usize>>, u64)>; 64] = [const { std::cell::Cell::new((NONE, None, 0)) }; 64];
+        let impl_expl = |k: usize| -> Option<Option<usize>> {
+            let slot = &impl_memo[k & 63];
+            let (k0, r, steps) = slot.get();
+            if k0 == k {
+                debug_assert_eq!(r, impl_expl0(k));
+                walk.0.set(walk.0.get() + steps);
+                return r;
+            }
+            let w0 = walk.0.get();
+            let r = impl_expl0(k);
+            slot.set((k, r, walk.0.get() - w0));
+            r
         };
         // プロービングの融合の段 3 (`P`): 片側の含意の表の伝播による変更 `k` の説明 ([`BIMPL_REASON`])。向き (締めた列 y の含意
         // x_j = v ⇒ y の境界のうち、値が変更以上に強いもの) なら、x_j = v を成り立たせた変更。対偶 (0-1 列 x_j を 1 − v に締めた) なら、
