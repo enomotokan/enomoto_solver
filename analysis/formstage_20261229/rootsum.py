@@ -4,7 +4,7 @@ V = "-v" in sys.argv; A = [a for a in sys.argv[1:] if a != "-v"]; D = {}
 for d in map(json.loads, open(A[0])): D[d["p"], d["arm"]] = d
 arms = A[1].split(",") if len(A) > 1 else sorted({a for _, a in D} - {"0x"})
 gm = lambda v: math.exp(sum(map(math.log, v)) / len(v)) if v else float("nan")
-bad = [(k, d["st"], d.get("warn", "")) for k, d in D.items() if d["st"] in ("crash", "killed") or d.get("warn")]
+bad = [(k, d["st"], f"警告 {len(d.get('warn') or [])} 行") for k, d in D.items() if d["st"] in ("crash", "killed") or d.get("warn")]
 print("行", len(D), "異常・警告", bad)
 def cls(b, o0, o1):  # 根の LP・今・腕 → 伸びの比と良い/悪い
     g0, g1 = b[0] - o0, o1 - o0; tol = 1e-4 * max(1, abs(o0))

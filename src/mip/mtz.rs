@@ -24,6 +24,39 @@ pub(crate) fn on() -> bool {
     env_str!("ENOMOTO_MIP_MTZ").is_some_and(|v| v != "0" && v != "off")
 }
 
+/// 値の `f`: 普通の根のカットのループの前に、この分離だけを破れがなくなるまで回す ([`super::separation`] の `mtz_front`)。
+/// `F` は前だけで、ループの中では分離しない。`1` には入らない
+pub(crate) fn front() -> bool {
+    on() && env_str!("ENOMOTO_MIP_MTZ").is_some_and(|v| v.contains('f') || v.contains('F'))
+}
+
+/// 普通のループの中で分離するか
+pub(crate) fn in_loop() -> bool {
+    on() && !env_str!("ENOMOTO_MIP_MTZ").is_some_and(|v| v.contains('F'))
+}
+
+/// 値の `r`: 根だけで分離する (木のノードでは分離しない)。ない場合は、木の分離の既定の規則で回るノードでも、ほかのカットと一緒に分離する
+pub(crate) fn root_only() -> bool {
+    on() && env_str!("ENOMOTO_MIP_MTZ").is_some_and(|v| v.contains('r'))
+}
+
+/// 木のノードでの数え (診断の表示だけに使い、道筋は変えない): 分離した回数、破れのあった回数、見つけた本数、選ばれて LP に入った本数、
+/// 解き直した後に効いていた (行が非基底の) 本数、効いていなかった本数、分離の時間 (ns)
+pub(crate) static TREE: [std::sync::atomic::AtomicU64; 7] = [const { std::sync::atomic::AtomicU64::new(0) }; 7];
+
+pub(crate) fn tree_add(k: usize, v: u64) {
+    TREE[k].fetch_add(v, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// [`TREE`] を 1 行にする (木で 1 度も分離していなければ `None`)
+pub(crate) fn tree_line() -> Option<String> {
+    let v: Vec<u64> = TREE.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
+    (v[0] > 0).then(|| {
+        let left = v[3].saturating_sub(v[4] + v[5]);
+        format!("MIP: MTZ tree: {} rounds, {} with violated cuts, {} cuts found, {} added, {} tight, {} loose, {left} on nodes closed after the re-solve, separation {:.3}s", v[0], v[1], v[2], v[3], v[4], v[5], v[6] as f64 * 1e-9)
+    })
+}
+
 const EPS: f64 = 1e-9;
 
 struct Arc {
@@ -57,6 +90,7 @@ thread_local! {
 
 /// 求解の終わりに作り置きを消す ([`super::solvestate`])
 pub(crate) fn clear() -> bool {
+    TREE.iter().for_each(|a| a.store(0, std::sync::atomic::Ordering::Relaxed));
     DATA.with(|c| c.borrow_mut().take()).is_some()
 }
 
