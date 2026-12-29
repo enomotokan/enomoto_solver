@@ -9904,27 +9904,36 @@ pub(crate) fn rowclean_on() -> bool {
     env_def!("ENOMOTO_MIP_ROWCLEAN", "1").is_some()
 }
 
+/// 列の境界だけで満たされる行を捨てる判定の許容 `t` (右辺・活動量に比例) を、解の受け取りの幅 `1e-6 + 4 ε mag` (`mag` は |右辺| と項の大きさの和) で
+/// 頭打ちにする。比例だけだと、右辺 2.3e11 の行は 57 足りなくても「満たされる」として捨てられ、その行を破る点が最適になった (fuzz_smallcoef 種 9340343 の
+/// 0.3.9。先端では解の確かめ `ENOMOTO_T_MIP_FEASABS` が退けていた)。右辺が 1e3 より小さい行では変わらない。`ENOMOTO_T_MIP_ROWDROP_ABS=0` で前の形
+pub(crate) fn rowdrop_tol(t: f64, mag: f64) -> f64 {
+    if tunable!("ENOMOTO_T_MIP_ROWDROP_ABS", 1usize, usize) == 0 { t } else { t.min(1e-6 + 4.0 * f64::EPSILON * mag) }
+}
+
 /// 試作 `ENOMOTO_MIP_ROWCLEAN`: 前処理の後の最後のプロービング・列挙の固定 (ここでは前処理をかけ直さない) で、列の境界だけで
 /// 両辺が満たされるようになった行 (全部の列が固定された行を含む) を落とす。ex9 は最後のプロービングが 1250 列を固定し、
 /// 自由な列 196 本に対して 13727 行が根の LP に残っていた (HiGHS・SCIP は前処理で空)。行の活動の最小が下限以上、最大が上限以下
-/// (許容 1e-9 (1 + |端|)) の行だけを落とすので、どの点の実行可能性も変わらず、後処理は要らない (列の境界はそのまま)。
+/// (許容 1e-9 (1 + |端|)、[`rowdrop_tol`] で頭打ち) の行だけを落とすので、どの点の実行可能性も変わらず、後処理は要らない (列の境界はそのまま)。
 /// 全部の列が固定されて破れている行は残す (実行不能の判定は LP に任せる)。落とした行の数が 0 なら問題をそのまま返す
 fn drop_redundant_rows(prob: MipProblem, verbose: bool) -> MipProblem {
     let t0 = std::time::Instant::now();
-    let tol = |b: f64| 1e-9 * (1.0 + b.abs());
+    let tol = |b: f64, mag: f64| rowdrop_tol(1e-9 * (1.0 + b.abs()), b.abs() + mag);
     let keep: Vec<bool> = (0..prob.m)
         .map(|i| {
-            let (mut lo, mut up) = (0.0f64, 0.0f64);
+            let (mut lo, mut up, mut mlo, mut mup) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
             for &(j, a) in &prob.rows[i] {
                 let (l, u) = (prob.col_lo[j], prob.col_up[j]);
                 let (x, y) = if a > 0.0 { (a * l, a * u) } else { (a * u, a * l) };
                 lo += if x.is_nan() { f64::NEG_INFINITY } else { x };
                 up += if y.is_nan() { f64::INFINITY } else { y };
+                mlo += x.abs();
+                mup += y.abs();
             }
             // 桁落ちした行は誤差の分だけ落としにくくする。全部の列が固定された行は、残しても決まることがない (LP が丸めの分を破れと見かねない) ので前のまま
             let e = if lo < up { crate::presolve::rowerr::guard(&prob.rows[i]) } else { 0.0 };
-            let ok_lo = prob.row_lo[i] == f64::NEG_INFINITY || (lo.is_finite() && lo >= prob.row_lo[i] - tol(prob.row_lo[i]) + e);
-            let ok_up = prob.row_up[i] == f64::INFINITY || (up.is_finite() && up <= prob.row_up[i] + tol(prob.row_up[i]) - e);
+            let ok_lo = prob.row_lo[i] == f64::NEG_INFINITY || (lo.is_finite() && lo >= prob.row_lo[i] - tol(prob.row_lo[i], mlo) + e);
+            let ok_up = prob.row_up[i] == f64::INFINITY || (up.is_finite() && up <= prob.row_up[i] + tol(prob.row_up[i], mup) - e);
             !(ok_lo && ok_up)
         })
         .collect();
@@ -12224,7 +12233,8 @@ fn orbpp_reprobe(prob: &mut MipProblem, orbs: &[symmetry::Orbitope]) -> [usize; 
                         hi += a * l;
                     }
                 }
-                let tol = 1e-9 * (1.0 + lo.abs().max(hi.abs()));
+                let mag: f64 = prob.rows[i].iter().map(|&(j, a)| (a * prob.col_lo[j]).abs().max((a * prob.col_up[j]).abs())).sum();
+                let tol = rowdrop_tol(1e-9 * (1.0 + lo.abs().max(hi.abs())), mag);
                 !(lo.is_finite() && hi.is_finite() && lo >= prob.row_lo[i] - tol && hi <= prob.row_up[i] + tol)
             })
             .collect();
@@ -12329,7 +12339,8 @@ fn finclean(mut prob: MipProblem) -> (MipProblem, [usize; 6]) {
                     hi += a * l;
                 }
             }
-            let tol = 1e-9 * (1.0 + lo.abs().max(hi.abs())) - crate::presolve::rowerr::guard(&p.rows[i]);
+            let mag: f64 = p.rows[i].iter().map(|&(j, a)| (a * p.col_lo[j]).abs().max((a * p.col_up[j]).abs())).sum();
+            let tol = rowdrop_tol(1e-9 * (1.0 + lo.abs().max(hi.abs())), mag) - crate::presolve::rowerr::guard(&p.rows[i]);
             lo.is_finite() && hi.is_finite() && lo >= p.row_lo[i] - tol && hi <= p.row_up[i] + tol
         };
         let drop: Vec<bool> = (0..prob.m).map(|i| !protect[i] && redundant(&prob, i)).collect();
@@ -17774,6 +17785,22 @@ mod tests {
         let mut e = r(MipStatus::Optimal, vec![0.0, 0.5]);
         final_check(&p, &mut e, 0.6);
         assert_eq!(e.status, MipStatus::Optimal);
+    }
+
+    /// 右辺 2.3e11 の行は 57 足りなければ満たされない (相対の許容 1e-9 では 230 の内。fuzz_smallcoef 種 9340343 の 0.3.9 の誤答)。丸めの分の足りなさや、
+    /// 右辺の小さい行の 1e-9 の足りなさは今までどおり捨てる
+    #[test]
+    fn a_big_row_short_by_units_is_not_redundant() {
+        let rows = |b: f64, d: f64| (vec![vec![(0usize, 1.0), (1, -d)]], vec![b], vec![f64::INFINITY]);
+        let left = |b: f64, d: f64| {
+            let (r, lo, up) = rows(b, d);
+            let q = MipProblem::from_rows(vec![b, 0.0], vec![b, 1.0], vec![0.0, -1.0], 0.0, 1.0, vec![false, true], r, lo, up);
+            drop_redundant_rows(q, false).m
+        };
+        assert_eq!(left(2.3e11, 57.0), 1);
+        assert_eq!(left(2.3e11, 1e-5), 0);
+        assert_eq!(left(100.0, 1e-8), 0);
+        assert_eq!(left(100.0, 1e-3), 1);
     }
 
     /// [`Part::without`] の部分は、与えた選び方だけを除き、ほかの選び方をちょうど 1 度ずつ含む (分けた部分をもう 1 度分けても同じ)

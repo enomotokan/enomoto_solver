@@ -148,7 +148,14 @@ fn act(row: &[(usize, f64)], d: &Dom) -> (f64, usize, f64, usize) {
 /// 行の側が箱の中でいつも満たされるか: (下限の側, 上限の側)。その場で数え直す
 fn redundant(p: &MipProblem, i: usize, d: &Dom) -> (bool, bool) {
     let (mn, mni, mx, mxi) = act(&p.rows[i], d);
-    redundant_of(p, i, (mn, mni as u32, mx, mxi as u32), TOL)
+    let (lr, ur) = redundant_of(p, i, (mn, mni as u32, mx, mxi as u32), TOL);
+    // 大きい右辺の行では、相対の許容が解の受け取りの幅を越える ([`super::rowdrop_tol`])
+    let (l, u) = (p.row_lo[i], p.row_up[i]);
+    let ok = |b: f64, a: f64, short: f64| b.is_infinite() || short <= 0.0 || {
+        let mag: f64 = p.rows[i].iter().map(|&(j, c)| (c * d.lo[j]).abs().max((c * d.up[j]).abs())).filter(|v| v.is_finite()).sum();
+        short <= super::rowdrop_tol(TOL * (1.0 + b.abs() + a.abs()), b.abs() + mag)
+    };
+    (lr && ok(l, mn, l - mn), ur && ok(u, mx, mx - u))
 }
 
 /// 活動の幅から冗長の判断 (`tol` は相対の遊び。差分の活動での目安には大きめの遊びを渡す)
