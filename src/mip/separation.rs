@@ -6971,6 +6971,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                 }
             }
+            if super::flowsplit::on() && !self.params.submip && self.snap.is_none() {
+                super::flowsplit::note(self.lp.objective());
+            }
             if self.params.verbose {
                 let cut_nnz: usize = (p.m..self.lp.num_rows()).map(|i| self.lp.row_ref(i).len()).sum();
                 let ncut_rows = self.lp.num_rows() - p.m;
@@ -11315,6 +11318,69 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (rows, integral) = (std::sync::Arc::new(rows), std::sync::Arc::new(integral));
         self.smat.sep_rows_cache = Some(SepRowsCache { key, rows: rows.clone(), cut_int: self.smat.cut_int.clone(), integral: integral.clone() });
         (rows, Some(integral))
+    }
+
+    /// 試作 `ENOMOTO_MIP_FLOWSPLIT` ([`super::flowsplit`]): 根のカットのループの後に、最後の LP に流れを行き先ごとに分けた書き換えを重ねて解き、
+    /// 双対で元の列へ射影したカットのうち、今の点が破るものを足す。`(o0, tk0)` はループの前の下界と時計 (ほかのカットの、手間あたりの伸び)。
+    /// ループの中で足さない: 目的とほぼ平行なカットなので、LP の解が平らな面に乗り、元の列の少ないカットが進まなくなる
+    pub(super) fn flowsplit_run(&mut self, o0: f64, tk0: f64) {
+        let (p, n) = (self.p, self.p.n);
+        let (t0, zb) = (std::time::Instant::now(), self.lp.objective());
+        // 比べる相手は、根のカットのループの後半の伸び (前半の易しい伸びはもう済んでいて、代わりに得られるものではない)
+        let end = crate::ticks::total();
+        let hist: Vec<(f64, f64)> = super::flowsplit::history().into_iter().filter(|h| h.1 >= tk0).collect();
+        let k1 = hist.iter().rposition(|h| h.1 <= 0.5 * (tk0 + end));
+        let (o1, tk1) = k1.map_or((o0, tk0), |k| hist[k]);
+        let mut fs = super::flowsplit::FlowSplit::new(p, o1, tk1);
+        let m = self.lp.num_rows();
+        let rows: Vec<Vec<(usize, f64)>> = (0..m).map(|i| self.lp.row(i)).collect();
+        let (rlo, rup): (Vec<f64>, Vec<f64>) = (0..m).map(|i| self.lp.row_bounds(i)).unzip();
+        let (lo, up) = (self.dom.global_lo[..n].to_vec(), self.dom.global_up[..n].to_vec());
+        let r = super::flowsplit::RootLp { rows: &rows, lo: &rlo, up: &rup, col_lo: &lo, col_up: &up, basis: self.lp.basis(), obj: zb };
+        fs.step(p, &r, end, sep_deadline(self.deadline));
+        let t1 = t0.elapsed().as_secs_f64();
+        let x = self.lp.col_values();
+        let mut add = Vec::new();
+        for raw in fs.chosen() {
+            // 流れの係数は切り替えの係数の 1e-5 倍ほどで、[`finish_cut`] の小さい係数の吸収 (最大の 1e-4 倍以下) にかけると本体が消える。
+            // ここでは係数の幅の上限 (1e6) を超えるものだけを吸収する
+            let Some((coefs, rhs)) = super::flowsplit::absorb(raw, &lo, &up, 1e6) else { continue };
+            let Some(c) = conf_candidate(coefs, rhs, &x) else { continue };
+            // 安全確認: 暫定解を切るカットは (生成の誤りなので) 捨てる
+            let coefs = c.coefs.to_vec();
+            if let Some((_, inc)) = &self.incumbent {
+                if coefs.iter().map(|&(j, v)| v * inc[j]).sum::<f64>() > c.rhs + 1e-6 * (1.0 + c.rhs.abs()) {
+                    eprintln!("MIP: warning: a FLOWSPLIT cut cuts off the incumbent (rejected)");
+                    continue;
+                }
+            }
+            add.push((coefs, f64::NEG_INFINITY, c.rhs));
+        }
+        let k = add.len();
+        if k > 0 {
+            let st0 = self.lp.save_state();
+            self.add_cut_rows(&add);
+            // 解き直しの手間は、根のカットのループの手間まで
+            let guard = crate::ticks::budget_guard(self.root_lp_ticks.max(end - tk0));
+            let st = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
+            drop(guard);
+            if st == LpStatus::Optimal {
+                self.remove_inactive_cuts();
+            } else {
+                // 解けなければ足した行を外して戻る
+                let remove: Vec<bool> = (0..self.lp.num_rows()).map(|i| i >= m).collect();
+                self.delete_lp_rows(&remove);
+                self.lp.restore_state(&st0);
+                self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
+            }
+        }
+        if self.params.verbose && !fs.is_empty() {
+            let (s, o) = (p.sense_sign, p.offset);
+            eprintln!(
+                "MIP: FLOWSPLIT: before the loop {:.10e}, root loop end {:.10e} -> {:.10e}, {k} of {} cuts added, rows {m} -> {}, {t1:.2}s + LP {:.2}s, at {:.2}s",
+                s * (o0 + o), s * (zb + o), s * (self.lp.objective() + o), fs.cuts.len(), self.lp.num_rows(), t0.elapsed().as_secs_f64() - t1, self.start.elapsed().as_secs_f64()
+            );
+        }
     }
 
     /// 試作 `ENOMOTO_MIP_PSPLIT`: 比べの時間を丸ごと上限から外した所で呼ぶ (中で使った分を二重に引かない)

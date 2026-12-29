@@ -355,7 +355,7 @@ pub(crate) fn cmirclq_on() -> bool {
 pub static CMIRCLQ_STATS: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
 
 /// 生成した切除平面 `sum coef_k v_k <= rhs` と、その効き目 (違反量 / 係数のノルム)。
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct RawCut {
     pub coefs: Vec<(usize, f64)>,
     pub rhs: f64,
