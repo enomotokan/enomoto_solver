@@ -4604,6 +4604,7 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     if outer {
         drop(tk_all);
         tkscan::report();
+        domain::lerow_inf_report();
         crate::simplex::mip_lp::binv_keep_report();
     }
     // 試作 `ENOMOTO_MIP_LCGSHARE` の診断 (analysis/lcg_20261202 の 29 節): LCG の秒・当たりと、木から渡した数・LCG で効いた数

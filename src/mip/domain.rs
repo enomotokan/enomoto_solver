@@ -2028,10 +2028,31 @@ impl Domain {
                 continue;
             }
             // 締める量の下限: 整数列 (と `cont_frac` が 0 の連続列) は 1e-6 (1 + min(|境界|, 1e6))
+            // 幅が無限の連続列は、`cont_frac` の下限が無限になって締めない (`v < up - need` が `inf - inf` の比べで偽)。試作 `ENOMOTO_MIP_LEROWINF` は
+            // 行の伝播 ([`Self::propose_upper`]) と同じく、その側が無限なら有限の新しい境界を採り、有限なら境界の大きさの 0.1% より縮むときに締める
+            let wide = cont_frac > 0.0 && !p.is_int[j] && (up - lo).is_infinite();
             let need = |b: f64| {
                 let base = 1e-6 * (1.0 + b.abs().min(1e6));
-                if cont_frac > 0.0 && !p.is_int[j] { (cont_frac * (up - lo)).max(base) } else { base }
+                if wide && lerow_inf() {
+                    if b.is_finite() { 1e-3 * (1.0 + b.abs()) } else { 0.0 }
+                } else if cont_frac > 0.0 && !p.is_int[j] {
+                    (cont_frac * (up - lo)).max(base)
+                } else {
+                    base
+                }
             };
+            if wide {
+                let v = if c > 0.0 { if ninf == 0 { lo + gap / c } else { gap / c } } else if ninf == 0 { up + gap / c } else { gap / c };
+                let b = if c > 0.0 { up } else { lo };
+                if v.abs() > HUGE_ACT || !v.is_finite() {
+                    lerow_inf_note(j, b, v, 2);
+                    continue;
+                }
+                let gain = if c > 0.0 { b - v } else { v - b };
+                if gain > if b.is_finite() { 1e-3 * (1.0 + b.abs()) } else { 0.0 } {
+                    lerow_inf_note(j, b, v, usize::from(lerow_inf()));
+                }
+            }
             let tight = if c > 0.0 {
                 let v = if ninf == 0 { lo + gap / c } else { gap / c };
                 v < up - need(up) && {
@@ -3766,6 +3787,46 @@ mod tests {
         }
     }
 
+    /// 試作 `ENOMOTO_MIP_LEROWINF`: 目的の行 `c x + y <= u` (`cont_frac` 0.3) で、上限が無限の連続列は札を入れたときだけ締まる。
+    /// 1e15 を越える値は採らず、片側だけ有限なら境界の大きさの 0.1% より縮むときだけ締める。整数列と幅が有限の連続列は札で変わらない
+    #[test]
+    fn tighten_le_row_infinite_width() {
+        let inf = f64::INFINITY;
+        // (下限, 上限, 係数, 右辺, 札を入れた後の下限, 上限)。相手の列は 0-1 の整数列 (係数 1、最小活動度 0)
+        let cases = [
+            (0.0, inf, 2.0, 10.0, 0.0, 5.0),
+            (-inf, inf, 2.0, 10.0, -inf, 5.0),
+            (-inf, 0.0, -2.0, 10.0, -5.0, 0.0),
+            (-inf, inf, -2.0, 10.0, -5.0, inf),
+            (-inf, 5.0, 2.0, 9.0, -inf, 4.5),
+            (-inf, 5.0, 2.0, 9.999, -inf, 5.0),
+            (0.0, inf, 1e-6, 1e10, 0.0, inf),
+        ];
+        for (i, &(lo, up, c, u, lo1, up1)) in cases.iter().enumerate() {
+            let p = MipProblem::from_rows(vec![0.0, lo], vec![1.0, up], vec![0.0; 2], 0.0, 1.0, vec![true, false], vec![], vec![], vec![]);
+            for on in [false, true] {
+                LEROW_INF_TEST.set(Some(on));
+                let mut d = Domain::new(&p);
+                let r = d.tighten_le_row(&p, [(0usize, 1.0), (1, c)].into_iter(), u, 0.3, false, |_| {});
+                let (l, h) = if on { (lo1, up1) } else { (lo, up) };
+                assert_eq!(r, LeRowTighten::Done(usize::from((l, h) != (lo, up))), "{i} {on}");
+                assert!((d.lo[1] == l || (d.lo[1] - l).abs() < 1e-8) && (d.up[1] == h || (d.up[1] - h).abs() < 1e-8), "{i} {on}: {} {}", d.lo[1], d.up[1]);
+            }
+        }
+        // 有限の幅の連続列と、上限が無限の整数列は、札の有無で同じ
+        for (is_int, up) in [(false, 100.0), (true, inf)] {
+            let p = MipProblem::from_rows(vec![0.0], vec![up], vec![0.0], 0.0, 1.0, vec![is_int], vec![], vec![], vec![]);
+            let v = [false, true].map(|on| {
+                LEROW_INF_TEST.set(Some(on));
+                let mut d = Domain::new(&p);
+                assert_eq!(d.tighten_le_row(&p, [(0usize, 2.0)].into_iter(), 10.0, 0.3, false, |_| {}), LeRowTighten::Done(1));
+                d.up[0]
+            });
+            assert!(v[0] == v[1] && (v[0] - 5.0).abs() < 1e-8);
+        }
+        LEROW_INF_TEST.set(None);
+    }
+
     /// 足した含意は対偶の向きにも伝播する: `x0 = 1 => x2 = 0` (文字 0 と 4 の衝突) を足すと、x2 = 1 で x0 = 0
     #[test]
     fn add_implications_propagates_contrapositive() {
@@ -3954,6 +4015,53 @@ fn bigm_table(p: &MipProblem) -> Option<std::sync::Arc<Vec<u32>>> {
         })
         .collect();
     t.iter().any(|&v| v > 0).then(|| std::sync::Arc::new(t))
+}
+
+/// 試作 `ENOMOTO_MIP_LEROWINF=1` (既定は切、analysis/rework_20261228 の 8 節): [`Domain::tighten_le_row`] で、幅が無限の連続列も締める
+fn lerow_inf() -> bool {
+    #[cfg(test)]
+    if let Some(v) = LEROW_INF_TEST.get() {
+        return v;
+    }
+    env_def!("ENOMOTO_MIP_LEROWINF", "0").is_some_and(|v| v == "1")
+}
+
+#[cfg(test)]
+thread_local! {
+    /// 単体試験で [`lerow_inf`] を切り替える (環境変数はプロセスで 1 回しか読まないため)
+    static LEROW_INF_TEST: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// 診断 `ENOMOTO_MIP_LEROWINF_DIAG=1` (既定は切、解き方は変えない): 幅が無限の連続列に締められる値が出た回数を
+/// [見送った, 締めた, 大きすぎて (1e15 超) 採らない] と、見送った・締めた値の大きさ (1e6・1e10 超)、その側が有限だった回数、列の数で数える
+fn lerow_inf_diag() -> bool {
+    env_def!("ENOMOTO_MIP_LEROWINF_DIAG", "0").is_some_and(|v| v == "1")
+}
+
+#[allow(clippy::type_complexity)]
+static LEROW_INF: std::sync::Mutex<([u64; 6], std::collections::BTreeSet<usize>)> = std::sync::Mutex::new(([0; 6], std::collections::BTreeSet::new()));
+
+fn lerow_inf_note(j: usize, b: f64, v: f64, kind: usize) {
+    if !lerow_inf_diag() {
+        return;
+    }
+    let mut t = LEROW_INF.lock().unwrap();
+    t.0[kind] += 1;
+    if kind < 2 {
+        t.0[3] += u64::from(v.abs() > 1e6);
+        t.0[4] += u64::from(v.abs() > 1e10);
+        t.0[5] += u64::from(b.is_finite());
+        t.1.insert(j);
+    }
+}
+
+/// 一番外の求解の終わりに、[`lerow_inf_diag`] の数えを 1 行出して消す (列の番号はサブ MIP の分も混ざる)
+pub(crate) fn lerow_inf_report() {
+    if lerow_inf_diag() {
+        let mut t = LEROW_INF.lock().unwrap();
+        eprintln!("LEROWINF {{\"skip\": {}, \"tight\": {}, \"huge\": {}, \"gt1e6\": {}, \"gt1e10\": {}, \"finite_side\": {}, \"cols\": {}}}", t.0[0], t.0[1], t.0[2], t.0[3], t.0[4], t.0[5], t.1.len());
+        *t = ([0; 6], std::collections::BTreeSet::new());
+    }
 }
 
 pub(crate) fn cont_step_frac() -> f64 {
