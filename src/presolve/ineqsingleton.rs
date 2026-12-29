@@ -142,6 +142,25 @@ pub fn resolve_inequality_singletons_int(n: usize, a: &FaerCsr, real_rows: &[Vec
 
     // row_done[i]: 論理行 i がこの呼び出しで既に等式化されたか
     let mut row_done = vec![false; real_rows.len()];
+    // 整数最適化では許しを 0 にし、破れは倍々精度で測る (`mip` の DUALEQ と同じ)。LP と同じ `TOL (1 + |右辺|)` だと、係数が小さい列ではその幅の全体より
+    // 許しが大きくなり、行に効く列を「行を破らない」とみて端に固定する (fuzz_smallcoef の種 610: 右辺 7.5e4 の許し 7.5e-5 に対し列の全体で
+    // 4.4e-5。最適値 −85.9 が −69 になった)。等式化では丸めの分だけの許しでも足りない: 種 2822 は 6e-14 のはみ出しが係数 2.1e5 で行の 1.2e-8 になり、
+    // 同じ行の係数 2e-9 の列を動かして最適解を切った。`ENOMOTO_T_INEQ_SINGLETON_STRICT=0` で以前の動き
+    let strict = is_int.is_some() && tunable!("ENOMOTO_T_INEQ_SINGLETON_STRICT", 1usize, usize) != 0;
+    // 行の左辺 - side (列 j は x、ほかの列は up なら左辺を最大、でなければ最小にする端)。端が無限なら NaN
+    let excess = |row: &[(usize, f64)], j: usize, x: f64, up: bool, side: f64| -> f64 {
+        let mut s = crate::mip::solver::Dd::default().add_prod(-side, 1.0);
+        for &(k, v) in row {
+            let t = if k == j { x } else if (v > 0.0) == up { ub[k] } else { lb[k] };
+            if v != 0.0 {
+                if !t.is_finite() {
+                    return f64::NAN;
+                }
+                s = s.add_prod(v, t);
+            }
+        }
+        s.0
+    };
     for j in 0..n {
         if in_a[j] || logical_count[j] != 1 || c[j] == 0.0 || lb[j] == ub[j] {
             continue;
@@ -166,12 +185,18 @@ pub fn resolve_inequality_singletons_int(n: usize, a: &FaerCsr, real_rows: &[Vec
 
         // 固定: target まで動かしても側 S を決して破らない。
         if target.is_finite() {
-            let never_violates = if toward_upper {
-                aj * target + r_hi <= upper + tol(upper)
-            } else {
-                lower == f64::NEG_INFINITY || aj * target + r_lo >= lower - tol(lower)
+            let never_violates = match (strict, toward_upper) {
+                (true, true) => excess(row, j, target, true, upper) <= 0.0,
+                (true, false) => lower == f64::NEG_INFINITY || excess(row, j, target, false, lower) >= 0.0,
+                (false, true) => aj * target + r_hi <= upper + tol(upper),
+                (false, false) => lower == f64::NEG_INFINITY || aj * target + r_lo >= lower - tol(lower),
             };
             if never_violates {
+                if env_str!("ENOMOTO_DEBUG_INEQ_SINGLETON").is_some() {
+                    // over: 固定した点でこの行が破れうる量 (正なら許容で通した)
+                    let over = if toward_upper { aj * target + r_hi - upper } else { lower - (aj * target + r_lo) };
+                    eprintln!("DEBUG_INEQ_SINGLETON: fix x{j} = {target} (box [{}, {}], cost {:e}, coef {aj:e}): over {over:e} tol {:e} row {row:?} [{lower}, {upper}]", lb[j], ub[j], c[j], tol(if toward_upper { upper } else { lower }));
+                }
                 out.fixes.push((j, target));
                 continue;
             }
@@ -190,8 +215,18 @@ pub fn resolve_inequality_singletons_int(n: usize, a: &FaerCsr, real_rows: &[Vec
         }
         // 上側なら a x_j <= S - r_lo、下側なら a x_j >= S - r_hi から得られる x_j の含意値。
         let implied = (side_rhs - residual) / aj;
-        let implies_target = if d > 0.0 { implied <= target + tol(target) } else { implied >= target - tol(target) };
+        let implies_target = if strict {
+            // 端 target (無限なら必ず成り立つ) に置くと、ほかの列がどうであれ行は側 S に着くか越える
+            !target.is_finite() || if toward_upper { excess(row, j, target, false, upper) >= 0.0 } else { excess(row, j, target, true, lower) <= 0.0 }
+        } else if d > 0.0 {
+            implied <= target + tol(target)
+        } else {
+            implied >= target - tol(target)
+        };
         if implies_target {
+            if env_str!("ENOMOTO_DEBUG_INEQ_SINGLETON").is_some() {
+                eprintln!("DEBUG_INEQ_SINGLETON: equality by x{j} (box [{}, {}], cost {:e}, coef {aj:e}): implied {implied} target {target} row {row:?} [{lower}, {upper}] toward_upper {toward_upper}", lb[j], ub[j], c[j]);
+            }
             // 等式化した行の反対側 (これも G から除く)
             let other = if g_row == i { partner[i] } else { Some(i) };
             out.implied_equalities.push((g_row, other));
@@ -244,6 +279,18 @@ mod tests {
         // x1 = 1, and the row only implies x0 <= 2.5 > 2 — no reduction.
         let r = resolve_inequality_singletons(2, &empty_a(2), &[vec![(0, 1.0), (1, 1.0)]], &[2.5], &[-1.0, 0.0], &[0.0, 0.0], &[2.0, 1.0]);
         assert!(r.fixes.is_empty() && r.implied_equalities.is_empty());
+    }
+
+    #[test]
+    fn a_small_coefficient_is_not_hidden_by_a_large_right_hand_side() {
+        // min 1e-3 x0, 0 <= x0 <= 1000, 9339 x1 - 4.4e-8 x0 <= 9339 * 8 - 4.4e-6 (x1 は 0..8 の整数): x1 = 8 には x0 >= 100 が要る。
+        // x0 = 0 に固定すると x1 = 8 を失う
+        let rows = vec![vec![(0, -4.4e-8), (1, 9339.0)]];
+        let r = resolve_inequality_singletons_int(2, &empty_a(2), &rows, &[9339.0 * 8.0 - 4.4e-6], &[1e-3, -4.0], &[0.0, 0.0], &[1000.0, 8.0], Some(&[false, true]));
+        assert!(r.fixes.is_empty() && r.implied_equalities.is_empty());
+        // ほかの列の範囲が無限のときも固定しない
+        let r = resolve_inequality_singletons_int(2, &empty_a(2), &rows, &[1.0], &[1e-3, -4.0], &[0.0, 0.0], &[f64::INFINITY, f64::INFINITY], Some(&[false, true]));
+        assert!(r.fixes.is_empty());
     }
 
     #[test]

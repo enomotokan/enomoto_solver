@@ -10443,7 +10443,7 @@ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
                                 s = s.add_prod(-b, if (b > 0.0) == upper { col_lo[k] } else { col_up[k] });
                             }
                         }
-                        (if upper { s.0 } else { -s.0 } / a.abs(), 1e-9)
+                        (if upper { s.0 } else { -s.0 } / a.abs(), tunable!("ENOMOTO_T_DUALEQ_LIM", 1e-9, f64))
                     }
                 };
                 if over > lim - row_err {
@@ -16748,9 +16748,17 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
     // 列の最悪の値でも満たされるなら y_k = 0 にできる (支配の補題で y_j = 1 か y_k = 0 の最適解があり、y_j = 1 の側でも
     // y_k を 0 に下げて行は破れず目的も悪くならない)。physiciansched6-2 には係数も費用も同じ 0-1 列が 3 本ずつの組が 13 あり、
     // HiGHS は各組の 2 本をこれで 0 に固定する (3 本の和が 1 を超えても得をしない)
+    // 文字 (k, sk) の費用が負か。負でも 0 とみなすのは、列を反対の端まで動かしても目的が 1e-9 しか変わらないときだけ (`presolve::dualfix` と同じ)。
+    // 費用だけを 1e-9 (1 + |c|) と比べると、費用 -5e-10・幅 1e9 の列を悪い側の端に固定し、目的を 0.5 失う (analysis/kumeu_cut_20261228)。
+    // `ENOMOTO_T_DOMCOL_COST_RANGE=0` で以前の動き
+    let cost_range = tunable!("ENOMOTO_T_DOMCOL_COST_RANGE", 1usize, usize) != 0;
+    let cost_negative = |k: usize, sk: f64| -> bool {
+        let c = sk * prob.cost[k];
+        if cost_range { c < 0.0 && -c * (cup[k] - clo[k]) > 1e-9 } else { c < -1e-9 * (1.0 + prob.cost[k].abs()) }
+    };
     // y_j = w_j・y_k = 0 にしたときに、y_k を下げると破れうる行がほかの列の最悪の値でも満たされるか
     let worst_case_ok = |j: usize, sj: f64, k: usize, sk: f64| -> bool {
-        if sk * prob.cost[k] < -1e-9 * (1.0 + prob.cost[k].abs()) {
+        if cost_negative(k, sk) {
             return false;
         }
         let (xj, xk) = (x_at(j, sj, true), x_at(k, sk, false));
@@ -16875,7 +16883,7 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
                     continue 'rev;
                 }
                 // 文字 y_k の費用が負なら worst_case_ok が通らないので飛ばす
-                if sk * prob.cost[k] < -1e-9 * (1.0 + prob.cost[k].abs()) {
+                if cost_negative(k, sk) {
                     continue;
                 }
                 let best = cols[k]
