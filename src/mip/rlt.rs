@@ -30,6 +30,19 @@ pub(crate) fn has(c: char) -> bool {
     log().is_some_and(|v| v.contains(c))
 }
 
+/// 試作 `ENOMOTO_MIP_RLT=<文字>` (既定は切。HEAD5 の依頼 2026-12-29、利用者の承認): 根のカットのループの始めから、この式を分離器の 1 つとして混ぜる。
+/// `1` ほかの族と同じ選びに掛ける、`o` 族の中だけで選んで全部入れる、`f` 全項が関係で置き換わる式だけ (緩い式を使わない)、`a` 片側の関係だけの式。
+/// サブ MIP・面の頂点・ノードでは使わない。カットの溜めの印は Below(今の刈りの上限) ([`super::knowscope`]、溜めに入れる側で付く)
+fn mode() -> Option<&'static str> {
+    env_str!("ENOMOTO_MIP_RLT").filter(|v| *v != "0" && *v != "off")
+}
+pub(crate) fn on() -> bool {
+    mode().is_some()
+}
+pub(crate) fn opt(c: char) -> bool {
+    mode().is_some_and(|v| v.contains(c))
+}
+
 /// 関係の出どころ (x の条件の付いた側 + もう片方)
 const SRC: [&str; 6] = ["rel+rel", "rel+ib", "rel+clq", "rel+row2", "rel+bnd", "ib+row2"];
 
@@ -756,6 +769,36 @@ fn select(mut c: Vec<Cut>, k: usize, n: usize) -> Vec<Cut> {
 }
 
 impl<L: MipLp> Solver<'_, L> {
+    /// 試作 `ENOMOTO_MIP_RLT`: 点 `z` で破れる式を生のカットで返す (選びは呼び手)
+    pub(super) fn rlt_cands(&mut self, z: &[f64], lo: &[f64], up: &[f64]) -> Vec<super::cuts::RawCut> {
+        let p = self.p;
+        let g = self.clique_graph_get();
+        let dl = self.deadline;
+        let stop = || dl.is_some_and(|d| Instant::now() >= d) || crate::cancel::halt_requested();
+        let pr = match &self.rlt_prods {
+            Some(q) => q.clone(),
+            None => {
+                let t = Instant::now();
+                let q = std::rc::Rc::new(detect(p, lo, up, &g, 30_000_000, &stop));
+                if self.params.verbose {
+                    eprintln!("MIP: RLT: detect {:.3}s {}", t.elapsed().as_secs_f64(), q.summary(p));
+                }
+                self.rlt_prods = Some(q.clone());
+                q
+            }
+        };
+        if pr.rels.is_empty() {
+            return Vec::new();
+        }
+        let t = Instant::now();
+        let so = SepOpt { mult: true, direct: !opt('f'), clq: false, only_full: opt('f'), one_sided: opt('a') };
+        let (cuts, st) = separate(p, lo, up, &g, &pr, z, &so, &stop);
+        if self.params.verbose {
+            eprintln!("MIP: RLT: sep {:.3}s viol_prod {} evals {} direct {} full {} (two-sided {}) mixtight {} mix {}", t.elapsed().as_secs_f64(), st.viol_prod, st.evals, st.n[0], st.n[1], st.n2[1], st.n[2], st.n[3]);
+        }
+        cuts.into_iter().map(|c| super::cuts::RawCut { coefs: c.row, rhs: c.rhs, kind: 0 }).collect()
+    }
+
     /// `D`: 検出だけ数えて終える
     pub(super) fn rlt_detect_only(&mut self) {
         let t = Instant::now();
