@@ -3591,6 +3591,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if rows.is_empty() {
                 break;
             }
+            if super::cutrow::on() {
+                super::cutrow::offer(self.p, rows.iter().map(|(c, _, r)| (super::cutrow::PSPLIT, c.clone(), *r)), self.prune_limit() - self.p.offset);
+            }
             self.add_cut_rows(&rows);
             (rounds, added) = (rounds + 1, added + rows.len());
             if self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() }) != LpStatus::Optimal {
@@ -6174,6 +6177,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if sl_on {
                 self.sl_prepare(&chosen, &x);
+            }
+            // 診断 `ENOMOTO_MIP_DEBUG_LEAFROW_CUTS` ([`super::cutrow`]): 足すカットを種類つきで置く (LCG の影の溜めが取り込む)
+            if super::cutrow::on() && !self.params.submip {
+                let lim = self.prune_limit() - self.p.offset;
+                super::cutrow::offer(self.p, chosen.iter().map(|c| (cutrow_kind(c), c.coefs.to_vec(), c.rhs)), lim);
             }
             let row_effs: Vec<f64> = if cl_a { chosen.iter().map(|c| c.efficacy).collect() } else { Vec::new() };
             // 試作 `ENOMOTO_MIP_IBYLD` ([`super::ibyld`]): 足す行の族 (足した後に番号と合わせて覚える)
@@ -11577,6 +11585,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             add.push((coefs, f64::NEG_INFINITY, c.rhs));
         }
         let k = add.len();
+        if super::cutrow::on() {
+            super::cutrow::offer(p, add.iter().map(|(c, _, r): &(Vec<(usize, f64)>, f64, f64)| (super::cutrow::FLOWSPLIT, c.clone(), *r)), self.prune_limit() - p.offset);
+        }
         if k > 0 {
             let st0 = self.lp.save_state();
             self.add_cut_rows(&add);
@@ -12195,6 +12206,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 仕上げ (`finish_cut`) は通さない: 小さい係数の吸収が、大 M の行と同じく幅の広いカットの要の項 (目的の列) を消す
                 for raw in cs {
                     if let Some(c) = psplit_candidate(raw, x) {
+                        super::cutrow::mark(&c.coefs.to_vec(), c.rhs, super::cutrow::PSPLIT);
                         cands.push(c);
                     }
                 }
@@ -14904,6 +14916,24 @@ impl RawCut {
     fn violated(&self, x: &[f64]) -> bool {
         let (v, big) = self.coefs.iter().fold((-self.rhs, 1.0f64), |(v, b), &(j, a)| (v + a * x[j], b.max(a.abs())));
         v > 1e-6 * big.max(self.rhs.abs())
+    }
+}
+
+/// 診断 [`super::cutrow`]: 候補の種類
+fn cutrow_kind(c: &Candidate) -> u8 {
+    use super::cutrow as k;
+    match (c.src % sepprof::SRC_FACE, c.sub) {
+        (sepprof::SRC_CLIQUE, _) => k::CLIQUE,
+        (sepprof::SRC_IMPLBD, _) => k::IMPLBD,
+        (sepprof::SRC_ROWS, 1 | 2) => k::COVER,
+        (sepprof::SRC_ROWS, 3) => k::FLOWCOVER,
+        (sepprof::SRC_ROWS, _) => k::CMIR1,
+        (sepprof::SRC_ZH, _) => k::ZEROHALF,
+        (sepprof::SRC_PATH | sepprof::SRC_PATHH, _) => k::PATH,
+        (sepprof::SRC_MCF, _) => k::MCF,
+        (sepprof::SRC_TAB, _) => k::TABLEAU,
+        (sepprof::SRC_EXTRA, SUB_MTZ) => k::MTZ,
+        _ => k::OTHER,
     }
 }
 

@@ -3235,6 +3235,7 @@ impl Engine {
         let mut lin = std::mem::take(&mut self.lin);
         // 診断 `ENOMOTO_MIP_DEBUG_LEAFROW`: 葉の証明の行の影の溜め (定義域も溜めも変えない)
         let mut leafrow = self.leafrow.take();
+        let lr_w0 = crate::ticks::lcg_raw_always(&RAW_KINDS);
         if let Some(l) = leafrow.as_mut() {
             l.begin_run(p);
         }
@@ -3662,7 +3663,33 @@ impl Engine {
             if let Some(l) = leafrow.as_mut() {
                 match &conflict {
                     Some(st) => l.on_conflict(&mut d, conf_leaf, if let Start::Lits(c) = st { Some(c) } else { None }),
-                    None => l.check(&mut d, p, u),
+                    None => {
+                        for (k, c, r) in l.check(&mut d, p, u, decs.len()) {
+                            if !l.ana_ok() {
+                                break;
+                            }
+                            // 診断 [`super::cutrow`]: 影の矛盾を今の道と同じ解析にかけ、学ぶ節の長さを見る (別のスレッドで回し、手間の時計に入れない)
+                            let ta = std::time::Instant::now();
+                            let (dd, tb, obj, ml) = (&d, &table, prm.obj, prm.max_len);
+                            let f = super::domain::own(move || {
+                                let look = |r: i32| -> Option<(Vec<(usize, f64)>, f64)> {
+                                    if r == OBJ_REASON {
+                                        return u.is_finite().then(|| (obj.to_vec(), u));
+                                    }
+                                    super::domain::cut_reason_id(r).and_then(|i| i.checked_sub(TAG_OFF)).and_then(|i| tb.get(i).map(trow_vec))
+                                };
+                                let v = dd.analyze_multi_bumps(p, ConflictStart::Proof(&c, r), ml, false, None, Some(&look)).into_iter().next().filter(|c| !c.is_empty())?;
+                                let mut lv: Vec<u32> = dd.lit_pos_levels(&v).iter().map(|&(_, l)| l).filter(|&l| l > 0).collect();
+                                lv.sort_unstable();
+                                lv.dedup();
+                                Some((v.len() as u64, lv.len() as u64))
+                            });
+                            let v = std::thread::scope(|s| s.spawn(f).join().ok().flatten());
+                            let n = decs.len() as u64;
+                            let (len, lbd) = v.unwrap_or((n, n));
+                            l.note_shadow(k, len, lbd, v.is_none(), ta.elapsed().as_nanos() as u64);
+                        }
+                    }
                 }
             }
             if let Some(st) = conflict {
@@ -3910,6 +3937,12 @@ impl Engine {
                 prop_pos = prop_pos.min(target);
                 let marked = sym_used.get();
                 out.sym[2] += marked as u64;
+                if let Some(l) = leafrow.as_mut() {
+                    let mut lv: Vec<u32> = pl.iter().map(|&(_, l)| l).filter(|&l| l > 0).collect();
+                    lv.sort_unstable();
+                    lv.dedup();
+                    l.note_learned(learned.len() as u64, lv.len() as u64);
+                }
                 if let Some(l) = leafrow.as_mut().filter(|_| conf_leaf) {
                     l.note_clause(&learned);
                 }
@@ -4674,6 +4707,7 @@ impl Engine {
         self.rows_all = rows_all;
         self.lin = lin;
         if let Some(l) = leafrow.as_mut() {
+            l.set_others(crate::ticks::lcg_raw_always(&RAW_KINDS).wrapping_sub(lr_w0), self.pool.stats[0][1] + self.pool.stats[0][2] + self.lin.st[4] + self.lin.st[5]);
             l.end_run();
         }
         self.leafrow = leafrow;
