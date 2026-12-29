@@ -12,40 +12,38 @@ index 39064c8e71..c104967413 100644
      fn leaf_cut(&mut self) -> bool {
          false
 diff --git a/src/mip/solver.rs b/src/mip/solver.rs
-index 64b3820ce8..d6a1c65d31 100644
+index 64b3820ce8..c97d7eba16 100644
 --- a/src/mip/solver.rs
 +++ b/src/mip/solver.rs
-@@ -2370,6 +2370,8 @@ pub(super) struct Solver<'a, L: MipLp> {
+@@ -2366,9 +2366,9 @@ pub(super) struct Solver<'a, L: MipLp> {
+     prelcg_pass: [u64; 2],
+     hy_core_off: bool,
+     hy_lcg_z: Option<f64>,
+-    /// 試作 [`lcgleafcap`]: 直前の葉の LP を手間の上限で止めた印と、その葉に使った手間 (次に止めるまでの上限を倍にする元。解けたら 0)
++    /// [`lcgleafcap`]: 直前の葉の LP を手間の上限で止めた印と、その葉に使った手間 (次に止めるまでの上限を倍にする元。解けたら 0)
      lcg_leaf_cut: (bool, f64),
-     /// 試作 [`lcgleafcap`]: 今の回の LCG の手間の期限と、これまでに解けた葉の LP の最大の手間
+-    /// 試作 [`lcgleafcap`]: 今の回の LCG の手間の期限と、これまでに解けた葉の LP の最大の手間
++    /// [`lcgleafcap`]: 今の回の LCG の手間の期限と、これまでに解けた葉の LP の最大の手間
      lcg_leaf_lim: (f64, f64),
-+    /// 試作 [`lcgleafcap_last`]: 前に解けた葉の LP の基底と解
-+    lcg_leaf_base: Option<(Vec<usize>, Vec<f64>)>,
      /// 診断 [`super::hybrid::leafover`]: 今の回に渡した手間の枠
      lcg_leaf_bud: f64,
-     /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `p`: LCG の 1 回で「矛盾なく決めきれた整数列の割合の最大」が伸びた分 (`LCGBANK` の LCG の腕の成果に足して下ろす)
-@@ -3358,13 +3360,26 @@ fn print_nodelp_stats(tid: usize, st: &[[u64; 22]; 5]) {
+@@ -3358,13 +3358,20 @@ fn print_nodelp_stats(tid: usize, st: &[[u64; 22]; 5]) {
      }
  }
  
 -/// 試作 `ENOMOTO_MIP_LCGLEAFCAP=1` (既定は切、analysis/objub_20261226 の 12.28 節): 1 スレッドの LCG の葉の LP ([`Solver::lcg_leaf_lp`]) が、この回の枠の残り・根の LP の
 -/// 手間・これまでに解けた葉の LP の最大の手間のどれも超えたら、全スラック基底 (根の LP と同じ出発) から解き直す。それも、この葉に使った手間の 2 倍で終わらなければ、その回の LCG を予算切れとして終える
+-/// (次に止まるまでの上限は倍々)。葉の LP は求解の期限しか見ないので、カットを積んだ基底からの LP が足踏みすると、15.8 秒の枠の LCG が
+-/// 期限までの 443 手間秒を使っていた (neos-3656078-kumeu 1T)
 +/// `ENOMOTO_MIP_LCGLEAFCAP` (2026-12-29 から既定、`=0` で切。analysis/lcgcap_20261229、前の試作は analysis/objub_20261226 の 12.28 節): 1 スレッドの LCG の葉の LP ([`Solver::lcg_leaf_lp`]) が、この回の枠の残り・根の LP の
 +/// 手間 (根の LP の前は、求解の始めからここまでの手間)・これまでに解けた葉の LP の最大の手間のどれも超えたら、全スラック基底 (根の LP と同じ出発) から解き直す。それも、この葉に使った手間の 2 倍で終わらなければ、その回の LCG を予算切れとして終える
- /// (次に止まるまでの上限は倍々)。葉の LP は求解の期限しか見ないので、カットを積んだ基底からの LP が足踏みすると、15.8 秒の枠の LCG が
--/// 期限までの 443 手間秒を使っていた (neos-3656078-kumeu 1T)
++/// (次の回は全スラック基底からのやり直しで始め、上限は倍々)。葉の LP は求解の期限しか見ないので、カットを積んだ基底からの LP が足踏みすると、15.8 秒の枠の LCG が
 +/// 期限までの 443 手間秒を使っていた (neos-3656078-kumeu 1T)。既定の設定でも、momentum1 1T で 0.41 手間秒の枠の葉の LP 1 本が 278 秒回り、
 +/// 同じ葉は全スラック基底から 188 反復・0.03 手間秒で実行不能と分かる
  fn lcgleafcap() -> bool {
      static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 -    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGLEAFCAP").is_some_and(|v| v != "0" && v != "off"))
 +    *V.get_or_init(|| env_def!("ENOMOTO_MIP_LCGLEAFCAP", "1").is_some_and(|v| v != "0" && v != "off"))
-+}
-+
-+/// 試作 `ENOMOTO_MIP_LCGLEAFCAP=l` (既定は切): 上限で止まった葉のやり直しを、全スラック基底でなく前に解けた葉の基底から始める
-+fn lcgleafcap_last() -> bool {
-+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGLEAFCAP").is_some_and(|v| v == "l"))
 +}
 +
 +/// 試験用 `ENOMOTO_MIP_LCGLEAFCAP=f`: 葉の LP の上限を 0 から始め、止まった葉で回を終えてやり直す道をどの葉でも通す (fuzz 用)
@@ -55,15 +53,7 @@ index 64b3820ce8..d6a1c65d31 100644
  }
  
  /// `ENOMOTO_MIP_NODELP_BFRT_GROUP` (analysis/lpwarm_20261118・lpwarm_20261211): 木のノードの LP だけ `ENOMOTO_SIMPLEX_BFRT_GROUP=gz` で解く。
-@@ -11046,6 +11061,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
-         hy_lcg_z: None,
-         lcg_leaf_cut: (false, 0.0),
-         lcg_leaf_lim: (0.0, 0.0),
-+        lcg_leaf_base: None,
-             lcg_leaf_bud: 0.0,
-         lcgp_dfrac: 0.0,
-         lcgp_ar: None,
-@@ -16327,23 +16343,37 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -16327,23 +16334,32 @@ impl<'a, L: MipLp> Solver<'a, L> {
          let lim = SolveLimits { deadline: self.deadline, ..Default::default() };
          // 枠が手間で決まっていない回 (無限大) では上限を置かない
          let (ot, otk) = (Instant::now(), crate::ticks::total());
@@ -93,37 +83,19 @@ index 64b3820ce8..d6a1c65d31 100644
                      let _ = self.lp.dump_lp(&format!("{dir}/leaflp_i{it0}"), b.as_deref(), w.as_deref());
                  }
                  let m = self.lp.num_rows();
--                self.lp.set_basis_cols(&(p.n..p.n + m).collect::<Vec<_>>(), Some(&vec![0.0; p.n]));
-+                // 試作 `ENOMOTO_MIP_LCGLEAFCAP=l`: やり直しの出発点を、前に解けた葉の基底にする (切れた後の回と、行の数が違うときは全スラック基底)
-+                let last = self.lcg_leaf_base.take().filter(|b| !again && b.0.len() == m);
-+                let from = if last.is_some() { "the last solved leaf" } else { "the slack basis" };
-+                match last {
-+                    Some((b, x)) => self.lp.set_basis_cols(&b, Some(&x)),
-+                    None => self.lp.set_basis_cols(&(p.n..p.n + m).collect::<Vec<_>>(), Some(&vec![0.0; p.n])),
-+                }
++                // やり直しの出発点は全スラック基底 (前に解けた葉の基底からより 24〜42 倍軽く、後者は同じように足踏みすることがある。momentum1 1T)
+                 self.lp.set_basis_cols(&(p.n..p.n + m).collect::<Vec<_>>(), Some(&vec![0.0; p.n]));
 +                tk_ok = tk1;
                  {
                      let _b = crate::ticks::budget_guard(2.0 * (tk1 - tk0).max(self.lcg_leaf_cut.1));
                      st = self.lp.solve(&lim);
-@@ -16351,7 +16381,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
-                 self.lcg_leaf_cut.0 = hit(self, st);
-                 if self.params.verbose {
-                     eprintln!(
--                        "MIP: LCGLEAFCAP: leaf LP past the cap {:.3e} after {} iters; from the slack basis: {st:?} after {} iters, work {:.3e} ({:.2}s)",
-+                        "MIP: LCGLEAFCAP: leaf LP past the cap {:.3e} after {} iters; from {from}: {st:?} after {} iters, work {:.3e} ({:.2}s)",
-                         cap,
-                         it1 - it0,
-                         self.lp.total_iterations() - it1,
-@@ -16363,7 +16393,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -16363,7 +16379,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
              let work = crate::ticks::total() - tk0;
              self.lcg_leaf_cut.1 = if self.lcg_leaf_cut.0 { work } else { 0.0 };
              if matches!(st, LpStatus::Optimal | LpStatus::Infeasible) {
 -                self.lcg_leaf_lim.1 = self.lcg_leaf_lim.1.max(work);
 +                // 止めた求解の手間は入れない (入れると、足踏みするたびに上限が延びる)
 +                self.lcg_leaf_lim.1 = self.lcg_leaf_lim.1.max(crate::ticks::total() - tk_ok);
-+                if lcgleafcap_last() {
-+                    self.lcg_leaf_base = self.lp.basis_cols().map(|b| (b, self.lp.col_values()));
-+                }
              }
              st
          } else {
