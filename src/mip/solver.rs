@@ -3034,6 +3034,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     sb_new_node: Option<(f64, Vec<(usize, f64)>)>,
     /// 行にできない衝突 (連続列・一般整数列を含む) を境界リテラルのまま持つプール
     pub(super) lit_conflicts: super::conflict_pool::LitConflictPool,
+    /// 試作 `ENOMOTO_MIP_TREEEDGE` ([`super::treeedge`]): 木で働いた衝突の組の溜め
+    te: Option<Box<super::treeedge::TreeEdge>>,
     /// 試作 `ENOMOTO_MIP_REGPROBE` の `i` ([`super::regprobe`]): 根で作った領域の組と、領域ごとの下界 (定数項なし。消えた側は捨てる)
     regp: Vec<super::regprobe::Cand>,
     /// 試作 `ENOMOTO_MIP_REGPROBE` の `c`: この求解で段 c (伝播を含む) が新たに固定した整数列の数 (再スタートの判定で分けて数える。HEAD5 の依頼その 4)
@@ -10442,6 +10444,9 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         super::rootcpu::mark(&format!("pre restarts {}", params.restarts), super::outer_elapsed().unwrap_or(f64::NAN));
     }
     let mut dom = Domain::new(p);
+    if !params.submip {
+        super::cycrule::report_graph(p);
+    }
     // 試作 `ENOMOTO_MIP_LEARN2` の `p` ([`super::learn2`]): 問題の衝突の組を含意の表に入れ、木の伝播に使う (固定済みの 0-1 列も待ち行列に積む)
     if super::learn2('p') && !params.submip && !p.conflict_edges.is_empty() {
         // 固定の列 (前処理で代入して消した列の置き場を含む) に触れる組は入れない。`ENOMOTO_MIP_PREMARG` の `r` がプロービングを省くと、
@@ -10650,6 +10655,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         sms_machines: None,
         psplit: None,
         ls_chains: None,
+        flowsplit: None,
         cut_int: if env_str!("ENOMOTO_MIP_NO_IMPLINT").is_some() {
                 p.is_int.clone()
             } else if super::implint_tu::tu2_on() {
@@ -10722,6 +10728,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         localcut_gfp: crate::fixhash::HashSet::default(),
         sep_local: false,
         form_only: false,
+        bal_only: false,
         form_back: false,
         sep_act_override: None,
         path_collect: None,
@@ -11523,6 +11530,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         zi_stats: [0; 3],
         sb_fix_resolve_count: 0,
         sb_new_node: None,
+        te: if params.submip { None } else { super::treeedge::TreeEdge::new(p) },
         lit_conflicts: super::conflict_pool::LitConflictPool::new(p.n, tunable!("ENOMOTO_T_MIP_LIT_CONFLICT_POOL", 5000usize, usize)),
         regp: Vec::new(),
         regp_c_intfix: 0,
@@ -21573,6 +21581,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if root_objcol_early() {
                     self.root_objcol_start();
                 }
+                // 試作 `ENOMOTO_MIP_FLOWSPLIT` の `b`・`c`: ほかのカットより先に足す
+                let fs_on = super::flowsplit::on() && !self.params.submip && self.snap.is_none() && self.params.restarts == 0;
+                let mut fs_used = 0.0;
+                if fs_on && super::flowsplit::before() {
+                    fs_used += self.flowsplit_before();
+                }
+                let (fs_o, fs_tk) = (self.lp.objective(), crate::ticks::total());
                 let mut cut_ok = no_root_cuts() || sc_first || self.root_cut_loop(root_iters);
                 // `ENOMOTO_MIP_RR2_RESUME` ([`rr2_resume_on`]、既定は入): `m` でループを抜けたら、根の終わりの判定 (`e` の式) をここで当て、
                 // 再スタートしないなら早めの再スタートを取り消し、この根では `m` を止めてカットのループを続け直す
@@ -21651,8 +21666,31 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.impcut_run(Some((o_cut, tk_cut)));
                 }
                 // 試作 `ENOMOTO_MIP_FLOWSPLIT` (既定は切、[`super::flowsplit`]): 流れを行き先ごとに分けた書き換えからのカットを足す
-                if cut_ok && super::flowsplit::on() && !self.params.submip && self.snap.is_none() && self.params.restarts == 0 && !self.time_up() && !self.root_gap_closed() {
-                    self.flowsplit_run(o_cut, tk_cut);
+                if cut_ok && fs_on {
+                    let (mut o, mut tk) = (fs_o, fs_tk);
+                    let mut last = 0.0;
+                    while cut_ok && super::flowsplit::after() && !self.time_up() && !self.root_gap_closed() {
+                        let (o1, tk1) = (self.lp.objective(), crate::ticks::total());
+                        let (up, w) = self.flowsplit_run(o, tk, 0.0);
+                        fs_used += w;
+                        if !up || !super::flowsplit::back() {
+                            break;
+                        }
+                        // `c`: 伸びたらカットのループへ戻す。足した分と戻した分を合わせた速さ (伸び ÷ 手間) が前の周より悪ければ終わり
+                        (o, tk) = (self.lp.objective(), crate::ticks::total());
+                        cut_ok = self.root_cut_loop(root_iters);
+                        let rate = (self.lp.objective() - o1) / (crate::ticks::total() - tk1 + w).max(1.0);
+                        if self.params.verbose {
+                            eprintln!("MIP: FLOWSPLIT: back to the cut loop: obj {:.10e}, rate {rate:.3e} (last {last:.3e})", self.p.sense_sign * (self.lp.objective() + self.p.offset));
+                        }
+                        if rate < last {
+                            break;
+                        }
+                        last = rate;
+                    }
+                    if self.params.verbose {
+                        eprintln!("MIP: FLOWSPLIT: end: obj {:.10e}, ticks {:.4e} (flowsplit {fs_used:.4e} more), at {:.2}s", self.p.sense_sign * (self.lp.objective() + self.p.offset), crate::ticks::total(), self.start.elapsed().as_secs_f64());
+                    }
                     // `e`: 下界の伸びを測って終える
                     if super::flowsplit::measure_only() {
                         self.join_fj_thread();
@@ -25496,7 +25534,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let lw = self.dom.take_low_water();
                 let start = if self.lit_conflicts.dirty || env_str!("ENOMOTO_MIP_LIT_FULL_SCAN").is_some() { 0 } else { self.lit_pos.min(lw) };
                 self.lit_conflicts.dirty = false;
-                let r = self.lit_prop(start);
+                let r = self.lit_prop(start).and_then(|k| Ok(k + self.te_step(lw)?));
                 self.share_used_lits();
                 self.lit_pos = self.dom.stack_len();
                 self.dom.take_low_water();
@@ -41722,7 +41760,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let lw = self.dom.take_low_water();
             let start = if self.lit_conflicts.dirty { 0 } else { self.lit_pos.min(lw) };
             self.lit_conflicts.dirty = false;
-            let r = self.lit_prop(start);
+            let r = self.lit_prop(start).and_then(|k| Ok(k + self.te_step(lw)?));
             self.share_used_lits();
             self.lit_pos = self.dom.stack_len();
             self.dom.take_low_water();
@@ -42252,8 +42290,66 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     fn lit_prop_body(&mut self, start: usize) -> Result<usize, ()> {
+        let mut k = self.lit_prop_pool(start, false)?;
+        // 試作 `ENOMOTO_MIP_TREEEDGE` ([`super::treeedge`]): 働いた組の溜めも、どちらも締めなくなるまで回す
+        if self.te.is_some() {
+            let mut from = start;
+            loop {
+                let end = self.dom.stack_len();
+                let t = match self.lit_prop_pool(from, true) {
+                    Ok(t) => t,
+                    Err(()) => {
+                        self.te_conflict(from);
+                        return Err(());
+                    }
+                };
+                if t == 0 {
+                    break;
+                }
+                // 組の溜めは自分の中で落ち着いているので、次は学んだ節が締めた所から見る
+                from = self.dom.stack_len();
+                let c = self.lit_prop_pool(end, false)?;
+                k += t + c;
+                if c == 0 {
+                    break;
+                }
+            }
+        }
+        Ok(k)
+    }
+
+    /// 試作 `ENOMOTO_MIP_TREEEDGE`: 組の両方の文字が真になって矛盾したら、その 2 文字から衝突を解析して学ぶ
+    fn te_conflict(&mut self, from: usize) {
+        if self.dom.conflict.is_some() {
+            return;
+        }
+        let (p, Some(te)) = (self.p, self.te.as_mut()) else { return };
+        let Some(v) = te.violated(p, &self.dom, from) else { return };
+        te.analyzed += 1;
+        self.add_conflicts_multi(super::domain::ConflictStart::Lits(&v));
+    }
+
+    /// 試作 `ENOMOTO_MIP_TREEEDGE`: 伝播が落ち着いたノードで、新しく固定された列の組から働くものを拾って溜めに入れ、伝播する
+    /// (拾うものがなくなるまで)。`lw` は前の呼び出しから後に変更の記録が最も短くなった長さ
+    fn te_step(&mut self, lw: usize) -> Result<usize, ()> {
+        let mut k = 0;
+        if let Some(te) = self.te.as_mut() {
+            te.pos = te.pos.min(lw);
+        }
+        while let Some(from) = self.te.as_mut().and_then(|te| te.pick(self.p, &self.dom)) {
+            k += self.lit_prop(from)?;
+        }
+        Ok(k)
+    }
+
+    /// 学んだ節の溜め (`te` なら働いた組の溜め) を伝播する
+    fn lit_prop_pool(&mut self, start: usize, te: bool) -> Result<usize, ()> {
+        let pool = match self.te.as_mut() {
+            Some(t) if te => &mut t.pool,
+            _ => &mut self.lit_conflicts,
+        };
         if !(lit_explain() || lit_explain_sig()) {
-            return self.lit_conflicts.propagate(self.p, &mut self.dom, start);
+            return pool.propagate(self.p, &mut self.dom, start);
         }
         let p = self.p;
         let (arena, aidx) = (&mut self.cut_arena, &mut self.cut_arena_idx);
@@ -42301,7 +42397,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             };
             dom.set_cut_tag(idx);
         };
-        self.lit_conflicts.propagate_tag(p, &mut self.dom, start, Some(&mut tagger))
+        pool.propagate_tag(p, &mut self.dom, start, Some(&mut tagger))
     }
 
     /// カットの貯めの `k` 本目 (`sum c_j x_j <= rhs`) で定義域の境界を締める (最小活動度の無限の項が 2 つ以上なら何もしない)。
@@ -48257,7 +48353,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let mut dom = self.dom.clone();
                 dom.reset_to_root(p);
                 let h = if dom.propagate(p) {
-                    super::core2::spawn(std::sync::Arc::new(p.clone()), dom, self.lcg_phase(), self.conflict_max_len_multi(), self.prune_limit() - p.offset, self.deadline, self.start, self.params.verbose)
+                    super::core2::spawn(std::sync::Arc::new(p.clone()), dom, self.lcg_phase(), self.conflict_max_len_multi(), self.prune_limit() - p.offset, self.deadline, self.start, self.params.threads, self.params.verbose)
                 } else {
                     None
                 };
@@ -51843,6 +51939,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             eprintln!("MIP: literal conflicts: added {}, in pool {} (aged out {}), pruned {} nodes, tightened {} bounds", self.lit_stats[0], self.lit_conflicts.len(), self.lit_conflicts.removed, self.lit_stats[1], self.lit_stats[2]);
             eprintln!("MIP: literal conflict pool: {}", self.lit_conflicts.diag_line());
+            if let Some(te) = &self.te {
+                eprintln!("MIP: {}", te.report());
+            }
             if let Some(opt) = (!self.params.submip).then(diag_optval).flatten() {
                 use std::sync::atomic::Ordering::Relaxed;
                 let (n, k) = (DIAG_OPTVAL_CNT[0].load(Relaxed), DIAG_OPTVAL_CNT[1].load(Relaxed));
