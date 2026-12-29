@@ -1975,6 +1975,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) rr2_m_left: bool,
     /// [`rr2_resume_on`]: この根では `m` の判定をしない (抜けた後の終わりの判定が再スタートしないと決め、ループを続け直した)
     pub(super) rr2_m_off: bool,
+    /// 試作 `ENOMOTO_MIP_LOOPCUT` ([`Solver::loopcut_due`]) のこの根の状態
+    pub(super) loopcut: LoopCut,
     /// `ENOMOTO_MIP_TREE_RESTART=inc` (試作): 木の中で暫定解が良くなった (木のループの頭で再スタートを判定する)。
     tree_restart_check: bool,
     /// `ENOMOTO_MIP_TREE_RESTART` (試作、[`Self::tree_restart_due`]): 次に調べる全体のノード数、木が大きいと見積もった判定の続いた回数、
@@ -10991,6 +10993,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         l63_cut_left: false,
         rr2_m_left: false,
         rr2_m_off: false,
+        loopcut: LoopCut::default(),
         tree_restart_check: false,
         tr_next: 0,
         tr_huge: 0,
@@ -22760,6 +22763,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             // 早めの再スタート (既定で使う。`ENOMOTO_MIP_NO_EARLY_RESTART` で使わない): このヒューリスティクスで暫定解が良くなり、根の被約費用による固定で
                             // 新たに固定された整数列が `ENOMOTO_T_MIP_RESTART_FIRST_FAC` (0.01) 以上なら、残りの根のヒューリスティクスを飛ばして再スタートへ進む
                             if super::early_restart_on() && self.incumbent.as_ref().map(|(z, _)| *z) != z_before
+                                && !(self.loopcut.left.is_some() && loopcut_mode().is_some_and(|v| v.contains('f')))
                                 && self.early_restart_gate()
                                 && !(rr2_heur_resume_on() && rootrestart2('e') && !self.params.submip && !self.rr2_heur_e_ok($name))
                             {
@@ -23345,6 +23349,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.join_fj_thread();
         }
         self.er_diag("before the background cuts");
+        // 試作 `ENOMOTO_MIP_LOOPCUT` ([`loopcut_mode`]): 切り上げた根で解探しが暫定解を良くし、再スタートが見合うなら、続きのカットを回さず再スタートへ
+        if let Some((_, z0)) = self.loopcut.left.filter(|_| !self.early_restart && !self.time_up()) {
+            let z = self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z);
+            if z < z0 && self.early_restart_gate() && self.rr2_heur_e_ok("LOOPCUT") {
+                self.early_restart = true;
+                self.er_at.get_or_insert_with(std::time::Instant::now);
+            }
+            if self.params.verbose {
+                eprintln!("MIP: LOOPCUT: after the root heuristics: incumbent {z0:.10e} -> {z:.10e}, restart {} ({:.2}s)", self.early_restart, self.start.elapsed().as_secs_f64());
+            }
+        }
         super::fj::root_release("bgcuts");
         // カットを強める求解を止め、その LP のカットで根の LP のカットを置き換える
         if let Some(mut bg) = bg_cuts.take() {
@@ -24046,6 +24061,30 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     eprintln!("MIP: shared {} root cuts with the bisection threads", out.len());
                 }
                 s.set_cuts(out, self.prune_limit());
+            }
+        }
+        // 試作 `ENOMOTO_MIP_LOOPCUT` ([`loopcut_mode`]): 切り上げた根で再スタートしないなら、カットのループの続きへ戻る
+        if self.loopcut.left.is_some() && !self.early_restart {
+            self.loopcut.left = None;
+            self.loopcut.off = true;
+            if !self.time_up() && !self.root_cut_gap_closed(root_obj) {
+                let (t, k, o0) = (Instant::now(), crate::ticks::total(), self.lp.objective() + self.p.offset);
+                let ok = self.root_cut_loop(root_iters);
+                if !ok {
+                    self.join_fj_thread();
+                    if self.root_gap_closed() {
+                        return self.finish_root_gap("root bound after the cut loop", self.root_bound_now(root_obj));
+                    }
+                    let st = if self.time_up() { MipStatus::TimeLimit } else { MipStatus::NotSolved };
+                    return self.finish(st, root_obj);
+                }
+                let more = if rr2_det() { (crate::ticks::total() - k) * 1e-9 } else { t.elapsed().as_secs_f64() };
+                RR2_CUT_SECS.with(|c| c.set(if c.get().is_finite() { c.get() + more } else { more }));
+                let o1 = self.lp.objective() + self.p.offset;
+                if self.params.verbose {
+                    eprintln!("MIP: LOOPCUT: the cut loop resumed: obj {o0:.10e} -> {o1:.10e} ({:.2}s, {:.2}s)", t.elapsed().as_secs_f64(), self.start.elapsed().as_secs_f64());
+                }
+                root_obj = root_obj.max(o1);
             }
         }
         self.er_diag("background cuts replaced (and the main cut loop continued)");
@@ -44212,7 +44251,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let s = nnz_new as f64 / nnz_free.max(1) as f64;
         // `ENOMOTO_MIP_RR2FIX` (既定 `WS`) の `s` ([`rr2fix`]): 根の終わりの判定と同じく、固まる整数列の割合にする
         let s = if rr2fix('s') { self.newly_fixed_ints() as f64 / self.p.nint.saturating_sub(self.root_fixed0).max(1) as f64 } else { s };
-        let go = self.rr2_value(self.rr2_tree_work(), s, "heur resume check");
+        let go = self.rr2_value(self.rr2_next_work(), s, "heur resume check");
         if !go && self.params.verbose {
             eprintln!("MIP: RR2_HEURRESUME: early restart after {name} declined ({} newly fixed integer columns); the root heuristics go on", self.newly_fixed_ints());
         }
@@ -44230,6 +44269,138 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let free = self.p.nint.saturating_sub(self.root_fixed0);
         let s = (self.newly_fixed_ints() + would) as f64 / free.max(1) as f64;
         (would > 0 && self.rr2_value(w, s, "cut round")).then_some(would)
+    }
+
+    /// 今の打ち切り値による目的の伝播 ([`Self::global_obj_prop_ex`] と同じ手順) を写しの定義域で回し、固まる整数列を返す (境界は変えない)。
+    /// クリーク表は作らず、分け方がまだなければ行のクリークだけを使う。矛盾したら何も固まらないとみなす (ループの差の判定に任せる)
+    fn loopcut_prop(&self, u: f64) -> Vec<bool> {
+        let p = self.p;
+        let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
+        if obj.is_empty() {
+            return vec![false; p.n];
+        }
+        let mut d = Domain::new(p);
+        for j in 0..p.n {
+            if self.dom.global_lo[j] > d.lo[j] {
+                d.tighten_lower(p, j, self.dom.global_lo[j]);
+            }
+            if self.dom.global_up[j] < d.up[j] {
+                d.tighten_upper(p, j, self.dom.global_up[j]);
+            }
+        }
+        let mut ok = !d.infeasible && d.propagate(p);
+        for _ in 0..tunable!("ENOMOTO_T_MIP_HO2_GOBJ_PASSES", 5usize, usize) {
+            if !ok {
+                break;
+            }
+            let s0 = d.stack_len();
+            if d.tighten_le_row_rest(p, &obj, u, false).is_none() {
+                ok = false;
+                break;
+            }
+            if d.stack_len() == s0 {
+                break;
+            }
+            ok = d.propagate(p);
+        }
+        if ok && super::objclq::on() {
+            let r = match &self.objclq_part {
+                Some(q) => super::objclq::deduce_part(p, q, &d.lo, &d.up, u).map(|r| (r.fix0, r.fix1)),
+                None => super::objclq::deduce(p, &d.lo, &d.up, u).map(|r| (r.fix0, r.fix1)),
+            };
+            if let Some((fix0, fix1)) = r {
+                for &j in &fix0 {
+                    if d.up[j] > d.lo[j] {
+                        d.tighten_upper(p, j, d.lo[j]);
+                    }
+                }
+                for &j in &fix1 {
+                    if d.lo[j] < d.up[j] {
+                        d.tighten_lower(p, j, d.up[j]);
+                    }
+                }
+                ok = !d.infeasible && d.propagate(p);
+            } else {
+                ok = false;
+            }
+        }
+        (0..p.n).map(|j| ok && p.is_int[j] && d.lo[j] >= d.up[j]).collect()
+    }
+
+    /// 試作 `ENOMOTO_MIP_LOOPCUT` ([`loopcut_mode`]): 根のカットの周の頭で、ループを切り上げて解探しへ進むか。`el` はここまでのループの手間、`w` は残りの
+    /// 周の見込み、`more` はもう 1 周のカットの得 (直前の伸びで減る木の手間 − その周の手間)。縮みで省ける手間 `W s` (`W` = `w` と木の見込みの
+    /// 大きいほう) が再スタートの手間 `C` と伝播の手間 `P` を超え、進む得 `W s − C − P` が `more` より大きければ真
+    pub(super) fn loopcut_due(&mut self, el: f64, w: f64, more: f64, round: usize) -> bool {
+        if self.loopcut.off || self.incumbent.is_none() || self.time_up() || self.dom.infeasible || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() {
+            return false;
+        }
+        if self.params.sub_outer || self.params.restarts >= max_restarts(self.p) {
+            return false;
+        }
+        let p = self.p;
+        let gap = self.prune_limit() - (self.lp.objective() + p.offset);
+        let free = p.nint.saturating_sub(self.root_fixed0);
+        if !gap.is_finite() || gap < 0.0 || free == 0 {
+            return false;
+        }
+        // 木の見込みと再スタートの手間は、根の終わりの判定と同じ式 ([`Self::rr2_e_now`] と同じ置き換え)
+        let (lb_keep, cut_keep) = (self.root_lb, RR2_CUT_SECS.with(|c| c.get()));
+        self.root_lb = self.lp.objective() + p.offset;
+        RR2_CUT_SECS.with(|c| c.set(el));
+        let next = w.max(self.rr2_tree_work());
+        let cost = self.rr2_restart_cost().0;
+        self.root_lb = lb_keep;
+        RR2_CUT_SECS.with(|c| c.set(cut_keep));
+        let u = self.prune_limit() - p.offset;
+        let p0 = self.loopcut.prop.as_ref().map_or(0.0, |q| q.2);
+        // 全部の列が固まるとしても見合わないなら数えない
+        if next - cost - p0 <= more.max(0.0) {
+            return false;
+        }
+        if self.loopcut.prop.as_ref().is_none_or(|q| q.0 != u || q.1.len() != p.n) {
+            let (t, k) = (Instant::now(), crate::ticks::total());
+            let v = self.loopcut_prop(u);
+            let c = if rr2_det() { (crate::ticks::total() - k) * 1e-9 } else { t.elapsed().as_secs_f64() };
+            self.loopcut.prop = Some((u, v, c));
+        }
+        let (_, fix, pc) = self.loopcut.prop.as_ref().unwrap();
+        let (b, d) = (self.lp.basis_ref(), self.lp.reduced_costs_ref());
+        let (mut np, mut nr) = (0usize, 0usize);
+        for j in 0..p.n {
+            if !p.is_int[j] || self.dom.global_lo[j] >= self.dom.global_up[j] {
+                continue;
+            }
+            if fix[j] {
+                np += 1;
+            } else {
+                nr += match b.col[j] {
+                    VarStatus::Lower if d[j] > 1e-7 => (gap / d[j]).floor() < 1.0,
+                    VarStatus::Upper if d[j] < -1e-7 => (gap / -d[j]).floor() < 1.0,
+                    _ => false,
+                } as usize;
+            }
+        }
+        let s = (self.newly_fixed_ints() + np + nr) as f64 / free as f64;
+        let adv = next * s - cost - pc;
+        let go = np + nr > 0 && adv > more.max(0.0);
+        if self.params.verbose {
+            eprintln!(
+                "MIP: LOOPCUT round {round}: fixable by propagation {np}, by reduced costs only {nr}, newly fixed {} of {free}; next stage {next:.2}s x shrink {s:.4} - restart {cost:.2}s - propagation {pc:.4}s = {adv:.2}s vs one more round {more:.2}s -> leave the loop {go} ({:.2}s)",
+                self.newly_fixed_ints(),
+                self.start.elapsed().as_secs_f64()
+            );
+        }
+        if !go || (rstprev_any() && self.rstprev_block("LOOPCUT", s)) {
+            return false;
+        }
+        self.loopcut.left = Some((w, self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z)));
+        true
+    }
+
+    /// 根の再スタートの判定の次の段の手間: [`Self::rr2_tree_work`]。`ENOMOTO_MIP_LOOPCUT` で切り上げた根では、残した周の手間とのうち大きいほう
+    fn rr2_next_work(&self) -> f64 {
+        let w = self.rr2_tree_work();
+        self.loopcut.left.map_or(w, |(r, _)| w.max(r))
     }
 
     /// 今の LP (根) の被約費用と打ち切り値で、新たに固定できる整数列の数 (`lose6_3_cut_restart_due` と同じ数え方)。打ち切り値がなければ None
@@ -45156,7 +45327,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let s = nnz_new as f64 / nnz_free.max(1) as f64;
             // `ENOMOTO_MIP_RR2FIX` (既定 `WS`) の `s` ([`rr2fix`]): 縮む割合を、固まる整数列 ÷ 根の始めに自由だった整数列にする
             let s = if rr2fix('s') { newly as f64 / nint.saturating_sub(self.root_fixed0).max(1) as f64 } else { s };
-            if nint == 0 || newly == 0 || !self.rr2_value(self.rr2_tree_work(), s, "end") {
+            if nint == 0 || newly == 0 || !self.rr2_value(self.rr2_next_work(), s, "end") {
                 return None;
             }
         } else {
@@ -53093,6 +53264,24 @@ pub(super) struct ObjProbeState {
     h_skip_time: usize,
     /// 0 でなければ、丸めの伝播 ([`Solver::propagate_rounding_from`]) の手間の上限を非零数のこの倍にする (既定は 20 倍)
     pub(super) work_mult: u64,
+}
+
+/// 試作 `ENOMOTO_MIP_LOOPCUT` (既定では使わない。analysis/slowsolved_20261229/loopcut): 根のカットのループの周の頭で、目的の伝播 (被約費用の固定を
+/// 含む) で固まる列を数え、進む得が大きければループを切り上げて根の解探しへ進む。解探しの後に再スタートしなければループの続きへ戻る。
+/// `f` を含めば、切り上げた根では解探しの途中の早めの再スタートを使わず、一巡させてから決める
+pub(crate) fn loopcut_mode() -> Option<&'static str> {
+    env_str!("ENOMOTO_MIP_LOOPCUT").filter(|v| *v != "0" && *v != "off")
+}
+
+/// [`loopcut_mode`] の状態
+#[derive(Default)]
+pub(super) struct LoopCut {
+    /// 切り上げたとき: 残りの周の手間の見込み (秒、1 スレッドは手間の秒)、そのときの暫定解の値
+    pub(super) left: Option<(f64, f64)>,
+    /// この根ではもう切り上げない (続きに戻った後)
+    pub(super) off: bool,
+    /// 最後に伝播した打ち切り値と、その下で固まる列、かかった手間
+    prop: Option<(f64, Vec<bool>, f64)>,
 }
 
 /// 試作 `ENOMOTO_MIP_OBJPROBE` の値 (`0` は切)。
