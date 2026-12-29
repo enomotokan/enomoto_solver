@@ -1,0 +1,19 @@
+MIP: PRBENUM b: stopped choosing the rows at the probing work cap after 6512 of 9875 candidate rows
+MIP: PRBENUM b: stopped the enumeration at the probing work cap after 16 of 6512 rows: gain 0
+MIP: ENUM: 16 of 6512 rows, tightened 0, fixed 0, gain 0, solutions 152; threads 1, batches 0 rows 0 (tightenings already known 0, rows redone 0)
+MIP: PRBENUM m: skipped 15 unchanged rows without gain in an earlier enumeration (9812 candidate rows left)
+MIP: PRBENUM b: stopped choosing the rows at the probing work cap after 6640 of 9812 candidate rows
+MIP: PRBENUM b: stopped the enumeration at the probing work cap after 16 of 6640 rows: gain 0
+MIP: ENUM: 16 of 6640 rows, tightened 0, fixed 0, gain 0, solutions 104; threads 1, batches 0 rows 0 (tightenings already known 0, rows redone 0)
+ENUMREL: {"at":"root","n":145730,"m":16926,"nnz":989784,"free":145730,"symrows":0,"cutoff":false,"tree_impl":false,"edges":2035740,"implied":0,"know_fixed":0,"enum_fixed":0,"keep":9803,"done":4245,"dead":false,"span":[4109,false],"rows":4245,"enum":[303000,10,155735,1.2172e9,4.7760e3],"enum_secs":30.1716,"tight":0,"equiv":11,"A":[17277314, 61876, 61876, 61876, 0, 0, 0, 25494],"A_rows":81,"Bi":[94, 13, 0],"Bi_rows":13,"Bo":[1, 1, 11, 0, 0],"Bo_cols":1,"C":[4116, 4068, 48, 0],"C_rows":0,"P":[25709, 3819, 21882, 8, 0, 34, 245],"P_rows":2,"xprops":[58232, 56],"xwork":[3.5957e8,1.7220e6],"xsecs":[2.8518e1,1.2980e-1,1.1508e0],"pair_ops":14948124,"pair_secs":0.01309,"secs":80.159,"wide":{"cand":2458,"rows":2458,"secs":19.934,"bb":[[214986, 16600, 620552],[3.5606e8,2.8116e7,2.3270e9],0,0,0,45417,0,1,[0, 0]]}}
+ENUMREL: {"at":"rootfix","rel":2097672,"A":0,"As":0,"Bi":0,"Bo":0,"C":0,"P":0,"ABCP":0,"D":0,"all":0}
+MIP: PRBENUM b: stopped the enumeration at the probing work cap after 720 of 5960 rows: gain 277
+MIP: ENUM: 720 of 5960 rows, tightened 266, fixed 266, gain 277, solutions 8396; threads 1, batches 0 rows 0 (tightenings already known 0, rows redone 0)
+MIP: PRBENUM m: skipped 25 unchanged rows without gain in an earlier enumeration (4474 candidate rows left)
+MIP: ENUM: 3789 of 4340 rows, tightened 3933, fixed 3933, gain 3983, solutions 26757; threads 1, batches 0 rows 0 (tightenings already known 0, rows redone 0)
+MIP: PRBENUM m: skipped 3347 unchanged rows without gain in an earlier enumeration (492 candidate rows left)
+MIP: ENUM: 411 of 419 rows, tightened 410, fixed 410, gain 511, solutions 2394; threads 1, batches 0 rows 0 (tightenings already known 0, rows redone 0)
+MIP: PRBENUM m: skipped 419 unchanged rows without gain in an earlier enumeration (7851 candidate rows left)
+ENUMREL: {"at":"end","seen":0,"nodes":0,"free":0,"base":[0, 0],"A":[0,0,0,0.000],"As":[0,0,0,0.000],"Bi":[0,0,0,0.000],"Bo":[0,0,0,0.000],"C":[0,0,0,0.000],"P":[0,0,0,0.000],"ABCP":[0,0,0,0.000],"D":[0,0,0,0.000],"all":[0,0,0,0.000],"rel_fired":[[36382, 0], [13, 0], [1, 0], [0, 0], [42, 0], [2035740, 0], [25494, 0]],"inc":0,"inc_bad":[0, 0, 0, 0, 0, 0, 0],"secs":[0.00,199.13]}
+{"status": "time_limit", "objective": null, "bound": -364679.80830000003, "nodes": 0, "time": 300.3401964149998, "first": null}
+END rc 0 secs 301.4
