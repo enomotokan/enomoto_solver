@@ -11954,13 +11954,24 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.smat.psplit = Some(st);
             }
             let dl = sep_deadline(self.deadline);
-            let st = self.smat.psplit.as_mut().unwrap();
-            let cs = super::psplit::cuts(st, &sglo, &sgup, x, dl);
-            if self.params.verbose && !cs.is_empty() {
-                eprintln!("MIP: PSPLIT: {} cuts (calls {}, LPs {}, cuts {}, {:.3}s)", cs.len(), st.stat.0, st.stat.1, st.stat.2, st.stat.3);
+            // 最初の 1 回だけ: 拡張の LP の双対からまとめて作り、選びを通さずに全部足す (1 本ずつでは目的が動かないことがある)
+            if !light && !std::mem::replace(&mut self.smat.psplit.as_mut().unwrap().done, true) {
+                let cs = super::psplit::whole_cuts(p, self.smat.psplit.as_ref().unwrap(), &sglo, &sgup, dl, self.params.verbose);
+                let n0 = cands.len();
+                for raw in cs {
+                    push(Some(raw), &mut cands, self);
+                }
+                cands[n0..].iter_mut().for_each(|c| c.forced = true);
             }
-            for raw in cs {
-                push(Some(raw), &mut cands, self);
+            if super::psplit::has('l') {
+                let st = self.smat.psplit.as_mut().unwrap();
+                let cs = super::psplit::cuts(st, &sglo, &sgup, x, dl);
+                if self.params.verbose && !cs.is_empty() {
+                    eprintln!("MIP: PSPLIT: {} cuts (calls {}, LPs {}, cuts {}, {:.3}s)", cs.len(), st.stat.0, st.stat.1, st.stat.2, st.stat.3);
+                }
+                for raw in cs {
+                    push(Some(raw), &mut cands, self);
+                }
             }
         }
         // 試作 `ENOMOTO_MIP_LSCUT` ([`super::lscut`]、analysis/lscut_20261204): ロットサイズの鎖の (l,S) 不等式 (根・木とも)
