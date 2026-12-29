@@ -433,6 +433,8 @@ thread_local! {
     /// 試作 `ENOMOTO_MIP_CUT_LP_CAP_ROBUST` (根のカットのループ、`crate::mip::separation`): 次の 1 回の求解だけ、時間・反復の上限で
     /// 止まったら止まった基底・DSE 重み・置き場所を残す (`ENOMOTO_MIP_LP_RESUME` と同じ。`d` で上限を倍にして続けるため)
     pub(crate) static FORCE_RESUME_ONCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// 試作 `ENOMOTO_MIP_FLOWSPLIT`: `Some` なら、安全な下界を記録して止まった求解 ([`safebd_push`]) の双対 (元の行の向き) をここに残す
+    pub(crate) static STOP_Y: std::cell::RefCell<Option<Vec<f64>>> = const { std::cell::RefCell::new(None) };
     /// 同じく `p`: 次の 1 回の求解だけ、反復が `from` に達した後は双対の目的値の進みで打ち切る ((from, window, frac, 出発の目的値 (元の座標)))
     pub(crate) static PROGRESS_STOP_ONCE: std::cell::Cell<Option<(usize, usize, f64, f64)>> = const { std::cell::Cell::new(None) };
     /// このスレッドの基底のない求解を同時実行にするときのスレッド数 ([`TwoStageLp::solve`]。1 なら同時実行しない)。
@@ -5569,6 +5571,12 @@ impl TwoStageLp {
                     if env_str!("ENOMOTO_MIP_DEBUG_SAFEBD").is_some() {
                         eprintln!("SAFEBD: {stop:?} after {} iterations; Lagrangian bound {lb:.10e} (duals {})", self.iters, yb.len());
                     }
+                    // 下界が有限でなくても (上限が無限の列の被約費用がわずかに負など)、双対からのカットは作れるので残す
+                    STOP_Y.with(|c| {
+                        if let Some(v) = c.borrow_mut().as_mut().filter(|_| yb.len() == self.rows.len()) {
+                            *v = yb.iter().zip(&self.sigma).map(|(y, s)| y * s).collect();
+                        }
+                    });
                     if lb.is_finite() {
                         safebd_record(sink, self.rows.len(), lb, self.rhs_round(&yb));
                         // 試作 `ENOMOTO_MIP_SBLPP` (既定は切): 下界を作った y の被約費用を、強分枝の共通の締めに渡す ([`take_stop_rc`])
