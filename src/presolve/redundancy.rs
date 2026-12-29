@@ -1004,7 +1004,14 @@ fn reduce_inequalities_reference(g: &FaerCsr, h: &[f64], n: usize) -> (FaerCsr, 
 /// を掛けた `tol * min_norm` と比べ、右辺の計算の丸め誤差 `4 ε |norm_h|` を足す。従来は `tol * (1 + |norm_h|)` と右辺の大きさに比例させて
 /// いたので、右辺が 1e9 の整数行で幅 1 (= 解が 1 つ違う) の範囲の行を等式にし、実行可能な問題を実行不能と判定した
 /// (`1e9 <= x - y <= 1e9 + 1` と `x - y = 2z`)。`ENOMOTO_T_OPPOSITE_PAIR_ABS=0` で従来の判定。
-fn pair_width_ok(diff: f64, norm_h: f64, min_norm: f64, tol: f64) -> bool {
+///
+/// `lead` は先頭係数の大きさ (正規化で割った数)。MIP では、捨てる幅を元の行の量 `diff * lead` でも見る (1e-6 と右辺の丸めの分まで): 係数が 1e9 級の
+/// 整数の行 `4999999994 <= 999999999 x1 - 1e9 x2 <= 4999999995` は、割った後の幅が 1e-9 なので許容の内に見え、等式にして最適解を切った
+/// (`scripts/mip_fuzz_wideint.py` の種 3001152・3006806)。`ENOMOTO_T_OPPOSITE_PAIR_RAW=0` で以前の動き
+fn pair_width_ok(diff: f64, norm_h: f64, min_norm: f64, tol: f64, lead: f64, mip: bool) -> bool {
+    if mip && diff * lead > 1e-6 + 4.0 * f64::EPSILON * (norm_h * lead).abs() && tunable!("ENOMOTO_T_OPPOSITE_PAIR_RAW", 1usize, usize) != 0 {
+        return false;
+    }
     if tunable!("ENOMOTO_T_OPPOSITE_PAIR_ABS", 1usize, usize) == 0 {
         return diff <= tol * (1.0 + norm_h.abs());
     }
@@ -1019,6 +1026,7 @@ pub fn find_opposite_equality_pairs(rows: &[Vec<(usize, f64)>], rhs: &[f64], tol
     // 正規化シグネチャのハッシュ -> その値を持つ、まだ組になっていない行の添字
     let mut buckets: HashMap<u64, Vec<usize>, std::hash::BuildHasherDefault<IdentityU64Hasher>> = HashMap::with_capacity_and_hasher(rows.len(), Default::default());
     let mut pairs = Vec::new();
+    let mip = super::int_mask().is_some();
     for (idx, row) in rows.iter().enumerate() {
         if row.len() < 2 || row[0].1 == 0.0 {
             continue;
@@ -1039,7 +1047,7 @@ pub fn find_opposite_equality_pairs(rows: &[Vec<(usize, f64)>], rhs: &[f64], tol
             (other[0].1 > 0.0) != (row[0].1 > 0.0)
                 && other.len() == row.len()
                 && other.iter().zip(row).all(|(&(oj, ov), &(j, v))| oj == j && (ov * kinv).to_bits() == (v * inv).to_bits())
-                && pair_width_ok((rhs[k] * kinv - norm_h).abs(), norm_h, min_norm, tol)
+                && pair_width_ok((rhs[k] * kinv - norm_h).abs(), norm_h, min_norm, tol, row[0].1.abs().max(other[0].1.abs()), mip)
         });
         match partner {
             Some(pos) => {

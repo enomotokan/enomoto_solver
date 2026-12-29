@@ -46559,7 +46559,7 @@ impl ObjLat {
             if lo[j] == up[j] {
                 base += c * lo[j];
             } else if int_mask[j] {
-                coefs.push(c.abs());
+                coefs.push((c.abs(), lo[j].abs().max(up[j].abs())));
             } else {
                 if !lo[j].is_finite() || !up[j].is_finite() {
                     return None;

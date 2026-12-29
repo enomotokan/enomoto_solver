@@ -1130,7 +1130,7 @@ fn solve_mip_inner(
     if !has_discrete {
         // 制限時間: 期限を過ぎると各解法は結論なしで戻る ([`crate::cancel::with_deadline`])。そのときは `TimeLimit`
         let deadline = settings.time_limit.filter(|t| t.is_finite()).map(|t| std::time::Instant::now() + std::time::Duration::from_secs_f64(t.max(0.0)));
-        let mut r = crate::cancel::with_deadline(deadline, || solve_lp(variables, objective, constraints, root_solver, opts));
+        let mut r = crate::cancel::with_deadline(deadline, || crate::simplex::lpcheck::as_plain_lp(|| solve_lp(variables, objective, constraints, root_solver, opts)));
         if r.status == Status::NotSolved && deadline.is_some_and(|d| std::time::Instant::now() >= d) {
             r.status = Status::TimeLimit;
         }
@@ -15940,6 +15940,11 @@ pub(crate) fn fz2_fix(c: char) -> bool {
     }
 }
 
+/// `ENOMOTO_T_NORMROW_ABS` (既定 1、0 で以前の動き): 整数の行を割って右辺を丸める余裕を、元の行の右辺の量で見るか ([`normalize_integer_rows`])
+fn normrow_abs() -> bool {
+    tunable!("ENOMOTO_T_NORMROW_ABS", 1usize, usize) != 0
+}
+
 /// 整数列だけで係数が整数の片側の行を係数の最大公約数で割り、右辺を整数に丸める (`<=` は切り下げ、`>=` は切り上げ。
 /// 整数解では左辺が整数なので成り立つ)。例: `2 y0 + 2 y1 >= 2` -> `y0 + y1 >= 1`。割った (または丸めた) 行の数を返す。
 fn normalize_integer_rows(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &mut [f64], is_int: &[bool]) -> usize {
@@ -15963,9 +15968,13 @@ fn normalize_integer_rows(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], ro
         // `1 - 2e-9` が 0 に切り下がり、許容誤差の内 (違反 2e-9) で実行可能な点を厳密に切る (右辺 `1 - 1e-9` は 1 に残るので、
         // 違反 1e-9 は通し 2e-9 は切る不揃いになる。analysis/fuzz_tiny_worse_20261103.md)
         let rt = if fz2_fix('n') { 1e-6 } else { 1e-9 };
-        let rt = rt + crate::presolve::rowerr::get(&rows[i]) / g;
-        // 右辺の丸め (1 ulp の減り) の分を足す: 右辺が 1e10 級だと 1 ulp が 1e-6 を越え、1 小さい整数に切り下がる (`ENOMOTO_T_NORMROW_ULP`、既定 4、0 で前の動き)
-        let rt = rt + tunable!("ENOMOTO_T_NORMROW_ULP", 4.0f64, f64) * f64::EPSILON * if u.is_finite() { u.abs() } else { l.abs() } / g;
+        // 右辺の丸め (1 ulp の減り) の分を足す: 右辺が 1e10 級だと 1 ulp が 1e-6 を越え、1 小さい整数に切り下がる (`ENOMOTO_T_NORMROW_ULP`、既定 4、0 で前の動き)。
+        // 余裕はどれも元の行の右辺の量なので、割った後では 1 / g にする: 割った後の右辺に 1e-6 を足すと、g が 1e6 を越える行 `2e6 x <= 2e6 k - 1` の
+        // 右辺が k に切り上がって 1 単位の破れを許し、前処理の後の問題の「解」が元の問題で退けられて、実行可能な問題を実行不能と返していた。
+        // `ENOMOTO_T_NORMROW_ABS=0` で以前の動き (割った後の 1e-6。analysis/kumeu_cut_20261228)
+        let b = if u.is_finite() { u } else { l };
+        let ulp = tunable!("ENOMOTO_T_NORMROW_ULP", 4.0f64, f64) * f64::EPSILON * b.abs();
+        let rt = if normrow_abs() { rt / g } else { rt } + (crate::presolve::rowerr::get(&rows[i]) + ulp) / g;
         let (nl, nu) = if u.is_finite() { (l, (u / g + rt).floor()) } else { ((l / g - rt).ceil(), u) };
         if g > 1.0 || (u.is_finite() && nu != u) || (l.is_finite() && nl != l) {
             for e in rows[i].iter_mut() {
@@ -16530,6 +16539,10 @@ fn domcol_worst_tol(rhs: f64, act: f64) -> f64 {
     if tunable!("ENOMOTO_T_DOMCOL_WORST_ABS", 1usize, usize) == 0 {
         return 1e-9 * (1.0 + rhs.abs());
     }
+    if tunable!("ENOMOTO_T_DOMCOL_COEF_ABS", 1usize, usize) != 0 {
+        // 行を 1e9 で割った後は絶対の 1e-9 が 1 単位に当たるので、丸めの分だけにする
+        return 16.0 * f64::EPSILON * (rhs.abs() + act);
+    }
     1e-9 + 4.0 * f64::EPSILON * (rhs.abs() + act)
 }
 
@@ -16543,6 +16556,10 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
     // 最適解がある: y_k を下げた分を y_j に移す) は、移す量が y_j の型に合う限り型によらない。整数の y_j が連続の y_k を支配することは
     // 使わない (HiGHS の dominatedColumns と同じ)。衝突グラフ (候補 (a)) は 0-1 列だけ。
     let gen = pregd('g');
+    // 係数の比べの許容は丸めの分 (16 ε × 係数) だけにする (`ENOMOTO_T_DOMCOL_COEF_ABS`、0 で従来の 1e-9 (1 + 係数))。1e-9 だと係数 1e9 と 1e9 + 1 を
+    // (行を 1e9 で割った後なら 1 と 1 + 1e-9 を) 同じとみなし、支配されない列を固定して最適解を切る (scripts/mip_fuzz_wideint.py、
+    // analysis/kumeu_cut_20261228)
+    let coefabs = tunable!("ENOMOTO_T_DOMCOL_COEF_ABS", 1usize, usize) != 0;
     // `ENOMOTO_MIP_HUGEACT` ([`domain::act_fin`]): 絶対値が 1e15 を越える境界は無限と同じに見る (9.2e17 のような巨大な有限の境界の列は調べない)
     let elig: Vec<bool> = (0..n).map(|j| binary[j] || (gen && clo[j] < cup[j] && domain::act_fin(clo[j]) && domain::act_fin(cup[j]))).collect();
     // 文字 (j, s) が 0 (top = false) か w (top = true) のときの x の値
@@ -16621,7 +16638,9 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
         if prob.is_int[j] && !prob.is_int[k] {
             return false;
         }
-        if sj * prob.cost[j] > sk * prob.cost[k] + 1e-9 * (1.0 + prob.cost[k].abs()) {
+        // 費用も同じ (代入の後の費用 3e9 と 3e9 + 1 を同じとみなして、目的の 2 悪い点に固定していた。wideint の種 2000016)
+        let ctol = if coefabs { 16.0 * f64::EPSILON * (prob.cost[j].abs().max(prob.cost[k].abs())) } else { 1e-9 * (1.0 + prob.cost[k].abs()) };
+        if sj * prob.cost[j] > sk * prob.cost[k] + ctol {
             return false;
         }
         let (cj, ck) = (&cols[j], &cols[k]);
@@ -16638,7 +16657,8 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
                 b += 1;
                 (cj[a - 1].0, sj * cj[a - 1].1, sk * ck[b - 1].1)
             };
-            let tol = 1e-9 * (1.0 + aj.abs().max(ak.abs()));
+            let big = aj.abs().max(ak.abs());
+            let tol = if coefabs { 16.0 * f64::EPSILON * big } else { 1e-9 * (1.0 + big) };
             if prob.row_up[i].is_finite() && aj > ak + tol {
                 return false;
             }
@@ -16653,9 +16673,17 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
     // 列の最悪の値でも満たされるなら y_k = 0 にできる (支配の補題で y_j = 1 か y_k = 0 の最適解があり、y_j = 1 の側でも
     // y_k を 0 に下げて行は破れず目的も悪くならない)。physiciansched6-2 には係数も費用も同じ 0-1 列が 3 本ずつの組が 13 あり、
     // HiGHS は各組の 2 本をこれで 0 に固定する (3 本の和が 1 を超えても得をしない)
+    // 文字 (k, sk) の費用が負か。負でも 0 とみなすのは、列を反対の端まで動かしても目的が 1e-9 しか変わらないときだけ (`presolve::dualfix` と同じ)。
+    // 費用だけを 1e-9 (1 + |c|) と比べると、費用 -5e-10・幅 1e9 の列を悪い側の端に固定し、目的を 0.5 失う (analysis/kumeu_cut_20261228)。
+    // `ENOMOTO_T_DOMCOL_COST_RANGE=0` で以前の動き
+    let cost_range = tunable!("ENOMOTO_T_DOMCOL_COST_RANGE", 1usize, usize) != 0;
+    let cost_negative = |k: usize, sk: f64| -> bool {
+        let c = sk * prob.cost[k];
+        if cost_range { c < 0.0 && -c * (cup[k] - clo[k]) > 1e-9 } else { c < -1e-9 * (1.0 + prob.cost[k].abs()) }
+    };
     // y_j = w_j・y_k = 0 にしたときに、y_k を下げると破れうる行がほかの列の最悪の値でも満たされるか
     let worst_case_ok = |j: usize, sj: f64, k: usize, sk: f64| -> bool {
-        if sk * prob.cost[k] < -1e-9 * (1.0 + prob.cost[k].abs()) {
+        if cost_negative(k, sk) {
             return false;
         }
         let (xj, xk) = (x_at(j, sj, true), x_at(k, sk, false));
@@ -16780,7 +16808,7 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
                     continue 'rev;
                 }
                 // 文字 y_k の費用が負なら worst_case_ok が通らないので飛ばす
-                if sk * prob.cost[k] < -1e-9 * (1.0 + prob.cost[k].abs()) {
+                if cost_negative(k, sk) {
                     continue;
                 }
                 let best = cols[k]

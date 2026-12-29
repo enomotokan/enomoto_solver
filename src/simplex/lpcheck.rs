@@ -17,18 +17,48 @@ use crate::types::LpOptions;
 /// 破れを認め、尺度を戻すとその数倍になりうるので 1 桁の余裕を置く
 const ROW_TOL: f64 = 10.0 * PRIMAL_FEAS_TOL;
 
-/// 点 `x` が元の行・境界を破る量の最大 (行は最大係数、境界はその値に対する相対。行の値の計算の丸めの分は引く)
+/// 固定列 (上下限が同じ) の項を行の大きさに数えないか。固定列の項は定数なので、その係数で割ると許容が係数の分だけ緩む: `x23 - 0.319 x6 + … - 1e6 w >= -1e6`
+/// (w = 1 が固定) を 4.0e-5 破る点が 4e-11 の破れに見えて、許容を越えた点を「最適」と返した (`lpfuzz.py` の種 23268、analysis/widecoef_20261224 の 78 節)。
+/// 動ける列のない行だけは全部の列で測る。`ENOMOTO_T_LPCHECK_FIXED=0` で以前の動き。
+/// 連続だけの問題 ([`as_plain_lp`]) でだけ使う: MIP の中の、整数を固定した仕上げの LP で使うと解き直しの尺度が変わり、smallcoef の 664 で行を 5.0
+/// (大きさとの比 1.7e-11) 破る点の 27625.23 を返した (厳密には 27648.30。analysis/rel0310_20261229)
+fn skip_fixed() -> bool {
+    PLAIN_LP.with(|c| c.get()) && tunable!("ENOMOTO_T_LPCHECK_FIXED", 1usize, usize) != 0
+}
+
+thread_local! {
+    /// 利用者の連続だけの問題を解いている間か ([`as_plain_lp`])
+    static PLAIN_LP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `f` (利用者の連続だけの問題の求解) の間、[`skip_fixed`] を効かせる
+pub(crate) fn as_plain_lp<R>(f: impl FnOnce() -> R) -> R {
+    struct Back(bool);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            PLAIN_LP.with(|c| c.set(self.0));
+        }
+    }
+    let _back = Back(PLAIN_LP.with(|c| c.replace(true)));
+    f()
+}
+
+/// 点 `x` が元の行・境界を破る量の最大 (行は動ける列の最大係数、境界はその値に対する相対。行の値の計算の丸めの分は引く)
 fn row_violation(variables: &[VariableData], constraints: &[ConstraintRow], x: &[f64]) -> f64 {
     let mut worst = 0.0f64;
     for (v, &xj) in variables.iter().zip(x) {
         worst = worst.max((v.lb - xj) / v.lb.abs().max(1.0)).max((xj - v.ub) / v.ub.abs().max(1.0));
     }
+    let skip = skip_fixed();
     for r in constraints {
+        let all = !skip || r.expr.coeffs.iter().all(|(&j, _)| variables[j].lb == variables[j].ub);
         let (mut act, mut abs, mut big) = (r.expr.constant, r.expr.constant.abs() + r.rhs.abs(), 1.0f64);
         for (&j, &v) in r.expr.coeffs.iter() {
             act += v * x[j];
             abs += (v * x[j]).abs();
-            big = big.max(v.abs());
+            if all || variables[j].lb != variables[j].ub {
+                big = big.max(v.abs());
+            }
         }
         let d = match r.sense {
             RowSense::Le => act - r.rhs,
@@ -53,6 +83,14 @@ fn exact_form(variables: &[VariableData], objective: &Objective, constraints: &[
     let ns = n - m;
     let mut dr = vec![1.0f64; m];
     let mut dc = vec![1.0f64; ns];
+    // 行の大きさに数える列 ([`skip_fixed`])
+    let skip = skip_fixed();
+    let sized: Vec<bool> = (0..ns).map(|j| !skip || std.lb[j] != std.ub[j]).collect();
+    let norm = |i: usize, dc: &[f64]| {
+        let of = |all: bool| std.rows.row(i).iter().filter(|t| t.0 < ns && (all || sized[t.0])).fold(0.0f64, |a, &(j, v)| a.max((v * dc[j]).abs()));
+        let v = of(false);
+        if v > 0.0 { v } else { of(true) }
+    };
     if cols_too {
         for _ in 0..RUIZ_ITERS {
             for j in 0..ns {
@@ -60,13 +98,13 @@ fn exact_form(variables: &[VariableData], objective: &Objective, constraints: &[
                 dc[j] *= pow2_inv(v.sqrt());
             }
             for i in 0..m {
-                let v = std.rows.row(i).iter().filter(|t| t.0 < ns).fold(0.0f64, |a, &(j, v)| a.max((v * dc[j]).abs())) * dr[i];
+                let v = norm(i, &dc) * dr[i];
                 dr[i] *= pow2_inv(v.sqrt());
             }
         }
     }
     for i in 0..m {
-        dr[i] *= pow2_inv(std.rows.row(i).iter().filter(|t| t.0 < ns).fold(0.0f64, |a, &(j, v)| a.max((v * dc[j]).abs())) * dr[i]);
+        dr[i] *= pow2_inv(norm(i, &dc) * dr[i]);
     }
     for j in 0..ns {
         if std.lb[j] == f64::NEG_INFINITY && std.ub[j].is_finite() {
@@ -473,6 +511,20 @@ mod tests {
         assert!(proves_infeasible(&lb, &ub, &|j| j == 1, &row(1e11 + 0.5)));
     }
 
+    /// 連続だけの LP: 2 の冪でない倍率を掛けた丸めが、係数 1e7 の固定列を右辺へ移したときに 5e-9 の交差になり、前処理がそれを小さい係数で割って
+    /// 最適でない点を「最適」と返していた (0.3.8・0.3.9 も。`presolve::scaling` の `pow2`)。8x7・8x9 は縮めた例、82519 は fuzz_switch の種、
+    /// 983・5298 は `lpfuzz.py` の種、23268 は行の破れを固定列の係数で割って見落とした例 ([`skip_fixed`]) (analysis/widecoef_20261224 の 78 節)
+    #[test]
+    fn folding_a_big_fixed_term_does_not_cut_the_lp_optimum() {
+        for (name, z) in [("bigfix_lp_8x7", 0.0), ("bigfix_lp_8x9", 0.0), ("bigfix_lp_82519", -1168.159717159), ("bigfix_lp_983", -997.7009427338), ("bigfix_lp_5298", -233.2163674573), ("bigfix_lp_23268", -1656.5401236961816)] {
+            let (vars, obj, cons) = load(name);
+            let r = crate::mip::solve_mip(&vars, &obj, &cons, crate::types::RootSolver::Simplex, LpOptions::default(), MipSettings::default());
+            assert_eq!(r.status, Status::Optimal, "{name}");
+            let got = value(&obj, &r.x.unwrap());
+            assert!((got - z).abs() <= 1e-6 * (1.0 + z.abs()), "{name}: {got} != {z}");
+        }
+    }
+
     /// LCG の線形の学習の割り算が、4e-13 ずれた右辺で 1.00000000000023 を 2 に切り上げ、解のある問題を実行不能としていた (`mip::linlearn` の `div_tol`)
     #[test]
     fn learned_rows_are_divided_with_a_margin() {
@@ -582,6 +634,43 @@ mod tests {
     fn tiny_integer_coefficient_ratios_are_not_zero() {
         for threads in [1, 4] {
             check_mips_t(&[("bigm_mip_dualeq4", -1.0)], threads);
+        }
+    }
+
+    /// 支配の判定が、係数・費用 (代入の後) の 3e9 と 3e9 + 1 を同じとみなし、支配されない列を固定して最適解を切っていた
+    /// (`mip::dominated_binary_fixings_b` の `ENOMOTO_T_DOMCOL_COEF_ABS`、0.3.8・0.3.9 も。scripts/mip_fuzz_wideint.py の種 2000016)
+    #[test]
+    fn dominance_sees_a_unit_in_billion_coefficients() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wideint_mip_2000016", 3.0)], threads);
+        }
+    }
+
+    /// 係数 1e9 級の整数の行の、幅 1 の範囲を等式とみなして最適解を切っていた (`presolve::redundancy` の `pair_width_ok`)
+    #[test]
+    fn a_unit_range_of_a_billion_row_is_not_an_equality() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wideint_mip_3001152", 2.0), ("wideint_mip_3006806", -37.0)], threads);
+        }
+    }
+
+    /// 係数の最大公約数 g が 1e6 を越える行 `g a x <= g k - 1` を割るとき、割った後の右辺に足した余裕 1e-6 で k に切り上がり、1 単位の破れを許した
+    /// 前処理の後の問題の「解」が元の問題で退けられて、実行可能な問題を実行不能と返していた (0.3.8・0.3.9 も同じ。
+    /// `mip::normalize_integer_rows`、analysis/kumeu_cut_20261228/bigdiv.py の種)
+    #[test]
+    fn dividing_a_row_keeps_the_slack_in_row_units() {
+        for threads in [1, 4] {
+            check_mips_t(&[("bigdiv_mip_9855", -11.0), ("bigdiv_mip_4599", -12.0)], threads);
+        }
+    }
+
+    /// 費用 -5e-10・幅 1e9 の整数列を、支配の固定が「費用は負でない」とみて 0 に固定し、-40 を最適と返していた (0.3.8・0.3.9 も同じ。
+    /// `mip::dominated_binary_fixings_b` の `cost_negative`、analysis/kumeu_cut_20261228)。2409 は、同じような費用を目的の刻みが 0 とみなし、
+    /// -0.0305 を最適と返していた (`mip::problem` の `step_error_ok`)
+    #[test]
+    fn a_tiny_cost_on_a_wide_column_is_not_zero() {
+        for threads in [1, 4] {
+            check_mips_t(&[("tinycost_mip_87", -40.1666666675), ("tinycost_mip_2409", -0.2303000009)], threads);
         }
     }
 

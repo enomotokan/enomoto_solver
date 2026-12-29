@@ -318,6 +318,8 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
         return None;
     }
     let t0 = std::time::Instant::now();
+    // 手間の起点 ([`relaxed_bound`] の上限に使う)
+    let tk_start = crate::ticks::total();
     // 外側の期限 (成分の求解の中の `ENOMOTO_MIP_DLSTRICT` が見る、[`dl_override`])。呼び出し側の期限があれば早い方
     let hard = params.time_limit.is_finite().then(|| t0 + std::time::Duration::from_secs_f64(params.time_limit.max(0.0)));
     let hard = match (hard, crate::cancel::deadline()) {
@@ -470,6 +472,10 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
     let _hard = HardScope::enter(hard);
     let mut todo: Vec<usize> = order.clone();
     let mut infeasible = false;
+    // 下界のない成分の LP 緩和 ([`relaxed_bound`]) の 1 つ当たりの手間の上限: ここまで (成分に分けて最初の解を探す段) に掛けた手間。1 つでも
+    // 終わらなければ全体の下界 (和) は -inf のままなので、後の成分ではもう試さない (無駄になるのは 1 回分まで)
+    let lp_budget = crate::ticks::total() - tk_start;
+    let mut lp_try = true;
     // 根だけの段の結果のまま (木を探していない) 成分
     let mut root_only = vec![false; k];
     // 根だけの段で一時停止している成分の求解 (落とすと止めの合図を出してスレッドの終わりを待つ)
@@ -567,6 +573,17 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
                     solve_child(&comps[c].sub, off[c], child, None, st)
                 };
                 record_comp(&r, off[c], params.submip);
+                // 根の LP を終えられずに時間切れになった成分の下界を、次の成分が残りの時間を使い切る前に LP 緩和で補う ([`relaxed_bound`])
+                let r = if r.best_bound == f64::NEG_INFINITY && matches!(r.status, MipStatus::TimeLimit | MipStatus::NodeLimit) && paused[c].is_none() && lp_try && wall_left(t0) > 0.0 {
+                    let (lb, tk) = relaxed_bound(&comps[c], lp_budget, hard);
+                    lp_try = lb > f64::NEG_INFINITY;
+                    if params.verbose {
+                        eprintln!("MIP: COMPSPLIT: component {c} stopped without a bound; bound of its LP relaxation {lb:.10e} (work {tk:.3e})");
+                    }
+                    MipResult { best_bound: r.objective.map_or(lb, |z| lb.min(z)), ..r }
+                } else {
+                    r
+                };
                 let stop = r.status == MipStatus::Infeasible;
                 v.push((c, r, used, budget));
                 if stop {
@@ -796,6 +813,21 @@ fn solve_child(sub: &MipProblem, off: f64, child: MipParams, ticks: Option<f64>,
     (r, crate::ticks::total() - t0)
 }
 
+/// 成分の LP 緩和の値 (成分の下界) を、手間 `budget` と期限 `hard` の中で求める。終わらなければ -inf。返す 2 つ目の値は使った手間。
+/// 時間は成分の大きさの比で分けるので、とても小さい成分の持ち分は前処理にも足りず、根の LP の前に時間切れになる。後の大きい成分が残りを
+/// 使い切ると解き直しもなく、全体の下界 (成分の和) が -inf になっていた (snp-02-004-104 の 1T・600 秒: 13.9 万列の成分の横の 3 列の成分の
+/// 持ち分は 200 秒の走で 2.3 ミリ秒。analysis/snpbound_20261229)
+fn relaxed_bound(comp: &Comp, budget: f64, hard: Option<std::time::Instant>) -> (f64, f64) {
+    let q = &comp.sub;
+    let t0 = crate::ticks::total();
+    let lb = crate::ticks::with_budget(budget, || {
+        let mut lp = crate::simplex::mip_lp::TwoStageLp::new(&q.col_lo, &q.col_up, &q.cost, &q.rows, &q.row_lo, &q.row_up);
+        let st = lp.solve(&super::lp::SolveLimits { deadline: hard, ..Default::default() });
+        if st == super::lp::LpStatus::Optimal { lp.objective() + q.offset } else { f64::NEG_INFINITY }
+    });
+    (if lb.is_nan() { f64::NEG_INFINITY } else { lb }, crate::ticks::total() - t0)
+}
+
 /// 基底のない LP の求解のスレッドローカルの設定 (同時実行の本数、1 スレッドの二段解法 → 内点法の順)
 #[derive(Clone, Copy)]
 struct LpTls {
@@ -938,4 +970,30 @@ fn combine(p: &MipProblem, comps: &[Comp], res: Vec<Option<MipResult>>, constant
         user_log!("Components: combined {:?} objective {:?} bound {:e} nodes {} ({:.2}s)", out.status, out.objective, out.best_bound, out.nodes, t0.elapsed().as_secs_f64());
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 前処理の途中で時間切れになった小さい成分の下界は、LP 緩和で補う (snp-02-004-104 の 1T の形: 流れの保存の行 1 本と、費用が 10000・-9999.4 の無限の列)
+    #[test]
+    fn component_without_a_bound_gets_its_lp_relaxation() {
+        let inf = f64::INFINITY;
+        let comp = |up: f64, off: f64| Comp {
+            sub: MipProblem::from_rows(vec![0.0; 3], vec![inf, inf, up], vec![10000.0, -9999.4, 0.5], off, 1.0, vec![false, false, true], vec![vec![(0, 1.0), (1, -1.0), (2, 1.0)]], vec![0.25], vec![inf]),
+            cols: vec![0, 1, 2],
+        };
+        // x1 <= x0 + x2 - 0.25。x2 = 1・x1 = 0.75 が最小で、LP の値と整数の最適が一致する
+        let c = comp(1.0, 3.0);
+        let (lb, used) = relaxed_bound(&c, 1e9, None);
+        assert!((lb - (3.0 + 0.5 - 0.75 * 9999.4)).abs() <= 1e-6, "{lb}");
+        assert!(used > 0.0);
+        let point = [0.0, 0.75, 1.0];
+        assert!(c.sub.is_feasible(&point, 1e-9) && lb <= c.sub.objective(&point) + 1e-6);
+        // 手間も時間もなければ、下界はないまま
+        assert_eq!(relaxed_bound(&c, 0.0, Some(std::time::Instant::now())).0, f64::NEG_INFINITY);
+        // 非有界な成分も -inf のまま
+        assert_eq!(relaxed_bound(&comp(inf, 0.0), 1e9, None).0, f64::NEG_INFINITY);
+    }
 }
