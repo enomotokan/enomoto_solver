@@ -1,10 +1,11 @@
-"""TREEEDGE の集計: python3 ana.py 結果.jsonl 秒 [組 (eff・harm・名前)] — 入/切の (秒 + 10) の比の相乗平均、解けた数、食い違い"""
+"""TREEEDGE の集計: python3 ana.py 結果.jsonl 秒 [組 (eff・harm・名前)] — 入/切の (秒 + 10) の比の相乗平均、解けた数、食い違い (q2 は q1 の重複なので除く)"""
 import collections, json, math, sys
 tl = float(sys.argv[2]); R = collections.defaultdict(dict)
 P = {"eff": "atlanta-ip bnatt500 brazil3 mzzv11 neos-3216931-puriri neos-5195221-niemur net12 ns1830653 p0201 peg-solitaire-a3 rd-rplusc-21 rocII-5-11 traininstance2 wachplan".split(), "harm": ["bnatt400", "bnatt500", "chromaticindex512-7"]}
 want = {n for a in sys.argv[3:] for n in P.get(a, [a])}
 for s in open(sys.argv[1]):
     d = json.loads(s)
+    if d["perm"] == "q2": continue  # q1 の重複 (README 4 節)
     if not want or d["problem"] in want: R[d["problem"], d["perm"], d["seed"]][d["arm"]] = d
 ok = lambda d: d["status"] in ("optimal", "infeasible"); t = lambda d: d["time"] if ok(d) else tl
 by = collections.defaultdict(list); n = [0, 0]; lost = []; won = []; bad = []
