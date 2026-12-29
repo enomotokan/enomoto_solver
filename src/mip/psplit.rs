@@ -26,6 +26,12 @@ pub(crate) fn has(c: char) -> bool {
     env_str!("ENOMOTO_MIP_PSPLIT").is_some_and(|v| v != "0" && v != "off" && v.contains(c))
 }
 
+/// `ENOMOTO_MIP_PSPLIT_AT`: 根でまとめて作るカットを足す場所。`f` = 根のカットのループの前、`e` = 後、`fe` = 前と後 (後で LP の値が上がったら
+/// ループに 1 度戻す)。空ならループの中 (はじめの形)
+pub(crate) fn at(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_PSPLIT_AT").is_some_and(|v| v.contains(c))
+}
+
 pub(crate) fn on() -> bool {
     env_str!("ENOMOTO_MIP_PSPLIT").is_some_and(|v| v != "0" && v != "off")
 }
@@ -60,6 +66,12 @@ pub(crate) struct State {
     pub next_work: f64,
     /// まとめて作る形に使った、根のカットの上限の時計の分。手間の予算を別に持つので、上限の起点をその分だけずらす (ずらしたら 0 に戻す)
     pub cap_used: f64,
+    /// まとめて作ったカット。カットの選び方の比べの中で作ると、負けた側と一緒に LP から消える (b1c1s1 の種 3) ので、取っておいて今の点を切るものを出し直す
+    pub kept: Vec<RawCut>,
+    /// 手間切れで終わった拡張の LP の (P, 基底)。次はここから続ける
+    warm: Option<(usize, Basis)>,
+    /// 根のカットのループの前の、元の行だけの LP の基底 (`ENOMOTO_MIP_PSPLIT_AT` の `e` で拡張の LP の始めに使う)
+    pub root: Option<Basis>,
     call: u32,
     /// 分離の回数・解いた LP・カット・秒
     pub stat: (u32, u64, u64, f64),
@@ -183,7 +195,7 @@ pub(crate) fn detect(p: &MipProblem) -> State {
             r.iter().for_each(|e| par[e.0] = e.0 as u32);
         }
     }
-    State { ds: out, done: false, next_work: 0.0, cap_used: 0.0, call: 0, stat: (0, 0, 0, 0.0) }
+    State { ds: out, done: false, next_work: 0.0, cap_used: 0.0, kept: Vec::new(), warm: None, root: None, call: 0, stat: (0, 0, 0, 0.0) }
 }
 
 /// `max { c x : a x ≤ b (μ), 箱 }` の弱双対 `μ b + Σ_j max_箱 (c_j − μ a_j) x_j` を最小にする μ ≥ 0。`a` は (列, 係数)。箱が無限の列は、残りがその側で
@@ -448,7 +460,7 @@ impl Disj {
 
 /// 元の LP に、離接ごとの写しを足した拡張の LP を解き (手間 `budget` まで)、値と、離接ごとに双対から作ったカットを返す。
 /// 双対の残りは h_k の双対の解になっているので、カットを足した LP の値は拡張の LP の値に届く
-fn whole(p: &MipProblem, ds: &[Disj], parts: usize, lo: &[f64], up: &[f64], budget: f64, basis: Option<&Basis>, deadline: Option<std::time::Instant>) -> Option<(f64, Vec<RawCut>)> {
+fn whole(p: &MipProblem, ds: &[Disj], parts: usize, lo: &[f64], up: &[f64], budget: f64, basis: Option<&Basis>, warm: &mut Option<(usize, Basis)>, deadline: Option<std::time::Instant>) -> Option<(f64, Vec<RawCut>)> {
     let (mut cl, mut cu, mut cc) = (lo.to_vec(), up.to_vec(), p.cost.clone());
     let mut rows: Vec<Vec<(usize, f64)>> = p.rows.to_vec();
     let (mut rl, mut ru) = (p.row_lo.clone(), p.row_up.clone());
@@ -557,13 +569,17 @@ fn whole(p: &MipProblem, ds: &[Disj], parts: usize, lo: &[f64], up: &[f64], budg
     crate::ticks::with_budget(budget, || {
         let mut lp = TwoStageLp::new(&cl, &cu, &cc, &rows, &rl, &ru);
         // 根の基底から始める: 足した行の論理変数を基底に、足した列 (費用 0・自由) を 0 に置けば双対実行可能のまま
-        if let Some(b) = basis.filter(|b| b.col.len() == p.n && b.row.len() == p.m) {
+        // 前に手間切れで終わった同じ P の LP があれば、そこから続ける (境界が変わって形が違うものは使わない)
+        if let Some((_, b)) = warm.take().filter(|w| w.0 == parts && w.1.col.len() == cl.len() && w.1.row.len() == rows.len()) {
+            lp.set_basis(&b);
+        } else if let Some(b) = basis.filter(|b| b.col.len() == p.n && b.row.len() == p.m) {
             let mut b = b.clone();
             b.col.resize(cl.len(), VarStatus::Zero);
             b.row.resize(rows.len(), VarStatus::Basic);
             lp.set_basis(&b);
         }
         if lp.solve(&SolveLimits { deadline, ..Default::default() }) != LpStatus::Optimal {
+            *warm = Some((parts, lp.basis()));
             return None;
         }
         let y = lp.row_duals();
@@ -623,7 +639,7 @@ pub(crate) fn whole_cuts(p: &MipProblem, st: &mut State, lo: &[f64], up: &[f64],
             break;
         }
         let (t, k0) = (std::time::Instant::now(), crate::ticks::total());
-        let r = whole(p, &st.ds, q, lo, up, left, basis, deadline);
+        let r = whole(p, &st.ds, q, lo, up, left, basis, &mut st.warm, deadline);
         if verbose {
             eprintln!("MIP: PSPLIT: whole LP, P = {q}: {:?} with {} cuts, {:.3}s, work {:.2e} of {left:.2e}", r.as_ref().map(|e| e.0 + p.offset), r.as_ref().map_or(0, |e| e.1.len()), t.elapsed().as_secs_f64(), crate::ticks::total() - k0);
         }
@@ -652,7 +668,9 @@ pub(crate) fn whole_cuts(p: &MipProblem, st: &mut State, lo: &[f64], up: &[f64],
     }
     st.done = nmax == 0 || best.is_some();
     st.next_work = 2.0 * crate::ticks::total();
-    best.map_or(Vec::new(), |b| b.1)
+    let cuts = best.map_or(Vec::new(), |b| b.1);
+    st.kept = cuts.clone();
+    cuts
 }
 
 /// 今の点を切るカットを集める
