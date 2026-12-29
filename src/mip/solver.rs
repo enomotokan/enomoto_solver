@@ -7299,6 +7299,9 @@ pub(crate) fn heur1t(c: char) -> bool {
 /// - `e`: `r` で延ばす枠を、外側の求解がそこまでに使った手間 (前処理を含む) までにする。根の LP の軽い問題では `ROOTCAP` の枠がほぼ無制限で、
 ///   空振りが根を大きく延ばした (germanrr の並べ替え q1: 枠 389・使った手間 181 tick-s、入れ子なしは 10)。
 /// - `b`: `r` で延ばした枠の中で暫定解が出たら、枠を延ばす前の長さに戻す (もう過ぎていればそこで止める)。
+/// - `f`: `n`・`c`・`p`・`q` と、サブ MIP の中の暫定解なしの RENS を、打ち切り値が有限 (外側に粗い暫定解がある) のサブ MIP でも効かせる
+///   (HiGHS には打ち切り値による門がない。analysis/rootrins_20261229)。
+/// - `q`: 根の被約費用のサブ MIP を、解のないサブ MIP の中でも入れ子で回す (同上)。
 pub(crate) fn nesths(c: char) -> bool {
     env_str!("ENOMOTO_MIP_NESTHS").is_some_and(|v| v.contains(c))
 }
@@ -36637,6 +36640,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 試作 `ENOMOTO_MIP_NESTHS` の文字 `c` が、この (サブ MIP の) 求解で効くか ([`nesths`]、`k` で外側に暫定解があるときのサブ MIP を外す)
     pub(super) fn nest_on(&self, c: char) -> bool {
         nesths(c) && !self.params.nest_off
+    }
+
+    /// 試作 `ENOMOTO_MIP_NESTHS` の `n`・`c`・`p`・`q` を効かせてよい打ち切り値か (打ち切り値なし、または `f`)
+    pub(super) fn nest_cut_ok(&self) -> bool {
+        self.params.cutoff.is_infinite() || self.nest_on('f')
     }
 
     fn dbg_submip_stop(&self, why: &str) {
