@@ -301,6 +301,15 @@ pub fn lcg_raw() -> [u64; LX_N] {
 }
 
 /// [`lcg_count`] の種類 `k` の重み ([`lx_weights`])
+/// 診断用: このスレッドの重み付きの数 (RAW の NK 種類と LX の LX_N 種類、`total_quiet` の内訳)
+pub fn weighted_parts() -> Vec<(&'static str, f64)> {
+    let w = weights();
+    let lw = lx_weights();
+    let mut v: Vec<(&'static str, f64)> = RAW.with(|r| (0..NK).map(|k| (NAMES[k], w[k] * r[k].get() as f64)).collect());
+    v.extend(LX.with(|x| (0..LX_N).map(|k| (LX_NAMES[k], lw[k] * x[k].get() as f64)).collect::<Vec<_>>()));
+    v
+}
+
 pub fn lx_weight(k: usize) -> f64 {
     lx_weights()[k]
 }

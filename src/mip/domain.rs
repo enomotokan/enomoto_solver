@@ -368,6 +368,13 @@ thread_local! {
     static WORK_CUTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
+/// `ENOMOTO_MIP_WALKIDX` (2026-12-29 から既定は入、`=0`・`off` で前の形。analysis/hang10035、HEAD5 の判断): 節の衝突解析
+/// ([`Domain::analyze_multi_bumps`]) の「同じ列・側の前の変更」を、鎖を長く歩くようになったら索引の二分探索で引く。道筋・手間の数は同じ
+pub(crate) fn walkidx() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_def!("ENOMOTO_MIP_WALKIDX", "1").is_some())
+}
+
 /// [`WORK_CUTS`] の値。
 pub fn work_cuts() -> u64 {
     WORK_CUTS.with(|w| w.get())
@@ -2717,7 +2724,38 @@ impl Domain {
             }
         }
         let walk = Walk(std::cell::Cell::new(0));
+        // `ENOMOTO_MIP_WALKIDX` ([`walkidx`]、既定は入): 鎖を歩いた歩数の合計が記録の長さを越えたら、(列, 側) ごとに位置の順に並べた変更の索引を
+        // 1 度だけ作り (記録の長さ + 列 × 2 の手間)、その後は二分探索で引く。返す変更と、`walk` に足す歩数 (鎖で歩いたはずの数 = 1 + `before` 以後の
+        // 変更の数) は鎖と同じなので道筋は変わらない。鎖が短い解析では索引を作らない。境界が 1 ずつ動く整数の輪で記録が長いと、解析の 1 歩ごとに
+        // 鎖を長く歩き直していた (fuzz_enum の生成元 40163 4T で前処理の LCG の手間の 99%、analysis/hang10035)
+        let use_idx = walkidx();
+        let idx: std::cell::RefCell<Option<(Vec<usize>, Vec<usize>)>> = std::cell::RefCell::new(None);
+        let walked = std::cell::Cell::new(0u64);
         let latest_before = |j: usize, upper: bool, before: usize| -> Option<usize> {
+            if use_idx && idx.borrow().is_none() && walked.get() > end as u64 {
+                let mut off = vec![0usize; 2 * p.n + 1];
+                for c in &self.stack {
+                    off[2 * c.col + c.upper as usize + 1] += 1;
+                }
+                for key in 0..2 * p.n {
+                    off[key + 1] += off[key];
+                }
+                let mut fill = off.clone();
+                let mut at = vec![0usize; end];
+                for (k, c) in self.stack.iter().enumerate() {
+                    let key = 2 * c.col + c.upper as usize;
+                    at[fill[key]] = k;
+                    fill[key] += 1;
+                }
+                *idx.borrow_mut() = Some((off, at));
+            }
+            if let Some((off, at)) = idx.borrow().as_ref() {
+                let key = 2 * j + upper as usize;
+                let s = &at[off[key]..off[key + 1]];
+                let i = s.partition_point(|&k| k < before);
+                walk.0.set(walk.0.get() + 1 + (s.len() - i) as u64);
+                return (i > 0).then(|| s[i - 1]);
+            }
             let mut k = if upper { last_up[j] } else { last_lo[j] };
             let mut steps = 1u64;
             while k != NONE && k >= before {
@@ -2725,6 +2763,7 @@ impl Domain {
                 steps += 1;
             }
             walk.0.set(walk.0.get() + steps);
+            walked.set(walked.get() + steps);
             if k == NONE { None } else { Some(k) }
         };
         // 試作 `ENOMOTO_MIP_LCG1` の `i`: 含意表の伝播による変更 `k` の説明。締めた 0-1 列 j の文字 (上限 0 なら x_j = 1 (文字 2j)、
