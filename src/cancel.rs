@@ -333,7 +333,7 @@ fn work_race_over() -> bool {
 }
 
 /// 試作 `ENOMOTO_LP_ALT1T` (`simplex::race::solve_alternate`): 1 スレッドの LP で、内点法 + クロスオーバー (側 0) と二段解法 (側 1) を、手間
-/// ([`crate::ticks::total_with_ipm`]、決定的) で交互に進める組。同時に動くのは片方だけで、時刻に依らない。[`WorkRace`] との違い:
+/// ([`crate::ticks::alt_clock`]、決定的) で交互に進める組。同時に動くのは片方だけで、時刻に依らない。[`WorkRace`] との違い:
 /// - 側 0 のスレッドは、側 1 の手間が `gate` に着くまで作らない (着かない小さい LP は、二段解法だけのときと同じ道筋・同じ費用)
 /// - 側 0 は KKT 系の記号分解が済んで手間の見込みが出たら [`alt_reserve`] で申し出て、側 1 の手間がその見込みに着くまで待つ
 /// - 番を渡すのは相手の `ratio` 倍の手間になったとき (倍々なので、切り替えの数は手間の対数)
@@ -417,32 +417,42 @@ pub fn with_alt<R>(r: &Arc<AltRace>, side: usize, start: Option<(u64, Box<dyn Fn
     if side == 0 {
         r.wait_turn(0);
     }
-    let prev = ALT.with(|t| t.borrow_mut().replace(AltSide { r: r.clone(), side, last: crate::ticks::total_with_ipm(), start }));
+    let prev = ALT.with(|t| t.borrow_mut().replace(AltSide { r: r.clone(), side, last: crate::ticks::alt_clock(), start }));
     let on = ALT_ON.with(|o| o.replace(true));
+    let tk = crate::ticks::set_alt_ticks(true);
     // 途中で panic しても、相手が待ち続けないように終わりの印を付ける
-    struct End<'a>(&'a AltRace, usize, bool, Option<AltSide>, bool);
+    struct End<'a>(&'a AltRace, usize, bool, Option<AltSide>, bool, bool);
     impl Drop for End<'_> {
         fn drop(&mut self) {
             ALT_ON.with(|o| o.set(self.2));
+            crate::ticks::set_alt_ticks(self.5);
             ALT.with(|t| *t.borrow_mut() = self.3.take());
             self.0.finish(self.1, self.4);
         }
     }
-    let mut end = End(r, side, on, prev, false);
+    let mut end = End(r, side, on, prev, false, tk);
     let out = f();
     end.4 = concluded(&out);
     drop(end);
     out
 }
 
-/// 内点法側 (側 0) が、これからの手間の見込み `work` を申し出る: 側 1 の手間がそこに着くまで番を渡して待つ
+/// 途中で止められない仕事 (種類 `k` の量 `n`、[`crate::ticks::ipmc`]) を始める前に、数えて、その分まで側 1 が進むのを待つ
+pub fn alt_chunk(k: usize, n: f64) {
+    alt_reserve(crate::ticks::ic_weights()[k] * n);
+    crate::ticks::ipmc(k, n);
+}
+
+/// 内点法側 (側 0) が、これからの手間の見込み `work` を申し出る: 側 1 の手間が、ここまでの内点法側の手間 + `work` に着くまで番を渡して待つ
 pub fn alt_reserve(work: f64) {
     if !ALT_ON.with(|o| o.get()) {
         return;
     }
     let Some(r) = ALT.with(|t| t.borrow().as_ref().filter(|a| a.side == 0).map(|a| a.r.clone())) else { return };
-    r.need.store(work.max(0.0) as u64, Ordering::Release);
-    if r.alive[1].load(Ordering::Acquire) && !r.won[1].load(Ordering::Acquire) && r.prog[1].load(Ordering::Acquire) < work as u64 {
+    alt_step();
+    let need = r.prog[0].load(Ordering::Acquire) + work.max(0.0) as u64;
+    r.need.store(need, Ordering::Release);
+    if r.alive[1].load(Ordering::Acquire) && !r.won[1].load(Ordering::Acquire) && r.prog[1].load(Ordering::Acquire) < need {
         r.pass_to(1);
         r.wait_turn(0);
     }
@@ -460,7 +470,7 @@ fn alt_over() -> bool {
 
 fn alt_step() -> bool {
     let (r, side, w, start) = {
-        let now = crate::ticks::total_with_ipm();
+        let now = crate::ticks::alt_clock();
         let Some((r, side, dw, start)) = ALT.with(|t| {
             let mut g = t.borrow_mut();
             let a = g.as_mut()?;

@@ -101,6 +101,16 @@ doon は 600 秒のノードが 617 → 1503 (種 1)、606 → 1526 (種 2)。�
 
 注意: sct2 q1 の走 (16375 → 13175 ノード、下界がわずかに悪い) の前後の約 2 分は、同じ台で重い検索が走っていた。
 
+### 4T (版 da1782b53a、LCG の葉の LP の上限が既定で入った後)
+
+**働く範囲:** 1T で働いた 22 問と P58 (合わせて 80 問) を 4T・60 秒・種 1 で数えた (`count_lazy_t60_4t.jsonl`)。仕上げが起きたのは 14 問:
+lotsize・ran14x18-disj-8・unitcal_7・momentum1・kumeu・istanbul-no-cutoff・uccase12・doon・irish・bppc4-08・uccase9・turia・bobin・map10 (多い順、3082〜1 回)。
+P58 では 1T の 0 問に対し ran14x18-disj-8 と bppc4-08 の 2 問。huahum は 60 秒では 0 回。残りの 240 問は数えていない。
+
+**比べる走 (測る前に書いた):** 1T の 13 問から huahum・irish・lotsize・momentum1・doon・kumeu・uccase12・uccase9 の 8 問と、4T で足す unitcal_7・istanbul-no-cutoff・ran14x18-disj-8。
+元と q1、300 秒・種 1、既定と `t` を直列・交互 (`jobs_lz4.json`、札 lz4_0・lz4_t、44 走)。見るのは、解けた数、解と下界の良し悪しの組数、huahum が 4T でも悪いか。
+4T は同じ設定でも走ごとに揺れるので、1 走ずつの差だけで害とは言わない。huahum か、解の差が大きい組が悪い側に出たら、その問題だけ種を足す。
+
 ## 5. 1 段掘った原因と直しの案 (試作はしていない)
 
 **doon:** 1T の木の始めの約 100 ノードが、双子の LP の仕上げでの全行の DSE 重み作りで重い。前処理後は当方 22639 行・42190 列、HiGHS 18513 行・40497 列。ZEROSIDE の子は 160 秒を使って解なし。

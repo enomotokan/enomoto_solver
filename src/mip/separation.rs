@@ -3924,7 +3924,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // サブ MIP の中 (physiciansched6-2 の根の RINS が速くなる) の両方を変えるので、その切り分け用 (analysis/neos960392_20261101.md の 3 節)
         let mut max_rounds = if sub_hc { tunable!("ENOMOTO_T_MIP_SUBMIP_HC_CUT_ROUNDS", tunable!("ENOMOTO_T_MIP_CUT_ROUNDS", 25usize, usize), usize) } else if fc_sub { tunable!("ENOMOTO_T_MIP_FC_SUBMIP_CUT_ROUNDS", 25usize, usize) } else if sub_agg { tunable!("ENOMOTO_T_MIP_SUBMIP_CUT_AGG_ROUNDS", 25usize, usize) } else if self.params.submip { tunable!("ENOMOTO_T_MIP_SUBMIP_CUT_ROUNDS", 5usize, usize) } else { tunable!("ENOMOTO_T_MIP_CUT_ROUNDS", 25usize, usize) };
         // 試作 `ENOMOTO_MIP_NESTHS` の `c` ([`super::solver::nesths`]): 打ち切り値のないサブ MIP は軽いサブ MIP と同じラウンド数まで
-        if self.params.submip && self.params.cutoff.is_infinite() && self.nest_on('c') {
+        if self.params.submip && self.nest_cut_ok() && self.nest_on('c') {
             max_rounds = max_rounds.min(tunable!("ENOMOTO_T_MIP_SUBMIP_CUT_ROUNDS", 5usize, usize));
         }
         // `ENOMOTO_MIP_TREEEFF` の `s` (試作): 木の中の再スタートの後の根はカットのループを短くする (カットは行として持ち込んでいる)
@@ -5233,7 +5233,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let cap_hold = cap_hold || cp_stop == Some("");
             // 試作 `ENOMOTO_MIP_NESTHS` の `p`: 打ち切り値のないサブ MIP は、直前のラウンドの上がり ÷ 手間が、支度の手間も含めた平均を下回ったら止める
             // (ループの中だけの平均では、最初のラウンドが大きいのでほぼ必ず 2 回で止まり、irish の根の被約費用が解を失った)
-            if self.params.submip && self.params.cutoff.is_infinite() && ext_hist.len() >= 3 && self.nest_on('p') {
+            if self.params.submip && self.nest_cut_ok() && ext_hist.len() >= 3 && self.nest_on('p') {
                 let k = ext_hist.len();
                 let rate = (ext_hist[k - 1] - ext_hist[k - 2]) / (ext_t[k - 1] - ext_t[k - 2]).max(1e-9);
                 let avg = (ext_hist[k - 1] - ext_hist[0]) / (nest_setup + ext_t[k - 1] - ext_t[0]).max(1e-9);

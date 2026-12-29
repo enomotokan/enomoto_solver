@@ -433,6 +433,35 @@ pub fn trim() {
     }
 }
 
+/// 大きい確保 (境目 `ENOMOTO_T_MIP_MMAP_MB`、既定 8 MB 以上) を 1 つずつ mmap に回す (glibc の `mallopt`。ほかの環境では何もしない)。0 で切る。
+/// プロセスで 1 回だけ効く。glibc は mmap した配列が返されるたびに境目を最大 32 MB まで引き上げるので、数 MB〜32 MB の配列がスレッドごとの置き場
+/// (64 MB の塊) に入り、返した後の隙間が残る。境目を止めると、返した配列はすぐ OS に戻る (4T の最大 RSS は bohle で 14 % 減。
+/// analysis/bohlemem_20261228)。先頭の空きを返す境目は、glibc の動く決め方と同じく 2 倍に置く。小さい問題ではページを取り直す手間の方が目立つので、
+/// 使用量が育った求解だけで呼ぶ (呼んだ後は、同じプロセスのほかの確保にも効き続ける)。道筋は変わらない
+pub fn mmap_large() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        extern "C" {
+            fn mallopt(param: i32, value: i32) -> i32;
+        }
+        const M_TRIM_THRESHOLD: i32 = -1;
+        const M_MMAP_THRESHOLD: i32 = -3;
+        static DONE: OnceLock<()> = OnceLock::new();
+        DONE.get_or_init(|| {
+            // 上限は glibc の受け付ける最大 (32 MB)
+            let mb = tunable!("ENOMOTO_T_MIP_MMAP_MB", crate::params::alloc::MMAP_LARGE_MB, i32).min(32);
+            // 利用者が環境変数で決めているときは触らない
+            if mb <= 0 || std::env::var_os("MALLOC_MMAP_THRESHOLD_").is_some() {
+                return;
+            }
+            // SAFETY: どちらも確保の置き場を決める整数を書くだけで、使っている領域には触らない。同じ整数は glibc 自身も `free` の中で
+            // 錠なしに書き換えている (読む側は新旧どちらの値でも正しく動く)
+            let ok = unsafe { mallopt(M_MMAP_THRESHOLD, mb << 20) == 1 && mallopt(M_TRIM_THRESHOLD, mb << 21) == 1 };
+            trace(&format!("mallopt: mmap from {mb} MB: {ok}"));
+        });
+    }
+}
+
 // ---- 勘定 ----
 
 /// 外側の求解を始める (前処理の前): 写し 1 つの見積りと、木の従のスレッドの予定の本数 `tree` を置く。入れ子の求解では呼ばない
