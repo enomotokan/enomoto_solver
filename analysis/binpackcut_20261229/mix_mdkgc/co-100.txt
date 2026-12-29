@@ -1,0 +1,72 @@
+MIP: root LP basis from the presolve LP probing: none
+MIP: root LP 9.4268026944e5 (2543 iters, 5.08s)
+MIP: root LP size: rows 1849, free columns 30598, nonzeros 994074
+MIP: root LP work: 0.478135 tick-s (2543 iters, 0.662s)
+PACKCUT: detect n 30598 m 1849 at 5.23 obj 9.4268026944e5 pack 1 partrows 173 items 4 used 4 bins 13 y1 9 ymany 4 strict 13 relaxed 0 exact 13 avgcols 2684.6 avgitems 52.7 maxweights 462 card 0 loose 889 one 938
+PACKCUT: check 0 incumbent 2.748472e6 outside 0 cut off by 0 of 401
+PACKCUT: sep 0 time 0.071 bins M 12 D 2 D>M 0 Dnc>M 0 K 12 K>M 0 K>MD 0 agg 29 clq 309 eff 8.17e-1 4.25e-4 4.25e-4 2.85e-1 kstat KStat { tried: 12, inside: 0, fail: 0, unlifted: 0, lps: 24 } aggev 30699 cuts 401 sel 306 tags [("mir", 23), ("knap", 12), ("u", 2), ("comp", 22), ("phi", 2), ("ccm", 2), ("gid", 29), ("clq", 309)]
+PACKCUT: round 0 Optimal obj 9.6809423704e5 gain 2.541397e4 rows 306 lp 0.35 at 0.57
+PACKCUT: check 1 incumbent 2.748472e6 outside 0 cut off by 0 of 540
+PACKCUT: sep 1 time 0.113 bins M 13 D 1 D>M 0 Dnc>M 0 K 13 K>M 0 K>MD 0 agg 71 clq 427 eff 7.39e-1 4.55e-6 4.55e-6 2.01e-1 kstat KStat { tried: 13, inside: 0, fail: 0, unlifted: 0, lps: 42 } aggev 30699 cuts 540 sel 413 tags [("mir", 26), ("knap", 13), ("ccm", 1), ("comp", 2), ("gid", 71), ("clq", 427)]
+PACKCUT: round 1 Optimal obj 9.8992908425e5 gain 4.724881e4 rows 535 lp 0.70 at 1.41
+PACKCUT: check 2 incumbent 2.748472e6 outside 0 cut off by 0 of 559
+PACKCUT: sep 2 time 0.140 bins M 13 D 1 D>M 0 Dnc>M 0 K 13 K>M 0 K>MD 0 agg 72 clq 449 eff 6.89e-1 6.87e-6 6.87e-6 1.71e-1 kstat KStat { tried: 13, inside: 0, fail: 0, unlifted: 0, lps: 50 } aggev 30699 cuts 559 sel 430 tags [("mir", 22), ("knap", 13), ("ccm", 1), ("comp", 2), ("gid", 72), ("clq", 449)]
+PACKCUT: round 2 Optimal obj 1.0043858672e6 gain 6.170560e4 rows 672 lp 2.77 at 4.34
+PACKCUT: check 3 incumbent 2.748472e6 outside 0 cut off by 0 of 553
+PACKCUT: sep 3 time 0.166 bins M 13 D 0 D>M 0 Dnc>M 0 K 13 K>M 0 K>MD 0 agg 75 clq 446 eff 7.47e-1 0.00e0 0.00e0 1.50e-1 kstat KStat { tried: 13, inside: 0, fail: 0, unlifted: 0, lps: 114 } aggev 30699 cuts 553 sel 424 tags [("mir", 19), ("knap", 13), ("gid", 75), ("clq", 446)]
+PACKCUT: round 3 Optimal obj 1.0167758550e6 gain 7.409559e4 rows 774 lp 2.14 at 6.69
+PACKCUT: check 4 incumbent 2.748472e6 outside 0 cut off by 0 of 558
+PACKCUT: sep 4 time 0.159 bins M 13 D 0 D>M 0 Dnc>M 0 K 13 K>M 0 K>MD 0 agg 80 clq 443 eff 6.63e-1 0.00e0 0.00e0 1.11e-1 kstat KStat { tried: 13, inside: 0, fail: 0, unlifted: 0, lps: 68 } aggev 30699 cuts 558 sel 421 tags [("mir", 22), ("knap", 13), ("gid", 80), ("clq", 443)]
+PACKCUT: round 4 Optimal obj 1.0249524467e6 gain 8.227218e4 rows 840 lp 1.29 at 8.19
+PACKCUT: check 5 incumbent 2.748472e6 outside 0 cut off by 0 of 515
+PACKCUT: sep 5 time 0.174 bins M 13 D 0 D>M 0 Dnc>M 0 K 13 K>M 0 K>MD 0 agg 62 clq 423 eff 6.66e-1 0.00e0 0.00e0 1.32e-1 kstat KStat { tried: 13, inside: 0, fail: 0, unlifted: 0, lps: 199 } aggev 30699 cuts 515 sel 395 tags [("mir", 17), ("knap", 13), ("gid", 62), ("clq", 423)]
+PACKCUT: round 5 Optimal obj 1.0298521928e6 gain 8.717192e4 rows 876 lp 1.15 at 9.56
+PACKCUT: check 6 incumbent 2.748472e6 outside 0 cut off by 0 of 546
+PACKCUT: sep 6 time 0.168 bins M 12 D 0 D>M 0 Dnc>M 0 K 12 K>M 0 K>MD 0 agg 74 clq 444 eff 5.96e-1 0.00e0 0.00e0 1.23e-1 kstat KStat { tried: 12, inside: 0, fail: 0, unlifted: 0, lps: 135 } aggev 30699 cuts 546 sel 411 tags [("mir", 16), ("knap", 12), ("gid", 74), ("clq", 444)]
+PACKCUT: round 6 Optimal obj 1.0350208400e6 gain 9.234057e4 rows 943 lp 1.57 at 11.35
+PACKCUT: check 7 incumbent 2.748472e6 outside 0 cut off by 0 of 520
+PACKCUT: sep 7 time 0.201 bins M 13 D 0 D>M 0 Dnc>M 0 K 13 K>M 1 K>MD 1 agg 77 clq 414 eff 5.84e-1 0.00e0 0.00e0 1.41e-1 kstat KStat { tried: 13, inside: 0, fail: 0, unlifted: 0, lps: 264 } aggev 30699 cuts 520 sel 396 tags [("mir", 16), ("knap", 13), ("gid", 77), ("clq", 414)]
+PACKCUT: round 7 Optimal obj 1.0395040906e6 gain 9.682382e4 rows 1001 lp 1.76 at 13.36
+PACKCUT: check 8 incumbent 2.748472e6 outside 0 cut off by 0 of 520
+PACKCUT: sep 8 time 0.190 bins M 13 D 0 D>M 0 Dnc>M 0 K 13 K>M 0 K>MD 0 agg 68 clq 424 eff 4.22e-1 0.00e0 0.00e0 1.00e-1 kstat KStat { tried: 13, inside: 0, fail: 0, unlifted: 0, lps: 280 } aggev 30699 cuts 520 sel 392 tags [("mir", 15), ("knap", 13), ("gid", 68), ("clq", 424)]
+PACKCUT: round 8 Optimal obj 1.0440061726e6 gain 1.013259e5 rows 1068 lp 2.29 at 15.90
+PACKCUT: check 9 incumbent 2.748472e6 outside 0 cut off by 0 of 489
+PACKCUT: sep 9 time 0.257 bins M 12 D 0 D>M 0 Dnc>M 0 K 12 K>M 1 K>MD 1 agg 67 clq 395 eff 3.59e-1 0.00e0 0.00e0 1.27e-1 kstat KStat { tried: 12, inside: 0, fail: 0, unlifted: 0, lps: 401 } aggev 30699 cuts 489 sel 362 tags [("mir", 15), ("knap", 12), ("gid", 67), ("clq", 395)]
+PACKCUT: round 9 Optimal obj 1.0489636103e6 gain 1.062833e5 rows 1068 lp 1.96 at 18.18
+PACKCUT: check 10 incumbent 2.748472e6 outside 0 cut off by 0 of 528
+PACKCUT: sep 10 time 0.218 bins M 13 D 0 D>M 0 Dnc>M 0 K 13 K>M 0 K>MD 0 agg 67 clq 431 eff 4.62e-1 0.00e0 0.00e0 1.07e-1 kstat KStat { tried: 13, inside: 0, fail: 0, unlifted: 0, lps: 144 } aggev 30699 cuts 528 sel 415 tags [("mir", 17), ("knap", 13), ("gid", 67), ("clq", 431)]
+PACKCUT: round 10 LP over 10 s, retry with 207 rows
+PACKCUT: round 10 Optimal obj 1.0517815375e6 gain 1.091013e5 rows 976 lp 11.35 at 29.80
+PACKCUT: check 11 incumbent 2.748472e6 outside 0 cut off by 0 of 543
+PACKCUT: sep 11 time 0.208 bins M 13 D 0 D>M 0 Dnc>M 0 K 13 K>M 1 K>MD 1 agg 74 clq 440 eff 5.64e-1 0.00e0 0.00e0 1.12e-1 kstat KStat { tried: 13, inside: 0, fail: 0, unlifted: 0, lps: 196 } aggev 30699 cuts 543 sel 414 tags [("mir", 16), ("knap", 13), ("gid", 74), ("clq", 440)]
+PACKCUT: round 11 Optimal obj 1.0559396428e6 gain 1.132594e5 rows 1191 lp 2.13 at 32.19
+PACKCUT: check 12 incumbent 2.748472e6 outside 0 cut off by 0 of 515
+PACKCUT: sep 12 time 0.225 bins M 12 D 0 D>M 0 Dnc>M 0 K 12 K>M 1 K>MD 1 agg 75 clq 414 eff 3.49e-1 0.00e0 0.00e0 7.63e-2 kstat KStat { tried: 12, inside: 0, fail: 0, unlifted: 0, lps: 382 } aggev 30699 cuts 515 sel 386 tags [("mir", 14), ("knap", 12), ("gid", 75), ("clq", 414)]
+PACKCUT: round 12 Optimal obj 1.0595288640e6 gain 1.168486e5 rows 1242 lp 1.96 at 34.44
+PACKCUT: check 13 incumbent 2.748472e6 outside 0 cut off by 0 of 484
+PACKCUT: sep 13 time 0.288 bins M 12 D 0 D>M 0 Dnc>M 0 K 12 K>M 1 K>MD 1 agg 50 clq 408 eff 3.90e-1 0.00e0 0.00e0 1.11e-1 kstat KStat { tried: 12, inside: 0, fail: 0, unlifted: 0, lps: 343 } aggev 30699 cuts 484 sel 369 tags [("mir", 14), ("knap", 12), ("gid", 50), ("clq", 408)]
+PACKCUT: round 13 Optimal obj 1.0638303023e6 gain 1.211500e5 rows 1265 lp 3.07 at 37.85
+PACKCUT: check 14 incumbent 2.748472e6 outside 0 cut off by 0 of 515
+PACKCUT: sep 14 time 0.280 bins M 13 D 0 D>M 0 Dnc>M 0 K 13 K>M 0 K>MD 0 agg 77 clq 410 eff 3.48e-1 0.00e0 0.00e0 1.01e-1 kstat KStat { tried: 13, inside: 0, fail: 0, unlifted: 0, lps: 362 } aggev 30699 cuts 515 sel 377 tags [("mir", 15), ("knap", 13), ("gid", 77), ("clq", 410)]
+PACKCUT: round 14 Optimal obj 1.0676586664e6 gain 1.249784e5 rows 1293 lp 2.64 at 40.83
+PACKCUT: check 15 incumbent 2.748472e6 outside 0 cut off by 0 of 467
+PACKCUT: sep 15 time 0.318 bins M 13 D 0 D>M 0 Dnc>M 0 K 13 K>M 1 K>MD 1 agg 39 clq 400 eff 2.80e-1 0.00e0 0.00e0 8.57e-2 kstat KStat { tried: 13, inside: 0, fail: 0, unlifted: 0, lps: 443 } aggev 30699 cuts 467 sel 362 tags [("mir", 15), ("knap", 13), ("gid", 39), ("clq", 400)]
+PACKCUT: round 15 Optimal obj 1.0709110469e6 gain 1.282308e5 rows 1355 lp 4.01 at 45.22
+PACKCUT: check 16 incumbent 2.748472e6 outside 0 cut off by 0 of 464
+PACKCUT: sep 16 time 0.343 bins M 12 D 0 D>M 0 Dnc>M 0 K 12 K>M 0 K>MD 0 agg 25 clq 411 eff 3.25e-1 0.00e0 0.00e0 6.75e-2 kstat KStat { tried: 12, inside: 0, fail: 0, unlifted: 0, lps: 642 } aggev 30699 cuts 464 sel 363 tags [("mir", 16), ("knap", 12), ("gid", 25), ("clq", 411)]
+PACKCUT: round 16 Optimal obj 1.0755635949e6 gain 1.328833e5 rows 1395 lp 3.13 at 48.74
+PACKCUT: check 17 incumbent 2.748472e6 outside 0 cut off by 0 of 469
+PACKCUT: sep 17 time 0.269 bins M 13 D 0 D>M 0 Dnc>M 0 K 13 K>M 0 K>MD 0 agg 35 clq 406 eff 6.19e-1 0.00e0 0.00e0 7.63e-2 kstat KStat { tried: 13, inside: 0, fail: 0, unlifted: 0, lps: 518 } aggev 30699 cuts 469 sel 380 tags [("mir", 15), ("knap", 13), ("gid", 35), ("clq", 406)]
+PACKCUT: round 17 Optimal obj 1.0791785290e6 gain 1.364983e5 rows 1481 lp 3.50 at 52.58
+PACKCUT: check 18 incumbent 2.748472e6 outside 0 cut off by 0 of 422
+PACKCUT: sep 18 time 0.242 bins M 12 D 0 D>M 0 Dnc>M 0 K 12 K>M 0 K>MD 0 agg 18 clq 374 eff 3.93e-1 0.00e0 0.00e0 6.27e-2 kstat KStat { tried: 12, inside: 0, fail: 0, unlifted: 0, lps: 484 } aggev 30699 cuts 422 sel 352 tags [("mir", 18), ("knap", 12), ("gid", 18), ("clq", 374)]
+PACKCUT: round 18 Optimal obj 1.0830261649e6 gain 1.403459e5 rows 1491 lp 3.80 at 56.68
+PACKCUT: check 19 incumbent 2.748472e6 outside 0 cut off by 0 of 468
+PACKCUT: sep 19 time 0.344 bins M 12 D 0 D>M 0 Dnc>M 0 K 12 K>M 0 K>MD 0 agg 76 clq 364 eff 3.43e-1 0.00e0 0.00e0 6.24e-2 kstat KStat { tried: 12, inside: 0, fail: 0, unlifted: 0, lps: 331 } aggev 30699 cuts 468 sel 358 tags [("mir", 16), ("knap", 12), ("gid", 76), ("clq", 364)]
+PACKCUT: round 19 TimeLimit obj 1.0830261649e6 gain 1.403459e5 rows 1510 lp 2.94 at 60.03
+PACKCUT: end obj 9.4268026944e5 -> 1.0830261649e6 rounds 19 sep 4.276 lp 54.524 total 60.025 last 1.920e4
+PACKCUT: kept 1152 rows Optimal obj 1.0830261649e6
+MIP: cut loop done: 1215 cuts added, 1372 in LP, pool 8041 cuts (61570 nonzeros), obj 1.0830261649e6 -> 1.0884167454e6
+PACKCUT: root loop end obj 1.0884167454e6 ok true restarts 0 at 102.38
+{"status": "node_limit", "objective": 2720992.34, "bound": 1088416.75, "nodes": 0, "time": 117.99371847700058, "first": 5.10631277}
+END rc 0 secs 118.8

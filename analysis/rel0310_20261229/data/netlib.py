@@ -1,4 +1,5 @@
 """Netlib 93 問を版ごとに 1T の単体法で直列・交互に解く: python3 netlib.py 作業の置き場 出力.jsonl 版A 版B [回数 3]。反復数は段階別の計測の出力から。
+LPDIR=置き場 で別の LP の集まりを解く (大きい LP 12 問は S/biglp)。
 まとめだけ: python3 netlib.py --sum 出力.jsonl 版A 版B"""
 import collections, json, math, os, re, statistics as st, subprocess, sys
 def work(p):
@@ -17,7 +18,7 @@ def summ(out, A, B):
 if sys.argv[1] == "--worker": work(sys.argv[2])
 elif sys.argv[1] == "--sum": summ(*sys.argv[2:5])
 else:
-    S, out, A, B = sys.argv[1:5]; N = int(sys.argv[5]) if len(sys.argv) > 5 else 3; M = S + "/netlib/mps"
+    S, out, A, B = sys.argv[1:5]; N = int(sys.argv[5]) if len(sys.argv) > 5 else 3; M = os.environ.get("LPDIR", S + "/netlib/mps")
     with open(out, "w") as f:
         for r in range(N):
             for i, n in enumerate(sorted(os.listdir(M))):
