@@ -1,7 +1,8 @@
-"""末尾の桁だけ違う係数を持つ小さな 0-1 問題の検査: python3 scripts/mip_fuzz_tailbits.py 始 終 スレッド数
+"""末尾の桁だけ違う係数を持つ小さな 0-1 問題の検査: python3 scripts/mip_fuzz_tailbits.py 件数
+(または 始 終 [スレッド数]。スレッド数の既定は ENOMOTO_MIP_THREADS、なければ 1)
 係数は 0.1 刻み。同じ値を 0.1*k・k/10・小さい項の和の 3 通りで作り、末尾の 1〜数 ulp だけ違わせる。
 正解は、係数を 10 倍した整数の行での総当たり (守る点と破る点は 0.1 以上離れている)。"""
-import itertools, random, sys
+import itertools, os, random, sys
 from enomoto_solver import Model
 def num(r, k):
     t = r.randrange(3)
@@ -46,10 +47,11 @@ def solve(n, c, fl, th):
         e = sum((a * v[j] for j, a in t), 0 * v[0]); m.add_constraint(e <= b if s == '<=' else e >= b if s == '>=' else e == b)
     return m.solve(log=False, threads=th)
 if __name__ == "__main__":
-    a, b, th = map(int, sys.argv[1:4]); bad = []
+    v = [int(w) for w in sys.argv[1:4]] or [1000]; a, b = v[:2] if len(v) > 1 else (0, v[0])
+    th = v[2] if len(v) > 2 else int(os.environ.get("ENOMOTO_MIP_THREADS", "1")); bad = []
     for sd in range(a, b):
         n, c, ex, fl = make(sd); t = truth(n, c, ex); m = solve(n, c, fl, th)
         st = m.status; o = m.objective if st == 'optimal' else None
         ok = (t is None and 'infeas' in st) or (t is not None and o is not None and abs(o - t) < 1e-6)
         if not ok: bad.append(sd); print(sd, '正', t, '答', st, o, flush=True) if len(bad) <= 15 else None
-    print(f"{a}-{b} {th}T 誤り {len(bad)}")
+    print(f"{a}-{b} {th}T bad {len(bad)} of {b - a}"); sys.exit(bool(bad))
