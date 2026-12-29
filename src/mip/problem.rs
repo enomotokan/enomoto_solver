@@ -365,6 +365,24 @@ impl MipProblem {
         row_up: Vec<f64>,
     ) -> Self {
         let rows: Shared<Vec<Vec<(usize, f64)>>> = rows.into();
+        let cols = Self::columns_of(col_lo.len(), &rows).into();
+        Self::from_rows_cols(col_lo, col_up, cost, offset, sense_sign, is_int, rows, cols, row_lo, row_up)
+    }
+
+    /// [`Self::from_rows`] の本体。`cols` は `rows` の列方向の表現 ([`Self::columns_of`])
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn from_rows_cols(
+        col_lo: Vec<f64>,
+        col_up: Vec<f64>,
+        cost: Vec<f64>,
+        offset: f64,
+        sense_sign: f64,
+        is_int: Vec<bool>,
+        rows: Shared<Vec<Vec<(usize, f64)>>>,
+        cols: Shared<Vec<Vec<(usize, f64)>>>,
+        row_lo: Vec<f64>,
+        row_up: Vec<f64>,
+    ) -> Self {
         let n = col_lo.len();
         let m = rows.len();
         // 整数列の境界は整数に丸める (伝播・カットは整数列の境界が整数であることを前提にする。前処理の伝播は
@@ -380,10 +398,10 @@ impl MipProblem {
                 }
             }
         }
-        let cols = Self::columns_of(n, &rows);
+        debug_assert_eq!(cols.len(), n);
         let nnz = rows.iter().map(|r| r.len()).sum();
         let nint = is_int.iter().filter(|&&b| b).count();
-        MipProblem { n, m, col_lo, col_up, cost, offset, sense_sign, is_int, rows, row_lo, row_up, cols: cols.into(), conflict_edges: Vec::new(), implied_bounds: Vec::new(), nnz, nint, pre: None, col_tags: None, lost_int: 0 }
+        MipProblem { n, m, col_lo, col_up, cost, offset, sense_sign, is_int, rows, row_lo, row_up, cols, conflict_edges: Vec::new(), implied_bounds: Vec::new(), nnz, nint, pre: None, col_tags: None, lost_int: 0 }
     }
 
     /// 整数列と暗黙の整数列 (連続列だが、整数解では必ず整数値になるもの) の印。カット生成で整数として扱う
