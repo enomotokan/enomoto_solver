@@ -1,0 +1,133 @@
+diff --git a/src/mip/pseudocost.rs b/src/mip/pseudocost.rs
+index 926a75852a..8280c3584c 100644
+--- a/src/mip/pseudocost.rs
++++ b/src/mip/pseudocost.rs
+@@ -33,6 +33,33 @@ pub fn hydiag_line() -> Option<String> {
+     ))
+ }
+ 
++/// 診断 `ENOMOTO_MIP_HYWDIAG` ([`hywdiag_line`]、振る舞いは変えない。analysis/frac_20261226、親の案 w): 床 0.1 の代わりに
++/// 「埋めるべき差 G (刈り込みの上限 − ノードの下界) を、実行不能の葉の平均の深さ d で割った伸び」の 2 乗の 1/4 (平均の積と同じ単位) を
++/// 床にしたら効くかを、今の床と並べて数える。(呼び出し, 今の床が効いた, 暫定解なしで G が決まらない, 葉がなく d が決まらない,
++/// 案 w の床が決まった, そのうち案 w の床が効いた, そのうち両方効いた, そのうち dynw > 1)。
++/// 和: log10(案 w の床 / 今の床) × 1000、log10(dynw) × 1000 (案 w の床が決まった呼び出しだけ)
++static HYW: [std::sync::atomic::AtomicU64; 8] = [const { std::sync::atomic::AtomicU64::new(0) }; 8];
++static HYW_SUM: [std::sync::atomic::AtomicI64; 2] = [const { std::sync::atomic::AtomicI64::new(0) }; 2];
++
++fn hywdiag() -> bool {
++    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *V.get_or_init(|| std::env::var("ENOMOTO_MIP_HYWDIAG").is_ok_and(|v| !v.is_empty() && v != "0"))
++}
++
++/// 診断 `ENOMOTO_MIP_HYWDIAG` の 1 行 (全スレッドの合計。切なら None)
++pub fn hywdiag_line() -> Option<String> {
++    if !hywdiag() {
++        return None;
++    }
++    use std::sync::atomic::Ordering::Relaxed;
++    let v: Vec<u64> = HYW.iter().map(|a| a.load(Relaxed)).collect();
++    let n = v[4].max(1) as f64;
++    Some(format!(
++        "HYWDIAG calls={} cur_bind={} no_g={} no_d={} w_def={} w_bind={} both_bind={} dynw_gt1={} mean_log10_ratio={:.3} mean_log10_dynw={:.3}",
++        v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], HYW_SUM[0].load(Relaxed) as f64 / 1000.0 / n, HYW_SUM[1].load(Relaxed) as f64 / 1000.0 / n
++    ))
++}
++
+ #[derive(Clone)]
+ pub struct Pseudocost {
+     sum_up: Vec<f64>,
+@@ -73,6 +100,11 @@ pub struct Pseudocost {
+     /// 実行不能で終わった葉と、目的値で打ち切った葉の数 (スコアの動的な重み)。
+     pub infeasible_leaves: u64,
+     pub objlim_leaves: u64,
++    /// 診断 `ENOMOTO_MIP_HYWDIAG` ([`hywdiag_line`]): 今のノードの埋めるべき差 G (刈り込みの上限 − ノードの下界。暫定解がなければ NaN) と、
++    /// このスレッドの実行不能の葉の深さの和・数 (他のスレッドの分は足し込まない)
++    pub hyw_g: f64,
++    pub hyw_dsum: f64,
++    pub hyw_dn: u64,
+     /// 衝突スコア (VSIDS と同じ): 衝突に現れた列・向きに `conflict_inc` を足し、`conflict_inc` を衝突ごとに 2% 増やす
+     /// (古い衝突の重みが相対的に下がる)。`[0]` は下向き (`x <= v` のリテラル)、`[1]` は上向き (`x >= v`)。
+     conflict: [Vec<f64>; 2],
+@@ -184,6 +216,9 @@ impl Pseudocost {
+             ab: None,
+             infeasible_leaves: 0,
+             objlim_leaves: 0,
++            hyw_g: f64::NAN,
++            hyw_dsum: 0.0,
++            hyw_dn: 0,
+             conflict: [vec![0.0; n], vec![0.0; n]],
+             conflict_inc: 1.0,
+             conflict_total: 0.0,
+@@ -655,6 +690,31 @@ impl Pseudocost {
+         let ps = self.dc_prod(down.max(eps), up.max(eps));
+         let ps_avg = self.dc_prod(self.avg_down().max(eps), self.avg_up().max(eps)) * 0.25;
+         let diag = hydiag();
++        if hywdiag() && self.hyw_g != f64::NEG_INFINITY {
++            use std::sync::atomic::Ordering::Relaxed;
++            let fl = if gap1().contains('s') { 1e-6 } else { tunable!("ENOMOTO_T_MIP_HY_PS_FLOOR", 0.1, f64) };
++            HYW[0].fetch_add(1, Relaxed);
++            let cur = ps_avg < fl;
++            HYW[1].fetch_add(cur as u64, Relaxed);
++            let dynw = (self.infeasible_leaves + 1) as f64 / (self.objlim_leaves + 1) as f64;
++            if !self.hyw_g.is_finite() {
++                HYW[2].fetch_add(1, Relaxed);
++            } else if self.hyw_dn == 0 {
++                HYW[3].fetch_add(1, Relaxed);
++            } else {
++                let d = (self.hyw_dsum / self.hyw_dn as f64).max(1.0);
++                let flw = 0.25 * (self.hyw_g.max(0.0) / d).powi(2);
++                let w = ps_avg < flw;
++                HYW[4].fetch_add(1, Relaxed);
++                HYW[5].fetch_add(w as u64, Relaxed);
++                HYW[6].fetch_add((w && cur) as u64, Relaxed);
++                HYW[7].fetch_add((dynw > 1.0) as u64, Relaxed);
++                if flw > 0.0 {
++                    HYW_SUM[0].fetch_add(((flw / fl).log10() * 1000.0).round() as i64, Relaxed);
++                }
++                HYW_SUM[1].fetch_add((dynw.log10() * 1000.0).round() as i64, Relaxed);
++            }
++        }
+         if diag {
+             use std::sync::atomic::Ordering::Relaxed;
+             let ad = if self.total_n_down > 0 { self.total_down / self.total_n_down as f64 } else { 0.0 };
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index 0ecb7b210b..40f38306da 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -25110,6 +25110,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                     eprintln!("ORBINF {} {} it{} {}", if rp_stage.is_empty() { "?" } else { rp_stage }, node.depth, self.orb_fail_iter, path.join(" "));
+                 }
+                 self.pc.infeasible_leaves += 1;
++                self.pc.hyw_dsum += node.depth as f64;
++                self.pc.hyw_dn += 1;
+                 if node.ffc > 0 {
+                     self.ffa[node.ffc as usize][1] += 1;
+                 }
+@@ -25840,6 +25842,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                         }
+                         if st == LpStatus::Infeasible {
+                             self.pc.infeasible_leaves += 1;
++                            self.pc.hyw_dsum += node.depth as f64;
++                            self.pc.hyw_dn += 1;
+                             if node.ffc > 0 {
+                                 self.ffa[node.ffc as usize][1] += 1;
+                             }
+@@ -33700,6 +33704,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             return self.select_branch_old(frac, node_obj);
+         }
+         let mut node_obj = node_obj;
++        // 診断 `ENOMOTO_MIP_HYWDIAG` ([`super::pseudocost::hywdiag_line`]): 埋めるべき差 G を擬似費用に渡す (振る舞いは変えない。サブ MIP は −∞ で数えない)
++        self.pc.hyw_g = if self.params.submip { f64::NEG_INFINITY } else { let lim = self.prune_limit(); if lim.is_finite() && node_obj.is_finite() { lim - node_obj } else { f64::NAN } };
+         // `ENOMOTO_MIP_SB_FIX_RESOLVE` (試作、既定では使わない): 強分岐で片側が打ち切られて列を固定したら、その場でノードの LP を
+         // 解き直し、新しい LP 解で残りの候補の強分岐を続ける (CBC の CbcNode.cpp の `chooseDynamicBranch` と HiGHS)。既定では
+         // 固定を定義域にだけ置き、残りの候補は固定を含まない LP で強分岐し、固定が 5 個たまったら `Resolve` で強分岐を全部やり直す。
+@@ -50395,6 +50401,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             if let Some(l) = super::pseudocost::hydiag_line() {
+                 eprintln!("MIP: {l} (tid {})", self.pool_tid);
+             }
++            if let Some(l) = super::pseudocost::hywdiag_line() {
++                eprintln!("MIP: {l} (tid {})", self.pool_tid);
++            }
+             // 試作 `ENOMOTO_MIP_NODESEPCAP` の `t`: 木の LP の行数の推移 (ノード数: 行数 LP 秒/反復 分離秒) と、腕の片づけで外した行の数
+             if super::separation::nodesepcap('t') {
+                 let tr: Vec<String> = self.sstat.nsc_trace.iter().map(|t| format!("{}:{} {:.2}/{} {:.2}", t.0, t.1, t.2, t.3, t.4)).collect();

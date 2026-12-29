@@ -1,0 +1,135 @@
+diff -ru highs.orig/mip/HighsMipSolverData.cpp highspy-1.16.1/highs/mip/HighsMipSolverData.cpp
+--- a/highs/mip/HighsMipSolverData.cpp	2026-12-29 10:17:39.080570032 +0000
++++ b/highs/mip/HighsMipSolverData.cpp	2026-12-29 10:17:39.156678623 +0000
+@@ -7,6 +7,10 @@
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ #include "mip/HighsMipSolverData.h"
+ 
++#include <cstdlib>
++
++#include "Highs.h"
++
+ #include <random>
+ #include <sstream>
+ 
+@@ -1525,7 +1529,34 @@
+                     numintegercols);
+ }
+ 
++extern long g_rcfix;
+ void HighsMipSolverData::performRestart() {
++  // 計測用: やり直しの前の内訳と、HDUMP に最初のやり直しの前の (前処理後の問題 + 根のカット) を MPS で書く
++  if (!mipsolver.submip) {
++    HighsInt f0 = 0, f1 = 0;
++    const HighsDomain& gd = getDomain();
++    for (HighsInt j = 0; j < mipsolver.numCol(); ++j)
++      if (gd.col_lower_[j] == gd.col_upper_[j]) (gd.col_lower_[j] == 0 ? f0 : f1)++;
++    printf("HRESTART n %d cols %d fixed0 %d fixed1 %d rcmoves %ld subst %d rows %d lprows %d lb %.6f ub %.6f\n", int(numRestarts), int(mipsolver.numCol()), int(f0), int(f1), g_rcfix, int(cliquetable.getSubstitutions().size()), int(mipsolver.numRow()), int(getLp().getLp().num_row_), lower_bound + mipsolver.model_->offset_, upper_limit + mipsolver.model_->offset_);
++    g_rcfix = 0;
++    const char* dp = std::getenv("HDUMP");
++    if (dp && numRestarts == 0) {
++      HighsLp lp = getLp().getLp();
++      lp.col_lower_ = mipsolver.model_->col_lower_;
++      lp.col_upper_ = mipsolver.model_->col_upper_;
++      lp.integrality_ = mipsolver.model_->integrality_;
++      lp.offset_ = mipsolver.model_->offset_;
++      Highs h;
++      h.setOptionValue("output_flag", false);
++      h.passModel(lp);
++      h.writeModel(std::string(dp) + ".cut.mps");
++      std::vector<HighsInt> del;
++      for (HighsInt i = mipsolver.numRow(); i < lp.num_row_; ++i) del.push_back(i);
++      if (!del.empty()) h.deleteRows(int(del.size()), del.data());
++      h.writeModel(std::string(dp) + ".base.mps");
++      printf("HDUMP rows %d + cuts %d\n", int(mipsolver.numRow()), int(del.size()));
++    }
++  }
+   HighsBasis root_basis;
+   HighsPseudocostInitialization pscostinit(
+       getPseudoCost(), mipsolver.options_mip_->mip_pscost_minreliable,
+diff -ru highs.orig/mip/HighsRedcostFixing.cpp highspy-1.16.1/highs/mip/HighsRedcostFixing.cpp
+--- a/highs/mip/HighsRedcostFixing.cpp	2026-12-29 10:17:39.080874508 +0000
++++ b/highs/mip/HighsRedcostFixing.cpp	2026-12-29 10:17:39.148914817 +0000
+@@ -34,6 +34,8 @@
+   return domchgs;
+ }
+ 
++long g_rcfix = 0;  // 計測用: 根の被約費用が動かした境界の数 (サブ MIP を除く)
++
+ void HighsRedcostFixing::propagateRootRedcost(const HighsMipSolver& mipsolver) {
+   if (lurkingColLower.empty()) return;
+ 
+@@ -49,6 +51,7 @@
+              lurkingColLower[col].lower_bound(mipsolver.mipdata_->upper_limit);
+          it != lurkingColLower[col].end(); ++it) {
+       if (it->second > mipsolver.mipdata_->getDomain().col_lower_[col]) {
++        if (!mipsolver.submip) ++g_rcfix;
+         mipsolver.mipdata_->getDomain().changeBound(
+             HighsBoundType::kLower, col, (double)it->second,
+             HighsDomain::Reason::unspecified());
+@@ -60,6 +63,7 @@
+              lurkingColUpper[col].lower_bound(mipsolver.mipdata_->upper_limit);
+          it != lurkingColUpper[col].end(); ++it) {
+       if (it->second < mipsolver.mipdata_->getDomain().col_upper_[col]) {
++        if (!mipsolver.submip) ++g_rcfix;
+         mipsolver.mipdata_->getDomain().changeBound(
+             HighsBoundType::kUpper, col, (double)it->second,
+             HighsDomain::Reason::unspecified());
+diff -ru highs.orig/mip/HighsSeparation.cpp highspy-1.16.1/highs/mip/HighsSeparation.cpp
+--- a/highs/mip/HighsSeparation.cpp	2026-12-29 10:17:39.080947853 +0000
++++ b/highs/mip/HighsSeparation.cpp	2026-12-29 10:17:39.144437436 +0000
+@@ -10,6 +10,8 @@
+ #include <algorithm>
+ #include <cassert>
+ #include <queue>
++#include <cstdlib>
++#include <cstring>
+ 
+ #include "mip/HighsCliqueTable.h"
+ #include "mip/HighsDomain.h"
+@@ -23,6 +25,12 @@
+ #include "mip/HighsTableauSeparator.h"
+ #include "mip/HighsTransformedLp.h"
+ 
++// 計測用: 環境変数 HSKIP の文字の族を作らない (t tableau、p path、k mod-k、m machine-sched、i implied bound、c clique)
++static bool hskip(char c) {
++  static const char* v = std::getenv("HSKIP");
++  return v && std::strchr(v, c);
++}
++
+ HighsSeparation::HighsSeparation(HighsMipWorker& mipworker)
+     : mipworker_(mipworker) {
+   /*
+@@ -36,10 +44,10 @@
+   implBoundClock = 990;
+   cliqueClock = 991;
+   const HighsMipSolver& mipsolver = mipworker.getMipSolver();
+-  separators.emplace_back(new HighsTableauSeparator(mipsolver));
+-  separators.emplace_back(new HighsPathSeparator(mipsolver));
+-  separators.emplace_back(new HighsModkSeparator(mipsolver));
+-  separators.emplace_back(new HighsMachineSchedSeparator(mipsolver));
++  if (!hskip('t')) separators.emplace_back(new HighsTableauSeparator(mipsolver));
++  if (!hskip('p')) separators.emplace_back(new HighsPathSeparator(mipsolver));
++  if (!hskip('k')) separators.emplace_back(new HighsModkSeparator(mipsolver));
++  if (!hskip('m')) separators.emplace_back(new HighsMachineSchedSeparator(mipsolver));
+ }
+ 
+ HighsInt HighsSeparation::separationRound(HighsDomain& propdomain,
+@@ -93,7 +101,7 @@
+ 
+   if (!mipdata.parallelLockActive())
+     lp->getMipSolver().profiling_->start(implBoundClock);
+-  mipdata.implications.separateImpliedBounds(
++  if (!hskip('i')) mipdata.implications.separateImpliedBounds(
+       *lp, lp->getSolution().col_value, mipworker_.getCutPool(),
+       mipdata.feastol, mipworker_.getGlobalDomain(),
+       mipdata.parallelLockActive());
+@@ -109,7 +117,7 @@
+ 
+   if (!mipdata.parallelLockActive())
+     lp->getMipSolver().profiling_->start(cliqueClock);
+-  mipdata.cliquetable.separateCliques(
++  if (!hskip('c')) mipdata.cliquetable.separateCliques(
+       lp->getMipSolver(), sol.col_value, mipworker_.getCutPool(),
+       mipdata.feastol,
+       mipdata.parallelLockActive() ? mipworker_.randgen

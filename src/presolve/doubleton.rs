@@ -310,7 +310,7 @@ fn eliminate_doubleton_equalities_full(n: usize, a: &FaerCsr, b: &[f64], gv: GVi
             if is_int(term_keep.0) {
                 // 係数の絶対値の小さい方を消せば比が整数になりうる
                 std::mem::swap(&mut term_elim, &mut term_keep);
-                if !int_pairs || term_elim.1.abs() < TOL || !is_integral(term_keep.1 / term_elim.1) || !is_integral(b[i] / term_elim.1) {
+                if !int_pairs || term_elim.1.abs() < TOL || !super::introw::divides(term_keep.1, term_elim.1, is_integral) || !super::introw::divides(b[i], term_elim.1, is_integral) {
                     continue;
                 }
                 // 整数と判定した比・右辺は丸めた値で代入する (既定。`ENOMOTO_PRESOLVE_NO_INT_DOUBLETON_SNAP` で従来の丸めない値)。
