@@ -1,0 +1,20 @@
+MIP: root LP basis from the presolve LP probing: none
+MIP: SHRINK presolve end: restart 0, t 2.266s, incumbent none, fixed integer columns 0, free columns 2628 of 2628, root reduced-cost fixings 0
+MIP: root LP 0.0000000000e0 (362 iters, 32.19s)
+MIP: root LP size: rows 2881360, free columns 2628, nonzeros 8917428
+MIP: root LP work: 18.601231 tick-s (362 iters, 29.477s)
+MIP: SHRINK root LP end: restart 0, t 32.247s, incumbent none, fixed integer columns 0, free columns 2628 of 2628, root reduced-cost fixings 0
+MIP: OBJPROBE r: round 0: randomized rounding none (incumbent None -> None, 0.21s, 49.24s)
+MIP: OBJPROBE r: round 1: randomized rounding none (incumbent None -> None, 0.20s, 70.59s)
+MIP: OBJPROBE r: round 2: randomized rounding none (incumbent None -> None, 0.21s, 106.17s)
+MIP: OBJPROBE r: round 3: randomized rounding none (incumbent None -> None, 0.21s, 127.84s)
+CUTSTOP {"reason":"time_cap","restarts":0,"bg":false,"second":false,"rounds":5,"max_rounds":25,"phase2":false,"stall":0,"intobj_stall":0,"obj0":0.0000000000e0,"obj1":5.0672000000e-2,"lp_ok":true,"inc":null,"nfrac":143,"fsum":65.2740,"nint":2484,"ncuts":15,"t_loop":96.930,"t":129.958,"sense":1,"tk_loop":69343919573,"tk_lp":18601231129}
+MIP: cut loop done: 25 cuts added, 15 in LP, pool 31 cuts (5996 nonzeros), obj 0.0000000000e0 -> 5.0672000000e-2
+MIP: LMBOOST: not used (Local-MIP improvements 0, last at 0.00s, incumbent only from the FJ thread false, gap 0.000, 129.99s)
+MIP:   no-incumbent RENS (sub-MIP depth 0) try 1: target 0.80, fixing rate 0.81, found false (173.73s)
+MIP: after root heuristics: incumbent None (519.64s)
+MIP: PLUNGEDEEP phi: skipped (no incumbent) 0, cutoff drops 0; sibling [n 0 dPhi/ticks 0.000e0 (closed 0.000e0 rise 0.000e0 udrop 0.000e0) dPhi1/ticks 0.000e0 udrop dives 0 udrop sum 0.000e0] queue [n 0 dPhi/ticks 0.000e0 (closed 0.000e0 rise 0.000e0 udrop 0.000e0) dPhi1/ticks 0.000e0 udrop dives 0 udrop sum 0.000e0]
+MIP: PAR4ROLE: helpers a 0 b 0, helper solutions 0, accepted as incumbent 0, s heuristics while waiting 0 found 0
+MIP: leaves with all integer columns fixed and no LP result (all threads, cumulative): 0; closed by a fresh LP: infeasible 0 at the prune limit 0 new incumbent 0; left unresolved 0
+MIP: cuts violated by the incumbent (all threads): incumbent inside the bounds 0, outside 0
+{"status": "time_limit", "objective": null, "bound": 0.0506720000000046, "nodes": 0, "time": 601.2782326279994, "first": null}
