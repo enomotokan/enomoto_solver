@@ -12,7 +12,7 @@ OUT = D / os.environ.get("OUT", "res.jsonl")
 CACHE = Path(os.environ.get("CACHE", "/tmp/claude-0/mps"))
 LOG = Path(os.environ["LOGDIR"]) if "LOGDIR" in os.environ else None
 C = {"ENOMOTO_MIP_DEBUG_LEAFROW": "1", "ENOMOTO_MIP_DEBUG_LEAFROW_CUTS": "1"}
-ARMS = {"base": {}, "off": {}, "cuts": C, "mtz": {**C, "ENOMOTO_MIP_MTZ": "s"}, "psplit": {**C, "ENOMOTO_MIP_PSPLIT": "n", "ENOMOTO_MIP_PSPLIT_AT": "fe", "ENOMOTO_T_MIP_PSPLIT_WORK": "5"}, "flowsplit": {**C, "ENOMOTO_MIP_FLOWSPLIT": "1"}}
+ARMS = {"base": {}, "off": {}, "cuts": C, "mtz": {**C, "ENOMOTO_MIP_MTZ": "s"}, "psplit": {**C, "ENOMOTO_MIP_PSPLIT": "n", "ENOMOTO_MIP_PSPLIT_AT": "fe", "ENOMOTO_T_MIP_PSPLIT_WORK": "5"}, "flowsplit": {**C, "ENOMOTO_MIP_FLOWSPLIT": "1"}, "balcut": {**C, "ENOMOTO_MIP_BALCUT": "1"}}
 done = {tuple(json.loads(l)["key"]) for l in OUT.read_text().splitlines()} if OUT.exists() else set()
 commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=WT, capture_output=True, text=True).stdout.strip()
 for a in sys.argv[1:]:

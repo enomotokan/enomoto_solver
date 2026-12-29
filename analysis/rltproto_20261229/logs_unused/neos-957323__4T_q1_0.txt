@@ -1,0 +1,23 @@
+MIP: PRECHAIN L: incumbent -2.2974721481e2 to the presolve LCG
+MIP: new incumbent -2.2974721481e2 at node 0 (2.69s) [tree]
+MIP: root LP basis from the presolve LP probing: none
+MIP: SHRINK presolve end: restart 0, t 2.692s, incumbent -2.2974721481e2, fixed integer columns 0, free columns 2050 of 2050, root reduced-cost fixings 0
+MIP: root LP -2.3775740786e2 (4381 iters, 2.97s)
+MIP: root LP size: rows 2650, free columns 2050, nonzeros 16159
+MIP: root LP work: 0.172825 tick-s (4381 iters, 0.268s)
+MIP: SHRINK root LP end: restart 0, t 2.968s, incumbent -2.2974721481e2, fixed integer columns 0, free columns 2050 of 2050, root reduced-cost fixings 0
+MIP: new incumbent -2.3773140247e2 at node 0 (5.20s) [Local-MIP]
+MIP: new incumbent -2.3773318025e2 at node 0 (6.99s) [Local-MIP]
+CUTSTOP {"reason":"early_restart","restarts":0,"bg":false,"second":false,"rounds":1,"max_rounds":25,"phase2":false,"stall":0,"intobj_stall":0,"obj0":-2.3775740786e2,"obj1":-2.3775730306e2,"lp_ok":true,"inc":-2.3773318025e2,"nfrac":40,"fsum":16.5652,"nint":1971,"ncuts":1,"t_loop":4.018,"t":6.989,"sense":1,"tk_loop":1974085601,"tk_lp":172824848}
+MIP: cut loop done: 1 cuts added, 1 in LP, pool 1 cuts (1575 nonzeros), obj -2.3775740786e2 -> -2.3775730306e2
+MIP: ROOTRESTART2 tree work: 591.38s (root rate; root LP -2.377574e2, root bound -2.377573e2, incumbent -2.377332e2, cut loop 4.02s, left 591.38s)
+MIP: LMBOOST: not used (Local-MIP improvements 2, last at 6.99s, incumbent only from the FJ thread true, gap 0.000, 6.99s)
+MIP: new incumbent -2.3774907161e2 at node 0 (8.36s) [Local-MIP]
+MIP: the root LP bound -2.3775730306e2 closed the gap to the prune limit -2.3777284652e2 (incumbent Some(-237.7490716089998), 8.36s)
+MIP: PAR4ROLE: helpers a 0 b 0, helper solutions 0, accepted as incumbent 0, s heuristics while waiting 0 found 0
+MIP: leaves with all integer columns fixed and no LP result (all threads, cumulative): 0; closed by a fresh LP: infeasible 0 at the prune limit 0 new incumbent 0; left unresolved 0
+MIP: cuts violated by the incumbent (all threads): incumbent inside the bounds 0, outside 0
+MIP: PRECHAIN L summary: incumbents to the LCG 1 (first at 0.06s), LCG under the cutoff: 58 conflicts, 58 learned (0 units), LCG solutions to Local-MIP 0, cutoff-based LCG bounds to FJ 0, LP probing with a cutoff 0 (children cut by the cutoff 0, reduced-cost fixings 0)
+MIP: POLISH_STRICT=2: incumbent polishes 0 (replaced 0), 0.000s; polished on acceptance (POLISH_NEED) 0
+MIP: ORIGCHK: checked 4 incumbents in the original problem, 0 violated it beyond rounding, 0 polished there (value replaced), 0 rejected, 0 not checked before the deadline, 0 not mappable, 8.003s; integral node LPs branched instead of closed 0
+{"status": "optimal", "objective": -237.749071609, "bound": -237.7573030615215, "nodes": 0, "time": 11.344162820998463, "first": 0.266865272}
