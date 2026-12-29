@@ -1,0 +1,26 @@
+BOUNDTRY: solve start
+MIP: root LP basis from the presolve LP probing: none
+MIP: SHRINK presolve end: restart 0, t 0.535s, incumbent none, fixed integer columns 0, free columns 9621 of 9621, root reduced-cost fixings 0
+MIP: solving the root LP (0.54s)
+MIP: root LP 2.8767542442e3 (262 iters, 0.58s)
+MIP: root LP size: rows 4728, free columns 9621, nonzeros 49070
+MIP: root LP work: 0.021634 tick-s (262 iters, 0.038s)
+MIP: SHRINK root LP end: restart 0, t 0.581s, incumbent none, fixed integer columns 0, free columns 9621 of 9621, root reduced-cost fixings 0
+MIP: restart check: newly fixed 4199, integer columns 5316, free at the root 5316, threshold 66.1, root LP 0.04s
+MIP: restart: substituted the fixed columns into the carried cuts (291 -> 291 cuts)
+MIP: restart: fixed 1 columns of width within tolerance
+MIP: restart 1 (4199 of 5316 integer columns newly fixed at the root, 291 cuts kept) (17.50s)
+MIP: restart 1: pseudocost observations: columns up 0, down 0, both 0 (free integer columns 1117); observations up 0, down 0; nodes 0
+MIP: restart cuts mapped through the presolve by substitution: 291 of 291 kept (without substitution 192)
+MIP: root LP basis from the presolve LP probing: none
+MIP: root LP basis from before the restart: 1490 of 1543 rows matched
+MIP: SHRINK presolve end: restart 1, t 0.057s, incumbent none, fixed integer columns 0, free columns 2110 of 2110, root reduced-cost fixings 0
+MIP: solving the root LP (0.14s)
+MIP: root LP after the restart: Optimal, 749 iters (0.21s)
+MIP: root LP 9.8176747277e3 (749 iters, 0.21s)
+MIP: root LP size: rows 1543, free columns 2110, nonzeros 11118
+MIP: root LP work: 0.050387 tick-s (749 iters, 0.071s)
+MIP: SHRINK root LP end: restart 1, t 0.209s, incumbent none, fixed integer columns 0, free columns 2110 of 2110, root reduced-cost fixings 0
+MIP: the root LP bound 9.9510920901e3 closed the gap to the prune limit 1.0120807505e4 (incumbent None, 0.72s)
+{"status": "infeasible", "objective": null, "bound": null, "nodes": 0, "time": 32.941}
+rc 0
