@@ -15670,7 +15670,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let budget = (self.params.tl_base - self.secs_left()).max(since).max(tunable!("ENOMOTO_T_MIP_BOUNDTRY_SECS", 0.0, f64));
         eprintln!("FORMSTAGE L: root loop end lb {lb:.10e} incumbent {:?} secs {budget:.3}", self.incumbent.as_ref().map(|i| i.0));
         // 打ち切り値より良い解が出たか (根のヒューリスティクスは打ち切り値以上の解も受け入れるので、値で見る)
-        let good = |me: &Self| me.incumbent.as_ref().is_some_and(|(z, _)| *z < me.params.cutoff);
+        // 文字 `R` では、途中の暫定解によらず閉じるか秒が尽きるまで回す
+        let good = |me: &Self| !super::formstage::at('R') && me.incumbent.as_ref().is_some_and(|(z, _)| *z < me.params.cutoff);
+        let free0 = self.free_cols_now();
         let mut closed = self.dom.root_dead;
         while !closed && !good(self) && !self.time_up() {
             let left = budget - t0.elapsed().as_secs_f64();
@@ -15684,8 +15686,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         let conf = self.hy_lcg.as_ref().map_or(0, |e| e.total_conflicts());
-        eprintln!("FORMSTAGE L: lcg closed {closed} incumbent {:?} conflicts {conf} lcg secs {:.3}", self.incumbent.as_ref().map(|i| i.0), t0.elapsed().as_secs_f64());
+        eprintln!("FORMSTAGE L: lcg closed {closed} incumbent {:?} conflicts {conf} lcg secs {:.3} free columns {free0} -> {}", self.incumbent.as_ref().map(|i| i.0), t0.elapsed().as_secs_f64(), self.free_cols_now());
         closed
+    }
+
+    /// 診断: 大域で固定されていない列の数
+    fn free_cols_now(&self) -> usize {
+        (0..self.p.n).filter(|&j| self.dom.global_lo[j] < self.dom.global_up[j]).count()
     }
 
     /// 試作 `ENOMOTO_MIP_HYBRID` の `g` (`t` の腕 [`super::hybrid::ARM_LCG`]): 根の定義域から始めた LCG の探索役を持ち続け、
@@ -20957,6 +20964,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 試作 `ENOMOTO_MIP_ROOTLCG`: 根の LP の前 (FJ などの解が出た後) にも全体の LCG を回す
         self.shrink_note("presolve end");
+        // 診断 `ENOMOTO_MIP_FORMSTAGE` の `R`
+        if super::formstage::at('R') && !self.params.submip && self.snap.is_none() && self.pool_tid == 0 {
+            super::formstage::presolved(self.free_cols_now());
+        }
         self.trim_heap();
         if self.root_lcg_tick("before the root LP") {
             self.join_fj_thread();
@@ -21819,7 +21830,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                 }
                 // 試作 `ENOMOTO_MIP_FORMSTAGE` の `x` ([`super::formstage`]): 最初の根のカットの終わりまでを測って終える
-                if super::formstage::at('x') && !self.params.submip && self.snap.is_none() {
+                if super::formstage::at('x') && !self.params.submip && self.snap.is_none() && super::formstage::stop_here(self.free_cols_now()) {
                     self.join_fj_thread();
                     let lb = self.root_bound_now(root_obj);
                     if super::formstage::at('S') {

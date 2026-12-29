@@ -239,9 +239,13 @@ fn detect(p: &MipProblem) -> Data {
     }
     let adj: Vec<Vec<u32>> = out.iter().map(|l: &Vec<u32>| l.iter().map(|&k| arcs[k as usize].v).collect()).collect();
     let comp = scc(&adj);
-    let cyc = arcs.iter().map(|a| comp[a.u as usize] == comp[a.v as usize]).collect();
+    let cyc: Vec<bool> = arcs.iter().map(|a| comp[a.u as usize] == comp[a.v as usize]).collect();
     let grp = arcs.iter().map(|a| of.get(&a.lit).cloned().unwrap_or_default()).collect();
-    crate::ticks::add(crate::ticks::SEP, work + arcs.len() as u64 * 4);
+    // 使える弧がなければ、探した手間 (1 回だけ、256 問で最大 0.011 秒) を時計に足さない。足すと、カットが 1 本も出ない問題でも、手間の割合で決める
+    // ほかの判断 (LCG の取り分など) がずれて道筋が変わる (eil33-2・mas76・neos5・noswot・neos-911970・roll3000 で起きた。4_mtz の 3.7 節)
+    if cyc.contains(&true) || (has('l') && !arcs.is_empty()) {
+        crate::ticks::add(crate::ticks::SEP, work + arcs.len() as u64 * 4);
+    }
     let (lb, ub) = (node.iter().map(|&j| p.col_lo[j]).collect(), node.iter().map(|&j| p.col_up[j]).collect());
     Data { node, lb, ub, arcs, out, inn, grp, cyc }
 }
@@ -657,7 +661,8 @@ pub(crate) fn separate(p: &MipProblem, x: &[f64], verbose: bool) -> Vec<Row> {
         }
         c.as_ref().unwrap().1.clone()
     });
-    if d.arcs.is_empty() || x.len() < p.n {
+    // `s`・`c` は閉路に乗る弧がなければ出ない (手間も時計に足さない)
+    if d.arcs.is_empty() || x.len() < p.n || !(has('l') || d.cyc.contains(&true)) {
         return Vec::new();
     }
     let mut r = cuts(&d, x, has('l'), has('s'), has('c'));
