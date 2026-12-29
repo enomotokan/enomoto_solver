@@ -32,3 +32,13 @@ ACFIX の全列挙 fuzz (`../acfix_20261226/fuzz_enum.py`) の 4T で、seed 100
 ## 版
 
 - 鎖の形は ab5c3f68c5 (2026-12-07、linlearn 段 2) から。0.3.9 (main 8925127018) にも入っている。0.3.9・0.3.8 での実行はまだしていない。
+
+## 直しの検査 (6485a79be6)
+
+- check_default 全部一致 (道筋は基準と同じ)、cargo test 1T 760 通り・4T mip:: 367 通り、pytest 119 通り、`scripts/fuzz_all.sh` 1T・4T 全項目 rc=0・panic 0・bad 0 (smallcoef の bad 7 は以前からの unsolved 7)。
+- 全列挙 fuzz 4T `dfte`+ROOTLCG=0 (seeds 10000..10999、10035 を含む): 誤り 0 (642 秒)。
+- 全列挙 fuzz 4T 既定 (seeds 40000..40999): seed 40163 が 60 秒の見張りを越えた。止まりではなく遅いだけ。
+  - 上限なしでは 4T 83 秒で optimal 34.0 (正しい)。`time_limit=5` では 5.09 秒で time_limit として返る。1T では 1.0 秒。
+  - 時間の大半は前処理の LCG の round 2 (`log_40163_4t.txt`)。PRECHAIN の暫定解 34 の打ち切りで、衝突 101,053 回・65.6 秒を使って問題を閉じた。
+  - round 2 の予算が 5.559e11 tick と、round 1 (5.987e6) の約 10 万倍だった。round 1 は衝突 1 回で 2.68e9 を使っている。
+  - 根は 10035 と同じ (整数の輪で境界が 1 ずつ動き、記録が伸びる)。手間の勘定と予算の決め方は次の節で見る。
