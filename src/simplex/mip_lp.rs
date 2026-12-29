@@ -1744,11 +1744,14 @@ impl TwoStageLp {
             crate::mip::nodeprof::count("lp_rebuild", self.rows.iter().map(|r| r.len() as u64).sum());
         }
         self.lu_cache = None;
+        self.lu = None;
+        // 前の行列は使わないので、作る前に捨てる (前は新しい行列を作る間、2 組を同時に持っていた。analysis/bohlemem_20261228)
+        self.std.rows = Arc::new(CsrMat::from_flat(0, vec![0], Vec::new()));
+        self.std.cols = Arc::new(self.std.rows.to_csc());
         let (std, sigma) = Self::build_std(self.n, &self.rows, &self.row_lo, &self.row_up, &self.cost, &self.lo, &self.up, &self.shift, None);
         self.std = StdForm { tags: self.std.tags.take(), ..std };
         self.sigma = sigma;
         self.price_key = new_price_key();
-        self.lu = None;
         if let Some(t) = t_rb {
             use std::sync::atomic::Ordering::Relaxed;
             REBUILD_DIAG[0].fetch_add(1, Relaxed);

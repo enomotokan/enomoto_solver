@@ -1,0 +1,17 @@
+MIP: root LP basis from the presolve LP probing: none
+MIP: root LP 0.0000000000e0 (1604 iters, 1.43s)
+MIP: root LP size: rows 24526, free columns 11156, nonzeros 118901
+MIP: root LP work: 0.642752 tick-s (1604 iters, 0.785s)
+MIP: cut loop done: 212 cuts added, 95 in LP, pool 6055 cuts (69571 nonzeros), obj 0.0000000000e0 -> 0.0000000000e0
+RLT: root loop end obj 0.0000000000e0 ok true restarts 0 at 8.44
+RLT: detect n 11156 m 24526 nnz 118901 time 0.033 at 8.48 obj 0.0000000000e0 products 30039 (eq 0, both 24, under 3712, over 26303; int*int 18) relations 31267 [rel+rel 0, rel+ib 0, rel+clq 0, rel+row2 0, rel+bnd 0, ib+row2 31267] cand 32526 redundant 0 clique_exact 92 ib_row2_pairs 32526 rows3 0 rows2 11272
+RLT: sep 0 time 0.019 viol_prod 599 mults 369 evals 86866 direct 0 full 0 mixtight 397 mix 81 clq_only 0 two 0/0/0/0 eff2 0.00e0 0.00e0 0.00e0 0.00e0 eff 0.00e0 0.00e0 5.33e-3 3.66e-3 cuts 478 eff>1e-3 153 selected 272 (0 0 218 54)
+RLT: round 0 Optimal obj 0.0000000000e0 gain 0.000000e0 rows 272 lp 1.11 at 1.17
+RLT: sep 1 time 0.019 viol_prod 576 mults 377 evals 83001 direct 0 full 0 mixtight 19 mix 67 clq_only 0 two 0/0/0/0 eff2 0.00e0 0.00e0 0.00e0 0.00e0 eff 0.00e0 0.00e0 2.88e-3 1.12e-3 cuts 86 eff>1e-3 15 selected 66 (0 0 18 48)
+RLT: round 1 Optimal obj 0.0000000000e0 gain 0.000000e0 rows 232 lp 0.41 at 1.60
+RLT: sep 2 time 0.035 viol_prod 575 mults 377 evals 83100 direct 0 full 0 mixtight 1 mix 22 clq_only 0 two 0/0/0/0 eff2 0.00e0 0.00e0 0.00e0 0.00e0 eff 0.00e0 0.00e0 2.05e-6 2.51e-4 cuts 23 eff>1e-3 0 selected 12 (0 0 1 11)
+RLT: round 2 Optimal obj 0.0000000000e0 gain 0.000000e0 rows 191 lp 0.07 at 1.72
+RLT: sep 3 time 0.035 viol_prod 575 mults 377 evals 83100 direct 0 full 0 mixtight 0 mix 0 clq_only 0 two 0/0/0/0 eff2 0.00e0 0.00e0 0.00e0 0.00e0 eff 0.00e0 0.00e0 0.00e0 0.00e0 cuts 0 eff>1e-3 0 selected 0 (0 0 0 0)
+RLT: end obj 0.0000000000e0 -> 0.0000000000e0 rounds 3 sep 0.107 lp 1.587 total 1.756 ticks 1.013e9
+{"status": "node_limit", "objective": null, "bound": 0.0, "nodes": 0, "time": 24.08417150800051, "first": null}
+END rc 0 secs 24.4
