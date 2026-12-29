@@ -1,0 +1,16 @@
+MIP: PRBENUM b: stopped choosing the rows at the probing work cap after 2464 of 31912 candidate rows
+MIP: PRBEXT: the enumeration runs past the base cap 1.150e9 (work 1.165e9, extended cap 2.330e9, row 16 of 2464, first P true)
+MIP: ENUM: 2464 of 2464 rows, tightened 1345, fixed 1345, gain 3286, solutions 6904; threads 1, batches 0 rows 0 (tightenings already known 0, rows redone 0)
+MIP: PRBENUM m: skipped 598 unchanged rows without gain in an earlier enumeration (21482 candidate rows left)
+MIP: PRBEXT: the enumeration runs past the base cap 5.169e9 (work 5.171e9, extended cap 1.030e10, row 6144 of 12666, first P true)
+MIP: ENUM: 12666 of 12666 rows, tightened 0, fixed 0, gain 9534, solutions 48925; threads 1, batches 0 rows 0 (tightenings already known 0, rows redone 0)
+MIP: PRBENUM m: skipped 2964 unchanged rows without gain in an earlier enumeration (12918 candidate rows left)
+MIP: PRBENUM b: stopped the enumeration at the probing work cap after 6560 of 10302 rows: gain 1428
+MIP: ENUM: 6560 of 10302 rows, tightened 0, fixed 0, gain 1428, solutions 22812; threads 1, batches 0 rows 0 (tightenings already known 0, rows redone 0)
+MIP: PRBENUM m: skipped 7776 unchanged rows without gain in an earlier enumeration (6262 candidate rows left)
+MIP: ENUM: 6082 of 6082 rows, tightened 0, fixed 0, gain 0, solutions 18596; threads 1, batches 0 rows 0 (tightenings already known 0, rows redone 0)
+MIP: PRBENUM m: skipped 13848 unchanged rows without gain in an earlier enumeration (190 candidate rows left)
+MIP: ENUM: 150 of 150 rows, tightened 0, fixed 0, gain 10, solutions 680; threads 1, batches 0 rows 0 (tightenings already known 0, rows redone 0)
+ENUMREL: {"at":"root","n":29789,"m":15779,"nnz":160006,"free":29747,"symrows":0,"cutoff":false,"tree_impl":false,"edges":1351502,"implied":861,"know_fixed":0,"enum_fixed":0,"keep":6145,"done":6145,"dead":false,"span":[8439,false],"rows":6145,"enum":[52870,4103,28477,4.0221e7,3.0052e6],"enum_secs":0.8279,"tight":0,"equiv":22,"A":[2554957, 74501, 74501, 21217, 0, 0, 0, 1330],"A_rows":4424,"Bi":[5467, 0, 0],"Bi_rows":0,"Bo":[148, 0, 83, 0, 0],"Bo_cols":0,"C":[10924, 8292, 2632, 0],"C_rows":0,"P":[42784, 23367, 17163, 2254, 0, 4411, 32071],"P_rows":1516,"xprops":[52530, 4886],"xwork":[9.7905e7,1.2375e7],"xsecs":[5.1085e0,1.1348e-1,1.8511e-1],"pair_ops":1197856,"pair_secs":0.00393,"secs":7.976,"wide":{"cand":1720,"rows":1720,"secs":1.581,"bb":[[175529, 0, 237504],[8.4194e7,0.0000e0,1.0119e8],0,0,0,185177,0,0,[0, 0]]}}
+{"status": "node_limit", "objective": null, "bound": null, "nodes": 0, "time": 46.91904335199979, "first": 19.226591253, "nonfinite": {"bound": "-inf"}}
+END rc 0 secs 48.3

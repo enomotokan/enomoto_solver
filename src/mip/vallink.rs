@@ -379,8 +379,9 @@ impl<'a> Gubs<'a> {
                 (None, _) => {
                     let flat = r.iter().all(|x| x.1.abs() == r[0].1.abs());
                     if lo == up {
-                        // 値が 1 種類の長い行 (Σx − Σy = 0 など) は、2 組なら元と同じ、3 組以上は分解が決まらない
-                        if flat && !on('d') {
+                        // 係数がどれも同じ行は、2 組なら元と同じ。符号が混ざる行は、1 つの組に両方の符号が入れば分かれる
+                        // (x1 + x2 − x3 − x4 = 0 で {x1, x3}・{x2, x4} が組なら x1 = x4・x3 = x2)
+                        if !on('d') && r.iter().all(|x| x.1 == r[0].1) {
                             continue;
                         }
                         let Some(gs) = self.split(r, if on('d') { 24 } else { 2 }) else { continue };
@@ -570,6 +571,20 @@ mod tests {
         let mut pl = Plan::default();
         assert!(pl.le2(&gs[0], &gs[1], 4.0));
         same_points(6, &[(0..3, true), (3..6, false)], &pl, |x| f(x) <= 4.0);
+    }
+
+    #[test]
+    fn vallink_flat_row_with_both_signs() {
+        // {x0, x1}・{x2, x3} が組で x0 − x1 + x2 − x3 = 0: x0 = x3、x1 = x2 に分かれる
+        let r = vec![(0, 1.0), (1, -1.0), (2, 1.0), (3, -1.0)];
+        let p = prob(4, 0, vec![(ones(0..2), -INF, 1.0), (ones(2..4), -INF, 1.0), (r, 0.0, 0.0)]);
+        let (pl, ct) = Gubs::new(&p).plan(|c| c == 'q');
+        assert_eq!((ct.eq, pl.rows.len()), (1, 2));
+        same_points(4, &[(0..2, false), (2..4, false)], &pl, |x| x[0] - x[1] + x[2] - x[3] == 0.0);
+        // 組の中の符号がそろっていれば元と同じなので触らない
+        let r = vec![(0, 1.0), (1, 1.0), (2, -1.0), (3, -1.0)];
+        let p = prob(4, 0, vec![(ones(0..2), -INF, 1.0), (ones(2..4), -INF, 1.0), (r, 0.0, 0.0)]);
+        assert_eq!(Gubs::new(&p).plan(|c| c == 'q').1.eq, 0);
     }
 
     #[test]

@@ -1,0 +1,33 @@
+MIP: root LP basis from the presolve LP probing: none
+MIP: SHRINK presolve end: restart 0, t 0.135s, incumbent none, fixed integer columns 0, free columns 1908 of 1908, root reduced-cost fixings 0
+MIP: root LP 0.0000000000e0 (1201 iters, 0.42s)
+MIP: root LP size: rows 3834, free columns 1908, nonzeros 16012
+MIP: root LP work: 0.219713 tick-s (1201 iters, 0.228s)
+MIP: SHRINK root LP end: restart 0, t 0.422s, incumbent none, fixed integer columns 0, free columns 1908 of 1908, root reduced-cost fixings 0
+MIP: OBJPROBE r: round 0: randomized rounding none (incumbent None -> None, 0.00s, 1.02s)
+MIP: OBJPROBE r: round 1: randomized rounding none (incumbent None -> None, 0.00s, 1.19s)
+MIP: OBJPROBE r: round 2: randomized rounding none (incumbent None -> None, 0.00s, 1.55s)
+MIP: OBJPROBE r: round 3: randomized rounding none (incumbent None -> None, 0.00s, 1.61s)
+MIP: OBJPROBE r: round 4: randomized rounding none (incumbent None -> None, 0.00s, 1.73s)
+MIP: OBJPROBE r: round 5: randomized rounding none (incumbent None -> None, 0.00s, 1.80s)
+MIP: OBJPROBE r: round 6: randomized rounding none (incumbent None -> None, 0.00s, 2.18s)
+MIP: OBJPROBE r: round 7: randomized rounding none (incumbent None -> None, 0.00s, 2.24s)
+MIP: OBJPROBE r: round 8: randomized rounding none (incumbent None -> None, 0.00s, 2.33s)
+MIP: OBJPROBE r: round 9: randomized rounding none (incumbent None -> None, 0.00s, 2.37s)
+MIP: new incumbent 1.0000000000e0 at node 0 (2.75s) [tree (LCG)]
+CUTSTOP {"reason":"stall","restarts":0,"bg":false,"second":false,"rounds":12,"max_rounds":102,"phase2":false,"stall":10,"intobj_stall":0,"obj0":0.0000000000e0,"obj1":0.0000000000e0,"lp_ok":true,"inc":1.0000000000e0,"nfrac":728,"fsum":177.0826,"nint":1907,"ncuts":280,"t_loop":2.357,"t":2.780,"sense":1,"tk_loop":2233521833,"tk_lp":219712807}
+MIP: cut loop done: 348 cuts added, 280 in LP, pool 1121 cuts (4095 nonzeros), obj 0.0000000000e0 -> 0.0000000000e0
+MIP: LMBOOST: not used (Local-MIP improvements 0, last at 0.00s, incumbent only from the FJ thread false, gap 1.000, 2.78s)
+MIP:   interior rounding: ENOMOTO_MIP_HO4_ACFIX=d: LP bounds global true, dual true, -L 1.516e-4; fixed 0 integer columns at the lower bound and 0 at the upper bound, tightened 0+0 (newly fixed 8, incumbent columns cut off Some(0), work 0.03, 0.11s)
+MIP: after root heuristics: incumbent Some(1.0) (3.26s)
+MIP: root objective probing: skipped (gap 1.000e0 (LP 0.0000000000e0, incumbent 1.0000000000e0), 728 fractional binaries)
+MIP: restart check: newly fixed 8, integer columns 1908, free at the root 1908, threshold 24.1, root LP 0.23s
+MIP: ROOTRESTART2 tree work: 8.37s (no root progress, elapsed; root LP 0.000000e0, root bound 0.000000e0, incumbent 1.000000e0, cut loop 2.23s, left 291.63s)
+MIP: LCG: Closed after 0.01s (budget 6.42e8 ticks): conflicts 23 decisions 27 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 22 (added 2, skipped 0, pass p None, used 1 of 820 passed), incumbent Some(1.0), longest step 0.001s
+MIP: PLUNGEDEEP phi: skipped (no incumbent) 0, cutoff drops 0; sibling [n 0 dPhi/ticks 0.000e0 (closed 0.000e0 rise 0.000e0 udrop 0.000e0) dPhi1/ticks 0.000e0 udrop dives 0 udrop sum 0.000e0] queue [n 0 dPhi/ticks 0.000e0 (closed 0.000e0 rise 0.000e0 udrop 0.000e0) dPhi1/ticks 0.000e0 udrop dives 0 udrop sum 0.000e0]
+MIP: PAR4ROLE: helpers a 0 b 0, helper solutions 0, accepted as incumbent 0, s heuristics while waiting 0 found 0
+MIP: leaves with all integer columns fixed and no LP result (all threads, cumulative): 0; closed by a fresh LP: infeasible 0 at the prune limit 0 new incumbent 0; left unresolved 0
+MIP: cuts violated by the incumbent (all threads): incumbent inside the bounds 0, outside 0
+MIP: POLISH_STRICT=2: incumbent polishes 0 (replaced 0), 0.000s; polished on acceptance (POLISH_NEED) 1
+MIP: ORIGCHK: checked 1 incumbents in the original problem, 0 violated it beyond rounding, 0 polished there (value replaced), 0 rejected, 0 not checked before the deadline, 0 not mappable, 0.002s; integral node LPs branched instead of closed 0
+{"status": "optimal", "objective": 1.0, "bound": 1.0, "nodes": 7, "time": 12.83918755799823, "first": 7.584500963}
