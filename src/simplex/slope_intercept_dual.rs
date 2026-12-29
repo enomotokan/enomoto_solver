@@ -4409,7 +4409,7 @@ fn refresh_row(rows: &mut InfeasibleRows, dev_cache: &mut RowDevCache, row_bound
     }
 }
 
-/// 試作 `ENOMOTO_T_XB_FAST=1` (既定 0、analysis/rootlp5_20261229 の 7 節): 傾きのステップが 0 の `x_B` 更新を、行ごとの分岐なしで行う。
+/// `ENOMOTO_T_XB_FAST` (既定 1、2026-12-29 から。0 で行ごとの形、analysis/rootlp5_20261229 の 7 節): 傾きのステップが 0 の `x_B` 更新を、行ごとの分岐なしで行う。
 ///
 /// 触った行 (`alpha` かフリップ結果が非ゼロ) のうち [`refresh_row`] が何かを書き換えうる行 (許容誤差を超えて外れている・集合に入っている・
 /// 傾きが非ゼロ) だけに印を付け、その行にだけ `refresh_row` を行番号の昇順に呼ぶ。残りの行 (実行可能で集合の外) では `refresh_row` は
@@ -9150,7 +9150,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 None
             }
         };
-        let xb_fast = tunable!("ENOMOTO_T_XB_FAST", 0u8, u8) != 0;
+        let xb_fast = tunable!("ENOMOTO_T_XB_FAST", 1u8, u8) != 0;
         // 結果が密なとき、`x_B` 更新を行の区間ごとに並列に行うか (`xb_update_par`、ビット一致)。
         let xb_par_threads = {
             let min_m = tunable!("ENOMOTO_T_PAR_XB_MIN_M", PAR_XB_MIN_M, usize);
