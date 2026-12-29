@@ -24,6 +24,17 @@ pub(crate) fn on() -> bool {
     env_str!("ENOMOTO_MIP_MTZ").is_some_and(|v| v != "0" && v != "off")
 }
 
+/// 値の `f`: 普通の根のカットのループの前に、この分離だけを破れがなくなるまで回す ([`super::separation`] の `mtz_front`)。
+/// `F` は前だけで、ループの中では分離しない。`1` には入らない
+pub(crate) fn front() -> bool {
+    on() && env_str!("ENOMOTO_MIP_MTZ").is_some_and(|v| v.contains('f') || v.contains('F'))
+}
+
+/// 普通のループの中で分離するか
+pub(crate) fn in_loop() -> bool {
+    on() && !env_str!("ENOMOTO_MIP_MTZ").is_some_and(|v| v.contains('F'))
+}
+
 const EPS: f64 = 1e-9;
 
 struct Arc {

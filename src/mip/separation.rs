@@ -3450,11 +3450,71 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 本体の間だけ、分解できた基底の控え ([`crate::simplex::mip_lp::back`]) を持つ
     fn root_cut_loop_back(&mut self, root_iters: u64) -> bool {
         self.lp.set_basis_back(true);
-        let ok = self.root_cut_loop_inner(root_iters);
+        let ok = self.mtz_front() && self.root_cut_loop_inner(root_iters);
         if let Some(m) = self.sep.tls.genmemo.as_ref().filter(|_| self.params.verbose && !self.params.submip) {
             eprintln!("MIP: GENMEMO: {} of {} single-row aggregations reused as empty, {} bytes", m.stat[1], m.stat[0], m.bytes());
         }
         self.lp.set_basis_back(false);
+        ok
+    }
+
+    /// 試作 `ENOMOTO_MIP_MTZ` の `f`・`F` ([`super::mtz::front`]、analysis/reform_20261229/4_mtz の 3.3): 外側の根で、普通のカットのループの前に
+    /// 順番の式からのカットだけを、破れがなくなる (新しいカットが出なくなる) まで回す。途中の行は外さず、終わりに効いていないものを外す。
+    /// LP が最適にならなければそのラウンドの行を外して前の状態に戻し、そこで終える。戻しても最適にならないときだけ偽を返す
+    fn mtz_front(&mut self) -> bool {
+        if !super::mtz::front() || self.params.submip || self.snap.is_some() || self.sep.cut_cont.is_some() {
+            return true;
+        }
+        let (t0, o0, it0) = (std::time::Instant::now(), self.lp.objective(), self.lp.total_iterations());
+        let mut seen: crate::fixhash::HashSet<u64> = Default::default();
+        let (mut rounds, mut ncut, mut sep, mut why) = (0usize, 0usize, 0.0f64, "no violated cut");
+        let mut ok = true;
+        while !self.time_up() {
+            let x = self.lp.col_values();
+            let t = std::time::Instant::now();
+            let cands: Vec<Candidate> = super::mtz::separate(self.p, &x, self.params.verbose)
+                .into_iter()
+                .filter_map(|(c, r)| conf_candidate(c, r, &x))
+                .filter(|c| !seen.contains(&c.coefs.fingerprint(c.rhs)))
+                .collect();
+            let chosen = select_cuts(cands, usize::MAX, self.p);
+            sep += t.elapsed().as_secs_f64();
+            if chosen.is_empty() {
+                break;
+            }
+            seen.extend(chosen.iter().map(|c| c.coefs.fingerprint(c.rhs)));
+            let (n0, saved) = (self.lp.num_rows(), self.lp.save_state());
+            let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = chosen.into_iter().map(|c| (c.coefs.to_vec(), f64::NEG_INFINITY, c.rhs)).collect();
+            self.add_cut_rows(&rows);
+            let st = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
+            if st != LpStatus::Optimal {
+                why = "LP not optimal";
+                let remove: Vec<bool> = (0..self.lp.num_rows()).map(|i| i >= n0).collect();
+                self.delete_lp_rows(&remove);
+                self.lp.restore_state(&saved);
+                ok = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() }) == LpStatus::Optimal;
+                break;
+            }
+            rounds += 1;
+            ncut += rows.len();
+        }
+        if ok {
+            let n = self.lp.num_rows();
+            self.remove_inactive_cuts();
+            if self.lp.num_rows() < n {
+                ok = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() }) == LpStatus::Optimal;
+            }
+        }
+        if self.params.verbose {
+            eprintln!(
+                "MIP: MTZ front: {rounds} rounds, {ncut} cuts, obj {:.10e} -> {:.10e}, {} iters, {:.3}s (separation {sep:.3}s), {} rows left; {why}",
+                o0 + self.p.offset,
+                self.lp.objective() + self.p.offset,
+                self.lp.total_iterations() - it0,
+                t0.elapsed().as_secs_f64(),
+                self.lp.num_rows() - self.p.m
+            );
+        }
         ok
     }
 
@@ -11686,7 +11746,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 試作 `ENOMOTO_MIP_MTZ` ([`super::mtz`]、analysis/reform_20261229/4_mtz): 順番の式からのカット
         let nz0 = cands.len();
-        if super::mtz::on() && !self.params.submip {
+        if super::mtz::in_loop() && !self.params.submip {
             cands.extend(super::mtz::separate(p, x, self.params.verbose).into_iter().filter_map(|(c, r)| conf_candidate(c, r, x)));
         }
         let nz1 = cands.len();
