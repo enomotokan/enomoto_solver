@@ -1,0 +1,17 @@
+MIP: root LP basis from the presolve LP probing: none
+MIP: SHRINK presolve end: restart 0, t 0.621s, incumbent none, fixed integer columns 0, free columns 40281 of 40287, root reduced-cost fixings 0
+MIP: root LP 1.1468489819e4 (36487 iters, 6.33s)
+MIP: root LP size: rows 86360, free columns 40281, nonzeros 338023
+MIP: root LP work: 44.863022 tick-s (36487 iters, 5.698s)
+MIP: SHRINK root LP end: restart 0, t 6.334s, incumbent none, fixed integer columns 0, free columns 40281 of 40287, root reduced-cost fixings 0
+MIP: new incumbent 2.2977404958e5 at node 0 (14.79s) [Local-MIP]
+MIP: new incumbent 1.1469112939e4 at node 0 (25.59s) [tree (LCG thread)]
+CUTSTOP {"reason":"gap_closed","restarts":0,"bg":false,"second":false,"rounds":1,"max_rounds":25,"phase2":false,"stall":0,"intobj_stall":0,"obj0":1.1468489819e4,"obj1":1.1468525000e4,"lp_ok":true,"inc":1.1469112939e4,"nfrac":93,"fsum":33.9667,"nint":9072,"ncuts":14,"t_loop":19.260,"t":25.624,"sense":1,"tk_loop":58212347165,"tk_lp":44863022144}
+MIP: cut loop done: 14 cuts added, 14 in LP, pool 120 cuts (11291 nonzeros), obj 1.1468489819e4 -> 1.1468525000e4
+MIP: the root LP bound 1.1468525000e4 closed the gap to the prune limit 1.1467966028e4 (incumbent Some(11469.11293931), 25.64s)
+MIP: PAR4ROLE: helpers a 0 b 0, helper solutions 0, accepted as incumbent 0, s heuristics while waiting 0 found 0
+MIP: leaves with all integer columns fixed and no LP result (all threads, cumulative): 0; closed by a fresh LP: infeasible 0 at the prune limit 0 new incumbent 0; left unresolved 0
+MIP: cuts violated by the incumbent (all threads): incumbent inside the bounds 0, outside 0
+MIP: POLISH_STRICT=2: incumbent polishes 0 (replaced 0), 0.000s; polished on acceptance (POLISH_NEED) 2
+MIP: ORIGCHK: checked 2 incumbents in the original problem, 0 violated it beyond rounding, 0 polished there (value replaced), 0 rejected, 0 not checked before the deadline, 2 not mappable, 0.000s; integral node LPs branched instead of closed 0
+{"status": "optimal", "objective": 11507.914509310012, "bound": 11507.326570238582, "nodes": 0, "time": 31.912647168996045, "first": 20.714423814}

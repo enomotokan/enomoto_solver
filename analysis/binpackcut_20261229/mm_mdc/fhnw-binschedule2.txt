@@ -1,0 +1,13 @@
+MIP: root LP basis from the presolve LP probing: none
+MIP: root LP 1.7396826441e3 (5948 iters, 1.02s)
+MIP: root LP size: rows 5356, free columns 10099, nonzeros 48942
+MIP: root LP work: 0.811660 tick-s (5948 iters, 0.842s)
+MIP: cut loop done: 12588 cuts added, 2158 in LP, pool 15555 cuts (69815 nonzeros), obj 1.7396826441e3 -> 1.8870149977e3
+PACKCUT: root loop end obj 1.8870149977e3 ok true restarts 0 at 78.91
+PACKCUT: detect n 10099 m 5356 at 78.92 obj 1.8870149977e3 pack 1 partrows 70 items 70 used 70 bins 64 y1 0 ymany 0 strict 0 relaxed 64 exact 64 avgcols 127.5 avgitems 66.3 maxweights 21 card 114 loose 1494 one 70
+PACKCUT: check 0 incumbent 2.542000e3 outside 1 cut off by 8 of 474
+PACKCUT: sep 0 time 0.017 bins M 0 D 2 D>M 2 Dnc>M 2 K 0 K>M 0 K>MD 0 agg 0 clq 466 eff 0.00e0 3.72e-4 3.72e-4 0.00e0 kstat KStat { tried: 0, inside: 0, fail: 0, unlifted: 0, lps: 0 } aggev 0 cuts 474 sel 468 tags [("comp", 6), ("ccm", 2), ("clq", 466)]
+PACKCUT: round 0 Infeasible obj 1.8870149977e3 gain 0.000000e0 rows 468 lp 1.76 at 1.78
+PACKCUT: end obj 1.8870149977e3 -> 1.8870149977e3 rounds 0 sep 0.016 lp 1.755 total 1.780 last 0.000e0
+{"status": "node_limit", "objective": 2541.9999999999886, "bound": 1887.014997705575, "nodes": 0, "time": 84.14744936900024, "first": 1.919937716}
+END rc 0 secs 84.3

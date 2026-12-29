@@ -885,6 +885,10 @@ pub struct Engine {
     lin: super::linlearn::LinPool,
     /// 診断 `ENOMOTO_MIP_LCGDUP` ([`DupDiag`])
     dup: Option<Box<DupDiag>>,
+    /// 診断 `ENOMOTO_MIP_DEBUG_LEAFROW` ([`super::leafrow`])
+    leafrow: Option<Box<super::leafrow::LeafRow>>,
+    /// 試作 `ENOMOTO_MIP_LEAFROW` ([`RawRows`])
+    raw: Option<Box<RawRows>>,
     /// 試作 `ENOMOTO_MIP_EQLIT` ([`super::eqlit`]): 同値の文字のまとめの状態 (置いている同値・固定・書き直した行)。行は `rows` の後ろに並べる
     eq: super::eqlit::State,
     /// `rows` のうち [`Self::set_rows`] で置いた行 (前に並べる)
@@ -974,6 +978,12 @@ impl DupDiag {
 
 impl Drop for Engine {
     fn drop(&mut self) {
+        if let Some(l) = self.leafrow.as_ref() {
+            l.report(self.lin.leaf_st);
+        }
+        if let Some(w) = self.raw.as_ref() {
+            w.report();
+        }
         if let Some(dd) = self.dup.as_ref() {
             // `rm`: 形 5 の縮約の数 (縮約した組、縮約の前の変更、除いた変更。プロセス全体の累計)
             let rm: Vec<u64> = super::domain::REC_MIN.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
@@ -1483,6 +1493,8 @@ impl Engine {
             hist: super::lcgwaste::on().then(Vec::new),
             lin: super::linlearn::LinPool::new(n, pool_cap()),
             dup: lcgdup().then(|| Box::new(DupDiag::default())),
+            leafrow: super::leafrow::LeafRow::make(),
+            raw: RawRows::make(n),
         };
         if e.dup.is_some() {
             e.pool.rm_why = Some(Default::default());
@@ -1657,6 +1669,9 @@ impl Engine {
         let dm = self.lin.dep_mode;
         self.lin = super::linlearn::LinPool::new(p.n, pool_cap());
         self.lin.dep_mode = dm;
+        if let Some(w) = self.raw.as_mut() {
+            w.clear(p.n);
+        }
         // 試作 `ENOMOTO_MIP_EQLIT`: 同値の行も捨てる (溜めの節から出たもの。列も変わりうる)
         self.eq_clear(p);
         self.propb_refresh(p);
@@ -2895,6 +2910,11 @@ impl Engine {
         k
     }
 
+    /// 診断 [`super::leafrow`]: 木の行を影の溜めに足す (探索には使わない)。影の溜めが何か出した回数を返す
+    pub(crate) fn leafrow_tree(&mut self, rows: Vec<super::rcrow::RcRow>, u: f64) -> u64 {
+        self.leafrow.as_mut().map_or(0, |l| l.add_tree(rows, u))
+    }
+
     /// 試作 `ENOMOTO_MIP_RCROW`: 外の行の右辺を打ち切り値 `u` で締め直す。締まった行があれば写しを始めまで戻す。締まった行の数を返す
     pub fn lin_retarget(&mut self, p: &MipProblem, u: f64) -> usize {
         if self.closed || !self.lin.has_ext || self.d.is_none() {
@@ -3131,8 +3151,11 @@ impl Engine {
             return (Out { end: End::Timeout, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, node_lp_proofs: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 15], learned_img: Vec::new(), fj: [0; 4], learned_lbd: Vec::new() }, Under::Budget);
         }
         let t0 = crate::ticks::total();
-        // 線形の学び (c-MIR・線形の解析) にも探索の期限を見せる ([`super::linlearn::DeadlineScope`])
-        let _lin_dl = super::linlearn::DeadlineScope::new(prm.deadline);
+        // 線形の学び (c-MIR・線形の解析) にも探索の期限と止めの合図を見せる ([`super::linlearn::DeadlineScope`])。
+        // 期限を渡さない呼び出し (前処理の PRELCG など) でも、求解の期限 (前処理の期限、[`super::presolve_deadline`]) を線形の学びにだけ見せる。
+        // `prm.deadline` 自体は変えない (伝播の中の手間の予算の判定・壁時計の安全網は期限のないときだけ働くので、渡すと期限の前の道筋が変わる)。
+        // 期限・合図の前の道筋は変わらない (analysis/hang10035)
+        let _lin_dl = super::linlearn::DeadlineScope::new(prm.deadline.or_else(super::presolve_deadline), prm.stop);
         // `ENOMOTO_MIP_LCGTKX` (既定は入): LCG の間の伝播 (PROP の生の数) に LCG 用の上乗せの重み (数の種類 6) を、予算の判定でその場で足す
         // (LCGBANK は呼び出しの後で足すので、呼び出しの中の判定に効かなかった)。呼び出しの後で数 6 に足す ([`Self::run_under`])
         let (tkx_w6, prop0) = if lcgtkx() { (crate::ticks::lx_weight(6), crate::ticks::raw_one(crate::ticks::PROP)) } else { (0.0, 0) };
@@ -3210,6 +3233,17 @@ impl Engine {
         // 段 2 (`c`): 衝突を線形の制約のままでも解析する
         let lin_conf = super::linlearn::conf_on();
         let mut lin = std::mem::take(&mut self.lin);
+        // 診断 `ENOMOTO_MIP_DEBUG_LEAFROW`: 葉の証明の行の影の溜め (定義域も溜めも変えない)
+        let mut leafrow = self.leafrow.take();
+        let lr_w0 = crate::ticks::lcg_raw_always(&RAW_KINDS);
+        if let Some(l) = leafrow.as_mut() {
+            l.begin_run(p);
+        }
+        // 試作 `ENOMOTO_MIP_LEAFROW`: 葉の LP の証明の行の溜め
+        let mut raw = self.raw.take();
+        if let Some(w) = raw.as_mut() {
+            w.begin_run(p);
+        }
         let mut under = Under::Budget;
         // 仮定つきの呼び出しの前後は写しの始めから (前の仮定の決定を残さない)
         if !assum.is_empty() || self.under {
@@ -3255,6 +3289,8 @@ impl Engine {
             let u = host.limit().min(cutoff);
             obj_dep |= u.is_finite();
             conf_node = false;
+            // 次の矛盾が葉の LP の証明の行そのものから始まるか (診断)
+            let conf_leaf = pend_proof.is_some() && !pend_node;
             let conflict: Option<Start> = 'prop: loop {
                 // 葉の LP の証明の行 (前の周で受け取った。定義域は変えていないので破れたまま)
                 if let Some((c, r)) = pend_proof.take() {
@@ -3500,7 +3536,11 @@ impl Engine {
                 }
                 let tcl = lin_conf.then(|| super::linlearn::LinClock::start(super::linlearn::clock_kind::CL_PROP));
                 let tl = &mut table;
+                let lrr = leafrow.as_deref();
                 let mut tagger = |c: &Clause, dd: &mut Domain| {
+                    if let Some(l) = lrr {
+                        l.note_prop(l.is_leaf_clause(&c.to_vec()));
+                    }
                     tl.push(own(encode_cl(c, -f64::NAN)));
                     dd.set_cut_tag(TAG_OFF + tl.len() - 1);
                 };
@@ -3606,10 +3646,52 @@ impl Engine {
                             continue 'prop;
                         }
                     }
+                    // 試作 `ENOMOTO_MIP_LEAFROW`: ほかの伝播が全部止まった所で、葉の LP の証明の行を調べる (出たものは全部、ほかの知識にない情報)
+                    if let Some(w) = raw.as_mut().filter(|w| w.pool.len() > 0) {
+                        let others = pool.stats[0][1] + pool.stats[0][2] + lin.st[4] + lin.st[5];
+                        match w.prop(p, &mut d, &mut table, u, others) {
+                            RawRes::Conflict(c, r) => break 'prop Some(Start::Proof(c, r)),
+                            RawRes::Src => break 'prop Some(Start::Src),
+                            RawRes::Tight => continue 'prop,
+                            RawRes::None => {}
+                        }
+                    }
                     break 'prop None;
                 }
             };
             prop_pos = d.stack_len();
+            if let Some(l) = leafrow.as_mut() {
+                match &conflict {
+                    Some(st) => l.on_conflict(&mut d, conf_leaf, if let Start::Lits(c) = st { Some(c) } else { None }),
+                    None => {
+                        for (k, c, r) in l.check(&mut d, p, u, decs.len()) {
+                            if !l.ana_ok() {
+                                break;
+                            }
+                            // 診断 [`super::cutrow`]: 影の矛盾を今の道と同じ解析にかけ、学ぶ節の長さを見る (別のスレッドで回し、手間の時計に入れない)
+                            let ta = std::time::Instant::now();
+                            let (dd, tb, obj, ml) = (&d, &table, prm.obj, prm.max_len);
+                            let f = super::domain::own(move || {
+                                let look = |r: i32| -> Option<(Vec<(usize, f64)>, f64)> {
+                                    if r == OBJ_REASON {
+                                        return u.is_finite().then(|| (obj.to_vec(), u));
+                                    }
+                                    super::domain::cut_reason_id(r).and_then(|i| i.checked_sub(TAG_OFF)).and_then(|i| tb.get(i).map(trow_vec))
+                                };
+                                let v = dd.analyze_multi_bumps(p, ConflictStart::Proof(&c, r), ml, false, None, Some(&look)).into_iter().next().filter(|c| !c.is_empty())?;
+                                let mut lv: Vec<u32> = dd.lit_pos_levels(&v).iter().map(|&(_, l)| l).filter(|&l| l > 0).collect();
+                                lv.sort_unstable();
+                                lv.dedup();
+                                Some((v.len() as u64, lv.len() as u64))
+                            });
+                            let v = std::thread::scope(|s| s.spawn(f).join().ok().flatten());
+                            let n = decs.len() as u64;
+                            let (len, lbd) = v.unwrap_or((n, n));
+                            l.note_shadow(k, len, lbd, v.is_none(), ta.elapsed().as_nanos() as u64);
+                        }
+                    }
+                }
+            }
             if let Some(st) = conflict {
                 out.conflicts += 1;
                 // 診断 `ENOMOTO_MIP_DETTRACE` (既定では使わない、analysis/parlcg_20261213 の 9 節): 衝突ごとに、スレッド・衝突の数・手間の部分ごとの生の数・
@@ -3855,6 +3937,15 @@ impl Engine {
                 prop_pos = prop_pos.min(target);
                 let marked = sym_used.get();
                 out.sym[2] += marked as u64;
+                if let Some(l) = leafrow.as_mut() {
+                    let mut lv: Vec<u32> = pl.iter().map(|&(_, l)| l).filter(|&l| l > 0).collect();
+                    lv.sort_unstable();
+                    lv.dedup();
+                    l.note_learned(learned.len() as u64, lv.len() as u64);
+                }
+                if let Some(l) = leafrow.as_mut().filter(|_| conf_leaf) {
+                    l.note_clause(&learned);
+                }
                 if let Some(cd) = self.cdiag.as_mut() {
                     cd.note(&learned, !obj_dep);
                 }
@@ -4328,13 +4419,26 @@ impl Engine {
                 // 葉: 整数列が全部決まった
                 let mut bounded_leaf = false;
                 let x: Option<Vec<f64>> = if has_cont {
+                    if let Some(l) = leafrow.as_mut() {
+                        l.on_leaf(&mut d);
+                    }
                     match host.leaf(&d) {
                         Leaf::Feasible(x) => Some(x),
                         Leaf::Infeasible(Some(pr)) => {
                             // 証明の行から解析する (次の周の始めで)
                             out.proof_leaves += 1;
                             pend_node = false;
+                            if let Some(w) = raw.as_mut() {
+                                w.add(p, &d, &pr.0, u);
+                            }
+                            let prc = leafrow.as_ref().map(|_| pr.clone());
+                            let k0 = lin.st[1] + lin.st[8];
+                            lin.leaf_mode = true;
                             pend_proof = Some(if lin_on { lin.learn(p, &d, pr.0, pr.1) } else { pr });
+                            lin.leaf_mode = false;
+                            if let (Some(l), Some((c, r))) = (leafrow.as_mut(), prc) {
+                                l.add(p, &d, c, r, lin.st[1] + lin.st[8] > k0);
+                            }
                             continue;
                         }
                         Leaf::Infeasible(None) => {
@@ -4414,6 +4518,11 @@ impl Engine {
                     }
                 };
                 let leaf_sol = x.is_some();
+                if let (Some(l), Some(x)) = (leafrow.as_mut(), x.as_ref()) {
+                    if p.objective(x) - p.offset < u {
+                        l.on_sol(&mut d);
+                    }
+                }
                 if let Some(x) = x {
                     out.solutions += 1;
                     self.primal_frac = 1.0;
@@ -4597,6 +4706,15 @@ impl Engine {
         self.prop_pos = prop_pos;
         self.rows_all = rows_all;
         self.lin = lin;
+        if let Some(l) = leafrow.as_mut() {
+            l.set_others(crate::ticks::lcg_raw_always(&RAW_KINDS).wrapping_sub(lr_w0), self.pool.stats[0][1] + self.pool.stats[0][2] + self.lin.st[4] + self.lin.st[5]);
+            l.end_run();
+        }
+        self.leafrow = leafrow;
+        if let Some(w) = raw.as_mut() {
+            w.end_run();
+        }
+        self.raw = raw;
         self.tainted = tainted;
         self.taint_from = taint_from;
         self.issued = issued;
@@ -5150,6 +5268,8 @@ struct RowSeen {
     ops: u64,
     /// 記録の始めでの上下限 (最初に要るときに作る)
     base: Option<(Vec<f64>, Vec<f64>)>,
+    /// 後戻りの印を [`Domain::take_low_water_lr`] から取る ([`RawRows`] の側)
+    lr: bool,
 }
 
 /// 学んだ行 `Σ c x ≤ u` の、差分で直す最小活動度と、締まりうるかの見分けに使う値 ([`RowSeen::act_skip`])。
@@ -5187,12 +5307,12 @@ impl RowSeen {
         for &(j, c) in obj {
             sign[j] = if c > 0.0 { 1 } else { -1 };
         }
-        RowSeen { sign, obj: None, rows: Vec::new(), rel: Vec::new(), scanned: 0, lows: Vec::new(), now: 0, act: Vec::new(), log: Vec::new(), keep: 0, ops: 0, base: None }
+        RowSeen { sign, obj: None, rows: Vec::new(), rel: Vec::new(), scanned: 0, lows: Vec::new(), now: 0, act: Vec::new(), log: Vec::new(), keep: 0, ops: 0, base: None, lr: false }
     }
 
     /// 前に見てからの巻き戻しを取り込む
     fn sync(&mut self, d: &mut Domain) {
-        let low = d.take_low_water_seen();
+        let low = if self.lr { d.take_low_water_lr() } else { d.take_low_water_seen() };
         self.now += 1;
         while self.lows.last().is_some_and(|l| l.1 >= low) {
             self.lows.pop();
@@ -5378,4 +5498,243 @@ fn lcg_obj_step(c: char) -> bool {
         Some(v) => v.to_string(),
     })
     .contains(c)
+}
+
+/// 試作 `ENOMOTO_MIP_LEAFROW` ([`super::leafrow::mode`]、既定は切。analysis/leafrow_20261229): 葉の LP の証明の行を元の形で残し、伝播に使う。
+///
+/// - 溜めは学んだ線形の行と同じ型 ([`super::linlearn::LinPool`]) をもう 1 つ持つ (c-MIR の行・線形の解析の成果の数え・上限に混ざらないように)。
+///   行の丸め・右辺の締め直し・上限のときの捨て方は、外の行・学んだ行と同じ。
+/// - 調べるのは、ほかの伝播が全部止まった節点だけ。だから行の成果 (矛盾・締め) は、ほかの知識にない情報だけを数える。
+/// - 捨てる・間引くの物差し (しきい値なし): 効き = (矛盾と締めの数 + 1) / (読んだ項の数 + 1)。ほかの知識 (節と学んだ線形の行) の効きを、同じ数
+///   ([`crate::ticks::lcg_raw_always`] の節の伝播・衝突解析・説明・行の締め・線形の解析) で測る。
+///   - 行ごと: 調べて何も出ず、その行の効きがほかの知識の効きより悪くなったら捨てる。
+///   - 合計: 葉の行全体の効きがほかの知識より悪い間は、葉の行の手間を (ほかの手間 × 効きの比) までに抑える。
+pub(crate) struct RawRows {
+    pool: super::linlearn::LinPool,
+    seen: RowSeen,
+    /// 調べ終えた記録の位置
+    pos: usize,
+    /// 新しい行・締め直した行を初めて調べた (位置, 巻き戻しの通し番号, 行)。その位置より上へ戻ったら調べ直す
+    first: Vec<(usize, u64, u32)>,
+    u: f64,
+    keep_all: bool,
+    /// ほかの知識の手間 (前の呼び出しまでの和) と、この呼び出しの始めの数・葉の行の分
+    other0: u64,
+    t0: u64,
+    own: u64,
+    /// 生きている葉の行の手間・成果の和
+    work: u64,
+    gain: u64,
+    /// 数え: [新しい, 重なり, 戻した, 作れない, 調べた節点, 間引いた節点, 調べた行, 読んだ行, 矛盾, 締め, 捨てた, 締め直し, 最大の本数]
+    st: [u64; 13],
+    ns: u64,
+    others: u64,
+}
+
+const RAW_KINDS: [usize; 6] = [0, 1, 3, 4, 7, 12];
+
+enum RawRes {
+    None,
+    Tight,
+    Conflict(Vec<(usize, f64)>, f64),
+    Src,
+}
+
+impl RawRows {
+    fn make(n: usize) -> Option<Box<RawRows>> {
+        super::leafrow::mode().map(|v| {
+            let mut w = Box::new(RawRows {
+                pool: super::linlearn::LinPool::new(n, pool_cap()),
+                seen: RowSeen::new(n, &[]),
+                pos: 0,
+                first: Vec::new(),
+                u: f64::INFINITY,
+                keep_all: v.contains('k'),
+                other0: 0,
+                t0: 0,
+                own: 0,
+                work: 0,
+                gain: 0,
+                st: [0; 13],
+                ns: 0,
+                others: 0,
+            });
+            w.seen.lr = true;
+            w
+        })
+    }
+
+    /// 列が変わりうるので、行を全部捨てる
+    fn clear(&mut self, n: usize) {
+        self.pool = super::linlearn::LinPool::new(n, pool_cap());
+        self.first.clear();
+        self.pos = 0;
+        (self.work, self.gain) = (0, 0);
+    }
+
+    fn begin_run(&mut self, p: &MipProblem) {
+        // 覚え (`seen`) は呼び出しごとに作り直す (間に定義域が替わりうる)。初めて調べた行は、始めの段でもう 1 度調べる
+        self.seen = RowSeen::new(p.n, &[]);
+        self.seen.lr = true;
+        if self.pool.leaf_compact(p.n) {
+            self.pos = 0;
+        } else if !self.pool.all {
+            for (_, _, r) in std::mem::take(&mut self.first) {
+                self.pool.fresh.push(r);
+            }
+        }
+        self.first.clear();
+        let s = self.pool.leaf_sum();
+        (self.work, self.gain) = (s[1], s[2]);
+        self.t0 = crate::ticks::lcg_raw_always(&RAW_KINDS);
+        self.own = 0;
+    }
+
+    fn end_run(&mut self) {
+        self.other0 += crate::ticks::lcg_raw_always(&RAW_KINDS).wrapping_sub(self.t0).saturating_sub(self.own);
+    }
+
+    fn add(&mut self, p: &MipProblem, d: &Domain, c: &[(usize, f64)], u: f64) {
+        let t = std::time::Instant::now();
+        let k = self.pool.add_leaf(p, d, c, super::leafrow::last_kind(), u);
+        self.st[k] += 1;
+        self.st[12] = self.st[12].max(self.pool.len() as u64);
+        self.ns += t.elapsed().as_nanos() as u64;
+    }
+
+    /// 触れた葉の行で締める。`others` はほかの知識の矛盾と締めの数
+    fn prop(&mut self, p: &MipProblem, d: &mut Domain, table: &mut Vec<TRow>, u: f64, others: u64) -> RawRes {
+        let t = std::time::Instant::now();
+        let k0 = crate::ticks::lcg_raw_always(&RAW_KINDS);
+        let r = self.prop_in(p, d, table, u, others, k0);
+        let w = crate::ticks::lcg_raw_always(&RAW_KINDS).wrapping_sub(k0);
+        self.own += w;
+        // 行を締める手間 (種類 7) が手間の時計に入らない所 (LCGBANK の外) では、伝播の手間として数える。数えないと、決定なしで矛盾する探索役が
+        // 予算を使わずに呼ばれ続ける (根の LCG。fuzz_enum の種 3250 で 4182 回)
+        if !crate::ticks::lcg_extra() {
+            crate::ticks::add(crate::ticks::PROP, w + 1);
+        }
+        self.ns += t.elapsed().as_nanos() as u64;
+        r
+    }
+
+    fn prop_in(&mut self, p: &MipProblem, d: &mut Domain, table: &mut Vec<TRow>, u: f64, others: u64, k0: u64) -> RawRes {
+        self.others = others;
+        if u < self.u {
+            self.u = u;
+            self.st[11] += self.pool.retarget(p, u) as u64;
+        }
+        let all = std::mem::take(&mut self.pool.all);
+        self.seen.begin(d, &self.pool, all);
+        // `begin` が取り込んだ後戻りで、調べ終えた位置も下げる
+        let low = self.seen.lows.last().map_or(0, |l| l.1);
+        self.pos = self.pos.min(low);
+        let at = d.stack_len();
+        let mut v: Vec<u32> = std::mem::take(&mut self.pool.fresh);
+        if all {
+            v = (0..self.pool.len() as u32).collect();
+            self.first.clear();
+        }
+        while let Some(&(a, no, r)) = self.first.last().filter(|e| !self.seen.intact(e.1, e.0)) {
+            let _ = (a, no);
+            self.first.pop();
+            v.push(r);
+        }
+        v.sort_unstable();
+        v.dedup();
+        self.first.extend(v.iter().map(|&r| (at, self.seen.now, r)));
+        let mut touch = 0u64;
+        for (j, _, _) in d.changes_since(self.pos) {
+            let rs = self.pool.rows_of(j);
+            touch += rs.len() as u64;
+            v.extend(rs.iter().map(|&e| e >> 1));
+        }
+        self.pos = at;
+        crate::ticks::lcg_count(7, touch);
+        if v.is_empty() {
+            return RawRes::None;
+        }
+        v.sort_unstable();
+        v.dedup();
+        self.st[4] += 1;
+        // ほかの知識の効きと、葉の行全体の効きの比べ
+        let other_w = self.other0 + k0.wrapping_sub(self.t0).saturating_sub(self.own);
+        let other = (others as f64 + 1.0) / (other_w as f64 + 1.0);
+        if !self.keep_all {
+            let ratio = (self.gain as f64 + 1.0) / (self.work as f64 + 1.0) / other;
+            if ratio < 1.0 && self.work as f64 > other_w as f64 * ratio {
+                self.st[5] += 1;
+                return RawRes::None;
+            }
+        }
+        let cf = d.cont_step();
+        let mut tight = false;
+        for r in v {
+            if self.pool.leaf_dead(r) {
+                continue;
+            }
+            self.st[6] += 1;
+            self.seen.scan(d, &self.pool);
+            let (rhs, len) = (self.pool.row(r).1, self.pool.row(r).0.len() as u64);
+            if self.seen.row_skip(r, rhs, cf).is_some() || self.seen.act_skip(r, d, &self.pool) {
+                crate::ticks::lcg_count(7, 1);
+                self.note(r, 1, 0, other);
+                continue;
+            }
+            self.st[7] += 1;
+            let q = d.stack_len();
+            let res = d.tighten_le_row(p, self.pool.row(r).0.iter().copied(), rhs, cf, false, |dd| {
+                table.push((TCoefs::Own(Vec::new()), rhs));
+                dd.set_cut_tag(TAG_OFF + table.len() - 1);
+            });
+            self.seen.row_note(r, q, rhs, cf, &res);
+            match res {
+                LeRowTighten::Infeasible => {
+                    self.note(r, len + 1, 1, other);
+                    self.pool.note_use(r, true, 0);
+                    self.st[8] += 1;
+                    return RawRes::Conflict(self.pool.row(r).0.to_vec(), rhs);
+                }
+                LeRowTighten::Done(0) => {
+                    table.pop();
+                    self.note(r, len + 1, 0, other);
+                }
+                LeRowTighten::Done(nn) => {
+                    table.last_mut().unwrap().0 = TCoefs::Shared(self.pool.row_shared(r));
+                    self.note(r, len + 1, nn as u64, other);
+                    self.pool.note_use(r, false, nn);
+                    self.st[9] += nn as u64;
+                    tight = true;
+                }
+                LeRowTighten::Skip => self.note(r, len + 1, 0, other),
+            }
+            d.set_external(false);
+            if d.infeasible {
+                self.st[8] += 1;
+                return RawRes::Src;
+            }
+        }
+        if tight { RawRes::Tight } else { RawRes::None }
+    }
+
+    fn note(&mut self, r: u32, work: u64, gain: u64, other: f64) {
+        self.work += work;
+        self.gain += gain;
+        if self.pool.leaf_note(r, work, gain, if self.keep_all { 0.0 } else { other }) {
+            self.st[10] += 1;
+        }
+    }
+
+    fn report(&self) {
+        if self.st[..4].iter().sum::<u64>() == 0 {
+            return;
+        }
+        let s = self.pool.leaf_sum();
+        diag_log!(
+            "LEAFROWS: {{\"who\": \"{}\", \"new\": {}, \"dup\": {}, \"back\": {}, \"none\": {}, \"fix\": {}, \"held\": {}, \"rows\": {}, \"read\": {}, \"conflicts\": {}, \"tightened\": {}, \"dropped\": {}, \"retargets\": {}, \"max\": {}, \"live\": {}, \"work\": {}, \"gain\": {}, \"other_work\": {}, \"other_gain\": {}, \"secs\": {:.4}}}",
+            std::thread::current().name().unwrap_or("?"),
+            self.st[0], self.st[1], self.st[2], self.st[3], self.st[4], self.st[5], self.st[6], self.st[7], self.st[8], self.st[9], self.st[10], self.st[11], self.st[12],
+            s[0], s[1], s[2], self.other0, self.others, self.ns as f64 * 1e-9
+        );
+    }
 }
