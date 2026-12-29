@@ -36,6 +36,7 @@ pub(crate) mod liftspp;
 pub(crate) mod scceq;
 // `ENOMOTO_MIP_PAIRROW` (連続列の部分が同じ行の引き算、analysis/pairrow_20261225)
 pub(crate) mod pairrow;
+pub(crate) mod vallink;
 pub(crate) mod eqlit;
 pub(crate) mod symbrk;
 pub(crate) mod symkeep;
@@ -48,6 +49,7 @@ mod sumfold;
 pub(crate) mod sumcut;
 pub(crate) mod impcut;
 pub(crate) mod rlt;
+pub(crate) mod enumrel;
 /// `ENOMOTO_MIP_ZEROSIDE`: 暫定解がない間、目的を 0 にした根の問題を横で解いて最初の解を渡す
 pub(crate) mod zeroside;
 pub(crate) mod structype;
@@ -6632,6 +6634,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             let _sumcut = if outer_first(&params) && !early_sol && comp_r.is_none() && hnf_subst_map.is_empty() { sumcut::start(p, &prob, &postsolve, &scaling.d, &remaining(params)) } else { None };
             let prob = if comp_r.is_none() && !early_sol && (!params.submip || subb::sub_tables()) && params.restarts == 0 && env_str!("ENOMOTO_MIP_NO_SYMMETRY").is_none() && !sumcut::lossless() && !sym_late {
                 // 試作 `ENOMOTO_MIP_PRELCG` の段 1b: 軌道で広げた同値の行は対称性の処理の後に足す ([`prelcg::take_pending_rows`])
+                enumrel::SYM_FROM.with(|c| c.set(prob.m));
                 prelcg::take_pending_rows(add_symmetry_rows(prob, &params, &mut postsolve, false))
             } else if sym_restart {
                 add_symmetry_rows(prob, &params, &mut postsolve, true)
@@ -10440,7 +10443,7 @@ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
                                 s = s.add_prod(-b, if (b > 0.0) == upper { col_lo[k] } else { col_up[k] });
                             }
                         }
-                        (if upper { s.0 } else { -s.0 } / a.abs(), 1e-9)
+                        (if upper { s.0 } else { -s.0 } / a.abs(), tunable!("ENOMOTO_T_DUALEQ_LIM", 1e-9, f64))
                     }
                 };
                 if over > lim - row_err {
@@ -10886,7 +10889,22 @@ impl Drop for EnumClockGuard {
     }
 }
 
+/// 前処理の入口。試作 `ENOMOTO_MIP_VALLINK` の `s` ([`vallink`]) は、最初の呼び出しで行を値ごとの行に書き換えてから本体に渡す
 fn presolve_mip(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Option<f64>) -> Option<Presolved> {
+    let at = vallink::Enter::new();
+    if at.0 && !submip && vallink::has('s') && !presolve_stop() {
+        if let Some(q) = vallink::run(p, verbose, "s") {
+            // 書き換えた行は元の行より強いので、残りの前処理が何も変えなくても書き換えた問題を返す
+            return presolve_mip_body(&q, verbose, submip, lp_probe_secs).or_else(|| {
+                let scaling = crate::presolve::scaling::Scaling { d: vec![1.0; q.n], e_a: Vec::new(), e_g: Vec::new() };
+                Some(Presolved::Reduced { prob: q, postsolve: Vec::new(), scaling })
+            });
+        }
+    }
+    presolve_mip_body(p, verbose, submip, lp_probe_secs)
+}
+
+fn presolve_mip_body(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Option<f64>) -> Option<Presolved> {
     let _enum_clock = EnumClockGuard::new();
     // 試作 `ENOMOTO_MIP_INTSING` の `h` (既定はオフ、[`crate::presolve::colsingleton::INTSING_HOLD`]): 最上段の呼び出しの間は INTSING を保留し、
     // 支配される 0-1 列の固定の後のかけ直しで消す。入れ子の呼び出し (かけ直し) は状態をそのまま受け継ぐ
@@ -11539,6 +11557,22 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
                     return Some(Presolved::Reduced { prob: prob2, postsolve, scaling: pre.scaling });
                 }
                 None => return Some(Presolved::Reduced { prob, postsolve: pre.postsolve_log, scaling: pre.scaling }),
+            }
+        }
+    }
+    // 試作 `ENOMOTO_MIP_VALLINK` の `e` ([`vallink`]): 縮約の後の行を値ごとの行に書き換え、前処理をかけ直す (書き換えた行はもう当てはまらない)
+    if !submip && !PRESOLVE_IN_SUBMIP.with(|f| f.get()) && vallink::has('e') && !vallink::in_nested() {
+        if let Some(q) = vallink::run(&prob, verbose, "e") {
+            prob = q;
+            match vallink::nested(|| presolve_mip_depth(&prob, verbose, submip, lp_probe_secs, depth)) {
+                Some(Presolved::Infeasible) => return Some(Presolved::Infeasible),
+                Some(Presolved::Reduced { prob: prob2, postsolve: post2, scaling: sc2 }) => {
+                    debug_assert!(sc2.d.iter().chain(&pre.scaling.d).all(|&d| d == 1.0));
+                    let mut postsolve = pre.postsolve_log;
+                    postsolve.extend(post2);
+                    return Some(Presolved::Reduced { prob: prob2, postsolve, scaling: pre.scaling });
+                }
+                None => {}
             }
         }
     }
@@ -15325,6 +15359,9 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
     };
     let mut out: Vec<(usize, bool, f64)> = Vec::new();
     let (mut done, mut nsol) = (0usize, 0usize);
+    // 診断 `ENOMOTO_MIP_ENUMREL` の `e` ([`enumrel`]): 列挙の始めの定義域を写しておき、終わった後に同じ行を写しで数え直す
+    let mut rel_d = (enumrel::has('e') || enumrel::has('w')).then(|| dom.clone());
+    let mut rel_rows = 0usize;
     // ログで、PRBEXT の延長で基準の上限を越えたことを出したか (1 回だけ出す)
     let mut enum_ext_logged = false;
     // `ENOMOTO_MIP_PRBEXT2` の `g`: この呼び出しで見つけた同値の列のまとまり (素集合。使うときだけ作る)
@@ -15449,6 +15486,7 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
         };
         // 1 行の列挙の途中で前処理の止めの合図が立ったら、この行の解は不完全なので捨てて、列挙をやめる (定義域は `rec` の戻しで元の点に戻っている)
         let Some(row) = row else { break };
+        rel_rows = t_row + 1;
         let par_key = if par_k > 1 { par_keys.pop_front().flatten() } else { None };
         let Some((vars, key, sols, mut tight)) = row else { continue };
         let key = key.or(par_key);
@@ -15562,6 +15600,9 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
             par_st[2],
             par_st[3]
         );
+    }
+    if let Some(mut d) = rel_d.take() {
+        enumrel::presolve_diag(prob, &mut d, &keep[..rel_rows], pc.0, conf.map_or(0, |c| c.cl.len()));
     }
     if memo_chk {
         eprintln!("MIP: MEMOCHK: {} rows the memo would skip: enumerated {}, with gain {}, without gain {}", memo_rows.len(), memo_chk_n[0] + memo_chk_n[1], memo_chk_n[1], memo_chk_n[0]);
@@ -16707,9 +16748,17 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
     // 列の最悪の値でも満たされるなら y_k = 0 にできる (支配の補題で y_j = 1 か y_k = 0 の最適解があり、y_j = 1 の側でも
     // y_k を 0 に下げて行は破れず目的も悪くならない)。physiciansched6-2 には係数も費用も同じ 0-1 列が 3 本ずつの組が 13 あり、
     // HiGHS は各組の 2 本をこれで 0 に固定する (3 本の和が 1 を超えても得をしない)
+    // 文字 (k, sk) の費用が負か。負でも 0 とみなすのは、列を反対の端まで動かしても目的が 1e-9 しか変わらないときだけ (`presolve::dualfix` と同じ)。
+    // 費用だけを 1e-9 (1 + |c|) と比べると、費用 -5e-10・幅 1e9 の列を悪い側の端に固定し、目的を 0.5 失う (analysis/kumeu_cut_20261228)。
+    // `ENOMOTO_T_DOMCOL_COST_RANGE=0` で以前の動き
+    let cost_range = tunable!("ENOMOTO_T_DOMCOL_COST_RANGE", 1usize, usize) != 0;
+    let cost_negative = |k: usize, sk: f64| -> bool {
+        let c = sk * prob.cost[k];
+        if cost_range { c < 0.0 && -c * (cup[k] - clo[k]) > 1e-9 } else { c < -1e-9 * (1.0 + prob.cost[k].abs()) }
+    };
     // y_j = w_j・y_k = 0 にしたときに、y_k を下げると破れうる行がほかの列の最悪の値でも満たされるか
     let worst_case_ok = |j: usize, sj: f64, k: usize, sk: f64| -> bool {
-        if sk * prob.cost[k] < -1e-9 * (1.0 + prob.cost[k].abs()) {
+        if cost_negative(k, sk) {
             return false;
         }
         let (xj, xk) = (x_at(j, sj, true), x_at(k, sk, false));
@@ -16834,7 +16883,7 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
                     continue 'rev;
                 }
                 // 文字 y_k の費用が負なら worst_case_ok が通らないので飛ばす
-                if sk * prob.cost[k] < -1e-9 * (1.0 + prob.cost[k].abs()) {
+                if cost_negative(k, sk) {
                     continue;
                 }
                 let best = cols[k]
