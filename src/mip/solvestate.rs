@@ -92,6 +92,9 @@ pub(crate) fn begin() {
     if super::mtz::clear() {
         left.push("mtz::DATA");
     }
+    if super::balcut::clear() {
+        left.push("balcut::DATA");
+    }
     if super::rowsym::clear() {
         left.push("rowsym::HEUR");
     }

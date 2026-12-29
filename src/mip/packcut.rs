@@ -329,7 +329,7 @@ impl Pack {
 
 /// DFF の種類とパラメータ (p/q は容量に対する割合)
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Dff {
+pub(crate) enum Dff {
     /// そのまま
     Id,
     /// u^(k)
@@ -344,7 +344,7 @@ enum Dff {
 
 impl Dff {
     /// f(1) に当たる値と、重み w を写す関数。使えないパラメータなら `None`
-    fn top(self, c: i64) -> Option<i64> {
+    pub(crate) fn top(self, c: i64) -> Option<i64> {
         match self {
             Dff::Id => Some(c),
             Dff::U(k) => (k >= 1).then(|| c.checked_mul(k)).flatten(),
@@ -353,7 +353,7 @@ impl Dff {
             Dff::Ccm(p, q) => (p > 0 && 2 * i128::from(p) <= i128::from(q)).then(|| 2 * (q / p)),
         }
     }
-    fn map(self, w: i64, c: i64) -> i64 {
+    pub(crate) fn map(self, w: i64, c: i64) -> i64 {
         let (w_, c_) = (i128::from(w), i128::from(c));
         match self {
             Dff::Id => w,
@@ -380,7 +380,7 @@ impl Dff {
 }
 
 /// 試すパラメータ: 重みの境目 (w, w + 1, C − w, C − w + 1) と、その 1/m
-fn params(ws: &[i64], c: i64, kmax: i64, mmax: i64) -> Vec<Dff> {
+pub(crate) fn params(ws: &[i64], c: i64, kmax: i64, mmax: i64) -> Vec<Dff> {
     let mut v = vec![Dff::Id];
     v.extend((1..=kmax).map(Dff::U));
     let mut eps: Vec<i64> = ws.iter().flat_map(|&w| [w, w + 1, c - w, c - w + 1]).filter(|&e| e > 0 && 2 * e <= c).collect();
