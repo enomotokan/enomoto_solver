@@ -1473,6 +1473,10 @@ fn solve_mip_inner(
     if let (Some((_, cp)), Some(f)) = (&canon, env_str!("ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2").filter(|_| !params.submip)) {
         let _ = std::fs::write(format!("{f}.perm"), cp.iter().map(|j| format!("{j}\n")).collect::<String>());
     }
+    // 診断用のデバッグ解 (`ENOMOTO_MIP_DEBUG_SOL`) も並べ直す (前は元の並びのまま当てていて、並べ直した問題では実行不能の点になっていた)
+    if !params.submip {
+        linlearn::set_debug_perm(canon.as_ref().map(|(_, cp)| cp.clone()));
+    }
     // 診断用の開始解 (`ENOMOTO_MIP_START_FILE`) も並べ直す
     if let Some((_, cp)) = &canon {
         RESTART_SOL.with(|s| {
@@ -6756,7 +6760,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 std::process::exit(0);
             }
             if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_SOL").filter(|_| !params.submip) {
-                let x0: Vec<f64> = std::fs::read_to_string(f).unwrap().lines().map(|l| l.trim().parse().unwrap()).collect();
+                let x0: Vec<f64> = linlearn::debug_perm(std::fs::read_to_string(f).unwrap().lines().map(|l| l.trim().parse().unwrap()).collect());
                 let xd: Vec<f64> = (0..prob.n).map(|j| if prob.col_lo[j] == prob.col_up[j] { prob.col_lo[j] } else { x0[j] }).collect();
                 eprintln!("MIP_DEBUG_SOL: reduced objective {} feasible {}", prob.objective(&xd), prob.is_feasible(&xd, 1e-6));
                 // 試作 `ENOMOTO_MIP_LINLEARN` の診断 (`ENOMOTO_MIP_LINLEARN_CHECK`): LCG のスレッドからも見えるように写す
@@ -7038,7 +7042,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             let _mem3 = Mem3Level::push(p, &params, None);
             // 診断用: 前処理なしの求解でもデバッグ解を置く
             if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_SOL").filter(|_| !params.submip) {
-                let xd: Vec<f64> = std::fs::read_to_string(f).unwrap().lines().map(|l| l.trim().parse().unwrap()).collect();
+                let xd: Vec<f64> = linlearn::debug_perm(std::fs::read_to_string(f).unwrap().lines().map(|l| l.trim().parse().unwrap()).collect());
                 eprintln!("MIP_DEBUG_SOL: (no presolve) objective {} feasible {}", p.objective(&xd), p.is_feasible(&xd, 1e-6));
                 linlearn::set_check_sol(&xd);
                 solver::DEBUG_SOL.with(|d| *d.borrow_mut() = Some(xd));

@@ -16587,10 +16587,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             coefs.push((j, dj));
         }
-        super::leafrow::note_kind(obj, limit);
         let rhs = if obj { limit - konst } else { -konst };
         let minact: f64 = coefs.iter().map(|&(j, a)| if a > 0.0 { a * d.lo[j] } else { a * d.up[j] }).sum();
         let tol = num_err * tunable!("ENOMOTO_T_MIP_PROOF_NUM_TOL", 1e-9, f64);
+        super::leafrow::note_kind(obj, limit, rhs, tol);
         (minact.is_finite() && rhs.is_finite() && minact > rhs + tol).then_some((coefs, rhs))
     }
 
