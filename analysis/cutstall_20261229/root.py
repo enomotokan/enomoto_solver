@@ -11,10 +11,13 @@ T = "ENOMOTO_T_MIP_"; BIG = "1000000"
 K1 = {T + "CUT_INTOBJ_STALL": BIG}
 K2 = {**K1, T + "CUT_STALL": BIG, T + "CUT_ROUNDS": "300", T + "CUT_TIME_FRAC": "0.3"}
 SEL = {"ENOMOTO_T_CUTSEL_MIN_REL": "0", "ENOMOTO_T_CUTSEL_MAXPAR": "0.95", "ENOMOTO_T_CUTSEL_GOODMAXPAR": "0.95", "ENOMOTO_T_CUTSEL_HIGHS_MAXPAR": "0.95", T + "ROOT_MAX_CUTS": "500"}
+CLQ = {T + "CLIQUE_MAX": "1000"}
 ARMS = {"D": {}, "K1": K1, "K2": K2, "S": SEL, "K2S": {**K2, **SEL}, "K1S": {**K1, **SEL},
-        "K2A": {**K2, T + "ROOT_CUT_AGE": "10"}, "K2C": {**K2, "ENOMOTO_MIP_NO_CLIQUE_CUTS": "1"},
+        "K2A": {**K2, T + "ROOT_CUT_AGE": "10"},
         # 選び方の中身: Sn = 本数の上限だけ、Sr = 質の下限だけ、Sp = 平行度の上限だけ
-        "Sn": {T + "ROOT_MAX_CUTS": "500"}, "Sr": {"ENOMOTO_T_CUTSEL_MIN_REL": "0"}, "Sp": {k: v for k, v in SEL.items() if "PAR" in k}}
+        "Sn": {T + "ROOT_MAX_CUTS": "500"}, "Sr": {"ENOMOTO_T_CUTSEL_MIN_REL": "0"}, "Sp": {k: v for k, v in SEL.items() if "PAR" in k},
+        # クリークの分離器の 1 巡の本数の上限 (型の割合 f を掛ける) を 100 → 1000
+        "C": CLQ, "SC": {**SEL, **CLQ}, "K2C": {**K2, **CLQ}, "K2SC": {**K2, **SEL, **CLQ}}
 a = [x for x in sys.argv[1:] if not x.startswith("--")]; opt = dict(x[2:].split("=", 1) for x in sys.argv[1:] if x.startswith("--"))
 out, np, arms, seed, tl = a[0], int(a[1]), a[2].split(","), a[3], a[4]; P = json.loads((D.parent / "binpackcut_20261229/problems.json").read_text())
 names = [n for x in a[5:] for n in P.get(x, [x])]
