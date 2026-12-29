@@ -1598,6 +1598,9 @@ impl Domain {
             self.in_queue[i] = false;
             // 走査を省いた行は数えない
             let (mut use_up, mut use_lo) = self.row_sides(p, i);
+            // 走る側がなく矛盾もないと分かった行は、[`Self::propagate_row`] が何もせず真を返すので呼ばない (取り出す行の多くがこれ。analysis/rework_20261228)。
+            // 走らない側は、右辺が無限・無限の項が 2 つ以上・余裕 >= 0 (`row_cap`・`dcap` は 0 以上。許しの 1e-9 は `row_tol` より小さい) のどれかなので、破れていない
+            let mut idle = !use_up && !use_lo;
             if use_up || use_lo {
                 work += p.rows[i].len();
                 // 手間の数えは走査したものとして足す (数えを見る判断が変わらないように)
@@ -1607,18 +1610,24 @@ impl Domain {
                     let up_ok = !use_up || (self.min_inf[i] == 0 && p.row_up[i] - self.min_act[i] >= cap);
                     if up_ok && (!use_lo || (self.max_inf[i] == 0 && self.max_act[i] - p.row_lo[i] >= cap)) {
                         (use_up, use_lo) = (false, false);
+                        idle = cap >= 0.0;
                     }
                 }
             }
-            self.cur_reason = i as i32;
-            let ok = self.propagate_row(p, i, use_up, use_lo);
-            self.cur_reason = -1;
-            if !ok {
-                self.infeasible = true;
-                break;
-            }
-            if self.infeasible {
-                break;
+            if idle {
+                debug_assert!(self.propagate_row(p, i, false, false));
+                self.cur_reason = -1;
+            } else {
+                self.cur_reason = i as i32;
+                let ok = self.propagate_row(p, i, use_up, use_lo);
+                self.cur_reason = -1;
+                if !ok {
+                    self.infeasible = true;
+                    break;
+                }
+                if self.infeasible {
+                    break;
+                }
             }
             if work > nnz_limit {
                 // 打ち切り (残りは次回に回す)
