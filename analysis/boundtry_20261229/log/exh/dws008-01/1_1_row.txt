@@ -1,0 +1,26 @@
+BOUNDTRY: solve start
+MIP: root LP basis from the presolve LP probing: none
+MIP: SHRINK presolve end: restart 0, t 0.326s, incumbent none, fixed integer columns 0, free columns 9619 of 9619, root reduced-cost fixings 0
+MIP: solving the root LP (0.33s)
+MIP: root LP 2.8767542442e3 (262 iters, 0.36s)
+MIP: root LP size: rows 4728, free columns 9619, nonzeros 49051
+MIP: root LP work: 0.021635 tick-s (262 iters, 0.028s)
+MIP: SHRINK root LP end: restart 0, t 0.361s, incumbent none, fixed integer columns 0, free columns 9619 of 9619, root reduced-cost fixings 0
+MIP: restart check: newly fixed 4123, integer columns 5315, free at the root 5315, threshold 66.1, root LP 0.03s
+MIP: restart: substituted the fixed columns into the carried cuts (249 -> 247 cuts)
+MIP: restart: fixed 1 columns of width within tolerance
+MIP: restart 1 (4123 of 5315 integer columns newly fixed at the root, 247 cuts kept) (18.62s)
+MIP: restart 1: pseudocost observations: columns up 0, down 0, both 0 (free integer columns 1192); observations up 0, down 0; nodes 0
+MIP: restart cuts mapped through the presolve by substitution: 243 of 247 kept (without substitution 192)
+MIP: root LP basis from the presolve LP probing: none
+MIP: root LP basis from before the restart: 1586 of 1621 rows matched
+MIP: SHRINK presolve end: restart 1, t 0.050s, incumbent none, fixed integer columns 0, free columns 2261 of 2261, root reduced-cost fixings 0
+MIP: solving the root LP (0.09s)
+MIP: root LP after the restart: Optimal, 609 iters (0.13s)
+MIP: root LP 9.5268772046e3 (609 iters, 0.13s)
+MIP: root LP size: rows 1621, free columns 2261, nonzeros 11917
+MIP: root LP work: 0.035770 tick-s (609 iters, 0.036s)
+MIP: SHRINK root LP end: restart 1, t 0.128s, incumbent none, fixed integer columns 0, free columns 2261 of 2261, root reduced-cost fixings 0
+MIP: the root LP bound 9.8398539699e3 closed the gap to the prune limit 1.0114739875e4 (incumbent None, 1.04s)
+{"status": "infeasible", "objective": null, "bound": null, "nodes": 0, "time": 29.304}
+rc 0

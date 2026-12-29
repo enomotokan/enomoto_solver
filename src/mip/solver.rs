@@ -1682,6 +1682,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) sstat: super::separation::SepStats,
     /// 再スタート前の暫定解 (`START_SOL`) を受け取っている間か ([`Self::try_incumbent`] の `ENOMOTO_MIP_RESTART_REF` の判定を飛ばす)
     accepting_start: bool,
+    /// 試作 `ENOMOTO_MIP_COMPSPLIT_REBASIS` の `s`: 根の LP の最適基底を置いて開始解を受け取っている間か (研磨を温めた単体法で解く)
+    start_warm: bool,
     /// 並列の強分岐 (`ENOMOTO_MIP_PAR_SB`) の [まとめた回数, 並列に解いた候補の数]。
     par_sb_stats: [u64; 2],
     /// 試作 `ENOMOTO_MIP_PARSB` の数え: [組, LP の複製, 先に解いた子を引いた, 入力が違った, 整数の解で逐次に, 使った, 確かめた, 確かめの不一致, 先に解いた子]
@@ -10833,6 +10835,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         sstat: super::separation::SepStats { tdd: if super::treedepth::on() && !params.submip { Some(Box::default()) } else { None }, ..Default::default() },
         bigmcyc_in_root: false,
         accepting_start: false,
+        start_warm: false,
         par_sb_stats: [0; 2],
         parsb_stats: [0; 9],
         parsb_secs: [0.0; 4],
@@ -14924,7 +14927,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         // 試作 `ENOMOTO_MIP_POLISH_ROOT` ([`polish_root`]): まず前処理つきで解く (最後の研磨の既定と同じ道)。前処理の後の LP が研磨の LP より
                         // 小さくならなければ解かずに戻り、下の温めた単体法で解く。`p` は主の根の LP が解ける前だけ
                         let pre_root = !self.root_lp_done && !self.params.submip && self.snap.is_none();
-                        let presolved = if need && !diag_u && pre_root && polish_root('p') {
+                        // 整数を固定した LP が渡した基底から解けていれば (`start_warm` で `rb` がある)、その最適基底から温めた単体法の方が速い
+                        let presolved = if need && !diag_u && pre_root && polish_root('p') && !(self.start_warm && rb.is_some()) {
                             let t = Instant::now();
                             let r = super::polish_presolved_ext(&self.p, &mut x, z, self.deadline, true);
                             if self.params.verbose {
@@ -15666,7 +15670,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let budget = (self.params.tl_base - self.secs_left()).max(since).max(tunable!("ENOMOTO_T_MIP_BOUNDTRY_SECS", 0.0, f64));
         eprintln!("FORMSTAGE L: root loop end lb {lb:.10e} incumbent {:?} secs {budget:.3}", self.incumbent.as_ref().map(|i| i.0));
         // 打ち切り値より良い解が出たか (根のヒューリスティクスは打ち切り値以上の解も受け入れるので、値で見る)
-        let good = |me: &Self| me.incumbent.as_ref().is_some_and(|(z, _)| *z < me.params.cutoff);
+        // 文字 `R` では、途中の暫定解によらず閉じるか秒が尽きるまで回す
+        let good = |me: &Self| !super::formstage::at('R') && me.incumbent.as_ref().is_some_and(|(z, _)| *z < me.params.cutoff);
+        let free0 = self.free_cols_now();
         let mut closed = self.dom.root_dead;
         while !closed && !good(self) && !self.time_up() {
             let left = budget - t0.elapsed().as_secs_f64();
@@ -15680,8 +15686,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         let conf = self.hy_lcg.as_ref().map_or(0, |e| e.total_conflicts());
-        eprintln!("FORMSTAGE L: lcg closed {closed} incumbent {:?} conflicts {conf} lcg secs {:.3}", self.incumbent.as_ref().map(|i| i.0), t0.elapsed().as_secs_f64());
+        eprintln!("FORMSTAGE L: lcg closed {closed} incumbent {:?} conflicts {conf} lcg secs {:.3} free columns {free0} -> {}", self.incumbent.as_ref().map(|i| i.0), t0.elapsed().as_secs_f64(), self.free_cols_now());
         closed
+    }
+
+    /// 診断: 大域で固定されていない列の数
+    fn free_cols_now(&self) -> usize {
+        (0..self.p.n).filter(|&j| self.dom.global_lo[j] < self.dom.global_up[j]).count()
     }
 
     /// 試作 `ENOMOTO_MIP_HYBRID` の `g` (`t` の腕 [`super::hybrid::ARM_LCG`]): 根の定義域から始めた LCG の探索役を持ち続け、
@@ -20260,6 +20271,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.ref_sol = Some(x);
             }
         }
+        // 試作 `ENOMOTO_MIP_COMPSPLIT_REBASIS` ([`super::compsplit::rebasis`]): 全体の尺度で解き直す成分の、1 回目の根の LP の最適基底。`s` なら
+        // 開始解を受け取るときの整数を固定した LP からその基底を使う (LP の状態は受け取りの中で戻る)
+        let comp_keep = if !self.params.submip && self.snap.is_none() && self.pool_tid == 0 && self.params.restarts == 0 { super::compsplit::take_root(self.p) } else { None };
+        let comp_keep = comp_keep.filter(|k| k.basis.row.len() == self.lp.num_rows());
+        if let Some(k) = comp_keep.as_ref().filter(|_| super::compsplit::rebasis('s')) {
+            self.lp.set_basis_nb(&k.basis, &[]);
+            self.start_warm = true;
+        }
         if let Some(x) = START_SOL.with(|s| s.borrow_mut().take()) {
             if x.len() == self.p.n {
                 self.accepting_start = true;
@@ -20270,6 +20289,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
         }
+        self.start_warm = false;
         // LP を使わない局所探索 (Feasibility Jump) で最初の実行可能解を探す。
         {
             let nnz = self.p.nnz;
@@ -20763,6 +20783,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         ROOT_DSE.with(|s| *s.borrow_mut() = None);
+        if let Some(k) = comp_keep.as_ref().filter(|_| probe_kind == "none") {
+            self.lp.set_basis_nb(&k.basis, &[]);
+            if let Some(w) = &k.dse {
+                self.lp.set_dse_vars(w);
+                root_warm_dse_once = true;
+            }
+            if self.params.verbose {
+                eprintln!("MIP: COMPSPLIT REBASIS: the root LP starts from the optimal root basis of the first solve ({} iters, {:.2}s)", k.iters, k.secs);
+            }
+        }
         // `ENOMOTO_MIP_RESTART_BASIS` (試作): 再スタートの後の根の LP は、再スタートの直前の LP の基底から解き始める
         let restart_basis_used = if !self.params.submip && self.snap.is_none() && self.params.restarts > 0 {
             let rx = RESTART_X.with(|s| s.borrow_mut().take());
@@ -20934,6 +20964,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 試作 `ENOMOTO_MIP_ROOTLCG`: 根の LP の前 (FJ などの解が出た後) にも全体の LCG を回す
         self.shrink_note("presolve end");
+        // 診断 `ENOMOTO_MIP_FORMSTAGE` の `R`
+        if super::formstage::at('R') && !self.params.submip && self.snap.is_none() && self.pool_tid == 0 {
+            super::formstage::presolved(self.free_cols_now());
+        }
         self.trim_heap();
         if self.root_lcg_tick("before the root LP") {
             self.join_fj_thread();
@@ -21452,7 +21486,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if !self.params.submip && self.snap.is_none() {
             super::record_root_bound(root_obj);
         }
-        let root_iters = self.lp.total_iterations();
+        // 試作 `ENOMOTO_MIP_COMPSPLIT_REBASIS`: 予算の物差しは 1 回目の (基底なしの) 根の LP の反復のまま (温めた数反復だと予算が縮む)
+        let root_iters = self.lp.total_iterations().max(comp_keep.as_ref().map_or(0, |k| k.iters));
         // 試作 `ENOMOTO_MIP_REGPROBE` の診断 (HEAD5 の依頼): 根の最初の LP の後の問題の大きさ (再スタートの後の求解ではその後の大きさ)
         // (`ENOMOTO_MIP_REGPROBE_SIZE` があれば REGPROBE が切でも出す。比べる腕 A のため)
         if (super::regprobe::on() || env_str!("ENOMOTO_MIP_REGPROBE_SIZE").is_some()) && self.params.verbose && self.pool_tid == 0 && !self.params.submip && self.snap.is_none() {
@@ -21484,14 +21519,25 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // `P2RIT` (値なし) は `self.root_lp_iters` だけを変え、この局所の `root_iters` は温め直した根の LP の反復のままだった
         // (CMS750_4 の 1 スレッド: 根の LP が前処理の LP の基底から 1 反復で終わり、FP の LP が予算約 1000 反復で 2 回目に打ち切られていた)
         let root_iters = if env_str!("ENOMOTO_MIP_P2RIT").is_some_and(|v| v.contains('a')) || heur_adapt() { heur_root_iters } else { root_iters };
-        self.root_lp_secs = t_root_lp.elapsed().as_secs_f64();
+        self.root_lp_secs = t_root_lp.elapsed().as_secs_f64().max(comp_keep.as_ref().map_or(0.0, |k| k.secs));
         if !self.params.submip && self.snap.is_none() {
             super::record_root_lp(root_obj, self.root_lp_secs);
         }
         if rootrestart2('e') || rootrestart2('m') {
             self.rr2_root_done();
         }
-        self.root_lp_ticks = crate::ticks::total() - tk_root_lp;
+        self.root_lp_ticks = (crate::ticks::total() - tk_root_lp).max(comp_keep.as_ref().map_or(0.0, |k| k.ticks));
+        if !self.params.submip && self.snap.is_none() && self.pool_tid == 0 && self.params.restarts == 0 && root_st == LpStatus::Optimal && self.lp.num_rows() == self.p.m {
+            super::compsplit::keep_root(|| super::compsplit::RootKeep {
+                fp: super::rows_fingerprint(&self.p.rows),
+                n: self.p.n,
+                basis: self.lp.basis(),
+                dse: self.lp.dse_snapshot(),
+                iters: root_iters,
+                ticks: self.root_lp_ticks,
+                secs: self.root_lp_secs,
+            });
+        }
         if !self.params.submip {
             // 最大を残す (裏のカットの写しの根の LP は主の基底から 1 反復で終わり、0 秒で上書きしてしまうので)。正の f64 のビットは
             // 大小の順が整数と同じ
@@ -21784,7 +21830,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                 }
                 // 試作 `ENOMOTO_MIP_FORMSTAGE` の `x` ([`super::formstage`]): 最初の根のカットの終わりまでを測って終える
-                if super::formstage::at('x') && !self.params.submip && self.snap.is_none() {
+                if super::formstage::at('x') && !self.params.submip && self.snap.is_none() && super::formstage::stop_here(self.free_cols_now()) {
                     self.join_fj_thread();
                     let lb = self.root_bound_now(root_obj);
                     if super::formstage::at('S') {
