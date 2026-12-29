@@ -2303,7 +2303,7 @@ fn infeasible_certified(q: &MipProblem) -> Result<(), Option<Vec<f64>>> {
     if level == 0 {
         return Ok(());
     }
-    let mut lp = crate::simplex::mip_lp::TwoStageLp::new(&q.col_lo, &q.col_up, &q.cost, &q.rows, &q.row_lo, &q.row_up);
+    let mut lp = crate::simplex::mip_lp::TwoStageLp::new_arc(&q.col_lo, &q.col_up, &q.cost, q.rows.arc(), &q.row_lo, &q.row_up);
     let st = lp.solve(&lp::SolveLimits { deadline: crate::cancel::deadline(), ..Default::default() });
     let r = match st {
         lp::LpStatus::Infeasible => {
@@ -2533,7 +2533,7 @@ pub(super) fn polish_ipm(p: &MipProblem, x: &mut Vec<f64>, z: f64, deadline: Opt
             up[j] = v;
         }
     }
-    let lp = crate::simplex::mip_lp::TwoStageLp::new(&lo, &up, &p.cost, &p.rows, &p.row_lo, &p.row_up);
+    let lp = crate::simplex::mip_lp::TwoStageLp::new_arc(&lo, &up, &p.cost, p.rows.arc(), &p.row_lo, &p.row_up);
     let dl = deadline.unwrap_or_else(|| std::time::Instant::now() + std::time::Duration::from_secs(1 << 30));
     let ab: Option<crate::simplex::mip_lp::IpmAbort> = abort.map(|a| std::sync::Arc::new(move || a.load(std::sync::atomic::Ordering::Relaxed)) as crate::simplex::mip_lp::IpmAbort);
     let ip = crate::ticks::without_budget(|| crate::simplex::mip_lp::with_ipm_abort(ab, || lp.interior_point(false, false, dl)));
@@ -2904,7 +2904,7 @@ pub(super) fn polish_in_problem_warm_ext(p: &MipProblem, x: &mut Vec<f64>, z: f6
             up[j] = v;
         }
     }
-    let mut lp = crate::simplex::mip_lp::TwoStageLp::new(&lo, &up, &p.cost, &p.rows, &p.row_lo, &p.row_up);
+    let mut lp = crate::simplex::mip_lp::TwoStageLp::new_arc(&lo, &up, &p.cost, p.rows.arc(), &p.row_lo, &p.row_up);
     // 基底の写し: 固定した整数列は基底から外し (非基底の下限)、カットの行の分は捨てる (行の数の過不足は `set_basis` の修復でスラックを足す・構造列を外す)
     let mut info = (0usize, 0usize, 0usize);
     // 診断 `ENOMOTO_MIP_POLISH_STATS` の `c`: 基底を写さずに解く (温める効き目の比べ)
@@ -4818,8 +4818,8 @@ fn rowerr_sides(p: &MipProblem) -> Option<(Vec<f64>, Vec<f64>)> {
 /// 前処理の途中の問題 `p` の LP (境界は `lo`・`up`、目的は `c`)。桁落ちした行は誤差の分だけ緩める ([`rowerr_sides`])
 fn presolve_lp(p: &MipProblem, lo: &[f64], up: &[f64], c: &[f64]) -> crate::simplex::mip_lp::TwoStageLp {
     match rowerr_sides(p) {
-        Some((rl, ru)) => crate::simplex::mip_lp::TwoStageLp::new(lo, up, c, &p.rows, &rl, &ru),
-        None => crate::simplex::mip_lp::TwoStageLp::new(lo, up, c, &p.rows, &p.row_lo, &p.row_up),
+        Some((rl, ru)) => crate::simplex::mip_lp::TwoStageLp::new_arc(lo, up, c, p.rows.arc(), &rl, &ru),
+        None => crate::simplex::mip_lp::TwoStageLp::new_arc(lo, up, c, p.rows.arc(), &p.row_lo, &p.row_up),
     }
 }
 
@@ -5045,28 +5045,38 @@ mod drop_fixed_tests {
     }
 }
 
-/// 問題 `a` の列を詰める (残す列 `keep`、元の列 -> 新しい列 `map`。落とす列は `base` の値で行の両辺へ移す。目的の定数は `offset`)
-pub(crate) fn squeeze_fixed(a: &MipProblem, offset: f64, keep: &[usize], map: &[usize], base: &[f64]) -> MipProblem {
-    let (mut rows, mut row_lo, mut row_up) = (Vec::with_capacity(a.m), Vec::with_capacity(a.m), Vec::with_capacity(a.m));
+/// 問題 `a` の列を詰める (残す列 `keep`、元の列 -> 新しい列 `map`。落とす列は `base` の値で行の両辺へ移す。目的の定数は `offset`)。
+/// `done` は同じ `keep`・`map` で詰め終えた (元, 詰めたもの) の組: 元の行が同じなら詰めた行・列も同じなので、作り直さずに共有する
+/// (解く問題・[`SYM_ORIG`]・[`rowsym`] の表の元は同じ行のことが多く、別々に詰めると neos-3402454-bohle で 1 組 約 400 MB。analysis/bohlemem_20261228)
+pub(crate) fn squeeze_fixed(a: &MipProblem, offset: f64, keep: &[usize], map: &[usize], base: &[f64], done: &[(&MipProblem, &MipProblem)]) -> MipProblem {
+    let same = done.iter().find(|(o, q)| o.n == a.n && q.n == keep.len() && o.rows == a.rows).map(|(_, q)| *q);
+    let (mut rows, mut row_lo, mut row_up) = (Vec::with_capacity(if same.is_some() { 0 } else { a.m }), Vec::with_capacity(a.m), Vec::with_capacity(a.m));
     for i in 0..a.m {
         let mut c = 0.0;
-        let r: Vec<(usize, f64)> = a.rows[i]
-            .iter()
-            .filter_map(|&(j, v)| {
-                if map[j] == usize::MAX {
-                    c += v * base[j];
-                    None
-                } else {
-                    Some((map[j], v))
-                }
-            })
-            .collect();
-        rows.push(r);
+        for &(j, v) in a.rows[i].iter().filter(|e| map[e.0] == usize::MAX) {
+            c += v * base[j];
+        }
+        if same.is_none() {
+            rows.push(a.rows[i].iter().filter(|e| map[e.0] != usize::MAX).map(|&(j, v)| (map[j], v)).collect::<Vec<(usize, f64)>>());
+        }
         row_lo.push(a.row_lo[i] - c);
         row_up.push(a.row_up[i] - c);
     }
     let sel = |v: &[f64]| keep.iter().map(|&j| v[j]).collect::<Vec<f64>>();
-    MipProblem::from_rows(sel(&a.col_lo), sel(&a.col_up), sel(&a.cost), offset, a.sense_sign, keep.iter().map(|&j| a.is_int[j]).collect(), rows, row_lo, row_up)
+    let (lo, up, cost, int) = (sel(&a.col_lo), sel(&a.col_up), sel(&a.cost), keep.iter().map(|&j| a.is_int[j]).collect());
+    let Some(q) = same else { return MipProblem::from_rows(lo, up, cost, offset, a.sense_sign, int, rows, row_lo, row_up) };
+    if rowshare_diag() {
+        assert!(q.rows.iter().zip(a.rows.iter()).all(|(x, r)| x.iter().copied().eq(r.iter().filter(|e| map[e.0] != usize::MAX).map(|&(j, v)| (map[j], v)))) && q.rows.len() == a.m, "ROWSHARE: squeezed rows differ");
+        assert!(*q.cols == MipProblem::columns_of(q.n, &q.rows), "ROWSHARE: squeezed columns differ");
+        eprintln!("ROWSHARE: squeezed problem shared ({} nonzeros)", q.nnz);
+    }
+    MipProblem::from_rows_cols(lo, up, cost, offset, a.sense_sign, int, q.rows.clone(), q.cols.clone(), row_lo, row_up)
+}
+
+/// 診断 `ENOMOTO_MIP_ROWSHARE_DIAG` (解き方は変えない): 共有した行・列・LP の行列 ([`squeeze_fixed`]・
+/// [`crate::simplex::mip_lp::TwoStageLp::new_arc`]) を一から作ったものと照合し、違えば止める
+pub(crate) fn rowshare_diag() -> bool {
+    env_str!("ENOMOTO_MIP_ROWSHARE_DIAG").is_some()
 }
 
 /// [`DropFixed`] を作る (落とせないとき・落とす列がないときは `None`)。[`RESTART_SOL`]・[`RESTART_CUTS`] はここで詰めた番号に写す
@@ -5124,9 +5134,8 @@ pub(crate) fn drop_fixed(p: &MipProblem, verbose: bool, carry: bool) -> Option<D
             offset += p.cost[j] * lo[j];
         }
     }
-    let squeeze = |a: &MipProblem, offset: f64| squeeze_fixed(a, offset, &keep, &map, &base);
     let nnz0 = p.nnz;
-    let mut q = squeeze(p, offset);
+    let mut q = squeeze_fixed(p, offset, &keep, &map, &base, &[]);
     if has_imp {
         for (k, &j) in keep.iter().enumerate() {
             q.col_lo[k] = lo[j];
@@ -5145,7 +5154,7 @@ pub(crate) fn drop_fixed(p: &MipProblem, verbose: bool, carry: bool) -> Option<D
         let o = t.borrow().clone();
         let o2 = o.as_ref().map(|o| {
             let off = o.offset + (0..o.n).filter(|&j| map[j] == usize::MAX).map(|j| o.cost[j] * base[j]).sum::<f64>();
-            std::sync::Arc::new(squeeze(o, off))
+            std::sync::Arc::new(squeeze_fixed(o, off, &keep, &map, &base, &[(p, &q)]))
         });
         *t.borrow_mut() = o2;
         o
@@ -13038,7 +13047,7 @@ fn tighten_vubs(prob: &mut MipProblem, verbose: bool) -> Option<usize> {
     list.truncate(tunable!("ENOMOTO_T_MIP_TIGHTEN_VUBS_MAX", 200usize, usize));
     let deadline = t0 + std::time::Duration::from_secs_f64(tunable!("ENOMOTO_T_MIP_TIGHTEN_VUBS_TIME", 1.0, f64));
     let mut c = vec![0.0; n];
-    let mut lp = crate::simplex::mip_lp::TwoStageLp::new(&prob.col_lo, &prob.col_up, &c, &prob.rows, &prob.row_lo, &prob.row_up);
+    let mut lp = crate::simplex::mip_lp::TwoStageLp::new_arc(&prob.col_lo, &prob.col_up, &c, prob.rows.arc(), &prob.row_lo, &prob.row_up);
     match lp.solve(&SolveLimits { deadline: Some(deadline), ..Default::default() }) {
         LpStatus::Optimal => {}
         LpStatus::Infeasible => return None,
@@ -16320,7 +16329,7 @@ fn diag_costshift(prob: &MipProblem, base: usize) {
     // (r) 根の LP の双対値
     let deadline = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
     let t1 = std::time::Instant::now();
-    let mut lp = TwoStageLp::new(&prob.col_lo, &prob.col_up, &prob.cost, &prob.rows, &prob.row_lo, &prob.row_up);
+    let mut lp = TwoStageLp::new_arc(&prob.col_lo, &prob.col_up, &prob.cost, prob.rows.arc(), &prob.row_lo, &prob.row_up);
     let st_r = lp.solve(&SolveLimits { deadline, ..Default::default() });
     let it_r = lp.total_iterations();
     let (fix_r, neg_r) = if st_r == LpStatus::Optimal {
