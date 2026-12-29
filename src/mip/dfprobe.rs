@@ -589,10 +589,12 @@ impl Windows {
         let wt = crate::ticks::weights()[crate::ticks::PROP];
         let other = super::prelcg::other_eff(p);
         let floor = tunable!("ENOMOTO_T_MIP_DFPROBE_FLOOR", 1e7, f64);
-        let half = 0.5 * other.map_or(0.0, |o| o.1) / wt;
-        let total = half.max(floor) as u64;
+        // 全体の上限の割合 `ENOMOTO_T_MIP_DFPROBE_SHARE` (既定 0.5)。最初の窓は割合によらず 0.5 / 8 (上限をゆるめた腕の比べのため)
+        let o = other.map_or(0.0, |o| o.1) / wt;
+        let half = 0.5 * o;
+        let total = (tunable!("ENOMOTO_T_MIP_DFPROBE_SHARE", 0.5, f64) * o).max(floor) as u64;
         // 下限で決まる (前処理のほかの仕事が小さい) ときは窓 1 つ
-        let len = if fixed { budget } else if half < floor { total } else { total / 8 };
+        let len = if fixed { budget } else if half < floor { floor as u64 } else { (half / 8.0) as u64 };
         Windows { fixed, budget, wt, other, total, start: 0, len, gain: 0, windows: 1, last: None }
     }
     /// 前処理のほかの仕事の成果 ÷ ticks

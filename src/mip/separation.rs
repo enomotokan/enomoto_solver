@@ -6221,6 +6221,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let dump_dir = env_str!("ENOMOTO_MIP_DEBUG_DUMP_CUT_LP").filter(|_| !self.params.submip && job.is_none());
             let dump_state = dump_dir.as_ref().filter(|_| env_str!("ENOMOTO_MIP_DEBUG_CUT_LP_RESOLVE").is_some_and(|v| v.contains('v'))).map(|_| self.lp.save_state());
             let dump_basis = dump_dir.as_ref().map(|_| (self.lp.basis_cols(), self.lp.dse_weights()));
+            // 書くのは求解の前の写し (先回りの分離 [`Self::cutpipe_solve`] を切らずに済み、道筋が変わらない)。`ENOMOTO_T_MIP_DEBUG_DUMP_CUT_LP_MIN` = k:
+            // k 反復以上かかった LP だけを書く (既定 0 で全部)
+            let dump_pre = dump_dir.as_ref().map(|_| self.lp.clone());
             // `ENOMOTO_MIP_CUT_DSE_EXACT` (試作、既定では使わない): カットを足した LP を、引き継いだ DSE 重みではなく出発の基底の
             // 厳密な重み (行ごとに BTRAN 1 回) から解く。引き継いだ重みは求解をまたいで更新を重ねるうちに厳密な値から大きく
             // 外れ (physiciansched6-2 では 1e8〜1e9 の重みが数百行)、カットを足した LP の反復が数倍〜十数倍に増えることがある
@@ -6276,7 +6279,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 crate::simplex::mip_lp::FORCE_RESUME_ONCE.with(|c| c.set(true));
             }
             // 試作 `ENOMOTO_MIP_CUTPIPE` ([`cutpipe_mode`]): 空いたコアがあれば LP を別のスレッドで解き、その間に x_k を先回りで分離する
-            let pipe_go = cutpipe.is_some() && dump_dir.is_none() && super::fj::free_cores() >= 1 && !crate::ticks::has_gate() && !self.sep.tls.probe_tk.1.is_finite() && !self.time_up() && pipe_sl.1 >= pipe_sl.0;
+            let pipe_go = cutpipe.is_some() && super::fj::free_cores() >= 1 && !crate::ticks::has_gate() && !self.sep.tls.probe_tk.1.is_finite() && !self.time_up() && pipe_sl.1 >= pipe_sl.0;
             let mut st = if pipe_go {
                 let (st, spec, sl) = self.cutpipe_solve(&x, SolveLimits { iteration_limit: solve_lim, cutoff: cut_cutoff, deadline: lp_deadline });
                 pipe_spec = Some(spec);
@@ -6446,10 +6449,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                 }
             }
-            if let Some(dir) = &dump_dir {
+            if let Some(dir) = dump_dir.as_ref().filter(|_| self.lp.total_iterations() - it0 >= tunable!("ENOMOTO_T_MIP_DEBUG_DUMP_CUT_LP_MIN", 0u64, u64)) {
                 let prefix = format!("{dir}/cutlp_r{round}_{st:?}");
                 let (b, w) = dump_basis.as_ref().unwrap();
-                let r = self.lp.dump_lp(&prefix, b.as_deref(), w.as_deref());
+                let r = dump_pre.as_ref().unwrap().dump_lp(&prefix, b.as_deref(), w.as_deref());
                 eprintln!("MIP: cut round {round}: LP {st:?} after {} iters ({:.3}s), written to {prefix}.mps/.bas ({r:?})", self.lp.total_iterations() - it0, t_lp0.elapsed().as_secs_f64());
                 // 診断 (`ENOMOTO_MIP_DEBUG_CUT_LP_RESOLVE`): 上限で止まった LP を、同じスレッドで新しい LP として解き直す
                 if (st == LpStatus::TimeLimit || (dump_state.is_some() && self.lp.total_iterations() - it0 > lim)) && env_str!("ENOMOTO_MIP_DEBUG_CUT_LP_RESOLVE").is_some() {
@@ -10419,17 +10422,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 let Some((j, _)) = best else { break };
                 // 相手の行: 未使用で j を含むもの。効いている行を優先し、同じ組では乱数で選ぶ
-                let mut pick: Option<(usize, f64)> = None;
-                for &i in &col_rows[j] {
-                    if used_row[i] {
-                        continue;
-                    }
-                    let score = if tight(i) { 2.0 } else { 1.0 } + 0.5 * self.rand();
-                    if pick.is_none_or(|(_, sc)| score > sc) {
-                        pick = Some((i, score));
-                    }
-                }
-                let Some((r, _)) = pick else { break };
+                let pick = pick_partner(&mut self.rng, &col_rows[j], &tightv, &used_row, &weights);
+                let Some(r) = pick else { break };
                 let arj = lp_rows[r].iter().find(|&&(k, _)| k == j).map_or(0.0, |&(_, a)| a);
                 if arj.abs() < 1e-9 {
                     break;
@@ -13606,6 +13600,109 @@ fn sep_parallel_parts(c: &SepParCtx, row_m: usize, zh_on: bool, clique: Option<&
     let clique = it.next().unwrap_or_default();
     let rows: Vec<Candidate> = it.flatten().collect();
     SepParts { rows, zh, clique, timed_out: timed.load(Ordering::Relaxed), cpu }
+}
+
+/// 経路の集約 ([`Solver::path_aggregation`]) の相手の行を選ぶ。行 `rows` (番号の昇順) のうち使っていないもの (`used` が偽。使ったものは `weights` の行) に
+/// 前から順に乱数を 1 つずつ引き、点 (効いていれば 2、いなければ 1) + 0.5 × 乱数 が最大のもの (同じなら前) を返す。
+/// 効いている行の点は、効いていない行の点より必ず大きく、点は乱数の整数 (上の 53 ビット) について単調なので、効いている行が 1 つ見つかった後は、
+/// 整数が今の最大を超えた行だけ、効いているかと点を見る。app1-1 では 1 つの連続列が何千本もの行に出て、その大半が効いているので、
+/// 捨てる点の計算が命令の 33% だった (analysis/rework_20261228)
+fn pick_partner(rng: &mut u64, rows: &[usize], tight: &[bool], used: &[bool], weights: &[(usize, f64)]) -> Option<usize> {
+    use super::heuristics::{rng_bits, rng_next, rng_value};
+    let mut x = *rng;
+    let mut best: Option<(usize, f64)> = None;
+    // 効いている行が見つかるまで: 全部の行に点を付ける
+    let mut pos = 0;
+    let mut top = None;
+    while pos < rows.len() && top.is_none() {
+        let i = rows[pos];
+        pos += 1;
+        if used[i] {
+            continue;
+        }
+        x = rng_next(x);
+        let score = if tight[i] { 2.0 } else { 1.0 } + 0.5 * rng_value(x);
+        if best.is_none_or(|(_, sc)| score > sc) {
+            best = Some((i, score));
+        }
+        if tight[i] {
+            top = Some(rng_bits(x));
+        }
+    }
+    if let (Some(mut top), Some((mut bi, mut bs))) = (top, best) {
+        // 使った行は乱数を引かないので、その位置で区切る
+        let mut cut: Vec<usize> = Vec::with_capacity(weights.len());
+        for &(i, _) in weights {
+            let q = pos + rows[pos..].partition_point(|&r| r < i);
+            cut.extend((q..rows.len()).take_while(|&q| rows[q] == i));
+        }
+        cut.sort_unstable();
+        for end in cut.into_iter().chain(std::iter::once(rows.len())) {
+            // 行の番号は、超えたときだけ読む
+            for q in pos..end {
+                x = rng_next(x);
+                let u = rng_bits(x);
+                if u > top && tight[rows[q]] {
+                    let i = rows[q];
+                    top = u;
+                    let score = 2.0 + 0.5 * rng_value(x);
+                    if score > bs {
+                        (bi, bs) = (i, score);
+                    }
+                }
+            }
+            pos = end + 1;
+        }
+        best = Some((bi, bs));
+    }
+    *rng = x;
+    best.map(|t| t.0)
+}
+
+#[cfg(test)]
+mod pick_partner_tests {
+    use super::super::heuristics::{rng_next, rng_value};
+
+    /// 全部の行に点を付ける前の形と、選ぶ行も乱数の状態も同じか
+    #[test]
+    fn same_as_full_scan() {
+        let mut s = 0x1234_5678_9abc_def1u64;
+        let mut next = |m: u64| {
+            s = rng_next(s);
+            (s >> 7) % m
+        };
+        for t in 0..4000u64 {
+            let n = 1 + next(if t % 10 == 0 { 5000 } else { 40 }) as usize;
+            let mut rows: Vec<usize> = (0..2 * n).filter(|_| next(2) == 0).collect();
+            if t % 7 == 0 {
+                // 同じ行が 2 度出る列
+                rows = rows.iter().flat_map(|&i| vec![i; 1 + (i % 3 == 0) as usize]).collect();
+            }
+            let dens = [1, 2, 10, 300][(t % 4) as usize];
+            let tight: Vec<bool> = (0..2 * n).map(|_| next(dens) == 0).collect();
+            let mut used = vec![false; 2 * n];
+            let mut weights: Vec<(usize, f64)> = Vec::new();
+            for _ in 0..next(7) {
+                let i = next(2 * n as u64) as usize;
+                if !used[i] {
+                    used[i] = true;
+                    weights.push((i, 1.0));
+                }
+            }
+            let r0 = next(u64::MAX) | 1;
+            let (mut a, mut best) = (r0, None::<(usize, f64)>);
+            for &i in rows.iter().filter(|&&i| !used[i]) {
+                a = rng_next(a);
+                let sc = if tight[i] { 2.0 } else { 1.0 } + 0.5 * rng_value(a);
+                if best.is_none_or(|(_, b)| sc > b) {
+                    best = Some((i, sc));
+                }
+            }
+            let mut b = r0;
+            let got = super::pick_partner(&mut b, &rows, &tight, &used, &weights);
+            assert_eq!((got, b), (best.map(|t| t.0), a));
+        }
+    }
 }
 
 /// [`Solver::path_aggregation_highs`] の許容誤差

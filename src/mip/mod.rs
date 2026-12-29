@@ -46,6 +46,7 @@ pub(crate) mod rowfold;
 mod sumfold;
 pub(crate) mod sumcut;
 pub(crate) mod impcut;
+pub(crate) mod rlt;
 /// `ENOMOTO_MIP_ZEROSIDE`: 暫定解がない間、目的を 0 にした根の問題を横で解いて最初の解を渡す
 pub(crate) mod zeroside;
 pub(crate) mod structype;
