@@ -1,0 +1,64 @@
+MIP: fixed-integer LP improved incumbent 1.1832266817e3 -> 8.6479243305e2
+MIP: new incumbent 8.6479243305e2 at node 0 (0.01s) [tree]
+MIP: root LP basis from the presolve LP probing: none
+MIP: SHRINK presolve end: restart 0, t 0.025s, incumbent 8.6479243305e2, fixed integer columns 0, free columns 708 of 708, root reduced-cost fixings 0
+MIP: root LP -9.3163884517e2 (832 iters, 0.06s)
+MIP: root LP size: rows 1060, free columns 708, nonzeros 3696
+MIP: root LP work: 0.032002 tick-s (832 iters, 0.033s)
+MIP: SHRINK root LP end: restart 0, t 0.065s, incumbent 8.6479243305e2, fixed integer columns 0, free columns 708 of 708, root reduced-cost fixings 0
+MIP: RLT: detect 0.000s work 0.000 of budget 0.144 products 698 (eq 0, both 0, under 698, over 0; int*int 0) relations 698 [rel+rel 0, rel+ib 0, rel+clq 0, rel+row2 0, rel+bnd 0, ib+row2 698] cand 698 redundant 0 clique_exact 0 ib_row2_pairs 698 rows3 0 rows2 792
+MIP: RLT: sep 0.001s work 0.001 viol_prod 516 evals 7884 direct 0 full 0 (two-sided 0) mixtight 0 mix 0
+MIP: RLT: 0 candidates, 0 after its own selection, nonzeros 0
+MIP: new incumbent 8.5650771305e2 at node 0 (0.31s) [tree (LCG)]
+MIP: OBJPROBE r: round 0: randomized rounding none (incumbent Some(856.5077130530002) -> Some(856.5077130530002), 0.00s, 0.33s)
+MIP: RLT: sep 0.001s work 0.001 viol_prod 698 evals 10662 direct 0 full 0 (two-sided 0) mixtight 0 mix 0
+MIP: RLT: 0 candidates, 0 after its own selection, nonzeros 0
+MIP: OBJPROBE r: round 1: randomized rounding none (incumbent Some(856.5077130530002) -> Some(856.5077130530002), 0.00s, 0.62s)
+MIP: RLT: gain 0.000e0 work 0.002 vs others 2.009e0 0.437: rate ratio 0.000e0 credit 0.000
+MIP: RLT: 0 candidates, 0 after its own selection, nonzeros 0
+MIP: OBJPROBE r: round 2: randomized rounding none (incumbent Some(856.5077130530002) -> Some(856.5077130530002), 0.00s, 0.94s)
+MIP: RLT: gain 0.000e0 work 0.002 vs others 7.366e0 0.731: rate ratio 0.000e0 credit 0.000
+MIP: RLT: 0 candidates, 0 after its own selection, nonzeros 0
+MIP: new incumbent 8.3615200305e2 at node 0 (1.23s) [tree (LCG)]
+MIP: OBJPROBE r: round 3: randomized rounding none (incumbent Some(836.1520030530003) -> Some(836.1520030530003), 0.01s, 1.31s)
+MIP: RLT: gain 0.000e0 work 0.002 vs others 1.393e1 1.051: rate ratio 0.000e0 credit 0.000
+MIP: RLT: 0 candidates, 0 after its own selection, nonzeros 0
+MIP: OBJPROBE r: round 4: randomized rounding none (incumbent Some(836.1520030530003) -> Some(836.1520030530003), 0.00s, 1.57s)
+MIP: RLT: gain 0.000e0 work 0.002 vs others 2.238e1 1.396: rate ratio 0.000e0 credit 0.000
+MIP: RLT: 0 candidates, 0 after its own selection, nonzeros 0
+MIP: OBJPROBE r: round 5: randomized rounding none (incumbent Some(836.1520030530003) -> Some(836.1520030530003), 0.00s, 1.95s)
+MIP: RLT: gain 0.000e0 work 0.002 vs others 2.360e1 1.753: rate ratio 0.000e0 credit 0.000
+MIP: RLT: 0 candidates, 0 after its own selection, nonzeros 0
+MIP: OBJPROBE r: round 6: randomized rounding none (incumbent Some(836.1520030530003) -> Some(836.1520030530003), 0.00s, 2.30s)
+MIP: RLT: gain 0.000e0 work 0.002 vs others 2.652e1 2.187: rate ratio 0.000e0 credit 0.000
+MIP: RLT: 0 candidates, 0 after its own selection, nonzeros 0
+SEPLEARN root restarts 0 root: gain 2.651748e1 sep secs 1.568 ticks 2189337189
+SEPLEARN root restarts 0 root rlt        calls 7 cands 0 chosen 0 act1 0 gain 0.0000e0 (0.0%) surv 0/0 (0%) secs 0.003 ticks 1847032 work 7 skipped 0 capped 0 score 0.10
+CUTSTOP {"reason":"no_cands","restarts":0,"bg":false,"second":false,"rounds":8,"max_rounds":25,"phase2":false,"stall":0,"intobj_stall":0,"obj0":-9.3163884517e2,"obj1":-9.0512136256e2,"lp_ok":true,"inc":8.3615200305e2,"nfrac":48,"fsum":12.0317,"nint":48,"ncuts":7,"t_loop":2.564,"t":2.674,"sense":1,"tk_loop":3353046955,"tk_lp":32002208}
+MIP: cut loop done: 7 cuts added, 7 in LP, pool 7 cuts (2066 nonzeros), obj -9.3163884517e2 -> -9.0512136256e2
+MIP: LMBOOST: not used (Local-MIP improvements 0, last at 0.00s, incumbent only from the FJ thread false, gap 2.082, 2.67s)
+MIP:   interior rounding: ENOMOTO_MIP_HO4_ACFIX=d: LP bounds global true, dual true, -L 2.394e-4; fixed 0 integer columns at the lower bound and 0 at the upper bound, tightened 0+0 (newly fixed 0, incumbent columns cut off Some(0), work 0.03, 0.03s)
+MIP: after root heuristics: incumbent Some(836.1520030530003) (2.82s)
+MIP: root objective probing: skipped (gap 1.924e0 (LP -9.0512136256e2, incumbent 8.3615200305e2), 48 fractional binaries)
+MIP: restart check: newly fixed 0, integer columns 48, free at the root 48, threshold 0.5, root LP 0.03s
+MIP: fixed-integer LP improved incumbent 6.8091892403e2 -> 6.6148636305e2
+MIP: new incumbent 6.6148636305e2 at node 29 (6.98s) [tree rounding]
+MIP: fixed-integer LP improved incumbent 3.3627639924e2 -> 3.3260302305e2
+MIP: new incumbent 3.3260302305e2 at node 31 (6.99s) [tree rounding]
+MIP: fixed-integer LP improved incumbent 3.0780824037e2 -> 2.7532216305e2
+MIP: new incumbent 2.7532216305e2 at node 34 (7.00s) [tree rounding]
+MIP: fixed-integer LP improved incumbent 1.2095428616e2 -> 7.3163763053e1
+MIP: new incumbent 7.3163763053e1 at node 130 (7.89s) [tree rounding]
+MIP: fixed-integer LP improved incumbent 6.9202861568e0 -> -2.3245356947e1
+MIP: new incumbent -2.3245356947e1 at node 131 (7.90s) [tree rounding]
+MIP: new incumbent -3.6464016947e1 at node 313 (8.44s) [tree]
+MIP: new incumbent -1.1965447695e2 at node 433 (8.79s) [tree]
+MIP: new incumbent -1.2846691695e2 at node 1061 (11.67s) [tree]
+MIP: new incumbent -1.3287313695e2 at node 1103 (11.78s) [tree]
+MIP: PLUNGEDEEP phi: skipped (no incumbent) 0, cutoff drops 6; sibling [n 5949 dPhi/ticks 1.098e-8 (closed 3.691e-9 rise 6.302e-9 udrop 9.824e-10) dPhi1/ticks 4.364e-6 udrop dives 3 udrop sum 2.630e1] queue [n 413 dPhi/ticks 6.571e-8 (closed 1.171e-9 rise 3.388e-8 udrop 3.066e-8) dPhi1/ticks -8.082e-6 udrop dives 2 udrop sum 3.817e2]
+MIP: PAR4ROLE: helpers a 0 b 0, helper solutions 0, accepted as incumbent 0, s heuristics while waiting 0 found 0
+MIP: leaves with all integer columns fixed and no LP result (all threads, cumulative): 0; closed by a fresh LP: infeasible 0 at the prune limit 0 new incumbent 0; left unresolved 0
+MIP: cuts violated by the incumbent (all threads): incumbent inside the bounds 0, outside 0
+MIP: POLISH_STRICT=2: incumbent polishes 1 (replaced 1), 0.003s; polished on acceptance (POLISH_NEED) 33
+MIP: ORIGCHK: checked 12 incumbents in the original problem, 1 violated it beyond rounding, 1 polished there (value replaced), 0 rejected, 0 not checked before the deadline, 0 not mappable, 0.004s; integral node LPs branched instead of closed 0
+{"status": "optimal", "objective": -132.87313694699984, "bound": -132.88642426069484, "nodes": 12683, "time": 66.17338952100545, "first": 0.06607018}
