@@ -21,6 +21,7 @@ print("RES "+json.dumps(dict(status="time_limit" if s=="time limit reached" else
 X = {"nof": {"ENOMOTO_MIP_TREEEFF": "rpshg"}, "df": {"ENOMOTO_MIP_HO4_ACFIX": "df"}, "allh": {"ENOMOTO_MIP_RESTART_ALL_HEURS": "1"}, "solr": {"ENOMOTO_MIP_CUTNOCAP": "r"}, "r": {"ENOMOTO_MIP_CUTNOCAP": "r"}, "cut": {"ENOMOTO_MIP_RR2UB": "wr"}}
 # r・solr の CUTNOCAP は今のコードにない札だった (= ours・sol の回し直し)。c・solc: 根のカットの回数・裏の手間・裏の待ちの上限を外す (止めるのは停滞と根の時間 60 秒)
 NC = {"ENOMOTO_T_MIP_CUT_ROUNDS": "1000", "ENOMOTO_T_MIP_BG_DETERM_WORK": "200", "ENOMOTO_MIP_BG_DETERM_WAITCUT": "0"}
+X.update(rr={"ENOMOTO_MIP_ROOTRESTART2": "0"}, rrds={"ENOMOTO_MIP_ROOTRESTART2": "0", "ENOMOTO_MIP_DUALSTACK": "1"})  # rr: 根の再スタートの判定を前の形 (固定の割合だけ) に戻す
 X.update(c=NC, solc=NC, ds={"ENOMOTO_MIP_DUALSTACK": "1"}, dsc={"ENOMOTO_MIP_DUALSTACK": "1", "ENOMOTO_MIP_RR2UB": "wr"})  # ds: 双対を重ねて固定を増やす試作、dsc: それ + 打ち切り値
 X["dfc"] = {"ENOMOTO_MIP_HO4_ACFIX": "df", "ENOMOTO_MIP_RR2UB": "wr"}  # df: 解析的中心の双対で固定、dfc: それ + 打ち切り値
 sys.path.insert(0, str(M / "scripts")); from check_flags import check
@@ -44,8 +45,8 @@ U += [(p, q, (x,)) for q in (0, 2, 3) for p, x in (("rd-rplusc-21", "nof"), ("sa
 U += [(p, q, ("sol", "hsol") if i % 2 else ("hsol", "sol")) for i, q in enumerate((0, 2)) for p in P]  # (3) 同じ最適解を最初に渡す
 U += [(p, q, ("allh",)) for q in (0, 2) for p in ("s250r10", "nexp-150-20-8-5")]  # 再スタートの後に、前に失敗したヒューリスティクスも回す
 U += [(p, q, ("cut",)) for q in (0, 2) for p in CUT] + [("nexp-150-20-8-5", q, ("solr", "r") if q else ("r", "solr")) for q in (0, 2)]
-U = [(p, q, w) for q in (0, 2) for p in ("neos-873061", "satellites2-60-fs") for w in (("ds",), ("dsc",))] + [(p, q, w) for q in (0, 2) for p in ("neos-873061", "satellites2-60-fs") for w in (("df",), ("dfc",))] + [("nexp-150-20-8-5", q, ("solc", "c") if q else ("c", "solc")) for q in (0, 2)] + U
-U.sort(key=lambda u: not (u[2][0] in ("sol", "hsol", "cut", "solr", "r", "ds", "dsc", "df", "dfc", "c", "solc") and u[0] in P[:3] + P[5:]))  # 再スタートの 4 問の sol・hsol を先に (並び 2 の後に順だけ変えた)
+U = [("neos-873061", q, w) for q in (2, 0) for w in (("rr",), ("rrds",))] + [(p, q, w) for q in (0, 2) for p in ("neos-873061", "satellites2-60-fs") for w in (("ds",), ("dsc",))] + [(p, q, w) for q in (0, 2) for p in ("neos-873061", "satellites2-60-fs") for w in (("df",), ("dfc",))] + [("nexp-150-20-8-5", q, ("solc", "c") if q else ("c", "solc")) for q in (0, 2)] + U
+U.sort(key=lambda u: not (u[2][0] in ("rr", "rrds", "sol", "hsol", "cut", "solr", "r", "ds", "dsc", "df", "dfc", "c", "solc") and u[0] in P[:3] + P[5:]))  # 再スタートの 4 問の sol・hsol を先に (並び 2 の後に順だけ変えた)
 for p, q, ws in U:
     ws = [w for w in ws if (p, q, w) not in done]
     if not ws: continue
