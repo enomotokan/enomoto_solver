@@ -67,6 +67,29 @@ for i in 1 2 3 4; do
   if same_src; then
     git fetch -q origin "$B" && git merge -q --no-edit FETCH_HEAD || { echo "push_checked: merge に失敗 (衝突を直してからもう一度)"; exit 1; }
     same_src || { echo "push_checked: merge の後の src が遠隔と違う"; exit 1; }
+  else
+    # src を変える push が、全部のテストの間 (6〜11 分) に入った別の src で弾かれたとき (HEAD5、2026-12-29。同じ台が 5 回続けて弾かれたため):
+    # 自分の版は全部のテストを通っているので、取り込んだ版は軽い確かめ (ビルドと 1 スレッドの mip::cuts・presolve) だけで出し、
+    # 全部のテストは push の後に回す。落ちたら終了コード 2 で知らせるので、すぐ直すか自分の commit を revert する
+    git fetch -q origin "$B" && git merge -q --no-edit FETCH_HEAD || { echo "push_checked: merge に失敗 (衝突を直してからもう一度)"; exit 1; }
+    out=$(mktemp)
+    CT=(cargo test --release --config 'target.x86_64-unknown-linux-gnu.rustflags=["-C","link-arg=-L/usr/local/lib","-C","link-arg=-lpython3.13"]')
+    for f in mip::cuts presolve; do
+      LD_LIBRARY_PATH=/usr/local/lib "${CT[@]}" --lib $f > "$out" 2>&1 && grep -q "^test result: ok" "$out" && ! grep -q FAILED "$out" || { echo "push_checked: 取り込んだ版の軽い確かめ ($f) が通らないので push しない (出力 $out)"; exit 1; }
+    done
+    git push -q $up origin "HEAD:$B" || continue
+    git log --oneline -1
+    echo "push_checked: 取り込んだ版は軽い確かめだけで push した。全部のテストを今から回す"
+    LD_LIBRARY_PATH=/usr/local/lib "${CT[@]}" > "$out" 2>&1; rc=$?
+    ENOMOTO_MIP_THREADS=4 LD_LIBRARY_PATH=/usr/local/lib timeout 1800 "${CT[@]}" --lib mip:: >> "$out" 2>&1; rc4=$?
+    if [ $rc -ne 0 ] || [ $rc4 -ne 0 ] || grep -q FAILED "$out"; then
+      echo "push_checked: push の後の全部のテストが通らない (1T $rc・4T $rc4、出力 $out)。すぐ直すか、自分の commit を revert して HEAD5 に知らせること"
+      exit 2
+    fi
+    git rev-parse HEAD > "$T"
+    echo "push_checked: push の後の全部のテストも通った"
+    rm -f "$out"
+    exit 0
   fi
 done
 echo "push_checked: push に失敗"

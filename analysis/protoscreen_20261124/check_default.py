@@ -234,6 +234,8 @@ mik-250-20-75-4 (5849 → 5081) のノード数が変わった (目的値は同�
 2026-12-28 (利用者の承認「5個とも既定化」・HEAD5 の依頼、analysis/noconst_20261224 の 6.23・6.24 節): 決め打ちの値を 5 個消した (`EQPROP_ROUNDS`・`GAP1_PROBE_ROUNDS`・
 `GAP1_PROBE_ITERMULT`・`DENSE_DENSITY_THRESHOLD`・`LIT_EXPLAIN_BUDGET`)。6 問とも基準と一致した (2 回解いて同じ) ので、`ref_default.json` は書き直していない。
 古い値へ戻す札は残していない。
+2026-12-29: 測る版の .so の場所を標準エラーに出し、src より古ければ注意を出す。相対の PYTHONPATH も呼んだ側の絶対パスに直す (前は `PYTHONPATH=python` で別の作業木から
+呼ぶと、この台本のある作業木の古い .so を測った。qnet1 4・mik 6327 の「台による違い」の正体、analysis/rootbd_20261228)。
 """
 import json, os, subprocess, sys
 from pathlib import Path
@@ -255,6 +257,12 @@ dropped = sorted(k for k in os.environ if k.startswith("ENOMOTO_"))
 if dropped:
     print("check_default: 環境変数 " + " ".join(f"{k}={os.environ[k]}" for k in dropped) + " は無視した。設定は引数で渡すこと"
           + " (例: python check_default.py ENOMOTO_LU_REFAC_BAL=0)", file=sys.stderr, flush=True)
+# 子は WT で走るので、相対の PYTHONPATH (`PYTHONPATH=python`) は呼んだ側ではなく WT の python を指してしまう。呼んだ側から見た絶対パスに直す
+if os.environ.get("PYTHONPATH"):
+    os.environ["PYTHONPATH"] = os.pathsep.join(os.path.abspath(q) for q in os.environ["PYTHONPATH"].split(os.pathsep) if q)
+so = Path(subprocess.run([sys.executable, "-c", "import enomoto_solver._core as c; print(c.__file__)"], cwd=WT, stdout=subprocess.PIPE, text=True, check=True).stdout.strip())
+newer = [q for q in (so.parents[2] / "src").rglob("*.rs") if q.stat().st_mtime > so.stat().st_mtime] if len(so.parents) > 2 else []
+print(f"check_default: 測る版 {so}" + (f" — 注意: src の {len(newer)} 個のファイルより古い (ビルドし直していない疑い)" if newer else ""), file=sys.stderr, flush=True)
 got = {}
 bad = []
 for p, ref in REF.items():
