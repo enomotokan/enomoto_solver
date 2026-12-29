@@ -21651,6 +21651,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if super::formstage::at('x') && !self.params.submip && self.snap.is_none() {
                     self.join_fj_thread();
                     let lb = self.root_bound_now(root_obj);
+                    if super::formstage::at('S') {
+                        // 秒の予算 (0 なら、そこまでにかかった秒)
+                        let b = tunable!("ENOMOTO_T_MIP_BOUNDTRY_SECS", 0.0, f64);
+                        let b = if b > 0.0 { b } else { self.params.tl_base - self.secs_left() };
+                        if self.boundtry_simple(b) {
+                            return self.finish_root_gap("simple cut loop after the root cuts (FORMSTAGE S)", self.prune_limit());
+                        }
+                    }
                     if super::formstage::at('L') && self.boundtry_lcg(lb) {
                         return self.finish_root_gap("LCG after the root cuts (FORMSTAGE L)", self.prune_limit());
                     }
