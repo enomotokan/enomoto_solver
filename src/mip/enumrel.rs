@@ -1676,7 +1676,7 @@ mod tests {
     fn relations_hold_at_every_feasible_point() {
         let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
         let mut cnt = [0usize; NKIND];
-        let (mut npts, mut ncl, mut nbb, mut neq6) = (0usize, 0usize, 0usize, 0usize);
+        let (mut npts, mut ncl, mut nbb, mut neq6, mut ndiff) = (0usize, 0usize, 0usize, 0usize, 0usize);
         for case in 0..150_000 {
             let (p, pts) = random(&mut rng);
             let mut d = Domain::new(&p);
@@ -1714,7 +1714,11 @@ mod tests {
                 wk.keep = true;
                 wk.rec(&mut d, 0);
                 let l6: HashSet<u32> = wk.leaves.iter().map(|l| l.mask).collect();
-                assert!(l4.is_subset(&l6), "case {case}");
+                // 連続列は幅の 3 割以上の締めしか採らないので、連続列のある問題では枝の順で葉 (実行可能とは限らない) が変わりうる
+                if !l4.is_subset(&l6) {
+                    assert!(p.is_int.iter().any(|&b| !b), "case {case}: 整数列だけの問題で、枝の順で葉が変わった");
+                    ndiff += 1;
+                }
                 let mut bb = Bb::default();
                 assert!(backbone(&p, &mut d, &vars, &w, u64::MAX, &mut bb) || pts.is_empty());
                 assert!(pts.iter().all(|x| inside(&d, x)), "case {case}: 1 つずつ確かめる形の締めが実行可能な点を切った");
@@ -1773,7 +1777,7 @@ mod tests {
                 }
             }
         }
-        println!("関係 {cnt:?} 点 {npts} 節 {ncl} 締め {nbb} 枝の順で葉の数が同じ {neq6}");
+        println!("関係 {cnt:?} 点 {npts} 節 {ncl} 締め {nbb} 枝の順で葉の数が同じ {neq6} 違う {ndiff}");
         assert!(cnt[..5].iter().all(|&c| c > 50));
     }
 
