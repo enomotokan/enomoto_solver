@@ -1,0 +1,30 @@
+MIP: PRECHAIN L: incumbent 2.0000000000e0 to the presolve LCG
+MIP: new incumbent 2.0000000000e0 at node 0 (0.01s) [tree]
+MIP: root LP basis from the presolve LP probing: none
+MIP: SHRINK presolve end: restart 0, t 0.012s, incumbent 2.0000000000e0, fixed integer columns 0, free columns 2590 of 2590, root reduced-cost fixings 0
+MIP: root LP 0.0000000000e0 (2343 iters, 0.52s)
+MIP: root LP size: rows 1981, free columns 2590, nonzeros 73446
+MIP: root LP work: 0.420656 tick-s (2343 iters, 0.509s)
+MIP: SHRINK root LP end: restart 0, t 0.525s, incumbent 2.0000000000e0, fixed integer columns 0, free columns 2590 of 2590, root reduced-cost fixings 0
+MIP: OBJPROBE r: round 0: randomized rounding none (incumbent Some(2.0) -> Some(2.0), 0.00s, 0.90s)
+MIP: OBJPROBE r: round 1: randomized rounding none (incumbent Some(2.0) -> Some(2.0), 0.00s, 1.10s)
+MIP: OBJPROBE r: round 2: randomized rounding none (incumbent Some(2.0) -> Some(2.0), 0.00s, 1.26s)
+MIP: OBJPROBE r: round 3: randomized rounding none (incumbent Some(2.0) -> Some(2.0), 0.00s, 1.42s)
+MIP: OBJPROBE r: round 4: randomized rounding none (incumbent Some(2.0) -> Some(2.0), 0.00s, 1.59s)
+CUTSTOP {"reason":"stall","restarts":0,"bg":false,"second":false,"rounds":5,"max_rounds":25,"phase2":false,"stall":10,"intobj_stall":0,"obj0":0.0000000000e0,"obj1":0.0000000000e0,"lp_ok":true,"inc":2.0000000000e0,"nfrac":442,"fsum":91.4632,"nint":2517,"ncuts":74,"t_loop":1.061,"t":1.593,"sense":1,"tk_loop":1208914715,"tk_lp":420656158}
+MIP: cut loop done: 114 cuts added, 74 in LP, pool 290 cuts (27091 nonzeros), obj 0.0000000000e0 -> 0.0000000000e0
+MIP: LMBOOST: not used (Local-MIP improvements 0, last at 0.00s, incumbent only from the FJ thread false, gap 1.000, 1.59s)
+MIP: ROOTRESTART2 tree work: 4.10s (RR2FIX w: elapsed so far without the root heuristics and the background cut wait; root LP 0.000000e0, root bound 0.000000e0, incumbent 2.000000e0, cut loop 1.07s, left 595.90s)
+MIP: background cuts: determ BgDeterm { win: 5, eps: 0.0001, unit: 2343, work_iters: 46860, rate: 0.0, cont: true, gap_eps: 0.0 } (root LP 2343 iters)
+MIP: background cuts: basis with the column values not passed (root LP 0.51s)
+CUTSTOP {"reason":"stall","restarts":0,"bg":true,"second":false,"rounds":6,"max_rounds":1000,"phase2":false,"stall":10,"intobj_stall":0,"obj0":0.0000000000e0,"obj1":0.0000000000e0,"lp_ok":true,"inc":null,"nfrac":463,"fsum":93.7620,"nint":2517,"ncuts":75,"t_loop":0.646,"t":0.797,"sense":1,"tk_loop":568875857,"tk_lp":134974294}
+MIP:   interior rounding: ENOMOTO_MIP_HO4_ACFIX=d: LP bounds global true, dual true, -L 1.137e-5; fixed 6 integer columns at the lower bound and 0 at the upper bound, tightened 0+0 (newly fixed 79, incumbent columns cut off Some(0), work 4.71, 0.89s)
+MIP: after root heuristics: incumbent Some(2.0) (3.87s)
+MIP: the the LCG thread in the root heuristics 2.0010000000e-6 closed the gap to the prune limit 2.0010000000e-6 (incumbent Some(2.0), 3.87s)
+MIP: PAR4ROLE: helpers a 0 b 0, helper solutions 0, accepted as incumbent 0, s heuristics while waiting 0 found 0
+MIP: leaves with all integer columns fixed and no LP result (all threads, cumulative): 0; closed by a fresh LP: infeasible 0 at the prune limit 0 new incumbent 0; left unresolved 0
+MIP: cuts violated by the incumbent (all threads): incumbent inside the bounds 0, outside 0
+MIP: PRECHAIN L summary: incumbents to the LCG 1 (first at 0.81s), LCG under the cutoff: 82 conflicts, 82 learned (0 units), LCG solutions to Local-MIP 0, cutoff-based LCG bounds to FJ 0, LP probing with a cutoff 0 (children cut by the cutoff 0, reduced-cost fixings 0)
+MIP: POLISH_STRICT=2: incumbent polishes 0 (replaced 0), 0.000s; polished on acceptance (POLISH_NEED) 1
+MIP: ORIGCHK: checked 1 incumbents in the original problem, 0 violated it beyond rounding, 0 polished there (value replaced), 0 rejected, 0 not checked before the deadline, 0 not mappable, 0.000s; integral node LPs branched instead of closed 0
+{"status": "optimal", "objective": 2.0, "bound": 2.0, "nodes": 0, "time": 6.394982609999715, "first": 1.113305302}

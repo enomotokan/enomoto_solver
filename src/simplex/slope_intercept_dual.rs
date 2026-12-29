@@ -150,6 +150,87 @@ pub(crate) fn pivlog_take() -> [u64; 20] {
     PIVLOG.with(|p| std::mem::take(&mut *p.borrow_mut()))
 }
 
+/// 診断 `ENOMOTO_DIAG_FTRANKIND=K` (analysis/rootlp5_20261229 の 6 節): `K` 反復ごとに、融合した FTRAN の 3 本 (入る列・DSE の `tau`・
+/// 境界の反転) を、写した因子で 1 本ずつ解き直して計る。本体の因子・値・時計には触らないので道筋は変わらない。
+/// `ENOMOTO_DEBUG_LU_TINYCNT` を併用すると `U` 段で触った要素数も出る
+mod ftran_kind {
+    use super::sparse_lu::{tiny_cnt_ftran, FtLu, GpScratch};
+    use std::time::Instant;
+    /// [回数, 右辺の非零, 結果の非零, うち 1e-14 超, 超疎の ns, 全走査の ns, U の起点, うち屑, U の要素, うち屑の分]
+    #[derive(Default)]
+    struct Acc {
+        kind: [[f64; 10]; 3],
+        shape: [f64; 4],
+        fused_ns: f64,
+        n: f64,
+    }
+    thread_local!(static ACC: std::cell::RefCell<Acc> = std::cell::RefCell::new(Acc::default()));
+
+    pub(super) fn every() -> usize {
+        static V: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+        *V.get_or_init(|| env_str!("ENOMOTO_DIAG_FTRANKIND").and_then(|v| v.parse().ok()).unwrap_or(0))
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn sample(lu: &FtLu, m: usize, col: &[(usize, f64)], rho: &[f64], flip: Option<&[f64]>, fused_ns: usize) {
+        let lu = lu.clone();
+        let sp = |v: &[f64]| -> Vec<(usize, f64)> { v.iter().enumerate().filter(|x| *x.1 != 0.0).map(|(i, &x)| (i, x)).collect() };
+        let rhs = [Some(col.to_vec()), Some(sp(rho)), flip.map(sp)];
+        let (mut scratch, mut out, mut gp) = (vec![0.0; m], vec![0.0; m], GpScratch::new(m));
+        ACC.with(|a| {
+            let mut a = a.borrow_mut();
+            a.n += 1.0;
+            a.fused_ns += fused_ns as f64;
+            for (s, v) in a.shape.iter_mut().zip(lu.diag_shape()) {
+                *s += v as f64;
+            }
+            for (k, b) in rhs.iter().enumerate() {
+                let Some(b) = b else { continue };
+                let mut ns = [0.0; 2];
+                let mut cnt = [0u64; 4];
+                for (h, t) in ns.iter_mut().enumerate() {
+                    gp.u_hyper = h == 0;
+                    // 1 回目はキャッシュを温めるだけ
+                    for rep in 0..2 {
+                        let c0 = tiny_cnt_ftran();
+                        let t0 = Instant::now();
+                        lu.solve_sparse_into_hyper(b, &mut scratch, &mut gp, &mut out);
+                        *t = t0.elapsed().as_nanos() as f64;
+                        if h == 0 && rep == 0 {
+                            let c1 = tiny_cnt_ftran();
+                            for i in 0..4 {
+                                cnt[i] = c1[i] - c0[i];
+                            }
+                        }
+                    }
+                }
+                let nz = out.iter().filter(|v| **v != 0.0).count();
+                let big = out.iter().filter(|v| v.abs() > 1e-14).count();
+                let add = [1.0, b.len() as f64, nz as f64, big as f64, ns[0], ns[1], cnt[0] as f64, cnt[1] as f64, cnt[2] as f64, cnt[3] as f64];
+                for (x, y) in a.kind[k].iter_mut().zip(add) {
+                    *x += y;
+                }
+            }
+        });
+    }
+
+    pub(super) fn report(m: usize) {
+        let a = ACC.with(|a| std::mem::take(&mut *a.borrow_mut()));
+        if a.n == 0.0 {
+            return;
+        }
+        let s = a.shape.map(|v| v / a.n);
+        eprintln!("FTRANKIND m {m} samples {} fused_us {:.1} nnz_L {:.0} nnz_U {:.0} nnz_R {:.0} n_R {:.1}", a.n, a.fused_ns / a.n / 1e3, s[0], s[1], s[2], s[3]);
+        for (name, k) in ["aq", "dse", "bfrt"].iter().zip(&a.kind) {
+            if k[0] > 0.0 {
+                let p = |i: usize| k[i] / k[0];
+                eprintln!("FTRANKIND {name} n {} rhs {:.1} nnz {:.1} big {:.1} hyper_us {:.1} full_us {:.1} u_src {:.0} u_src_tiny {:.0} u_el {:.0} u_el_tiny {:.0}", k[0], p(1), p(2), p(3), p(4) / 1e3, p(5) / 1e3, p(6), p(7), p(8), p(9));
+            }
+        }
+    }
+}
+
 /// `ENOMOTO_PROF_PHASES_EXT` 診断用のフェーズ別計時カウンタ(`simplex::prof_phases` の拡張版)。
 /// [`solve_slope_intercept_dual`] の主ループの時間がどこで使われるかを測る。値はすべてナノ秒または
 /// 回数の累計で、`reset` で 0 に戻し `report` で標準エラーに出力する。制御フローには使わない。
@@ -4328,6 +4409,187 @@ fn refresh_row(rows: &mut InfeasibleRows, dev_cache: &mut RowDevCache, row_bound
     }
 }
 
+/// 試作 `ENOMOTO_T_XB_FAST=1` (既定 0、analysis/rootlp5_20261229 の 7 節): 傾きのステップが 0 の `x_B` 更新を、行ごとの分岐なしで行う。
+///
+/// 触った行 (`alpha` かフリップ結果が非ゼロ) のうち [`refresh_row`] が何かを書き換えうる行 (許容誤差を超えて外れている・集合に入っている・
+/// 傾きが非ゼロ) だけに印を付け、その行にだけ `refresh_row` を行番号の昇順に呼ぶ。残りの行 (実行可能で集合の外) では `refresh_row` は
+/// 何も変えないので、`x_B`・逸脱のキャッシュ・集合の並びは逐次版とビット一致。値が変わらない行も判定は省かない
+/// (一時的に集合から外した行は、触ったときに戻す決まりのため)。
+#[allow(clippy::too_many_arguments)]
+fn xb_update_fast(
+    list: Option<&[u32]>,
+    m: usize,
+    alpha: &[f64],
+    theta: f64,
+    flip: Option<&[f64]>,
+    x_b_base: &mut [f64],
+    x_b_slope: &[f64],
+    rows: &mut InfeasibleRows,
+    dev_cache: &mut RowDevCache,
+    rb: &RowBounds,
+) {
+    let tol = rb.tol;
+    if let Some(l) = list {
+        for &i in l {
+            let i = i as usize;
+            let a = alpha[i];
+            let mut x = x_b_base[i];
+            if let Some(f) = flip {
+                let ca = f[i];
+                x = if ca != 0.0 { x - ca } else { x };
+            }
+            x = if a != 0.0 { x - a * theta } else { x };
+            x_b_base[i] = x;
+            let [lo, hi] = rb.flat[i];
+            if (lo - x > tol) | (x - hi > tol) | (x_b_slope[i] != 0.0) | rows.contains(i) {
+                refresh_row(rows, dev_cache, rb, x_b_base, x_b_slope, i);
+            }
+        }
+        return;
+    }
+    #[cfg(target_arch = "x86_64")]
+    let wide = std::arch::is_x86_feature_detected!("avx2");
+    let mut at = 0usize;
+    while at < m {
+        let n = XB_BLOCK.min(m - at);
+        let r = at..at + n;
+        let mut mark = [0u8; XB_BLOCK];
+        let (a, x, s, b, f) = (&alpha[r.clone()], &mut x_b_base[r.clone()], &x_b_slope[r.clone()], &rb.flat[r.clone()], flip.map(|f| &f[r.clone()]));
+        let p = rows.positions(r);
+        #[cfg(target_arch = "x86_64")]
+        let any = if wide {
+            // SAFETY: `wide` は AVX2 が使えるときだけ真
+            unsafe { xb_block_avx2(a, theta, f, x, s, b, p, tol, &mut mark) }
+        } else {
+            xb_block(a, theta, f, x, s, b, p, tol, &mut mark)
+        };
+        #[cfg(not(target_arch = "x86_64"))]
+        let any = xb_block(a, theta, f, x, s, b, p, tol, &mut mark);
+        if any {
+            for (k, &mk) in mark[..n].iter().enumerate() {
+                if mk != 0 {
+                    refresh_row(rows, dev_cache, rb, x_b_base, x_b_slope, at + k);
+                }
+            }
+        }
+        at += n;
+    }
+}
+
+/// [`xb_update_fast`] が 1 度に扱う行の数 (配列の置き場の大きさで、結果には効かない)。
+const XB_BLOCK: usize = 64;
+
+/// [`xb_update_fast`] の 1 区間: `x_B` を更新し、`refresh_row` が要る行に印を付ける。印があれば真。
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn xb_block(a: &[f64], theta: f64, f: Option<&[f64]>, x: &mut [f64], s: &[f64], b: &[[f64; 2]], p: &[u32], tol: f64, mark: &mut [u8; XB_BLOCK]) -> bool {
+    let n = a.len();
+    let (x, s, b, p, mark) = (&mut x[..n], &s[..n], &b[..n], &p[..n], &mut mark[..n]);
+    let mut any = 0u8;
+    match f {
+        Some(f) => {
+            let f = &f[..n];
+            for k in 0..n {
+                let (fk, ak) = (f[k] != 0.0, a[k] != 0.0);
+                let v = if fk { x[k] - f[k] } else { x[k] };
+                let v = if ak { v - a[k] * theta } else { v };
+                x[k] = v;
+                let need = (b[k][0] - v > tol) | (v - b[k][1] > tol) | (s[k] != 0.0) | InfeasibleRows::is_member(p[k]);
+                mark[k] = ((fk | ak) & need) as u8;
+                any |= mark[k];
+            }
+        }
+        None => {
+            for k in 0..n {
+                let ak = a[k] != 0.0;
+                let v = if ak { x[k] - a[k] * theta } else { x[k] };
+                x[k] = v;
+                let need = (b[k][0] - v > tol) | (v - b[k][1] > tol) | (s[k] != 0.0) | InfeasibleRows::is_member(p[k]);
+                mark[k] = (ak & need) as u8;
+                any |= mark[k];
+            }
+        }
+    }
+    any != 0
+}
+
+/// [`xb_block`] の AVX2 版 (同じ式を広いレジスタで計算するだけ。積和演算は使わないので値はビット一致)。
+///
+/// # Safety
+/// AVX2 が使える CPU でだけ呼ぶこと。
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[allow(clippy::too_many_arguments)]
+unsafe fn xb_block_avx2(a: &[f64], theta: f64, f: Option<&[f64]>, x: &mut [f64], s: &[f64], b: &[[f64; 2]], p: &[u32], tol: f64, mark: &mut [u8; XB_BLOCK]) -> bool {
+    xb_block(a, theta, f, x, s, b, p, tol, mark)
+}
+
+#[cfg(test)]
+mod xb_fast_tests {
+    use super::*;
+
+    /// [`xb_update_fast`] は行ごとに [`refresh_row`] を呼ぶ逐次版と、値・集合の並び・逸脱のキャッシュがビット一致する
+    /// (負の 0・無限の境界・傾きつきの行・外れているのに集合から外した行を混ぜる)。
+    #[test]
+    fn matches_the_row_by_row_update() {
+        let mut st = 0x9e3779b97f4a7c15u64;
+        let mut rnd = |n: u64| {
+            st ^= st << 13;
+            st ^= st >> 7;
+            st ^= st << 17;
+            (st >> 11) % n
+        };
+        for case in 0..2000 {
+            let m = 1 + rnd(200) as usize;
+            let vals = [0.0, -0.0, 1.0, -1.0, 0.5, 1e-9, -1e-9, 1e-17, 3.0, -2.5];
+            let mut pick = |zeros: u64| if rnd(10) < zeros { vals[rnd(2) as usize] } else { vals[2 + rnd(8) as usize] };
+            let alpha: Vec<f64> = (0..m).map(|_| pick(5)).collect();
+            let flip: Vec<f64> = (0..m).map(|_| pick(7)).collect();
+            let slope: Vec<f64> = (0..m).map(|_| if pick(5) == 3.0 { 1.0 } else { 0.0 }).collect();
+            let x0: Vec<f64> = (0..m).map(|_| pick(3)).collect();
+            let flat: Vec<[f64; 2]> = (0..m)
+                .map(|_| {
+                    let (a, b) = (pick(2), pick(2));
+                    [if a == 3.0 { f64::NEG_INFINITY } else { a.min(b) }, if b == 3.0 { f64::INFINITY } else { a.max(b) }]
+                })
+                .collect();
+            let bound = |v: f64| v.is_finite().then(|| Affine1::new(v, 0.0));
+            let rb = RowBounds { lower: flat.iter().map(|f| bound(f[0])).collect(), upper: flat.iter().map(|f| bound(f[1])).collect(), flat, noise: vec![false; m], tol: 1e-9 };
+            let theta = [1.0, -0.5, 1e-9, 0.0, 7.0][case % 5];
+            let use_flip = case % 2 == 0;
+            let touched: Vec<u32> = (0..m).filter(|&i| alpha[i] != 0.0 || (use_flip && flip[i] != 0.0)).map(|i| i as u32).collect();
+            let start = || {
+                let (mut rows, mut dev) = (InfeasibleRows::new(m), RowDevCache::new(m));
+                rebuild_rows(&mut rows, &mut dev, m, &rb, &x0, &slope);
+                for i in (0..m).step_by(7) {
+                    rows.set(i, false);
+                }
+                (rows, dev, x0.clone())
+            };
+            let (mut r0, mut d0, mut xa) = start();
+            for &i in &touched {
+                let i = i as usize;
+                if use_flip && flip[i] != 0.0 {
+                    xa[i] -= flip[i];
+                }
+                if alpha[i] != 0.0 {
+                    xa[i] -= alpha[i] * theta;
+                }
+                refresh_row(&mut r0, &mut d0, &rb, &xa, &slope, i);
+            }
+            for list in [None, Some(&touched[..])] {
+                let (mut r1, mut d1, mut xb) = start();
+                xb_update_fast(list, m, &alpha, theta, use_flip.then_some(&flip[..]), &mut xb, &slope, &mut r1, &mut d1, &rb);
+                assert_eq!(xa.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), xb.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), "x_B, case {case}");
+                assert_eq!(r0.rows, r1.rows, "rows, case {case}");
+                for &i in &r0.rows {
+                    assert_eq!((d0.dir[i], d0.dev[i].base.to_bits(), d0.dev[i].slope.to_bits()), (d1.dir[i], d1.dev[i].base.to_bits(), d1.dev[i].slope.to_bits()), "deviation, case {case}");
+                }
+            }
+        }
+    }
+}
+
 /// 並列の `x_B` 更新 ([`xb_update_par`]) の 1 行の演算の種類。主ループの逐次版の 3 つの経路と同じ演算をする。
 #[derive(Clone, Copy)]
 enum XbMode {
@@ -6753,6 +7015,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             xprof("main_ext");
             if profile_phases {
                 prof_phases::report(wall_t0.elapsed().as_nanos() as usize);
+                ftran_kind::report(m);
             }
             // 時間・反復の上限で止まるときは、求められていれば今の基底・DSE 重み・非基底列の置き場所を残す (続きを解くため)
             if WANT_STOP_STATE.with(|w| w.get()) && matches!(ext_stop(), ExtStop::TimeLimit | ExtStop::IterationLimit) {
@@ -7078,6 +7341,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 if z1 < -Z_SLOPE_TOL && !opts.distinguish_infeasible_unbounded {
                     if profile_phases {
                         prof_phases::report(wall_t0.elapsed().as_nanos() as usize);
+                        ftran_kind::report(m);
                     }
                     return Some(SimplexResult { status: Status::InfeasibleOrUnbounded, x: None });
                 }
@@ -7137,6 +7401,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             }
             if profile_phases {
                 prof_phases::report(wall_t0.elapsed().as_nanos() as usize);
+                ftran_kind::report(m);
             }
             if noise_diag {
                 eprintln!("DEBUG_EXT: degenerate_pivots={diag_degen} max_run={diag_degen_max_run} cost_shifts={diag_shift_events} shifted_cols={diag_shift_cols} harris2_shifts={diag_h2_shifts} xb_mismatch={:.3e}@{}", diag_xb_mismatch.0, diag_xb_mismatch.1);
@@ -7740,6 +8005,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             }
             if profile_phases {
                 prof_phases::report(wall_t0.elapsed().as_nanos() as usize);
+                ftran_kind::report(m);
             }
             if phase == Phase::A {
                 // 傾き問題は `x^1 = 0` で実行可能(論文 7.1 節)なので段階 A が実行不能を証明することは
@@ -8155,6 +8421,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             }
             if profile_phases {
                 prof_phases::report(wall_t0.elapsed().as_nanos() as usize);
+                ftran_kind::report(m);
             }
             if phase == Phase::A {
                 // 段階 A は実行不能を証明できない(傾き問題は `x^1 = 0` で実行可能、論文 7.1 節)ので数値的破綻として `None`。
@@ -8457,6 +8724,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         lc.gate(dcl::DRHS, kernel.density_col().expected(), crate::params::lu::EXPECTED_DENSE_FRACTION);
         // 部分 `tau` は DSE 重み更新が入る列の非ゼロ行だけを読む場合(フリップ結果の併合なし)に限る。
         kernel.ftran_track().partial_tau = partial_tau && !combined_pending;
+        let mut kind_t: Option<usize> = None;
         timed!(profile_phases, prof_phases::FTRAN, {
             if profile_phases && kernel.density_col().predicts_dense() && !lu.should_use_dense_solve(std.cols.col(q).len()) {
                 prof_phases::DENSITY_GATE_FTRANS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -8477,9 +8745,11 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 FtranFuse::None
             };
             let lc_t0 = lc.now();
+            let kind_t0 = (ftran_kind::every() > 0 && iter_idx % ftran_kind::every() == 0).then(std::time::Instant::now);
             let (a_nnz, b_nnz, c_nnz) =
                 kernel.ftran_fused::<BIG>(&lu, std.cols.col(q), fuse, &mut alpha_full, &mut tau, &mut combined_alpha_base, Some(&mut rho_steps), par_ftran_dense);
             lc.add_ns(dcl::SOLVEUS + 1, lc_t0);
+            kind_t = kind_t0.map(|t| t.elapsed().as_nanos() as usize);
             if let Some(c) = c_nnz {
                 combined_base_nnz = c;
             }
@@ -8499,6 +8769,9 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 prof_phases::DENSITY_COL_AQ_PPT.store((kernel.density_col().expected() * 1000.0) as usize, std::sync::atomic::Ordering::Relaxed);
             }
         });
+        if let Some(ns) = kind_t {
+            ftran_kind::sample(&lu, m, std.cols.col(q), &rho, combined_deferred.then_some(&combined_base[..]), ns);
+        }
         if combined_deferred {
             combined_nnz = combined_base_nnz + combined_slope_nnz;
             density_bfrt.record(combined_base_nnz, m);
@@ -8877,6 +9150,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 None
             }
         };
+        let xb_fast = tunable!("ENOMOTO_T_XB_FAST", 0u8, u8) != 0;
         // 結果が密なとき、`x_B` 更新を行の区間ごとに並列に行うか (`xb_update_par`、ビット一致)。
         let xb_par_threads = {
             let min_m = tunable!("ENOMOTO_T_PAR_XB_MIN_M", PAR_XB_MIN_M, usize);
@@ -8902,6 +9176,25 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                     XbMode::Slope { check_a: list.is_none() }
                 };
                 xb_update_par(list, m, xb_par_threads, mode, &alpha_full, theta_base, theta_slope, &combined_alpha_base, &combined_alpha_slope, &mut x_b_base, &mut x_b_slope, &mut infeasible_rows, &mut row_dev, &row_bounds);
+                if combined_pending {
+                    for &i in &combined_touched {
+                        rhs_inc_base[i] -= combined_base[i];
+                        if rhs_inc_slope.is_empty() && combined_slope[i] != 0.0 {
+                            rhs_inc_slope.resize(m, 0.0);
+                        }
+                        if !rhs_inc_slope.is_empty() {
+                            rhs_inc_slope[i] -= combined_slope[i];
+                        }
+                        combined_base[i] = 0.0;
+                        combined_slope[i] = 0.0;
+                        combined_touched_flag[i] = false;
+                    }
+                    combined_touched.clear();
+                }
+            } else if xb_fast && theta_slope == 0.0 && !(combined_pending && combined_slope_nonzero) {
+                let list = xb_list_len.map(|k| &xb_rows[..k]);
+                let flip = if combined_pending { Some(&combined_alpha_base[..m]) } else { None };
+                xb_update_fast(list, m, &alpha_full, theta_base, flip, &mut x_b_base, &x_b_slope, &mut infeasible_rows, &mut row_dev, &row_bounds);
                 if combined_pending {
                     for &i in &combined_touched {
                         rhs_inc_base[i] -= combined_base[i];
@@ -9487,6 +9780,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     }
     if profile_phases {
         prof_phases::report(wall_t0.elapsed().as_nanos() as usize);
+        ftran_kind::report(m);
     }
     if env_str!("ENOMOTO_DEBUG_DISCARD_MAX").is_some() {
         eprintln!("DISCARD_MAX {discards_since_pivot_max} iters={max_iters} m={m} exhausted");

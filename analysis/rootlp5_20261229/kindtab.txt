@@ -1,0 +1,74 @@
+== ns1760995 反復 58885 48375 us/反復 ('1372.6', '89.9') 1971
+  btran(rho_p)      111.6     59.4  差     52.3  比 1.88
+  price              52.8     82.6  差    -29.8  比 0.64
+  chuzr              53.8     83.7  差    -30.0  比 0.64
+  chuzc1             10.1     27.1  差    -17.0  比 0.37
+  bfrt               50.4     24.2  差     26.2  比 2.08
+  ftran             619.9    565.2  差     54.7  比 1.10
+  xb_update         175.4     47.9  差    127.5  比 3.66
+  dse_update         23.5     19.4  差      4.1  比 1.21
+  dual_update         6.5      5.4  差      1.2  比 1.21
+  ft_update          35.7     14.7  差     21.0  比 2.43
+  refactor           94.1     45.0  差     49.1  比 2.09
+  1 回の us: FTRAN (48375, 175.07) DSE (45047, 418.91999999999996) BFRT (4174, 280.44) INVERT (140, 10099.0) 再分解 133
+    xb_alpha_nnz/iter=8913.7 xb_flip_nnz/iter=2951.9 xb_list_used=55.6% chuzr_heap_used=55.6%
+  FTRANKIND m 25945 samples 1178 fused_us 621.7 nnz_L 13990 nnz_U 258937 nnz_R 20077 n_R 253.8
+  FTRANKIND aq n 1178 rhs 35.4 nnz 8774.0 big 4112.8 hyper_us 279.4 full_us 175.1 u_src 801 u_src_tiny 484 u_el 63618 u_el_tiny 39457
+  FTRANKIND dse n 1178 rhs 721.1 nnz 21258.8 big 20800.0 hyper_us 733.3 full_us 406.5 u_src 2469 u_src_tiny 106 u_el 201893 u_el_tiny 9715
+  FTRANKIND bfrt n 21 rhs 167.3 nnz 19663.9 big 11602.5 hyper_us 387.9 full_us 301.6 u_src 1619 u_src_tiny 811 u_el 135764 u_el_tiny 72793
+  HiGHS 結果の密度 [('FTRAN', '391'), ('FTRAN BFRT', '548'), ('FTRAN DSE', '14770')]
+== ns1644855 反復 58229 66156 us/反復 ('4186.5', '90.7') 3873
+  btran(rho_p)      462.0    175.7  差    286.3  比 2.63
+  price             265.8    292.2  差    -26.4  比 0.91
+  chuzr              87.3     51.7  差     35.6  比 1.69
+  chuzc1             69.8    163.5  差    -93.7  比 0.43
+  bfrt              130.8      2.1  差    128.6  比 61.02
+  ftran            1754.2    953.1  差    801.1  比 1.84
+  xb_update         342.9    104.2  差    238.7  比 3.29
+  dse_update         51.2     40.0  差     11.2  比 1.28
+  dual_update        33.7     13.1  差     20.6  比 2.57
+  ft_update         104.2     33.3  差     70.9  比 3.13
+  refactor          494.3     85.6  差    408.8  比 5.78
+  1 回の us: FTRAN (66156, 285.22999999999996) DSE (66156, 667.89) BFRT (483, 293.56) INVERT (312, 11387.0) 再分解 142
+    xb_alpha_nnz/iter=15152.7 xb_flip_nnz/iter=3778.4 xb_list_used=22.6% chuzr_heap_used=22.6%
+  FTRANKIND m 30496 samples 1165 fused_us 1691.2 nnz_L 43778 nnz_U 711587 nnz_R 73147 n_R 209.3
+  FTRANKIND aq n 1165 rhs 36.2 nnz 15182.0 big 12676.8 hyper_us 910.9 full_us 487.8 u_src 7563 u_src_tiny 1275 u_el 105929 u_el_tiny 11236
+  FTRANKIND dse n 1165 rhs 5389.5 nnz 21315.8 big 20943.3 hyper_us 2796.2 full_us 1494.8 u_src 12701 u_src_tiny 361 u_el 631660 u_el_tiny 38629
+  FTRANKIND bfrt n 1 rhs 20305.0 nnz 20305.0 big 20305.0 hyper_us 295.8 full_us 241.3 u_src 0 u_src_tiny 0 u_el 0 u_el_tiny 0
+  HiGHS 結果の密度 [('FTRAN', '6033'), ('FTRAN BFRT', '1344'), ('FTRAN DSE', '20358')]
+== savsched1 反復 113930 159126 us/反復 ('3528.1', '89.9') 2902
+  btran(rho_p)      462.3    176.7  差    285.6  比 2.62
+  price             499.0    289.1  差    209.8  比 1.73
+  chuzr             170.3     11.6  差    158.7  比 14.63
+  chuzc1            295.8    162.2  差    133.6  比 1.82
+  bfrt              137.2     14.8  差    122.4  比 9.24
+  ftran            1164.3    669.6  差    494.7  比 1.74
+  xb_update         124.3     22.6  差    101.7  比 5.50
+  dse_update         37.7      8.2  差     29.4  比 4.58
+  dual_update       151.0     20.6  差    130.4  比 7.33
+  ft_update          19.1      6.7  差     12.4  比 2.86
+  refactor          110.3     60.2  差     50.2  比 1.83
+  1 回の us: FTRAN (159126, 181.28) DSE (159126, 488.3) BFRT (42569, 55.507000000000005) INVERT (209, 20390.0) 再分解 125
+    xb_alpha_nnz/iter=3441.2 xb_flip_nnz/iter=1019.3 xb_list_used=100.0% chuzr_heap_used=100.0%
+  FTRANKIND m 138391 samples 2279 fused_us 1138.6 nnz_L 68660 nnz_U 191417 nnz_R 22832 n_R 3529.5
+  FTRANKIND aq n 2279 rhs 5.2 nnz 3427.6 big 2191.0 hyper_us 570.1 full_us 528.9 u_src 0 u_src_tiny 0 u_el 0 u_el_tiny 0
+  FTRANKIND dse n 2279 rhs 6746.1 nnz 19742.9 big 15607.7 hyper_us 1355.3 full_us 1219.8 u_src 8126 u_src_tiny 1477 u_el 49568 u_el_tiny 7911
+  HiGHS 結果の密度 [('FTRAN', '134'), ('FTRAN BFRT', '44'), ('FTRAN DSE', '229')]
+== neos-2075418-temuka 反復 67386 62542 us/反復 ('2957.9', '74.8') 2331
+  btran(rho_p)      198.1     72.5  差    125.6  比 2.73
+  price              71.3     87.3  差    -16.1  比 0.82
+  chuzr              84.7     17.8  差     66.9  比 4.76
+  chuzc1             20.4     25.7  差     -5.4  比 0.79
+  bfrt               72.1      1.0  差     71.1  比 70.75
+  ftran            1455.9    789.9  差    666.0  比 1.84
+  xb_update          75.0      5.8  差     69.2  比 12.92
+  dse_update         25.4      2.6  差     22.8  比 9.62
+  dual_update        12.7      2.9  差      9.8  比 4.39
+  ft_update          25.3     17.3  差      8.0  比 1.46
+  refactor          171.1    132.0  差     39.1  比 1.30
+  1 回の us: FTRAN (62542, 280.97) DSE (62542, 508.95) BFRT (1078, 59.129999999999995) INVERT (35, 198150.0) 再分解 39
+    xb_alpha_nnz/iter=6175.8 xb_flip_nnz/iter=966.1 xb_list_used=100.0% chuzr_heap_used=100.0%
+  FTRANKIND m 349161 samples 1348 fused_us 1406.1 nnz_L 315142 nnz_U 1792586 nnz_R 54082 n_R 1624.0
+  FTRANKIND aq n 1348 rhs 52.2 nnz 6153.6 big 756.1 hyper_us 715.6 full_us 1102.3 u_src 219 u_src_tiny 202 u_el 4229 u_el_tiny 3866
+  FTRANKIND dse n 1348 rhs 1149.7 nnz 10659.0 big 7264.3 hyper_us 1029.9 full_us 1323.9 u_src 1457 u_src_tiny 453 u_el 92383 u_el_tiny 26634
+  HiGHS 結果の密度 [('FTRAN', '273'), ('FTRAN BFRT', '90'), ('FTRAN DSE', '1122')]

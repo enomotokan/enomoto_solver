@@ -1,0 +1,52 @@
+=wu、版 e14d8e24a
+== 1T
+fuzz_tiny rc=0 panic 0 | bad 0 of 400 time 4.4 (strict 29: 値の一致だけの以前の判定) refbad 1
+fuzz_highs rc=0 panic 0 | bad 0 of 300 time 5.9
+fuzz_slack rc=0 panic 0 | done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+fuzz_objint rc=0 panic 0 | bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 86 new step 141 new step and nodes>0 1 c range with width 31 c and nodes>0 0 time 45.4
+fuzz_tiny2 rc=0 panic 0 | bad 0 of 400 time 3.9 (strict 30: 値の一致だけの以前の判定) refbad 1
+fuzz_objint2 rc=0 panic 0 | bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 75 new step 146 new step and nodes>0 1 c range with width 26 c and nodes>0 0 time 44.3
+fuzz_slack2 rc=0 panic 0 | done 1000 (seeds 5000..5999): mismatches 1, HiGHS statuses {'Infeasible': 655, 'Unbounded': 3, 'Primal infeasible or unbounded': 102, 'Optimal': 240}
+fuzz_rcbig rc=0 panic 0 | bad 0 of 1000 time 21.0
+fuzz_bigbound rc=0 panic 0 | bad 0 of 2000 (problems with a 9.2e17 bound 1748 ) time 40.4
+fuzz_clique rc=0 panic 0 | bad 0 of 500 time 20.1
+fuzz_fixed_charge rc=0 panic 0 | bad 0 of 500 {'optimal': 363, 'infeasible': 137} time 13.1
+fuzz_symmetric rc=0 panic 0 | bad 0 of 200 time 4.5
+fuzz_components rc=0 panic 0 | bad 0 of 200 statuses {'optimal': 150, 'infeasible': 50} time 11.1
+fuzz_genlazy rc=0 panic 0 | bad 0 of 500 time 36.7
+fuzz_mcf rc=0 panic 0 | bad 0 of 200 {'optimal': 189, 'infeasible': 11} time 20.0
+fuzz_eqtri rc=0 panic 0 | 4000 問 (1T)、点の破れの最大 7.1e-15、38 秒: 誤り 0
+fuzz_smallcoef rc=0 panic 0 | bad 8 unsolved 5 of 2000 time 54.9
+fuzz_eqtri_skip rc=0 panic 0 | 4000 問 (1T)、点の破れの最大 4.4e-15、35 秒: 誤り 0
+== 4T
+fuzz_repeat3 rc=0 panic 0 | {"kind": "summary", "s0": 20130680, "種": 40, "解": 1200, "結論なし": 0}
+fuzz_repeat0 rc=0 panic 0 | {"kind": "summary", "s0": 20130560, "種": 40, "解": 1200, "結論なし": 0}
+fuzz_repeat1 rc=0 panic 0 | {"kind": "summary", "s0": 20130600, "種": 40, "解": 1200, "結論なし": 0}
+fuzz_repeat2 rc=0 panic 0 | {"kind": "summary", "s0": 20130640, "種": 40, "解": 1200, "結論なし": 0}
+fuzz_tiny rc=0 panic 0 | bad 0 of 400 time 9.4 (strict 29: 値の一致だけの以前の判定) refbad 1
+fuzz_highs rc=0 panic 0 | bad 0 of 300 time 11.0
+fuzz_tiny2 rc=0 panic 0 | bad 0 of 400 time 9.2 (strict 30: 値の一致だけの以前の判定) refbad 1
+fuzz_slack rc=0 panic 0 | done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+fuzz_slack2 rc=0 panic 0 | done 1000 (seeds 5000..5999): mismatches 1, HiGHS statuses {'Infeasible': 655, 'Unbounded': 3, 'Primal infeasible or unbounded': 102, 'Optimal': 240}
+fuzz_objint rc=0 panic 0 | bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 41 new step 144 new step and nodes>0 0 c range with width 32 c and nodes>0 0 time 81.8
+fuzz_objint2 rc=0 panic 0 | bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 27 new step 149 new step and nodes>0 1 c range with width 26 c and nodes>0 0 time 79.4
+fuzz_bigbound rc=0 panic 0 | bad 0 of 2000 (problems with a 9.2e17 bound 1748 ) time 66.6
+fuzz_rcbig rc=0 panic 0 | bad 0 of 1000 time 31.4
+fuzz_fixed_charge rc=0 panic 0 | bad 0 of 500 {'optimal': 363, 'infeasible': 137} time 20.9
+fuzz_clique rc=0 panic 0 | bad 0 of 500 time 32.2
+fuzz_symmetric rc=0 panic 0 | bad 0 of 200 time 14.8
+fuzz_components rc=0 panic 0 | bad 0 of 200 statuses {'optimal': 150, 'infeasible': 50} time 24.6
+fuzz_genlazy rc=0 panic 0 | bad 0 of 500 time 64.9
+fuzz_mcf rc=0 panic 0 | bad 0 of 200 {'optimal': 189, 'infeasible': 11} time 36.3
+fuzz_eqtri rc=0 panic 0 | 4000 問 (4T)、点の破れの最大 7.1e-15、63 秒: 誤り 0
+fuzz_eqtri_skip rc=0 panic 0 | 4000 問 (4T)、点の破れの最大 4.4e-15、62 秒: 誤り 0
+fuzz_smallcoef rc=0 panic 0 | bad 7 unsolved 6 of 2000 time 94.3
+== mip_fuzz_infcont 1T
+REF 1279 形 3 散り 1 highs optimal -0.5000020000000001 strict optimal -0.5000000010000037 ours optimal -0.5
+REF 2259 形 3 散り 0 highs optimal 0.49999799999999994 strict optimal 0.4999999989999999 ours optimal 0.5
+REF 2887 形 3 散り 1 highs optimal -1.5000030000000066 strict optimal -1.5000000000000038 ours optimal -1.5000000000000004
+REF 3887 形 3 散り 1 highs optimal -3.0000000530924775e-06 strict optimal -2.297640133708257e-13 ours optimal -1.2878587085651816e-14
+bad 0 ref 4 of 4000 {'optimal': 4000} time 377.7
+== mip_fuzz_infcont 4T
+REF 1279 形 3 散り 1 highs optimal -0.5000020000000001 strict optimal -0.5000000010000037 ours optimal -0.5000000000000018
+bad 0 ref 1 of 2000 {'optimal': 2000} time 106.1

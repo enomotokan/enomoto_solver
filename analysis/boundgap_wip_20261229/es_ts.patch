@@ -1,0 +1,315 @@
+diff --git a/src/mip/cuts.rs b/src/mip/cuts.rs
+index 2beb928580..a04792fa8e 100644
+--- a/src/mip/cuts.rs
++++ b/src/mip/cuts.rs
+@@ -536,6 +536,9 @@ struct Term {
+ /// 境界の代入 (補変数化) をした項と右辺。連続変数の正の係数の項は捨ててある。
+ /// 連続変数は単純な上下限と変数上下限のうち LP 値に近いものを使う (変数上下限なら整数変数の係数が増える)。
+ fn substitute(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Option<(Vec<Term>, f64)> {
++    dupdiag::t(1, || dupdiag::vh(base, rhs), || substitute_dd(vars, base, rhs))
++}
++fn substitute_dd(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Option<(Vec<Term>, f64)> {
+     let mut terms: Vec<Term> = terms_take();
+     let mut beta = rhs + base_rhs_noise(vars, base);
+     // 整数変数の係数 (変数上下限の置き換えで増える分を含む)。base の順を保つ。
+@@ -614,6 +617,9 @@ pub(crate) fn sum_noise(mag: f64, amin: impl FnOnce() -> f64) -> f64 {
+ /// どうしを足し引きすると、打ち消した後の小さい右辺に 1e-3 級の丸めが残る。CMIR は右辺の小数部を使うので、そのずれが整数 1 つ分のカットの誤りになる
+ /// (fuzz_smallcoef 種 2606・5365: 解のある問題を実行不能と返していた)
+ fn base_rhs_noise(vars: &CutVars, base: &[(usize, f64)]) -> f64 {
++    dupdiag::t(3, || dupdiag::vh(base, 0.0), || base_rhs_noise_dd(vars, base))
++}
++fn base_rhs_noise_dd(vars: &CutVars, base: &[(usize, f64)]) -> f64 {
+     if !rhs_noise_on(1) {
+         return 0.0;
+     }
+@@ -1622,6 +1628,17 @@ fn cmir_terms_fast_ws(vars: &CutVars, terms: &mut [Term], beta: f64, ws: &mut Cm
+     let mut i = 0;
+     while i < deltas.len() {
+         let delta = deltas[i];
++        if dupdiag::ON.with(|c| c.get()) {
++            let w = ev.sup.len() as f64 * 1e-9;
++            dupdiag::note(13, dupdiag::mix(i as u64, i as u64), 0.0);
++            DELTA.with(|d| {
++                let mut v = d.get();
++                v[0] += 1.0; v[1] += w;
++                if deltas[..i].iter().any(|e| e.to_bits() == delta.to_bits()) { v[2] += 1.0; v[3] += w; }
++                if deltas[..i].iter().any(|e| (e - delta).abs() <= 1e-9 * delta) { v[4] += 1.0; }
++                d.set(v);
++            });
++        }
+         if let Some(eff) = ev.efficacy(beta, delta, best.map_or(-1.0, |b| b.1)) {
+             if best.is_none_or(|(_, e)| eff > e) {
+                 best = Some((delta, eff));
+@@ -2464,6 +2481,9 @@ thread_local! {
+ ///   (0-1 変数は定数 1) の項にする。係数が正で上限が無限なら (外しても成り立つので) 下限に固定して外す。
+ /// - 0-1 変数 y (変数上限に使われないもの) は `|a| y <= |a| y` の項にする。
+ fn snf_relaxation(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Option<(Vec<SnfItem>, f64)> {
++    dupdiag::t(2, || dupdiag::vh(base, rhs), || snf_relaxation_dd(vars, base, rhs))
++}
++fn snf_relaxation_dd(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Option<(Vec<SnfItem>, f64)> {
+     // 以前は呼び出しごとに HashSet を 2 つ作っていた (根の分離で flow cover の時間の多くを占めた)。密な印に替えた (結果は同じ)
+     SNF_MARK.with(|cell| {
+         let mut mark = cell.borrow_mut();
+@@ -2574,6 +2594,9 @@ fn snf_relaxation_with(vars: &CutVars, base: &[(usize, f64)], rhs: f64, mark: &m
+ /// lifted simple generalized flow cover 不等式 (Gu, Nemhauser & Savelsbergh 1999) を作る。SCIP `cuts.c` の
+ /// `getFlowCover` (被覆はナップサックの貪欲解) と `generateLiftedFlowCoverCut` (順序に依らない持ち上げ) の移植。
+ pub fn lifted_flow_cover(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Option<RawCut> {
++    dupdiag::t(4, || dupdiag::vh(base, rhs), || lifted_flow_cover_dd(vars, base, rhs))
++}
++fn lifted_flow_cover_dd(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Option<RawCut> {
+     let r = lifted_flow_cover_impl(vars, base, rhs);
+     if env_str!("ENOMOTO_MIP_DEBUG_FC").is_some() {
+         FC_STATS.with(|s| {
+@@ -4004,6 +4027,37 @@ pub fn vb_cover_cut(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Option<R
+ }
+ 
+ pub fn generate_cuts(vars: &CutVars, base: &[(usize, f64)], rhs: f64, flow_cover: bool, ext_cover: bool) -> Vec<RawCut> {
++    if !dupdiag::ON.with(|c| c.get()) {
++        return generate_cuts_dd(vars, base, rhs, flow_cover, ext_cover);
++    }
++    let k0 = dupdiag::mix(dupdiag::vh(base, rhs), flow_cover as u64 * 2 + ext_cover as u64);
++    let mut k1 = k0;
++    let mut put = |j: usize| k1 = dupdiag::mix(dupdiag::mix(dupdiag::mix(k1, vars.x[j].to_bits()), vars.lo[j].to_bits()), vars.up[j].to_bits());
++    for &(j, _) in base {
++        put(j);
++        if let Some(vb) = vars.vb {
++            for v in [&vb.vub, &vb.vlb, &vb.ivub, &vb.ivlb] {
++                if let Some(l) = v.get(j) { l.iter().for_each(|t| put(t.0)); }
++            }
++        }
++    }
++    let t0 = std::time::Instant::now();
++    let o = generate_cuts_dd(vars, base, rhs, flow_cover, ext_cover);
++    let d = t0.elapsed().as_secs_f64();
++    dupdiag::note(5, k0, d);
++    dupdiag::note(9, k1, d);
++    let oh = o.iter().fold(o.len() as u64, |h, c| dupdiag::mix(dupdiag::mix(h, dupdiag::vh(&c.coefs, c.rhs)), c.kind as u64));
++    OUTH.with(|m| {
++        let mut m = m.borrow_mut();
++        let e = OUTC.with(|c| c.get());
++        match m.insert(k1, oh) {
++            Some(p) => OUTC.with(|c| c.set([e[0] + 1, e[1] + (p != oh) as u64, e[2] + o.is_empty() as u64])),
++            None => {}
++        }
++    });
++    o
++}
++fn generate_cuts_dd(vars: &CutVars, base: &[(usize, f64)], rhs: f64, flow_cover: bool, ext_cover: bool) -> Vec<RawCut> {
+     if env_str!("ENOMOTO_MIP_DEBUG_SEPPROF").is_some() {
+         return generate_cuts_prof(vars, base, rhs, flow_cover, ext_cover);
+     }
+@@ -4597,3 +4651,47 @@ mod path_mixing_tests {
+         assert!(cuts > 300 && with_vb > 100 && checked > 10000, "cuts {cuts}, with variable bounds {with_vb}, points {checked}");
+     }
+ }
++
++/// 診断 (本体には入れない): 同じ入力の計算のくり返しを数える
++pub(crate) mod dupdiag {
++    use std::cell::{Cell, RefCell};
++    thread_local! {
++        pub static ON: Cell<bool> = const { Cell::new(false) };
++        pub static EPOCH: Cell<u64> = const { Cell::new(0) };
++        static T: RefCell<Vec<(crate::fixhash::HashSet<u64>, crate::fixhash::HashSet<u64>, [f64; 6])>> = const { RefCell::new(Vec::new()) };
++    }
++    pub const N: usize = 14;
++    pub const NAMES: [&str; N] = ["basis_inverse_row", "substitute", "snf_relaxation", "base_rhs_noise", "lifted_flow_cover", "generate_cuts", "finish_cut", "dot", "lp_row_clone", "gen_local", "cand_highs", "cand_hybrid", "rand_round", "delta_eval"];
++    pub fn mix(h: u64, v: u64) -> u64 { (h ^ v).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29) }
++    pub fn vh(b: &[(usize, f64)], r: f64) -> u64 { b.iter().fold(mix(7, r.to_bits()), |h, &(j, a)| mix(mix(h, j as u64), a.to_bits())) }
++    /// 点を含めた鍵 (同じ点での重なり) と、含めない鍵 (点が変わっても同じ行・同じ組)
++    pub fn t<R>(site: usize, key: impl FnOnce() -> u64, f: impl FnOnce() -> R) -> R {
++        if !ON.with(|c| c.get()) { return f(); }
++        let k = key();
++        let t0 = std::time::Instant::now();
++        let r = f();
++        note(site, k, t0.elapsed().as_secs_f64());
++        r
++    }
++    pub fn note(site: usize, k: u64, d: f64) {
++        T.with(|t| {
++            let mut t = t.borrow_mut();
++            if t.is_empty() { t.resize_with(N, Default::default); }
++            let e = &mut t[site];
++            let a = !e.0.insert(mix(k, EPOCH.with(|c| c.get())));
++            let b = !e.1.insert(k);
++            e.2[0] += 1.0; e.2[1] += d;
++            if a { e.2[2] += 1.0; e.2[3] += d; }
++            if b { e.2[4] += 1.0; e.2[5] += d; }
++        });
++    }
++    pub fn print() {
++        T.with(|t| for (i, e) in t.borrow().iter().enumerate() {
++            eprintln!("DUP {:<18} calls {:>9} cost {:>9.3} | same point {:>9} cost {:>9.3} | any point {:>9} cost {:>9.3}", NAMES[i], e.2[0], e.2[1], e.2[2], e.2[3], e.2[4], e.2[5]);
++        });
++    }
++}
++
++thread_local! { static DELTA: std::cell::Cell<[f64; 5]> = const { std::cell::Cell::new([0.0; 5]) }; }
++thread_local! { static OUTH: std::cell::RefCell<crate::fixhash::HashMap<u64, u64>> = Default::default(); static OUTC: std::cell::Cell<[u64; 3]> = const { std::cell::Cell::new([0; 3]) }; }
++pub(crate) fn delta_print() { OUTC.with(|c| eprintln!("DUPOUT same key {:?} (hits, different output, empty)", c.get())); DELTA.with(|d| eprintln!("DUPDELTA evals/w dup/w near {:?}", d.get())); }
+diff --git a/src/mip/heuristics.rs b/src/mip/heuristics.rs
+index 4302a62ce8..5db63d5218 100644
+--- a/src/mip/heuristics.rs
++++ b/src/mip/heuristics.rs
+@@ -530,7 +530,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
+ 
+     /// ランダム丸め: しきい値を乱数にして丸めた点を fix_and_propagate で試す (整数に近い列から固定)。
+     pub(super) fn randomized_rounding(&mut self, x: &[f64]) -> bool {
+-        self.hs_run("randomized_rounding", |s| s.randomized_rounding_hs(x))
++        use super::cuts::dupdiag as d;
++        if !d::ON.with(|c| c.get()) {
++            return self.hs_run("randomized_rounding", |s| s.randomized_rounding_hs(x));
++        }
++        let k = x.iter().chain(&self.dom.global_lo).chain(&self.dom.global_up).fold(1u64, |h, v| d::mix(h, v.to_bits()));
++        let t0 = std::time::Instant::now();
++        let o = self.hs_run("randomized_rounding", |s| s.randomized_rounding_hs(x));
++        d::note(12, k, t0.elapsed().as_secs_f64());
++        o
+     }
+ 
+     fn randomized_rounding_hs(&mut self, x: &[f64]) -> bool {
+diff --git a/src/mip/separation.rs b/src/mip/separation.rs
+index ec2b4fc900..32400441e9 100644
+--- a/src/mip/separation.rs
++++ b/src/mip/separation.rs
+@@ -810,6 +810,13 @@ impl Coefs {
+     }
+     /// [`sparse_dot`]
+     fn dot(&self, o: &Coefs) -> f64 {
++        use super::cuts::dupdiag as d;
++        if d::ON.with(|c| c.get()) {
++            let h = |a: &Coefs| { let n = a.len(); (0..n.min(6)).chain(n.saturating_sub(4)..n).fold(n as u64, |h, k| { let (j, v) = a.at(k); d::mix(d::mix(h, j as u64), v.to_bits()) }) };
++            let (a, b) = (h(self), h(o));
++            // 手間は見る非零の数 (×1e-9)
++            d::note(7, a.min(b).wrapping_mul(31) ^ a.max(b), (self.len() + o.len()) as f64 * 1e-9);
++        }
+         dot_of(self, o)
+     }
+     /// [`cut_parallelism`]
+@@ -1936,17 +1943,24 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         } else {
+             sc.truncate(keep);
+         }
++        let mut ddset: crate::fixhash::HashSet<u64> = Default::default();
++        let mut ddsel = (0usize, 0usize, 0usize, 0usize);
+         let mut chosen: Vec<(f64, Candidate)> = Vec::new();
+         for (_, c) in sc {
+             if chosen.len() >= max_cuts {
+                 break;
+             }
+             let nc = c.coefs.iter().map(|(_, v)| v * v).sum::<f64>().sqrt();
+-            if chosen.iter().any(|(nd, d)| c.coefs.dot(&d.coefs).abs() > maxpar * nc * nd) {
++            let ddk = super::cuts::dupdiag::vh(&c.coefs.to_vec(), 0.0);
++            let mut ddw = 0usize;
++            let ddp = chosen.iter().any(|(nd, d)| { ddw += c.coefs.len() + d.coefs.len(); c.coefs.dot(&d.coefs).abs() > maxpar * nc * nd });
++            if super::cuts::dupdiag::ON.with(|c| c.get()) { ddsel.0 += 1; ddsel.1 += ddw; if !ddset.insert(ddk) { ddsel.2 += 1; ddsel.3 += ddw; } }
++            if ddp {
+                 continue;
+             }
+             chosen.push((nc, c));
+         }
++        if super::cuts::dupdiag::ON.with(|c| c.get()) { eprintln!("DUPSEL highs cands {} nnz {} dup {} nnz {} chosen {}", ddsel.0, ddsel.1, ddsel.2, ddsel.3, chosen.len()); }
+         chosen.into_iter().map(|(_, c)| c).collect()
+     }
+ 
+@@ -3430,7 +3444,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
+     /// 本体の間だけ、分解できた基底の控え ([`crate::simplex::mip_lp::back`]) を持つ
+     fn root_cut_loop_back(&mut self, root_iters: u64) -> bool {
+         self.lp.set_basis_back(true);
++        let ddo = !self.params.submip;
++        if ddo { super::cuts::dupdiag::ON.with(|c| c.set(true)); }
+         let ok = self.root_cut_loop_inner(root_iters);
++        if ddo { super::cuts::dupdiag::ON.with(|c| c.set(false)); super::cuts::dupdiag::print(); super::cuts::delta_print(); }
+         self.lp.set_basis_back(false);
+         ok
+     }
+@@ -10977,14 +10994,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         let mr = self.lp.num_rows();
+         let key = if env_str!("ENOMOTO_MIP_SEP_NO_ROWCLONE").is_some() { self.lp.matrix_key() } else { None };
+         let Some(key) = key else {
+-            return (std::sync::Arc::new((0..mr).map(|i| self.lp.row(i)).collect()), None);
++            return (std::sync::Arc::new((0..mr).map(|i| { let mut v = Vec::new(); super::cuts::dupdiag::t(8, || i as u64 ^ ((super::cuts::dupdiag::vh(&self.lp.row(i), 0.0)) << 1), || v = self.lp.row(i)); v }).collect()), None);
+         };
+         if let Some(c) = &self.smat.sep_rows_cache {
+             if c.key == key && c.rows.len() == mr && c.cut_int == self.smat.cut_int {
+                 return (c.rows.clone(), Some(c.integral.clone()));
+             }
+         }
+-        let rows: Vec<Vec<(usize, f64)>> = (0..mr).map(|i| self.lp.row(i)).collect();
++        let rows: Vec<Vec<(usize, f64)>> = (0..mr).map(|i| { let mut v = Vec::new(); super::cuts::dupdiag::t(8, || i as u64 ^ ((super::cuts::dupdiag::vh(&self.lp.row(i), 0.0)) << 1), || v = self.lp.row(i)); v }).collect();
+         let integral: Vec<bool> = rows.iter().map(|r| r.iter().all(|&(j, a)| self.smat.cut_int[j] && (a - a.round()).abs() <= 1e-9)).collect();
+         let (rows, integral) = (std::sync::Arc::new(rows), std::sync::Arc::new(integral));
+         self.smat.sep_rows_cache = Some(SepRowsCache { key, rows: rows.clone(), cut_int: self.smat.cut_int.clone(), integral: integral.clone() });
+@@ -10992,6 +11009,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+     }
+ 
+     fn separate(&mut self, x: &[f64], light: bool) -> Vec<Candidate> {
++        super::cuts::dupdiag::EPOCH.with(|c| c.set(x.iter().fold(self.lp.num_rows() as u64, |h, v| super::cuts::dupdiag::mix(h, v.to_bits()))));
+         let _tk = crate::mip::tkscan::span("separate");
+         PATHDIAG_LIGHT.with(|c| c.set(light));
+         let mut lap = std::time::Instant::now();
+@@ -12194,7 +12212,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             let row_max: Vec<f64> = lp_rows.iter().map(|r| r.iter().fold(0.0f64, |m, &(_, a)| m.max(a.abs()))).collect();
+             let mut scored: Vec<(usize, f64, Vec<f64>)> = Vec::new();
+             for &(s, _) in &basics {
+-                let w = self.lp.basis_inverse_row(s);
++                let w = { let kk = super::cuts::dupdiag::mix(self.lp.basic_var(s) as u64, self.lp.num_rows() as u64 ^ (self.lp.total_iterations() << 20)); let lp = &mut self.lp; super::cuts::dupdiag::t(0, || kk, || lp.basis_inverse_row(s)) };
+                 let (mut norm2, mut wmin, mut wmax, mut cnt) = (0.0f64, f64::INFINITY, 0.0f64, 0usize);
+                 for i in 0..mr {
+                     let sw = row_max[i] * w[i].abs();
+@@ -12520,7 +12538,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                         break;
+                     }
+                     let tp0 = sepprof::on().then(std::time::Instant::now);
+-                    let w = self.lp.basis_inverse_row(s);
++                    let w = { let kk = super::cuts::dupdiag::mix(self.lp.basic_var(s) as u64, self.lp.num_rows() as u64 ^ (self.lp.total_iterations() << 20)); let lp = &mut self.lp; super::cuts::dupdiag::t(0, || kk, || lp.basis_inverse_row(s)) };
+                     let tp1 = sepprof::on().then(std::time::Instant::now);
+                     let wmax = w.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+                     if wmax == 0.0 {
+@@ -12704,7 +12722,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                     break;
+                 }
+                 let t0 = std::time::Instant::now();
+-                let w = if tab_rules { std::mem::take(&mut w_cache[bi]) } else { self.lp.basis_inverse_row(s) };
++                let w = if tab_rules { std::mem::take(&mut w_cache[bi]) } else { { let kk = super::cuts::dupdiag::mix(self.lp.basic_var(s) as u64, self.lp.num_rows() as u64 ^ (self.lp.total_iterations() << 20)); let lp = &mut self.lp; super::cuts::dupdiag::t(0, || kk, || lp.basis_inverse_row(s)) } };
+                 if dbg_sep {
+                     t_btran += t0.elapsed().as_secs_f64();
+                 }
+@@ -13592,6 +13610,20 @@ pub(super) fn pathdiag_set_depth(d: usize) {
+ }
+ 
+ fn finish_cut(
++    raw: RawCut,
++    n: usize,
++    lp_rows: &[Vec<(usize, f64)>],
++    is_int: &[bool],
++    lo: &[f64],
++    up: &[f64],
++    x: &[f64],
++    incumbent: Option<&[f64]>,
++) -> Option<Candidate> {
++    let kk = if super::cuts::dupdiag::ON.with(|c| c.get()) { super::cuts::dupdiag::vh(&raw.coefs, raw.rhs) } else { 0 };
++    super::cuts::dupdiag::t(6, || kk, || finish_cut_dd(raw, n, lp_rows, is_int, lo, up, x, incumbent))
++}
++#[allow(clippy::too_many_arguments)]
++fn finish_cut_dd(
+     mut raw: RawCut,
+     n: usize,
+     lp_rows: &[Vec<(usize, f64)>],
+@@ -14448,7 +14480,10 @@ fn select_cuts_hybrid_anchor(cands: Vec<Candidate>, max_cuts: usize, p: &MipProb
+             break;
+         }
+         let limit = if score >= good { goodmaxpar } else { maxpar };
+-        let parallel = chosen.iter().any(|(nd, d)| c.coefs.dot(&d.coefs).abs() > limit * nc * nd);
++        let ddk = super::cuts::dupdiag::vh(&c.coefs.to_vec(), 0.0);
++        let mut ddw = 0usize;
++        let parallel = chosen.iter().any(|(nd, d)| { ddw += c.coefs.len() + d.coefs.len(); c.coefs.dot(&d.coefs).abs() > limit * nc * nd });
++        if super::cuts::dupdiag::ON.with(|c| c.get()) { let dup = DDS.with(|t| !t.borrow_mut().insert(super::cuts::dupdiag::mix(ddk, best_score.to_bits()))); eprintln!("DUPSEL hyb cands 1 nnz {ddw} dup {} nnz {} chosen 0", dup as u8, if dup { ddw } else { 0 }); }
+         if !parallel {
+             chosen.push((nc, c));
+         } else {
+@@ -15364,3 +15399,5 @@ mod cutprog_tests {
+         assert_eq!(cutprog_n(&[1.0, 1.0], &[100.0, 110.0], 110.0, 150.0, 60.0, 10.0, 300.0), "prog_even");
+     }
+ }
++
++thread_local! { static DDS: std::cell::RefCell<crate::fixhash::HashSet<u64>> = Default::default(); }
