@@ -1156,7 +1156,7 @@ fn clq_unif(st: &mut u64) -> f64 {
 /// 正規分布の標本 (Box–Muller)
 /// 試作 `=2v` ([`prbclq_viol`]): 今の定義域 `d` の境界で LP を 1 回解き、最適なら列の値を返す (期限は前処理の期限)
 fn clq_lp_point(p: &MipProblem, d: &Domain) -> Option<Vec<f64>> {
-    let mut lp = crate::simplex::mip_lp::TwoStageLp::new(&d.lo, &d.up, &p.cost, &p.rows, &p.row_lo, &p.row_up);
+    let mut lp = crate::simplex::mip_lp::TwoStageLp::new_arc(&d.lo, &d.up, &p.cost, p.rows.arc(), &p.row_lo, &p.row_up);
     let st = lp.solve(&super::lp::SolveLimits { deadline: super::presolve_deadline(), ..Default::default() });
     (st == super::lp::LpStatus::Optimal).then(|| lp.col_values())
 }

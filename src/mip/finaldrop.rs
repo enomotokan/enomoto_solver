@@ -209,10 +209,10 @@ pub(crate) fn prepare(p: &MipProblem, params: &MipParams, d: &[f64]) -> Option<F
     if let Some(g) = cut_gens.filter(|g| g.iter().all(|g| g.len() == p.n)) {
         SYM_CUT_GENS.with(|t| *t.borrow_mut() = Some(std::rc::Rc::new(g.iter().filter_map(|g| c.perm(g)).collect())));
     }
-    if let Some(o) = orig.filter(|o| o.n == p.n) {
+    if let Some(o) = orig.as_ref().filter(|o| o.n == p.n) {
         SYM_ORIG.with(|t| {
             if let Some(a) = t.borrow_mut().as_mut() {
-                subcompact::map_implications(&o, Arc::make_mut(a), |j| Some(map[j]).filter(|&k| k != usize::MAX).map(|k| k as u32));
+                subcompact::map_implications(o, Arc::make_mut(a), |j| Some(map[j]).filter(|&k| k != usize::MAX).map(|k| k as u32));
             }
         });
     }
@@ -253,7 +253,11 @@ pub(crate) fn prepare(p: &MipProblem, params: &MipParams, d: &[f64]) -> Option<F
     }
     // 試作 TPRE の受け取り口は元の番号の解を出すので閉じる
     tpre::clear_pending();
-    rowsym::renumber(q, &c);
+    let orig_q = SYM_ORIG.with(|t| t.borrow().clone());
+    let mut done = vec![(p, q)];
+    done.extend(orig.as_deref().zip(orig_q.as_deref()));
+    rowsym::renumber(q, &c, &done);
+    drop((orig, orig_q));
     prelcg::renumber(p, q, &c, params.verbose);
     prechain::set_columns(p.n, &keep);
     let err = offset_err(p, &c);
