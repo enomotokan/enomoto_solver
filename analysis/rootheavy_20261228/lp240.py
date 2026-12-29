@@ -1,6 +1,7 @@
 """MIPLIB ベンチマーク 240 問の LP 緩和 (整数の印を外したもの) を、同じ台で 1 本ずつ交互に解く。python3 lp240.py <出力.jsonl> <python/ の写し> <作業の置き場> <秒> <この走りの秒の枠> [問題…]
 腕 (どれも 1T): def = 当方の既定 (auto、1T では二段解法)、xo = lp_solver="ipm_crossover"、xt = xo + ENOMOTO_XO_PUSH_TRIAL=1 (xo の後で、試しが始まると数えた問題だけ)、hi = HiGHS の既定。
 al = 当方の既定 + ENOMOTO_LP_ALT1T=1 (1T の交互)。ENOMOTO_DEBUG_RACE の行を alt に入れる (LP240_ARMS=def,al で選ぶ)。
+alb = al + ENOMOTO_IPM_NORMAL_LB2=1、alb66 = alb + ENOMOTO_T_LP_ALT_ITERS=66 (二段解法だけで進む長さを 2 倍に)。
 4T の腕 (環境変数 LP240_ARMS=def4,hi4 で選ぶ): def4 = 当方の既定の auto (二段解法と内点法 + クロスオーバーの同時実行)、hi4 = HiGHS の既定で threads=4。
 xo は ENOMOTO_XO_EXPLICIT_FULL の後の版 (src の欄に +xofull か 2026-12-29 以後の版) では、押し出しを最後まで続ける。
 秒は求解の呼び出しだけ (読み込みを除く)。ev は当方の節目の時刻。問題ごとに腕の順を回す。済んだ組は飛ばし、枠を過ぎたら次の問題を始めない。"""
@@ -28,6 +29,7 @@ TR = {r["p"] for f in ("c8.jsonl", "cnew.jsonl", "gap1.jsonl") if (H / f).exists
 done = {(r["p"], r["arm"]) for r in map(json.loads, open(out))} if out.exists() else set()
 base = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}; base["OPENBLAS_NUM_THREADS"] = "1"; ours = dict(base, PYTHONPATH=PY); SRC = (Path(PY) / "HEAD").read_text().strip()
 P = sys.argv[6:] or sorted(json.load(open(R / "analysis/rel240g_20261228/problems.json"))["all"], key=lambda p: (R / f".miplib_cache/{p}.mps").stat().st_size)
+AL = {"alb": {"ENOMOTO_IPM_NORMAL_LB2": "1"}, "alb66": {"ENOMOTO_IPM_NORMAL_LB2": "1", "ENOMOTO_T_LP_ALT_ITERS": "66"}}
 A0 = os.environ.get("LP240_ARMS", "def,xo,hi").split(",")
 for i, p in enumerate(P):
     k = i % len(A0); arms = A0[k:] + A0[:k]
@@ -38,13 +40,13 @@ for i, p in enumerate(P):
     f = W / f"{p}.mps"; subprocess.run([sys.executable, "-c", REL, str(R / f".miplib_cache/{p}.mps"), str(f)], timeout=1200)
     for a in arms:
         T = "4" if a.endswith("4") else "1"
-        c, e = ([sys.executable, "-c", HI, str(f), TL, T], base) if a.startswith("hi") else ([sys.executable, "-c", OURS, str(f), TL, "auto" if a.startswith("def") or a == "al" else "ipm_crossover", T], dict(ours, **({"ENOMOTO_XO_PUSH_TRIAL": "1"} if a == "xt" else {"ENOMOTO_LP_ALT1T": "1", "ENOMOTO_DEBUG_RACE": "1"} if a == "al" else {})))
+        c, e = ([sys.executable, "-c", HI, str(f), TL, T], base) if a.startswith("hi") else ([sys.executable, "-c", OURS, str(f), TL, "auto" if a.startswith(("def", "al")) else "ipm_crossover", T], dict(ours, **({"ENOMOTO_XO_PUSH_TRIAL": "1"} if a == "xt" else {"ENOMOTO_LP_ALT1T": "1", "ENOMOTO_DEBUG_RACE": "1", **AL.get(a, {})} if a.startswith("al") else {})))
         t0 = time.time()
         try: q = subprocess.run(c, env=e, capture_output=True, text=True, errors="replace", timeout=float(TL) * 2 + 300); rc, so, se = q.returncode, q.stdout, q.stderr
         except subprocess.TimeoutExpired: rc, so, se = "timeout", "", ""
         r = dict(p=p, arm=a, tl=TL, rc=rc, wall=round(time.time() - t0, 1), src=SRC if not a.startswith("hi") else "highspy 1.16.1", at=time.strftime("%m-%d %H:%M"))
         j = so.find("RES "); r.update(json.loads(so[j + 4:].split("\n")[0]) if j >= 0 else dict(st="fail", err=se[-300:]))
-        if a == "al": r["alt"] = [x[7:] for x in se.splitlines() if x.startswith("ALT1T: ")][-5:]
+        if a.startswith("al"): r["alt"] = [x[7:] for x in se.splitlines() if x.startswith("ALT1T: ")][-5:]
         open(out, "a").write(json.dumps(r, ensure_ascii=False) + "\n"); print(p, a, r.get("st"), r.get("t"), r.get("obj"), flush=True)
     f.unlink(missing_ok=True)
 else: print("全部済み")
