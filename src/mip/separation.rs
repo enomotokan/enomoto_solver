@@ -3431,13 +3431,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         self.psplit_init();
         if self.lp.num_rows() == self.p.m {
-            self.smat.psplit.as_mut().unwrap().root = Some(self.lp.basis());
+            let b = self.lp.basis();
+            let st = self.smat.psplit.as_mut().unwrap();
+            (st.root, st.base) = (Some(b), crate::ticks::total());
         }
         let mut ok = (!f || self.psplit_stage("before").is_some()) && self.root_cut_loop_plain(root_iters);
         if ok && e && !self.early_restart && !self.time_up() {
             let g = self.psplit_stage("after");
             ok = g.is_some();
-            if f && g == Some(true) && !self.time_up() {
+            if g == Some(true) && !self.time_up() {
                 ok = self.root_cut_loop_plain(root_iters);
             }
         }
@@ -3605,6 +3607,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let k1 = crate::ticks::total();
         let (mut rounds, mut added) = (0, 0);
+        let (m0, st0) = (self.lp.num_rows(), self.lp.save_state());
         let mut last = o0;
         loop {
             let x = self.lp.col_values();
@@ -3627,14 +3630,23 @@ impl<'a, L: MipLp> Solver<'a, L> {
             last = o;
         }
         let o1 = self.lp.objective();
-        if rounds > 0 {
+        // ループの停滞の判定と同じ幅で見る (dcmulti: 相対 3e-6 の伸びでループに戻り、20 周・1.5 秒を使っていた)
+        let gained = (o1 - o0) / stall_scale(o1, o0, self.p.offset, false) > 1e-4;
+        if rounds > 0 && !gained && name == "after" {
+            // 既存のカットで着いた下界を伸ばさないなら、足した行は残さない (pg5_34: 節の LP の反復が 2 倍になり、6 種とも負けた)
+            let remove: Vec<bool> = (0..self.lp.num_rows()).map(|i| i >= m0).collect();
+            self.delete_lp_rows(&remove);
+            self.lp.restore_state(&st0);
+            if self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() }) != LpStatus::Optimal {
+                return None;
+            }
+        } else if rounds > 0 {
             super::record_root_bound(o1 + self.p.offset);
         }
         if self.params.verbose {
             eprintln!("MIP: PSPLIT_AT {name}: {rounds} rounds, {added} cuts, obj {:.10e} -> {:.10e}, work {:.3e} for the extended LP + {:.3e}", o0 + self.p.offset, o1 + self.p.offset, k1 - k0, crate::ticks::total() - k1);
         }
-        // ループの停滞の判定と同じ幅で見る (dcmulti: 相対 3e-6 の伸びでループに戻り、20 周・1.5 秒を使っていた)
-        Some((o1 - o0) / stall_scale(o1, o0, self.p.offset, false) > 1e-4)
+        Some(gained)
     }
 
     fn root_cut_loop_plain(&mut self, root_iters: u64) -> bool {
