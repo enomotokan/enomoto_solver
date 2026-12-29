@@ -1105,6 +1105,11 @@ pub(crate) mod alloc {
     /// 合計 6.46 -> 6.11 秒 (シフト付き幾何平均 0.0194 -> 0.0182 秒、悪くなる問題なし)
     #[cfg(windows)]
     pub(crate) const MIMALLOC_SIZE_LIMIT: usize = usize::MAX;
+    /// 使用量が育った求解で、このメガバイト数以上の確保を 1 つずつ mmap に回す (`memguard::mmap_large`、Linux の glibc だけ)。測って選んだ値:
+    /// 4 MB は kasavu のメモリも約 1 割減らすが、前処理の一時の配列のページを取り直してシステム時間が 120 秒のうち 10 秒増える。8 MB は 1.5 秒で、
+    /// bohle の減り方 (4T で 14 %) は 4 MB とほぼ同じ (analysis/bohlemem_20261228)
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    pub(crate) const MMAP_LARGE_MB: i32 = 8;
 }
 
 /// 内点法 + クロスオーバー (`simplex::crossover`) の既定値 (第 64 回以降の追加分。以前の値は `crossover.rs` の `prm`)。
