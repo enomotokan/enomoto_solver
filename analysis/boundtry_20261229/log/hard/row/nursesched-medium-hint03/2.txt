@@ -1,0 +1,32 @@
+BOUNDTRY: solve start
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.01s)
+MIP: presolve: VBLIFT l: dropped 0 terms in 0 rows using 1560 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 0 rows (0 rows emptied)
+MIP: presolve: VBLIFT g: reverted 0 rows (merged rows 0)
+MIP: presolve: rows 14063 -> 13673, free columns 34248 -> 29410, nonzeros 649654 -> 480252, postsolve steps 0 (parallel columns merged: 0 integer, 0 continuous)
+MIP: presolve: VALLINK e: nothing found (0.045s)
+MIP: presolve again after probing (round 1)
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: VBLIFT l: dropped 0 terms in 0 rows using 1560 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 0 rows (0 rows emptied)
+MIP: presolve: VBLIFT g: reverted 0 rows (merged rows 0)
+MIP: presolve: rows 13673 -> 13673, free columns 29394 -> 29394, nonzeros 480252 -> 479350, postsolve steps 0 (parallel columns merged: 0 integer, 0 continuous)
+MIP: presolve: VALLINK e: nothing found (0.045s)
+MIP: presolve again after probing: PREMARG g: expected 3.320e2 nnz / 3.167e8 ticks vs marginal 2.216e-6 -> skip (round 2)
+MIP: presolve: DUALEQ made 0 rows equations (0 with two columns) (late, 0.00s)
+MIP: presolve: DUALEQ_CS=1: 0 rows by costed continuous column singletons
+MIP: root LP basis from the presolve LP probing: none
+MIP: solving the root LP (3.74s)
+MIP: root LP 4.7293119617e1 (17839 iters, 14.90s)
+MIP: root LP size: rows 11703, free columns 29388, nonzeros 722664
+MIP: root LP work: 11.087118 tick-s (17839 iters, 11.161s)
+MIP: cut round 0: 50 cuts (of 2349, sep 4.72s, LP 3114 iters), LP rows 11753 (cut rows mean nnz 86), obj 5.3757002755e1 (21.79s)
+MIP: cut round 0: CUTFLAT rate: rate 6.832e-1/s (9.46s) vs average 3.146e-1/s (20.55s) -> progress (reldiff 1.20e-1)
+MIP: cut round 1: root cut time cap check: clock 9.461s of cap 7.88s (min rounds 0) -> stop
+FORMSTAGE S: simple loop no cuts rounds 9 obj 5.3757002755e1 -> 5.5878807833e1 rows 36 secs 4.309
+FORMSTAGE L: root loop end lb 5.3757002755e1 incumbent None secs 109.958
+FORMSTAGE L: lcg closed false incumbent None conflicts 1333 lcg secs 8.127 free columns 19787 -> 19785
+{"status": "node_limit", "objective": null, "bound": 54.0, "nodes": 0, "time": 78.853}
+rc 0

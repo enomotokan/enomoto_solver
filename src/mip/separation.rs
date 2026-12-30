@@ -1198,6 +1198,10 @@ pub(super) struct SepState {
     pub(super) sep_local: bool,
     /// 試作 `ENOMOTO_MIP_FORMSTAGE` ([`super::formstage`]): 定式化を強めるカットの族だけを分離する間だけ真
     pub(super) form_only: bool,
+    /// 試作 `ENOMOTO_MIP_TABSTAGE` ([`super::tabstage`]): 単体表の行だけを分離する間だけ、その手間の上限
+    pub(super) tab_stage: Option<f64>,
+    /// 同、段 2 の入れ替えも使うか
+    pub(super) tab_lift: bool,
     /// 試作 `ENOMOTO_MIP_BALCUT` の `f` ([`super::balcut`]): つり合いの行のカットだけを分離する間だけ真 (`form_only` も真)
     pub(super) bal_only: bool,
     /// 同、後の段から根のカットのループに戻った回か (カットの選び方の比べをやり直さない)
@@ -3653,6 +3657,223 @@ impl<'a, L: MipLp> Solver<'a, L> {
         Some(gained)
     }
 
+    /// [`Self::tab_stage`] の分離: 端数の整数列の単体表の行を、行の数の上限も非零の予算もなしで [`generate_cuts`] に渡す。
+    /// 行の順・集約・捨て方は [`Self::separate`] の単体表の部分と同じ (1 本のスレッド)。使った手間が `budget` を越えたら止める
+    fn tab_stage_cands(&mut self, vars: &CutVars, lp_rows: &[Vec<(usize, f64)>], sglo: &[f64], sgup: &[f64], x: &[f64], budget: f64) -> Vec<Candidate> {
+        let (n, mr, t0) = (self.p.n, lp_rows.len(), crate::ticks::total());
+        let mut rows: Vec<(usize, f64)> = Vec::new();
+        for s in 0..mr {
+            let k = self.lp.basic_var(s);
+            if k < n && self.smat.cut_int[k] && !self.tubr_no_gomory(k) {
+                let f = x[k] - x[k].floor();
+                if f > 1e-3 && f < 1.0 - 1e-3 {
+                    rows.push((s, f * (1.0 - f) / self.lp.dse_weight(s).max(1e-8)));
+                }
+            }
+        }
+        rows.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        let mut agg = vec![0.0; n];
+        let mut cands: Vec<Candidate> = Vec::new();
+        // 候補の非零の合計の安全網 (メモリだけのため。[`Self::separate`] の `tab_memcap` と同じ 1 億)
+        let mut mem = 100_000_000i64;
+        // 表示用: 重みの幅で捨てた行、作った式、仕上げを通った式
+        let mut cnt = [0usize; 3];
+        let mut used = 0usize;
+        for &(s, _) in &rows {
+            if crate::ticks::total() - t0 > budget || mem <= 0 || self.time_up() {
+                break;
+            }
+            used += 1;
+            let w = self.lp.basis_inverse_row(s);
+            mem -= self.tab_stage_row(&w, vars, &[vars.x], lp_rows, sglo, sgup, x, &mut agg, &mut cands, &mut cnt) as i64;
+        }
+        let (k1, n1) = (crate::ticks::total(), cands.len());
+        // 段 2: 同じ順に、基底の入れ替えで作った行からも作る。段 1 の行とは別に `budget` まで
+        let (mut lifted, mut moved, mut piv) = (0usize, 0usize, 0usize);
+        if self.sep.tab_lift {
+            if let Some(bs) = self.lp.basis_solver() {
+                let basis: Vec<usize> = (0..mr).map(|s| self.lp.basic_var(s)).collect();
+                let mut lift = super::tabstage::Lift::new(lp_rows, n, vars.lo, vars.up, vars.x, basis, bs);
+                for (i, &(s, _)) in rows.iter().enumerate() {
+                    if crate::ticks::total() - k1 > budget || mem <= 0 || self.time_up() {
+                        break;
+                    }
+                    lifted += 1;
+                    // 残りの手間を残りの行で等しく分ける
+                    let at = crate::ticks::total();
+                    if let Some((w, zc, np)) = lift.run(s, at + (k1 + budget - at) / (rows.len() - i) as f64) {
+                        (moved, piv) = (moved + 1, piv + np);
+                        // 境界の側は入れ替えた後の基底解で選ぶ (今の点で選んだものとも比べ、よい方が残る)
+                        mem -= self.tab_stage_row(&w, vars, &[&zc, vars.x], lp_rows, sglo, sgup, x, &mut agg, &mut cands, &mut cnt) as i64;
+                    }
+                }
+            }
+        }
+        for c in &mut cands {
+            c.src = sepprof::SRC_TAB;
+        }
+        if self.params.verbose {
+            eprintln!(
+                "MIP: TABSTAGE separation: {used} of {} tableau rows, {n1} candidates, work {:.3e} of {budget:.3e}; lift {lifted} rows ({moved} moved, {piv} pivots), {} candidates, work {:.3e}; rejected rows, raw, finished {cnt:?}",
+                rows.len(), k1 - t0, cands.len() - n1, crate::ticks::total() - k1
+            );
+        }
+        cands
+    }
+
+    /// [`Self::tab_stage_cands`] の 1 行: 重み `w` で LP の行を集約し、両方の向きで [`generate_cuts`] に渡す (境界の側・端数を選ぶ点は `points` のそれぞれ)。
+    /// どんな `w` でも式は正しい。返り値は足した候補の非零の数
+    #[allow(clippy::too_many_arguments)]
+    fn tab_stage_row(&mut self, w: &[f64], vars: &CutVars, points: &[&[f64]], lp_rows: &[Vec<(usize, f64)>], sglo: &[f64], sgup: &[f64], x: &[f64], agg: &mut [f64], cands: &mut Vec<Candidate>, cnt: &mut [usize; 3]) -> usize {
+        let (n, mr) = (self.p.n, lp_rows.len());
+        let wmax = w.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        let wmin = 1e-9 * wmax;
+        // 重みの比が大きすぎる集約は数値的に危ないので使わない
+        if wmax == 0.0 || tab_weight_reject(w, mr, wmax, wmin, false) || cut_rows_amplified(&w[..mr], wmin, self.p.m) {
+            cnt[0] += 1;
+            return 0;
+        }
+        // 集約: sum_i w_i (a_i x - r_i) = 0
+        let (mut touched, mut nz) = (Vec::new(), 0usize);
+        let (mut base, mut tiny): (Vec<(usize, f64)>, Vec<(usize, f64)>) = Default::default();
+        for (i, &wi) in w[..mr].iter().enumerate().filter(|e| e.1.abs() > wmin) {
+            nz += lp_rows[i].len();
+            for &(j, a) in &lp_rows[i] {
+                if agg[j] == 0.0 {
+                    touched.push(j);
+                }
+                agg[j] += wi * a;
+                if agg[j] == 0.0 {
+                    agg[j] = 1e-300;
+                }
+            }
+            base.push((n + i, -wi));
+        }
+        crate::ticks::add(crate::ticks::SEP, (mr + nz) as u64);
+        for &j in &touched {
+            let v: f64 = std::mem::take(&mut agg[j]);
+            if v.abs() > 1e-11 {
+                base.push((j, v));
+            } else if v.abs() > 1e-300 {
+                tiny.push((j, v));
+            }
+        }
+        keep_tiny_terms(&mut base, &mut tiny, n, vars, |g| tab_col_mag(g, w, wmin, lp_rows));
+        let neg: Vec<(usize, f64)> = base.iter().map(|&(j, a)| (j, -a)).collect();
+        let n1 = cands.len();
+        let cn = self.cost_norm_k();
+        for b in [&base, &neg] {
+            let n0 = cands.len();
+            for &pt in points {
+                let v = CutVars { lo: vars.lo, up: vars.up, is_int: vars.is_int, x: pt, vb: vars.vb, imp: vars.imp };
+                for raw in generate_cuts(&v, b, 0.0, false, false) {
+                    cnt[1] += 1;
+                    cands.extend(finish_cut(raw, n, lp_rows, &self.smat.cut_int, sglo, sgup, x, self.incumbent.as_ref().map(|(_, v)| v.as_slice())));
+                }
+            }
+            cnt[2] += cands.len() - n0;
+            keep_best(cands, n0, self.p, cn);
+        }
+        share_row_index(&mut cands[n1..]);
+        cands[n1..].iter().map(|c| c.coefs.len()).sum()
+    }
+
+    /// 試作 `ENOMOTO_MIP_TABSTAGE` ([`super::tabstage`]): 停滞で終わったループの直後の段。`ok` はループの返り値。
+    /// 1 ラウンドの中では、分離と LP のそれぞれを持ち分の残りで打ち切る (分離が使い切っても、作ったカットは 1 度試す)。
+    /// 段 2 (値 `b`) は段 1 が止まった所から、持ち分を始めの値に戻して続ける (その後は段 1 に戻らない)
+    fn tab_stage(&mut self, ok: bool) -> bool {
+        let Some(l) = super::tabstage::take() else { return ok };
+        if !ok || self.early_restart || self.time_up() || !super::tabstage::stalled(l.why) {
+            if self.params.verbose {
+                eprintln!("MIP: TABSTAGE: not run (loop stop {}, ok {ok}, early restart {})", l.why, self.early_restart);
+            }
+            return ok;
+        }
+        let p = self.p;
+        let lim = SolveLimits { deadline: self.deadline, ..Default::default() };
+        let (t0, o0, nr0) = (root_cuts_clock(), self.lp.objective(), self.lp.num_rows());
+        let rate = (o0 - l.o0).max(0.0) / (t0 - l.t0).max(1.0);
+        let share = t0 - l.last;
+        let (mut left, mut obj) = (share, o0);
+        let (mut rounds, mut added, mut o_light) = (0usize, 0usize, None);
+        let mut lift = false;
+        let why = loop {
+            if self.time_up() {
+                break "time";
+            }
+            if left <= 0.0 {
+                if !lift && super::tabstage::heavy() {
+                    (lift, left, o_light) = (true, share, Some(obj));
+                    continue;
+                }
+                break "work";
+            }
+            let k0 = root_cuts_clock();
+            let x = self.lp.col_values();
+            (self.sep.tab_stage, self.sep.tab_lift) = (Some(left), lift);
+            let cands = self.separate(&x, false);
+            (self.sep.tab_stage, self.sep.tab_lift) = (None, false);
+            // 普段の選び (最良の半分未満・平行なものを捨てる) は通さず、重複だけ除いて全部を LP に試す。効いていないものは後で外す
+            let mut seen: crate::fixhash::HashSet<u64> = Default::default();
+            let chosen: Vec<Candidate> = cands.into_iter().filter(|c| seen.insert(c.coefs.fingerprint(c.rhs))).collect();
+            let chosen = if super::tabstage::parallel() { select_cuts_hybrid_with(chosen, usize::MAX, p, 0.0, tunable!("ENOMOTO_T_CUTSEL_GOODMAXPAR", 0.7, f64)) } else { chosen };
+            if chosen.is_empty() {
+                if !lift && super::tabstage::heavy() {
+                    (lift, left, o_light) = (true, share, Some(obj));
+                    continue;
+                }
+                break "no cuts";
+            }
+            let rows: Vec<_> = chosen.into_iter().map(|c| (c.coefs.to_vec(), f64::NEG_INFINITY, c.rhs)).collect();
+            let (m, st) = (self.lp.num_rows(), self.lp.save_state());
+            self.add_cut_rows(&rows);
+            let guard = crate::ticks::budget_guard(left);
+            let r = self.lp.solve(&lim);
+            drop(guard);
+            let o = self.lp.objective();
+            if r != LpStatus::Optimal || (o - obj) / stall_scale(o, obj, p.offset, false) <= 1e-4 {
+                // 伸びなかったラウンドの行は残さず、足す前の LP に戻す
+                let remove: Vec<bool> = (0..self.lp.num_rows()).map(|i| i >= m).collect();
+                if self.params.verbose {
+                    eprintln!("MIP: TABSTAGE round (lift {lift}): {} rows, LP {r:?}, obj {:.10e} -> {:.10e}, work {:.3e} of {left:.3e}: dropped", rows.len(), obj + p.offset, o + p.offset, root_cuts_clock() - k0);
+                }
+                self.delete_lp_rows(&remove);
+                self.lp.restore_state(&st);
+                if self.lp.solve(&lim) != LpStatus::Optimal {
+                    return false;
+                }
+                if !lift && super::tabstage::heavy() {
+                    (lift, left, o_light) = (true, share, Some(obj));
+                    continue;
+                }
+                break if r == LpStatus::Optimal { "no gain" } else { "LP not optimal" };
+            }
+            for (c, _, rhs) in &rows {
+                self.add_to_pool(c, *rhs);
+            }
+            self.remove_inactive_cuts();
+            rounds += 1;
+            added += rows.len();
+            left -= root_cuts_clock() - k0;
+            left += if rate > 0.0 { (o - obj) / rate } else { share };
+            obj = o;
+        };
+        if rounds > 0 {
+            // 効いていない行を外した後の LP (反復 0 のはず)
+            if self.lp.solve(&lim) != LpStatus::Optimal {
+                return false;
+            }
+            super::record_root_bound(self.lp.objective() + p.offset);
+        }
+        if self.params.verbose {
+            eprintln!(
+                "MIP: TABSTAGE: loop stop {}, restarts {}, {rounds} rounds, stop ({why}), {added} cuts, obj {:.10e} -> {:.10e} -> {:.10e} (loop from {:.10e}), work {:.3e} (loop {:.3e}, share {share:.3e}), cut rows {} -> {}",
+                l.why, self.params.restarts, o0 + p.offset, o_light.unwrap_or(obj) + p.offset, self.lp.objective() + p.offset, l.o0 + p.offset, root_cuts_clock() - t0, t0 - l.t0, nr0 - p.m, self.lp.num_rows() - p.m
+            );
+        }
+        true
+    }
+
     fn root_cut_loop_plain(&mut self, root_iters: u64) -> bool {
         // 試作 `ENOMOTO_MIP_SEPALLOC` の `a` ([`super::sepalloc`]): 外側の主の根のループの間だけ配り方の状態を持つ
         let alloc = super::sepalloc::on('a') && !self.params.submip && self.snap.is_none() && self.sep.cut_cont.is_none();
@@ -3675,8 +3896,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if super::rowdeg::on() && !self.params.submip && !super::formstage::log() {
             super::rowdeg::reset();
         }
+        // 試作 `ENOMOTO_MIP_TABSTAGE` ([`super::tabstage`]): 外側の主の根のループの後に、単体表の行だけの段を足す
+        let tabstage = super::tabstage::on() && !self.params.submip && self.snap.is_none() && self.sep.cut_cont.is_none() && !CLIQUE_FB_SECOND.with(|c| c.get());
+        if tabstage {
+            super::tabstage::begin(self.lp.objective(), root_cuts_clock());
+        }
         let ok = self.root_cut_loop_tdd(root_iters);
         self.ibyld_end();
+        let ok = if tabstage { self.tab_stage(ok) } else { ok };
         // 診断 `ENOMOTO_MIP_PATHCMP` ([`pathcmp`]): `b` = ループの終わりの点で 1 回だけ分離して比べる
         if ok && pathcmp::at_end() && !self.params.submip && self.snap.is_none() && self.sep.cut_cont.is_none() && !self.lp.col_values().is_empty() {
             pathcmp::arm();
@@ -7646,6 +7873,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     break;
                 }
                 let reldiff = if rs == Some(super::rootstop::Rate::Continue) { 1.0 } else { reldiff };
+                if super::tabstage::on() && !self.params.submip && job.is_none() && reldiff > 1e-4 {
+                    super::tabstage::gained(root_cuts_clock());
+                }
                 // `ENOMOTO_MIP_LASSOAGG=s`: lasso の集約を足したラウンドの後。今の停滞の規則 (目的値の相対変化 1e-4 以下) で伸びていなければ止め、
                 // 伸びていれば停滞を数え直して続ける
                 if lasso_left > 0 {
@@ -7884,6 +8114,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             continue 'lpcut;
         }
         break;
+        }
+        if super::tabstage::on() && !self.params.submip && job.is_none() {
+            super::tabstage::stop(cutstop);
         }
         if bc_eff {
             self.bigmcyc_in_root = false;
@@ -11925,6 +12158,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &xv, vb: if env_str!("ENOMOTO_MIP_NO_VB").is_some() { None } else { vb.as_deref() }, imp };
         if super::cuts::mir2::recording() {
             super::cuts::mir2::keep(&vars, &lp_rows[..mr]);
+        }
+        // 試作 `ENOMOTO_MIP_TABSTAGE` ([`Self::tab_stage`]): 単体表の行だけの分離
+        if let Some(b) = self.sep.tab_stage {
+            return self.tab_stage_cands(&vars, &lp_rows[..mr], &sglo, &sgup, x, b);
         }
         // 試作 `ENOMOTO_MIP_HNFCUT` の `l`: 論理変数 (LP の行の活動量) の合同式を表に足す ([`super::hnfcut::extend_logicals`])
         if super::hnfcut::on() {
@@ -16496,11 +16733,16 @@ impl<L: MipLp> Solver<'_, L> {
         let mut vbh = vb0.clone();
         let mut nvb = 0;
         let mut hb: Vec<Vec<(usize, f64)>> = Vec::new();
+        let mut hiv: Vec<(bool, usize, (usize, f64, f64))> = Vec::new();
         for l in std::fs::read_to_string(&fout).unwrap_or_default().lines() {
             let w: Vec<&str> = l.split(' ').collect();
             if w[0] == "VB" && w[1] == "1" {
                 let (c, t) = (w[3].parse::<usize>().unwrap(), (w[4].parse::<usize>().unwrap(), w[5].parse::<f64>().unwrap(), w[6].parse::<f64>().unwrap()));
                 if vars.is_int[c] {
+                    // 整数列のものは腕 118 だけが使う
+                    if p.is_int[t.0] {
+                        hiv.push((w[2] == "1", c, t));
+                    }
                     continue;
                 }
                 let v = if w[2] == "1" { &mut vbh.vub[c] } else { &mut vbh.vlb[c] };
@@ -16534,12 +16776,31 @@ impl<L: MipLp> Solver<'_, L> {
         let _ = writeln!(o, "I extra vb: highs {nvb} rowimpl {nr} probe {ni}");
         let (rng, light) = (self.rng, PATHDIAG_LIGHT.with(|c| c.replace(true)));
         // 腕: (番号, 締まった行だけか, 可変上下界, 同じカットなら伸ばし続けるか)
-        let arms: [(usize, bool, &VarBounds, bool); 13] = [(112, false, &vbh, false), (113, true, &vbh, false), (116, false, &vbr, false), (117, false, &vbi, false), (100, false, vb0, false), (101, true, vb0, false), (102, false, &vbh, false), (103, true, &vbh, false), (104, false, vb0, true), (105, true, &vbh, true), (106, false, &vbr, false), (107, false, &vbi, false), (110, false, vb0, false)];
+        // 118: HiGHS の可変上下界の全部 (一般の整数列も)、119: 当方だけで作れるものの全部 (117 + 一般の整数列)。どちらも整数列の置き換えは HiGHS と同じ条件 (`intvub_mode` = 1)
+        let mut vbhi = vbh.clone();
+        (vbhi.ivub, vbhi.ivlb) = (vec![Vec::new(); n], vec![Vec::new(); n]);
+        for &(ub, c, t) in &hiv {
+            if ub { vbhi.ivub[c].push(t) } else { vbhi.ivlb[c].push(t) }
+        }
+        let mut vbii = vbi.clone();
+        vbii.add_int_vbs(&vars.is_int[..n], &glo[..n], &gup[..n], &p.rows, &p.row_lo, &p.row_up, &p.implied_bounds);
+        let nii = vbii.ivub.iter().chain(&vbii.ivlb).map(|v| v.len()).sum::<usize>();
+        let _ = writeln!(o, "I int vb: highs {} own {nii}", hiv.len());
+        let mut arms: Vec<(usize, bool, &VarBounds, bool)> = vec![(118, false, &vbhi, false), (119, false, &vbii, false), (124, false, vb0, false), (125, false, &vbii, true), (112, false, &vbh, false), (113, true, &vbh, false), (116, false, &vbr, false), (117, false, &vbi, false), (100, false, vb0, false), (101, true, vb0, false), (102, false, &vbh, false), (103, true, &vbh, false), (104, false, vb0, true), (105, true, &vbh, true), (106, false, &vbr, false), (107, false, &vbi, false), (110, false, vb0, false)];
+        // `ENOMOTO_MIP_PATHCMP_LIGHT=1`: 問題を広げて数えるときの軽い形 (判定に要る腕だけ、122 などの集約行の比べもしない)
+        let small = env_str!("ENOMOTO_MIP_PATHCMP_LIGHT").is_some_and(|v| v != "0");
+        if small {
+            arms.retain(|a| [100, 104, 110, 112, 118, 119, 124, 125].contains(&a.0));
+            hb.clear();
+        }
         let viol = |on: bool| super::cuts::VB_VIOL.store(on, std::sync::atomic::Ordering::Relaxed);
         for (arm, tight, vb, dup) in arms {
             // 112〜117: LP の点が破っている変数上下限も使う
-            viol((112..=117).contains(&arm));
+            viol((112..=119).contains(&arm) || arm == 125);
+            // 124 = 100 + 持ち上げつきの被覆 (HiGHS の `tryGenerateCut` はいつも試す)、125 = 119 + 被覆 + 同じカットなら伸ばし続ける
+            super::cuts::LCOVER_ALL.store(arm == 124 || arm == 125, std::sync::atomic::Ordering::Relaxed);
             let v = CutVars { vb: Some(vb), ..*vars };
+            let iv = if matches!(arm, 118 | 119 | 125) { 1 } else { super::cuts::intvub_mode() };
             for seed in 0..3usize {
                 self.rng = if seed == 0 { rng } else { rng ^ (0x9e37_79b9_7f4a_7c15u64.wrapping_mul(seed as u64)) | 1 };
                 PATHDIAG_VAR.with(|c| c.set(if tight { 5 } else { 0 }));
@@ -16564,7 +16825,7 @@ impl<L: MipLp> Solver<'_, L> {
                 if arm == 110 {
                     self.path_aggregation(&v, lp_rows, &mut cs, &mut push, 1000);
                 } else {
-                    self.path_aggregation_highs(&v, lp_rows, &mut cs, &mut push);
+                    super::cuts::with_intvub_mode(iv, || self.path_aggregation_highs(&v, lp_rows, &mut cs, &mut push));
                 }
                 let sec = t.elapsed().as_secs_f64();
                 let rec = pathcmp::REC.with(|r| r.borrow_mut().take()).unwrap();
@@ -16595,6 +16856,7 @@ impl<L: MipLp> Solver<'_, L> {
             let _ = writeln!(o, "S {arm} 0 sec 0 bases {} success {ok}", hb.len());
         }
         viol(false);
+        super::cuts::LCOVER_ALL.store(false, std::sync::atomic::Ordering::Relaxed);
         PATHDIAG_VAR.with(|c| c.set(0));
         PATHDIAG_LIGHT.with(|c| c.set(light));
         self.rng = rng;

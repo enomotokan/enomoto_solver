@@ -370,6 +370,9 @@ pub struct RawCut {
 /// 連続変数の置き換えで、単純な上下限と変数上下限の余裕を同点とみなす幅 (HiGHS の feastol)。
 const VB_TIE_TOL: f64 = 1e-6;
 
+/// 診断 `ENOMOTO_MIP_PATHCMP` の腕 124・125 の間だけ真 (普段は偽): 持ち上げつきの被覆 ([`lifted_cover_terms`]) をどの呼び出しでも試す
+/// (HiGHS の `HighsCutGeneration::tryGenerateCut` と同じ)
+pub static LCOVER_ALL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// 診断 `ENOMOTO_MIP_PATHCMP` の腕の間だけ真 (普段は偽): [`substitute_with`] で、LP の点が破っている変数上下限も余裕 0 とみなして使う
 /// (HiGHS の `HighsImplications::getBestVub`・`getBestVlb` の `max(0, ...)` と同じ)。偽なら捨てる
 pub static VB_VIOL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -4439,7 +4442,7 @@ fn generate_cuts_impl(vars: &CutVars, base: &[(usize, f64)], rhs: f64, flow_cove
         let mk = if super::cutclq::diag_on() { super::cutclq::CLQ_MARK } else { 0 };
         out.extend(gub_cover_terms(vars, &terms, beta).map(|c| RawCut { kind: gen_kind::LCOVER | mk, ..c }));
     }
-    if env_str!("ENOMOTO_MIP_LIFTED_COVER").is_some() || (ext_cover && (env_str!("ENOMOTO_MIP_ROW_LIFTED_COVER").is_some() || super::cutmix::lifted_cover_on())) {
+    if env_str!("ENOMOTO_MIP_LIFTED_COVER").is_some() || LCOVER_ALL.load(std::sync::atomic::Ordering::Relaxed) || (ext_cover && (env_str!("ENOMOTO_MIP_ROW_LIFTED_COVER").is_some() || super::cutmix::lifted_cover_on())) {
         let a = out.len();
         out.extend(lifted_cover_terms(vars, terms.clone(), beta));
         out[a..].iter_mut().for_each(|c| c.kind = gen_kind::LCOVER);

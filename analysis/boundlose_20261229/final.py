@@ -12,7 +12,7 @@ def gx(p, v):
     except (TypeError, ValueError): return math.inf
     return S.g(p, v) if math.isfinite(v) else math.inf
 out = ["| 問題 | スレッド | 並び | 腕 | 状態 | 根のカットのラウンド | 終わりの秒 | 根の終わりの g | 終わりの g | 縮み | 解の g | 節点 |", "|---|---|---|---|---|---|---|---|---|---|---|---|"]; W = collections.defaultdict(dict)
-for (p, q, a, t), r in sorted(R.items(), key=lambda x: (x[0][0], x[0][3], x[0][1], ("def", "c30", "c50").index(x[0][2]))):
+for (p, q, a, t), r in sorted(R.items(), key=lambda x: (x[0][0], x[0][3], x[0][1], ("def", "c30", "c50", "tonly", "ronly", "sonly", "alt").index(x[0][2]))):
     if r.get("status") == "crash": out.append(f"| {p} | {t} | {q} | {a} | 異常終了 |" + " |" * 7); continue
     c = A.root_ours(p, q, f"{a}_{t}"); g = gx(p, r["bound"]); d = R.get((p, q, "def", t)); s = 1 - g / gx(p, d["bound"]) if d and gx(p, d["bound"]) > 0 else math.nan
     if a != "def": W[p, t, a][q] = (s, gx(p, r["objective"]), gx(p, d["objective"]) if d else None)
