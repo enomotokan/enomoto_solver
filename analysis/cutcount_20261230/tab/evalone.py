@@ -45,7 +45,7 @@ if x is None or vl > 1e-6:
     if x2 is not None: x, vl = x2, v2; out["ref_tight"] = True
 if x is not None: out["ref_obj"], out["ref_lpviol"] = float(d["cost"] @ x), vl
 if x is not None and vl <= 1e-6:
-    out["viol"] = {}
+    out["viol"] = {}; X_REF = x.copy()
     for k, (A, b) in P.items():
         if len(b): nr = np.sqrt(np.asarray(A.multiply(A).sum(1)).ravel()); v = (A @ x - b) / np.maximum(nr, 1e-12); out["viol"][k] = [int((v > 1e-6).sum()), float(v.max())]
 def arm(ks):
@@ -59,4 +59,15 @@ def arm(ks):
     h.setBasis(hb2); h.setOptionValue("time_limit", h.getRunTime() + TL); h.run(); i = h.getInfo(); ms = h.modelStatusToString(h.getModelStatus()); z = i.objective_function_value if ms in ("Optimal", "Time limit reached") else None
     r = dict(z=z, ok=ms == "Optimal", st=ms, n=N, it=i.simplex_iteration_count, sec=time.perf_counter() - t1); h.deleteRows(N, np.arange(m, m + N, dtype=np.int32)); h.setBasis(B0); return r
 out["arm"] = {"+".join(ks): arm(ks) for ks in (("C",), ("C", "G"), ("C", "G", "L"), ("C", "G", "R"), ("C", "G", "R", "RL"), ("C", "G", "L", "R", "RL"), ("G",), ("G", "L"), ("G", "R"))}
+if os.environ.get("CTRL"):
+    # 対照 G2: C+G を足して解き直した LP の単体表から GMI をもう 1 回作る (今の種類のカットを 1 ラウンド増やしただけの伸び)
+    t1 = time.perf_counter(); A2 = sp.vstack([P["C"][0], P["G"][0]]).tocsr(); b2 = np.concatenate([P["C"][1], P["G"][1]]); N = len(b2)
+    h.addRows(N, np.full(N, -highspy.kHighsInf), b2, A2.nnz, A2.indptr[:-1].astype(np.int32), A2.indices.astype(np.int32), A2.data)
+    hb2 = highspy.HighsBasis(); hb2.col_status, hb2.row_status, hb2.valid = list(B0.col_status), list(B0.row_status) + [S.kBasic] * N, True
+    h.setBasis(hb2); h.setOptionValue("time_limit", h.getRunTime() + TL); h.run(); ok2 = h.modelStatusToString(h.getModelStatus()) == "Optimal"; x = np.array(h.getSolution().col_value); bs2 = h.getBasis(); rs2 = np.array([v == S.kBasic for v in bs2.row_status]); h.deleteRows(N, np.arange(m, m + N, dtype=np.int32)); h.setBasis(B0)
+    if ok2:
+        keep = np.concatenate([np.ones(m, bool), ~rs2[m:]]); K = keep[m:]; d2 = dict(d); d2["A"] = sp.vstack([d["A"], A2[K]]).tocsr(); d2["m"] = m + int(K.sum()); d2["rlo"] = np.concatenate([d["rlo"], np.full(K.sum(), -np.inf)]); d2["rup"] = np.concatenate([d["rup"], b2[K]]); d2["x"] = x
+        col = np.array([v == S.kBasic for v in bs2.col_status]); d2["basis"] = np.concatenate([np.flatnonzero(col), n + np.flatnonzero(rs2[keep])]); c2, s2, _ = tabcut.generate(d2, None, budget=(8, 0, 0, 0)); P["G2"] = mat(c2["G"]); out["st"]["G2"] = {**s2["G"], "sec_all": time.perf_counter() - t1}
+        if "viol" in out and c2["G"]: v = P["G2"][0] @ X_REF - P["G2"][1]; out["viol"]["G2"] = [int((v > 1e-6).sum()), float(v.max())]
+        out["arm"]["C+G+G2"], out["arm"]["C+G+G2+L"], out["arm"]["C+G+G2+L+R+RL"] = arm(("C", "G", "G2")), arm(("C", "G", "G2", "L")), arm(("C", "G", "G2", "L", "R", "RL"))
 print(json.dumps(out, ensure_ascii=False))

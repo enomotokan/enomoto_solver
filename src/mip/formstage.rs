@@ -32,14 +32,17 @@ pub(super) fn log() -> bool {
     val().is_some()
 }
 
-/// `R`: (外側の求解の前処理が終わった回数, 最初の前処理の後の自由な列の数)。やり直しが別のスレッドで走ることがあるので、プロセスで 1 つ持つ
-static FREE0: std::sync::Mutex<(u32, usize)> = std::sync::Mutex::new((0, 0));
+thread_local! {
+    /// `R`: (外側の求解の前処理が終わった回数, 最初の前処理の後の自由な列の数)
+    static FREE0: std::cell::Cell<(u32, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
 
 /// `R`: 外側の求解の前処理の終わりごとに (解の値を入れたかけ直しの前も)、自由な列の数 `free` を伝える
 pub(super) fn presolved(free: usize) {
-    let mut c = FREE0.lock().unwrap();
-    let (k, f) = *c;
-    *c = (k + 1, if k == 0 { free } else { f });
+    FREE0.with(|c| {
+        let (k, f) = c.get();
+        c.set((k + 1, if k == 0 { free } else { f }));
+    });
 }
 
 /// `x` で終える根か (`free` = 今の自由な列の数。`R` がなければいつも真)
@@ -47,7 +50,7 @@ pub(super) fn stop_here(free: usize) -> bool {
     if !at('R') {
         return true;
     }
-    let (k, f) = *FREE0.lock().unwrap();
+    let (k, f) = FREE0.with(|c| c.get());
     eprintln!("FORMSTAGE R: root cuts end after presolve {k}: free columns {free}, first {f}");
     k > 1 && 2 * free <= f
 }

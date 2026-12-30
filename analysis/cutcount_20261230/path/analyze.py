@@ -7,6 +7,7 @@ import numpy as np
 import highspy
 from highspy import HighsLp, HighsVarType, MatrixFormat
 D = Path(__file__).resolve().parent; WT = D.parents[2]
+LIM = 900.0  # 1 点の集計の上限 (秒)。判定に使う腕を先に測る
 F = float
 def parse_cut(w):
     nb = int(w[5]); q = 6 + 2 * nb
@@ -50,7 +51,9 @@ def one(f):
             if w[0] == "K": k = parse_cut(w); S.setdefault((k[0], k[1]), []).append(k)
             elif w[0] in "SI": info.append(l.strip())
     r["info"] = info
-    h = model(rd); h.run(); z0 = h.getInfo().objective_function_value; r["z0"] = z0; basis = h.getBasis()
+    h = model(rd); h.setOptionValue("time_limit", 900.0); h.run()
+    if h.getModelStatus() != highspy.HighsModelStatus.kOptimal: raise RuntimeError("LP が 900 秒で解けない")
+    z0 = h.getInfo().objective_function_value; r["z0"] = z0; basis = h.getBasis()
     # 既知の解
     g = model(rd, rd["m"], True); g.setOptionValue("time_limit", 20.0); g.run(); i = g.getInfo(); sol = np.array(g.getSolution().col_value) if i.primal_solution_status == 2 else None
     r["mip"] = i.objective_function_value if sol is not None else None; r["mipbound"] = i.mip_dual_bound; g = None
@@ -64,15 +67,19 @@ def one(f):
             if chk and sol is not None:
                 nchk += 1; ac = k[6] @ sol[k[5]]
                 if ac > k[7] + 1e-6 * max(1, abs(k[7]), np.max(np.abs(k[6]))): bad += 1
-        h.setBasis(basis); b = bound(h, [(k[5], k[6], k[7]) for k in ks])
+        late = time.time() - T0 > LIM
+        if late: r["skip"] = r.get("skip", []) + [name]  # 上限を過ぎた腕は下界を測らない (検査だけする)
+        h.setBasis(basis); b = None if late else bound(h, [(k[5], k[6], k[7]) for k in ks])
         A[name] = dict(n=len(ks), gain=None if b is None or b[0] is None else b[0] - z0, tight=b and b[1], eff=float(np.mean(eff)), effmax=float(np.max(eff)), nz=float(np.mean(nz)), step=float(np.mean([k[3] for k in ks])))
-    for (a, s), ks in sorted(S.items()): add(f"{a}.{s}", ks)
+    J = lambda *q: [k for a in q for k in S.get(a, [])]  # noqa: E731
+    add("99.0", J((99, 0))); add("99+H", J((99, 0), (1, 0)), False); add("99+OO", J((99, 0), (100, 1), (110, 1)), False); add("99+116", J((99, 0), (116, 0)), False)
+    add("99+113", J((99, 0), (113, 0)), False); add("now", J((100, 0), (110, 0)), False)
+    for (a, s), ks in sorted(S.items(), key=lambda q: (q[0][1], q[0][0])):
+        if (a, s) != (99, 0): add(f"{a}.{s}", ks)
     for a in (0, 1):
         for s in range(3):
             if (a, s) in S: add(f"{a}nm.{s}", [k for k in S[a, s] if k[2] == 0], False)
-    J = lambda *q: [k for a in q for k in S.get(a, [])]  # noqa: E731
-    add("now", J((100, 0), (110, 0)), False)
-    add("99+H", J((99, 0), (1, 0)), False); add("99+O", J((99, 0), (103, 0), (107, 0)), False); add("99+OO", J((99, 0), (100, 1), (110, 1)), False); add("99+117", J((99, 0), (117, 0)), False); add("99+116", J((99, 0), (116, 0)), False); add("99+113", J((99, 0), (113, 0)), False)
+    add("99+O", J((99, 0), (103, 0), (107, 0)), False); add("99+117", J((99, 0), (117, 0)), False)
     r.update(A=A, bad=bad, nchk=nchk, sec=time.time() - T0); return r
 def safe(f):
     try: return one(f)
