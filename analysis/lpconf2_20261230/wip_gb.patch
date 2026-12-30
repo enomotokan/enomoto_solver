@@ -1,5 +1,5 @@
 diff --git a/src/mip/lpcut.rs b/src/mip/lpcut.rs
-index 9d394cabd..78d56453a 100644
+index 9d394cabd..26981bca6 100644
 --- a/src/mip/lpcut.rs
 +++ b/src/mip/lpcut.rs
 @@ -12,6 +12,10 @@
@@ -456,11 +456,24 @@ index 9d394cabd..78d56453a 100644
                      let e = v / (row.len() as f64).sqrt();
                      out.push((row, n1 - 1.0, e));
                  }
+@@ -509,6 +703,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         } else {
+             self.sep.lpcut.setup = crate::ticks::total() - tk0;
+         }
++        if env_str!("ENOMOTO_MIP_LPCUT_DUMP").is_some() {
++            // 検査用 (analysis/lpconf2_20261230/brute.py): 作った式を全部出す
++            for (row, rhs, _) in &out {
++                eprintln!("LPCUTROW {{\"n\": {}, \"limit\": \"{:e}\", \"row\": {:?}, \"rhs\": {rhs:?}}}", p.n, self.prune_limit() - p.offset, row.iter().map(|t| [t.0 as f64, t.1]).collect::<Vec<_>>());
++            }
++        }
+         let tk = crate::ticks::total() - tk0;
+         let st = &mut self.sep.lpcut;
+         st.used += tk;
 diff --git a/src/mip/separation.rs b/src/mip/separation.rs
-index 5ac4b53b5..d757250d1 100644
+index b78d9dec2..171784200 100644
 --- a/src/mip/separation.rs
 +++ b/src/mip/separation.rs
-@@ -10103,6 +10103,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -10156,6 +10156,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                  .enumerate()
                  .map(|(i, ((c, _, r), &l))| (l, y.get(first + i).map_or(0.0, |v| v.abs()) * (c.iter().map(|&(j, a)| a * x[j]).sum::<f64>() - r)))
                  .collect();
