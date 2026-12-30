@@ -3872,6 +3872,8 @@ fn megiddo_push(
     let mut cb: Vec<f64> = basis.iter().map(|&j| std.c[j]).collect();
     // [`DenseRatio`] 用の写し (基底の位置の順の上下限) と、費用が 0 でない基底の位置 (昇順)
     let dense_loop = env_def!("ENOMOTO_XO_PUSH_DENSE", "1").is_some();
+    // 直前に数えた FTRAN の結果の非零の数
+    let mut last_nz = m;
     let blocks = std::cell::RefCell::new(Vec::new());
     let mut lob: Vec<f64> = basis.iter().map(|&j| std.lb[j]).collect();
     let mut hib: Vec<f64> = basis.iter().map(|&j| std.ub[j]).collect();
@@ -4032,13 +4034,18 @@ fn megiddo_push(
             prof[0] += tq.elapsed().as_secs_f64();
             let tq = Instant::now();
             // 位置の記録がない (密な求解だった) ときは一覧を作らず全行を回す。`count_work` は一覧の長さを手間に数えるので、そのままにする
-            dense = dense_loop && !count_work && !kernel.ftran_has_rows();
+            // 記録がなくても非零が少ないことはあり (gfd-schedulen180f7d50m30k18)、そのときは一覧の方が速い。直前に数えた非零の数で選ぶ
+            // (どちらで回しても結果は同じ)。
+            dense = dense_loop && !count_work && !kernel.ftran_has_rows() && last_nz as f64 > sparse_lu::hyper_density() * m as f64;
             if dense {
                 nz.clear();
             } else if rows_dense_frac > 0.0 {
                 kernel.ftran_rows_into_dense_aware(&d, &mut nz, rows_dense_frac);
             } else {
                 kernel.ftran_rows_into(&d, &mut nz);
+            }
+            if !dense {
+                last_nz = nz.len();
             }
             prof[4] += tq.elapsed().as_secs_f64();
             nz_sum += if dense { m } else { nz.len() };
@@ -4126,7 +4133,9 @@ fn megiddo_push(
         let ts = t * sigma;
         if ts != 0.0 {
             if dense {
+                last_nz = 0;
                 for (v, &dk) in xb.iter_mut().zip(&d) {
+                    last_nz += (dk != 0.0) as usize;
                     *v -= ts * dk;
                 }
             } else {
