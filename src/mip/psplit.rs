@@ -594,6 +594,11 @@ impl Disj {
     }
 }
 
+/// 拡張の LP の項 1 つあたりに要るとみる手間 ([`whole`] の大きさの歯止め)
+fn nnz_work() -> f64 {
+    tunable!("ENOMOTO_T_MIP_PSPLIT_NNZ_WORK", 1000.0, f64)
+}
+
 /// 元の LP に、離接ごとの写しを足した拡張の LP を解き (手間 `budget` まで)、値と、離接ごとに双対から作ったカットを返す。
 /// 双対の残りは h_k の双対の解になっているので、カットを足した LP の値は拡張の LP の値に届く
 pub(crate) fn whole(p: &MipProblem, ds: &[Disj], parts: usize, xb: (&[f64], &[f64]), lo: &[f64], up: &[f64], cutoff: f64, budget: f64, basis: Option<&Basis>, warm: &mut Option<(usize, Basis)>, deadline: Option<std::time::Instant>) -> Option<(f64, Vec<RawCut>)> {
@@ -602,15 +607,18 @@ pub(crate) fn whole(p: &MipProblem, ds: &[Disj], parts: usize, xb: (&[f64], &[f6
     let (mut rl, mut ru) = (p.row_lo.clone(), p.row_up.clone());
     // 離接ごとの (部分和, つなぎの行の始め, 条件の行の番号)
     let mut at = Vec::with_capacity(ds.len());
-    // 組み立ての大きさ (項の数)。拡張の LP は項の数の何十倍もの手間がかかるので、100 倍が予算を超える大きさなら解き切れないとみて作らない
+    // 組み立ての大きさ (項の数)。解けた拡張の LP の手間は、大きいもの (1 万項以上) ではほぼ項の数の 1000 倍以上だったので、1000 倍が予算を超える大きさなら解き切れないとみて作らない
     // (swath1 は組み立てだけでメモリが足りなくなり、30n20b8 は組み立てに 14 秒かかった)
+    // 予算がどれだけ大きくても、カットのプールと同じ上限 (元の行の項の 20 倍、少なくとも 20 万) は超えない: 4 スレッドが同時に作ると、
+    // bppc4-08・neos-1456979 でメモリが足りなくなり落ちた
     let (mut size, mut nr) = (0usize, 0usize);
+    let most = (tunable!("ENOMOTO_T_MIP_CUT_POOL_NNZ_MULT", 20usize, usize) * rows.iter().map(|r| r.len()).sum::<usize>()).max(200_000);
     for d in ds {
         size += rows[nr..].iter().map(|r| r.len()).sum::<usize>();
         nr = rows.len();
         // 次の塊の写しの項の下からの見積もり: 場合ごとの条件の項
         let more: usize = d.cases.iter().map(|c| c.1.iter().map(|e| d.rows[e.0].len()).sum::<usize>()).sum();
-        if (size + more) as f64 * 100.0 > budget {
+        if (size + more) as f64 * nnz_work() > budget || size + more > most {
             crate::ticks::add(crate::ticks::SEP, size as u64);
             return None;
         }
@@ -726,6 +734,11 @@ pub(crate) fn whole(p: &MipProblem, ds: &[Disj], parts: usize, xb: (&[f64], &[f6
         at.push((dirs, first, conds));
     }
     crate::ticks::add(crate::ticks::SEP, size as u64);
+    size += rows[nr..].iter().map(|r| r.len()).sum::<usize>();
+    if size as f64 * nnz_work() > budget || size > most {
+        return None;
+    }
+    let k0 = crate::ticks::total();
     crate::ticks::with_budget(budget, || {
         let mut lp = TwoStageLp::new(&cl, &cu, &cc, &rows, &rl, &ru);
         // 根の基底から始める: 足した行の論理変数を基底に、足した列 (費用 0・自由) を 0 に置けば双対実行可能のまま
@@ -740,6 +753,9 @@ pub(crate) fn whole(p: &MipProblem, ds: &[Disj], parts: usize, xb: (&[f64], &[f6
         }
         // 上限 `cutoff` を超えたところで止めてよい (双対実行可能なので、そこまでの双対からのカットで同じ下界が出る)
         let r = lp.solve(&SolveLimits { deadline, cutoff, ..Default::default() });
+        if has('v') {
+            eprintln!("MIP: PSPLIT v: extended LP nnz {size}, {r:?}, work {:.3e} ({:.0} per nonzero) of {budget:.3e}", crate::ticks::total() - k0, (crate::ticks::total() - k0) / size.max(1) as f64);
+        }
         *warm = Some((parts, lp.basis()));
         // 実行不能なら証明の重みから作る。重みの向きは決まっていないので両方作る (どんな λ でもカットは正しい)
         let (val, ys) = match r {

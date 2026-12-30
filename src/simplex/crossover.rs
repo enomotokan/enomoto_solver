@@ -3907,6 +3907,18 @@ fn megiddo_push(
     let mut d = vec![0.0; m];
     let mut rho = vec![0.0; m];
     let mut nz: Vec<usize> = Vec::new();
+    // 診断用 (`ENOMOTO_DEBUG_XO_PROBE=k`): 出発の基底で、等間隔に選んだ k 本の超基底の FTRAN の結果の非零の数を出す (道筋は変えない)
+    if let Some(k) = env_str!("ENOMOTO_DEBUG_XO_PROBE").and_then(|v| v.parse::<usize>().ok()).filter(|&k| k > 0) {
+        let t = Instant::now();
+        let step = sup.len().div_ceil(k).max(1);
+        let c: Vec<usize> = sup.iter().step_by(step).map(|&j| {
+            kernel.ftran_col(&lu, col(std, j), &mut d);
+            d.iter().filter(|v| **v != 0.0).count()
+        }).collect();
+        eprintln!("CROSSOVER probe: {} of {} superbasics, mean nz={:.1} (m={m}, nnz(LU)={}) t={:.3}s", c.len(), sup.len(), c.iter().sum::<usize>() as f64 / c.len().max(1) as f64, lu.lu_nnz(), t.elapsed().as_secs_f64());
+        solve_mark = lu.synth_tick();
+        kernel = xo_kernel(m, ft_hi);
+    }
     let (mut pivots, mut to_bound, mut unresolved) = (0usize, 0usize, 0usize);
     let repair = tunable!("ENOMOTO_T_XO_MEGIDDO_REPAIR", 0u8, u8) != 0;
     let mut timed_out = 0usize;
