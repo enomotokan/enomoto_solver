@@ -39,6 +39,9 @@ pub struct VarBounds {
     /// 既定では空 ([`VarBounds::add_int_vbs`] で入れる)
     pub ivub: Vec<Vec<(usize, f64, f64)>>,
     pub ivlb: Vec<Vec<(usize, f64, f64)>>,
+    /// 試作 `ENOMOTO_MIP_VBMAT` ([`super::vbmat`]) の表か (既定では偽): LP の点が破っているものも余裕 0 とみなして使い、一般整数列も
+    /// HiGHS の条件 ([`intvub_mode`] の 1) で置き換える
+    pub hi: bool,
 }
 
 impl VarBounds {
@@ -50,7 +53,7 @@ impl VarBounds {
             }
             c.keep.iter().map(|&j| v[j].iter().filter(|t| c.map[t.0] != usize::MAX).map(|&(z, d, e)| (c.map[z], d, e)).collect()).collect()
         };
-        VarBounds { vub: f(&self.vub), vlb: f(&self.vlb), ivub: f(&self.ivub), ivlb: f(&self.ivlb) }
+        VarBounds { vub: f(&self.vub), vlb: f(&self.vlb), ivub: f(&self.ivub), ivlb: f(&self.ivlb), hi: self.hi }
     }
 }
 
@@ -77,6 +80,11 @@ pub fn intvub_mode() -> u8 {
     // 試作 `ENOMOTO_MIP_INTVUB_ALL=<1|2|3>` (既定は切、analysis/highsgap_20261214 の 5 位): 全部の分離で、上の動き方で一般整数列を
     // 変数上下限で置き換える ([`with_intvub_mode`] で決めた所はそちらを使う)。HiGHS は `HighsTransformedLp` でいつも置き換える
     INTVUB_FORCE.with(|c| c.get()).unwrap_or_else(|| env_str!("ENOMOTO_MIP_INTVUB_ALL").and_then(|v| v.parse::<u8>().ok()).filter(|&m| m <= 3).unwrap_or(0))
+}
+
+/// 変数上下限の表 `vars.vb` に合わせた [`intvub_mode`] ([`VarBounds::hi`] なら 1)
+fn intvub_mode_for(vars: &CutVars) -> u8 {
+    if vars.vb.is_some_and(|v| v.hi) { 1 } else { intvub_mode() }
 }
 
 impl VarBounds {
@@ -128,6 +136,7 @@ impl VarBounds {
         let is_bin = |j: usize| is_int[j] && lo[j] == 0.0 && up[j] == 1.0;
         let mut added = 0usize;
         let mut minterm: Vec<f64> = Vec::new();
+        let mut pos = vec![usize::MAX; self.vub.len()];
         for (i, r) in rows.iter().enumerate() {
             if r.len() < 2 || r.iter().any(|&(j, _)| j >= n) || !r.iter().any(|&(j, _)| is_bin(j)) || !r.iter().any(|&(j, _)| !is_int[j] && lo[j] < up[j]) {
                 continue;
@@ -154,29 +163,26 @@ impl VarBounds {
                 if ninf >= 2 {
                     continue;
                 }
-                for (qy, &(y, ay)) in r.iter().enumerate() {
-                    if !is_bin(y) {
+                // 列 k ごとに、相手の 0-1 列の並びの中の位置を引けるようにする (長い行で並びを毎回たどらない)
+                for (qk, &(k, ak)) in r.iter().enumerate() {
+                    let vk = dir * ak;
+                    if is_int[k] || lo[k] == up[k] || (ninf == 1 && inf_at != qk) || vk.abs() < 1e-12 {
                         continue;
                     }
-                    let vy = dir * ay;
-                    for (qk, &(k, ak)) in r.iter().enumerate() {
-                        if qk == qy || is_int[k] || lo[k] == up[k] {
+                    let upper = vk > 0.0;
+                    let list = if upper { &mut self.vub[k] } else { &mut self.vlb[k] };
+                    list.iter().enumerate().rev().for_each(|(q, o)| pos[o.0] = q);
+                    for (qy, &(y, ay)) in r.iter().enumerate() {
+                        if qk == qy || !is_bin(y) {
                             continue;
                         }
-                        if ninf == 1 && inf_at != qk {
-                            continue;
-                        }
-                        let vk = dir * ak;
-                        if vk.abs() < 1e-12 {
-                            continue;
-                        }
+                        let vy = dir * ay;
                         let mut m = fin - minterm[qy];
                         if minterm[qk].is_finite() {
                             m -= minterm[qk];
                         }
                         let rest = big_r - m;
                         let (b0, b1) = (rest / vk, (rest - vy) / vk);
-                        let upper = vk > 0.0;
                         let (b0, b1) = if upper { (b0.min(up[k]), b1.min(up[k])) } else { (b0.max(lo[k]), b1.max(lo[k])) };
                         if !b0.is_finite() || !b1.is_finite() {
                             continue;
@@ -186,19 +192,21 @@ impl VarBounds {
                             continue;
                         }
                         let t = (y, b1 - b0, b0);
-                        let list = if upper { &mut self.vub[k] } else { &mut self.vlb[k] };
-                        if let Some(o) = list.iter_mut().find(|o| o.0 == y) {
+                        if pos[y] != usize::MAX {
+                            let o = &mut list[pos[y]];
                             // 締まるほう: 上限なら y = 0・1 の値の小さいほうの和、下限なら大きいほうの和で比べる
                             let (ov, nv) = (o.2 + o.2 + o.1, b0 + b1);
                             if (upper && nv < ov - TOL) || (!upper && nv > ov + TOL) {
                                 *o = t;
                             }
                         } else if total < cap {
+                            pos[y] = list.len();
                             list.push(t);
                             total += 1;
                             added += 1;
                         }
                     }
+                    list.iter().for_each(|o| pos[o.0] = usize::MAX);
                 }
             }
         }
@@ -919,7 +927,7 @@ fn substitute_with(vars: &CutVars, base: &[(usize, f64)], terms: &mut Vec<Term>,
     let beta_ref = beta;
     let mut beta = *beta_ref;
     let mut scan = RowScan::new(base);
-    let viol = VB_VIOL.load(std::sync::atomic::Ordering::Relaxed);
+    let viol = VB_VIOL.load(std::sync::atomic::Ordering::Relaxed) || vars.vb.is_some_and(|v| v.hi);
     let sl0 = |s: f64| if viol { s.max(0.0) } else { s };
     for &(k, a) in base {
         let (l, u, x) = (vars.lo[k], vars.up[k], vars.x[k]);
@@ -1075,7 +1083,7 @@ fn int_vb_choice(vars: &CutVars, k: usize, a: f64) -> Option<(Sub, f64, f64)> {
 
 fn int_vb_choice_impl(vars: &CutVars, k: usize, a: f64) -> Option<(Sub, f64, f64)> {
     const FT: f64 = 1e-6;
-    let mode = intvub_mode();
+    let mode = intvub_mode_for(vars);
     let vb = vars.vb?;
     if mode == 0 || k >= vb.ivub.len() || (vb.ivub[k].is_empty() && vb.ivlb[k].is_empty()) {
         return None;
@@ -1171,7 +1179,7 @@ fn int_vb_choice_impl(vars: &CutVars, k: usize, a: f64) -> Option<(Sub, f64, f64
 
 fn substitute_finish(vars: &CutVars, mut terms: Vec<Term>, mut beta: f64, int_coef: &mut Vec<(usize, f64)>) -> Option<(Vec<Term>, f64)> {
     // 試作 `ENOMOTO_MIP_INTVUB`: 一般整数列を変数上下限で置き換える (z の係数を足し込むので、先に全部決めてから単純な上下限の処理をする)
-    if intvub_mode() > 0 && vars.vb.is_some_and(|vb| !vb.ivub.is_empty()) {
+    if intvub_mode_for(vars) > 0 && vars.vb.is_some_and(|vb| !vb.ivub.is_empty()) {
         let mut extra: Vec<(usize, f64)> = Vec::new();
         for idx in 0..int_coef.len() {
             let (k, a) = int_coef[idx];

@@ -1283,6 +1283,8 @@ pub(super) struct SepMats {
     /// カット生成に使う変数上下限 (最初の分離で作る)。
     pub(super) vbounds: Option<std::sync::Arc<super::cuts::VarBounds>>,
     /// 試作 `ENOMOTO_MIP_VB_IMPL` ([`Self::separate`]): `vbounds` にプロービングの含意の変数上下限を足したもの (最初の分離で作る)
+    /// 試作 `ENOMOTO_MIP_VBMAT` ([`super::vbmat`]): 経路の集約に渡す変数上下限の表 (最初に使うときに作る)
+    pub(super) vb_mat: Option<std::sync::Arc<super::cuts::VarBounds>>,
     pub(super) vbounds_impl: Option<std::sync::Arc<super::cuts::VarBounds>>,
     pub(super) vbounds_impl_tree: Option<std::sync::Arc<super::cuts::VarBounds>>,
     /// 試作 `ENOMOTO_MIP_VB_IMPL` の `t`: 含意から足した変数上下限 (列, 上側か, y, d, e) と、外側の根の最後の分離の LP 解・
@@ -6561,6 +6563,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 試作 `ENOMOTO_MIP_IBYLD` ([`super::ibyld`]): 足す行の族 (足した後に番号と合わせて覚える)
             let ib_fams: Option<Vec<u8>> = (super::ibyld::on() && !self.params.submip).then(|| chosen.iter().map(|c| super::ibyld::family(c.src)).collect());
             // 診断 `ENOMOTO_MIP_DEBUG_ROWDEG` ([`super::rowdeg`]): 足す行の族 (足した後に番号と合わせて覚える)
+            // 診断 `ENOMOTO_MIP_DEBUG_CUTDOM` ([`super::cutdom`]): 足すカットの出どころ (加える直前に LP の行と比べる)
+            let cd_fams: Option<Vec<u8>> = (super::cutdom::on() && !self.params.submip && job.is_none()).then(|| chosen.iter().map(|c| c.src % sepprof::SRC_FACE).collect());
             let rd_fams: Option<Vec<u8>> = (super::rowdeg::on() && !self.params.submip && job.is_none()).then(|| chosen.iter().map(|c| super::ibyld::family(c.src)).collect());
             // 数え `ENOMOTO_MIP_DYNCOUNT`: 足す tableau のカットがどの行の区切りから来たか (0 は tableau でない)
             let dc_segs: Option<Vec<u8>> =
@@ -6703,6 +6707,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 super::dyncount::tab_added(round as usize, self.next_cut_id, &f);
             }
             let rd_id0 = self.next_cut_id;
+            if let Some(f) = &cd_fams {
+                let mr = self.lp.num_rows();
+                let lr: Vec<Vec<(usize, f64)>> = (0..mr).map(|i| self.lp.row(i)).collect();
+                let lb: Vec<(f64, f64)> = (0..mr).map(|i| self.lp.row_bounds(i)).collect();
+                let act = self.lp.row_activities();
+                super::cutdom::note(round as u64, f, &rows, &lr, &lb, &act, self.p.m, &self.dom.global_lo[..self.p.n], &self.dom.global_up[..self.p.n]);
+            }
             self.add_cut_rows(&rows);
             if let Some(f) = &rd_fams {
                 super::rowdeg::note_added(rd_id0, f);
@@ -10645,7 +10656,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return None;
         }
         let mut m = self.sep.tls.genmemo.take().unwrap_or_default();
-        let vb = [&self.smat.vbounds, &self.smat.vbounds_impl_tree].into_iter().flatten().find(|a| vars.vb.is_some_and(|v| std::ptr::eq(v, std::sync::Arc::as_ptr(a))));
+        let vb = [&self.smat.vbounds, &self.smat.vbounds_impl_tree, &self.smat.vb_mat].into_iter().flatten().find(|a| vars.vb.is_some_and(|v| std::ptr::eq(v, std::sync::Arc::as_ptr(a))));
         m.begin(vars, nrows, vb);
         Some(m)
     }
@@ -13043,7 +13054,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
             if !lasso_rep && !old_only && alloc_run(sepprof::SRC_PATHH) && self.sep_src_on(sepprof::SRC_PATHH, light) {
-                self.path_aggregation_highs(&vars, lp_rows, &mut cands, &mut push);
+                if !self.params.submip && super::vbmat::on(!light && self.nodes <= 1 && self.snap.is_none()) {
+                    let mut t = match self.smat.vb_mat.take() {
+                        Some(t) => t,
+                        None => std::sync::Arc::new(super::vbmat::build(p, self.smat.vbounds.as_ref().unwrap(), &self.smat.cut_int[..n], &sglo[..n], &sgup[..n], self.params.verbose)),
+                    };
+                    super::vbmat::front(&mut t, vars.x, &self.lp.reduced_costs());
+                    self.smat.vb_mat = Some(t.clone());
+                    self.path_aggregation_highs(&CutVars { vb: Some(&t), ..vars }, lp_rows, &mut cands, &mut push);
+                } else {
+                    self.path_aggregation_highs(&vars, lp_rows, &mut cands, &mut push);
+                }
                 if pathcmp::due(light, self.params.submip, self.snap.is_some(), mr == p.m) {
                     self.pathcmp_run(&vars, lp_rows, &sglo, &sgup, x);
                 }

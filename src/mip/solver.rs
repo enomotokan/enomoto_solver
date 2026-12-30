@@ -10706,6 +10706,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         vbounds: None,
         vbounds_impl: None,
         vbounds_impl_tree: None,
+        vb_mat: None,
         vb_impl_added: Vec::new(),
         vb_impl_rootx: snap.as_ref().and_then(|sn| sn.vb_impl_rootx.clone()),
         mcf_nets: None,
