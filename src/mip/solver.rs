@@ -6087,6 +6087,15 @@ fn role_clears_weight() -> bool {
     heurshare_on() || env_str!("ENOMOTO_MIP_ROLEWOPEN").is_some_and(|v| v != "0")
 }
 
+/// 試作 `ENOMOTO_MIP_HEURSHARE_RETRY` (既定オフ、4 スレッドの [`heurshare_on`] のときだけ、analysis/primal20_20261229 7 節)
+/// - `r`: 割り当てが借りでも、前の 1 回の後に木が使ったスレッド秒が「前の 1 回の秒 × 待ち」を越えたら役に就いて 1 回試し直す。
+///   待ちは、試し直しの成果の速さが木を下回れば 2 倍、上回れば 1 に戻す (LCGBANK の `R` と同じ形)。
+///   長い空振り 1 回 (rococoB10-011000 では木のスレッドの 16〜21 秒) の借りで、残りの時間に 2 回目を試せない所の直し
+/// - `b`: 率を数える窓が動いたら、窓より前に使った秒の借りは忘れる (割合は窓の中の成果で決めるのに、借りだけが測り始めから残っていた)
+fn heurshare_retry(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_HEURSHARE_RETRY").is_some_and(|v| v.contains(c))
+}
+
 /// 大近傍探索 1 回の成果: 目的の改善 (間隙まで) × 呼ぶ前の未処理の重み
 fn share_gain(ev: &TriggerEval, z0: f64, z1: f64) -> f64 {
     if ev.gap.is_finite() && z0.is_finite() { (z0 - z1).clamp(0.0, ev.gap) * ev.w.min(1.0) } else { 0.0 }
@@ -6107,6 +6116,14 @@ struct HeurShare {
     /// 平均が残って割合が下端に張り付いた。両側を同じ窓で数える
     z: f64,
     win: Option<[(Instant, f64, f64, f64); 2]>,
+    /// 試作 [`heurshare_retry`] の `r`: 前の 1 回の秒、その後に木が使った秒の数え始め (全スレッド秒 − 大近傍探索の秒)、待ちの倍率 − 1、
+    /// 今の役が試し直しか、最後に出した木の成果の速さ
+    last_dt: f64,
+    mark: f64,
+    wait1: f64,
+    retry: bool,
+    r_tree: f64,
+    t0: Option<Instant>,
 }
 
 impl HeurShare {
@@ -6117,14 +6134,44 @@ impl HeurShare {
         self.n += 1;
     }
 
+    /// 測り始めから木が使ったスレッド秒
+    fn tree_secs(&self, now: Instant, threads: f64) -> f64 {
+        (threads * self.t0.map_or(0.0, |t| now.duration_since(t).as_secs_f64()) - self.used).max(0.0)
+    }
+
+    /// 試作 [`heurshare_retry`] の `r`: [`Self::note`] の後に、次の試し直しまでの待ちを決める。`role` は役のスレッドの 1 回か
+    /// (試し直しでない 1 回の空振りでは待ちを延ばさない。割り当ての中の回は、割り当ての式がもう抑えている)
+    fn note_retry(&mut self, now: Instant, threads: f64, dt: f64, gain: f64, role: bool) {
+        let won = gain > 0.0 && gain >= self.r_tree * dt;
+        if won {
+            self.wait1 = 0.0;
+        } else if role && self.retry {
+            self.wait1 = 2.0 * self.wait1 + 1.0;
+        }
+        if role {
+            self.retry = false;
+        }
+        self.last_dt = dt;
+        self.mark = self.tree_secs(now, threads);
+    }
+
+    /// 試作 [`heurshare_retry`] の `r`: 試し直す時か (まだ 1 回もしていなければ、割り当ての式に任せる)
+    fn retry_due(&self, now: Instant, threads: f64) -> bool {
+        self.n > 0 && self.tree_secs(now, threads) - self.mark > self.last_dt * (1.0 + self.wait1)
+    }
+
     /// 今の Φ から割合を出して、前回からの経過に掛けて積む (Φ が動いた分のうち大近傍探索の成果を除いた残りが木の成果)。返すのは (割合, 割り当ての残り, r_lns, r_tree)
     /// (`gap` は暫定解 − 下界、`w` は未処理の重み。測り始めの重みは、二分木の定義どおり 1)
     fn update(&mut self, now: Instant, z: f64, gap: f64, w: f64, threads: f64, lo: f64, hi: f64, piece: f64) -> (f64, f64, f64, f64) {
         let phi = gap * w.min(1.0);
+        self.t0.get_or_insert(now);
         let win = self.win.get_or_insert([(now, gap, 0.0, 0.0); 2]);
         if z != self.z {
             if self.last.is_some() {
                 *win = [win[1], (now, phi, self.used, self.gain)];
+                if heurshare_retry('b') {
+                    self.bank = self.bank.max(win[0].2);
+                }
             }
             self.z = z;
         }
@@ -6132,6 +6179,7 @@ impl HeurShare {
         let (used, gain) = (self.used - u0, self.gain - g0);
         let tree = (threads * now.duration_since(t0).as_secs_f64() - used).max(piece);
         let r_tree = ((p0 - phi) - gain).max(0.0) / tree;
+        self.r_tree = r_tree;
         // 仮の 1 回を足す: これまでの実績の平均 1 回分 (秒も成果も測った量)。実績がなければ 1 スレッドの式と同じく手間 `piece`・木と同じ速さ。
         // いつも `piece` (0.3 秒) だと 1 回 2 秒の問題では薄すぎ、1 回の失敗で割合が下端に張り付いた (50v-10)
         let (cu, cg) = if self.n > 0 && self.gain > 0.0 { (self.used / self.n as f64, self.gain / self.n as f64) } else { (piece, r_tree * piece) };
@@ -10709,6 +10757,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         vbounds_impl: None,
         vbounds_ext: None,
         vbounds_impl_tree: None,
+        vb_mat: None,
         vb_impl_added: Vec::new(),
         vb_impl_rootx: snap.as_ref().and_then(|sn| sn.vb_impl_rootx.clone()),
         mcf_nets: None,
@@ -25980,6 +26029,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let mut nca_rounds = 0usize;
             let mut nca_last_ok = false;
             // `ENOMOTO_MIP_TREE_SEP`: このノードでのラウンド数 (加わらなければ打ち止め)、最初のラウンドの前と前のラウンドの前の LP の値
+            // 試作 `ENOMOTO_MIP_PSPLIT_TREE`: この節でカットを足した回数と、前の回の LP の値
+            let (mut psx_rounds, mut psx_last) = (0usize, f64::NEG_INFINITY);
             let mut ts_rounds = 0usize;
             let mut ts_forced = false;
             // 試作 `ENOMOTO_MIP_LASSOAGG=s`: 前のラウンドが lasso の集約を足したラウンドか
@@ -28055,6 +28106,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // `ENOMOTO_T_MIP_TREE_SEP_ROUNDS` (既定 5) ラウンドまで繰り返す。分離しても加わらなければそのノードでは打ち止め
                 // 試作 `ENOMOTO_MIP_STRONGLP1`: 強い LP の木の作業者は、潜りの子でも毎ノード、時間の予算なしに根と同じラウンド数まで分離する
                 // (LP の値が伸びる間。伸びの規則は既定と同じ 1.01 倍)
+                if let Some(k) = super::psplit::tree_every().filter(|_| node.depth > 0 && !self.params.submip && !hcm_sep && psx_rounds < 20 && super::psplit::on()) {
+                    // 同じ節で値が伸びなくなれば (許容の内側の破れだけが残れば) やめる
+                    let go = psx_rounds == 0 || node_obj > psx_last + 1e-9 * psx_last.abs().max(1.0);
+                    psx_last = node_obj;
+                    if go && self.psplit_tree(&x, k) {
+                        psx_rounds += 1;
+                        resolves += 1;
+                        continue;
+                    }
+                    psx_rounds = 20;
+                }
                 self.mtz_tree_note();
                 let ts_max = if self.slp1s { tunable!("ENOMOTO_T_MIP_CUT_ROUNDS", 25usize, usize) } else { tunable!("ENOMOTO_T_MIP_TREE_SEP_ROUNDS", 5usize, usize) };
                 let ts_due = self.tree_sep && !hcm_sep && node.depth > 0 && (plunge_depth == 0 || self.slp1s) && ts_rounds < ts_max && {
@@ -29986,7 +30048,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let Some(pool) = &self.pool else { return };
         // 役のスレッドの手間は、呼び出しの外 (役に入る・解を受け取る) も含めて [`Self::heur_role_run`] で足す
         if heurshare_on() && !role {
-            pool.share.lock().unwrap().note(dt, share_gain(ev, z0, z1));
+            let mut g = pool.share.lock().unwrap();
+            let gain = share_gain(ev, z0, z1);
+            g.note(dt, gain);
+            if heurshare_retry('r') {
+                g.note_retry(Instant::now(), pool.threads as f64, dt, gain, false);
+            }
         }
         let dt = dt.max(1e-3);
         let rel = if ev.gap.is_finite() && ev.gap > 0.0 && z0.is_finite() { ((z0 - z1) / ev.gap).clamp(0.0, 1.0) } else { 0.0 };
@@ -30019,9 +30086,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut g = pool.share.lock().unwrap();
         let (frac, avail, r_lns, r_tree) = g.update(Instant::now(), z, ev.gap, ev.w, pool.threads as f64, lo, hi, piece);
         let mean = if g.n > 0 { g.used / g.n as f64 } else { 0.0 };
-        let go = if in_role { avail > 0.0 } else { avail > mean };
+        let mut go = if in_role { avail > 0.0 } else { avail > mean };
+        if !go && !in_role && heurshare_retry('r') && g.retry_due(Instant::now(), pool.threads as f64) {
+            g.retry = true;
+            go = true;
+        }
         if env_str!("ENOMOTO_MIP_HEUR_TRIG_DEBUG").is_some() {
-            eprintln!("HEURSHARE: tid {} role {in_role} frac {frac:.4} avail {avail:.3} used {:.2} n {} mean {mean:.3} r_lns {r_lns:.3e} r_tree {r_tree:.3e} z {z:.6e} gap {:.3e} w {:.3e} -> {go}", self.pool_tid, g.used, g.n, ev.gap, ev.w);
+            eprintln!("HEURSHARE: tid {} role {in_role} frac {frac:.4} avail {avail:.3} used {:.2} n {} mean {mean:.3} r_lns {r_lns:.3e} r_tree {r_tree:.3e} z {z:.6e} gap {:.3e} w {:.3e} -> {go}{}", self.pool_tid, g.used, g.n, ev.gap, ev.w, if g.retry { format!(" retry {:.0}", 1.0 + g.wait1) } else { String::new() });
         }
         go
     }
@@ -30465,7 +30536,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if heurshare_on() {
                     // 近傍が作れずすぐ戻る呼び出しが続いても居座らないように、役に就いている時間を全部手間に数える
                     let now = Instant::now();
-                    pool.share.lock().unwrap().note(now.duration_since(t_acct).as_secs_f64(), share_gain(ev0, z0, z1));
+                    let (dt, gain) = (now.duration_since(t_acct).as_secs_f64(), share_gain(ev0, z0, z1));
+                    let mut g = pool.share.lock().unwrap();
+                    g.note(dt, gain);
+                    if heurshare_retry('r') {
+                        g.note_retry(now, pool.threads as f64, dt, gain, true);
+                    }
                     t_acct = now;
                 }
             }
@@ -53979,5 +54055,30 @@ mod heurshare_tests {
         b.note(5.0, 0.0);
         let (f, avail, ..) = b.update(at(10), 10.0, 100.0, 0.6, 4.0, 0.02, 0.25, 0.3);
         assert!(f < 0.04 && avail < 0.0);
+    }
+
+    /// `ENOMOTO_MIP_HEURSHARE_RETRY=r`: 借りがあっても、木が「前の 1 回の秒 × 待ち」を使えば試し直す。空振りの試し直しで待ちは倍、
+    /// 試し直しでない空振りでは延びず、木より速い成果で 1 に戻る
+    #[test]
+    fn retry_wait_doubles_and_resets() {
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let up = |g: &mut HeurShare, s: u64, w: f64| g.update(at(s), 10.0, 100.0, w, 4.0, 0.0, 0.25, 0.3);
+        let mut g = HeurShare::default();
+        up(&mut g, 0, 1.0);
+        assert!(!g.retry_due(at(100), 4.0));
+        g.note(16.0, 0.0);
+        g.note_retry(at(8), 4.0, 16.0, 0.0, false);
+        assert!(g.wait1 == 0.0 && !g.retry_due(at(11), 4.0) && g.retry_due(at(13), 4.0));
+        up(&mut g, 13, 0.5);
+        for (i, w) in [(1u64, 2.0), (2, 4.0), (3, 8.0)] {
+            g.retry = true;
+            g.note(2.0, 0.0);
+            g.note_retry(at(20 * i), 4.0, 2.0, 0.0, true);
+            assert!(1.0 + g.wait1 == w && !g.retry);
+        }
+        g.note(2.0, 1e6);
+        g.note_retry(at(100), 4.0, 2.0, 1e6, true);
+        assert_eq!(g.wait1, 0.0);
     }
 }

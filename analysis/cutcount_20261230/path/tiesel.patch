@@ -1,0 +1,66 @@
+diff --git a/src/mip/separation.rs b/src/mip/separation.rs
+index 34793f91f1..0f82880bea 100644
+--- a/src/mip/separation.rs
++++ b/src/mip/separation.rs
+@@ -12206,7 +12206,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 None => make(),
+             });
+         }
+-        let vb = if vbc_m { self.smat.vbounds_ext.clone() } else { vb };
++        let dbgp = env_str!("ENOMOTO_DBGP").is_some();
++        let vb = if vbc_m && !dbgp { self.smat.vbounds_ext.clone() } else { vb };
+         let vbc_rc: Option<Vec<f64>> = vbc_m.then(|| self.lp.reduced_costs());
+         // 試作 `ENOMOTO_MIP_IMPLINT_TU2` の `a` ([`Solver::cut_imp`]): TU2 で足した暗に整数の列は連続の印に戻し、`imp` で渡す
+         if !self.smat.cut_imp.is_empty() {
+@@ -13106,7 +13107,29 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 }
+             }
+             if !lasso_rep && !old_only && alloc_run(sepprof::SRC_PATHH) && self.sep_src_on(sepprof::SRC_PATHH, light) {
+-                if !self.params.submip && super::vbmat::on(!light && self.nodes <= 1 && self.snap.is_none()) {
++                if vbc_m && dbgp {
++                    // 1 = VBCUT のまま、2 = VBCUT の表 + VBMAT の選び、3 = VBMAT の表 + VBCUT の選び、4 = 1 で覚えを毎回消す
++                    let k = env_str!("ENOMOTO_DBGP").unwrap();
++                    if k == "4" {
++                        self.sep.tls.genmemo = None;
++                    }
++                    if k == "2" || k == "3" {
++                        if self.smat.vb_mat.is_none() {
++                            let mut t = if k == "2" { (**self.smat.vbounds_ext.as_ref().unwrap()).clone() } else { super::vbmat::build(p, self.smat.vbounds.as_ref().unwrap(), &self.smat.cut_int[..n], &sglo[..n], &sgup[..n], false) };
++                            (t.hi, t.ext) = (k == "2", k == "3");
++                            self.smat.vb_mat = Some(std::sync::Arc::new(t));
++                        }
++                        let mut t = self.smat.vb_mat.take().unwrap();
++                        if k == "2" {
++                            super::vbmat::front(&mut t, vars.x, &self.lp.reduced_costs());
++                        }
++                        self.smat.vb_mat = if env_str!("ENOMOTO_DBGRESET").is_some() { None } else { Some(t.clone()) };
++                        self.path_aggregation_highs(&CutVars { vb: Some(&t), ..vars }, lp_rows, &mut cands, &mut push);
++                    } else {
++                        let t = self.smat.vbounds_ext.clone().unwrap();
++                        self.path_aggregation_highs(&CutVars { vb: Some(&t), ..vars }, lp_rows, &mut cands, &mut push);
++                    }
++                } else if !self.params.submip && super::vbmat::on(!light && self.nodes <= 1 && self.snap.is_none()) {
+                     let mut t = match self.smat.vb_mat.take() {
+                         Some(t) => t,
+                         None => std::sync::Arc::new(super::vbmat::build(p, self.smat.vbounds.as_ref().unwrap(), &self.smat.cut_int[..n], &sglo[..n], &sgup[..n], self.params.verbose)),
+diff --git a/src/mip/vbmat.rs b/src/mip/vbmat.rs
+index cfdf1be927..f7eee08991 100644
+--- a/src/mip/vbmat.rs
++++ b/src/mip/vbmat.rs
+@@ -83,6 +83,7 @@ pub(crate) fn build(p: &MipProblem, base: &VarBounds, is_int: &[bool], lo: &[f64
+ /// 動かすものが無ければ表は写さない
+ pub(crate) fn front(t: &mut Arc<VarBounds>, x: &[f64], rc: &[f64]) {
+     const FEAS: f64 = 1e-6;
++    let ft = if env_str!("ENOMOTO_DBGFT").is_some() { 1e-6 } else { 0.0 };
+     let mut mv: Vec<(usize, usize, usize)> = Vec::new();
+     for (w, (l, up)) in [(&t.vub, true), (&t.vlb, false), (&t.ivub, true), (&t.ivlb, false)].into_iter().enumerate() {
+         for (k, q) in l.iter().enumerate().filter(|(_, q)| q.len() > 1) {
+@@ -95,7 +96,7 @@ pub(crate) fn front(t: &mut Arc<VarBounds>, x: &[f64], rc: &[f64]) {
+             let mut b: Option<(usize, (f64, f64))> = None;
+             for (i, t) in q.iter().enumerate().filter(|(_, t)| sl(t) <= best + FEAS) {
+                 let c = key(t);
+-                if b.is_none_or(|(_, o)| c.0 < o.0 - FEAS || (c.0 <= o.0 + FEAS && c.1 < o.1)) {
++                if b.is_none_or(|(_, o)| c.0 < o.0 - FEAS || (c.0 <= o.0 + FEAS && c.1 < o.1 - ft)) {
+                     b = Some((i, c));
+                 }
+             }
