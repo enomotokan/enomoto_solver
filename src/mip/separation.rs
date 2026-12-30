@@ -16806,6 +16806,21 @@ impl<L: MipLp> Solver<'_, L> {
         }
         let mut vbii = vbi.clone();
         vbii.add_int_vbs(&vars.is_int[..n], &glo[..n], &gup[..n], &p.rows, &p.row_lo, &p.row_up, &p.implied_bounds);
+        // LP の点が破っている可変上下界を「VT 出どころ 上側か x の列 y の列 係数 定数 違反」で書く (path/vbviol.py が数える)。出どころ: 1 = 行、2 = 探りの含意、3 = 一般の整数列
+        for (ub, l, rl, rl0) in [(1, &vbii.vub, Some(&vbr.vub), Some(&vb0.vub)), (0, &vbii.vlb, Some(&vbr.vlb), Some(&vb0.vlb)), (1, &vbii.ivub, None, None), (0, &vbii.ivlb, None, None)] {
+            for (c, q) in l.iter().enumerate() {
+                for t in q {
+                    let v = (x[c] - t.1 * x[t.0] - t.2) * if ub == 1 { 1.0 } else { -1.0 };
+                    if v > 1e-6 {
+                        let src = match (rl, rl0) {
+                            (Some(r), Some(r0)) => if r0[c].contains(t) { 0 } else if r[c].contains(t) { 1 } else { 2 },
+                            _ => 3,
+                        };
+                        let _ = writeln!(o, "VT {src} {ub} {c} {} {} {} {v}", t.0, t.1, t.2);
+                    }
+                }
+            }
+        }
         let nii = vbii.ivub.iter().chain(&vbii.ivlb).map(|v| v.len()).sum::<usize>();
         let _ = writeln!(o, "I int vb: highs {} own {nii}", hiv.len());
         // 126 = 118、127 = 125 で、余裕が同じ変数上下限の選びを HiGHS の `getBestVub`・`getBestVlb` に合わせたもの: 最小値 (下限なら最大値) が
