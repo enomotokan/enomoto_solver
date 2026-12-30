@@ -32129,7 +32129,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let z = self.incumbent.as_ref().map(|(z, _)| *z);
             let lb = self.global_lower_bound();
             let sig = self.global_sig();
-            let p0 = super::hybrid::p0(self.p);
+            let p0 = super::hybrid::bank_p0(super::hybrid::p0(self.p), super::hybrid::lcgbank_q0());
+            if self.params.verbose && super::hybrid::lcgbank_q0() == Some('p') && super::hybrid::p0(self.p) <= 0.0 {
+                eprintln!("MIP: LCGBANK_Q0: p0 0 left out");
+            }
             let w_open = if super::hybrid::lcgbank_fix('c') || super::hybrid::lcgbank_fix('w') { self.lcg_open_weight(0) } else { 0.0 };
             self.lcgb = Some(super::hybrid::LcgBank { t0: 0.0, last_imp: 0.0, z, lb, win_z: z, win_lb: lb, win_sig: sig, win_w: w_open, p0, win_t: 0.0, ..Default::default() });
         }
@@ -33186,7 +33189,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if self.lcgb.is_none() {
             let sig = self.global_sig();
-            let p0 = super::hybrid::p0(self.p);
+            let p0 = super::hybrid::bank_p0(super::hybrid::p0(self.p), super::hybrid::lcgbank_q0());
+            if self.params.verbose && super::hybrid::lcgbank_q0() == Some('p') && super::hybrid::p0(self.p) <= 0.0 {
+                eprintln!("MIP: LCGBANK_Q0: p0 0 left out");
+            }
             // 試作 `ROOTLCG`: 取り分の時計を求解の始め (前処理の後、`self.start`) から数える。始めの 1 回で止めずに続ける
             let t0 = if super::hybrid::rootlcg() { 0.0 } else { now };
             self.lcgb = Some(super::hybrid::LcgBank { t0, last_imp: t0, z, lb, win_z: z, win_lb: lb, win_sig: sig, win_w: w_open, p0, win_t: t0, e_prev_w: w_open, e_cnt: lcg_cnt, e_weff: w_open, ..Default::default() });
@@ -33248,6 +33254,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else {
             f * d.unwrap_or(1.0) * c.unwrap_or(1.0)
         };
+        // 試作 `ENOMOTO_MIP_LCGBANK_Q0` の `1` ([`super::hybrid::lcgbank_q0`]): p0 = 0 で一度も呼ばれない問題に、木の始めに 1 回だけ渡す秒
+        let q0_first = super::hybrid::q0_first(super::hybrid::lcgbank_q0(), b.p0, b.lcg.n, node.is_some(), q, el);
         // `i`: 整数の部分の割合 p0 も掛ける
         let q = if lcgbank('i') { q * b.p0 } else { q };
         let w = b.ratio();
@@ -33276,7 +33284,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // `d` (試作、analysis/lcgbank1t_20261210。LCGTHREAD の e の試し直しと同じ仕組み): 取り分が 0 か 1 に張り付いた (成果 0 の腕が
         // 締め出された) とき、締め出した時刻 (根の後からの秒) を覚え、そこからの経過がその時刻を越えるか暫定解が変わったら (待ちは倍々に伸びる)、
         // 締め出された腕を 1 区切り試し直す。LCG なら最初の 1 回 (自然な単位) と同じ秒だけ回し、木なら前の LCG の 1 回と同じ秒だけ LCG を止める
-        let mut force_l = None;
+        let mut force_l = q0_first;
+        if self.params.verbose {
+            if let Some(u) = q0_first {
+                eprintln!("MIP: LCGBANK_Q0: first LCG trial {u:.3}s of {el:.3}s (p0 0)");
+            }
+        }
         if eff && lcgbank('d') && b.e_n > 0.0 {
             let b = self.lcgb.as_mut().unwrap();
             if now < b.d_hold {
