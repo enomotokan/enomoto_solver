@@ -244,6 +244,28 @@ pub(super) fn lcgbank_reset() -> bool {
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGBANK_RESET").is_some_and(|v| !(v.is_empty() || v == "0" || v == "off")))
 }
 
+/// 試作 `ENOMOTO_MIP_LCGBANK_Q0` (既定では切。HEAD5 の依頼 2026-12-30、analysis/boundtry_20261229 の 9.2・10 節): 目的が連続列だけの問題では
+/// [`p0`] = 0 で [`lcgbank`] の事前の取り分 q = f·d·c·p0 がちょうど 0 になり、成果の式も `R` の測り直しも LCG が 1 回回った後でしか
+/// 働かないので、LCG が最後まで一度も呼ばれない (waihi 1T)。事前の見込みは最初の試しの大きさだけを決め、試し 0 回のまま締め出さないようにする。
+/// - `1`: 木に入った最初の区切りで、p0 を除いた q (f·d·c) × それまでの手間を 1 回だけ渡す。後は成果の比と `R` (1 区切り = その 1 回の秒) に任せる。
+/// - `p`: p0 = 0 を決まらない指標とみて除く (積では 1 と同じ)。根の間も f·d·c の取り分で回る。
+/// p0 > 0 の問題の道筋は変えない。取り分の記録は求解ごとに作り直すので、前処理のかけ直し・根の再スタートの後には、この 1 回がまた与えられる。
+/// 複数スレッドでは LCG の専用のスレッドが代わりに働き、この取り分は使わない。新しい固定値はない
+pub(super) fn lcgbank_q0() -> Option<char> {
+    static V: std::sync::OnceLock<Option<char>> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGBANK_Q0").and_then(|v| v.chars().next()).filter(|c| matches!(c, '1' | 'p')))
+}
+
+/// [`lcgbank`] の取り分に掛ける p0 (`mode` は [`lcgbank_q0`]。`p` なら 0 を 1 に)
+pub(super) fn bank_p0(p0: f64, mode: Option<char>) -> f64 {
+    if mode == Some('p') && p0 <= 0.0 { 1.0 } else { p0 }
+}
+
+/// [`lcgbank_q0`] の `1`: 最初の試しに渡す秒。`runs` は LCG を回した回数、`q` は p0 を除いた事前の取り分、`el` は求解の始めからの秒
+pub(super) fn q0_first(mode: Option<char>, p0: f64, runs: f64, in_tree: bool, q: f64, el: f64) -> Option<f64> {
+    (mode == Some('1') && p0 <= 0.0 && runs == 0.0 && in_tree && q * el > 0.0).then_some(q.min(1.0) * el)
+}
+
 /// [`lcgbank_reset`] の `2` (`ENOMOTO_MIP_LCGBANK_RESET=2`、HEAD5 の案 2026-12-23): 戻すのは、初めの 1 回と、前に戻してから LCG の区切りが
 /// 成果を出していたとき (LCGBANK の `e` が LCG の成果として数える `e_pl` が、前に戻したときより増えた) だけ。成果がなければ戻さず、今の待ちを続ける。
 /// `1` (改善のたびに戻す) は、暫定解がよく良くなる問題 (qiu・rout) で LCG に区切りが回り続けて遅くなった (analysis/net12_t1t4_20261223.md の 4.2 節)
@@ -835,5 +857,26 @@ mod tests {
         assert_eq!(b.due(20.0, s, 100.0), Some(1.5));
         b.charge(0.01);
         assert!((b.spent - 1.01).abs() < 1e-12);
+    }
+}
+
+#[cfg(test)]
+mod q0_tests {
+    use super::{bank_p0, q0_first};
+
+    #[test]
+    fn q0_first_trial() {
+        // 切なら何も変えない
+        assert_eq!(bank_p0(0.0, None), 0.0);
+        assert_eq!(q0_first(None, 0.0, 0.0, true, 0.4, 10.0), None);
+        // `1`: p0 = 0 の木の最初の区切りで 1 回だけ。根・2 回目・p0 > 0 では渡さない
+        assert_eq!(q0_first(Some('1'), 0.0, 0.0, true, 0.5, 10.0), Some(5.0));
+        assert_eq!(q0_first(Some('1'), 0.0, 0.0, false, 0.5, 10.0), None);
+        assert_eq!(q0_first(Some('1'), 0.0, 1.0, true, 0.5, 10.0), None);
+        assert_eq!(q0_first(Some('1'), 0.3, 0.0, true, 0.5, 10.0), None);
+        // `p`: 0 だけを 1 に
+        assert_eq!(bank_p0(0.0, Some('p')), 1.0);
+        assert_eq!(bank_p0(0.3, Some('p')), 0.3);
+        assert_eq!(q0_first(Some('p'), 1.0, 0.0, true, 0.5, 10.0), None);
     }
 }
