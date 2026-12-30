@@ -11,7 +11,7 @@ for p in dict.fromkeys(k[0] for k in X):
     a, b = X.get((p, "-")), X.get((p, arm))
     if not a or not b or "err" in a or "err" in b: print(p, "| 失敗", (b or a or {}).get("err", "")[-80:]); continue
     st = [x for x in b["st"] if "TABSTAGE:" in x]; m = [re.search(r"loop stop (\w+), restarts (\d+), (\d+) rounds, stop \((.*?)\), (\d+) cuts, obj (\S+) -> (?:(\S+) -> )?(\S+) \(loop from (\S+)\), work (\S+) \(loop ([^,]+),", x) for x in st]; m = [x for x in m if x]
-    z = B.get(p); cl = lambda v: None if v is None else min(1.0, (v - z[0]) / (z[1] - z[0]))  # noqa: E731
+    z = B.get(p); cl = lambda v: None if v is None or z is None or abs(z[1] - z[0]) < 1e-9 else min(1.0, (v - z[0]) / (z[1] - z[0]))  # noqa: E731
     if z is None or abs(z[1] - z[0]) < 1e-9: cl = lambda v: None  # noqa: E731
     g1 = g2 = o0 = None; w = lw = 0.0
     if m:

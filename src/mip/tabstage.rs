@@ -13,6 +13,11 @@ pub(crate) fn heavy() -> bool {
     val().is_some_and(|v| v.contains('b'))
 }
 
+/// 試作の中の比べ `p`: 重複だけでなく平行なもの (普段の選びの良いカットの平行度の上限 `ENOMOTO_T_CUTSEL_GOODMAXPAR` を越えるもの) も除く
+pub(crate) fn parallel() -> bool {
+    val().is_some_and(|v| v.contains('p'))
+}
+
 /// 1 回のループの記録 (主のスレッドだけ)
 #[derive(Clone, Copy)]
 pub(crate) struct Loop {
@@ -215,10 +220,9 @@ impl<'a> Lift<'a> {
     }
 
     /// 基底の位置 `p` の行から始めて、φ がよくなる間、入れ替える。`stop` は手間の期限 (このスレッドの [`crate::ticks::total`])。
-    /// 1 度の入れ替えで試す行は、傾きの急な順に、そこまでにこの行で使った手間と同じだけまで。返り値は (重み w、その基底解、入れ替えの数)。1 回も入れ替わらなければ `None`
+    /// 1 度の入れ替えで試す行は、傾きの急な順に、その回の傾きの計算に使った手間と同じだけまで。返り値は (重み w、その基底解、入れ替えの数)。1 回も入れ替わらなければ `None`
     pub fn run(&mut self, p: usize, stop: f64) -> Option<(Vec<f64>, Vec<f64>, usize)> {
         let (n, m) = (self.n, self.rows.len());
-        let k0 = crate::ticks::total();
         let (basis0, nb0, side0, zc0) = (self.basis.clone(), self.nb.clone(), self.side.clone(), self.zc.clone());
         tick(3 * (n + m));
         let mut et: Vec<Eta> = Vec::new();
@@ -230,6 +234,10 @@ impl<'a> Lift<'a> {
         let fb = self.z[kp] - p0;
         let sg = |s: i8| if s < 0 { -1.0 } else { 1.0 };
         loop {
+            let k0 = crate::ticks::total();
+            if k0 > stop {
+                break;
+            }
             // d = 境界からの距離で書いた係数
             let a: Vec<(usize, f64)> = self.row(&w, &mut work).into_iter().filter(|&(k, _)| self.nb[k]).collect();
             if a.iter().any(|&(k, _)| self.side[k] == 0) {

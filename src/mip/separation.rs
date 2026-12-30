@@ -3694,12 +3694,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if let Some(bs) = self.lp.basis_solver() {
                 let basis: Vec<usize> = (0..mr).map(|s| self.lp.basic_var(s)).collect();
                 let mut lift = super::tabstage::Lift::new(lp_rows, n, vars.lo, vars.up, vars.x, basis, bs);
-                for &(s, _) in &rows {
+                for (i, &(s, _)) in rows.iter().enumerate() {
                     if crate::ticks::total() - k1 > budget || mem <= 0 || self.time_up() {
                         break;
                     }
                     lifted += 1;
-                    if let Some((w, zc, np)) = lift.run(s, k1 + budget) {
+                    // 残りの手間を残りの行で等しく分ける
+                    let at = crate::ticks::total();
+                    if let Some((w, zc, np)) = lift.run(s, at + (k1 + budget - at) / (rows.len() - i) as f64) {
                         (moved, piv) = (moved + 1, piv + np);
                         // 境界の側は入れ替えた後の基底解で選ぶ (今の点で選んだものとも比べ、よい方が残る)
                         mem -= self.tab_stage_row(&w, vars, &[&zc, vars.x], lp_rows, sglo, sgup, x, &mut agg, &mut cands, &mut cnt) as i64;
@@ -3814,6 +3816,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 普段の選び (最良の半分未満・平行なものを捨てる) は通さず、重複だけ除いて全部を LP に試す。効いていないものは後で外す
             let mut seen: crate::fixhash::HashSet<u64> = Default::default();
             let chosen: Vec<Candidate> = cands.into_iter().filter(|c| seen.insert(c.coefs.fingerprint(c.rhs))).collect();
+            let chosen = if super::tabstage::parallel() { select_cuts_hybrid_with(chosen, usize::MAX, p, 0.0, tunable!("ENOMOTO_T_CUTSEL_GOODMAXPAR", 0.7, f64)) } else { chosen };
             if chosen.is_empty() {
                 if !lift && super::tabstage::heavy() {
                     (lift, left, o_light) = (true, share, Some(obj));
