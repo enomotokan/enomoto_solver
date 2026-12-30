@@ -71,7 +71,7 @@ pub(crate) fn note(round: u64, fams: &[u8], new: &[(Vec<(usize, f64)>, f64, f64)
         v
     };
     let rows: Vec<Vec<(usize, f64)>> = rows.iter().map(|r| sorted(r)).collect();
-    let mut key: std::collections::HashMap<Vec<usize>, Vec<usize>> = Default::default();
+    let mut key: crate::fixhash::HashMap<Vec<usize>, Vec<usize>> = Default::default();
     let mut cols: Vec<Vec<usize>> = vec![Vec::new(); lo.len()];
     for (i, r) in rows.iter().enumerate() {
         key.entry(r.iter().map(|t| t.0).collect()).or_default().push(i);
