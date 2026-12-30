@@ -1,0 +1,35 @@
+BOUNDTRY: solve start
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: tightened 6 coefficients (skipped 0 in rows redundant within tolerance), normalized 0 integer rows
+MIP: presolve: VBLIFT l: dropped 22 terms in 18 rows using 1510 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 44 rows (126 rows emptied)
+MIP: presolve: VBLIFT g: reverted 18 rows (merged rows 44)
+MIP: presolve: merged 36 parallel rows (0 new equations)
+MIP: presolve: rows 21723 -> 19696, free columns 36960 -> 17439, nonzeros 260779 -> 196940, postsolve steps 712 (parallel columns merged: 0 integer, 0 continuous)
+MIP: presolve: VALLINK e: nothing found (0.001s)
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: VBLIFT l: dropped 22 terms in 18 rows using 1458 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 0 rows (0 rows emptied)
+MIP: presolve: VBLIFT g: reverted 18 rows (merged rows 0)
+MIP: presolve: rows 19714 -> 19530, free columns 17428 -> 17363, nonzeros 196976 -> 196580, postsolve steps 19 (parallel columns merged: 0 integer, 0 continuous)
+MIP: presolve: VALLINK e: nothing found (0.001s)
+MIP: presolve again after probing (round 1)
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: VBLIFT l: dropped 22 terms in 18 rows using 1413 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 0 rows (0 rows emptied)
+MIP: presolve: VBLIFT g: reverted 18 rows (merged rows 0)
+MIP: presolve: merged 1 parallel rows (0 new equations)
+MIP: presolve: rows 19530 -> 19458, free columns 17309 -> 17294, nonzeros 196580 -> 196040, postsolve steps 8 (parallel columns merged: 0 integer, 0 continuous)
+MIP: presolve: VALLINK e: nothing found (0.001s)
+MIP: presolve: 482 dominated binaries fixed (0.04s)
+MIP: presolve: the dominated binary fixings dropped (482 < 0.1 x 17294 free columns)
+MIP: presolve: DUALEQ made 2 rows equations (0 with two columns) (late, 0.00s)
+MIP: presolve: DUALEQ_CS=1: 0 rows by costed continuous column singletons
+MIP: root LP basis from the presolve LP probing: none
+MIP: solving the root LP (0.22s)
+MIP: root LP stopped at the time limit (1.76s, 0.02s past the deadline)
+{"status": "time_limit", "objective": null, "bound": null, "nodes": 0, "time": 3.283}
+rc 0

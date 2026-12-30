@@ -178,6 +178,7 @@ pub(crate) mod listmap;
 pub(crate) mod linpre;
 pub(crate) mod seplearn;
 pub(crate) mod sepalloc;
+pub(crate) mod tabstage;
 pub(crate) mod tabstr;
 pub(crate) mod treedepth;
 pub(crate) mod treeedge;
