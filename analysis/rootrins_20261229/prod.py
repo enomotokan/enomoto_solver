@@ -1,5 +1,5 @@
 """元の問題を通しで解く (4T・直列): python3 prod.py 仕事.json 出力.jsonl。仕事 = [[名前, MPS, 腕, 種, 秒の上限, (あれば) 打ち切る秒], ...]
-腕 = + でつなぐ: def、n<文字> (ENOMOTO_MIP_NESTHS)、la (ENOMOTO_MIP_LMBOOST_ASYNC=1)、l0 (ENOMOTO_MIP_LMBOOST=0)、H (HiGHS 1.16.1)。
+腕 = + でつなぐ: def、n<文字> (ENOMOTO_MIP_NESTHS)、la (ENOMOTO_MIP_LMBOOST_ASYNC=1)、l0 (ENOMOTO_MIP_LMBOOST=0)、bf (ENOMOTO_MIP_BALCUT=f)、H (HiGHS 1.16.1)。
 結果に、値・下界・秒・最初の解の秒・暫定解の列 (秒, 値, 出どころ)・根の被約費用のサブ MIP の始まりの秒と結果・木の始まりの秒を書く。計測中の印を置く。"""
 import atexit, json, os, re, subprocess, sys
 import clock
@@ -17,6 +17,7 @@ for name, mps, arm, seed, tl, *kl in json.load(open(sys.argv[1])):
         env.update(ENOMOTO_MIP_LOG="1", ENOMOTO_T_MIP_SEED=str(seed))
         for a in arm.split("+"):
             if a[0] == "n": env["ENOMOTO_MIP_NESTHS"] = a[1:]
+            if a == "bf": env["ENOMOTO_MIP_BALCUT"] = "f"
             if a == "la": env["ENOMOTO_MIP_LMBOOST_ASYNC"] = "1"
             if a == "l0": env["ENOMOTO_MIP_LMBOOST"] = "0"
     P = subprocess.Popen([sys.executable, str(V / "analysis/rel240g_20261228/worker.py"), "highs" if arm == "H" else "ours", mps, str(tl), "4", "1e-4"], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd="/")
