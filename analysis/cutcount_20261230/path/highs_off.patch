@@ -1,0 +1,66 @@
+--- highspy-1.16.1/highs/mip/HighsCutGeneration.cpp
++++ alt/HighsCutGeneration.cpp
+@@ -1,3 +1,6 @@
++#include <cstdlib>
++#include <cstdio>
++#include <cstring>
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ /*                                                                       */
+ /*    This file is part of the HiGHS linear optimization suite           */
+@@ -22,6 +25,7 @@
+       feastol(lpRelaxation.getMipSolver().mipdata_->feastol),
+       epsilon(lpRelaxation.getMipSolver().mipdata_->epsilon) {}
+ 
++static bool off(char c){static const char*e=getenv("PATHCMP_OFF");return e&&strchr(e,c);}
+ bool HighsCutGeneration::determineCover(bool lpSol) {
+   if (rhs <= 10 * feastol) return false;
+ 
+@@ -559,9 +563,9 @@
+     }
+   }
+ 
+-  deltas.push_back(std::min(1.0, initialScale));
++  if(!off('1')) deltas.push_back(std::min(1.0, initialScale));
+   if (!onlyInitialCMIRScale)
+-    deltas.push_back(maxabsdelta + std::min(1.0, initialScale));
++    if(!off('m')) deltas.push_back(maxabsdelta + std::min(1.0, initialScale));
+ 
+   if (deltas.empty()) return false;
+ 
+@@ -1186,7 +1190,7 @@
+ 
+   if (violation <= 10 * feastol) return false;
+ 
+-  transLp.getGlobaldom().tightenCoefficients(inds, vals, rowlen, rhs_);
++  if(!off('t')) transLp.getGlobaldom().tightenCoefficients(inds, vals, rowlen, rhs_);
+ 
+   // if the cut is violated by a small factor above the feasibility
+   // tolerance, add it to the cutpool
+@@ -1407,7 +1411,7 @@
+   bool saveIntegalSupport = false;
+   bool saveIntegralCoefficients = false;
+   do {
+-    if (!determineCover(lpSol)) break;
++    if (off('c')||!determineCover(lpSol)) break;
+ 
+     // 2. use superadditive lifting function depending on structure of base
+     //    inequality:
+@@ -1425,7 +1429,8 @@
+     }
+   } while (false);
+ 
+-  double minMirEfficacy = minEfficacy;
++  if(success&&off('p')){double v=-double(rhs),q=0;for(HighsInt i=0;i<rowlen;++i)updateViolationAndNorm(i,vals[i],v,q);if(v/std::sqrt(q)>1e-3){printf("COVER eff %g cont %d gen %d rhs0 %.10g rhs %.10g lam %g cov %d :",v/std::sqrt(q),hasContinuous,hasGeneralInts,double(tmpRhs),double(rhs),lambda,(int)cover.size());for(HighsInt i=0;i<rowlen;++i)printf(" %d[%c a%.10g y%.4g u%g -> %.6g]",(int)inds[i],isintegral[i]?'I':'C',tmpVals[i],solval[i],upper[i],vals[i]);printf("\n");}}
++  double minMirEfficacy = minEfficacy; if(off('r')&&success){double v=-double(rhs),q=0;for(HighsInt i=0;i<rowlen;++i)updateViolationAndNorm(i,vals[i],v,q);if(v/std::sqrt(q)<=minEfficacy){success=false;rhs=tmpRhs;}}
+   if (success) {
+     // save data that might otherwise be overwritten when calling the cmir
+     // separator
+@@ -1447,7 +1452,7 @@
+       rhs = tmpRhs;
+     } else {
+       // accept cut and increase minimum efficiency requirement for cmir cut
+-      minMirEfficacy += efficacy;
++      minMirEfficacy += off('n')?std::max(0.0,efficacy):efficacy;
+       std::swap(tmpRhs, rhs);
+     }
+   }
