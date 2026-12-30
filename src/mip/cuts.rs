@@ -25,6 +25,8 @@ pub struct CutVars<'a> {
     /// 試作 `ENOMOTO_MIP_IMPLINT_TU2` の `a` (src/mip/implint_tu.rs): 連続列 (`is_int` が偽) のうち暗に整数のもの。集約・変数上下限の
     /// 置き換え・flow cover では連続として扱い、[`substitute_with`] で単純な境界で置き換えるときだけ整数の項にする (SCIP の cuts.c と同じ)
     pub imp: Option<&'a [bool]>,
+    /// LP の被約費用 (構造の列)。試作 `ENOMOTO_MIP_VBCUT` の表 ([`VarBounds::ext`]) で、余裕が同じ変数上下限の選びにだけ使う
+    pub rc: Option<&'a [f64]>,
 }
 
 /// 連続変数 `x_k` の変数上下限 `x_k <= d y + e` (VUB) / `x_k >= d y + e` (VLB) (`y` は整数変数)。
@@ -39,8 +41,11 @@ pub struct VarBounds {
     /// 既定では空 ([`VarBounds::add_int_vbs`] で入れる)
     pub ivub: Vec<Vec<(usize, f64, f64)>>,
     pub ivlb: Vec<Vec<(usize, f64, f64)>>,
+    /// 試作 `ENOMOTO_MIP_VBCUT` (analysis/vubcut_20261230) の材料を足した表 ([`VarBounds::extend_all`])。真なら置き換えで、LP の点が破っている
+    /// ものも余裕 0 とみなして使い、余裕が同じなら HiGHS の `getBestVub`・`getBestVlb` の順 ([`vb_better`]) で選び、整数列も HiGHS の条件で置き換える
+    pub ext: bool,
     /// 試作 `ENOMOTO_MIP_VBMAT` ([`super::vbmat`]) の表か (既定では偽): LP の点が破っているものも余裕 0 とみなして使い、一般整数列も
-    /// HiGHS の条件 ([`intvub_mode`] の 1) で置き換える
+    /// HiGHS の条件 ([`intvub_mode`] の 1) で置き換える (余裕が同じものの選びは並びの順で決めてある)
     pub hi: bool,
 }
 
@@ -53,7 +58,7 @@ impl VarBounds {
             }
             c.keep.iter().map(|&j| v[j].iter().filter(|t| c.map[t.0] != usize::MAX).map(|&(z, d, e)| (c.map[z], d, e)).collect()).collect()
         };
-        VarBounds { vub: f(&self.vub), vlb: f(&self.vlb), ivub: f(&self.ivub), ivlb: f(&self.ivlb), hi: self.hi }
+        VarBounds { vub: f(&self.vub), vlb: f(&self.vlb), ivub: f(&self.ivub), ivlb: f(&self.ivlb), ext: self.ext, hi: self.hi }
     }
 }
 
@@ -80,11 +85,6 @@ pub fn intvub_mode() -> u8 {
     // 試作 `ENOMOTO_MIP_INTVUB_ALL=<1|2|3>` (既定は切、analysis/highsgap_20261214 の 5 位): 全部の分離で、上の動き方で一般整数列を
     // 変数上下限で置き換える ([`with_intvub_mode`] で決めた所はそちらを使う)。HiGHS は `HighsTransformedLp` でいつも置き換える
     INTVUB_FORCE.with(|c| c.get()).unwrap_or_else(|| env_str!("ENOMOTO_MIP_INTVUB_ALL").and_then(|v| v.parse::<u8>().ok()).filter(|&m| m <= 3).unwrap_or(0))
-}
-
-/// 変数上下限の表 `vars.vb` に合わせた [`intvub_mode`] ([`VarBounds::hi`] なら 1)
-fn intvub_mode_for(vars: &CutVars) -> u8 {
-    if vars.vb.is_some_and(|v| v.hi) { 1 } else { intvub_mode() }
 }
 
 impl VarBounds {
@@ -136,7 +136,15 @@ impl VarBounds {
         let is_bin = |j: usize| is_int[j] && lo[j] == 0.0 && up[j] == 1.0;
         let mut added = 0usize;
         let mut minterm: Vec<f64> = Vec::new();
-        let mut pos = vec![usize::MAX; self.vub.len()];
+        // (列, 0-1 列, 上側か) → 並びの中の最初の位置 (並びが長いと 1 本ずつ探すのが重い。turia で 10 秒)
+        let mut at: crate::fixhash::HashMap<(u32, u32, bool), u32> = Default::default();
+        for (l, upper) in [(&self.vub, true), (&self.vlb, false)] {
+            for (k, q) in l.iter().enumerate() {
+                for (i, t) in q.iter().enumerate() {
+                    at.entry((k as u32, t.0 as u32, upper)).or_insert(i as u32);
+                }
+            }
+        }
         for (i, r) in rows.iter().enumerate() {
             if r.len() < 2 || r.iter().any(|&(j, _)| j >= n) || !r.iter().any(|&(j, _)| is_bin(j)) || !r.iter().any(|&(j, _)| !is_int[j] && lo[j] < up[j]) {
                 continue;
@@ -163,26 +171,29 @@ impl VarBounds {
                 if ninf >= 2 {
                     continue;
                 }
-                // 列 k ごとに、相手の 0-1 列の並びの中の位置を引けるようにする (長い行で並びを毎回たどらない)
-                for (qk, &(k, ak)) in r.iter().enumerate() {
-                    let vk = dir * ak;
-                    if is_int[k] || lo[k] == up[k] || (ninf == 1 && inf_at != qk) || vk.abs() < 1e-12 {
+                for (qy, &(y, ay)) in r.iter().enumerate() {
+                    if !is_bin(y) {
                         continue;
                     }
-                    let upper = vk > 0.0;
-                    let list = if upper { &mut self.vub[k] } else { &mut self.vlb[k] };
-                    list.iter().enumerate().rev().for_each(|(q, o)| pos[o.0] = q);
-                    for (qy, &(y, ay)) in r.iter().enumerate() {
-                        if qk == qy || !is_bin(y) {
+                    let vy = dir * ay;
+                    for (qk, &(k, ak)) in r.iter().enumerate() {
+                        if qk == qy || is_int[k] || lo[k] == up[k] {
                             continue;
                         }
-                        let vy = dir * ay;
+                        if ninf == 1 && inf_at != qk {
+                            continue;
+                        }
+                        let vk = dir * ak;
+                        if vk.abs() < 1e-12 {
+                            continue;
+                        }
                         let mut m = fin - minterm[qy];
                         if minterm[qk].is_finite() {
                             m -= minterm[qk];
                         }
                         let rest = big_r - m;
                         let (b0, b1) = (rest / vk, (rest - vy) / vk);
+                        let upper = vk > 0.0;
                         let (b0, b1) = if upper { (b0.min(up[k]), b1.min(up[k])) } else { (b0.max(lo[k]), b1.max(lo[k])) };
                         if !b0.is_finite() || !b1.is_finite() {
                             continue;
@@ -192,21 +203,21 @@ impl VarBounds {
                             continue;
                         }
                         let t = (y, b1 - b0, b0);
-                        if pos[y] != usize::MAX {
-                            let o = &mut list[pos[y]];
+                        let list = if upper { &mut self.vub[k] } else { &mut self.vlb[k] };
+                        if let Some(&q) = at.get(&(k as u32, y as u32, upper)) {
+                            let o = &mut list[q as usize];
                             // 締まるほう: 上限なら y = 0・1 の値の小さいほうの和、下限なら大きいほうの和で比べる
                             let (ov, nv) = (o.2 + o.2 + o.1, b0 + b1);
                             if (upper && nv < ov - TOL) || (!upper && nv > ov + TOL) {
                                 *o = t;
                             }
                         } else if total < cap {
-                            pos[y] = list.len();
+                            at.insert((k as u32, y as u32, upper), list.len() as u32);
                             list.push(t);
                             total += 1;
                             added += 1;
                         }
                     }
-                    list.iter().for_each(|o| pos[o.0] = usize::MAX);
                 }
             }
         }
@@ -265,6 +276,64 @@ impl VarBounds {
             self.ivub.clear();
             self.ivlb.clear();
         }
+    }
+
+    /// 試作 `ENOMOTO_MIP_VBCUT` の材料を全部足す: 行 1 本からの含意 ([`Self::add_row_implied`])、プロービングの含意 (連続列)、一般の整数列
+    /// ([`Self::add_int_vbs`])。足した後、同じ (列, 0-1 列) の組で 0 と 1 の両端とも他より緩いか同じものを除く。
+    /// 返り値は [行から足した数, プロービングから足した数, 整数列の数, 支配で除いた数]
+    #[allow(clippy::too_many_arguments)]
+    pub fn extend_all(&mut self, is_int: &[bool], cut_int: &[bool], lo: &[f64], up: &[f64], rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], implied: &[(u32, bool, u32, bool, f64)]) -> [usize; 4] {
+        let n = is_int.len();
+        let is_bin = |j: usize| is_int[j] && lo[j] == 0.0 && up[j] == 1.0;
+        let nr = self.add_row_implied(is_int, lo, up, rows, row_lo, row_up);
+        let mut np = 0usize;
+        for &(y, v, k, upper, b) in implied {
+            let (y, k) = (y as usize, k as usize);
+            if k >= n || y >= n || is_int[k] || !is_bin(y) {
+                continue;
+            }
+            let bound = if upper { up[k] } else { lo[k] };
+            if !bound.is_finite() || (upper && b >= bound - 1e-9) || (!upper && b <= bound + 1e-9) {
+                continue;
+            }
+            let (d, e) = if v { (b - bound, bound) } else { (bound - b, b) };
+            (if upper { &mut self.vub[k] } else { &mut self.vlb[k] }).push((y, d, e));
+            np += 1;
+        }
+        self.add_int_vbs(cut_int, lo, up, rows, row_lo, row_up, implied);
+        let ni = self.ivub.iter().chain(&self.ivlb).map(|v| v.len()).sum::<usize>();
+        let mut nd = 0usize;
+        for (l, g) in [(&mut self.vub, 1.0f64), (&mut self.vlb, -1.0)] {
+            for q in l.iter_mut().filter(|q| q.len() > 1) {
+                let n0 = q.len();
+                // 0-1 列の番号の順に集めてから組の中だけを比べる (元の並びは保つ)
+                let mut ord: Vec<usize> = (0..n0).collect();
+                ord.sort_by_key(|&i| (q[i].0, i));
+                let mut keep = vec![true; n0];
+                let mut s = 0;
+                while s < n0 {
+                    let y = q[ord[s]].0;
+                    let e = s + ord[s..].iter().take_while(|&&i| q[i].0 == y).count();
+                    if is_bin(y) {
+                        // a が b を支配する (両端とも同じか締まっている)
+                        let dom = |a: &(usize, f64, f64), b: &(usize, f64, f64)| g * a.2 <= g * b.2 + 1e-9 && g * (a.1 + a.2) <= g * (b.1 + b.2) + 1e-9;
+                        for i in s..e {
+                            let b = ord[i];
+                            keep[b] = !(s..e).any(|j| j != i && keep[ord[j]] && dom(&q[ord[j]], &q[b]));
+                        }
+                    }
+                    s = e;
+                }
+                let mut i = 0;
+                q.retain(|_| {
+                    i += 1;
+                    keep[i - 1]
+                });
+                nd += n0 - q.len();
+            }
+        }
+        self.ext = true;
+        [nr, np, ni, nd]
     }
 
     /// `w <= (z = 0 で v0、z = 1 で v1)` (`upper`) または `w >=` を整数に丸め、`w` の境界で切り詰めて入れる。同じ `z` の重複は強い方を残す
@@ -384,6 +453,20 @@ pub static LCOVER_ALL: std::sync::atomic::AtomicBool = std::sync::atomic::Atomic
 /// 診断 `ENOMOTO_MIP_PATHCMP` の腕の間だけ真 (普段は偽): [`substitute_with`] で、LP の点が破っている変数上下限も余裕 0 とみなして使う
 /// (HiGHS の `HighsImplications::getBestVub`・`getBestVlb` の `max(0, ...)` と同じ)。偽なら捨てる
 pub static VB_VIOL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// 余裕が同じ変数上下限 `a`・`b` (列, d, e) のうち `a` が良いか (試作 `ENOMOTO_MIP_VBCUT`)。HiGHS (MIT) の `HighsImplications::getBestVub`・
+/// `getBestVlb` の比べの一部: 最小値 (下限なら最大値) が締まっている方、それも同じなら 0-1 列の被約費用 ÷ d の大きい方 (下限なら小さい方)
+fn vb_better(rc: Option<&[f64]>, upper: bool, a: (usize, f64, f64), b: (usize, f64, f64)) -> bool {
+    const FT: f64 = 1e-6;
+    let g = if upper { 1.0 } else { -1.0 };
+    let m = |t: (usize, f64, f64)| (g * t.2).min(g * (t.1 + t.2));
+    let (ma, mb) = (m(a), m(b));
+    if (ma - mb).abs() > FT {
+        return ma < mb;
+    }
+    let r = |t: (usize, f64, f64)| g * rc.and_then(|v| v.get(t.0)).copied().unwrap_or(0.0) / t.1;
+    r(a) > r(b) + FT
+}
 
 /// 同点のとき項が消える方の変数上下限を選ぶのをやめる (`ENOMOTO_MIP_VB_TIE_OLD`、比較用)。
 fn vb_tie_old() -> bool {
@@ -927,7 +1010,19 @@ fn substitute_with(vars: &CutVars, base: &[(usize, f64)], terms: &mut Vec<Term>,
     let beta_ref = beta;
     let mut beta = *beta_ref;
     let mut scan = RowScan::new(base);
-    let viol = VB_VIOL.load(std::sync::atomic::Ordering::Relaxed) || vars.vb.is_some_and(|v| v.hi);
+    let ext = vars.vb.is_some_and(|v| v.ext);
+    // 試作 `ENOMOTO_MIP_VBCUT`: 見た変数上下限の数 (手間に数える。今までの表では数えない)
+    let mut seen = 0u64;
+    let viol = ext || vars.vb.is_some_and(|v| v.hi) || VB_VIOL.load(std::sync::atomic::Ordering::Relaxed);
+    // 試作 `ENOMOTO_MIP_VBCUT`: 余裕が今の最良と同じ変数上下限を、同点の決まり ([`vb_better`]) で選ぶか
+    let tie = |cur: &Sub, upper: bool, s: f64, best: f64, t: (usize, f64, f64)| -> bool {
+        ext && (s - best).abs() <= 1e-9
+            && match *cur {
+                Sub::Vub(y, d, e) if upper => vb_better(vars.rc, true, t, (y, d, e)),
+                Sub::Vlb(y, d, e) if !upper => vb_better(vars.rc, false, t, (y, d, e)),
+                _ => false,
+            }
+    };
     let sl0 = |s: f64| if viol { s.max(0.0) } else { s };
     for &(k, a) in base {
         let (l, u, x) = (vars.lo[k], vars.up[k], vars.x[k]);
@@ -959,15 +1054,16 @@ fn substitute_with(vars: &CutVars, base: &[(usize, f64)], terms: &mut Vec<Term>,
         }
         if let Some(vb) = vars.vb {
             if k < vb.vub.len() {
+                seen += (vb.vub[k].len() + vb.vlb[k].len()) as u64;
                 for &(y, d, e) in &vb.vub[k] {
                     let slack = sl0(d * vars.x[y] + e - x);
-                    if slack >= -1e-9 && slack < best.0 - 1e-9 {
+                    if slack >= -1e-9 && (slack < best.0 - 1e-9 || tie(&best.1, true, slack, best.0, (y, d, e))) {
                         best = (slack, Sub::Vub(y, d, e), true);
                     }
                 }
                 for &(y, d, e) in &vb.vlb[k] {
                     let slack = sl0(x - d * vars.x[y] - e);
-                    if slack >= -1e-9 && slack < best.0 - 1e-9 {
+                    if slack >= -1e-9 && (slack < best.0 - 1e-9 || tie(&best.1, false, slack, best.0, (y, d, e))) {
                         best = (slack, Sub::Vlb(y, d, e), false);
                     }
                 }
@@ -977,11 +1073,14 @@ fn substitute_with(vars: &CutVars, base: &[(usize, f64)], terms: &mut Vec<Term>,
                 // (p200x1188c の根の下界 5825 -> 11420 (HiGHS 11640)、h80x6320d が解けるようになった。40 問の SGM 32.08 -> 31.74)
                 if !vb_tie_old() && best.1 == Sub::Simple && (a < 0.0) != best.2 {
                     let list = if a < 0.0 { &vb.vub[k] } else { &vb.vlb[k] };
+                    let simple = best.0;
                     for &(y, d, e) in list {
                         let slack = sl0(if a < 0.0 { d * vars.x[y] + e - x } else { x - d * vars.x[y] - e });
-                        if slack >= -1e-9 && slack <= best.0 + VB_TIE_TOL {
+                        if slack >= -1e-9 && slack <= simple + VB_TIE_TOL && (best.1 == Sub::Simple || tie(&best.1, a < 0.0, slack, best.0, (y, d, e))) {
                             best = (slack.max(0.0), if a < 0.0 { Sub::Vub(y, d, e) } else { Sub::Vlb(y, d, e) }, a < 0.0);
-                            break;
+                            if !ext {
+                                break;
+                            }
                         }
                     }
                 }
@@ -998,7 +1097,7 @@ fn substitute_with(vars: &CutVars, base: &[(usize, f64)], terms: &mut Vec<Term>,
                 let mut pick: Option<(f64, Sub)> = None;
                 for &(y, d, e) in list {
                     let slack = sl0(if best.2 { d * vars.x[y] + e - x } else { x - d * vars.x[y] - e });
-                    if slack >= -1e-9 && pick.as_ref().is_none_or(|p| slack < p.0) {
+                    if slack >= -1e-9 && pick.as_ref().is_none_or(|p| slack < p.0 || tie(&p.1, best.2, slack, p.0, (y, d, e))) {
                         pick = Some((slack, if best.2 { Sub::Vub(y, d, e) } else { Sub::Vlb(y, d, e) }));
                     }
                 }
@@ -1055,6 +1154,9 @@ fn substitute_with(vars: &CutVars, base: &[(usize, f64)], terms: &mut Vec<Term>,
             Sub::Cong(..) | Sub::Clq(..) => unreachable!(),
         }
     }
+    if ext {
+        crate::ticks::add(crate::ticks::SEP, seen);
+    }
     *beta_ref = beta;
     Some(())
 }
@@ -1083,8 +1185,9 @@ fn int_vb_choice(vars: &CutVars, k: usize, a: f64) -> Option<(Sub, f64, f64)> {
 
 fn int_vb_choice_impl(vars: &CutVars, k: usize, a: f64) -> Option<(Sub, f64, f64)> {
     const FT: f64 = 1e-6;
-    let mode = intvub_mode_for(vars);
     let vb = vars.vb?;
+    // 試作 `ENOMOTO_MIP_VBCUT` の表なら HiGHS と同じ条件 (1)
+    let mode = intvub_mode().max((vb.ext || vb.hi) as u8);
     if mode == 0 || k >= vb.ivub.len() || (vb.ivub[k].is_empty() && vb.ivlb[k].is_empty()) {
         return None;
     }
@@ -1129,7 +1232,7 @@ fn int_vb_choice_impl(vars: &CutVars, k: usize, a: f64) -> Option<(Sub, f64, f64
             continue;
         }
         let dist = (d * vars.x[z] + e - x).max(0.0);
-        if bu.is_none_or(|b| dist < b.0) {
+        if bu.is_none_or(|b| dist < b.0 || (vb.ext && dist == b.0 && vb_better(vars.rc, true, (z, d, e), (b.1, b.2, b.3)))) {
             bu = Some((dist, z, d, e));
         }
     }
@@ -1139,7 +1242,7 @@ fn int_vb_choice_impl(vars: &CutVars, k: usize, a: f64) -> Option<(Sub, f64, f64
             continue;
         }
         let dist = (x - d * vars.x[z] - e).max(0.0);
-        if bl.is_none_or(|b| dist < b.0) {
+        if bl.is_none_or(|b| dist < b.0 || (vb.ext && dist == b.0 && vb_better(vars.rc, false, (z, d, e), (b.1, b.2, b.3)))) {
             bl = Some((dist, z, d, e));
         }
     }
@@ -1179,7 +1282,7 @@ fn int_vb_choice_impl(vars: &CutVars, k: usize, a: f64) -> Option<(Sub, f64, f64
 
 fn substitute_finish(vars: &CutVars, mut terms: Vec<Term>, mut beta: f64, int_coef: &mut Vec<(usize, f64)>) -> Option<(Vec<Term>, f64)> {
     // 試作 `ENOMOTO_MIP_INTVUB`: 一般整数列を変数上下限で置き換える (z の係数を足し込むので、先に全部決めてから単純な上下限の処理をする)
-    if intvub_mode_for(vars) > 0 && vars.vb.is_some_and(|vb| !vb.ivub.is_empty()) {
+    if vars.vb.is_some_and(|vb| !vb.ivub.is_empty() && (vb.ext || vb.hi || intvub_mode() > 0)) {
         let mut extra: Vec<(usize, f64)> = Vec::new();
         for idx in 0..int_coef.len() {
             let (k, a) = int_coef[idx];
@@ -2298,7 +2401,7 @@ mod tests {
             x[k] = lo[k] + (up[k] - lo[k]) * (1 + rnd(98)) as f64 / 99.0;
             x[3] = lo[3];
             let rhs: f64 = base.iter().map(|&(j, a)| a * x[j]).sum();
-            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: None, imp: None };
+            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: None, imp: None, rc: None };
             let Some((terms, beta)) = substitute(&vars, &base, rhs) else { continue };
             let old = cmir_terms(&vars, terms.clone(), beta);
             let Some(c) = intbin_cmir(&vars, terms, beta) else { continue };
@@ -2350,7 +2453,7 @@ mod tests {
             let x: Vec<f64> = (0..n).map(|_| rnd() * 10f64.powf(rnd() * wide)).collect();
             let base: Vec<(usize, f64)> = (0..n).map(|k| (k, (rnd() - 0.5) * 10f64.powf(rnd() * 12.0 - 8.0))).collect();
             let is_int = vec![false; n];
-            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: None, imp: None };
+            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: None, imp: None, rc: None };
             let mag: f64 = base.iter().map(|&(k, a)| (a * x[k]).abs()).sum();
             let old = sum_noise(mag, || base.iter().filter(|&&(k, a)| a.abs() > 1e-6 && lo[k] != up[k]).fold(f64::INFINITY, |m, t| m.min(t.1.abs())));
             let new = base_rhs_noise(&vars, &base);
@@ -2365,7 +2468,7 @@ mod tests {
         let (lo, up, x) = ([0.0, 0.0], [10.0, 1.0e12], [0.5, 0.0]);
         for wide_int in [false, true] {
             let is_int = [true, wide_int];
-            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: None, imp: None };
+            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: None, imp: None, rc: None };
             let base = [(0, 1.0), (1, -9.0e-13)];
             let (_, beta) = substitute(&vars, &base, 0.5).unwrap();
             assert!((beta - 1.4).abs() < 1e-9, "beta {beta}");
@@ -2387,7 +2490,7 @@ mod tests {
         let up = [1.0; 3];
         let is_int = [true; 3];
         let x = [0.9, 0.9, 0.2];
-        let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: None, imp: None };
+        let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: None, imp: None, rc: None };
         let cut = extended_cover(&vars, &[(0, 3.0), (1, 4.0), (2, 5.0)], 6.0).expect("cover");
         let act: f64 = cut.coefs.iter().map(|&(k, c)| c * x[k]).sum();
         assert!(act > cut.rhs + 1e-6);
@@ -2407,7 +2510,7 @@ mod tests {
         let x = [3.0, 0.3];
         let vb = VarBounds::from_rows(2, &is_int, &[vec![(0, 1.0), (1, -10.0)]], &[f64::NEG_INFINITY], &[0.0]);
         assert_eq!(vb.vub[0], vec![(1, 10.0, 0.0)]);
-        let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: Some(&vb), imp: None };
+        let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: Some(&vb), imp: None, rc: None };
         let cut = cmir(&vars, &[(0, -1.0)], -3.0).expect("cut");
         let act: f64 = cut.coefs.iter().map(|&(k, c)| c * x[k]).sum();
         assert!(act > cut.rhs + 1e-6, "LP point must be cut off");
@@ -2416,7 +2519,7 @@ mod tests {
             assert!(a <= cut.rhs + 1e-9, "valid point {pt:?} cut off: {a} > {}", cut.rhs);
         }
         // without the VUB no cut exists (the row has no integer variable)
-        let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: None, imp: None };
+        let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: None, imp: None, rc: None };
         assert!(cmir(&vars, &[(0, -1.0)], -3.0).is_none());
     }
 
@@ -2428,7 +2531,7 @@ mod tests {
         let is_int = [false, false, true, true];
         let x = [3.0, 3.0, 1.0, 0.6];
         let vb = VarBounds::from_rows(4, &is_int, &[vec![(0, 1.0), (2, -3.0)], vec![(1, 1.0), (3, -5.0)]], &[f64::NEG_INFINITY; 2], &[0.0; 2]);
-        let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: Some(&vb), imp: None };
+        let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: Some(&vb), imp: None, rc: None };
         let cut = lifted_flow_cover(&vars, &[(0, 1.0), (1, 1.0)], 6.0).expect("flow cover");
         let act: f64 = cut.coefs.iter().map(|&(k, c)| c * x[k]).sum();
         assert!(act > cut.rhs + 0.5, "violation {} too small", act - cut.rhs);
@@ -2469,7 +2572,7 @@ mod tests {
             }
             let act: f64 = base.iter().map(|&(k, a)| a * x[k]).sum();
             let rhs = act - rnd() * 0.5;
-            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: None, imp: None };
+            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: None, imp: None, rc: None };
             let Some((terms, beta)) = substitute(&vars, &base, rhs) else { continue };
             let old = cmir_terms(&vars, terms.clone(), beta);
             let fast = if terms.iter().any(|t| t.int) { cmir_terms_fast(&vars, terms, beta) } else { None };
@@ -2561,7 +2664,7 @@ mod tests {
                 }
             }
             let vb = VarBounds::from_rows(n, &is_int, &vub_rows, &vec![f64::NEG_INFINITY; vub_rows.len()], &vec![0.0; vub_rows.len()]);
-            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: Some(&vb), imp: None };
+            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: Some(&vb), imp: None, rc: None };
             let Some(cut) = lifted_flow_cover(&vars, &base, rhs) else { continue };
             cuts_found += 1;
             let ccoef = |k: usize| cut.coefs.iter().filter(|&&(j, _)| j == k).map(|&(_, c)| c).sum::<f64>();
@@ -2626,7 +2729,7 @@ mod tests {
         let up = [10.0, f64::INFINITY];
         let is_int = [true, false];
         let x = [2.5, 0.0];
-        let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: None, imp: None };
+        let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: None, imp: None, rc: None };
         let cut = cmir(&vars, &[(0, 1.0), (1, -1.0)], 2.5).expect("cut");
         let act: f64 = cut.coefs.iter().map(|&(k, c)| c * x[k]).sum();
         assert!(act > cut.rhs + 1e-6, "LP point must be cut off");
@@ -3326,7 +3429,7 @@ mod highs_dump {
             }
         }
         let mut per_base_out = std::env::var("HIGHS_CUT_DUMP_PERBASE").ok().map(|f| std::fs::File::create(f).unwrap());
-        let vars = CutVars { lo: &vlo, up: &vup, is_int: &vint, x: &vx, vb: Some(&vb), imp: None };
+        let vars = CutVars { lo: &vlo, up: &vup, is_int: &vint, x: &vx, vb: Some(&vb), imp: None, rc: None };
         // 論理変数を行の式に展開して、効き目 (違反量 / ノルム) を測る
         let eff = |coefs: &[(usize, f64)], rhs: f64| -> f64 {
             let mut d: std::collections::BTreeMap<usize, f64> = std::collections::BTreeMap::new();
@@ -3357,9 +3460,9 @@ mod highs_dump {
                         lo2[c] = l;
                         up2[c] = u;
                     }
-                    CutVars { lo: &lo2, up: &up2, is_int: &vint, x: &vx, vb: Some(&vb), imp: None }
+                    CutVars { lo: &lo2, up: &up2, is_int: &vint, x: &vx, vb: Some(&vb), imp: None, rc: None }
                 }
-                None => CutVars { lo: &vlo, up: &vup, is_int: &vint, x: &vx, vb: Some(&vb), imp: None },
+                None => CutVars { lo: &vlo, up: &vup, is_int: &vint, x: &vx, vb: Some(&vb), imp: None, rc: None },
             };
             let mut which = "";
             let proto = std::env::var("HIGHS_CUT_DUMP_DELTAS").is_ok().then(|| cmir_highs_deltas(&vars_b, b, 0.0)).flatten();
@@ -4018,7 +4121,7 @@ mod lifted_cover_tests {
             let rhs = rnd(9) as f64 / 2.0 + 0.5;
             let x: Vec<f64> = (0..n).map(|_| rnd(101) as f64 / 100.0).collect();
             let (lo, up, is_int) = (vec![0.0; n], vec![1.0; n], vec![true; n]);
-            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: None, imp: None };
+            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: None, imp: None, rc: None };
             for cut in [cmir(&vars, &base, rhs), lifted_cover(&vars, &base, rhs)].into_iter().flatten() {
                 cuts += 1;
                 for m in 0..(1u32 << n) {
@@ -4074,7 +4177,7 @@ mod lifted_cover_tests {
             let rhs = rnd(8) as f64 + 1.0;
             let x: Vec<f64> = (0..n).map(|_| rnd(101) as f64 / 100.0).collect();
             let (lo, up, is_int) = (vec![0.0; n], vec![1.0; n], vec![true; n]);
-            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: None, imp: None };
+            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: None, imp: None, rc: None };
             let Some((terms, beta)) = substitute(&vars, &base, rhs) else { continue };
             let Some(cut) = gub_cover_terms(&vars, &terms, beta) else { continue };
             made += 1;
@@ -4126,7 +4229,7 @@ mod lifted_cover_tests {
             let b = (1 + rnd(30)) as f64;
             // LP 点: 乱数 (実行可能でなくてもよい。カットの妥当性だけを調べる)
             let x: Vec<f64> = (0..n).map(|j| if is_int[j] { rnd(100) as f64 / 100.0 * up[j] } else { rnd(100) as f64 / 50.0 }).collect();
-            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: None, imp: None };
+            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: None, imp: None, rc: None };
             let Some(cut) = lifted_cover(&vars, &base, b) else { continue };
             found += 1;
             // 整数点の列挙
@@ -4763,7 +4866,7 @@ mod intvub_tests {
             }
             let mut vb = VarBounds::from_rows(n, &is_int, &rows, &rlo, &rup);
             vb.add_int_vbs(&is_int, &lo, &up, &rows, &rlo, &rup, &[]);
-            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: Some(&vb), imp: None };
+            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: Some(&vb), imp: None, rc: None };
             let mut out = generate_cuts(&vars, &base, rhs, true, true);
             out.extend(lifted_cover(&vars, &base, rhs));
             for cut in out {
@@ -4842,7 +4945,7 @@ mod path_mixing_tests {
                     b
                 })
                 .collect();
-            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: Some(&vb), imp: None };
+            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: Some(&vb), imp: None, rc: None };
             let Some(cut) = path_mixing(&vars, &path) else { continue };
             cuts += 1;
             with_vb += u32::from(vb.vub.iter().chain(&vb.vlb).any(|v| !v.is_empty()));
