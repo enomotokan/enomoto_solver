@@ -867,7 +867,7 @@ pub(super) static CUT_PROBE_CHOICE: crate::solve_id::PerSolve<u8> = crate::solve
 
 /// 試作 `ENOMOTO_MIP_BIGMCYC` の `e` ([`super::bigmcyc_eff`]): 大 M の順序の節の候補の `sub` の印 (出どころは `SRC_EXTRA`)
 const SUB_BIGMCYC: u8 = 201;
-/// 試作 `ENOMOTO_MIP_MTZ` ([`super::mtz`]) の候補の `sub` の印
+/// `ENOMOTO_MIP_MTZ` ([`super::mtz`]) の候補の `sub` の印
 const SUB_MTZ: u8 = 202;
 /// 試作 `ENOMOTO_MIP_BALCUT` ([`super::balcut`]) の候補の `sub` の印
 const SUB_BALCUT: u8 = 203;
@@ -1157,7 +1157,7 @@ pub(super) struct SepState {
     pub(super) sep_adapt: super::separation::SepAdapt,
     /// 分離器ごとの効き目の計測 (`ENOMOTO_MIP_SEPSTAT`、[`super::seplearn::SepLearn`])
     pub(super) sl: super::seplearn::SepLearn,
-    /// 試作 `ENOMOTO_MIP_MTZ` の数え: 木のノードで足して、まだ解き直していない行の番号
+    /// `ENOMOTO_MIP_MTZ` の数え: 木のノードで足して、まだ解き直していない行の番号
     pub(super) mtz_pending: Vec<u64>,
     /// 試作 `ENOMOTO_MIP_TAB_HIGHS_SIG` (gate2、analysis/gate2_20261117/tab): 根の最初の tableau の分離で測った作業量から決めた
     /// 行の選び方。0 = まだ決めていない、1 = 既定、2 = HiGHS の選び方、3 = HiGHS の選び方で fill の予算なし (値 `n`)
@@ -1219,6 +1219,9 @@ pub(super) struct SepState {
     /// 手間の上限 (このループの LP の反復の合計の上限) と停滞の判定 (窓のラウンド数, 相対の伸び)。`Some` の間は [`Self::root_cut_loop`] が
     /// カットの選び方の比べをせず、この手間の上限と停滞の判定で止まる
     pub(super) cut_cont: Option<(u64, usize, f64)>,
+    /// 試作 `ENOMOTO_MIP_ALTROOT` の `B` ([`super::altroot`]) の根の番の止め方。`Some` の間はラウンド数・停滞・第 2 段階・時間の上限で止めず、
+    /// 番の手間が上限に届くか、番の伸び ÷ 手間が直前の木の番を下回ったら止める (`cut_cont` と一緒に使う)
+    pub(super) alt_turn: Option<super::solver::altroot::TurnStop>,
     /// 試作 `ENOMOTO_MIP_MC11FIX2` の `c` ([`mc11fix2`]): `cut_cont` で主が続けるループを、初めから第 2 段階 (HiGHS のスコア) で
     /// このラウンド数だけ回す (0 なら使わない)
     pub(super) cut_cont_p2: usize,
@@ -3200,7 +3203,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 ($($f:ident),*) => { $(if format!("{:?}", a.$f) != format!("{:?}", b.$f) { st.push(stringify!($f)); })* };
             }
             cmp!(cutsel_best, cutsel_factor, cutpar_ad, cutpar_w, zh_adapt_off, tab_sig, tab_memo_mode, face_off_loop, face_pts, sep_pass, sep_last_gain, path_offset, lasso_round, hcm_auto, nc_rdec);
-            cmp!(nc_path_forced, sep_local, sep_act_override, path_collect, dom_ready, last_cut_lp_secs, cut_cont, cut_cont_p2, nc_root_cnt, nca_cut_nnz, d2b_adapt, dcut_last_nnz, nra_age_tick, confcut_node_added);
+            cmp!(nc_path_forced, sep_local, sep_act_override, path_collect, dom_ready, last_cut_lp_secs, cut_cont, alt_turn, cut_cont_p2, nc_root_cnt, nca_cut_nnz, d2b_adapt, dcut_last_nnz, nra_age_tick, confcut_node_added);
             for (name, ok) in [("tab_memo", a.tab_memo == b.tab_memo), ("nc_root_fp", a.nc_root_fp == b.nc_root_fp), ("confcut_fp", a.confcut_fp == b.confcut_fp), ("localcut_gfp", a.localcut_gfp == b.localcut_gfp)] {
                 if !ok {
                     st.push(name);
@@ -3952,7 +3955,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         ok
     }
 
-    /// 試作 `ENOMOTO_MIP_MTZ` の `f`・`F` ([`super::mtz::front`]、analysis/reform_20261229/4_mtz の 3.3): 外側の根で、普通のカットのループの前に
+    /// `ENOMOTO_MIP_MTZ` の `f`・`F` ([`super::mtz::front`]、analysis/reform_20261229/4_mtz の 3.3): 外側の根で、普通のカットのループの前に
     /// 順番の式からのカットだけを、破れがなくなる (新しいカットが出なくなる) まで回す。途中の行は外さず、終わりに効いていないものを外す。
     /// LP が最適にならなければそのラウンドの行を外して前の状態に戻し、そこで終える。戻しても最適にならないときだけ偽を返す
     fn mtz_front(&mut self) -> bool {
@@ -4296,6 +4299,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if cont_p2 > 0 {
             phase2 = true;
             max_rounds = cont_p2;
+        }
+        let alt_turn = self.sep.alt_turn.is_some();
+        let phase2_on = phase2_on && !alt_turn;
+        if alt_turn {
+            max_rounds = usize::MAX / 4;
+            time_cap = f64::INFINITY;
         }
         // `ENOMOTO_MIP_S4_TINYCUT` = k (試作、既定では使わない。analysis/highs_slow_20261106/S4.md): 再スタートの後の根 (主のスレッド) で、
         // 暫定解と根の LP 値の相対ギャップが `ENOMOTO_T_MIP_S4_TINYGAP_REL` (1e-5) 以下なら、主のカットのループを k ラウンド (既定 1) までにする
@@ -7519,7 +7528,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 j.rr_go.store(true, std::sync::atomic::Ordering::Release);
             }
             // 試作 `ENOMOTO_MIP_BG_CUTS_DETERM` の `c` (主が裏のカットの続きを回す): 直近の窓の伸びで停滞を決める
-            if let Some((_, win, eps)) = self.sep.cut_cont {
+            if let Some(t) = &self.sep.alt_turn {
+                if let Some(why) = t.stop(obj + p.offset, crate::ticks::total()) {
+                    if self.params.verbose {
+                        eprintln!("MIP: cut round {round}: ALTROOT root turn ends: {why} (obj {:.10e})", obj + p.offset);
+                    }
+                    cont_stop = true;
+                }
+            } else if let Some((_, win, eps)) = self.sep.cut_cont {
                 obj_cont.push(obj + p.offset);
                 if super::solver::window_stalled(&obj_cont, win, eps) {
                     if self.params.verbose {
@@ -7925,6 +7941,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // ラウンド (neos-1456979) は数えない。整数刻みかは整数値に固定された連続列を整数列と扱って判定する (10teams は費用のある固定の連続列
                     // 225 本のために `obj_step` が無い)
                     let intobj_flat = (intobj_step || gap2_flat.is_some())
+                        && !alt_turn
                         && !self.params.submip
                         && obj - first_obj > 1e-6 * obj.abs().max(1.0)
                         && (obj - prev_obj).abs() <= 1e-9 * obj.abs().max(1.0)
@@ -7988,7 +8005,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             super::dyncount_cuts::tally(super::dyncount_cuts::STALL_NFRAC, false, few(0.45) != few(0.9), few(1.0) != few(0.9));
                         }
                         few(0.9)
-                    }) && !fc_frac_ok && !saturated && !widen_now {
+                    }) && !fc_frac_ok && !saturated && !widen_now && !alt_turn {
                         let cr_one = cutrnd_main && cutrnd('f') && super::cap_clock() - t_loop0 < cr_budget;
                         // 試作 `ENOMOTO_MIP_CUT_STALL_FRAC` ([`sf_stall`]): +2 は「進んでいない」(`s` は F がこれまでの最小を更新しない、`c` は本数も F も)
                         let no_progress = match sf_mode {
@@ -9133,7 +9150,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.p.m + (2 * self.p.m).max(tunable!("ENOMOTO_T_MIP_NODE_ROWS_MIN", 500usize, usize))
     }
 
-    /// 試作 `ENOMOTO_MIP_MTZ` の数え ([`super::mtz::TREE`]): 木で足した行が、解き直した後の LP で効いているか
+    /// `ENOMOTO_MIP_MTZ` の数え ([`super::mtz::TREE`]): 木で足した行が、解き直した後の LP で効いているか
     pub(super) fn mtz_tree_note(&mut self) {
         let ids = std::mem::take(&mut self.sep.mtz_pending);
         if ids.is_empty() {
@@ -12326,7 +12343,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 super::bigmcyc_note_sep(t_b.elapsed().as_secs_f64(), nv, self.bigmcyc_in_root, self.start.elapsed().as_secs_f64(), self.params.threads, self.params.verbose);
             }
         }
-        // 試作 `ENOMOTO_MIP_MTZ` ([`super::mtz`]、analysis/reform_20261229/4_mtz): 順番の式からのカット
+        // `ENOMOTO_MIP_MTZ` ([`super::mtz`]、analysis/reform_20261229/4_mtz): 順番の式からのカット
         let nz0 = cands.len();
         if super::mtz::in_loop() && !self.params.submip && !(light && super::mtz::root_only()) {
             let t = std::time::Instant::now();
