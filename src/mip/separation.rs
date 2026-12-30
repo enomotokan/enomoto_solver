@@ -3619,6 +3619,59 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
     }
 
+    /// 試作 `ENOMOTO_MIP_PSPLIT_TREE` ([`super::psplit::tree_every`]): 節の LP 解 `x` の所で、大域で正しい離接のカットを足す。足したら真 (呼び手が解き直す)。
+    /// 足したカットはプールにも入れるので、年齢で外れた後も、破れば戻る
+    pub(super) fn psplit_tree(&mut self, x: &[f64], every: u64) -> bool {
+        self.psplit_init();
+        let node = self.nodes;
+        let st = self.smat.psplit.as_ref().unwrap();
+        if st.ds.is_empty() {
+            return false;
+        }
+        if st.tree.node != Some(node) {
+            let mut t = std::mem::take(&mut self.smat.psplit.as_mut().unwrap().tree);
+            t.since += 1;
+            let due = t.since >= every;
+            if due {
+                t.since = 0;
+                t.node = Some(node);
+                t.start(|| {
+                    let mut q = self.p.clone();
+                    let mut rows = q.rows.to_vec();
+                    for i in self.p.m..self.lp.num_rows() {
+                        let (l, u) = self.lp.row_bounds(i);
+                        rows.push(self.lp.row(i));
+                        q.row_lo.push(l);
+                        q.row_up.push(u);
+                    }
+                    q.m = rows.len();
+                    q.rows = rows.into();
+                    q
+                });
+                let (l, u): (Vec<f64>, Vec<f64>) = (0..self.p.n).map(|j| self.lp.col_bounds(j)).unzip();
+                // 1 回の手間は、ここまでの求解の手間を超えない
+                t.solve(&self.smat.psplit.as_ref().unwrap().ds, (&l, &u), &self.dom.global_lo, &self.dom.global_up, self.prune_limit() - self.p.offset, crate::ticks::total(), self.deadline);
+                if self.params.verbose {
+                    eprintln!("MIP: PSPLIT_TREE tid {} node {node}: {} extended LPs, work {:.3e} of {:.3e}, closed {}, cuts {}, rows added {}", self.pool_tid, t.stat.0, t.stat.1, crate::ticks::total(), t.stat.2, t.stat.3, t.stat.4);
+                }
+            }
+            self.smat.psplit.as_mut().unwrap().tree = t;
+            if !due {
+                return false;
+            }
+        }
+        let rows: Vec<_> = self.smat.psplit.as_ref().unwrap().tree.last().iter().filter(|c| c.violated(x)).filter_map(|c| psplit_candidate(c.clone(), x)).map(|c| (c.coefs.to_vec(), f64::NEG_INFINITY, c.rhs)).collect();
+        if rows.is_empty() {
+            return false;
+        }
+        for (c, _, r) in &rows {
+            self.add_to_pool(c, *r);
+        }
+        self.add_cut_rows(&rows);
+        self.smat.psplit.as_mut().unwrap().tree.stat.4 += rows.len() as u64;
+        true
+    }
+
     /// [`Self::root_cut_loop`] の前・後の段: まだなら拡張の LP からカットを作り、今の点を切るものがなくなるまで足して解き直す。
     /// 返り値は LP の値がループの停滞の判定を越えて上がったか (LP が解けなければ `None`)。同じカットの破れが LP の許容の内側で残っても、値が上がらなければ止める
     fn psplit_stage(&mut self, name: &str) -> Option<bool> {
