@@ -26624,6 +26624,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         self.nl_mark_diag(st, node.depth);
                     }
                 }
+                if matches!(st, LpStatus::Infeasible | LpStatus::ObjectiveBound) && !self.params.submip && super::psplit::on() && super::psplit::tree_every().is_some() {
+                    self.psplit_tree_won(st);
+                }
                 match st {
                     LpStatus::Optimal => {}
                     LpStatus::Infeasible | LpStatus::ObjectiveBound => {
