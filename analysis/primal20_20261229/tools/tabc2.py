@@ -17,5 +17,6 @@ def boot(m):
     rnd = random.Random(0); B = sorted(math.exp(sum(rnd.choices(m, k=len(m))) / len(m)) for _ in range(4000)); return "%.3f [%.3f, %.3f]" % (math.exp(sum(m) / len(m)), B[100], B[3900])
 F = {p: v for p, v in M.items() if len(v) == 2}
 if F: print("線 C2:", len(F), "問", boot([sum(v) / 2 for v in F.values()]), "種 2 だけ", boot([v[1] for v in F.values()]), "解けた数", n, "2 種とも悪い", [p for p, v in F.items() if min(v) >= T], "2 種とも良い", [p for p, v in F.items() if max(v) <= -T])
+if F:
     lo = {p: math.exp(sum(sum(v) / 2 for q, v in F.items() if q != p) / (len(F) - 1)) for p in F}; q = max(lo, key=lo.get)
     print("参考: 1 問ずつ除いた比の一番悪い値 %.3f (%s を除く)" % (lo[q], q), "中央値 %.3f" % math.exp(sorted(sum(v) / 2 for v in F.values())[11] / 2 + sorted(sum(v) / 2 for v in F.values())[12] / 2), "2 種の平均が良い/悪い", sum(sum(v) < -1e-6 for v in F.values()), sum(sum(v) > 1e-6 for v in F.values()))
