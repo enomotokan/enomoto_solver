@@ -2460,6 +2460,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     hy_deg_cnt: u64,
     /// 試作 `ENOMOTO_MIP_LCGBANK` ([`super::hybrid::lcgbank`]) の状態
     lcgb: Option<super::hybrid::LcgBank>,
+    /// 試作 `ENOMOTO_MIP_LCGBANK_Q0` の `s`: 次の LCG の 1 回を再スタート 1 区切りで止める
+    lcg_one_seg: bool,
     /// `t` で LCG 以外の腕の 1 回が使った秒の最大 (木の腕は呼び口の間隔。LCG の腕の最初の 1 回の上限) と、前の呼び口の時刻
     hy_max_pull: f64,
     hy_prev_tick: Option<f64>,
@@ -11240,6 +11242,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         hy_deg_sum: 0.0,
         hy_deg_cnt: 0,
         lcgb: None,
+        lcg_one_seg: false,
         hy_max_pull: 0.0,
         hy_prev_tick: None,
         rens_succ: (0.0, 0),
@@ -15937,7 +15940,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 見て、使った秒が w の長さ (`secs` = 窓 × 当たりの率の比) に届くまでは次の区切りへ続ける。`u` だけだと 1 回が再スタート 1 回
         // (chromaticindex512 で約 0.1 秒) で止まり、w で長さを伸ばしても LCG の取り分が増えなかった。最初の 1 回は今までどおり 1 区切り
         // 試作 `LCGBANK` ([`super::hybrid::lcgbank`]) も同じく、貯えの秒に届くまで区切りごとに続ける
-        if !lcgp_ar && !ruin_k && ((natural && !first && super::hybrid::has('u') && super::hybrid::has('w')) || super::hybrid::lcgbank('*')) {
+        let one_seg = std::mem::take(&mut self.lcg_one_seg);
+        if !one_seg && !lcgp_ar && !ruin_k && ((natural && !first && super::hybrid::has('u') && super::hybrid::has('w')) || super::hybrid::lcgbank('*')) {
             while out.end != super::lcg::End::Closed && !self.time_up() {
                 let left = secs - spent();
                 // `tk`: 壁時計の安全網は 1 回ごとでなく、この呼び出し全体に (手間の予算の 10 倍の秒)
@@ -32222,6 +32226,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (start, deadline) = (self.start, self.deadline);
         let (fix_a, use_i) = (super::hybrid::lcgbank_fix('a'), super::hybrid::lcgbank('i'));
         let no_tree = super::hybrid::rootlcg_has('t');
+        let q0_s = super::hybrid::lcgbank_q0() == Some('s');
         let closed_only = super::hybrid::rootlcg_has('s');
         let no_more = super::hybrid::rootlcg_has('o');
         // 試作 `ENOMOTO_MIP_LPLCG` ([`super::lplcg`]): 暫定解があり目的が整数値なら、LP の合間の LCG の取り分を 1 にする
@@ -32288,6 +32293,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let fq = super::adapt::laplace((now - b.last_imp) / el, b.lcg.n);
             let q = fq * d.unwrap_or(1.0) * c.unwrap_or(1.0);
             let q = if use_i { q * b.p0 } else { q };
+            // 試作 `LCGBANK_Q0` の `s`: 事前の取り分を使わない (LP の合間は成果を測れないので回さない)
+            let q = if q0_s { 0.0 } else { q };
             let w = b.ratio();
             let share = if fix_a { (q * w).min(1.0) } else { q * w };
             // `o` (親の依頼 2026-12-09 の (a)): 取り分を、LP の合間の LCG 以外の秒 (経過 − LCG に使った秒) に掛ける。今までの形は経過の秒に
@@ -33261,7 +33268,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let w = b.ratio();
         // `ENOMOTO_MIP_LCGBANK_FIX` の `a`: 取り分 q × w を 1 までに
         let share = if lcgbank_fix('a') { (q * w).min(1.0) } else { q * w };
-        let prior = if lcgbank('q') { q.min(1.0) } else { 0.5 };
+        let q0_s = super::hybrid::lcgbank_q0() == Some('s');
+        let prior = if q0_s { 0.0 } else if lcgbank('q') { q.min(1.0) } else { 0.5 };
         // `g` (`s` と併せる): 状態が変わったとき、成果が 0 の腕を戻すのは、その腕の試し直しに使った秒の累計が
         // 事前の取り分 × 根の後からの秒 (LCG は prior、木は 1 − prior) を下回るときだけ (成果の出ない試し直しを事前の割合までに抑える)
         if eff && lcgbank('s') && lcgbank('g') && self.lcgb.as_ref().unwrap().e_chg {
@@ -33285,6 +33293,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 締め出された) とき、締め出した時刻 (根の後からの秒) を覚え、そこからの経過がその時刻を越えるか暫定解が変わったら (待ちは倍々に伸びる)、
         // 締め出された腕を 1 区切り試し直す。LCG なら最初の 1 回 (自然な単位) と同じ秒だけ回し、木なら前の LCG の 1 回と同じ秒だけ LCG を止める
         let mut force_l = q0_first;
+        // `s`: 最初の試しは再スタート 1 区切り (それまでの手間を上限に)
+        let one_seg = q0_s && self.lcgb.as_ref().is_some_and(|b| b.lcg.n == 0.0);
+        if one_seg {
+            force_l = Some(el);
+        }
+        self.lcg_one_seg = one_seg;
         if self.params.verbose {
             if let Some(u) = q0_first {
                 eprintln!("MIP: LCGBANK_Q0: first LCG trial {u:.3}s of {el:.3}s (p0 0)");
@@ -33362,7 +33376,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 b.r_mark_linc = b.r_linc;
                 b.r_mark_lb[0] = lb;
                 b.r_nl += 1;
-                force_l = Some(u);
+                // `s`: 前の LCG の 1 回の成果が 0 なら、次の試しを 2 倍にする (`k_ratio` は前の 1 回の成果が 0 なら 0)
+                force_l = Some(if q0_s && b.k_ratio <= 0.0 { 2.0 * u } else { u });
             } else if b.spent - b.r_tspent >= f64::powi(2.0, b.r_te) * u {
                 if b.r_tforced {
                     b.r_te = if b.r_win_won(false) || (lcgbank_fix('z') && b.r_win_idle(false, lb, z, rem)) { 0 } else { b.r_te + 1 };
