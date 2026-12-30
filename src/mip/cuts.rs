@@ -133,6 +133,15 @@ impl VarBounds {
         let is_bin = |j: usize| is_int[j] && lo[j] == 0.0 && up[j] == 1.0;
         let mut added = 0usize;
         let mut minterm: Vec<f64> = Vec::new();
+        // (列, 0-1 列, 上側か) → 並びの中の最初の位置 (並びが長いと 1 本ずつ探すのが重い。turia で 10 秒)
+        let mut at: crate::fixhash::HashMap<(u32, u32, bool), u32> = Default::default();
+        for (l, upper) in [(&self.vub, true), (&self.vlb, false)] {
+            for (k, q) in l.iter().enumerate() {
+                for (i, t) in q.iter().enumerate() {
+                    at.entry((k as u32, t.0 as u32, upper)).or_insert(i as u32);
+                }
+            }
+        }
         for (i, r) in rows.iter().enumerate() {
             if r.len() < 2 || r.iter().any(|&(j, _)| j >= n) || !r.iter().any(|&(j, _)| is_bin(j)) || !r.iter().any(|&(j, _)| !is_int[j] && lo[j] < up[j]) {
                 continue;
@@ -192,13 +201,15 @@ impl VarBounds {
                         }
                         let t = (y, b1 - b0, b0);
                         let list = if upper { &mut self.vub[k] } else { &mut self.vlb[k] };
-                        if let Some(o) = list.iter_mut().find(|o| o.0 == y) {
+                        if let Some(&q) = at.get(&(k as u32, y as u32, upper)) {
+                            let o = &mut list[q as usize];
                             // 締まるほう: 上限なら y = 0・1 の値の小さいほうの和、下限なら大きいほうの和で比べる
                             let (ov, nv) = (o.2 + o.2 + o.1, b0 + b1);
                             if (upper && nv < ov - TOL) || (!upper && nv > ov + TOL) {
                                 *o = t;
                             }
                         } else if total < cap {
+                            at.insert((k as u32, y as u32, upper), list.len() as u32);
                             list.push(t);
                             total += 1;
                             added += 1;
