@@ -1,0 +1,227 @@
+diff --git a/analysis/reform_20261229/3_psplit/README.md b/analysis/reform_20261229/3_psplit/README.md
+index 3f4d0e35f..568ce1ad9 100644
+--- a/analysis/reform_20261229/3_psplit/README.md
++++ b/analysis/reform_20261229/3_psplit/README.md
+@@ -393,3 +393,38 @@ pg は 4 つとも同じ値。pg5_34・timtab1・dcmulti・qnet1・supportcase26
+ - 実行可能だった標本では、作ったカットを足した LP の値が拡張の LP の値に届いた (大域のカットの形でその下界が出せる)。
+ - **traininstance6・2 では見込みが大きい**: 節の LP がまだ上限から遠くても、離接を足すと 8 割・3 割の節が閉じる。b1c1s1 では小さい (後から足した木のカットを拡張の LP に入れていないので、低めの値)。
+ - まだ分からないこと: 1 回の手間が節の 10〜36 倍なので、得になるのは閉じた節の下にそれより多くの節がぶら下がっているときだけ。標本は節を通った回数の多い深い所に偏り、部分木の大きさは数えていない。解く速さの得は、作って測らないと言えない。
++
++## 10. 木の分離で出す形 (担当 PSPLIT2、2026-12-30)
++
++利用者の承認 (2026-12-30): 既定オフの試作と測りまで。まず机上で、閉じられた節の下に実際に何節ぶら下がっていたかを数える。
++
++### 10.1 測る前に決めた線 (机上)
++
++- 9 節の診断に、標本の節ごとの「その節から先で木が実際に使った手間」を足す (`tree_sub.patch`)。子孫かどうかは分枝の道筋の先頭が同じかで決める (推定ではない)。
++  診断は節を閉じないので、木は試作なしの木のまま進む。根は「後だけ」(`ENOMOTO_MIP_PSPLIT_AT=e`)。1T。診断の手間は節の手間から引く。
++- 標本は深さ 5 までは全部、6〜12 は 8 節に 1 つ、13 以上は 64 節に 1 つ。深さごとに分けて数え、抜いた割合の逆数で重みを付ける。
++- 比 = (閉じた標本の先の手間の合計) ÷ (同じ深さの標本すべての拡張の LP の手間の合計)。閉じなかった標本の手間も分母に入れる。
++  閉じない節での下界の伸びと、大域のカットがほかの節で効く分は数えないので、比は低めの値。上限の時間で切れた木では、先の手間も途中までで低め。
++- **進む線**: traininstance6・2 のどちらかで、比が 1 を超える深さの範囲があること。両方でどの深さも 1 以下なら、作らずに閉じる。
++
++### 10.2 机上 1: 閉じた節の先の手間 (そのカットをほかの節で使わないとした場合)
++
++1T・300 秒・並列 4、`subsum.py`。根は「後だけ」。
++
++| | 標本 | 閉じた | 拡張の LP 1 回の手間 | 閉じた節の先の手間の平均 (節数の中央) | 比 (全部の深さ) |
++|---|---|---|---|---|---|
++| traininstance6 種 1 / 2 | 493 / 558 | 322 / 442 | 0.80e8 / 0.88e8 | 1.05e8 (5) / 0.91e8 (10) | 0.90 / 0.89 |
++| traininstance2 種 1 | 255 | 53 | 5.0e8 | 0.99e8 (4) | 0.06 |
++| b1c1s1 種 1 | 49 | 6 | 16.7e8 | 3.3e8 (39) | 0.08 |
++
++- 10.1 の線は形の上では越える (traininstance6 の深さ 51 以上が種 1 で 1.72、深さ 31〜50 が種 2 で 1.01) が、もう片方の種では 0.94・0.42 で、9 つの区分から大きいものを拾った値。
++  種 1 では上位 5 標本が合計の 41% を占め、揺れが大きい。**1 つの節だけのために解くのは、traininstance6 で損得なし、traininstance2・b1c1s1 では 1 割にも届かない。** これだけでは進む理由にしない。
++- 閉じるのは深い所で、下に残る節の数は中央で 4〜10 と少ない。深さ 8 までの標本 (119 個) では 1 つも閉じなかった。
++
++### 10.3 机上 2 の線 (測る前に決めた)
++
++大域のカットなので、1 回作ればほかの節も閉じられる。その分を、木はそのまま進めて仮に実行して数える (`tree_sub.patch` の 2 つ目の形)。
++
++- 閉じた枝の外の節ごとに、貯めたカットの破れるものを節の LP に足して解き直す (P)。閉じなければ、K 回に 1 回、拡張の LP を解いてカットを貯める (W)。実行不能の節からは証明の重みからカットを作る。
++- 閉じた節の道筋の下で木が使った手間 (試作なら省けた分) を足す。比 = 省けた手間 ÷ (W の手間 + P の手間)。P は毎回やるので、実際の試作より多めの手間。
++- **進む線**: traininstance6 の種 1・2 の両方で比 > 1、または traininstance2 で比 > 1。どちらもだめなら作らずに閉じる。K は 16 と 64 の両方を出し、両方とも書く。
+diff --git a/src/mip/psplit.rs b/src/mip/psplit.rs
+index d82fadbc1..564bb990a 100644
+--- a/src/mip/psplit.rs
++++ b/src/mip/psplit.rs
+@@ -486,8 +486,8 @@ impl Disj {
+ 
+ /// 元の LP に、離接ごとの写しを足した拡張の LP を解き (手間 `budget` まで)、値と、離接ごとに双対から作ったカットを返す。
+ /// 双対の残りは h_k の双対の解になっているので、カットを足した LP の値は拡張の LP の値に届く
+-fn whole(p: &MipProblem, ds: &[Disj], parts: usize, lo: &[f64], up: &[f64], budget: f64, basis: Option<&Basis>, warm: &mut Option<(usize, Basis)>, deadline: Option<std::time::Instant>) -> Option<(f64, Vec<RawCut>)> {
+-    let (mut cl, mut cu, mut cc) = (lo.to_vec(), up.to_vec(), p.cost.clone());
++pub(crate) fn whole(p: &MipProblem, ds: &[Disj], parts: usize, xb: (&[f64], &[f64]), lo: &[f64], up: &[f64], cutoff: f64, budget: f64, basis: Option<&Basis>, warm: &mut Option<(usize, Basis)>, deadline: Option<std::time::Instant>) -> Option<(f64, Vec<RawCut>)> {
++    let (mut cl, mut cu, mut cc) = (xb.0.to_vec(), xb.1.to_vec(), p.cost.clone());
+     let mut rows: Vec<Vec<(usize, f64)>> = p.rows.to_vec();
+     let (mut rl, mut ru) = (p.row_lo.clone(), p.row_up.clone());
+     // 離接ごとの (部分和, つなぎの行の始め, 条件の行の番号)
+@@ -605,13 +605,23 @@ fn whole(p: &MipProblem, ds: &[Disj], parts: usize, lo: &[f64], up: &[f64], budg
+             b.row.resize(rows.len(), VarStatus::Basic);
+             lp.set_basis(&b);
+         }
+-        if lp.solve(&SolveLimits { deadline, ..Default::default() }) != LpStatus::Optimal {
+-            *warm = Some((parts, lp.basis()));
+-            return None;
+-        }
+-        let y = lp.row_duals();
+-        let ymax = y.iter().fold(0.0f64, |m, v| m.max(v.abs()));
++        // 上限 `cutoff` を超えたところで止めてよい (双対実行可能なので、そこまでの双対からのカットで同じ下界が出る)
++        let r = lp.solve(&SolveLimits { deadline, cutoff, ..Default::default() });
++        *warm = Some((parts, lp.basis()));
++        // 実行不能なら証明の重みから作る。重みの向きは決まっていないので両方作る (どんな λ でもカットは正しい)
++        let (val, ys) = match r {
++            LpStatus::Optimal => (lp.objective(), vec![lp.row_duals()]),
++            LpStatus::ObjectiveBound => (cutoff, vec![lp.row_duals()]),
++            LpStatus::Infeasible => {
++                let y = lp.farkas_ray()?;
++                let z = y.iter().map(|v| -v).collect();
++                (INF, vec![y, z])
++            }
++            _ => return None,
++        };
+         let mut out = Vec::new();
++        for y in ys {
++        let ymax = y.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+         for (d, (dirs, first, conds)) in ds.iter().zip(&at) {
+             let (l, u): (Vec<f64>, Vec<f64>) = d.cols.iter().map(|&j| (lo[j], up[j])).unzip();
+             let yl = &y[*first..first + dirs.len()];
+@@ -646,7 +656,8 @@ fn whole(p: &MipProblem, ds: &[Disj], parts: usize, lo: &[f64], up: &[f64], budg
+                 out.push(RawCut { coefs, rhs, kind: 0 });
+             }
+         }
+-        Some((lp.objective(), out))
++        }
++        Some((val, out))
+     })
+ }
+ 
+@@ -668,7 +679,7 @@ pub(crate) fn whole_cuts(p: &MipProblem, st: &mut State, lo: &[f64], up: &[f64],
+             break;
+         }
+         let (t, k0) = (std::time::Instant::now(), crate::ticks::total());
+-        let r = whole(p, &st.ds, q, lo, up, left, basis, &mut st.warm, deadline);
++        let r = whole(p, &st.ds, q, (lo, up), lo, up, INF, left, basis, &mut st.warm, deadline).filter(|r| r.0 < INF);
+         if verbose {
+             eprintln!("MIP: PSPLIT: whole LP, P = {q}: {:?} with {} cuts, {:.3}s, work {:.2e} of {left:.2e}", r.as_ref().map(|e| e.0 + p.offset), r.as_ref().map_or(0, |e| e.1.len()), t.elapsed().as_secs_f64(), crate::ticks::total() - k0);
+         }
+diff --git a/src/mip/separation.rs b/src/mip/separation.rs
+index 5ac4b53b5..4c6e591f4 100644
+--- a/src/mip/separation.rs
++++ b/src/mip/separation.rs
+@@ -15344,7 +15344,7 @@ fn inc_outside(inc: &[f64], lo: &[f64], up: &[f64]) -> bool {
+ 
+ impl RawCut {
+     /// 点 `x` が破っているか (許容 1e-6 × 係数と右辺の大きさ)
+-    fn violated(&self, x: &[f64]) -> bool {
++    pub(super) fn violated(&self, x: &[f64]) -> bool {
+         let (v, big) = self.coefs.iter().fold((-self.rhs, 1.0f64), |(v, b), &(j, a)| (v + a * x[j], b.max(a.abs())));
+         v > 1e-6 * big.max(self.rhs.abs())
+     }
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index 84aba4f71..1f9ec2e86 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -14395,6 +14395,92 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         root_obj.max(self.cur_lb).max(self.root_lb).max(self.root_cut_lb)
+     }
+ 
++    /// 診断 DBG_TREEPS=間隔: 試作の仮の実行。木はそのまま進め、貯めた離接のカットで閉じる節を印し、その下で使った手間を数える
++    fn dbg_treeps(&mut self, path: &[BoundChange], depth: usize, st: LpStatus) {
++        use std::cell::RefCell;
++        struct D { q: MipProblem, d: super::psplit::State, w: Option<(usize, super::lp::Basis)>, pool: Vec<super::cuts::RawCut>, closed: Vec<Vec<(usize, bool, f64)>>, last: u64, n: usize, rs: u64, t: f64, k: u64 }
++        thread_local!(static T: RefCell<Option<D>> = const { RefCell::new(None) });
++        let k: u64 = env_str!("DBG_TREEPS").unwrap().parse().unwrap();
++        T.with(|t| {
++            let mut t = t.borrow_mut();
++            if t.as_ref().is_some_and(|e| e.n != self.p.n || e.rs != self.params.restarts as u64) {
++                *t = None;
++                eprintln!("TREEPS restart");
++            }
++            if t.is_none() {
++                let mut q = self.p.clone();
++                let mut rows = q.rows.to_vec();
++                for i in self.p.m..self.lp.num_rows() {
++                    let (l, u) = self.lp.row_bounds(i);
++                    rows.push(self.lp.row(i));
++                    q.row_lo.push(l);
++                    q.row_up.push(u);
++                }
++                q.m = rows.len();
++                q.rows = rows.into();
++                let d = super::psplit::detect(self.p);
++                eprintln!("TREEPS start: {} disj, rows {} + {}", d.ds.len(), self.p.m, q.m - self.p.m);
++                *t = Some(D { q, d, w: None, pool: Vec::new(), closed: Vec::new(), last: u64::MAX, n: self.p.n, rs: self.params.restarts as u64, t: crate::ticks::total(), k: 0 });
++            }
++            let e = t.as_mut().unwrap();
++            let key: Vec<(usize, bool, f64)> = path.iter().map(|c| (c.col, c.upper, c.value)).collect();
++            let below = e.closed.iter().rev().any(|c| key.len() >= c.len() && key[..c.len()] == c[..]);
++            let now = crate::ticks::total();
++            // N 節 深さ 手間 閉じた枝の下か
++            eprintln!("N {} {depth} {:.4e} {}", self.nodes, now - e.t, below as u8);
++            e.t = now;
++            if below || e.last == self.nodes || st != LpStatus::Optimal { return; }
++            e.last = self.nodes;
++            let v0 = self.lp.objective();
++            let lim = self.prune_limit();
++            if v0 >= lim - 1e-9 * lim.abs() { return; }
++            let (gl, gu) = (self.dom.global_lo.clone(), self.dom.global_up.clone());
++            let (l, u): (Vec<f64>, Vec<f64>) = (0..self.p.n).map(|j| self.lp.col_bounds(j)).unzip();
++            // 貯めたカットの破れるものを足しては解き直す (値, 本数, 閉じたか)
++            let play = |s: &Self, pool: &[super::cuts::RawCut]| -> (f64, usize, bool) {
++                let mut x = s.lp.col_values();
++                let mut inn = vec![false; pool.len()];
++                let (mut lp, mut v, mut n) = (None, v0, 0);
++                for _ in 0..20 {
++                    let add: Vec<usize> = (0..pool.len()).filter(|&i| !inn[i] && pool[i].violated(&x)).collect();
++                    if add.is_empty() { break; }
++                    let lp = lp.get_or_insert_with(|| s.lp.clone());
++                    add.iter().for_each(|&i| inn[i] = true);
++                    n += add.len();
++                    lp.add_rows(&add.iter().map(|&i| (pool[i].coefs.clone(), f64::NEG_INFINITY, pool[i].rhs)).collect::<Vec<_>>());
++                    match lp.solve(&SolveLimits { cutoff: lim, ..Default::default() }) {
++                        LpStatus::Optimal => { v = lp.objective(); x = lp.col_values(); }
++                        LpStatus::Infeasible | LpStatus::ObjectiveBound => return (f64::INFINITY, n, true),
++                        _ => break,
++                    }
++                }
++                (v, n, v >= lim)
++            };
++            let c0 = crate::ticks::total();
++            let r = play(self, &e.pool);
++            let c1 = crate::ticks::total();
++            if r.1 > 0 {
++                eprintln!("P {} {depth} {:.3e} n {} v0 {v0:.6e} v {:.6e} lim {lim:.6e} closed {}", self.nodes, c1 - c0, r.1, r.0, r.2 as u8);
++            }
++            if r.2 {
++                e.closed.push(key);
++            } else {
++                e.k += 1;
++                if e.k % k == 0 {
++                    let w = super::psplit::whole(&e.q, &e.d.ds, 0, (&l, &u), &gl, &gu, lim, 6e10, None, &mut e.w, self.deadline);
++                    let c2 = crate::ticks::total();
++                    let (v, nc) = w.as_ref().map_or((f64::NAN, 0), |w| (w.0, w.1.len()));
++                    let h = e.pool.len();
++                    if let Some(w) = w { e.pool.extend(w.1); }
++                    let r2 = play(self, &e.pool[h..]);
++                    eprintln!("W {} {depth} {:.3e} cuts {nc} v0 {v0:.6e} whole {v:.6e} v {:.6e} n {} lim {lim:.6e} closed {} pool {}", self.nodes, c2 - c1, r2.0, r2.1, r2.2 as u8, e.pool.len());
++                    if r2.2 { e.closed.push(key); }
++                }
++            }
++            e.t = crate::ticks::total();
++        });
++    }
++
+     pub(super) fn prune_limit(&self) -> f64 {
+         self.prune_limit_ex(true)
+     }
+@@ -26505,6 +26591,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 }
+                 self.node_lps += 1;
+                 self.node_lp_rows += self.lp.num_rows() as u64;
++                if !self.params.submip && env_str!("DBG_TREEPS").is_some() {
++                    self.dbg_treeps(&node.changes, node.depth, st);
++                }
+                 if densecut_diag() && !self.params.submip {
+                     self.densecut_sample();
+                 }

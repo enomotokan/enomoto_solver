@@ -122,14 +122,14 @@ impl GenMemo {
             (None, None) => true,
             // 同じ実体 (`Arc` を持っている間は中身は変わらない)
             (Some(a), Some(b)) if std::ptr::eq(Arc::as_ptr(a), b) => true,
-            (Some(a), Some(b)) => a.vub == b.vub && a.vlb == b.vlb && a.ivub == b.ivub && a.ivlb == b.ivlb,
+            (Some(a), Some(b)) => a.hi == b.hi && a.vub == b.vub && a.vlb == b.vlb && a.ivub == b.ivub && a.ivlb == b.ivlb,
             _ => false,
         };
         if !same {
             let empty = VarBounds::default();
             let (a, b) = (self.vb.as_deref().unwrap_or(&empty), vars.vb.unwrap_or(&empty));
             for k in 0..nt {
-                if lists(a, k) != lists(b, k) {
+                if a.hi != b.hi || lists(a, k) != lists(b, k) {
                     self.own[k] = e;
                 }
             }
