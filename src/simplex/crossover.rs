@@ -3660,6 +3660,145 @@ fn xo_kernel(m: usize, ft: usize) -> BasisKernel {
     }
 }
 
+/// 押し出しの比率テストを密な `d` で行うときの塊の大きさ ([`DenseRatio`])
+const DR: usize = 64;
+
+/// 主の押し出し ([`megiddo_push`]) で FTRAN の結果 `d` が密なとき、非零行の一覧を作らずに全行を順に回す比率テスト (`ENOMOTO_XO_PUSH_DENSE`)。
+/// 上下限は基底の位置の順に並べた写し `lo`・`hi` から読む。塊ごとに「歩幅の上限を縮め得る行・塞ぐ候補になり得る行があるか」を割り算なしで先に
+/// 見て (丸めの分だけ緩めた判定なので取りこぼさない)、ある塊だけ一覧で回す版と同じ式で計算する。答えは一覧の版と同じ
+struct DenseRatio<'a> {
+    d: &'a [f64],
+    xb: &'a [f64],
+    lo: &'a [f64],
+    hi: &'a [f64],
+}
+
+impl DenseRatio<'_> {
+    /// `|d|` の最大
+    #[inline(always)]
+    fn dmax_body(&self) -> f64 {
+        let mut acc = [0.0f64; 8];
+        let mut it = self.d.chunks_exact(8);
+        for c in &mut it {
+            for i in 0..8 {
+                let a = c[i].abs();
+                acc[i] = if a > acc[i] { a } else { acc[i] };
+            }
+        }
+        it.remainder().iter().map(|v| v.abs()).chain(acc).fold(0.0f64, f64::max)
+    }
+    /// 塊 `[a, b)` の 1 段目: (`tol` を足した距離で `lim · |d|` 以下の行があるか、足さない距離であるか)。向き `s` は `-σ`、`piv` 以下の `|d|` は見ない
+    #[inline(always)]
+    fn any(&self, a: usize, b: usize, s: f64, piv: f64, tol: f64, lim: f64) -> (bool, bool) {
+        let (d, xb, lo, hi) = (&self.d[a..b], &self.xb[a..b], &self.lo[a..b], &self.hi[a..b]);
+        let (mut h1, mut h0) = (0u64, 0u64);
+        for i in 0..d.len() {
+            let dk = s * d[i];
+            let ab = dk.abs();
+            let g = if dk < 0.0 { xb[i] - lo[i] } else { hi[i] - xb[i] };
+            let big = ab > piv;
+            h1 |= (big & !(g + tol > lim * ab)) as u64;
+            h0 |= (big & !(g > lim * ab)) as u64;
+        }
+        (h1 != 0, h0 != 0)
+    }
+    /// 塊 `[a, b)` の行の (緩めた) 歩幅の最小。最小は順によらないので、行ごとに `min` を取るのと同じ値 (無限の境界の行は無限大になり効かない)
+    #[inline(always)]
+    fn tmin(&self, a: usize, b: usize, s: f64, piv: f64, tol: f64) -> f64 {
+        let (d, xb, lo, hi) = (&self.d[a..b], &self.xb[a..b], &self.lo[a..b], &self.hi[a..b]);
+        let mut acc = [f64::INFINITY; 4];
+        let mut put = |i: usize, l: usize| {
+            let dk = s * d[i];
+            let ab = dk.abs();
+            let g = if dk < 0.0 { xb[i] - lo[i] } else { hi[i] - xb[i] } + tol;
+            let g = if g > 0.0 { g } else { 0.0 };
+            let t = if ab > piv { g / ab } else { f64::INFINITY };
+            acc[l] = if t < acc[l] { t } else { acc[l] };
+        };
+        let n4 = d.len() / 4 * 4;
+        let mut i = 0;
+        while i < n4 {
+            for l in 0..4 {
+                put(i + l, l);
+            }
+            i += 4;
+        }
+        for i in n4..d.len() {
+            put(i, 0);
+        }
+        acc.into_iter().fold(f64::INFINITY, f64::min)
+    }
+    #[inline(always)]
+    fn run_body(&self, sigma: f64, own: f64, tol_p: f64, piv_rel: f64, cand: &mut Vec<u32>) -> (f64, Option<(usize, f64, bool)>) {
+        const SLACK: f64 = 1.0 + 1e-12;
+        let m = self.d.len();
+        let piv_tol = (piv_rel * self.dmax_body()).max(1e-11);
+        let mut tmax = own.max(0.0) + tol_p;
+        // 上限は縮むだけなので、途中の上限で候補になり得ない塊は、終わりの上限でも候補にならない
+        cand.clear();
+        let mut a = 0;
+        while a < m {
+            let b = (a + DR).min(m);
+            let (h1, h0) = self.any(a, b, -sigma, piv_tol, tol_p, tmax * SLACK);
+            if h1 {
+                tmax = tmax.min(self.tmin(a, b, -sigma, piv_tol, tol_p));
+            }
+            if h0 {
+                cand.push(a as u32);
+            }
+            a = b;
+        }
+        if !tmax.is_finite() {
+            return (tmax, None);
+        }
+        let mut best: Option<(usize, f64, bool)> = None;
+        let mut best_piv = 0.0f64;
+        for &a in cand.iter() {
+            let a = a as usize;
+            let b = (a + DR).min(m);
+            if !self.any(a, b, -sigma, piv_tol.max(best_piv), 0.0, tmax * SLACK).1 {
+                continue;
+            }
+            for k in a..b {
+                let dk = -sigma * self.d[k];
+                if dk.abs() <= piv_tol || dk.abs() <= best_piv {
+                    continue;
+                }
+                let (t, up) = if dk < 0.0 {
+                    if !self.lo[k].is_finite() {
+                        continue;
+                    }
+                    ((self.xb[k] - self.lo[k]).max(0.0) / -dk, false)
+                } else {
+                    if !self.hi[k].is_finite() {
+                        continue;
+                    }
+                    ((self.hi[k] - self.xb[k]).max(0.0) / dk, true)
+                };
+                if t <= tmax {
+                    best_piv = dk.abs();
+                    best = Some((k, t, up));
+                }
+            }
+        }
+        (tmax, best)
+    }
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    unsafe fn run_avx2(&self, sigma: f64, own: f64, tol_p: f64, piv_rel: f64, cand: &mut Vec<u32>) -> (f64, Option<(usize, f64, bool)>) {
+        self.run_body(sigma, own, tol_p, piv_rel, cand)
+    }
+    /// (歩幅の上限, 塞ぐ候補)。`cand` は作業用
+    fn run(&self, sigma: f64, own: f64, tol_p: f64, piv_rel: f64, cand: &mut Vec<u32>) -> (f64, Option<(usize, f64, bool)>) {
+        #[cfg(target_arch = "x86_64")]
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: 直前に avx2 があることを確かめた
+            return unsafe { self.run_avx2(sigma, own, tol_p, piv_rel, cand) };
+        }
+        self.run_body(sigma, own, tol_p, piv_rel, cand)
+    }
+}
+
 /// Megiddo (1991) 式の超基底変数の押し出し。
 ///
 /// 正則な基底 `B` (`basis`/`basis_pos`、分解 `lu`) と、基底に選ばれず境界から離れたまま残った
@@ -3731,6 +3870,12 @@ fn megiddo_push(
         recompute_xb(&lu, basis_pos, nb_status, &is_sup, &sv, &mut xb);
     }
     let mut cb: Vec<f64> = basis.iter().map(|&j| std.c[j]).collect();
+    // [`DenseRatio`] 用の写し (基底の位置の順の上下限) と、費用が 0 でない基底の位置 (昇順)
+    let dense_loop = env_def!("ENOMOTO_XO_PUSH_DENSE", "1").is_some();
+    let blocks = std::cell::RefCell::new(Vec::new());
+    let mut lob: Vec<f64> = basis.iter().map(|&j| std.lb[j]).collect();
+    let mut hib: Vec<f64> = basis.iter().map(|&j| std.ub[j]).collect();
+    let mut cnz: Vec<usize> = (0..m).filter(|&k| cb[k] != 0.0).collect();
     // FT 更新の回数の上限 (`ENOMOTO_T_XO_MEGIDDO_FT_MAX`、既定 300)。単体法の主ループは合成クロックで再分解するが、
     // 押し出しでは入る列の FTRAN 結果が密でも疎の区分の時計で数えるので、上限 `3 m` まで再分解しないことがあった
     // (ex10 を双対化せずに解いたとき: m = 63K で 687 回更新した LU の誤差で比率テストを誤り、超基底 14,618 本の 4,840 本目で
@@ -3764,7 +3909,7 @@ fn megiddo_push(
     let repair = tunable!("ENOMOTO_T_XO_MEGIDDO_REPAIR", 0u8, u8) != 0;
     let mut timed_out = 0usize;
     let mut repaired = 0usize;
-    let mut prof = [0.0f64; 5];
+    let mut prof = [0.0f64; 6];
     let (mut nz_sum, mut nrefac) = (0usize, 0usize);
     // FTRAN の結果の非零行の一覧を、記録が行数のこの割合を超えたら並べ替えずに走査で作る (`ENOMOTO_T_XO_MEGIDDO_ROWS_DENSE`、
     // 0 で常に記録を並べ替える。結果はビット一致)。
@@ -3772,8 +3917,20 @@ fn megiddo_push(
     let t_push = Instant::now();
     // 向き `σ` での比率テスト。(歩幅, 塞ぐ基底位置 (自身なら None), 塞いだ境界は上限か)。
     // `nz` は `d` の非零の位置 (基底のほとんどがスラックの問題では `d` が疎で、長さ `m` の走査が手間の大半になる)。
-    let ratio = |sigma: f64, j: usize, xj: f64, d: &[f64], nz: &[usize], xb: &[f64], basis: &[usize]| -> (f64, Option<usize>, bool) {
+    let ratio = |sigma: f64, j: usize, xj: f64, d: &[f64], nz: &[usize], xb: &[f64], basis: &[usize], dense: Option<DenseRatio>| -> (f64, Option<usize>, bool) {
         let own = if sigma > 0.0 { std.ub[j] - xj } else { xj - std.lb[j] };
+        // 一覧の版の終わりの選び方と同じ
+        let pick = |best: Option<(usize, f64, bool)>| match best {
+            // 自身の境界が基底変数より手前 (または同じ) なら自身を境界へ。
+            Some((k, t, up)) if t < own => (t, Some(k), up),
+            _ if own.is_finite() => (own.max(0.0), None, sigma > 0.0),
+            Some((k, t, up)) => (t, Some(k), up),
+            None => (f64::INFINITY, None, false),
+        };
+        if let Some(q) = dense {
+            let (tmax, best) = q.run(sigma, own, tol_p, piv_rel, &mut blocks.borrow_mut());
+            return if tmax.is_finite() { pick(best) } else { (f64::INFINITY, None, false) };
+        }
         let dmax = nz.iter().fold(0.0f64, |a, &k| a.max(d[k].abs()));
         let piv_tol = (piv_rel * dmax).max(1e-11);
         // 1 段目: 許容誤差 tol_p だけ緩めた歩幅の上限。
@@ -3825,13 +3982,7 @@ fn megiddo_push(
                 best = Some((k, t, up));
             }
         }
-        match best {
-            // 自身の境界が基底変数より手前 (または同じ) なら自身を境界へ。
-            Some((k, t, up)) if t < own => (t, Some(k), up),
-            _ if own.is_finite() => (own.max(0.0), None, sigma > 0.0),
-            Some((k, t, up)) => (t, Some(k), up),
-            None => (f64::INFINITY, None, false),
-        }
+        pick(best)
     };
     // [`push_trial_on`]: 押し出しの手間は LU の数え (スレッドの手間に入っている) + 比率テストと `x_B` の更新で見た行 (下で足す)
     let count_work = trial.is_some();
@@ -3874,22 +4025,35 @@ fn megiddo_push(
         // pilot.ja では頂点が主実行不能 59 (最大 4.5e4) になって修復と仕上げに回った (0.08 → 0.37 秒)。ex10 を双対化して
         // 解いた点では、照合なしだと 300 回まで更新した LU で基底が特異と判定され、押し出し全体を捨てていた。
         let mut retried = false;
+        let mut dense = false;
         let (dj, sigma, t, blk, up) = loop {
             let tq = Instant::now();
             kernel.ftran_col(&lu, col(std, j), &mut d);
             prof[0] += tq.elapsed().as_secs_f64();
             let tq = Instant::now();
-            if rows_dense_frac > 0.0 {
+            // 位置の記録がない (密な求解だった) ときは一覧を作らず全行を回す。`count_work` は一覧の長さを手間に数えるので、そのままにする
+            dense = dense_loop && !count_work && !kernel.ftran_has_rows();
+            if dense {
+                nz.clear();
+            } else if rows_dense_frac > 0.0 {
                 kernel.ftran_rows_into_dense_aware(&d, &mut nz, rows_dense_frac);
             } else {
                 kernel.ftran_rows_into(&d, &mut nz);
             }
             prof[4] += tq.elapsed().as_secs_f64();
-            nz_sum += nz.len();
+            nz_sum += if dense { m } else { nz.len() };
             let mut dj = std.c[j];
-            for &k in &nz {
-                dj -= cb[k] * d[k];
+            if dense {
+                // 0 の項は和を変えないので、費用が 0 でない位置だけを同じ順で足す
+                for &k in &cnz {
+                    dj -= cb[k] * d[k];
+                }
+            } else {
+                for &k in &nz {
+                    dj -= cb[k] * d[k];
+                }
             }
+            let tq = Instant::now();
             let dtol = 1e-9 * (1.0 + std.c[j].abs());
             // 目的を悪化させない向き。d_j ≈ 0 なら近い方の有限の境界の向き。
             let pref = if dj > dtol {
@@ -3902,11 +4066,12 @@ fn megiddo_push(
                 if dl <= du { -1.0 } else { 1.0 }
             };
             let mut sigma = pref;
-            let (mut t, mut blk, mut up) = ratio(sigma, j, xj, &d, &nz, &xb, basis);
+            let (mut t, mut blk, mut up) = ratio(sigma, j, xj, &d, &nz, &xb, basis, dense.then(|| DenseRatio { d: &d, xb: &xb, lo: &lob, hi: &hib }));
             if !t.is_finite() && dj.abs() <= dtol {
                 sigma = -pref;
-                (t, blk, up) = ratio(sigma, j, xj, &d, &nz, &xb, basis);
+                (t, blk, up) = ratio(sigma, j, xj, &d, &nz, &xb, basis, dense.then(|| DenseRatio { d: &d, xb: &xb, lo: &lob, hi: &hib }));
             }
+            prof[5] += tq.elapsed().as_secs_f64();
             if let (Some(r), true) = (blk, t.is_finite()) {
                 // `rho` は FT 更新の `e_tilde` の記録にも使う (この後で因子を変えないので、そのまま更新に使える)。
                 let tq = Instant::now();
@@ -3960,8 +4125,14 @@ fn megiddo_push(
         // x_B ← x_B - t σ d
         let ts = t * sigma;
         if ts != 0.0 {
-            for &k in &nz {
-                xb[k] -= ts * d[k];
+            if dense {
+                for (v, &dk) in xb.iter_mut().zip(&d) {
+                    *v -= ts * dk;
+                }
+            } else {
+                for &k in &nz {
+                    xb[k] -= ts * d[k];
+                }
             }
         }
         is_sup[j] = false;
@@ -3978,7 +4149,13 @@ fn megiddo_push(
                 nb_status[j] = None;
                 nb_status[q] = Some(if up { NbStatus::Upper } else { NbStatus::Lower });
                 xb[r] = xj + ts;
+                match (cb[r] != 0.0, std.c[j] != 0.0) {
+                    (true, false) => cnz.retain(|&k| k != r),
+                    (false, true) => cnz.insert(cnz.partition_point(|&k| k < r), r),
+                    _ => {}
+                }
                 cb[r] = std.c[j];
+                (lob[r], hib[r]) = (std.lb[j], std.ub[j]);
                 pivots += 1;
                 let tq = Instant::now();
                 let mut due = kernel.update_and_check(&mut lu, r).is_due();
@@ -4023,7 +4200,9 @@ fn megiddo_push(
                                 // 基底に入ったスラックが押し出し待ちの超基底なら、もう押し出さない。
                                 is_sup[basis[pos]] = false;
                                 cb[pos] = std.c[basis[pos]];
+                                (lob[pos], hib[pos]) = (std.lb[basis[pos]], std.ub[basis[pos]]);
                             }
+                            cnz = (0..m).filter(|&k| cb[k] != 0.0).collect();
                             unresolved += replaced.len();
                             repaired += replaced.len();
                             f
@@ -4048,7 +4227,7 @@ fn megiddo_push(
         if count_work {
             eprintln!("CROSSOVER megiddo work: {:.3e} (with the trial, if any)", crate::ticks::lp_work() - work0);
         }
-        eprintln!("CROSSOVER megiddo prof: total={:.2}s ftran={:.2} rows={:.2} btran={:.2} update={:.2} refactor={:.2} ({nrefac}x, {nverify} by verify, {nxb} by x_B residual) avg_nz={:.0}", t_push.elapsed().as_secs_f64(), prof[0], prof[4], prof[1], prof[2], prof[3], nz_sum as f64 / (pivots + to_bound).max(1) as f64);
+        eprintln!("CROSSOVER megiddo prof: total={:.2}s ftran={:.2} rows={:.2} ratio={:.2} btran={:.2} update={:.2} refactor={:.2} ({nrefac}x, {nverify} by verify, {nxb} by x_B residual) avg_nz={:.0}", t_push.elapsed().as_secs_f64(), prof[0], prof[4], prof[5], prof[1], prof[2], prof[3], nz_sum as f64 / (pivots + to_bound).max(1) as f64);
     }
     let lu = match factorize_basis(std, basis_pos, Some(&lu)) {
         Some(f) => f,
@@ -4757,5 +4936,72 @@ impl BasisSelector {
         }
         self.nz_rows.clear();
         ok
+    }
+}
+
+#[cfg(test)]
+mod dense_ratio_tests {
+    use super::DenseRatio;
+
+    /// [`DenseRatio::run`] は、非零行の一覧を順に回す比率テスト ([`super::megiddo_push`] の `ratio` の 2 段) と同じ上限・同じ候補を返す
+    /// (無限の境界・僅かに外れた基底・同じ歩幅の並び・許容の境目を混ぜる)
+    #[test]
+    fn matches_the_row_by_row_ratio_test() {
+        let mut st = 0x9e3779b97f4a7c15u64;
+        let mut rnd = |n: u64| {
+            st ^= st << 13;
+            st ^= st >> 7;
+            st ^= st << 17;
+            (st >> 11) % n
+        };
+        let (tol_p, piv_rel, inf) = (1e-9, 1e-7, f64::INFINITY);
+        let mut found = 0;
+        for _ in 0..4000 {
+            let m = 1 + rnd(400) as usize;
+            let dv = [0.0, -0.0, 1.0, -1.0, 0.5, -0.25, 1e-12, -3e-8, 7.0, -1e3, 1e-3];
+            let gv = [0.0, 1.0, 2.0, 1e-9, 5e-10, -1e-9, -1e-10, 1e-15, 0.3, 40.0, inf];
+            let zeros = rnd(10);
+            let near = rnd(12);
+            let d: Vec<f64> = (0..m).map(|_| if rnd(10) < zeros { 0.0 } else { dv[rnd(11) as usize] * (1.0 + rnd(3) as f64 * 1e-9) }).collect();
+            let xb: Vec<f64> = (0..m).map(|_| rnd(5) as f64 * 0.1).collect();
+            let mut gap = |rnd: &mut dyn FnMut(u64) -> u64| if rnd(12) < near { gv[rnd(11) as usize] } else { 100.0 + rnd(50) as f64 };
+            let lo: Vec<f64> = xb.iter().map(|x| x - gap(&mut rnd)).collect();
+            let hi: Vec<f64> = xb.iter().map(|x| x + gap(&mut rnd)).collect();
+            let own = [0.0, 1.0, inf, 1e-10, 25.0][rnd(5) as usize];
+            for sigma in [1.0, -1.0] {
+                let dmax = d.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+                let piv = (piv_rel * dmax).max(1e-11);
+                let mut tmax = f64::max(own, 0.0) + tol_p;
+                let bnd = |k: usize, tol: f64| {
+                    let dk = -sigma * d[k];
+                    let (b, g) = if dk < 0.0 { (lo[k], xb[k] - lo[k]) } else { (hi[k], hi[k] - xb[k]) };
+                    (dk.abs() > piv && b.is_finite()).then(|| ((g + tol).max(0.0) / dk.abs(), dk.abs(), dk > 0.0))
+                };
+                for k in 0..m {
+                    if let Some((t, ..)) = bnd(k, tol_p) {
+                        tmax = tmax.min(t);
+                    }
+                }
+                let mut best: Option<(usize, f64, bool)> = None;
+                let mut bp = 0.0;
+                if tmax.is_finite() {
+                    for k in 0..m {
+                        if let Some((t, a, up)) = bnd(k, 0.0) {
+                            if t <= tmax && a > bp {
+                                bp = a;
+                                best = Some((k, t, up));
+                            }
+                        }
+                    }
+                }
+                let q = DenseRatio { d: &d, xb: &xb, lo: &lo, hi: &hi };
+                for got in [q.run(sigma, own, tol_p, piv_rel, &mut Vec::new()), q.run_body(sigma, own, tol_p, piv_rel, &mut Vec::new())] {
+                    assert_eq!(got.0.to_bits(), tmax.to_bits());
+                    assert_eq!(got.1.map(|(k, t, u)| (k, t.to_bits(), u)), best.map(|(k, t, u)| (k, t.to_bits(), u)));
+                }
+                found += best.is_some() as usize;
+            }
+        }
+        assert!(found > 1000);
     }
 }
