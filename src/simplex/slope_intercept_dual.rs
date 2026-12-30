@@ -1340,6 +1340,8 @@ pub(crate) struct ProgSer {
 }
 
 thread_local! {
+    /// 試作 `ENOMOTO_MIP_CUTPROG_NOLB`: 進みの判定で、直前の回の下界が求まらなかったか
+    static EXT_PROG_NOLB: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static PROG_SER_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static PROG_SER: std::cell::RefCell<Option<ProgSer>> = const { std::cell::RefCell::new(None) };
 }
@@ -1359,6 +1361,7 @@ pub(crate) fn prog_ser_take() -> Option<ProgSer> {
 /// [`ExtProgress`] を設定する (`None` で解除)。打ち切りの記録を消す。
 pub(crate) fn set_ext_progress(p: Option<ExtProgress>) {
     EXT_PROG.with(|x| x.set(p.map(|p| (p, None))));
+    EXT_PROG_NOLB.with(|x| x.set(false));
     EXT_PROG_STOPPED.with(|x| x.set(None));
 }
 
@@ -1611,8 +1614,16 @@ fn ext_check(iter_idx: usize, stage_b: bool, bound: impl FnOnce() -> f64) -> boo
                 eprintln!("CUTPROG: iter {iter_idx} stage_b {stage_b} bound {b:.12e} last {:.12e} start {:.12e} window {} frac {}", last.unwrap_or(f64::NAN), pr.start, pr.window, pr.frac);
             }
             // 下界が求まらない (双対実行可能でない基底などで -inf) ときは、この回は見送る (前の値も残す)
+            // 試作 `ENOMOTO_MIP_CUTPROG_NOLB=1` (既定は切、analysis/boundlose_20261229/README.md の 11 節): 段階 B なのに 2 回続けて求まらなければ
+            // 伸びなしとみなして打ち切る (伸びを測るにも値が 2 つ要るので、同じ 2 回)。見送り続けると、特異に近い基底で足踏みする LP が
+            // 時間の安全網まで回る (lotsize の根のカットの LP: 上限 4257 に対し 29634 反復、手間で 55 秒)。段階 A の見送りは変えない
             if !b.is_finite() {
                 bval = None;
+                if stage_b && env_str!("ENOMOTO_MIP_CUTPROG_NOLB").is_some_and(|v| v == "1") && EXT_PROG_NOLB.with(|x| x.replace(true)) {
+                    EXT_STOP.with(|x| x.set(ExtStop::IterationLimit));
+                    EXT_PROG_STOPPED.with(|x| x.set(Some((iter_idx, f64::NAN, f64::NAN))));
+                    return true;
+                }
             } else if let Some(l) = last {
                 let gain = b - l;
                 let total = b - pr.start;
@@ -1623,6 +1634,7 @@ fn ext_check(iter_idx: usize, stage_b: bool, bound: impl FnOnce() -> f64) -> boo
                 }
             }
             if b.is_finite() {
+                EXT_PROG_NOLB.with(|x| x.set(false));
                 EXT_PROG.with(|x| x.set(Some((pr, Some(b)))));
             }
         }

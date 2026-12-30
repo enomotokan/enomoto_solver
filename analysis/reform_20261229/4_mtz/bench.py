@@ -27,7 +27,7 @@ for p in sys.argv[7:]:
         for a in arms:
             if (p, int(th), cond, a) in have: continue
             env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}; env.update(PYTHONPATH=SRC + "/python", OPENBLAS_NUM_THREADS="1", ENOMOTO_T_MIP_SEED=cond[1:] if cond[0] == "s" else "1")
-            if a != "0": env["ENOMOTO_MIP_MTZ"] = a
+            if a != "def": env["ENOMOTO_MIP_MTZ"] = a  # 既定が s になったので、元の腕も 0 を明示する (def は札なし)
             f = C + p + ".mps"
             if cond[0] == "q": f = perm(p, cond[1:]); env["ENOMOTO_MIP_REORDER"] = "0"
             o = subprocess.run([sys.executable, R + "/analysis/rel240g_20261228/worker.py", "ours", f, tl, th, "1e-4"], env=env, capture_output=True, text=True); L = [l for l in o.stdout.splitlines() if l.startswith("{")]
