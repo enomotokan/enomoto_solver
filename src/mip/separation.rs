@@ -1293,6 +1293,8 @@ pub(super) struct SepMats {
     pub(super) lcgclq_graph: Option<(std::sync::Arc<super::clique::CliqueGraph>, usize)>,
     /// カット生成に使う変数上下限 (最初の分離で作る)。
     pub(super) vbounds: Option<std::sync::Arc<super::cuts::VarBounds>>,
+    /// 試作 `ENOMOTO_MIP_VBMAT` ([`super::vbmat`]): 経路の集約に渡す変数上下限の表 (最初に使うときに作る)
+    pub(super) vb_mat: Option<std::sync::Arc<super::cuts::VarBounds>>,
     /// 試作 `ENOMOTO_MIP_VB_IMPL` ([`Self::separate`]): `vbounds` にプロービングの含意の変数上下限を足したもの (最初の分離で作る)
     pub(super) vbounds_impl: Option<std::sync::Arc<super::cuts::VarBounds>>,
     /// 試作 `ENOMOTO_MIP_VBCUT` ([`vbcut`]): 材料を足した表 (前処理の構造 [`super::problem::PreStruct::vbx`] と同じ実体)
@@ -3615,6 +3617,59 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             self.smat.psplit = Some(st);
         }
+    }
+
+    /// 試作 `ENOMOTO_MIP_PSPLIT_TREE` ([`super::psplit::tree_every`]): 節の LP 解 `x` の所で、大域で正しい離接のカットを足す。足したら真 (呼び手が解き直す)。
+    /// 足したカットはプールにも入れるので、年齢で外れた後も、破れば戻る
+    pub(super) fn psplit_tree(&mut self, x: &[f64], every: u64) -> bool {
+        self.psplit_init();
+        let node = self.nodes;
+        let st = self.smat.psplit.as_ref().unwrap();
+        if st.ds.is_empty() {
+            return false;
+        }
+        if st.tree.node != Some(node) {
+            let mut t = std::mem::take(&mut self.smat.psplit.as_mut().unwrap().tree);
+            t.since += 1;
+            let due = t.since >= every;
+            if due {
+                t.since = 0;
+                t.node = Some(node);
+                t.start(|| {
+                    let mut q = self.p.clone();
+                    let mut rows = q.rows.to_vec();
+                    for i in self.p.m..self.lp.num_rows() {
+                        let (l, u) = self.lp.row_bounds(i);
+                        rows.push(self.lp.row(i));
+                        q.row_lo.push(l);
+                        q.row_up.push(u);
+                    }
+                    q.m = rows.len();
+                    q.rows = rows.into();
+                    q
+                });
+                let (l, u): (Vec<f64>, Vec<f64>) = (0..self.p.n).map(|j| self.lp.col_bounds(j)).unzip();
+                // 1 回の手間は、ここまでの求解の手間を超えない
+                t.solve(&self.smat.psplit.as_ref().unwrap().ds, (&l, &u), &self.dom.global_lo, &self.dom.global_up, self.prune_limit() - self.p.offset, crate::ticks::total(), self.deadline);
+                if self.params.verbose {
+                    eprintln!("MIP: PSPLIT_TREE tid {} node {node}: {} extended LPs, work {:.3e} of {:.3e}, closed {}, cuts {}, rows added {}", self.pool_tid, t.stat.0, t.stat.1, crate::ticks::total(), t.stat.2, t.stat.3, t.stat.4);
+                }
+            }
+            self.smat.psplit.as_mut().unwrap().tree = t;
+            if !due {
+                return false;
+            }
+        }
+        let rows: Vec<_> = self.smat.psplit.as_ref().unwrap().tree.last().iter().filter(|c| c.violated(x)).filter_map(|c| psplit_candidate(c.clone(), x)).map(|c| (c.coefs.to_vec(), f64::NEG_INFINITY, c.rhs)).collect();
+        if rows.is_empty() {
+            return false;
+        }
+        for (c, _, r) in &rows {
+            self.add_to_pool(c, *r);
+        }
+        self.add_cut_rows(&rows);
+        self.smat.psplit.as_mut().unwrap().tree.stat.4 += rows.len() as u64;
+        true
     }
 
     /// [`Self::root_cut_loop`] の前・後の段: まだなら拡張の LP からカットを作り、今の点を切るものがなくなるまで足して解き直す。
@@ -6574,6 +6629,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 試作 `ENOMOTO_MIP_IBYLD` ([`super::ibyld`]): 足す行の族 (足した後に番号と合わせて覚える)
             let ib_fams: Option<Vec<u8>> = (super::ibyld::on() && !self.params.submip).then(|| chosen.iter().map(|c| super::ibyld::family(c.src)).collect());
             // 診断 `ENOMOTO_MIP_DEBUG_ROWDEG` ([`super::rowdeg`]): 足す行の族 (足した後に番号と合わせて覚える)
+            // 診断 `ENOMOTO_MIP_DEBUG_CUTDOM` ([`super::cutdom`]): 足すカットの出どころ (加える直前に LP の行と比べる)
+            let cd_fams: Option<Vec<u8>> = (super::cutdom::on() && !self.params.submip && job.is_none()).then(|| chosen.iter().map(|c| c.src % sepprof::SRC_FACE).collect());
             let rd_fams: Option<Vec<u8>> = (super::rowdeg::on() && !self.params.submip && job.is_none()).then(|| chosen.iter().map(|c| super::ibyld::family(c.src)).collect());
             // 数え `ENOMOTO_MIP_DYNCOUNT`: 足す tableau のカットがどの行の区切りから来たか (0 は tableau でない)
             let dc_segs: Option<Vec<u8>> =
@@ -6716,6 +6773,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 super::dyncount::tab_added(round as usize, self.next_cut_id, &f);
             }
             let rd_id0 = self.next_cut_id;
+            if let Some(f) = &cd_fams {
+                let mr = self.lp.num_rows();
+                let lr: Vec<Vec<(usize, f64)>> = (0..mr).map(|i| self.lp.row(i)).collect();
+                let lb: Vec<(f64, f64)> = (0..mr).map(|i| self.lp.row_bounds(i)).collect();
+                let act = self.lp.row_activities();
+                super::cutdom::note(round as u64, f, &rows, &lr, &lb, &act, self.p.m, &self.dom.global_lo[..self.p.n], &self.dom.global_up[..self.p.n]);
+            }
             self.add_cut_rows(&rows);
             if let Some(f) = &rd_fams {
                 super::rowdeg::note_added(rd_id0, f);
@@ -10658,7 +10722,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return None;
         }
         let mut m = self.sep.tls.genmemo.take().unwrap_or_default();
-        let vb = [&self.smat.vbounds, &self.smat.vbounds_impl_tree, &self.smat.vbounds_ext].into_iter().flatten().find(|a| vars.vb.is_some_and(|v| std::ptr::eq(v, std::sync::Arc::as_ptr(a))));
+        let vb = [&self.smat.vbounds, &self.smat.vbounds_impl_tree, &self.smat.vbounds_ext, &self.smat.vb_mat].into_iter().flatten().find(|a| vars.vb.is_some_and(|v| std::ptr::eq(v, std::sync::Arc::as_ptr(a))));
         m.begin(vars, nrows, vb);
         Some(m)
     }
@@ -13095,7 +13159,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
             if !lasso_rep && !old_only && alloc_run(sepprof::SRC_PATHH) && self.sep_src_on(sepprof::SRC_PATHH, light) {
-                self.path_aggregation_highs(&vars, lp_rows, &mut cands, &mut push);
+                if !self.params.submip && super::vbmat::on(!light && self.nodes <= 1 && self.snap.is_none()) {
+                    let mut t = match self.smat.vb_mat.take() {
+                        Some(t) => t,
+                        None => std::sync::Arc::new(super::vbmat::build(p, self.smat.vbounds.as_ref().unwrap(), &self.smat.cut_int[..n], &sglo[..n], &sgup[..n], self.params.verbose)),
+                    };
+                    super::vbmat::front(&mut t, vars.x, &self.lp.reduced_costs());
+                    self.smat.vb_mat = Some(t.clone());
+                    self.path_aggregation_highs(&CutVars { vb: Some(&t), ..vars }, lp_rows, &mut cands, &mut push);
+                } else {
+                    self.path_aggregation_highs(&vars, lp_rows, &mut cands, &mut push);
+                }
                 if pathcmp::due(light, self.params.submip, self.snap.is_some(), mr == p.m) {
                     self.pathcmp_run(&vars, lp_rows, &sglo, &sgup, x);
                 }
