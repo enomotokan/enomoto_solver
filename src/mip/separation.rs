@@ -16786,21 +16786,41 @@ impl<L: MipLp> Solver<'_, L> {
         vbii.add_int_vbs(&vars.is_int[..n], &glo[..n], &gup[..n], &p.rows, &p.row_lo, &p.row_up, &p.implied_bounds);
         let nii = vbii.ivub.iter().chain(&vbii.ivlb).map(|v| v.len()).sum::<usize>();
         let _ = writeln!(o, "I int vb: highs {} own {nii}", hiv.len());
-        let mut arms: Vec<(usize, bool, &VarBounds, bool)> = vec![(118, false, &vbhi, false), (119, false, &vbii, false), (124, false, vb0, false), (125, false, &vbii, true), (112, false, &vbh, false), (113, true, &vbh, false), (116, false, &vbr, false), (117, false, &vbi, false), (100, false, vb0, false), (101, true, vb0, false), (102, false, &vbh, false), (103, true, &vbh, false), (104, false, vb0, true), (105, true, &vbh, true), (106, false, &vbr, false), (107, false, &vbi, false), (110, false, vb0, false)];
+        // 126 = 118、127 = 125 で、余裕が同じ変数上下限の選びを HiGHS の `getBestVub`・`getBestVlb` に合わせたもの: 最小値 (下限なら最大値) が
+        // 締まっている方、それも同じなら 0-1 列の被約費用 ÷ 係数の大きい方 (下限なら小さい方)。当方は同点なら表の先頭を採るので、表を並べ替える
+        let rc = self.lp.reduced_costs();
+        let tie = |vb: &VarBounds| {
+            let mut v = vb.clone();
+            let key = |t: &(usize, f64, f64), up: bool| {
+                let (m, r) = (if up { t.2.min(t.1 + t.2) } else { -t.2.max(t.1 + t.2) }, rc.get(t.0).copied().unwrap_or(0.0) / t.1);
+                (m, if up { -r } else { r })
+            };
+            for (l, up) in [(&mut v.vub, true), (&mut v.vlb, false), (&mut v.ivub, true), (&mut v.ivlb, false)] {
+                for q in l.iter_mut() {
+                    q.sort_by(|a, b| {
+                        let (a, b) = (key(a, up), key(b, up));
+                        a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))
+                    });
+                }
+            }
+            v
+        };
+        let (vbt, vbit) = (tie(&vbhi), tie(&vbii));
+        let mut arms: Vec<(usize, bool, &VarBounds, bool)> = vec![(126, false, &vbt, false), (127, false, &vbit, true), (118, false, &vbhi, false), (119, false, &vbii, false), (124, false, vb0, false), (125, false, &vbii, true), (112, false, &vbh, false), (113, true, &vbh, false), (116, false, &vbr, false), (117, false, &vbi, false), (100, false, vb0, false), (101, true, vb0, false), (102, false, &vbh, false), (103, true, &vbh, false), (104, false, vb0, true), (105, true, &vbh, true), (106, false, &vbr, false), (107, false, &vbi, false), (110, false, vb0, false)];
         // `ENOMOTO_MIP_PATHCMP_LIGHT=1`: 問題を広げて数えるときの軽い形 (判定に要る腕だけ、122 などの集約行の比べもしない)
         let small = env_str!("ENOMOTO_MIP_PATHCMP_LIGHT").is_some_and(|v| v != "0");
         if small {
-            arms.retain(|a| [100, 104, 110, 112, 118, 119, 124, 125].contains(&a.0));
+            arms.retain(|a| [100, 104, 110, 112, 118, 119, 124, 125, 126, 127].contains(&a.0));
             hb.clear();
         }
         let viol = |on: bool| super::cuts::VB_VIOL.store(on, std::sync::atomic::Ordering::Relaxed);
         for (arm, tight, vb, dup) in arms {
             // 112〜117: LP の点が破っている変数上下限も使う
-            viol((112..=119).contains(&arm) || arm == 125);
+            viol((112..=119).contains(&arm) || (125..=127).contains(&arm));
             // 124 = 100 + 持ち上げつきの被覆 (HiGHS の `tryGenerateCut` はいつも試す)、125 = 119 + 被覆 + 同じカットなら伸ばし続ける
-            super::cuts::LCOVER_ALL.store(arm == 124 || arm == 125, std::sync::atomic::Ordering::Relaxed);
+            super::cuts::LCOVER_ALL.store(matches!(arm, 124 | 125 | 127), std::sync::atomic::Ordering::Relaxed);
             let v = CutVars { vb: Some(vb), ..*vars };
-            let iv = if matches!(arm, 118 | 119 | 125) { 1 } else { super::cuts::intvub_mode() };
+            let iv = if matches!(arm, 118 | 119 | 125 | 126 | 127) { 1 } else { super::cuts::intvub_mode() };
             for seed in 0..3usize {
                 self.rng = if seed == 0 { rng } else { rng ^ (0x9e37_79b9_7f4a_7c15u64.wrapping_mul(seed as u64)) | 1 };
                 PATHDIAG_VAR.with(|c| c.set(if tight { 5 } else { 0 }));
