@@ -7,7 +7,7 @@ par, tl, out, seeds, arms = int(sys.argv[1]), float(sys.argv[2]), sys.argv[3], s
 def one(t):
     p, s, a = t; T = tempfile.mkdtemp(dir=C + "rootx"); f = T + "/r"; env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
     env.update(PYTHONPATH=SRC + "/python", OPENBLAS_NUM_THREADS="1", ENOMOTO_T_MIP_SEED=s, ENOMOTO_MIP_LOG="1", ENOMOTO_MIP_DEBUG_DUMP_ROOT_X=f)
-    if a != "0": env["ENOMOTO_MIP_MTZ"] = a
+    if a != "def": env["ENOMOTO_MIP_MTZ"] = a  # 既定が s になったので、元の腕も 0 を明示する (def は札なし)
     t0 = time.time(); w = subprocess.Popen([sys.executable, R + "/analysis/rel240g_20261228/worker.py", "ours", C + p + ".mps", str(tl), "1", "1e-4"], env=env, stdout=open(f + "out", "w"), stderr=open(f + "err", "w")); L = ""
     while w.poll() is None and "root LP solution written" not in L: time.sleep(0.2); L = open(f + "err").read()
     if w.poll() is None: w.kill()

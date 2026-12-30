@@ -867,7 +867,7 @@ pub(super) static CUT_PROBE_CHOICE: crate::solve_id::PerSolve<u8> = crate::solve
 
 /// 試作 `ENOMOTO_MIP_BIGMCYC` の `e` ([`super::bigmcyc_eff`]): 大 M の順序の節の候補の `sub` の印 (出どころは `SRC_EXTRA`)
 const SUB_BIGMCYC: u8 = 201;
-/// 試作 `ENOMOTO_MIP_MTZ` ([`super::mtz`]) の候補の `sub` の印
+/// `ENOMOTO_MIP_MTZ` ([`super::mtz`]) の候補の `sub` の印
 const SUB_MTZ: u8 = 202;
 /// 試作 `ENOMOTO_MIP_BALCUT` ([`super::balcut`]) の候補の `sub` の印
 const SUB_BALCUT: u8 = 203;
@@ -1157,7 +1157,7 @@ pub(super) struct SepState {
     pub(super) sep_adapt: super::separation::SepAdapt,
     /// 分離器ごとの効き目の計測 (`ENOMOTO_MIP_SEPSTAT`、[`super::seplearn::SepLearn`])
     pub(super) sl: super::seplearn::SepLearn,
-    /// 試作 `ENOMOTO_MIP_MTZ` の数え: 木のノードで足して、まだ解き直していない行の番号
+    /// `ENOMOTO_MIP_MTZ` の数え: 木のノードで足して、まだ解き直していない行の番号
     pub(super) mtz_pending: Vec<u64>,
     /// 試作 `ENOMOTO_MIP_TAB_HIGHS_SIG` (gate2、analysis/gate2_20261117/tab): 根の最初の tableau の分離で測った作業量から決めた
     /// 行の選び方。0 = まだ決めていない、1 = 既定、2 = HiGHS の選び方、3 = HiGHS の選び方で fill の予算なし (値 `n`)
@@ -3952,7 +3952,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         ok
     }
 
-    /// 試作 `ENOMOTO_MIP_MTZ` の `f`・`F` ([`super::mtz::front`]、analysis/reform_20261229/4_mtz の 3.3): 外側の根で、普通のカットのループの前に
+    /// `ENOMOTO_MIP_MTZ` の `f`・`F` ([`super::mtz::front`]、analysis/reform_20261229/4_mtz の 3.3): 外側の根で、普通のカットのループの前に
     /// 順番の式からのカットだけを、破れがなくなる (新しいカットが出なくなる) まで回す。途中の行は外さず、終わりに効いていないものを外す。
     /// LP が最適にならなければそのラウンドの行を外して前の状態に戻し、そこで終える。戻しても最適にならないときだけ偽を返す
     fn mtz_front(&mut self) -> bool {
@@ -9133,7 +9133,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.p.m + (2 * self.p.m).max(tunable!("ENOMOTO_T_MIP_NODE_ROWS_MIN", 500usize, usize))
     }
 
-    /// 試作 `ENOMOTO_MIP_MTZ` の数え ([`super::mtz::TREE`]): 木で足した行が、解き直した後の LP で効いているか
+    /// `ENOMOTO_MIP_MTZ` の数え ([`super::mtz::TREE`]): 木で足した行が、解き直した後の LP で効いているか
     pub(super) fn mtz_tree_note(&mut self) {
         let ids = std::mem::take(&mut self.sep.mtz_pending);
         if ids.is_empty() {
@@ -12326,7 +12326,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 super::bigmcyc_note_sep(t_b.elapsed().as_secs_f64(), nv, self.bigmcyc_in_root, self.start.elapsed().as_secs_f64(), self.params.threads, self.params.verbose);
             }
         }
-        // 試作 `ENOMOTO_MIP_MTZ` ([`super::mtz`]、analysis/reform_20261229/4_mtz): 順番の式からのカット
+        // `ENOMOTO_MIP_MTZ` ([`super::mtz`]、analysis/reform_20261229/4_mtz): 順番の式からのカット
         let nz0 = cands.len();
         if super::mtz::in_loop() && !self.params.submip && !(light && super::mtz::root_only()) {
             let t = std::time::Instant::now();
