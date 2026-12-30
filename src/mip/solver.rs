@@ -26391,6 +26391,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if st == LpStatus::TimeLimit && !self.time_up() {
                     st = LpStatus::IterationLimit;
                 }
+                let ncd = !self.params.submip && super::nodecap_diag::on();
+                let (ncd_first, mut ncd_retry, mut ncd_second) = (st == LpStatus::IterationLimit, false, false);
+                let ncd_1 = (self.lp.total_iterations() - it0, crate::ticks::total() - tk_lp, t_lp.elapsed().as_secs_f64());
                 let mut ho4_retry: Option<(u64, f64, LpStatus)> = None;
                 // 試作 `ENOMOTO_MIP_ALTROOT` の `l`: 上限に当たった LP は、止まった基底から同じ上限で 1 回だけ続ける。それでも解けなければ LP なしで分枝し、
                 // 子はそこまで進んだ基底から始める
@@ -26416,11 +26419,24 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.lp.set_basis(&slack);
                     let (i1, t1) = (self.lp.total_iterations(), Instant::now());
                     st = { let _g = det_l_guard(); self.lp.solve(&capped(self, u64::MAX)) };
+                    (ncd_retry, ncd_second) = (true, matches!(st, LpStatus::TimeLimit | LpStatus::IterationLimit) && !self.time_up());
                     if ho4_d.is_some() {
                         ho4_retry = Some((self.lp.total_iterations() - i1, t1.elapsed().as_secs_f64(), st));
                     }
                     if st == LpStatus::TimeLimit && !self.time_up() {
                         st = LpStatus::Error;
+                    }
+                }
+                if ncd {
+                    let w = (crate::ticks::total() - tk_lp, t_lp.elapsed().as_secs_f64());
+                    super::nodecap_diag::note(ncd_first, ncd_retry, ncd_second, w);
+                    // 切られた LP と、2 秒を超えた LP を 1 行ずつ (1 回目・合わせた分の反復・手間 (10 億)・秒、上限、潜りの深さ)
+                    if ncd_first || w.1 > 2.0 {
+                        eprintln!(
+                            "NODECAPLP t {:.1} node {} depth {} plunge {} resolve {} restored {} cut {}{} it {} / {} tk {:.3} / {:.3} s {:.2} / {:.2} lim_it {} lim_tk {:.3} root_tk {:.3} st {:?}",
+                            self.start.elapsed().as_secs_f64(), self.nodes, node.depth, plunge_depth, resolves, self.restored_now as u8, ncd_first as u8, ncd_second as u8,
+                            ncd_1.0, self.lp.total_iterations() - it0, ncd_1.1 * 1e-9, w.0 * 1e-9, ncd_1.2, w.1, iter_limit, cap_tk * 1e-9, self.root_lp_ticks * 1e-9, st
+                        );
                     }
                 }
                 // LP の実行不能の判定が際どいとき (Farkas の射線の余裕が、行・列を許容誤差 FEASTOL まで破ってよい場合に埋まる程度)、
@@ -52213,6 +52229,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.verbose && self.snap.is_none() && !self.params.submip && self.pool_tid == 0 {
             let r = crate::ticks::raw();
             self.altroot_end_log();
+            if !self.params.submip && super::nodecap_diag::on() {
+                super::nodecap_diag::report((crate::ticks::total(), self.start.elapsed().as_secs_f64()));
+            }
             eprintln!("MIP: TICKS cpu {:.3} total {:.0} {}", super::cap_clock(), crate::ticks::total(), (0..crate::ticks::NK).map(|k| format!("{} {}", crate::ticks::NAMES[k], r[k])).collect::<Vec<_>>().join(" "));
             // 別スレッドを待った手間 (札 `ENOMOTO_MIP_TICKPAR` で足す量。足していなくても出す)
             let w = crate::ticks::waits();
