@@ -9,6 +9,9 @@ ZERO = "neos-5107597-kakapo glass4 neos-4338804-snowy supportcase42 map16715-04 
 P58 = json.loads((D / "sets.json").read_text())["p58"]; X = "x1 q1 q2".split()
 if what == "waihi": J = [("neos-4532248-waihi", "q0", s, a, 1) for s in (1, 2, 3) for a in ("off", "1", "p")] + [("neos-4532248-waihi", "q0b", 1, "1", 1)]
 elif what == "zero": J = [(n, "q0", s, a, 1) for s in (1, 2, 3) for n in ZERO for a in ("off", form)]
+elif what == "zeros": J = [(n, "q0", s, "s", 1) for s in (1, 2, 3) for n in ["neos-4532248-waihi"] + ZERO]
+elif what == "watch": J = [(n, "q0", s, a, 1) for s in (1, 2, 3) for n in "qiu mzzv42z timtab1 neos17 bnatt400 bnatt500 rocI-4-11".split() for a in ("off", "1", "s")]
+elif what == "p58s": J = [(n, x, 1, a, 0) for i, n in enumerate(P58) for k, x in enumerate(X) for a in (("off", "s") if (i + k) % 2 else ("s", "off"))]
 elif what == "mark": J = [(n, x, 1, form, 2) for n in P58 for x in X]
 else:
     M = [(r["problem"], r["perm"]) for r in map(json.loads, open(D / "q0_mark.jsonl")) if r["mark"] and r["arm"] == form]
