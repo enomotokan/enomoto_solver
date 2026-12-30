@@ -1,5 +1,8 @@
 # 案 3: snp の二重解きの 2 回目に、1 回目の根の基底を渡す (`ENOMOTO_MIP_COMPSPLIT_REBASIS`、既定オフの試作)
 
+**2026-12-30 に閉じ、コードを消した。** 1T の snp では得があったが、4T の snp で害 (loopcut/README.md の 11.2 節)。`ENOMOTO_MIP_COMPSPLIT_REBASIS` は今の版では何もしない。
+入れたコミットは 13c5df5d4、消す前の最後のコミットは b58b683b3。この置き場の台本 (`run.py`・`fuzz_rebasis.py`) はそのコミットの版で使う。
+
 2026-12-29。part2.md の 4 節・7 節 案 E の試作。対象は `compsplit.rs` の「成分を最適まで解いた後、全体の尺度で 1 回だけ解き直す」所。
 
 ## 結論
