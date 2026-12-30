@@ -22353,11 +22353,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // LCG の専用スレッドが閉じたら、根のヒューリスティクスと裏のカットの待ちを切り上げ ([`Self::time_up`] などが見る)、[`Self::root_lcg_tick`] の
         // 受け取りで根を閉じる。閉じられなければそのまま続ける (前は木の始めまで閉じたことを見なかった。CMS750_4 の 4T で約 10 秒)
         let lcg_closed = self.lcgt.as_ref().map(|h| h.sh.closed.clone()).filter(|_| self.lcgt_active() && !proof_only());
-        let lcg_watch = super::lcgthread::watch(lcg_closed.clone());
+        let mut lcg_watch = Some(super::lcgthread::watch(lcg_closed.clone()));
         // 根のヒューリスティクス
         // `ENOMOTO_MIP_BG_CUTS_SHARE_X`: カットを強める求解の途中の LP 解を、各ヒューリスティクスの前に受け取って使う
         let share_x = bg_cuts.is_some() && env_str!("ENOMOTO_MIP_BG_CUTS_SHARE_X").is_some();
         let mut shared_x_used = 0usize;
+        // 試作 `ENOMOTO_MIP_LOOPCUT` ([`loopcut_mode`]): 切り上げた根でカットの続きへ戻り、LP が動いたら、根の解探しをもう一度回す
+        // (それ以外は 1 度だけ通る。字下げは変えていない)
+        let mut dbg_root;
+        'lc_heur: loop {
         {
             #[allow(unused_mut)]
             let mut x = self.lp.col_values();
@@ -23338,7 +23342,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if _zeroside.is_none() && !super::zeroside::early() {
             _zeroside = self.zeroside_start();
         }
-        drop(lcg_watch);
+        drop(lcg_watch.take());
         if lcg_closed.as_ref().is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire)) && self.root_lcg_tick("in the root heuristics") {
             // 裏のカットは LP の途中でも止める (結果は使わない)
             for b in bg_cuts.iter().chain(&bg_extra) {
@@ -24031,7 +24035,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         self.dbg_check_rows("after root cuts");
         self.dbg_lost("root domain (before redcost fixing)", !self.dbg_contains());
-        let dbg_root = self.dbg_contains();
+        dbg_root = self.dbg_contains();
         self.hcm_root_obj = root_obj;
         // 試作 `ENOMOTO_MIP_LSDIVE`: 根の最後の LP 解を残す (再スタート後は作り直した根のもので置き換える)
         if lsdive_on() && !self.params.submip {
@@ -24075,6 +24079,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.loopcut.off = true;
             if !self.time_up() && !self.root_cut_gap_closed(root_obj) {
                 let (t, k, o0) = (Instant::now(), crate::ticks::total(), self.lp.objective() + self.p.offset);
+                let x0 = self.lp.col_values();
                 let ok = self.root_cut_loop(root_iters);
                 if !ok {
                     self.join_fj_thread();
@@ -24091,7 +24096,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     eprintln!("MIP: LOOPCUT: the cut loop resumed: obj {o0:.10e} -> {o1:.10e} ({:.2}s, {:.2}s)", t.elapsed().as_secs_f64(), self.start.elapsed().as_secs_f64());
                 }
                 root_obj = root_obj.max(o1);
+                self.root_lb = root_obj;
+                self.note_root_proven(root_obj);
+                // 下界も LP の点も動かなければ、同じ解探しの繰り返しになるので回さない
+                let same = (o1 - o0).abs() <= 1e-9 * o0.abs().max(1.0) && self.lp.col_values().iter().zip(&x0).take(self.p.n).all(|(a, b)| (a - b).abs() <= 1e-9 * b.abs().max(1.0));
+                if !same && !self.early_restart && !self.time_up() && !self.root_cut_gap_closed(root_obj) {
+                    if self.params.verbose {
+                        eprintln!("MIP: LOOPCUT: the root heuristics run again on the LP after the resumed cut loop ({:.2}s)", self.start.elapsed().as_secs_f64());
+                    }
+                    continue 'lc_heur;
+                }
             }
+        }
+        break;
         }
         self.er_diag("background cuts replaced (and the main cut loop continued)");
         // 根のヒューリスティクス・裏のカットの後: 暫定解がカットの後の根の下界に届いていれば最適で終える (木に入ると、
