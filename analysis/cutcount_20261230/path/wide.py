@@ -1,7 +1,9 @@
 """python3 wide.py 置き場 並列 問題の一覧.txt → wide.jsonl。(b) の点を軽い形で書き出し、公平な基準で集計し、大きいファイルは消す (要 PATHCMP_DRV、続きから可)。
 基準 base = 当方の全カット (99) + 当方の path の種 3 つ (100・110)。それに 1 種ずつ足した時の下界の伸びを測る: H0 = HiGHS の path (種 1 つ)、H = 同 (種 3 つ)、
 Hnov = HiGHS の path で可変上下界は当方のもの、112 = 連続列の可変上下界を HiGHS に合わせた当方、118 = 一般の整数列も合わせた当方、119 = 当方だけで作れる材料の全部、
-104 = 重複なら伸ばし続ける、124 = 持ち上げつきの被覆も試す、125 = 119・104・124 の全部 (125x = その種 3 つ)。
+104 = 重複なら伸ばし続ける、124 = 持ち上げつきの被覆も試す、125 = 119・104・124 の全部 (125x = その種 3 つ)、
+126・127 = 118・125 で同点の可変上下界の選びを HiGHS に合わせたもの (127x = 種 3 つ)。
+128・129・130 = 100・124・127 で行の余りの無限の側の境界を活動量の範囲で埋めたもの (130x = 種 3 つ)。
 検査は 20 秒で出た解で、全部の腕のカットを見る。"""
 import json, os, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
@@ -32,7 +34,7 @@ def ana(d, st):
             if c[1] @ sol[c[0]] > c[2] + 1e-6 * max(1, abs(c[2]), np.max(np.abs(c[1]))): bad[f"{a}"] = bad.get(f"{a}", 0) + 1
     al = lambda a: [c for (b, s), v in S.items() if b == a for c in v]  # noqa: E731
     base = S.get((99, 0), []) + al(100) + al(110); A = {}
-    for nm, add in dict(base=[], H0=S.get((1, 0), []), H=al(1), Hnov=S.get((0, 0), []), a112=S.get((112, 0), []), a118=S.get((118, 0), []), a119=S.get((119, 0), []), a104=S.get((104, 0), []), a124=S.get((124, 0), []), a125=S.get((125, 0), []), a125x=al(125)).items():
+    for nm, add in dict(base=[], H0=S.get((1, 0), []), H=al(1), Hnov=S.get((0, 0), []), a112=S.get((112, 0), []), a118=S.get((118, 0), []), a119=S.get((119, 0), []), a104=S.get((104, 0), []), a124=S.get((124, 0), []), a125=S.get((125, 0), []), a125x=al(125), a126=S.get((126, 0), []), a127=S.get((127, 0), []), a127x=al(127), a128=S.get((128, 0), []), a129=S.get((129, 0), []), a130=S.get((130, 0), []), a130x=al(130)).items():
         if time.time() - T0 > 1200: r.setdefault("skip", []).append(nm); continue
         nr = [np.linalg.norm(c[1]) for c in add]; x = rd["x"]
         q = dict(n=len(add), eff=float(np.mean([(c[1] @ x[c[0]] - c[2]) / max(v, 1e-12) for c, v in zip(add, nr)])) if add else None, nz=float(np.mean([len(c[0]) for c in add])) if add else None)

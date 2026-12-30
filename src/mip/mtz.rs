@@ -1,4 +1,4 @@
-//! 試作 `ENOMOTO_MIP_MTZ` (既定は切。HEAD5 経由の利用者の承認、記録と証明は analysis/reform_20261229/4_mtz): 巡回・配送・段取りの「順番の式」
+//! `ENOMOTO_MIP_MTZ` (既定 `s`、`=0` で切。2026-12-30 に既定化、記録と証明は analysis/reform_20261229/4_mtz): 巡回・配送・段取りの「順番の式」
 //! `a u − a v + Σ c y + (残り) ≤ b` から、カットを分離する。
 //!
 //! - 弧 u → v (文字 l、間隔 g > 0): 0-1 の文字 l が真なら `u + g ≤ v` が、その行だけから (残りの項を最小にしても) 出るもの。
@@ -16,28 +16,29 @@ use super::solvestate::RowsKey;
 use crate::fixhash::{HashMap, HashSet};
 use std::sync::Arc as Rc;
 
-pub(crate) fn has(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_MTZ").is_some_and(|v| v != "0" && v != "off" && (v.contains(c) || v == "1"))
+/// 札の値 (既定 `s`)。切なら `None`
+fn val() -> Option<&'static str> {
+    env_def!("ENOMOTO_MIP_MTZ", "s")
 }
 
-pub(crate) fn on() -> bool {
-    env_str!("ENOMOTO_MIP_MTZ").is_some_and(|v| v != "0" && v != "off")
+pub(crate) fn has(c: char) -> bool {
+    val().is_some_and(|v| v.contains(c) || v == "1")
 }
 
 /// 値の `f`: 普通の根のカットのループの前に、この分離だけを破れがなくなるまで回す ([`super::separation`] の `mtz_front`)。
 /// `F` は前だけで、ループの中では分離しない。`1` には入らない
 pub(crate) fn front() -> bool {
-    on() && env_str!("ENOMOTO_MIP_MTZ").is_some_and(|v| v.contains('f') || v.contains('F'))
+    val().is_some_and(|v| v.contains('f') || v.contains('F'))
 }
 
 /// 普通のループの中で分離するか
 pub(crate) fn in_loop() -> bool {
-    on() && !env_str!("ENOMOTO_MIP_MTZ").is_some_and(|v| v.contains('F'))
+    val().is_some_and(|v| !v.contains('F'))
 }
 
 /// 値の `r`: 根だけで分離する (木のノードでは分離しない)。ない場合は、木の分離の既定の規則で回るノードでも、ほかのカットと一緒に分離する
 pub(crate) fn root_only() -> bool {
-    on() && env_str!("ENOMOTO_MIP_MTZ").is_some_and(|v| v.contains('r'))
+    val().is_some_and(|v| v.contains('r'))
 }
 
 /// 木のノードでの数え (診断の表示だけに使い、道筋は変えない): 分離した回数、破れのあった回数、見つけた本数、選ばれて LP に入った本数、
