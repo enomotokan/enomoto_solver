@@ -373,6 +373,12 @@ impl BasisKernel {
         }
     }
 
+    /// 直前の FTRAN の結果に位置の記録があるか (なければ [`Self::ftran_rows_into`] は `out` を全部走査する)
+    #[inline]
+    pub(super) fn ftran_has_rows(&self) -> bool {
+        self.ftrack.alpha.indices().is_some()
+    }
+
     /// [`Self::ftran_rows_into`] で、位置の記録が `m` の `dense_frac` 倍を超えるなら記録を並べ替えずに `out` を走査する版
     /// (どちらも昇順。走査では値が 0 の行が入らないだけ)。結果が密な FTRAN で記録の並べ替え (`sort_unstable` + `dedup`) が
     /// 走査より重くなる (ex10 の押し出し: 平均 2.9 万非零 / 6.3 万行)。
