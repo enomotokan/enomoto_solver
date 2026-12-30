@@ -147,7 +147,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if env_str!("ENOMOTO_MIP_DIAG_OBJAGG") == Some("t") {
             *xv.last_mut().unwrap() = u;
         }
-        let vars = CutVars { lo: &vlo, up: &vup, is_int: &is_int, x: &xv, vb: vb.as_deref(), imp: None };
+        let vars = CutVars { lo: &vlo, up: &vup, is_int: &is_int, x: &xv, vb: vb.as_deref(), imp: None, rc: None };
         let gen = |agg: &[f64], weights: &[(usize, f64)], out: &mut Vec<RawCut>| {
             let mut b: Vec<(usize, f64)> = (0..n).filter(|&j| agg[j].abs() > 1e-9).map(|j| (j, agg[j])).collect();
             for &(i, w) in weights {

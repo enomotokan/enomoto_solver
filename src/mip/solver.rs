@@ -4584,7 +4584,7 @@ pub(crate) struct WorkPool {
     in_role_c: std::sync::atomic::AtomicUsize,
     /// 大近傍探索の価値の指数移動平均 ([`MuStats`])。
     mu: std::sync::Mutex<MuStats>,
-    /// 試作 `ENOMOTO_MIP_HEURSHARE` ([`Solver::heur_share`]): 大近傍探索と木の成果・手間の帳簿 (全てのスレッドで共有)
+    /// `ENOMOTO_MIP_HEURSHARE` ([`Solver::heur_share`]): 大近傍探索と木の成果・手間の帳簿 (全てのスレッドで共有)
     share: std::sync::Mutex<HeurShare>,
     /// 証明の段階に入った (`ENOMOTO_MIP_PROOF_SWITCH`、[`Solver::proof_phase_check`])。主が立て、各スレッドが読む。
     proof_phase: std::sync::atomic::AtomicBool,
@@ -6071,16 +6071,16 @@ struct MuStats {
     n_role: u64,
 }
 
-/// 試作 `ENOMOTO_MIP_HEURSHARE` (既定オフ、analysis/primal20_20261229): 木を分け合うときの大近傍探索の時間の割合を、1 スレッドの
+/// `ENOMOTO_MIP_HEURSHARE` (既定、`=0` で前の形。2026-12-30 に既定化、analysis/primal20_20261229): 木を分け合うときの大近傍探索の時間の割合を、1 スレッドの
 /// [`Solver::alns_budget_frac`] と同じ「成果 ÷ 手間」の式で決める。[`Solver::mu_worth`] の停滞 (4 倍)・毎秒 0.002・観測の回数・
 /// ヒステリシスと、役の 20 回の失敗・冷却・暖まりの待ちを置き換える
 fn heurshare_on() -> bool {
-    env_str!("ENOMOTO_MIP_HEURSHARE").is_some_and(|v| v != "0")
+    env_str!("ENOMOTO_MIP_HEURSHARE").is_none_or(|v| v != "0")
 }
 
 /// `ENOMOTO_MIP_ROLEWOPEN` (既定オフ、analysis/primal20_20261229): ヒューリスティクス役に入ったスレッドは、自分のノードを共有の
 /// 待ち行列に移したのに、書いてあった重み ([`ThreadSlot`] の `wopen`・`wcuts`) を残すので、役の間は同じノードが二重に数えられる。
-/// 札を立てると、役に入る時に 0 に書き直す (`ENOMOTO_MIP_HEURSHARE` は札がなくても書き直す)
+/// 札を立てると、役に入る時に 0 に書き直す (`ENOMOTO_MIP_HEURSHARE` (既定) は札がなくても書き直すので、`ENOMOTO_MIP_HEURSHARE=0` のときだけ意味がある)
 fn role_clears_weight() -> bool {
     heurshare_on() || env_str!("ENOMOTO_MIP_ROLEWOPEN").is_some_and(|v| v != "0")
 }
@@ -10705,6 +10705,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         lcgclq_graph: None,
         vbounds: None,
         vbounds_impl: None,
+        vbounds_ext: None,
         vbounds_impl_tree: None,
         vb_impl_added: Vec::new(),
         vb_impl_rootx: snap.as_ref().and_then(|sn| sn.vb_impl_rootx.clone()),
@@ -24803,7 +24804,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             // ヒューリスティクス役 (`ENOMOTO_MIP_HEUR_ROLE`): 番号の大きい従は、解ができたら木を離れて大近傍探索を回し続ける
             let role_mid = robust_stall('r') && plunge.is_some() && !first && self.nodes % tunable!("ENOMOTO_T_MIP_ROBUST_ROLE_EVERY", 16u64, u64).max(1) == 0;
-            // 試作 `ENOMOTO_MIP_HEURSHARE`: 潜りの途中でも割り当てを見る (radiationm18-12-05 では潜りが続き、切れ目の判定が 90 秒に 1 回だった)
+            // `ENOMOTO_MIP_HEURSHARE`: 潜りの途中でも割り当てを見る (radiationm18-12-05 では潜りが続き、切れ目の判定が 90 秒に 1 回だった)
             let role_mid = role_mid || heurshare_on() && plunge.is_some() && !first;
             if (plunge.is_none() || role_mid) && !first && self.heur_role_mine(plunge.as_ref()) {
                 if let Some(n) = plunge.take() {
@@ -29979,7 +29980,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
     }
 
-    /// 試作 `ENOMOTO_MIP_HEURSHARE` ([`HeurShare`]): 役に就くか (`in_role` なら役に残るか)。割り当て (割合 × 全スレッドの秒) の残りが
+    /// `ENOMOTO_MIP_HEURSHARE` ([`HeurShare`]): 役に就くか (`in_role` なら役に残るか)。割り当て (割合 × 全スレッドの秒) の残りが
     /// 1 回の平均の秒より多ければ就き、使い切ったら木に戻る (1 回の平均は測った量で、就いたら少なくとも 1 回分は続く)。
     /// 割合の両端は 1 スレッドと同じ `LNS_TIME_MIN`・`HEUR_ROLE_FRAC` (4 スレッドの上端はスレッド 1 本分)
     fn heur_share(&self, ev: &TriggerEval, in_role: bool) -> bool {
@@ -30360,7 +30361,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 1 回のサブ MIP の時間の上限 (秒)。木の探索が終わったらサブ MIP も止まる ([`Self::time_up`])
         let call_max = tunable!("ENOMOTO_T_MIP_HEUR_ROLE_CALL_MAX", 5.0, f64);
         let mut fails = 0u64;
-        // 試作 `ENOMOTO_MIP_HEURSHARE`: 手間を足した最後の時刻
+        // `ENOMOTO_MIP_HEURSHARE`: 手間を足した最後の時刻
         let mut t_acct = t_role;
         if role_clears_weight() {
             // 自分のノードは共有の待ち行列に移したので、自分の重みを 0 に書き直す (残すと同じノードを二重に数え、木の成果が負に見える)
@@ -38746,7 +38747,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         for &(j, a) in coefs {
             x[j] = if a > 0.0 { gl[j] + sc * (self.dom.lo[j].max(gl[j]) - gl[j]) } else { gu[j] - sc * (gu[j] - self.dom.up[j].min(gu[j])) };
         }
-        let vars = super::cuts::CutVars { lo: gl, up: gu, is_int: &p.is_int, x: &x, vb: None, imp: None };
+        let vars = super::cuts::CutVars { lo: gl, up: gu, is_int: &p.is_int, x: &x, vb: None, imp: None, rc: None };
         let cut = super::cuts::cmir(&vars, coefs, rhs);
         self.proof_cmir_x = Some(x);
         self.proof_cmir_stats[0] += 1;
