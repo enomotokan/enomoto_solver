@@ -6980,7 +6980,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             // 試作 `ENOMOTO_MIP_CUTPIPE` ([`cutpipe_mode`]): 空いたコアがあれば LP を別のスレッドで解き、その間に x_k を先回りで分離する
             let pipe_go = cutpipe.is_some() && super::fj::free_cores() >= 1 && !crate::ticks::has_gate() && !self.sep.tls.probe_tk.1.is_finite() && !self.time_up() && pipe_sl.1 >= pipe_sl.0;
-            let mut st = if pipe_go {
+            // 試作 `ENOMOTO_MIP_ALTROOT` の `l`: 根の番の残りの手間を、この周のカットの LP (解き直しを含む) の期限にする
+            let alt_left = self.sep.alt_turn.and_then(|t| t.lp_budget(crate::ticks::total()));
+            let alt_budget = alt_left.map(crate::ticks::budget_guard);
+            let mut st = if pipe_go && alt_left.is_none() {
                 let (st, spec, sl) = self.cutpipe_solve(&x, SolveLimits { iteration_limit: solve_lim, cutoff: cut_cutoff, deadline: lp_deadline });
                 pipe_spec = Some(spec);
                 pipe_sl = sl;
@@ -7207,7 +7210,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 order.sort_by(|&i, &j| row_effs[j].partial_cmp(&row_effs[i]).unwrap_or(std::cmp::Ordering::Equal).then(i.cmp(&j)));
                 let mut keep = rows.len();
                 // `CUTHARD`: 期限を過ぎたら半分ずつの解き直しを続けない
-                while matches!(st, LpStatus::IterationLimit | LpStatus::TimeLimit) && keep / 2 >= amin && !self.time_up() && !stopped(&job) && hard_dl.is_none_or(|h| std::time::Instant::now() < h) {
+                while matches!(st, LpStatus::IterationLimit | LpStatus::TimeLimit) && keep / 2 >= amin && !self.time_up() && !stopped(&job) && hard_dl.is_none_or(|h| std::time::Instant::now() < h) && !(alt_left.is_some() && crate::ticks::over()) {
                     keep /= 2;
                     let mut remove = vec![false; self.lp.num_rows()];
                     for r in remove.iter_mut().skip(saved_rows) {
@@ -7263,6 +7266,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     pts.join(",")
                 );
             }
+            let alt_over = alt_left.is_some() && crate::ticks::over();
+            drop(alt_budget);
             drop(cutlp_bg);
             _lap = super::tkscan::span("root_cuts/post");
             self.sb_iters += 0;
@@ -7400,7 +7405,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let capped = matches!(st, LpStatus::TimeLimit | LpStatus::IterationLimit);
                 // `ENOMOTO_MIP_CUT_LP_HALVE`: 時間の上限に当たっただけなら、本数を半分にして続ける
                 // (`ENOMOTO_MIP_BG_CUTS_LP_WORK=..h`: 写しでは反復の上限に当たったときも)
-                let halve_now = (lp_halve && st == LpStatus::TimeLimit) || (bg_halve && capped);
+                let halve_now = !alt_over && ((lp_halve && st == LpStatus::TimeLimit) || (bg_halve && capped));
                 if halve_now && st2 == LpStatus::Optimal && rows.len() > lp_halve_min && !self.time_up() && !stopped(&job) {
                     lp_cap_cuts = (rows.len() / 2).max(lp_halve_min);
                     if self.params.verbose {
@@ -7409,6 +7414,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     continue;
                 }
                 loop_iters += self.lp.total_iterations() - it2;
+                // 試作 `ENOMOTO_MIP_ALTROOT` の `l`: LP の途中で根の番の手間を使い切った。この周のカットは外したので、前の周までの下界で番を終える
+                if alt_over && capped && st2 == LpStatus::Optimal {
+                    if self.params.verbose {
+                        eprintln!("MIP: cut round {round}: ALTROOT root turn ends: work of the last tree turn used up inside the cut LP ({st:?})");
+                    }
+                    cutstop = "alt_work";
+                    break;
+                }
                 // `ENOMOTO_MIP_CUT_LP_CAP_STOP`: 1 回の LP の上限に当たったら止める (`flat` なら根の LP の値から動いていないときだけ)
                 if capped && st2 == LpStatus::Optimal && lpcap_stop.is_some_and(|v| v != "flat" || !moved) {
                     if self.params.verbose {
