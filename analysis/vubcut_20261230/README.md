@@ -81,7 +81,12 @@
 - 既知の解の検査 (`dbgsol.py`、仕上げを通った候補の全部): 違反 0 は khb05250・kasai・p200x1188c・berkel・beasleyC3・qiu・pg・dcmulti・lotsize・timtab1・h80x6320d の 11 問 (`dbgsol.jsonl`)。
 - **検査できていない**: niemur・kumeu・turia・neos-1456979 (HiGHS で 40 秒では解が出ない)、icir97_tension (前処理の後の問題が書き出されない)、unitcal_7・radiationm18-12-05・supportcase7 (420 秒の上限で結果なし)、radiationm40-10-02 (回していない)。
   一般の整数列の材料が主な問題 (radiationm18・m40・kumeu・icir97) が全部この中にあるので、整数列の置き換えは実際の問題ではまだ確かめられていない。
-- fuzz 一式はまだ。
+- fuzz 一式 (`scripts/fuzz_all.sh`、`VBCUT=m`、版 v2、1T 20 本・4T 24 本): 全部 rc=0・panic 0。bad・食い違いが出たのは次の 2 つで、同じ版の環境変数なしでも同じ条件で回して比べた。
+  - fuzz_slack2: 食い違い 1 (種 5327、0.7333333 と HiGHS の 0.7333323)。1T・4T とも環境変数なしで同じ行が出る。
+  - fuzz_smallcoef: bad 9・未解決 3。1T は環境変数なしと種・値が全部同じ。4T は環境変数なしが bad 8 で、`m` だけに種 54 が出る。
+    種 54 は「厳密には実行不能、丸めの緩め方で最適が変わる」と調べ済みの問題で、値は 1T の環境変数なしと同じなので、試作の誤りとは見ない。
+  - fuzz_tiny・fuzz_tiny2 の refbad 1 は前からの比べ先側の件。
+  - 回したのは `m` だけ。P58 で測る `mr` (同じ材料を根だけで使う) では回していない。
 
 ## 5. 再スタートの後に探りの含意が消えていないか (HEAD5 の依頼、秒 (1) の種 1・1T の記録の `st` から)
 
