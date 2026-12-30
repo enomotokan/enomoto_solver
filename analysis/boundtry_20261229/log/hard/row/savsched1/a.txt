@@ -1,0 +1,34 @@
+BOUNDTRY: solve start
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: VBLIFT l: dropped 0 terms in 0 rows using 0 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 0 rows (0 rows emptied)
+MIP: presolve: VBLIFT g: reverted 0 rows (merged rows 0)
+MIP: presolve: rows 295989 -> 289087, free columns 328575 -> 280165, nonzeros 1770507 -> 1715522, postsolve steps 36471 (parallel columns merged: 0 integer, 0 continuous)
+MIP: presolve: VALLINK e: nothing found (0.027s)
+MIP: presolve: 2 dominated binaries fixed (0.40s)
+MIP: presolve: the dominated binary fixings dropped (2 < 0.1 x 280165 free columns)
+MIP: presolve: DUALEQ made 227 rows equations (48 with two columns) (late, 0.06s)
+MIP: presolve: DUALEQ_CS=1: 0 rows by costed continuous column singletons
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: VBLIFT l: dropped 0 terms in 0 rows using 283 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 0 rows (0 rows emptied)
+MIP: presolve: VBLIFT g: reverted 0 rows (merged rows 0)
+MIP: presolve: rows 289087 -> 289039, free columns 280165 -> 280117, nonzeros 1715844 -> 1715748, postsolve steps 48 (parallel columns merged: 0 integer, 0 continuous)
+MIP: presolve: VALLINK e: nothing found (0.035s)
+MIP: presolve: 2 dominated binaries fixed (0.58s)
+MIP: presolve: the dominated binary fixings dropped (2 < 0.1 x 280117 free columns)
+MIP: presolve: DUALEQ: presolve again: rows 289087 -> 289039, free columns 280165 -> 280117 (reduction 0.0002, min 0)
+MIP: root LP basis from the presolve LP probing: none
+MIP: LCGBANK: q 0.1715 (f 0.5000 d - c 0.5000 p0 0.686) w 1.000 -> LCG for 1.26s (bank 1.25s), hit false; LCG hits/n 0/1 tree 0/1; LCG 1.3s of 7.3s (7.27s)
+MIP: LCGBANK eff: share 0.1715 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 1.3s, tree 0.0000e0 in 7.3s, open 1.0000e0, retry L 0 (wait 2^0) T 0 (wait 2^0)
+MIP: ROOTLCG: before the root LP: closed false (0.96s in this call, 7.69s)
+MIP: solving the root LP (7.69s)
+MIP: ROOTLCG l: in the root LP: 34 LCG runs, 70.75s, closed false, solutions 0, learned 0; LCG hits/n 0/35 (265.17s); this LP only: wall 52.77s, counted 69.49s
+MIP: root LP stopped at the time limit (265.17s, 0.04s past the deadline)
+MIP: LCGGAP metrics final: g - d0 - dt - (LPs 0) c - (leaves 0, nodes 0)
+MIP: LCGBANK leaves: infeasible 0 objlim 0; this thread infeasible 0 with objective reasoning used 0 / failed by it 0
+MIP: LCGBANK node: mode Some('6') closed 0 weight 0.0000e0 to LCG 0.0000e0; k hist [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; depth/8 (n, mean k) [(0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0)]; r3 checks 0 effective 0 in 0.000s; mark work 0; LP-closed (n, w) (a) r3 (0, 0.0) (b) expl (0, 0.0) (c) none (0, 0.0) (d) no analysis (0, 0.0) (e) no LCG tightenin
+{"status": "time_limit", "objective": 6970.9, "bound": 1407.9999999993559, "nodes": 0, "time": 300.185}
+rc 0

@@ -1905,7 +1905,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
     // どちらも 0 で無効。残りの階数は仕上げの単体法が埋める (既定値は Netlib + Kennington の比較で
     // 決めた: docs/crossover.md)。
     let skip_frac = tunable!("ENOMOTO_T_XO_DUAL_SKIP_FRAC", prm::DUAL_SKIP_FRAC, f64);
-    // 1 スレッドの交互 (試作 `ENOMOTO_LP_ALT1T`) では壁時計の上限をかけない (相手の番の時間まで数えてしまい、走りごとに道筋が変わる。長引いても相手が受け持つ)
+    // 1 スレッドの交互 (`ENOMOTO_LP_ALT1T`) では壁時計の上限をかけない (相手の番の時間まで数えてしまい、走りごとに道筋が変わる。長引いても相手が受け持つ)
     let time_factor = if crate::cancel::alt_on() { 0.0 } else { tunable!("ENOMOTO_T_XO_DUAL_TIME_FACTOR", prm::DUAL_TIME_FACTOR, f64) };
     let t_dual0 = Instant::now();
     let skip_dual = !proj_push || (n_active as f64) < skip_frac * m as f64;
@@ -2807,7 +2807,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         // とき (共有の下界がある) は、主の押し出し (`ENOMOTO_T_XO_MEGIDDO_TIME_FACTOR_RACE`) と同じく上限をかけない。opm2-z10-s4 の根の LP:
         // 上限 (内点法 13.5 秒の 1 倍 + 1 秒) で候補 12.3 万列のうち 10.6 万列を残し、双対実行不能 1,593 列から仕上げの主単体法が停滞して頂点なし。
         // 上限なしなら押し出し 88 秒で仕上げ 0 反復。
-        // 1 スレッドの交互 (試作 `ENOMOTO_LP_ALT1T`) も上限をかけない (壁時計は相手の番の時間まで数え、走りごとに道筋が変わる)
+        // 1 スレッドの交互 (`ENOMOTO_LP_ALT1T`) も上限をかけない (壁時計は相手の番の時間まで数え、走りごとに道筋が変わる)
         let no_limit = crate::cancel::alt_on() || (crate::cancel::bound().is_some() && env_str!("ENOMOTO_XO_DUAL_MEGIDDO_RACE_NOLIMIT").is_some_and(|v| v != "0"));
         let secs = if no_limit { 1e6 } else { (mfac * ipm_secs + if mfac > 0.0 { 1.0 } else { 0.0 }).clamp(0.0, 1e6) };
         let deadline = Instant::now() + std::time::Duration::from_secs_f64(secs);

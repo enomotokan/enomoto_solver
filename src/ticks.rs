@@ -123,7 +123,7 @@ pub fn ipm_diag() -> f64 {
     IPM_DIAG.with(|e| e.get())
 }
 
-/// 内点法の仕事の量の種類 ([`ipmc`]、試作 `ENOMOTO_LP_ALT1T`)。trip: 正規方程式のパターンと行き先を作るときの組 (疎な列の長さ k の k(k+1)/2 の和)、
+/// 内点法の仕事の量の種類 ([`ipmc`]、`ENOMOTO_LP_ALT1T`)。trip: 正規方程式のパターンと行き先を作るときの組 (疎な列の長さ k の k(k+1)/2 の和)、
 /// amd・metis: 並べ替えと記号分解に渡したパターンの非零と次元、flops: 数値分解の演算数、asm: 数値分解ごとの組み立ての組、fnz: 数値分解ごとの因子の非零、
 /// tri: 三角求解で読む因子の非零、btri: 密な列の束ねた三角求解 (Woodbury) で読む因子の非零、wood: 密な列の積和、vec: 求解ごとの行列・ベクトル積の非零と次元、
 /// nsol: 求解の回数、dim: 反復ごとの行と列の数
@@ -157,7 +157,7 @@ pub fn ic_weights() -> &'static [f64; IC_N] {
 }
 
 thread_local! {
-    /// 試作 `ENOMOTO_LP_ALT1T` の交互の片側か ([`crate::cancel::with_alt`] の間だけ真)。真の間は、二段解法の手間を [`tickfill`] の `y`・`l` の形 (疎な道は実際に触った数、
+    /// `ENOMOTO_LP_ALT1T` の交互の片側か ([`crate::cancel::with_alt`] の間だけ真)。真の間は、二段解法の手間を [`tickfill`] の `y`・`l` の形 (疎な道は実際に触った数、
     /// 比のテストなどの走査も) で数える。既定の数え方は行の多い LP で実際の 5 倍以上に数えることがあり、交代の時が外れる
     static ALT_TICKS: Cell<bool> = const { Cell::new(false) };
     /// 試作 `ENOMOTO_MIP_G5SEQ_CONT` の `t`: 上の数え方との差 (重み付き) を、手間の合計 ([`total`]) には入れずに別に数えるか。整数の問題の根の LP では、

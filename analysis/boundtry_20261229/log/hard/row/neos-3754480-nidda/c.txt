@@ -1,0 +1,67 @@
+BOUNDTRY: solve start
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: tightened 0 coefficients (skipped 0 in rows redundant within tolerance), normalized 1 integer rows
+MIP: presolve: VBLIFT l: dropped 0 terms in 0 rows using 0 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 0 rows (0 rows emptied)
+MIP: presolve: VBLIFT g: reverted 0 rows (merged rows 0)
+MIP: presolve: rows 402 -> 402, free columns 253 -> 253, nonzeros 1488 -> 1488, postsolve steps 0 (parallel columns merged: 0 integer, 0 continuous)
+MIP: presolve: VALLINK e: nothing found (0.000s)
+MIP: presolve again after probing (round 1)
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: VBLIFT l: dropped 0 terms in 0 rows using 0 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 0 rows (0 rows emptied)
+MIP: presolve: VBLIFT g: reverted 0 rows (merged rows 0)
+MIP: presolve: rows 402 -> 402, free columns 253 -> 253, nonzeros 1488 -> 1488, postsolve steps 0 (parallel columns merged: 0 integer, 0 continuous)
+MIP: presolve: VALLINK e: nothing found (0.000s)
+MIP: presolve: 0 dominated binaries fixed (0.00s)
+MIP: presolve: DUALEQ made 0 rows equations (0 with two columns) (late, 0.00s)
+MIP: presolve: DUALEQ_CS=1: 0 rows by costed continuous column singletons
+MIP: root LP basis from the presolve LP probing: none
+MIP: LCGBANK: q 0.0450 (f 0.5000 d - c 0.5000 p0 0.180) w 1.000 -> LCG for 0.00s (bank 0.00s), hit false; LCG hits/n 0/1 tree 0/1; LCG 0.0s of 0.0s (0.01s)
+MIP: LCGBANK eff: share 0.0450 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 0.0s, tree 0.0000e0 in 0.0s, open 1.0000e0, retry L 0 (wait 2^0) T 0 (wait 2^0)
+MIP: ROOTLCG: before the root LP: closed false (0.00s in this call, 0.01s)
+MIP: solving the root LP (0.01s)
+MIP: ROOTLCG l: in the root LP: 0 LCG runs, 0.00s, closed false, solutions 0, learned 0; LCG hits/n 0/1 (0.02s); this LP only: wall 0.00s, counted 0.00s
+MIP: root LP -1.2169232701e6 (263 iters, 0.02s)
+MIP: root LP size: rows 402, free columns 253, nonzeros 1488
+MIP: root LP work: 0.005993 tick-s (263 iters, 0.005s)
+MIP: LCGGAP: root LP dual degeneracy d 0.0000 (basic + zero reduced cost / rows 0.2910)
+MIP: LCGBANK: q 0.0000 (f 0.3333 d 0.0000 c 0.5000 p0 0.180) w 1.000 -> LCG for 0.00s (bank 0.00s), hit false; LCG hits/n 0/2 tree 1/2; LCG 0.0s of 0.0s (0.02s)
+MIP: LCGBANK eff: share 0.0000 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 0.0s, tree 0.0000e0 in 0.0s, open 1.0000e0, retry L 1 (wait 2^0) T 0 (wait 2^0)
+MIP: ROOTLCG: after the root LP: closed false (0.00s in this call, 0.02s)
+MIP: LCGBANK: q 0.0000 (f 0.6391 d 0.0000 c 0.5000 p0 0.180) w 0.500 -> LCG for 0.00s (bank 0.00s), hit false; LCG hits/n 0/3 tree 1/3; LCG 0.0s of 0.1s (0.10s)
+MIP: LCGBANK eff: share 0.0000 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 0.0s, tree 0.0000e0 in 0.1s, open 1.0000e0, retry L 2 (wait 2^1) T 0 (wait 2^0)
+MIP: ROOTLCG: after the root heuristics: closed false (0.01s in this call, 0.05s)
+MIP: LCGBANK: q 0.0000 (f 0.2000 d 0.0000 c 0.5000 p0 0.180) w 0.500 -> LCG for 0.01s (bank 0.00s), hit false; LCG hits/n 0/4 tree 2/4; LCG 0.0s of 0.5s (0.46s)
+MIP: LCGBANK eff: share 0.0000 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 0.0s, tree 0.0000e0 in 0.4s, open 1.0000e0, retry L 3 (wait 2^2) T 0 (wait 2^0)
+MIP: LCGBANK: q 0.0000 (f 0.1667 d 0.0000 c 0.5000 p0 0.180) w 0.333 -> LCG for 0.01s (bank 0.01s), hit false; LCG hits/n 0/5 tree 3/5; LCG 0.0s of 0.5s (0.50s)
+MIP: LCGBANK eff: share 0.0000 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 0.0s, tree 0.0000e0 in 0.5s, open 1.0000e0, retry L 4 (wait 2^3) T 1 (wait 2^0)
+MIP: LCGBANK: q 0.0000 (f 0.2314 d 0.0000 c 0.5000 p0 0.180) w 0.250 -> LCG for 0.01s (bank 0.01s), hit false; LCG hits/n 0/6 tree 3/6; LCG 0.0s of 0.6s (0.57s)
+MIP: LCGBANK eff: share 0.0000 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 0.0s, tree 0.0000e0 in 0.5s, open 1.0000e0, retry L 5 (wait 2^4) T 2 (wait 2^1)
+MIP: LCGLEAFCAP: leaf LP past the cap 6.562e6 after 129 iters; from the slack basis: Optimal after 110 iters, work 2.302e6 (1.00s)
+MIP: LCGBANK: q 0.0000 (f 0.4965 d 0.0050 c 0.0263 p0 0.180) w 0.250 -> LCG for 0.01s (bank 0.01s), hit false; LCG hits/n 0/7 tree 4/7; LCG 0.0s of 1.0s (0.99s)
+MIP: LCGBANK eff: share 0.0000 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 0.0s, tree 8.3819e-9 in 1.0s, open 1.0000e0, retry L 6 (wait 2^5) T 2 (wait 2^1)
+MIP: LCGLEAFCAP: leaf LP past the cap 7.295e6 after 129 iters; from the slack basis: Optimal after 105 iters, work 2.134e6 (1.40s)
+MIP: LCGLEAFCAP: leaf LP past the cap 7.212e6 after 129 iters; from the slack basis: Optimal after 105 iters, work 2.134e6 (1.41s)
+MIP: LCGBANK: q 0.0000 (f 0.6250 d 0.0047 c 0.0026 p0 0.180) w 0.200 -> LCG for 0.02s (bank 0.01s), hit true; LCG hits/n 1/8 tree 5/8; LCG 0.1s of 1.5s (1.47s)
+MIP: LCGBANK eff: share 0.0000 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 0.1s, tree 1.3760e-7 in 1.4s, open 1.0000e0, retry L 7 (wait 2^6) T 2 (wait 2^1)
+MIP: LCGBANK: q 0.0000 (f 0.2888 d 0.0041 c 0.0010 p0 0.180) w 0.333 -> LCG for 0.02s (bank 0.02s), hit false; LCG hits/n 1/9 tree 6/9; LCG 0.1s of 2.7s (2.74s)
+MIP: LCGBANK eff: share 0.0000 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 0.1s, tree 1.2250e-6 in 2.7s, open 1.0000e0, retry L 8 (wait 2^7) T 2 (wait 2^1)
+MIP: LCGBANK: q 0.0000 (f 0.0973 d 0.0039 c 0.0264 p0 0.180) w 0.286 -> LCG for 0.02s (bank 0.02s), hit false; LCG hits/n 1/10 tree 7/10; LCG 0.1s of 5.4s (5.39s)
+MIP: LCGBANK eff: share 0.0000 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 0.1s, tree 2.8547e-4 in 5.3s, open 9.9971e-1, retry L 9 (wait 2^8) T 2 (wait 2^1)
+MIP: LCGBANK: q 0.0000 (f 0.1125 d 0.0032 c 0.0958 p0 0.180) w 0.250 -> LCG for 0.02s (bank 0.02s), hit true; LCG hits/n 2/11 tree 8/11; LCG 0.1s of 10.9s (10.89s)
+MIP: LCGBANK eff: share 0.0000 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 0.1s, tree 1.4718e-3 in 10.8s, open 9.9853e-1, retry L 10 (wait 2^9) T 2 (wait 2^1)
+MIP: LCGBANK: q 0.0000 (f 0.1026 d 0.0029 c 0.0860 p0 0.180) w 0.333 -> LCG for 0.02s (bank 0.02s), hit false; LCG hits/n 2/12 tree 9/12; LCG 0.2s of 23.3s (23.34s)
+MIP: LCGBANK eff: share 0.0000 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 0.2s, tree 3.2654e-3 in 23.2s, open 9.9673e-1, retry L 11 (wait 2^10) T 2 (wait 2^1)
+MIP: LCGLEAFCAP: leaf LP past the cap 1.302e7 after 154 iters; from the slack basis: Optimal after 116 iters, work 2.375e6 (40.77s)
+MIP: LCGBANK: q 0.0000 (f 0.0770 d 0.0034 c 0.0935 p0 0.180) w 0.300 -> LCG for 0.03s (bank 0.02s), hit false; LCG hits/n 2/13 tree 10/13; LCG 0.2s of 48.4s (48.41s)
+MIP: LCGBANK eff: share 0.0000 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 0.2s, tree 1.4029e-2 in 48.3s, open 9.8597e-1, retry L 12 (wait 2^11) T 2 (wait 2^1)
+MIP: LCGBANK: q 0.0000 (f 0.0675 d 0.0058 c 0.0594 p0 0.180) w 0.273 -> LCG for 0.03s (bank 0.03s), hit false; LCG hits/n 2/14 tree 11/14; LCG 0.2s of 100.5s (100.51s)
+MIP: LCGBANK eff: share 0.0000 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 0.2s, tree 1.6233e-2 in 100.3s, open 9.8377e-1, retry L 13 (wait 2^12) T 2 (wait 2^1)
+MIP: LCGGAP metrics final: g 1.0000 d0 0.0000 dt 0.0083 (LPs 147047) c 0.0548 (leaves 119674, nodes 260689)
+MIP: LCGBANK leaves: infeasible 6556 objlim 113118; this thread infeasible 6556 with objective reasoning used 26 / failed by it 21
+MIP: LCGBANK node: mode Some('6') closed 119724 weight 2.4449e-2 to LCG 0.0000e0; k hist [119724, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; depth/8 (n, mean k) [(0, 0.0), (177, 0.0), (10196, 0.0), (58754, 0.0), (50593, 0.0), (4, 0.0), (0, 0.0), (0, 0.0)]; r3 checks 254141 effective 0 in 1.805s; mark work 0; LP-closed (n, w) (a) r3 (0, 0.0) (b) expl (0, 0.0) (c) none (0, 0.0) (d) no analysis
+{"status": "time_limit", "objective": 12985.76716433212, "bound": -570059.8288196584, "nodes": 260689, "time": 179.479}
+rc 0
