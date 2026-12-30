@@ -16496,11 +16496,16 @@ impl<L: MipLp> Solver<'_, L> {
         let mut vbh = vb0.clone();
         let mut nvb = 0;
         let mut hb: Vec<Vec<(usize, f64)>> = Vec::new();
+        let mut hiv: Vec<(bool, usize, (usize, f64, f64))> = Vec::new();
         for l in std::fs::read_to_string(&fout).unwrap_or_default().lines() {
             let w: Vec<&str> = l.split(' ').collect();
             if w[0] == "VB" && w[1] == "1" {
                 let (c, t) = (w[3].parse::<usize>().unwrap(), (w[4].parse::<usize>().unwrap(), w[5].parse::<f64>().unwrap(), w[6].parse::<f64>().unwrap()));
                 if vars.is_int[c] {
+                    // 整数列のものは腕 118 だけが使う
+                    if p.is_int[t.0] {
+                        hiv.push((w[2] == "1", c, t));
+                    }
                     continue;
                 }
                 let v = if w[2] == "1" { &mut vbh.vub[c] } else { &mut vbh.vlb[c] };
@@ -16534,12 +16539,29 @@ impl<L: MipLp> Solver<'_, L> {
         let _ = writeln!(o, "I extra vb: highs {nvb} rowimpl {nr} probe {ni}");
         let (rng, light) = (self.rng, PATHDIAG_LIGHT.with(|c| c.replace(true)));
         // 腕: (番号, 締まった行だけか, 可変上下界, 同じカットなら伸ばし続けるか)
-        let arms: [(usize, bool, &VarBounds, bool); 13] = [(112, false, &vbh, false), (113, true, &vbh, false), (116, false, &vbr, false), (117, false, &vbi, false), (100, false, vb0, false), (101, true, vb0, false), (102, false, &vbh, false), (103, true, &vbh, false), (104, false, vb0, true), (105, true, &vbh, true), (106, false, &vbr, false), (107, false, &vbi, false), (110, false, vb0, false)];
+        // 118: HiGHS の可変上下界の全部 (一般の整数列も)、119: 当方だけで作れるものの全部 (117 + 一般の整数列)。どちらも整数列の置き換えは HiGHS と同じ条件 (`intvub_mode` = 1)
+        let mut vbhi = vbh.clone();
+        (vbhi.ivub, vbhi.ivlb) = (vec![Vec::new(); n], vec![Vec::new(); n]);
+        for &(ub, c, t) in &hiv {
+            if ub { vbhi.ivub[c].push(t) } else { vbhi.ivlb[c].push(t) }
+        }
+        let mut vbii = vbi.clone();
+        vbii.add_int_vbs(&vars.is_int[..n], &glo[..n], &gup[..n], &p.rows, &p.row_lo, &p.row_up, &p.implied_bounds);
+        let nii = vbii.ivub.iter().chain(&vbii.ivlb).map(|v| v.len()).sum::<usize>();
+        let _ = writeln!(o, "I int vb: highs {} own {nii}", hiv.len());
+        let mut arms: Vec<(usize, bool, &VarBounds, bool)> = vec![(118, false, &vbhi, false), (119, false, &vbii, false), (112, false, &vbh, false), (113, true, &vbh, false), (116, false, &vbr, false), (117, false, &vbi, false), (100, false, vb0, false), (101, true, vb0, false), (102, false, &vbh, false), (103, true, &vbh, false), (104, false, vb0, true), (105, true, &vbh, true), (106, false, &vbr, false), (107, false, &vbi, false), (110, false, vb0, false)];
+        // `ENOMOTO_MIP_PATHCMP_LIGHT=1`: 問題を広げて数えるときの軽い形 (判定に要る腕だけ、122 などの集約行の比べもしない)
+        let small = env_str!("ENOMOTO_MIP_PATHCMP_LIGHT").is_some_and(|v| v != "0");
+        if small {
+            arms.retain(|a| [100, 110, 112, 118, 119].contains(&a.0));
+            hb.clear();
+        }
         let viol = |on: bool| super::cuts::VB_VIOL.store(on, std::sync::atomic::Ordering::Relaxed);
         for (arm, tight, vb, dup) in arms {
             // 112〜117: LP の点が破っている変数上下限も使う
-            viol((112..=117).contains(&arm));
+            viol((112..=119).contains(&arm));
             let v = CutVars { vb: Some(vb), ..*vars };
+            let iv = if matches!(arm, 118 | 119) { 1 } else { super::cuts::intvub_mode() };
             for seed in 0..3usize {
                 self.rng = if seed == 0 { rng } else { rng ^ (0x9e37_79b9_7f4a_7c15u64.wrapping_mul(seed as u64)) | 1 };
                 PATHDIAG_VAR.with(|c| c.set(if tight { 5 } else { 0 }));
@@ -16564,7 +16586,7 @@ impl<L: MipLp> Solver<'_, L> {
                 if arm == 110 {
                     self.path_aggregation(&v, lp_rows, &mut cs, &mut push, 1000);
                 } else {
-                    self.path_aggregation_highs(&v, lp_rows, &mut cs, &mut push);
+                    super::cuts::with_intvub_mode(iv, || self.path_aggregation_highs(&v, lp_rows, &mut cs, &mut push));
                 }
                 let sec = t.elapsed().as_secs_f64();
                 let rec = pathcmp::REC.with(|r| r.borrow_mut().take()).unwrap();
