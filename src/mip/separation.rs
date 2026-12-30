@@ -16828,11 +16828,43 @@ impl<L: MipLp> Solver<'_, L> {
             v
         };
         let (vbt, vbit) = (tie(&vbhi), tie(&vbii));
-        let mut arms: Vec<(usize, bool, &VarBounds, bool)> = vec![(128, false, vb0, false), (129, false, vb0, false), (130, false, &vbit, true), (126, false, &vbt, false), (127, false, &vbit, true), (118, false, &vbhi, false), (119, false, &vbii, false), (124, false, vb0, false), (125, false, &vbii, true), (112, false, &vbh, false), (113, true, &vbh, false), (116, false, &vbr, false), (117, false, &vbi, false), (100, false, vb0, false), (101, true, vb0, false), (102, false, &vbh, false), (103, true, &vbh, false), (104, false, vb0, true), (105, true, &vbh, true), (106, false, &vbr, false), (107, false, &vbi, false), (110, false, vb0, false)];
+        // 131・132: 127 の表から、同じ (x, y) の組で y = 0 と 1 の両端とも他より緩いか同じもの (支配されるもの) を除き、131 は LP の点によらない比べ
+        // (最小値の締まり) だけで並べ、132 はそれに被約費用 ÷ 係数も使う (前処理で並べるだけで足りるかの数え)
+        let mut ndom = [0usize; 4];
+        let mut prune = |vb: &VarBounds| {
+            let mut v = vb.clone();
+            for (k, (l, up)) in [(&mut v.vub, true), (&mut v.vlb, false), (&mut v.ivub, true), (&mut v.ivlb, false)].into_iter().enumerate() {
+                let g = if up { 1.0 } else { -1.0 };
+                for q in l.iter_mut() {
+                    let mut keep: Vec<(usize, f64, f64)> = Vec::with_capacity(q.len());
+                    // 相手が 0-1 列でないもの (両端が 0 と 1 でない) は除かない
+                    let dom = |o: &(usize, f64, f64), t: &(usize, f64, f64)| o.0 == t.0 && glo[t.0] == 0.0 && gup[t.0] == 1.0 && g * o.2 <= g * t.2 + 1e-9 && g * (o.1 + o.2) <= g * (t.1 + t.2) + 1e-9;
+                    for t in q.iter() {
+                        if keep.iter().any(|o| dom(o, t)) {
+                            continue;
+                        }
+                        keep.retain(|o| !dom(t, o));
+                        keep.push(*t);
+                    }
+                    ndom[k / 2 * 2] += q.len();
+                    ndom[k / 2 * 2 + 1] += q.len() - keep.len();
+                    keep.sort_by(|a, b| {
+                        let m = |t: &(usize, f64, f64)| if up { t.2.min(t.1 + t.2) } else { -t.2.max(t.1 + t.2) };
+                        m(a).total_cmp(&m(b))
+                    });
+                    *q = keep;
+                }
+            }
+            v
+        };
+        let vbs = prune(&vbii);
+        let vbst = tie(&vbs);
+        let _ = writeln!(o, "I vb dominated: cont {} of {} int {} of {}", ndom[1], ndom[0], ndom[3], ndom[2]);
+        let mut arms: Vec<(usize, bool, &VarBounds, bool)> = vec![(131, false, &vbs, true), (132, false, &vbst, true), (128, false, vb0, false), (129, false, vb0, false), (130, false, &vbit, true), (126, false, &vbt, false), (127, false, &vbit, true), (118, false, &vbhi, false), (119, false, &vbii, false), (124, false, vb0, false), (125, false, &vbii, true), (112, false, &vbh, false), (113, true, &vbh, false), (116, false, &vbr, false), (117, false, &vbi, false), (100, false, vb0, false), (101, true, vb0, false), (102, false, &vbh, false), (103, true, &vbh, false), (104, false, vb0, true), (105, true, &vbh, true), (106, false, &vbr, false), (107, false, &vbi, false), (110, false, vb0, false)];
         // `ENOMOTO_MIP_PATHCMP_LIGHT=1`: 問題を広げて数えるときの軽い形 (判定に要る腕だけ、122 などの集約行の比べもしない)
         let small = env_str!("ENOMOTO_MIP_PATHCMP_LIGHT").is_some_and(|v| v != "0");
         if small {
-            arms.retain(|a| [100, 104, 110, 112, 118, 119, 124, 125, 126, 127, 128, 129, 130].contains(&a.0));
+            arms.retain(|a| [100, 104, 110, 112, 118, 119, 124, 125, 126, 127, 128, 129, 130, 131, 132].contains(&a.0));
             hb.clear();
         }
         let viol = |on: bool| super::cuts::VB_VIOL.store(on, std::sync::atomic::Ordering::Relaxed);
@@ -16855,16 +16887,16 @@ impl<L: MipLp> Solver<'_, L> {
         let raw: Vec<(f64, f64)> = (0..lp_rows.len()).map(|i| (vars.lo[n + i], vars.up[n + i])).collect();
         for (arm, tight, vb, dup) in arms {
             // 112〜117: LP の点が破っている変数上下限も使う
-            viol((112..=119).contains(&arm) || (125..=127).contains(&arm) || arm == 130);
+            viol((112..=119).contains(&arm) || (125..=127).contains(&arm) || (130..=132).contains(&arm));
             // 124 = 100 + 持ち上げつきの被覆 (HiGHS の `tryGenerateCut` はいつも試す)、125 = 119 + 被覆 + 同じカットなら伸ばし続ける
-            super::cuts::LCOVER_ALL.store(matches!(arm, 124 | 125 | 127 | 129 | 130), std::sync::atomic::Ordering::Relaxed);
+            super::cuts::LCOVER_ALL.store(matches!(arm, 124 | 125 | 127 | 129 | 130 | 131 | 132), std::sync::atomic::Ordering::Relaxed);
             let mut v = CutVars { vb: Some(vb), ..*vars };
             let fill = matches!(arm, 128..=130);
             if fill {
                 (v.lo, v.up) = (&lof, &upf);
             }
             pathcmp::RAWBD.with(|c| c.set(fill.then(|| raw.clone())));
-            let iv = if matches!(arm, 118 | 119 | 125 | 126 | 127 | 130) { 1 } else { super::cuts::intvub_mode() };
+            let iv = if matches!(arm, 118 | 119 | 125 | 126 | 127 | 130 | 131 | 132) { 1 } else { super::cuts::intvub_mode() };
             for seed in 0..3usize {
                 self.rng = if seed == 0 { rng } else { rng ^ (0x9e37_79b9_7f4a_7c15u64.wrapping_mul(seed as u64)) | 1 };
                 PATHDIAG_VAR.with(|c| c.set(if tight { 5 } else { 0 }));

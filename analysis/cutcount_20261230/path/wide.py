@@ -4,6 +4,7 @@ Hnov = HiGHS の path で可変上下界は当方のもの、112 = 連続列の�
 104 = 重複なら伸ばし続ける、124 = 持ち上げつきの被覆も試す、125 = 119・104・124 の全部 (125x = その種 3 つ)、
 126・127 = 118・125 で同点の可変上下界の選びを HiGHS に合わせたもの (127x = 種 3 つ)。
 128・129・130 = 100・124・127 で行の余りの無限の側の境界を活動量の範囲で埋めたもの (130x = 種 3 つ)。
+131・132 = 127 の表から支配されるものを除き、131 は LP の点によらない並べだけ、132 は被約費用の比べも使うもの。
 検査は 20 秒で出た解で、全部の腕のカットを見る。"""
 import json, os, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
@@ -34,7 +35,7 @@ def ana(d, st):
             if c[1] @ sol[c[0]] > c[2] + 1e-6 * max(1, abs(c[2]), np.max(np.abs(c[1]))): bad[f"{a}"] = bad.get(f"{a}", 0) + 1
     al = lambda a: [c for (b, s), v in S.items() if b == a for c in v]  # noqa: E731
     base = S.get((99, 0), []) + al(100) + al(110); A = {}
-    for nm, add in dict(base=[], H0=S.get((1, 0), []), H=al(1), Hnov=S.get((0, 0), []), a112=S.get((112, 0), []), a118=S.get((118, 0), []), a119=S.get((119, 0), []), a104=S.get((104, 0), []), a124=S.get((124, 0), []), a125=S.get((125, 0), []), a125x=al(125), a126=S.get((126, 0), []), a127=S.get((127, 0), []), a127x=al(127), a128=S.get((128, 0), []), a129=S.get((129, 0), []), a130=S.get((130, 0), []), a130x=al(130)).items():
+    for nm, add in dict(base=[], H0=S.get((1, 0), []), H=al(1), Hnov=S.get((0, 0), []), a112=S.get((112, 0), []), a118=S.get((118, 0), []), a119=S.get((119, 0), []), a104=S.get((104, 0), []), a124=S.get((124, 0), []), a125=S.get((125, 0), []), a125x=al(125), a126=S.get((126, 0), []), a127=S.get((127, 0), []), a127x=al(127), a128=S.get((128, 0), []), a129=S.get((129, 0), []), a130=S.get((130, 0), []), a130x=al(130), a131=S.get((131, 0), []), a132=S.get((132, 0), [])).items():
         if time.time() - T0 > 1200: r.setdefault("skip", []).append(nm); continue
         nr = [np.linalg.norm(c[1]) for c in add]; x = rd["x"]
         q = dict(n=len(add), eff=float(np.mean([(c[1] @ x[c[0]] - c[2]) / max(v, 1e-12) for c, v in zip(add, nr)])) if add else None, nz=float(np.mean([len(c[0]) for c in add])) if add else None)
