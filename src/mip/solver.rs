@@ -31,7 +31,7 @@ pub(crate) mod tcutlazy;
 
 /// 試作 `ENOMOTO_MIP_ALTROOT` (開いたノードを残して根のカットのループに戻る、analysis/alternate_20261225)
 #[path = "altroot.rs"]
-mod altroot;
+pub(super) mod altroot;
 /// `ENOMOTO_MIP_DWBOUND` (同じ形のブロックの列生成の下界、既定 `1hcen`、analysis/dwagg_20261225)
 #[path = "dwbound.rs"]
 pub(in crate::mip) mod dwbound;
@@ -1648,6 +1648,8 @@ struct RcExplRow {
 pub(super) struct Solver<'a, L: MipLp> {
     /// 試作 `ENOMOTO_MIP_ALTROOT` ([`altroot`]): 根に戻るための控え、根のカットのループの (手間, LP の反復, 根の LP の反復)、根に戻って得た問題全体の下界
     alt: Option<Box<altroot::AltRoot>>,
+    /// `ALTROOT` の `f`: 木と別に持つ根の LP
+    alt_lp: Option<Box<altroot::RootLp<L>>>,
     /// 試作 `ENOMOTO_MIP_DWBOUND` ([`dwbound`]): 列生成の下界の受け渡しと、1 スレッドの時分け
     dw: Option<std::sync::Arc<dwbound::DwShared>>,
     dw_turn: Option<dwbound::DwTurn>,
@@ -10792,6 +10794,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         dom_ready: 0,
         last_cut_lp_secs: f64::INFINITY,
         cut_cont: None,
+        alt_turn: None,
         cut_cont_p2: 0,
         nc_root_cnt: [0; 2],
         nca_cut_nnz: None,
@@ -10936,6 +10939,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         ncl_stats: [0; 3],
         ncl_tree_id0: u64::MAX,
         alt: None,
+        alt_lp: None,
         alt_rc: (0.0, 0, 0),
         alt_floor: f64::NEG_INFINITY,
         dw: None,
@@ -24960,6 +24964,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 self.pool3_stats[0] += 1;
             }
+            // 試作 `ENOMOTO_MIP_ALTROOT` の `B` ([`altroot`]): 根の番が来たら潜りの途中でも根に戻る。潜りの子は待ち行列に置き、根から帰ったら最初に取り出す
+            let alt_due = !first && !force3 && replay.is_none() && self.altroot_due();
+            if alt_due {
+                if let Some(n) = plunge.take() {
+                    let key = self.queue.push(n);
+                    self.pool2_pin.push(key);
+                }
+            }
+            let force3 = force3 || alt_due;
             // `ENOMOTO_MIP_CLOSESTOP` ([`closestop_on`]): 木が閉じた (`root_dead`: LCG の Closed・大域の伝播の矛盾など、打ち切り値より良い解が
             // どこにもない) 後は潜りを続けない。潜りの子は根まで戻さずに処理されるので、`root_dead` に気づかず潜り続けていた
             // (chromaticindex1024-7 4T で閉じた後 12 秒・80 ノード。analysis/closestop_20261206)。子を待ち行列に戻せば、取り出すときに根まで戻して矛盾で刈られる
