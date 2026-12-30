@@ -12,6 +12,9 @@
 //!     根の番はラウンド数・停滞・第 2 段階で止めず、番の「伸び ÷ 手間」が直前の木の番を下回るか、直前の木の番と同じ手間を使ったら終わる ([`TurnStop`])。
 //!     木の伸びは床を除いた待ち行列の下界で測り、始まりの値は根のカットの後の LP の値。支配のカットは戻る前に LP から外す。全体の下界が上がらなくてもやめ切らない。
 //!   - `f` (`B` と一緒に): 根の LP を木の LP と別に持ち、木には下界 (床) と大域の固定だけを渡す (木の LP の行は変えない)。
+//!   - `l` (`B` と一緒に、analysis/boundlose_20261229/README.md の 13 節、利用者の了解 2026-12-30): 根の番の手間の上限を LP の途中でも見る
+//!     (残りの手間を LP の手間の期限にする。止まったらその周のカットを外して番を終える)。木のノードの LP が上限に当たったときは、全スラック基底に
+//!     戻さず止まった基底から続ける ([`Solver::altroot_resume_lp`])。どちらも新しい値は置かない。
 //! - 根の LP の値は、列の境界が大域の境界より狭くない (緩和になっている) ことを全部の列で照合してから、下界に使う。合わなければ根のループを回さず、
 //!   以後も戻らない。根のループは解けた LP の値を `root_lb`・`root_cut_lb` に入れ、これは終わりの下界の報告にも使われるので、ループの後で前の値に戻す
 //!   (照合を通った値は床 `alt_floor` にだけ入れる。ループの途中で時間切れになると照合できず、その番の伸びは捨てる)。
@@ -56,6 +59,11 @@ pub(in crate::mip) struct TurnStop {
 }
 
 impl TurnStop {
+    /// 残りの手間 (LP の途中でも止める `l` のときだけ。ほかは `None`)
+    pub(in crate::mip) fn lp_budget(&self, now: f64) -> Option<f64> {
+        has('l').then(|| (self.budget - (now - self.t0)).max(0.0))
+    }
+
     /// LP の値 `z`・手間 `now` で番を終える理由 (続けるなら `None`)
     pub(in crate::mip) fn stop(&self, z: f64, now: f64) -> Option<&'static str> {
         let w = (now - self.t0).max(1.0);
@@ -200,11 +208,37 @@ impl<L: MipLp> Solver<'_, L> {
         self.dom.reset_to_root(self.p);
         self.sync_lp();
         let int_only = super::lp_int_bounds();
+        let (t0, mut moved) = (std::time::Instant::now(), 0usize);
         for j in 0..self.p.n {
             let (l, u) = if int_only && !self.p.is_int[j] { (self.dom.global_lo[j], self.dom.global_up[j]) } else { (self.dom.lo[j], self.dom.up[j]) };
             if self.lp.col_bounds(j) != (l, u) {
                 self.lp.set_col_bounds(j, l, u);
+                moved += 1;
             }
+        }
+        if self.params.verbose {
+            eprintln!("MIP: ALTROOT swap: {moved} column bounds changed, {:.2}s ({:.2}s)", t0.elapsed().as_secs_f64(), self.start.elapsed().as_secs_f64());
+        }
+    }
+
+    /// `l`: ノードの LP が上限に当たったとき、止まった基底から続けるか。今までの道は全スラック基底から同じ上限で解き直すので、根の LP が上限より
+    /// 重い問題ではそれも切られ、LP なしで分枝した子がその基底を引き継いで、潜りが終わるまで全部のノードが切られ続ける (loue)
+    pub(super) fn altroot_resume_lp(&self) -> bool {
+        self.alt.is_some() && has('B') && has('l') && !self.params.submip
+    }
+
+    /// 終わりの記録: 今の木の番の手間と目標 (一度も戻らなかった理由を見るため)
+    pub(super) fn altroot_end_log(&self) {
+        if let Some(a) = self.alt.as_ref().filter(|_| self.params.verbose) {
+            eprintln!(
+                "MIP: ALTROOT end: turns {} current tree turn work {:.3} of {:.3} ({:.3} s-equivalent in the whole solve), node LPs resumed after the cap {} (still not solved {})",
+                a.k,
+                (crate::ticks::total() - a.tree0.0) * 1e-9,
+                a.target * 1e-9,
+                crate::ticks::total() * 1e-9,
+                self.alt_resumed.0,
+                self.alt_resumed.1
+            );
         }
     }
 
@@ -294,7 +328,14 @@ impl<L: MipLp> Solver<'_, L> {
             self.tp_kind = 0;
             self.restore_node_basis(&basis, epoch, None, &[], prot.as_deref().map(|v| v.as_slice()));
         }
-        let st = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
+        let (t_lp, it_lp, tk_lp) = (std::time::Instant::now(), self.lp.total_iterations(), crate::ticks::total());
+        let st = {
+            let _budget = stop.and_then(|s| s.lp_budget(crate::ticks::total())).map(crate::ticks::budget_guard);
+            self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() })
+        };
+        if self.params.verbose {
+            eprintln!("MIP: ALTROOT turn {}: first root LP {st:?}, {} iters, work {:.3}, {:.2}s", k + 1, self.lp.total_iterations() - it_lp, (crate::ticks::total() - tk_lp) * 1e-9, t_lp.elapsed().as_secs_f64());
+        }
         if st != LpStatus::Optimal {
             // 期限・数値の問題・実行不能 (打ち切り値つきの固定で起きうる)。どれも結論には使わない
             if self.params.verbose {
