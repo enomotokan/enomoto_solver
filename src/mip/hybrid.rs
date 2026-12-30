@@ -244,7 +244,7 @@ pub(super) fn lcgbank_reset() -> bool {
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGBANK_RESET").is_some_and(|v| !(v.is_empty() || v == "0" || v == "off")))
 }
 
-/// 試作 `ENOMOTO_MIP_LCGBANK_Q0` (既定では切。HEAD5 の依頼 2026-12-30、analysis/boundtry_20261229 の 9.2・10 節): 目的が連続列だけの問題では
+/// `ENOMOTO_MIP_LCGBANK_Q0` (2026-12-30 から既定 `1`、`0`・`off` で前の形。利用者の承認。`p`・`s` は試作のまま。HEAD5 の依頼、analysis/boundtry_20261229 の 9.2・10 節): 目的が連続列だけの問題では
 /// [`p0`] = 0 で [`lcgbank`] の事前の取り分 q = f·d·c·p0 がちょうど 0 になり、成果の式も `R` の測り直しも LCG が 1 回回った後でしか
 /// 働かないので、LCG が最後まで一度も呼ばれない (waihi 1T)。事前の見込みは最初の試しの大きさだけを決め、試し 0 回のまま締め出さないようにする。
 /// - `1`: 木に入った最初の区切りで、p0 を除いた q (f·d·c) × それまでの手間を 1 回だけ渡す。後は成果の比と `R` (1 区切り = その 1 回の秒) に任せる。
@@ -256,7 +256,7 @@ pub(super) fn lcgbank_reset() -> bool {
 /// 複数スレッドでは LCG の専用のスレッドが代わりに働き、この取り分は使わない。新しい固定値はない
 pub(super) fn lcgbank_q0() -> Option<char> {
     static V: std::sync::OnceLock<Option<char>> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGBANK_Q0").and_then(|v| v.chars().next()).filter(|c| matches!(c, '1' | 'p' | 's')))
+    *V.get_or_init(|| env_def!("ENOMOTO_MIP_LCGBANK_Q0", "1").and_then(|v| v.chars().next()).filter(|c| matches!(c, '1' | 'p' | 's')))
 }
 
 /// [`lcgbank`] の取り分に掛ける p0 (`mode` は [`lcgbank_q0`]。`p` なら 0 を 1 に)
