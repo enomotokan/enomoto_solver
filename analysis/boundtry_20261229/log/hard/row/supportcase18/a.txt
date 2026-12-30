@@ -1,0 +1,60 @@
+BOUNDTRY: solve start
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: VBLIFT l: dropped 0 terms in 0 rows using 14400 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 0 rows (0 rows emptied)
+MIP: presolve: VBLIFT g: reverted 0 rows (merged rows 0)
+MIP: presolve: rows 240 -> 240, free columns 13410 -> 13410, nonzeros 28920 -> 28920, postsolve steps 0 (parallel columns merged: 0 integer, 0 continuous)
+MIP: presolve: VALLINK e: nothing found (0.000s)
+MIP: presolve: 0 dominated binaries fixed (0.08s)
+MIP: presolve: DUALEQ made 0 rows equations (0 with two columns) (late, 0.00s)
+MIP: presolve: DUALEQ_CS=1: 0 rows by costed continuous column singletons
+MIP: root LP basis from the presolve LP probing: none
+MIP: LCGBANK: q 0.2500 (f 0.5000 d - c 0.5000 p0 1.000) w 1.000 -> LCG for 0.11s (bank 0.09s), hit false; LCG hits/n 0/1 tree 0/1; LCG 0.1s of 0.3s (0.35s)
+MIP: LCGBANK eff: share 0.2500 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 0.1s, tree 0.0000e0 in 0.3s, open 1.0000e0, retry L 0 (wait 2^0) T 0 (wait 2^0)
+MIP: ROOTLCG: before the root LP: closed false (0.09s in this call, 0.19s)
+MIP: solving the root LP (0.19s)
+MIP: ROOTLCG l: in the root LP: 0 LCG runs, 0.11s, closed false, solutions 0, learned 0; LCG hits/n 0/1 (0.25s); this LP only: wall 0.00s, counted 0.00s
+MIP: root LP 4.7186666667e1 (1178 iters, 0.25s)
+MIP: root LP size: rows 240, free columns 13005, nonzeros 27462
+MIP: root LP work: 0.030993 tick-s (1178 iters, 0.058s)
+MIP: LCGGAP: root LP dual degeneracy d 1.0000 (basic + zero reduced cost / rows 54.1875)
+MIP: ROOTLCG: after the root LP: closed false (0.00s in this call, 0.25s)
+MIP: cut round 0: clique extension of cuts: 13 set packing cuts, 10 extended by 72 literals (0 literals with cut edges)
+MIP: LCGBANK: q 0.2256 (f 0.4511 d 1.0000 c 0.5000 p0 1.000) w 1.000 -> LCG for 0.11s (bank 0.11s), hit false; LCG hits/n 0/2 tree 1/2; LCG 0.2s of 0.8s (0.75s)
+MIP: LCGBANK eff: share 0.2256 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 0.2s, tree 0.0000e0 in 0.6s, open 1.0000e0, retry L 1 (wait 2^0) T 1 (wait 2^0)
+MIP: ROOTLCG: cut round 0: closed false (0.01s in this call, 0.42s)
+MIP: cut round 0: 14 cuts (of 455, sep 0.00s, LP 157 iters), LP rows 254 (cut rows mean nnz 8), obj 4.7186666667e1 (0.42s)
+MIP: cut round 0: CUTFLAT rate: rate -7.454e-14/s (0.19s) vs average -3.471e-14/s (0.41s) -> stall (reldiff -3.01e-16)
+MIP: cut round 1: root cut time cap check: clock 0.191s of cap 30.00s (min rounds 0)
+MIP: cut round 1: mpsep gate: optimal face width 12765 (threshold 120, 240 rows) -> wide
+MIP: cut round 1: clique extension of cuts: 11 set packing cuts, 7 extended by 89 literals (0 literals with cut edges)
+MIP: ROOTLCG: cut round 1: closed false (0.00s in this call, 0.50s)
+MIP: cut round 1: 12 cuts (of 253, sep 0.05s, LP 92 iters), LP rows 266 (cut rows mean nnz 9), obj 4.7186666667e1 (0.50s)
+MIP: cut round 1: CUTFLAT rate: rate 1.129e-13/s (0.06s) vs average -1.504e-14/s (0.47s) -> stall (reldiff 1.51e-16)
+MIP: cut round 2: root cut time cap check: clock 0.254s of cap 30.00s (min rounds 0)
+MIP: cut round 2: clique extension of cuts: 9 set packing cuts, 6 extended by 47 literals (0 literals with cut edges)
+MIP: ROOTLCG: cut round 2: closed false (0.00s in this call, 0.57s)
+MIP: cut round 2: 10 cuts (of 238, sep 0.05s, LP 100 iters), LP rows 273 (cut rows mean nnz 11), obj 4.7186666667e1 (0.57s)
+MIP: cut round 2: CUTFLAT rate: rate -1.068e-13/s (0.07s) vs average -2.637e-14/s (0.54s) -> stall (reldiff -1.51e-16)
+MIP: cut round 3: root cut time cap check: clock 0.320s of cap 30.00s (min rounds 0)
+MIP: LCGBANK: q 0.2611 (f 0.5222 d 1.0000 c 0.5000 p0 1.000) w 0.500 -> LCG for 0.12s (bank 0.11s), hit false; LCG hits/n 0/3 tree 1/3; LCG 0.3s of 1.1s (1.07s)
+MIP: LCGBANK eff: share 0.2611 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 0.3s, tree 0.0000e0 in 0.9s, open 1.0000e0, retry L 2 (wait 2^1) T 2 (wait 2^1)
+MIP: ROOTLCG: cut round 3: closed false (0.01s in this call, 0.67s)
+MIP: cut round 3: 22 cuts (of 238, sep 0.06s, LP 272 iters), LP rows 293 (cut rows mean nnz 13), obj 4.7186666667e1 (0.67s)
+MIP: cut round 3: CUTFLAT rate: rate 3.537e-14/s (0.20s) vs average -9.604e-15/s (0.74s) -> stall (reldiff 1.51e-16)
+MIP: cut round 4: root cut time cap check: clock 0.521s of cap 30.00s (min rounds 0)
+MIP: cut round 4: clique extension of cuts: 11 set packing cuts, 10 extended by 120 literals (0 literals with cut edges)
+MIP: ROOTLCG: cut round 4: closed false (0.00s in this call, 0.77s)
+MIP: cut round 4: 17 cuts (of 263, sep 0.05s, LP 193 iters), LP rows 302 (cut rows mean nnz 16), obj 4.7186666667e1 (0.77s)
+MIP: cut round 4: CUTFLAT rate: rate 0.000e0/s (0.07s) vs average -8.764e-15/s (0.81s) -> stall (reldiff 0.00e0)
+MIP: cut round 5: root cut time cap check: clock 0.592s of cap 30.00s (min rounds 0)
+MIP: cut round 5: clique extension of cuts: 9 set packing cuts, 6 extended by 48 literals (0 literals with cut edges)
+MIP: ROOTLCG: cut round 5: closed false (0.00s in this call, 0.85s)
+MIP: cut round 5: 10 cuts (of 281, sep 0.05s, LP 196 iters), LP rows 312 (cut rows mean nnz 15), obj 4.7186666667e1 (0.85s)
+MIP: cut round 5: CUTFLAT rate: rate -2.914e-13/s (0.07s) vs average -3.216e-14/s (0.88s) -> stall (reldiff -4.52e-16)
+MIP: LCGGAP metrics final: g 0.0748 d0 1.0000 dt 1.0000 (LPs 1) c - (leaves 0, nodes 0)
+MIP: LCGBANK leaves: infeasible 0 objlim 0; this thread infeasible 0 with objective reasoning used 0 / failed by it 0
+MIP: LCGBANK node: mode Some('6') closed 0 weight 0.0000e0 to LCG 0.0000e0; k hist [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; depth/8 (n, mean k) [(0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0)]; r3 checks 0 effective 0 in 0.000s; mark work 0; LP-closed (n, w) (a) r3 (0, 0.0) (b) expl (0, 0.0) (c) none (0, 0.0) (d) no analysis (0, 0.0) (e) no LCG tightenin
+{"status": "node_limit", "objective": 51.0, "bound": 48.0, "nodes": 0, "time": 2.053}
+rc 0

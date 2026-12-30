@@ -21,7 +21,7 @@ def one(a):
     return dict(p=Path(f).parent.name, stem=Path(f).stem, nsol=len(sols), mip=i.objective_function_value if sols else None, bound=i.mip_dual_bound, n=n, bad=bad, worst=worst)
 if __name__ == "__main__":
     R = Path(sys.argv[1]); o = R / "chk2.jsonl"; done = {(r["p"], r["stem"]) for r in map(json.loads, open(o))} if o.exists() else set()
-    rs = [r for r in map(json.loads, open(R / "res.jsonl")) if "err" not in r and r["nchk"] == 0]
+    rs = [r for r in map(json.loads, open(R / ("res.jsonl" if (R / "res.jsonl").exists() else "wide.jsonl"))) if r.get("nchk") == 0 and (R / f"{r['p']}_{r['pt']}" / (r["stem"] + ".ours")).exists()]
     J = [(str(R / f"{r['p']}_{r['pt']}" / (r["stem"] + ".lp")), float(sys.argv[3]) if len(sys.argv) > 3 else 600.0) for r in rs if (f"{r['p']}_{r['pt']}", r["stem"]) not in done]
     with Pool(int(sys.argv[2]) if len(sys.argv) > 2 else 2, maxtasksperchild=1) as P:
         for r in P.imap_unordered(one, J):

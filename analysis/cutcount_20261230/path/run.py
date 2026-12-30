@@ -25,7 +25,8 @@ if __name__ == "__main__":
             d.mkdir(parents=True, exist_ok=True)
             with lock: mps = rb.fetch(p, CA)
             env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
-            env.update(OPENBLAS_NUM_THREADS="1", PYTHONPATH=str(WT / "python"), ENOMOTO_T_MIP_SEED="1", ENOMOTO_MIP_PATHCMP=pt, ENOMOTO_MIP_PATHCMP_DIR=str(d), ENOMOTO_MIP_PATHCMP_CMD="timeout 400 " + os.environ["PATHCMP_DRV"])
+            env.update(OPENBLAS_NUM_THREADS="1", PYTHONPATH=os.environ.get("PATHCMP_PY", str(WT / "python")), ENOMOTO_T_MIP_SEED="1", ENOMOTO_MIP_PATHCMP=pt, ENOMOTO_MIP_PATHCMP_DIR=str(d), ENOMOTO_MIP_PATHCMP_CMD="timeout 400 " + os.environ["PATHCMP_DRV"])
+            if os.environ.get("PATHCMP_LIGHT"): env["ENOMOTO_MIP_PATHCMP_LIGHT"] = "1"
             t = time.time(); log = open(d / "log", "wb")
             pr = subprocess.Popen([sys.executable, "-c", W, str(mps), "600"], env=env, stdout=log, stderr=subprocess.STDOUT)
             lim = 2400
