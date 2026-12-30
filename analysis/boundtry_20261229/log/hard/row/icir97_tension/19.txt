@@ -1,0 +1,123 @@
+BOUNDTRY: solve start
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: tightened 477 coefficients (skipped 0 in rows redundant within tolerance), normalized 0 integer rows
+MIP: presolve: VBLIFT l: dropped 0 terms in 0 rows using 0 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 0 rows (0 rows emptied)
+MIP: presolve: VBLIFT g: reverted 0 rows (merged rows 0)
+MIP: presolve: merged 630 parallel rows (0 new equations)
+MIP: presolve: rows 1204 -> 1101, free columns 2327 -> 1116, nonzeros 22741 -> 16824, postsolve steps 1205 (parallel columns merged: 0 integer, 43 continuous)
+MIP: presolve: VALLINK e: nothing found (0.000s)
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: VBLIFT l: dropped 0 terms in 0 rows using 0 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 0 rows (0 rows emptied)
+MIP: presolve: VBLIFT g: reverted 0 rows (merged rows 0)
+MIP: presolve: merged 622 parallel rows (0 new equations)
+MIP: presolve: rows 1145 -> 1024, free columns 1116 -> 1072, nonzeros 16912 -> 16497, postsolve steps 44 (parallel columns merged: 0 integer, 0 continuous)
+MIP: presolve: VALLINK e: nothing found (0.000s)
+MIP: presolve again after probing (round 1)
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: VBLIFT l: dropped 0 terms in 0 rows using 0 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 0 rows (0 rows emptied)
+MIP: presolve: VBLIFT g: reverted 0 rows (merged rows 0)
+MIP: presolve: merged 625 parallel rows (0 new equations)
+MIP: presolve: rows 1024 -> 1015, free columns 1066 -> 1066, nonzeros 16497 -> 16432, postsolve steps 0 (parallel columns merged: 0 integer, 0 continuous)
+MIP: presolve: VALLINK e: nothing found (0.000s)
+MIP: presolve: 1 dominated binaries fixed (0.00s)
+MIP: presolve: the dominated binary fixings dropped (1 < 0.1 x 1066 free columns)
+MIP: presolve: DUALEQ made 0 rows equations (0 with two columns) (late, 0.00s)
+MIP: presolve: DUALEQ_CS=1: 0 rows by costed continuous column singletons
+MIP: root LP basis from the presolve LP probing: none
+MIP: solving the root LP (0.07s)
+MIP: root LP 6.3020000000e3 (700 iters, 0.08s)
+MIP: root LP size: rows 1006, free columns 1066, nonzeros 16371
+MIP: root LP work: 0.016839 tick-s (700 iters, 0.006s)
+MIP: cut round 0: 616 cuts (of 3705, sep 0.02s, LP 315 iters), LP rows 1622 (cut rows mean nnz 6), obj 6.3206156085e3 (0.18s)
+MIP: cut round 0: CUTFLAT rate: rate 5.556e2/s (0.03s) vs average 1.729e2/s (0.11s) -> progress (reldiff 3.42e-3)
+MIP: cut round 1: root cut time cap check: clock 0.034s of cap 8.31s (min rounds 0)
+MIP: cut round 1: 195 cuts (of 6918, sep 0.08s, LP 189 iters), LP rows 1394 (cut rows mean nnz 5), obj 6.3379346942e3 (0.27s)
+MIP: cut round 1: CUTFLAT rate: rate 1.988e2/s (0.09s) vs average 1.845e2/s (0.19s) -> progress (reldiff 3.17e-3)
+MIP: cut round 2: root cut time cap check: clock 0.121s of cap 8.31s (min rounds 0)
+MIP: cut round 2: 183 cuts (of 6010, sep 0.08s, LP 153 iters), LP rows 1444 (cut rows mean nnz 5), obj 6.3423433584e3 (0.36s)
+MIP: cut round 2: CUTFLAT rate: rate 4.505e1/s (0.10s) vs average 1.379e2/s (0.29s) -> progress (reldiff 8.07e-4)
+MIP: cut round 3: root cut time cap check: clock 0.218s of cap 8.31s (min rounds 0)
+MIP: cut round 3: 156 cuts (of 4492, sep 0.08s, LP 127 iters), LP rows 1474 (cut rows mean nnz 5), obj 6.3451887184e3 (0.44s)
+MIP: cut round 3: CUTFLAT rate: rate 2.833e1/s (0.10s) vs average 1.099e2/s (0.39s) -> progress (reldiff 5.20e-4)
+MIP: cut round 4: root cut time cap check: clock 0.319s of cap 8.31s (min rounds 0)
+MIP: cut round 4: 99 cuts (of 4466, sep 0.08s, LP 127 iters), LP rows 1459 (cut rows mean nnz 5), obj 6.3473137255e3 (0.54s)
+MIP: cut round 4: CUTFLAT rate: rate 1.950e1/s (0.11s) vs average 9.026e1/s (0.50s) -> progress (reldiff 3.89e-4)
+MIP: cut round 5: root cut time cap check: clock 0.428s of cap 8.31s (min rounds 0)
+MIP: cut round 5: 460 cuts (of 4626, sep 0.13s, LP 325 iters), LP rows 1839 (cut rows mean nnz 10), obj 6.3513859962e3 (0.69s)
+MIP: cut round 5: CUTFLAT rate: rate 3.181e1/s (0.13s) vs average 7.838e1/s (0.63s) -> progress (reldiff 7.44e-4)
+MIP: cut round 6: root cut time cap check: clock 0.556s of cap 8.31s (min rounds 0)
+MIP: cut round 6: 380 cuts (of 3331, sep 0.12s, LP 322 iters), LP rows 1844 (cut rows mean nnz 10), obj 6.3517193295e3 (0.83s)
+MIP: cut round 6: CUTFLAT rate: rate 2.371e0/s (0.14s) vs average 6.452e1/s (0.77s) -> stall (reldiff 6.09e-5)
+MIP: cut round 7: root cut time cap check: clock 0.696s of cap 8.31s (min rounds 0)
+MIP: cut round 7: mpsep gate: optimal face width 816 (threshold 503, 1006 rows) -> wide
+MIP: cut round 7: 312 cuts (of 2464, sep 0.22s, LP 304 iters), LP rows 1832 (cut rows mean nnz 10), obj 6.3517216612e3 (1.07s)
+MIP: cut round 7: CUTFLAT rate: rate 8.249e-3/s (0.28s) vs average 4.721e1/s (1.05s) -> stall (reldiff 4.26e-7)
+...
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+MIP: LCG: Closed after 0.00s (budget inf ticks): conflicts 0 decisions 0 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 0 (added 0, skipped 0, pass p None, used 0 of 238 passed), incumbent None, longest step 0.000s
+FORMSTAGE L: lcg closed false incumbent None conflicts 8471 lcg secs 76.256 free columns 1064 -> 1039
+{"status": "node_limit", "objective": null, "bound": 6356.498431601788, "nodes": 0, "time": 80.354}
+rc 0
