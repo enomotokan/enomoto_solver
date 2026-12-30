@@ -7,7 +7,7 @@ from pathlib import Path
 import highspy
 D = Path(__file__).resolve().parent; WT = D.parents[1]; OUT = Path(sys.argv[1])
 P = sys.argv[3].split(",") if len(sys.argv) > 3 else "neos-5107597-kakapo istanbul-no-cutoff net12 beasleyC3 lotsize tr12-30 icir97_tension app1-1 dws008-01 neos-1456979 supportcase26 milo-v12-6-r2-40-1 timtab1 neos17 ran14x18-disj-8 swath1 swath3 neos-911970 h80x6320d p200x1188c mc11 sp150x300d 50v-10 neos-3627168-kasai".split()
-ARMS = {"mc": {"ENOMOTO_MIP_VBCUT": "mc"}, "m": {"ENOMOTO_MIP_VBCUT": "m"}}
+ARMS = {"m": {"ENOMOTO_MIP_VBCUT": "m"}}  # 始めの 4 問は mc も
 def ours(p, ex, tl):
     env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}; env.update(OPENBLAS_NUM_THREADS="1", ENOMOTO_T_MIP_SEED="1", ENOMOTO_MIP_LOG="1", **ex)
     return subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(WT / ".miplib_cache" / f"{p}.mps"), "--time-limit", str(tl), "--threads", "1"], capture_output=True, text=True, errors="replace", env=env, timeout=tl * 3 + 60)
