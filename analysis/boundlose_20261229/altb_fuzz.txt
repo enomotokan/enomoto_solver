@@ -1,0 +1,92 @@
+## Bx
+fuzz_tiny rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 400 time 5.7 (strict 29: 値の一致だけの以前の判定) refbad 1
+fuzz_highs rc=0 戻った 6 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 300 time 7.8
+fuzz_tiny2 rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 400 time 6.1 (strict 30: 値の一致だけの以前の判定) refbad 1
+fuzz_slack rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+fuzz_objint rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 117 new step 142 new step and nodes>0 1 c range with width 31 c and nodes>0 0 time 75.2
+fuzz_objint2 rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 117 new step 147 new step and nodes>0 2 c range with width 26 c and nodes>0 1 time 69.4
+fuzz_slack2 rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | done 1000 (seeds 5000..5999): mismatches 1, HiGHS statuses {'Infeasible': 655, 'Unbounded': 3, 'Primal infeasible or unbounded': 102, 'Optimal': 240}
+fuzz_rcbig rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 1000 time 27.0
+fuzz_fixed_charge rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 500 {'optimal': 363, 'infeasible': 137} time 17.4
+fuzz_clique rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 500 time 26.7
+fuzz_symmetric rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 200 time 5.3
+fuzz_bigbound rc=0 戻った 72 根で閉じた 2 照合外れ 0 WARN 0 panic 0 | bad 0 of 2000 (problems with a 9.2e17 bound 1748 ) time 53.2
+fuzz_components rc=0 戻った 12 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 200 statuses {'optimal': 150, 'infeasible': 50} time 14.8
+fuzz_mcf rc=0 戻った 109 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 200 {'optimal': 189, 'infeasible': 11} time 26.9
+fuzz_genlazy rc=0 戻った 6 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 500 time 46.5
+fuzz_alt1 rc=0 戻った 7105 根で閉じた 6 照合外れ 0 WARN 0 panic 0 | bad 0 of 400 skip 0 {'optimal': 400} time 358.5
+fuzz_alt0 rc=0 戻った 8985 根で閉じた 9 照合外れ 0 WARN 0 panic 0 | bad 0 of 400 skip 0 {'optimal': 400} time 393.3
+fuzz_alt2 rc=0 戻った 7443 根で閉じた 11 照合外れ 0 WARN 0 panic 0 | bad 0 of 400 skip 0 {'optimal': 400} time 376.4
+fuzz_alt3 rc=0 戻った 7343 根で閉じた 8 照合外れ 0 WARN 0 panic 0 | bad 0 of 400 skip 0 {'optimal': 400} time 364.5
+## Bfx
+fuzz_tiny rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 400 time 5.6 (strict 29: 値の一致だけの以前の判定) refbad 1
+fuzz_highs rc=0 戻った 6 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 300 time 7.7
+fuzz_tiny2 rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 400 time 5.8 (strict 30: 値の一致だけの以前の判定) refbad 1
+fuzz_slack rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+fuzz_objint rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 117 new step 142 new step and nodes>0 1 c range with width 31 c and nodes>0 0 time 72.9
+fuzz_objint2 rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 117 new step 147 new step and nodes>0 2 c range with width 26 c and nodes>0 1 time 68.5
+fuzz_slack2 rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | done 1000 (seeds 5000..5999): mismatches 1, HiGHS statuses {'Infeasible': 655, 'Unbounded': 3, 'Primal infeasible or unbounded': 102, 'Optimal': 240}
+fuzz_rcbig rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 1000 time 26.7
+fuzz_clique rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 500 time 26.6
+fuzz_fixed_charge rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 500 {'optimal': 363, 'infeasible': 137} time 17.4
+fuzz_symmetric rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 200 time 5.3
+fuzz_components rc=0 戻った 14 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 200 statuses {'optimal': 150, 'infeasible': 50} time 14.7
+fuzz_bigbound rc=0 戻った 73 根で閉じた 2 照合外れ 0 WARN 0 panic 0 | bad 0 of 2000 (problems with a 9.2e17 bound 1748 ) time 54.2
+fuzz_mcf rc=0 戻った 108 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 200 {'optimal': 189, 'infeasible': 11} time 29.2
+fuzz_genlazy rc=0 戻った 6 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 500 time 47.6
+fuzz_alt1 rc=0 戻った 6833 根で閉じた 3 照合外れ 0 WARN 0 panic 0 | bad 0 of 400 skip 0 {'optimal': 400} time 344.2
+fuzz_alt3 rc=0 戻った 6484 根で閉じた 8 照合外れ 0 WARN 0 panic 0 | bad 0 of 400 skip 0 {'optimal': 400} time 347.9
+fuzz_alt0 rc=0 戻った 8411 根で閉じた 7 照合外れ 0 WARN 0 panic 0 | bad 0 of 400 skip 0 {'optimal': 400} time 377.9
+fuzz_alt2 rc=0 戻った 7124 根で閉じた 6 照合外れ 0 WARN 0 panic 0 | bad 0 of 400 skip 0 {'optimal': 400} time 365.7
+## B
+fuzz_tiny rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 400 time 5.7 (strict 29: 値の一致だけの以前の判定) refbad 1
+fuzz_highs rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 300 time 7.6
+fuzz_tiny2 rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 400 time 6.3 (strict 30: 値の一致だけの以前の判定) refbad 1
+fuzz_slack rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+fuzz_objint rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 117 new step 142 new step and nodes>0 1 c range with width 31 c and nodes>0 0 time 71.7
+fuzz_objint2 rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 117 new step 147 new step and nodes>0 2 c range with width 26 c and nodes>0 1 time 69.4
+fuzz_slack2 rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | done 1000 (seeds 5000..5999): mismatches 1, HiGHS statuses {'Infeasible': 655, 'Unbounded': 3, 'Primal infeasible or unbounded': 102, 'Optimal': 240}
+fuzz_rcbig rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 1000 time 27.0
+fuzz_fixed_charge rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 500 {'optimal': 363, 'infeasible': 137} time 17.2
+fuzz_clique rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 500 time 26.7
+fuzz_symmetric rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 200 time 5.4
+fuzz_components rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 200 statuses {'optimal': 150, 'infeasible': 50} time 14.9
+fuzz_bigbound rc=0 戻った 1 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 2000 (problems with a 9.2e17 bound 1748 ) time 53.6
+fuzz_mcf rc=0 戻った 1 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 200 {'optimal': 189, 'infeasible': 11} time 24.8
+fuzz_genlazy rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 500 time 46.3
+fuzz_alt1 rc=0 戻った 290 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 400 skip 0 {'optimal': 400} time 319.4
+fuzz_alt0 rc=0 戻った 321 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 400 skip 0 {'optimal': 400} time 346.5
+fuzz_alt2 rc=0 戻った 323 根で閉じた 1 照合外れ 0 WARN 0 panic 0 | bad 0 of 400 skip 0 {'optimal': 400} time 348.8
+fuzz_alt3 rc=0 戻った 323 根で閉じた 2 照合外れ 0 WARN 0 panic 0 | bad 0 of 400 skip 0 {'optimal': 400} time 337.6
+## Bf
+fuzz_tiny rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 400 time 5.7 (strict 29: 値の一致だけの以前の判定) refbad 1
+fuzz_highs rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 300 time 7.7
+fuzz_tiny2 rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 400 time 6.0 (strict 30: 値の一致だけの以前の判定) refbad 1
+fuzz_slack rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+fuzz_objint rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 117 new step 142 new step and nodes>0 1 c range with width 31 c and nodes>0 0 time 70.9
+fuzz_objint2 rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 117 new step 147 new step and nodes>0 2 c range with width 26 c and nodes>0 1 time 69.6
+fuzz_slack2 rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | done 1000 (seeds 5000..5999): mismatches 1, HiGHS statuses {'Infeasible': 655, 'Unbounded': 3, 'Primal infeasible or unbounded': 102, 'Optimal': 240}
+fuzz_rcbig rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 1000 time 27.6
+fuzz_fixed_charge rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 500 {'optimal': 363, 'infeasible': 137} time 17.3
+fuzz_clique rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 500 time 26.9
+fuzz_symmetric rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 200 time 5.2
+fuzz_bigbound rc=0 戻った 1 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 2000 (problems with a 9.2e17 bound 1748 ) time 54.1
+fuzz_components rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 200 statuses {'optimal': 150, 'infeasible': 50} time 14.7
+fuzz_mcf rc=0 戻った 1 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 200 {'optimal': 189, 'infeasible': 11} time 24.4
+fuzz_genlazy rc=0 戻った 0 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 500 time 46.5
+fuzz_alt1 rc=0 戻った 306 根で閉じた 1 照合外れ 0 WARN 0 panic 0 | bad 0 of 400 skip 0 {'optimal': 400} time 322.4
+fuzz_alt0 rc=0 戻った 347 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 400 skip 0 {'optimal': 400} time 352.7
+fuzz_alt2 rc=0 戻った 327 根で閉じた 0 照合外れ 0 WARN 0 panic 0 | bad 0 of 400 skip 0 {'optimal': 400} time 351.9
+fuzz_alt3 rc=0 戻った 328 根で閉じた 2 照合外れ 0 WARN 0 panic 0 | bad 0 of 400 skip 0 {'optimal': 400} time 345.0
+DET B neos17 optimal 0.15006921078921076 1470
+DET B neos17 optimal 0.15006921078921076 1470
+DET B roll3000 optimal 12890.0 2267
+DET B roll3000 optimal 12890.0 2267
+DET B mc11 optimal 11689.0 3981
+DET B mc11 optimal 11689.0 3981
+DET Bf neos17 optimal 0.15000257742257742 1399
+DET Bf neos17 optimal 0.15000257742257742 1399
+DET Bf roll3000 optimal 12890.0 6028
+DET Bf roll3000 optimal 12890.0 6028
+DET Bf mc11 optimal 11689.0 5075
+DET Bf mc11 optimal 11689.0 5075
