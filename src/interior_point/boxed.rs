@@ -821,8 +821,8 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
         rel = (res.primal / bnd_p, res.dual / bnd_d, gap / bnd_g);
         if debug {
             eprintln!(
-                "IPM t={:.2}s it={it:3} pobj={cx:.10e} pres={:.2e} dres={:.2e} gap={:.2e} rho={rho:.1e} delta={delta:.1e}",
-                t_kkt.elapsed().as_secs_f64(), res.primal, res.dual, gap
+                "IPM t={:.2}s it={it:3} pobj={cx:.10e} pres={:.2e} dres={:.2e} gap={:.2e} rho={rho:.1e} delta={delta:.1e} rel={:.2e},{:.2e},{:.2e}",
+                t_kkt.elapsed().as_secs_f64(), res.primal, res.dual, gap, rel.0, rel.1, rel.2
             );
         }
         if res.primal <= bnd_p && res.dual <= bnd_d && gap <= bnd_g {
