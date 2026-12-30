@@ -10198,6 +10198,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 .enumerate()
                 .map(|(i, ((c, _, r), &l))| (l, y.get(first + i).map_or(0.0, |v| v.abs()) * (c.iter().map(|&(j, a)| a * x[j]).sum::<f64>() - r)))
                 .collect();
+            for ((c, _, _), &(_, v)) in rows.iter().zip(&new).filter(|(_, t)| t.0) {
+                if c.iter().any(|&(j, _)| !self.p.is_int[j] || self.dom.global_up[j] - self.dom.global_lo[j] > 1.5) {
+                    self.sep.lpcut.ext[6] += 1.0;
+                    if v > 1e-12 {
+                        self.sep.lpcut.ext[4] += 1.0;
+                        self.sep.lpcut.ext[5] += v;
+                    }
+                }
+            }
             self.sep.lpcut.note_lp(&new, gain);
         }
         let r = self.sep.lpcut.round;
