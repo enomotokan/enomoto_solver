@@ -6,7 +6,7 @@ par, tl, th, out, seeds, arms = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.
 def one(t):
     p, s, a = t; env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
     env.update(PYTHONPATH=SRC + "/python", OPENBLAS_NUM_THREADS="1", ENOMOTO_T_MIP_SEED=s, ENOMOTO_MIP_LOG="1")
-    if a != "0": env["ENOMOTO_MIP_MTZ"] = a
+    if a != "def": env["ENOMOTO_MIP_MTZ"] = a  # 既定が s になったので、元の腕も 0 を明示する (def は札なし)
     o = subprocess.run([sys.executable, R + "/analysis/rel240g_20261228/worker.py", "ours", f"{R}/.miplib_cache/{p}.mps", tl, th, "1e-4"], env=env, capture_output=True, text=True)
     L = [l for l in o.stdout.splitlines() if l.startswith("{")]
     r = dict(p=p, seed=int(s), th=int(th), arm=a, det=re.findall(r"MIP: MTZ \(.*", o.stderr)[:3], all=re.findall(r"MIP: MTZ all.*", o.stderr), tree=re.findall(r"MIP: MTZ tree.*", o.stderr), front=re.findall(r"MIP: MTZ front.*", o.stderr), **(json.loads(L[-1]) if L else dict(status="crash", err=o.stderr[-300:])))
