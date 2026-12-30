@@ -3915,7 +3915,7 @@ fn megiddo_push(
             kernel.ftran_col(&lu, col(std, j), &mut d);
             d.iter().filter(|v| **v != 0.0).count()
         }).collect();
-        eprintln!("CROSSOVER probe: {} of {} superbasics, mean nz={:.1} (m={m}, nnz(LU)={}) t={:.3}s", c.len(), sup.len(), c.iter().sum::<usize>() as f64 / c.len().max(1) as f64, lu.nnz(), t.elapsed().as_secs_f64());
+        eprintln!("CROSSOVER probe: {} of {} superbasics, mean nz={:.1} (m={m}, nnz(LU)={}) t={:.3}s", c.len(), sup.len(), c.iter().sum::<usize>() as f64 / c.len().max(1) as f64, lu.lu_nnz(), t.elapsed().as_secs_f64());
         solve_mark = lu.synth_tick();
         kernel = xo_kernel(m, ft_hi);
     }
