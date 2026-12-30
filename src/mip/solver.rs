@@ -10786,6 +10786,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         sep_local: false,
         form_only: false,
         tab_stage: None,
+        tab_lift: false,
         bal_only: false,
         form_back: false,
         sep_act_override: None,
