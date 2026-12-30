@@ -1095,7 +1095,7 @@ impl<L: MipLp> Solver<'_, L> {
             let mut cuts: Vec<Cut> = Vec::new();
             // 箱ごとの一番の効き目: M・D・D のうちクリークの形でないもの・K
             let mut be = vec![[0.0f64; 4]; pk.bins.len()];
-            let vars = CutVars { lo: &lo, up: &up, is_int: &p.is_int, x: &z, vb: None, imp: None };
+            let vars = CutVars { lo: &lo, up: &up, is_int: &p.is_int, x: &z, vb: None, imp: None, rc: None };
             let mut ks = KStat::default();
             let mut stopped = false;
             for (k, b) in pk.bins.iter().enumerate() {
@@ -1239,7 +1239,7 @@ impl<L: MipLp> Solver<'_, L> {
             }
             let mut cuts: Vec<Cut> = Vec::new();
             {
-                let vars = CutVars { lo: &lo, up: &up, is_int: &p.is_int, x: &z, vb: None, imp: None };
+                let vars = CutVars { lo: &lo, up: &up, is_int: &p.is_int, x: &z, vb: None, imp: None, rc: None };
                 for i in 0..p.m {
                     if Instant::now() > end {
                         break 'main;

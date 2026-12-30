@@ -102,7 +102,7 @@ fn map_pre(p: &MipProblem, c: &Cols) -> Option<Arc<problem::PreStruct>> {
     });
     let clique = s.clique.as_ref().map(|g| Arc::new(g.renumber(c)));
     let dep_rows = s.dep_rows.as_ref().map(|d| Arc::new(side(d)));
-    Some(Arc::new(problem::PreStruct { vb, mcf, clique, dep_rows }))
+    Some(Arc::new(problem::PreStruct { vb, mcf, clique, dep_rows, vbx: Default::default() }))
 }
 
 /// 前処理の LP の基底など、根の LP へ渡すものを写す。行の状態は、今まで使えた (行の指紋が合う) ときだけ、詰めた行の指紋に替えて使えるようにする

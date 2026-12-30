@@ -8597,6 +8597,7 @@ fn merge_twin_classes(mut prob: MipProblem, classes: &[Vec<usize>], postsolve: &
     // (前に作ったものも妥当だが、作り直さないと、構造を共有する前 (分離がその場で作っていた) と結果が変わる)。ほかの欄はそのまま引き継ぐ
     q.pre = pre.map(|s| {
         let mut s = (*s).clone();
+        s.vbx = Default::default();
         // クリークのグラフは捨てる (併合した列は上限が 1 を超えうる。分離がその場で作り直す)。MCF の網はそのまま使える
         // (網は行の重みを選ぶだけで、消した従属な等式は残りの等式の一次結合なので、双子の係数は消した行でも等しい)
         if removed.iter().any(|&r| r) {
