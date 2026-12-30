@@ -4,7 +4,7 @@ _a = sys.argv; sys.argv = ["x"]; import table as T; sys.argv = _a  # noqa: E702
 R = {}
 for l in open(sys.argv[1]):
     r = json.loads(l); R.setdefault(r["p"], []).append(r)
-mn = float(sys.argv[2]) if len(sys.argv) > 2 else 0.01; K = ["H0", "H", "Hnov", "a112", "a118", "a119", "a104", "a124", "a125", "a125x"]; O = []; st = dict(err=0, nosol=0, ok=0, bad=0, nchk0=0)
+mn = float(sys.argv[2]) if len(sys.argv) > 2 else 0.01; K = ["H0", "H", "Hnov", "a112", "a118", "a119", "a104", "a124", "a125", "a125x", "a126", "a127", "a127x", "a128", "a129", "a130", "a130x"]; O = []; st = dict(err=0, nosol=0, ok=0, bad=0, nchk0=0)
 for p, rs in R.items():
     st["bad"] += sum(sum(r.get("bad", {}).values()) for r in rs)
     g = [r for r in rs if "A" in r and r["A"]["base"]["gain"] is not None]

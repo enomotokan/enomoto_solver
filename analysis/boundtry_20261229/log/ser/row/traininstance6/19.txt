@@ -1,0 +1,35 @@
+BOUNDTRY: solve start
+MIP: presolve: TREE2_FORCEQ added 2004 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: tightened 844 coefficients (skipped 0 in rows redundant within tolerance), normalized 7 integer rows
+MIP: presolve: VBLIFT l: dropped 0 terms in 0 rows using 36 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 0 rows (0 rows emptied)
+MIP: presolve: VBLIFT g: reverted 0 rows (merged rows 0)
+MIP: presolve: rows 12310 -> 1766, free columns 10207 -> 895, nonzeros 32786 -> 6755, postsolve steps 8012 (parallel columns merged: 0 integer, 0 continuous)
+MIP: presolve: VALLINK e: nothing found (0.000s)
+MIP: presolve again after probing (round 1)
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: VBLIFT l: dropped 0 terms in 0 rows using 36 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 0 rows (0 rows emptied)
+MIP: presolve: VBLIFT g: reverted 0 rows (merged rows 0)
+MIP: presolve: rows 1766 -> 1638, free columns 831 -> 831, nonzeros 6755 -> 6243, postsolve steps 0 (parallel columns merged: 0 integer, 0 continuous)
+MIP: presolve: VALLINK e: nothing found (0.000s)
+MIP: presolve again after probing: PREMARG g: expected 2.400e2 nnz / 1.297e7 ticks vs marginal 4.702e-5 -> skip (round 2)
+MIP: presolve: DUALEQ made 0 rows equations (0 with two columns) (late, 0.00s)
+MIP: presolve: DUALEQ_CS=1: 0 rows by costed continuous column singletons
+MIP: root LP basis from the presolve LP probing: none
+MIP: solving the root LP (0.02s)
+MIP: root LP 8.6800000000e2 (182 iters, 0.02s)
+MIP: root LP size: rows 1509, free columns 771, nonzeros 5756
+MIP: root LP work: 0.007064 tick-s (182 iters, 0.005s)
+MIP: cut round 0: CUTINF: the cut LP is infeasible; not proved (margin None, incumbent false, 0.10s)
+MIP: cut round 0: LP status Infeasible, removed the cuts (Optimal; cut LP 318 iters 0.02s, re-solve 1 iters 0.00s, 0.11s)
+MIP: cut round 1: root cut time cap check: clock 0.028s of cap 28.80s (min rounds 0)
+MIP: cut round 1: mpsep gate: optimal face width 737 (threshold 754, 1509 rows) -> narrow; stop
+MIP: cut round 1: CUTINF: the cut LP is infeasible; not proved (margin None, incumbent false, 0.13s)
+MIP: cut round 1: LP status Infeasible, removed the cuts (Optimal; cut LP 318 iters 0.02s, re-solve 1 iters 0.00s, 0.13s)
+FORMSTAGE S: simple loop infeasible rounds 1 obj 8.6800000000e2 -> 8.6800000000e2 rows 27 secs 0.015
+MIP: the simple cut loop after the root cuts (FORMSTAGE S) 6.3335000000e3 closed the gap to the prune limit 6.3335000000e3 (incumbent None, 0.14s)
+{"status": "infeasible", "objective": null, "bound": null, "nodes": 0, "time": 0.248}
+rc 0
