@@ -3630,8 +3630,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if st.tree.node != Some(node) {
             let mut t = std::mem::take(&mut self.smat.psplit.as_mut().unwrap().tree);
-            let due = t.due(every);
-            if due {
+            let budget = t.due(every);
+            if let Some(budget) = budget {
                 t.since = 0;
                 t.node = Some(node);
                 t.start(|| {
@@ -3647,15 +3647,24 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     q.rows = rows.into();
                     q
                 });
-                let (l, u): (Vec<f64>, Vec<f64>) = (0..self.p.n).map(|j| self.lp.col_bounds(j)).unzip();
-                // 1 回の手間は、ここまでの求解の手間を超えない
-                t.solve(&self.smat.psplit.as_ref().unwrap().ds, (&l, &u), &self.dom.global_lo, &self.dom.global_up, self.prune_limit() - self.p.offset, crate::ticks::total(), self.deadline);
+                let redo = t.redo_root;
+                let (l, u): (Vec<f64>, Vec<f64>) = if redo { (self.dom.global_lo.clone(), self.dom.global_up.clone()) } else { (0..self.p.n).map(|j| self.lp.col_bounds(j)).unzip() };
+                let st = self.smat.psplit.as_ref().unwrap();
+                t.solve(&st.ds, (&l, &u), &self.dom.global_lo, &self.dom.global_up, self.prune_limit() - self.p.offset, budget, redo.then_some((self.p, st.root.as_ref())), self.deadline);
+                if redo {
+                    // 根のカットは、この節では破れていなくてもプールに入れる (ほかの節で破れれば戻る)
+                    for c in t.last().to_vec().into_iter().filter_map(|c| psplit_candidate(c, x)) {
+                        let v = c.coefs.to_vec();
+                        t.keys.insert(pool_key_of(&v[..], c.rhs));
+                        self.add_to_pool(&v, c.rhs);
+                    }
+                }
                 if self.params.verbose {
                     eprintln!("MIP: PSPLIT_TREE tid {} node {node}: {} extended LPs, work {:.3e} of {:.3e}, closed {}, cuts {}, rows added {}, nodes closed by the cuts {}", self.pool_tid, t.stat.0, t.stat.1, crate::ticks::total(), t.stat.2, t.stat.3, t.stat.4, t.won);
                 }
             }
             self.smat.psplit.as_mut().unwrap().tree = t;
-            if !due {
+            if budget.is_none() {
                 return false;
             }
         }
