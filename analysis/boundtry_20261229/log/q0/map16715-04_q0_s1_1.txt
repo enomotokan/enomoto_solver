@@ -1,0 +1,16 @@
+MIP: SHRINK presolve end: restart 0, t 0.586s, incumbent -7.6000000000e1, fixed integer columns 0, free columns 18093 of 18093, root reduced-cost fixings 0
+MIP: SHRINK root LP end: restart 0, t 8.640s, incumbent -7.6000000000e1, fixed integer columns 0, free columns 18093 of 18093, root reduced-cost fixings 0
+TRSTAT: tree start outer 77.88 solve 73.32 restarts 0 lb -2.9626789824e2 ub -7.6000000000e1
+MIP: LCGBANK_Q0: first LCG trial 18.115s of 73.859s (p0 0)
+LCGB {"t":91.977,"secs":18.1146,"used":18.1182,"hit":true,"tree_hit":true,"share":0.00000,"spent":18.118,"n":1,"hits":1,"tree_secs":73.8589}
+MIP: LCGBANK: q 0.0000 (f 0.5000 d 0.9810 c 0.5000 p0 0.000) w 1.000 -> LCG for 18.12s (bank 18.11s), hit true; LCG hits/n 1/1 tree 1/1; LCG 18.1s of 73.9s (73.86s)
+MIP: LCGBANK eff: share 0.0000 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 18.1s, tree 0.0000e0 in 73.9s, open 1.0000e0, retry L 0 (wait 2^0) T 0 (wait 2^0)
+LCGB {"t":144.416,"secs":18.1182,"used":18.1210,"hit":false,"tree_hit":false,"share":0.00000,"spent":36.239,"n":2,"hits":1,"tree_secs":34.3175}
+MIP: LCGBANK: q 0.0000 (f 0.3850 d 0.9821 c 0.5000 p0 0.000) w 1.000 -> LCG for 18.12s (bank 18.12s), hit false; LCG hits/n 1/2 tree 1/2; LCG 36.2s of 126.3s (126.29s)
+MIP: LCGBANK eff: share 0.0000 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 36.2s, tree 0.0000e0 in 108.2s, open 1.0000e0, retry L 1 (wait 2^0) T 1 (wait 2^0)
+LCGB {"t":188.316,"secs":18.1210,"used":18.1234,"hit":false,"tree_hit":true,"share":0.00000,"spent":54.363,"n":3,"hits":1,"tree_secs":25.7774}
+MIP: LCGBANK: q 0.0000 (f 0.4364 d 0.9845 c 0.3333 p0 0.000) w 1.000 -> LCG for 18.12s (bank 18.12s), hit false; LCG hits/n 1/3 tree 2/3; LCG 54.4s of 170.2s (170.19s)
+MIP: LCGBANK eff: share 0.0000 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 54.4s, tree 5.1880e-4 in 134.0s, open 9.9948e-1, retry L 2 (wait 2^1) T 2 (wait 2^1)
+MIP: LCGBANK leaves: infeasible 0 objlim 4; this thread infeasible 0 with objective reasoning used 0 / failed by it 0
+MIP: LCGBANK node: mode Some('6') closed 7 weight 1.9531e-3 to LCG 0.0000e0; k hist [7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; depth/8 (n, mean k) [(0, 0.0), (7, 0.0), (0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0)]; r3 checks 23 effective 0 in 0.008s; mark work 0; LP-closed (n
+{"status": "time_limit", "objective": -111.0, "bound": -285.30214063986983, "nodes": 23, "time": 300.047}

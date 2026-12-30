@@ -59,9 +59,13 @@ pub(crate) struct Disj {
 }
 
 /// `ENOMOTO_MIP_PSPLIT_TREE` = K (既定は切): 木の節の LP を K 個解くごとに 1 回、節の境界の下で拡張の LP を解き、大域で正しい離接のカットを足す。
-/// 写しの範囲と h_k には大域の境界だけを使うので、出るカットは木のどこでも正しい (README 9〜10 節)
-pub(crate) fn tree_every() -> Option<u64> {
-    env_str!("ENOMOTO_MIP_PSPLIT_TREE").and_then(|v| v.parse().ok()).filter(|&k| k > 0)
+/// 写しの範囲と h_k には大域の境界だけを使うので、出るカットは木のどこでも正しい (README 9〜10 節)。
+/// `a` なら間隔を成果 ÷ 手間で決める ([`Tree::due`]、`None`)
+pub(crate) fn tree_every() -> Option<Option<u64>> {
+    match env_str!("ENOMOTO_MIP_PSPLIT_TREE") {
+        Some("a") => Some(None),
+        v => v.and_then(|v| v.parse().ok()).filter(|&k| k > 0).map(Some),
+    }
 }
 
 #[derive(Clone, Default)]
@@ -74,11 +78,55 @@ pub(crate) struct Tree {
     pub node: Option<u64>,
     /// 前に解いてからの節の数
     pub since: u64,
+    /// 木を始めたときの手間
+    base: Option<f64>,
+    /// 前に解いたときの木の手間 (拡張の LP を除く)、1 回の手間、次までの待ち (手間)
+    at: f64,
+    cost: f64,
+    wait: f64,
+    /// 木で作ったカットの鍵 (プールから戻った行も同じ鍵になる) と、それが効いて閉じた節の数
+    pub keys: crate::fixhash::HashSet<u64>,
+    pub won: u64,
+    /// 見た節の数
+    seen: u64,
     /// 拡張の LP の回数・手間・閉じる値に届いた回数・作ったカット・LP に足した行
     pub stat: (u64, f64, u64, u64, u64),
 }
 
 impl Tree {
+    /// `a` の決め方。普通に木を進める手間を、拡張の LP に使ってよいかを比べる。
+    /// - 返した手間: 木のカットが (LP の重みで) 効いて閉じた節 1 つにつき、少なくとも子 2 つの手間が省けたとみなす (低めの見積もり)。
+    /// - 使った手間の合計を返し終えていれば、待ちは 1 回の手間と同じ (手間の半分を超えない)。返せていなければ待ちを倍にして試し直す。
+    pub(crate) fn due(&mut self, every: Option<u64>) -> bool {
+        self.since += 1;
+        self.seen += 1;
+        let now = crate::ticks::total();
+        let base = *self.base.get_or_insert(now);
+        if let Some(k) = every {
+            return self.since >= k;
+        }
+        let work = now - base - self.stat.1;
+        if self.stat.0 == 0 {
+            // 初めの 1 回は、根から木に入るまでの手間の 1% を木で使ったら試す
+            return work >= 0.01 * base;
+        }
+        if self.paid(work) {
+            self.wait = self.cost;
+        }
+        work - self.at >= self.wait
+    }
+
+    fn paid(&self, work: f64) -> bool {
+        2.0 * self.won as f64 * work / self.seen.max(1) as f64 >= self.stat.1
+    }
+
+    fn solved(&mut self) {
+        let work = crate::ticks::total() - self.base.unwrap_or(0.0) - self.stat.1;
+        self.cost = self.stat.1 / self.stat.0 as f64;
+        self.wait = if self.wait > 0.0 && !self.paid(work) { 2.0 * self.wait } else { self.cost };
+        self.at = work;
+    }
+
     pub(crate) fn start(&mut self, q: impl FnOnce() -> MipProblem) {
         if self.q.is_none() {
             self.q = Some(Box::new(q()));
@@ -98,6 +146,7 @@ impl Tree {
             self.stat.3 += c.len() as u64;
             self.last = c;
         }
+        self.solved();
     }
 
     pub(crate) fn last(&self) -> &[RawCut] {

@@ -3621,7 +3621,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// 試作 `ENOMOTO_MIP_PSPLIT_TREE` ([`super::psplit::tree_every`]): 節の LP 解 `x` の所で、大域で正しい離接のカットを足す。足したら真 (呼び手が解き直す)。
     /// 足したカットはプールにも入れるので、年齢で外れた後も、破れば戻る
-    pub(super) fn psplit_tree(&mut self, x: &[f64], every: u64) -> bool {
+    pub(super) fn psplit_tree(&mut self, x: &[f64], every: Option<u64>) -> bool {
         self.psplit_init();
         let node = self.nodes;
         let st = self.smat.psplit.as_ref().unwrap();
@@ -3630,8 +3630,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if st.tree.node != Some(node) {
             let mut t = std::mem::take(&mut self.smat.psplit.as_mut().unwrap().tree);
-            t.since += 1;
-            let due = t.since >= every;
+            let due = t.due(every);
             if due {
                 t.since = 0;
                 t.node = Some(node);
@@ -3652,7 +3651,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 1 回の手間は、ここまでの求解の手間を超えない
                 t.solve(&self.smat.psplit.as_ref().unwrap().ds, (&l, &u), &self.dom.global_lo, &self.dom.global_up, self.prune_limit() - self.p.offset, crate::ticks::total(), self.deadline);
                 if self.params.verbose {
-                    eprintln!("MIP: PSPLIT_TREE tid {} node {node}: {} extended LPs, work {:.3e} of {:.3e}, closed {}, cuts {}, rows added {}", self.pool_tid, t.stat.0, t.stat.1, crate::ticks::total(), t.stat.2, t.stat.3, t.stat.4);
+                    eprintln!("MIP: PSPLIT_TREE tid {} node {node}: {} extended LPs, work {:.3e} of {:.3e}, closed {}, cuts {}, rows added {}, nodes closed by the cuts {}", self.pool_tid, t.stat.0, t.stat.1, crate::ticks::total(), t.stat.2, t.stat.3, t.stat.4, t.won);
                 }
             }
             self.smat.psplit.as_mut().unwrap().tree = t;
@@ -3668,8 +3667,27 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.add_to_pool(c, *r);
         }
         self.add_cut_rows(&rows);
-        self.smat.psplit.as_mut().unwrap().tree.stat.4 += rows.len() as u64;
+        let t = &mut self.smat.psplit.as_mut().unwrap().tree;
+        t.stat.4 += rows.len() as u64;
+        t.keys.extend(rows.iter().map(|(c, _, r)| pool_key_of(&c[..], *r)));
         true
+    }
+
+    /// 節の LP が閉じたとき、`ENOMOTO_MIP_PSPLIT_TREE` のカットが証明に効いていれば数える ([`super::psplit::Tree::due`])
+    pub(super) fn psplit_tree_won(&mut self, st: LpStatus) {
+        if self.smat.psplit.as_ref().is_none_or(|s| s.tree.keys.is_empty()) {
+            return;
+        }
+        let y = match st {
+            LpStatus::Infeasible => self.lp.farkas_ray(),
+            LpStatus::ObjectiveBound => Some(self.lp.row_duals()),
+            _ => None,
+        };
+        let Some(y) = y.filter(|y| y.len() == self.lp.num_rows()) else { return };
+        let big = y.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        let t = &mut self.smat.psplit.as_mut().unwrap().tree;
+        let hit = (self.p.m..y.len()).any(|i| y[i].abs() > 1e-9 * big && t.keys.contains(&pool_key_of(&self.lp.row(i)[..], self.lp.row_bounds(i).1)));
+        t.won += hit as u64;
     }
 
     /// [`Self::root_cut_loop`] の前・後の段: まだなら拡張の LP からカットを作り、今の点を切るものがなくなるまで足して解き直す。
@@ -10180,6 +10198,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 .enumerate()
                 .map(|(i, ((c, _, r), &l))| (l, y.get(first + i).map_or(0.0, |v| v.abs()) * (c.iter().map(|&(j, a)| a * x[j]).sum::<f64>() - r)))
                 .collect();
+            for ((c, _, _), &(_, v)) in rows.iter().zip(&new).filter(|(_, t)| t.0) {
+                if c.iter().any(|&(j, _)| !self.p.is_int[j] || self.dom.global_up[j] - self.dom.global_lo[j] > 1.5) {
+                    self.sep.lpcut.ext[6] += 1.0;
+                    if v > 1e-12 {
+                        self.sep.lpcut.ext[4] += 1.0;
+                        self.sep.lpcut.ext[5] += v;
+                    }
+                }
+            }
             self.sep.lpcut.note_lp(&new, gain);
         }
         let r = self.sep.lpcut.round;
