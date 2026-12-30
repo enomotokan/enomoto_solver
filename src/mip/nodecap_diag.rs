@@ -33,6 +33,15 @@ pub(super) fn on() -> bool {
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_NODECAP_DIAG").is_some_and(|v| v == "1"))
 }
 
+/// 試作 `ENOMOTO_MIP_NODECAP_FIX` (既定は切、analysis/boundlose_20261229/README.md の 15 節、HEAD5 の依頼 2026-12-30)。外側の木のノードの LP だけ:
+/// `r` = 全スラック基底から始めて切られた LP を、もう一度全スラック基底から解き直さない (同じ計算の繰り返しになる)。
+/// `b` = 解き直しも切られたら、1 回目の出発の基底に戻してから分枝する (子に全スラック基底を渡さない)。
+/// `x` = 確認用 (fuzz): 6 回に 3 回、1 反復でわざと切る (そのうち続く 2 回は解き直しも切るので、全スラック基底から始まる LP も切られる)
+pub(super) fn fix(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_NODECAP_FIX").unwrap_or_default().to_string()).contains(c)
+}
+
 fn add(a: &mut (f64, f64), w: (f64, f64)) {
     a.0 += w.0;
     a.1 += w.1;
