@@ -9,13 +9,19 @@ SRC = {0: "ほか", 1: "元の行", 5: "足し合わせ (HiGHS 型)", 6: "足し
 rows, fail, dep = [], [], {}
 tot = {k: [0, 0.0, 0, 0, 0] for k in ("one", "two", "bnd")}
 last = {}
+FE = {k: bool(v and v[0]) for k, v in json.loads((Path(__file__).parent / "solfeas.json").read_text()).items()}
+badp, skipped, nosol = [], [0, 0], set()
 for l in open(sys.argv[1]): r = json.loads(l); last[r["p"], r["pt"]] = r
 for (p, pt), r in sorted(last.items()):
     q = r.get("r")
     if not q or "err" in q: fail.append((p, pt, r["rc"], (q or {}).get("err") or r.get("tail", "")[-90:].replace("\n", " "))); continue
     for k in tot:
         a = q[k]
-        for i, v in enumerate((a["calls"], a["gen_s"], a["checked"], a["bad"], a["cuts1"])): tot[k][i] += v
+        # 渡した解がこの問題で実行可能でない時は検査に数えない (暫定解の分も分けられないので、まとめて外す)
+        ck = (a["checked"], a["bad"]) if FE.get(p, True) else (0, 0)
+        if not FE.get(p, True): skipped[0] += a["checked"]; skipped[1] += a["bad"]
+        if ck[1]: badp.append((p, pt, k, ck, q["worst"]))
+        for i, v in enumerate((a["calls"], a["gen_s"], *ck, a["cuts1"])): tot[k][i] += v
     for P, s, w, n, one, cut, dm, da in q["depth"]:
         d = dep.setdefault((pt, P, w, s), [0] * 5)
         for i, v in enumerate((n, one, cut, dm, da)): d[i] += v
@@ -48,6 +54,7 @@ pr("\n## 深さ (元の式の数で割った割合)\n\n| 点 | 見た所 | 新�
 for (pt, P, w, s), d in sorted(dep.items()): pr(f"| {pt} | {['今の点', '今のカットを足した点'][P]} | {['', '2 段', '範囲'][w]} | {SRC.get(s, s)} | {d[0]} | " + " | ".join(f"{100*v/d[0]:.2f}%" for v in d[1:]) + " |")
 pr("\n## 手間と検査\n\n| 種類 | 式の回数 | 秒 | 1 式あたり (µs) | 検査した式 | 切った式 |\n|---|---|---|---|---|---|")
 for k, nm in (("one", "今の生成器"), ("two", "2 段"), ("bnd", "範囲")): a = tot[k]; pr(f"| {nm} | {a[0]} | {a[1]:.1f} | {1e6*a[1]/max(a[0],1):.1f} | {a[2]} | {a[3]} |")
+pr(f"\n渡した解が実行可能でない問題 ({', '.join(k for k, v in FE.items() if not v)}) は外した (検査 {skipped[0]}、うち「切った」{skipped[1]})。\n切った式のある問題: {badp or 'なし'}")
 pr("\n## 測れなかったもの\n"); [pr(f"- {p} ({pt}): {a} {b}") for p, pt, a, b in fail]
 pr("\n検査の解の状態:", {k: sum(r["dbg"] == k for r in rows) for k in ("in", "outside", "none")})
 t = "\n".join(o); print(t)

@@ -1,5 +1,5 @@
 """診断 ENOMOTO_MIP_DIAG_MIR2 の計測: python3 run.py <出力.jsonl> <並列> <点 a,b> <問題,... か all>
-環境変数: MIR2_LIB (診断入りの enomoto_solver のある置き場)、MIR2_INST (MPS の置き場)、MIR2_SOL (dbgsol.py の解の置き場、なければ検査なし)、MIR2_TL (根の時間の上限)"""
+環境変数: MIR2_LIB (診断入りの enomoto_solver のある置き場)、MIR2_INST (MPS の置き場)、MIR2_SOL (dbgsol.py の解の置き場、なければ検査なし)、MIR2_TL (根の時間の上限)、MIR2_SEED (種、既定 1)、MIR2_SECS (測りの時間の上限、既定 60 秒)"""
 import json, os, re, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -11,7 +11,7 @@ done = {(r["p"], r["pt"]) for r in map(json.loads, OUT.open())} if OUT.exists() 
 def one(a):
     p, pt = a
     env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
-    env.update(PYTHONPATH=LIB, OPENBLAS_NUM_THREADS="1", ENOMOTO_T_MIP_SEED="1", ENOMOTO_MIP_DIAG_MIR2=pt, ENOMOTO_MIP_GENMEMO="0")
+    env.update(PYTHONPATH=LIB, OPENBLAS_NUM_THREADS="1", ENOMOTO_T_MIP_SEED=os.environ.get("MIR2_SEED", "1"), ENOMOTO_T_MIR2_SECS=os.environ.get("MIR2_SECS", "60"), ENOMOTO_MIP_DIAG_MIR2=pt, ENOMOTO_MIP_GENMEMO="0")
     if (SOL / f"{p}.txt").exists(): env["ENOMOTO_MIP_DEBUG_SOL"] = str(SOL / f"{p}.txt")
     t = time.time(); err = ""
     try:
