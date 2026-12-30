@@ -1,0 +1,94 @@
+BOUNDTRY: solve start
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: tightened 31 coefficients (skipped 0 in rows redundant within tolerance), normalized 20 integer rows
+MIP: presolve: VBLIFT l: dropped 0 terms in 0 rows using 32471 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 0 rows (0 rows emptied)
+MIP: presolve: VBLIFT g: reverted 0 rows (merged rows 0)
+MIP: presolve: merged 19 parallel rows (0 new equations)
+MIP: presolve: rows 20916 -> 19647, free columns 35378 -> 32866, nonzeros 283668 -> 270355, postsolve steps 1280 (parallel columns merged: 0 integer, 0 continuous)
+MIP: presolve: VALLINK e: nothing found (0.003s)
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: VBLIFT l: dropped 0 terms in 0 rows using 32449 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 0 rows (0 rows emptied)
+MIP: presolve: VBLIFT g: reverted 0 rows (merged rows 0)
+MIP: presolve: rows 19647 -> 19645, free columns 32864 -> 32862, nonzeros 270355 -> 270310, postsolve steps 0 (parallel columns merged: 0 integer, 0 continuous)
+MIP: presolve: VALLINK e: nothing found (0.004s)
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: VBLIFT l: dropped 0 terms in 0 rows using 32447 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 0 rows (0 rows emptied)
+MIP: presolve: VBLIFT g: reverted 0 rows (merged rows 0)
+MIP: presolve: rows 19645 -> 19643, free columns 32861 -> 32859, nonzeros 270310 -> 270288, postsolve steps 0 (parallel columns merged: 0 integer, 0 continuous)
+MIP: presolve: VALLINK e: nothing found (0.003s)
+MIP: presolve again after probing (round 1)
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: VBLIFT l: dropped 19 terms in 19 rows using 32468 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 0 rows (0 rows emptied)
+MIP: presolve: VBLIFT g: reverted 19 rows (merged rows 0)
+MIP: presolve: rows 19643 -> 19631, free columns 32833 -> 32833, nonzeros 252609 -> 252300, postsolve steps 0 (parallel columns merged: 0 integer, 0 continuous)
+MIP: presolve: VALLINK e: nothing found (0.002s)
+MIP: presolve: 2 dominated binaries fixed (0.14s)
+MIP: presolve: the dominated binary fixings dropped (2 < 0.1 x 32833 free columns)
+MIP: presolve: DUALEQ made 251 rows equations (20 with two columns) (late, 0.01s)
+MIP: presolve: DUALEQ_CS=1: 0 rows by costed continuous column singletons
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: tightened 88 coefficients (skipped 0 in rows redundant within tolerance), normalized 0 integer rows
+MIP: presolve: VBLIFT l: dropped 19 terms in 19 rows using 32379 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 0 rows (0 rows emptied)
+MIP: presolve: VBLIFT g: reverted 19 rows (merged rows 0)
+MIP: presolve: rows 19631 -> 19041, free columns 32833 -> 32513, nonzeros 252300 -> 250187, postsolve steps 240 (parallel columns merged: 0 integer, 0 continuous)
+MIP: presolve: VALLINK e: nothing found (0.004s)
+MIP: presolve: 1 dominated binaries fixed (0.08s)
+MIP: presolve: the dominated binary fixings dropped (1 < 0.1 x 32513 free columns)
+MIP: presolve: DUALEQ: presolve again: rows 19631 -> 19041, free columns 32833 -> 32513 (reduction 0.0301, min 0)
+MIP: root LP basis from the presolve LP probing: none
+MIP: LCGBANK: q 0.2426 (f 0.5000 d - c 0.5000 p0 0.970) w 1.000 -> LCG for 0.60s (bank 0.54s), hit false; LCG hits/n 0/1 tree 0/1; LCG 0.6s of 2.2s (2.23s)
+MIP: LCGBANK eff: share 0.2426 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 0.6s, tree 0.0000e0 in 2.2s, open 1.0000e0, retry L 0 (wait 2^0) T 0 (wait 2^0)
+MIP: ROOTLCG: before the root LP: closed false (1.24s in this call, 2.17s)
+MIP: solving the root LP (2.17s)
+MIP: ROOTLCG l: in the root LP: 5 LCG runs, 3.77s, closed false, solutions 0, learned 2; LCG hits/n 0/6 (12.31s); this LP only: wall 0.29s, counted 3.17s
+MIP: root LP -2.9000000000e1 (16152 iters, 12.31s)
+MIP: root LP size: rows 18452, free columns 32513, nonzeros 230082
+MIP: root LP work: 11.149271 tick-s (16152 iters, 10.146s)
+MIP: LCGGAP: root LP dual degeneracy d 0.9898 (basic + zero reduced cost / rows 1.7485)
+MIP: LCGBANK: q 0.0600 (f 0.1250 d 0.9898 c 0.5000 p0 0.970) w 1.000 -> LCG for 0.67s (bank 0.67s), hit false; LCG hits/n 0/7 tree 1/7; LCG 4.4s of 14.0s (13.98s)
+MIP: LCGBANK eff: share 0.0600 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 1.3s, tree 0.0000e0 in 3.4s, open 1.0000e0, retry L 1 (wait 2^0) T 0 (wait 2^0)
+MIP: ROOTLCG: after the root LP: closed false (1.06s in this call, 13.38s)
+MIP: LCGBANK: q 0.1175 (f 0.2447 d 0.9898 c 0.5000 p0 0.970) w 0.500 -> LCG for 0.67s (bank 0.67s), hit false; LCG hits/n 0/8 tree 1/8; LCG 5.1s of 16.9s (16.88s)
+MIP: LCGBANK eff: share 0.1175 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 1.9s, tree 0.0000e0 in 5.6s, open 1.0000e0, retry L 2 (wait 2^1) T 0 (wait 2^0)
+MIP: ROOTLCG: cut round 0: closed false (1.78s in this call, 17.97s)
+MIP: cut round 0: 8 cuts (of 152, sep 0.26s, LP 3422 iters), LP rows 18460 (cut rows mean nnz 2), obj -2.9000000000e1 (17.97s)
+MIP: cut round 0: CUTFLAT rate: rate -2.440e-15/s (2.91s) vs average -5.053e-16/s (14.06s) -> stall (reldiff -2.45e-16)
+MIP: cut round 1: root cut time cap check: clock 2.912s of cap 30.00s (min rounds 0)
+MIP: cut round 1: mpsep gate: optimal face width 24483 (threshold 9226, 18452 rows) -> wide
+MIP: LCGBANK: q 0.2302 (f 0.4795 d 0.9898 c 0.5000 p0 0.970) w 0.500 -> LCG for 0.70s (bank 0.67s), hit false; LCG hits/n 0/9 tree 1/9; LCG 5.8s of 26.6s (26.60s)
+MIP: LCGBANK eff: share 0.2302 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 2.6s, tree 0.0000e0 in 14.7s, open 1.0000e0, retry L 3 (wait 2^2) T 0 (wait 2^0)
+MIP: ROOTLCG: cut round 1: closed false (1.58s in this call, 31.44s)
+MIP: cut round 1: 23 cuts (of 205, sep 0.79s, LP 12673 iters), LP rows 18477 (cut rows mean nnz 205), obj -2.9000000000e1 (31.44s)
+MIP: cut round 1: CUTFLAT rate: rate 1.823e-15/s (9.74s) vs average 4.477e-16/s (23.80s) -> stall (reldiff 6.13e-16)
+MIP: cut round 2: root cut time cap check: clock 12.656s of cap 30.00s (min rounds 0)
+MIP: LCGBANK: q 0.2738 (f 0.5702 d 0.9898 c 0.5000 p0 0.970) w 0.500 -> LCG for 0.78s (bank 0.70s), hit false; LCG hits/n 0/10 tree 1/10; LCG 6.6s of 33.8s (33.75s)
+MIP: LCGBANK eff: share 0.2738 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 3.4s, tree 0.0000e0 in 21.1s, open 1.0000e0, retry L 4 (wait 2^3) T 0 (wait 2^0)
+MIP: ROOTLCG: cut round 2: closed false (1.67s in this call, 41.85s)
+MIP: cut round 2: 21 cuts (of 139, sep 1.74s, LP 7758 iters), LP rows 18480 (cut rows mean nnz 90), obj -2.9000000000e1 (41.85s)
+MIP: cut round 2: CUTFLAT rate: rate -4.915e-16/s (7.23s) vs average 2.290e-16/s (31.03s) -> stall (reldiff -1.23e-16)
+MIP: cut round 3: root cut time cap check: clock 19.885s of cap 30.00s (min rounds 0)
+MIP: LCGBANK: q 0.3063 (f 0.6380 d 0.9898 c 0.5000 p0 0.970) w 0.500 -> LCG for 0.78s (bank 0.78s), hit false; LCG hits/n 0/11 tree 1/11; LCG 7.4s of 41.8s (41.80s)
+MIP: LCGBANK eff: share 0.3063 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 4.2s, tree 0.0000e0 in 28.4s, open 1.0000e0, retry L 5 (wait 2^4) T 0 (wait 2^0)
+MIP: ROOTLCG: cut round 3: closed false (1.56s in this call, 53.78s)
+MIP: cut round 3: 16 cuts (of 104, sep 1.80s, LP 7968 iters), LP rows 18484 (cut rows mean nnz 270), obj -2.9000000000e1 (53.78s)
+MIP: cut round 3: CUTFLAT rate: rate 0.000e0/s (8.05s) vs average 1.818e-16/s (39.09s) -> stall (reldiff 0.00e0)
+MIP: cut round 4: root cut time cap check: clock 27.939s of cap 30.00s (min rounds 0)
+MIP: ROOTLCG: cut round 4: closed false (0.00s in this call, 64.53s)
+MIP: cut round 4: 10 cuts (of 44, sep 2.33s, LP 7680 iters), LP rows 18488 (cut rows mean nnz 269), obj -2.9000000000e1 (64.53s)
+MIP: cut round 4: CUTFLAT rate: rate 9.579e-16/s (7.42s) vs average 3.056e-16/s (46.51s) -> stall (reldiff 2.45e-16)
+MIP: cut round 5: root cut time cap check: clock 35.357s of cap 30.00s (min rounds 0) -> stop
+MIP: LCGGAP metrics final: g 1.0000 d0 0.9898 dt 0.9898 (LPs 1) c - (leaves 0, nodes 0)
+MIP: LCGBANK leaves: infeasible 0 objlim 0; this thread infeasible 0 with objective reasoning used 0 / failed by it 0
+MIP: LCGBANK node: mode Some('6') closed 0 weight 0.0000e0 to LCG 0.0000e0; k hist [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; depth/8 (n, mean k) [(0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0)]; r3 checks 0 effective 0 in 0.000s; mark work 0; LP-closed (n, w) (a) r3 (0, 0.0) (b) expl (0, 0.0) (c) none (0, 0.0) (d) no analysis (0, 0.0) (e) no LCG tightenin
+{"status": "node_limit", "objective": 88.0, "bound": -28.999999999999986, "nodes": 0, "time": 74.264}
+rc 0

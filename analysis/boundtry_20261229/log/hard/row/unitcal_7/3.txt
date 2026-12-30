@@ -1,0 +1,52 @@
+BOUNDTRY: solve start
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: tightened 3176 coefficients (skipped 0 in rows redundant within tolerance), normalized 0 integer rows
+MIP: presolve: VBLIFT l: dropped 0 terms in 0 rows using 407 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 0 rows (0 rows emptied)
+MIP: presolve: VBLIFT g: reverted 0 rows (merged rows 0)
+MIP: presolve: merged 2182 parallel rows (0 new equations)
+MIP: presolve: rows 48940 -> 38879, free columns 25755 -> 20808, nonzeros 137003 -> 113094, postsolve steps 3897 (parallel columns merged: 0 integer, 840 continuous)
+MIP: presolve: VALLINK e: nothing found (0.000s)
+MIP: presolve again after probing (round 1)
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: tightened 60 coefficients (skipped 0 in rows redundant within tolerance), normalized 0 integer rows
+MIP: presolve: VBLIFT l: dropped 0 terms in 0 rows using 171 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 0 rows (0 rows emptied)
+MIP: presolve: VBLIFT g: reverted 0 rows (merged rows 0)
+MIP: presolve: merged 2163 parallel rows (0 new equations)
+MIP: presolve: rows 38879 -> 37092, free columns 20340 -> 20046, nonzeros 113094 -> 108326, postsolve steps 2 (parallel columns merged: 0 integer, 2 continuous)
+MIP: presolve: VALLINK e: nothing found (0.000s)
+MIP: presolve: 8 dominated binaries fixed (0.02s)
+MIP: presolve: the dominated binary fixings dropped (8 < 0.1 x 20046 free columns)
+MIP: presolve: DUALEQ made 244 rows equations (76 with two columns) (late, 0.00s)
+MIP: presolve: DUALEQ_CS=1: 0 rows by costed continuous column singletons
+MIP: presolve: TREE2_FORCEQ added 42 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: tightened 49 coefficients (skipped 3 in rows redundant within tolerance), normalized 0 integer rows
+MIP: presolve: VBLIFT l: dropped 0 terms in 0 rows using 171 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 0 rows (0 rows emptied)
+MIP: presolve: VBLIFT g: reverted 0 rows (merged rows 0)
+MIP: presolve: merged 2182 parallel rows (0 new equations)
+MIP: presolve: rows 37092 -> 36635, free columns 20046 -> 19635, nonzeros 108326 -> 107071, postsolve steps 244 (parallel columns merged: 0 integer, 0 continuous)
+MIP: presolve: VALLINK e: nothing found (0.000s)
+MIP: presolve: 8 dominated binaries fixed (0.02s)
+MIP: presolve: the dominated binary fixings dropped (8 < 0.1 x 19635 free columns)
+MIP: presolve: DUALEQ: presolve again: rows 37092 -> 36635, free columns 20046 -> 19635 (reduction 0.0205, min 0)
+MIP: root LP basis from the presolve LP probing: none
+MIP: solving the root LP (0.33s)
+MIP: root LP 1.9449580550e7 (11043 iters, 2.08s)
+MIP: root LP size: rows 36620, free columns 19635, nonzeros 107041
+MIP: root LP work: 6.556512 tick-s (11043 iters, 1.748s)
+MIP: cut round 0: 1054 cuts (of 6953, sep 5.00s, LP 2249 iters), LP rows 37674 (cut rows mean nnz 2), obj 1.9509275396e7 (7.75s)
+MIP: cut round 0: CUTFLAT rate: rate 3.757e3/s (15.89s) vs average 2.660e3/s (22.45s) -> progress (reldiff 3.26e-3)
+MIP: cut round 1: root cut time cap check: clock 15.889s of cap 16.94s (min rounds 0)
+MIP: cut round 1: 172 cuts (of 2885, sep 5.60s, LP 399 iters), LP rows 37828 (cut rows mean nnz 2), obj 1.9514228352e7 (13.59s)
+MIP: cut round 1: CUTFLAT rate: rate 2.826e2/s (17.53s) vs average 1.617e3/s (39.97s) -> progress (reldiff 2.70e-4)
+MIP: cut round 2: root cut time cap check: clock 33.415s of cap 16.94s (min rounds 0) -> stop
+FORMSTAGE S: simple loop no cuts rounds 1 obj 1.9514228352e7 -> 1.9514261953e7 rows 9 secs 0.049
+FORMSTAGE L: root loop end lb 1.9514228352e7 incumbent None secs 30.159
+FORMSTAGE L: lcg closed false incumbent None conflicts 5267 lcg secs 30.159 free columns 19633 -> 19632
+{"status": "node_limit", "objective": null, "bound": 19514228.35177453, "nodes": 0, "time": 48.282}
+rc 0
