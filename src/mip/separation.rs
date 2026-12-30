@@ -16549,19 +16549,21 @@ impl<L: MipLp> Solver<'_, L> {
         vbii.add_int_vbs(&vars.is_int[..n], &glo[..n], &gup[..n], &p.rows, &p.row_lo, &p.row_up, &p.implied_bounds);
         let nii = vbii.ivub.iter().chain(&vbii.ivlb).map(|v| v.len()).sum::<usize>();
         let _ = writeln!(o, "I int vb: highs {} own {nii}", hiv.len());
-        let mut arms: Vec<(usize, bool, &VarBounds, bool)> = vec![(118, false, &vbhi, false), (119, false, &vbii, false), (112, false, &vbh, false), (113, true, &vbh, false), (116, false, &vbr, false), (117, false, &vbi, false), (100, false, vb0, false), (101, true, vb0, false), (102, false, &vbh, false), (103, true, &vbh, false), (104, false, vb0, true), (105, true, &vbh, true), (106, false, &vbr, false), (107, false, &vbi, false), (110, false, vb0, false)];
+        let mut arms: Vec<(usize, bool, &VarBounds, bool)> = vec![(118, false, &vbhi, false), (119, false, &vbii, false), (124, false, vb0, false), (125, false, &vbii, true), (112, false, &vbh, false), (113, true, &vbh, false), (116, false, &vbr, false), (117, false, &vbi, false), (100, false, vb0, false), (101, true, vb0, false), (102, false, &vbh, false), (103, true, &vbh, false), (104, false, vb0, true), (105, true, &vbh, true), (106, false, &vbr, false), (107, false, &vbi, false), (110, false, vb0, false)];
         // `ENOMOTO_MIP_PATHCMP_LIGHT=1`: 問題を広げて数えるときの軽い形 (判定に要る腕だけ、122 などの集約行の比べもしない)
         let small = env_str!("ENOMOTO_MIP_PATHCMP_LIGHT").is_some_and(|v| v != "0");
         if small {
-            arms.retain(|a| [100, 110, 112, 118, 119].contains(&a.0));
+            arms.retain(|a| [100, 104, 110, 112, 118, 119, 124, 125].contains(&a.0));
             hb.clear();
         }
         let viol = |on: bool| super::cuts::VB_VIOL.store(on, std::sync::atomic::Ordering::Relaxed);
         for (arm, tight, vb, dup) in arms {
             // 112〜117: LP の点が破っている変数上下限も使う
-            viol((112..=119).contains(&arm));
+            viol((112..=119).contains(&arm) || arm == 125);
+            // 124 = 100 + 持ち上げつきの被覆 (HiGHS の `tryGenerateCut` はいつも試す)、125 = 119 + 被覆 + 同じカットなら伸ばし続ける
+            super::cuts::LCOVER_ALL.store(arm == 124 || arm == 125, std::sync::atomic::Ordering::Relaxed);
             let v = CutVars { vb: Some(vb), ..*vars };
-            let iv = if matches!(arm, 118 | 119) { 1 } else { super::cuts::intvub_mode() };
+            let iv = if matches!(arm, 118 | 119 | 125) { 1 } else { super::cuts::intvub_mode() };
             for seed in 0..3usize {
                 self.rng = if seed == 0 { rng } else { rng ^ (0x9e37_79b9_7f4a_7c15u64.wrapping_mul(seed as u64)) | 1 };
                 PATHDIAG_VAR.with(|c| c.set(if tight { 5 } else { 0 }));
@@ -16617,6 +16619,7 @@ impl<L: MipLp> Solver<'_, L> {
             let _ = writeln!(o, "S {arm} 0 sec 0 bases {} success {ok}", hb.len());
         }
         viol(false);
+        super::cuts::LCOVER_ALL.store(false, std::sync::atomic::Ordering::Relaxed);
         PATHDIAG_VAR.with(|c| c.set(0));
         PATHDIAG_LIGHT.with(|c| c.set(light));
         self.rng = rng;
