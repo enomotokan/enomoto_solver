@@ -44,6 +44,9 @@ pub struct VarBounds {
     /// 試作 `ENOMOTO_MIP_VBCUT` (analysis/vubcut_20261230) の材料を足した表 ([`VarBounds::extend_all`])。真なら置き換えで、LP の点が破っている
     /// ものも余裕 0 とみなして使い、余裕が同じなら HiGHS の `getBestVub`・`getBestVlb` の順 ([`vb_better`]) で選び、整数列も HiGHS の条件で置き換える
     pub ext: bool,
+    /// 試作 `ENOMOTO_MIP_VBMAT` ([`super::vbmat`]) の表か (既定では偽): LP の点が破っているものも余裕 0 とみなして使い、一般整数列も
+    /// HiGHS の条件 ([`intvub_mode`] の 1) で置き換える (余裕が同じものの選びは並びの順で決めてある)
+    pub hi: bool,
 }
 
 impl VarBounds {
@@ -55,7 +58,7 @@ impl VarBounds {
             }
             c.keep.iter().map(|&j| v[j].iter().filter(|t| c.map[t.0] != usize::MAX).map(|&(z, d, e)| (c.map[z], d, e)).collect()).collect()
         };
-        VarBounds { vub: f(&self.vub), vlb: f(&self.vlb), ivub: f(&self.ivub), ivlb: f(&self.ivlb), ext: self.ext }
+        VarBounds { vub: f(&self.vub), vlb: f(&self.vlb), ivub: f(&self.ivub), ivlb: f(&self.ivlb), ext: self.ext, hi: self.hi }
     }
 }
 
@@ -1010,7 +1013,7 @@ fn substitute_with(vars: &CutVars, base: &[(usize, f64)], terms: &mut Vec<Term>,
     let ext = vars.vb.is_some_and(|v| v.ext);
     // 試作 `ENOMOTO_MIP_VBCUT`: 見た変数上下限の数 (手間に数える。今までの表では数えない)
     let mut seen = 0u64;
-    let viol = ext || VB_VIOL.load(std::sync::atomic::Ordering::Relaxed);
+    let viol = ext || vars.vb.is_some_and(|v| v.hi) || VB_VIOL.load(std::sync::atomic::Ordering::Relaxed);
     // 試作 `ENOMOTO_MIP_VBCUT`: 余裕が今の最良と同じ変数上下限を、同点の決まり ([`vb_better`]) で選ぶか
     let tie = |cur: &Sub, upper: bool, s: f64, best: f64, t: (usize, f64, f64)| -> bool {
         ext && (s - best).abs() <= 1e-9
@@ -1184,7 +1187,7 @@ fn int_vb_choice_impl(vars: &CutVars, k: usize, a: f64) -> Option<(Sub, f64, f64
     const FT: f64 = 1e-6;
     let vb = vars.vb?;
     // 試作 `ENOMOTO_MIP_VBCUT` の表なら HiGHS と同じ条件 (1)
-    let mode = intvub_mode().max(vb.ext as u8);
+    let mode = intvub_mode().max((vb.ext || vb.hi) as u8);
     if mode == 0 || k >= vb.ivub.len() || (vb.ivub[k].is_empty() && vb.ivlb[k].is_empty()) {
         return None;
     }
@@ -1279,7 +1282,7 @@ fn int_vb_choice_impl(vars: &CutVars, k: usize, a: f64) -> Option<(Sub, f64, f64
 
 fn substitute_finish(vars: &CutVars, mut terms: Vec<Term>, mut beta: f64, int_coef: &mut Vec<(usize, f64)>) -> Option<(Vec<Term>, f64)> {
     // 試作 `ENOMOTO_MIP_INTVUB`: 一般整数列を変数上下限で置き換える (z の係数を足し込むので、先に全部決めてから単純な上下限の処理をする)
-    if vars.vb.is_some_and(|vb| !vb.ivub.is_empty() && (vb.ext || intvub_mode() > 0)) {
+    if vars.vb.is_some_and(|vb| !vb.ivub.is_empty() && (vb.ext || vb.hi || intvub_mode() > 0)) {
         let mut extra: Vec<(usize, f64)> = Vec::new();
         for idx in 0..int_coef.len() {
             let (k, a) = int_coef[idx];
