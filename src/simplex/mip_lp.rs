@@ -1533,6 +1533,44 @@ pub static REBUILD_DIAG: [std::sync::atomic::AtomicU64; 3] = [const { std::sync:
 /// 右辺の丸めの誤差の見積もり: 足し引きした項の一番大きいものに対する相対 (境界の更新で足し引きを繰り返す分の余裕を入れる)
 const RHS_ROUND: f64 = 16.0 * f64::EPSILON;
 
+/// [`TwoStageLp::basis_solver`] の返り値。std の形 `σ_i a_i x + s_i = b_i`、`s_i = b_i − σ_i r_i` の LU を、行の符号 `row` と
+/// 列の符号 `col` (活動量の列は −σ) で `a_i x − r_i = 0` の形に直して使う
+pub struct BasisSolver {
+    lu: Arc<super::lu::FtLu>,
+    row: Vec<f64>,
+    col: Vec<f64>,
+    w: Vec<f64>,
+    o: Vec<f64>,
+}
+
+impl BasisSolver {
+    /// B y = v (v は行の空間、返り値は基底の位置)。`v` に上書きする
+    pub fn ftran(&mut self, v: &mut [f64]) {
+        for (a, s) in v.iter_mut().zip(&self.row) {
+            *a *= s;
+        }
+        let t = self.lu.synth_tick();
+        self.lu.solve_into(v, &mut self.w, &mut self.o);
+        self.lu.restore_synth_tick(t);
+        for ((a, o), c) in v.iter_mut().zip(&self.o).zip(&self.col) {
+            *a = o * c;
+        }
+    }
+
+    /// Bᵀ w = c (c は基底の位置、返り値は行の重み)。`c` に上書きする
+    pub fn btran(&mut self, c: &mut [f64]) {
+        for (a, d) in c.iter_mut().zip(&self.col) {
+            *a *= d;
+        }
+        let t = self.lu.synth_tick();
+        self.lu.solve_transpose_into(c, &mut self.w, &mut self.o);
+        self.lu.restore_synth_tick(t);
+        for ((a, o), s) in c.iter_mut().zip(&self.o).zip(&self.row) {
+            *a = o * s;
+        }
+    }
+}
+
 impl TwoStageLp {
     /// MIP の LP を作る。試作 `ENOMOTO_MIP_LPSCALE=1` で条件 ([`Self::attach_tw`]) に当たれば、尺度をかけた双子も持つ。
     pub fn new(col_lo: &[f64], col_up: &[f64], cost: &[f64], rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64]) -> Self {
@@ -6517,6 +6555,16 @@ impl TwoStageLp {
                 eprintln!("BINV_FACT_SECS {:.4} m {m}", t.elapsed().as_secs_f64());
             }
         }
+    }
+
+    /// 今の基底の行列 B (列は x の列と、行の活動量 r の列。LP の行 `a_i x − r_i = 0` の向き) の FTRAN・BTRAN。
+    /// 試作 `ENOMOTO_MIP_TABSTAGE` の段 2 用 ([`BasisSolver`])。分解できなければ `None`
+    pub fn basis_solver(&mut self) -> Option<BasisSolver> {
+        self.binv_ensure_lu();
+        let m = self.rows.len();
+        let lu = self.lu.clone()?;
+        let col = (0..m).map(|s| self.basic_var(s)).map(|k| if k >= self.n { -self.sigma[k - self.n] } else { 1.0 }).collect();
+        Some(BasisSolver { lu, row: self.sigma[..m].to_vec(), col, w: vec![0.0; m], o: vec![0.0; m] })
     }
 
     pub fn basis_inverse_row(&mut self, s: usize) -> Vec<f64> {

@@ -156,6 +156,10 @@ pub trait MipLp: Clone + Send + 'static {
     /// 直前の求解が実行不能だったときの双対射線 (元の行の向き、行の重み)。なければ `None`。
     fn farkas_ray(&self) -> Option<Vec<f64>>;
     fn basis_inverse_row(&mut self, s: usize) -> Vec<f64>;
+    /// 今の基底の FTRAN・BTRAN ([`TwoStageLp::basis_solver`])。ない実装では `None`
+    fn basis_solver(&mut self) -> Option<crate::simplex::mip_lp::BasisSolver> {
+        None
+    }
     /// [`Self::basis_inverse_row`] の非零 (行, 値) だけ。既定は密な版から拾う ([`TwoStageLp::basis_inverse_row_sparse`] は超疎の BTRAN の非零をそのまま返す)。
     fn basis_inverse_row_sparse(&mut self, s: usize) -> Vec<(usize, f64)> {
         self.basis_inverse_row(s).into_iter().enumerate().filter(|&(_, v)| v != 0.0).collect()
@@ -283,6 +287,9 @@ forward_impl!(
     },
     fn basis_inverse_row_sparse(&mut self, s: usize) -> Vec<(usize, f64)> {
         TwoStageLp::basis_inverse_row_sparse(self, s)
+    },
+    fn basis_solver(&mut self) -> Option<crate::simplex::mip_lp::BasisSolver> {
+        TwoStageLp::basis_solver(self)
     },
     fn basis_ref(&self) -> Cow<'_, Basis> {
         Cow::Borrowed(TwoStageLp::basis_ref(self))
