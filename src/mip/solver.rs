@@ -26081,6 +26081,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 let it0 = self.lp.total_iterations();
                 let iter_limit = crate::noconst::or(crate::noconst::Nc::NodeIt, u64::MAX / 4, (10 * self.avg_node_iters()).max(20_000));
+                // 試作 `ENOMOTO_MIP_NODECAP_FIX` ([`super::nodecap_diag::fix`]、外側の木だけ)。`x` は確認用: 6 回に 3 回わざと切る
+                let ncf = !self.params.submip;
+                let ncf_x = ncf && super::nodecap_diag::fix('x') && matches!(self.node_lps % 6, 2 | 3 | 5);
+                let iter_limit = if ncf_x { 1 } else { iter_limit };
                 // 1 回の LP の時間の上限 (平均の 50 倍、最低 0.5 秒): 数値的に悪条件の LP が再分解を繰り返して
                 // 残り時間を使い切るのを防ぐ。超えたら全論理変数基底から解き直し、それも超えたら LP なしで分枝する
                 // 区間計時 (`ENOMOTO_MIP_XPROF`、analysis/lpiter_20261123): ノードの LP の前の木の処理をここで切る
@@ -26393,6 +26397,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 let ncd = !self.params.submip && super::nodecap_diag::on();
                 let (ncd_first, mut ncd_retry, mut ncd_second) = (st == LpStatus::IterationLimit, false, false);
+                let mut ncf_did = '-';
                 let ncd_1 = (self.lp.total_iterations() - it0, crate::ticks::total() - tk_lp, t_lp.elapsed().as_secs_f64());
                 let mut ho4_retry: Option<(u64, f64, LpStatus)> = None;
                 // 試作 `ENOMOTO_MIP_ALTROOT` の `l`: 上限に当たった LP は、止まった基底から同じ上限で 1 回だけ続ける。それでも解けなければ LP なしで分枝し、
@@ -26413,27 +26418,39 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 if !alt_gave_up && matches!(st, LpStatus::Error | LpStatus::IterationLimit) {
                     // 全論理変数基底から解き直してみる
+                    // (上限で切られた LP は出発の基底を残すので、`b` は 1 回目の出発の基底)
                     let b = self.lp.basis();
-                    let slack = super::lp::Basis { col: b.col.iter().map(|_| VarStatus::Lower).collect(), row: vec![VarStatus::Basic; b.row.len()] };
-                    crate::simplex::nb_diag::tag(crate::simplex::nb_diag::SLACK_RETRY);
-                    self.lp.set_basis(&slack);
-                    let (i1, t1) = (self.lp.total_iterations(), Instant::now());
-                    st = { let _g = det_l_guard(); self.lp.solve(&capped(self, u64::MAX)) };
-                    (ncd_retry, ncd_second) = (true, matches!(st, LpStatus::TimeLimit | LpStatus::IterationLimit) && !self.time_up());
-                    if ho4_d.is_some() {
-                        ho4_retry = Some((self.lp.total_iterations() - i1, t1.elapsed().as_secs_f64(), st));
-                    }
-                    if st == LpStatus::TimeLimit && !self.time_up() {
+                    if ncf && ncd_first && super::nodecap_diag::fix('r') && b.row.iter().all(|s| *s == VarStatus::Basic) {
+                        // 試作 `NODECAP_FIX` の `r`: 1 回目も全スラック基底からだったので、解き直しは同じ計算になる。LP なしの分枝へ進む
                         st = LpStatus::Error;
+                        ncf_did = 'r';
+                    } else {
+                        let slack = super::lp::Basis { col: b.col.iter().map(|_| VarStatus::Lower).collect(), row: vec![VarStatus::Basic; b.row.len()] };
+                        crate::simplex::nb_diag::tag(crate::simplex::nb_diag::SLACK_RETRY);
+                        self.lp.set_basis(&slack);
+                        let (i1, t1) = (self.lp.total_iterations(), Instant::now());
+                        st = { let _g = det_l_guard(); self.lp.solve(&capped(self, if ncf_x && self.node_lps % 6 != 5 { 1 } else { u64::MAX })) };
+                        (ncd_retry, ncd_second) = (true, matches!(st, LpStatus::TimeLimit | LpStatus::IterationLimit) && !self.time_up());
+                        if ho4_d.is_some() {
+                            ho4_retry = Some((self.lp.total_iterations() - i1, t1.elapsed().as_secs_f64(), st));
+                        }
+                        if st == LpStatus::TimeLimit && !self.time_up() {
+                            st = LpStatus::Error;
+                        }
+                        if ncf && ncd_first && ncd_second && super::nodecap_diag::fix('b') {
+                            // 試作 `NODECAP_FIX` の `b`: 全スラック基底を子に渡さず、1 回目の出発の基底に戻してから分枝する
+                            self.lp.set_basis(&b);
+                            ncf_did = 'b';
+                        }
                     }
                 }
                 if ncd {
                     let w = (crate::ticks::total() - tk_lp, t_lp.elapsed().as_secs_f64());
-                    super::nodecap_diag::note(ncd_first, ncd_retry, ncd_second, w);
+                    super::nodecap_diag::note(ncd_first, ncd_retry, ncd_second || ncf_did == 'r', w);
                     // 切られた LP と、2 秒を超えた LP を 1 行ずつ (1 回目・合わせた分の反復・手間 (10 億)・秒、上限、潜りの深さ)
                     if ncd_first || w.1 > 2.0 {
                         eprintln!(
-                            "NODECAPLP t {:.1} node {} depth {} plunge {} resolve {} restored {} cut {}{} it {} / {} tk {:.3} / {:.3} s {:.2} / {:.2} lim_it {} lim_tk {:.3} root_tk {:.3} st {:?}",
+                            "NODECAPLP t {:.1} node {} depth {} plunge {} resolve {} restored {} cut {}{} it {} / {} tk {:.3} / {:.3} s {:.2} / {:.2} lim_it {} lim_tk {:.3} root_tk {:.3} fix {ncf_did} st {:?}",
                             self.start.elapsed().as_secs_f64(), self.nodes, node.depth, plunge_depth, resolves, self.restored_now as u8, ncd_first as u8, ncd_second as u8,
                             ncd_1.0, self.lp.total_iterations() - it0, ncd_1.1 * 1e-9, w.0 * 1e-9, ncd_1.2, w.1, iter_limit, cap_tk * 1e-9, self.root_lp_ticks * 1e-9, st
                         );
