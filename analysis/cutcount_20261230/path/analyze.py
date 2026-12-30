@@ -11,7 +11,7 @@ LIM = 900.0  # 1 点の集計の上限 (秒)。判定に使う腕を先に測る
 F = float
 def parse_cut(w):
     nb = int(w[5]); q = 6 + 2 * nb
-    base = w[6:q]; rhs = F(w[q]); k = int(w[q + 1]); r = w[q + 2:q + 2 + 2 * k]
+    base = None; rhs = F(w[q]); k = int(w[q + 1]); r = w[q + 2:q + 2 + 2 * k]
     return int(w[1]), int(w[2]), int(w[3]), int(w[4]), base, np.array(r[0::2], dtype=np.int32), np.array(r[1::2], dtype=float), rhs
 def model(rd, m=None, ints=False):
     n, rows = len(rd["lo"]), rd["rows"][:m]
@@ -46,7 +46,12 @@ def one(f):
     S = {}; info = []
     for fn in (stem.with_suffix(".highs"), stem.with_suffix(".ours")):
         if not fn.exists(): r["miss"] = fn.suffix; continue
+        big = fn.stat().st_size > 5e8  # 大きすぎる点は種 0 と対照 (100・110 の種 1) だけを読む (メモリのため)。印を残す
+        if big: r["big"] = True
         for l in open(fn):
+            if big and l[0] == "K":
+                q = l.split(None, 3)
+                if q[2] != "0" and (q[1], q[2]) not in (("100", "1"), ("110", "1")): continue
             w = l.split()
             if w[0] == "K": k = parse_cut(w); S.setdefault((k[0], k[1]), []).append(k)
             elif w[0] in "SI": info.append(l.strip())
