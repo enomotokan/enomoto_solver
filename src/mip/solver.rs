@@ -26391,6 +26391,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if st == LpStatus::TimeLimit && !self.time_up() {
                     st = LpStatus::IterationLimit;
                 }
+                let ncd = !self.params.submip && super::nodecap_diag::on();
+                let (ncd_first, mut ncd_retry, mut ncd_second) = (st == LpStatus::IterationLimit, false, false);
                 let mut ho4_retry: Option<(u64, f64, LpStatus)> = None;
                 // 試作 `ENOMOTO_MIP_ALTROOT` の `l`: 上限に当たった LP は、止まった基底から同じ上限で 1 回だけ続ける。それでも解けなければ LP なしで分枝し、
                 // 子はそこまで進んだ基底から始める
@@ -26416,12 +26418,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.lp.set_basis(&slack);
                     let (i1, t1) = (self.lp.total_iterations(), Instant::now());
                     st = { let _g = det_l_guard(); self.lp.solve(&capped(self, u64::MAX)) };
+                    (ncd_retry, ncd_second) = (true, matches!(st, LpStatus::TimeLimit | LpStatus::IterationLimit) && !self.time_up());
                     if ho4_d.is_some() {
                         ho4_retry = Some((self.lp.total_iterations() - i1, t1.elapsed().as_secs_f64(), st));
                     }
                     if st == LpStatus::TimeLimit && !self.time_up() {
                         st = LpStatus::Error;
                     }
+                }
+                if ncd {
+                    super::nodecap_diag::note(ncd_first, ncd_retry, ncd_second, (crate::ticks::total() - tk_lp, t_lp.elapsed().as_secs_f64()));
                 }
                 // LP の実行不能の判定が際どいとき (Farkas の射線の余裕が、行・列を許容誤差 FEASTOL まで破ってよい場合に埋まる程度)、
                 // 実行不能を信用しない: 全論理変数基底から解き直し、それでも際どく実行不能なら LP が解けないものとして扱う
@@ -52213,6 +52219,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.verbose && self.snap.is_none() && !self.params.submip && self.pool_tid == 0 {
             let r = crate::ticks::raw();
             self.altroot_end_log();
+            if !self.params.submip && super::nodecap_diag::on() {
+                super::nodecap_diag::report((crate::ticks::total(), self.start.elapsed().as_secs_f64()));
+            }
             eprintln!("MIP: TICKS cpu {:.3} total {:.0} {}", super::cap_clock(), crate::ticks::total(), (0..crate::ticks::NK).map(|k| format!("{} {}", crate::ticks::NAMES[k], r[k])).collect::<Vec<_>>().join(" "));
             // 別スレッドを待った手間 (札 `ENOMOTO_MIP_TICKPAR` で足す量。足していなくても出す)
             let w = crate::ticks::waits();
