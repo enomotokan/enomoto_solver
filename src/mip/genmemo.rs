@@ -234,7 +234,7 @@ mod tests {
             if round % 23 == 0 {
                 vb.vub[7 + round % 5][0].1 = 4.0 + (rnd() * 6.0).floor();
             }
-            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: Some(&vb), imp: None };
+            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: Some(&vb), imp: None, rc: None };
             // 行の番号のずれ・中身の変わり
             if round % 31 == 0 {
                 let r = rows.remove(round % 7);

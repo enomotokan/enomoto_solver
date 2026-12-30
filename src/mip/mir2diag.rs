@@ -399,7 +399,7 @@ mod tests {
             x.push(0.0);
             let act: f64 = (0..n).map(|j| base[j].1 * x[j]).sum();
             x[n] = ((act - rhs) / -base[n].1).max(0.0);
-            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: None, imp: None };
+            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: None, imp: None, rc: None };
             for c in f(&vars, &base, rhs) {
                 cuts += 1;
                 let mut p = lo.clone();

@@ -10705,6 +10705,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         lcgclq_graph: None,
         vbounds: None,
         vbounds_impl: None,
+        vbounds_ext: None,
         vbounds_impl_tree: None,
         vb_impl_added: Vec::new(),
         vb_impl_rootx: snap.as_ref().and_then(|sn| sn.vb_impl_rootx.clone()),
@@ -38746,7 +38747,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         for &(j, a) in coefs {
             x[j] = if a > 0.0 { gl[j] + sc * (self.dom.lo[j].max(gl[j]) - gl[j]) } else { gu[j] - sc * (gu[j] - self.dom.up[j].min(gu[j])) };
         }
-        let vars = super::cuts::CutVars { lo: gl, up: gu, is_int: &p.is_int, x: &x, vb: None, imp: None };
+        let vars = super::cuts::CutVars { lo: gl, up: gu, is_int: &p.is_int, x: &x, vb: None, imp: None, rc: None };
         let cut = super::cuts::cmir(&vars, coefs, rhs);
         self.proof_cmir_x = Some(x);
         self.proof_cmir_stats[0] += 1;

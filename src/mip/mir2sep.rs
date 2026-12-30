@@ -147,7 +147,7 @@ impl<L: MipLp> Solver<'_, L> {
             let mut xv = a.x.clone();
             xv.extend(k.rows.iter().map(|r| r.iter().map(|&(j, v)| v * a.x[j]).sum::<f64>()));
             let Kept { lo, up, is_int, vb, imp, .. } = &k;
-            let vars = CutVars { lo, up, is_int, x: &xv, vb: vb.as_ref(), imp: imp.as_deref() };
+            let vars = CutVars { lo, up, is_int, x: &xv, vb: vb.as_ref(), imp: imp.as_deref(), rc: None };
             let mut out: Vec<Vec<Cut>> = (0..3).map(|_| Vec::new()).collect();
             let mut st = stat;
             for (bi, b) in bases.iter().enumerate() {

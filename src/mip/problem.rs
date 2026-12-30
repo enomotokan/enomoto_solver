@@ -133,6 +133,8 @@ pub(crate) struct PreStruct {
     /// 試作 `ENOMOTO_MIP_DEPDROP` の `h` (既定オフ、analysis/candabl_20261202 9 節): `s` で MIP の行から消した従属な等式 (係数・右辺)。
     /// 行の違反を数える局所探索 (FJ・Local-MIP) には、これを足した問題 ([`MipProblem::with_dep_rows`]) を渡す
     pub(crate) dep_rows: Option<std::sync::Arc<Vec<(Vec<(usize, f64)>, f64)>>>,
+    /// 試作 `ENOMOTO_MIP_VBCUT` ([`super::separation::vbcut`]): 材料を足した変数上下限の表。外側の最初の分離で 1 度だけ作り、全スレッドで使う
+    pub(crate) vbx: std::sync::OnceLock<std::sync::Arc<super::cuts::VarBounds>>,
 }
 
 impl MipProblem {

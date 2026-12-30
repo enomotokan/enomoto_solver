@@ -78,7 +78,7 @@ impl<L: MipLp> Solver<'_, L> {
             }
         }
         let x = self.lp.col_values();
-        let vars = CutVars { lo: &clo, up: &cup, is_int: &is_int, x: &x[..n], vb: None, imp: None };
+        let vars = CutVars { lo: &clo, up: &cup, is_int: &is_int, x: &x[..n], vb: None, imp: None, rc: None };
         let inc = self.incumbent.as_ref().map(|(_, v)| v.clone());
         let maxpar = tunable!("ENOMOTO_T_CUTSEL_MAXPAR", 0.3, f64);
         // 始点の数は経路集約と同じ上限

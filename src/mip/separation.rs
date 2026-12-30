@@ -420,6 +420,17 @@ fn gen_type() -> bool {
 /// ものを全部残す (最大 3 本という上限は、一度も届かないので 2026-12-24 になくした: analysis/dynparam_20261223/remove_cuts.md。倍率は `ENOMOTO_T_MIP_GEN_TOP3_REL` で GEN_TOP3 だけ変えられる)。平行度・本数は全体の選択に任せる。`ENOMOTO_MIP_GEN_TYPE` より優先。
 /// `ENOMOTO_MIP_GEN_TOP3_LOG` で集約行ごとの候補の数と下限以上の数を `GENTOP3 n above` と出す (診断)
 /// 試作 `ENOMOTO_MIP_AGGRSEL` ([`Solver::path_aggregation_highs`] の相手の行を SCIP の点数で選ぶ、analysis/aggrsel_20261121)
+/// 試作 `ENOMOTO_MIP_VBCUT=<文字>` (既定では使わない、analysis/vubcut_20261230):
+/// - `m`: c-MIR の置き換えの変数上下限の材料を増やす ([`super::cuts::VarBounds::extend_all`])。破れたものも使い、同点の選びも HiGHS に合わせる
+/// - `r`: `m`・`c` を外側の根の分離だけで使う (ノードの分離では普段の表)
+/// - `c`: LP の点が破っている (行から作った) 変数上下限を、2 非零の候補として足す。どれを残すかは今の選びに任せる
+///
+/// サブ MIP では使わない
+pub(crate) fn vbcut(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_VBCUT").filter(|v| *v != "0" && *v != "off").unwrap_or("").to_string()).contains(c)
+}
+
 /// 試作 `ENOMOTO_MIP_VB_ROWIMPL` (既定では使わない、analysis/treebound_20261201 §7): 切除平面の変数上下限に、行 1 本ずつからの含意の
 /// 変数上下限 ([`VarBounds::add_row_implied`]、HiGHS の `extractCliques` と同じ) を足す
 fn vb_rowimpl() -> bool {
@@ -1284,6 +1295,8 @@ pub(super) struct SepMats {
     pub(super) vbounds: Option<std::sync::Arc<super::cuts::VarBounds>>,
     /// 試作 `ENOMOTO_MIP_VB_IMPL` ([`Self::separate`]): `vbounds` にプロービングの含意の変数上下限を足したもの (最初の分離で作る)
     pub(super) vbounds_impl: Option<std::sync::Arc<super::cuts::VarBounds>>,
+    /// 試作 `ENOMOTO_MIP_VBCUT` ([`vbcut`]): 材料を足した表 (前処理の構造 [`super::problem::PreStruct::vbx`] と同じ実体)
+    pub(super) vbounds_ext: Option<std::sync::Arc<super::cuts::VarBounds>>,
     pub(super) vbounds_impl_tree: Option<std::sync::Arc<super::cuts::VarBounds>>,
     /// 試作 `ENOMOTO_MIP_VB_IMPL` の `t`: 含意から足した変数上下限 (列, 上側か, y, d, e) と、外側の根の最後の分離の LP 解・
     /// 木で使う変数上下限 (`vbounds` + 根の LP 解で張り付いていた含意だけ)
@@ -3768,7 +3781,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         for b in [&base, &neg] {
             let n0 = cands.len();
             for &pt in points {
-                let v = CutVars { lo: vars.lo, up: vars.up, is_int: vars.is_int, x: pt, vb: vars.vb, imp: vars.imp };
+                let v = CutVars { lo: vars.lo, up: vars.up, is_int: vars.is_int, x: pt, vb: vars.vb, imp: vars.imp, rc: vars.rc };
                 for raw in generate_cuts(&v, b, 0.0, false, false) {
                     cnt[1] += 1;
                     cands.extend(finish_cut(raw, n, lp_rows, &self.smat.cut_int, sglo, sgup, x, self.incumbent.as_ref().map(|(_, v)| v.as_slice())));
@@ -10645,7 +10658,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return None;
         }
         let mut m = self.sep.tls.genmemo.take().unwrap_or_default();
-        let vb = [&self.smat.vbounds, &self.smat.vbounds_impl_tree].into_iter().flatten().find(|a| vars.vb.is_some_and(|v| std::ptr::eq(v, std::sync::Arc::as_ptr(a))));
+        let vb = [&self.smat.vbounds, &self.smat.vbounds_impl_tree, &self.smat.vbounds_ext].into_iter().flatten().find(|a| vars.vb.is_some_and(|v| std::ptr::eq(v, std::sync::Arc::as_ptr(a))));
         m.begin(vars, nrows, vb);
         Some(m)
     }
@@ -12162,6 +12175,28 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else {
             vb
         };
+        // 試作 `ENOMOTO_MIP_VBCUT` ([`vbcut`])
+        let vbc_here = !self.params.submip && (!vbcut('r') || vb_at_root);
+        let (vbc_m, vbc_c) = (vbc_here && vbcut('m'), vbc_here && vbcut('c'));
+        if (vbc_m || vbc_c) && self.smat.vbounds_ext.is_none() {
+            let base = self.smat.vbounds.as_ref().unwrap();
+            let verbose = self.params.verbose && !self.params.submip;
+            let make = || {
+                let mut v: VarBounds = (**base).clone();
+                let t = std::time::Instant::now();
+                let s = v.extend_all(&p.is_int, &self.smat.cut_int[..n], &sglo[..n], &sgup[..n], &p.rows, &p.row_lo, &p.row_up, &p.implied_bounds);
+                if verbose {
+                    eprintln!("MIP: VBCUT: {} variable bounds from single rows, {} from probing, {} on integer columns, {} dominated ({:.3}s, restart {})", s[0], s[1], s[2], s[3], t.elapsed().as_secs_f64(), self.params.restarts);
+                }
+                std::sync::Arc::new(v)
+            };
+            self.smat.vbounds_ext = Some(match p.pre.as_ref() {
+                Some(s) => s.vbx.get_or_init(make).clone(),
+                None => make(),
+            });
+        }
+        let vb = if vbc_m { self.smat.vbounds_ext.clone() } else { vb };
+        let vbc_rc: Option<Vec<f64>> = vbc_m.then(|| self.lp.reduced_costs());
         // 試作 `ENOMOTO_MIP_IMPLINT_TU2` の `a` ([`Solver::cut_imp`]): TU2 で足した暗に整数の列は連続の印に戻し、`imp` で渡す
         if !self.smat.cut_imp.is_empty() {
             for j in 0..n {
@@ -12172,7 +12207,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let cut_imp = self.smat.cut_imp.clone();
         let imp = if cut_imp.is_empty() { None } else { Some(&cut_imp[..]) };
-        let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &xv, vb: if env_str!("ENOMOTO_MIP_NO_VB").is_some() { None } else { vb.as_deref() }, imp };
+        let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &xv, vb: if env_str!("ENOMOTO_MIP_NO_VB").is_some() { None } else { vb.as_deref() }, imp, rc: vbc_rc.as_deref() };
         if super::cuts::mir2::recording() {
             super::cuts::mir2::keep(&vars, &lp_rows[..mr]);
         }
@@ -12195,7 +12230,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     for row in lp_rows {
                         xvh.push(row.iter().map(|&(j, a)| a * xh[j]).sum());
                     }
-                    let vars_h = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &xvh, vb: vb.as_deref(), imp: None };
+                    let vars_h = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &xvh, vb: vb.as_deref(), imp: None, rc: None };
                     let mut ch: Vec<Candidate> = Vec::new();
                     let mut push_h = |raw: Option<RawCut>, cands: &mut Vec<Candidate>, s: &Solver<L>| {
                         if let Some(raw) = raw {
@@ -12714,6 +12749,23 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let ib_gen_auto = !light && super::gr_auto() && super::implbd_genint_for(&p.is_int, &p.col_lo, &p.col_up);
         let ib_gen = !ib_all && ib_gen_auto;
         let ib_cont = ib_cont || ib_gen;
+        // 試作 `ENOMOTO_MIP_VBCUT` の `c` ([`vbcut`]): LP の点が破っている変数上下限 (材料を足した表の全部) を候補にする
+        if let Some(vx) = self.smat.vbounds_ext.clone().filter(|_| vbc_c) {
+            let mut nnz = 0u64;
+            for (l, g) in [(&vx.vub, 1.0f64), (&vx.vlb, -1.0), (&vx.ivub, 1.0), (&vx.ivlb, -1.0)] {
+                for (k, q) in l.iter().enumerate() {
+                    nnz += q.len() as u64;
+                    for &(y, d, e) in q {
+                        // g x_k - g d y <= g e
+                        if g * (x[k] - d * x[y] - e) > 1e-6 * (1.0 + d * d).sqrt() * (1.0 + e.abs()) {
+                            let coefs = if y < k { vec![(y, -g * d), (k, g)] } else { vec![(k, g), (y, -g * d)] };
+                            push(Some(RawCut { coefs, rhs: g * e, kind: 0 }), &mut cands, self);
+                        }
+                    }
+                }
+            }
+            crate::ticks::add(crate::ticks::SEP, nnz);
+        }
         // 試作 `ENOMOTO_MIP_LAZYPROBE`: 根のループで得た含意も同じ形で使う
         let lzp_implied = std::mem::take(&mut self.lzp.implied);
         if (ib_all || ib_cont) && !(p.implied_bounds.is_empty() && lzp_implied.is_empty()) && self.sep_src_on(sepprof::SRC_IMPLBD, light) {
@@ -16033,7 +16085,7 @@ mod mushagg_tests {
             let _ = m;
             let mut vb = VarBounds::from_rows(n, &is_int, &rows, &rlo, &rup);
             vb.add_int_vbs(&is_int, &lo, &up, &rows, &rlo, &rup, &[]);
-            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: Some(&vb), imp: None };
+            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: Some(&vb), imp: None, rc: None };
             let (groups, _, _, _) = mush_agg_cuts(&vars, &p, &x, 3);
             let mut all: Vec<RawCut> = groups.into_iter().flatten().collect();
             let n_agg = all.len();
@@ -16073,7 +16125,7 @@ mod mushagg_tests {
         let mut vb = VarBounds::default();
         vb.add_int_vbs(&is_int, &lo, &up, &rows, &rlo, &rup, &[]);
         let x = vec![0.0, 0.0, 0.0, 0.0];
-        let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: Some(&vb), imp: None };
+        let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: Some(&vb), imp: None, rc: None };
         let c = super::super::cuts::vb_cover_cut(&vars, &[(0, 1.0), (1, -1.0)], -1.0).expect("cut");
         assert_eq!(c.coefs.to_vec(), vec![(2, -1.0), (3, -1.0)]);
         assert_eq!(c.rhs, -1.0);
@@ -16278,7 +16330,7 @@ mod tabcmp_tests {
             println!("TABCMP VBDIFF only highs {only_h}, only ours {only_o}");
         }
         println!("TABCMP n {n} m {m} bases {} row integrality mismatches {mism} | VB ours (vub, vlb) {:?} highs {:?} | using {vbmode}", bases.len(), cnt(&ovb), cnt(&hvb));
-        let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &xv, vb, imp: None };
+        let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &xv, vb, imp: None, rc: None };
         let (mut sum_h, mut sum_o, mut n_h, mut n_o) = (0.0, 0.0, 0usize, 0usize);
         // `ENOMOTO_TABCMP_OUT=ファイル`: 当方のカット (列の空間) を `O 番号 右辺 長さ (列 係数)*` で書く (LP での比べは rstcmp/lpcmp.py)
         let mut out = std::env::var("ENOMOTO_TABCMP_OUT").ok().map(|f| std::io::BufWriter::new(std::fs::File::create(f).unwrap()));
@@ -16565,7 +16617,7 @@ mod base_amax_tests {
     fn fixed_column_does_not_raise_the_drop_threshold() {
         let (lo, up, x) = ([0.0; 3], [0.0, 10.0, 7.0], [0.0; 3]);
         let is_int = [true; 3];
-        let vars = super::super::cuts::CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: None, imp: None };
+        let vars = super::super::cuts::CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: None, imp: None, rc: None };
         let agg = [9.0e13, 1.0e8, 48.0];
         let amax = base_amax(&[0, 1, 2], &agg, &vars);
         assert_eq!(amax, 1.0e8);
@@ -16574,7 +16626,7 @@ mod base_amax_tests {
     }
 
     fn vars_of<'a>(lo: &'a [f64], up: &'a [f64], is_int: &'a [bool], x: &'a [f64]) -> super::super::cuts::CutVars<'a> {
-        super::super::cuts::CutVars { lo, up, is_int, x, vb: None, imp: None }
+        super::super::cuts::CutVars { lo, up, is_int, x, vb: None, imp: None, rc: None }
     }
 
     /// 固定でない列の係数 1e7 が閾値を 1e-2 に上げても、係数 1 の列が δ になりうる行では値 5e-3 の項を落とさない。値がほぼ 0 の項は落とす
