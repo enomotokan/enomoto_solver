@@ -14558,8 +14558,10 @@ fn pathh_row_types(vars: &CutVars, lp_rows: &[Vec<(usize, f64)>], n: usize) -> (
     let bound_dist = |j: usize| -> f64 { pathh_bound_dist(vars, j) };
     // 行の型: 0 使わない, 1 <=, -1 >=, 2 等式
     let mut rtype = vec![0i8; m];
+    // 診断 `ENOMOTO_MIP_PATHCMP` の腕 128〜130: 行の余りの境界を活動量で埋めても、行の型は元の境界で決める (HiGHS と同じ)
+    let raw = pathcmp::RAWBD.with(|c| c.take());
     for i in 0..m {
-        let (l, u) = (vars.lo[n + i], vars.up[n + i]);
+        let (l, u) = raw.as_ref().map_or((vars.lo[n + i], vars.up[n + i]), |v| v[i]);
         if l == u {
             rtype[i] = 2;
             continue;
@@ -14579,6 +14581,7 @@ fn pathh_row_types(vars: &CutVars, lp_rows: &[Vec<(usize, f64)>], n: usize) -> (
             1
         };
     }
+    pathcmp::RAWBD.with(|c| c.set(raw));
     let cont: Vec<bool> = (0..n).map(|j| !vars.is_int[j] && bound_dist(j) > 0.0).collect();
     let mut num_cont = vec![0usize; m];
     let mut col_rows: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n];
@@ -16635,6 +16638,8 @@ mod pathcmp {
         pub(super) static REC: RefCell<Option<St>> = const { RefCell::new(None) };
         static ARMED: Cell<bool> = const { Cell::new(false) };
         pub(super) static OUT: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
+        /// 腕 128〜130: 埋める前の行の境界 (行の型を決めるのに使う)
+        pub(super) static RAWBD: Cell<Option<Vec<(f64, f64)>>> = const { Cell::new(None) };
     }
     static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     fn mode() -> Option<&'static str> {
@@ -16806,21 +16811,43 @@ impl<L: MipLp> Solver<'_, L> {
             v
         };
         let (vbt, vbit) = (tie(&vbhi), tie(&vbii));
-        let mut arms: Vec<(usize, bool, &VarBounds, bool)> = vec![(126, false, &vbt, false), (127, false, &vbit, true), (118, false, &vbhi, false), (119, false, &vbii, false), (124, false, vb0, false), (125, false, &vbii, true), (112, false, &vbh, false), (113, true, &vbh, false), (116, false, &vbr, false), (117, false, &vbi, false), (100, false, vb0, false), (101, true, vb0, false), (102, false, &vbh, false), (103, true, &vbh, false), (104, false, vb0, true), (105, true, &vbh, true), (106, false, &vbr, false), (107, false, &vbi, false), (110, false, vb0, false)];
+        let mut arms: Vec<(usize, bool, &VarBounds, bool)> = vec![(128, false, vb0, false), (129, false, vb0, false), (130, false, &vbit, true), (126, false, &vbt, false), (127, false, &vbit, true), (118, false, &vbhi, false), (119, false, &vbii, false), (124, false, vb0, false), (125, false, &vbii, true), (112, false, &vbh, false), (113, true, &vbh, false), (116, false, &vbr, false), (117, false, &vbi, false), (100, false, vb0, false), (101, true, vb0, false), (102, false, &vbh, false), (103, true, &vbh, false), (104, false, vb0, true), (105, true, &vbh, true), (106, false, &vbr, false), (107, false, &vbi, false), (110, false, vb0, false)];
         // `ENOMOTO_MIP_PATHCMP_LIGHT=1`: 問題を広げて数えるときの軽い形 (判定に要る腕だけ、122 などの集約行の比べもしない)
         let small = env_str!("ENOMOTO_MIP_PATHCMP_LIGHT").is_some_and(|v| v != "0");
         if small {
-            arms.retain(|a| [100, 104, 110, 112, 118, 119, 124, 125, 126, 127].contains(&a.0));
+            arms.retain(|a| [100, 104, 110, 112, 118, 119, 124, 125, 126, 127, 128, 129, 130].contains(&a.0));
             hb.clear();
         }
         let viol = |on: bool| super::cuts::VB_VIOL.store(on, std::sync::atomic::Ordering::Relaxed);
+        // 128 = 100、129 = 124、130 = 127 で、行の余りの無限の側の境界を行の活動量の最小・最大で埋めたもの (HiGHS の `slackLower`・`slackUpper`)。
+        // 埋めないと、一般の整数の余りに上限が無いので、混合整数の被覆を使えない
+        let (mut lof, mut upf) = (vars.lo.to_vec(), vars.up.to_vec());
+        for (i, r) in lp_rows.iter().enumerate() {
+            let k = n + i;
+            let act = |up: bool| r.iter().map(|&(j, a)| if (a > 0.0) == up { a * gup[j] } else { a * glo[j] }).sum::<f64>();
+            let int = vars.is_int[k];
+            if lof[k] == f64::NEG_INFINITY {
+                let v = act(false);
+                lof[k] = if int { (v - 1e-6).ceil() } else { v - 1e-9 * v.abs().max(1.0) };
+            }
+            if upf[k] == f64::INFINITY {
+                let v = act(true);
+                upf[k] = if int { (v + 1e-6).floor() } else { v + 1e-9 * v.abs().max(1.0) };
+            }
+        }
+        let raw: Vec<(f64, f64)> = (0..lp_rows.len()).map(|i| (vars.lo[n + i], vars.up[n + i])).collect();
         for (arm, tight, vb, dup) in arms {
             // 112〜117: LP の点が破っている変数上下限も使う
-            viol((112..=119).contains(&arm) || (125..=127).contains(&arm));
+            viol((112..=119).contains(&arm) || (125..=127).contains(&arm) || arm == 130);
             // 124 = 100 + 持ち上げつきの被覆 (HiGHS の `tryGenerateCut` はいつも試す)、125 = 119 + 被覆 + 同じカットなら伸ばし続ける
-            super::cuts::LCOVER_ALL.store(matches!(arm, 124 | 125 | 127), std::sync::atomic::Ordering::Relaxed);
-            let v = CutVars { vb: Some(vb), ..*vars };
-            let iv = if matches!(arm, 118 | 119 | 125 | 126 | 127) { 1 } else { super::cuts::intvub_mode() };
+            super::cuts::LCOVER_ALL.store(matches!(arm, 124 | 125 | 127 | 129 | 130), std::sync::atomic::Ordering::Relaxed);
+            let mut v = CutVars { vb: Some(vb), ..*vars };
+            let fill = matches!(arm, 128..=130);
+            if fill {
+                (v.lo, v.up) = (&lof, &upf);
+            }
+            pathcmp::RAWBD.with(|c| c.set(fill.then(|| raw.clone())));
+            let iv = if matches!(arm, 118 | 119 | 125 | 126 | 127 | 130) { 1 } else { super::cuts::intvub_mode() };
             for seed in 0..3usize {
                 self.rng = if seed == 0 { rng } else { rng ^ (0x9e37_79b9_7f4a_7c15u64.wrapping_mul(seed as u64)) | 1 };
                 PATHDIAG_VAR.with(|c| c.set(if tight { 5 } else { 0 }));
@@ -16876,6 +16903,7 @@ impl<L: MipLp> Solver<'_, L> {
             let _ = writeln!(o, "S {arm} 0 sec 0 bases {} success {ok}", hb.len());
         }
         viol(false);
+        pathcmp::RAWBD.with(|c| c.set(None));
         super::cuts::LCOVER_ALL.store(false, std::sync::atomic::Ordering::Relaxed);
         PATHDIAG_VAR.with(|c| c.set(0));
         PATHDIAG_LIGHT.with(|c| c.set(light));
