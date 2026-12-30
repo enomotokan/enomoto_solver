@@ -1,0 +1,58 @@
+MIP: SHRINK presolve end: restart 0, t 0.006s, incumbent 1.1427550000e6, fixed integer columns 0, free columns 200 of 200, root reduced-cost fixings 0
+LCGB {"t":0.018,"secs":0.0090,"used":0.0091,"hit":true,"tree_hit":false,"share":0.00000,"spent":0.009,"n":1,"hits":1,"tree_secs":0.0090}
+MIP: LCGBANK: q 0.1066 (f 0.5000 d - c 0.5000 p0 0.426) w 1.000 -> LCG for 0.01s (bank 0.01s), hit true; LCG hits/n 1/1 tree 0/1; LCG 0.0s of 0.0s (0.01s)
+MIP: LCGBANK eff: share 0.1066 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 0.0s, tree 0.0000e0 in 0.0s, open 1.0000e0, retry L 0 (wait 2^0) T 0 (wait 2^0)
+MIP: SHRINK root LP end: restart 0, t 0.017s, incumbent 1.1414580000e6, fixed integer columns 0, free columns 200 of 200, root reduced-cost fixings 0
+LCGB {"t":0.052,"secs":0.0181,"used":0.0205,"hit":false,"tree_hit":true,"share":0.00000,"spent":0.030,"n":2,"hits":1,"tree_secs":0.0138}
+MIP: LCGBANK: q 0.0378 (f 0.4545 d 0.3906 c 0.5000 p0 0.426) w 2.000 -> LCG for 0.02s (bank 0.02s), hit false; LCG hits/n 1/2 tree 1/2; LCG 0.0s of 0.0s (0.03s)
+MIP: LCGBANK eff: share 0.0378 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 0.0s, tree 0.0000e0 in 0.0s, open 1.0000e0, retry L 1 (wait 2^0) T 1 (wait 2^0)
+LCGB {"t":0.130,"secs":0.0410,"used":0.0428,"hit":false,"tree_hit":false,"share":0.00000,"spent":0.072,"n":3,"hits":1,"tree_secs":0.0346}
+MIP: LCGBANK: q 0.0527 (f 0.6333 d 0.3906 c 0.5000 p0 0.426) w 1.000 -> LCG for 0.04s (bank 0.04s), hit false; LCG hits/n 1/3 tree 1/3; LCG 0.1s of 0.1s (0.09s)
+MIP: LCGBANK eff: share 0.0527 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 0.1s, tree 0.0000e0 in 0.1s, open 1.0000e0, retry L 2 (wait 2^1) T 2 (wait 2^1)
+LCGB {"t":0.307,"secs":0.0855,"used":0.0862,"hit":false,"tree_hit":false,"share":0.00000,"spent":0.159,"n":4,"hits":1,"tree_secs":0.0906}
+MIP: LCGBANK: q 0.0620 (f 0.7447 d 0.3906 c 0.5000 p0 0.426) w 1.000 -> LCG for 0.09s (bank 0.09s), hit false; LCG hits/n 1/4 tree 1/4; LCG 0.2s of 0.2s (0.22s)
+MIP: LCGBANK eff: share 0.0620 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 0.2s, tree 0.0000e0 in 0.1s, open 1.0000e0, retry L 3 (wait 2^2) T 2 (wait 2^1)
+LCGB {"t":0.835,"secs":0.1724,"used":0.1731,"hit":false,"tree_hit":false,"share":0.00000,"spent":0.332,"n":5,"hits":1,"tree_secs":0.3551}
+MIP: LCGBANK: q 0.0677 (f 0.8129 d 0.3906 c 0.5000 p0 0.426) w 1.000 -> LCG for 0.17s (bank 0.17s), hit false; LCG hits/n 1/5 tree 1/5; LCG 0.3s of 0.7s (0.66s)
+MIP: LCGBANK eff: share 0.0677 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 0.3s, tree 0.0000e0 in 0.5s, open 1.0000e0, retry L 4 (wait 2^3) T 2 (wait 2^1)
+TRSTAT: tree start outer 3.36 solve 3.32 restarts 0 lb 1.6327720692e5 ub 1.1414580000e6
+LCGB {"t":2.711,"secs":0.3461,"used":0.3461,"hit":true,"tree_hit":true,"share":0.00000,"spent":0.678,"n":6,"hits":2,"tree_secs":1.5300}
+MIP: LCGBANK: q 0.0101 (f 0.1429 d 0.3302 c 0.5000 p0 0.426) w 1.000 -> LCG for 0.35s (bank 0.35s), hit true; LCG hits/n 2/6 tree 2/6; LCG 0.7s of 2.4s (2.36s)
+MIP: LCGBANK eff: share 0.0101 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 0.7s, tree 0.0000e0 in 2.0s, open 1.0000e0, retry L 5 (wait 2^4) T 2 (wait 2^1)
+TRSTAT: due outer 7.93 solve 7.89 root 2.35 tree 3.38 restarts 0 nodes 2100 open 683 q 0.0000 est 4329920577 est_left 106518.85 est_left_h 6975377.9 lb 6.1370926081e5 root_lb 1.6327720692e5 ub 9.2983100000e5 gap 3.400e-1 newly 0/146 (0.0000) cuts 178/194 tcuts 108 (nra 1, pool 6904, rec 42) rowdrop 
+MIP: SHRINK presolve end: restart 1, t 0.006s, incumbent 9.2983100000e5, fixed integer columns 0, free columns 200 of 200, root reduced-cost fixings 0
+LCGB {"t":0.018,"secs":0.0091,"used":0.0088,"hit":false,"tree_hit":false,"share":0.00000,"spent":0.009,"n":1,"hits":0,"tree_secs":0.0091}
+MIP: LCGBANK: q 0.1182 (f 0.5000 d - c 0.5547 p0 0.426) w 1.000 -> LCG for 0.01s (bank 0.01s), hit false; LCG hits/n 0/1 tree 0/1; LCG 0.0s of 0.0s (0.01s)
+MIP: LCGBANK eff: share 0.1182 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 0.0s, tree 0.0000e0 in 0.0s, open 1.0000e0, retry L 0 (wait 2^0) T 0 (wait 2^0)
+MIP: SHRINK root LP end: restart 1, t 0.019s, incumbent 9.2983100000e5, fixed integer columns 0, free columns 200 of 200, root reduced-cost fixings 0
+LCGB {"t":0.062,"secs":0.0176,"used":0.0195,"hit":false,"tree_hit":true,"share":0.00000,"spent":0.028,"n":2,"hits":0,"tree_secs":0.0251}
+MIP: LCGBANK: q 0.0485 (f 0.4970 d 0.4130 c 0.5547 p0 0.426) w 1.000 -> LCG for 0.02s (bank 0.02s), hit false; LCG hits/n 0/2 tree 1/2; LCG 0.0s of 0.0s (0.04s)
+MIP: LCGBANK eff: share 0.0485 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 0.0s, tree 0.0000e0 in 0.0s, open 1.0000e0, retry L 1 (wait 2^0) T 1 (wait 2^0)
+LCGB {"t":0.141,"secs":0.0390,"used":0.0410,"hit":false,"tree_hit":false,"share":0.00000,"spent":0.069,"n":3,"hits":0,"tree_secs":0.0375}
+MIP: LCGBANK: q 0.0626 (f 0.6406 d 0.4130 c 0.5547 p0 0.426) w 0.500 -> LCG for 0.04s (bank 0.04s), hit false; LCG hits/n 0/3 tree 1/3; LCG 0.1s of 0.1s (0.10s)
+MIP: LCGBANK eff: share 0.0626 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 0.1s, tree 0.0000e0 in 0.1s, open 1.0000e0, retry L 2 (wait 2^1) T 2 (wait 2^1)
+TRSTAT: tree start outer 8.40 solve 0.47 restarts 1 lb 4.5937736440e5 ub 9.2983100000e5
+LCGB {"t":0.452,"secs":0.0820,"used":0.0846,"hit":false,"tree_hit":true,"share":0.00000,"spent":0.154,"n":4,"hits":0,"tree_secs":0.2267}
+MIP: LCGBANK: q 0.0178 (f 0.2000 d 0.3758 c 0.5547 p0 0.426) w 0.500 -> LCG for 0.08s (bank 0.08s), hit false; LCG hits/n 0/4 tree 2/4; LCG 0.2s of 0.4s (0.37s)
+MIP: LCGBANK eff: share 0.0178 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 0.2s, tree 0.0000e0 in 0.3s, open 1.0000e0, retry L 3 (wait 2^2) T 2 (wait 2^1)
+LCGB {"t":1.013,"secs":0.1693,"used":0.1718,"hit":false,"tree_hit":true,"share":0.00000,"spent":0.326,"n":5,"hits":0,"tree_secs":0.3890}
+MIP: LCGBANK: q 0.0359 (f 0.5420 d 0.3022 c 0.5135 p0 0.426) w 0.333 -> LCG for 0.17s (bank 0.17s), hit false; LCG hits/n 0/5 tree 3/5; LCG 0.3s of 0.8s (0.84s)
+MIP: LCGBANK eff: share 0.0000 LCG progress 3.3084e-24 (a 0.0000e0 b 3.3084e-24) in 0.3s, tree 1.4433e-15 in 0.7s, open 1.0000e0, retry L 4 (wait 2^3) T 2 (wait 2^1)
+LCGB {"t":2.560,"secs":0.1718,"used":0.1719,"hit":false,"tree_hit":true,"share":0.00000,"spent":0.498,"n":6,"hits":0,"tree_secs":1.3748}
+MIP: LCGBANK: q 0.0105 (f 0.2240 d 0.3631 c 0.3026 p0 0.426) w 0.250 -> LCG for 0.17s (bank 0.17s), hit false; LCG hits/n 0/6 tree 4/6; LCG 0.5s of 2.4s (2.39s)
+MIP: LCGBANK eff: share 0.0308 LCG progress 9.3886e-7 (a 0.0000e0 b 9.3886e-7) in 0.5s, tree 1.2224e-4 in 2.1s, open 9.9988e-1, retry L 5 (wait 2^4) T 2 (wait 2^1)
+LCGB {"t":5.494,"secs":0.1719,"used":0.1743,"hit":false,"tree_hit":true,"share":0.03084,"spent":0.672,"n":7,"hits":0,"tree_secs":2.7602}
+MIP: LCGBANK: q 0.0048 (f 0.1452 d 0.3715 c 0.2070 p0 0.426) w 0.200 -> LCG for 0.17s (bank 0.17s), hit false; LCG hits/n 0/7 tree 5/7; LCG 0.7s of 5.3s (5.32s)
+MIP: LCGBANK eff: share 0.9857 LCG progress 4.0783e-3 (a 0.0000e0 b 4.0783e-3) in 0.7s, tree 4.2361e-4 in 4.8s, open 9.9550e-1, retry L 6 (wait 2^5) T 2 (wait 2^1)
+LCGB {"t":10.240,"secs":4.7443,"used":4.7452,"hit":false,"tree_hit":false,"share":0.98573,"spent":5.417,"n":8,"hits":0,"tree_secs":0.0004}
+MIP: LCGBANK: q 0.0051 (f 0.1561 d 0.3715 c 0.2070 p0 0.426) w 0.167 -> LCG for 4.75s (bank 4.74s), hit false; LCG hits/n 0/8 tree 5/8; LCG 5.4s of 5.5s (5.49s)
+MIP: LCGBANK eff: share 0.8955 LCG progress 4.0783e-3 (a 0.0000e0 b 4.0783e-3) in 5.4s, tree 4.2361e-4 in 4.8s, open 9.9550e-1, retry L 6 (wait 2^5) T 2 (wait 2^1)
+LCGB {"t":16.093,"secs":4.7452,"used":4.7453,"hit":false,"tree_hit":true,"share":0.89552,"spent":10.162,"n":9,"hits":0,"tree_secs":1.1082}
+MIP: LCGBANK: q 0.0175 (f 0.5350 d 0.3714 c 0.2061 p0 0.426) w 0.167 -> LCG for 4.75s (bank 4.75s), hit false; LCG hits/n 0/9 tree 6/9; LCG 10.2s of 11.3s (11.35s)
+MIP: LCGBANK eff: share 0.8489 LCG progress 4.0785e-3 (a 0.0000e0 b 4.0785e-3) in 10.2s, tree 4.2371e-4 in 5.9s, open 9.9550e-1, retry L 6 (wait 2^5) T 2 (wait 2^1)
+LCGB {"t":28.370,"secs":7.5284,"used":7.5304,"hit":false,"tree_hit":true,"share":0.84889,"spent":17.693,"n":10,"hits":0,"tree_secs":4.7466}
+MIP: LCGBANK: q 0.0022 (f 0.0969 d 0.3679 c 0.1423 p0 0.426) w 0.143 -> LCG for 7.53s (bank 7.53s), hit false; LCG hits/n 0/10 tree 7/10; LCG 17.7s of 20.8s (20.84s)
+MIP: LCGBANK eff: share 0.1185 LCG progress 1.9933e-2 (a 0.0000e0 b 1.9933e-2) in 17.7s, tree 8.9483e-2 in 10.7s, open 8.9058e-1, retry L 6 (wait 2^5) T 3 (wait 2^2)
+MIP: LCGBANK leaves: infeasible 3043 objlim 8725; this thread infeasible 2664 with objective reasoning used 1847 / failed by it 937
+MIP: LCGBANK node: mode Some('6') closed 11137 weight 9.9238e-1 to LCG 6.1646e-1; k hist [812, 348, 367, 420, 440, 489, 531, 521, 559, 556, 528, 516, 490, 482, 446, 407, 3225]; depth/8 (n, mean k) [(19, 1.63), (2090, 5.02), (4129, 8.92), (2291, 12.29), (1222, 17.05), (789, 25.45), (322, 32.07), (275
+{"status": "optimal", "objective": 764773.99999978, "bound": 764697.5225997799, "nodes": 25120, "time": 69.096}
