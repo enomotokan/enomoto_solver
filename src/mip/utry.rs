@@ -13,7 +13,7 @@ use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
 fn val() -> Option<&'static str> {
-    env_def!("ENOMOTO_MIP_UTRY", "0")
+    env_str!("ENOMOTO_MIP_UTRY").filter(|v| !matches!(*v, "" | "0" | "off"))
 }
 
 pub(super) fn on() -> bool {
