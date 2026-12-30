@@ -25977,6 +25977,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let mut nca_rounds = 0usize;
             let mut nca_last_ok = false;
             // `ENOMOTO_MIP_TREE_SEP`: このノードでのラウンド数 (加わらなければ打ち止め)、最初のラウンドの前と前のラウンドの前の LP の値
+            // 試作 `ENOMOTO_MIP_PSPLIT_TREE`: この節でカットを足した回数と、前の回の LP の値
+            let (mut psx_rounds, mut psx_last) = (0usize, f64::NEG_INFINITY);
             let mut ts_rounds = 0usize;
             let mut ts_forced = false;
             // 試作 `ENOMOTO_MIP_LASSOAGG=s`: 前のラウンドが lasso の集約を足したラウンドか
@@ -28032,6 +28034,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // `ENOMOTO_T_MIP_TREE_SEP_ROUNDS` (既定 5) ラウンドまで繰り返す。分離しても加わらなければそのノードでは打ち止め
                 // 試作 `ENOMOTO_MIP_STRONGLP1`: 強い LP の木の作業者は、潜りの子でも毎ノード、時間の予算なしに根と同じラウンド数まで分離する
                 // (LP の値が伸びる間。伸びの規則は既定と同じ 1.01 倍)
+                if let Some(k) = super::psplit::tree_every().filter(|_| node.depth > 0 && !self.params.submip && !hcm_sep && psx_rounds < 20 && super::psplit::on()) {
+                    // 同じ節で値が伸びなくなれば (許容の内側の破れだけが残れば) やめる
+                    let go = psx_rounds == 0 || node_obj > psx_last + 1e-9 * psx_last.abs().max(1.0);
+                    psx_last = node_obj;
+                    if go && self.psplit_tree(&x, k) {
+                        psx_rounds += 1;
+                        resolves += 1;
+                        continue;
+                    }
+                    psx_rounds = 20;
+                }
                 self.mtz_tree_note();
                 let ts_max = if self.slp1s { tunable!("ENOMOTO_T_MIP_CUT_ROUNDS", 25usize, usize) } else { tunable!("ENOMOTO_T_MIP_TREE_SEP_ROUNDS", 5usize, usize) };
                 let ts_due = self.tree_sep && !hcm_sep && node.depth > 0 && (plunge_depth == 0 || self.slp1s) && ts_rounds < ts_max && {
