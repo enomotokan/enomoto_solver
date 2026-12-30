@@ -1650,6 +1650,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     alt: Option<Box<altroot::AltRoot>>,
     /// `ALTROOT` の `f`: 木と別に持つ根の LP
     alt_lp: Option<Box<altroot::RootLp<L>>>,
+    /// 試作 `ENOMOTO_MIP_ALTROOT` の `l`: 上限に当たって止まった基底から続けたノードの LP の数と、それでも解けなかった数
+    alt_resumed: (u64, u64),
     /// 試作 `ENOMOTO_MIP_DWBOUND` ([`dwbound`]): 列生成の下界の受け渡しと、1 スレッドの時分け
     dw: Option<std::sync::Arc<dwbound::DwShared>>,
     dw_turn: Option<dwbound::DwTurn>,
@@ -10755,6 +10757,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         vbounds_impl: None,
         vbounds_ext: None,
         vbounds_impl_tree: None,
+        vb_mat: None,
         vb_impl_added: Vec::new(),
         vb_impl_rootx: snap.as_ref().and_then(|sn| sn.vb_impl_rootx.clone()),
         mcf_nets: None,
@@ -10991,6 +10994,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         ncl_tree_id0: u64::MAX,
         alt: None,
         alt_lp: None,
+        alt_resumed: (0, 0),
         alt_rc: (0.0, 0, 0),
         alt_floor: f64::NEG_INFINITY,
         dw: None,
@@ -26280,6 +26284,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     crate::simplex::slope_intercept_dual::set_range_slack_active(true);
                 }
                 let s3_k0 = s3_shadow.is_some().then(crate::ticks::work_clock);
+                let alt_resume = self.altroot_resume_lp();
+                if alt_resume {
+                    crate::simplex::mip_lp::FORCE_RESUME_ONCE.with(|c| c.set(true));
+                }
                 let mut st = { let _g = det_l_guard(); self.lp.solve(&capped(self, iter_limit)) };
                 if let Some((l, t)) = qs_line {
                     eprintln!("{l} act {}/{}/{st:?}", self.lp.total_iterations() - it0, t.elapsed().as_micros());
@@ -26384,7 +26392,23 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     st = LpStatus::IterationLimit;
                 }
                 let mut ho4_retry: Option<(u64, f64, LpStatus)> = None;
-                if matches!(st, LpStatus::Error | LpStatus::IterationLimit) {
+                // 試作 `ENOMOTO_MIP_ALTROOT` の `l`: 上限に当たった LP は、止まった基底から同じ上限で 1 回だけ続ける。それでも解けなければ LP なしで分枝し、
+                // 子はそこまで進んだ基底から始める
+                let mut alt_gave_up = false;
+                if alt_resume && st == LpStatus::IterationLimit {
+                    crate::simplex::mip_lp::FORCE_RESUME_ONCE.with(|c| c.set(true));
+                    st = { let _g = det_l_guard(); self.lp.solve(&capped(self, iter_limit)) };
+                    self.alt_resumed.0 += 1;
+                    if matches!(st, LpStatus::TimeLimit | LpStatus::IterationLimit) && !self.time_up() {
+                        self.alt_resumed.1 += 1;
+                        st = LpStatus::Error;
+                        alt_gave_up = true;
+                    }
+                }
+                if alt_resume {
+                    crate::simplex::mip_lp::FORCE_RESUME_ONCE.with(|c| c.set(false));
+                }
+                if !alt_gave_up && matches!(st, LpStatus::Error | LpStatus::IterationLimit) {
                     // 全論理変数基底から解き直してみる
                     let b = self.lp.basis();
                     let slack = super::lp::Basis { col: b.col.iter().map(|_| VarStatus::Lower).collect(), row: vec![VarStatus::Basic; b.row.len()] };
@@ -26599,6 +26623,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if nlmark_diag() && node_lcg_mode().is_some() && !self.params.submip {
                         self.nl_mark_diag(st, node.depth);
                     }
+                }
+                if matches!(st, LpStatus::Infeasible | LpStatus::ObjectiveBound) && !self.params.submip && super::psplit::on() && super::psplit::tree_every().is_some() {
+                    self.psplit_tree_won(st);
                 }
                 match st {
                     LpStatus::Optimal => {}
@@ -52185,6 +52212,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 手間の単位 ([`crate::ticks`]) の診断: このスレッド (外側の主) の部分ごとの手間と CPU の秒 (当てはめ用。サブ MIP を含む)
         if self.params.verbose && self.snap.is_none() && !self.params.submip && self.pool_tid == 0 {
             let r = crate::ticks::raw();
+            self.altroot_end_log();
             eprintln!("MIP: TICKS cpu {:.3} total {:.0} {}", super::cap_clock(), crate::ticks::total(), (0..crate::ticks::NK).map(|k| format!("{} {}", crate::ticks::NAMES[k], r[k])).collect::<Vec<_>>().join(" "));
             // 別スレッドを待った手間 (札 `ENOMOTO_MIP_TICKPAR` で足す量。足していなくても出す)
             let w = crate::ticks::waits();
