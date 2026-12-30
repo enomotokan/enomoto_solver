@@ -3,12 +3,15 @@
 結果に、値・下界・秒・最初の解の秒・暫定解の列 (秒, 値, 出どころ)・根の被約費用のサブ MIP の始まりの秒と結果・木の始まりの秒を書く。計測中の印を置く。"""
 import atexit, json, os, re, subprocess, sys
 import clock
+import time
 from pathlib import Path
 RR = Path(os.environ["RR"]); R = Path(__file__).resolve().parents[2]; V = Path(os.environ.get("VER", R)); out = Path(sys.argv[2]); (RR / "plog").mkdir(exist_ok=True)
 M = R / ".git/measuring"; M.write_text(f"pid {os.getpid()}\nwhat rootrins prod\n"); atexit.register(lambda: M.unlink(missing_ok=True))
+T0 = time.time()
 done = {(r["name"], r["arm"], r["seed"]) for r in map(json.loads, open(out))} if out.exists() else set()
 for name, mps, arm, seed, tl, *kl in json.load(open(sys.argv[1])):
     if (name, arm, seed) in done: continue
+    if time.time() - T0 + tl + 60 > 7100: print('続きあり', name, arm, seed, flush=True); break  # 1 回の呼び出しは 2 時間まで
     env = {k: v for k, v in os.environ.items() if k != "RR" and not k.startswith("ENOMOTO_")}; env.update(OPENBLAS_NUM_THREADS="1", PYTHONPATH=str(V / "python"))
     if arm != "H":
         env.update(ENOMOTO_MIP_LOG="1", ENOMOTO_T_MIP_SEED=str(seed))
