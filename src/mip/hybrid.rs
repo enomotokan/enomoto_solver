@@ -231,6 +231,8 @@ pub(super) fn lcgbank(c: char) -> bool {
     })
     .as_deref()
     .is_some_and(|v| c == '*' || v.contains(c))
+        // 試作 `ENOMOTO_MIP_UTRY` の試しの中では、LCG は終わりの段だけで回す
+        && super::utry::kid().is_none()
 }
 
 /// 試作 `ENOMOTO_MIP_LCGBANK_RESET` (既定では切。`1` で入。HEAD5 の依頼・利用者の了承 2026-12-23、analysis/net12_t1t4_20261223.md):
@@ -392,7 +394,7 @@ pub(super) fn rootlcg() -> bool {
 }
 
 fn rootlcg_value() -> Option<&'static str> {
-    env_def!("ENOMOTO_MIP_ROOTLCG", "lo").filter(|v| !v.is_empty())
+    env_def!("ENOMOTO_MIP_ROOTLCG", "lo").filter(|v| !v.is_empty() && super::utry::kid().is_none())
 }
 
 /// [`rootlcg`] の値に文字 `c` があるか

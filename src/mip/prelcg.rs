@@ -109,7 +109,7 @@ pub(crate) fn on() -> bool {
 /// 根の周り (`ENOMOTO_MIP_ROOTLCG=lo`・`ENOMOTO_MIP_ROOTRESTART2=me`・`ENOMOTO_MIP_ROOTLPP=twx`) と一緒に既定にした)。
 /// `0`・`off`・空で切る (前の既定の形)
 pub(crate) fn value() -> Option<&'static str> {
-    env_def!("ENOMOTO_MIP_PRELCG", "APQJUK").filter(|v| !v.is_empty())
+    env_def!("ENOMOTO_MIP_PRELCG", "APQJUK").filter(|v| !v.is_empty() && super::utry::kid().is_none())
 }
 
 /// 段 3 の `P` の列挙に当てる学んだ節 (親の依頼 2026-12-09 の (A)): 前処理の LCG の大域的に正しい学んだ節 (`valid`、長さ 2 以上)。

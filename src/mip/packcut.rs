@@ -1225,13 +1225,17 @@ impl<L: MipLp> Solver<'_, L> {
     pub(super) fn boundtry_simple(&mut self, secs: f64) -> bool {
         let p = self.p;
         let t = Instant::now();
+        // 試作 `ENOMOTO_MIP_UTRY` の試しの中では、予算を手間で数える (壁時計は 10 倍の安全網)
+        let kid = super::utry::kid();
+        let (tk0, tkb) = (crate::ticks::total(), kid.map_or(f64::INFINITY, |_| secs * 1e9));
+        let secs = if kid.is_some() { 10.0 * secs } else { secs };
         let end = t + Duration::from_secs_f64(secs);
         let end = self.deadline.map_or(end, |d| d.min(end));
         let g = self.clique_graph_get();
         let (lo, up) = (self.dom.global_lo.clone(), self.dom.global_up.clone());
         let base = self.lp.num_rows();
         let (o0, mut o1, mut nr, mut dead, mut why) = (self.lp.objective(), self.lp.objective(), 0usize, false, "time");
-        'main: while Instant::now() < end {
+        'main: while Instant::now() < end && crate::ticks::total() - tk0 < tkb {
             let z = self.lp.col_values();
             if z.len() != p.n {
                 why = "no LP point";
@@ -1294,7 +1298,9 @@ impl<L: MipLp> Solver<'_, L> {
                 }
             }
         }
-        eprintln!("FORMSTAGE S: simple loop {why} rounds {nr} obj {:.10e} -> {:.10e} rows {} secs {:.3}", o0 + p.offset, o1 + p.offset, self.lp.num_rows() - base, t.elapsed().as_secs_f64());
+        if kid.is_none() || super::utry::has('v') {
+            eprintln!("FORMSTAGE S: simple loop {why} rounds {nr} obj {:.10e} -> {:.10e} rows {} secs {:.3}", o0 + p.offset, o1 + p.offset, self.lp.num_rows() - base, t.elapsed().as_secs_f64());
+        }
         dead
     }
 }
