@@ -3410,6 +3410,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     pub(super) fn root_cut_loop(&mut self, root_iters: u64) -> bool {
         let (f, e) = (super::psplit::at('f'), super::psplit::at('e'));
         let outer = !self.params.submip && self.snap.is_none() && self.sep.cut_cont.is_none() && !CLIQUE_FB_SECOND.with(|c| c.get());
+        // 診断 `ENOMOTO_MIP_DIAG_MIR2=a` ([`mir2sep`]): 根の LP の直後で測って終える
+        if outer && env_str!("ENOMOTO_MIP_DIAG_MIR2") == Some("a") {
+            self.mir2_run("a");
+        }
         // 試作 `ENOMOTO_MIP_BALCUT` の `f` ([`super::balcut`]): ループの前に、つり合いの行のカットだけの段
         if outer && super::balcut::has('f') && !super::formstage::at('f') && super::balcut::applies(self.p) {
             self.sep.bal_only = true;
@@ -3673,6 +3677,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let ok = self.root_cut_loop_tdd(root_iters);
         self.ibyld_end();
+        // 診断 `ENOMOTO_MIP_PATHCMP` ([`pathcmp`]): `b` = ループの終わりの点で 1 回だけ分離して比べる
+        if ok && pathcmp::at_end() && !self.params.submip && self.snap.is_none() && self.sep.cut_cont.is_none() && !self.lp.col_values().is_empty() {
+            pathcmp::arm();
+            let x = self.lp.col_values();
+            let _ = self.separate(&x[..self.p.n], false);
+        }
         if super::tabstr::on() && !self.params.submip && self.snap.is_none() {
             super::tabstr::end(self.params.restarts as usize);
         }
@@ -10282,6 +10292,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             .collect();
                         eprintln!("GAP4 PATHROW start {start} scale {scale}: {}", desc.join(" "));
                     }
+                    pathcmp::note(success, path.len(), &base, n_before, cands.len());
                     pd[2] += 1;
                     if success {
                         pd[3] += 1;
@@ -11719,6 +11730,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let fidx = if sepprof::AT_FACE.with(|c| c.get()) { 1 } else { 0 };
         let src_off = if fidx == 1 { sepprof::SRC_FACE } else { 0 };
         let tag = |cands: &mut [Candidate], src: u8| {
+            if super::cuts::mir2::recording() {
+                super::cuts::mir2::tag(src);
+            }
             for c in cands.iter_mut() {
                 c.src = src + src_off;
             }
@@ -11909,6 +11923,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let cut_imp = self.smat.cut_imp.clone();
         let imp = if cut_imp.is_empty() { None } else { Some(&cut_imp[..]) };
         let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &xv, vb: if env_str!("ENOMOTO_MIP_NO_VB").is_some() { None } else { vb.as_deref() }, imp };
+        if super::cuts::mir2::recording() {
+            super::cuts::mir2::keep(&vars, &lp_rows[..mr]);
+        }
         // 試作 `ENOMOTO_MIP_HNFCUT` の `l`: 論理変数 (LP の行の活動量) の合同式を表に足す ([`super::hnfcut::extend_logicals`])
         if super::hnfcut::on() {
             super::hnfcut::extend_logicals(&lp_rows[..mr], &is_int, &lo, &up, n);
@@ -12773,6 +12790,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if !lasso_rep && !old_only && alloc_run(sepprof::SRC_PATHH) && self.sep_src_on(sepprof::SRC_PATHH, light) {
                 self.path_aggregation_highs(&vars, lp_rows, &mut cands, &mut push);
+                if pathcmp::due(light, self.params.submip, self.snap.is_some(), mr == p.m) {
+                    self.pathcmp_run(&vars, lp_rows, &sglo, &sgup, x);
+                }
                 // 診断 `ENOMOTO_MIP_PATHVAR` (analysis/nodesep_20261222 の 5 節、既定では回さない): ノードの分離で、同じ点に対して経路の集約を
                 // 条件を 1 つずつ変えて回し直し、作れた段の数を `GAP4 PATHDIAG` の行 (`var` 1〜4) に出す。候補は捨てる (乱数は進む)。
                 // 1 = LP の元の行だけ (カットの行を集約に使わない)、2 = 可変上下界を使わない、3 = 根の最後の分離のときの大域の上下界、4 = 今のノードの上下界、
@@ -13785,6 +13805,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 OBJSTEP_LAST.with(|c| c.set(lk));
             }
         }
+        pathcmp::finish(&cands);
         cands
     }
 
@@ -14502,6 +14523,9 @@ thread_local! {
 pub(super) fn pathdiag_set_depth(d: usize) {
     PATHDIAG_DEPTH.with(|c| c.set(d));
 }
+
+#[path = "mir2sep.rs"]
+mod mir2sep;
 
 fn finish_cut(
     mut raw: RawCut,
@@ -16354,5 +16378,248 @@ mod cutprog_tests {
         }
         // 一度も上がらなければ続けない
         assert_eq!(cutprog_n(&[1.0, 1.0], &[100.0, 110.0], 110.0, 150.0, 60.0, 10.0, 300.0), "prog_even");
+    }
+}
+
+/// 診断 `ENOMOTO_MIP_PATHCMP` (既定では何もしない、analysis/cutcount_20261230/path): 同じ LP の点・行・境界を HiGHS の `HighsPathSeparator`
+/// (手元で直した版を `ENOMOTO_MIP_PATHCMP_CMD` で呼ぶ) にも渡し、両者のカットと、条件を 1 つずつ変えた当方の経路の集約
+/// ([`Solver::path_aggregation_highs`]) のカットを `ENOMOTO_MIP_PATHCMP_DIR` に書く。`a` = 根の LP の直後 (最初の分離)、`b` = 根のカットの
+/// ループの終わり。候補は捨てるが手間の時計は進むので、`a` を書いた後の道筋は普段と変わる (`a` と `b` は別の回で取る)
+mod pathcmp {
+    use super::*;
+    use std::cell::{Cell, RefCell};
+    use std::fmt::Write as _;
+    pub(super) struct St {
+        /// カットの出た段: (段の行の数, 集約行, 候補の範囲)
+        pub rec: Vec<(usize, Vec<(usize, f64)>, usize, usize)>,
+        pub steps: usize,
+    }
+    thread_local! {
+        pub(super) static REC: RefCell<Option<St>> = const { RefCell::new(None) };
+        static ARMED: Cell<bool> = const { Cell::new(false) };
+        pub(super) static OUT: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
+    }
+    static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    fn mode() -> Option<&'static str> {
+        env_str!("ENOMOTO_MIP_PATHCMP").filter(|v| *v != "0")
+    }
+    pub(super) fn at_end() -> bool {
+        mode() == Some("b")
+    }
+    pub(super) fn arm() {
+        ARMED.with(|c| c.set(true));
+    }
+    pub(super) fn due(light: bool, submip: bool, snap: bool, no_cuts: bool) -> bool {
+        if mode().is_none() || light || submip || snap {
+            return false;
+        }
+        ARMED.with(|c| c.replace(false)) || (mode() == Some("a") && no_cuts)
+    }
+    #[inline]
+    pub(super) fn note(success: bool, len: usize, base: &[(usize, f64)], a: usize, b: usize) {
+        if mode().is_none() {
+            return;
+        }
+        REC.with(|r| {
+            if let Some(r) = r.borrow_mut().as_mut() {
+                r.steps += 1;
+                if success {
+                    r.rec.push((len, base.to_vec(), a, b));
+                }
+            }
+        });
+    }
+    pub(super) fn next_stem() -> String {
+        let k = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        format!("{}/{}{k}", env_str!("ENOMOTO_MIP_PATHCMP_DIR").unwrap_or("."), mode().unwrap_or(""))
+    }
+    pub(super) fn cut_line(o: &mut String, arm: usize, seed: usize, tag: usize, step: usize, base: &[(usize, f64)], c: &Candidate) {
+        let _ = write!(o, "K {arm} {seed} {tag} {step} {}", base.len());
+        base.iter().for_each(|&(k, a)| {
+            let _ = write!(o, " {k} {a}");
+        });
+        let _ = write!(o, " {} {}", c.rhs, c.coefs.len());
+        c.coefs.iter().for_each(|(k, a)| {
+            let _ = write!(o, " {k} {a}");
+        });
+        o.push('\n');
+    }
+    /// 分離の終わり: その点の候補の全部 (腕 99、番号の欄は出どころ) を足してファイルにする
+    pub(super) fn finish(cands: &[Candidate]) {
+        if mode().is_none() {
+            return;
+        }
+        if let Some((stem, mut o)) = OUT.with(|c| c.borrow_mut().take()) {
+            for c in cands {
+                cut_line(&mut o, 99, 0, c.src as usize, 0, &[], c);
+            }
+            let _ = std::fs::write(format!("{stem}.ours"), o);
+        }
+    }
+}
+
+impl<L: MipLp> Solver<'_, L> {
+    /// 診断 [`pathcmp`] の本体
+    fn pathcmp_run(&mut self, vars: &CutVars, lp_rows: &[Vec<(usize, f64)>], glo: &[f64], gup: &[f64], x: &[f64]) {
+        use std::fmt::Write as _;
+        let (p, n) = (self.p, self.p.n);
+        let empty = VarBounds { vub: vec![Vec::new(); n], vlb: vec![Vec::new(); n], ..Default::default() };
+        let vb0 = vars.vb.unwrap_or(&empty);
+        let stem = pathcmp::next_stem();
+        let mut d = String::new();
+        let _ = writeln!(d, "N {n} {} {} {} {} {}", lp_rows.len(), p.m, self.lp.objective(), p.offset, p.sense_sign);
+        for j in 0..n {
+            let _ = writeln!(d, "C {} {} {} {} {}", vars.lo[j], vars.up[j], if p.is_int[j] { 1 } else if vars.is_int[j] { 2 } else { 0 }, x[j], p.cost[j]);
+        }
+        for (i, r) in lp_rows.iter().enumerate() {
+            let (l, u) = self.lp.row_bounds(i);
+            let _ = write!(d, "R {l} {u} {} {}", vars.x[n + i], r.len());
+            r.iter().for_each(|&(j, a)| {
+                let _ = write!(d, " {j} {a}");
+            });
+            d.push('\n');
+        }
+        for (ub, vs) in [(1, &vb0.vub), (0, &vb0.vlb)] {
+            for (c, v) in vs.iter().enumerate() {
+                v.iter().for_each(|&(y, a, b)| {
+                    let _ = writeln!(d, "V {ub} {c} {y} {a} {b}");
+                });
+            }
+        }
+        let (fin, fout) = (format!("{stem}.lp"), format!("{stem}.highs"));
+        let _ = std::fs::write(&fin, d);
+        if let Some(cmd) = env_str!("ENOMOTO_MIP_PATHCMP_CMD") {
+            let st = std::process::Command::new("sh").arg("-c").arg(cmd).env("HIGHS_PATHCMP_IN", &fin).env("HIGHS_PATHCMP_OUT", &fout).status();
+            eprintln!("PATHCMP {stem}: rows {} cols {n} highs {st:?}", lp_rows.len());
+        }
+        // HiGHS の最良の可変上下界 (腕 1) と、カットの出た集約行 (腕 1・種 0)
+        let mut vbh = vb0.clone();
+        let mut nvb = 0;
+        let mut hb: Vec<Vec<(usize, f64)>> = Vec::new();
+        let mut hiv: Vec<(bool, usize, (usize, f64, f64))> = Vec::new();
+        for l in std::fs::read_to_string(&fout).unwrap_or_default().lines() {
+            let w: Vec<&str> = l.split(' ').collect();
+            if w[0] == "VB" && w[1] == "1" {
+                let (c, t) = (w[3].parse::<usize>().unwrap(), (w[4].parse::<usize>().unwrap(), w[5].parse::<f64>().unwrap(), w[6].parse::<f64>().unwrap()));
+                if vars.is_int[c] {
+                    // 整数列のものは腕 118 だけが使う
+                    if p.is_int[t.0] {
+                        hiv.push((w[2] == "1", c, t));
+                    }
+                    continue;
+                }
+                let v = if w[2] == "1" { &mut vbh.vub[c] } else { &mut vbh.vlb[c] };
+                if !v.iter().any(|o| o.0 == t.0 && (o.1 - t.1).abs() < 1e-9 && (o.2 - t.2).abs() < 1e-9) {
+                    v.push(t);
+                    nvb += 1;
+                }
+            } else if w[0] == "K" && w[1] == "1" && w[2] == "0" && w[3] == "0" {
+                let k: usize = w[5].parse().unwrap();
+                hb.push((0..k).map(|q| (w[6 + 2 * q].parse().unwrap(), w[7 + 2 * q].parse().unwrap())).collect());
+            }
+        }
+        let mut vbr = vb0.clone();
+        let nr = vbr.add_row_implied(&p.is_int, &glo[..n], &gup[..n], &p.rows, &p.row_lo, &p.row_up);
+        let mut vbi = vbr.clone();
+        let mut ni = 0;
+        for &(y, v, k, upper, b) in &p.implied_bounds {
+            let (y, k) = (y as usize, k as usize);
+            if k >= n || y >= n || p.is_int[k] || !p.is_int[y] || glo[y] != 0.0 || gup[y] != 1.0 {
+                continue;
+            }
+            let bound = if upper { gup[k] } else { glo[k] };
+            if !bound.is_finite() || (upper && b >= bound - 1e-9) || (!upper && b <= bound + 1e-9) {
+                continue;
+            }
+            let (a, e) = if v { (b - bound, bound) } else { (bound - b, b) };
+            if upper { vbi.vub[k].push((y, a, e)) } else { vbi.vlb[k].push((y, a, e)) }
+            ni += 1;
+        }
+        let mut o = String::new();
+        let _ = writeln!(o, "I extra vb: highs {nvb} rowimpl {nr} probe {ni}");
+        let (rng, light) = (self.rng, PATHDIAG_LIGHT.with(|c| c.replace(true)));
+        // 腕: (番号, 締まった行だけか, 可変上下界, 同じカットなら伸ばし続けるか)
+        // 118: HiGHS の可変上下界の全部 (一般の整数列も)、119: 当方だけで作れるものの全部 (117 + 一般の整数列)。どちらも整数列の置き換えは HiGHS と同じ条件 (`intvub_mode` = 1)
+        let mut vbhi = vbh.clone();
+        (vbhi.ivub, vbhi.ivlb) = (vec![Vec::new(); n], vec![Vec::new(); n]);
+        for &(ub, c, t) in &hiv {
+            if ub { vbhi.ivub[c].push(t) } else { vbhi.ivlb[c].push(t) }
+        }
+        let mut vbii = vbi.clone();
+        vbii.add_int_vbs(&vars.is_int[..n], &glo[..n], &gup[..n], &p.rows, &p.row_lo, &p.row_up, &p.implied_bounds);
+        let nii = vbii.ivub.iter().chain(&vbii.ivlb).map(|v| v.len()).sum::<usize>();
+        let _ = writeln!(o, "I int vb: highs {} own {nii}", hiv.len());
+        let mut arms: Vec<(usize, bool, &VarBounds, bool)> = vec![(118, false, &vbhi, false), (119, false, &vbii, false), (112, false, &vbh, false), (113, true, &vbh, false), (116, false, &vbr, false), (117, false, &vbi, false), (100, false, vb0, false), (101, true, vb0, false), (102, false, &vbh, false), (103, true, &vbh, false), (104, false, vb0, true), (105, true, &vbh, true), (106, false, &vbr, false), (107, false, &vbi, false), (110, false, vb0, false)];
+        // `ENOMOTO_MIP_PATHCMP_LIGHT=1`: 問題を広げて数えるときの軽い形 (判定に要る腕だけ、122 などの集約行の比べもしない)
+        let small = env_str!("ENOMOTO_MIP_PATHCMP_LIGHT").is_some_and(|v| v != "0");
+        if small {
+            arms.retain(|a| [100, 110, 112, 118, 119].contains(&a.0));
+            hb.clear();
+        }
+        let viol = |on: bool| super::cuts::VB_VIOL.store(on, std::sync::atomic::Ordering::Relaxed);
+        for (arm, tight, vb, dup) in arms {
+            // 112〜117: LP の点が破っている変数上下限も使う
+            viol((112..=119).contains(&arm));
+            let v = CutVars { vb: Some(vb), ..*vars };
+            let iv = if matches!(arm, 118 | 119) { 1 } else { super::cuts::intvub_mode() };
+            for seed in 0..3usize {
+                self.rng = if seed == 0 { rng } else { rng ^ (0x9e37_79b9_7f4a_7c15u64.wrapping_mul(seed as u64)) | 1 };
+                PATHDIAG_VAR.with(|c| c.set(if tight { 5 } else { 0 }));
+                pathcmp::REC.with(|r| *r.borrow_mut() = Some(pathcmp::St { rec: Vec::new(), steps: 0 }));
+                let mut seen: crate::fixhash::HashSet<u64> = Default::default();
+                let (mut nraw, mut nfin, mut ndup) = (0usize, 0usize, 0usize);
+                let mut push = |raw: Option<RawCut>, cs: &mut Vec<Candidate>, s: &Solver<L>| {
+                    if let Some(raw) = raw {
+                        nraw += 1;
+                        if let Some(c) = finish_cut(raw, n, lp_rows, &s.smat.cut_int, glo, gup, x, None) {
+                            nfin += 1;
+                            let new = seen.insert(c.coefs.fingerprint(c.rhs));
+                            ndup += usize::from(!new);
+                            if new || !dup {
+                                cs.push(c);
+                            }
+                        }
+                    }
+                };
+                let mut cs = Vec::new();
+                let t = std::time::Instant::now();
+                if arm == 110 {
+                    self.path_aggregation(&v, lp_rows, &mut cs, &mut push, 1000);
+                } else {
+                    super::cuts::with_intvub_mode(iv, || self.path_aggregation_highs(&v, lp_rows, &mut cs, &mut push));
+                }
+                let sec = t.elapsed().as_secs_f64();
+                let rec = pathcmp::REC.with(|r| r.borrow_mut().take()).unwrap();
+                let _ = writeln!(o, "S {arm} {seed} sec {sec:.3} steps {} success {} raw {nraw} finished {nfin} dup {ndup} cuts {}", rec.steps, rec.rec.len(), cs.len());
+                if arm == 110 {
+                    cs.iter().for_each(|c| pathcmp::cut_line(&mut o, arm, seed, 0, 0, &[], c));
+                } else {
+                    for (len, base, a, b) in &rec.rec {
+                        cs[*a..*b].iter().for_each(|c| pathcmp::cut_line(&mut o, arm, seed, 0, *len, base, c));
+                    }
+                }
+            }
+        }
+        // HiGHS がカットを作れた集約行を、当方のカット生成に渡す (120 = 当方の可変上下界、121 = HiGHS のものも)
+        for (arm, vb) in [(120, vb0), (121, &vbh), (122, &vbh)] {
+            viol(arm == 122);
+            let v = CutVars { vb: Some(vb), ..*vars };
+            let mut ok = 0;
+            for b in &hb {
+                let mut cs = Vec::new();
+                for r in generate_cuts(&v, b, 0.0, use_flow_cover(), false) {
+                    cs.extend(finish_cut(r, n, lp_rows, &self.smat.cut_int, glo, gup, x, None));
+                }
+                keep_best(&mut cs, 0, p, self.cost_norm_k());
+                ok += usize::from(!cs.is_empty());
+                cs.iter().for_each(|c| pathcmp::cut_line(&mut o, arm, 0, 0, 0, b, c));
+            }
+            let _ = writeln!(o, "S {arm} 0 sec 0 bases {} success {ok}", hb.len());
+        }
+        viol(false);
+        PATHDIAG_VAR.with(|c| c.set(0));
+        PATHDIAG_LIGHT.with(|c| c.set(light));
+        self.rng = rng;
+        pathcmp::OUT.with(|c| *c.borrow_mut() = Some((stem, o)));
     }
 }

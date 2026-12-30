@@ -9,10 +9,10 @@ for pt in "ab":
         g = r["zstar"] * r["sense"] - r["off_a"] - r["base"]
         if g <= 1e-7 * max(1, abs(r["zstar"])): continue
         # b の点の LP の値は再開で定数がずれるので、その点の定数で元の値に直す。閉じた差は 1 で頭打ち
-        z = lambda v: None if v is None else min(1.0, (v + r["off"] - r["off_a"] - r["base"]) / g)
-        a = {k: z(v["z"]) for k, v in r["arm"].items()}; z0 = z(r["z0"]); lim = [k for k, v in r["arm"].items() if not v["ok"]]; d = lambda u, v: None if a[u] is None or a[v] is None else a[u] - a[v]
+        z = lambda v: None if v is None or r["z0"] is None else min(1.0, (v + r["off"] - r["off_a"] - r["base"]) / g)
+        a = {k: z(v["z"]) if v["ok"] else None for k, v in r["arm"].items()}; z0 = z(r["z0"]); lim = [k for k, v in r["arm"].items() if not v["ok"]]; d = lambda u, v: None if a[u] is None or a[v] is None else a[u] - a[v]
         T.append(dict(p=r["p"], z0=z0, C=None if a["C"] is None else a["C"] - z0, G=d("C+G", "C"), L=d("C+G+L", "C+G"), R=d("C+G+R", "C+G"), RL=d("C+G+R+RL", "C+G+R"), LR=d("C+G+L+R+RL", "C+G"), all=d("C+G+L+R+RL", "C"), lim=lim, r=r))
-    print(f"差のある {len(T)} 問。平均の閉じた差: " + " ".join(f"{k} {sum(t[k] or 0 for t in T) / max(1, len(T)):.4f}" for k in ("z0", "C", "G", "L", "R", "RL", "LR", "all")))
+    print(f"差のある {len(T)} 問。平均の閉じた差: " + " ".join(f"{k} {sum(t[k] or 0 for t in T) / max(1, sum(t[k] is not None for t in T)):.4f}({sum(t[k] is not None for t in T)})" for k in ("z0", "C", "G", "L", "R", "RL", "LR", "all")))
     for k in ("G", "L", "R", "RL", "LR", "all"): print(f"  {k}: ≥0.01 {sum((t[k] or 0) >= 0.01 for t in T)} 問、≥0.03 {sum((t[k] or 0) >= 0.03 for t in T)}、≥0.1 {sum((t[k] or 0) >= 0.1 for t in T)}、≤-0.01 {sum((t[k] or 0) <= -0.01 for t in T)}")
     print("問題 | 始め | C | +G | +L | +R | +RL | L+R+RL | 今との差 | 連続列/列 | 本数 C/G/L/R/RL | 非零 C/G/L/R | 入れ替え/行 | 秒/行 L | 時間切れの腕")
     for t in sorted(T, key=lambda t: -(t["LR"] or 0)):

@@ -1,0 +1,68 @@
+BOUNDTRY: solve start
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: tightened 0 coefficients (skipped 0 in rows redundant within tolerance), normalized 69 integer rows
+MIP: presolve: VBLIFT l: dropped 0 terms in 0 rows using 0 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 0 rows (0 rows emptied)
+MIP: presolve: VBLIFT g: reverted 0 rows (merged rows 0)
+MIP: presolve: rows 1436 -> 1403, free columns 15085 -> 15085, nonzeros 441233 -> 434281, postsolve steps 0 (parallel columns merged: 0 integer, 0 continuous)
+MIP: presolve: VALLINK e: nothing found (0.002s)
+MIP: presolve again after probing (round 1)
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: tightened 0 coefficients (skipped 0 in rows redundant within tolerance), normalized 1 integer rows
+MIP: presolve: VBLIFT l: dropped 0 terms in 0 rows using 0 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 0 rows (0 rows emptied)
+MIP: presolve: VBLIFT g: reverted 0 rows (merged rows 0)
+MIP: presolve: merged 1 parallel rows (0 new equations)
+MIP: presolve: rows 1403 -> 1399, free columns 15076 -> 15076, nonzeros 434281 -> 434170, postsolve steps 0 (parallel columns merged: 0 integer, 0 continuous)
+MIP: presolve: VALLINK e: nothing found (0.001s)
+MIP: presolve: 0 dominated binaries fixed (0.16s)
+MIP: presolve: DUALEQ made 0 rows equations (0 with two columns) (late, 0.00s)
+MIP: presolve: DUALEQ_CS=1: 0 rows by costed continuous column singletons
+MIP: root LP basis from the presolve LP probing: none
+MIP: solving the root LP (2.16s)
+MIP: root LP 5.2440129656e8 (1236 iters, 2.46s)
+MIP: root LP size: rows 1370, free columns 15076, nonzeros 411027
+MIP: root LP work: 0.358113 tick-s (1236 iters, 0.299s)
+MIP: cut round 0: 24 cuts (of 438, sep 0.03s, LP 126 iters), LP rows 1394 (cut rows mean nnz 1561), obj 5.2485278947e8 (6.91s)
+MIP: cut round 0: CUTFLAT rate: rate 6.157e5/s (0.73s) vs average 6.179e4/s (7.31s) -> progress (reldiff 8.60e-4)
+MIP: cut round 1: root cut time cap check: clock 0.733s of cap 9.30s (min rounds 0)
+MIP: cut round 1: 34 cuts (of 401, sep 0.49s, LP 179 iters), LP rows 1423 (cut rows mean nnz 1970), obj 5.2547024069e8 (7.52s)
+MIP: cut round 1: CUTFLAT rate: rate 1.894e6/s (0.33s) vs average 1.400e5/s (7.63s) -> progress (reldiff 1.18e-3)
+MIP: cut round 2: root cut time cap check: clock 1.059s of cap 9.30s (min rounds 0)
+MIP: cut round 2: 34 cuts (of 266, sep 0.35s, LP 179 iters), LP rows 1445 (cut rows mean nnz 1353), obj 5.2579439077e8 (7.96s)
+MIP: cut round 2: CUTFLAT rate: rate 1.405e6/s (0.23s) vs average 1.771e5/s (7.86s) -> progress (reldiff 6.16e-4)
+MIP: cut round 3: root cut time cap check: clock 1.290s of cap 9.30s (min rounds 0)
+MIP: cut round 3: 24 cuts (of 79, sep 0.07s, LP 124 iters), LP rows 1451 (cut rows mean nnz 1308), obj 5.2602691272e8 (8.10s)
+MIP: cut round 3: CUTFLAT rate: rate 2.115e6/s (0.11s) vs average 2.039e5/s (7.97s) -> progress (reldiff 4.42e-4)
+MIP: cut round 4: root cut time cap check: clock 1.400s of cap 9.30s (min rounds 0)
+MIP: cut round 4: 32 cuts (of 384, sep 0.53s, LP 98 iters), LP rows 1470 (cut rows mean nnz 1452), obj 5.2608906018e8 (8.70s)
+MIP: cut round 4: CUTFLAT rate: rate 2.355e5/s (0.26s) vs average 2.049e5/s (8.24s) -> progress (reldiff 1.18e-4)
+MIP: cut round 5: root cut time cap check: clock 1.664s of cap 9.30s (min rounds 0)
+MIP: cut round 5: 17 cuts (of 99, sep 0.13s, LP 53 iters), LP rows 1470 (cut rows mean nnz 1482), obj 5.2610229932e8 (8.89s)
+MIP: cut round 5: CUTFLAT rate: rate 1.053e5/s (0.13s) vs average 2.034e5/s (8.36s) -> stall (reldiff 2.52e-5)
+MIP: cut round 6: root cut time cap check: clock 1.790s of cap 9.30s (min rounds 0)
+MIP: cut round 6: mpsep gate: optimal face width 31 (threshold 685, 1370 rows) -> narrow; stop
+MIP: cut round 6: 16 cuts (of 35, sep 0.05s, LP 57 iters), LP rows 1472 (cut rows mean nnz 1617), obj 5.2611238054e8 (9.00s)
+MIP: cut round 6: CUTFLAT rate: rate 9.669e4/s (0.10s) vs average 2.021e5/s (8.47s) -> stall (reldiff 1.92e-5)
+MIP: cut round 7: root cut time cap check: clock 1.894s of cap 9.30s (min rounds 0)
+MIP: cut round 7: 16 cuts (of 44, sep 0.06s, LP 29 iters), LP rows 1473 (cut rows mean nnz 1734), obj 5.2611802137e8 (9.12s)
+MIP: cut round 7: CUTFLAT rate: rate 5.474e4/s (0.10s) vs average 2.003e5/s (8.57s) -> stall (reldiff 1.07e-5)
+MIP: cut round 8: root cut time cap check: clock 1.997s of cap 9.30s (min rounds 0)
+MIP: cut round 8: 5 cuts (of 13, sep 0.05s, LP 25 iters), LP rows 1469 (cut rows mean nnz 1925), obj 5.2611856967e8 (9.23s)
+MIP: cut round 8: CUTFLAT rate: rate 5.197e3/s (0.11s) vs average 1.979e5/s (8.68s) -> stall (reldiff 1.04e-6)
+MIP: cut round 9: root cut time cap check: clock 2.102s of cap 9.30s (min rounds 0)
+MIP: cut round 9: 11 cuts (of 28, sep 0.05s, LP 63 iters), LP rows 1469 (cut rows mean nnz 2051), obj 5.2612303397e8 (9.34s)
+MIP: cut round 9: CUTFLAT rate: rate 3.912e4/s (0.11s) vs average 1.959e5/s (8.79s) -> stall (reldiff 8.49e-6)
+MIP: cut round 10: root cut time cap check: clock 2.217s of cap 9.30s (min rounds 0)
+MIP: cut round 10: 17 cuts (of 47, sep 0.05s, LP 76 iters), LP rows 1478 (cut rows mean nnz 1840), obj 5.2613276301e8 (9.46s)
+MIP: cut round 10: CUTFLAT rate: rate 9.288e4/s (0.10s) vs average 1.946e5/s (8.90s) -> stall (reldiff 1.85e-5)
+MIP: cut round 11: root cut time cap check: clock 2.321s of cap 9.30s (min rounds 0)
+MIP: cut round 11: 13 cuts (of 28, sep 0.05s, LP 46 iters), LP rows 1471 (cut rows mean nnz 1574), obj 5.2613858671e8 (9.57s)
+MIP: cut round 11: CUTFLAT rate: rate 6.142e4/s (0.09s) vs average 1.932e5/s (8.99s) -> stall (reldiff 1.11e-5)
+FORMSTAGE S: simple loop no cuts rounds 4 obj 5.2613858671e8 -> 5.2614106492e8 rows 8 secs 0.155
+FORMSTAGE L: root loop end lb 5.2613858671e8 incumbent None secs 20.431
+FORMSTAGE L: lcg closed false incumbent None conflicts 5212 lcg secs 20.433 free columns 447 -> 447
+{"status": "node_limit", "objective": null, "bound": 526138586.72, "nodes": 0, "time": 32.298}
+rc 0

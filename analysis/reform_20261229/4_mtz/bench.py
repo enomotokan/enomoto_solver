@@ -21,6 +21,9 @@ for p in sys.argv[7:]:
         if cond != "s1" and os.path.exists(out) and not os.environ.get("MTZ_NOSKIP"):  # 種 1 で全部の腕が時間切れなら、残りの種・並べ替えは飛ばす
             z = [r["status"] for r in map(json.loads, open(out)) if (r["p"], r["th"], r["cond"]) == (p, int(th), "s1") and r["arm"] in arms]
             if len(z) == len(arms) and all(v == "time_limit" for v in z): print(p, cond, "skip", flush=True); continue
+        if os.environ.get("MTZ_STOP3") and cond in ["s" + s for s in seeds[3:]]:  # 最初の 3 種が両腕とも全部時間切れなら打ち切る (README の 3.10)
+            z = [r["status"] for r in map(json.loads, open(out)) if r["p"] == p and r["th"] == int(th) and r["cond"] in ["s" + s for s in seeds[:3]] and r["arm"] in arms]
+            if len(z) == 3 * len(arms) and all(v == "time_limit" for v in z): print(p, cond, "stop3", flush=True); continue
         for a in arms:
             if (p, int(th), cond, a) in have: continue
             env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}; env.update(PYTHONPATH=SRC + "/python", OPENBLAS_NUM_THREADS="1", ENOMOTO_T_MIP_SEED=cond[1:] if cond[0] == "s" else "1")

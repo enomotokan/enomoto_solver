@@ -376,7 +376,7 @@ fn work_race_over() -> bool {
     })
 }
 
-/// 試作 `ENOMOTO_LP_ALT1T` (`simplex::race::solve_alternate`): 1 スレッドの LP で、内点法 + クロスオーバー (側 0) と二段解法 (側 1) を、手間
+/// `ENOMOTO_LP_ALT1T` (`simplex::race::solve_alternate`): 1 スレッドの LP で、内点法 + クロスオーバー (側 0) と二段解法 (側 1) を、手間
 /// ([`crate::ticks::alt_clock`]、決定的) で交互に進める組。同時に動くのは片方だけで、時刻に依らない。[`WorkRace`] との違い:
 /// - 側 0 のスレッドは、側 1 の手間が `gate` に着くまで作らない (着かない小さい LP は、二段解法だけのときと同じ道筋・同じ費用)
 /// - 側 0 は KKT 系の記号分解が済んで手間の見込みが出たら [`alt_reserve`] で申し出て、側 1 の手間がその見込みに着くまで待つ
