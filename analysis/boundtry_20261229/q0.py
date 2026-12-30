@@ -6,6 +6,7 @@ D = Path(__file__).resolve().parent; C = D.parents[1] / ".miplib_cache"; PERM = 
 sys.path.insert(0, str(D.parent / "binpackcut_20261229")); from run_opt import opt
 out, par, what = D / sys.argv[1], int(sys.argv[2]), sys.argv[3]; form = sys.argv[4] if len(sys.argv) > 4 else "1"; PKG = Path(os.environ["BT_PKG"])
 ZERO = "neos-5107597-kakapo glass4 neos-4338804-snowy supportcase42 map16715-04 rd-rplusc-21 fastxgemm-n2r6s0t2 neos-5195221-niemur dano3_5 roi2alpha3n4 supportcase26 swath3 bppc6-02".split()
+INF = {l.split()[1] for l in open(D.parents[1] / "scripts/miplib2017-v31.solu") if l.startswith("=inf=")}   # もともと解なしの問題
 P58 = json.loads((D / "sets.json").read_text())["p58"]; X = "x1 q1 q2".split()
 if what == "waihi": J = [("neos-4532248-waihi", "q0", s, a, 1) for s in (1, 2, 3) for a in ("off", "1", "p")] + [("neos-4532248-waihi", "q0b", 1, "1", 1)]
 elif what == "zero": J = [(n, "q0", s, a, 1) for s in (1, 2, 3) for n in ZERO for a in ("off", form)]
@@ -30,7 +31,7 @@ def job(j):
     except Exception: r = dict(status=f"crash rc {p.returncode}", objective=None, bound=None, nodes=None, time=None)
     e = p.stderr; L = [json.loads(l[5:]) for l in e.splitlines() if l.startswith("LCGB {")]; m = [l[:200] for l in e.splitlines() if "LCGBANK_Q0" in l]
     r = dict(problem=n, perm=x, seed=s, arm=a, **r, mark=len(m), first=m[:3], calls=len(L), lcg=round(sum(l["used"] for l in L), 2), uses=[[l["t"], l["used"], l["share"]] for l in L[:40]], opt=opt(n))
-    if r["status"] == "optimal" and r["opt"] is not None and abs(r["objective"] - r["opt"]) > 1.01e-4 * max(1, abs(r["opt"])) or r["status"] == "infeasible": r["WRONG"] = True; bad.set()
+    if r["status"] == "optimal" and r["opt"] is not None and abs(r["objective"] - r["opt"]) > 1.01e-4 * max(1, abs(r["opt"])) or r["status"] == "infeasible" and n not in INF: r["WRONG"] = True; bad.set()
     if log == 1:
         g = D / "log/q0"; g.mkdir(parents=True, exist_ok=True); (g / f"{n}_{x}_s{s}_{a}.txt").write_text("\n".join(l[:300] for l in e.splitlines() if re.search("LCGB|LCGBANK|TRSTAT|SHRINK", l)) + "\n" + p.stdout)
     with lock: open(out, "a").write(json.dumps(r, ensure_ascii=False) + "\n"); print(time.strftime("%H:%M"), n, x, s, a, r["status"], r["time"], r["bound"], r["objective"], r["nodes"], "目印", len(m), "LCG", len(L), r["lcg"], "**誤り**" if "WRONG" in r else "", flush=True)
