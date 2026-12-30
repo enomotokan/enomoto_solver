@@ -13,7 +13,7 @@ for i, p in enumerate(sys.argv[5:]):
     k = i % len(AR)
     for a in AR[k:] + AR[:k]:
         if (p, a) in done: continue
-        n, full = a.split("@")[0], a.endswith("@full"); q = subprocess.Popen([sys.executable, "-c", C, str(R / f".miplib_cache/{p}.mps"), TL], env=dict(B, **E[n]), stderr=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True, errors="replace")
+        n, full = a.split("@")[0], a.endswith("@full"); q = subprocess.Popen([sys.executable, "-c", C, str(Path(os.environ.get("ROOTALT_DIR", R / ".miplib_cache")) / f"{p}.mps"), TL], env=dict(B, **E[n]), stderr=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True, errors="replace")
         r = dict(p=p, arm=a, tl=TL, src=SRC, root=None, res=None, L=[]); t0 = time.time()
         for l in q.stderr:
             if "G5SEQ" in l and len(r["L"]) < 80: r["L"].append(l.strip()[:300])
