@@ -49,7 +49,7 @@ S = S.tocsc(); q.a_matrix_.format_ = highspy.MatrixFormat.kColwise; q.a_matrix_.
 q.integrality_ = [highspy.HighsVarType.kInteger if t else highspy.HighsVarType.kContinuous for t in I[k]]
 h2 = highspy.Highs(); h2.setOptionValue("output_flag", False); h2.passModel(q); d = tempfile.mkdtemp(dir=f"{R}/tmp"); mps = f"{d}/s.mps"; h2.writeModel(mps); del h, h2
 if len(sys.argv) > 6 and nb != "rens":  # 暫定解を部分問題の開始解に渡す
-    sf = f"{d}/start"; open(sf, "w").write("\n".join(repr(float(v)) for v in x[k])); os.environ["ENOMOTO_MIP_START_FILE"] = sf
+    sf = f"{d}/start"; open(sf, "w").write("\n".join(repr(float(v)) for v in x[k])); z0 = float(c @ x + off); os.environ["ENOMOTO_MIP_CUTOFF"] = repr(z0 - 1e-7 * max(1.0, abs(z0))); os.environ["ENOMOTO_MIP_CUTOFF_USER_TREE"] = "1"
 from enomoto_solver import benchmark_highs as bh
 m, _, _, _ = bh._read_our_model(Path(mps)); os.unlink(mps)
 nm = f"sub_{p}_{nb}_{f}_{seed}" + ("_" + os.path.basename(ref)[:-2] if len(sys.argv) > 6 else "")
