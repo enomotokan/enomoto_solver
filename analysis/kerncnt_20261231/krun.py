@@ -9,7 +9,7 @@ m, *_ = bh._read_our_model(Path(sys.argv[1])); m.solve(None, False, float(sys.ar
 P = sys.argv[5:]; P = [json.loads(l)["p"] for l in open(R + "/analysis/chaincnt_20261231/cntc.jsonl")] if P == ["all"] else P
 done = {json.loads(l)["p"] for l in open(OUT)} if os.path.exists(OUT) else set()
 def one(p):
-    env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}; env.update(PYTHONPATH=PY, OPENBLAS_NUM_THREADS="1", ENOMOTO_T_MIP_SEED="1", ENOMOTO_MIP_DEBUG_CHAINCNT="1e8", ENOMOTO_MIP_COMPSPLIT="0", ENOMOTO_MIP_DEBUG_CHAINCNT_PART=PT)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}; env.update(PYTHONPATH=PY, OPENBLAS_NUM_THREADS="1", ENOMOTO_T_MIP_SEED=os.environ.get("KSEED", "1"), ENOMOTO_MIP_DEBUG_CHAINCNT="1e8", ENOMOTO_MIP_COMPSPLIT="0", ENOMOTO_MIP_DEBUG_CHAINCNT_PART=PT)
     env["ENOMOTO_MIP_TRACE_INC"] = "1"
     t = time.time()
     try: r = subprocess.run([sys.executable, "-c", W, f"{R}/.miplib_cache/{p}.mps.gz", "300" if PT == "E" else "3000"], env=env, capture_output=True, text=True, timeout=TL).stderr
