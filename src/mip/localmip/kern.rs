@@ -3,7 +3,8 @@
 
 use super::super::problem::MipProblem;
 use super::ChainView;
-use std::collections::{BTreeMap, HashSet};
+use crate::fixhash::HashSet;
+use std::collections::BTreeMap;
 
 pub(crate) struct Kern {
     pub vec: Vec<Vec<(u32, f64)>>,
@@ -69,7 +70,7 @@ fn pair_reduce(vs: &mut [V], n: usize, work: &mut i64) {
         go = false;
         ord.sort_by(|&a, &b| nn[b].total_cmp(&nn[a]).then(a.cmp(&b)));
         for &i in &ord {
-            let mut seen: HashSet<u32> = HashSet::new();
+            let mut seen: HashSet<u32> = HashSet::default();
             let ws: Vec<u32> = vs[i].iter().flat_map(|t| of[t.0].iter().copied()).filter(|&w| w as usize != i && seen.insert(w)).collect();
             for w in ws {
                 if *work <= 0 {
@@ -154,8 +155,8 @@ fn gcd(a: i128, b: i128) -> i128 {
 fn local(j0: usize, rows: &[V], cols: &[V], work: &mut i64) -> Option<V> {
     // 軸の行 → (列の A の部分, 元の列の組み合わせ)
     let mut piv: BTreeMap<usize, (V, V)> = BTreeMap::new();
-    let mut inrow: HashSet<usize> = HashSet::new();
-    let mut had: HashSet<usize> = HashSet::from([j0]);
+    let mut inrow: HashSet<usize> = HashSet::default();
+    let mut had: HashSet<usize> = std::iter::once(j0).collect();
     let mut heap: std::collections::BinaryHeap<std::cmp::Reverse<(usize, usize, usize)>> = Default::default();
     let mut tick = 0;
     heap.push(std::cmp::Reverse((0, 0, j0)));
@@ -277,7 +278,7 @@ impl Kern {
             "\"rows\":{},\"onerows\":{},\"cols\":{},\"gave\":{gave},\"raw\":{{{raw}}},\"lll\":{did},{},{},\"lfail\":{fail},\"secs\":[{t1:.3},{:.3},{:.3}]",
             rows.len(), one.iter().filter(|b| **b).count(), act.len(), js("H", &hv), js("L", &lv), t2 - t1, t3 - t2
         );
-        let mut seen: HashSet<V> = HashSet::new();
+        let mut seen: HashSet<V> = HashSet::default();
         let mut vec: Vec<Vec<(u32, f64)>> = Vec::new();
         for mut v in hv.into_iter().chain(hraw).chain(lv) {
             if v.is_empty() || v.iter().any(|t| t.1.unsigned_abs() > 1 << 50) {
