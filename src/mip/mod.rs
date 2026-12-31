@@ -3809,7 +3809,18 @@ pub(crate) fn diag_predump_on() -> bool {
 /// - `ENOMOTO_MIP_DIAG_PREORDER=k` (`ENOMOTO_MIP_DIAG_PREDUMP` と一緒のときだけ): k ≥ 1 なら行・列を種 k の乱数で並べ替えた同値な問題
 ///   ([`permuted_problem`]) を前処理にかける。並べ替えは種から決まる。前処理の各段が行・列を見る順が変わる。0・未設定は並べ替えない
 /// どれも未設定なら問題をそのまま返す (道筋は変わらない)
+/// - `ENOMOTO_MIP_CONGFIX_CHECK_INPUT=ファイル` (列の順の値): 読んだままの問題に [`hnf::candidates`] だけをかけ、締めた境界・等式にした行・
+///   「実行不能」を点が破らないかを出して、プロセスを終える (求解はしない)
 fn diag_pre_input(mut p: MipProblem) -> MipProblem {
+    if let Some(f) = env_str!("ENOMOTO_MIP_CONGFIX_CHECK_INPUT") {
+        let x: Vec<f64> = std::fs::read_to_string(f).unwrap_or_default().split_whitespace().filter_map(|v| v.parse().ok()).collect();
+        let c = hnf::candidates(&p, &vec![true; p.n], &[]);
+        let same = x.len() == p.n;
+        let bad = (0..p.n).filter(|&j| same && (x[j] < c.lo[j] - 1e-6 || x[j] > c.up[j] + 1e-6)).count();
+        let badrow = c.must.iter().filter(|&&i| same && p.rows[i].iter().all(|e| x[e.0].abs() < 0.5 || p.col_lo[e.0] == p.col_up[e.0])).count();
+        eprintln!("CONGFIX_INPUT: 列 {} 同じ {same} 点が実行可能 {} 固定 {} 締め {} 等式 {} 実行不能 {} 破る {bad} {badrow} 手間 {}", p.n, same && p.is_feasible(&x, 1e-5), c.fixed, c.tightened, c.must.len(), c.infeasible, c.work);
+        std::process::exit(0);
+    }
     if let Some(f) = env_str!("ENOMOTO_MIP_DIAG_PREBOUNDS") {
         let s = std::fs::read_to_string(f).unwrap_or_default();
         let (mut nlo, mut nup) = (0usize, 0usize);
