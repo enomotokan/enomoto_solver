@@ -20,7 +20,7 @@ t = time.time(); h.run(); t = time.time() - t; i = h.getInfo()
 print("RES " + json.dumps(dict(st=h.modelStatusToString(h.getModelStatus()), obj=i.objective_function_value, t=round(t, 3), it=[i.simplex_iteration_count, i.ipm_iteration_count, i.crossover_iteration_count], rss=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024)), flush=True)
 import os; os._exit(0)
 '''
-KEY = re.compile(r"Choosing|Using .*solver|Solving with|Restarting|Crossover|crossover|ERROR|WARNING|Presolve reductions|unavailable")
+KEY = re.compile(r"Choosing|Using .*solver|Solving with|Restarting|Crossover|crossover|ERROR|Presolve reductions|unavailable")
 REF = json.load(open(H / "ref.json")); SRC = (Path(V) / "HEAD").read_text().strip(); OK = ("optimal", "infeasible", "unbounded")
 done = {(r["p"], r["pm"], r["arm"]) for r in map(json.loads, open(out))} if out.exists() else set()
 base = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}; base["OPENBLAS_NUM_THREADS"] = "1"
