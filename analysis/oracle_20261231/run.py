@@ -10,7 +10,7 @@ OUT = D / ("res.jsonl" if TL == 600 else "res_try.jsonl"); LOGS = D / ("logs" if
 G = json.load(open(D / "groups.json")); I = json.load(open(D / "solinfo.json")); SRC = (WT / "commit").read_text().strip()[:10]
 rows = [json.loads(l) for l in open(OUT)] if OUT.exists() else []; done = {(r["arm"], r["problem"]) for r in rows}
 hit = lambda r: (b := r["result"].get("bound")) is not None and abs(b - G["info"][r["problem"]]["opt"]) <= 1.001e-4 * max(1, abs(G["info"][r["problem"]]["opt"]))  # 下界が届いた = 解を持っていれば解けた
-solved = {r["problem"] for r in rows if r["arm"] == "opt" and (r["result"].get("status") in ("optimal", "infeasible") or hit(r))} | {"ns1952667"}
+solved = {r["problem"] for r in rows if r["arm"] == "opt" and (r["result"].get("status") in ("optimal", "infeasible") or hit(r))} | {"ns1952667", "supportcase42", "rail01", "map10"}  # 後の 3 問は解けないが下界が大きく上がったので、HEAD5 の了解で既定も 1 回
 MARK = Path(subprocess.run(["git", "-C", str(MAIN), "rev-parse", "--absolute-git-dir"], capture_output=True, text=True).stdout.strip()) / "measuring"
 MARK.write_text(f"pid {os.getpid()}\nwhat oracle {g} {arm}\nstart {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
 @atexit.register
