@@ -967,6 +967,12 @@ pub(super) fn solve_side(p: &MipProblem, params: MipParams, stop: std::sync::Arc
     crate::cancel::with_token(Some(stop), || super::solve_problem(p, params, true))
 }
 
+/// 新しいスレッドで、基底のない LP の解き方を 1 スレッドの求解の設定にして `f` を回す (試作 `ENOMOTO_MIP_UTRY`)
+pub(super) fn with_one_thread_lp<R>(f: impl FnOnce() -> R) -> R {
+    LpTls { race: 1, seq: crate::simplex::mip_lp::g5seq_on() }.install();
+    f()
+}
+
 /// 基底のない LP の求解のスレッドローカルの設定 (同時実行の本数、1 スレッドの二段解法 → 内点法の順)
 #[derive(Clone, Copy)]
 struct LpTls {

@@ -20,6 +20,10 @@ fn val() -> Option<&'static str> {
 
 /// `c` = `f` (前) か `e` (後) の段を使うか (`x` = 根で終えるか)
 pub(super) fn at(c: char) -> bool {
+    // 試作 `ENOMOTO_MIP_UTRY` の試しの中の求解は `xSL` の道で終える
+    if super::utry::kid().is_some() {
+        return matches!(c, 'x' | 'S' | 'L');
+    }
     val().is_some_and(|v| v.contains(c))
 }
 
