@@ -11764,6 +11764,17 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
     let prev_sub = crate::simplex::nb_diag::set_in_sub(s.params.submip);
     let r = s.run();
     crate::simplex::nb_diag::set_in_sub(prev_sub);
+    // 診断用 (`ENOMOTO_MIP_DEBUG_CHAINCNT` と `_PART=E`、analysis/kerncnt_20261231): 時間切れになった求解の終わりの暫定解から、新しい手を数えて終わる
+    if !s.params.submip && s.snap.is_none() && r.status == MipStatus::TimeLimit && env_str!("ENOMOTO_MIP_DEBUG_CHAINCNT_PART").is_some_and(|v| v.contains('E')) {
+        if let (Some(w), Some(x)) = (env_str!("ENOMOTO_MIP_DEBUG_CHAINCNT").and_then(|v| v.parse::<f64>().ok()), s.incumbent.as_ref().map(|t| t.1.clone())) {
+            let pc = s.orig.as_ref().map_or_else(|| s.p.clone(), |o| (**o).clone());
+            if x.len() == pc.n && pc.is_feasible(&x, 1e-6) {
+                let seed = s.rng | 1;
+                crate::cancel::with_deadline(None, || super::localmip::ejmove::count(&pc, Some(&x), w, seed));
+                std::process::exit(0);
+            }
+        }
+    }
     warm.store(prev, Ordering::Relaxed);
     // `ENOMOTO_MIP_OVERRUN3` の `d` (既定、2026-11-22 から。analysis/mittelmann_ready_20261103/overrun.md): 木を分け合う待ち行列 (`WorkPool`、開いたノードの写し
     // `SnapNode`) の片付けを裏のスレッドに回す。radiationm40-10-02 を 300 秒で解くと待ち行列が数 GB になり、求解が終わった後のこの解放
@@ -20622,7 +20633,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             // 診断用 (`ENOMOTO_MIP_DEBUG_CHAINCNT=手間`、analysis/chaincnt_20261231): 根の前の問題で、Local-MIP の新しい手を数えて終わる
             // ([`super::localmip::ejmove::count`]。数えた後はプロセスごと終わる)
-            if let Some(w) = env_str!("ENOMOTO_MIP_DEBUG_CHAINCNT").and_then(|v| v.parse::<f64>().ok()).filter(|_| !self.params.submip && self.snap.is_none()) {
+            if let Some(w) = env_str!("ENOMOTO_MIP_DEBUG_CHAINCNT").and_then(|v| v.parse::<f64>().ok()).filter(|_| !self.params.submip && self.snap.is_none() && !env_str!("ENOMOTO_MIP_DEBUG_CHAINCNT_PART").is_some_and(|v| v.contains('E'))) {
                 let pc = self.orig.as_ref().map_or_else(|| self.p.clone(), |o| (**o).clone());
                 super::localmip::ejmove::count(&pc, self.incumbent.as_ref().map(|t| t.1.as_slice()).filter(|x| x.len() == pc.n), w, self.rng | 1);
                 std::process::exit(0);
