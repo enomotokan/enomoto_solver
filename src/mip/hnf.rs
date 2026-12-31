@@ -539,75 +539,67 @@ fn int_eq_rows(p: &MipProblem, as_int: &[bool], st: &mut HnfStats) -> Vec<(Vec<(
 fn int_eq_rows_b(p: &MipProblem, as_int: &[bool], (col_lo, col_up): (&[f64], &[f64]), st: &mut HnfStats) -> Vec<(Vec<(usize, i128)>, i128)> {
     let free = |j: usize| col_lo[j] < col_up[j];
     let mut erows: Vec<(Vec<(usize, i128)>, i128)> = Vec::new();
-    'row: for i in 0..p.m {
+    for i in 0..p.m {
         if p.row_lo[i] != p.row_up[i] || !p.row_lo[i].is_finite() {
             continue;
         }
         st.eq_rows += 1;
-        let mut rhs = p.row_lo[i];
-        // 右辺に積もりうる丸めの大きさの元 (足した項の絶対値の和)。係数・右辺とも、丸めは 行の項の数 × ε × 大きさ とみる
-        let mut rhs_abs = rhs.abs();
-        let eps = (p.rows[i].len() + 1) as f64 * f64::EPSILON;
         let mut any = false;
-        for &(j, a) in &p.rows[i] {
-            if free(j) {
-                if !as_int[j] {
-                    continue 'row;
-                }
-                any = true;
-            } else {
-                rhs -= a * col_lo[j];
-                rhs_abs += (a * col_lo[j]).abs();
-            }
-        }
-        if !any {
+        if p.rows[i].iter().any(|&(j, _)| {
+            any |= free(j);
+            free(j) && !as_int[j]
+        }) || !any
+        {
             continue;
         }
         st.int_eq_rows += 1;
-        // 分母を払う
-        let mut rat: Vec<(usize, i128, i128)> = Vec::new();
-        let mut den: i128 = 1;
-        for &(j, a) in &p.rows[i] {
-            if !free(j) || a == 0.0 {
-                continue;
-            }
-            let Some((nu, de)) = to_rat(a, 1000, eps * a.abs()) else {
-                st.rat_skipped += 1;
-                continue 'row;
-            };
+        match int_row(p, i, (col_lo, col_up)) {
+            Some((r, b, _)) => erows.push((r, b)),
+            None => st.rat_skipped += 1,
+        }
+    }
+    erows
+}
+
+/// 等式の行 `i` の分母を払って整数の行 (固定された列は定数として右辺へ移す)・右辺・払った分母にする。係数か右辺が小さい分母の有理数と
+/// 決められない・大きすぎるなら `None`
+fn int_row(p: &MipProblem, i: usize, (col_lo, col_up): (&[f64], &[f64])) -> Option<(Vec<(usize, i128)>, i128, i128)> {
+    let free = |j: usize| col_lo[j] < col_up[j];
+    let mut rhs = p.row_lo[i];
+    // 右辺に積もりうる丸めの大きさの元 (足した項の絶対値の和)。係数・右辺とも、丸めは 行の項の数 × ε × 大きさ とみる
+    let mut rhs_abs = rhs.abs();
+    let eps = (p.rows[i].len() + 1) as f64 * f64::EPSILON;
+    let mut rat: Vec<(usize, i128, i128)> = Vec::with_capacity(p.rows[i].len());
+    let mut den: i128 = 1;
+    for &(j, a) in &p.rows[i] {
+        if !free(j) {
+            rhs -= a * col_lo[j];
+            rhs_abs += (a * col_lo[j]).abs();
+        } else if a != 0.0 {
+            let (nu, de) = to_rat(a, 1000, eps * a.abs())?;
             den = den / gcd(den, de) * de;
             if den > 1_000_000 {
-                st.rat_skipped += 1;
-                continue 'row;
+                return None;
             }
             rat.push((j, nu, de));
         }
-        let Some((bn, bd)) = to_rat(rhs, 1000, eps * rhs_abs) else {
-            st.rat_skipped += 1;
-            continue 'row;
-        };
-        den = den / gcd(den, bd) * bd;
-        if den > 1_000_000 {
-            st.rat_skipped += 1;
-            continue 'row;
-        }
-        let mut r: Vec<(usize, i128)> = Vec::with_capacity(rat.len());
-        for (j, nu, de) in rat {
-            let v = nu * (den / de);
-            if v.unsigned_abs() > (1u128 << 60) {
-                st.rat_skipped += 1;
-                continue 'row;
-            }
-            r.push((j, v));
-        }
-        let b = bn * (den / bd);
-        if b.unsigned_abs() > (1u128 << 60) {
-            st.rat_skipped += 1;
-            continue 'row;
-        }
-        erows.push((r, b));
     }
-    erows
+    let (bn, bd) = to_rat(rhs, 1000, eps * rhs_abs)?;
+    den = den / gcd(den, bd) * bd;
+    if den > 1_000_000 {
+        return None;
+    }
+    let big = |v: i128| v.unsigned_abs() > (1u128 << 60);
+    let mut r: Vec<(usize, i128)> = Vec::with_capacity(rat.len());
+    for (j, nu, de) in rat {
+        let v = nu * (den / de);
+        if big(v) {
+            return None;
+        }
+        r.push((j, v));
+    }
+    let b = bn * (den / bd);
+    (!big(b)).then_some((r, b, den))
 }
 
 /// 前処理の後の問題 `p` の整数列だけの等式を解析する。`int_ok[j]` は整数列として扱ってよいか (尺度が掛かっていない)。
@@ -978,6 +970,403 @@ pub(crate) fn apply_bounds(col_lo: &mut [f64], col_up: &mut [f64], info: &[(usiz
     Ok(k)
 }
 
+/// 試作 `ENOMOTO_MIP_CONGFIX` (既定オフ、analysis/congfix_20270101): 等式の合同を「1 つだけ選ぶ」組の候補へ戻す ([`candidates`])。
+/// `1` = 使う、`count` = 数えてログに出すだけ
+pub(crate) fn congfix() -> bool {
+    env_def!("ENOMOTO_MIP_CONGFIX", "0").is_some_and(|v| v == "1" || v == "count")
+}
+
+/// 試作 [`congfix`] の `count`: 数えてログに出すだけ (問題は変えない)
+pub(crate) fn congfix_count() -> bool {
+    env_def!("ENOMOTO_MIP_CONGFIX", "0").is_some_and(|v| v == "count")
+}
+
+/// [`candidates`] の結果。`lo`・`up` は締めた境界 (`p` と同じ長さ)
+pub(crate) struct Cand {
+    pub lo: Vec<f64>,
+    pub up: Vec<f64>,
+    /// `Σ z ≤ 1` の行で「どれも選ばない」が合同に合わず、1 つは選ばれると分かった行 (等式にしてよい)
+    pub must: Vec<usize>,
+    pub infeasible: bool,
+    /// 固定した列・固定に至らず境界が締まった列・法が付いた自由な列 (`info` にもとからあるものを除く)・見た行・手間
+    pub fixed: usize,
+    pub tightened: usize,
+    pub congs: usize,
+    pub rows: usize,
+    pub work: u64,
+}
+
+/// `a x ≡ c (mod g)` (g > 0) の解 `x ≡ r (mod m)`。解がなければ `Some(None)`、溢れたら `None`
+fn solve_cong(a: i128, c: i128, g: i128) -> Option<Option<(i128, i128)>> {
+    let d = gcd(a, g);
+    if c % d != 0 {
+        return Some(None);
+    }
+    let (a, c, m) = ((a / d).rem_euclid(g / d), (c / d).rem_euclid(g / d), g / d);
+    // 拡張ユークリッドで a の逆元
+    let (mut r0, mut r1, mut s0, mut s1) = (m, a, 0i128, 1i128);
+    while r1 != 0 {
+        let q = r0 / r1;
+        (r0, r1) = (r1, r0 - q * r1);
+        (s0, s1) = (s1, s0 - q * s1);
+    }
+    Some(Some((s0.rem_euclid(m).checked_mul(c)?.rem_euclid(m), m)))
+}
+
+/// 試作 [`congfix`]: 等式の合同から、列の合同式・境界と、「1 つだけ選ぶ」組の候補の固定を出す。
+///
+/// Hermite 標準形の核の基底 ([`analyze_inner`]) は 0-1 の境界を見ないので、`Σ z_k = 1`・`x = Σ v_k z_k`・`x ≡ r (mod g)` があっても
+/// z の 1 本ずつの行の gcd は 1 になり、候補 `v_k ≢ r` を消せない。ここでは「組の中で 1 になるのは高々 1 本」を使う。
+///
+/// 正しさ: 整数の等式 `Σ_t T_t = b` の項 `T_t` を、列 1 本 (`a_j x_j`、x_j ≡ r_j (mod m_j)) か、組 S (`Σ_{k∈S} a_k z_k`。どの整数の解でも
+/// 選んだ 1 本の `a_k` か、どれも選ばなければ 0) とする。どの解でも `T_t ∈ c_t + d_t Z` (組なら c = 候補の値の 1 つ、d = 候補の値の差の gcd)
+/// なので、`G = gcd_{s≠t} d_s` とすると `T_t ≡ b − Σ_{s≠t} c_s (mod G)` (G = 0 なら等しい)。これに合わない候補の `z_k` を 1 にした整数の
+/// 解はないので 0 に固定してよい。列なら `a_j x_j ≡ …` を解いた合同式と元の合同式の両方を満たす値しか取らない。固定・合同式は解を 1 つも
+/// 失わないので、これを前提に繰り返してよい。行の重みの組み合わせ方・組の取り方によらず正しい (組が粗いほど弱くなるだけ)。
+///
+/// 許容 1e-6 で満たす解も失わないよう、払った分母が 1e5 までの行だけ使う: 整数の点では行の残差が 1/分母 ≥ 1e-5 の倍数なので、許容の内なら
+/// ちょうど 0。係数が分母 1000 までの有理数と 2 進の丸めの内で一致しない行は使わない ([`to_rat`])。一致しても整数でない係数 (1/3 など) では、
+/// 丸めの差が 列の大きさ倍に育つので、差の合計が 1/分母 の 1/10 に届く行 (列に境界がない行を含む) は使わない。
+/// 連続列の入る行は、その連続列が自分の等式から整数と証明できるとき (ほかの列が整数で、係数の比と右辺がちょうど整数) だけ使う。
+///
+/// `info` は同じ `p` の [`analyze`] の結果 (なければ空)。手間は行を見るたびの非零の数。行を見直すのは列の固定・法の増えがあったときだけで、
+/// 法は増えるたびに 2 倍以上なので必ず止まる。
+pub(crate) fn candidates(p: &MipProblem, int_ok: &[bool], info: &[(usize, i64, i64)]) -> Cand {
+    let mut out = Cand { lo: p.col_lo.clone(), up: p.col_up.clone(), must: Vec::new(), infeasible: false, fixed: 0, tightened: 0, congs: 0, rows: 0, work: 0 };
+    let free0 = |j: usize| p.col_lo[j] < p.col_up[j];
+    let bin0 = |j: usize| p.is_int[j] && int_ok[j] && p.col_lo[j] == 0.0 && p.col_up[j] == 1.0;
+    let mut as_int: Vec<bool> = (0..p.n).map(|j| p.is_int[j] && int_ok[j]).collect();
+    // 等式の行: 自由な列がみな整数の行と、自由な連続列が 1 本だけの行 (整数と証明できれば使う)
+    let mut rows: Vec<Option<(Vec<(usize, i128)>, i128)>> = vec![None; p.m];
+    let mut wait: Vec<usize> = Vec::new();
+    // 行 i が使えるか (整数の行に直す)。0-1 の列だけで係数の絶対値がみな同じ行 (分割・詰めなど) は法が出ないので飛ばす
+    let take = |i: usize| -> Option<(Vec<(usize, i128)>, i128)> {
+        let r = &p.rows[i];
+        let a0 = r.iter().find(|e| free0(e.0) && e.1 != 0.0)?.1.abs();
+        if r.iter().all(|&(j, a)| !free0(j) || a == 0.0 || (a.abs() == a0 && bin0(j))) {
+            return None;
+        }
+        let (row, b, den) = int_row(p, i, (&p.col_lo, &p.col_up))?;
+        if den > 100_000 {
+            return None;
+        }
+        if den > 1 {
+            let eps = (r.len() + 1) as f64 * f64::EPSILON;
+            let e: f64 = r.iter().map(|&(j, a)| if a == 0.0 { 0.0 } else { a.abs() * p.col_lo[j].abs().max(p.col_up[j].abs()) }).sum::<f64>() + p.row_lo[i].abs();
+            if !(eps * e * (den as f64) < 0.1) {
+                return None;
+            }
+        }
+        Some((row, b))
+    };
+    for i in 0..p.m {
+        if p.row_lo[i] != p.row_up[i] || !p.row_lo[i].is_finite() {
+            continue;
+        }
+        let nc = p.rows[i].iter().filter(|&&(j, _)| free0(j) && !as_int[j]).take(2).count();
+        out.work += p.rows[i].len() as u64;
+        if nc == 0 {
+            rows[i] = take(i);
+        } else {
+            wait.push(i);
+        }
+    }
+    // 連続列が 1 本だけの行: 係数の比と右辺がちょうど整数なら、その列は整数
+    while let Some(i) = wait.pop() {
+        out.work += p.rows[i].len() as u64;
+        let mut it = p.rows[i].iter().filter(|&&(j, _)| free0(j) && !as_int[j]);
+        let (c, two) = (it.next().map(|e| e.0), it.next().is_some());
+        if two || rows[i].is_some() {
+            continue;
+        }
+        let Some((row, b)) = take(i) else { continue };
+        // 整数と証明した連続列は、証明に使った行の許容の分だけ整数からずれうる。ずれが残差の刻み (1/分母) の 1/10 を超えうる大きい係数の行は使わない
+        if row.iter().any(|&(j, a)| !p.is_int[j] && a.abs() > 100_000) {
+            continue;
+        }
+        if let Some(c) = c {
+            let ac = row.iter().find(|e| e.0 == c).map_or(0, |e| e.1);
+            if !int_ok[c] || ac == 0 || b % ac != 0 || row.iter().any(|e| e.1 % ac != 0) {
+                continue;
+            }
+            // 列 c の入るほかの等式を見直す (印は 1 列に 1 度しか付かないので止まる)
+            as_int[c] = true;
+            wait.extend(p.cols[c].iter().map(|e| e.0).filter(|&k| k != i && p.row_lo[k] == p.row_up[k] && p.row_lo[k].is_finite()));
+        }
+        rows[i] = Some((row, b));
+    }
+    // 「1 つだけ選ぶ」組の行: 自由な列がみな 0-1 で係数が同じ。固定された列の分を右辺から引いて `= 1` (true) か `≤ 1` (false)
+    let mut grp: Vec<Option<bool>> = vec![None; p.m];
+    if rows.iter().all(|r| r.is_none()) {
+        return out;
+    }
+    for i in 0..p.m {
+        let Some(a) = p.rows[i].iter().find(|e| free0(e.0)).map(|e| e.1) else { continue };
+        if a == 0.0 || !p.rows[i].iter().all(|&(j, v)| if free0(j) { v == a && bin0(j) } else { v * p.col_lo[j] == (v * p.col_lo[j]).round() }) {
+            continue;
+        }
+        let fx: f64 = p.rows[i].iter().filter(|e| !free0(e.0)).map(|&(j, v)| v * p.col_lo[j]).sum();
+        let (l, u) = ((p.row_lo[i] - fx) / a, (p.row_up[i] - fx) / a);
+        let (l, u) = if a > 0.0 { (l, u) } else { (u, l) };
+        if u == 1.0 {
+            grp[i] = Some(l == 1.0);
+        }
+    }
+    // 列の合同式 x_j ≡ r_j (mod m_j) (m = 0 は固定)
+    let mut cg: Vec<(i128, i128)> = vec![(0, 1); p.n];
+    for &(j, r, g) in info {
+        cg[j] = (r as i128, g as i128);
+    }
+    let mut had = vec![false; p.n];
+    for j in 0..p.n {
+        had[j] = cg[j].1 != 1;
+        if !free0(j) && as_int[j] {
+            cg[j] = (p.col_lo[j] as i128, 0);
+        }
+    }
+    let mut inq = vec![false; p.m];
+    let mut queue: std::collections::VecDeque<usize> = (0..p.m).filter(|&i| rows[i].is_some()).collect();
+    for &i in &queue {
+        inq[i] = true;
+    }
+    // 今の行の、まだ組に入っていない 0-1 の列の係数 (0 = なし)
+    let mut at = vec![0i128; p.n];
+    let limit = tunable!("ENOMOTO_T_MIP_HNFPRE_WORK", 300_000_000.0, f64) as u64;
+    /// 行の項: 列 1 本か、組 (行の番号、どれも選ばないことがありうるか、候補)
+    enum Term {
+        Col(usize, i128),
+        Grp(usize, bool, Vec<(usize, i128)>),
+    }
+    while let Some(i) = queue.pop_front() {
+        inq[i] = false;
+        if out.work > limit {
+            break;
+        }
+        let Some((row, b)) = rows[i].as_ref() else { continue };
+        out.rows += 1;
+        out.work += row.len() as u64;
+        let live = |j: usize, lo: &[f64], up: &[f64]| lo[j] < up[j];
+        let mut rhs = *b;
+        let mut terms: Vec<Term> = Vec::new();
+        let mut bins: Vec<(usize, i128)> = Vec::new();
+        let mut ovf = false;
+        for &(j, a) in row {
+            if !live(j, &out.lo, &out.up) {
+                match a.checked_mul(out.lo[j] as i128).and_then(|v| rhs.checked_sub(v)) {
+                    Some(v) => rhs = v,
+                    None => ovf = true,
+                }
+            } else if bin0(j) {
+                bins.push((j, a));
+            } else {
+                terms.push(Term::Col(j, a));
+            }
+        }
+        if ovf {
+            continue;
+        }
+        // 項を作りながら (c, d) を求める。d の gcd が 1 になる項の集まりが別々に 2 つできたら、どの 1 項を除いても gcd は 1 で何も出ないので、
+        // その行はそこでやめる (大きい行のほとんどは組 2 つで終わる)
+        let mut cd: Vec<(i128, i128)> = Vec::with_capacity(terms.len());
+        let (mut acc, mut full) = (0i128, false);
+        let mut push = |t: &Term, cd: &mut Vec<(i128, i128)>, cg: &[(i128, i128)]| -> bool {
+            let v = match t {
+                Term::Col(j, a) => a.checked_mul(cg[*j].0).zip(a.checked_mul(cg[*j].1)).map(|(c, d)| (c, d.abs())),
+                Term::Grp(_, none, m) => {
+                    let c = if *none { 0 } else { m[0].1 };
+                    Some((c, m.iter().fold(0, |g, e| gcd(g, e.1 - c))))
+                }
+            };
+            let Some(v) = v else { return false };
+            acc = gcd(acc, v.1);
+            if acc == 1 {
+                if full {
+                    return false;
+                }
+                (acc, full) = (0, true);
+            }
+            cd.push(v);
+            true
+        };
+        let mut ok = terms.iter().all(|t| push(t, &mut cd, &cg));
+        // 0-1 の列を組に分ける: まだ組に入っていない列を 1 本取り、その列の入る組の行のうち、残りの列との重なりが一番大きいものを組にする
+        if ok {
+            for &(j, a) in &bins {
+                at[j] = a;
+            }
+            for &(s, sa) in &bins {
+                if at[s] == 0 {
+                    continue;
+                }
+                let mut best: (usize, usize) = (1, usize::MAX);
+                for &(k, _) in &p.cols[s] {
+                    if k != i && grp[k].is_some() {
+                        out.work += p.rows[k].len() as u64;
+                        let n = p.rows[k].iter().filter(|e| at[e.0] != 0).count();
+                        // 組のどれかが既に 1 に固定されていれば (見直しの途中) 残りは 0。伝播に任せて組として使わない
+                        if n > best.0 && !p.rows[k].iter().any(|e| free0(e.0) && !live(e.0, &out.lo, &out.up) && out.lo[e.0] == 1.0) {
+                            best = (n, k);
+                        }
+                    }
+                }
+                let k = best.1;
+                let t = if k == usize::MAX {
+                    at[s] = 0;
+                    Term::Col(s, sa)
+                } else {
+                    let mem: Vec<(usize, i128)> = p.rows[k].iter().filter(|e| at[e.0] != 0).map(|e| (e.0, at[e.0])).collect();
+                    for e in &mem {
+                        at[e.0] = 0;
+                    }
+                    // 組の自由な列が全部この項に入っていて `= 1` なら、必ずどれか 1 本を選ぶ
+                    let all = p.rows[k].iter().filter(|e| live(e.0, &out.lo, &out.up)).count() == mem.len();
+                    Term::Grp(k, !(all && grp[k] == Some(true)), mem)
+                };
+                ok = push(&t, &mut cd, &cg);
+                terms.push(t);
+                if !ok {
+                    break;
+                }
+            }
+            for &(j, _) in &bins {
+                at[j] = 0;
+            }
+        }
+        if !ok {
+            continue;
+        }
+        let sum = cd.iter().try_fold(rhs, |s, e| s.checked_sub(e.0));
+        let Some(rest) = sum else { continue };
+        let k = terms.len();
+        let mut suf = vec![0i128; k + 1];
+        for t in (0..k).rev() {
+            suf[t] = gcd(suf[t + 1], cd[t].1);
+        }
+        let hit = |v: i128, g: i128| if g == 0 { v == 0 } else { v % g == 0 };
+        if !hit(rest, suf[0]) {
+            out.infeasible = true;
+            return out;
+        }
+        let mut pre = 0i128;
+        let mut touched: Vec<usize> = Vec::new();
+        for t in 0..k {
+            let g = gcd(pre, suf[t + 1]);
+            pre = gcd(pre, cd[t].1);
+            // この項の値が合うべき余り: T ≡ want (mod g)
+            let Some(want) = cd[t].0.checked_add(rest) else { continue };
+            if g == 1 {
+                continue;
+            }
+            match &terms[t] {
+                Term::Col(j, a) => {
+                    let new = if g == 0 {
+                        (want % a == 0).then_some((want / a, 0))
+                    } else {
+                        match solve_cong(*a, want, g) {
+                            None => continue,
+                            Some(x) => x,
+                        }
+                    };
+                    // 今の合同式と合わせる
+                    let (r0, m0) = cg[*j];
+                    let new = match new {
+                        None => None,
+                        Some((r, 0)) => hit(r - r0, m0).then_some((r, 0)),
+                        Some((r, m)) if m0 == 0 => hit(r - r0, m).then_some((r0, 0)),
+                        // r0 + m0 y ≡ r (mod m)
+                        Some((r, m)) => match solve_cong(m0, r - r0, m) {
+                            None => continue,
+                            Some(None) => None,
+                            Some(Some((y, my))) => match m0.checked_mul(my).zip(m0.checked_mul(y).and_then(|v| v.checked_add(r0))) {
+                                Some((mm, rr)) if mm < (1i128 << 52) => Some((rr.rem_euclid(mm), mm)),
+                                _ => continue,
+                            },
+                        },
+                    };
+                    let Some(new) = new else {
+                        out.infeasible = true;
+                        return out;
+                    };
+                    if new == (r0, m0) || (new.1 == 0 && new.0.unsigned_abs() > (1u128 << 52)) {
+                        continue;
+                    }
+                    cg[*j] = new;
+                    if apply_bounds(&mut out.lo, &mut out.up, &[(*j, new.0 as i64, new.1 as i64)]).is_err() {
+                        out.infeasible = true;
+                        return out;
+                    }
+                    touched.push(*j);
+                }
+                Term::Grp(k, none, mem) => {
+                    let bad: Vec<usize> = mem.iter().filter(|e| !hit(e.1 - want, g)).map(|e| e.0).collect();
+                    let none_bad = *none && !hit(want, g);
+                    if bad.len() == mem.len() && (none_bad || !*none) {
+                        out.infeasible = true;
+                        return out;
+                    }
+                    for j in bad {
+                        out.up[j] = 0.0;
+                        touched.push(j);
+                    }
+                    if none_bad {
+                        // 行にない (か別の項に入れた) 組の列は選べない。`≤ 1` の組は、選ばないことがないので `= 1`
+                        for &(j, _) in &p.rows[*k] {
+                            if live(j, &out.lo, &out.up) && !mem.iter().any(|e| e.0 == j) {
+                                out.up[j] = 0.0;
+                                touched.push(j);
+                            }
+                        }
+                        if grp[*k] == Some(false) {
+                            grp[*k] = Some(true);
+                            out.must.push(*k);
+                        }
+                    }
+                }
+            }
+        }
+        // 変わった列の入る等式を見直す。組の候補が減ったときは、組の列の入る等式も見直す (組の残りの値の差の gcd が変わる)
+        let mut ks: Vec<usize> = Vec::new();
+        for &j in &touched {
+            if out.lo[j] == out.up[j] {
+                cg[j] = (out.lo[j] as i128, 0);
+            }
+            for &(k, _) in &p.cols[j] {
+                if rows[k].is_some() && !inq[k] {
+                    inq[k] = true;
+                    queue.push_back(k);
+                }
+                if grp[k].is_some() {
+                    ks.push(k);
+                }
+            }
+        }
+        ks.sort_unstable();
+        ks.dedup();
+        for k in ks {
+            for &(j, _) in &p.rows[k] {
+                out.work += p.cols[j].len() as u64;
+                for &(q, _) in &p.cols[j] {
+                    if rows[q].is_some() && !inq[q] {
+                        inq[q] = true;
+                        queue.push_back(q);
+                    }
+                }
+            }
+        }
+    }
+    for j in 0..p.n {
+        if free0(j) {
+            if out.lo[j] == out.up[j] {
+                out.fixed += 1;
+            } else {
+                out.tightened += (out.lo[j] != p.col_lo[j] || out.up[j] != p.col_up[j]) as usize;
+                out.congs += (cg[j].1 > 1 && !had[j]) as usize;
+            }
+        }
+    }
+    out
+}
+
 /// 表を作る (合同式だけ。固定は上下限に入れてあるので要らない)。`info` は同じ `p`・`int_ok` の [`analyze`] の結果。
 pub(crate) fn make_table(p: &MipProblem, int_ok: &[bool], info: &[(usize, i64, i64)]) -> Option<CongTable> {
     let mut r = vec![0i64; p.n];
@@ -1166,5 +1555,105 @@ mod tests {
         // 丸めの内に分数が 2 つ以上ありうる大きさなら決めない。整数はそのまま
         assert_eq!(rat(1e12 + 0.5), None);
         assert_eq!(rat(1e12), Some((1_000_000_000_000, 1)));
+    }
+
+    /// 試作 `ENOMOTO_MIP_CONGFIX` ([`candidates`]): 乱数の小さい問題で、整数の点を全部並べ、固定・境界・等式にした行が実行可能な点を 1 つも
+    /// 失わないことと、連鎖した合同で値の表の候補が消えることを確かめる
+    #[test]
+    fn candidates_keep_all_points() {
+        let inf = f64::INFINITY;
+        let mut s = 12345u64;
+        let mut rnd = |k: i64| {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((s >> 33) as i64).rem_euclid(k)
+        };
+        let (mut hit, mut inf_seen, mut must) = (0, 0, 0);
+        for it in 0..4000 {
+            let (nz, k2) = (3 + rnd(3) as usize, if it % 2 == 0 { 2 + rnd(3) as usize } else { 0 });
+            let ny = 1 + rnd(2) as usize;
+            let n = nz + k2 + ny + 1;
+            // 列: 組 1 (nz)・組 2 (k2)・整数 y (ny)・連続列 c = y0 + 定数
+            let c = n - 1;
+            let mut lo = vec![0.0; n];
+            let mut up = vec![1.0; n];
+            for j in nz + k2..n {
+                lo[j] = -(rnd(3) as f64);
+                up[j] = 1.0 + rnd(4) as f64;
+            }
+            let (off, q) = (rnd(3) as f64 - 1.0, [1.0, 1.0, 0.5, 0.1, 1.0 / 3.0][rnd(5) as usize]);
+            (lo[c], up[c]) = (-9.0, 9.0);
+            let mut is_int = vec![true; n];
+            is_int[c] = false;
+            let g = 2 + rnd(5);
+            let mut rows = vec![(0..nz).map(|j| (j, 1.0)).collect::<Vec<_>>(), vec![(nz + k2, -1.0), (c, 1.0)]];
+            let (mut rl, mut ru) = (vec![if rnd(3) > 0 { 1.0 } else { -inf }, off], vec![1.0, off]);
+            if k2 > 0 {
+                rows.push((nz..nz + k2).map(|j| (j, -2.0)).collect());
+                rl.push(-2.0);
+                ru.push(if rnd(2) > 0 { -2.0 } else { inf });
+            }
+            for _ in 0..1 + rnd(2) {
+                let mut r: Vec<(usize, f64)> = Vec::new();
+                for j in 0..nz + k2 {
+                    if rnd(5) > 0 {
+                        r.push((j, rnd(11) as f64 * q));
+                    }
+                }
+                for j in nz + k2..n {
+                    if rnd(3) > 0 {
+                        r.push((j, (g * (1 + rnd(2))) as f64 * q));
+                    }
+                }
+                let b = (rnd(12) - 3) as f64 * q;
+                rows.push(r);
+                rl.push(b);
+                ru.push(b);
+            }
+            let p = MipProblem::from_rows(lo.clone(), up.clone(), vec![0.0; n], 0.0, 1.0, is_int, rows, rl, ru);
+            let res = analyze_inner(&p, &vec![true; n], false);
+            let info = if it % 3 == 0 { Vec::new() } else { res.info };
+            let r = candidates(&p, &vec![true; n], &info);
+            hit += r.fixed + r.tightened;
+            must += r.must.len();
+            inf_seen += r.infeasible as usize;
+            let mut x = lo.clone();
+            'pts: loop {
+                x[c] = x[nz + k2] + off;
+                if p.is_feasible(&x, 1e-7) {
+                    assert!(!r.infeasible, "{it}");
+                    assert!((0..n).all(|j| r.lo[j] <= x[j] + 1e-9 && x[j] <= r.up[j] + 1e-9), "{it} {x:?} {:?} {:?}", r.lo, r.up);
+                    assert!(r.must.iter().all(|&i| (p.rows[i].iter().map(|e| e.1 * x[e.0]).sum::<f64>().abs() - p.rows[i][0].1.abs()).abs() < 1e-9), "{it}");
+                }
+                for j in 0..c {
+                    if x[j] < up[j] {
+                        x[j] += 1.0;
+                        continue 'pts;
+                    }
+                    x[j] = lo[j];
+                }
+                break;
+            }
+        }
+        assert!(hit > 1000 && inf_seen > 50 && must > 10, "{hit} {inf_seen} {must}");
+        // Σz = 1、x1 = Σ k z_k、x1 = x2 + x3、x2 = 10 y2、x3 = 10 y3 → k が 10 の倍数の z だけ残る (Hermite 標準形だけでは z は残る)
+        let k = 21;
+        let (x1, n) = (k, k + 5);
+        let mut lo = vec![0.0; n];
+        let mut up = vec![1.0; n];
+        for j in x1..n {
+            lo[j] = 0.0;
+            up[j] = 100.0;
+        }
+        let rows = vec![
+            (0..k).map(|j| (j, 1.0)).collect(),
+            (1..k).map(|j| (j, j as f64)).chain([(x1, -1.0)]).collect(),
+            vec![(x1, 1.0), (x1 + 1, -1.0), (x1 + 2, -1.0)],
+            vec![(x1 + 1, 1.0), (x1 + 3, -10.0)],
+            vec![(x1 + 2, 1.0), (x1 + 4, -10.0)],
+        ];
+        let b = vec![1.0, 0.0, 0.0, 0.0, 0.0];
+        let p = MipProblem::from_rows(lo, up, vec![0.0; n], 0.0, 1.0, vec![true; n], rows, b.clone(), b);
+        let r = candidates(&p, &vec![true; n], &[]);
+        assert_eq!((0..k).filter(|&j| r.up[j] == 1.0).collect::<Vec<_>>(), vec![0, 10, 20]);
     }
 }
