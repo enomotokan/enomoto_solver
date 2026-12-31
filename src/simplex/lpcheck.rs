@@ -266,13 +266,13 @@ pub(super) fn solve(variables: &[VariableData], objective: &Objective, constrain
     }
     user_log!("The {} answer fails the check on the original problem; solving again without presolve", first.status.as_str());
     let mut result = first;
-    // 試作 `ENOMOTO_LPCHECK_TIGHT` (既定で切。analysis/lpchecktight_20261231): 破れが単体法の許容の戻しで越えた分だけのことがあるので、先に
+    // `ENOMOTO_LPCHECK_TIGHT` (既定 1、0 で行わない。analysis/lpchecktight_20261231): 破れが単体法の許容の戻しで越えた分だけのことがあるので、先に
     // 許容を越えた比だけ締めて、同じ道 (前処理つき) で 1 回解き直す。元の問題をスラックの基底から解く下の道は、大きい問題では終わらない
     // (irish-electricity は許容の 1.8 倍の破れで 600 秒)。締めた許容が右辺・境界の丸めを下回るときと、目的値の打ち切りがあるときは飛ばす
     let k = (best / ROW_TOL).log2().ceil().exp2() * 2.0;
     let size = constraints.iter().map(|r| r.rhs.abs()).chain(variables.iter().flat_map(|v| [v.lb.abs(), v.ub.abs()])).filter(|v| v.is_finite()).fold(1.0f64, f64::max);
     let cut = slope_intercept_dual::ext_control().is_some_and(|c| c.cutoff.is_finite());
-    if env_def!("ENOMOTO_LPCHECK_TIGHT", "0").is_some_and(|v| v == "1") && result.status == Status::Optimal && !cut && PRIMAL_FEAS_TOL / k > f64::EPSILON * size {
+    if env_def!("ENOMOTO_LPCHECK_TIGHT", "1").is_some_and(|v| v == "1") && result.status == Status::Optimal && !cut && PRIMAL_FEAS_TOL / k > f64::EPSILON * size {
         TIGHTEN.with(|t| t.set(k));
         let r = solve_lp_dual_full_status(variables, objective, constraints, opts);
         TIGHTEN.with(|t| t.set(1.0));
