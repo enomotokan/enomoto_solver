@@ -59,6 +59,8 @@ pub(crate) mod packcut;
 pub(crate) mod enumrel;
 /// `ENOMOTO_MIP_ZEROSIDE`: 暫定解がない間、目的を 0 にした根の問題を横で解いて最初の解を渡す
 pub(crate) mod zeroside;
+// 試作 `ENOMOTO_MIP_ROOTALNS` (根の空いた 1 本で ALNS を回す、analysis/primal20_20261229 の 13 節)
+pub(crate) mod rootalns;
 pub(crate) mod structype;
 pub(crate) mod carry;
 pub(crate) mod rcrow;
@@ -4721,10 +4723,12 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     if objub::has('3') && outer && !compsplit::in_child() {
         objub::begin();
     }
-    // 試作 `ENOMOTO_MIP_UTRY` ([`utry`]): 1 スレッドの一番外の求解に、元の問題と勘定を置く
-    let utry_on = utry::on() && use_presolve && outer && !compsplit::in_child() && params.threads <= 1 && p.cost.iter().any(|&c| c != 0.0);
-    if utry_on {
+    // 試作 `ENOMOTO_MIP_UTRY` ([`utry`]): 一番外の求解に、元の問題と勘定を置く
+    let utry_on = utry::on() && use_presolve && outer && !compsplit::in_child() && p.cost.iter().any(|&c| c != 0.0);
+    if utry_on && params.threads <= 1 {
         utry::begin(p);
+    } else if utry_on {
+        utry::begin_mt(p, chk_dl(params.time_limit), params.verbose);
     }
     // 試作 `ENOMOTO_MIP_OBJUB` の `f`: 前処理の前に元の問題で短く解を探し、その値を目的の列の境界に入れてから前処理する (かけ直しが要らない)
     let first = if objub::has('f') && objub::pre_on() && use_presolve && outer && outer_first(&params) && !compsplit::in_child() { objub::first_solution(p, &params, t0) } else { None };
@@ -4776,12 +4780,12 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
         objub::set_orig(None);
     }
     // 試作 `ENOMOTO_MIP_UTRY`: 試しが見つけた解と、示した下界を答えに入れる
-    if let Some(st) = utry_on.then(utry::end).flatten() {
-        if let Some((u, x)) = st.best {
+    if let Some((lb, best)) = utry_on.then(utry::end).flatten() {
+        if let Some((u, x)) = best {
             r = objub_patch(p, r, u, x, &params, chk_dl((params.time_limit - t0.elapsed().as_secs_f64()).max(0.0)));
         }
         if !matches!(r.status, MipStatus::Optimal | MipStatus::Infeasible | MipStatus::InfeasibleOrUnbounded | MipStatus::Unbounded) {
-            r.best_bound = r.best_bound.max(st.lb.min(r.objective.unwrap_or(f64::INFINITY)));
+            r.best_bound = r.best_bound.max(lb.min(r.objective.unwrap_or(f64::INFINITY)));
         }
     }
     if outer {
