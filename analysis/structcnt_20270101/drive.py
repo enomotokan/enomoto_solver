@@ -20,14 +20,15 @@ def go(r):
     p = r["problem"]; f = S / "pre" / f"{p}.mps"; g = sense(p); o = EX.get(p, (solu.get(p) or {}).get("value")); u = ub.get(p, o if p in EX else None); off = r["offset"] or 0
     if r["src"] == "highs": off = 0    # 目的の定数は MPS の中
     q = subprocess.run([sys.executable, str(D / "detect.py"), str(f)], capture_output=True, text=True); l = q.stdout.strip() or json.dumps(dict(problem=p, err=q.stderr[-300:]))
-    open(D / "detect.jsonl", "a").write(l + "\n")
-    if o is None: return
+    det = l
+    if o is None: open(D / "detect.jsonl", "a").write(det + "\n"); return
     try: q = subprocess.run([sys.executable, "-W", "ignore", str(D / "bound.py"), str(f), repr(g * o - off), repr(g * u - off) if u is not None else "nan", "-", TL, SEC], capture_output=True, text=True, timeout=1500); l = q.stdout; e = q.stderr[-300:]
     except subprocess.TimeoutExpired as x: l = (x.stdout or b"").decode(); e = "timeout"
     if e: l += json.dumps(dict(problem=p, st="ERR", err=e)) + "\n"
-    open(D / "bound.jsonl", "a").write(l)
+    open(D / "bound.jsonl", "a").write(l); open(D / "detect.jsonl", "a").write(det + "\n")
 os.environ["OPENBLAS_NUM_THREADS"] = "1"; os.environ["OMP_NUM_THREADS"] = "1"
-done = {json.loads(l)["problem"] for l in open(D / "detect.jsonl")} if (D / "detect.jsonl").exists() else set()
+bd = {json.loads(l)["problem"] for l in open(D / "bound.jsonl")} if (D / "bound.jsonl").exists() else set()
+done = {json.loads(l)["problem"] for l in open(D / "detect.jsonl")} if (D / "detect.jsonl").exists() else set(); done = {p for p in done if p in bd or p not in EX and (solu.get(p) or {}).get("value") is None}
 with ThreadPoolExecutor(N) as ex:
     while True:
         a = pre()

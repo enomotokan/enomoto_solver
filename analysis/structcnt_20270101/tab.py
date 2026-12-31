@@ -8,10 +8,11 @@ grp = lambda p: "28" if p in O28 else "P58" if p in P58 else "残り"
 def ext(r, i, k0, k1, mm):
     """固定の割合の上乗せ (対照を引いた値)。サブ MIP の列は見た分から広げる"""
     if r.get(k1) is None or r[k1][i] is None or not r["nint"]: return None
-    a = r[k1][i] - r[k0][i]
-    for m in mm:
+    a = r[k1][i] - r[k0][i]; e = 0.
+    for m in mm:      # 見ていない列は、見た列と同じ割合で固定できるとみる (乱数の順に見ているので)
         q = r.get(m)
-        if q and q["seen"]: a += q["hit"][i] * (q["todo"] / q["seen"] - 1)
+        if q and q["seen"]: e += q["hit"][i] / q["seen"] * max(0, q["todo"] - q["seen"] - e)
+    a = min(a + e, r["nint"] - r[k0][i])
     return a / r["nint"]
 def rows():
     R = {}

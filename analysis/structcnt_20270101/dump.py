@@ -4,9 +4,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 S = Path(sys.argv[1]); N = int(sys.argv[2]) if len(sys.argv) > 2 else 4
 W = Path(__file__).resolve().parents[2]; P = json.load(open(W / "analysis/structheur_20261218/probs.json"))["all"]
-LIM = 240
+LIM = 100
 HP = """import highspy,sys
-h=highspy.Highs(); h.setOptionValue('output_flag',False); h.setOptionValue('time_limit',200.0); h.readModel(sys.argv[1]); h.presolve()
+h=highspy.Highs(); h.setOptionValue('output_flag',False); h.setOptionValue('time_limit',90.0); h.readModel(sys.argv[1]); h.presolve()
 g=highspy.Highs(); g.setOptionValue('output_flag',False); g.passModel(h.getPresolvedLp()); g.writeModel(sys.argv[2])"""
 def go(p):
     d = S / "pre" / f"{p}.mps"
