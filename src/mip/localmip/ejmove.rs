@@ -34,6 +34,12 @@ pub(crate) struct FjDiag {
     pub ok: u64,
     /// 局所最適 (良い変数がない) に着いた回数
     pub locals: u64,
+    /// 手の数
+    pub steps: u64,
+    /// `F3`: 組を 1 つの多値の列とみなす ([`Grp`])
+    pub grp: Option<Grp>,
+    /// `F3`: 候補を比べた回数・点数の和の最良が、直した後も最良だった回数・和は正だが直すと正でなく見送った数・付け替えの数
+    pub pair: [u64; 4],
 }
 
 impl FjDiag {
@@ -528,11 +534,11 @@ impl Ej {
 pub(crate) struct Grp {
     active: bool,
     /// 列 → 組 (なければ `u32::MAX`)
-    of: Vec<u32>,
-    mem: Vec<Vec<usize>>,
-    exact: Vec<bool>,
-    cur: Vec<Option<usize>>,
-    is_row: Vec<bool>,
+    pub of: Vec<u32>,
+    pub mem: Vec<Vec<usize>>,
+    pub exact: Vec<bool>,
+    pub cur: Vec<Option<usize>>,
+    pub is_row: Vec<bool>,
     /// 列を 0 にするときに代わりに 1 にする列 (最後に点数を付けたときの最良)
     partner: std::cell::RefCell<Vec<u32>>,
     rng: std::cell::Cell<u64>,
@@ -542,7 +548,7 @@ pub(crate) struct Grp {
 
 impl Grp {
     /// `long`: 長い行から取る (偽なら乱数の順)
-    fn new(p: &MipProblem, active: bool, long: bool, seed: u64) -> Self {
+    pub(crate) fn new(p: &MipProblem, active: bool, long: bool, seed: u64) -> Self {
         let mut rows: Vec<usize> = (0..p.m)
             .filter(|&i| {
                 let r = &p.rows[i];
@@ -589,7 +595,7 @@ impl Grp {
     }
 
     /// 点を組の形に合わせる
-    pub(super) fn settle(&mut self, x: &mut [f64], up: &[f64]) {
+    pub(crate) fn settle(&mut self, x: &mut [f64], up: &[f64]) {
         if !self.active {
             return;
         }
@@ -743,12 +749,15 @@ pub(crate) fn count(p: &MipProblem, inc: Option<&[f64]>, w: f64, seed: u64) {
     let num = |v: f64| if v.is_finite() { format!("{v:.10e}") } else { "null".into() };
     eprintln!("CHAINCNT {{\"kind\":\"prob\",\"n\":{},\"m\":{},\"cliques\":{},\"tour_nodes\":{},\"tour_arcs\":{}}}", p.n, p.m, g.long_rows().len(), tour.as_ref().map_or(0, |t| t.node.len()), tour.as_ref().map_or(0, |t| t.arcs.len()));
     let part = env_str!("ENOMOTO_MIP_DEBUG_CHAINCNT_PART").unwrap_or("lf");
-    if part.contains('f') {
-        let arms: [(&str, bool, bool, bool); 4] = [("f0", false, false, false), ("f1", true, false, false), ("f1x", true, false, true), ("f2", false, true, false)];
+    if part.contains('f') || part.contains('h') {
+        let arms: [(&str, bool, bool, bool); 5] = [("f0", false, false, false), ("f3", false, false, false), ("f1", true, false, false), ("f1x", true, false, true), ("f2", false, true, false)];
+        // `h`: 今の FJ と F3 だけ
+        let arms = arms.into_iter().filter(|t| if part.contains('h') { t.0 == "f0" || t.0 == "f3" } else { t.0 != "f3" });
+        let grp = |a: &str, sd: u64| (a == "f3").then(|| Grp::new(p, true, true, seed ^ sd.wrapping_mul(0x51ED)));
         for sd in 1..=5u64 {
             let sd0 = seed ^ sd.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-            for (a, chain, ej, free) in arms.into_iter().filter(|t| t.0 != "f1x" || part.contains('x')) {
-                let mk = || Box::new(FjDiag { chain, ej: ej.then(|| Ej::new("k", Some(g.clone()), None, bin.clone(), u64::MAX)), free, cap: w, least: usize::MAX, ..Default::default() });
+            for (a, chain, ej, free) in arms.clone().filter(|t| t.0 != "f1x" || part.contains('x')) {
+                let mk = || Box::new(FjDiag { chain, ej: ej.then(|| Ej::new("k", Some(g.clone()), None, bin.clone(), u64::MAX)), free, grp: grp(a, sd), cap: w, least: usize::MAX, ..Default::default() });
                 FJD.with(|c| *c.borrow_mut() = Some(mk()));
                 let t = Instant::now();
                 let (mut k, mut z) = (0u64, f64::INFINITY);
@@ -759,13 +768,13 @@ pub(crate) fn count(p: &MipProblem, inc: Option<&[f64]>, w: f64, seed: u64) {
                     k += 1;
                 }
                 let d = FJD.with(|c| c.borrow_mut().take()).unwrap();
-                eprintln!("CHAINCNT {{\"kind\":\"fj\",\"seed\":{sd},\"arm\":\"{a}\",\"obj\":{},\"first\":{},\"jump\":{},\"chain\":{},\"least\":{},\"tries\":{},\"ok\":{},\"locals\":{},\"calls\":{k},\"secs\":{:.3}}}", num(z), d.first.map_or("null".into(), |f| format!("[{},{}]", f.0, f.1)), d.jump, d.ch, d.least, d.tries, d.ok, d.locals, t.elapsed().as_secs_f64());
+                eprintln!("CHAINCNT {{\"kind\":\"fj\",\"seed\":{sd},\"arm\":\"{a}\",\"obj\":{},\"first\":{},\"jump\":{},\"chain\":{},\"least\":{},\"tries\":{},\"ok\":{},\"locals\":{},\"calls\":{k},\"steps\":{},\"pair\":{:?},\"secs\":{:.3}}}", num(z), d.first.map_or("null".into(), |f| format!("[{},{}]", f.0, f.1)), d.jump, d.ch, d.least, d.tries, d.ok, d.locals, d.steps, d.pair, t.elapsed().as_secs_f64());
             }
         }
         // 今の混ぜ方 (FJ と Local-MIP の交互、5 秒) に入れたとき
         for sd in 1..=3u64 {
-            for (a, chain, ej, free) in arms.into_iter().filter(|t| t.0 != "f1x") {
-                FJD.with(|c| *c.borrow_mut() = Some(Box::new(FjDiag { chain, ej: ej.then(|| Ej::new("k", Some(g.clone()), None, bin.clone(), u64::MAX)), free, cap: u64::MAX, least: usize::MAX, ..Default::default() })));
+            for (a, chain, ej, free) in arms.clone().filter(|t| t.0 != "f1x") {
+                FJD.with(|c| *c.borrow_mut() = Some(Box::new(FjDiag { chain, ej: ej.then(|| Ej::new("k", Some(g.clone()), None, bin.clone(), u64::MAX)), free, grp: grp(a, sd), cap: u64::MAX, least: usize::MAX, ..Default::default() })));
                 let t = Instant::now();
                 let first: std::cell::Cell<f64> = std::cell::Cell::new(f64::NAN);
                 let on = |_: &[f64]| if first.get().is_nan() { first.set(t.elapsed().as_secs_f64()) };
