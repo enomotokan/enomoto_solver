@@ -2403,6 +2403,12 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
     if debug {
         eprintln!("CROSSOVER leftover superbasics={} (|B|-m after primal push={})", leftover.len(), st.basic_after_push as i64 - m as i64);
     }
+    // 試作 `ENOMOTO_XO_DUALFIRST` (既定で切): いつもの押し出しで頂点を採れなかったとき、ここの基底に戻って双対から押し出す ([`dual_first`])
+    let mut df_start = env_def!("ENOMOTO_XO_DUALFIRST", "0").is_some_and(|v| v == "1").then(|| (basis.clone(), basis_pos.clone(), nb_status.clone(), leftover.clone()));
+    let mut df_done = false;
+    if env_str!("ENOMOTO_DEBUG_XO_DUALCOUNT").is_some() {
+        debug_dual_count("before", std, &y, &basis, &basis_pos, &nb_status, &lu, Some(&|j| ps[j] != PStat::Basic));
+    }
     if megiddo && !leftover.is_empty() {
         // 押し出しの時間の上限: 内点法の時間の `ENOMOTO_T_XO_MEGIDDO_TIME_FACTOR` 倍 (既定 2) + 1 秒。超えたら残りは近い方の
         // 境界に置いたまま仕上げに任せる (qap15: 超基底 2,317 本、基底の LU の fill が多く 1 本ごとの FTRAN が重い)。
@@ -2525,6 +2531,9 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
             return None;
         }
     }
+    if env_str!("ENOMOTO_DEBUG_XO_DUALCOUNT").is_some() {
+        debug_dual_count("after", std, &y, &basis, &basis_pos, &nb_status, &lu, None);
+    }
     // 収束しなかった内点法の点から作った頂点で、主実行不能が修復の対象 (`ENOMOTO_T_XO_REPAIR_MAX`) を超えるなら、クロスオーバーを
     // 諦めて二段解法に任せる (`ENOMOTO_T_XO_UNCONVERGED_GIVEUP`、既定 1)。pilot.we: 内点法はギャップ 2.2e4 で止まり、押し出しの
     // 頂点は主実行不能 300 (最大 1.35e11) で、修復できずに仕上げに回ると 0.26 秒 (二段解法を一から解けば 0.14 秒。押し出しの
@@ -2555,6 +2564,20 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
     // 元の (行数の多い) 問題を解き直していた (rmine15・graph40-40 で正規方程式の因子が数十 GB になり落ちた)。
     // 頂点の基底は双対実行可能とは限らず、修復は費用をずらした問題を解くので、どちらの双対も記録には使えない。
     let mut repaired_start: Option<(Vec<usize>, Vec<i8>)> = None;
+    if df_start.is_some() && vertex_solution(std, &basis_pos, &nb_status, &lu).is_none() {
+        let (b, bp, nb, sup) = df_start.take().unwrap();
+        if debug {
+            eprintln!("CROSSOVER dual first: the vertex is primal infeasible t={:.3}s", t0.elapsed().as_secs_f64());
+        }
+        if let Some(q) = dual_first(std, &x, &y, &|j| ps[j] != PStat::Basic, b, bp, nb, sup) {
+            (basis, basis_pos, nb_status, lu) = q;
+            df_done = true;
+        }
+        crate::phase_timing::mark("dual_first_end");
+        if crate::cancel::is_cancelled() {
+            return None;
+        }
+    }
     // 試作 `ENOMOTO_XO_MIP_REPAIR=1` (既定では使わない。analysis/rootlp_ipm_fail_20261105.md): 双対の記録が要求されているとき (MIP の根の
     // LP) も頂点の修復だけは行い、修復した基底を仕上げの出発点にする (受け入れの近道は使わない。双対は仕上げの単体法が記録する)。
     // momentum1 の根の LP: LP 単独の入口では修復した基底からの仕上げで解ける (14.7 秒) が、MIP では修復が飛ばされ、主実行不能の
@@ -2797,7 +2820,21 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
     // (ex10: 押し出し 14,618 本で主・双対とも実行可能になり、仕上げ 0.9 秒)。
     // 頂点が主実行可能なときだけ (押し出しは主の値を変えないので、仕上げは主単体法で済む見込み。主実行不能な頂点
     // (pilot.we: 押し出せなかった超基底 2 本) では押し出しても仕上げが速くならなかった)。
+    if let (Some((b, bp, nb, sup)), true) = (df_start.take(), repaired_start.is_none()) {
+        if debug {
+            eprintln!("CROSSOVER dual first: the vertex was not accepted t={:.3}s", t0.elapsed().as_secs_f64());
+        }
+        if let Some(q) = dual_first(std, &x, &y, &|j| ps[j] != PStat::Basic, b, bp, nb, sup) {
+            (basis, basis_pos, nb_status, lu) = q;
+            df_done = true;
+        }
+        crate::phase_timing::mark("dual_first_end");
+        if crate::cancel::is_cancelled() {
+            return None;
+        }
+    }
     if repaired_start.is_none()
+        && !df_done
         && tunable!("ENOMOTO_T_XO_CLEANUP_MAIN", 1u8, u8) != 0
         && tunable!("ENOMOTO_T_XO_DUAL_MEGIDDO", 1u8, u8) != 0
         && vertex_solution(std, &basis_pos, &nb_status, &lu).is_some()
@@ -4264,6 +4301,227 @@ fn megiddo_push(
         None => return None,
     };
     Some(MegiddoResult { lu, pivots, to_bound, unresolved, timed_out })
+}
+
+/// 試作 `ENOMOTO_XO_DUALFIRST`: IPX の順の押し出し (HiGHS 1.16.1 の `ipx/crossover.cc`・`ipx/lp_solver.cc` (MIT) の考え方。
+/// コードは写していない)。点を相補にし (`at(j)` = 境界に置いた列は被約費用の境界に合う側だけを残し、境界の間の列は 0)、
+/// 被約費用が 0 でない基底変数を双対の比率テストで消してから、残りの超基底を主の押し出し ([`megiddo_push`]) で消す。
+/// 境界に置くか被約費用を 0 とみなすかは、内点法の点の検出 (`detect_one`) が距離と被約費用の比で既に決めている (IPX の
+/// `DropToComplementarity` と同じ考え方)。対象は境界にある基底変数だけなので、塞がれたら必ず基底から出せる。
+/// 境界の間の非基底は被約費用を 0 に保つ (歩幅 0 で塞ぎ、基底に入る) ので、主の押し出しの本数も減る。
+/// 途中で失敗したら `None` (呼び出し側は今までの基底で続ける)。
+#[allow(clippy::type_complexity)]
+fn dual_first(
+    std: &StdForm,
+    x: &[f64],
+    y0: &[f64],
+    at: &dyn Fn(usize) -> bool,
+    mut basis: Vec<usize>,
+    mut basis_pos: Vec<Option<usize>>,
+    mut nb_status: Vec<Option<NbStatus>>,
+    mut sup: Vec<usize>,
+) -> Option<(Vec<usize>, Vec<Option<usize>>, Vec<Option<NbStatus>>, sparse_lu::FtLu)> {
+    let (m, n) = (std.n_rows, std.n_total);
+    let debug = env_str!("ENOMOTO_DEBUG_CROSSOVER").is_some();
+    let t_start = Instant::now();
+    let tol_d = tunable!("ENOMOTO_T_XO_DUAL_MEGIDDO_TOL", 1e-9f64, f64);
+    let piv_rel = tunable!("ENOMOTO_T_XO_MEGIDDO_PIV", 1e-7f64, f64);
+    let ft_max = ft_max_updates(m).min(tunable!("ENOMOTO_T_XO_MEGIDDO_FT_MAX", 300usize, usize).max(1));
+    let mut lu = factorize_basis(std, &basis_pos, None)?;
+    // 相補な被約費用 `z` と、守る符号 (1 = 非負、2 = 非正、3 = 0、0 = 自由)
+    let mut z = vec![0.0; n];
+    at_y(std, y0, &mut z);
+    let mut sign = vec![0u8; n];
+    let mut resid = 0.0f64;
+    for j in 0..n {
+        let s = std.c[j] - z[j];
+        let (l, u) = (std.lb[j], std.ub[j]);
+        (z[j], sign[j]) = if !at(j) {
+            (0.0, 3)
+        } else if l == u {
+            (s, 0)
+        } else if x[j] == l {
+            (s.max(0.0), 1)
+        } else {
+            (s.min(0.0), 2)
+        };
+        resid = resid.max((s - z[j]).abs());
+    }
+    let mut cand: Vec<usize> = basis.iter().copied().filter(|&j| z[j].abs() > tol_d * (1.0 + std.c[j].abs())).collect();
+    // IPX は内点法の尺度 x/z の小さい順。境界に置いた列では x z ≒ μ なので |z| の大きい順にあたる
+    cand.sort_by(|&a, &b| z[b].abs().total_cmp(&z[a].abs()));
+    let n_cand = cand.len();
+    let mut kernel = xo_kernel(m, ft_max);
+    let (mut rho, mut d, mut alpha) = (vec![0.0; m], vec![0.0; m], vec![0.0; n]);
+    let (mut nzr, mut touched): (Vec<usize>, Vec<usize>) = (Vec::new(), Vec::new());
+    let mut is_touched = vec![false; n];
+    let mut blockers: Vec<(usize, f64, f64)> = Vec::new();
+    let (mut pivots, mut nrefac, mut undone) = (0usize, 0usize, 0usize);
+    for (ci, &j) in cand.iter().enumerate() {
+        if ci % 64 == 0 && crate::cancel::is_cancelled() {
+            return None;
+        }
+        let Some(r) = basis_pos[j] else { continue };
+        let zj = z[j];
+        if zj.abs() <= tol_d * (1.0 + std.c[j].abs()) {
+            continue;
+        }
+        let sigma = zj.signum();
+        kernel.btran_row(&lu, r, &mut rho);
+        kernel.btran_rows_into(&rho, &mut nzr);
+        for &i in &nzr {
+            let ri = rho[i];
+            if ri == 0.0 {
+                continue;
+            }
+            for &(k, a) in std.rows.row(i) {
+                if basis_pos[k].is_some() {
+                    continue;
+                }
+                if !is_touched[k] {
+                    is_touched[k] = true;
+                    touched.push(k);
+                }
+                alpha[k] += ri * a;
+            }
+        }
+        // Harris の 2 段。`z_k - t σ α_k` の符号を守れなくなる列が塞ぐ
+        let mut amax = 0.0f64;
+        blockers.clear();
+        for &k in &touched {
+            let ak = sigma * alpha[k];
+            let aa = ak.abs();
+            amax = amax.max(aa);
+            if aa > 1e-11 && (sign[k] == 3 || sign[k] == 1 && ak > 0.0 || sign[k] == 2 && ak < 0.0) {
+                blockers.push((k, z[k].abs(), aa));
+            }
+        }
+        let piv_tol = (piv_rel * amax).max(1e-11);
+        let tmax = blockers.iter().filter(|b| b.2 > piv_tol).fold(zj.abs(), |t, b| t.min((b.1 + tol_d) / b.2));
+        let mut best: Option<(usize, f64)> = None;
+        let mut best_piv = 0.0;
+        for &(k, num, aa) in &blockers {
+            if aa > piv_tol && num / aa <= tmax && aa > best_piv {
+                best_piv = aa;
+                best = Some((k, num / aa));
+            }
+        }
+        let (t, enter) = match best {
+            Some((k, t)) if t < zj.abs() => (t, Some(k)),
+            _ => (zj.abs(), None),
+        };
+        let theta = sigma * t;
+        if theta != 0.0 {
+            for &k in &touched {
+                let v = z[k] - theta * alpha[k];
+                z[k] = match sign[k] {
+                    1 => v.max(0.0),
+                    2 => v.min(0.0),
+                    3 => 0.0,
+                    _ => v,
+                };
+            }
+        }
+        for &k in &touched {
+            alpha[k] = 0.0;
+            is_touched[k] = false;
+        }
+        touched.clear();
+        z[j] = if enter.is_some() { zj - theta } else { 0.0 };
+        let Some(k) = enter else { continue };
+        z[k] = 0.0;
+        kernel.ftran_col(&lu, col(std, k), &mut d);
+        let old_k = nb_status[k];
+        basis[r] = k;
+        basis_pos[k] = Some(r);
+        basis_pos[j] = None;
+        nb_status[k] = None;
+        nb_status[j] = Some(if x[j] == std.lb[j] && (std.lb[j] != std.ub[j] || sigma > 0.0) { NbStatus::Lower } else { NbStatus::Upper });
+        pivots += 1;
+        if kernel.update_and_check(&mut lu, r).is_due() {
+            nrefac += 1;
+            lu = match factorize_basis(std, &basis_pos, Some(&lu)) {
+                Some(f) => f,
+                None => {
+                    // この入れ替えだけを取り消す
+                    basis[r] = j;
+                    basis_pos[j] = Some(r);
+                    basis_pos[k] = None;
+                    nb_status[j] = None;
+                    nb_status[k] = old_k;
+                    undone += 1;
+                    factorize_basis(std, &basis_pos, None)?
+                }
+            };
+            kernel = xo_kernel(m, ft_max);
+        }
+    }
+    let lu = factorize_basis(std, &basis_pos, Some(&lu))?;
+    let t_dual = t_start.elapsed().as_secs_f64();
+    let n_sup0 = sup.len();
+    sup.retain(|&j| basis_pos[j].is_none());
+    let n_sup = sup.len();
+    let far = Instant::now() + std::time::Duration::from_secs(1_000_000);
+    let lu = if sup.is_empty() {
+        lu
+    } else {
+        let ms = sparse_lu::with_dense_switch_override((2000, 16, 0.1), || megiddo_push(std, x, &sup, &mut basis, &mut basis_pos, &mut nb_status, lu, far, None))?;
+        if debug {
+            eprintln!("CROSSOVER dual first: primal pivots={} to_bound={} unresolved={}", ms.pivots, ms.to_bound, ms.unresolved);
+        }
+        ms.lu
+    };
+    if debug {
+        let (np, left) = (vertex_primal_infeasible_count(std, &basis_pos, &nb_status, &lu), basis.iter().filter(|&&j| z[j] != 0.0).count());
+        eprintln!(
+            "CROSSOVER dual first: complementarity residual={resid:.2e} dual pushes={n_cand} pivots={pivots} undone={undone} refactors={nrefac} t={t_dual:.2}s; primal superbasics {n_sup0}->{n_sup}; primal_infeas={np} basics with z!=0 {left} total={:.2}s",
+            t_start.elapsed().as_secs_f64()
+        );
+    }
+    Some((basis, basis_pos, nb_status, lu))
+}
+
+/// 基底の値 `x_B = B^{-1} (b - Σ_{非基底} a_j x_j)` (基底の位置の順。非基底は境界の値)
+fn basic_values(std: &StdForm, basis_pos: &[Option<usize>], nb_status: &[Option<NbStatus>], lu: &sparse_lu::FtLu) -> Vec<f64> {
+    let mut rhs = std.b.clone();
+    for j in 0..std.n_total {
+        let v = match (basis_pos[j], nb_status[j]) {
+            (None, Some(NbStatus::Lower)) => std.lb[j],
+            (None, Some(NbStatus::Upper)) => std.ub[j],
+            _ => continue,
+        };
+        if v != 0.0 {
+            for &(i, a) in col(std, j) {
+                rhs[i] -= a * v;
+            }
+        }
+    }
+    let (mut scratch, mut xb) = (vec![0.0; std.n_rows], vec![0.0; std.n_rows]);
+    lu.solve_into(&rhs, &mut scratch, &mut xb);
+    xb
+}
+
+/// 診断用 (`ENOMOTO_DEBUG_XO_DUALCOUNT`): 被約費用が 0 でない基底変数 (双対の押し出しの対象) と、そのうち境界にない (押し出しで
+/// 塞がれたら基底から出せない) 数を出す。`at` は境界にあるかの判定で、なければ基底解の値で見る
+fn debug_dual_count(when: &str, std: &StdForm, y: &[f64], basis: &[usize], basis_pos: &[Option<usize>], nb_status: &[Option<NbStatus>], lu: &sparse_lu::FtLu, at: Option<&dyn Fn(usize) -> bool>) {
+    let mut aty = vec![0.0; std.n_total];
+    at_y(std, y, &mut aty);
+    let xb = basic_values(std, basis_pos, nb_status, lu);
+    for tol in [1e-9, 1e-6] {
+        let (mut c, mut off, mut off_xb) = (0usize, 0usize, 0usize);
+        for (r, &j) in basis.iter().enumerate() {
+            let sj = std.c[j] - aty[j];
+            if sj.abs() <= tol * (1.0 + std.c[j].abs()) {
+                continue;
+            }
+            c += 1;
+            let bnd = if sj > 0.0 { std.lb[j] } else { std.ub[j] };
+            let o = !(bnd.is_finite() && (xb[r] - bnd).abs() <= 1e-9 * (1.0 + bnd.abs()));
+            off_xb += o as usize;
+            off += at.map_or(o, |f| !f(j)) as usize;
+        }
+        eprintln!("CROSSOVER dual count {when}: tol={tol:.0e} basics with nonzero reduced cost {c}, off their bound {off} (by the basic solution {off_xb})");
+    }
 }
 
 /// [`megiddo_dual_push`] の結果。
