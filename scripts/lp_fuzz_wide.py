@@ -1,6 +1,7 @@
 """係数の範囲の広い小さな LP・MIP を乱数で作り、HiGHS と状態・最適値を突き合わせる (analysis/lpstall_20261223、`ENOMOTO_T_PRICE_DROP` の検査用)。
 
 使い方: python3 scripts/lp_fuzz_wide.py 問題数 [開始の種] [lp|mip]
+- 環境変数 WIDE_SOLVER (LP の解き方、既定 simplex)・WIDE_THREADS (LP のスレッド数)。
 - 行の大きさ: 1 割〜半分の行に、1e3〜1e7 の係数を 1〜3 個混ぜる (大 M の形 `Σ a x <= M y` と、列の尺度の違う均衡式)。残りは 1 桁の係数。
 - 必ず実行可能な点を 1 つ決めてから右辺を作る。点と係数は 1/8 の倍数なので行の値は倍精度で厳密 (丸めた右辺のせいで実行不能になる問題を混ぜない)。
   だから「実行不能」と答えたら誤り。境界は全部有限。
@@ -95,7 +96,7 @@ def ours(p):
             M.add_constraint(e >= l)
         else:
             M.add_constraint(e <= u)
-    kw = dict(threads=int(os.environ.get("ENOMOTO_MIP_THREADS", "1")), mip_rel_gap=0.0, time_limit=30.0) if any(it) else dict(lp_solver=os.environ.get("WIDE_SOLVER", "simplex"))
+    kw = dict(threads=int(os.environ.get("ENOMOTO_MIP_THREADS", "1")), mip_rel_gap=0.0, time_limit=30.0) if any(it) else dict(lp_solver=os.environ.get("WIDE_SOLVER", "simplex"), **({"threads": int(os.environ["WIDE_THREADS"])} if "WIDE_THREADS" in os.environ else {}))
     s = M.solve(**kw)
     x = [v.value for v in xs] if s.status == "optimal" else None
     return s.status, s.objective, x
