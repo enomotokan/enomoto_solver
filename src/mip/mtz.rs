@@ -120,7 +120,29 @@ fn row_group(p: &MipProblem, r: &[(usize, f64)], sgn: f64, b: f64, bin: &dyn Fn(
 }
 
 fn detect(p: &MipProblem) -> Data {
-    let bin = |j: usize| p.is_int[j] && p.col_lo[j] >= 0.0 && p.col_up[j] <= 1.0 && p.col_lo[j] < p.col_up[j];
+    detect_in(p, false)
+}
+
+/// 診断 ([`super::localmip::ejmove`]) 用: 順番の弧 (両端が同じ強連結成分のもの)。0〜1 の連続の列も 0-1 とみなした形 (swath の弧は、前処理の後に
+/// 整数の印がない列が多い) と比べ、弧の多い方。手は当てた後に行で確かめるので、弧の読み違いは解の正しさに影響しない
+pub(crate) fn ls_tour(p: &MipProblem) -> Option<super::localmip::ejmove::Tour> {
+    let n = |d: &Data| d.cyc.iter().filter(|c| **c).count();
+    let (a, b) = (detect_in(p, false), detect_in(p, true));
+    let d = if n(&b) > n(&a) { b } else { a };
+    let arcs: Vec<(u32, u32, u32, f64)> = d.arcs.iter().zip(&d.cyc).filter(|t| *t.1).map(|(a, _)| (a.u, a.v, a.lit, a.g)).collect();
+    if arcs.is_empty() {
+        return None;
+    }
+    let (mut out, mut inn) = (vec![Vec::new(); d.node.len()], vec![Vec::new(); d.node.len()]);
+    for (k, a) in arcs.iter().enumerate() {
+        out[a.0 as usize].push(k as u32);
+        inn[a.1 as usize].push(k as u32);
+    }
+    Some(super::localmip::ejmove::Tour { node: d.node, arcs, out, inn })
+}
+
+fn detect_in(p: &MipProblem, cont: bool) -> Data {
+    let bin = |j: usize| (p.is_int[j] || cont) && p.col_lo[j] >= 0.0 && p.col_up[j] <= 1.0 && p.col_lo[j] < p.col_up[j];
     // 候補の行: 0-1 でない列に正と負があり、対の数が行の長さ以下 (手間は非零の数に比例)
     let mut cand: Vec<usize> = Vec::new();
     let mut inter = vec![false; p.n];

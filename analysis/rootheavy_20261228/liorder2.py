@@ -20,7 +20,7 @@ done = {json.loads(l)["p"] for l in open(O)}
 for n, f in enumerate(sys.argv[6:]):
     p = Path(f).stem
     if p in done: continue
-    o = dict(p=p, mode=MODE); k = {}
+    o = dict(p=p, mode=MODE); k = dict(ENOMOTO_DEBUG_XO_PROBE="100")
     if MODE == "fin":
         pt = str(W / (p + ".pt")); r = run(f, "def", ENOMOTO_DEBUG_XO_POINT_SAVE=pt); o["first"] = r
         if not os.path.exists(pt): print(p, "点なし", r["R"], flush=True); open(O, "a").write(json.dumps(o) + "\n"); continue
