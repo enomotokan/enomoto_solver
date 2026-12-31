@@ -5,7 +5,9 @@
 //!   素直なカットの繰り返し (`FORMSTAGE` の `S`) → LCG (同 `L`) で終わり、木には入らない。
 //! - 示せたのは「目的 ≤ U の解はない」だけで、試しの中の固定・カット・学んだ節は本体に持ち帰らない。見つけた解は元の問題で確かめて持ち帰る。
 //! - いつ・どの幅で試すかは本体の木の切れ目で決める ([`super::solver::Solver`] の `utry_tick`)。
-//! - 値の文字: `f` = LCG の見切りをしない、`h` = 試しの中で根のヒューリスティクスも回す、`v` = 試しの中のログも出す、`F` = 待ちと比べを飛ばして必ず試す (fuzz 用)。ほかの値は印だけ。
+//! - 最初の 1 回は最初の根のカットのループの直後 (手間はそこまでの求解の手間まで)、後は木の切れ目。試しの手間の合計は本体の手間までで、
+//!   暫定解がない間は最初の 1 回だけ (12.6 節)。
+//! - 値の文字: `h` = 試しの中で根のヒューリスティクスも回す、`v` = 試しの中のログも出す、`F` = 待ちと比べを飛ばして必ず試す (fuzz 用)。ほかの値は印だけ。
 
 use super::problem::MipProblem;
 use super::solver::{MipParams, MipResult, MipStatus};
@@ -29,11 +31,9 @@ pub(super) fn has(c: char) -> bool {
 pub(super) struct Kid {
     /// 予算 (手間の秒)
     pub b: f64,
-    /// 始めの下界と U
-    pub l: f64,
     pub u: f64,
-    /// 本体の今の自由な列の数
-    pub free: usize,
+    /// 試しの手間の合計を b までに抑えるか (最初の 1 回)
+    pub cap: bool,
 }
 
 /// 1 回の試しの結果
@@ -44,9 +44,8 @@ pub(super) struct Out {
     /// 手間の秒と壁時計の秒
     pub work: f64,
     pub secs: f64,
-    /// 終わった段 (`P` 前処理・`C` 根の LP とカット・`S`・`L`) と、見切りの割合 r の最後の値
+    /// 終わった段 (`P` 前処理から根のカットまで・`S`・`L`)
     pub stage: char,
-    pub r: f64,
 }
 
 /// 本体の勘定 (再スタートを越えて持ち越す)。手間はどれも 1e9 手間 = 1 秒
@@ -55,6 +54,8 @@ pub(super) struct St {
     /// 求解の始めの手間
     pub base: f64,
     pub init: bool,
+    /// 木に入ったか
+    pub in_tree: bool,
     /// 予算、1 回の手間の見込み、試しに使った手間の合計、そのうち最後に当たるまでの分
     pub b: f64,
     pub c: f64,
@@ -66,6 +67,8 @@ pub(super) struct St {
     pub k: i32,
     /// 今の幅、外れた U の最小、解のある U の最小
     pub w: f64,
+    /// 最後に当たった幅
+    pub w_hit: f64,
     pub fail: f64,
     pub hard: f64,
     /// 前の試しの後 (か木の始め) の、木の手間と下界
@@ -91,8 +94,9 @@ impl St {
         (self.h + 1.0) / (self.n + 2.0)
     }
 
-    /// 試しの結果を勘定に入れる。`u` は試した U、`got` は示せたときの下界、`l` は試す前の下界、`mn` は最小の幅
-    pub fn note(&mut self, o: &Out, u: f64, got: f64, l: f64, mn: f64) {
+    /// 試しの結果を勘定に入れる。`u` は試した U、`got` は示せたときの下界、`l` は試す前の下界、`mn` は最小の幅、`z` は暫定解の値
+    /// (なければ +inf)。幅は対数の目盛りで動かす: 当たれば max(2 倍, 暫定解までの差との相乗平均)、外れれば min(半分, 前に当たった幅との相乗平均)
+    pub fn note(&mut self, o: &Out, u: f64, got: f64, l: f64, mn: f64, z: f64) {
         self.n += 1.0;
         self.spent += o.work;
         self.c = o.work.max(1e-9);
@@ -102,7 +106,10 @@ impl St {
             self.k = 0;
             self.t_hit = self.spent;
             self.lb = self.lb.max(got);
-            self.w = if self.fail == f64::INFINITY { self.w * 2.0 } else { ((self.fail - got) / 2.0).max(mn) };
+            self.w_hit = self.w;
+            let gap = z - got;
+            let far = if gap.is_finite() && gap > 0.0 { (self.w * gap).sqrt() } else { 0.0 };
+            self.w = if self.fail == f64::INFINITY { (self.w * 2.0).max(far) } else { ((self.fail - got) / 2.0).max(mn) };
             return;
         }
         self.k += 1;
@@ -119,7 +126,7 @@ impl St {
             self.c *= 2.0;
         } else {
             self.fail = self.fail.min(u);
-            self.w = ((u - l) / 2.0).max(mn);
+            self.w = ((u - l) / 2.0).min((self.w * self.w_hit.max(mn)).sqrt()).max(mn);
         }
     }
 }
@@ -127,7 +134,7 @@ impl St {
 thread_local! {
     pub(super) static ST: RefCell<Option<Box<St>>> = const { RefCell::new(None) };
     static KID: Cell<Option<Kid>> = const { Cell::new(None) };
-    static STAGE: Cell<(char, f64)> = const { Cell::new(('P', 0.0)) };
+    static STAGE: Cell<char> = const { Cell::new('P') };
 }
 
 /// 試しの中の求解か
@@ -137,8 +144,8 @@ pub(super) fn kid() -> Option<Kid> {
 }
 
 /// 試しの中: 着いた段
-pub(super) fn stage(c: char, r: f64) {
-    STAGE.with(|s| s.set((c, r)));
+pub(super) fn stage(c: char) {
+    STAGE.with(|s| s.set(c));
 }
 
 /// 本体の求解の始めと終わり (一番外の [`super::solve_problem`]) に置く
@@ -147,6 +154,7 @@ pub(super) fn begin(p: &MipProblem) {
         orig: Arc::new(p.clone()),
         base: crate::ticks::total(),
         init: false,
+        in_tree: false,
         b: 0.0,
         c: 0.0,
         spent: 0.0,
@@ -155,6 +163,7 @@ pub(super) fn begin(p: &MipProblem) {
         h: 0.0,
         k: 0,
         w: 0.0,
+        w_hit: 0.0,
         fail: f64::INFINITY,
         hard: f64::INFINITY,
         mark: (0.0, f64::NEG_INFINITY),
@@ -213,7 +222,7 @@ pub(super) fn run(p: &MipProblem, k: Kid, cut: f64, params: &MipParams, left: f6
     };
     let h = std::thread::Builder::new().name("enomoto-utry".into()).stack_size(super::SOLVE_STACK).spawn(super::domain::own(job));
     let mut o = Out { stage: '-', ..Default::default() };
-    if let Some((r, work, (stage, rr), cut_short)) = h.ok().and_then(|h| h.join().ok()) {
+    if let Some((r, work, stage, cut_short)) = h.ok().and_then(|h| h.join().ok()) {
         o.proved = !cut_short && (r.status == MipStatus::Infeasible || (r.status == MipStatus::Optimal && r.objective.is_none_or(|z| z >= cut)));
         // 解は元の問題で確かめる
         o.sol = r.x.filter(|x| x.len() == p.n && p.is_feasible(x, 1e-6)).map(|x| (p.objective(&x), x));
@@ -221,7 +230,7 @@ pub(super) fn run(p: &MipProblem, k: Kid, cut: f64, params: &MipParams, left: f6
         if o.sol.as_ref().is_some_and(|(z, _)| *z <= k.u) {
             o.proved = false;
         }
-        (o.work, o.stage, o.r) = (work, stage, rr);
+        (o.work, o.stage) = (work, stage);
     }
     o.secs = t.elapsed().as_secs_f64();
     o
@@ -254,14 +263,14 @@ mod tests {
     fn waiting_grows_only_with_misses() {
         let mut s = st();
         assert_eq!(s.wait(), 4.0);
-        s.note(&out(true, 3.0), 10.0, 11.0, 10.0, 1.0);
+        s.note(&out(true, 3.0), 10.0, 11.0, 10.0, 1.0, f64::INFINITY);
         assert_eq!((s.wait(), s.w, s.lb), (0.0, 2.0, 11.0));
         // 広げた幅の空振り: 幅を半分に、当たりに使った 3 秒を待ちから引く
-        s.note(&out(false, 3.0), 13.0, 13.0, 11.0, 1.0);
+        s.note(&out(false, 3.0), 13.0, 13.0, 11.0, 1.0, f64::INFINITY);
         assert_eq!((s.w, s.fail, s.wait()), (1.0, 13.0, 3.0));
-        s.note(&out(false, 3.0), 12.0, 12.0, 11.0, 1.0);
+        s.note(&out(false, 3.0), 12.0, 12.0, 11.0, 1.0, f64::INFINITY);
         assert_eq!((s.b, s.wait()), (8.0, 21.0));
-        s.note(&out(false, 6.0), 12.0, 12.0, 11.0, 1.0);
+        s.note(&out(false, 6.0), 12.0, 12.0, 11.0, 1.0, f64::INFINITY);
         assert_eq!((s.b, s.wait()), (16.0, 93.0));
     }
 
@@ -269,7 +278,17 @@ mod tests {
     #[test]
     fn a_solution_at_the_least_width_ends_the_tries() {
         let mut s = st();
-        s.note(&Out { sol: Some((10.0, vec![])), ..out(false, 1.0) }, 10.0, 11.0, 10.0, 1.0);
+        s.note(&Out { sol: Some((10.0, vec![])), ..out(false, 1.0) }, 10.0, 11.0, 10.0, 1.0, f64::INFINITY);
         assert!(s.done);
+    }
+
+    /// 暫定解までの差が大きければ、幅は相乗平均で一気に広がり、外れたら前に当たった幅との相乗平均に戻る
+    #[test]
+    fn the_width_moves_on_a_log_scale() {
+        let mut s = st();
+        s.note(&out(true, 1.0), 10.0, 11.0, 10.0, 1.0, 10011.0);
+        assert_eq!(s.w, 100.0);
+        s.note(&out(false, 1.0), 111.0, 111.0, 11.0, 1.0, 10011.0);
+        assert_eq!((s.w, s.fail), (10.0, 111.0));
     }
 }

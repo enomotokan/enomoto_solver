@@ -7,7 +7,7 @@ G = os.environ.get; TL = G("TL", "300"); C = R + "/.miplib_cache/"
 P16 = ("khb05250 neos-3627168-kasai radiationm18-12-05 supportcase7 neos-5195221-niemur p200x1188c neos-4954672-berkel unitcal_7 pg radiationm40-10-02 beasleyC3 "
        "neos-3656078-kumeu neos-4413714-turia lotsize mas76 qiu neos-1456979 timtab1").split()  # 最後の 2 問は過去に VB_IMPL で遅くなったもの (HEAD5 の依頼、測りの前に追加)
 P = G("PS").split() if G("PS") else json.load(open(R + "/analysis/lcggain_20261208/p58.json")) if kind == "p58" else P16
-W = [(p, v, s) for v in (("x1", "q1", "q2") if kind == "p58" else ("x1",)) for s in map(int, G("SEEDS", "1").split()) for p in P]
+W = [(p, v, s) for v in ((G("VS", "x1 q1 q2").split()) if kind == "p58" else ("x1",)) for s in map(int, G("SEEDS", "1").split()) for p in P]
 def lpw(err):
     """最後の TICKS の行の LP の手間 (lp + lu + lum) と単体法の反復数"""
     m = re.findall(r"TICKS cpu .*? lp (\d+) .* lpit (\d+) lu (\d+) lum (\d+)", err)
