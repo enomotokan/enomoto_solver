@@ -523,6 +523,170 @@ impl Ej {
     }
 }
 
+/// 診断: 0-1 列を重ならない組 (元は係数のそろった「ちょうど 1 つ」・「高々 1 つ」の行) に分け、組ごとに今どれが 1 かを持つ (利用者の案 2026-12-31)。
+/// `active` なら、0-1 の反転はどれも組の選択の付け替えになり、組の行はいつも満たされる。偽なら動きを変えず、組の行を破る手・直す手を数えるだけ
+pub(crate) struct Grp {
+    active: bool,
+    /// 列 → 組 (なければ `u32::MAX`)
+    of: Vec<u32>,
+    mem: Vec<Vec<usize>>,
+    exact: Vec<bool>,
+    cur: Vec<Option<usize>>,
+    is_row: Vec<bool>,
+    /// 列を 0 にするときに代わりに 1 にする列 (最後に点数を付けたときの最良)
+    partner: std::cell::RefCell<Vec<u32>>,
+    rng: std::cell::Cell<u64>,
+    /// 列の動き・組の行を破った動き・組の行を直した動き
+    pub stat: [u64; 3],
+}
+
+impl Grp {
+    /// `long`: 長い行から取る (偽なら乱数の順)
+    fn new(p: &MipProblem, active: bool, long: bool, seed: u64) -> Self {
+        let mut rows: Vec<usize> = (0..p.m)
+            .filter(|&i| {
+                let r = &p.rows[i];
+                r.len() >= 2 && p.row_up[i] == r[0].1 && r[0].1 > 0.0 && (p.row_lo[i] == p.row_up[i] || p.row_lo[i] <= 0.0) && r.iter().all(|&(j, a)| a == r[0].1 && p.is_int[j] && p.col_lo[j] == 0.0 && (p.col_up[j] == 1.0 || p.col_up[j] == 0.0))
+            })
+            .collect();
+        let g = Grp { active, of: vec![u32::MAX; p.n], mem: Vec::new(), exact: Vec::new(), cur: Vec::new(), is_row: vec![false; p.m], partner: std::cell::RefCell::new(vec![u32::MAX; p.n]), rng: std::cell::Cell::new(seed | 1), stat: [0; 3] };
+        if long {
+            rows.sort_by_key(|&i| (std::cmp::Reverse(p.rows[i].len()), i));
+        } else {
+            for k in (1..rows.len()).rev() {
+                rows.swap(k, g.below(k + 1));
+            }
+        }
+        let mut g = g;
+        for i in rows {
+            if p.rows[i].iter().any(|t| g.of[t.0] != u32::MAX) {
+                continue;
+            }
+            let q = g.mem.len() as u32;
+            p.rows[i].iter().for_each(|t| g.of[t.0] = q);
+            g.mem.push(p.rows[i].iter().map(|t| t.0).collect());
+            g.exact.push(p.row_lo[i] == p.row_up[i]);
+            g.is_row[i] = true;
+        }
+        g.cur = vec![None; g.mem.len()];
+        g
+    }
+
+    fn below(&self, k: usize) -> usize {
+        let mut r = self.rng.get();
+        r ^= r << 13;
+        r ^= r >> 7;
+        r ^= r << 17;
+        self.rng.set(r);
+        (r % k.max(1) as u64) as usize
+    }
+
+    /// 組の中で 1 にできる列を無作為に 1 つ (`except` 以外)
+    fn pick(&self, up: &[f64], q: usize, except: usize) -> Option<usize> {
+        let m = &self.mem[q];
+        let s = self.below(m.len());
+        (0..m.len()).map(|t| m[(s + t) % m.len()]).find(|&k| k != except && up[k] >= 1.0)
+    }
+
+    /// 点を組の形に合わせる
+    pub(super) fn settle(&mut self, x: &mut [f64], up: &[f64]) {
+        if !self.active {
+            return;
+        }
+        for q in 0..self.mem.len() {
+            let on: Vec<usize> = self.mem[q].iter().copied().filter(|&j| x[j] > 0.5).collect();
+            let c = match on.len() {
+                0 if self.exact[q] => self.pick(up, q, usize::MAX),
+                0 => None,
+                n => Some(on[self.below(n)]),
+            };
+            self.mem[q].iter().for_each(|&j| x[j] = 0.0);
+            if let Some(c) = c {
+                x[c] = 1.0;
+            }
+            self.cur[q] = c;
+        }
+    }
+
+    /// 組の列 `j` の反転の点数 (相手の列と一緒に)。組の外の列なら None
+    pub(super) fn score(&self, s: &super::St, j: usize, d: f64) -> Option<f64> {
+        let q = self.of[j];
+        if !self.active || q == u32::MAX || d.abs() != 1.0 {
+            return None;
+        }
+        let q = q as usize;
+        let mut buf = Vec::new();
+        if d > 0.0 {
+            return self.cur[q].filter(|&k| k != j).map(|k| s.score_multi(&[(j, 1.0), (k, 0.0)], &mut buf));
+        }
+        if !self.exact[q] {
+            return None;
+        }
+        // 代わりの列は、今の入れ替えの手 ([`super::swap`]) と同じ 4 本を見る
+        let mut best: Option<(f64, usize)> = None;
+        for _ in 0..4 {
+            if let Some(k) = self.pick(&s.up, q, j) {
+                let v = s.score_multi(&[(j, 0.0), (k, 1.0)], &mut buf);
+                if best.is_none_or(|b| v > b.0) {
+                    best = Some((v, k));
+                }
+            }
+        }
+        self.partner.borrow_mut()[j] = best.map_or(u32::MAX, |b| b.1 as u32);
+        Some(best.map_or(f64::NEG_INFINITY, |b| b.0))
+    }
+
+    /// 相手の列の費用の変化
+    pub(super) fn mate_cost(&self, s: &super::St, j: usize, d: f64) -> f64 {
+        let q = self.of[j];
+        if !self.active || q == u32::MAX {
+            return 0.0;
+        }
+        if d > 0.0 {
+            self.cur[q as usize].filter(|&k| k != j).map_or(0.0, |k| -s.p.cost[k])
+        } else {
+            let k = self.partner.borrow()[j];
+            if self.exact[q as usize] && k != u32::MAX { s.p.cost[k as usize] } else { 0.0 }
+        }
+    }
+
+    /// 列 `j` を動かした後に、組を保つために動かす列
+    pub(super) fn mate(&mut self, x: &[f64], up: &[f64], j: usize) -> Option<(usize, f64)> {
+        let q = self.of[j];
+        if !self.active || q == u32::MAX {
+            return None;
+        }
+        let q = q as usize;
+        if x[j] > 0.5 {
+            return self.cur[q].replace(j).filter(|&k| k != j).map(|k| (k, 0.0));
+        }
+        if self.cur[q] != Some(j) {
+            return None;
+        }
+        self.cur[q] = None;
+        if !self.exact[q] {
+            return None;
+        }
+        let k = self.partner.borrow()[j] as usize;
+        let k = if k < x.len() && k != j && up[k] >= 1.0 { Some(k) } else { self.pick(up, q, j) };
+        // 代わりがなければ j に戻す
+        Some((k.unwrap_or(j), 1.0))
+    }
+
+    /// 動きを数える (当てる前に呼ぶ)
+    pub(super) fn note(&mut self, s: &super::St, j: usize, d: f64) {
+        self.stat[0] += 1;
+        let (mut br, mut fx) = (false, false);
+        for &(r, b) in s.p.cols[j].iter().filter(|t| self.is_row[t.0]) {
+            let (a, c) = (s.viol_at(r, s.act[r]), s.viol_at(r, s.act[r] + b * d));
+            br |= c > a + 1e-12;
+            fx |= c < a - 1e-12;
+        }
+        self.stat[1] += u64::from(br);
+        self.stat[2] += u64::from(fx);
+    }
+}
+
 /// 1 走の結果: (良くなった最後の解の目的値, それまでの手間, 最初に良くなるまでの手間, 使った手間, 秒, 試し・当て, 解)
 struct Run {
     obj: f64,
@@ -534,6 +698,7 @@ struct Run {
     hits: [u64; 3],
     viol: usize,
     x: Option<Vec<f64>>,
+    gstat: [u64; 3],
 }
 
 /// 診断の本体。`q` の空間で点を集め、腕ごとに同じ手間 `w` で回して `CHAINCNT` の行 (JSON) を標準エラーに出す
@@ -549,8 +714,12 @@ pub(crate) fn count(p: &MipProblem, inc: Option<&[f64]>, w: f64, seed: u64) {
     }
     let bin = std::sync::Arc::new(bin);
     let g = std::sync::Arc::new(CliqueGraph::build_with(p.n, &p.rows, &p.row_lo, &p.row_up, &bin, &p.col_lo, &p.col_up, &p.conflict_edges));
-    let run = |x: Option<&[f64]>, infeas: bool, mode: &str, cap: u64, sd: u64, sols: Option<&RefCell<Vec<Vec<f64>>>>| -> Run {
+    let run = |x: Option<&[f64]>, infeas: bool, mode: &str, grp: Option<(bool, bool)>, cap: u64, sd: u64, sols: Option<&RefCell<Vec<Vec<f64>>>>| -> Run {
         let mut lm = super::LocalMip::new(p, &p.col_lo, &p.col_up, sd, true).expect("Local-MIP を作れない");
+        lm.s.grp = grp.map(|(active, long)| Box::new(Grp::new(p, active, long, seed ^ 0x51ED)));
+        if x.is_none() {
+            lm.s.reset();
+        }
         if let Some(x) = x {
             if infeas { lm.set_start(x); } else { lm.inject(x); }
         }
@@ -569,7 +738,7 @@ pub(crate) fn count(p: &MipProblem, inc: Option<&[f64]>, w: f64, seed: u64) {
         let e = lm.ej.take().unwrap();
         let better: Vec<&(u64, f64)> = h.iter().filter(|t| !z0.is_finite() || t.1 - p.offset < z0 - 1e-6 * z0.abs().max(1.0)).collect();
         let last = better.iter().min_by(|a, b| a.1.total_cmp(&b.1));
-        Run { obj: last.map_or(f64::NAN, |t| t.1), at: last.map_or(0, |t| t.0), first: better.first().map_or(0, |t| t.0), work: lm.s.col_work.get() + lm.s.lift_work + e.own.get(), secs, tries: e.tries, hits: e.hits, viol: lm.point().1, x: Some(lm.s.x.clone()) }
+        Run { obj: last.map_or(f64::NAN, |t| t.1), at: last.map_or(0, |t| t.0), first: better.first().map_or(0, |t| t.0), work: lm.s.col_work.get() + lm.s.lift_work + e.own.get(), secs, tries: e.tries, hits: e.hits, viol: lm.point().1, x: Some(lm.s.x.clone()), gstat: lm.s.grp.as_ref().map_or([0; 3], |g| g.stat) }
     };
     let num = |v: f64| if v.is_finite() { format!("{v:.10e}") } else { "null".into() };
     eprintln!("CHAINCNT {{\"kind\":\"prob\",\"n\":{},\"m\":{},\"cliques\":{},\"tour_nodes\":{},\"tour_arcs\":{}}}", p.n, p.m, g.long_rows().len(), tour.as_ref().map_or(0, |t| t.node.len()), tour.as_ref().map_or(0, |t| t.arcs.len()));
@@ -606,11 +775,11 @@ pub(crate) fn count(p: &MipProblem, inc: Option<&[f64]>, w: f64, seed: u64) {
             }
         }
     }
-    if !part.contains('l') {
+    if !part.contains('l') && !part.contains('g') {
         return;
     }
     let sols: RefCell<Vec<Vec<f64>>> = RefCell::default();
-    let r0 = run(None, true, "", 10 * w, seed, Some(&sols));
+    let r0 = run(None, true, "", None, 10 * w, seed, Some(&sols));
     let sols = sols.into_inner();
     let mut pts: Vec<(&str, bool, Vec<f64>)> = Vec::new();
     for (nm, k) in [("first", 0), ("mid", sols.len() / 2), ("last", sols.len().wrapping_sub(1))] {
@@ -624,12 +793,32 @@ pub(crate) fn count(p: &MipProblem, inc: Option<&[f64]>, w: f64, seed: u64) {
     if sols.is_empty() {
         pts.push(("viol", true, r0.x.clone().unwrap()));
     }
+    if part.contains('g') {
+        // 組の状態を持つ形: `b` 今の形 (数えるだけ)、`gl` 長い行から取った組、`gr` 乱数の順に取った組
+        let g0 = Grp::new(p, true, true, seed);
+        let nz = |i: usize| p.rows[i].len();
+        let all: usize = (0..p.m).map(nz).sum();
+        eprintln!("CHAINCNT {{\"kind\":\"grpprob\",\"groups\":{},\"cols\":{},\"bins\":{},\"rows\":{},\"nnz\":{},\"gnnz\":{}}}", g0.mem.len(), g0.of.iter().filter(|q| **q != u32::MAX).count(), bin.iter().filter(|b| **b).count(), p.m, all, (0..p.m).filter(|&i| g0.is_row[i]).map(nz).sum::<usize>());
+        let start: Vec<(&str, bool, Option<&Vec<f64>>)> = std::iter::once(("start", true, None)).chain(pts.iter().map(|t| (t.0, t.1, Some(&t.2)))).collect();
+        for (nm, infeas, x) in start {
+            let z = x.filter(|_| !infeas).map_or(f64::NAN, |x| p.objective(x));
+            for sd in 1..=3u64 {
+                for (a, active, long) in [("b", false, true), ("gl", true, true), ("gr", true, false)] {
+                    let r = run(x.map(|x| x.as_slice()), infeas, "", Some((active, long)), w, seed ^ sd.wrapping_mul(0x9E37_79B9_7F4A_7C15), None);
+                    eprintln!("CHAINCNT {{\"kind\":\"grp\",\"pt\":\"{nm}\",\"z0\":{},\"seed\":{sd},\"arm\":\"{a}\",\"obj\":{},\"at\":{},\"first\":{},\"work\":{},\"secs\":{:.3},\"stat\":{:?},\"viol\":{}}}", num(z), num(r.obj), r.at, r.first, r.work, r.secs, r.gstat, r.viol);
+                }
+            }
+        }
+    }
+    if !part.contains('l') {
+        return;
+    }
     let arms: Vec<&str> = ["b", "k", "r", "t"].into_iter().filter(|&a| a != "t" || tour.is_some()).collect();
     for (nm, infeas, x) in &pts {
         let z = if *infeas { f64::NAN } else { p.objective(x) };
         for sd in 1..=3u64 {
             for &a in &arms {
-                let r = run(Some(x), *infeas, if a == "b" { "" } else { a }, w, seed ^ sd.wrapping_mul(0x9E37_79B9_7F4A_7C15), None);
+                let r = run(Some(x), *infeas, if a == "b" { "" } else { a }, None, w, seed ^ sd.wrapping_mul(0x9E37_79B9_7F4A_7C15), None);
                 eprintln!(
                     "CHAINCNT {{\"kind\":\"run\",\"pt\":\"{nm}\",\"z0\":{},\"seed\":{sd},\"arm\":\"{a}\",\"obj\":{},\"at\":{},\"first\":{},\"work\":{},\"secs\":{:.3},\"tries\":{:?},\"hits\":{:?},\"viol\":{}}}",
                     num(z), num(r.obj), r.at, r.first, r.work, r.secs, r.tries, r.hits, r.viol

@@ -95,6 +95,8 @@ struct St<'a> {
     /// [`St::apply`] が積み、違反の最良が更新されたら空にする。チェックポイントへ戻すときは逆順に戻す
     undo: Vec<(u32, f64)>,
     undo_on: bool,
+    /// 診断 ([`ejmove::Grp`]、ほかでは None): 重ならない「どれか 1 つ」の組の選択を状態に持つ
+    grp: Option<Box<ejmove::Grp>>,
 }
 
 impl ChainView for St<'_> {
@@ -185,6 +187,9 @@ impl St<'_> {
     }
 
     fn reset(&mut self) {
+        if let Some(g) = self.grp.as_mut() {
+            g.settle(&mut self.x, &self.up);
+        }
         let m = self.p.m;
         for i in 0..m {
             self.act[i] = self.p.rows[i].iter().map(|&(j, a)| a * self.x[j]).sum();
@@ -225,6 +230,11 @@ impl St<'_> {
 
     /// 手 (列 j を d だけ動かす) のスコア: (向きで数えた重み付きの進み, 目的の行が満たされるか)
     fn score(&self, j: usize, d: f64) -> f64 {
+        if let Some(g) = self.grp.as_ref() {
+            if let Some(v) = g.score(self, j, d) {
+                return v;
+            }
+        }
         let mut s = 0.0;
         if self.tier2 {
             self.for_col(j, |r, b| s += self.contrib_t2(r, b * d));
@@ -376,7 +386,7 @@ impl St<'_> {
     }
 
     fn breakthrough(&self, j: usize, d: f64) -> bool {
-        self.obj_up.is_finite() && self.act[self.p.m] + self.p.cost[j] * d <= self.obj_up + TOL
+        self.obj_up.is_finite() && self.act[self.p.m] + self.p.cost[j] * d + self.grp.as_ref().map_or(0.0, |g| g.mate_cost(self, j, d)) <= self.obj_up + TOL
     }
 
     fn apply(&mut self, j: usize, v: f64, step: u64) {
@@ -394,6 +404,10 @@ impl St<'_> {
         // 増やしたら減らすのを、減らしたら増やすのを禁じる
         self.tabu[j][if d > 0.0 { 0 } else { 1 }] = tt;
         let m = self.p.m;
+        if let Some(mut g) = self.grp.take() {
+            g.note(self, j, d);
+            self.grp = Some(g);
+        }
         for k in 0..self.p.cols[j].len() {
             let (r, b) = self.p.cols[j][k];
             self.act[r] += b * d;
@@ -403,6 +417,10 @@ impl St<'_> {
         if c != 0.0 {
             self.act[m] += c * d;
             self.set_viol(m);
+        }
+            // 組の選択を付け替える (相手の列も動かす)
+        if let Some((k, z)) = self.grp.as_mut().and_then(|g| g.mate(&self.x, &self.up, j)) {
+            self.apply(k, z, step);
         }
     }
 
@@ -636,7 +654,7 @@ impl<'a> LocalMip<'a> {
         }
         let start: Vec<f64> = (0..n).map(|j| if lb[j].is_finite() { lb[j] } else if ub[j].is_finite() { ub[j] } else { 0.0 }).collect();
         let obj_cols: Vec<(usize, f64)> = (0..n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
-        let mut s = St { p, lo: lb, up: ub, x: start.clone(), act: vec![0.0; m + 1], w: vec![1.0; m + 1], obj_up: f64::INFINITY, vset: Vec::new(), vpos: vec![usize::MAX; m + 1], tabu: vec![[0, 0]; n], rng: seed | 1, obj_cols, moves: 0, lift_d: Vec::new(), lift_at: u64::MAX, lift_mark: Vec::new(), tier2: false, last: vec![0; n], lift_work: 0, col_work: std::cell::Cell::new(0), undo: Vec::new(), undo_on: lsboost('r') };
+        let mut s = St { p, lo: lb, up: ub, x: start.clone(), act: vec![0.0; m + 1], w: vec![1.0; m + 1], obj_up: f64::INFINITY, vset: Vec::new(), vpos: vec![usize::MAX; m + 1], tabu: vec![[0, 0]; n], rng: seed | 1, obj_cols, moves: 0, lift_d: Vec::new(), lift_at: u64::MAX, lift_mark: Vec::new(), tier2: false, last: vec![0; n], lift_work: 0, col_work: std::cell::Cell::new(0), undo: Vec::new(), undo_on: lsboost('r'), grp: None };
         s.reset();
         let set_of = if chain { set_rows(p, &s.lo, &s.up) } else { Vec::new() };
         Some(LocalMip {
