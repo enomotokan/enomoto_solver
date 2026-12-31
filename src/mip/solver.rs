@@ -20620,6 +20620,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     lr.steps
                 );
             }
+            // 診断用 (`ENOMOTO_MIP_DEBUG_CHAINCNT=手間`、analysis/chaincnt_20261231): 根の前の問題で、Local-MIP の新しい手を数えて終わる
+            // ([`super::localmip::ejmove::count`]。数えた後はプロセスごと終わる)
+            if let Some(w) = env_str!("ENOMOTO_MIP_DEBUG_CHAINCNT").and_then(|v| v.parse::<f64>().ok()).filter(|_| !self.params.submip && self.snap.is_none()) {
+                let pc = self.orig.as_ref().map_or_else(|| self.p.clone(), |o| (**o).clone());
+                super::localmip::ejmove::count(&pc, self.incumbent.as_ref().map(|t| t.1.as_slice()).filter(|x| x.len() == pc.n), w, self.rng | 1);
+                std::process::exit(0);
+            }
             if self.snap.is_some() || env_str!("ENOMOTO_MIP_DEBUG_NO_FJ").is_some() || self.infchk_noheur() {
                 // 木の写しから解く: 解探しはしない (`ENOMOTO_MIP_DEBUG_NO_FJ` は診断用に FJ を使わない)
             } else if !self.params.submip && !proof_only() && mip_threads() > 1 && (self.params.restarts == 0 || super::prechain::has('r')) && super::prechain::on() && self.attach_prechain(cap) {
