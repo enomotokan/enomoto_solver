@@ -921,7 +921,10 @@ pub(super) fn fj2_search_shared(p: &super::problem::MipProblem, lo: &[f64], up: 
     let mut steps = 0u64;
     // `ENOMOTO_MIP_FJ_CHAIN` (試作): 局所最適 (良い変数がない) で、違反行から連鎖の手 ([`super::localmip::chain_move`]、
     // スコアは FJ と同じ重み付きの違反量の減り) を試し、正なら当てる
-    let chain = env_str!("ENOMOTO_MIP_FJ_CHAIN").is_some();
+    // 診断 `ENOMOTO_MIP_DEBUG_CHAINCNT` ([`super::localmip::ejmove::FjDiag`]。ほかでは None)
+    let mut dg = super::localmip::ejmove::FJD.with(|c| c.borrow_mut().take());
+    let dg_jump0 = dg.as_ref().map_or(0, |d| d.jump);
+    let chain = env_str!("ENOMOTO_MIP_FJ_CHAIN").is_some() || dg.as_ref().is_some_and(|d| d.chain || d.ej.is_some());
     let chain_depth = tunable!("ENOMOTO_T_MIP_LOCALMIP_CHAIN_DEPTH", crate::noconst_pre::or(crate::noconst_pre::Np::LmDep, 1_000_000, 32usize), usize);
     let set_of = if chain { super::localmip::set_rows(p, &s.lb, &s.ub) } else { Vec::new() };
     let (mut chain_tries, mut chain_ok, mut chain_cols) = (0u64, 0u64, 0u64);
@@ -939,6 +942,18 @@ pub(super) fn fj2_search_shared(p: &super::problem::MipProblem, lo: &[f64], up: 
     let mut least_eff = 0u64;
     loop {
         steps += 1;
+        if let Some(d) = dg.as_mut() {
+            d.jump = dg_jump0 + s.effort;
+            d.least = d.least.min(s.violated.len());
+            d.locals += u64::from(s.good.is_empty());
+            if s.violated.is_empty() && d.first.is_none() {
+                d.first = Some((d.jump, d.ch));
+            }
+            if d.total() >= d.cap {
+                why = "diag";
+                break;
+            }
+        }
         if s.violated.len() < best_viol {
             effort_last_improve = s.effort;
             best_viol = s.violated.len();
@@ -1056,6 +1071,22 @@ pub(super) fn fj2_search_shared(p: &super::problem::MipProblem, lo: &[f64], up: 
                     chain_same += 1;
                 }
                 b
+            } else if let Some(d) = dg.as_mut() {
+                let vw = &super::localmip::ejmove::VIEW_WORK;
+                let v0 = vw.with(|c| c.get());
+                d.tries += 1;
+                let mut res = None;
+                if d.chain {
+                    res = super::localmip::chain_move(&mut view, r, chain_depth, 64, &set_of, &abort).map(|t| (t.0, t.1, 0));
+                    d.ch += vw.with(|c| c.get()) - v0;
+                } else if let Some(e) = d.ej.as_mut() {
+                    let o0 = e.own.get();
+                    e.host = d.jump;
+                    res = e.propose(&mut view, r, 64).map(|m| (0.0, m, 0));
+                    d.ch += e.own.get() - o0;
+                }
+                d.ok += u64::from(res.is_some());
+                res
             } else {
                 super::localmip::chain_move(&mut view, r, chain_depth, 64, &set_of, &abort)
             };
@@ -1075,6 +1106,9 @@ pub(super) fn fj2_search_shared(p: &super::problem::MipProblem, lo: &[f64], up: 
             break;
         }
         s.do_move(mat, v);
+    }
+    if dg.is_some() {
+        super::localmip::ejmove::FJD.with(|c| *c.borrow_mut() = dg);
     }
     if env_str!("ENOMOTO_MIP_FJ_DEBUG").is_some_and(|v| v == "2") && best_x.is_none() {
         // 終わったときに違反している行の形 (向き・長さ・連続列の数・右辺) を数える
@@ -1376,6 +1410,7 @@ impl super::localmip::ChainView for FjView<'_> {
         if v > self.fj.viol_tol { v } else { 0.0 }
     }
     fn for_col(&self, j: usize, f: &mut dyn FnMut(usize, f64)) {
+        super::localmip::ejmove::VIEW_WORK.with(|c| c.set(c.get() + self.p.cols[j].len() as u64 + 1));
         for &(r, b) in &self.p.cols[j] {
             if b != 0.0 {
                 f(r, b);

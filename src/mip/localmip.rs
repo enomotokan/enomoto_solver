@@ -33,7 +33,13 @@ use super::problem::MipProblem;
 use super::lsboost;
 
 mod contlp;
+pub(crate) mod ejmove;
 mod swap;
+
+thread_local! {
+    /// 診断 ([`ejmove`]): 今の Local-MIP の手間 (解を渡すときに書く)
+    static EJ_WORK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
 
 const TOL: f64 = 1e-6;
 
@@ -574,6 +580,8 @@ pub(super) struct LocalMip<'a> {
     /// 点の全体を見る仕事 (実行可能の確かめ・左辺の数え直し・解の写し) と lift の掃引を手間に足す ([`crate::ticks::tickfill`] の `h` と同じ。
     /// 数え漏れがそのまま上乗せになる OBJUB の `3` だけが立てる: blp-ic98 で手間 2.4 秒の枠に実時間 13 秒。analysis/objub_20261226 の 12.23 節)
     pub(super) count_full: bool,
+    /// 診断 `ENOMOTO_MIP_DEBUG_CHAINCNT` ([`ejmove`]) の間だけ Some
+    ej: Option<Box<ejmove::Ej>>,
 }
 
 /// `ENOMOTO_MIP_LMIP1_CAND` (試作) の候補集めの作業域: 本家 v2 の `explore_unsat_mtm_bm` に合わせ、違反行を重複なしに
@@ -657,6 +665,7 @@ impl<'a> LocalMip<'a> {
             clp: contlp::ContLp::new(p, lo, up),
             lp_full: false,
             count_full: false,
+            ej: None,
         })
     }
 
@@ -876,7 +885,7 @@ impl<'a> LocalMip<'a> {
         let c1_rows = tunable!("ENOMOTO_T_MIP_LMIP1_ROWS", 10usize, usize).max(1);
         let c1_ops = tunable!("ENOMOTO_T_MIP_LMIP1_OPS", 2250usize, usize).max(1);
         let c1_full = tunable!("ENOMOTO_T_MIP_LMIP1_FULL", 4.0, f64);
-        let LocalMip { s, res, start, lift_order, set_of, cand, buf, best_obj: best_obj_r, since_improve: since_r, round_best: round_r, restarts: restarts_r, step: step_r, chain_tries: tries_r, chain, t0, done: done_r, c1, swap, ot_alpha, ot_since, step_cap, work_cap, clp, lp_full: _, count_full: _ } = self;
+        let LocalMip { s, res, start, lift_order, set_of, cand, buf, best_obj: best_obj_r, since_improve: since_r, round_best: round_r, restarts: restarts_r, step: step_r, chain_tries: tries_r, chain, t0, done: done_r, c1, swap, ot_alpha, ot_since, step_cap, work_cap, clp, lp_full: _, count_full: _, ej } = self;
         let step_cap = *step_cap;
         let work_cap = *work_cap;
         let ot_steps = tunable!("ENOMOTO_T_MIP_OBJTARGET_STEPS", 20_000u64, u64).max(1);
@@ -946,6 +955,13 @@ impl<'a> LocalMip<'a> {
             step += 1;
             if halt_step && crate::cancel::halted() {
                 break;
+            }
+            if let Some(e) = ej.as_ref() {
+                let w = s.col_work.get() + s.lift_work + e.own.get();
+                EJ_WORK.with(|c| c.set(w));
+                if w >= e.cap {
+                    break;
+                }
             }
             // 止める合図と時間は 16 手ごとに見る (連鎖の手は 1 手が重く、256 手ごとでは mzzv42z で 2 秒ほど遅れて時間の上限を超えた)
             if step % 16 == 0 {
@@ -1409,7 +1425,16 @@ impl<'a> LocalMip<'a> {
                     t_chain += tc.elapsed().as_secs_f64();
                     n_chain_ok += u64::from(cm.is_some());
                 }
-                if let Some((_, mv)) = cm {
+                let cm = cm.map(|t| t.1).or_else(|| {
+                    let e = ej.as_mut().filter(|_| i < m || s.obj_up.is_finite())?;
+                    let c0 = s.col_work.get();
+                    e.host = c0 + s.lift_work;
+                    let r = e.propose(s, i, sample_cols);
+                    // 新しい手の列の分は `own` が数えている
+                    s.col_work.set(c0);
+                    r
+                });
+                if let Some(mv) = cm {
                     for &(k, v) in &mv {
                         s.apply(k, v, step);
                     }

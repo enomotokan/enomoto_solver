@@ -15751,25 +15751,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
         closed
     }
 
-    /// 試作 `ENOMOTO_MIP_UTRY` の試しの終わりの段 ([`super::utry`]): 全体の LCG を回し、閉じたら真。予算は max(b, ここまでの手間) に
-    /// r = max(LP の値が L から U まで進んだ割合, 本体の自由な列のうち固定された割合) を掛けた手間。r は再スタートの区切りごとに測り直し、
-    /// 最初の 1 区切りは r によらず回す (縮みも進みもない試しはここで見切る)
+    /// 試作 `ENOMOTO_MIP_UTRY` の試しの終わりの段 ([`super::utry`]): 全体の LCG を回し、閉じたら真。予算は max(b, ここまでの手間)。
+    /// 最初の 1 回 (`cap`) は試しの合計が b に着くまで
     fn utry_lcg(&mut self, k: super::utry::Kid) -> bool {
+        super::utry::stage('L');
         let used0 = crate::ticks::total() * 1e-9;
-        let full = super::utry::has('f');
-        let rise = if k.u > k.l { ((self.lp.objective() + self.p.offset - k.l) / (k.u - k.l)).clamp(0.0, 1.0) } else { 0.0 };
-        let mut first = true;
+        let end = if k.cap { k.b } else { used0 + k.b.max(used0) };
         while !self.dom.root_dead && !self.time_up() && self.incumbent.as_ref().is_none_or(|(z, _)| *z >= self.params.cutoff) {
-            let fixed = 1.0 - (self.free_cols_now() as f64 / k.free.max(1) as f64).min(1.0);
-            let r = if full { 1.0 } else if rise.is_finite() { rise.max(fixed) } else { fixed };
-            super::utry::stage('L', r);
-            let left = k.b.max(used0) * r - (crate::ticks::total() * 1e-9 - used0);
-            if left <= 0.0 && !first {
+            let left = end - crate::ticks::total() * 1e-9;
+            if left <= 0.0 {
                 break;
             }
-            self.lcg_one_seg = true;
-            let (used, _) = self.hybrid_lcg_run_tk(if first { k.b.max(used0) } else { left }, true);
-            first = false;
+            let (used, _) = self.hybrid_lcg_run_tk(left, true);
             if used <= 0.0 {
                 break;
             }
@@ -15780,24 +15773,24 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 試作 `ENOMOTO_MIP_UTRY` ([`super::utry`]、1 スレッドだけ): 木の潜りの切れ目で、「目的 ≤ U」の行を足した短い求解を試すかを決めて回す。
     /// 決め方は analysis/boundtry_20261229 の 12.2 節。下界が閉じたら真
     fn utry_tick(&mut self) -> bool {
-        while self.utry_once() {}
+        while self.utry_once(None) {}
         self.bisect_lb >= self.prune_limit()
     }
 
-    /// 1 回分。示せたら真 (すぐ次を試してよいかをもう一度見る)
-    fn utry_once(&mut self) -> bool {
+    /// 1 回分。示せたら真 (すぐ次を試してよいかをもう一度見る)。`root` は最初の根のカットのループの直後なら、その下界
+    fn utry_once(&mut self, root: Option<f64>) -> bool {
         let Some(mut st) = super::utry::ST.with(|s| s.borrow_mut().take()) else { return false };
-        let ok = self.utry_try(&mut st);
+        let ok = self.utry_try(&mut st, root);
         super::utry::ST.with(|s| *s.borrow_mut() = Some(st));
         ok
     }
 
-    fn utry_try(&mut self, st: &mut super::utry::St) -> bool {
-        if st.done || self.time_up() || self.dom.root_dead {
+    fn utry_try(&mut self, st: &mut super::utry::St, root: Option<f64>) -> bool {
+        if st.done || (root.is_some() && st.init) || self.time_up() || self.dom.root_dead {
             return false;
         }
         let now = (crate::ticks::total() - st.base) * 1e-9;
-        let l = self.global_lower_bound().max(self.bisect_lb).max(self.root_lb).max(self.root_cut_lb);
+        let l = root.unwrap_or_else(|| self.global_lower_bound()).max(self.bisect_lb).max(self.root_lb).max(self.root_cut_lb);
         if !l.is_finite() || l >= self.prune_limit() {
             return false;
         }
@@ -15816,15 +15809,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
             st.w = if lat.is_some() || !lp0.is_finite() { mn } else { (l - lp0).max(mn) };
             st.mark = (now, l);
             st.win = [(now, l); 2];
+        }
+        if root.is_none() && !st.in_tree {
+            st.in_tree = true;
             let w = self.lcg_open_weight(2000);
             st.tree = (now, w, w);
-            if !super::utry::has('F') {
-                return false;
-            }
         }
+        let first = st.n == 0.0;
         let waited = now - st.mark.0;
         // `F` (fuzz 用): 待ちと比べを飛ばして、切れ目ごとに必ず試す
-        let force = super::utry::has('F') && st.k < 3;
+        let force = (super::utry::has('F') && st.k < 3) || (first && root.is_some());
+        // 暫定解がない間は、最初の 1 回の後は解探しと木を先にする。試しの手間の合計は本体の手間まで
+        if !force && !first && (st.spent + st.c > now || self.incumbent.is_none()) {
+            return false;
+        }
         if super::utry::has('v') {
             eprintln!("UTRY gap: at {now:.2} waited {waited:.2} of {:.2} L {l:.10e} nodes {} ({:.2}s)", st.wait(), self.nodes, self.start.elapsed().as_secs_f64());
         }
@@ -15897,33 +15895,32 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         }
         // 木の残りの手間の見込み (残りの重み ÷ 重みの減る速さ) が、1 回当たるまでの手間の見込みより短ければ試さない
-        let w = self.lcg_open_weight(2000);
+        let w = if st.in_tree { self.lcg_open_weight(2000) } else { 1.0 };
         if w > st.tree.2 {
             st.tree = (now, w, w);
         }
         st.tree.2 = w;
         let (dt, dw) = (now - st.tree.0, st.tree.1 - w);
-        if dt > 0.0 && dw > 0.0 && w / dw * dt < st.c / st.p() && !force {
+        if st.in_tree && dt > 0.0 && dw > 0.0 && w / dw * dt < st.c / st.p() && !force {
             if diag {
                 eprintln!("UTRY skip: tree left {:.2} (weight {w:.3e}, {dw:.3e} in {dt:.2}), try {:.2} at {now:.2}", w / dw * dt, st.c / st.p());
             }
             return false;
         }
-        let kid = super::utry::Kid { b: st.b, l, u, free: self.free_cols_now() };
+        let kid = super::utry::Kid { b: st.b, u, cap: first };
         let (left, w0, orig) = (self.secs_left(), st.w, st.orig.clone());
         let o = super::utry::run(&orig, kid, cut, &self.params, left);
-        st.note(&o, u, nb, l, mn);
+        st.note(&o, u, nb, l, mn, z);
         if o.proved && nb > self.bisect_lb {
             self.bisect_lb = nb;
             OBJSHAVE_CARRY.with(|c| c.set(c.get().max(nb)));
         }
         if self.params.verbose || end_diag() {
             eprintln!(
-                "MIP: UTRY: L {l:.10e} U {u:.10e} (width {w0:.4e}, budget {:.2}) -> {} at stage {} r {:.3}, work {:.2} ({:.2}s){}; tries {} hits {} spent {:.2} of {now:.2}, tree waited {waited:.2} rate {rate:.3e}, next wait {:.2} ({:.2}s)",
+                "MIP: UTRY: L {l:.10e} U {u:.10e} (width {w0:.4e}, budget {:.2}) -> {} at stage {}, work {:.2} ({:.2}s){}; tries {} hits {} spent {:.2} of {now:.2}, tree waited {waited:.2} rate {rate:.3e}, next wait {:.2} ({:.2}s)",
                 kid.b,
                 if o.proved { "proved" } else { "no proof" },
                 o.stage,
-                o.r,
                 o.work,
                 o.secs,
                 o.sol.as_ref().map_or(String::new(), |(z, _)| format!(", solution {z:.10e}")),
@@ -20623,6 +20620,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     lr.steps
                 );
             }
+            // 診断用 (`ENOMOTO_MIP_DEBUG_CHAINCNT=手間`、analysis/chaincnt_20261231): 根の前の問題で、Local-MIP の新しい手を数えて終わる
+            // ([`super::localmip::ejmove::count`]。数えた後はプロセスごと終わる)
+            if let Some(w) = env_str!("ENOMOTO_MIP_DEBUG_CHAINCNT").and_then(|v| v.parse::<f64>().ok()).filter(|_| !self.params.submip && self.snap.is_none()) {
+                let pc = self.orig.as_ref().map_or_else(|| self.p.clone(), |o| (**o).clone());
+                super::localmip::ejmove::count(&pc, self.incumbent.as_ref().map(|t| t.1.as_slice()).filter(|x| x.len() == pc.n), w, self.rng | 1);
+                std::process::exit(0);
+            }
             if self.snap.is_some() || env_str!("ENOMOTO_MIP_DEBUG_NO_FJ").is_some() || self.infchk_noheur() {
                 // 木の写しから解く: 解探しはしない (`ENOMOTO_MIP_DEBUG_NO_FJ` は診断用に FJ を使わない)
             } else if !self.params.submip && !proof_only() && mip_threads() > 1 && (self.params.restarts == 0 || super::prechain::has('r')) && super::prechain::on() && self.attach_prechain(cap) {
@@ -22060,13 +22064,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         eprintln!("MIP: SUMCUT: the cut loop after the rows: obj {:.10e} ({:.2}s)", self.lp.objective() + self.p.offset, self.start.elapsed().as_secs_f64());
                     }
                 }
+                // 試作 `ENOMOTO_MIP_UTRY` ([`super::utry`]): 最初の根のカットのループの直後に、最初の 1 回を試す
+                if super::utry::on() && cut_ok && self.params.restarts == 0 && !self.params.submip && !self.params.sub_outer && self.snap.is_none() && self.watch.is_none() && self.pool_tid == 0 {
+                    let lb = self.root_bound_now(root_obj);
+                    self.utry_once(Some(lb));
+                }
                 // 試作 `ENOMOTO_MIP_FORMSTAGE` の `x` ([`super::formstage`]): 最初の根のカットの終わりまでを測って終える
                 if super::formstage::at('x') && !self.params.submip && self.snap.is_none() && super::formstage::stop_here(self.free_cols_now()) {
                     self.join_fj_thread();
                     let lb = self.root_bound_now(root_obj);
                     if let Some(k) = super::utry::kid() {
-                        super::utry::stage('S', 0.0);
-                        if self.boundtry_simple(k.b) || self.utry_lcg(k) {
+                        super::utry::stage('S');
+                        let b = if k.cap { (k.b - crate::ticks::total() * 1e-9).max(0.0) } else { k.b };
+                        if self.boundtry_simple(b) || self.utry_lcg(k) {
                             return self.finish_root_gap("the try with the row objective <= U (UTRY)", self.prune_limit());
                         }
                         return self.finish(MipStatus::NodeLimit, lb);

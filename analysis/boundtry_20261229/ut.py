@@ -27,17 +27,28 @@ def job(j):
     if x != "x1": env["ENOMOTO_MIP_REORDER"] = "0"
     if log: env["ENOMOTO_MIP_LOG"] = "1"
     if a != "off": env["ENOMOTO_MIP_UTRY"] = a
-    p = subprocess.run([sys.executable, str(D / "worker.py"), str(f), os.environ.get("UT_TL", "300"), "-", "-"], cwd="/", env=env, capture_output=True, text=True, errors="replace")
-    try: r = json.loads(p.stdout.splitlines()[-1])
+    p = subprocess.Popen([sys.executable, str(D / "worker.py"), str(f), os.environ.get("UT_TL", "300"), "-", "-"], cwd="/", env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
+    keep, lbs, t0, pan = [], [], time.time(), 0   # 下界の推移 [秒, 下界 (最小化の形)] は、進みの行・木の始めの行・当たりの行が出た時刻で取る
+    for l in p.stderr:
+        pan += "panicked" in l
+        if l.startswith("BOUNDTRY: solve start"): t0 = time.time()
+        if "MIP: UTRY:" in l: keep.append(l.rstrip())
+        q = re.search(r"nodes .* lb (\S+)", l) if l.startswith("MIP: ") else re.search(r"TRSTAT: tree start .* lb (\S+)", l)
+        if "UTRY:" in l and "-> proved" in l: q = re.search(r" U (\S+)", l)
+        try: v = float(q[1]) if q else None
+        except ValueError: v = None
+        if v is not None and abs(v) < 1e29 and (not lbs or v > lbs[-1][1] + 1e-9 * max(1, abs(v))): lbs.append([round(time.time() - t0, 1), v])
+    so = p.stdout.read(); p.wait()
+    try: r = json.loads(so.splitlines()[-1])
     except Exception: r = dict(status=f"crash rc {p.returncode}", objective=None, bound=None, nodes=None, time=None)
-    m = [l for l in p.stderr.splitlines() if "MIP: UTRY:" in l]; T = [re.search(r"-> (no proof|proved) at stage (.) r ([\d.]+), work ([\d.]+) \(([\d.]+)s\)", l) for l in m]
-    T = [[t[1] == "proved", t[2], float(t[3]), float(t[4]), float(t[5])] for t in T if t]
-    r = dict(problem=n, perm=x, seed=s, arm=a, **r, mark=len(m), hits=sum(t[0] for t in T), work=round(sum(t[3] for t in T), 1), secs=round(sum(t[4] for t in T), 1), tries=T[:60], panic=p.stderr.count("panicked"), opt=opt(n)); o = r["opt"]
+    m = keep; T = [re.search(r"-> (no proof|proved) at stage (.), work ([\d.]+) \(([\d.]+)s\)", l) for l in m]
+    T = [[t[1] == "proved", t[2], float(t[3]), float(t[4])] for t in T if t]
+    r = dict(problem=n, perm=x, seed=s, arm=a, **r, mark=len(m), hits=sum(t[0] for t in T), work=round(sum(t[2] for t in T), 1), secs=round(sum(t[3] for t in T), 1), tries=T[:60], lbs=lbs[:80], panic=pan, opt=opt(n)); o = r["opt"]
     tol = lambda v: 1.01e-4 * max(1, abs(v))
     # 誤り: 最適と言った値の違い、解のある問題の「解なし」、正しい最適値を越えた下界
     sg = -1 if r["bound"] is not None and r["objective"] is not None and r["bound"] > r["objective"] + tol(r["objective"]) else 1
     if r["status"] == "optimal" and o is not None and abs(r["objective"] - o) > tol(o) or r["status"] == "infeasible" and n not in INF or o is not None and r["bound"] is not None and sg * (r["bound"] - o) > tol(o) and r["objective"] is not None: r["WRONG"] = True; bad.set()
-    if m: g = D / "log/ut"; g.mkdir(parents=True, exist_ok=True); (g / f"{n}_{x}_s{s}_{a}.txt").write_text("\n".join(l[:420] for l in m[:200]) + "\n" + p.stdout)
+    if m: g = D / "log/ut"; g.mkdir(parents=True, exist_ok=True); (g / f"{n}_{x}_s{s}_{a}.txt").write_text("\n".join(l[:420] for l in m[:200]) + "\n" + so)
     with lock: done[n, x, s, a] = r; open(out, "a").write(json.dumps(r, ensure_ascii=False) + "\n"); print(time.strftime("%H:%M"), n, x, s, a, r["status"], r["time"], "下界", r["bound"], "解", r["objective"], "最適", o, "試し", len(m), "当たり", r["hits"], "秒", r["secs"], "**誤り**" if "WRONG" in r else "", "**panic**" if r["panic"] else "", flush=True)
 M = D.parents[1] / ".git/measuring"; M.write_text(f"pid {os.getpid()}\nwhat ut\n")
 try:
