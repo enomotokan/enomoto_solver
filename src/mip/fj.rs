@@ -1056,6 +1056,8 @@ pub(super) fn fj2_search_shared(p: &super::problem::MipProblem, lo: &[f64], up: 
     let set_of = if chain { super::localmip::set_rows(p, &s.lb, &s.ub) } else { Vec::new() };
     let (mut chain_tries, mut chain_ok, mut chain_cols) = (0u64, 0u64, 0u64);
     let (mut chain_same, mut chain_diff) = (0u64, 0u64);
+    let mut n_best = 0u64;
+    let mut eject = (super::fjeject::on() && dg.is_none()).then(|| super::fjeject::Eject::new(p, nnz));
     // 試作 `ENOMOTO_MIP_LSBOOST` の `v` (解がないときの再出発): 解がまだなく、最後の改善からの手間の上限に着いたら、全体の手間の上限までは
     // 違反の行の数が最も少なかった点 (この呼び出しの中の最良。写す間隔の分だけずれることがある) へ戻り、そこで違反している行ごとに 1 列 (有界の整数列から乱数で) を境界の中の乱数の値に
     // 置き直し、重みは残したまま続ける (重みを 1 に戻すと highschool1-aigio の 4T で違反の最少が 69 行、残すと 43 行)。崩す量は違反の残った行の数で決まる (新しい定数を置かない)。解が見つかれば今までどおり止める
@@ -1114,6 +1116,7 @@ pub(super) fn fj2_search_shared(p: &super::problem::MipProblem, lo: &[f64], up: 
                 effort_last_improve = s.effort;
                 best_obj = s.objective;
                 best_x = Some(s.x.clone());
+                n_best += 1;
                 check = true;
             }
         }
@@ -1187,6 +1190,25 @@ pub(super) fn fj2_search_shared(p: &super::problem::MipProblem, lo: &[f64], up: 
                 }
             }
             continue;
+        }
+        if let Some(ej) = eject.as_mut().filter(|_| s.good.is_empty()) {
+            // 試作 `ENOMOTO_MIP_FJ_EJECT` ([`super::fjeject`])
+            if let Some(lim) = ej.local(s.violated.len(), best_viol, n_best, s.effort) {
+                let k = (s.next_u64() % s.violated.len() as u64) as usize;
+                let r = mat.cons_row[s.violated[k] as usize];
+                if r != u32::MAX {
+                    let e0 = s.effort;
+                    let (mv, add) = ej.propose(&mut FjView { fj: &mut s, p, mat }, r as usize, e0, lim, &|| crate::ticks::over() || halt());
+                    s.effort += add;
+                    if let Some(mv) = mv {
+                        for (k, val) in mv {
+                            s.moves[k].value = val;
+                            s.do_move(mat, k);
+                        }
+                        continue;
+                    }
+                }
+            }
         }
         if chain && s.good.is_empty() && !s.violated.is_empty() {
             let k = (s.next_u64() % s.violated.len() as u64) as usize;
@@ -1282,6 +1304,12 @@ pub(super) fn fj2_search_shared(p: &super::problem::MipProblem, lo: &[f64], up: 
         }
         let body: String = xb.iter().map(|v| format!("{v:.17e}\n")).collect();
         let _ = std::fs::write(format!("{dir}/fj_{k}_{best_viol}.txt"), body);
+    }
+    if let Some(e) = &eject {
+        e.finish(s.effort);
+        if env_str!("ENOMOTO_MIP_FJ_DEBUG").is_some() {
+            e.report(s.effort, t0.elapsed().as_secs_f64());
+        }
     }
     let mut repaired = "";
     // FJ と Local-MIP を混ぜる形 ([`super::heuristics::fj_lmip_mix`]) では、止める合図が立っていれば LP 修復はしない。混ぜる形の
