@@ -1792,7 +1792,7 @@ fn fast_finish_dual_bad(std: &StdForm, basis_pos: &[Option<usize>], nb_status: &
     }
     let obj: f64 = (0..std.n_total).map(|j| std.c[j] * x[j]).sum();
     let (gap, _) = noise_accept_gap(std, x, y, &dj);
-    let bad = if gap.is_finite() { gap > 1e-6 * obj.abs().max(1.0) } else { worst > 1e-6 };
+    let bad = if gap.is_finite() { gap > 1e-6 * std.obj_size(obj).max(1.0) } else { worst > 1e-6 };
     if bad {
         FAST_FINISH_OBJ.with(|c| c.set(Some(obj)));
     }
@@ -10588,7 +10588,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                 if loosened_ok && nb_strict > 0 {
                     let obj: f64 = (0..n_total).map(|j| std.c[j] * x[j]).sum();
                     let (gap, theta) = noise_accept_gap(std, &x, &polish_y, &true_d);
-                    let ok = gap <= TOL * obj.abs().max(1.0);
+                    let ok = gap <= TOL * std.obj_size(obj).max(1.0);
                     noise_accept_count(nb_strict, gap, obj, ok);
                     if env_str!("ENOMOTO_DEBUG_DUAL_TOL_NOISE").is_some() {
                         eprintln!("DUAL_TOL_NOISE: gap check: {nb_strict} columns dual infeasible at the strict tol, gap bound {gap:.3e} (objective {obj:.6e}) -> {}", if ok { "accept" } else { "fall back to the strict tol" });
@@ -10856,7 +10856,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                     }
                     let obj: f64 = (0..n_total).map(|j| std.c[j] * x[j]).sum();
                     let (gap, _) = noise_accept_gap(std, &x, &vec![0.0; m], &d1);
-                    let lim = if onesided_mode == 1 { TOL } else { 1e-6 } * obj.abs().max(1.0);
+                    let lim = if onesided_mode == 1 { TOL } else { 1e-6 } * std.obj_size(obj).max(1.0);
                     if ranged || (gap.is_finite() && gap > lim) {
                         onesided_rounds += 1;
                         let big = bad.iter().fold(0.0f64, |a, &(_, v)| a.max(v));
@@ -11686,7 +11686,7 @@ mod tests {
         assert_eq!(c.len(), n_total);
         assert_eq!(ub.len(), n_total);
         let cols = CscMat::from_rows(rows, n_total);
-        StdForm { n_total, n_rows, c, rows: CsrMat::from_rows(rows, n_total).into(), cols: cols.into(), b, lb, ub, b_tol: Vec::new(), tags: None }
+        StdForm { n_total, n_rows, c, rows: CsrMat::from_rows(rows, n_total).into(), cols: cols.into(), b, lb, ub, b_tol: Vec::new(), tags: None, off: Default::default() }
     }
 
     /// 絶対誤差 `1e-6` 以内で等しいか(テスト用の近似比較)。

@@ -266,13 +266,13 @@ pub(super) fn solve(variables: &[VariableData], objective: &Objective, constrain
     }
     user_log!("The {} answer fails the check on the original problem; solving again without presolve", first.status.as_str());
     let mut result = first;
-    // 試作 `ENOMOTO_LPCHECK_TIGHT` (既定で切。analysis/lpchecktight_20261231): 破れが単体法の許容の戻しで越えた分だけのことがあるので、先に
+    // `ENOMOTO_LPCHECK_TIGHT` (既定 1、0 で行わない。analysis/lpchecktight_20261231): 破れが単体法の許容の戻しで越えた分だけのことがあるので、先に
     // 許容を越えた比だけ締めて、同じ道 (前処理つき) で 1 回解き直す。元の問題をスラックの基底から解く下の道は、大きい問題では終わらない
     // (irish-electricity は許容の 1.8 倍の破れで 600 秒)。締めた許容が右辺・境界の丸めを下回るときと、目的値の打ち切りがあるときは飛ばす
     let k = (best / ROW_TOL).log2().ceil().exp2() * 2.0;
     let size = constraints.iter().map(|r| r.rhs.abs()).chain(variables.iter().flat_map(|v| [v.lb.abs(), v.ub.abs()])).filter(|v| v.is_finite()).fold(1.0f64, f64::max);
     let cut = slope_intercept_dual::ext_control().is_some_and(|c| c.cutoff.is_finite());
-    if env_def!("ENOMOTO_LPCHECK_TIGHT", "0").is_some_and(|v| v == "1") && result.status == Status::Optimal && !cut && PRIMAL_FEAS_TOL / k > f64::EPSILON * size {
+    if env_def!("ENOMOTO_LPCHECK_TIGHT", "1").is_some_and(|v| v == "1") && result.status == Status::Optimal && !cut && PRIMAL_FEAS_TOL / k > f64::EPSILON * size {
         TIGHTEN.with(|t| t.set(k));
         let r = solve_lp_dual_full_status(variables, objective, constraints, opts);
         TIGHTEN.with(|t| t.set(1.0));
@@ -391,6 +391,17 @@ mod tests {
             assert!(row_violation(&vars, &cons, &x) <= ROW_TOL, "{name}");
             assert!((value(&obj, &x) - z).abs() <= 1e-6 * z.abs(), "{name}: {} != {z}", value(&obj, &x));
         }
+    }
+
+    /// 前処理の後の目的値が -1.45e8 (元は 1.28e4) で、1.09 の差を相対 7.5e-9 と見て、修復した頂点を最適と返していた。
+    /// 最適値は有理数の厳密な計算 (analysis/widecoef_20261224/exact.py)
+    #[test]
+    fn crossover_vertices_are_judged_by_the_original_objective() {
+        let (vars, obj, cons) = load("wide_lp_25574");
+        let r = solve_lp_dual_with(&vars, &obj, &cons, LpOptions { ipm_crossover: true, ..Default::default() });
+        assert_eq!(r.status, Status::Optimal);
+        let z = value(&obj, &r.x.unwrap());
+        assert!((z - 12815.05490704061).abs() <= 1e-6 * z.abs(), "{z}");
     }
 
     /// 前処理の伝播 (30)・LCG の葉の LP の際どい証明 (86)・行の伝播の丸め (262・2291)・平行移動した右辺の桁落ち (295) で、実行不能としていた
