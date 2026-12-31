@@ -5023,12 +5023,20 @@ fn rowerr_sides(p: &MipProblem) -> Option<(Vec<f64>, Vec<f64>)> {
         Vec::new()
     };
     let spreads = |i: usize, e: f64| p.rows[i].iter().any(|&(j, a)| a != 0.0 && !p.is_int[j] && p.col_lo[j] < p.col_up[j] && e * cmax[j] > crate::params::slope_intercept_dual::ROW_INFEAS_TOL * a.abs());
+    // 動く列が整数列だけの行では、整数が全部決まった葉で誤差がそのまま行の破れになり、丸めの余裕は吸わない: 誤差 1.1e-4 の行
+    // `2096594.8 (x12 + x30) >= 31448922.000003` が、`x12 + x30 = 15` の正しい葉を 3e-6 の破れで「解なし」とし、3452.678 の問題で 3514.244 を
+    // 最適と返した (lp_fuzz_wide の MIP の種 711909、analysis/fixederr_20270101)。`ENOMOTO_T_ROWERR_INTROW=0` で以前の動き
+    let introw = tunable!("ENOMOTO_T_ROWERR_INTROW", 1usize, usize) != 0;
+    let lands = |i: usize, e: f64| {
+        let free = |j: usize| p.col_lo[j] < p.col_up[j];
+        introw && e > crate::params::slope_intercept_dual::ROW_INFEAS_TOL && p.rows[i].iter().any(|&(j, a)| a != 0.0 && free(j)) && p.rows[i].iter().all(|&(j, a)| a == 0.0 || p.is_int[j] || !free(j))
+    };
     let mut r: Option<(Vec<f64>, Vec<f64>)> = None;
     for i in 0..p.m {
         let mut e = rowerr::get(p.rows[i].iter().copied());
         if small && e == 0.0 {
             e = rowerr::small(&p.rows[i]);
-            if e > 0.0 && !spreads(i, e) {
+            if e > 0.0 && !spreads(i, e) && !lands(i, e) {
                 e = 0.0;
             }
         }
@@ -5179,13 +5187,15 @@ fn drop_fixed_rowerr(p: &MipProblem, q: &mut MipProblem, map: &[usize], base: &[
     let errs: Vec<f64> = (0..p.m)
         .map(|i| {
             let (mut mag, mut exact) = (0.0, whole(p.row_lo[i]) && whole(p.row_up[i]));
+            let mut values = 0.0;
             for &(j, a) in p.rows[i].iter().filter(|t| map[t.0] == usize::MAX) {
                 mag += (a * base[j]).abs();
                 exact &= whole(a) && whole(base[j]);
+                values += a.abs() * rowerr::fixed_err(j, base[j]);
             }
             let s = mag + side(p.row_lo[i]).max(side(p.row_up[i]));
             let moved = if mag == 0.0 || exact && s < 9e15 { 0.0 } else { f64::EPSILON * s };
-            rowerr::get(p.rows[i].iter().copied()) + moved
+            rowerr::get(p.rows[i].iter().copied()) + moved + values
         })
         .collect();
     let (mut lo, mut up) = (q.row_lo.clone(), q.row_up.clone());
@@ -8413,7 +8423,19 @@ fn repair_postsolved(p: &MipProblem, x: &[f64], params: MipParams) -> Option<Vec
                     xn[j] = lo[j];
                 }
             }
-            Some(xn).filter(|xn| p.is_feasible(xn, 1e-6))
+            // LP の許容は行の大きさに比例するので、大きさ 1e10 の行がある問題では、最適な点でも絶対値の確かめを破れる。破れたら同じ整数の組のまま、
+            // ずれの LP ([`refine_fixed`]) で磨く。落とすと前処理なしの解き直しに回り、その木は同じ破れで点を捨て続けて終わらない
+            // (lp_fuzz_wide の MIP の種 1010253、analysis/fixederr_20270101 の 7 節)。`ENOMOTO_T_MIP_REPAIR_REFINE=0` で以前の動き
+            if p.is_feasible(&xn, 1e-6) {
+                Some(xn)
+            } else if tunable!("ENOMOTO_T_MIP_REPAIR_REFINE", 1usize, usize) != 0 {
+                match crate::cancel::with_deadline(deadline, || refine_fixed(p, &xn)) {
+                    Refined::Feas(y) => Some(y),
+                    _ => None,
+                }
+            } else {
+                None
+            }
         }
         _ => None,
     };
@@ -11516,6 +11538,10 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     if verbose && tiny0 + tiny1 > 0 {
         eprintln!("MIP: presolve: fixed {} columns of width within tolerance ({tiny0} before, {tiny1} after the reductions)", tiny0 + tiny1);
     }
+    let loosened = crate::presolve::rowerr::relax_bounds(&rows, &mut pre.lb, &mut pre.ub, &col_lo, &col_up, &p.is_int);
+    if verbose && loosened > 0 {
+        eprintln!("MIP: presolve: ROWERR loosened the bounds of {loosened} columns by their rounding error");
+    }
     // 係数の強化 (片側の行の 0-1 列の係数を、整数解を変えずに LP の緩和が締まる値に縮める)
     let pt_coef = pretime::guard("coef_merge");
     if env_str!("ENOMOTO_MIP_NO_COEF_TIGHTEN").is_none() {
@@ -11532,7 +11558,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
                 eprintln!("MIP: presolve: CLQUNIT a: scaled {k} integer rows of one coefficient size to ±1");
             }
         }
-        let normalized = normalize_integer_rows(&mut rows, &mut row_lo, &mut row_up, &is_int_now);
+        let normalized = normalize_integer_rows(&mut rows, &mut row_lo, &mut row_up, &pre.lb, &pre.ub, &is_int_now);
         if verbose && (tightened > 0 || normalized > 0 || skipped > 0) {
             eprintln!("MIP: presolve: tightened {tightened} coefficients (skipped {skipped} in rows redundant within tolerance), normalized {normalized} integer rows");
         }
@@ -12392,7 +12418,7 @@ fn finclean(mut prob: MipProblem) -> (MipProblem, [usize; 6]) {
         if clqunit('a') {
             unit_integer_rows(&mut rows, &mut rlo, &mut rup, &prob.col_lo, &prob.col_up, &prob.is_int);
         }
-        let normalized = if fz2_fix('n') { normalize_integer_rows(&mut rows, &mut rlo, &mut rup, &prob.is_int) } else { 0 };
+        let normalized = if fz2_fix('n') { normalize_integer_rows(&mut rows, &mut rlo, &mut rup, &prob.col_lo, &prob.col_up, &prob.is_int) } else { 0 };
         // 正規化は割った・丸めた行を数える。同じ行を毎回数えないよう、右辺が変わった行だけを繰り返しの理由にする
         let renorm = before.iter().zip(rlo.iter().zip(rup.iter())).filter(|((a, b), (c, d))| a != *c || b != *d).count();
         for (k, &i) in idx.iter().enumerate() {
@@ -15951,7 +15977,15 @@ pub(crate) fn fix_tiny_width_columns(rows: &[Vec<(usize, f64)>], row_lo: &mut [f
             moved[i] += a * v;
         }
     }
-    let budget = |i: usize, row_lo: &[f64], row_up: &[f64]| if row_lo[i] == row_up[i] { 1e-9 * (1.0 + row_up[i].abs().min((row_up[i] - moved[i]).abs())) } else { tol };
+    let budget = |i: usize, row_lo: &[f64], row_up: &[f64]| {
+        if row_lo[i] != row_up[i] {
+            return tol;
+        }
+        // 等式の行は緩められないので、ずれは LP の行の許容 (絶対値) と行の丸めの分まで。右辺に比例させると、右辺 6.9e4 の等式に 1.4e-7 のずれが
+        // 残り、ほかの行を通って広がって最適解を切った (lp_fuzz_wide の MIP の種 1615728、analysis/fixederr_20270101 の 8 節)。`ENOMOTO_T_TINY_EQ_ABS=0` で以前の動き
+        let b = row_up[i].abs().min((row_up[i] - moved[i]).abs());
+        if tunable!("ENOMOTO_T_TINY_EQ_ABS", 1usize, usize) == 0 { 1e-9 * (1.0 + b) } else { 1e-9 * (1.0 + b.min(1.0)) + 4.0 * f64::EPSILON * b }
+    };
     let mut fixed = 0;
     for (c, &(j, v, s)) in cand.iter().enumerate() {
         if cols[c].iter().any(|&(i, a)| used[i] + a.abs() * s > budget(i, row_lo, row_up)) {
@@ -16065,6 +16099,13 @@ fn tighten_coefficients(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_
         // 代入で桁落ちした行 ([`crate::presolve::rowerr`]) は、右辺を誤差の分だけ緩めた行とみなして縮める
         let row_err = crate::presolve::rowerr::get(rows[i].iter().copied());
         b += row_err;
+        // 前の段の丸めは右辺の 4 ulp とみる ([`normalize_integer_rows`] と同じ)。右辺 4.2e6 の行を 65 に縮めると、縮めた行からはその丸め (2.6e-10) が
+        // 見えず、係数 10 の列の下限と係数 3.5e5 の行を通って 9e-6 の破れになり、最適解を切っていた (lp_fuzz_wide の MIP の種 1609112、
+        // analysis/fixederr_20270101 の 8 節)。LP の行の許容を越えるときだけ緩める。`ENOMOTO_T_COEF_TIGHTEN_ROUND=0` で以前の動き
+        let rnd = 4.0 * f64::EPSILON * b.abs();
+        if rnd > crate::params::slope_intercept_dual::ROW_INFEAS_TOL && tunable!("ENOMOTO_T_COEF_TIGHTEN_ROUND", 1usize, usize) != 0 {
+            b += rnd;
+        }
         // 小さい誤差は右辺に足さず、書き換えた行へ引き継ぐ (縮めても辺のずれは元の誤差を越えない)
         let small_err = if row_err == 0.0 && crate::presolve::rowerr::small_any() { crate::presolve::rowerr::small(&rows[i]) } else { 0.0 };
         let tol = 1e-9 * (1.0 + b.abs()).max(maxact.abs());
@@ -16116,8 +16157,16 @@ fn tighten_coefficients(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_
         }
         if changed {
             let exact = tunable!("ENOMOTO_T_COEF_TIGHTEN_EXACT", 2usize, usize);
+            // 診断用 (`ENOMOTO_DEBUG_COEF_TIGHTEN`): 縮める前と後の行
+            let dbg = env_str!("ENOMOTO_DEBUG_COEF_TIGHTEN").is_some();
+            if dbg {
+                eprintln!("COEF_TIGHTEN: old {old:?} b0 {b0:e} -> {:?} b {b:e} bounds {:?}", rows[i], rows[i].iter().map(|e| (lo[e.0], up[e.0])).collect::<Vec<_>>());
+            }
             if exact != 0 {
                 b = tightened_exactly(&mut rows[i], &old, sg, b0, b, lo, up, exact >= 2);
+            }
+            if dbg {
+                eprintln!("COEF_TIGHTEN: exact {:?} b {b:e} row_err {row_err:e} small {small_err:e}", rows[i]);
             }
             if row_err > 0.0 {
                 crate::presolve::rowerr::count(4);
@@ -16195,7 +16244,7 @@ fn normrow_abs() -> bool {
 
 /// 整数列だけで係数が整数の片側の行を係数の最大公約数で割り、右辺を整数に丸める (`<=` は切り下げ、`>=` は切り上げ。
 /// 整数解では左辺が整数なので成り立つ)。例: `2 y0 + 2 y1 >= 2` -> `y0 + y1 >= 1`。割った (または丸めた) 行の数を返す。
-fn normalize_integer_rows(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &mut [f64], is_int: &[bool]) -> usize {
+fn normalize_integer_rows(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &mut [f64], lo: &[f64], up: &[f64], is_int: &[bool]) -> usize {
     fn gcd(a: u64, b: u64) -> u64 {
         if b == 0 { a } else { gcd(b, a % b) }
     }
@@ -16216,7 +16265,18 @@ fn normalize_integer_rows(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], ro
         // `1 - 2e-9` が 0 に切り下がり、許容誤差の内 (違反 2e-9) で実行可能な点を厳密に切る (右辺 `1 - 1e-9` は 1 に残るので、
         // 違反 1e-9 は通し 2e-9 は切る不揃いになる。analysis/fuzz_tiny_worse_20261103.md)
         let rt = if fz2_fix('n') { 1e-6 } else { 1e-9 };
-        let row_err = crate::presolve::rowerr::get(rows[i].iter().copied());
+        // 係数の 1e-9 までの端数を消すと、左辺が「端数 × 列の値」だけ動く。その分も右辺の余裕に足す: 係数の強化で 1 - 2e-11 になった
+        // 係数を 1 に丸めた行 `x4 - x7 <= -86149` の右辺が、x7 の下限 86149 倍の端数で -86150 に切り下がり、最適解を切っていた
+        // (lp_fuzz_wide の MIP の種 1616089、analysis/fixederr_20270101 の 8 節)。範囲が無限の列は端数の分を抑えられないので割らない。`ENOMOTO_T_NORMROW_SNAP=0` で以前の動き
+        let snap: f64 = if tunable!("ENOMOTO_T_NORMROW_SNAP", 1usize, usize) == 0 {
+            0.0
+        } else {
+            rows[i].iter().filter(|e| e.1 != e.1.round()).map(|&(j, a)| (a - a.round()).abs() * lo[j].abs().max(up[j].abs())).sum()
+        };
+        if !snap.is_finite() {
+            continue;
+        }
+        let row_err = crate::presolve::rowerr::get(rows[i].iter().copied()) + snap;
         // 前の段の丸めは右辺の 4 ulp とみる。右辺 64783999999 が前の段で 1 ulp (7.6e-6) 減ると 1e-6 では拾えず、1 小さい整数に切り下がって最適解を
         // 切っていた。誤差の表 ([`crate::presolve::rowerr`]) に入れない誤差の上限 `4 ε × 行の尺度` を使うと、上限 9.2e17 の列を持つ行の右辺が丸まらなくなり、
         // 終わらない問題が出る (scripts/mip_fuzz_bigbound.py)。
@@ -18159,13 +18219,13 @@ mod tests {
         assert_eq!(rows[0], vec![(0, 2.0), (1, 2.0), (2, 2.0)]);
         assert_eq!(lo[0], 2.0);
         // 最大公約数で割って y0 + y1 + y2 >= 1
-        assert_eq!(normalize_integer_rows(&mut rows, &mut lo, &mut up, &[true; 3]), 1);
+        assert_eq!(normalize_integer_rows(&mut rows, &mut lo, &mut up, &[0.0; 3], &[1.0; 3], &[true; 3]), 1);
         assert_eq!(rows[0], vec![(0, 1.0), (1, 1.0), (2, 1.0)]);
         assert_eq!(lo[0], 1.0);
         // 3 x0 + 6 x1 <= 7 -> x0 + 2 x1 <= 2
         let mut r2 = vec![vec![(0, 3.0), (1, 6.0)]];
         let (mut l2, mut u2) = (vec![f64::NEG_INFINITY], vec![7.0]);
-        assert_eq!(normalize_integer_rows(&mut r2, &mut l2, &mut u2, &[true; 2]), 1);
+        assert_eq!(normalize_integer_rows(&mut r2, &mut l2, &mut u2, &[0.0; 2], &[1.0; 2], &[true; 2]), 1);
         assert_eq!(r2[0], vec![(0, 1.0), (1, 2.0)]);
         assert_eq!(u2[0], 2.0);
     }
@@ -18178,7 +18238,7 @@ mod tests {
         let mut rows = vec![vec![(0, 647840000.0), (1, -1.0)], vec![(0, -647840000.0), (1, 1.0)], vec![(0, 1.0), (1, 1.0)]];
         let b = 64783999999.0f64;
         let (mut lo, mut up) = (vec![-inf, -b.next_down(), -inf], vec![b.next_down(), inf, 7.99]);
-        normalize_integer_rows(&mut rows, &mut lo, &mut up, &[true, true]);
+        normalize_integer_rows(&mut rows, &mut lo, &mut up, &[0.0; 2], &[1.0; 2], &[true, true]);
         assert_eq!((up[0], lo[1], up[2]), (b, -b, 7.0));
     }
 
