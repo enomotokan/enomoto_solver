@@ -16,13 +16,13 @@ for (p, pt), A in sorted(G.items()):
     for a, v in A.items():
         t = T[a]; t[0] += 3; t[1] += n[a]; t[2] += st; t[3] += st and n[a] >= 2
         if z is not None:
-            t[4] += sum((z - r["obj"]) / max(abs(z), 1e-9) for r in v if r["obj"] is not None); t[5] += sum(r["work"] for r in v)
+            t[4] += sum((z - r["obj"]) / max(abs(z), abs(r["obj"]), 1e-9) for r in v if r["obj"] is not None); t[5] += len(v)
         if st and n[a] >= 2: esc[a].add((p, pt))
     f = lambda a: "-" if a not in n else f"{n[a]}/3 {'' if bst[a] is None else '%.6g' % bst[a]}" + (" **抜けた**" if st and n[a] >= 2 else "")
     print(f"| {p}{' (確)' if p in chk else ''} | {pt}{' 局所' if st else ''} | {'なし' if z is None else '%.6g' % z} | {f('b')} | {f('k')} | {f('r')} | {f('t')} |")
-print(f"\n局所最適の点 {stuck} (問題 {len(stp)})\n| 腕 | 良い解の割合 | 局所最適から抜けた | 抜けた問題 (うち確かめ用) | 良くなった割合の和 / 1e9 非零 |\n|---|---|---|---|---|")
+print(f"\n局所最適の点 {stuck} (問題 {len(stp)})\n| 腕 | 良い解の割合 | 局所最適から抜けた | 抜けた問題 (うち確かめ用) | 良くなった割合の平均 |\n|---|---|---|---|---|")
 for a, t in T.items():
-    q = {p for p, _ in esc[a]}; print(f"| {a} | {t[1]}/{t[0]} | {t[3]}/{t[2]} | {len(q)} ({len(q & chk)}): {' '.join(sorted(q))} | {t[4] / max(t[5], 1) * 1e9:.4f} |")
+    q = {p for p, _ in esc[a]}; print(f"| {a} | {t[1]}/{t[0]} | {t[3]}/{t[2]} | {len(q)} ({len(q & chk)}): {' '.join(sorted(q))} | {t[4] / max(t[5], 1):.1%} |")
 no = [p for p in K["sel"] + sorted(chk) if not any(k[0] == p for k in G)]; print("\n点がない:", *no)
 S = collections.defaultdict(lambda: [0, 0])
 for (p, pt), A in G.items():

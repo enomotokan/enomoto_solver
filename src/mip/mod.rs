@@ -111,6 +111,7 @@ pub(crate) mod core2;
 pub(crate) mod fj;
 pub(crate) mod localmip;
 pub(crate) mod lsunify;
+pub(crate) mod fjeject;
 pub(crate) mod fjsub;
 mod fjstall;
 mod heurbal;
