@@ -34,6 +34,8 @@ pub(crate) struct Shared {
     threads: usize,
     /// 解いている根の部分問題の数 ([`SubLive`])
     sub_live: Arc<AtomicUsize>,
+    /// 並列の区間に数えられたまま仕事を終えたスレッド (解発見スレッド・ROOTLPP の手伝い。区間は根の終わりまで下りない)
+    held_done: [Arc<AtomicBool>; 2],
     /// 前処理から続く FJ・Local-MIP の連鎖
     chain: Option<Arc<super::prechain::Shared>>,
     /// 連鎖のほかの補助のスレッド (LCG と連鎖でない FJ) の数。主が見るたびに書く
@@ -44,7 +46,7 @@ pub(crate) struct Shared {
 
 impl Shared {
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn new(threads: usize, sub_live: Arc<AtomicUsize>, chain: Option<Arc<super::prechain::Shared>>, other: usize, cap: f64, verbose: bool) -> Self {
+    pub(crate) fn new(threads: usize, sub_live: Arc<AtomicUsize>, held_done: [Arc<AtomicBool>; 2], chain: Option<Arc<super::prechain::Shared>>, other: usize, cap: f64, verbose: bool) -> Self {
         Shared {
             stop: Arc::new(AtomicBool::new(false)),
             stop_at: Mutex::new(None),
@@ -55,6 +57,7 @@ impl Shared {
             verbose,
             threads,
             sub_live,
+            held_done,
             chain,
             other: AtomicUsize::new(other),
             stat: Default::default(),
@@ -64,7 +67,8 @@ impl Shared {
     /// 手伝いの 1 本を回せる空きがあるか: 主・並列の区間・部分問題・連鎖・ほかの補助の本数の和がスレッドの数より少ない
     pub(crate) fn room(&self) -> bool {
         let chain = self.chain.as_ref().map_or(0, |c| c.live());
-        1 + super::fj::par_extra_others() + self.sub_live.load(Ordering::Relaxed) + chain + self.other.load(Ordering::Relaxed) < self.threads
+        let done = self.held_done.iter().filter(|d| d.load(Ordering::Relaxed)).count();
+        1 + super::fj::par_extra_others().saturating_sub(done) + self.sub_live.load(Ordering::Relaxed) + chain + self.other.load(Ordering::Relaxed) < self.threads
     }
 
     pub(crate) fn stopped(&self) -> bool {
@@ -125,6 +129,22 @@ pub(crate) fn cut() -> bool {
     HELPER.with(|h| h.get()) && super::zeroside::stopped()
 }
 
+/// 落とすと旗を立てる見張り (スレッドの終わりの印)
+pub(crate) struct DoneFlag(Arc<AtomicBool>);
+
+impl DoneFlag {
+    pub(crate) fn new(f: &Arc<AtomicBool>) -> Self {
+        f.store(false, Ordering::Relaxed);
+        DoneFlag(f.clone())
+    }
+}
+
+impl Drop for DoneFlag {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
 /// 別スレッドの根の部分問題 1 本の数え (作ると 1 足し、落とすと引く)
 pub(crate) struct SubLive(Arc<AtomicUsize>);
 
@@ -166,7 +186,7 @@ mod tests {
     #[test]
     fn room_counts_live_subproblems() {
         let live = Arc::new(AtomicUsize::new(0));
-        let sh = Shared::new(4, live.clone(), None, 1, 5.0, false);
+        let sh = Shared::new(4, live.clone(), Default::default(), None, 1, 5.0, false);
         // 主 1 + LCG 1 + 部分問題 1 = 3 < 4、2 本なら 4
         let a = SubLive::new(&live);
         assert_eq!(live.load(Ordering::Relaxed), 1);
@@ -182,7 +202,7 @@ mod tests {
     /// 暫定解は新しい番号のときだけ渡り、止めの合図で休みから戻る
     #[test]
     fn incumbent_serial_and_stop() {
-        let sh = Shared::new(1, Arc::new(AtomicUsize::new(0)), None, 0, 5.0, false);
+        let sh = Shared::new(1, Arc::new(AtomicUsize::new(0)), Default::default(), None, 0, 5.0, false);
         let mut ser = 0;
         assert!(sh.take_inc(&mut ser).is_none());
         sh.offer_inc(&[1.0]);

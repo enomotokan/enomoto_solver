@@ -2306,6 +2306,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     ralns: Option<(std::sync::Arc<super::rootalns::Shared>, std::thread::JoinHandle<MipResult>, f64)>,
     /// `ROOTALNS`: 別スレッドで解いている根の部分問題の数
     ralns_live: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// `ROOTALNS`: 解発見スレッド・ROOTLPP の手伝いが仕事を終えたか
+    ralns_done: [std::sync::Arc<std::sync::atomic::AtomicBool>; 2],
     /// `PAR4ROLE` の `a`: 手伝いを立てる手間の目安 c (求解の始めからカットの周に入るまでの秒)
     par4_c: f64,
     /// `PAR4ROLE` の `s`: 並列のサブ MIP を待つ間に主がヒューリスティクスを回している (待っているサブ MIP が全部終わったら [`Self::time_up`] で止める)
@@ -11231,6 +11233,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         par4_free: 0,
         ralns: None,
         ralns_live: Default::default(),
+        ralns_done: Default::default(),
         par4_c: 0.0,
         par4_stats: [0; 6],
         shave: None,
@@ -22388,11 +22391,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             // `PARHOLD` の `c`: 解発見スレッドを並列の区間に数える (木の始めで下ろす)
             super::fj::root_hold("find", 1);
+            let done = super::rootalns::DoneFlag::new(&self.ralns_done[0]);
             self.find_thread = Some(
                 std::thread::Builder::new().name("e-par4a".into())
                     .stack_size(64 << 20)
                     .spawn(crate::mip::domain::own(move || {
                         let _mg_tok = mg_tok;
+                        let _done = done;
                         DIVE_ONLY.with(|d| d.set((5, dive_budget, ri)));
                         FIND_OUT.with(|o| *o.borrow_mut() = Some(out));
                         // `ENOMOTO_MIP_SUBMIP_HALT`: 止めの合図を LP の止める合図にもする (既定では木の区切りでだけ見る)
@@ -40391,10 +40396,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // `PARHOLD` の `c`: 手伝い 1 本を並列の区間に数える (カットの周の終わりで起こし直すたびに置き直す。[`Self::rlpp_finish`] で下ろす)
         super::fj::root_release("rlpp");
         super::fj::root_hold("rlpp", 1);
+        let done = super::rootalns::DoneFlag::new(&self.ralns_done[1]);
         std::thread::Builder::new().name("e-rlpp".into())
             .stack_size(64 << 20)
             .spawn(crate::mip::domain::own(move || {
                 let _mg_tok = mg_tok;
+                let _done = done;
                 DIVE_ONLY.with(|d| d.set((5, 2 * root_iters + 1000, root_iters)));
                 PAR4_STEPS.with(|c| c.set((RLPP_PROBE, 0)));
                 RLPP_SH.with(|c| *c.borrow_mut() = Some(sh));
@@ -48588,7 +48595,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             // 1 回の手間の上限: 今の木の役の 1 回の上限と、根の LP の秒の大きい方
             let cap = tunable!("ENOMOTO_T_MIP_HEUR_ROLE_CALL_MAX", 5.0, f64).max(self.root_lp_secs);
-            let sh = super::rootalns::Shared::new(self.params.threads, self.ralns_live.clone(), self.prechain.clone(), other, cap, self.params.verbose);
+            let sh = super::rootalns::Shared::new(self.params.threads, self.ralns_live.clone(), self.ralns_done.clone(), self.prechain.clone(), other, cap, self.params.verbose);
             if !sh.room() {
                 return;
             }
