@@ -2485,6 +2485,11 @@ thread_local! {
     pub(crate) static PRESOLVE_GATE_SIGNAL: std::cell::RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicU8>>> = const { std::cell::RefCell::new(None) };
 }
 
+thread_local! {
+    /// 次の 1 回の [`solve_lp_dual_full_status`] で主の許容を締める倍率 (2 の冪、1 で締めない。[`lpcheck::solve`] が置く)
+    static TIGHTEN: std::cell::Cell<f64> = const { std::cell::Cell::new(1.0) };
+}
+
 fn solve_lp_dual_full_status(variables: &[VariableData], objective: &Objective, constraints: &[ConstraintRow], opts: crate::types::LpOptions) -> SimplexResult {
     crate::phase_timing::start();
     let t0 = std::time::Instant::now();
@@ -2563,7 +2568,19 @@ fn solve_lp_dual_full_status(variables: &[VariableData], objective: &Objective, 
     if opts.ipm_crossover {
         XO_FELL.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
-    let result = solve_presolved(std, &opts);
+    // 出口の確かめに落ちた後の締めた解き直し ([`lpcheck::solve`]): 右辺と境界を 2 の冪 `k` 倍にして解き、点を戻す。丸めは入らず、
+    // 主の許容 (絶対値) が元の座標で `1/k` になる
+    let k = TIGHTEN.with(|t| t.replace(1.0));
+    let mut std = std;
+    if k != 1.0 {
+        for v in std.b.iter_mut().chain(std.lb.iter_mut()).chain(std.ub.iter_mut()).chain(std.b_tol.iter_mut()) {
+            *v *= k;
+        }
+    }
+    let mut result = solve_presolved(std, &opts);
+    if k != 1.0 {
+        result.x.iter_mut().flatten().for_each(|v| *v /= k);
+    }
     if opts.ipm_crossover {
         let mut fell = std::mem::take(&mut *XO_FELL.lock().unwrap_or_else(|e| e.into_inner()));
         fell.sort_unstable();

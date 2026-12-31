@@ -29,5 +29,5 @@ else:
             row.append(f"{n[a]}/{len(A[a])}" + (f" {min(v(r) for r in A[a].values()):.6g}" if n[a] else "") + m)
         c = "" if E[p]["inc"] is None or abs(E[p]["inc"] - z) <= 1e-5 * max(1, abs(z)) else f" (出力の最後 {E[p]['inc']:.6g} と違う)"
         print(f"| {p}{'' if p in sel else ' (確)'} | {z:.6g} ({O.get(p, float('nan')):.6g}){c} | " + " | ".join(row) + f" | {X[p]['good']} |")
-    print("\n数えなかった:", {p: r["err"][-60:] or "最適に届いた・時間切れでない" for p, r in E.items() if p not in G})
+    print()
     for a in ("b2", "k", "v"): W, L = T[a]; print(f"{a}: 勝ち {len(W)} (うち選んでいない {len([p for p in W if p not in sel])}) {W}・負け {len(L)} {L}")

@@ -11767,8 +11767,12 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
     // 診断用 (`ENOMOTO_MIP_DEBUG_CHAINCNT` と `_PART=E`、analysis/kerncnt_20261231): 時間切れになった求解の終わりの暫定解から、新しい手を数えて終わる
     if !s.params.submip && s.snap.is_none() && r.status == MipStatus::TimeLimit && env_str!("ENOMOTO_MIP_DEBUG_CHAINCNT_PART").is_some_and(|v| v.contains('E')) {
         if let (Some(w), Some(x)) = (env_str!("ENOMOTO_MIP_DEBUG_CHAINCNT").and_then(|v| v.parse::<f64>().ok()), s.incumbent.as_ref().map(|t| t.1.clone())) {
-            let pc = s.orig.as_ref().map_or_else(|| s.p.clone(), |o| (**o).clone());
-            if x.len() == pc.n && pc.is_feasible(&x, 1e-6) {
+            // 再スタートの後は前処理をかけ直していて `orig` とは空間が違うので、今の問題を使う
+            let pc = s.orig.as_ref().filter(|o| s.params.restarts == 0 && o.n == s.p.n).map_or_else(|| s.p.clone(), |o| (**o).clone());
+            let ok = x.len() == pc.n && pc.is_feasible(&x, 1e-6);
+            if !ok {
+                eprintln!("CHAINCNT-SKIP the incumbent does not fit the problem");
+            } else {
                 let seed = s.rng | 1;
                 crate::cancel::with_deadline(None, || super::localmip::ejmove::count(&pc, Some(&x), w, seed));
                 std::process::exit(0);
