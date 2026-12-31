@@ -1858,7 +1858,7 @@ impl TwoStageLp {
                 (Arc::new(a), Arc::new(c))
             }
         };
-        (StdForm { n_total, n_rows: m, c, rows: rows_m, cols: cols_m, b, lb: slb, ub: sub, b_tol, tags: None }, sigma)
+        (StdForm { n_total, n_rows: m, c, rows: rows_m, cols: cols_m, b, lb: slb, ub: sub, b_tol, tags: None, off: Default::default() }, sigma)
     }
 
     fn rebuild(&mut self) {

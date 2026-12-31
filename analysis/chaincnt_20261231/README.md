@@ -181,6 +181,11 @@ W = 1e8 非零、4 本並べ。全部の点と種の表は `python3 bsum.py b.js
 - `t` は swath1・swath3 の点で 1 回も線に届かず、kakapo の 1 点だけ。点の値でも b に負ける。A のとおり swath はもともと 10〜26 秒で解ける。
 - 50v-10・leo2 (終わりの点)・supportcase19・supportcase26・puriri・neos-1354092・swath1/3 はどの手でも抜けない。
 
+**訂正 (2026-12-31、`../kerncnt_20261231` の準備で見つけた)**: 上の `final` の点は「300 秒の終わりの解」のつもりだったが、渡した解が前処理の後の問題に写らず落ちて、
+別の途中の解に置き換わっていた問題がある。A の終わりの値と合うのは 24 問中 10 問 (50v-10・assign1-5-8・glass4・graphdraw-domain・highschool1-aigio・neos-911970・nexp-150-20-8-5・nursesched-medium-hint03・supportcase26・tbfp-network) だけで、
+残り 14 問 (brazil3・cost266-UUE・fastxgemm-n2r6s0t2・kakapo・lectsched-5-obj・leo2・neos-2657525-crna・rocII-5-11・sing326・snowy・supportcase33・swath3・traininstance2・traininstance6) の `final` は、終わりの解より悪い途中の解。
+どの点も実行可能な解なので腕どうしの比べと「抜けた」の数はそのままだが、「300 秒の終わりの解から抜けた」とは読めない。`final` で抜けた 4 問 (glass4・highschool1-aigio・nursesched-medium-hint03・tbfp-network) は本当の終わりの解だった。
+
 ### 3.2 FJ の手 (F)
 
 FJ だけ (種 5、手間 W)。解の出た種の数が `f0` より 2 つ以上多い / 少ない問題:

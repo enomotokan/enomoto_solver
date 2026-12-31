@@ -246,6 +246,9 @@ pub(super) fn solve(variables: &[VariableData], objective: &Objective, constrain
     let first = solve_lp_dual_full_status(variables, objective, constraints, opts);
     let by_presolve = crate::presolve::take_infeasible_verdict();
     let mut best = first.x.as_ref().map_or(f64::INFINITY, |x| row_violation(variables, constraints, x));
+    if dbg {
+        eprintln!("LPCHECK: first {:?} (violation {best:.2e}, limit {ROW_TOL:.0e})", first.status);
+    }
     let doubt = match first.status {
         Status::Optimal => best > ROW_TOL,
         Status::Infeasible => by_presolve && !lp_proves_infeasible(variables, constraints),
@@ -263,6 +266,32 @@ pub(super) fn solve(variables: &[VariableData], objective: &Objective, constrain
     }
     user_log!("The {} answer fails the check on the original problem; solving again without presolve", first.status.as_str());
     let mut result = first;
+    // `ENOMOTO_LPCHECK_TIGHT` (既定 1、0 で行わない。analysis/lpchecktight_20261231): 破れが単体法の許容の戻しで越えた分だけのことがあるので、先に
+    // 許容を越えた比だけ締めて、同じ道 (前処理つき) で 1 回解き直す。元の問題をスラックの基底から解く下の道は、大きい問題では終わらない
+    // (irish-electricity は許容の 1.8 倍の破れで 600 秒)。締めた許容が右辺・境界の丸めを下回るときと、目的値の打ち切りがあるときは飛ばす
+    let k = (best / ROW_TOL).log2().ceil().exp2() * 2.0;
+    let size = constraints.iter().map(|r| r.rhs.abs()).chain(variables.iter().flat_map(|v| [v.lb.abs(), v.ub.abs()])).filter(|v| v.is_finite()).fold(1.0f64, f64::max);
+    let cut = slope_intercept_dual::ext_control().is_some_and(|c| c.cutoff.is_finite());
+    if env_def!("ENOMOTO_LPCHECK_TIGHT", "1").is_some_and(|v| v == "1") && result.status == Status::Optimal && !cut && PRIMAL_FEAS_TOL / k > f64::EPSILON * size {
+        TIGHTEN.with(|t| t.set(k));
+        let r = solve_lp_dual_full_status(variables, objective, constraints, opts);
+        TIGHTEN.with(|t| t.set(1.0));
+        crate::presolve::take_infeasible_verdict();
+        let v = r.x.as_ref().map_or(f64::INFINITY, |x| row_violation(variables, constraints, x));
+        if dbg {
+            eprintln!("LPCHECK: tightened by {k}: {:?} (violation {v:.2e})", r.status);
+        }
+        if r.status == Status::Optimal && v < best {
+            best = v;
+            result = r;
+            if v <= ROW_TOL {
+                return result;
+            }
+        }
+        if crate::cancel::is_cancelled() {
+            return withhold(result, best);
+        }
+    }
     // 解き直しが出した「有限の最適解がない」の結論 (前処理なしの道なので、前処理の誤りは入らない)
     let mut none = None;
     // 行の大きさに固定列を数えない縮尺は後に試す: 大きい固定列の項を右辺に持つ行では、残りの小さい係数に許容を合わせると倍精度の丸めが許容を越えて
@@ -361,6 +390,74 @@ mod tests {
             let x = r.x.unwrap();
             assert!(row_violation(&vars, &cons, &x) <= ROW_TOL, "{name}");
             assert!((value(&obj, &x) - z).abs() <= 1e-6 * z.abs(), "{name}: {} != {z}", value(&obj, &x));
+        }
+    }
+
+    /// 前処理の後の目的値が -1.45e8 (元は 1.28e4) で、1.09 の差を相対 7.5e-9 と見て、修復した頂点を最適と返していた。
+    /// 最適値は有理数の厳密な計算 (analysis/widecoef_20261224/exact.py)
+    #[test]
+    fn crossover_vertices_are_judged_by_the_original_objective() {
+        let (vars, obj, cons) = load("wide_lp_25574");
+        let r = solve_lp_dual_with(&vars, &obj, &cons, LpOptions { ipm_crossover: true, ..Default::default() });
+        assert_eq!(r.status, Status::Optimal);
+        let z = value(&obj, &r.x.unwrap());
+        assert!((z - 12815.05490704061).abs() <= 1e-6 * z.abs(), "{z}");
+    }
+
+    /// 大きさ 5e8 の列の下限を 0 に寄せるとき、右辺が 2.9e8 から -0.011 に縮んで 3e-8 の丸めが残り、双対 1.2e7 の行だったので 181224.752 を
+    /// 最適と返していた ([`super::super::MovedRhs`])。最適値は有理数の厳密な計算
+    #[test]
+    fn shifting_a_large_bound_keeps_the_row_exact() {
+        let (vars, obj, cons) = load("wide_lp_130687");
+        for ipm_crossover in [false, true] {
+            let r = solve_lp_dual_with(&vars, &obj, &cons, LpOptions { ipm_crossover, ..Default::default() });
+            assert_eq!(r.status, Status::Optimal);
+            let z = value(&obj, &r.x.unwrap());
+            assert!((z - 181224.11674076522).abs() <= 1e-6 * z.abs(), "{z}");
+        }
+    }
+
+    /// 等式の行から 4e-12 ずれて固定された列を係数 1.9e6 の行へ移し、右辺が 8e-6 きつくなって整数列の下限 2962 を 2963 とし、128366.595 を
+    /// 最適と返していた (`presolve::rowerr` の `fixed_terms_err`)
+    #[test]
+    fn errors_of_fixed_columns_follow_into_the_rows() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_303034", 128353.48794874903)], threads);
+        }
+    }
+
+    /// 整数列だけが残った行の誤差を木に渡す前に緩めず、正しい葉を 3e-6 の破れで「解なし」とし、3514.244 を最適と返していた (`mip::rowerr_sides`)
+    #[test]
+    fn integer_rows_are_relaxed_by_their_error() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_711909", 3452.678125)], threads);
+        }
+    }
+
+    /// 大きさ 1.8e5 の行から出した連続列の上限が 3.9e-11 きつく、ほかの列を通って 1.6e-6 の破れになり、LCG が正しい葉を「解なし」と学んで
+    /// 100340.759 を最適と返していた (`presolve::rowerr` の `relax_bounds`)
+    #[test]
+    fn derived_bounds_are_relaxed_by_their_error() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_803812", 100338.5025)], threads);
+        }
+    }
+
+    /// 大きさ 3.7e10 の行がある問題。連続列を直す LP の最適な点が絶対値の確かめを 5e-6 破って捨てられ、前処理なしの解き直しが
+    /// 時間いっぱい終わらなかった (`mip::repair_postsolved` の磨き)
+    #[test]
+    fn repaired_points_are_refined_on_large_rows() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_1010253", 26047.78369455357)], threads);
+        }
+    }
+
+    /// 行を縮める・割る・列を固定する段が、縮める前の大きさの丸めやずれを落として最適解を切っていたもの: 係数の強化の右辺の丸め (1609112)、
+    /// 幅の細い列の固定で等式に残るずれ (1615728)、整数の行の正規化で消す係数の端数 (1616089)
+    #[test]
+    fn shrunk_rows_keep_the_rounding_of_the_original() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_1609112", 106444.975), ("wide_mip_1615728", 57066.3057694477), ("wide_mip_1616089", 261994.51602864583)], threads);
         }
     }
 

@@ -34,6 +34,7 @@ use super::lsboost;
 
 mod contlp;
 pub(crate) mod ejmove;
+pub(crate) mod kern;
 mod swap;
 
 thread_local! {

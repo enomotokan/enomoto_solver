@@ -2629,7 +2629,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         if let Some(xv) = vertex_solution(std, &basis_pos, &nb_status, &lu) {
             let obj: f64 = (0..n).map(|j| std.c[j] * xv[j]).sum();
             let lbv = lagrangian_lower_bound(std, yi);
-            let mut gap = (obj - lbv) / (1.0 + obj.abs());
+            let mut gap = (obj - lbv) / (1.0 + std.obj_size(obj));
             crate::phase_timing::record("xo_vertex_gap", gap);
             if debug {
                 eprintln!("CROSSOVER vertex obj={obj:.12e} L(y_ipm)={lbv:.12e} rel gap={gap:.3e}");
@@ -2657,7 +2657,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
                 };
                 let try_y = |name: &str, y: &[f64], gap: &mut f64| {
                     let l = lagrangian_lower_bound_with(std, y, lbs, ubs);
-                    let g = (obj - l) / (1.0 + obj.abs());
+                    let g = (obj - l) / (1.0 + std.obj_size(obj));
                     if debug {
                         eprintln!("CROSSOVER vertex L({name})={l:.12e} rel gap={g:.3e}");
                     }
@@ -3072,6 +3072,11 @@ fn fix_and_resolve(std: &StdForm, ps: &[PStat], x: &[f64], x0: &[f64], y0: &[f64
         ub: keep.iter().map(|&j| std.ub[j]).collect(),
         b_tol: Vec::new(),
         tags: None,
+        off: {
+            // 固定して除いた列の分は残りの定数に入れる
+            let gone: f64 = (0..n_orig).filter(|&j| new_idx[j] == usize::MAX).map(|j| std.c[j] * x[j]).sum();
+            super::ObjOffset { on: std.off.on, cols: Vec::new(), rest: std.off.total() + gone, split: std.off.split }
+        },
     };
     let xr: Vec<f64> = keep.iter().map(|&j| x0[j]).collect();
     crate::phase_timing::record("xo_fix_cols", nfix as f64);
@@ -3345,6 +3350,7 @@ fn repair_vertex(
         ub: std.ub.clone(),
         b_tol: std.b_tol.clone(),
         tags: std.tags.clone(),
+        off: std.off.clone(),
     };
     set_cleanup_hint(nb_status, 1);
     use super::slope_intercept_dual::{ext_control, set_ext_control, ExtControl};
@@ -3383,7 +3389,7 @@ fn repair_vertex(
     let dy = yfix_delta(std, yi, &xv, basis, lu);
     let yt: Vec<f64> = (0..m).map(|i| yi[i] + dy[i]).collect();
     best = best.max(lagrangian_lower_bound(std, &yt));
-    let gap = (obj - best) / (1.0 + obj.abs());
+    let gap = (obj - best) / (1.0 + std.obj_size(obj));
     crate::phase_timing::record("xo_repair_gap", gap);
     if debug {
         eprintln!(

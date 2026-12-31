@@ -460,5 +460,8 @@ fn build_sub(std: &StdForm, w: &[usize], arts: &[(usize, f64)], xdef: &[f64], pe
         }
     }
     let (rows, cols) = super::freeze_std_matrices(&rows, n_total);
-    StdForm { n_total, n_rows: m, c, rows, cols, b, lb, ub, b_tol: Vec::new(), tags: None }
+    // 固定して除いた列の分は残りの定数に入れる
+    let gone: f64 = (0..n).filter(|&j| new_of[j] == usize::MAX).map(|j| std.c[j] * xdef[j]).sum();
+    let off = super::ObjOffset { on: std.off.on, cols: Vec::new(), rest: std.off.total() + gone, split: std.off.split };
+    StdForm { n_total, n_rows: m, c, rows, cols, b, lb, ub, b_tol: Vec::new(), tags: None, off }
 }
