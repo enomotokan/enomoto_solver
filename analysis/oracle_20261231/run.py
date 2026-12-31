@@ -40,7 +40,10 @@ def go(p, env, watch):
     killer = threading.Timer(TL * 1.5 + 120, pr.kill); killer.start(); out = pr.stdout.read(); rc = pr.wait(); a.join(); killer.cancel()
     res = next((json.loads(l) for l in reversed(out.splitlines()) if l.startswith("{")), {"status": "crash", "rc": rc})
     return res, st, out + "\n" + "".join(err), round(time.time() - t0, 1)
+T00 = time.time(); MINS = float(os.environ.get("ORACLE_MINS", "1e9"))  # この分を過ぎたら次の問題を始めない (push の切れ目)
 for p in (ONLY or G[g]):
+    if (arm, p) in done or (arm == "def" and p not in solved): continue
+    if time.time() - T00 > MINS * 60: print("### 続きあり", flush=True); sys.exit(3)
     if arm == "opt" and p == "ns1952667": continue  # 目的が 0 で、解があれば自明
     if (arm, p) in done or (arm == "def" and p not in solved): continue
     mode, env = "default", {}
@@ -55,3 +58,4 @@ for p in (ONLY or G[g]):
     with gzip.open(LOGS / f"{arm}_{p}.log.gz", "wt") as f: f.write(log)
     with open(OUT, "a") as f: f.write(json.dumps(dict(problem=p, group=g, arm=arm, mode=mode, tl=TL, src=SRC, st=st, result=res, wall=wall, at=time.strftime("%m-%d %H:%M:%S"))) + "\n")
     print(arm, p, mode, st.get("accepted"), res.get("status"), res.get("time"), res.get("objective"), res.get("bound"), flush=True)
+print("### 済み", g, arm, flush=True)
