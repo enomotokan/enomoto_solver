@@ -1,0 +1,19 @@
+diff --git a/src/mip/origchk.rs b/src/mip/origchk.rs
+index f06337ecd..cb6428228 100644
+--- a/src/mip/origchk.rs
++++ b/src/mip/origchk.rs
+@@ -350,6 +350,14 @@ pub(crate) fn check(id: u64, tp: &MipProblem, x: &[f64], z: f64, dl: Option<std:
+     }
+     let t = std::time::Instant::now();
+     let r = check_inner(id, tp, x, z, dl);
++    if let (Ok(dir), false) = (std::env::var("ENOMOTO_DEBUG_E7DUMP"), matches!(r, Check::Reject)) {
++        if let Some((op, xo)) = to_orig(id, x) {
++            static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++            let k = N.fetch_add(1, Ordering::Relaxed);
++            let b: Vec<u8> = xo.iter().flat_map(|v| v.to_le_bytes()).collect();
++            let _ = std::fs::write(format!("{dir}/{k:04}_{:.2}_{:.10e}.bin", super::run_elapsed(), op.objective(&xo)), b);
++        }
++    }
+     if env_str!("ENOMOTO_DEBUG_ORIGCHK").is_some() {
+         if let Some((op, xo)) = to_orig(id, x) {
+             eprintln!("ORIGCHK: mapped: obj {:.10e} rel viol tree {:.3e} orig {:.3e} feasible {}", op.objective(&xo), rel_viol(tp, x), rel_viol(&op, &xo), op.is_feasible(&xo, super::domain::FEASTOL));

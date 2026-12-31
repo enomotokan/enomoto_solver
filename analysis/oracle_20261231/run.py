@@ -1,7 +1,7 @@
 """最適解を渡す走と既定の走: python3 run.py <A|B> <opt|def> <解の所> <作業木> [秒=600] [問題 ...]。結果は res.jsonl、ログは logs/。続きから回る。直列、4T、種 1、相対ギャップ 1e-4 (rel240g と同じ)。
 opt: ENOMOTO_MIP_START_FILE だけを渡す (打ち切り値は渡さない: 渡すと前処理まで打ち切り値を使い、いつもの暫定解と違う)。最初の前処理で解が落ちたら (dropped) すぐ止め、
      ENOMOTO_MIP_CUTOFF (最適値 + 1e-6 * max(1, |最適値|)、目的の向きに緩く) と ENOMOTO_MIP_CUTOFF_USER_TREE=1 で走り直す (札 mode=cutoff)。
-def: 札 opt で解けた問題だけを既定で 1 回。"""
+def: 札 opt で解けた (下界が最適値の 1e-4 以内に届いたものも含む)問題だけを既定で 1 回。"""
 import atexit, gzip, json, os, re, signal, subprocess, sys, threading, time
 from pathlib import Path
 D = Path(__file__).resolve().parent; MAIN = D.parents[1]
@@ -9,7 +9,8 @@ g, arm, S, WT = sys.argv[1], sys.argv[2], Path(sys.argv[3]).resolve(), Path(sys.
 OUT = D / ("res.jsonl" if TL == 600 else "res_try.jsonl"); LOGS = D / ("logs" if TL == 600 else "logs_try"); LOGS.mkdir(exist_ok=True)
 G = json.load(open(D / "groups.json")); I = json.load(open(D / "solinfo.json")); SRC = (WT / "commit").read_text().strip()[:10]
 rows = [json.loads(l) for l in open(OUT)] if OUT.exists() else []; done = {(r["arm"], r["problem"]) for r in rows}
-solved = {r["problem"] for r in rows if r["arm"] == "opt" and r["result"].get("status") in ("optimal", "infeasible")} | {"ns1952667"}
+hit = lambda r: (b := r["result"].get("bound")) is not None and abs(b - G["info"][r["problem"]]["opt"]) <= 1.001e-4 * max(1, abs(G["info"][r["problem"]]["opt"]))  # 下界が届いた = 解を持っていれば解けた
+solved = {r["problem"] for r in rows if r["arm"] == "opt" and (r["result"].get("status") in ("optimal", "infeasible") or hit(r))} | {"ns1952667"}
 MARK = Path(subprocess.run(["git", "-C", str(MAIN), "rev-parse", "--absolute-git-dir"], capture_output=True, text=True).stdout.strip()) / "measuring"
 MARK.write_text(f"pid {os.getpid()}\nwhat oracle {g} {arm}\nstart {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
 @atexit.register

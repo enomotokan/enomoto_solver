@@ -246,6 +246,9 @@ pub(super) fn solve(variables: &[VariableData], objective: &Objective, constrain
     let first = solve_lp_dual_full_status(variables, objective, constraints, opts);
     let by_presolve = crate::presolve::take_infeasible_verdict();
     let mut best = first.x.as_ref().map_or(f64::INFINITY, |x| row_violation(variables, constraints, x));
+    if dbg {
+        eprintln!("LPCHECK: first {:?} (violation {best:.2e}, limit {ROW_TOL:.0e})", first.status);
+    }
     let doubt = match first.status {
         Status::Optimal => best > ROW_TOL,
         Status::Infeasible => by_presolve && !lp_proves_infeasible(variables, constraints),
@@ -263,6 +266,32 @@ pub(super) fn solve(variables: &[VariableData], objective: &Objective, constrain
     }
     user_log!("The {} answer fails the check on the original problem; solving again without presolve", first.status.as_str());
     let mut result = first;
+    // 試作 `ENOMOTO_LPCHECK_TIGHT` (既定で切。analysis/lpchecktight_20261231): 破れが単体法の許容の戻しで越えた分だけのことがあるので、先に
+    // 許容を越えた比だけ締めて、同じ道 (前処理つき) で 1 回解き直す。元の問題をスラックの基底から解く下の道は、大きい問題では終わらない
+    // (irish-electricity は許容の 1.8 倍の破れで 600 秒)。締めた許容が右辺・境界の丸めを下回るときと、目的値の打ち切りがあるときは飛ばす
+    let k = (best / ROW_TOL).log2().ceil().exp2() * 2.0;
+    let size = constraints.iter().map(|r| r.rhs.abs()).chain(variables.iter().flat_map(|v| [v.lb.abs(), v.ub.abs()])).filter(|v| v.is_finite()).fold(1.0f64, f64::max);
+    let cut = slope_intercept_dual::ext_control().is_some_and(|c| c.cutoff.is_finite());
+    if env_def!("ENOMOTO_LPCHECK_TIGHT", "0").is_some_and(|v| v == "1") && result.status == Status::Optimal && !cut && PRIMAL_FEAS_TOL / k > f64::EPSILON * size {
+        TIGHTEN.with(|t| t.set(k));
+        let r = solve_lp_dual_full_status(variables, objective, constraints, opts);
+        TIGHTEN.with(|t| t.set(1.0));
+        crate::presolve::take_infeasible_verdict();
+        let v = r.x.as_ref().map_or(f64::INFINITY, |x| row_violation(variables, constraints, x));
+        if dbg {
+            eprintln!("LPCHECK: tightened by {k}: {:?} (violation {v:.2e})", r.status);
+        }
+        if r.status == Status::Optimal && v < best {
+            best = v;
+            result = r;
+            if v <= ROW_TOL {
+                return result;
+            }
+        }
+        if crate::cancel::is_cancelled() {
+            return withhold(result, best);
+        }
+    }
     // 解き直しが出した「有限の最適解がない」の結論 (前処理なしの道なので、前処理の誤りは入らない)
     let mut none = None;
     // 行の大きさに固定列を数えない縮尺は後に試す: 大きい固定列の項を右辺に持つ行では、残りの小さい係数に許容を合わせると倍精度の丸めが許容を越えて
