@@ -972,8 +972,13 @@ pub(crate) fn apply_bounds(col_lo: &mut [f64], col_up: &mut [f64], info: &[(usiz
 
 /// 試作 `ENOMOTO_MIP_CONGFIX` (既定オフ、analysis/congfix_20270101): 等式の合同を「1 つだけ選ぶ」組の候補へ戻す ([`candidates`])。
 /// `1` = 使う、`count` = 数えてログに出すだけ
-pub(crate) fn congfix() -> Option<&'static str> {
-    env_def!("ENOMOTO_MIP_CONGFIX", "0")
+pub(crate) fn congfix() -> bool {
+    env_def!("ENOMOTO_MIP_CONGFIX", "0").is_some_and(|v| v == "1" || v == "count")
+}
+
+/// 試作 [`congfix`] の `count`: 数えてログに出すだけ (問題は変えない)
+pub(crate) fn congfix_count() -> bool {
+    env_def!("ENOMOTO_MIP_CONGFIX", "0").is_some_and(|v| v == "count")
 }
 
 /// [`candidates`] の結果。`lo`・`up` は締めた境界 (`p` と同じ長さ)

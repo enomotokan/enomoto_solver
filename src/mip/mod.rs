@@ -11070,7 +11070,7 @@ fn hnf_presolve(mut prob: MipProblem, mut postsolve: Vec<crate::presolve::Postso
         }
         // 試作 `ENOMOTO_MIP_CONGFIX`: 列の合同式を「1 つだけ選ぶ」組の候補へ戻す ([`hnf::candidates`])
         let mut k = k;
-        if hnf::congfix().is_some() {
+        if hnf::congfix() {
             let mut q = prob.clone();
             q.col_lo = lo.clone();
             q.col_up = up.clone();
@@ -11220,7 +11220,7 @@ fn presolve_mip(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Opti
     }
     // 試作 `ENOMOTO_MIP_CONGFIX` (既定オフ、[`hnf::candidates`]): 等式の合同で候補を消してから本体に渡す。前処理のかけ直し (入れ子の呼び出し) の
     // たびに見直す。固定・境界は解を 1 つも失わないので、残りの前処理が何も変えなくても締めた問題を返す
-    if hnf::congfix().is_some() && !submip && !presolve_stop() {
+    if hnf::congfix() && !submip && !presolve_stop() {
         match congfix_apply(p, &vec![true; p.n], &[], "entry") {
             Err(()) => return Some(Presolved::Infeasible),
             Ok(Some(q)) => {
@@ -11245,7 +11245,7 @@ fn congfix_apply(p: &MipProblem, int_ok: &[bool], info: &[(usize, i64, i64)], ta
         "CONGFIX: {tag} rows {} fixed {} tightened {} congs {} must {} infeasible {} work {} ({:.4}s)",
         c.rows, c.fixed, c.tightened, c.congs, c.must.len(), c.infeasible, c.work, t0.elapsed().as_secs_f64()
     );
-    if hnf::congfix() == Some("count") {
+    if hnf::congfix_count() {
         return Ok(None);
     }
     if c.infeasible {
