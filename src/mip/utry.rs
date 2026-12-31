@@ -1,4 +1,4 @@
-//! 試作 `ENOMOTO_MIP_UTRY` (既定は切、1 スレッドだけ。記録は analysis/boundtry_20261229 の 12 節): 今の下界のすぐ上の値 U について
+//! 試作 `ENOMOTO_MIP_UTRY` (既定は切。記録は analysis/boundtry_20261229 の 12・13 節): 今の下界のすぐ上の値 U について
 //! 「目的 ≤ U の解はない」を、**元の問題に行「目的 ≤ U」を足して前処理からやり直す**短い求解で示し、下界を上げる。
 //!
 //! - 1 回の試し ([`run`]) は別のスレッドで回して終わりを待つ (スレッドごとの状態を本体と混ぜない)。前処理 → 根の LP → 根のカット →
@@ -7,12 +7,16 @@
 //! - いつ・どの幅で試すかは本体の木の切れ目で決める ([`super::solver::Solver`] の `utry_tick`)。
 //! - 最初の 1 回は最初の根のカットのループの直後 (手間はそこまでの求解の手間まで)、後は木の切れ目。試しの手間の合計は本体の手間までで、
 //!   暫定解がない間は最初の 1 回だけ (12.6 節)。
+//! - 複数スレッドの形 ([`Shared`]、13 節): 決まった番号の従 1 本が、木の下界が動かない間だけ役に就いて試しを回す。残りは木と解探しを続ける。
+//!   示した下界は全スレッドが行「目的 ≥ L」として伝播と刈り込みに使う。
 //! - 値の文字: `h` = 試しの中で根のヒューリスティクスも回す、`v` = 試しの中のログも出す、`F` = 待ちと比べを飛ばして必ず試す (fuzz 用)。ほかの値は印だけ。
 
 use super::problem::MipProblem;
 use super::solver::{MipParams, MipResult, MipStatus};
 use std::cell::{Cell, RefCell};
-use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Instant;
 
 fn val() -> Option<&'static str> {
     env_str!("ENOMOTO_MIP_UTRY").filter(|v| !matches!(*v, "" | "0" | "off"))
@@ -131,7 +135,29 @@ impl St {
     }
 }
 
+/// 複数スレッドの本体の勘定と、示した下界・見つけた解の口。手間の単位はスレッドの秒 (壁時計の秒 × 回しているスレッドの数)。
+/// 主が求解の始めに作り、再スタートを越えて同じものを使う
+pub(super) struct Shared {
+    pub st: Mutex<St>,
+    pub t0: Instant,
+    /// 木を最初に始めた時刻と木のスレッドの数
+    pub tree: OnceLock<(Instant, f64)>,
+    pub deadline: Option<Instant>,
+    /// 示した下界と、見つけた解の値 (f64 のビット)
+    pub lb: AtomicU64,
+    pub z: AtomicU64,
+    pub verbose: bool,
+}
+
+impl Shared {
+    /// 木が使った手間: 木を始めてからの全スレッドの秒から、試しの秒を引く
+    pub fn tree_work(&self, spent: f64) -> f64 {
+        self.tree.get().map_or(0.0, |(t, k)| (t.elapsed().as_secs_f64() * k - spent).max(0.0))
+    }
+}
+
 thread_local! {
+    pub(super) static SH: RefCell<Option<Arc<Shared>>> = const { RefCell::new(None) };
     pub(super) static ST: RefCell<Option<Box<St>>> = const { RefCell::new(None) };
     static KID: Cell<Option<Kid>> = const { Cell::new(None) };
     static STAGE: Cell<char> = const { Cell::new('P') };
@@ -150,7 +176,25 @@ pub(super) fn stage(c: char) {
 
 /// 本体の求解の始めと終わり (一番外の [`super::solve_problem`]) に置く
 pub(super) fn begin(p: &MipProblem) {
-    let st = St {
+    ST.with(|s| *s.borrow_mut() = Some(Box::new(fresh(p))));
+}
+
+/// 複数スレッドの形の [`begin`]
+pub(super) fn begin_mt(p: &MipProblem, deadline: Option<Instant>, verbose: bool) {
+    let sh = Shared {
+        st: Mutex::new(fresh(p)),
+        t0: Instant::now(),
+        tree: OnceLock::new(),
+        deadline,
+        lb: AtomicU64::new(f64::NEG_INFINITY.to_bits()),
+        z: AtomicU64::new(f64::INFINITY.to_bits()),
+        verbose,
+    };
+    SH.with(|s| *s.borrow_mut() = Some(Arc::new(sh)));
+}
+
+fn fresh(p: &MipProblem) -> St {
+    St {
         orig: Arc::new(p.clone()),
         base: crate::ticks::total(),
         init: false,
@@ -172,12 +216,16 @@ pub(super) fn begin(p: &MipProblem) {
         lb: f64::NEG_INFINITY,
         done: false,
         best: None,
-    };
-    ST.with(|s| *s.borrow_mut() = Some(Box::new(st)));
+    }
 }
 
-pub(super) fn end() -> Option<Box<St>> {
-    ST.with(|s| s.borrow_mut().take())
+/// 本体の終わり: 示した下界と、見つけた一番良い解 (値, 元の空間の点)
+pub(super) fn end() -> Option<(f64, Option<(f64, Vec<f64>)>)> {
+    if let Some(sh) = SH.with(|s| s.borrow_mut().take()) {
+        let mut st = sh.st.lock().unwrap();
+        return Some((st.lb, st.best.take()));
+    }
+    ST.with(|s| s.borrow_mut().take()).map(|st| (st.lb, st.best))
 }
 
 /// 元の問題 `p` に行「目的 ≤ u」を足した問題
@@ -189,9 +237,10 @@ pub(super) fn with_row(p: &MipProblem, u: f64) -> MipProblem {
     MipProblem::from_rows(p.col_lo.clone(), p.col_up.clone(), p.cost.clone(), p.offset, p.sense_sign, p.is_int.clone(), rows, lo, up)
 }
 
-/// 1 回の試し: 「目的 ≤ `k.u`」を足した問題を、打ち切り値 `cut` で根だけ解く。`left` は残りの壁時計の秒
-pub(super) fn run(p: &MipProblem, k: Kid, cut: f64, params: &MipParams, left: f64) -> Out {
-    let t = std::time::Instant::now();
+/// 1 回の試し: 「目的 ≤ `k.u`」を足した問題を、打ち切り値 `cut` で根だけ解く。`left` は残りの壁時計の秒。
+/// `pool` は複数スレッドの本体の木 (終われば試しも止める)
+pub(super) fn run(p: &MipProblem, k: Kid, cut: f64, params: &MipParams, left: f64, pool: Option<Arc<super::solver::WorkPool>>) -> Out {
+    let t = Instant::now();
     let q = with_row(p, k.u);
     let child = MipParams {
         time_limit: left,
@@ -211,6 +260,7 @@ pub(super) fn run(p: &MipProblem, k: Kid, cut: f64, params: &MipParams, left: f6
     };
     let (token, deadline, ih) = (crate::cancel::current(), crate::cancel::deadline(), crate::cancel::inherit());
     let job = move || {
+        super::solver::set_role_pool(pool);
         crate::solvestack::enter(super::SOLVE_STACK);
         KID.with(|c| c.set(Some(k)));
         super::solver::MIP_THREADS_SOLVE.with(|c| c.set(1));
@@ -242,7 +292,7 @@ mod tests {
 
     fn st() -> St {
         begin(&MipProblem::from_rows(vec![0.0], vec![1.0], vec![2.0], 3.0, 1.0, vec![true], vec![], vec![], vec![]));
-        let mut s = *end().unwrap();
+        let mut s = *ST.with(|s| s.borrow_mut().take()).unwrap();
         (s.b, s.c, s.w) = (4.0, 4.0, 1.0);
         s
     }

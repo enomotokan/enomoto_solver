@@ -1139,6 +1139,11 @@ thread_local! {
     static ROLE_POOL: std::cell::RefCell<Option<std::sync::Arc<WorkPool>>> = const { std::cell::RefCell::new(None) };
 }
 
+/// 試作 `ENOMOTO_MIP_UTRY` の試しのスレッド: 本体の木が終われば試しも止まるように置く ([`ROLE_POOL`])
+pub(super) fn set_role_pool(pool: Option<std::sync::Arc<WorkPool>>) {
+    ROLE_POOL.with(|r| *r.borrow_mut() = pool);
+}
+
 /// 分枝の決定。
 enum BranchAction {
     /// 列 `col` を `value` (LP 値) で分枝する。
@@ -1654,6 +1659,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     alt_resumed: (u64, u64),
     /// 試作 `ENOMOTO_MIP_DWBOUND` ([`dwbound`]): 列生成の下界の受け渡しと、1 スレッドの時分け
     dw: Option<std::sync::Arc<dwbound::DwShared>>,
+    /// 試作 `ENOMOTO_MIP_UTRY`: このスレッドが証明のプールに行として入れた、示した下界の最大
+    utry_row_lb: f64,
     dw_turn: Option<dwbound::DwTurn>,
     alt_rc: (f64, u64, u64),
     alt_floor: f64,
@@ -4579,6 +4586,8 @@ pub(crate) struct WorkPool {
     shave: std::sync::OnceLock<std::sync::Arc<ShaveShared>>,
     /// 試作 `ENOMOTO_MIP_DWBOUND`: 列生成の受け渡し (主が木に入るときに置く。役に就く従が使う)
     dw: std::sync::OnceLock<std::sync::Arc<dwbound::DwShared>>,
+    /// 試作 `ENOMOTO_MIP_UTRY` ([`super::utry`]): 複数スレッドの勘定と、示した下界・見つけた解の口
+    utry: std::sync::OnceLock<std::sync::Arc<super::utry::Shared>>,
     /// 全てのスレッドで最良の解 (目的値, 解)。ヒューリスティクス役のスレッドが近傍の中心に使う。`has_x` はそれがあるか。
     best_x: std::sync::Mutex<Option<(f64, std::sync::Arc<Vec<f64>>)>>,
     has_x: std::sync::atomic::AtomicBool,
@@ -8407,6 +8416,7 @@ impl WorkPool {
             heur_k: heur_role_count(threads),
             shave: std::sync::OnceLock::new(),
             dw: std::sync::OnceLock::new(),
+            utry: std::sync::OnceLock::new(),
             best_x: std::sync::Mutex::new(None),
             has_x: std::sync::atomic::AtomicBool::new(false),
             lp_x: std::sync::Mutex::new(None),
@@ -11007,6 +11017,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         alt_rc: (0.0, 0, 0),
         alt_floor: f64::NEG_INFINITY,
         dw: None,
+        utry_row_lb: f64::NEG_INFINITY,
         dw_turn: None,
         cutorig_root: None,
         tcutpin_stats: [0; 2],
@@ -15812,6 +15823,315 @@ impl<'a, L: MipLp> Solver<'a, L> {
         ok
     }
 
+    /// 試す U・打ち切り値・示せたときの下界を、今の幅から決める ([`Self::utry_try`] と [`Self::utry_due`])。試すものがなければ `None`
+    fn utry_pick(&self, st: &mut super::utry::St, l: f64, lat: Option<f64>, step: Option<f64>, mn: f64, z: f64) -> Option<(f64, f64, f64)> {
+        let off = self.p.offset;
+        loop {
+            let (mut u, mut cut, mut nb);
+            if let Some(s) = lat {
+                let q0 = ((l - off) / s - 1e-6).ceil();
+                let qz = if z.is_finite() { ((z - off) / s - 1e-6).ceil() - 1.0 } else { f64::INFINITY };
+                if q0 > qz {
+                    return None;
+                }
+                let q = (q0 + (st.w / s).round().max(1.0) - 1.0).min(qz);
+                (u, cut, nb) = (off + q * s, off + (q + 0.5) * s, off + (q + 1.0) * s);
+                st.w = (q - q0 + 1.0) * s;
+            } else {
+                let top = z - (self.params.rel_gap * z.abs()).max(self.params.abs_gap).max(super::domain::FEASTOL * z.abs().max(1.0));
+                if z.is_finite() && l >= top {
+                    return None;
+                }
+                st.w = st.w.max(mn);
+                u = l + st.w;
+                if z.is_finite() && u > top {
+                    u = top;
+                    st.w = (u - l).max(mn);
+                }
+                (cut, nb) = (u, u);
+                if let Some(s) = step.filter(|&s| obj_step_usable(s, u)) {
+                    nb = off + ((u - off) / s - 1e-6).ceil() * s;
+                }
+            }
+            if u >= st.fail {
+                if st.w > mn * (1.0 + 1e-9) {
+                    st.w = (st.w / 2.0).max(mn);
+                    continue;
+                }
+                if st.hard <= u {
+                    st.done = true;
+                    return None;
+                }
+                // 外れたことのある U に、最小の幅で戻ってきた: 予算を 2 倍にしてもう一度
+                st.fail = st.hard;
+                st.b *= 2.0;
+                st.c *= 2.0;
+                continue;
+            }
+            // (`cut` は暫定解の値を越えない)
+            cut = cut.min(z);
+            return Some((u, cut, nb));
+        }
+    }
+
+    /// (目的の刻み, 格子として使う刻み, 最小の幅)
+    fn utry_grid(&self, l: f64) -> (Option<f64>, Option<f64>, f64) {
+        // 刻みは、相対ギャップの許し以上のときだけ格子として使う (数えと同じ)。許しの下限は行の実行可能性の許容 (これより細かい幅は、行で示しても意味がない)
+        let tol = (self.params.rel_gap * l.abs()).max(self.params.abs_gap).max(super::domain::FEASTOL * l.abs().max(1.0));
+        let step = self.p.objective_step().filter(|&s| s > 0.0 && s.is_finite());
+        let lat = step.filter(|&s| s >= tol && obj_step_usable(s, l));
+        let mn = lat.unwrap_or(if l == 0.0 { self.p.cost.iter().map(|c| c.abs()).filter(|&c| c > 0.0).fold(f64::INFINITY, f64::min) } else { tol });
+        (step, lat, mn)
+    }
+
+    /// 複数スレッドの形 (13 節): 最初の根のカットのループの直後 (なければ木の始め) に、主が勘定の始めの値を置く
+    fn utry_mt_init(&self, l: f64) {
+        let Some(sh) = super::utry::SH.with(|s| s.borrow().clone()) else { return };
+        let mut st = sh.st.lock().unwrap();
+        if st.init || !l.is_finite() {
+            return;
+        }
+        let (_, lat, mn) = self.utry_grid(l);
+        if !mn.is_finite() {
+            return;
+        }
+        st.init = true;
+        st.b = ((crate::ticks::total() - st.base) * 1e-9).max(1e-9);
+        st.c = sh.t0.elapsed().as_secs_f64().max(1e-9);
+        let lp0 = RR2_LP0.with(|c| c.get());
+        st.w = if lat.is_some() || !lp0.is_finite() { mn } else { (l - lp0).max(mn) };
+    }
+
+    /// 複数スレッドの形: 従を始める前に主が呼び、口を木に渡す。木の手間の時計は最初の木の始めから
+    fn utry_mt_start(&self) -> Option<std::sync::Arc<super::utry::Shared>> {
+        if !super::utry::on() || self.params.submip || self.params.sub_outer || self.snap.is_some() {
+            return None;
+        }
+        let sh = super::utry::SH.with(|s| s.borrow().clone())?;
+        let l = self.global_lower_bound().max(self.root_lb).max(self.root_cut_lb);
+        self.utry_mt_init(l);
+        if sh.tree.get().is_none() {
+            let _ = sh.tree.set((Instant::now(), self.params.threads as f64));
+            let mut st = sh.st.lock().unwrap();
+            st.mark = (0.0, l);
+            st.win = [(0.0, l); 2];
+        }
+        Some(sh)
+    }
+
+    /// 複数スレッドの形: どのスレッドも示した下界を行として、見つけた解の値を打ち切り値として取り込み、主は下界も受け取る。主で、下界が打ち切り値に届いたら真
+    fn utry_poll(&mut self) -> bool {
+        use std::sync::atomic::Ordering;
+        let Some(sh) = self.pool.as_ref().and_then(|p| p.utry.get().cloned()) else { return false };
+        let lb = f64::from_bits(sh.lb.load(Ordering::Acquire));
+        if lb > self.utry_row_lb {
+            self.utry_row_lb = lb;
+            self.utry_rows(lb);
+        }
+        // 試しの解の値は、各スレッドが自分の打ち切り値に取り込む。共有の最良値 (`Portfolio`) には流さない: 点が木の空間にないので、
+        // 求解の終わりの確かめが「点のない値」と見て証明を取り下げる (glass4)
+        let zs = f64::from_bits(sh.z.load(Ordering::Acquire));
+        if zs < self.params.cutoff {
+            self.params.cutoff = zs;
+            if self.snap.is_none() {
+                super::record_incumbent(zs);
+            }
+            let lim = self.prune_limit();
+            self.prune_queue(lim);
+        }
+        if self.snap.is_some() {
+            return false;
+        }
+        if lb > self.bisect_lb {
+            self.bisect_lb = lb;
+            OBJSHAVE_CARRY.with(|c| c.set(c.get().max(lb)));
+        }
+        let lim = self.prune_limit();
+        lim.is_finite() && self.bisect_lb >= lim
+    }
+
+    /// 示した下界 `lb` を、大域的に正しい行として証明のプールに入れる (13.1 節): 「目的 ≥ lb」と、今の LP の双対 y で書き直した
+    /// Σ d_j x_j ≥ lb − Σ y_i r_i の最大 (d = c − y A。r_i の最大が有限な行だけを使い、ほかの y_i は 0 とする。どの y でも正しい)。
+    /// ほかのスレッドも自分で入れるので、受け渡しの経路には乗せない
+    fn utry_rows(&mut self, lb: f64) {
+        let p = self.p;
+        let (r0, slack) = (lb - p.offset, super::domain::FEASTOL * lb.abs().max(p.offset.abs()).max(1.0));
+        let mut rows = Vec::with_capacity(2);
+        let neg = |d: &[f64]| d.iter().enumerate().filter(|(_, &v)| v != 0.0).map(|(j, &v)| (j, -v)).collect::<Vec<_>>();
+        rows.push((neg(&p.cost), slack - r0));
+        let y = self.lp.row_duals();
+        let (mut d, mut top, mut err, mut used) = (p.cost.clone(), 0.0f64, 0.0f64, false);
+        for (i, &yi) in y.iter().enumerate().take(p.m) {
+            let b = if yi > 0.0 { p.row_up[i] } else { p.row_lo[i] };
+            if yi == 0.0 || !yi.is_finite() || !b.is_finite() {
+                continue;
+            }
+            used = true;
+            top += yi * b;
+            err += yi.abs() * (1.0 + b.abs());
+            for &(j, a) in p.rows[i].iter() {
+                d[j] -= yi * a;
+            }
+        }
+        if used {
+            // 打ち消し合って残った丸めの誤差の係数は、列の範囲で右辺に移す (範囲が無限なら残す)
+            let big = d.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+            for j in 0..p.n {
+                let (lo, up) = (self.dom.global_lo[j], self.dom.global_up[j]);
+                if d[j] != 0.0 && d[j].abs() <= 1e-9 * big && lo.is_finite() && up.is_finite() {
+                    top += (d[j] * lo).max(d[j] * up);
+                    err += d[j].abs() * (1.0 + lo.abs().max(up.abs()));
+                    d[j] = 0.0;
+                }
+            }
+            rows.push((neg(&d), slack + super::domain::FEASTOL * err * 1e-3 + top - r0));
+        }
+        let imp = std::mem::replace(&mut self.importing, true);
+        for (c, rhs) in rows {
+            if !c.is_empty() && rhs.is_finite() {
+                self.push_pool_row(c, rhs, false);
+            }
+        }
+        self.importing = imp;
+    }
+
+    /// 複数スレッドの形の決め (13.1 節): 役の従が、次の試しを今回すかを決める。回すなら (試し, 打ち切り値, 示せたときの下界, 試す前の下界,
+    /// 最小の幅, 暫定解の値, 木の手間)
+    fn utry_due(&mut self, sh: &super::utry::Shared) -> Option<(super::utry::Kid, f64, f64, f64, f64, f64, f64)> {
+        use std::sync::atomic::Ordering;
+        if self.time_up() || sh.deadline.is_some_and(|d| Instant::now() >= d) {
+            return None;
+        }
+        let mut g = sh.st.lock().unwrap();
+        let st = &mut *g;
+        if st.done || !st.init {
+            return None;
+        }
+        let now = sh.tree_work(st.spent);
+        let force = super::utry::has('F') && st.k < 3;
+        let (waited, roll) = (now - st.mark.0, now - st.win[1].0 >= st.c);
+        if waited < st.wait() && !roll && !force {
+            return None;
+        }
+        // 木の下界。このスレッドは手持ちのノードを処理していない (潜りの切れ目) ので、待ち行列と各スレッドの値だけを見る
+        let l = {
+            let pool = self.pool.as_ref()?;
+            let mut lb = self.queue.best_lower_bound().min(pool.inner.lock().unwrap().nodes.min_lower_bound());
+            for (i, sl) in pool.slots.iter().enumerate() {
+                if i != self.pool_tid as usize {
+                    lb = lb.min(f64::from_bits(sl.lb.load(Ordering::Relaxed)));
+                }
+            }
+            lb
+        };
+        if l == f64::INFINITY {
+            return None;
+        }
+        let l = l.max(st.lb).max(self.root_lb).max(self.root_cut_lb);
+        let z = self.prune_limit().min(f64::from_bits(sh.z.load(Ordering::Acquire))).min(self.shared.as_ref().map_or(f64::INFINITY, |s| s.best()));
+        if !l.is_finite() || l >= z {
+            return None;
+        }
+        if roll {
+            st.win = [st.win[1], (now, l)];
+        }
+        if waited < st.wait() && !force {
+            return None;
+        }
+        let (step, lat, mn) = self.utry_grid(l);
+        if !mn.is_finite() {
+            return None;
+        }
+        let (u, cut, nb) = self.utry_pick(st, l, lat, step, mn, z)?;
+        if waited < st.wait() && !force {
+            return None;
+        }
+        let (t0, l0) = st.win[0];
+        let rate = if now > t0 && l0.is_finite() { (l - l0).max(0.0) / (now - t0) } else { 0.0 };
+        if st.p() * (nb - l) / st.c < rate && !force {
+            return None;
+        }
+        let w = self.lcg_open_weight(2000);
+        if !st.in_tree || w > st.tree.2 {
+            st.in_tree = true;
+            st.tree = (now, w, w);
+        }
+        st.tree.2 = w;
+        let (dt, dw) = (now - st.tree.0, st.tree.1 - w);
+        if dt > 0.0 && dw > 0.0 && w / dw * dt < st.c / st.p() && !force {
+            return None;
+        }
+        Some((super::utry::Kid { b: st.b, u, cap: st.n == 0.0 }, cut, nb, l, mn, z, now))
+    }
+
+    /// 複数スレッドの形の役: 決まった番号の従が、回す価値がある間だけ試しを続ける。木に戻るなら `None`、木の探索が終われば `Some(true)`、
+    /// 時間切れなら `Some(false)`
+    fn utry_role_run(&mut self) -> Option<bool> {
+        use std::sync::atomic::Ordering;
+        let pool = self.pool.clone()?;
+        let sh = pool.utry.get()?.clone();
+        let tid = pool.threads.saturating_sub(1 + pool.heur_k);
+        if self.snap.is_none() || !self.race_done || tid == 0 || self.pool_tid as usize != tid {
+            return None;
+        }
+        let mut gave = false;
+        loop {
+            if pool.fin.load(Ordering::Acquire) {
+                return gave.then_some(true);
+            }
+            if self.time_up() {
+                return gave.then_some(false);
+            }
+            let (kid, cut, nb, l, mn, z, now) = self.utry_due(&sh)?;
+            if !gave {
+                gave = true;
+                self.role_give_back(&pool);
+                self.publish_tree_weight(None);
+            }
+            let orig = sh.st.lock().unwrap().orig.clone();
+            let left = sh.deadline.map_or(self.secs_left(), |d| d.saturating_duration_since(Instant::now()).as_secs_f64());
+            let mut o = super::utry::run(&orig, kid, cut, &self.params, left, Some(pool.clone()));
+            let ticks = std::mem::replace(&mut o.work, o.secs);
+            // 木が終わった・再スタートするなどで止めた試しは、手間だけを勘定に入れる (示したことにもしない)
+            let cut_short = pool.stop.load(Ordering::Acquire) || pool.fin.load(Ordering::Acquire);
+            let mut st = sh.st.lock().unwrap();
+            let w0 = st.w;
+            if cut_short {
+                st.spent += o.secs;
+                o.proved = false;
+            } else {
+                st.note(&o, kid.u, nb, l, mn, z);
+                st.mark = (now, l.max(st.lb));
+                if o.proved {
+                    sh.lb.store(st.lb.to_bits(), Ordering::Release);
+                }
+            }
+            if sh.verbose || end_diag() {
+                eprintln!(
+                    "MIP: UTRY: L {l:.10e} U {:.10e} (width {w0:.4e}, budget {:.2}) -> {} at stage {}, work {ticks:.2} ({:.2}s){}; tries {} hits {} spent {:.2} of {now:.2}, next wait {:.2} ({:.2}s)",
+                    kid.u,
+                    kid.b,
+                    if o.proved { "proved" } else if cut_short { "stopped" } else { "no proof" },
+                    o.stage,
+                    o.secs,
+                    o.sol.as_ref().map_or(String::new(), |(z, _)| format!(", solution {z:.10e}")),
+                    st.n,
+                    st.h,
+                    st.spent,
+                    st.wait(),
+                    sh.t0.elapsed().as_secs_f64()
+                );
+            }
+            if let Some((zs, x)) = o.sol.filter(|(zs, _)| *zs < z && st.best.as_ref().is_none_or(|(b, _)| zs < b)) {
+                st.best = Some((zs, x));
+                sh.z.store(zs.to_bits(), Ordering::Release);
+                if let Some(h) = self.shared.as_ref().and_then(|s| s.lcgt.lock().unwrap().clone()) {
+                    h.note_incumbent(zs);
+                }
+            }
+        }
+    }
+
     fn utry_try(&mut self, st: &mut super::utry::St, root: Option<f64>) -> bool {
         if st.done || (root.is_some() && st.init) || self.time_up() || self.dom.root_dead {
             return false;
@@ -15821,11 +16141,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if !l.is_finite() || l >= self.prune_limit() {
             return false;
         }
-        // 刻みは、相対ギャップの許し以上のときだけ格子として使う (数えと同じ)。許しの下限は行の実行可能性の許容 (これより細かい幅は、行で示しても意味がない)
-        let tol = (self.params.rel_gap * l.abs()).max(self.params.abs_gap).max(super::domain::FEASTOL * l.abs().max(1.0));
-        let (step, off) = (self.p.objective_step().filter(|&s| s > 0.0 && s.is_finite()), self.p.offset);
-        let lat = step.filter(|&s| s >= tol && obj_step_usable(s, l));
-        let mn = lat.unwrap_or(if l == 0.0 { self.p.cost.iter().map(|c| c.abs()).filter(|&c| c > 0.0).fold(f64::INFINITY, f64::min) } else { tol });
+        let (step, lat, mn) = self.utry_grid(l);
         if !mn.is_finite() {
             return false;
         }
@@ -15862,52 +16178,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // U の幅。暫定解に届くなら、その 1 刻み (なければギャップの許し) 下に抑える
         let z = self.incumbent.as_ref().map(|(z, _)| *z).unwrap_or(f64::INFINITY).min(self.params.cutoff);
-        let (u, cut, nb) = loop {
-            let (mut u, mut cut, mut nb);
-            if let Some(s) = lat {
-                let q0 = ((l - off) / s - 1e-6).ceil();
-                let qz = if z.is_finite() { ((z - off) / s - 1e-6).ceil() - 1.0 } else { f64::INFINITY };
-                if q0 > qz {
-                    return false;
-                }
-                let q = (q0 + (st.w / s).round().max(1.0) - 1.0).min(qz);
-                (u, cut, nb) = (off + q * s, off + (q + 0.5) * s, off + (q + 1.0) * s);
-                st.w = (q - q0 + 1.0) * s;
-            } else {
-                let top = z - (self.params.rel_gap * z.abs()).max(self.params.abs_gap).max(super::domain::FEASTOL * z.abs().max(1.0));
-                if z.is_finite() && l >= top {
-                    return false;
-                }
-                st.w = st.w.max(mn);
-                u = l + st.w;
-                if z.is_finite() && u > top {
-                    u = top;
-                    st.w = (u - l).max(mn);
-                }
-                (cut, nb) = (u, u);
-                if let Some(s) = step.filter(|&s| obj_step_usable(s, u)) {
-                    nb = off + ((u - off) / s - 1e-6).ceil() * s;
-                }
-            }
-            if u >= st.fail {
-                if st.w > mn * (1.0 + 1e-9) {
-                    st.w = (st.w / 2.0).max(mn);
-                    continue;
-                }
-                if st.hard <= u {
-                    st.done = true;
-                    return false;
-                }
-                // 外れたことのある U に、最小の幅で戻ってきた: 予算を 2 倍にしてもう一度
-                st.fail = st.hard;
-                st.b *= 2.0;
-                st.c *= 2.0;
-                continue;
-            }
-            // (`cut` は暫定解の値を越えない)
-            cut = cut.min(z);
-            break (u, cut, nb);
-        };
+        let Some((u, cut, nb)) = self.utry_pick(st, l, lat, step, mn, z) else { return false };
         if waited < st.wait() && !force {
             return false;
         }
@@ -15936,7 +16207,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let kid = super::utry::Kid { b: st.b, u, cap: first };
         let (left, w0, orig) = (self.secs_left(), st.w, st.orig.clone());
-        let o = super::utry::run(&orig, kid, cut, &self.params, left);
+        let o = super::utry::run(&orig, kid, cut, &self.params, left, None);
         st.note(&o, u, nb, l, mn, z);
         if o.proved && nb > self.bisect_lb {
             self.bisect_lb = nb;
@@ -22095,6 +22366,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if super::utry::on() && cut_ok && self.params.restarts == 0 && !self.params.submip && !self.params.sub_outer && self.snap.is_none() && self.watch.is_none() && self.pool_tid == 0 {
                     let lb = self.root_bound_now(root_obj);
                     self.utry_once(Some(lb));
+                    self.utry_mt_init(lb);
                 }
                 // 試作 `ENOMOTO_MIP_FORMSTAGE` の `x` ([`super::formstage`]): 最初の根のカットの終わりまでを測って終える
                 if super::formstage::at('x') && !self.params.submip && self.snap.is_none() && super::formstage::stop_here(self.free_cols_now()) {
@@ -25165,6 +25437,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     Some(true) => break,
                     Some(false) => return self.finish_limit(MipStatus::TimeLimit, None),
                     None => continue,
+                }
+            }
+            // 試作 `ENOMOTO_MIP_UTRY` の複数スレッドの形: 主は示した下界と解を受け取り、決まった番号の従は木の下界が動かない間だけ役に就く
+            if self.pool.is_some() && super::utry::on() && !self.params.submip {
+                if self.utry_poll() {
+                    return self.finish_root_gap("lower bound of the tries with the row objective <= U (UTRY)", self.bisect_lb);
+                }
+                if plunge.is_none() && !first {
+                    match self.utry_role_run() {
+                        Some(true) => break,
+                        Some(false) => return self.finish_limit(MipStatus::TimeLimit, None),
+                        None => {}
+                    }
                 }
             }
             // 試作 `ENOMOTO_MIP_UTRY`: 目的の値を 1 刻みずつ締めた短い求解で下界を上げる
@@ -49779,6 +50064,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             d.lim.store(self.prune_limit().to_bits(), std::sync::atomic::Ordering::Relaxed);
             let _ = pool.dw.set(d.clone());
         }
+        if let Some(sh) = self.utry_mt_start() {
+            let _ = pool.utry.set(sh);
+        }
         // 試作 `ENOMOTO_MIP_LCGTHREAD` の `e`: 入れ替わりのスレッドは番号の最後 (主は 0)
         if let Some(h) = self.lcgt.as_ref().filter(|_| super::lcgthread::has('e') && tt >= 2) {
             let _ = pool.lcgt_swing.set((h.sh.clone(), (tt - 1) as u32));
@@ -51638,6 +51926,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if dwbound::on() && !self.pool_busy && self.dw_role_mine() {
                 let _ = self.dw_role_run();
                 continue;
+            }
+            // 試作 `ENOMOTO_MIP_UTRY`: 役の従は、ノードを待っている間でも役に就く
+            if super::utry::on() && !self.pool_busy && self.pool_tid != 0 {
+                let _ = self.utry_role_run();
             }
             // 試作 `ENOMOTO_MIP_POLISH_BG` の `i` ([`polish_bg`]): ノードを待っている従のスレッドは、取られていない研磨の頼みがあれば研磨する。
             // 研磨の間は待っている数 (`idle`、渡すかどうかの目安) から外し、ほかのスレッドがここへノードを渡さないようにする
