@@ -549,13 +549,17 @@ impl Fj {
         };
         if !self.good.is_empty() {
             if self.uniform() < 0.001 {
-                let j = self.good[(self.next_u64() % self.good.len() as u64) as usize] as usize;
+                let z = self.next_u64() as usize % self.good.len();
+                let j = self.good[z] as usize;
                 let k = self.group_move(g, j).1;
                 return (j, k);
             }
             let sample = self.good.len().min(25);
             self.effort += sample as u64;
-            let js: Vec<usize> = (0..sample).map(|_| self.good[(self.next_u64() % self.good.len() as u64) as usize] as usize).collect();
+            let js: Vec<usize> = (0..sample).map(|_| {
+                let z = self.next_u64() as usize % self.good.len();
+                self.good[z] as usize
+            }).collect();
             if let Some(r) = best(self, &js, st, true) {
                 return r;
             }
@@ -568,7 +572,8 @@ impl Fj {
         }
         self.update_weights(m);
         if !self.violated.is_empty() {
-            let ci = self.violated[(self.next_u64() % self.violated.len() as u64) as usize] as usize;
+            let z = self.next_u64() as usize % self.violated.len();
+            let ci = self.violated[z] as usize;
             let js: Vec<usize> = m.row(&self.cons[ci]).iter().map(|e| e.0 as usize).collect();
             if self.uniform() < 0.01 {
                 let j = js[(self.next_u64() % js.len() as u64) as usize];
