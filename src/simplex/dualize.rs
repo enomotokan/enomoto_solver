@@ -236,7 +236,10 @@ pub(super) fn build_with(std: &StdForm, max_col_nnz: f64) -> Option<Dualized> {
     }
     let (rmat, cmat) = super::freeze_std_matrices(&rows, n_total);
     drop(rows);
-    let dual = StdForm { n_total, n_rows: nd, c: cost, rows: rmat, cols: cmat, b: c_rhs, lb, ub, b_tol: Vec::new(), tags: None };
+    // 双対 LP の最小値 = `c·x0 - 元の c·x` なので、落とした定数もその分ずらして符号を変える
+    let base: f64 = x0.iter().zip(&std.c).map(|(x, c)| x * c).sum();
+    let off = super::ObjOffset { on: std.off.on, cols: Vec::new(), rest: -(base + std.off.total()), split: std.off.split };
+    let dual = StdForm { n_total, n_rows: nd, c: cost, rows: rmat, cols: cmat, b: c_rhs, lb, ub, b_tol: Vec::new(), tags: None, off };
     Some(Dualized { dual, x0, kind, width, rows_of, y_start })
 }
 
