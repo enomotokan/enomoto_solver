@@ -5023,12 +5023,20 @@ fn rowerr_sides(p: &MipProblem) -> Option<(Vec<f64>, Vec<f64>)> {
         Vec::new()
     };
     let spreads = |i: usize, e: f64| p.rows[i].iter().any(|&(j, a)| a != 0.0 && !p.is_int[j] && p.col_lo[j] < p.col_up[j] && e * cmax[j] > crate::params::slope_intercept_dual::ROW_INFEAS_TOL * a.abs());
+    // 動く列が整数列だけの行では、整数が全部決まった葉で誤差がそのまま行の破れになり、丸めの余裕は吸わない: 誤差 1.1e-4 の行
+    // `2096594.8 (x12 + x30) >= 31448922.000003` が、`x12 + x30 = 15` の正しい葉を 3e-6 の破れで「解なし」とし、3452.678 の問題で 3514.244 を
+    // 最適と返した (lp_fuzz_wide の MIP の種 711909、analysis/fixederr_20270101)。`ENOMOTO_T_ROWERR_INTROW=0` で以前の動き
+    let introw = tunable!("ENOMOTO_T_ROWERR_INTROW", 1usize, usize) != 0;
+    let lands = |i: usize, e: f64| {
+        let free = |j: usize| p.col_lo[j] < p.col_up[j];
+        introw && e > crate::params::slope_intercept_dual::ROW_INFEAS_TOL && p.rows[i].iter().any(|&(j, a)| a != 0.0 && free(j)) && p.rows[i].iter().all(|&(j, a)| a == 0.0 || p.is_int[j] || !free(j))
+    };
     let mut r: Option<(Vec<f64>, Vec<f64>)> = None;
     for i in 0..p.m {
         let mut e = rowerr::get(p.rows[i].iter().copied());
         if small && e == 0.0 {
             e = rowerr::small(&p.rows[i]);
-            if e > 0.0 && !spreads(i, e) {
+            if e > 0.0 && !spreads(i, e) && !lands(i, e) {
                 e = 0.0;
             }
         }
@@ -5179,13 +5187,15 @@ fn drop_fixed_rowerr(p: &MipProblem, q: &mut MipProblem, map: &[usize], base: &[
     let errs: Vec<f64> = (0..p.m)
         .map(|i| {
             let (mut mag, mut exact) = (0.0, whole(p.row_lo[i]) && whole(p.row_up[i]));
+            let mut values = 0.0;
             for &(j, a) in p.rows[i].iter().filter(|t| map[t.0] == usize::MAX) {
                 mag += (a * base[j]).abs();
                 exact &= whole(a) && whole(base[j]);
+                values += a.abs() * rowerr::fixed_err(j, base[j]);
             }
             let s = mag + side(p.row_lo[i]).max(side(p.row_up[i]));
             let moved = if mag == 0.0 || exact && s < 9e15 { 0.0 } else { f64::EPSILON * s };
-            rowerr::get(p.rows[i].iter().copied()) + moved
+            rowerr::get(p.rows[i].iter().copied()) + moved + values
         })
         .collect();
     let (mut lo, mut up) = (q.row_lo.clone(), q.row_up.clone());
@@ -11515,6 +11525,10 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     let tiny1 = fix_tiny_width_columns(&rows, &mut row_lo, &mut row_up, &mut pre.lb, &mut pre.ub, &p.is_int, submip, "pre1");
     if verbose && tiny0 + tiny1 > 0 {
         eprintln!("MIP: presolve: fixed {} columns of width within tolerance ({tiny0} before, {tiny1} after the reductions)", tiny0 + tiny1);
+    }
+    let loosened = crate::presolve::rowerr::relax_bounds(&rows, &mut pre.lb, &mut pre.ub, &col_lo, &col_up, &p.is_int);
+    if verbose && loosened > 0 {
+        eprintln!("MIP: presolve: ROWERR loosened the bounds of {loosened} columns by their rounding error");
     }
     // 係数の強化 (片側の行の 0-1 列の係数を、整数解を変えずに LP の緩和が締まる値に縮める)
     let pt_coef = pretime::guard("coef_merge");
