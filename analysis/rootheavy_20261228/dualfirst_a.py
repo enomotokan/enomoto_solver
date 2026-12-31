@@ -10,7 +10,7 @@ E = dict(_core.last_solve_events()); print("R", s.status, repr(s.objective), rou
 '''
 def run(p, v):
     q = subprocess.run([sys.executable, "-c", C, f"{L}/{p}.mps"], env=dict(os.environ, OPENBLAS_NUM_THREADS="1", PYTHONPATH=V, ENOMOTO_DEBUG_CROSSOVER="1", ENOMOTO_DEBUG_EXT_ITERS="1", ENOMOTO_XO_DUALFIRST=v), capture_output=True, text=True, errors="replace")
-    return dict(p=p, v=v, R=q.stdout.split("R ", 1)[-1].split() or [str(q.returncode)], L=[l[:260] for l in q.stderr.splitlines() if re.search(r"dual first|repair:|quality: primal_inf|cleanup status|iterations|iters|vertex obj|dual megiddo", l)][:30], err=q.stderr[-300:] if q.returncode else "")
+    return dict(p=p, v=v, R=q.stdout.split("R ", 1)[-1].split() or [str(q.returncode)], L=[l[:260] for l in q.stderr.splitlines() if re.search(r"dual first|repair:|quality: primal_inf|cleanup status|iterations|iters|vertex obj|dual megiddo|ipm status", l)][:30], err=q.stderr[-300:] if q.returncode else "")
 F = open(O, "a"); G = []
 for p in P:
     T = {"0": [], "1": []}
