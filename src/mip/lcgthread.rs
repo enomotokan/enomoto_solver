@@ -998,6 +998,11 @@ fn report(sh: &Shared) {
 }
 
 impl Handle {
+    /// スレッドがまだ動いているか
+    pub(crate) fn alive(&self) -> bool {
+        self.th.as_ref().is_some_and(|t| !t.is_finished())
+    }
+
     pub(crate) fn stop_join(&mut self) {
         self.sh.stop.store(true, Ordering::Relaxed);
         self.sh.halt.store(true, Ordering::Relaxed);
