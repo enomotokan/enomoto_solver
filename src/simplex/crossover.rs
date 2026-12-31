@@ -2403,6 +2403,9 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
     if debug {
         eprintln!("CROSSOVER leftover superbasics={} (|B|-m after primal push={})", leftover.len(), st.basic_after_push as i64 - m as i64);
     }
+    if env_str!("ENOMOTO_DEBUG_XO_DUALCOUNT").is_some() {
+        debug_dual_count("before", std, &y, &basis, &basis_pos, &nb_status, &lu, Some(&|j| ps[j] != PStat::Basic));
+    }
     if megiddo && !leftover.is_empty() {
         // 押し出しの時間の上限: 内点法の時間の `ENOMOTO_T_XO_MEGIDDO_TIME_FACTOR` 倍 (既定 2) + 1 秒。超えたら残りは近い方の
         // 境界に置いたまま仕上げに任せる (qap15: 超基底 2,317 本、基底の LU の fill が多く 1 本ごとの FTRAN が重い)。
@@ -2524,6 +2527,9 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         if crate::cancel::is_cancelled() {
             return None;
         }
+    }
+    if env_str!("ENOMOTO_DEBUG_XO_DUALCOUNT").is_some() {
+        debug_dual_count("after", std, &y, &basis, &basis_pos, &nb_status, &lu, None);
     }
     // 収束しなかった内点法の点から作った頂点で、主実行不能が修復の対象 (`ENOMOTO_T_XO_REPAIR_MAX`) を超えるなら、クロスオーバーを
     // 諦めて二段解法に任せる (`ENOMOTO_T_XO_UNCONVERGED_GIVEUP`、既定 1)。pilot.we: 内点法はギャップ 2.2e4 で止まり、押し出しの
@@ -4264,6 +4270,49 @@ fn megiddo_push(
         None => return None,
     };
     Some(MegiddoResult { lu, pivots, to_bound, unresolved, timed_out })
+}
+
+/// 基底の値 `x_B = B^{-1} (b - Σ_{非基底} a_j x_j)` (基底の位置の順。非基底は境界の値)
+fn basic_values(std: &StdForm, basis_pos: &[Option<usize>], nb_status: &[Option<NbStatus>], lu: &sparse_lu::FtLu) -> Vec<f64> {
+    let mut rhs = std.b.clone();
+    for j in 0..std.n_total {
+        let v = match (basis_pos[j], nb_status[j]) {
+            (None, Some(NbStatus::Lower)) => std.lb[j],
+            (None, Some(NbStatus::Upper)) => std.ub[j],
+            _ => continue,
+        };
+        if v != 0.0 {
+            for &(i, a) in col(std, j) {
+                rhs[i] -= a * v;
+            }
+        }
+    }
+    let (mut scratch, mut xb) = (vec![0.0; std.n_rows], vec![0.0; std.n_rows]);
+    lu.solve_into(&rhs, &mut scratch, &mut xb);
+    xb
+}
+
+/// 診断用 (`ENOMOTO_DEBUG_XO_DUALCOUNT`): 被約費用が 0 でない基底変数 (双対の押し出しの対象) と、そのうち境界にない (押し出しで
+/// 塞がれたら基底から出せない) 数を出す。`at` は境界にあるかの判定で、なければ基底解の値で見る
+fn debug_dual_count(when: &str, std: &StdForm, y: &[f64], basis: &[usize], basis_pos: &[Option<usize>], nb_status: &[Option<NbStatus>], lu: &sparse_lu::FtLu, at: Option<&dyn Fn(usize) -> bool>) {
+    let mut aty = vec![0.0; std.n_total];
+    at_y(std, y, &mut aty);
+    let xb = basic_values(std, basis_pos, nb_status, lu);
+    for tol in [1e-9, 1e-6] {
+        let (mut c, mut off, mut off_xb) = (0usize, 0usize, 0usize);
+        for (r, &j) in basis.iter().enumerate() {
+            let sj = std.c[j] - aty[j];
+            if sj.abs() <= tol * (1.0 + std.c[j].abs()) {
+                continue;
+            }
+            c += 1;
+            let bnd = if sj > 0.0 { std.lb[j] } else { std.ub[j] };
+            let o = !(bnd.is_finite() && (xb[r] - bnd).abs() <= 1e-9 * (1.0 + bnd.abs()));
+            off_xb += o as usize;
+            off += at.map_or(o, |f| !f(j)) as usize;
+        }
+        eprintln!("CROSSOVER dual count {when}: tol={tol:.0e} basics with nonzero reduced cost {c}, off their bound {off} (by the basic solution {off_xb})");
+    }
 }
 
 /// [`megiddo_dual_push`] の結果。
