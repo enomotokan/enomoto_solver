@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 pub(crate) fn on() -> bool {
-    env_def!("ENOMOTO_MIP_FJ_EJECT", "0").is_some()
+    env_def!("ENOMOTO_MIP_FJ_EJECT", "0").is_some_and(|v| v == "1")
 }
 
 /// 探しの 1 手間 (触った非零 1 つ) の秒 ÷ FJ の跳びの 1 手間の秒、表を作る非零 1 つの秒 ÷ FJ の跳びの 1 手間の秒 (実測、README の 2 節)
