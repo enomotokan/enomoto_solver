@@ -24,6 +24,10 @@ thread_local! {
     static SMALL: RefCell<HashMap<u64, f64>> = RefCell::new(HashMap::default());
     /// 1 列だけになった行の誤差 ([`single`])
     static SINGLE: RefCell<HashMap<u64, f64>> = RefCell::new(HashMap::default());
+    /// 行から締めた連続列の境界の値と誤差 (列ごとに [下限, 上限]、[`note_bound`]。誤差が負なら [`relax_bounds`] で緩めた後)
+    static BOUND: RefCell<Vec<[(f64, f64); 2]>> = const { RefCell::new(Vec::new()) };
+    /// 境界の候補を出した直前の行の計算の誤差 ([`set_candidate_err`])
+    static CAND: Cell<f64> = const { Cell::new(0.0) };
     /// 表が空でないか
     static ANY: Cell<bool> = const { Cell::new(false) };
     /// 入れ子の求解の深さ ([`Scope`])
@@ -47,6 +51,107 @@ fn reset() {
     }
     SMALL.with(|t| t.borrow_mut().clear());
     SINGLE.with(|t| t.borrow_mut().clear());
+    BOUND.with(|t| t.borrow_mut().clear());
+}
+
+/// `ENOMOTO_T_ROWERR_FIXED` (既定 1、0 で以前の動き。analysis/fixederr_20270101): 行から締めた連続列の境界の値の誤差を覚え、その値で固定した列を
+/// 右辺へ移すときに `|係数| × 誤差` を行の誤差に足すか。移した量の足し算の丸めだけを数えていたので、1.375 の列を等式の行 (大きさ 1.8e4) から
+/// 1.3750000000042 に固定し、係数 1.9e6 の行へ移して右辺が 8e-6 きつくなり、整数列の下限 2962 が 2963 になっていた (lp_fuzz_wide の MIP の種 303034)
+pub(crate) fn fixed_on() -> bool {
+    on() && tunable!("ENOMOTO_T_ROWERR_FIXED", 1usize, usize) != 0
+}
+
+/// 伝播が境界の候補を出したときの誤差 (採られれば [`note_bound`] が読む)
+#[inline]
+pub(crate) fn set_candidate_err(e: f64) {
+    CAND.with(|c| c.set(e));
+}
+
+/// 直前の候補の誤差に、行から引き継いだ分を足す
+#[inline]
+pub(crate) fn add_candidate_err(e: f64) {
+    CAND.with(|c| c.set(c.get() + e));
+}
+
+/// 連続列 `j` の境界 (`upper` なら上限) を、直前の候補の誤差 ([`set_candidate_err`]) つきの値 `v` に締めた
+pub(crate) fn note_bound(j: usize, upper: bool, v: f64) {
+    note_value(j, upper, v, CAND.with(|c| c.get()));
+}
+
+/// 連続列 `j` の境界を誤差 `err` の値 `v` にした。整数列は丸めて厳密になるので覚えない
+pub(crate) fn note_value(j: usize, upper: bool, v: f64, err: f64) {
+    if super::is_int_col(j) {
+        return;
+    }
+    BOUND.with(|t| {
+        let mut t = t.borrow_mut();
+        if t.len() <= j {
+            t.resize(j + 1, [(f64::NAN, 0.0); 2]);
+        }
+        t[j][upper as usize] = (v, err);
+    });
+}
+
+/// 固定した列 `j` の値 `v` の誤差。覚えた境界の値と同じときだけ (元の境界や別の値で固定した列は 0)
+pub(crate) fn fixed_err(j: usize, v: f64) -> f64 {
+    BOUND.with(|t| t.borrow().get(j).map_or(0.0, |b| b.iter().filter(|e| e.0 == v).fold(0.0f64, |m, e| m.max(e.1.abs()))))
+}
+
+/// 行から締めた連続列の境界のうち、値の誤差が行の中で広がるものを、誤差の分だけ緩める (元の境界 `lo0`・`up0` は越えない)。緩めた列の数を返す。
+/// 誤差が `PROPAGATE_EPS` 以下の境界は締めたままにするが ([`super::propagate`] の `relax_rounding`)、係数の大きい行が読むと LP の許容を越える:
+/// 大きさ 1.8e5 の行から出した上限 3.25 が 3.9e-11 きつく、係数 4e4 の行が 1.6e-6 の破れと見て、LCG が正しい葉を「解なし」と学んだ
+/// (lp_fuzz_wide の MIP の種 803812、analysis/fixederr_20270101)。緩めた値の誤差は 2 倍になる。`ENOMOTO_T_ROWERR_BOUND=0` で以前の動き
+pub(crate) fn relax_bounds(rows: &[Vec<(usize, f64)>], lo: &mut [f64], up: &mut [f64], lo0: &[f64], up0: &[f64], is_int: &[bool]) -> usize {
+    // 前処理の外で呼ばれ、整数列の印 (`INT_MASK`) はもうないので [`on`] は使えない。表は前処理の中でだけ埋まる
+    if tunable!("ENOMOTO_T_ROWERR_BOUND", 1usize, usize) == 0 || BOUND.with(|t| t.borrow().is_empty()) {
+        return 0;
+    }
+    let mut cmax = vec![0.0f64; lo.len()];
+    for &(j, a) in rows.iter().flatten() {
+        cmax[j] = cmax[j].max(a.abs());
+    }
+    // 列の単位の誤差が、その列を含む行 (行の誤差 `|a_ij| × 誤差`) の連続列を通ってほかの行を破る量の最大の倍率。`mip::rowerr_sides` の `spreads` と
+    // 同じ見方で、1 つの行の中だけ見ると、比の大きい別の列を通る広がりを見落とす
+    let mut gain = vec![0.0f64; lo.len()];
+    for r in rows {
+        let free = |j: usize| lo[j] < up[j] && !is_int[j];
+        let g = r.iter().filter(|t| t.1 != 0.0 && free(t.0)).fold(0.0f64, |m, t| m.max(cmax[t.0] / t.1.abs()));
+        for &(j, a) in r {
+            gain[j] = gain[j].max(a.abs() * g);
+        }
+    }
+    let mut k = 0;
+    BOUND.with(|t| {
+        for (j, b) in t.borrow_mut().iter_mut().enumerate().take(lo.len()) {
+            if !(lo[j] < up[j]) {
+                continue;
+            }
+            let mut moved = false;
+            for (upper, e) in b.iter_mut().enumerate() {
+                let v = if upper == 1 { &mut up[j] } else { &mut lo[j] };
+                if e.0 != *v || !(e.1 * gain[j] > crate::params::slope_intercept_dual::ROW_INFEAS_TOL) {
+                    continue;
+                }
+                let w = if upper == 1 { (*v + e.1).min(up0[j].max(*v)) } else { (*v - e.1).max(lo0[j].min(*v)) };
+                if w != *v {
+                    *v = w;
+                    // 緩めた値は同じ誤差では二度緩めない (列がこの値で固定されたときのずれは [`fixed_err`] が 2 倍で見る)
+                    *e = (w, -2.0 * e.1);
+                    moved = true;
+                }
+            }
+            k += moved as usize;
+        }
+    });
+    k
+}
+
+/// 行の項のうち固定した列 (`lb == ub`) の値の誤差から来る右辺の誤差 `Σ|a_j| × 誤差`
+fn fixed_terms_err(row: &[(usize, f64)], lb: &[f64], ub: &[f64]) -> f64 {
+    if !fixed_on() || BOUND.with(|t| t.borrow().is_empty()) {
+        return 0.0;
+    }
+    row.iter().filter(|t| lb[t.0] == ub[t.0]).map(|&(j, v)| v.abs() * fixed_err(j, lb[j])).sum()
 }
 
 /// MIP の求解の範囲。このスレッドで一番外のものの始めと終わりに表を空にする (後で解く別の問題に前の問題の行を残さない。
@@ -361,11 +466,12 @@ pub(crate) fn carry(old: &[(usize, f64)], new: &[(usize, f64)]) -> f64 {
 /// (元の右辺も含む) から見た丸めも足し、[`note`] と同じく今の大きさから見た見積もりを越えるときに入れる (右辺 5e5 が 2.4 に縮んだ行を係数 9e-8 で割る
 /// 代入で、整数列の上限を 1 つ誤って丸めていた。fuzz_smallcoef 種 1045)。返り値は [`put`] と同じ
 pub(crate) fn folded(old: &[(usize, f64)], new: &[(usize, f64)], new_rhs: f64, moved: f64, lb: &[f64], ub: &[f64]) -> f64 {
-    if moved == 0.0 || tunable!("ENOMOTO_T_ROWERR_FOLD", 1usize, usize) == 0 || !on() {
+    let values = fixed_terms_err(old, lb, ub);
+    if moved == 0.0 && values == 0.0 || tunable!("ENOMOTO_T_ROWERR_FOLD", 1usize, usize) == 0 || !on() {
         return carry(old, new);
     }
     let known = get(old.iter().copied()) > 0.0;
-    let err = from_err(old.iter().copied()) + f64::EPSILON * moved;
+    let err = from_err(old.iter().copied()) + f64::EPSILON * moved + values;
     if err > 4.0 * f64::EPSILON * scale(new, new_rhs, lb, ub) || known { put(new, err, known) } else { 0.0 }
 }
 

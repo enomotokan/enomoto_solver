@@ -404,6 +404,45 @@ mod tests {
         assert!((z - 12815.05490704061).abs() <= 1e-6 * z.abs(), "{z}");
     }
 
+    /// 大きさ 5e8 の列の下限を 0 に寄せるとき、右辺が 2.9e8 から -0.011 に縮んで 3e-8 の丸めが残り、双対 1.2e7 の行だったので 181224.752 を
+    /// 最適と返していた ([`super::super::MovedRhs`])。最適値は有理数の厳密な計算
+    #[test]
+    fn shifting_a_large_bound_keeps_the_row_exact() {
+        let (vars, obj, cons) = load("wide_lp_130687");
+        for ipm_crossover in [false, true] {
+            let r = solve_lp_dual_with(&vars, &obj, &cons, LpOptions { ipm_crossover, ..Default::default() });
+            assert_eq!(r.status, Status::Optimal);
+            let z = value(&obj, &r.x.unwrap());
+            assert!((z - 181224.11674076522).abs() <= 1e-6 * z.abs(), "{z}");
+        }
+    }
+
+    /// 等式の行から 4e-12 ずれて固定された列を係数 1.9e6 の行へ移し、右辺が 8e-6 きつくなって整数列の下限 2962 を 2963 とし、128366.595 を
+    /// 最適と返していた (`presolve::rowerr` の `fixed_terms_err`)
+    #[test]
+    fn errors_of_fixed_columns_follow_into_the_rows() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_303034", 128353.48794874903)], threads);
+        }
+    }
+
+    /// 整数列だけが残った行の誤差を木に渡す前に緩めず、正しい葉を 3e-6 の破れで「解なし」とし、3514.244 を最適と返していた (`mip::rowerr_sides`)
+    #[test]
+    fn integer_rows_are_relaxed_by_their_error() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_711909", 3452.678125)], threads);
+        }
+    }
+
+    /// 大きさ 1.8e5 の行から出した連続列の上限が 3.9e-11 きつく、ほかの列を通って 1.6e-6 の破れになり、LCG が正しい葉を「解なし」と学んで
+    /// 100340.759 を最適と返していた (`presolve::rowerr` の `relax_bounds`)
+    #[test]
+    fn derived_bounds_are_relaxed_by_their_error() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_803812", 100338.5025)], threads);
+        }
+    }
+
     /// 前処理の伝播 (30)・LCG の葉の LP の際どい証明 (86)・行の伝播の丸め (262・2291)・平行移動した右辺の桁落ち (295) で、実行不能としていた
     #[test]
     fn wide_range_mips_are_not_declared_infeasible() {

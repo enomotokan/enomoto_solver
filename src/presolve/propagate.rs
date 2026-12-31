@@ -371,12 +371,14 @@ fn relax_rounding(c: f64, upper: bool, b: f64, ak: f64, row_err: f64, scale: imp
     }
     super::rowerr::count(1);
     let e = row_err / ak.abs();
+    super::rowerr::add_candidate_err(e);
     if upper { c + e } else { c - e }
 }
 
 /// [`relax_rounding`] の、行の今の大きさから見た分
 #[inline]
 fn relax_rounding_now(c: f64, upper: bool, b: f64, ak: f64, scale: impl FnOnce() -> f64) -> f64 {
+    super::rowerr::set_candidate_err(0.0);
     if !c.is_finite() || tunable!("ENOMOTO_T_PROP_ROUND_RELAX", 1usize, usize) == 0 {
         return c;
     }
@@ -384,6 +386,7 @@ fn relax_rounding_now(c: f64, upper: bool, b: f64, ak: f64, scale: impl FnOnce()
     // 境界が無限の項 (伝播では締める列そのもの) は和に入れない
     let sc = if sc.is_finite() { sc } else { 0.0 };
     let err = 4.0 * f64::EPSILON * (b.abs() + sc) / ak.abs();
+    super::rowerr::set_candidate_err(err);
     if !(err > PROPAGATE_EPS) {
         return c;
     }
@@ -428,6 +431,11 @@ fn int_inward(mask: Option<&Vec<bool>>, k: usize, c: f64, upper: bool, b: f64, a
 #[inline]
 pub(crate) fn single_bound(mask: Option<&Vec<bool>>, j: usize, v: f64, h: f64) -> f64 {
     let c = h / v;
+    // 右辺を行の誤差だけ緩めた 1 列の行 ([`super::rowerr::single`]) の境界は、真の値から誤差の 2 倍まで離れうる
+    let e = super::rowerr::single(j, v);
+    if e > 0.0 && super::rowerr::fixed_on() {
+        super::rowerr::note_value(j, v > 0.0, c, 2.0 * e / v.abs());
+    }
     if !mask.is_some_and(|m| m.get(j).copied().unwrap_or(false)) || !c.is_finite() || c as i64 as f64 == c {
         return c;
     }
@@ -582,6 +590,7 @@ pub fn propagate_split(n: usize, mut lb: Vec<f64>, mut ub: Vec<f64>, mut rows: V
     let reltol_cont = tunable!("ENOMOTO_T_PROP_RELTOL_CONT", PROP_RELTOL_CONT, f64);
     let imask = if reltol_cont > 0.0 { crate::presolve::int_mask() } else { None };
     let ints = crate::presolve::int_mask();
+    let track = super::rowerr::fixed_on();
     let rt_of = |k: usize| if reltol > 0.0 { reltol } else if reltol_cont > 0.0 && !imask.as_ref().is_some_and(|m| m.get(k).copied().unwrap_or(false)) { reltol_cont } else { 0.0 };
     // 桁落ち回避の閾値 (`ENOMOTO_T_PROP_CANCEL_GUARD`、0 で無効)
     let cancel_guard = tunable!("ENOMOTO_T_PROP_CANCEL_GUARD", PROP_CANCEL_GUARD, f64);
@@ -761,6 +770,9 @@ pub fn propagate_split(n: usize, mut lb: Vec<f64>, mut ub: Vec<f64>, mut rows: V
                         if tightens_ub(ub[k], candidate) {
                             significant |= significant_change(ub[k], candidate, limit.sig_reltol);
                             ub[k] = candidate;
+                            if track {
+                                super::rowerr::note_bound(k, true, candidate);
+                            }
                             seen.moved(k);
                             changed = true;
                         } else if row_err > 0.0 {
@@ -776,6 +788,9 @@ pub fn propagate_split(n: usize, mut lb: Vec<f64>, mut ub: Vec<f64>, mut rows: V
                         if tightens_lb(lb[k], candidate) {
                             significant |= significant_change(lb[k], candidate, limit.sig_reltol);
                             lb[k] = candidate;
+                            if track {
+                                super::rowerr::note_bound(k, false, candidate);
+                            }
                             seen.moved(k);
                             changed = true;
                         } else if row_err > 0.0 {
@@ -1156,6 +1171,7 @@ pub fn propagate_equalities_mem(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut
     let ar = a.as_ref();
     // 相対改善閾値 (`ENOMOTO_T_EQPROP_RELTOL`、0 で無効)。
     let ints = crate::presolve::int_mask();
+    let track = super::rowerr::fixed_on();
     let reltol = tunable!("ENOMOTO_T_EQPROP_RELTOL", EQPROP_RELTOL, f64);
     // 桁落ち回避の閾値 (`ENOMOTO_T_PROP_CANCEL_GUARD`、0 で無効)
     let cancel_guard = tunable!("ENOMOTO_T_PROP_CANCEL_GUARD", PROP_CANCEL_GUARD, f64);
@@ -1356,6 +1372,9 @@ pub fn propagate_equalities_mem(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut
                             if tightens_ub(ub[k], candidate) {
                                 significant |= significant_change(ub[k], candidate, limit.sig_reltol);
                                 ub[k] = candidate;
+                                if track {
+                                    super::rowerr::note_bound(k, true, candidate);
+                                }
                                 seen.moved(k);
                                 changed += 1;
                                 res.tightened += 1;
@@ -1370,6 +1389,9 @@ pub fn propagate_equalities_mem(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut
                         if tightens_lb(lb[k], candidate) {
                             significant |= significant_change(lb[k], candidate, limit.sig_reltol);
                             lb[k] = candidate;
+                            if track {
+                                super::rowerr::note_bound(k, false, candidate);
+                            }
                             seen.moved(k);
                             changed += 1;
                             res.tightened += 1;
@@ -1397,6 +1419,9 @@ pub fn propagate_equalities_mem(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut
                             if tightens_lb(lb[k], candidate) {
                                 significant |= significant_change(lb[k], candidate, limit.sig_reltol);
                                 lb[k] = candidate;
+                                if track {
+                                    super::rowerr::note_bound(k, false, candidate);
+                                }
                                 seen.moved(k);
                                 changed += 1;
                                 res.tightened += 1;
@@ -1411,6 +1436,9 @@ pub fn propagate_equalities_mem(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut
                         if tightens_ub(ub[k], candidate) {
                             significant |= significant_change(ub[k], candidate, limit.sig_reltol);
                             ub[k] = candidate;
+                            if track {
+                                super::rowerr::note_bound(k, true, candidate);
+                            }
                             seen.moved(k);
                             changed += 1;
                             res.tightened += 1;

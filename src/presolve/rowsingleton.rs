@@ -78,6 +78,7 @@ pub fn fix_singleton_equalities(n: usize, a: &FaerCsr, b: &[f64], lb: &[f64], ub
                     continue;
                 }
             }
+            let track = super::rowerr::fixed_on();
             // 整数の列・係数・右辺の行は、割り切れないか境界の外なら実行不能 ([`super::introw`])
             if row_err == 0.0 && (b[i] % coeff != 0.0 || (lb_j - value).max(value - ub_j) > 0.5) && super::introw::single(j, coeff, b[i]) && scale.and_then(|s| s.get(i)).is_none_or(|&s| s <= 2.0f64.powi(53)) {
                 return RowSingletonResult { a: csr_from_rows(&[], n), b: Vec::new(), fixes: Vec::new(), bounds: Vec::new(), infeasible: true };
@@ -109,6 +110,11 @@ pub fn fix_singleton_equalities(n: usize, a: &FaerCsr, b: &[f64], lb: &[f64], ub
             // 前に幅つきで締めた列なら、その締めは捨てる (呼び出し側は固定の後に締めを当てるので、残すと固定が消える)
             if seen.insert(j, (value, value)).is_some() {
                 bounds.retain(|t| t.0 != j);
+            }
+            if track {
+                // 値の誤差 (右辺の丸めと、前の書き換えから引き継いだ分) を覚え、この列を右辺へ移す行に伝える
+                let round = 4.0 * f64::EPSILON * scale.and_then(|s| s.get(i)).copied().unwrap_or(0.0).max(b[i].abs());
+                super::rowerr::note_value(j, true, value, (round + row_err) / coeff.abs());
             }
             fixes.push((j, value));
             continue;
