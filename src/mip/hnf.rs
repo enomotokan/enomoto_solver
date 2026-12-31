@@ -325,8 +325,50 @@ fn solve_comp(rows: &[Vec<(usize, i128)>], b: &[i128], nc: usize, work: &mut i64
     solve_comp_dl(rows, b, nc, work, None)
 }
 
+/// 診断 (`super::localmip::kern`): 整数列だけの等式の連結成分ごとの整数の核の基底。返すのは (等式の行, 基底, 諦めた成分の数)
+#[allow(clippy::type_complexity)]
+pub(crate) fn kernel(p: &MipProblem, mut work: i64) -> (Vec<Vec<(usize, i128)>>, Vec<Vec<(usize, i128)>>, usize) {
+    let rows: Vec<Vec<(usize, i128)>> = int_eq_rows(p, &p.is_int, &mut HnfStats::default()).into_iter().map(|t| t.0).collect();
+    let mut comp: Vec<usize> = (0..p.n).collect();
+    fn find(c: &mut [usize], mut x: usize) -> usize {
+        while c[x] != x {
+            c[x] = c[c[x]];
+            x = c[x];
+        }
+        x
+    }
+    for r in &rows {
+        for t in &r[1..] {
+            let (a, b) = (find(&mut comp, r[0].0), find(&mut comp, t.0));
+            comp[a] = b;
+        }
+    }
+    let mut by: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
+    for (i, r) in rows.iter().enumerate() {
+        by.entry(find(&mut comp, r[0].0)).or_default().push(i);
+    }
+    let (mut out, mut gave) = (Vec::new(), 0);
+    for rs in by.values() {
+        let mut cs: Vec<usize> = rs.iter().flat_map(|&i| rows[i].iter().map(|t| t.0)).collect();
+        cs.sort_unstable();
+        cs.dedup();
+        let loc: Vec<Vec<(usize, i128)>> = rs.iter().map(|&i| rows[i].iter().map(|&(j, a)| (cs.binary_search(&j).unwrap(), a)).collect()).collect();
+        let mut ker = Vec::new();
+        match solve_comp_ker(&loc, &vec![0; rs.len()], cs.len(), &mut work, None, Some(&mut ker)) {
+            CompOut::Done(..) => out.extend(ker.into_iter().map(|c| c.into_iter().map(|(k, v)| (cs[k as usize], v)).collect::<Vec<_>>())),
+            _ => gave += 1,
+        }
+    }
+    (rows, out, gave)
+}
+
 /// [`solve_comp`] に期限をつけたもの (期限を過ぎたら手間で諦めたのと同じに扱う)。
 fn solve_comp_dl(rows: &[Vec<(usize, i128)>], b: &[i128], nc: usize, work: &mut i64, deadline: Option<std::time::Instant>) -> CompOut {
+    solve_comp_ker(rows, b, nc, work, deadline, None)
+}
+
+/// [`solve_comp_dl`] で、`ker` があれば核の基底 (局所の列の番号) も入れる
+fn solve_comp_ker(rows: &[Vec<(usize, i128)>], b: &[i128], nc: usize, work: &mut i64, deadline: Option<std::time::Instant>, ker: Option<&mut Vec<SCol>>) -> CompOut {
     let mut ops: u32 = 0;
     let na = rows.len() as u32;
     // 列 c: A の列 (キー 0..na) と U の列 (キー na + c)
@@ -466,6 +508,9 @@ fn solve_comp_dl(rows: &[Vec<(usize, i128)>], b: &[i128], nc: usize, work: &mut 
         }
     }
     // 核の基底 (活きたままの列の U の部分) の行ごとの gcd
+    if let Some(k) = ker {
+        k.extend((0..nc).filter(|&c| active[c]).map(|c| cols[c].iter().filter(|t| t.0 >= na).map(|&(t, v)| (t - na, v)).collect::<SCol>()));
+    }
     let mut g = vec![0i128; nc];
     for c in 0..nc {
         if !active[c] {
