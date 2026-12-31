@@ -3051,7 +3051,11 @@ fn warm_start_basis(
         }
         let mut xb = vec![0.0; m];
         let mut scratch2 = vec![0.0; m];
-        lu.solve_into(&rhs, &mut scratch2, &mut xb);
+        // 数えるための求解の手間は、再分解の時計 (LU の tick) にも手間の単位にも残さない: 残すと再分解の時機が変わり、
+        // 診断を付けただけで道筋が変わる (並べ替えた irish-electricity は 87 秒で解けるのに 900 秒で終わらなくなった)
+        let snap = crate::ticks::snap();
+        lu.clone().solve_into(&rhs, &mut scratch2, &mut xb);
+        crate::ticks::restore(&snap);
         let infeas = wb.iter().zip(&xb).filter(|&(&j, &v)| v < std.lb[j] - 1e-7 || v > std.ub[j] + 1e-7).count();
         eprintln!("DEBUG_EXT: warm start from a given basis (cost shifts {shifted}, hint agree {agree} differ {differ} unknown {unknown}, primal infeasible basics {infeas})");
     }
@@ -3071,7 +3075,9 @@ fn warm_start_basis(
             }
         }
         let mut xb = vec![0.0; m];
-        lu.solve_into(&rhs, &mut scratch, &mut xb);
+        let snap = crate::ticks::snap();
+        lu.clone().solve_into(&rhs, &mut scratch, &mut xb);
+        crate::ticks::restore(&snap);
         let infeas = wb.iter().zip(&xb).filter(|&(&j, &v)| v < std.lb[j] - 1e-7 || v > std.ub[j] + 1e-7).count();
         LAST_WARM_INFO.with(|x| x.set((shifted, infeas)));
     }

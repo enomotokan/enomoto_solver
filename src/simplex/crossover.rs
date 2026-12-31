@@ -2404,7 +2404,8 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         eprintln!("CROSSOVER leftover superbasics={} (|B|-m after primal push={})", leftover.len(), st.basic_after_push as i64 - m as i64);
     }
     // 試作 `ENOMOTO_XO_DUALFIRST` (既定で切): いつもの押し出しで頂点を採れなかったとき、ここの基底に戻って双対から押し出す ([`dual_first`])
-    let mut df_start = env_def!("ENOMOTO_XO_DUALFIRST", "0").is_some_and(|v| v == "1").then(|| (basis.clone(), basis_pos.clone(), nb_status.clone(), leftover.clone()));
+    // 内点法が収束しなかった点では使わない (相補にすると双対の残差が大きく、修復と仕上げが長引いた: neos-2987310-joes)
+    let mut df_start = (env_def!("ENOMOTO_XO_DUALFIRST", "0").is_some_and(|v| v == "1") && !ipm_unconverged).then(|| (basis.clone(), basis_pos.clone(), nb_status.clone(), leftover.clone()));
     let mut df_done = false;
     if env_str!("ENOMOTO_DEBUG_XO_DUALCOUNT").is_some() {
         debug_dual_count("before", std, &y, &basis, &basis_pos, &nb_status, &lu, Some(&|j| ps[j] != PStat::Basic));
@@ -4357,6 +4358,9 @@ fn dual_first(
     let mut is_touched = vec![false; n];
     let mut blockers: Vec<(usize, f64, f64)> = Vec::new();
     let (mut pivots, mut nrefac, mut undone) = (0usize, 0usize, 0usize);
+    // 内訳 (診断): [BTRAN, PRICE, 比率テストと z, FTRAN, 更新, 再分解]、[ρ の非零, 触れた列, 入る列の FTRAN の非零]
+    let (mut prof, mut cnt, mut npush) = ([0.0f64; 6], [0usize; 3], 0usize);
+    crate::phase_timing::record("xo_dual_first", n_cand as f64);
     for (ci, &j) in cand.iter().enumerate() {
         if ci % 64 == 0 && crate::cancel::is_cancelled() {
             return None;
@@ -4367,8 +4371,13 @@ fn dual_first(
             continue;
         }
         let sigma = zj.signum();
+        npush += 1;
+        let tq = Instant::now();
         kernel.btran_row(&lu, r, &mut rho);
         kernel.btran_rows_into(&rho, &mut nzr);
+        prof[0] += tq.elapsed().as_secs_f64();
+        cnt[0] += nzr.len();
+        let tq = Instant::now();
         for &i in &nzr {
             let ri = rho[i];
             if ri == 0.0 {
@@ -4385,6 +4394,9 @@ fn dual_first(
                 alpha[k] += ri * a;
             }
         }
+        prof[1] += tq.elapsed().as_secs_f64();
+        cnt[1] += touched.len();
+        let tq = Instant::now();
         // Harris の 2 段。`z_k - t σ α_k` の符号を守れなくなる列が塞ぐ
         let mut amax = 0.0f64;
         blockers.clear();
@@ -4428,9 +4440,12 @@ fn dual_first(
         }
         touched.clear();
         z[j] = if enter.is_some() { zj - theta } else { 0.0 };
+        prof[2] += tq.elapsed().as_secs_f64();
         let Some(k) = enter else { continue };
         z[k] = 0.0;
-        kernel.ftran_col(&lu, col(std, k), &mut d);
+        let tq = Instant::now();
+        cnt[2] += kernel.ftran_col(&lu, col(std, k), &mut d);
+        prof[3] += tq.elapsed().as_secs_f64();
         let old_k = nb_status[k];
         basis[r] = k;
         basis_pos[k] = Some(r);
@@ -4438,8 +4453,12 @@ fn dual_first(
         nb_status[k] = None;
         nb_status[j] = Some(if x[j] == std.lb[j] && (std.lb[j] != std.ub[j] || sigma > 0.0) { NbStatus::Lower } else { NbStatus::Upper });
         pivots += 1;
-        if kernel.update_and_check(&mut lu, r).is_due() {
+        let tq = Instant::now();
+        let due = kernel.update_and_check(&mut lu, r).is_due();
+        prof[4] += tq.elapsed().as_secs_f64();
+        if due {
             nrefac += 1;
+            let tq = Instant::now();
             lu = match factorize_basis(std, &basis_pos, Some(&lu)) {
                 Some(f) => f,
                 None => {
@@ -4454,7 +4473,15 @@ fn dual_first(
                 }
             };
             kernel = xo_kernel(m, ft_max);
+            prof[5] += tq.elapsed().as_secs_f64();
         }
+    }
+    if debug {
+        eprintln!(
+            "CROSSOVER dual first prof: pushes={npush} btran={:.2} price={:.2} ratio={:.2} ftran={:.2} update={:.2} refactor={:.2}; avg |rho|={:.0} touched={:.0} ftran nnz={:.0} (m={m} n={n})",
+            prof[0], prof[1], prof[2], prof[3], prof[4], prof[5],
+            cnt[0] as f64 / npush.max(1) as f64, cnt[1] as f64 / npush.max(1) as f64, cnt[2] as f64 / pivots.max(1) as f64
+        );
     }
     let lu = factorize_basis(std, &basis_pos, Some(&lu))?;
     let t_dual = t_start.elapsed().as_secs_f64();
