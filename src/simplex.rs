@@ -592,6 +592,38 @@ struct PresolvedForm {
     shift: Vec<f64>,
 }
 
+/// 列の平行移動・固定列の畳み込みで右辺へ移す量を、丸めの誤差ごと足し上げる (誤差のない積と和。`hi + lo` が真の値)
+struct MovedRhs {
+    hi: f64,
+    lo: f64,
+}
+
+impl MovedRhs {
+    fn new(rhs: f64) -> Self {
+        MovedRhs { hi: rhs, lo: 0.0 }
+    }
+
+    /// `a * s` を引く
+    #[inline]
+    fn sub(&mut self, a: f64, s: f64) {
+        let p = -(a * s);
+        let ep = (-a).mul_add(s, -p);
+        let t = self.hi + p;
+        let z = t - self.hi;
+        self.lo += (self.hi - (t - z)) + (p - z) + ep;
+        self.hi = t;
+    }
+
+    /// ふつうに引いた右辺 `plain` の丸めが行の主の許容 [`ROW_INFEAS_TOL`](crate::params::slope_intercept_dual::ROW_INFEAS_TOL) を越えるなら、
+    /// 正しい値に替える (越えない行は変えない)。大きさ 5e8 の列の下限を 0 に寄せると、右辺が 2.9e8 から -0.011 に縮んで 3e-8 の丸めが残り、
+    /// 双対 1.2e7 の行だったので最適値が 0.64 ずれていた (lp_fuzz_wide の LP の種 130687、analysis/fixederr_20270101)。
+    /// `ENOMOTO_T_SHIFT_EXACT=0` で以前の動き
+    fn settle(&self, plain: f64) -> f64 {
+        let v = self.hi + self.lo;
+        if v.is_finite() && (v - plain).abs() > crate::params::slope_intercept_dual::ROW_INFEAS_TOL && tunable!("ENOMOTO_T_SHIFT_EXACT", 1usize, usize) != 0 { v } else { plain }
+    }
+}
+
 /// 共通前処理 (`presolve::run_extended`: Ruiz スケーリング、冗長行除去、制約伝播、
 /// 各種消去) を実行し、その出力から [`PresolvedForm`] を作る。
 ///
@@ -745,15 +777,18 @@ fn build_std_form_presolved(
         let slack = n_kept + i;
         let mut rhs_i = pre.b[i];
         let mut mag_i = rhs_i.abs();
+        let mut moved = MovedRhs::new(rhs_i);
         for (j, v) in csr_row_iter(&pre.a, i) {
             match new_index[j] {
                 Some(nj) => {
                     entries.push((nj, v * sign[nj]));
                     rhs_i -= v * sign[nj] * shift[j];
+                    moved.sub(v * sign[nj], shift[j]);
                     mag_i += (v * shift[j]).abs();
                 }
                 None => {
                     rhs_i -= v * lb[j];
+                    moved.sub(v, lb[j]);
                     mag_i += (v * lb[j]).abs();
                 }
             }
@@ -762,22 +797,25 @@ fn build_std_form_presolved(
         new_ub[slack] = 0.0;
         entries.push((slack, 1.0));
         offsets.push(entries.len());
-        b_out.push(rhs_i);
+        b_out.push(moved.settle(rhs_i));
         b_tol.push(crate::params::simplex::PRIMAL_FEAS_TOL * mag_i);
     }
     for (k, row) in g_rows.into_iter().enumerate() {
         let slack = n_kept + n_eq + k;
         let mut rhs_k = g_rhs[k];
         let mut mag_k = rhs_k.abs();
+        let mut moved = MovedRhs::new(rhs_k);
         for (j, v) in row {
             match new_index[j] {
                 Some(nj) => {
                     entries.push((nj, v * sign[nj]));
                     rhs_k -= v * sign[nj] * shift[j];
+                    moved.sub(v * sign[nj], shift[j]);
                     mag_k += (v * shift[j]).abs();
                 }
                 None => {
                     rhs_k -= v * lb[j];
+                    moved.sub(v, lb[j]);
                     mag_k += (v * lb[j]).abs();
                 }
             }
@@ -786,7 +824,7 @@ fn build_std_form_presolved(
         new_ub[slack] = f64::INFINITY;
         entries.push((slack, 1.0));
         offsets.push(entries.len());
-        b_out.push(rhs_k);
+        b_out.push(moved.settle(rhs_k));
         b_tol.push(crate::params::simplex::PRIMAL_FEAS_TOL * mag_k);
     }
 
@@ -806,6 +844,20 @@ fn build_std_form_presolved(
         fixed_values,
         shift: shift_of_kept,
     })
+}
+
+/// 診断 `ENOMOTO_DEBUG_STD_DUMP`: 標準形を JSON で書く (列ごとに元の番号・符号・平行移動・費用・境界、行ごとに項と右辺。無限は null)
+fn dump_std_form(file: &str, std: &StdForm, orig: &[usize], sign: &[f64], shift: &[f64]) {
+    let f = |v: f64| if v.is_finite() { format!("{v:e}") } else { "null".to_string() };
+    let list = |v: &[f64]| v.iter().map(|&t| f(t)).collect::<Vec<_>>().join(",");
+    let rows: Vec<String> = (0..std.n_rows).map(|i| format!("[{}]", std.rows.row(i).iter().map(|(j, v)| format!("[{j},{v:e}]")).collect::<Vec<_>>().join(","))).collect();
+    let t = format!(
+        "{{\"orig\":{orig:?},\"sign\":[{}],\"shift\":[{}],\"c\":[{}],\"lb\":[{}],\"ub\":[{}],\"b\":[{}],\"rows\":[{}]}}\n",
+        list(sign), list(shift), list(&std.c), list(&std.lb), list(&std.ub), list(&std.b), rows.join(",")
+    );
+    if let Err(e) = std::fs::write(file, t) {
+        eprintln!("ENOMOTO_DEBUG_STD_DUMP: {file}: {e}");
+    }
 }
 
 /// 圧縮・スケーリング空間の求解結果を元の変数空間に戻す。
@@ -2644,6 +2696,10 @@ fn solve_lp_dual_full_status(variables: &[VariableData], objective: &Objective, 
         for v in std.b.iter_mut().chain(std.lb.iter_mut()).chain(std.ub.iter_mut()).chain(std.b_tol.iter_mut()) {
             *v *= k;
         }
+    }
+    // 診断 `ENOMOTO_DEBUG_STD_DUMP=ファイル` (振る舞いは変えない。analysis/fixederr_20270101): 解く標準形を書き出す (厳密計算との突き合わせ用)
+    if let Some(f) = env_str!("ENOMOTO_DEBUG_STD_DUMP") {
+        dump_std_form(f, &std, &orig_of_kept, &sign, &shift);
     }
     // 診断 `ENOMOTO_DEBUG_LPCHECK`: 落とした定数から出した目的値を、戻した点の目的値と比べる
     let dbg = (std.off.on && env_str!("ENOMOTO_DEBUG_LPCHECK").is_some()).then(|| (std.c.clone(), std.off.total(), std.n_total - std.n_rows));
