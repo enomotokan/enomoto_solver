@@ -481,6 +481,112 @@ impl Fj {
         (self.next_u64() % self.x.len() as u64) as usize
     }
 
+    /// 診断 `F3`: 列 `j` の手を、組なら付け替え (相手の列) と合わせた点数の和で返す。手間は組の列を見た分
+    fn group_move(&mut self, g: &super::localmip::ejmove::Grp, j: usize) -> (f64, Option<usize>) {
+        let q = g.of[j];
+        let own = self.moves[j].score;
+        if q == u32::MAX {
+            return (own, None);
+        }
+        let q = q as usize;
+        if self.x[j] < 0.5 {
+            return g.cur[q].map_or((own, None), |k| (own + self.moves[k].score, Some(k)));
+        }
+        self.effort += g.mem[q].len() as u64;
+        let b = g.mem[q].iter().copied().filter(|&k| k != j && self.ub[k] >= 1.0).max_by(|&a, &b| self.moves[a].score.total_cmp(&self.moves[b].score));
+        match b {
+            Some(k) if g.exact[q] || self.moves[k].score > 0.0 => (own + self.moves[k].score, Some(k)),
+            None if g.exact[q] => (f64::NEG_INFINITY, None),
+            _ => (own, None),
+        }
+    }
+
+    /// 診断 `F3`: 2 列が両方入る行の分の直し
+    fn cross(&self, m: &FjMat, j: usize, k: usize) -> f64 {
+        let (dj, dk) = (self.moves[j].value - self.x[j], self.moves[k].value - self.x[k]);
+        let (a, b) = (m.col(j), m.col(k));
+        let (mut x, mut y, mut s) = (0, 0, 0.0);
+        while x < a.len() && y < b.len() {
+            match a[x].0.cmp(&b[y].0) {
+                std::cmp::Ordering::Less => x += 1,
+                std::cmp::Ordering::Greater => y += 1,
+                _ => {
+                    let c = &self.cons[a[x].0 as usize];
+                    let (u, v) = (a[x].1 * dj, b[y].1 * dk);
+                    s += c.weight * (c.score(c.lhs + u + v) - c.score(c.lhs + u) - c.score(c.lhs + v) + c.score(c.lhs));
+                    x += 1;
+                    y += 1;
+                }
+            }
+        }
+        s
+    }
+
+    /// 診断 `F3`: [`Self::select_variable`] の組の形。(列, 一緒に動かす列) を返す
+    fn select_group(&mut self, m: &FjMat, g: &super::localmip::ejmove::Grp, st: &mut [u64; 4]) -> (usize, Option<usize>) {
+        // 候補を和の良い順に直し、最初に正になったもの
+        let best = |s: &mut Self, js: &[usize], st: &mut [u64; 4], need: bool| -> Option<(usize, Option<usize>)> {
+            let mut c: Vec<(f64, usize, Option<usize>)> = js.iter().map(|&j| { let (v, k) = s.group_move(g, j); (v, j, k) }).collect();
+            c.retain(|t| if need { t.0 > 0.0 } else { t.0 > f64::NEG_INFINITY });
+            c.sort_by(|a, b| b.0.total_cmp(&a.0));
+            if c.is_empty() {
+                return None;
+            }
+            // 診断の比べ (手間に数えない): 和の最良が、直した後も最良か
+            let ex: Vec<f64> = c.iter().map(|t| t.0 + t.2.map_or(0.0, |k| s.cross(m, t.1, k))).collect();
+            st[0] += 1;
+            st[1] += u64::from(ex.iter().all(|&e| e <= ex[0] + 1e-9 * ex[0].abs().max(1.0)));
+            for (t, &e) in c.iter().zip(&ex) {
+                if let Some(k) = t.2 {
+                    s.effort += (m.col(t.1).len() + m.col(k).len()) as u64;
+                }
+                if !need || e > 0.0 {
+                    return Some((t.1, t.2));
+                }
+                st[2] += 1;
+            }
+            None
+        };
+        if !self.good.is_empty() {
+            if self.uniform() < 0.001 {
+                let z = self.next_u64() as usize % self.good.len();
+                let j = self.good[z] as usize;
+                let k = self.group_move(g, j).1;
+                return (j, k);
+            }
+            let sample = self.good.len().min(25);
+            self.effort += sample as u64;
+            let js: Vec<usize> = (0..sample).map(|_| {
+                let z = self.next_u64() as usize % self.good.len();
+                self.good[z] as usize
+            }).collect();
+            if let Some(r) = best(self, &js, st, true) {
+                return r;
+            }
+            // 抜き取りにない場合だけ全部見る
+            let js: Vec<usize> = self.good.iter().map(|&j| j as usize).collect();
+            self.effort += js.len() as u64;
+            if let Some(r) = best(self, &js, st, true) {
+                return r;
+            }
+        }
+        self.update_weights(m);
+        if !self.violated.is_empty() {
+            let z = self.next_u64() as usize % self.violated.len();
+            let ci = self.violated[z] as usize;
+            let js: Vec<usize> = m.row(&self.cons[ci]).iter().map(|e| e.0 as usize).collect();
+            if self.uniform() < 0.01 {
+                let j = js[(self.next_u64() % js.len() as u64) as usize];
+                let k = self.group_move(g, j).1;
+                return (j, k);
+            }
+            return best(self, &js, st, false).unwrap_or((js[0], None));
+        }
+        let j = (self.next_u64() % self.x.len() as u64) as usize;
+        let k = self.group_move(g, j).1;
+        (j, k)
+    }
+
     fn do_move(&mut self, m: &FjMat, v: usize) {
         let new_value = self.moves[v].value;
         let old = self.x[v];
@@ -892,8 +998,31 @@ pub(super) fn fj2_search_shared(p: &super::problem::MipProblem, lo: &[f64], up: 
     let fj_end = crate::ticks::fj_clock().map(|t| t + time_cap.max(0.0) * 1e9);
     let past_end = || if let (Some(e), Some(t)) = (fj_end, crate::ticks::fj_clock()) { t >= e } else { match tk_end { Some(e) => crate::ticks::total() >= e, None => hold_now(held0) >= t_end } };
     let halt = || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) || super::zeroside::stopped() || past_end();
-    let (mut s, mat, nnz, obj_ci) = fj_build(p, lo, up, start, seed, true, share, &halt)?;
+    // 診断 `ENOMOTO_MIP_DEBUG_CHAINCNT` ([`super::localmip::ejmove::FjDiag`]。ほかでは None)
+    let mut dg = super::localmip::ejmove::FJD.with(|c| c.borrow_mut().take());
+    let mut start_g: Vec<f64> = Vec::new();
+    if let Some(g) = dg.as_mut().and_then(|d| d.grp.as_mut()) {
+        start_g = start.map_or_else(|| (0..n).map(|j| if lo[j].is_finite() { lo[j] } else if up[j].is_finite() { up[j] } else { 0.0 }).collect(), |x| x.to_vec());
+        g.settle(&mut start_g, up);
+    }
+    let start = if start_g.is_empty() { start } else { Some(&start_g[..]) };
+    let Some((mut s, mat, nnz, obj_ci)) = fj_build(p, lo, up, start, seed, true, share, &halt) else {
+        super::localmip::ejmove::FJD.with(|c| *c.borrow_mut() = dg);
+        return None;
+    };
     let mat = &*mat;
+    if let Some(g) = dg.as_ref().and_then(|d| d.grp.as_ref()) {
+        // 組の行は重みから外す (組はいつも満たすので、違反にも出ない)
+        for r in (0..p.m).filter(|&r| g.is_row[r]) {
+            for c in mat.cons_of(r) {
+                s.cons[c].weight = 0.0;
+                s.cons[c].wscale = 0.0;
+            }
+        }
+        for v in 0..n {
+            s.reset_moves(mat, v);
+        }
+    }
     // 手間の上限 (全体は [`fj2_total_cap`]、最後の改善からは非零の数 × 256)。`ENOMOTO_T_MIP_FJ_EFFORT_MULT` 倍にする (診断用、既定 1)
     let mult = tunable!("ENOMOTO_T_MIP_FJ_EFFORT_MULT", 1u64, u64).max(1);
     let max_total = fj2_total_cap(nnz.max(1), mult);
@@ -921,7 +1050,8 @@ pub(super) fn fj2_search_shared(p: &super::problem::MipProblem, lo: &[f64], up: 
     let mut steps = 0u64;
     // `ENOMOTO_MIP_FJ_CHAIN` (試作): 局所最適 (良い変数がない) で、違反行から連鎖の手 ([`super::localmip::chain_move`]、
     // スコアは FJ と同じ重み付きの違反量の減り) を試し、正なら当てる
-    let chain = env_str!("ENOMOTO_MIP_FJ_CHAIN").is_some();
+    let dg_jump0 = dg.as_ref().map_or(0, |d| d.jump);
+    let chain = env_str!("ENOMOTO_MIP_FJ_CHAIN").is_some() || dg.as_ref().is_some_and(|d| d.chain || d.ej.is_some());
     let chain_depth = tunable!("ENOMOTO_T_MIP_LOCALMIP_CHAIN_DEPTH", crate::noconst_pre::or(crate::noconst_pre::Np::LmDep, 1_000_000, 32usize), usize);
     let set_of = if chain { super::localmip::set_rows(p, &s.lb, &s.ub) } else { Vec::new() };
     let (mut chain_tries, mut chain_ok, mut chain_cols) = (0u64, 0u64, 0u64);
@@ -939,6 +1069,19 @@ pub(super) fn fj2_search_shared(p: &super::problem::MipProblem, lo: &[f64], up: 
     let mut least_eff = 0u64;
     loop {
         steps += 1;
+        if let Some(d) = dg.as_mut() {
+            d.jump = dg_jump0 + s.effort;
+            d.steps += 1;
+            d.least = d.least.min(s.violated.len());
+            d.locals += u64::from(s.good.is_empty());
+            if s.violated.is_empty() && d.first.is_none() {
+                d.first = Some((d.jump, d.ch));
+            }
+            if d.total() >= d.cap {
+                why = "diag";
+                break;
+            }
+        }
         if s.violated.len() < best_viol {
             effort_last_improve = s.effort;
             best_viol = s.violated.len();
@@ -1022,6 +1165,29 @@ pub(super) fn fj2_search_shared(p: &super::problem::MipProblem, lo: &[f64], up: 
                 break;
             }
         }
+        if let Some(d) = dg.as_mut().filter(|d| d.grp.is_some()) {
+            let (g, st) = (d.grp.as_mut().unwrap(), &mut d.pair);
+            let (j, k) = s.select_group(mat, g, st);
+            if j == usize::MAX {
+                break;
+            }
+            s.do_move(mat, j);
+            if let Some(k) = k {
+                s.do_move(mat, k);
+                st[3] += 1;
+            }
+            for j in [Some(j), k].into_iter().flatten() {
+                let q = g.of[j];
+                if q != u32::MAX {
+                    if s.x[j] > 0.5 {
+                        g.cur[q as usize] = Some(j);
+                    } else if g.cur[q as usize] == Some(j) {
+                        g.cur[q as usize] = None;
+                    }
+                }
+            }
+            continue;
+        }
         if chain && s.good.is_empty() && !s.violated.is_empty() {
             let k = (s.next_u64() % s.violated.len() as u64) as usize;
             let r = mat.cons_row[s.violated[k] as usize];
@@ -1056,6 +1222,22 @@ pub(super) fn fj2_search_shared(p: &super::problem::MipProblem, lo: &[f64], up: 
                     chain_same += 1;
                 }
                 b
+            } else if let Some(d) = dg.as_mut() {
+                let vw = &super::localmip::ejmove::VIEW_WORK;
+                let v0 = vw.with(|c| c.get());
+                d.tries += 1;
+                let mut res = None;
+                if d.chain {
+                    res = super::localmip::chain_move(&mut view, r, chain_depth, 64, &set_of, &abort).map(|t| (t.0, t.1, 0));
+                    d.ch += vw.with(|c| c.get()) - v0;
+                } else if let Some(e) = d.ej.as_mut() {
+                    let o0 = e.own.get();
+                    e.host = d.jump;
+                    res = e.propose(&mut view, r, 64).map(|m| (0.0, m, 0));
+                    d.ch += e.own.get() - o0;
+                }
+                d.ok += u64::from(res.is_some());
+                res
             } else {
                 super::localmip::chain_move(&mut view, r, chain_depth, 64, &set_of, &abort)
             };
@@ -1075,6 +1257,9 @@ pub(super) fn fj2_search_shared(p: &super::problem::MipProblem, lo: &[f64], up: 
             break;
         }
         s.do_move(mat, v);
+    }
+    if dg.is_some() {
+        super::localmip::ejmove::FJD.with(|c| *c.borrow_mut() = dg);
     }
     if env_str!("ENOMOTO_MIP_FJ_DEBUG").is_some_and(|v| v == "2") && best_x.is_none() {
         // 終わったときに違反している行の形 (向き・長さ・連続列の数・右辺) を数える
@@ -1376,6 +1561,7 @@ impl super::localmip::ChainView for FjView<'_> {
         if v > self.fj.viol_tol { v } else { 0.0 }
     }
     fn for_col(&self, j: usize, f: &mut dyn FnMut(usize, f64)) {
+        super::localmip::ejmove::VIEW_WORK.with(|c| c.set(c.get() + self.p.cols[j].len() as u64 + 1));
         for &(r, b) in &self.p.cols[j] {
             if b != 0.0 {
                 f(r, b);
