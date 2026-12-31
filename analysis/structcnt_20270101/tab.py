@@ -22,7 +22,7 @@ def rows():
         if "L0" in r: r["e0"] = [ext(r, i, "rc0", "st0", ["mm0"]) for i in (0, 1)]; r["e1"] = [ext(r, i, "rc1", "st1", ["mm0", "mm1"]) for i in (0, 1)]; r["raw"] = [ext(r, i, "rc0", "st1", ["mm0", "mm1"]) for i in (0, 1)]
     return R
 if __name__ == "__main__":
-    R = rows(); S = [r for r in R.values() if "L0" in r]; pr = {r["problem"] for r in R.values()}; print("問題", len(pr), "LP 済み", sum("L" in r for r in R.values()), "LP の外れ", [r["problem"] for r in R.values() if r["st"] == "LP" and (r.get("err") or r.get("warn"))]); print("誤り", [(r["problem"], r["st"], r.get("err", "")[-80:]) for r in R.values() if r["st"] != "LP" and "L0" not in r])
+    R = rows(); S = [r for r in R.values() if "L0" in r]; pr = {r["problem"] for r in R.values()}; print("問題", len(pr), "LP 済み", sum("L" in r for r in R.values()), "LP の外れ", [r["problem"] for r in R.values() if r["st"] == "LP" and (r.get("err") or r.get("warn"))]); print("下界が最適値を越えた (誤り)", [(r["problem"], r["st"], r["over"]) for r in S if r.get("over")]); print("誤り", [(r["problem"], r["st"], r.get("err", "")[-80:]) for r in R.values() if r["st"] != "LP" and "L0" not in r])
     f = lambda v: "  —  " if v is None else f"{100 * v:5.1f}"
     for k in ("net", "knap", "gubknap", "fac", "comp", "comp2", "cut", "order"):
         T = [r for r in S if r["st"] == k]; print(k, "計", len(T), *(f"{g}: 下界5%↑ {sum((r['gain0'] or 0) >= .05 for r in T if r['g'] == g)}/{sum((r['gain1'] or 0) >= .05 for r in T if r['g'] == g)} 固定(i) {sum((r['e1'][0] or 0) >= .05 for r in T if r['g'] == g)} (ii) {sum((r['e1'][1] or 0) >= .05 for r in T if r['g'] == g)}" for g in ("28", "P58", "残り")), sep=" | ")

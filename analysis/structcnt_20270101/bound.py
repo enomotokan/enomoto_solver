@@ -84,7 +84,8 @@ class Sub:
                 if U == t and L > 0: L, U, flipall = 0, t - L, True      # Σ a x ≥ L は補って ≤ に
                 if len(C) * (U + 1) <= 1.5e7: s.dp[k] = (np.abs(q), ng, int(L), int(U), flipall); return
         A = p.A[R][:, C].tocsr(); l = highspy.HighsLp(); l.num_col_, l.num_row_ = len(C), len(R); l.col_cost_ = np.zeros(len(C)); l.col_lower_ = p.lo[C]; l.col_upper_ = p.up[C]; l.row_lower_ = p.rl[R]; l.row_upper_ = p.ru[R]
-        l.a_matrix_.format_ = highspy.MatrixFormat.kRowwise; l.a_matrix_.start_, l.a_matrix_.index_, l.a_matrix_.value_ = A.indptr, A.indices, A.data; l.integrality_ = [highspy.HighsVarType.kInteger if t else highspy.HighsVarType.kContinuous for t in p.int[C]]
+        l.a_matrix_.format_ = highspy.MatrixFormat.kRowwise; l.a_matrix_.start_, l.a_matrix_.index_, l.a_matrix_.value_ = A.indptr, A.indices, A.data; 
+        if p.int[C].any(): l.integrality_ = [highspy.HighsVarType.kInteger if t else highspy.HighsVarType.kContinuous for t in p.int[C]]
         h = highspy.Highs(); h.setOptionValue("output_flag", False); h.setOptionValue("threads", 1); h.setOptionValue("mip_rel_gap", 1e-7); h.passModel(l); s.h[k] = h
     def dpsolve(s, k, d):
         a, ng, L, U, fl = s.dp[k]; c = d[s.cols[k]]; neg = ng ^ fl; cc = np.where(neg, -c, c); base = float(c[neg].sum()); v, x, m0, m1 = kdp(a, cc, L, U, U)
@@ -93,9 +94,10 @@ class Sub:
         h = s.h[k]; C = s.cols[k]; h.changeColsCost(len(C), np.arange(len(C), dtype=np.int32), d[C]); h.setOptionValue("time_limit", h.getRunTime() + float(max(.05, min(lim, s.dl - time.time()))))
         if j is not None: h.changeColBounds(j, v, v)
         h.clearSolver(); h.run(); st = h.getModelStatus(); I = h.getInfo(); x = None
+        # 整数列がない塊では mip_dual_bound は計算されず 0 のまま返るので使わない
         if st == highspy.HighsModelStatus.kInfeasible: b = np.inf
-        elif st == highspy.HighsModelStatus.kOptimal: b = I.mip_dual_bound if h.getLp().integrality_ else I.objective_function_value; x = np.array(h.getSolution().col_value)
-        else: b = I.mip_dual_bound if np.isfinite(I.mip_dual_bound) else -np.inf; s.gap += 1; x = np.array(h.getSolution().col_value) if I.primal_solution_status == 2 else None
+        elif st == highspy.HighsModelStatus.kOptimal: b = min(I.mip_dual_bound, I.objective_function_value) if s.p.int[C].any() else I.objective_function_value; x = np.array(h.getSolution().col_value)
+        else: b = I.mip_dual_bound if s.p.int[C].any() and np.isfinite(I.mip_dual_bound) and I.mip_node_count >= 1 else -np.inf; s.gap += 1; x = np.array(h.getSolution().col_value) if I.primal_solution_status == 2 else None
         if j is not None: h.changeColBounds(j, s.p.lo[C[j]], s.p.up[C[j]])
         return b, x
     def solve(s, d, lpblk, lpx):
@@ -209,6 +211,7 @@ def run(p, name, st, lp, opt, ub, sec, rng):
         t = lam * max(opt - L, 1e-6 * max(1, abs(opt))) / nn; y2 = yR + t * g; eq = rl == ru; y2 = np.where(~eq & (yR > 0) & (y2 < 0) | ~eq & (yR < 0) & (y2 > 0), 0, y2); lam0 = lam; dy = y2 - ybest; yR = y2
     if sub and np.isfinite(best) and it > 1 and not sub.cut and sub.h: out["mm1"] = margmip(p, sub, bd[0], bd[1], bd[2], bd[3], ours, dl, rng)
     n = int(w.sum()); den = opt - lp["L"]; ok = den > 1e-6 * max(1, abs(opt))
+    if best > opt + 1e-6 * max(1, abs(opt)) + 1e-6: out["over"] = best - opt    # 下界が最適値を越えた = 誤り
     if "L0" in out:
         out.update(L1=best, bestLP=bestLP, gain0=(out["L0"] - lp["L"]) / den if ok else None, gain1=(best - max(lp["L"], bestLP)) / den if ok else None, nint=n, inside=int(insi.sum()), rc0=base0.n(), st0=fx0.n(), rc1=base.n(), st1=ours.n(), subgap=sub.gap if sub else 0, cut=bool(sub and sub.cut), cov=seen)
     out["sec"] = round(time.time() - T0, 1); return out
