@@ -221,6 +221,7 @@ pub(crate) mod objagg;
 pub(crate) mod propcut;
 pub(crate) mod lpbox;
 pub(crate) mod pentier;
+mod utry;
 
 use crate::solver::solve_lp;
 use crate::types::{ConstraintRow, LpOptions, MipSettings, MipSummary, Objective, RootSolver, SolveResult, Status, VarType, VariableData};
@@ -4707,6 +4708,11 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     if objub::has('3') && outer && !compsplit::in_child() {
         objub::begin();
     }
+    // 試作 `ENOMOTO_MIP_UTRY` ([`utry`]): 1 スレッドの一番外の求解に、元の問題と勘定を置く
+    let utry_on = utry::on() && use_presolve && outer && !compsplit::in_child() && params.threads <= 1 && p.cost.iter().any(|&c| c != 0.0);
+    if utry_on {
+        utry::begin(p);
+    }
     // 試作 `ENOMOTO_MIP_OBJUB` の `f`: 前処理の前に元の問題で短く解を探し、その値を目的の列の境界に入れてから前処理する (かけ直しが要らない)
     let first = if objub::has('f') && objub::pre_on() && use_presolve && outer && outer_first(&params) && !compsplit::in_child() { objub::first_solution(p, &params, t0) } else { None };
     let mut r = match first {
@@ -4755,6 +4761,15 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     }
     if objub_o {
         objub::set_orig(None);
+    }
+    // 試作 `ENOMOTO_MIP_UTRY`: 試しが見つけた解と、示した下界を答えに入れる
+    if let Some(st) = utry_on.then(utry::end).flatten() {
+        if let Some((u, x)) = st.best {
+            r = objub_patch(p, r, u, x, &params, chk_dl((params.time_limit - t0.elapsed().as_secs_f64()).max(0.0)));
+        }
+        if !matches!(r.status, MipStatus::Optimal | MipStatus::Infeasible | MipStatus::InfeasibleOrUnbounded | MipStatus::Unbounded) {
+            r.best_bound = r.best_bound.max(st.lb.min(r.objective.unwrap_or(f64::INFINITY)));
+        }
     }
     if outer {
         drop(tk_all);
