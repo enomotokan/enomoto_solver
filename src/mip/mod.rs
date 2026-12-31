@@ -11270,8 +11270,12 @@ fn congfix_apply(p: &MipProblem, int_ok: &[bool], info: &[(usize, i64, i64)], ta
     // 点が、締めた後も実行可能か (双対の簡約などで先に外れた点は「外れ済み」)
     if let Some(f) = env_str!("ENOMOTO_MIP_CONGFIX_CHECK") {
         let x: Vec<f64> = std::fs::read_to_string(f).unwrap_or_default().split_whitespace().filter_map(|v| v.parse().ok()).collect();
+        // 列の数が増えていたら (前処理のスラック列など)、前にある列だけで境界を照らす
         let before = x.len() == p.n && p.is_feasible(&x, 1e-6);
-        eprintln!("CONGFIX_CHECK: {tag} {}", if !before { "外れ済み" } else if q.is_feasible(&x, 1e-6) { "残った" } else { "失った" });
+        // 今回締めた境界のうち、締める前は満たし、締めた後に点が破るもの (点がほかの所で先に外れていても数える)
+        let bad = (0..p.n.min(x.len())).filter(|&j| x[j] >= p.col_lo[j] - 1e-6 && x[j] <= p.col_up[j] + 1e-6 && (x[j] < q.col_lo[j] - 1e-6 || x[j] > q.col_up[j] + 1e-6)).count();
+        let hit = (0..p.n.min(x.len())).filter(|&j| q.col_lo[j] != p.col_lo[j] || q.col_up[j] != p.col_up[j]).count();
+        eprintln!("CONGFIX_CHECK: {tag} {} 締めた {hit} 破る {bad} 列 {}/{}", if !before { "外れ済み" } else if q.is_feasible(&x, 1e-6) { "残った" } else { "失った" }, x.len(), p.n);
     }
     Ok(Some(q))
 }
