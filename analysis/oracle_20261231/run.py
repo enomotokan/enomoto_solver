@@ -2,7 +2,7 @@
 opt: ENOMOTO_MIP_START_FILE だけを渡す (打ち切り値は渡さない: 渡すと前処理まで打ち切り値を使い、いつもの暫定解と違う)。最初の前処理で解が落ちたら (dropped) すぐ止め、
      ENOMOTO_MIP_CUTOFF (最適値 + 1e-6 * max(1, |最適値|)、目的の向きに緩く) と ENOMOTO_MIP_CUTOFF_USER_TREE=1 で走り直す (札 mode=cutoff)。
 def: 札 opt で解けた問題だけを既定で 1 回。"""
-import atexit, gzip, json, os, signal, subprocess, sys, threading, time
+import atexit, gzip, json, os, re, signal, subprocess, sys, threading, time
 from pathlib import Path
 D = Path(__file__).resolve().parent; MAIN = D.parents[1]
 g, arm, S, WT = sys.argv[1], sys.argv[2], Path(sys.argv[3]).resolve(), Path(sys.argv[4]).resolve(); TL = float(sys.argv[5]) if len(sys.argv) > 5 else 600.0; ONLY = sys.argv[6:]
@@ -22,6 +22,7 @@ def maximize(p):
         t = l.split()
         if t and (t[0].startswith("MAX") or (t[0] == "OBJSENSE" and len(t) > 1 and t[1].startswith("MAX"))): return True
         if t and t[0] == "ROWS": return False
+INC = re.compile(r"SHRINK presolve end: restart 0,.*?incumbent (\S+),")
 def go(p, env, watch):
     t0 = time.time(); st = dict(rss=0, dropped=False, accepted=None); err = []
     pr = subprocess.Popen([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(MAIN / ".miplib_cache" / f"{p}.mps"), "--time-limit", str(TL), "--threads", "4"], env=base | env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", cwd="/")
@@ -30,6 +31,12 @@ def go(p, env, watch):
             err.append(l)
             if st["accepted"] is None and "start solution from before the restart: accepted" in l: st["accepted"] = l.strip().endswith("true"); st["acc_line"] = len(err)
             if watch and st["accepted"] is None and "start solution is not feasible in the presolved problem" in l: st["dropped"] = True; pr.kill()
+            m = INC.search(l) if "start_inc" not in st else None
+            if m:  # 根の始めの暫定解が渡した解か。前処理で列の数が変わると知らせなしに捨てられ、前処理の中で見つけた別の解が「accepted true」と出る
+                st["start_inc"] = m[1]; o = I[p]["obj"]
+                try: same = abs(abs(float(m[1])) - abs(o)) <= 1e-5 * max(1.0, abs(o))
+                except ValueError: same = False
+                if watch and not same: st["dropped"] = True; pr.kill()
             if watch and st["accepted"] is False: st["dropped"] = True; pr.kill()
     def rss():
         while pr.poll() is None:
@@ -52,9 +59,9 @@ for p in (ONLY or G[g]):
     if nosol: wall, st = 0.0, dict(dropped=True)
     else: res, st, log, wall = go(p, env, arm == "opt")
     if st["dropped"]:
-        o = I[p]["obj"]; e = 1e-6 * max(1.0, abs(o)); first = wall
+        o = I[p]["obj"]; e = 1e-6 * max(1.0, abs(o)); first = wall; lost = st.get("start_inc")
         mode, env = "cutoff", {"ENOMOTO_MIP_CUTOFF": repr(o - e if maximize(p) else o + e), "ENOMOTO_MIP_CUTOFF_USER_TREE": "1"}
-        res, st, log, wall = go(p, env, False); st["dropped_at"] = first
+        res, st, log, wall = go(p, env, False); st["dropped_at"] = first; st["first_inc"] = lost
     with gzip.open(LOGS / f"{arm}_{p}.log.gz", "wt") as f: f.write(log)
     with open(OUT, "a") as f: f.write(json.dumps(dict(problem=p, group=g, arm=arm, mode=mode, tl=TL, src=SRC, st=st, result=res, wall=wall, at=time.strftime("%m-%d %H:%M:%S"))) + "\n")
     print(arm, p, mode, st.get("accepted"), res.get("status"), res.get("time"), res.get("objective"), res.get("bound"), flush=True)
