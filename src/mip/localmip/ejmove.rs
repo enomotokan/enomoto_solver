@@ -202,6 +202,7 @@ impl Ej {
 
     /// 元の点より悪くなった行 (目的の行は除く。行の番号の順)
     fn worse<V: ChainView + ?Sized>(&self, s: &V, q: &Part) -> Vec<usize> {
+        self.rows(q.dl.len());
         let mut o: Vec<usize> = q.dl.iter().filter(|&(&r, &d)| r < s.prob().m && s.viol_at(r, s.act(r) + d) > s.viol_at(r, s.act(r)) + 1e-12).map(|t| *t.0).collect();
         o.sort_unstable();
         o
@@ -234,10 +235,14 @@ impl Ej {
     }
 
     /// 悪くなった行を次々に直す。点数が最良だった所までの手 (正のときだけ)
-    fn repair<V: ChainView + ?Sized>(&self, s: &mut V, mut q: Part, max: usize) -> Option<Mv> {
+    fn repair<V: ChainView + ?Sized>(&self, s: &mut V, q: Part, max: usize) -> Option<Mv> {
+        self.repair_until(s, q, max, &|| false)
+    }
+
+    fn repair_until<V: ChainView + ?Sized>(&self, s: &mut V, mut q: Part, max: usize, halt: &dyn Fn() -> bool) -> Option<Mv> {
         let mut best = (q.score, q.mv.len());
         let mut tried: Vec<usize> = Vec::new();
-        while self.afford() {
+        while self.afford() && !halt() {
             let bad = self.worse(s, &q);
             // 残りの悪い行が全部直っても、今までの最良を越えないなら止める
             if q.score + bad.iter().map(|&r| -self.contrib(s, r, q.dl[&r])).sum::<f64>() <= best.0.max(0.0) + 1e-12 {
@@ -284,6 +289,14 @@ impl Ej {
         }
         o.sort_by(|a, b| b.0.total_cmp(&a.0));
         o
+    }
+
+    /// 試作 `ENOMOTO_MIP_FJ_EJECT` ([`super::super::fjeject`]) の手: `k` と同じで、`halt` が立てばそこまでで止める
+    pub(crate) fn chain<V: ChainView + ?Sized>(&self, s: &mut V, i: usize, max: usize, halt: &dyn Fn() -> bool) -> Option<Mv> {
+        let (_, c) = self.seeds(s, i, max).into_iter().next()?;
+        let mut q = Part::default();
+        self.push(s, &mut q, &c);
+        self.repair_until(s, q, max, halt)
     }
 
     fn arm_k<V: ChainView + ?Sized>(&self, s: &mut V, i: usize, max: usize) -> Option<Mv> {
