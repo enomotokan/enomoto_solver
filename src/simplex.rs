@@ -620,7 +620,14 @@ impl MovedRhs {
     /// `ENOMOTO_T_SHIFT_EXACT=0` で以前の動き
     fn settle(&self, plain: f64) -> f64 {
         let v = self.hi + self.lo;
-        if v.is_finite() && (v - plain).abs() > crate::params::slope_intercept_dual::ROW_INFEAS_TOL && tunable!("ENOMOTO_T_SHIFT_EXACT", 1usize, usize) != 0 { v } else { plain }
+        if !(v.is_finite() && (v - plain).abs() > crate::params::slope_intercept_dual::ROW_INFEAS_TOL) || tunable!("ENOMOTO_T_SHIFT_EXACT", 1usize, usize) == 0 {
+            return plain;
+        }
+        // 診断用: どの行の右辺を替えたか
+        if env_str!("ENOMOTO_DEBUG_SHIFT_EXACT").is_some() {
+            eprintln!("SHIFT_EXACT: right-hand side {plain:e} -> {v:e} (off by {:.2e})", v - plain);
+        }
+        v
     }
 }
 

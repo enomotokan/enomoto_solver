@@ -443,6 +443,24 @@ mod tests {
         }
     }
 
+    /// 大きさ 3.7e10 の行がある問題。連続列を直す LP の最適な点が絶対値の確かめを 5e-6 破って捨てられ、前処理なしの解き直しが
+    /// 時間いっぱい終わらなかった (`mip::repair_postsolved` の磨き)
+    #[test]
+    fn repaired_points_are_refined_on_large_rows() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_1010253", 26047.78369455357)], threads);
+        }
+    }
+
+    /// 行を縮める・割る・列を固定する段が、縮める前の大きさの丸めやずれを落として最適解を切っていたもの: 係数の強化の右辺の丸め (1609112)、
+    /// 幅の細い列の固定で等式に残るずれ (1615728)、整数の行の正規化で消す係数の端数 (1616089)
+    #[test]
+    fn shrunk_rows_keep_the_rounding_of_the_original() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_1609112", 106444.975), ("wide_mip_1615728", 57066.3057694477), ("wide_mip_1616089", 261994.51602864583)], threads);
+        }
+    }
+
     /// 前処理の伝播 (30)・LCG の葉の LP の際どい証明 (86)・行の伝播の丸め (262・2291)・平行移動した右辺の桁落ち (295) で、実行不能としていた
     #[test]
     fn wide_range_mips_are_not_declared_infeasible() {
