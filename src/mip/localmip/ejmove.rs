@@ -51,6 +51,7 @@ impl FjDiag {
 thread_local! {
     pub(crate) static FJD: std::cell::RefCell<Option<Box<FjDiag>>> = const { std::cell::RefCell::new(None) };
     /// [`super::super::fj`] の連鎖の手の見せ方 (`FjView`) が触った列の非零の数
+    static KERN: std::cell::RefCell<Option<std::sync::Arc<super::kern::Kern>>> = const { std::cell::RefCell::new(None) };
     pub(crate) static VIEW_WORK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
@@ -87,14 +88,16 @@ pub(crate) struct Ej {
     pub host: u64,
     /// 手間の上限 (全体)
     pub cap: u64,
-    /// `k`・`r`・`t` の試した回数・当てた回数
-    pub tries: [u64; 3],
-    pub hits: [u64; 3],
+    /// `k`・`r`・`t`・`v` の試した回数・当てた回数
+    pub tries: [u64; 4],
+    pub hits: [u64; 4],
+    /// `v`: 整数の核のベクトル ([`super::kern`])
+    pub kern: Option<std::sync::Arc<super::kern::Kern>>,
 }
 
 impl Ej {
     pub fn new(mode: &str, g: Option<std::sync::Arc<CliqueGraph>>, tour: Option<std::sync::Arc<Tour>>, bin: std::sync::Arc<Vec<bool>>, cap: u64) -> Self {
-        Ej { mode: mode.to_string(), g, tour, bin, own: Default::default(), host: 0, cap, tries: [0; 3], hits: [0; 3] }
+        Ej { mode: mode.to_string(), g, tour, bin, own: Default::default(), host: 0, cap, tries: [0; 4], hits: [0; 4], kern: None }
     }
 
     /// 新しい手の手間が、ほかの手間 (`host`) を越えていないか
@@ -303,6 +306,82 @@ impl Ej {
         let (_, c) = self.seeds(s, i, max).into_iter().next()?;
         let mut q = Part::default();
         self.push(s, &mut q, &c);
+        self.repair(s, q, max)
+    }
+
+    /// 違反行 `i` を直す向きに核のベクトル `t d` を足す。上下限で動けなければ、止めている列を戻す 2 本目を足す。良い順の先頭を直しにつなぐ
+    fn arm_v<V: ChainView + ?Sized>(&self, s: &mut V, i: usize, max: usize) -> Option<Mv> {
+        let k = self.kern.clone()?;
+        let len = s.row(i).len();
+        let act: f64 = s.act(i);
+        self.rows(len.min(max));
+        // 行を直すのに要る左辺の変化 (量は違反、向きは列 1 本の手から読む)
+        let mut need = 0.0;
+        let mut o: Option<(f64, Mv)> = None;
+        for t in 0..len.min(max) {
+            let z = if len <= max { t } else { s.below(len) };
+            let (j, a) = s.row(i)[z];
+            if k.of[j].is_empty() {
+                continue;
+            }
+            if let Some(v) = s.tight_value(i, j, a) {
+                need = s.viol_at(i, act) * (a * (v - s.x(j))).signum();
+            }
+            if need == 0.0 || !act.is_finite() {
+                continue;
+            }
+            let q = k.of[j][s.below(k.of[j].len())] as usize;
+            let d = &k.vec[q];
+            self.rows(d.len());
+            let g: f64 = k.row_dot(s, i, d, &mut |w| self.rows(w));
+            if g == 0.0 {
+                continue;
+            }
+            let sg = if (g > 0.0) == (need > 0.0) { 1.0 } else { -1.0 };
+            let want = (need / g).abs().ceil().max(1.0);
+            // 上下限を守る最大の歩幅と、最初に止める列
+            let room = |s: &V, d: &[(u32, f64)], sg: f64| {
+                let mut r = (f64::INFINITY, usize::MAX);
+                for &(j, c) in d {
+                    let (j, c) = (j as usize, c * sg);
+                    let w = ((if c > 0.0 { s.up(j) - s.x(j) } else { s.lo(j) - s.x(j) }) / c + 1e-9).floor();
+                    if w < r.0 {
+                        r = (w, j);
+                    }
+                }
+                r
+            };
+            let (t0, stop) = room(s, d, sg);
+            let mut put = |s: &mut V, d: &[(u32, f64)], t: f64| {
+                let mv: Mv = d.iter().map(|&(j, c)| (j as usize, s.x(j as usize) + t * c)).collect();
+                let g = self.gain(s, &Part::default(), &mv);
+                if o.as_ref().is_none_or(|b| g > b.0) {
+                    o = Some((g, mv));
+                }
+            };
+            if t0 >= 1.0 {
+                put(s, d, sg * want.min(t0));
+            } else if stop != usize::MAX {
+                let e = &k.vec[k.of[stop][s.below(k.of[stop].len())] as usize];
+                let at = |d: &[(u32, f64)]| d.iter().find(|t| t.0 as usize == stop).map_or(0.0, |t| t.1);
+                let (a, b) = (at(d) * sg, at(e));
+                if b != 0.0 {
+                    let se = -(a.abs() / b.abs()).ceil() * (a * b).signum();
+                    let mut m: std::collections::BTreeMap<u32, f64> = d.iter().map(|&(j, c)| (j, c * sg)).collect();
+                    for &(j, c) in e {
+                        *m.entry(j).or_insert(0.0) += se * c;
+                    }
+                    self.rows(d.len() + 2 * e.len());
+                    let f: Vec<(u32, f64)> = m.into_iter().filter(|t| t.1 != 0.0).collect();
+                    if !f.is_empty() && room(s, &f, 1.0).0 >= 1.0 {
+                        put(s, &f, 1.0);
+                    }
+                }
+            }
+        }
+        let (_, mv) = o?;
+        let mut q = Part::default();
+        self.push(s, &mut q, &mv);
         self.repair(s, q, max)
     }
 
@@ -523,7 +602,7 @@ impl Ej {
         if s.row(i).is_empty() {
             return None;
         }
-        for (z, c) in ['k', 'r', 't'].into_iter().enumerate() {
+        for (z, c) in ['k', 'r', 't', 'v'].into_iter().enumerate() {
             if !self.mode.contains(c) || !self.afford() || (c == 't' && self.tour.is_none()) {
                 continue;
             }
@@ -531,6 +610,7 @@ impl Ej {
             let m = match c {
                 'k' => self.arm_k(s, i, max),
                 'r' => self.arm_r(s, i, max),
+                'v' => self.arm_v(s, i, max),
                 _ => self.arm_t(s, i, max),
             };
             if m.is_some() {
@@ -713,8 +793,8 @@ struct Run {
     first: u64,
     work: u64,
     secs: f64,
-    tries: [u64; 3],
-    hits: [u64; 3],
+    tries: [u64; 4],
+    hits: [u64; 4],
     viol: usize,
     x: Option<Vec<f64>>,
     gstat: [u64; 3],
@@ -743,7 +823,7 @@ pub(crate) fn count(p: &MipProblem, inc: Option<&[f64]>, w: f64, seed: u64) {
             if infeas { lm.set_start(x); } else { lm.inject(x); }
         }
         let z0 = lm.best_obj;
-        lm.ej = Some(Box::new(Ej::new(mode, Some(g.clone()), tour.clone(), bin.clone(), cap)));
+        lm.ej = Some(Box::new(Ej { kern: KERN.with(|c| c.borrow().clone()), ..Ej::new(mode, Some(g.clone()), tour.clone(), bin.clone(), cap) }));
         let hist: RefCell<Vec<(u64, f64)>> = RefCell::default();
         let on = |x: &[f64]| {
             hist.borrow_mut().push((super::EJ_WORK.with(|c| c.get()), p.objective(x)));
@@ -762,6 +842,25 @@ pub(crate) fn count(p: &MipProblem, inc: Option<&[f64]>, w: f64, seed: u64) {
     let num = |v: f64| if v.is_finite() { format!("{v:.10e}") } else { "null".into() };
     eprintln!("CHAINCNT {{\"kind\":\"prob\",\"n\":{},\"m\":{},\"cliques\":{},\"tour_nodes\":{},\"tour_arcs\":{}}}", p.n, p.m, g.long_rows().len(), tour.as_ref().map_or(0, |t| t.node.len()), tour.as_ref().map_or(0, |t| t.arcs.len()));
     let part = env_str!("ENOMOTO_MIP_DEBUG_CHAINCNT_PART").unwrap_or("lf");
+    if part.contains('s') || part.contains('E') {
+        // 整数の核のベクトル (analysis/kerncnt_20261231): `s` 構造だけ (根の前)、`E` 時間切れの終わりの解から b・b2・k・v
+        let k = std::sync::Arc::new(super::kern::Kern::new(p, seed));
+        eprintln!("CHAINCNT {{\"kind\":\"kern\",\"n\":{},\"nint\":{},{}}}", p.n, p.is_int.iter().filter(|b| **b).count(), k.stat);
+        let Some(x) = inc.filter(|x| part.contains('E') && p.is_feasible(x, 1e-6)) else { return };
+        let z = p.objective(x);
+        eprintln!("CHAINCNT {{\"kind\":\"direct\",\"z0\":{},{}}}", num(z), k.direct(p, x));
+        KERN.with(|c| *c.borrow_mut() = Some(k.clone()));
+        for sd in 1..=5u64 {
+            for (a, m, o) in [("b", "", 0), ("k", "k", 0), ("v", "v", 0), ("b2", "", 100)] {
+                if a == "v" && k.vec.is_empty() {
+                    continue;
+                }
+                let r = run(Some(x), false, m, None, w, seed ^ (sd + o).wrapping_mul(0x9E37_79B9_7F4A_7C15), None);
+                eprintln!("CHAINCNT {{\"kind\":\"end300\",\"z0\":{},\"seed\":{sd},\"arm\":\"{a}\",\"obj\":{},\"at\":{},\"work\":{},\"secs\":{:.3},\"tries\":{:?},\"hits\":{:?}}}", num(z), num(r.obj), r.at, r.work, r.secs, r.tries, r.hits);
+            }
+        }
+        return;
+    }
     if part.contains('f') || part.contains('h') {
         let arms: [(&str, bool, bool, bool); 5] = [("f0", false, false, false), ("f3", false, false, false), ("f1", true, false, false), ("f1x", true, false, true), ("f2", false, true, false)];
         // `h`: 今の FJ と F3 だけ
