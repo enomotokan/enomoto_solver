@@ -52,17 +52,17 @@ elif sys.argv[1] == "dist":
             print(f"、一番良い解の誤りのうち拾える割合 {(u & e).sum() / max(e.sum(), 1):.0%} (外す列 {u.sum() / n:.1%})")
 elif sys.argv[1] == "sub":
     wh = sys.argv[2] if len(sys.argv) > 2 else "best"
-    done = {tuple(json.loads(l)[k] for k in ("p", "wh", "arm", "f", "seed")) for l in open(E + "/sub.jsonl")} if os.path.exists(E + "/sub.jsonl") else set()
-    for sd in (1, 2, 3):
+    done = {tuple(json.loads(l)[k] for k in ("p", "wh", "arm", "f", "seed")) for l in open(E + "/sub.jsonl") if '"err"' not in l} if os.path.exists(E + "/sub.jsonl") else set()
+    for sd in ((1, 2) if wh == "big" else (1, 2, 3)):
         for p in PS:
             K = pick(p)
             if len(K) < 3: continue
-            (t, s) = K[0] if wh == "best" else K[-1]; x = rd(t[2]); ii = info(p)[0]; f = lambda y, nm: (np.savetxt(f"{E}/{p}_{wh}_{nm}.x", y, fmt="%r"), f"{E}/{p}_{wh}_{nm}.x")[1]  # noqa: E731
+            (t, s) = K[-1] if wh == "worst" else K[0]; x = rd(t[2]); ii = info(p)[0]; f = lambda y, nm: (np.savetxt(f"{E}/{p}_{wh}_{nm}.x", y, fmt="%.17g"), f"{E}/{p}_{wh}_{nm}.x")[1]  # noqa: E731
             pool = [y for y in (rd(q[2]) for q in sols(p, s)[1:]) if (np.abs(y - x)[ii] > .5).any()][:2]; oth = [y for y in (rd(q[0][2]) for q in K if q[1] != s) if (np.abs(y - x)[ii] > .5).any()][:2]
             ref = f(x, "ref"); A = {"rins": "rinsd"}
             if pool: A["within"] = "cross:" + ",".join(f(y, f"w{i}") for i, y in enumerate(pool))
             if oth: A["indep"] = "cross:" + ",".join(f(y, f"o{i}") for i, y in enumerate(oth))
-            for fr in (0.9, 0.7):
+            for fr in ((0.5, 0.3) if wh == "big" else (0.9, 0.7)):
                 a = list(A.items()); a = a[(sd - 1) % len(a):] + a[: (sd - 1) % len(a)]
                 for arm, nb in a:
                     if (p, wh, arm, fr, sd) in done: continue
