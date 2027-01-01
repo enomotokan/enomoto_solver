@@ -428,7 +428,7 @@ impl<L: MipLp> Solver<'_, L> {
 
     /// 単体表の行 (`t` に残した、基底の整数列 `k`、値の小数部 `f0`) から GMI カットの元の離接を作る (Karamanov・Cornuéjols "Branching on
     /// general disjunctions")。整数の非基底は ᾱ の小数部が `f0` 以下なら切り捨て、越えれば切り上げ。左辺が整数の行の余りは行の式に戻す
-    fn disj_of(&mut self, t: &Tab, k: usize, f0: f64) -> Option<Vec<(usize, f64)>> {
+    fn disj_raw(&mut self, t: &Tab, k: usize, f0: f64) -> Vec<(usize, f64)> {
         let rnd = |g: f64| {
             let fl = (g + 1e-9).floor();
             if g - fl <= f0 { fl } else { fl + 1.0 }
@@ -464,7 +464,12 @@ impl<L: MipLp> Solver<'_, L> {
                 }
             }
         }
-        let c: Vec<(usize, f64)> = acc.into_iter().filter(|e| e.1 != 0.0).collect();
+        acc.into_iter().filter(|e| e.1 != 0.0).collect()
+    }
+
+    /// [`Self::disj_raw`] のうち、式として使えるもの
+    fn disj_of(&mut self, t: &Tab, k: usize, f0: f64) -> Option<Vec<(usize, f64)>> {
+        let c = self.disj_raw(t, k, f0);
         // 係数の和の誤差の許し ([`is_frac`]) で大きい式は外れる。長さは節のカットと同じ上限
         (c.len() > 1 && c.len() <= self.node_maxlen() && c.iter().all(|e| e.1.fract() == 0.0)).then_some(c)
     }
@@ -724,6 +729,26 @@ impl<L: MipLp> Solver<'_, L> {
             let mut cols: Vec<(usize, f64, f64)> = cands.iter().filter(|c| c.0 < n).copied().collect();
             cols.sort_by(|a, b| b.2.total_cmp(&a.2));
             let wide = has('w');
+            // 診断 `g`: 根の近くで、全部の小数の整数列から作った離接が、どの条件で候補から外れるか (並びは深さの順)
+            if has('g') && self.nodes <= 1 {
+                let mut out: Vec<(f64, String)> = Vec::new();
+                for j in (0..n).filter(|&j| p.is_int[j] && is_frac(x[j], 1.0)) {
+                    let rank = cols.iter().position(|c| c.0 == j);
+                    let Some(&s) = pos.get(&j) else { continue };
+                    let w = self.lp.basis_inverse_row_sparse(s);
+                    self.tab_row(&mut t, &w, &[], j);
+                    let f0 = x[j] - x[j].floor();
+                    let c = self.disj_raw(&t, j, f0);
+                    let d = 1.0 / self.disj_norm(&t, f0).max(1e-30).sqrt();
+                    let (v, a) = c.iter().fold((0.0, 0.0), |(v, a), &(j, c)| (v + c * x[j], a + c.abs()));
+                    let (gl, gu) = Self::brx_range(&c, &self.dom.global_lo, &self.dom.global_up);
+                    let cost = c.iter().filter(|e| p.cost[e.0] != 0.0).count();
+                    let head: Vec<(usize, f64, f64, f64)> = c.iter().take(4).map(|e| (e.0, e.1, self.dom.global_lo[e.0], self.dom.global_up[e.0])).collect();
+                    out.push((d, format!("BRD {} src {j} rank {rank:?}/{} depth {d:.5} len {} max {} costed {cost} v {v:.6} frac {} range {gl} {gu} key {:x} {head:?}", self.nodes, cols.len(), c.len(), self.node_maxlen(), is_frac(v, a), fp(&c))));
+                }
+                out.sort_by(|a, b| b.0.total_cmp(&a.0));
+                out.iter().take(25).for_each(|e| eprintln!("{}", e.1));
+            }
             let mut deep: Vec<(f64, BranchExpr)> = Vec::new();
             for &(j, v, _) in cols.iter().take(if wide { usize::MAX } else { la }) {
                 let Some(&s) = pos.get(&j) else { continue };
@@ -788,6 +813,11 @@ impl<L: MipLp> Solver<'_, L> {
             let u = [u[0].min(gap / f.max(1e-6)), u[1].min(gap / (1.0 - f).max(1e-6))];
             let score = self.brrow_score(j, f, u);
             sc.push((score, v, u, old, key, e));
+        }
+        if has('g') && self.nodes <= 1 {
+            let mut o: Vec<(f64, String)> = sc.iter().map(|e| (e.0, format!("BRS {} kind {} len {} v {:.6} score {:.4e} pen {:.4e} {:.4e} key {:x}", self.nodes, e.5.kind, e.5.c.len(), e.1, e.0, e.2[0], e.2[1], e.4))).collect();
+            o.sort_by(|a, b| b.0.total_cmp(&a.0));
+            o.iter().enumerate().filter(|(i, e)| *i < 25 || e.1.contains("kind 2")).for_each(|(i, e)| eprintln!("{} rank {i}/{}", e.1, o.len()));
         }
         sc.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.4.cmp(&b.4)));
         // 強分枝をしない節では、今の一番に勝つ 1 本だけ
