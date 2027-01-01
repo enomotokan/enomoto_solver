@@ -3,7 +3,7 @@
 //! 整数列だけ・係数を誤差なしで整数に直せる行 `i` の左辺を、係数の最大公約数の刻み `g` で割った `t = a x / g` は、整数解ではいつも整数。
 //! 今の LP 解で `t` が小数なら `t <= ⌊t⌋` と `t >= ⌈t⌉` で分けられる。分枝の変数として論理変数の番号 `n + i` を使い、列の候補と同じ点数・
 //! 同じ強分枝の枠で競わせる。行は足さず、行の上下限を節の中だけ変える (LP: [`crate::simplex::mip_lp::TwoStageLp::set_row_units`]、
-//! 定義域: [`super::domain::Domain::set_row_units`])。`e` は LP にない式 (行の一部の和・クリークの全体と半分・GMI の元の離接。1 種だけなら
+//! 定義域: [`super::domain::Domain::set_row_units`])。`e` は LP にない式 (行の 0-1 列の個数の和の全部と一部・一般整数列の和・クリークの全体と半分・GMI の元の離接。1 種だけなら
 //! `S`・`Q`・`D`) も候補にし、行を 1 本足して分ける (1 スレッドだけ)。`F` は式があれば必ず式で分ける (fuzz 用)。
 //! `m` は両側の観測がない式を予測だけでは選ばない、`w` は D を全部の小数の列から作って深さの順に取る、`g` は予測と実測を書き出す (診断)、
 //! `s` はどの節でも列・行と式の上位を同じ本数だけ必ず強分枝する (切り分け用)。`b` は観測のない候補の初めの予測を罰金 (双対単体法 1 歩分の伸び) にする
@@ -100,7 +100,7 @@ impl Units {
             }
         }
         // 候補の行がなくても、`e` の式は列だけから作れる
-        (!rows.is_empty() || has('e') || has('D') || has('Q')).then(|| Units { g: Arc::new(g), rows })
+        (!rows.is_empty() || ['e', 'S', 'Q', 'D'].into_iter().any(has)).then(|| Units { g: Arc::new(g), rows })
     }
 }
 
@@ -260,6 +260,9 @@ pub(super) struct Exprs {
     /// 元の行の左辺の刻み (整数だけの行でなければ 0。初めに使うときに作る)
     row_unit: Vec<f64>,
     cut_unit: HashMap<u64, f64>,
+    /// 診断 `g`: 測る前の (両側の伸びの予測, 観測の数) と、測った (分枝の変数, 値) の両側の伸び (閉じた側は無限)
+    pre: ([f64; 2], u32),
+    meas: HashMap<(usize, u64), [f64; 2]>,
 }
 
 /// 単体表の行を出すための今の LP の写しと作業域
@@ -470,9 +473,24 @@ impl<L: MipLp> Solver<'_, L> {
         gs
     }
 
+    /// 診断 `g`: 測る前の予測を控える
+    pub(super) fn brx_pre(&mut self, j: usize, v: f64, u: Option<[f64; 2]>) {
+        let (cd, cu) = u.map_or_else(|| (self.pc.cost_down(j), self.pc.cost_up(j)), |u| self.brrow_unit(j, u));
+        let f = self.bfr(j, v);
+        self.brx.pre = ([cd * f, cu * (1.0 - f)], self.pc.min_observations(j));
+    }
+
+    /// 診断 `g`: 分けた子の節の LP の実際の伸びを、強分枝で測った伸びと並べる。最後の数は、子の LP 解が分けた側を破っている量
+    pub(super) fn brx_child(&self, j: usize, up: bool, v: f64, x: f64, gain: f64, closed: bool) {
+        let m = self.brx.meas.get(&(j, v.to_bits())).map_or(f64::NAN, |g| g[up as usize]);
+        let kind = if j < self.p.n { -2 } else if j < self.p.n + self.p.m { -1 } else { self.brx.ex[j - self.p.n - self.p.m].kind as i32 };
+        let bad = if up { v.ceil() - x } else { x - v.floor() };
+        eprintln!("BRC {} {kind} {} {m:.6e} {gain:.6e} {} {:.3e}", self.nodes, up as u8, closed as u8, bad.max(0.0));
+    }
+
     /// 診断 `g`: 強分枝で測った候補の、予測の点数・実測の伸び・打ち切りと、式なら構成する列の衝突・推論・打ち切りの率の集め方 3 通り
     /// (平均・小数の度合いの重み付き平均・最大) を [下, 上] で出す
-    pub(super) fn brx_diag(&self, j: usize, v: f64, pred: f64, u: Option<[f64; 2]>, gains: [f64; 2], cut: [bool; 2], node_obj: f64) {
+    pub(super) fn brx_diag(&mut self, j: usize, v: f64, pred: f64, gains: [f64; 2], cut: [bool; 2], node_obj: f64) {
         let (n, m) = (self.p.n, self.p.m);
         let gap = self.prune_limit() - node_obj;
         let c: Vec<(usize, f64)> = match j {
@@ -481,9 +499,9 @@ impl<L: MipLp> Solver<'_, L> {
             _ => self.brx.ex[j - n - m].c.clone(),
         };
         let kind = if j < n { -2 } else if j < n + m { -1 } else { self.brx.ex[j - n - m].kind as i32 };
-        let (cd, cu) = u.map_or_else(|| (self.pc.cost_down(j), self.pc.cost_up(j)), |u| self.brrow_unit(j, u));
-        let f = self.bfr(j, v);
-        let mut out = format!(" {:.6e} {:.6e}", cd * f, cu * (1.0 - f));
+        self.brx.meas.insert((j, v.to_bits()), [0, 1].map(|k| if cut[k] { f64::INFINITY } else { gains[k] }));
+        let (pg, obs) = self.brx.pre;
+        let mut out = format!(" {:.6e} {:.6e}", pg[0], pg[1]);
         for what in 0..3 {
             for up in [false, true] {
                 let (mut s, mut ws, mut w, mut mx) = (0.0, 0.0, 0.0, 0.0f64);
@@ -501,7 +519,7 @@ impl<L: MipLp> Solver<'_, L> {
                 out += &format!(" {:.6e} {:.6e} {:.6e}", s / c.len() as f64, if w > 0.0 { ws / w } else { s / c.len() as f64 }, mx);
             }
         }
-        eprintln!("BRG {} {kind} {} {} {v:.6} {pred:.6e} {:.6e} {:.6e} {} {} {gap:.6e} {:.3e}{out}", self.nodes, c.len(), self.pc.min_observations(j), gains[0], gains[1], cut[0] as u8, cut[1] as u8, self.pc.cw_dyn * self.pc.cw_mult);
+        eprintln!("BRG {} {kind} {} {} {v:.6} {pred:.6e} {:.6e} {:.6e} {} {} {gap:.6e} {:.3e}{out}", self.nodes, c.len(), obs, gains[0], gains[1], cut[0] as u8, cut[1] as u8, self.pc.cw_dyn * self.pc.cw_mult);
     }
 
     /// LP の行 `i` の左辺が整数列だけで、刻み g の倍数になるなら g (そうでなければ 0)。上下限も g の倍数のときだけ
@@ -630,16 +648,24 @@ impl<L: MipLp> Solver<'_, L> {
             rows.sort_unstable();
             rows.dedup();
             for i in rows {
-                let g = self.int_unit(i);
                 let r = &p.rows[i];
-                // 係数が全部同じ行 (個数の行・クリーク・分割)
-                if g <= 0.0 || !(r.iter().all(|e| e.1 == g) || r.iter().all(|e| e.1 == -g)) {
-                    continue;
+                let (glo, gup) = (&self.dom.global_lo, &self.dom.global_up);
+                let bin = |j: usize| p.is_int[j] && glo[j] == 0.0 && gup[j] == 1.0;
+                let bins: Vec<u32> = r.iter().filter(|e| bin(e.0)).map(|e| 2 * e.0 as u32).collect();
+                let gens: Vec<u32> = r.iter().filter(|e| p.is_int[e.0] && glo[e.0] < gup[e.0] && !bin(e.0)).map(|e| 2 * e.0 as u32).collect();
+                let g = self.int_unit(i);
+                // 係数が全部同じ行 (個数の行・クリーク・分割) は、全体の和が行の左辺そのもの
+                let same = g > 0.0 && (r.iter().all(|e| e.1 == g) || r.iter().all(|e| e.1 == -g));
+                // 行の 0-1 列の個数の和・一般整数列の和 (係数は 1 に置き直すので、行の係数がばらばらでも、連続列があっても使える)
+                for l in [&bins, &gens] {
+                    if l.len() >= 2 && !(same && l.len() == r.len()) && is_frac(l.iter().map(|&u| lit_val(u)).sum(), l.len() as f64) {
+                        made.push(BranchExpr { c: lits_expr(l).0, rest: Vec::new(), rest_at: f64::INFINITY, kind: 0 });
+                    }
                 }
-                let mut v: Vec<(u32, f64)> = r.iter().filter(|e| x[e.0] > FEASTOL).map(|e| (2 * e.0 as u32, x[e.0])).collect();
+                let mut v: Vec<(u32, f64)> = bins.iter().map(|&u| (u, lit_val(u))).filter(|e| e.1 > FEASTOL).collect();
                 let Some(h) = half(&mut v) else { continue };
                 let a: Vec<u32> = v[..h].iter().map(|e| e.0).collect();
-                let cap = if r[0].1 > 0.0 { p.row_up[i] / g } else { -p.row_lo[i] / g };
+                let cap = if !same { f64::INFINITY } else if r[0].1 > 0.0 { p.row_up[i] / g } else { -p.row_lo[i] / g };
                 let clq = cap < 2.0 && r.iter().all(|e| p.col_lo[e.0] >= 0.0 && p.col_up[e.0] <= 1.0);
                 let rest = if clq { r.iter().map(|e| 2 * e.0 as u32).filter(|u| !a.contains(u)).collect() } else { Vec::new() };
                 made.push(BranchExpr { c: lits_expr(&a).0, rest, rest_at: if clq { 1.0 } else { f64::INFINITY }, kind: 0 });

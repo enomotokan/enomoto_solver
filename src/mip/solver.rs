@@ -27540,6 +27540,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         } else {
                             self.pc.add_observation(j, up, delta, node_obj - parent_obj);
                         }
+                        if self.brrow.is_some() && super::brrow::has('g') {
+                            self.brx_child(j, up, parent_val, x, node_obj - parent_obj, node_obj >= self.prune_limit());
+                        }
                     }
                 }
                 // `ENOMOTO_MIP_RCROW` (既定 `re`) の `e`: 木の最初の根のノード (根の終わりの固定が入った LP) からも行を作る
@@ -36129,6 +36132,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             tried += 1;
             super::brrow::count(3, (j >= self.p.n) as u64);
             self.brx_note(j, 3);
+            if self.brrow.is_some() && super::brrow::has('g') {
+                self.brx_pre(j, v, brpen.get(&j).copied());
+            }
             // 根の解発見スレッドが動いている間は、強分岐の候補ごとにその解を受け取る (既定で使う。`ENOMOTO_MIP_NO_FIND_POLL_SB` で使わない)。
             // neos-950242 では解発見スレッドの局所探索が 12.5 秒に 4 (= 根の LP の値) を出すが、主は最初のノードの強分岐
             // (約 13 秒) の間受け取らず、25.5 秒まで暫定解が 19 のままだった。暫定解でこのノードが刈れるなら強分岐をやめる
@@ -37147,7 +37153,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 return BranchAction::Resolve;
             }
             if self.brrow.is_some() && super::brrow::has('g') {
-                self.brx_diag(j, v, pscore, brpen.get(&j).copied(), gains, cut, node_obj);
+                self.brx_diag(j, v, pscore, gains, cut, node_obj);
             }
             if cut[0] || cut[1] {
                 continue;
