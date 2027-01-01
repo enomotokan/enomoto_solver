@@ -272,7 +272,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 演算数を数えて手間の期限で止める (スレッドの手間の合計には足さない: [`crate::ticks::ipm_add`])。壁時計の期限は 10 倍の安全網にする
         // 試作 `ENOMOTO_MIP_HO4_ACFIX=d` ([`Self::acfix_dual`]): 費用 0 の内点法を、丸めの内点法とは別に同じ予算 (壁時計) で先に回す
         // (丸めの手間の予算 (`DET1T` の `i`) の中で回すと、satellites2-40 では 14 反復で手間の上限に当たり、双対が固定を示せなかった)
-        if !self.params.submip && self.snap.is_none() && acfix_d() {
+        // 試作 `ENOMOTO_MIP_ZEROCOL` の `m`: 前処理の終わりで同じ内点法を済ませていれば、最初の根では回さない
+        if !self.params.submip && self.snap.is_none() && acfix_d() && !(self.params.zerocol_ran && self.params.restarts == 0) {
             // 1 スレッドの手間の時計 (`DET1T` の `i`) では、予算を手間でも数えて止める (道筋が壁時計によらない)。壁時計の期限は予算のまま:
             // 内点法の下ごしらえ (KKT の並べ方など) は手間に入らないので、丸めと同じ 10 倍の安全網にすると、bohle では下ごしらえだけで
             // 300 秒 (600 秒の 1T) 回った。壁時計で止まるのは手間の進みが遅い下ごしらえの間だけになる
@@ -498,8 +499,20 @@ pub(super) fn centralrnd(c: char) -> bool {
 /// S の点 x について Σ_j d_j (x_j - 使った境界) = -L(y) を与え、各項は 0 以上。固定する列は、その列の項で使った境界から測る)。
 /// 丸めの余裕: 行の許容 (受け取る点は行を 1e-6 まで破る) の分 1e-6 / |a_ij| と、和の丸めの 1e-9 × (|右辺| + 残りの項の絶対値の和) / |a_ij| だけ緩める
 pub(super) fn acfix_derived_bounds(p: &crate::mip::problem::MipProblem, dom: &super::domain::Domain) -> (Vec<f64>, Vec<f64>) {
-    let (mut lo, mut up) = (dom.global_lo.clone(), dom.global_up.clone());
-    let (lo0, up0) = (lo.clone(), up.clone());
+    acfix_derive(p, &dom.global_lo, &dom.global_up)
+}
+
+/// `p` の境界から導いても両側とも無限のままの自由な列があるか (`f` と同じ条件、src/mip/zerocol.rs)
+pub(super) fn acfix_has_free_column(p: &crate::mip::problem::MipProblem) -> bool {
+    if (0..p.n).all(|j| p.col_lo[j].is_finite() || p.col_up[j].is_finite()) {
+        return false;
+    }
+    let (lo, up) = acfix_derive(p, &p.col_lo, &p.col_up);
+    (0..p.n).any(|j| !lo[j].is_finite() && !up[j].is_finite())
+}
+
+fn acfix_derive(p: &crate::mip::problem::MipProblem, lo0: &[f64], up0: &[f64]) -> (Vec<f64>, Vec<f64>) {
+    let (mut lo, mut up) = (lo0.to_vec(), up0.to_vec());
     for (i, row) in p.rows.iter().enumerate() {
         // 活動度の最小・最大 (有限の項の和、無限の項の数と最後の列)、項の絶対値の和
         let (mut mn, mut mx, mut nmn, mut nmx, mut jmn, mut jmx, mut abs) = (0.0f64, 0.0f64, 0usize, 0usize, usize::MAX, usize::MAX, 0.0f64);
