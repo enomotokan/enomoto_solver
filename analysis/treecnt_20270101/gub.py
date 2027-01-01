@@ -3,7 +3,7 @@
 ソルバーの木とは別の、外の小さな木で測る。1T、HiGHS の双対単体法。
 
 count: 列の分枝 (強分枝の値が最良の列) で幅優先に浅い木 (31 節まで) を作り、各節で列の候補と組の候補を同じ数 (40 ずつ) まで両側とも LP で解く。
-tree : 下界の小さい節から開く木 (最良優先) を 4 つの腕で作り、下界の伸びをノード数ごとに記す。C40 = 列 40、G = 列 20 + 組 20、K = 列 20 + クリーク 20、D = 列 20 + カットの元の離接 20。
+tree : 下界の小さい節から開く木 (最良優先) を 4 つの腕で作り、下界の伸びをノード数ごとに記す。C = 1 列、CR = 1 列 + もう LP にある行 (R)、MIX = 全種類。どれも軽い点数の上位 40 本を両側とも解き、同じ点数 (積) で競わせる。
 組の候補:
   gub : 0-1 だけ・係数が同じで「ちょうど 1 つ / 高々 1 つ」の行。並べ方 4 つ (番号・目的・LP の値・同じ列を一番多く含むほかの行の係数) で前から足して和が半分に近い所で 2 つに割り、片側の和 = 0 で分ける。
   sum : 行の 0-1 の部分の和 (全部と、並べ方ごとの前の部分)。和が分数なら <= 切り下げ / >= 切り上げ。
@@ -317,8 +317,26 @@ def piv(d): # 候補の離接を (列, 係数, 今の値) に
     if d[0] == "col": return np.array([d[2]]), np.ones(1), d[3]
     if d[0] == "one": J, w, _ = ones(d[2]); return J, w, None
     return d[2][0], d[2][1], d[3]
-def allcands(x, dj, lo, up, nc, ng, nk, nd): # 全種類の候補と軽い点数。LP (節の最適基底) が載っている間に呼ぶ
-    L_ = [(k, d) for k, d, _ in sugg_cols(x, lo, up, nc)] + [(k, d) for k, d, _ in sugg_groups(x, lo, up, ng) if d[0] != "gub"] + [(k, d) for k, d, _ in sugg_clq(x, lo, up, dj, nk)] + [(k, d) for _, k, d in disj(x, lo, up)[:nd]]
+ROWS = None
+def rowsR(x, lo, up, K): # R: もう LP にある行で、自由な列が整数だけ・約せば整数係数・左辺が分数のもの。行の番号 < m0 は元の行、以上はカットの行。木で足した和の行は除く
+    global ROWS
+    if ROWS is None: # 根で 1 回だけ作る (大域の境界で固定の列は除く)
+        LL = h.getLp(); aa = LL.a_matrix_; N_ = (sp.csc_matrix if aa.format_ == highspy.MatrixFormat.kColwise else sp.csr_matrix)((np.array(aa.value_), np.array(aa.index_), np.array(aa.start_)), shape=(LL.num_row_, n)).tocsr(); S_ = []
+        for i in range(LL.num_row_ if not RX else min(RX.values())):
+            J, a = N_.indices[N_.indptr[i]:N_.indptr[i + 1]], N_.data[N_.indptr[i]:N_.indptr[i + 1]]; k = free[J]; J, a = J[k], a[k]
+            if len(J) < 2 or not isint[J].all(): continue
+            s = a / np.abs(a).min(); q = next((t for t in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 20, 60) if np.abs(s * t - np.round(s * t)).max() < 1e-7 and np.abs(s * t).max() <= 1e5), None)
+            if q is None: continue
+            r = np.round(s * q); r /= np.gcd.reduce(np.abs(r).astype(np.int64)); o = np.argsort(J); S_.append((i, J[o].astype(np.int64), r[o]))
+        ROWS = (S_, mat([(J, w) for _, J, w in S_]))
+    S_, MR = ROWS
+    if not S_: return [], [0, 0]
+    v = MR @ x; f = np.abs(v - np.round(v)); nf = (MR != 0).astype(float) @ (((np.abs(x - np.round(x)) > 1e-6) & isint) * 1.0); ok = np.flatnonzero((f > 1e-4) & (nf >= 2)); ok = ok[np.argsort(-(f * np.sqrt(nf))[ok], kind="stable")]
+    return [(("sum", S_[i][1].tobytes(), S_[i][2].tobytes()), ("sum", "R" if S_[i][0] < m0 else "Rカット", (S_[i][1], S_[i][2]), float(v[i]))) for i in ok[:K]], [int(sum(S_[i][0] < m0 for i in ok)), int(sum(S_[i][0] >= m0 for i in ok))]
+NR = [0, 0]
+def allcands(x, dj, lo, up, nc, ng, nk, nd, nr): # 全種類の候補と軽い点数。LP (節の最適基底) が載っている間に呼ぶ
+    LR, NR[:] = rowsR(x, lo, up, nr)
+    L_ = [(k, d) for k, d, _ in sugg_cols(x, lo, up, nc)] + LR + [(k, d) for k, d, _ in (sugg_groups(x, lo, up, ng) if ng else []) if d[0] != "gub"] + [(k, d) for k, d, _ in (sugg_clq(x, lo, up, dj, nk) if nk else [])] + [(k, d) for _, k, d in (disj(x, lo, up)[:nd] if nd else [])]
     LL = h.getLp(); aa = LL.a_matrix_; N_ = (sp.csc_matrix if aa.format_ == highspy.MatrixFormat.kColwise else sp.csr_matrix)((np.array(aa.value_), np.array(aa.index_), np.array(aa.start_)), shape=(LL.num_row_, n)).tocsr(); NT = N_.T.tocsr(); S_ = h.getSolution(); rv, rd = np.array(S_.row_value), np.array(S_.row_dual); l, u = np.array(LL.row_lower_), np.array(LL.row_upper_)
     bv = np.asarray(h.getBasicVariables()[1]); nb = highspy.HighsBasisStatus.kBasic; Bs = h.getBasis(); cN = np.array([s != nb for s in Bs.col_status]) & (up > lo + 1e-9); rN = np.array([s != nb for s in Bs.row_status]) & (u > l + 1e-9); fixr = np.array([s != nb for s in Bs.row_status])
     cU, rU = up - x < x - lo, np.abs(u - rv) < np.abs(rv - l); out = []; seen = set(); BC = np.flatnonzero(bv >= 0)
@@ -338,14 +356,19 @@ def allcands(x, dj, lo, up, nc, ng, nk, nd): # 全種類の候補と軽い点数
         pr = [CQ.propagate(M, Mc, rlo, rup, lo, up, isint, np.asarray(L2, np.int64), n, None, None) if len(L2) else 0 for L2 in s2] if s2 else [0, 0]; hs = hist2.get(k)
         out.append((k, d, dict(f=min(f, 1 - f), dep=min(f, 1 - f) / nw, pen=R_, pr=pr, row=int(d[0] != "col"), hs=[hs[0] / hs[2], hs[1] / hs[2]] if hs else None)))
     return out
+def light(AC): # 罰金の積の順位 + 履歴の順位 (履歴は「ある」ものを先に)
+    a = sorted(range(len(AC)), key=lambda i: -max(AC[i][2]["pen"][0], 1e-9) * max(AC[i][2]["pen"][1], 1e-9)); b = sorted(range(len(AC)), key=lambda i: -(max(AC[i][2]["hs"][0], 1e-6) * max(AC[i][2]["hs"][1], 1e-6) if AC[i][2]["hs"] else -1)); r = [0] * len(AC)
+    for o in (a, b):
+        for k, i in enumerate(o): r[i] += k
+    return [AC[i] for i in sorted(range(len(AC)), key=lambda i: r[i])]
 hist2 = {} # 候補の鍵 -> 両側の伸びの和と回数 (この木の前の節)
 def learn2(k, g_): w = hist2.setdefault(k, [0.0, 0.0, 0]); w[0] += g_[0] / GAP; w[1] += g_[1] / GAP; w[2] += 1
-def kind(d): return "列" if d[0] == "col" else "クリーク" + ("全体" if not len(d[3]) else "半分") if d[0] == "one" else "D" if d[1] == "D" else "和の全部" if d[1].endswith("全部") else "整数の和" if d[0] == "int" else "和の一部"
+def kind(d): return "列" if d[0] == "col" else "クリーク" + ("全体" if not len(d[3]) else "半分") if d[0] == "one" else d[1] if d[1] in ("D", "R", "Rカット") else "和の全部" if d[1].endswith("全部") else "整数の和" if d[0] == "int" else "和の一部"
 import zlib
 def kid(k): return zlib.crc32(repr([a if isinstance(a, (str, int)) else a.hex() for a in k]).encode())
 def prod(g): return max(g[0], EPS) * max(g[1], EPS)
 def learn(q, d, g, s):
-    w = hist.setdefault(q, [0.0, 0]); f = s["s"] if d[0] != "col" else min(fr(d[3]), 1 - fr(d[3]))
+    w = hist.setdefault(q, [0.0, 0]); f = s.get("s", 1.0) if d[0] != "col" else min(fr(d[3]), 1 - fr(d[3]))
     w[0] += math.sqrt(prod(g)) / GAP / max(f if d[0] == "col" else 1.0, 1e-6); w[1] += 1
 def load(nd):
     lo, up = lo0.copy(), up0.copy(); rows = {}
@@ -380,14 +403,17 @@ def run(kc, kg, order, arm=""):
         if nd.lb >= CUT - 1e-9 * abs(CUT): continue
         lo, up, bad = load(nd)
         if bad: continue
-        z, st = solve(nd.lb, True)
+        i0_ = stat["iters"]; z, st = solve(nd.lb, True); stat["nodeit"] = stat.get("nodeit", 0) + stat["iters"] - i0_
         if st == "cut": continue
         if st == "lim": why = "節の LP"; break
         x = np.array(h.getSolution().col_value); dj = np.array(h.getSolution().col_dual); y0 = np.array(h.getSolution().row_dual); bas = h.getBasis(); C = sugg_cols(x, lo, up, kc); DJ = disj(x, lo, up) if mode in ("dis", "ecut") or arm == "D" else []
         if not C: leaf = min(leaf, z); continue
-        AC = allcands(x, dj, lo, up, 40, 30, 30, 20) if mode == "mix" else []
+        AC = allcands(x, dj, lo, up, 40, 30, 30, 20, 40) if mode == "mix" else allcands(x, dj, lo, up, *dict(C=(40, 0, 0, 0, 0), CR=(40, 0, 0, 0, 40), MIX=(40, 30, 30, 20, 40))[arm]) if arm in ("C", "CR", "MIX") else []
+        if arm in ("C", "CR", "MIX"): # 全種類を同じ点数で: 軽い点数の上位 40 本を両側とも解く
+            T_ = [(prod(g := probe(z, d, bas, lo, up, n)), g, k, d, s) for k, d, s in light(AC)[:40]]; [learn2(e[2], e[1]) for e in T_]; C = []
         R = [(prod(g := probe(z, d, bas, lo, up, n)), g, k, d, s) for k, d, s in C]
         Q = [(prod(g := probe(z, d, bas, lo, up, n)), g, k, d, s) for k, d, s in ([] if not kg or mode == "clq" else [(k, d, {"s": 1.0}) for _, k, d in DJ[:kg]] if arm == "D" else sugg_clq(x, lo, up, dj, kg) if arm == "K" else sugg_groups(x, lo, up, kg))]
+        if arm in ("C", "CR", "MIX"): R, Q = T_, []
         for _, g, k, d, s in R + Q: learn(k, d, g, s)
         bc = max(R, key=lambda e: e[0]); bg = max(Q, key=lambda e: e[0]) if Q else None; done += 1
         b = bc if order == "bfs" or bg is None or bg[0] <= bc[0] * 1.0001 else bg
@@ -403,18 +429,18 @@ def run(kc, kg, order, arm=""):
                 for i_ in rk: s_ = stat["iters"]; g_ = probe(z, DJ[i_][2], bas, lo, up, n); dd.append([i_, DJ[i_][0], len(DJ[i_][2][2][0]), DJ[i_][2][3], g_[0] / GAP, g_[1] / GAP, stat["iters"] - s_])
                 rec[-1]["dis"] = dd; rec[-1]["nd"] = len(DJ); s_ = stat["iters"]; [probe(z, e[3], bas, lo, up, n) for e in R[:10]]; a_ = stat["iters"]; [probe(z, e[3], bas, lo, up, n) for e in Q[:10]]; rec[-1]["it"] = [(a_ - s_) / max(1, len(R[:10])), (stat["iters"] - a_) / max(1, len(Q[:10]))]
             if mode == "mix":
-                rec[-1]["mix"] = []
+                rec[-1]["mix"] = []; rec[-1]["nR"] = list(NR)
                 for k, d, s in AC: i0 = stat["iters"]; g_ = probe(z, d, bas, lo, up, n); rec[-1]["mix"].append([kind(d), round(g_[0] / GAP, 8), round(g_[1] / GAP, 8), stat["iters"] - i0, s]); learn2(k, g_)
             if mode == "ecut":
                 X_ = [(d, k, g_) for g_, d, k in [(probe(z, d, bas, lo, up, n), d, k) for _, k, d in DJ[:10]]]; rec[-1]["hist"] = [["列" if d[0] == "col" else "D" if d[1] == "D" else "組", kid(k), g_[0] / GAP, g_[1] / GAP] for d, k, g_ in [(e[3], e[2], e[1]) for e in R + Q] + X_]
                 if done <= 4: rec[-1]["E"] = ecut(z, x, dj, bas, lo, up, y0); h.setBasis(bas)
-        use[b[3][0]] = use.get(b[3][0], 0) + 1
+        kk_ = kind(b[3]); use[kk_] = use.get(kk_, 0) + 1
         for sd in (0, 1):
             c = child(nd, b[3], sd, lo, up, b[1], bas, ids + 1); c.lb = max(c.lb, z); ids += 1
             if c.lb < CUT - 1e-9 * abs(CUT): heapq.heappush(q, ((c.depth, c.id) if order == "bfs" else (c.lb, -c.depth), c.id, c))
         if order != "bfs": curve.append((min([e[2].lb for e in q] + [leaf, CUT]) - z0) / GAP)
-    return dict(done=done, open=len(q), why=why if q else "解けた", curve=curve, nodes=rec, use=use, secs=round(time.time() - t1, 1), lps=stat["lps"] - s0["lps"], iters=stat["iters"] - s0["iters"])
+    return dict(done=done, open=len(q), why=why if q else "解けた", curve=curve, nodes=rec, use=use, secs=round(time.time() - t1, 1), lps=stat["lps"] - s0["lps"], iters=stat["iters"] - s0["iters"], nodeit=stat.get("nodeit", 0) - s0.get("nodeit", 0))
 ROOTB = h.getBasis(); base = dict(z0=z0, cut=CUT, n=n, m=m0, rows=h.getNumRow(), ngub=len(gubs), nsum=len(sums), nint=len(ints))
 if mode != "tree": emit(arm=mode, **base, **run(40, 40, "bfs"))
 else:
-    for arm, kc, kg in (("C40", 40, 0), ("G", 20, 20), ("K", 20, 20), ("D", 20, 20)): emit(arm=arm, **base, **run(kc, kg, "best", arm))
+    for arm, kc, kg in (("C", 40, 0), ("CR", 40, 0), ("MIX", 40, 0)): emit(arm=arm, **base, **run(kc, kg, "best", arm))
