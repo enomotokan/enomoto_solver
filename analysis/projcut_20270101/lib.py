@@ -13,6 +13,8 @@ class Dump:
         s.A = sp.csr_matrix((v, ix, st), (m, n)); s.basis = g("<u4", nb); s.src = g("u1", k); s.rhs = g("<f8", k)
         st = g("<u8", k + 1).astype(np.int64); ix = g("<u4", cnz).astype(np.int32); v = g("<f8", cnz); s.C = sp.csr_matrix((v, ix, st), (k, n)); assert o[0] == len(b)
         s.nc = s.j["ncand"]; s.eff = np.array(s.j["eff"]); s.chosen = np.array(s.j["chosen"], dtype=np.int64)
+        s.glo, s.gup = s.lo.copy(), s.up.copy(); gd = s.meta.pop('gdiff', []); s.ngd = len(gd)  # 求解器の大域の境界 (LP とずれる列だけ書いてある)
+        for j, l, u in gd: s.glo[int(j)], s.gup[int(j)] = (-np.inf if l <= -1e300 else l), (np.inf if u >= 1e300 else u)
         s.free = s.lo < s.up; s.eq = np.where(s.rlo[:s.m0] == s.rup[:s.m0])[0]
 
 class Proj:
@@ -45,7 +47,7 @@ class Sel:
         s.d = d; C = d.C[:d.nc]; s.C = C; x = d.x if x is None else x; s.x = x
         s.nn = np.sqrt(np.asarray(C.multiply(C).sum(1)).ravel()); s.viol = C @ x - d.rhs[:d.nc]; s.eff = (s.viol / s.nn) if eff is None else eff
         B = C.copy(); B.data = np.ones_like(B.data); s.len = np.diff(C.indptr); s.ints = (B @ d.isint.astype(float)) / np.maximum(s.len, 1)
-        t = 1e-6; act = np.where(C.data > 0, x[C.indices] > d.lo[C.indices] + t, x[C.indices] < d.up[C.indices] - t)
+        t = 1e-6; act = np.where(C.data > 0, x[C.indices] > d.glo[C.indices] + t, x[C.indices] < d.gup[C.indices] - t)
         B.data = act.astype(float); na = np.asarray(B.sum(1)).ravel(); B.data = C.data ** 2 * act; an = np.sqrt(np.asarray(B.sum(1)).ravel())
         with np.errstate(all="ignore"): s.hs = np.where((s.viol > t) & (na > 0), s.viol / (na * an), -np.inf)
     def greedy(s, order, score, cos, K, lim, good=None):
@@ -53,7 +55,7 @@ class Sel:
         for i in order:
             if len(ch) >= K: break
             l = 0.7 if good is not None and score[i] >= good else lim
-            if not ch or not (cos[i, ch] > l).any(): ch.append(i)
+            if not ch or not (cos[i, ch] > l + 1e-9).any(): ch.append(i)  # 1e-9: 余弦がちょうど上限の組の丸め
         return ch
     def hybrid(s, cos, op, ratio, K, mr, mp, anchor=None):
         q = s.eff * ratio + 0.1 * op + 0.1 * s.ints; o = np.argsort(-q, kind="stable"); b = q[o[0]] if anchor is None else min(anchor, q[o[0]])
@@ -76,7 +78,7 @@ class Sel:
             while len(ch) < K and (L[0] or L[1]):
                 if L[t]:
                     i = L[t].pop(0)
-                    if i not in ch and not (ch and (cos[i, ch] > 0.5).any()): ch.append(i)
+                    if i not in ch and not (ch and (cos[i, ch] > 0.5 + 1e-9).any()): ch.append(i)
                 t ^= 1
         else: ch, q = s.hybrid(cos, op, ratio, K, 0.5, 0.3, an)
         n0 = len(ch)
@@ -86,5 +88,5 @@ class Sel:
             for ps in (lim, 2.0):
                 for i in o:
                     if len(ch) >= K: break
-                    if i not in S and not (ch and (cos[i, ch] > ps).any()): ch.append(i); S.add(i)
+                    if i not in S and not (ch and (cos[i, ch] > ps + 1e-9).any()): ch.append(i); S.add(i)
         return np.array(ch, dtype=int), n0, q
