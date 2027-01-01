@@ -30,7 +30,7 @@ def one(p, seed, arm, tl, th, cut):
     r = subprocess.run([sys.executable, str(R / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", str(tl), "--threads", str(th)], env=e, capture_output=True, text=True, errors="replace", cwd="/")
     try: q = json.loads(r.stdout.strip().splitlines()[-1])
     except Exception: q = {"status": "crash", "err": r.stderr[-1500:]}
-    m = re.search(r"^BRROW: .*$", r.stderr, re.M)
+    m = ([None] + list(re.finditer(r"^BRROW: .*$", r.stderr, re.M)))[-1]  # 再スタートのたびに出る。数は通しなので最後の行を使う
     return {"p": p, "seed": seed, "arm": arm, "th": th, "tl": tl, "cut": cut, "brrow": m and m.group(0)} | {k: q.get(k) for k in ("status", "objective", "bound", "nodes", "time", "warn", "err", "root_bound")}
 def permuted(p, k):
     d = CACHE / "perm_p58"; d.mkdir(exist_ok=True); q = d / f"{p}_q{k}.mps"  # ../rootrins_20261229/mk_p58.py と同じ作り方
