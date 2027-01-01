@@ -286,6 +286,19 @@ impl Pseudocost {
         self.cut_recount();
     }
 
+    /// 診断用: 列 `j` の向き `up` の (0 = 衝突の点数、1 = 推論の数の平均、2 = 打ち切りの率)
+    pub fn side_rate(&self, j: usize, up: bool, what: usize) -> f64 {
+        let k = up as usize;
+        match what {
+            0 => self.conflict[k][j],
+            1 => self.inf_sum[k][j] / (self.inf_n[k][j] as f64).max(1.0),
+            _ => {
+                let (c, n) = if up { (self.cutoff_up[j], self.n_up[j]) } else { (self.cutoff_down[j], self.n_down[j]) };
+                c as f64 / ((c + n) as f64).max(1.0)
+            }
+        }
+    }
+
     /// 列の後ろの置き場を全部で `t` まで延ばす (今の中身は残す)
     pub fn grow_to(&mut self, t: usize) {
         if t <= self.len() {
