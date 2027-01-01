@@ -1472,9 +1472,29 @@ impl Domain {
     fn row_sides(&self, p: &MipProblem, i: usize) -> (bool, bool) {
         let cap = self.row_cap[i];
         let (lo_r, up_r) = (p.row_lo[i], p.row_up[i]);
-        let up_side = up_r.is_finite() && self.min_inf[i] <= 1 && !(self.min_inf[i] == 0 && up_r - self.min_act[i] >= cap - 1e-9 * (1.0 + cap));
-        let lo_side = lo_r.is_finite() && self.max_inf[i] <= 1 && !(self.max_inf[i] == 0 && self.max_act[i] - lo_r >= cap - 1e-9 * (1.0 + cap));
+        // 幅 `cap` に 1 足りない余裕を「足りる」とみてよいのは、厳密な整数の行でないときだけ
+        let enough = |slack: f64| slack >= cap - 1e-9 * (1.0 + cap) && !(slack < cap - 0.5 && self.unit_row(p, i));
+        let up_side = up_r.is_finite() && self.min_inf[i] <= 1 && !(self.min_inf[i] == 0 && enough(up_r - self.min_act[i]));
+        let lo_side = lo_r.is_finite() && self.max_inf[i] <= 1 && !(self.max_inf[i] == 0 && enough(self.max_act[i] - lo_r));
         (up_side, lo_side)
+    }
+
+    /// 行 `i` の破れを 1 の単位で判定するか ([`super::problem::exact_int_row`]、誤差の控えのない行だけ)
+    #[cold]
+    fn unit_row(&self, p: &MipProblem, i: usize) -> bool {
+        super::problem::introw_on() && self.row_err(i) == 0.0 && p.exact_int_row(i)
+    }
+
+    /// 行の列の今の境界がどれも整数か (端数があると、活動の和が誤差なしと言えない)
+    #[cold]
+    fn whole_bounds(&self, row: &[(usize, f64)]) -> bool {
+        row.iter().all(|&(j, _)| self.lo[j].fract() == 0.0 && self.up[j].fract() == 0.0)
+    }
+
+    /// 行 `i` の活動が右辺を `d` だけ破る ([`row_tol`] の内) とき、厳密な整数の行の 1 以上の破れとして矛盾とみるか
+    #[inline]
+    fn unit_broken(&self, p: &MipProblem, i: usize, d: f64) -> bool {
+        d > 0.5 && self.unit_row(p, i)
     }
 
     /// 行 `i` の誤差の上界 (付いていなければ 0)。行を伝播の外で使う所 ([`super::linlearn`]) も、この分だけ緩める
@@ -1489,13 +1509,13 @@ impl Domain {
         let err = self.row_err(i);
         let lo_r = p.row_lo[i] - err;
         let up_r = p.row_up[i] + err;
-        if up_r.is_finite() && self.min_inf[i] == 0 && self.min_act[i] > up_r + row_tol(up_r, self.min_act[i]) {
+        if up_r.is_finite() && self.min_inf[i] == 0 && (self.min_act[i] > up_r + row_tol(up_r, self.min_act[i]) || self.unit_broken(p, i, self.min_act[i] - up_r)) {
             if self.conflict.is_none() {
                 self.conflict = Some(ConflictSrc::Row(i, true));
             }
             return false;
         }
-        if lo_r.is_finite() && self.max_inf[i] == 0 && self.max_act[i] < lo_r - row_tol(lo_r, self.max_act[i]) {
+        if lo_r.is_finite() && self.max_inf[i] == 0 && (self.max_act[i] < lo_r - row_tol(lo_r, self.max_act[i]) || self.unit_broken(p, i, lo_r - self.max_act[i])) {
             if self.conflict.is_none() {
                 self.conflict = Some(ConflictSrc::Row(i, false));
             }
@@ -1512,6 +1532,8 @@ impl Domain {
         if fine {
             self.cont_frac = Some(bigmprop_frac());
         }
+        // 厳密な整数の行か (境界の丸めの余裕 1e-6 が行の 1 単位を越える、|係数| 1e6 以上の整数列で初めて調べる)
+        let mut unit: Option<bool> = None;
         for k in 0..row.len() {
             let (j, a) = row[k];
             if by == j + 1 && bigmprop('y') && self.lo[j] < self.up[j] {
@@ -1536,6 +1558,7 @@ impl Domain {
                 };
                 if let Some(rest) = rest {
                     let v = (up_r - rest) / a;
+                    let v = if a.abs() * FEASTOL >= 1.0 && *unit.get_or_insert_with(|| self.unit_row(p, i) && self.whole_bounds(row)) { int_bound(up_r - rest, a, true) } else { v };
                     if a > 0.0 {
                         self.propose_upper(p, j, v);
                     } else {
@@ -1562,6 +1585,7 @@ impl Domain {
                 };
                 if let Some(rest) = rest {
                     let v = (lo_r - rest) / a;
+                    let v = if a.abs() * FEASTOL >= 1.0 && *unit.get_or_insert_with(|| self.unit_row(p, i) && self.whole_bounds(row)) { int_bound(lo_r - rest, a, false) } else { v };
                     if a > 0.0 {
                         self.propose_lower(p, j, v);
                     } else {
@@ -2435,25 +2459,35 @@ impl Domain {
                 return None;
             }
             lkind.set(if c.reason >= 0 { 0 } else if c.reason == OBJ_REASON { 1 } else { 2 });
+            // 厳密な整数の行の、|係数| 1e6 以上の列 ([`Self::propagate_row`] の `int_bound`): 1 つ外側の値では行が 1 以上破れる、が必要量
+            let unit = int && c.reason >= 0 && a_c.abs() * FEASTOL >= 1.0 && self.unit_row(p, c.reason as usize);
+            let (w, one, tol_cap) = if unit { (if c.upper { v + 1.0 } else { v - 1.0 }, 1.0, 0.5) } else { (w, 0.0, tol_cap) };
             let r = if min_side {
-                explain(&mut terms.iter().copied(), row_up - a_c * w, k, c.col, tol_cap, err)
+                explain(&mut terms.iter().copied(), row_up - a_c * w + one, k, c.col, tol_cap, err)
             } else {
-                explain(&mut terms.iter().map(|&(j, a)| (j, -a)), -row_lo + a_c * w, k, c.col, tol_cap, err)
+                explain(&mut terms.iter().map(|&(j, a)| (j, -a)), -row_lo + a_c * w + one, k, c.col, tol_cap, err)
             };
             lkind.set(0);
             r
         };
+        // 破れた行から始めるときの (右辺からの破れの必要量, 許容の上限)。厳密な整数の行の破れは 1 以上 ([`Self::unit_broken`])
+        let start_need = |i: usize, rhs: f64| {
+            let t = row_tol(rhs, rhs);
+            if t > 0.5 && self.unit_row(p, i) { (1.0, 0.5) } else { (t, f64::INFINITY) }
+        };
         let init: Vec<usize> = match start {
             ConflictStart::Src(ConflictSrc::Row(i, true)) => {
                 let u = p.row_up[i];
-                match explain(&mut p.rows[i].iter().copied(), u + row_tol(u, u), end, usize::MAX, f64::INFINITY, self.row_err(i)) {
+                let (need, cap) = start_need(i, u);
+                match explain(&mut p.rows[i].iter().copied(), u + need, end, usize::MAX, cap, self.row_err(i)) {
                     Some(v) => v,
                     None => return Vec::new(),
                 }
             }
             ConflictStart::Src(ConflictSrc::Row(i, false)) => {
                 let l = p.row_lo[i];
-                match explain(&mut p.rows[i].iter().map(|&(j, a)| (j, -a)), -l + row_tol(l, l), end, usize::MAX, f64::INFINITY, self.row_err(i)) {
+                let (need, cap) = start_need(i, l);
+                match explain(&mut p.rows[i].iter().map(|&(j, a)| (j, -a)), -l + need, end, usize::MAX, cap, self.row_err(i)) {
                     Some(v) => v,
                     None => return Vec::new(),
                 }
@@ -3167,6 +3201,24 @@ pub(crate) fn wide_range(p: &MipProblem) -> bool {
     FEASTOL * hi >= lo || row_round_err(p).is_some()
 }
 
+/// 厳密な整数の行で `a x <= room` (`le`) または `a x >= room` から出る、整数の列の境界 (余りまで正確)。商の丸めは 1 つずれるだけなので、
+/// 隣を積の誤差のない FMA で確かめて直す
+#[cold]
+fn int_bound(room: f64, a: f64, le: bool) -> f64 {
+    // `a x <= room` の形にそろえる
+    let (room, a) = if le { (room, a) } else { (-room, -a) };
+    let up = a > 0.0;
+    let ok = |q: f64| a.mul_add(q, -room) <= 0.0;
+    let mut q = (room / a).round();
+    let step = if up { 1.0 } else { -1.0 };
+    if !ok(q) {
+        q -= step;
+    } else if ok(q + step) {
+        q += step;
+    }
+    q
+}
+
 fn row_tol(rhs: f64, act: f64) -> f64 {
     FEASTOL * (1.0 + rhs.abs().max(act.abs())).min(1e6)
 }
@@ -3174,6 +3226,31 @@ fn row_tol(rhs: f64, act: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 商の丸めで 1 ずれる所を余りで直す (analysis/introw_20261229)
+    #[test]
+    fn int_bound_uses_the_exact_remainder() {
+        let a = 1e9;
+        for q in [-3.0, 0.0, 4.0] {
+            for (d, le_up, ge_lo) in [(-1.0, q - 1.0, q), (0.0, q, q), (1.0, q, q + 1.0)] {
+                let room = a * q + d;
+                assert_eq!(int_bound(room, a, true), le_up); // a x <= room
+                assert_eq!(int_bound(room, a, false), ge_lo); // a x >= room
+                assert_eq!(int_bound(-room, -a, false), le_up); // -a x >= -room
+                assert_eq!(int_bound(-room, -a, true), ge_lo); // -a x <= -room
+            }
+        }
+    }
+
+    /// 右辺 1e9 級の整数だけの行の 1 の破れを、伝播が矛盾とみる。連続列の行は前の許容のまま
+    #[test]
+    fn propagation_sees_unit_violation_in_exact_int_row() {
+        for (int, want) in [(true, false), (false, true)] {
+            let p = MipProblem::from_rows(vec![1.0, 1.0], vec![1.0, 1.0], vec![0.0, 0.0], 0.0, 1.0, vec![true, int], vec![vec![(0, 1e9), (1, 1e9)]], vec![f64::NEG_INFINITY], vec![2e9 - 1.0]);
+            let mut d = Domain::new(&p);
+            assert_eq!(d.propagate(&p), want);
+        }
+    }
 
     /// 足した含意は対偶の向きにも伝播する: `x0 = 1 => x2 = 0` (文字 0 と 4 の衝突) を足すと、x2 = 1 で x0 = 0
     #[test]

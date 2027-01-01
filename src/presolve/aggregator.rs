@@ -716,7 +716,7 @@ fn pivot_col_on() -> bool {
 /// 整数解で必ず整数になるか (残りが全て整数列、`a_k / coeff` と `rhs / coeff` が整数)
 fn int_pivot_row(row: &[(usize, f64)], j: usize, coeff: f64, rhs: f64, int_mask: &[bool]) -> bool {
     let is_intv = |v: f64| (v - v.round()).abs() <= (1e-9 * v.abs().max(1.0)).min(1e-6);
-    is_intv(rhs / coeff) && row.iter().all(|&(k, v)| k == j || v == 0.0 || (int_mask.get(k).copied().unwrap_or(false) && is_intv(v / coeff)))
+    super::introw::divides(rhs, coeff, is_intv) && row.iter().all(|&(k, v)| k == j || v == 0.0 || (int_mask.get(k).copied().unwrap_or(false) && super::introw::divides(v, coeff, is_intv)))
 }
 
 /// [`eliminate_implied_free_columns_v2`] の候補リストが空でないかを判定する。

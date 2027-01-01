@@ -71,7 +71,7 @@ pub fn find_dual_tight_inequalities(n: usize, a_rows: &[Vec<(usize, f64)>], real
                 continue;
             }
             // 3: 整数列なら余裕 / a が整数
-            if int(j) && !(all_int && is_integral(h / a) && row.iter().all(|&(_, v)| is_integral(v / a))) {
+            if int(j) && !(all_int && super::introw::divides(h, a, is_integral) && row.iter().all(|&(_, v)| super::introw::divides(v, a, is_integral))) {
                 continue;
             }
             // 4: 境界に着いたら等号 (境界が無限なら必ず等号まで動ける)

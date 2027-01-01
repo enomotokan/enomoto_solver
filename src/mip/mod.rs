@@ -2336,6 +2336,8 @@ pub(super) fn refine_fixed(p: &MipProblem, x: &[f64]) -> Refined {
             // 連続列のない行は、ここで決まる
             if !p.rows[i].iter().any(|&(j, a)| a != 0.0 && !p.is_int[j]) && {
                 let w = domain::FEASTOL + 8.0 * f64::EPSILON * p.rows[i].iter().map(|&(j, a)| (a * x[j]).abs()).sum::<f64>();
+                // 厳密な整数の行は 1 の単位で ([`problem::exact_int_row`])
+                let w = if w > 0.5 && problem::introw_on() && p.exact_int_row(i) { 0.5 } else { w };
                 lo[i] > w || up[i] < -w
             } {
                 return Refined::Infeasible;
@@ -7907,6 +7909,18 @@ pub(crate) fn rowclean_on() -> bool {
     env_def!("ENOMOTO_MIP_ROWCLEAN", "1").is_some()
 }
 
+/// 列の境界だけで満たされる行を捨てる判定の許容 `t` (右辺・活動量に比例) を、解の受け取りの幅 `1e-6 + 4 ε mag` (`mag` は |右辺| と項の大きさの和) で
+/// 頭打ちにする。比例だけだと、右辺 2.3e11 の行は 57 足りなくても「満たされる」として捨てられ、その行を破る点が最適になった (fuzz_smallcoef 種 9340343)。
+/// 右辺が 1e3 より小さい行では変わらない。`ENOMOTO_T_MIP_ROWDROP_ABS=0` で前の形。
+/// 量が 1e15 級の行では丸めの幅も 1 を越えるので、厳密な整数の行 ([`problem::exact_int_row`]) は 1 の単位で見る (解の受け取り・伝播と同じ判定)
+pub(crate) fn rowdrop_tol(p: &MipProblem, i: usize, t: f64, mag: f64) -> f64 {
+    if tunable!("ENOMOTO_T_MIP_ROWDROP_ABS", 1usize, usize) == 0 {
+        return t;
+    }
+    let t = t.min(1e-6 + 4.0 * f64::EPSILON * mag);
+    if t > 0.5 && p.exact_int_row(i) { 0.5 } else { t }
+}
+
 /// 試作 `ENOMOTO_MIP_ROWCLEAN`: 前処理の後の最後のプロービング・列挙の固定 (ここでは前処理をかけ直さない) で、列の境界だけで
 /// 両辺が満たされるようになった行 (全部の列が固定された行を含む) を落とす。ex9 は最後のプロービングが 1250 列を固定し、
 /// 自由な列 196 本に対して 13727 行が根の LP に残っていた (HiGHS・SCIP は前処理で空)。行の活動の最小が下限以上、最大が上限以下
@@ -7914,18 +7928,20 @@ pub(crate) fn rowclean_on() -> bool {
 /// 全部の列が固定されて破れている行は残す (実行不能の判定は LP に任せる)。落とした行の数が 0 なら問題をそのまま返す
 fn drop_redundant_rows(prob: MipProblem, verbose: bool) -> MipProblem {
     let t0 = std::time::Instant::now();
-    let tol = |b: f64| 1e-9 * (1.0 + b.abs());
+    let tol = |i: usize, b: f64, mag: f64| rowdrop_tol(&prob, i, 1e-9 * (1.0 + b.abs()), b.abs() + mag);
     let keep: Vec<bool> = (0..prob.m)
         .map(|i| {
-            let (mut lo, mut up) = (0.0f64, 0.0f64);
+            let (mut lo, mut up, mut mlo, mut mup) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
             for &(j, a) in &prob.rows[i] {
                 let (l, u) = (prob.col_lo[j], prob.col_up[j]);
                 let (x, y) = if a > 0.0 { (a * l, a * u) } else { (a * u, a * l) };
                 lo += if x.is_nan() { f64::NEG_INFINITY } else { x };
                 up += if y.is_nan() { f64::INFINITY } else { y };
+                mlo += x.abs();
+                mup += y.abs();
             }
-            let ok_lo = prob.row_lo[i] == f64::NEG_INFINITY || (lo.is_finite() && lo >= prob.row_lo[i] - tol(prob.row_lo[i]));
-            let ok_up = prob.row_up[i] == f64::INFINITY || (up.is_finite() && up <= prob.row_up[i] + tol(prob.row_up[i]));
+            let ok_lo = prob.row_lo[i] == f64::NEG_INFINITY || (lo.is_finite() && lo >= prob.row_lo[i] - tol(i, prob.row_lo[i], mlo));
+            let ok_up = prob.row_up[i] == f64::INFINITY || (up.is_finite() && up <= prob.row_up[i] + tol(i, prob.row_up[i], mup));
             !(ok_lo && ok_up)
         })
         .collect();
@@ -9212,7 +9228,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
         COEF_TIGHTEN_SKIPPED.with(|c| c.set(0));
         let tightened = tighten_coefficients(&mut rows, &mut row_lo, &mut row_up, &pre.lb, &pre.ub, &is_int_now, env_str!("ENOMOTO_MIP_COEF_TIGHTEN_GENERAL").is_some());
         let skipped = COEF_TIGHTEN_SKIPPED.with(|c| c.get());
-        let normalized = normalize_integer_rows(&mut rows, &mut row_lo, &mut row_up, &is_int_now);
+        let normalized = normalize_integer_rows(&mut rows, &mut row_lo, &mut row_up, &pre.lb, &pre.ub, &is_int_now);
         if verbose && (tightened > 0 || normalized > 0 || skipped > 0) {
             eprintln!("MIP: presolve: tightened {tightened} coefficients (skipped {skipped} in rows redundant within tolerance), normalized {normalized} integer rows");
         }
@@ -9852,7 +9868,8 @@ fn orbpp_reprobe(prob: &mut MipProblem, orbs: &[symmetry::Orbitope]) -> [usize; 
                         hi += a * l;
                     }
                 }
-                let tol = 1e-9 * (1.0 + lo.abs().max(hi.abs()));
+                let mag: f64 = prob.rows[i].iter().map(|&(j, a)| (a * prob.col_lo[j]).abs().max((a * prob.col_up[j]).abs())).sum();
+                let tol = rowdrop_tol(prob, i, 1e-9 * (1.0 + lo.abs().max(hi.abs())), mag);
                 !(lo.is_finite() && hi.is_finite() && lo >= prob.row_lo[i] - tol && hi <= prob.row_up[i] + tol)
             })
             .collect();
@@ -9957,7 +9974,8 @@ fn finclean(mut prob: MipProblem) -> (MipProblem, [usize; 6]) {
                     hi += a * l;
                 }
             }
-            let tol = 1e-9 * (1.0 + lo.abs().max(hi.abs()));
+            let mag: f64 = p.rows[i].iter().map(|&(j, a)| (a * p.col_lo[j]).abs().max((a * p.col_up[j]).abs())).sum();
+            let tol = rowdrop_tol(p, i, 1e-9 * (1.0 + lo.abs().max(hi.abs())), mag);
             lo.is_finite() && hi.is_finite() && lo >= p.row_lo[i] - tol && hi <= p.row_up[i] + tol
         };
         let drop: Vec<bool> = (0..prob.m).map(|i| !protect[i] && redundant(&prob, i)).collect();
@@ -9974,7 +9992,7 @@ fn finclean(mut prob: MipProblem) -> (MipProblem, [usize; 6]) {
             0
         };
         let before: Vec<(f64, f64)> = rlo.iter().copied().zip(rup.iter().copied()).collect();
-        let normalized = if fz2_fix('n') { normalize_integer_rows(&mut rows, &mut rlo, &mut rup, &prob.is_int) } else { 0 };
+        let normalized = if fz2_fix('n') { normalize_integer_rows(&mut rows, &mut rlo, &mut rup, &prob.col_lo, &prob.col_up, &prob.is_int) } else { 0 };
         // 正規化は割った・丸めた行を数える。同じ行を毎回数えないよう、右辺が変わった行だけを繰り返しの理由にする
         let renorm = before.iter().zip(rlo.iter().zip(rup.iter())).filter(|((a, b), (c, d))| a != *c || b != *d).count();
         for (k, &i) in idx.iter().enumerate() {
@@ -15947,7 +15965,7 @@ fn normrow_abs() -> bool {
 
 /// 整数列だけで係数が整数の片側の行を係数の最大公約数で割り、右辺を整数に丸める (`<=` は切り下げ、`>=` は切り上げ。
 /// 整数解では左辺が整数なので成り立つ)。例: `2 y0 + 2 y1 >= 2` -> `y0 + y1 >= 1`。割った (または丸めた) 行の数を返す。
-fn normalize_integer_rows(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &mut [f64], is_int: &[bool]) -> usize {
+fn normalize_integer_rows(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &mut [f64], lo: &[f64], up: &[f64], is_int: &[bool]) -> usize {
     fn gcd(a: u64, b: u64) -> u64 {
         if b == 0 { a } else { gcd(b, a % b) }
     }
@@ -15973,8 +15991,19 @@ fn normalize_integer_rows(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], ro
         // 右辺が k に切り上がって 1 単位の破れを許し、前処理の後の問題の「解」が元の問題で退けられて、実行可能な問題を実行不能と返していた。
         // `ENOMOTO_T_NORMROW_ABS=0` で以前の動き (割った後の 1e-6。analysis/kumeu_cut_20261228)
         let b = if u.is_finite() { u } else { l };
+        // 係数の 1e-9 までの端数を消すと、左辺が「端数 × 列の値」だけ動く。その分も右辺の余裕に足す: 係数の強化で 1 - 2e-11 になった
+        // 係数を 1 に丸めた行 `x4 - x7 <= -86149` の右辺が、x7 の下限 86149 倍の端数で -86150 に切り下がり、最適解を切っていた
+        // (lp_fuzz_wide の MIP の種 1616089、analysis/fixederr_20270101 の 8 節)。範囲が無限の列は端数の分を抑えられないので割らない。`ENOMOTO_T_NORMROW_SNAP=0` で以前の動き
+        let snap: f64 = if tunable!("ENOMOTO_T_NORMROW_SNAP", 1usize, usize) == 0 {
+            0.0
+        } else {
+            rows[i].iter().filter(|e| e.1 != e.1.round()).map(|&(j, a)| (a - a.round()).abs() * lo[j].abs().max(up[j].abs())).sum()
+        };
+        if !snap.is_finite() {
+            continue;
+        }
         let ulp = tunable!("ENOMOTO_T_NORMROW_ULP", 4.0f64, f64) * f64::EPSILON * b.abs();
-        let rt = if normrow_abs() { rt / g } else { rt } + (crate::presolve::rowerr::get(&rows[i]) + ulp) / g;
+        let rt = if normrow_abs() { rt / g } else { rt } + (crate::presolve::rowerr::get(&rows[i]) + snap + ulp) / g;
         let (nl, nu) = if u.is_finite() { (l, (u / g + rt).floor()) } else { ((l / g - rt).ceil(), u) };
         if g > 1.0 || (u.is_finite() && nu != u) || (l.is_finite() && nl != l) {
             for e in rows[i].iter_mut() {
@@ -17339,7 +17368,7 @@ mod tests {
     fn integer_row_rhs_survives_one_ulp() {
         let mut rows = vec![vec![(0, 647840000.0), (1, -1.0)]];
         let (mut lo, mut up) = (vec![f64::NEG_INFINITY], vec![64783999998.99999]);
-        super::normalize_integer_rows(&mut rows, &mut lo, &mut up, &[true, true]);
+        super::normalize_integer_rows(&mut rows, &mut lo, &mut up, &[0.0; 2], &[1.0; 2], &[true, true]);
         assert_eq!(up[0], 64783999999.0);
     }
 
@@ -17428,6 +17457,28 @@ mod tests {
     }
 
     use super::*;
+
+    /// 右辺 2.3e11 の行は 57 足りなければ満たされない (相対の許容 1e-9 では 230 の内。fuzz_smallcoef 種 9340343 の 0.3.9 の誤答)。丸めの分の足りなさや、
+    /// 右辺の小さい行の 1e-9 の足りなさは今までどおり捨てる
+    #[test]
+    fn a_big_row_short_by_units_is_not_redundant() {
+        let rows = |b: f64, d: f64| (vec![vec![(0usize, 1.0), (1, -d)]], vec![b], vec![f64::INFINITY]);
+        let left = |b: f64, d: f64| {
+            let (r, lo, up) = rows(b, d);
+            let q = MipProblem::from_rows(vec![b, 0.0], vec![b, 1.0], vec![0.0, -1.0], 0.0, 1.0, vec![false, true], r, lo, up);
+            drop_redundant_rows(q, false).m
+        };
+        assert_eq!(left(2.3e11, 57.0), 1);
+        assert_eq!(left(2.3e11, 1e-5), 0);
+        assert_eq!(left(100.0, 1e-8), 0);
+        assert_eq!(left(100.0, 1e-3), 1);
+        // 4e15 の行では丸めの幅が 1 を越えるが、整数だけの行の 1 の不足は残す (連続列があれば幅の内)
+        let unit = |int0: bool| {
+            let q = MipProblem::from_rows(vec![4.0, 0.0], vec![4.0, 1.0], vec![0.0, -1.0], 0.0, 1.0, vec![int0, true], vec![vec![(0, 1e15), (1, -1.0)]], vec![4e15], vec![f64::INFINITY]);
+            drop_redundant_rows(q, false).m
+        };
+        assert_eq!((unit(true), unit(false)), (1, 0));
+    }
 
     /// 上の写しの端から端まで: 再スタートの後の求解に正しいカット x0 + y0 <= 3 (x0 <= 2) を LP の行として渡す。前処理が連続の平行列 x0・x1 を
     /// 併合するので、そのまま写すと和 (最大 7) に掛かって最適解を切る (見つけ手が先に最適解を拾うと隠れるので、係数を変えて多数回す。
@@ -17654,13 +17705,13 @@ mod tests {
         assert_eq!(rows[0], vec![(0, 2.0), (1, 2.0), (2, 2.0)]);
         assert_eq!(lo[0], 2.0);
         // 最大公約数で割って y0 + y1 + y2 >= 1
-        assert_eq!(normalize_integer_rows(&mut rows, &mut lo, &mut up, &[true; 3]), 1);
+        assert_eq!(normalize_integer_rows(&mut rows, &mut lo, &mut up, &[0.0; 3], &[1.0; 3], &[true; 3]), 1);
         assert_eq!(rows[0], vec![(0, 1.0), (1, 1.0), (2, 1.0)]);
         assert_eq!(lo[0], 1.0);
         // 3 x0 + 6 x1 <= 7 -> x0 + 2 x1 <= 2
         let mut r2 = vec![vec![(0, 3.0), (1, 6.0)]];
         let (mut l2, mut u2) = (vec![f64::NEG_INFINITY], vec![7.0]);
-        assert_eq!(normalize_integer_rows(&mut r2, &mut l2, &mut u2, &[true; 2]), 1);
+        assert_eq!(normalize_integer_rows(&mut r2, &mut l2, &mut u2, &[0.0; 2], &[1.0; 2], &[true; 2]), 1);
         assert_eq!(r2[0], vec![(0, 1.0), (1, 2.0)]);
         assert_eq!(u2[0], 2.0);
     }

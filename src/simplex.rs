@@ -337,6 +337,45 @@ struct StdForm {
     /// (前処理の代入の誤差を含む)、MIP の LP ([`mip_lp`]) では丸めの分だけ。実行不能の証明 ([`slope_intercept_dual`] の
     /// `infeasibility_certified`) はこの分の余裕を求める (analysis/widecoef_20261224)
     b_tol: Vec<f64>,
+    /// 目的値から落とした定数 ([`ObjOffset`]、既定は「なし」)。目的値の相対差の分母だけに使う
+    off: ObjOffset,
+}
+
+/// 前処理の代入・列の固定・平行移動で標準形の目的値 `c·x` から落ちた定数。元の目的値 = `c·x + 定数` (最小化の向き)。
+///
+/// 頂点を最適と採る判定などは差を目的値で割って測るが、落ちた定数が大きいと `c·x` は元の目的値よりずっと大きく、粗い差を通す
+/// (scripts/lp_fuzz_wide.py の LP の種 25574: `c·x` = -1.45e8、元は 1.28e4 で、1.09 の差を相対 7.5e-9 と見て 0.49 悪い点を最適と返した。
+/// analysis/gapden_20261231)
+#[derive(Clone, Default)]
+struct ObjOffset {
+    /// 定数を持つか (偽なら分母は `|c·x|` のまま)
+    on: bool,
+    /// 列ごとの分 (平行移動の `c_j × 移動量`、構造列の順)。空なら 0
+    cols: Vec<f64>,
+    /// 列に割り振れない残り (代入・固定)
+    rest: f64,
+    /// 成分に分けた標準形か (残りがどの成分のものか分からない)
+    split: bool,
+}
+
+impl ObjOffset {
+    /// 落ちた定数の和
+    fn total(&self) -> f64 {
+        self.cols.iter().sum::<f64>() + self.rest
+    }
+}
+
+impl StdForm {
+    /// 目的値 `obj = c·x` の相対差の分母に使う大きさ: `|c·x|` と元の目的値の大きさの小さい方。大きい方に替えることはない
+    /// (前から通らない差が通るようにはならない)。成分に分けた形では、残りの定数を足した値と足さない値の小さい方も見る
+    fn obj_size(&self, obj: f64) -> f64 {
+        if !self.off.on {
+            return obj.abs();
+        }
+        let shifted = obj + self.off.cols.iter().sum::<f64>();
+        let size = obj.abs().min((shifted + self.off.rest).abs());
+        if self.off.split { size.min(shifted.abs()) } else { size }
+    }
 }
 
 /// 行リスト `rows` から [`StdForm`] 用の行形式/列形式の行列対を作る。
@@ -405,7 +444,7 @@ fn build_std_form(variables: &[VariableData], objective: &Objective, constraints
     }
 
     let (rows, cols) = freeze_std_matrices(&rows, n_total);
-    StdForm { n_total, n_rows, c, rows, cols, b, lb, ub, b_tol: Vec::new() }
+    StdForm { n_total, n_rows, c, rows, cols, b, lb, ub, b_tol: Vec::new(), off: ObjOffset::default() }
 }
 
 /// [`build_std_form_presolved`] の戻り値: 前処理・圧縮済みの [`StdForm`] と、
@@ -430,6 +469,45 @@ struct PresolvedForm {
     fixed_values: Vec<(usize, f64)>,
     /// 列 `nj` の座標の平行移動量 (有限の上下限を 0 に寄せた量、自由列は 0)。
     shift: Vec<f64>,
+}
+
+/// 列の平行移動・固定列の畳み込みで右辺へ移す量を、丸めの誤差ごと足し上げる (誤差のない積と和。`hi + lo` が真の値)
+struct MovedRhs {
+    hi: f64,
+    lo: f64,
+}
+
+impl MovedRhs {
+    fn new(rhs: f64) -> Self {
+        MovedRhs { hi: rhs, lo: 0.0 }
+    }
+
+    /// `a * s` を引く
+    #[inline]
+    fn sub(&mut self, a: f64, s: f64) {
+        let p = -(a * s);
+        let ep = (-a).mul_add(s, -p);
+        let t = self.hi + p;
+        let z = t - self.hi;
+        self.lo += (self.hi - (t - z)) + (p - z) + ep;
+        self.hi = t;
+    }
+
+    /// ふつうに引いた右辺 `plain` の丸めが行の主の許容 [`ROW_INFEAS_TOL`](crate::params::slope_intercept_dual::ROW_INFEAS_TOL) を越えるなら、
+    /// 正しい値に替える (越えない行は変えない)。大きさ 5e8 の列の下限を 0 に寄せると、右辺が 2.9e8 から -0.011 に縮んで 3e-8 の丸めが残り、
+    /// 双対 1.2e7 の行だったので最適値が 0.64 ずれていた (lp_fuzz_wide の LP の種 130687、analysis/fixederr_20270101)。
+    /// `ENOMOTO_T_SHIFT_EXACT=0` で以前の動き
+    fn settle(&self, plain: f64) -> f64 {
+        let v = self.hi + self.lo;
+        if !(v.is_finite() && (v - plain).abs() > crate::params::slope_intercept_dual::ROW_INFEAS_TOL) || tunable!("ENOMOTO_T_SHIFT_EXACT", 1usize, usize) == 0 {
+            return plain;
+        }
+        // 診断用: どの行の右辺を替えたか
+        if env_str!("ENOMOTO_DEBUG_SHIFT_EXACT").is_some() {
+            eprintln!("SHIFT_EXACT: right-hand side {plain:e} -> {v:e} (off by {:.2e})", v - plain);
+        }
+        v
+    }
 }
 
 /// 共通前処理 (`presolve::run_extended`: Ruiz スケーリング、冗長行除去、制約伝播、
@@ -585,15 +663,18 @@ fn build_std_form_presolved(
         let slack = n_kept + i;
         let mut rhs_i = pre.b[i];
         let mut mag_i = rhs_i.abs();
+        let mut moved = MovedRhs::new(rhs_i);
         for (j, v) in csr_row_iter(&pre.a, i) {
             match new_index[j] {
                 Some(nj) => {
                     entries.push((nj, v * sign[nj]));
                     rhs_i -= v * sign[nj] * shift[j];
+                    moved.sub(v * sign[nj], shift[j]);
                     mag_i += (v * shift[j]).abs();
                 }
                 None => {
                     rhs_i -= v * lb[j];
+                    moved.sub(v, lb[j]);
                     mag_i += (v * lb[j]).abs();
                 }
             }
@@ -602,22 +683,25 @@ fn build_std_form_presolved(
         new_ub[slack] = 0.0;
         entries.push((slack, 1.0));
         offsets.push(entries.len());
-        b_out.push(rhs_i);
+        b_out.push(moved.settle(rhs_i));
         b_tol.push(crate::params::simplex::PRIMAL_FEAS_TOL * mag_i);
     }
     for (k, row) in g_rows.into_iter().enumerate() {
         let slack = n_kept + n_eq + k;
         let mut rhs_k = g_rhs[k];
         let mut mag_k = rhs_k.abs();
+        let mut moved = MovedRhs::new(rhs_k);
         for (j, v) in row {
             match new_index[j] {
                 Some(nj) => {
                     entries.push((nj, v * sign[nj]));
                     rhs_k -= v * sign[nj] * shift[j];
+                    moved.sub(v * sign[nj], shift[j]);
                     mag_k += (v * shift[j]).abs();
                 }
                 None => {
                     rhs_k -= v * lb[j];
+                    moved.sub(v, lb[j]);
                     mag_k += (v * lb[j]).abs();
                 }
             }
@@ -626,7 +710,7 @@ fn build_std_form_presolved(
         new_ub[slack] = f64::INFINITY;
         entries.push((slack, 1.0));
         offsets.push(entries.len());
-        b_out.push(rhs_k);
+        b_out.push(moved.settle(rhs_k));
         b_tol.push(crate::params::simplex::PRIMAL_FEAS_TOL * mag_k);
     }
 
@@ -638,7 +722,7 @@ fn build_std_form_presolved(
     let cols = rows.to_csc();
     let shift_of_kept: Vec<f64> = orig_of_kept.iter().map(|&j| shift[j]).collect();
     Ok(PresolvedForm {
-        std: StdForm { n_total, n_rows, c, rows, cols, b: b_out, lb: new_lb, ub: new_ub, b_tol },
+        std: StdForm { n_total, n_rows, c, rows, cols, b: b_out, lb: new_lb, ub: new_ub, b_tol, off: ObjOffset::default() },
         scaling: pre.scaling,
         postsolve_log: pre.postsolve_log,
         orig_of_kept,
@@ -1881,6 +1965,12 @@ fn split_std_form(std: &StdForm, components: &[Vec<usize>]) -> Vec<StdForm> {
             lb: std::mem::take(&mut lb_acc[cid]),
             ub: std::mem::take(&mut ub_acc[cid]),
             b_tol: std::mem::take(&mut mag_acc[cid]),
+            off: ObjOffset {
+                on: std.off.on,
+                cols: components[cid].iter().filter_map(|&j| std.off.cols.get(j).copied()).collect(),
+                rest: std.off.rest,
+                split: true,
+            },
         });
     }
     result
@@ -2513,6 +2603,15 @@ thread_local! {
     pub(crate) static PRESOLVE_GATE_SIGNAL: std::cell::RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicU8>>> = const { std::cell::RefCell::new(None) };
 }
 
+/// 元の座標の点 `x` の目的値を最小化の向きで (最大化は符号を反転)
+fn min_objective(objective: &Objective, x: &[f64]) -> f64 {
+    let v = objective.expr.constant + objective.expr.coeffs.iter().map(|(&j, &c)| c * x[j]).sum::<f64>();
+    match objective.sense {
+        Sense::Minimize => v,
+        Sense::Maximize => -v,
+    }
+}
+
 fn solve_lp_dual_full_status(variables: &[VariableData], objective: &Objective, constraints: &[ConstraintRow], opts: crate::types::LpOptions) -> SimplexResult {
     crate::phase_timing::start();
     let t0 = std::time::Instant::now();
@@ -2586,7 +2685,23 @@ fn solve_lp_dual_full_status(variables: &[VariableData], objective: &Objective, 
         Some((s2, dc)) => (s2, Some(dc)),
         None => (std, None),
     };
-    let result = solve_presolved(std, &opts);
+    let mut std = std;
+    // `ENOMOTO_LP_GAP_ORIG` (既定 1): 目的値の相対差の分母に、落とした定数を足した元の目的値も見る ([`ObjOffset`])。0 で以前の動き
+    if env_def!("ENOMOTO_LP_GAP_ORIG", "1").is_some_and(|v| v == "1") {
+        // 標準形の原点を元の座標に戻した点の目的値が、落とした定数 (代入は一次式なので、どの点で測っても同じ)
+        let n1 = std.n_total - std.n_rows;
+        let zero = SimplexResult { status: Status::Optimal, x: Some(vec![0.0; n1]) };
+        let at0 = unscale_result(zero, &sc, &postsolve_log, &orig_of_kept, &sign, &fixed_values, &shift, variables.len());
+        let total = min_objective(objective, at0.x.as_deref().unwrap_or(&[]));
+        let cols: Vec<f64> = (0..n1).map(|j| std.c[j] * shift[j] / post_dc.as_ref().map_or(1.0, |d| d[j])).collect();
+        if total.is_finite() {
+            std.off = ObjOffset { on: true, rest: total - cols.iter().sum::<f64>(), cols, split: false };
+        }
+    }
+    // 診断 `ENOMOTO_DEBUG_LPCHECK`: 落とした定数から出した目的値を、戻した点の目的値と比べる
+    let dbg = (std.off.on && env_str!("ENOMOTO_DEBUG_LPCHECK").is_some()).then(|| (std.c.clone(), std.off.total(), std.n_total - std.n_rows));
+    let mut result = solve_presolved(std, &opts);
+    let predicted = dbg.and_then(|(c, off, n1)| result.x.as_ref().map(|x| ((0..n1).map(|j| c[j] * x[j]).sum::<f64>(), off)));
     crate::phase_timing::mark("simplex_end");
     if env_str!("ENOMOTO_DEBUG_EXT_ITERS").is_some() {
         eprintln!("DEBUG_EXT: solve_std_form_decomposed returned {:?}", result.status);
@@ -2597,7 +2712,11 @@ fn solve_lp_dual_full_status(variables: &[VariableData], objective: &Objective, 
             *v *= d;
         }
     }
-    unscale_result(result, &sc, &postsolve_log, &orig_of_kept, &sign, &fixed_values, &shift, variables.len())
+    let result = unscale_result(result, &sc, &postsolve_log, &orig_of_kept, &sign, &fixed_values, &shift, variables.len());
+    if let (Some((cx, off)), Some(x)) = (predicted, result.x.as_ref()) {
+        eprintln!("OBJ_OFFSET: c·x {:.12e} + offset {:.12e} = {:.12e}, objective of the returned point {:.12e}", cx, off, cx + off, min_objective(objective, x));
+    }
+    result
 }
 
 /// 前処理後の標準形の行・列をそろえ直す (`mode` 1: Ruiz、2: Ruiz + Pock–Chambolle、3: Pock–Chambolle、0: しない)。
@@ -2671,7 +2790,7 @@ fn post_scale(std: &StdForm, mode: u8) -> Option<(StdForm, Vec<f64>)> {
         ub[ns + i] *= dr[i];
     }
     let b = (0..m).map(|i| std.b[i] * dr[i]).collect();
-    Some((StdForm { n_total: n, n_rows: m, c, rows: rows_m, cols: cols_m, b, lb, ub, b_tol: std.b_tol.iter().zip(&dr).map(|(g, r)| g * r).collect() }, dc))
+    Some((StdForm { n_total: n, n_rows: m, c, rows: rows_m, cols: cols_m, b, lb, ub, b_tol: std.b_tol.iter().zip(&dr).map(|(g, r)| g * r).collect(), off: std.off.clone() }, dc))
 }
 
 /// 前処理後の標準形を、`opts` で選ばれた 1 つのエンジンで解く (同時実行しない場合)。
@@ -3465,7 +3584,7 @@ mod tests {
         let lb = vec![0.0; n_total];
         let mut ub = vec![1.0; n_orig];
         ub.extend([f64::INFINITY, f64::INFINITY]);
-        StdForm { n_total, n_rows: 2, c, rows, cols, b: caps.to_vec(), lb, ub, b_tol: Vec::new() }
+        StdForm { n_total, n_rows: 2, c, rows, cols, b: caps.to_vec(), lb, ub, b_tol: Vec::new(), off: ObjOffset::default() }
     }
 
     /// 各 250 変数の 2 ブロック (`PARALLEL_COMPONENT_MIN_VARS` 以上) を rayon 並列の傾き・切片二段解法で解くこと。

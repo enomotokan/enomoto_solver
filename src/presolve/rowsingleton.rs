@@ -73,6 +73,10 @@ pub fn fix_singleton_equalities(n: usize, a: &FaerCsr, b: &[f64], lb: &[f64], ub
                     continue;
                 }
             }
+            // 整数の列・係数・右辺の行は、割り切れないか境界の外なら実行不能 ([`super::introw`])
+            if super::rowerr::get(&row) == 0.0 && (b[i] % coeff != 0.0 || (lb_j - value).max(value - ub_j) > 0.5) && super::introw::single(j, coeff, b[i]) && scale.and_then(|s| s.get(i)).is_none_or(|&s| s <= 2.0f64.powi(53)) {
+                return RowSingletonResult { a: csr_from_rows(&[], n), b: Vec::new(), fixes: Vec::new(), bounds: Vec::new(), infeasible: true };
+            }
             // 境界からのはみ出し (境界内なら 0 以下)
             let viol = (lb_j - value).max(value - ub_j);
             if viol > 0.0 {

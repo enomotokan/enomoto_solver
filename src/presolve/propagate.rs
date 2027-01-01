@@ -112,7 +112,7 @@ pub fn extract_bounds(n: usize, g: &FaerCsr, h: &[f64]) -> (Vec<f64>, Vec<f64>, 
         if cols.len() == 1 {
             let (j, v) = (cols[0], gr.values_of_row(i)[0]);
             // v * x_j <= h_i を x_j の境界値に直したもの
-            let bound = int_inward(ints.as_deref(), j, h[i] / v, v > 0.0, h[i], v, super::rowerr::single(j, v), || 0.0);
+            let bound = int_inward(ints.as_deref(), j, h[i] / v, v > 0.0, h[i], v, super::rowerr::single(j, v), || super::introw::single(j, v, h[i]), || 0.0);
             if v > 0.0 {
                 if bound < ub[j] {
                     ub[j] = bound;
@@ -138,7 +138,7 @@ pub fn extract_bounds_only(n: usize, g: &FaerCsr, h: &[f64]) -> (Vec<f64>, Vec<f
         let cols = gr.col_indices_of_row_raw(i);
         if cols.len() == 1 {
             let (j, v) = (cols[0], gr.values_of_row(i)[0]);
-            let bound = int_inward(ints.as_deref(), j, h[i] / v, v > 0.0, h[i], v, super::rowerr::single(j, v), || 0.0);
+            let bound = int_inward(ints.as_deref(), j, h[i] / v, v > 0.0, h[i], v, super::rowerr::single(j, v), || super::introw::single(j, v, h[i]), || 0.0);
             if v > 0.0 {
                 if bound < ub[j] {
                     ub[j] = bound;
@@ -223,14 +223,16 @@ const CROSSING_EPS: f64 = 1e-7;
 /// `EMPTY_ROW_FEAS_TOL` (1e-7) より厳しくしない。行の大きさの手がかり (消えた項・折り込んだ定数) を失っており、
 /// 右辺に残る丸め (大きい M の行 `x0 + x2 + 2e7 z ≥ h` で −1.3e-9) だけで実行不能と判定していた
 /// (乱数問題の seed 9981・378、analysis/wrongans_20261117)。`ENOMOTO_T_EMPTY_ROW_FEAS_TOL=0` で従来の判定。
-fn violation_exceeds_tol(violation: f64, b: f64, row: impl Iterator<Item = (usize, f64)>, lb: &[f64], ub: &[f64], upper: bool) -> bool {
+fn violation_exceeds_tol(violation: f64, b: f64, row_err: f64, row: impl Iterator<Item = (usize, f64)> + Clone, lb: &[f64], ub: &[f64], upper: bool) -> bool {
+    let all = row.clone();
     let mut row = row.peekable();
     let tol = if row.peek().is_none() {
         infeas_tol(PROPAGATE_EPS, b.abs()).max(tunable!("ENOMOTO_T_EMPTY_ROW_FEAS_TOL", EMPTY_ROW_FEAS_TOL, f64))
     } else {
         infeas_tol(PROPAGATE_EPS, abs_activity(row, lb, ub, upper).max(b.abs()))
     };
-    violation > tol
+    // 厳密な整数の行の破れは 1 以上 ([`super::introw`])
+    violation > tol || (violation > 0.5 && row_err == 0.0 && super::introw::exact(all, b, lb, ub))
 }
 
 /// 強制行の判定: 最小活動度 (`upper == false`、上側の強制なら最大活動度 `upper == true`) が右辺に届いているか。`slack` は
@@ -311,7 +313,7 @@ fn relax_rounding_now(c: f64, upper: bool, b: f64, ak: f64, scale: impl FnOnce()
 /// (mip_fuzz_bigm の種 11990・12761)。外側の整数にすると行を解の受け取りの許容 (`max(1e-6, 1e-9 × 行の大きさ)`) より
 /// 大きく破るときだけ内側の整数にする (絶対の 1e-6 だけだと、右辺 5e10 が桁落ちした行の丸め 9e-6 で正しい点を切った。lp_fuzz_wide の種 802・2430)。破れが許容の内なら今までどおり外側に丸まる。`ENOMOTO_T_PRESOLVE_INT_INWARD=0` で使わない
 #[inline]
-fn int_inward(mask: Option<&Vec<bool>>, k: usize, c: f64, upper: bool, b: f64, ak: f64, row_err: f64, scale: impl FnOnce() -> f64) -> f64 {
+fn int_inward(mask: Option<&Vec<bool>>, k: usize, c: f64, upper: bool, b: f64, ak: f64, row_err: f64, exact: impl FnOnce() -> bool, scale: impl FnOnce() -> f64) -> f64 {
     if !mask.is_some_and(|m| m.get(k).copied().unwrap_or(false)) || !c.is_finite() {
         return c;
     }
@@ -332,7 +334,8 @@ fn int_inward(mask: Option<&Vec<bool>>, k: usize, c: f64, upper: bool, b: f64, a
     }
     let sc = scale();
     let sc = if sc.is_finite() { sc } else { 0.0 };
-    if d * ak.abs() <= row_err + (1e-9 * (b.abs() + sc + (ak * c).abs())).max(1e-6) {
+    // 厳密な整数の行 ([`super::introw`]) では外側の整数は行を 1 以上破るので、大きさによらず内側にする
+    if d * ak.abs() <= row_err + (1e-9 * (b.abs() + sc + (ak * c).abs())).max(1e-6) && !(row_err == 0.0 && exact()) {
         return c;
     }
     if upper { out - 1.0 } else { out + 1.0 }
@@ -575,7 +578,7 @@ pub fn propagate_split(n: usize, mut lb: Vec<f64>, mut ub: Vec<f64>, mut rows: V
             // 実行不能判定の許容誤差は既定で `PROPAGATE_EPS * (1 + max(Σ|項|, |b|))` (相対形、作業 #9)。
             // 絶対 `PROPAGATE_EPS` を超えるがこの範囲に収まる違反は、下の強制行として扱う。
             // Σ|項| は絶対の判定を超えたとき (まれ) だけ行を走査し直して求める (主ループの積算に足すと fit2d などの長い行で目に見えて遅い)。
-            if min_activity > b + PROPAGATE_EPS + row_err && violation_exceeds_tol(min_activity - b, b, row.iter().copied(), &lb, &ub, false) {
+            if min_activity > b + PROPAGATE_EPS + row_err && violation_exceeds_tol(min_activity - b, b, row_err, row.iter().copied(), &lb, &ub, false) {
                 if env_str!("ENOMOTO_DEBUG_PRESOLVE_INFEAS").is_some() {
                     eprintln!("PROP_INFEAS: row {:?} <= {b:e}, min activity {min_activity:e}, bounds {:?}", row, row.iter().map(|&(j, _)| (lb[j], ub[j])).collect::<Vec<_>>());
                 }
@@ -644,7 +647,7 @@ pub fn propagate_split(n: usize, mut lb: Vec<f64>, mut ub: Vec<f64>, mut rows: V
                     if tightens_ub(ub[k], candidate) {
                         let candidate = refine_candidate(candidate, b, aik, bound_abs, coeff, || activity_excluding(row.iter().copied(), k, &lb, &ub, false));
                         let candidate = relax_rounding(candidate, true, b, aik, row_err, || finite_abs_activity(row.iter().copied(), k, &lb, &ub, false));
-                        let candidate = int_inward(ints.as_deref(), k, candidate, true, b, aik, row_err, || finite_abs_activity(row.iter().copied(), k, &lb, &ub, false));
+                        let candidate = int_inward(ints.as_deref(), k, candidate, true, b, aik, row_err, || super::introw::exact(row.iter().copied(), b, &lb, &ub), || finite_abs_activity(row.iter().copied(), k, &lb, &ub, false));
                         if tightens_ub(ub[k], candidate) {
                             significant |= significant_change(ub[k], candidate, limit.sig_reltol);
                             ub[k] = candidate;
@@ -656,7 +659,7 @@ pub fn propagate_split(n: usize, mut lb: Vec<f64>, mut ub: Vec<f64>, mut rows: V
                     if tightens_lb(lb[k], candidate) {
                         let candidate = refine_candidate(candidate, b, aik, bound_abs, coeff, || activity_excluding(row.iter().copied(), k, &lb, &ub, false));
                         let candidate = relax_rounding(candidate, false, b, aik, row_err, || finite_abs_activity(row.iter().copied(), k, &lb, &ub, false));
-                        let candidate = int_inward(ints.as_deref(), k, candidate, false, b, aik, row_err, || finite_abs_activity(row.iter().copied(), k, &lb, &ub, false));
+                        let candidate = int_inward(ints.as_deref(), k, candidate, false, b, aik, row_err, || super::introw::exact(row.iter().copied(), b, &lb, &ub), || finite_abs_activity(row.iter().copied(), k, &lb, &ub, false));
                         if tightens_lb(lb[k], candidate) {
                             significant |= significant_change(lb[k], candidate, limit.sig_reltol);
                             lb[k] = candidate;
@@ -812,7 +815,7 @@ mod tests {
     #[test]
     fn int_inward_only_when_the_row_would_break() {
         let m = vec![true, false];
-        let f = |k, c, up, b, a| int_inward(Some(&m), k, c, up, b, a, 0.0, || 1e7);
+        let f = |k, c, up, b, a| int_inward(Some(&m), k, c, up, b, a, 0.0, || false, || 1e7);
         assert_eq!(f(0, 0.999999358, true, 9999993.58, 1e7), 0.0);
         assert_eq!(f(0, 1e-6, false, 1.0, -1e6), 1.0);
         // 係数が小さく、破れが許容の内
@@ -1019,8 +1022,9 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
             // 実行不能判定の許容誤差は既定で `PROPAGATE_EPS * (1 + max(Σ|項|, |b|))` (相対形、作業 #9)。
             // 絶対 `PROPAGATE_EPS` を超えるがこの範囲に収まる違反は、下の強制行として扱う。
             // Σ|項| は絶対の判定を超えたとき (まれ) だけ行を走査し直して求める (主ループの積算に足すと fit2d などの長い行で目に見えて遅い)。
-            if (min_activity > bi + PROPAGATE_EPS + row_err && min_activity > bi + infeas_tol(PROPAGATE_EPS, abs_activity(csr_row_iter(a, i), lb, ub, false).max(bi.abs())))
-                || (max_activity < bi - PROPAGATE_EPS - row_err && max_activity < bi - infeas_tol(PROPAGATE_EPS, abs_activity(csr_row_iter(a, i), lb, ub, true).max(bi.abs())))
+            let unit = |d: f64| d > 0.5 && row_err == 0.0 && super::introw::exact(csr_row_iter(a, i), bi, lb, ub);
+            if (min_activity > bi + PROPAGATE_EPS + row_err && (min_activity > bi + infeas_tol(PROPAGATE_EPS, abs_activity(csr_row_iter(a, i), lb, ub, false).max(bi.abs())) || unit(min_activity - bi)))
+                || (max_activity < bi - PROPAGATE_EPS - row_err && (max_activity < bi - infeas_tol(PROPAGATE_EPS, abs_activity(csr_row_iter(a, i), lb, ub, true).max(bi.abs())) || unit(bi - max_activity)))
             {
                 res.infeasible = true;
                 return res;
@@ -1119,7 +1123,7 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
                         if tightens_ub(ub[k], candidate) {
                             let candidate = refine_candidate(candidate, bi, aik, bound_abs, coeff, || activity_excluding(csr_row_iter(a, i), k, lb, ub, false));
                             let candidate = relax_rounding(candidate, true, bi, aik, row_err, || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, false));
-                            let candidate = int_inward(ints.as_deref(), k, candidate, true, bi, aik, row_err, || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, false));
+                            let candidate = int_inward(ints.as_deref(), k, candidate, true, bi, aik, row_err, || super::introw::exact(csr_row_iter(a, i), bi, lb, ub), || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, false));
                             if tightens_ub(ub[k], candidate) {
                                 significant |= significant_change(ub[k], candidate, limit.sig_reltol);
                                 ub[k] = candidate;
@@ -1130,7 +1134,7 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
                     } else if tightens_lb(lb[k], candidate) {
                         let candidate = refine_candidate(candidate, bi, aik, bound_abs, coeff, || activity_excluding(csr_row_iter(a, i), k, lb, ub, false));
                         let candidate = relax_rounding(candidate, false, bi, aik, row_err, || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, false));
-                        let candidate = int_inward(ints.as_deref(), k, candidate, false, bi, aik, row_err, || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, false));
+                        let candidate = int_inward(ints.as_deref(), k, candidate, false, bi, aik, row_err, || super::introw::exact(csr_row_iter(a, i), bi, lb, ub), || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, false));
                         if tightens_lb(lb[k], candidate) {
                             significant |= significant_change(lb[k], candidate, limit.sig_reltol);
                             lb[k] = candidate;
@@ -1154,7 +1158,7 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
                         if tightens_lb(lb[k], candidate) {
                             let candidate = refine_candidate(candidate, bi, aik, bound_abs, coeff, || activity_excluding(csr_row_iter(a, i), k, lb, ub, true));
                             let candidate = relax_rounding(candidate, false, bi, aik, row_err, || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, true));
-                            let candidate = int_inward(ints.as_deref(), k, candidate, false, bi, aik, row_err, || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, true));
+                            let candidate = int_inward(ints.as_deref(), k, candidate, false, bi, aik, row_err, || super::introw::exact(csr_row_iter(a, i), bi, lb, ub), || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, true));
                             if tightens_lb(lb[k], candidate) {
                                 significant |= significant_change(lb[k], candidate, limit.sig_reltol);
                                 lb[k] = candidate;
@@ -1165,7 +1169,7 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
                     } else if tightens_ub(ub[k], candidate) {
                         let candidate = refine_candidate(candidate, bi, aik, bound_abs, coeff, || activity_excluding(csr_row_iter(a, i), k, lb, ub, true));
                         let candidate = relax_rounding(candidate, true, bi, aik, row_err, || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, true));
-                        let candidate = int_inward(ints.as_deref(), k, candidate, true, bi, aik, row_err, || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, true));
+                        let candidate = int_inward(ints.as_deref(), k, candidate, true, bi, aik, row_err, || super::introw::exact(csr_row_iter(a, i), bi, lb, ub), || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, true));
                         if tightens_ub(ub[k], candidate) {
                             significant |= significant_change(ub[k], candidate, limit.sig_reltol);
                             ub[k] = candidate;

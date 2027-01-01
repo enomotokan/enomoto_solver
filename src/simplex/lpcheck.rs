@@ -348,6 +348,48 @@ mod tests {
         }
     }
 
+    /// 大きさ 5e8 の列の下限を 0 に寄せるとき、右辺が 2.9e8 から -0.011 に縮んで 3e-8 の丸めが残り、双対 1.2e7 の行だったので 181224.752 を
+    /// 最適と返していた ([`super::super::MovedRhs`])。最適値は有理数の厳密な計算
+    #[test]
+    fn shifting_a_large_bound_keeps_the_row_exact() {
+        let (vars, obj, cons) = load("wide_lp_130687");
+        for ipm_crossover in [false, true] {
+            let r = solve_lp_dual_with(&vars, &obj, &cons, LpOptions { ipm_crossover, ..Default::default() });
+            assert_eq!(r.status, Status::Optimal);
+            let z = value(&obj, &r.x.unwrap());
+            assert!((z - 181224.11674076522).abs() <= 1e-6 * z.abs(), "{z}");
+        }
+    }
+
+    /// 整数の行の正規化で消した係数の端数 (1 - 2e-11) が、列の値 86149 を掛けた分だけ右辺を動かし、最適解を切って 262017.404 を最適と返していた
+    /// (`mip::normalize_integer_rows`)
+    #[test]
+    fn normalized_rows_keep_the_dropped_fractions() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_1616089", 261994.51602864583)], threads);
+        }
+    }
+
+    /// 係数 1e9 級の整数だけの行を 1 単位破る点を、行の大きさに比例する許容の内とみて最適と返していた (`ENOMOTO_T_MIP_INTROW`)。3002523・3013255 は、LP の仕上げが
+    /// 境界を 1 破る点を雑音とみて返す (`ENOMOTO_T_POLISH_NOISE_UNIT=0`) と、木がそれを退け続けて終わらない
+    #[test]
+    fn integer_rows_are_checked_to_the_unit() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wideint_mip_3009371", -2.0), ("wideint_mip_1007439", -32.0), ("wideint_mip_1009303", -11.0), ("wideint_mip_3002523", -6.0), ("wideint_mip_3013255", -31.0)], threads);
+        }
+    }
+
+    /// 前処理の後の目的値が -1.45e8 (元は 1.28e4) で、1.09 の差を相対 7.5e-9 と見て、修復した頂点を最適と返していた。
+    /// 最適値は有理数の厳密な計算 (analysis/widecoef_20261224/exact.py)
+    #[test]
+    fn crossover_vertices_are_judged_by_the_original_objective() {
+        let (vars, obj, cons) = load("wide_lp_25574");
+        let r = solve_lp_dual_with(&vars, &obj, &cons, LpOptions { ipm_crossover: true, ..Default::default() });
+        assert_eq!(r.status, Status::Optimal);
+        let z = value(&obj, &r.x.unwrap());
+        assert!((z - 12815.05490704061).abs() <= 1e-6 * z.abs(), "{z}");
+    }
+
     /// 前処理の伝播 (30)・LCG の葉の LP の際どい証明 (86)・行の伝播の丸め (262・2291)・平行移動した右辺の桁落ち (295) で、実行不能としていた
     #[test]
     fn wide_range_mips_are_not_declared_infeasible() {

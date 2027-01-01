@@ -36,6 +36,7 @@ pub mod fmelim;
 pub mod slackcol;
 pub mod freevar;
 pub mod ineqsingleton;
+pub(crate) mod introw;
 pub mod ordkey;
 pub mod parallelcols;
 pub mod parallelrows;
