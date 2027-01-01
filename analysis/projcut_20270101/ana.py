@@ -31,14 +31,15 @@ class LP:
         return s.h.getInfo().objective_function_value, np.array(s.h.getSolution().col_value)
 
 def one(pre):
-    t0 = time.time(); d = Dump(pre); q = Path(pre).name; r = dict(problem=q[:-4], k=int(q[-3:]), **d.meta, n=d.n, m=d.m, m0=d.m0, neq=len(d.eq), nfix=int((~d.free).sum()), ncand=d.nc, K=len(d.chosen), obj=float(d.obj))
+    t0 = time.time(); d = Dump(pre); q = Path(pre).name; r = dict(problem=q[:-4], k=int(q[-3:]), **d.meta, n=d.n, m=d.m, m0=d.m0, neq=len(d.eq), nfix=int((~d.free).sum()), ngd=d.ngd, nfixg=int((d.glo >= d.gup).sum()), ncand=d.nc, K=len(d.chosen), obj=float(d.obj), lp0=float(d.sense * (d.obj + d.offset)))
     if d.nc > KMAX or not len(d.chosen) or d.nc < 2: return r | dict(skip="候補が多い" if d.nc > KMAX else "候補か選びがない")
     t = time.time(); P = Proj(d.A, d.eq, d.free); r["t_fac"] = time.time() - t; t = time.time(); G, pn, op1, res = gram(d, P); r["t_proj"] = time.time() - t; r["res"] = res
     s = Sel(d, eff=d.eff); C = s.C; G0 = (C @ C.T).toarray(); nn = s.nn; cos0 = np.minimum(np.abs(G0) / np.outer(nn, nn), 1); del G0
     zero = pn < 1e-7 * nn; r["zero"] = int(zero.sum()); pn = np.maximum(pn, 1e-7 * nn); cos1 = np.minimum(np.abs(G) / np.outer(pn, pn), 1); del G
     op0 = np.abs(C @ d.c) / np.maximum(nn * np.linalg.norm(d.c), 1e-300); ra = nn / pn; one_ = np.ones(d.nc); K = len(d.chosen); rng = np.random.default_rng(1)
     # 生の書き直しが実物と一致するか (本数の上限は実物のもの)
-    ch0, _, q0 = s.pick(cos0, op0, one_, d.meta["max_cuts"], same=False); r["match"] = bool(list(ch0) == list(d.chosen)); r["common"] = len(set(ch0) & set(d.chosen.tolist()))
+    ch0, _, q0 = s.pick(cos0, op0, one_, d.meta["max_cuts"], same=False); first = {}; canon = np.array([first.setdefault((d.rhs[i], C.indices[C.indptr[i]:C.indptr[i + 1]].tobytes(), C.data[C.indptr[i]:C.indptr[i + 1]].tobytes()), i) for i in range(d.nc)])  # 同じカットは最初の番号に寄せる
+    r["ndup"] = int((canon != np.arange(d.nc)).sum()); r["match"] = sorted(canon[ch0].tolist()) == sorted(d.chosen.tolist()); r["common"] = len(set(canon[ch0].tolist()) & set(d.chosen.tolist()))
     # 数え
     iu = np.triu_indices(d.nc, 1); a, b = cos0[iu], cos1[iu]; ov = np.maximum(a, b) > 1e-9
     r |= dict(pairs=len(a), mv=int((np.abs(a - b) >= 0.1).sum()), nz=int(ov.sum()), up03=int(((a <= 0.3) & (b > 0.3)).sum()), dn03=int(((a > 0.3) & (b <= 0.3)).sum()), up05=int(((a <= 0.5) & (b > 0.5)).sum()), dn05=int(((a > 0.5) & (b <= 0.5)).sum()),
@@ -48,12 +49,15 @@ def one(pre):
     r |= dict(rej_par=len(rp), rej_ok=int((cos1[np.ix_(rp, c)].max(1) <= lim).sum()) if len(rp) else 0, op_mv=int((np.abs(op0 - op1) >= 0.1).sum()), op0=float(np.median(op0)), op1=float(np.median(op1)))
     r["ratio_q"] = [float(v) for v in np.quantile(ra, [0, .1, .5, .9, 1])]; _, _, q1 = s.pick(cos1, op1, ra, K); sr = lambda u, v: float(spearmanr(u, v)[0]) if len(u) > 2 and np.ptp(u) > 0 and np.ptp(v) > 0 else None
     fq = np.isfinite(q0) & np.isfinite(q1); r["rho_eff"] = sr(s.eff, s.eff * ra); r["rho_score"] = sr(q0[fq], q1[fq])
-    if not r["match"]: return r | dict(secs=time.time() - t0)
+    if os.environ.get("FORCE"):  # 参考: 一致しない回も、生 = 実物の選びとして使う
+        if r["match"]: return r | dict(skip="一致した回")
+        r["match"] = True
+    elif not r["match"]: return r | dict(secs=time.time() - t0)
     # 選び直し
     sh = rng.permutation(ra); arms = dict(raw=(cos0, op0, one_), par=(cos1, op1, one_), eff=(cos0, op0, ra), both=(cos1, op1, ra), sham=(cos0, op0, sh)); fo = np.arange(d.nc, d.C.shape[0]); mem = {}
     z0, _ = LP(d, fo).run(); r["z0"] = z0
     for arm, (co, o, rt) in arms.items():
-        ch, n0, _ = s.pick(co, o, rt, K); r["n_" + arm] = n0; r["kc_" + arm] = len(ch); r["cm_" + arm] = len(set(ch) & set(c.tolist())); key = tuple(sorted(ch)); zs = []; L = LP(d, np.concatenate([fo, ch]).astype(int)); used = set(ch.tolist())
+        ch, n0, _ = s.pick(co, o, rt, K); ch = d.chosen if arm == 'raw' and os.environ.get('FORCE') else ch; r["n_" + arm] = n0; r["kc_" + arm] = len(ch); r["cm_" + arm] = len(set(ch) & set(c.tolist())); key = tuple(sorted(ch)); zs = []; L = LP(d, np.concatenate([fo, ch]).astype(int)); used = set(ch.tolist())
         z, x = mem.get(key) or L.run(); mem[key] = (z, x); zs.append(z)
         for _ in range(2):  # 続き: 残りの候補から採点し直す
             if x is None: break
