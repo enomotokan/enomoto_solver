@@ -108,6 +108,8 @@ pub(crate) static INTNODE_BRANCH: std::sync::atomic::AtomicU64 = std::sync::atom
 /// 求解の設定。
 #[derive(Debug, Clone, Copy)]
 pub struct MipParams {
+    /// 試作 `ENOMOTO_MIP_ZEROCOL` の `m`: 前処理の終わりに費用 0 の内点法を回した (最初の根では `HO4_ACFIX` の `d` を省く)。
+    pub(crate) zerocol_ran: bool,
     /// 時間上限 [秒]。
     pub time_limit: f64,
     /// ノード数上限。
@@ -184,6 +186,7 @@ impl MipParams {
     /// ほかの値は `MipParams { cutoff: .., ..MipParams::submip_base(..) }` の形で上書きする
     pub fn submip_base(time_limit: f64, node_limit: u64, seed: u64) -> MipParams {
         MipParams {
+            zerocol_ran: false,
             time_limit,
             node_limit,
             rel_gap: 0.0,
@@ -573,7 +576,7 @@ fn light_root_heur(name: &str) -> bool {
 
 impl Default for MipParams {
     fn default() -> Self {
-        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0, sub_outer: false, wall_end: None, lost_cols: 0, lost_nnz: 0, objub_in: false, nest_off: true, nest_led: None }
+        MipParams { zerocol_ran: false, time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0, sub_outer: false, wall_end: None, lost_cols: 0, lost_nnz: 0, objub_in: false, nest_off: true, nest_led: None }
     }
 }
 
