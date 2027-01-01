@@ -27,3 +27,50 @@
 - **公開してよいかの線**: (1) B だけの誤答が、計測の全走で 0、fuzz で訳の分からないものが 0 で、fuzz の誤答の総数が A より多くない。(2) wheel が入り、公開している口が壊れていない。
   (3) r60 と P58 が 1T・4T とも「遅い」でなく、解けた数が A より 2 問以上減っていない。後退は線に入れず、名前と倍率を挙げて HEAD5 が決める。
 - 1 回の走の差は「効果」と呼ばない。4T は走ごとに揺れる。
+
+## 結果 1: 正しさ (fuzz、2027-01-01 UTC に済み)
+
+`tools/fuzz.sh`。両方の版で同じ種。1T と 4T のそれぞれで `scripts/fuzz_all.sh` の一式 (21 本、4T はくり返し 4 本も)、LP 2.2 万問 (乱数の LP を 4 つの解き方で 3000 問ずつと、係数の広い LP 1 万問)、
+係数の広い MIP 4000・wideint 8000・smallcoef と wide の確かめ 2500 問。fuzz の間は別の wheel のビルドも走っていた (秒は使わない)。種ごとの突き合わせは `tools/fuzzdiff.py` → `fuzz/fuzzdiff.txt`。
+
+**本当の誤答は A の方が多い。B だけの本当の誤答が 1 件ある (下)。**
+
+| 不一致の印 (1T・4T を別に数える) | 件数 |
+|---|---|
+| A だけ (うち行を破る点を返した 18) | 74 |
+| B だけ (行を破る点は 0) | 20 |
+| 両方で、答えが違う | 27 |
+| 両方で、同じ | 162 |
+
+- 異常終了・panic はどちらも 0。LP の不一致は両方とも同じ 1 件 (種 1319 の `ipm_crossover`。非有界を `infeasible_or_unbounded` と答える)。
+- 印の多くは、比べ先 (HiGHS や作った点) が許容の分だけ違う境目。B だけの種と、両方で答えの違う種 (4T の小さい下の桁の違いを含む) を、有理数の分枝限定 (`exact032/cls.py`、証明つき) と、整数の組を固定した有理数の LP (`midfuzz_20261225/wclass.py`) で仕分けた
+  (`fuzz/exact_small.jsonl`・`exact_wide.jsonl`)。smallcoef の種の B の値は、どれも行を丸め 1 つ〜許容 1e-6 (相対を含む) 緩めた最適値の範囲に入った。結論なし (`not_solved`) は B だけが 1703・643・787・9340062・1811988。
+- **仕分けた中の本当の誤答** (`lp_fuzz_wide.py mip`): A は 1810281・1810627・1812440 (1T・4T とも)、B は 1813810。「A だけ」の残りの種は全部は仕分けていない。
+- A の wideint 3003735 (4T、正しくは 22 に 23) とくり返しの 20131075 (正しくは 599953 に 599955、30 回とも) は整数の計算による正解との食い違いで、B では出ない。
+
+### B だけの誤答 1813810 の調べ
+
+- 正しい最適値 42664.948 に対して、B は 42665.960 を「最適」と返す (相対 2.4e-5 悪い)。B の 1T は 5 回とも、4T は 5 回のうち 1 回。A は 1T・4T とも 5 回ずつ正しい。
+- 札を 1 つずつ `0` にすると (`fuzz/knob_1813810.txt`)、カットを使わない (`MIP_NO_CUTS`)、前処理を使わない (`MIP_NO_PRESOLVE`)、列の集約を切る (`DISABLE_AGGREGATOR`) と正しくなる。`MIP_PRELCG`・`MIP_CMIRGEN`・`MIP_INTPROBE`・`MIP_IMPLBD_SELECT` や、
+  カットの回数・選び方の数でも正しくなる。`=0` が「切る」でない札 (値を読まない `NO_*` など) も混ざる。
+- 推測: 一つの新しい仕組みの誤りではなく、集約で桁の広がった行から作ったカットか、その上の枝の判定が正しい解を切る、もともとある弱さに、B の道筋がこの種で当たっている。どのカットが切るかまでは追っていない (src を触らない計測のため)。
+- 再現: `PYTHONPATH=<B>/python ENOMOTO_MIP_THREADS=1 python3 analysis/midfuzz_20261225/wone.py 1813810`。
+
+## 結果 5: 公開の口 (wheel の確かめは下)
+
+- `enomoto_solver` の公開の名前・引数・既定値・型の差は **0** (`api_A.json`・`api_B.json`、`tools/api.py`)。内部の `_core` に足された物だけがある
+  (`ColumnNames`、`PyModel.bounds_of`・`n_integers`・`objective_sense`・`read_mps_file`・`variable`)。消えた物はない。
+- 境目の入力 189 通り (`tools/behave.py`、`behave_A.txt`・`behave_B.txt`) の差は、**絶対値 1e20 以上を無限大とみなす**変更だけ。README に書いてある。
+  - 変数の境界: 1e20 以上は `inf` になり、`v.ub` なども `inf` を返す。下限 +inf・上限 -inf は A では通り、B では `ValueError`。
+  - 制約: `x + y >= 1e20`・`<= -1e20`・`== 1e20` は、A の「実行不能」から B の `ValueError` になる。右辺が `inf` の満たせない制約は、A では LP で「最適」と答える (誤り)。B は `ValueError`。
+- A の試験 (`tests/*.py` 97 件) を B に通すと、版の番号を A の `Cargo.toml` と比べる 1 件のほかは全部通る。B の `test_model`・`test_version`・`test_result_consistency`・`test_rootbd` も通る。
+
+### wheel の確かめ (2027-01-01 UTC)
+
+B の src から `scripts/build_dist_wheel.sh` (release.yml と同じ台本。`--features pyo3/abi3-py39`、LTO + PGO、x86-64 の共通版と v3 版の同梱) で作った。26 MB、PGO の profile の食い違い 0、全体 66 分。
+この台の glibc で作ったので名札は `manylinux_2_39`。公開の器 (manylinux_2_28) での確かめではない。
+
+- 新しい仮想環境の Python 3.13 と 3.11 に `pip install` で入る (ほかの荷物は要らない)。`ENOMOTO_CORE=auto` は v3 版、`base` は共通版を読む。
+- `examples/smoke_test.py`、README.md・README.ja.md の例の全部 (MPS を読む neos-911970 を含む)、手元の MIP (gt2)・LP (beasleyC3・fome13) が、2 つの Python (例だけ)・2 つの版で動く。`test_model.py` は 3.13 の両方の版で 74 件通過。
+- README の例の出力は注のとおり。ただし論理の例の `2.0 0.0 1.0 0.0` は `2.0 -0.0 1.0 -0.0` と出る (0.3.11 でも 1 か所 `-0.0`)。
+- **`Cargo.toml` の版が `0.3.7` のまま**なので、このまま公開すると 0.3.11 より古い番号になる。公開の前に上げる必要がある。
