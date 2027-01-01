@@ -15,7 +15,7 @@ def extract(M, rlo, rup, lo, up, isbin, m0, n, cap=400000):
             if not abs(rhs) < 1e20: continue
             w = sg * a; mn = np.minimum(w * lo[J], w * up[J]); b = isbin[J] & (up[J] > lo[J])
             if b.sum() < 2 or not np.isfinite(mn).all(): continue
-            sl = rhs - mn.sum(); W = np.abs(w[b]); L = np.where(w[b] > 0, J[b], n + J[b]); e = 1e-6 * max(1, abs(rhs)) 
+            sl = rhs - mn.sum(); W = np.abs(w[b]); L = np.where(w[b] > 0, J[b], n + J[b]); e = 1e-6 * max(1, abs(rhs))
             if sl < 0: continue
             o = np.argsort(-W, kind="stable"); W, L = W[o], L[o]
             if W[0] + W[1] <= sl + e: continue
@@ -42,7 +42,7 @@ class Table:
         if s.M is None: return []
         nf = s.M @ f.astype(float); T = s.M @ (v * fr); by = {}
         for k in np.argsort(-(nf + np.minimum(T, 1)), kind="stable"):
-            if nf[k] < 2 or len(s.C[k]) < 3: 
+            if nf[k] < 2 or len(s.C[k]) < 3:
                 if nf[k] < 2: break
                 continue
             L = by.setdefault(s.src[k], [])
