@@ -971,14 +971,9 @@ pub(crate) fn apply_bounds(col_lo: &mut [f64], col_up: &mut [f64], info: &[(usiz
 }
 
 /// 試作 `ENOMOTO_MIP_CONGFIX` (既定オフ、analysis/congfix_20270101): 等式の合同を「1 つだけ選ぶ」組の候補へ戻す ([`candidates`])。
-/// `1` = 使う (固定が自由な列の `ENOMOTO_T_MIP_DOMCOL_MIN_FRAC` に満たなければ捨てる)、`all` = 1 本でも締まれば使う、`count` = 数えてログに出すだけ
+/// `1` = 1 本でも締まれば使う、`count` = 数えてログに出すだけ。固定が少ないときに捨てる条件は試して外した (並べ替え 6 通りで得がなかった、同 README 7 節)
 pub(crate) fn congfix() -> bool {
-    env_def!("ENOMOTO_MIP_CONGFIX", "0").is_some_and(|v| v == "1" || v == "all" || v == "count")
-}
-
-/// 試作 [`congfix`] の `all`: 締まりが小さくても使う
-pub(crate) fn congfix_all() -> bool {
-    env_def!("ENOMOTO_MIP_CONGFIX", "0").is_some_and(|v| v == "all")
+    env_def!("ENOMOTO_MIP_CONGFIX", "0").is_some_and(|v| v == "1" || v == "count")
 }
 
 /// 試作 [`congfix`] の `count`: 数えてログに出すだけ (問題は変えない)

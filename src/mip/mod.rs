@@ -11272,13 +11272,6 @@ fn congfix_apply(p: &MipProblem, int_ok: &[bool], info: &[(usize, i64, i64)], ta
     if c.fixed + c.tightened + c.must.len() == 0 {
         return Ok(None);
     }
-    // 固定が少ないと、前処理はほとんど縮まないのに道筋だけが変わる (proteindesign は 0.3% 縮んで種をそろえて 1.5 倍遅く、並べ替えると両側に散った。
-    // analysis/congfix_20270101 の 7 節)。支配される 0-1 列の固定と同じ割合に満たなければ捨てて、普段の道筋に戻す (「実行不能」は証明なので上で使う)
-    let nfree = (0..p.n).filter(|&j| p.col_lo[j] < p.col_up[j]).count();
-    if !hnf::congfix_all() && (c.fixed as f64) < tunable!("ENOMOTO_T_MIP_DOMCOL_MIN_FRAC", 0.1, f64) * nfree as f64 {
-        diag_log!("CONGFIX: {tag} dropped: {} fixed of {nfree} free columns", c.fixed);
-        return Ok(None);
-    }
     let mut q = p.clone();
     q.col_lo = c.lo;
     q.col_up = c.up;
