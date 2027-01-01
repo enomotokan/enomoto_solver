@@ -8,12 +8,12 @@ c, lb, ub, rl, ru = (np.array(v, float) for v in (lp.col_cost_, lp.col_lower_, l
 def viol(x):
     r = A @ x; return max(0, (rl - r).max(), (r - ru).max()), max(0, (lb - x).max(), (x - ub).max())
 def bound(y, s):
-    """落とした費用の下界と、境界のない側の漏れ (最大の |d|、そこの |x d| の和は s の x で見積もる)"""
+    """落とした費用の下界と、境界のない側の漏れ (最大の |d|、そこの |x d| の和は当方の解があればその x で見積もる)"""
     def part(d, l, u, x):
         b = np.where(d > 0, l, u); ok = np.isfinite(b); return (d[ok] * b[ok]).sum(), np.abs(d[~ok]).max(initial=0), np.abs(d[~ok] * x[~ok]).sum()
     p, q = part(c - A.T @ y, lb, ub, s), part(y, rl, ru, A @ s); return lp.offset_ + p[0] + q[0], max(p[1], q[1]), p[2] + q[2]
 if len(sys.argv) > 5:
-    z = dict(json.load(open(sys.argv[5]))); x = np.array([z[n] for n in lp.col_names_]); print("当方の解: 目的値 %.10f 行の破れ %.2e 境界の破れ %.2e" % (lp.offset_ + c @ x, *viol(x)), flush=True)
+    z = dict(json.load(open(sys.argv[5]))); z = x = np.array([z[n] for n in lp.col_names_]); print("当方の解: 目的値 %.10f 行の破れ %.2e 境界の破れ %.2e" % (lp.offset_ + c @ x, *viol(x)), flush=True)
 for k, v in dict(solver=sys.argv[4] if len(sys.argv) > 4 else "ipx", time_limit=tl, threads=4, primal_feasibility_tolerance=tol, dual_feasibility_tolerance=tol).items(): h.setOptionValue(k, v)
-h.run(); s = h.getSolution(); x, y = np.array(s.col_value), np.array(s.row_dual)
-print("HiGHS:", h.modelStatusToString(h.getModelStatus()), "%.1f 秒" % h.getRunTime(), "目的値 %.10f 行の破れ %.2e 境界の破れ %.2e" % (lp.offset_ + c @ x, *viol(x)), "双対の下界 %.10f 漏れ %.2e (見積もり %.2e)" % bound(y, x), flush=True)
+h.run(); s = h.getSolution(); x, y = np.array(s.col_value), np.array(s.row_dual); z = z if len(sys.argv) > 5 else x
+print("HiGHS:", h.modelStatusToString(h.getModelStatus()), "%.1f 秒" % h.getRunTime(), "目的値 %.10f 行の破れ %.2e 境界の破れ %.2e" % (lp.offset_ + c @ x, *viol(x)), "双対の下界 %.10f 漏れ %.2e (見積もり %.2e)" % bound(y, z), flush=True)
