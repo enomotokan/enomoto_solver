@@ -11,8 +11,8 @@ def go(p, arm, tl):
     e = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")} | {"OPENBLAS_NUM_THREADS": "1", "ENOMOTO_MIP_LOG": "1", "ENOMOTO_MIP_REL_GAP": "1e-4", "ENOMOTO_MIP_THREADS": "1", "ENOMOTO_T_MIP_SEED": "1", "ENOMOTO_MIP_BRROW": arm, "PYTHONPATH": str(R / "python")}
     with tempfile.TemporaryFile("w+") as f:
         subprocess.run([sys.executable, str(R / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(CACHE / f"{p}.mps"), "--time-limit", tl, "--threads", "1"], env=e, stdout=subprocess.DEVNULL, stderr=f, cwd="/"); f.seek(0)
-        T = f.readlines(); L = [list(map(float, l.split()[1:])) for l in T if l.startswith("BRG ")]; B = np.array([r for r in (list(map(float, l.split()[1:])) for l in T if l.startswith("BRC ")) if len(r) == 7], float)
-    A = np.array([r for r in L if len(r) == 32], float); out = [f"== {p} {arm} {tl}秒: {len(L)} 本 (形の合わない行 {len(L) - len(A)})"]
+        T = f.readlines(); L = [list(map(float, l.split()[1:])) for l in T if l.startswith("BRG ")]; B = np.array([r for r in (list(map(float, l.split()[1:8])) for l in T if l.startswith("BRC ")) if len(r) >= 7], float)
+    A = np.array([r[:32] for r in L if len(r) >= 32], float); out = [f"== {p} {arm} {tl}秒: {len(L)} 本 (形の合わない行 {len(L) - len(A)})"]
     if not len(A): return "\n".join(out)
     node, kind, ln, obs, v, pred, g0, g1, c0, c1, gap, w = A[:, :12].T; pg = A[:, 12:14]
     G = np.where(np.stack([c0, c1], 1) > 0, gap[:, None], np.minimum(np.maximum(np.stack([g0, g1], 1), 0), gap[:, None])); P = np.minimum(pg, gap[:, None]); act = np.maximum(G[:, 0], 1e-6) * np.maximum(G[:, 1], 1e-6)

@@ -263,6 +263,10 @@ pub(super) struct Exprs {
     /// 診断 `g`: 測る前の (両側の伸びの予測, 観測の数) と、測った (分枝の変数, 値) の両側の伸び (閉じた側は無限)
     pre: ([f64; 2], u32),
     meas: HashMap<(usize, u64), [f64; 2]>,
+    /// 今の分枝の選びの深さ、行・式の強分枝に使った反復の合計、強分枝中の (候補, 始めの反復の合計)
+    depth: usize,
+    pub sb_extra: u64,
+    cur: Option<(usize, u64)>,
 }
 
 /// 単体表の行を出すための今の LP の写しと作業域
@@ -319,6 +323,25 @@ impl<L: MipLp> Solver<'_, L> {
             let t = if j < self.p.n { 16 } else if j < self.p.n + self.p.m { 18 } else { 20 };
             count(t, 1);
             count(t + 1, k as u64);
+        }
+    }
+
+    /// 分枝の選びの始め: 深さを控え、`ENOMOTO_MIP_BRROW_DMAX` (診断、なければ無制限) より深いか
+    pub(super) fn brx_deep(&mut self, depth: usize) -> bool {
+        self.brx_mark(None);
+        self.brx.depth = depth;
+        env_str!("ENOMOTO_MIP_BRROW_DMAX").and_then(|v| v.parse::<usize>().ok()).is_some_and(|d| depth > d)
+    }
+
+    /// 強分枝の反復を、行・式の分だけ [`Exprs::sb_extra`] に足す。次に測る候補が `j`
+    pub(super) fn brx_mark(&mut self, j: Option<usize>) {
+        if self.brrow.is_some() {
+            if let Some((k, it)) = self.brx.cur.take() {
+                if k >= self.p.n {
+                    self.brx.sb_extra += self.sb_iters - it;
+                }
+            }
+            self.brx.cur = j.map(|j| (j, self.sb_iters));
         }
     }
 
@@ -481,11 +504,11 @@ impl<L: MipLp> Solver<'_, L> {
     }
 
     /// 診断 `g`: 分けた子の節の LP の実際の伸びを、強分枝で測った伸びと並べる。最後の数は、子の LP 解が分けた側を破っている量
-    pub(super) fn brx_child(&self, j: usize, up: bool, v: f64, x: f64, gain: f64, closed: bool) {
+    pub(super) fn brx_child(&self, j: usize, up: bool, v: f64, x: f64, gain: f64, closed: bool, depth: usize) {
         let m = self.brx.meas.get(&(j, v.to_bits())).map_or(f64::NAN, |g| g[up as usize]);
         let kind = if j < self.p.n { -2 } else if j < self.p.n + self.p.m { -1 } else { self.brx.ex[j - self.p.n - self.p.m].kind as i32 };
         let bad = if up { v.ceil() - x } else { x - v.floor() };
-        eprintln!("BRC {} {kind} {} {m:.6e} {gain:.6e} {} {:.3e}", self.nodes, up as u8, closed as u8, bad.max(0.0));
+        eprintln!("BRC {} {kind} {} {m:.6e} {gain:.6e} {} {:.3e} {}", self.nodes, up as u8, closed as u8, bad.max(0.0), depth);
     }
 
     /// 診断 `g`: 強分枝で測った候補の、予測の点数・実測の伸び・打ち切りと、式なら構成する列の衝突・推論・打ち切りの率の集め方 3 通り
@@ -519,6 +542,7 @@ impl<L: MipLp> Solver<'_, L> {
                 out += &format!(" {:.6e} {:.6e} {:.6e}", s / c.len() as f64, if w > 0.0 { ws / w } else { s / c.len() as f64 }, mx);
             }
         }
+        out += &format!(" {} {}", self.brx.depth, self.brx.cur.map_or(0, |c| self.sb_iters - c.1));
         eprintln!("BRG {} {kind} {} {} {v:.6} {pred:.6e} {:.6e} {:.6e} {} {} {gap:.6e} {:.3e}{out}", self.nodes, c.len(), obs, gains[0], gains[1], cut[0] as u8, cut[1] as u8, self.pc.cw_dyn * self.pc.cw_mult);
     }
 

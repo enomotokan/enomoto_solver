@@ -27541,7 +27541,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             self.pc.add_observation(j, up, delta, node_obj - parent_obj);
                         }
                         if self.brrow.is_some() && super::brrow::has('g') {
-                            self.brx_child(j, up, parent_val, x, node_obj - parent_obj, node_obj >= self.prune_limit());
+                            self.brx_child(j, up, parent_val, x, node_obj - parent_obj, node_obj >= self.prune_limit(), node.depth);
                         }
                     }
                 }
@@ -35650,8 +35650,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.pc.degen_fac = fac;
         }
         let mut cands: Vec<(usize, f64, f64)> = frac.iter().map(|&(j, v)| (j, v, score_of(self, j, v, node_obj))).collect();
+        // 切り分け用 `ENOMOTO_MIP_BRROW_DMAX`: この深さより深い節では行・式を一切使わず、行・式に使った強分枝の反復も予算から除く
+        let brdeep = self.brrow.is_some() && self.brx_deep(depth);
         // `ENOMOTO_MIP_BRROW`: 左辺が小数の行も同じ点数で並べる (列 `n + i`、値は左辺を刻みで割ったもの)
-        if self.brrow.is_some() {
+        if self.brrow.is_some() && !brdeep {
             let rows = self.brrow_cands();
             if super::brrow::has('f') && !rows.is_empty() {
                 cands.clear();
@@ -35660,7 +35662,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // `ENOMOTO_MIP_BRROW` の `b`: 観測のない候補 (列も行も) の初めの予測を、平均の擬似費用でなく双対単体法 1 歩分の伸びにする
         let mut brpen: crate::fixhash::HashMap<usize, [f64; 2]> = crate::fixhash::HashMap::default();
-        if self.brrow.is_some() && super::brrow::has('b') && hybrid {
+        if self.brrow.is_some() && !brdeep && super::brrow::has('b') && hybrid {
             brpen = self.brrow_penalties(&cands, node_obj);
             for c in cands.iter_mut() {
                 if let Some(&u) = brpen.get(&c.0) {
@@ -35835,7 +35837,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         // 診断 `ENOMOTO_MIP_DYNCOUNT` の `sbq_*` を数えるか
         let dcq = !self.params.submip && super::dyncount::on();
-        let sb = self.sb_iters as f64;
+        let brx_extra = if brdeep { self.brx.sb_extra as f64 } else { 0.0 };
+        let sb = self.sb_iters as f64 - brx_extra;
         // 双対退化の強いノードでは強分岐をしない (根以外)
         // `ENOMOTO_MIP_SB_NO_DEGEN_SKIP`: 双対退化でも強分岐を止めない
         let degenerate = depth > 0 && env_str!("ENOMOTO_MIP_SB_NO_DEGEN_SKIP").is_none() && {
@@ -35903,9 +35906,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let pcl_ci = tunable!("ENOMOTO_T_MIP_PCL_CI", 0.3, f64);
         // `ENOMOTO_MIP_BRROW` の `e`: 行を足して分ける式も同じ点数で競わせる。LP に (切らない) 行を足すので、強分枝の前に置く
         // `s` (切り分け用): どの節でも、列・行と式の上位を同じ本数だけ必ず強分枝する (信頼度・予算・lookahead で止めない)
-        let sball = self.brrow.is_some() && super::brrow::has('s');
+        let sball = self.brrow.is_some() && !brdeep && super::brrow::has('s');
         let allow_sb = allow_sb || sball;
-        if self.brx.on && hybrid && !self.params.submip && !self.brx_add_cands(&mut cands, &mut brpen, frac, node_obj, allow_sb) {
+        if self.brx.on && !brdeep && hybrid && !self.params.submip && !self.brx_add_cands(&mut cands, &mut brpen, frac, node_obj, allow_sb) {
             return BranchAction::Resolve;
         }
         if sball {
@@ -35963,6 +35966,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             _ => sb_iter_limit,
         };
         let maxsb = if rsb.is_some() { self.sb_iters as f64 + (rsb_work - self.rootsb_used as f64) } else { maxsb };
+        let maxsb = maxsb + brx_extra;
         let (sb_iter_limit, lookahead, maxsb) = if sball { (500, usize::MAX, f64::INFINITY) } else { (sb_iter_limit, lookahead, maxsb) };
         self.rootsb_active = rsb.is_some();
         let mut best: Option<(usize, f64, f64)> = None; // (列, 値, スコア)
@@ -36132,6 +36136,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             tried += 1;
             super::brrow::count(3, (j >= self.p.n) as u64);
             self.brx_note(j, 3);
+            self.brx_mark(Some(j));
             if self.brrow.is_some() && super::brrow::has('g') {
                 self.brx_pre(j, v, brpen.get(&j).copied());
             }
