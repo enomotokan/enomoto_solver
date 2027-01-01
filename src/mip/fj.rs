@@ -1053,7 +1053,7 @@ pub(super) fn fj2_search_shared(p: &super::problem::MipProblem, lo: &[f64], up: 
     let dg_jump0 = dg.as_ref().map_or(0, |d| d.jump);
     let chain = env_str!("ENOMOTO_MIP_FJ_CHAIN").is_some() || dg.as_ref().is_some_and(|d| d.chain || d.ej.is_some());
     let chain_depth = tunable!("ENOMOTO_T_MIP_LOCALMIP_CHAIN_DEPTH", crate::noconst_pre::or(crate::noconst_pre::Np::LmDep, 1_000_000, 32usize), usize);
-    let set_of = if chain { super::localmip::set_rows(p, &s.lb, &s.ub) } else { Vec::new() };
+    let set_of = if chain { super::localmip::set_rows(p, &s.lb, &s.ub) } else { super::localmip::SetRows::default() };
     let (mut chain_tries, mut chain_ok, mut chain_cols) = (0u64, 0u64, 0u64);
     let (mut chain_same, mut chain_diff) = (0u64, 0u64);
     let mut n_best = 0u64;
