@@ -59,8 +59,6 @@ pub(crate) mod packcut;
 pub(crate) mod enumrel;
 /// `ENOMOTO_MIP_ZEROSIDE`: 暫定解がない間、目的を 0 にした根の問題を横で解いて最初の解を渡す
 pub(crate) mod zeroside;
-// 試作 `ENOMOTO_MIP_ROOTALNS` (根の空いた 1 本で ALNS を回す、analysis/primal20_20261229 の 13 節)
-pub(crate) mod rootalns;
 pub(crate) mod structype;
 pub(crate) mod carry;
 pub(crate) mod rcrow;

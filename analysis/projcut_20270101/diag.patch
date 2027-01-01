@@ -1,8 +1,8 @@
 diff --git a/src/mip/separation.rs b/src/mip/separation.rs
-index 6b993153c..02f0a8f64 100644
+index 6b993153c..34dfbb034 100644
 --- a/src/mip/separation.rs
 +++ b/src/mip/separation.rs
-@@ -6382,6 +6382,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -6382,6 +6382,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
                  select_cuts(cands, max_cuts, p)
              }
              };
@@ -11,8 +11,9 @@ index 6b993153c..02f0a8f64 100644
 +                let highs = ((env_str!("ENOMOTO_MIP_CUTSEL_HIGHS").is_some() || self.pool_part('S')) && !self.cutsel_guard_fc()) || self.cutsel_hscore_force();
 +                let union = cutsel_hscore_union() && self.cutsel_hscore_force() && !self.pool_part('S');
 +                let mode = if phase2 { "phase2" } else if highs && union { "union" } else if highs { "highs" } else if fcmix_w > 0.0 { "fcmix" } else if fc_relax && fc_w < 1.0 { "fcw" } else if fc_relax { "fc" } else if mp_anchor.is_some() { "mpanchor" } else { "hybrid" };
-+                let meta = format!("{{\"round\": {round}, \"restarts\": {}, \"mode\": \"{mode}\", \"max_cuts\": {max_cuts}, \"best\": {:e}, \"factor\": {:e}, \"forced\": {}, \"clq_sep\": {}, \"quota\": {}, \"face\": {}, \"mp_anchor\": {:e}}}",
-+                    self.params.restarts, self.sep.cutsel_best, self.sep.cutsel_factor, forced.len(), clq_sep.len(), quota_cuts.len(), face_cands.len(), mp_anchor.unwrap_or(-1.0));
++                let meta = format!("{{\"round\": {round}, \"restarts\": {}, \"mode\": \"{mode}\", \"max_cuts\": {max_cuts}, \"best\": {:e}, \"factor\": {:e}, \"forced\": {}, \"clq_sep\": {}, \"quota\": {}, \"face\": {}, \"mp_anchor\": {:e}, \"gdiff\": {:?}}}",
++                    self.params.restarts, self.sep.cutsel_best, self.sep.cutsel_factor, forced.len(), clq_sep.len(), quota_cuts.len(), face_cands.len(), mp_anchor.unwrap_or(-1.0),
++                    (0..p.n).filter(|&j| self.lp.col_bounds(j) != (self.dom.global_lo[j], self.dom.global_up[j])).map(|j| [j as f64, self.dom.global_lo[j].max(-1e300), self.dom.global_up[j].min(1e300)]).collect::<Vec<_>>());
 +                let cs: Vec<(u8, f64, Vec<(usize, f64)>)> = cands.iter().map(|c| (c.src, c.rhs, c.coefs.iter().collect())).collect();
 +                let fo: Vec<(u8, f64, Vec<(usize, f64)>)> = forced.iter().map(|c| (c.src, c.rhs, c.coefs.iter().collect())).collect();
 +                (meta, cs, fo, cands.iter().map(|c| c.efficacy).collect::<Vec<f64>>())
@@ -20,7 +21,7 @@ index 6b993153c..02f0a8f64 100644
              let chosen = match dcc_res.take() {
                  None => {
                      // 診断 (`ENOMOTO_MIP_LPCUT` の `d`): この式がなければ選ばれていた普通のカットのうち、選ばれなかった本数を数える
-@@ -6407,6 +6418,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -6407,6 +6419,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                      self.dcc_select(res, round, &dcc_extras, cands, max_cuts, &mc, &sel)
                  }
              };
