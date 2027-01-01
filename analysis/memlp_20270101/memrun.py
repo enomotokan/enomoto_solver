@@ -1,7 +1,7 @@
 """python3 memrun.py <出力の前置き> <腕 our|hi> <版 (PYTHONPATH)> <問題.mps> <LP なら lp・MIP なら mip> <秒> <スレッド> [ENV=..]
 1 本を cgroup (MEMLP_CG、既定は自分の cgroup の内側の memlp、上限 14,000,000,000 B。無ければ作る) の中で走らせ、0.1 秒ごとの RSS を <前置き>.rss に、
 記録版 (memev.py) なら出来事を <前置き>.ev に、RSS の最大が 3% 更新されるたびに生きている大きい配列ごとの実際に載っているページを <前置き>.pg に書く。
-計測の間は .git/measuring を置く。最後の 1 行に結果 (状態・秒・最大 RSS・終了コード)。"""
+計測の間は .git/measuring を置く。環境変数 MEMLP_KW (JSON) は、our なら solve の引数、hi なら HiGHS の設定に足す。最後の 1 行に結果 (状態・秒・最大 RSS・終了コード)。"""
 import atexit, json, os, subprocess, sys, time
 from pathlib import Path
 O, arm, V, f, kind, TL, T = sys.argv[1:8]; EX = dict(a.split("=", 1) for a in sys.argv[8:]); R = Path(__file__).resolve().parents[2]
@@ -17,11 +17,11 @@ MK.write_text(f"pid {os.getpid()}\nwhat memlp\n"); atexit.register(lambda: MK.un
 OUR = r'''
 import sys, time, json, os, enomoto_solver as e
 t0 = time.time(); M = e.Model(); M.readModel(sys.argv[1]); t = time.time(); print("READ", round(t - t0, 2), flush=True)
-s = M.solve(threads=int(sys.argv[3]), time_limit=float(sys.argv[2]), log=True, **({"relax": True} if False else {})); print("RES " + json.dumps(dict(st=s.status, obj=s.objective, t=round(time.time() - t, 3))), flush=True); os._exit(0)
+s = M.solve(threads=int(sys.argv[3]), time_limit=float(sys.argv[2]), log=True, **json.loads(os.environ.get('MEMLP_KW', '{}'))); print("RES " + json.dumps(dict(st=s.status, obj=s.objective, t=round(time.time() - t, 3))), flush=True); os._exit(0)
 '''
 HI = r'''
 import sys, time, json, os, highspy
-h = highspy.Highs(); h.setOptionValue("threads", int(sys.argv[3])); h.setOptionValue("time_limit", float(sys.argv[2])); t0 = time.time(); h.readModel(sys.argv[1]); t = time.time(); print("READ", round(t - t0, 2), flush=True)
+h = highspy.Highs(); h.setOptionValue("threads", int(sys.argv[3])); h.setOptionValue("time_limit", float(sys.argv[2])); [h.setOptionValue(k, v) for k, v in json.loads(os.environ.get("MEMLP_KW", "{}")).items()]; t0 = time.time(); h.readModel(sys.argv[1]); t = time.time(); print("READ", round(t - t0, 2), flush=True)
 h.run(); print("RES " + json.dumps(dict(st=h.modelStatusToString(h.getModelStatus()), obj=h.getInfo().objective_function_value, t=round(time.time() - t, 3))), flush=True); os._exit(0)
 '''
 e = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}; e.update(OPENBLAS_NUM_THREADS="1", PYTHONPATH=V if arm == "our" else "", **EX)
