@@ -256,7 +256,17 @@ fn symbolic_with_ordering_core(pat: &SymbolicSparseColMat<usize>, dbg: bool, lim
     let par_nnz = tunable!("ENOMOTO_T_CHOL_ORDER_PAR_NNZ", crate::params::interior_point::CHOL_ORDER_PAR_NNZ, usize);
     let mut pre_nd: Option<(Option<SymbolicCholesky<usize>>, f64)> = None;
     // 2: まず AMD。演算量の見積もりが `ENOMOTO_T_CHOL_ORDER_MIN_FLOPS` 未満なら METIS は試さない (並べ替えの時間が割に合わない)。
-    let a = if mode == 2 && par_nnz > 0 && pat.compute_nnz() >= par_nnz && par {
+    // 両方の作業の配列を同時に持つと上限を越えるなら、順に計算する (選ぶ規則と結果は同じで、頂だけが下がる。AMD の因子で METIS を
+    // 飛ばすと決まれば METIS の分は作らずに済む)。大きさは作る配列のバイト数: AMD と記号分解はパターンの非零あたり 24・次元あたり 88
+    // ([`symbolic_with_ordering`] の見積りと同じ)、METIS は隣接 (両向き) とその番号・頂点の配列で非零あたり 8・次元あたり 24、
+    // 中で粗くした写しの列 (大きさの和は元の 2 倍まで) の隣接・辺の重み・頂点の配列 5 本で非零あたり 32・次元あたり 40
+    // (thk_48・thk_63 は並べ替えの間に落ちていた。analysis/memlp_20270101)
+    let both = || {
+        let (z, d) = (pat.compute_nnz() as u64, pat.nrows() as u64);
+        // 同時実行では、同じ間に二段解法の側も育つ (見張りの式)
+        crate::memguard::fits((24 + 40) * z + (88 + 64) * d + crate::memguard::est_lp(pat.nrows(), 0, pat.compute_nnz()))
+    };
+    let a = if mode == 2 && par_nnz > 0 && pat.compute_nnz() >= par_nnz && par && both() {
         let (a, nd) = rayon::join(amd, metis_symbolic);
         pre_nd = Some(nd);
         a
@@ -1086,11 +1096,8 @@ impl NormalKkt {
         for &j in &dense_cols {
             is_dense[j] = true;
         }
-        let sparse_cols: Vec<usize> = (0..n).filter(|&j| !is_dense[j]).collect();
         let mut n_trip = 0usize;
-        let mut trip_start = Vec::with_capacity(sparse_cols.len() + 1);
-        for &j in &sparse_cols {
-            trip_start.push(n_trip);
+        for j in (0..n).filter(|&j| !is_dense[j]) {
             let k = col_ptr[j + 1] - col_ptr[j];
             n_trip += k * (k + 1) / 2;
             if n_trip + p > tunable!("ENOMOTO_T_NORMAL_MAX_TRIPLETS", NORMAL_MAX_TRIPLETS, usize) {
@@ -1101,7 +1108,6 @@ impl NormalKkt {
                 return None;
             }
         }
-        trip_start.push(n_trip);
         let dbg = env_str!("ENOMOTO_DEBUG_IPM").is_some();
         let t0 = std::time::Instant::now();
         crate::cancel::alt_chunk(crate::ticks::IC_TRIP, (n_trip + p) as f64);
@@ -1180,7 +1186,21 @@ impl NormalKkt {
             NORMAL_TOO_LARGE.with(|c| c.set(true));
             return None;
         }
-        // 行き先の表は並べ替えの間は使わないので、因子の大きさが決まってから作る (並べ替えの頂に重ねない)
+        // 疎な列の一覧・列ごとの組の始まり・行き先の表は並べ替えの間は使わないので、因子の大きさが決まってから作る (並べ替えの頂に重ねない)
+        let mut sparse_cols = Vec::with_capacity(n - dense_cols.len());
+        let mut trip_start = Vec::with_capacity(n - dense_cols.len() + 1);
+        let (mut at, mut next_dense) = (0usize, dense_cols.iter().peekable());
+        for j in 0..n {
+            if next_dense.next_if_eq(&&j).is_some() {
+                continue;
+            }
+            sparse_cols.push(j);
+            trip_start.push(at);
+            let k = col_ptr[j + 1] - col_ptr[j];
+            at += k * (k + 1) / 2;
+        }
+        trip_start.push(at);
+        debug_assert_eq!(at, n_trip);
         // 各組の行き先 (CSC の値の位置) を列内の二分探索で求める (組の順は `trip_start` と同じ)。
         let col_ptrs = symbolic_base.col_ptrs();
         let row_idx = symbolic_base.row_indices();
