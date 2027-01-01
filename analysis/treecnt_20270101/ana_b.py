@@ -20,7 +20,7 @@ def traj(a, p):
     for t in T: b = max(b, t["lb"]); t["lb"] = b
     return T
 def at(T, k, key="lb"): return next((t[key] for t in reversed(T) if t["k"] <= k), T[0][key])
-print("| 問題 | 群 | def のノード | 分離の手間 / 全体 (def) | 効いた割合・1 回の伸び (def) | 閉じた割合 def → x2・x4・inf・all (同じ手間、%) | 同じ下界までのノードの比 | 同じ下界までの手間の比 |\n|---|---|---|---|---|---|---|---|"); W = {a: ([], []) for a in ARMS}
+print("| 問題 | 群 | def のノード | 分離の手間 / 全体 (def) | 効いた割合・1 回の伸び (def) | 閉じた割合 def → x2・x4・inf・all (同じ手間、%) | 同じ下界までのノードの比 | 同じ下界までの手間の比 |\n|---|---|---|---|---|---|---|---|"); W = {a: ([], [], [], []) for a in ARMS}
 for p in ALL:
     A = {a: traj(a + sfx, p) for a in ["def"] + ARMS}; T = A["def"]
     if len(T) < 2: print(f"| {p} | {GROUP[p]} | 木に入らない・すぐ終わる | {R.get((p, 'def' + sfx), {}).get('result', {}).get('status')} | | | | |"); continue
@@ -35,5 +35,8 @@ for p in ALL:
         if y - x >= 0.05: W[a][0].append(p)
         if x - y >= 0.05: W[a][1].append(p)
         t = min(T[-1]["lb"], B[-1]["lb"]); i, j = next(t_ for t_ in T if t_["lb"] >= t - 1e-9 * abs(t)), next(t_ for t_ in B if t_["lb"] >= t - 1e-9 * abs(t)); nr.append(f"{j['n'] / max(1, i['n']):.2f}" if c(t) > 0.001 else "—"); kr.append(f"{j['k'] / i['k']:.2f}" if c(t) > 0.001 else "—")
+        q = j["k"] / i["k"]
+        if c(t) > 0.001 and q <= 0.9: W[a][2].append(p)
+        if c(t) > 0.001 and q >= 1.1: W[a][3].append(p)
     print(f"| {p} | {GROUP[p]} | {d['n']:.0f}{' 済' if ok['def'] else ''} | {100 * d['ck'] / d['k']:.1f}% | {d['ema']:.2f}・{100 * d['rs'] / max(1, d['rc']):.1f}% ({d['rc']:.0f} 回) | {' '.join(cl)} | {' '.join(nr)} | {' '.join(kr)} |")
-for a in ARMS: print(f"\n{a}: 5 点以上良い {len(W[a][0])} {W[a][0]}\n  5 点以上悪い {len(W[a][1])} {W[a][1]}")
+for a in ARMS: print(f"\n{a}: 5 点以上良い {len(W[a][0])} {W[a][0]}\n  5 点以上悪い {len(W[a][1])} {W[a][1]}\n  同じ下界までの手間が 1 割以上減 {len(W[a][2])} {W[a][2]}\n  1 割以上増 {len(W[a][3])} {W[a][3]}")
