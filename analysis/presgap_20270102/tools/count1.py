@@ -5,8 +5,8 @@ from onemerge import *
 p=os.path.basename(sys.argv[1]).split('.mps')[0]; t=time.time(); r=dict(p=p)
 m=read(sys.argv[1]); g=hpre(m,time_limit=60.); r.update(size=[*g['A'].shape,int(g['A'].nnz)],tpre=round(time.time()-t,2))
 if g['A'].shape[1]:
-    t=time.time(); C=cliques(g); r['tclq']=round(time.time()-t,2)
-    for nm,f in (('D',lambda: merge(g,C,True)),('B',lambda: merge(g,C,False)),('T',lambda: nodes(g,C))):
+    t=time.time(); new=[]; C=cliques(g,new=new); r['tclq']=round(time.time()-t,2)
+    for nm,f in (('D',lambda: merge(g,C,True)),('B',lambda: merge(g,C,False)),('T',lambda: nodes(g,C)),('X',lambda: xfer(g,new))):
         t=time.time(); q,s=f(); s['t']=round(time.time()-t,2); r[nm]=s
         if s['gone'] or s.get('rows'):
             if 'lp0' not in r: r['lp0']=lp(g,tl=60.)[:2]

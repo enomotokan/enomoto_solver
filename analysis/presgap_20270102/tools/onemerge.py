@@ -2,7 +2,8 @@
 クリーク: 行 (係数 > 余裕の半分) と、つり合いの行 Σ_P x = Σ_N x (片側がクリークに入れば反対側もクリーク)。衝突は「同じクリークに入る」で見る (組を全部は書かない)。文字 2j = x、2j+1 = 1-x。"""
 import time
 from lib import *
-def cliques(m, tl=30):
+def cliques(m, tl=30, new=None):
+    new=[] if new is None else new
     A=m['A'].tocsr(); B=m['I']&(m['lb']==0)&(m['ub']==1); lb,ub=m['lb'],m['ub']; cl=[]; mem=collections.defaultdict(set); eq=[]; bal=[]; t0=time.time()
     def put(c,e):
         k=len(cl); cl.append(frozenset(c)); eq.append(e)
@@ -24,7 +25,7 @@ def cliques(m, tl=30):
             cov=lambda Q: len(Q)==1 or bool(set.intersection(*[mem[f] for f in Q]))
             p,n=cov(P),cov(N)
             if p and n: continue
-            if p or n: put(N if p else P,False); ch=True
+            if p or n: put(N if p else P,False); new.append(cl[-1]); ch=True
             else: rest.append((P,N))
         bal=rest
     return cl,eq,mem
@@ -92,6 +93,13 @@ def merge(m, C, only_nonbin=True):
     q=dict(m); M=sp.csr_matrix((V,(R,Cc)),shape=(k,A.shape[1])); M.sum_duplicates(); q['A']=sp.vstack([A[keep],M]).tocsc(); q['rl']=np.r_[m['rl'][keep],rl]; q['ru']=np.r_[m['ru'][keep],ru]; q['rn']=[x for x,w in zip(m['rn'],keep) if w]+[f'G{i}' for i in range(k)]
     prod=[(len(v)) for p,v in pair.items() if len(v)>=3 and len({a for _,a in v})>=3]
     return q,dict(rows=ng,gone=int((~keep).sum()),used=len(used),big=big,prod=len(prod),prodrows=int(sum(prod)))
+def xfer(m,new):
+    """つり合いの行ごしに写した新しいクリーク (長さ 3 以上) を行として足す"""
+    L=[sorted(f>>1 for f in c) for c in new if len(c)>2]; q=dict(m); k=len(L)
+    if k:
+        R=[i for i,c in enumerate(L) for _ in c]; J=[j for c in L for j in c]
+        q['A']=sp.vstack([m['A'].tocsr(),sp.csr_matrix((np.ones(len(J)),(R,J)),shape=(k,len(m['c'])))]).tocsc(); q['rl']=np.r_[m['rl'],np.full(k,-INF)]; q['ru']=np.r_[m['ru'],np.ones(k)]; q['rn']=list(m['rn'])+[f'X{i}' for i in range(k)]
+    return q,dict(new=len(new),new3=k,gone=0,rows=k,big=max(map(len,L),default=0))
 def nodes(m, C):
     """「1 の数が 0 か 2」の点 → 入る和 = 出る和"""
     cl,eq,mem=C; A=m['A'].tocsr(); B=m['I']&(m['lb']==0)&(m['ub']==1); n=A.shape[1]; cf=lambda a,b: not mem[2*a].isdisjoint(mem[2*b]); two=[]; imp=collections.defaultdict(list); W=[]
