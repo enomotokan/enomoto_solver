@@ -74,24 +74,26 @@ pub(super) fn solve_race(std: Arc<StdForm>, opts: crate::types::LpOptions) -> Si
     let bound = crate::cancel::SharedBound::new(std.n_total, std.n_rows);
     // 制限時間の期限 (別スレッドに渡し直す)
     let deadline = crate::cancel::deadline();
+    // 手間の計り (締めた解き直しの上限、[`crate::cancel::with_meter`]) も側ごとのスレッドに渡す
+    let meter = crate::cancel::meter();
 
     {
-        let (std, cancel, tx, bound) = (std.clone(), cancel.clone(), tx.clone(), bound.clone());
+        let (std, cancel, tx, bound, meter) = (std.clone(), cancel.clone(), tx.clone(), bound.clone(), meter.clone());
         std::thread::spawn(move || {
             let r = pool_s.install(|| {
                 crate::cancel::with_deadline(deadline, || {
-                    crate::cancel::with_token(Some(cancel), || crate::cancel::with_bound(Some(bound), || solve_simplex_block(&std, &opts)))
+                    crate::cancel::with_token(Some(cancel), || crate::cancel::with_bound(Some(bound), || crate::cancel::with_meter(meter, || solve_simplex_block(&std, &opts))))
                 })
             });
             let _ = tx.send((Engine::Simplex, Some(r)));
         });
     }
     {
-        let (std, cancel, tx, bound) = (std.clone(), cancel.clone(), tx.clone(), bound.clone());
+        let (std, cancel, tx, bound, meter) = (std.clone(), cancel.clone(), tx.clone(), bound.clone(), meter.clone());
         std::thread::spawn(move || {
             let r = pool_i.install(|| {
                 crate::cancel::with_deadline(deadline, || {
-                    crate::cancel::with_token(Some(cancel), || crate::cancel::with_bound(Some(bound), || crossover::solve_ipm_crossover(&std)))
+                    crate::cancel::with_token(Some(cancel), || crate::cancel::with_bound(Some(bound), || crate::cancel::with_meter(meter, || crossover::solve_ipm_crossover(&std))))
                 })
             });
             let _ = tx.send((Engine::IpmCrossover, r));
@@ -147,6 +149,8 @@ pub(super) fn solve_race_groups(subs: Vec<Arc<StdForm>>, opts: crate::types::LpO
     // 外側の打ち切り (この呼び出し自体が別の同時実行の中にあるとき) を各組のトークンに伝える。
     let outer = crate::cancel::current();
     let deadline = crate::cancel::deadline();
+    // 手間の計り (締めた解き直しの上限、[`crate::cancel::with_meter`]) も側ごとのスレッドに渡す
+    let meter = crate::cancel::meter();
     // 大きい順 (行列の非零の数)。内点法側はこの順、二段解法側は逆順に解く。
     let mut order: Vec<usize> = (0..k).collect();
     order.sort_by_key(|&g| std::cmp::Reverse(subs[g].cols.nnz()));
@@ -154,9 +158,9 @@ pub(super) fn solve_race_groups(subs: Vec<Arc<StdForm>>, opts: crate::types::LpO
     let subs = Arc::new(subs);
     let (tx, rx) = mpsc::channel::<(usize, Engine, SimplexResult)>();
     {
-        let (subs, tokens, bounds, order, tx) = (subs.clone(), tokens.clone(), bounds.clone(), order.clone(), tx.clone());
+        let (subs, tokens, bounds, order, tx, meter) = (subs.clone(), tokens.clone(), bounds.clone(), order.clone(), tx.clone(), meter.clone());
         std::thread::spawn(move || {
-            pool_s.install(|| {
+            pool_s.install(|| crate::cancel::with_meter(meter, || {
                 for &g in order.iter().rev() {
                     if tokens[g].load(Ordering::SeqCst) {
                         continue;
@@ -168,11 +172,11 @@ pub(super) fn solve_race_groups(subs: Vec<Arc<StdForm>>, opts: crate::types::LpO
                         break;
                     }
                 }
-            });
+            }));
         });
     }
     {
-        let (subs, tokens, bounds, order, tx) = (subs.clone(), tokens.clone(), bounds.clone(), order.clone(), tx.clone());
+        let (subs, tokens, bounds, order, tx, meter) = (subs.clone(), tokens.clone(), bounds.clone(), order.clone(), tx.clone(), meter.clone());
         std::thread::spawn(move || {
             use rayon::prelude::*;
             pool_i.install(|| {
@@ -181,7 +185,7 @@ pub(super) fn solve_race_groups(subs: Vec<Arc<StdForm>>, opts: crate::types::LpO
                         return;
                     }
                     let r = crate::cancel::with_deadline(deadline, || {
-                        crate::cancel::with_token(Some(tokens[g].clone()), || crate::cancel::with_bound(Some(bounds[g].clone()), || crossover::solve_ipm_crossover(&subs[g])))
+                        crate::cancel::with_token(Some(tokens[g].clone()), || crate::cancel::with_bound(Some(bounds[g].clone()), || crate::cancel::with_meter(meter.clone(), || crossover::solve_ipm_crossover(&subs[g]))))
                     });
                     let _ = tx.send((g, Engine::IpmCrossover, r.unwrap_or(SimplexResult { status: Status::NotSolved, x: None })));
                 });
@@ -257,9 +261,10 @@ fn solve_race_small(std: Arc<StdForm>, opts: crate::types::LpOptions) -> Simplex
         let (std, cancel, bound) = (std.clone(), cancel.clone(), bound.clone());
         let deadline = crate::cancel::deadline();
         let id = crate::solve_id::own();
+        let meter = crate::cancel::meter();
         pool.spawn(move || {
             let r = crate::solve_id::with(id, || crate::cancel::with_deadline(deadline, || {
-                crate::cancel::with_token(Some(cancel.clone()), || crate::cancel::with_bound(Some(bound), || crossover::solve_ipm_crossover(&std)))
+                crate::cancel::with_token(Some(cancel.clone()), || crate::cancel::with_bound(Some(bound), || crate::cancel::with_meter(meter, || crossover::solve_ipm_crossover(&std))))
             }));
             // 結論が出たら先に立てて二段解法を止める (二段解法が先なら立っている)。
             let won = r.as_ref().is_some_and(|r| r.status != Status::NotSolved) && !cancel.swap(true, Ordering::SeqCst);
@@ -309,7 +314,7 @@ pub(super) fn solve_alternate(std: Arc<StdForm>, opts: crate::types::LpOptions) 
     let start: Box<dyn FnOnce()> = {
         let (std, r, bound, ipm) = (std.clone(), r.clone(), bound.clone(), ipm.clone());
         let r1 = r.clone();
-        let (deadline, outer, id, tr) = (crate::cancel::deadline(), crate::cancel::current(), crate::solve_id::own(), super::lu::tiny_root());
+        let (deadline, outer, id, tr, meter) = (crate::cancel::deadline(), crate::cancel::current(), crate::solve_id::own(), super::lu::tiny_root(), crate::cancel::meter());
         Box::new(move || {
             crate::phase_timing::mark("alt_ipm_start");
             let h = std::thread::Builder::new().name("enomoto-alt-ipm".into()).spawn(move || {
@@ -320,7 +325,7 @@ pub(super) fn solve_alternate(std: Arc<StdForm>, opts: crate::types::LpOptions) 
                         crate::cancel::with_deadline(deadline, || {
                             crate::cancel::with_token(outer, || {
                                 crate::cancel::with_bound(Some(bound), || {
-                                    crate::cancel::with_alt(&r, 0, None, || crossover::solve_ipm_crossover(&std), |x| x.as_ref().is_some_and(|x| x.status != Status::NotSolved))
+                                    crate::cancel::with_alt(&r, 0, None, || crate::cancel::with_meter(meter, || crossover::solve_ipm_crossover(&std)), |x| x.as_ref().is_some_and(|x| x.status != Status::NotSolved))
                                 })
                             })
                         })
