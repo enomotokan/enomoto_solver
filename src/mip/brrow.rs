@@ -5,7 +5,8 @@
 //! 同じ強分枝の枠で競わせる。行は足さず、行の上下限を節の中だけ変える (LP: [`crate::simplex::mip_lp::TwoStageLp::set_row_units`]、
 //! 定義域: [`super::domain::Domain::set_row_units`])。`e` は LP にない式 (行の一部の和・クリークの全体と半分・GMI の元の離接。1 種だけなら
 //! `S`・`Q`・`D`) も候補にし、行を 1 本足して分ける (1 スレッドだけ)。`F` は式があれば必ず式で分ける (fuzz 用)。
-//! `m` は両側の観測がない式を予測だけでは選ばない、`w` は D を全部の小数の列から作って深さの順に取る、`g` は予測と実測を書き出す (診断)。`b` は観測のない候補の初めの予測を罰金 (双対単体法 1 歩分の伸び) にする
+//! `m` は両側の観測がない式を予測だけでは選ばない、`w` は D を全部の小数の列から作って深さの順に取る、`g` は予測と実測を書き出す (診断)、
+//! `s` はどの節でも列・行と式の上位を同じ本数だけ必ず強分枝する (切り分け用)。`b` は観測のない候補の初めの予測を罰金 (双対単体法 1 歩分の伸び) にする
 //!
 //! 値の文字: `1` (ほかの文字だけでもよい) で使う。`f` は候補があれば必ず行で分ける (fuzz 用)。`p` は節だけの行の上下限が LP にある間も、
 //! 大域の行の上下限だけから作る証明を許す (証明の右辺は [`super::lp_api::MipLp::row_bounds`] = 大域の値から計算するので正しい)
@@ -27,8 +28,8 @@ pub(crate) fn has(c: char) -> bool {
     env_str!("ENOMOTO_MIP_BRROW").is_some_and(|v| v.contains(c))
 }
 
-/// 数え: [候補に行があった分枝の選び, 行で分けた節, 強分枝で片側が閉じて締めた行, 強分枝で測った行, 候補の行の延べ, 罰金を出した候補, その μ 秒, 種類ごとの (分けた節・強分枝した数) が 7〜9・10〜12, 作った式の延べ, 表に入れた式, LP に足した式の行]
-static STATS: [AtomicU64; 16] = [const { AtomicU64::new(0) }; 16];
+/// 数え: [候補に行があった分枝の選び, 行で分けた節, 強分枝で片側が閉じて締めた行, 強分枝で測った行, 候補の行の延べ, 罰金を出した候補, その μ 秒, 種類ごとの (分けた節・強分枝した数) が 7〜9・10〜12, 作った式の延べ, 表に入れた式, LP に足した式の行, 分枝の後の伝播で締まった数 (列・行・式の順に 回数, 合計)]
+static STATS: [AtomicU64; 22] = [const { AtomicU64::new(0) }; 22];
 
 pub(crate) fn count(k: usize, v: u64) {
     if v != 0 {
@@ -38,7 +39,7 @@ pub(crate) fn count(k: usize, v: u64) {
 
 pub(crate) fn report(nodes: u64) {
     let g = |k: usize| STATS[k].load(Relaxed);
-    eprintln!("BRROW: nodes {nodes} selections_with_rows {} branched_on_rows {} row_sides_closed {} rows_strong_branched {} row_candidates {} penalties {} penalty_secs {:.2} expr_branched sum {} clique {} disj {} expr_sb sum {} clique {} disj {} exprs made {} kept {} rows_added {}", g(0), g(1), g(2), g(3), g(4), g(5), g(6) as f64 * 1e-6, g(7), g(8), g(9), g(10), g(11), g(12), g(13), g(14), g(15));
+    eprintln!("BRROW: nodes {nodes} selections_with_rows {} branched_on_rows {} row_sides_closed {} rows_strong_branched {} row_candidates {} penalties {} penalty_secs {:.2} expr_branched sum {} clique {} disj {} expr_sb sum {} clique {} disj {} exprs made {} kept {} rows_added {} infer col {} {} row {} {} expr {} {}", g(0), g(1), g(2), g(3), g(4), g(5), g(6) as f64 * 1e-6, g(7), g(8), g(9), g(10), g(11), g(12), g(13), g(14), g(15), g(16), g(17), g(18), g(19), g(20), g(21));
 }
 
 /// 分けられる行の表
@@ -194,10 +195,15 @@ impl<L: MipLp> Solver<'_, L> {
 
     /// 罰金で予測した候補の点数。観測のある側は擬似費用のまま、ない側は罰金 × (今までの実際の伸び ÷ 罰金)
     pub(super) fn brrow_score(&self, j: usize, frac: f64, u: [f64; 2]) -> f64 {
+        self.pc.hybrid_score_unit(j, frac, self.brrow_unit(j, u))
+    }
+
+    /// [`Self::brrow_score`] の、単位あたりの伸びの予測 (下, 上)
+    fn brrow_unit(&self, j: usize, u: [f64; 2]) -> (f64, f64) {
         let r = if self.brrow_cal[0] > 0.0 && self.brrow_cal[1] > 0.0 { self.brrow_cal[0] / self.brrow_cal[1] } else { 1.0 };
         let cd = if self.pc.side_observations(j, false) > 0 { self.pc.cost_down(j) } else { r * u[0] };
         let cu = if self.pc.side_observations(j, true) > 0 { self.pc.cost_up(j) } else { r * u[1] };
-        self.pc.hybrid_score_unit(j, frac, (cd, cu))
+        (cd, cu)
     }
 
     /// 強分枝で測った伸びで、罰金の目盛りを合わせる (どちらも打ち切り値までの隙間で頭打ちにして足す)
@@ -304,6 +310,15 @@ fn lits_expr(l: &[u32]) -> (Vec<(usize, f64)>, f64) {
 }
 
 impl<L: MipLp> Solver<'_, L> {
+    /// 分枝した後の伝播で締まった数を、分けたものの種類ごとに数える
+    pub(super) fn brx_infer(&self, j: usize, k: usize) {
+        if self.brrow.is_some() {
+            let t = if j < self.p.n { 16 } else if j < self.p.n + self.p.m { 18 } else { 20 };
+            count(t, 1);
+            count(t + 1, k as u64);
+        }
+    }
+
     pub(super) fn brx_note(&self, j: usize, off: usize) {
         if let Some(e) = j.checked_sub(self.p.n + self.p.m).and_then(|k| self.brx.ex.get(k)) {
             count(7 + off + e.kind as usize, 1);
@@ -457,7 +472,7 @@ impl<L: MipLp> Solver<'_, L> {
 
     /// 診断 `g`: 強分枝で測った候補の、予測の点数・実測の伸び・打ち切りと、式なら構成する列の衝突・推論・打ち切りの率の集め方 3 通り
     /// (平均・小数の度合いの重み付き平均・最大) を [下, 上] で出す
-    pub(super) fn brx_diag(&self, j: usize, v: f64, pred: f64, gains: [f64; 2], cut: [bool; 2], node_obj: f64) {
+    pub(super) fn brx_diag(&self, j: usize, v: f64, pred: f64, u: Option<[f64; 2]>, gains: [f64; 2], cut: [bool; 2], node_obj: f64) {
         let (n, m) = (self.p.n, self.p.m);
         let gap = self.prune_limit() - node_obj;
         let c: Vec<(usize, f64)> = match j {
@@ -466,7 +481,9 @@ impl<L: MipLp> Solver<'_, L> {
             _ => self.brx.ex[j - n - m].c.clone(),
         };
         let kind = if j < n { -2 } else if j < n + m { -1 } else { self.brx.ex[j - n - m].kind as i32 };
-        let mut out = String::new();
+        let (cd, cu) = u.map_or_else(|| (self.pc.cost_down(j), self.pc.cost_up(j)), |u| self.brrow_unit(j, u));
+        let f = self.bfr(j, v);
+        let mut out = format!(" {:.6e} {:.6e}", cd * f, cu * (1.0 - f));
         for what in 0..3 {
             for up in [false, true] {
                 let (mut s, mut ws, mut w, mut mx) = (0.0, 0.0, 0.0, 0.0f64);
