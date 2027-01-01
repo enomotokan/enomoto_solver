@@ -11260,8 +11260,8 @@ fn congfix_apply(p: &MipProblem, int_ok: &[bool], info: &[(usize, i64, i64)], ta
     let c = hnf::candidates(p, int_ok, info);
     crate::ticks::pre_add(crate::ticks::PX_HNF, c.work);
     diag_log!(
-        "CONGFIX: {tag} rows {} fixed {} tightened {} congs {} must {} infeasible {} work {} ({:.4}s)",
-        c.rows, c.fixed, c.tightened, c.congs, c.must.len(), c.infeasible, c.work, t0.elapsed().as_secs_f64()
+        "CONGFIX: {tag} rows {} fixed {} tightened {} congs {} must {} infeasible {} work {} ({:.4}s) sub {}",
+        c.rows, c.fixed, c.tightened, c.congs, c.must.len(), c.infeasible, c.work, t0.elapsed().as_secs_f64(), hnf::in_submip()
     );
     if hnf::congfix_count() {
         return Ok(None);

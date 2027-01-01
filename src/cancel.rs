@@ -30,6 +30,9 @@ thread_local! {
     static ITER_RACE: RefCell<Option<(Arc<IterRace>, usize, u64)>> = const { RefCell::new(None) };
     /// [`with_lp_work_cap`]: このスレッドの LP の手間 ([`crate::ticks::lp_work`]) の上限 (値) と、着いたか
     static LP_CAP: Cell<(f64, bool)> = const { Cell::new((f64::INFINITY, false)) };
+    /// [`with_meter`]: 手間の計りと、このスレッドの始めの時計。上限があるときだけ `METER_CAP` に止まる時計の値を置く
+    static METER: RefCell<Option<Arc<Meter>>> = const { RefCell::new(None) };
+    static METER_CAP: Cell<f64> = const { Cell::new(f64::INFINITY) };
 }
 
 /// 根の LP の同時実行で、尺度なし (側 0) と尺度つきの写し (側 1) の二段解法を反復の数 (このスレッドの LP の反復の手間
@@ -577,6 +580,46 @@ fn lp_cap_over() -> bool {
     })
 }
 
+/// 1 回の求解の手間 (決定的な時計 [`crate::ticks::alt_clock`]) の計りと上限。同時実行では側ごとのスレッドが自分の手間を測り、
+/// いちばん多く使ったスレッドの手間を残す。上限も側ごとに効く (締めた解き直し [`crate::simplex::lpcheck`])
+pub struct Meter {
+    cap: f64,
+    used: AtomicU64,
+}
+
+impl Meter {
+    pub fn new(cap: f64) -> Arc<Meter> {
+        Arc::new(Meter { cap, used: AtomicU64::new(0) })
+    }
+    /// 終わったスレッドの中で、いちばん多く使った手間
+    pub fn used(&self) -> f64 {
+        self.used.load(Ordering::Acquire) as f64
+    }
+}
+
+/// 今のスレッドの計り (同時実行のスレッドへ渡す)
+pub fn meter() -> Option<Arc<Meter>> {
+    METER.with(|m| m.borrow().clone())
+}
+
+/// `f` の間、このスレッドの手間を `m` で測り、上限に着いたら止める ([`is_cancelled`])。`None` なら何もしない
+pub fn with_meter<R>(m: Option<Arc<Meter>>, f: impl FnOnce() -> R) -> R {
+    let Some(m) = m else { return f() };
+    let t0 = crate::ticks::alt_clock();
+    let prev = METER.with(|c| c.borrow_mut().replace(m.clone()));
+    let prev_cap = METER_CAP.with(|c| c.replace(t0 + m.cap));
+    let out = f();
+    METER_CAP.with(|c| c.set(prev_cap));
+    METER.with(|c| *c.borrow_mut() = prev);
+    m.used.fetch_max((crate::ticks::alt_clock() - t0).max(0.0) as u64, Ordering::AcqRel);
+    out
+}
+
+#[inline]
+fn meter_over() -> bool {
+    METER_CAP.with(|c| c.get().is_finite() && crate::ticks::alt_clock() >= c.get())
+}
+
 /// このスレッドの反復の手間の数え (始めからの差)
 fn lpit() -> u64 {
     crate::ticks::raw_one(crate::ticks::LPIT)
@@ -716,7 +759,7 @@ pub fn is_cancelled() -> bool {
     } else if crate::mip::zeroside::child_on() && crate::mip::zeroside::pause() {
         return true;
     }
-    TOKEN.with(|t| t.borrow().as_ref().is_some_and(|a| a.load(Ordering::Relaxed))) || deadline_passed() || (HALT_CANCELS.with(|h| h.get()) && halted()) || lp_cap_over() || iter_race_over() || work_race_over() || alt_over()
+    TOKEN.with(|t| t.borrow().as_ref().is_some_and(|a| a.load(Ordering::Relaxed))) || deadline_passed() || (HALT_CANCELS.with(|h| h.get()) && halted()) || lp_cap_over() || meter_over() || iter_race_over() || work_race_over() || alt_over()
 }
 
 /// 合間の呼び口を止めておく見張り ([`suspend_yield`])
