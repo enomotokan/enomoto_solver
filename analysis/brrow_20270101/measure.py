@@ -21,7 +21,8 @@ def one(p, seed, arm, tl, th, cut):
     e = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")} | {"OPENBLAS_NUM_THREADS": "1", "ENOMOTO_MIP_LOG": "1", "ENOMOTO_MIP_REL_GAP": "1e-4", "ENOMOTO_MIP_THREADS": str(th), "PYTHONPATH": str(R / "python")}
     if seed[0] == "q": e |= {"ENOMOTO_T_MIP_SEED": "1", "ENOMOTO_MIP_REORDER": "0"}
     else: e["ENOMOTO_T_MIP_SEED"] = seed
-    if arm != "base": e["ENOMOTO_MIP_BRROW"] = arm
+    if arm != "base": e["ENOMOTO_MIP_BRROW"] = arm.split("@")[0]
+    if "@" in arm: e["ENOMOTO_MIP_BRROW_DMAX"] = arm.split("@")[1]  # `1e@6` = 深さ 6 まで
     mps = CACHE / f"{p}.mps"
     if seed[0] == "q": mps = permuted(p, int(seed[1:]))
     if cut:

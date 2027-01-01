@@ -1,0 +1,92 @@
+diff --git a/src/mip/separation.rs b/src/mip/separation.rs
+index 6b993153c..02f0a8f64 100644
+--- a/src/mip/separation.rs
++++ b/src/mip/separation.rs
+@@ -6382,6 +6382,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 select_cuts(cands, max_cuts, p)
+             }
+             };
++            // 診断 `ENOMOTO_MIP_PROJCUT_DUMP` (analysis/projcut_20270101): 選びに渡す候補・LP・選びの式と状態
++            let projcut = (env_str!("ENOMOTO_MIP_PROJCUT_DUMP").is_some() && !self.params.submip && job.is_none() && self.snap.is_none()).then(|| {
++                let highs = ((env_str!("ENOMOTO_MIP_CUTSEL_HIGHS").is_some() || self.pool_part('S')) && !self.cutsel_guard_fc()) || self.cutsel_hscore_force();
++                let union = cutsel_hscore_union() && self.cutsel_hscore_force() && !self.pool_part('S');
++                let mode = if phase2 { "phase2" } else if highs && union { "union" } else if highs { "highs" } else if fcmix_w > 0.0 { "fcmix" } else if fc_relax && fc_w < 1.0 { "fcw" } else if fc_relax { "fc" } else if mp_anchor.is_some() { "mpanchor" } else { "hybrid" };
++                let meta = format!("{{\"round\": {round}, \"restarts\": {}, \"mode\": \"{mode}\", \"max_cuts\": {max_cuts}, \"best\": {:e}, \"factor\": {:e}, \"forced\": {}, \"clq_sep\": {}, \"quota\": {}, \"face\": {}, \"mp_anchor\": {:e}}}",
++                    self.params.restarts, self.sep.cutsel_best, self.sep.cutsel_factor, forced.len(), clq_sep.len(), quota_cuts.len(), face_cands.len(), mp_anchor.unwrap_or(-1.0));
++                let cs: Vec<(u8, f64, Vec<(usize, f64)>)> = cands.iter().map(|c| (c.src, c.rhs, c.coefs.iter().collect())).collect();
++                let fo: Vec<(u8, f64, Vec<(usize, f64)>)> = forced.iter().map(|c| (c.src, c.rhs, c.coefs.iter().collect())).collect();
++                (meta, cs, fo, cands.iter().map(|c| c.efficacy).collect::<Vec<f64>>())
++            });
+             let chosen = match dcc_res.take() {
+                 None => {
+                     // 診断 (`ENOMOTO_MIP_LPCUT` の `d`): この式がなければ選ばれていた普通のカットのうち、選ばれなかった本数を数える
+@@ -6407,6 +6418,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                     self.dcc_select(res, round, &dcc_extras, cands, max_cuts, &mc, &sel)
+                 }
+             };
++            if let Some((meta, cs, fo, eff)) = projcut {
++                let idx: Vec<u32> = chosen.iter().map(|c| cs.iter().position(|d| d.1 == c.rhs && d.2.len() == c.coefs.len() && d.2.iter().copied().eq(c.coefs.iter())).map_or(u32::MAX, |i| i as u32)).collect();
++                super::tabstr::proj_note(p, &self.lp, &x, &self.smat.cut_int, &cs, &fo, &eff, &idx, &meta);
++            }
+             CUTSEL_DENS_SCALE.with(|v| v.set(0.0));
+             if env_str!("ENOMOTO_MIP_DEBUG_CHOSEN_TRACE").is_some() && !self.params.submip { eprintln!("CHOSEN_TRACE round {round} after_select: {}", chosen.iter().map(|c| format!("{}:{}", c.src, c.coefs.len())).collect::<Vec<_>>().join(" ")); }
+             let chosen = if face_cands.is_empty() {
+diff --git a/src/mip/tabstr.rs b/src/mip/tabstr.rs
+index 913e3eb77..b154ce9ca 100644
+--- a/src/mip/tabstr.rs
++++ b/src/mip/tabstr.rs
+@@ -28,6 +28,17 @@ pub(crate) fn on() -> bool {
+ /// 1 ラウンド分を覚える。`first` (ループの最初のラウンド) なら問題を `_pre<再開の回数>.mps` に、再開の前なら `_a.bin` も書く
+ pub(crate) fn note<L: MipLp>(restarts: usize, first: bool, p: &MipProblem, lp: &L, x: &[f64], cut_int: &[bool], cands: &[(u8, f64, Vec<(usize, f64)>)]) {
+     let Some(prefix) = val() else { return };
++    let o = build(p, lp, x, cut_int, cands);
++    if first {
++        if restarts == 0 {
++            let _ = std::fs::write(format!("{prefix}_a.bin"), &o);
++        }
++        let _ = p.write_mps(&format!("{prefix}_pre{restarts}.mps"));
++    }
++    LAST.with(|l| *l.borrow_mut() = Some(o));
++}
++
++fn build<L: MipLp>(p: &MipProblem, lp: &L, x: &[f64], cut_int: &[bool], cands: &[(u8, f64, Vec<(usize, f64)>)]) -> Vec<u8> {
+     let (n, m) = (p.n, lp.num_rows());
+     let basis = lp.basis_cols().unwrap_or_default();
+     let nnz: usize = (0..m).map(|i| lp.row_ref(i).len()).sum();
+@@ -64,13 +75,7 @@ pub(crate) fn note<L: MipLp>(restarts: usize, first: bool, p: &MipProblem, lp: &
+     starts(&mut o, &mut cands.iter().map(|c| c.2.len()));
+     u(&mut o, &mut cands.iter().flat_map(|c| c.2.iter().map(|t| t.0)));
+     f(&mut o, &mut cands.iter().flat_map(|c| c.2.iter().map(|t| t.1)));
+-    if first {
+-        if restarts == 0 {
+-            let _ = std::fs::write(format!("{prefix}_a.bin"), &o);
+-        }
+-        let _ = p.write_mps(&format!("{prefix}_pre{restarts}.mps"));
+-    }
+-    LAST.with(|l| *l.borrow_mut() = Some(o));
++    o
+ }
+ 
+ /// ループの終わり: 覚えた最後のラウンドを書く
+@@ -80,3 +85,21 @@ pub(crate) fn end(restarts: usize) {
+         let _ = std::fs::write(format!("{prefix}_b{restarts}.bin"), o);
+     }
+ }
++
++thread_local! { static PROJ: std::cell::Cell<(u32, u64)> = const { std::cell::Cell::new((0, 0)) }; }
++
++/// 診断 `ENOMOTO_MIP_PROJCUT_DUMP=接頭辞`: 根の選びの 1 回ごとに `<接頭辞>_<通し番号>.bin` (上の形) と `.json` を書く。量の和が
++/// `ENOMOTO_T_MIP_PROJCUT_MB` (既定 1500) を超えたら書かない
++#[allow(clippy::too_many_arguments)]
++pub(crate) fn proj_note<L: MipLp>(p: &MipProblem, lp: &L, x: &[f64], cut_int: &[bool], cs: &[(u8, f64, Vec<(usize, f64)>)], fo: &[(u8, f64, Vec<(usize, f64)>)], eff: &[f64], chosen: &[u32], meta: &str) {
++    let Some(prefix) = env_str!("ENOMOTO_MIP_PROJCUT_DUMP") else { return };
++    let (k, used) = PROJ.with(|c| c.get());
++    if used > tunable!("ENOMOTO_T_MIP_PROJCUT_MB", 1500u64, u64) << 20 {
++        return;
++    }
++    let all: Vec<(u8, f64, Vec<(usize, f64)>)> = cs.iter().chain(fo).cloned().collect();
++    let o = build(p, lp, x, cut_int, &all);
++    let _ = std::fs::write(format!("{prefix}_{k:03}.bin"), &o);
++    let _ = std::fs::write(format!("{prefix}_{k:03}.json"), format!("{{\"meta\": {meta}, \"ncand\": {}, \"nforced\": {}, \"chosen\": {chosen:?}, \"eff\": {eff:?}}}", cs.len(), fo.len()));
++    PROJ.with(|c| c.set((k + 1, used + o.len() as u64)));
++}
