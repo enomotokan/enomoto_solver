@@ -49,12 +49,15 @@ def one(pre):
     r |= dict(rej_par=len(rp), rej_ok=int((cos1[np.ix_(rp, c)].max(1) <= lim).sum()) if len(rp) else 0, op_mv=int((np.abs(op0 - op1) >= 0.1).sum()), op0=float(np.median(op0)), op1=float(np.median(op1)))
     r["ratio_q"] = [float(v) for v in np.quantile(ra, [0, .1, .5, .9, 1])]; _, _, q1 = s.pick(cos1, op1, ra, K); sr = lambda u, v: float(spearmanr(u, v)[0]) if len(u) > 2 and np.ptp(u) > 0 and np.ptp(v) > 0 else None
     fq = np.isfinite(q0) & np.isfinite(q1); r["rho_eff"] = sr(s.eff, s.eff * ra); r["rho_score"] = sr(q0[fq], q1[fq])
-    if not r["match"]: return r | dict(secs=time.time() - t0)
+    if os.environ.get("FORCE"):  # 参考: 一致しない回も、生 = 実物の選びとして使う
+        if r["match"]: return r | dict(skip="一致した回")
+        r["match"] = True
+    elif not r["match"]: return r | dict(secs=time.time() - t0)
     # 選び直し
     sh = rng.permutation(ra); arms = dict(raw=(cos0, op0, one_), par=(cos1, op1, one_), eff=(cos0, op0, ra), both=(cos1, op1, ra), sham=(cos0, op0, sh)); fo = np.arange(d.nc, d.C.shape[0]); mem = {}
     z0, _ = LP(d, fo).run(); r["z0"] = z0
     for arm, (co, o, rt) in arms.items():
-        ch, n0, _ = s.pick(co, o, rt, K); r["n_" + arm] = n0; r["kc_" + arm] = len(ch); r["cm_" + arm] = len(set(ch) & set(c.tolist())); key = tuple(sorted(ch)); zs = []; L = LP(d, np.concatenate([fo, ch]).astype(int)); used = set(ch.tolist())
+        ch, n0, _ = s.pick(co, o, rt, K); ch = d.chosen if arm == 'raw' and os.environ.get('FORCE') else ch; r["n_" + arm] = n0; r["kc_" + arm] = len(ch); r["cm_" + arm] = len(set(ch) & set(c.tolist())); key = tuple(sorted(ch)); zs = []; L = LP(d, np.concatenate([fo, ch]).astype(int)); used = set(ch.tolist())
         z, x = mem.get(key) or L.run(); mem[key] = (z, x); zs.append(z)
         for _ in range(2):  # 続き: 残りの候補から採点し直す
             if x is None: break

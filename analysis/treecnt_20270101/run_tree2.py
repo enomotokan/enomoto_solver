@@ -1,4 +1,4 @@
-"""小さな木の続き (README 1.8 節): python3 run_tree2.py <seeds|deep|why|par|rnd|obj|proj>。4 本並べ、続きから回る。出力 gub_tree_<段>.jsonl"""
+"""小さな木の続き (README 1.8 節): python3 run_tree2.py <seeds|deep|why|par|rnd|obj|proj|rwhy|rfix>。4 本並べ、続きから回る。出力 gub_tree_<段>.jsonl"""
 import json, os, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 from common import D, mark
@@ -19,6 +19,9 @@ if step == "proj": # 道の式・候補どうし・目的との平行を、生�
 if step == "obj": # 目的と平行な式 (1.13 節)
     from probs import ALL
     OUT = __import__("pathlib").Path(S) / "gub_obj.jsonl"; T = [(p, 1, 200, {"TN_ARMS": "MIX", "TN_NODES": "100", "TN_OBJ": "6"}) for p in ALL if os.path.exists(f"{S}/{p}_t0_info.json")]
+RP = ["mas74", "mik-250-20-75-4", "gen-ip054", "gen-ip002", "mas76", "timtab1", "50v-10", "neos-3024952-loue", "nexp-150-20-8-5", "leo1", "neos-5195221-niemur", "roll3000"]
+if step == "rwhy": T = [(p, 1, 200, {"TN_ARMS": "MIX:r", "TN_NODES": "60", "TN_WHY": "12"}) for p in RP] # 丸めが損をする訳 (1.15 節)
+if step == "rfix": T = [(p, s, 150, {"TN_ARMS": a}) for s in (1, 2) for p in RP for a in ("MIX,MIX:r,MIX:r:h", "MIX:L,MIX:r:L,MIX:r:P")]
 done = {(r["problem"], r["seed"], r.get("arm")) for r in map(json.loads, open(OUT))} if OUT.exists() else set()
 def one(t):
     p, s, w, e = t; a = [x for x in e.get("TN_ARMS", "C,CR,MIX").split(",") if (p, s, x) not in done]
