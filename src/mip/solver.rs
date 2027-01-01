@@ -35645,13 +35645,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // `ENOMOTO_MIP_BRROW` の `b`: 観測のない候補 (列も行も) の初めの予測を、平均の擬似費用でなく双対単体法 1 歩分の伸びにする
         let mut brpen: crate::fixhash::HashMap<usize, [f64; 2]> = crate::fixhash::HashMap::default();
-        if self.brrow.is_some() && !brdeep && super::brrow::has('b') && hybrid {
-            brpen = self.brrow_penalties(&cands, node_obj);
-            for c in cands.iter_mut() {
-                if let Some(&u) = brpen.get(&c.0) {
-                    c.2 = self.brrow_score(c.0, self.bfr(c.0, c.1), u);
-                }
-            }
+        // (`r`: 行だけ。列は既定の予測のまま)
+        let brpred = self.brrow.is_some() && !brdeep && (super::brrow::has('b') || super::brrow::has('r')) && hybrid;
+        if brpred {
+            brpen = self.brrow_predict(&mut cands, node_obj);
         }
         // 診断 (p2inf_20261119 8 節): RAMP の重みを 0 にしたときの 1 位と比べる (選び方には使わない)
         if cw_ramp().is_some() && !self.params.submip && !cands.is_empty() {
@@ -36102,7 +36099,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     drop(parsb_pipe.take());
                 }
                 // `ENOMOTO_MIP_BRROW` の `m`: 両側の観測がない式は、予測だけでは選ばない
-                if self.brx.on && j >= self.p.n + self.p.m && super::brrow::has('m') && self.pc.min_observations(j) == 0 {
+                // `M`: 行も同じ (行だけで分ける形でも)
+                if (self.brx.on && j >= self.p.n + self.p.m && super::brrow::has('m') || self.brrow.is_some() && j >= self.p.n && super::brrow::has('M')) && self.pc.min_observations(j) == 0 {
                     continue;
                 }
                 // 試作 `ENOMOTO_MIP_RELPS` の `u`: 強分枝をしたノードでは、強分枝していない信頼できない列の点数を信頼度の重みで弱める
@@ -37117,7 +37115,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                         // `ENOMOTO_MIP_BRROW`: 行の候補も新しい LP 解で作り直す (`nf` は列だけのまま渡す)
                         let mut nc = nf.clone();
-                        if self.brrow.is_some() {
+                        if self.brrow.is_some() && !brdeep {
                             let rows = self.brrow_cands();
                             if super::brrow::has('f') && !rows.is_empty() {
                                 nc.clear();
@@ -37142,6 +37140,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         // 残りの候補を新しい LP 解で作り直す (調べた候補は除く)
                         let done: crate::fixhash::HashSet<usize> = cands[..ci].iter().map(|c| c.0).collect();
                         let mut rest: Vec<(usize, f64, f64)> = nc.iter().filter(|c| !done.contains(&c.0)).map(|&(k, vk)| (k, vk, score_of(self, k, vk, node_obj))).collect();
+                        if brpred {
+                            brpen = self.brrow_predict(&mut rest, node_obj);
+                        }
                         rest.sort_by(|a, b| b.2.total_cmp(&a.2));
                         cands.truncate(ci);
                         cands.extend(rest);

@@ -6,6 +6,7 @@
 //! 定義域: [`super::domain::Domain::set_row_units`])。`e` は LP にない式 (行の 0-1 列の個数の和の全部と一部・一般整数列の和・クリークの全体と半分・GMI の元の離接。1 種だけなら
 //! `S`・`Q`・`D`) も候補にし、行を 1 本足して分ける (1 スレッドだけ)。`F` は式があれば必ず式で分ける (fuzz 用)。
 //! `m` は両側の観測がない式を予測だけでは選ばない、`w` は D を全部の小数の列から作って深さの順に取る、`g` は予測と実測を書き出す (診断)、
+//! `r` は `b` を行だけに (列は既定の予測のまま)、`M` は `m` を行にも広げたもの、`N` は候補を作り LP にも足すが選ばない (切り分け用)、
 //! `s` はどの節でも列・行と式の上位を同じ本数だけ必ず強分枝する (切り分け用)。`b` は観測のない候補の初めの予測を罰金 (双対単体法 1 歩分の伸び) にする
 //!
 //! 値の文字: `1` (ほかの文字だけでもよい) で使う。`f` は候補があれば必ず行で分ける (fuzz 用)。`p` は節だけの行の上下限が LP にある間も、
@@ -191,6 +192,19 @@ impl<L: MipLp> Solver<'_, L> {
         count(5, fresh);
         count(6, t0.elapsed().as_micros() as u64);
         out
+    }
+
+    /// 観測のない候補 (`b` は列も行も、`r` は行だけ) の点数を罰金で付け直し、使った罰金を返す
+    pub(super) fn brrow_predict(&mut self, cands: &mut [(usize, f64, f64)], node_obj: f64) -> HashMap<usize, [f64; 2]> {
+        let (n, b) = (self.p.n, has('b'));
+        let want: Vec<(usize, f64, f64)> = cands.iter().filter(|c| b || c.0 >= n).copied().collect();
+        let pen = self.brrow_penalties(&want, node_obj);
+        for c in cands.iter_mut() {
+            if let Some(&u) = pen.get(&c.0) {
+                c.2 = self.brrow_score(c.0, self.bfr(c.0, c.1), u);
+            }
+        }
+        pen
     }
 
     /// 罰金で予測した候補の点数。観測のある側は擬似費用のまま、ない側は罰金 × (今までの実際の伸び ÷ 罰金)
@@ -696,8 +710,8 @@ impl<L: MipLp> Solver<'_, L> {
     /// 行を足して分ける式を作り、罰金 (観測があれば履歴) で点数を付け、強分枝が見る本数の上限まで候補に混ぜる。LP に切らない行を足して
     /// 解き直す。解き直しが最適にならなければ偽 (式をやめて節を解き直す)
     pub(super) fn brx_add_cands(&mut self, cands: &mut Vec<(usize, f64, f64)>, pens: &mut HashMap<usize, [f64; 2]>, frac: &[(usize, f64)], node_obj: f64, allow_sb: bool) -> bool {
-        // `m` で強分枝をしない節では、測っていない式は選ばれないので作らない
-        if has('m') && !allow_sb {
+        // `m`・`M` で強分枝をしない節では、測っていない式は選ばれないので作らない
+        if (has('m') || has('M')) && !allow_sb {
             return true;
         }
         let t0 = std::time::Instant::now();
