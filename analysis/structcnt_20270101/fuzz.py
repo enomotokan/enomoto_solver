@@ -30,6 +30,8 @@ def gen(rng, f):
             if r: b = sum(v * x0[j] for j, v in r.items()); add(r, b, b)
     for _ in range(rng.integers(1, 3)):
         q = {int(j): float(rng.integers(1, 9)) for j in rng.choice(n, min(n, 8), replace=False)}; add(q, -np.inf, .6 * sum(v * up[j] for j, v in q.items()) // 1) if rng.random() < .5 else add(q, .3 * sum(q.values()) // 1, np.inf)
+    if rng.random() < .6:   # 連続だけの塊 (費用が負で、値が 0 でない) を足し、つなぐ行を 1 本
+        e = n; n += 4; it[e:n] = False; up[e:n] = 5; c[e:n] = -rng.integers(1, 9, 4); add({e: 1., e + 1: 2., e + 2: 1.5, e + 3: 1.}, -np.inf, 7.5); add({e: 1., e + 1: 1., 0: 2., 1: 3.}, -np.inf, 6)
     I = [i for i, r in enumerate(rows) for _ in r]; J = [j for r in rows for j in r]; V_ = [v for r in rows for v in r.values()]; p = detect.P(); p.n, p.m = n, len(rows); p.A = sp.csr_matrix((V_, (I, J)), shape=(p.m, n)); p.c = c[:n]; p.lo, p.up, p.int = lo[:n], up[:n], it[:n]; p.rl = np.where(np.isinf(rl), -np.inf, rl); p.ru = np.array(ru, float); h = bound.hi(p, mip=True); h.writeModel(f)
 def val(p, j=None, v=None, mip=True, rows=None, c=None):
     a, b = p.lo.copy(), p.up.copy()
@@ -71,4 +73,4 @@ def main():
                 v = x[j] + (1 if x[j] < p.up[j] - 1e-9 and x[j] <= p.lo[j] + 1e-9 else -1); t = con + val(p, j, v, False, r, d); C["網の列"] += 1
                 assert b <= t + 1e-6, ("網: 値が大きすぎ", s, j, b, t); C["網の一致"] += abs(b - t) < 1e-6 or (np.isinf(b) and np.isinf(t))
     print(dict(C), "誤り 0")
-main()
+if int(sys.argv[2]): main()

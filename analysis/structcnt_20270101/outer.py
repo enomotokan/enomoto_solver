@@ -40,7 +40,7 @@ for r in csv.DictReader(open(W / "analysis/rel240g_20261228/img_runs.csv")):
         try: o = float(r["objective"])
         except ValueError: o = float("inf")
         if not abs(o - v) <= 1e-4 * max(1, abs(v)): bad.setdefault(r["problem"], {})[r["order"]] = o
-print(len(bad), "問", file=sys.stderr); F = D / "outer.jsonl"; done = {json.loads(l)["problem"] for l in open(F)} if F.exists() else set()
+print(len(bad), "問", file=sys.stderr); F = S / "outer.jsonl"; done = {json.loads(l)["problem"] for l in open(F)} if F.exists() else set()
 def go(p):
     try: q = subprocess.run([sys.executable, __file__, str(S), p], capture_output=True, text=True, timeout=240); l = q.stdout.strip() or json.dumps(dict(problem=p, err=q.stderr[-300:]))
     except subprocess.TimeoutExpired: l = json.dumps(dict(problem=p, err="timeout"))
