@@ -145,10 +145,18 @@ def _read_our_model(mps_path: Path) -> tuple[_core.PyModel, int, int, list[str]]
         return model, n_constraints, nnz, names
     p = str(mps_path)
     opener = gzip.open if p.endswith(".gz") else open
-    with opener(p, "rt", encoding="latin-1") as fh:
-        text = fh.read()
-    _, names, _ = m.read_mps(text)
-    return m, m.n_constraints(), m.n_nonzeros(), names
+    if not hasattr(m, "read_mps_file"):  # 2027-01-01 より前のビルド
+        with opener(p, "rt", encoding="latin-1") as fh:
+            _, names, _ = m.read_mps(fh.read())
+        return m, m.n_constraints(), m.n_nonzeros(), names
+    with opener(p, "rb") as fh:
+
+        def start():
+            fh.seek(0)
+            return fh
+
+        _, names, _ = m.read_mps_file(start)
+    return m, m.n_constraints(), m.n_nonzeros(), list(names)
 
 
 def _run_one(name: str, mps_path: Path, solve_timeout: float) -> dict:

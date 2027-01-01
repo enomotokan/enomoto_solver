@@ -9205,7 +9205,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// LP の行に局所カット (`ENOMOTO_MIP_LOCALCUT`) が入っているか
     pub(super) fn local_rows_in_lp(&self) -> bool {
-        !self.local_cut_ids.is_empty()
+        !self.local_cut_ids.is_empty() || (self.dom.has_node_rows() && !super::brrow::has('p'))
     }
 
     /// 試作 `ENOMOTO_MIP_ROWSYMH` の `g`: LP の行 `i` が支配のカットか
@@ -9468,8 +9468,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if env_def!("ENOMOTO_MIP_NODE_CUT_MAXLEN", "1").is_none() {
             return;
         }
-        let maxlen = super::dyncount_cuts::val(super::dyncount_cuts::MAXLEN_MIN, tunable!("ENOMOTO_T_MIP_NODE_CUT_MAXLEN_MIN", 50usize, usize)).max(self.p.n_full() / super::dyncount_cuts::val(super::dyncount_cuts::MAXLEN_DIV, tunable!("ENOMOTO_T_MIP_NODE_CUT_MAXLEN_DIV", 40usize, usize)).max(1));
+        let maxlen = self.node_maxlen();
         cands.retain(|c| c.coefs.len() <= maxlen);
+    }
+
+    /// [`Self::node_cut_maxlen`] の長さの上限
+    pub(super) fn node_maxlen(&self) -> usize {
+        super::dyncount_cuts::val(super::dyncount_cuts::MAXLEN_MIN, tunable!("ENOMOTO_T_MIP_NODE_CUT_MAXLEN_MIN", 50usize, usize)).max(self.p.n_full() / super::dyncount_cuts::val(super::dyncount_cuts::MAXLEN_DIV, tunable!("ENOMOTO_T_MIP_NODE_CUT_MAXLEN_DIV", 40usize, usize)).max(1))
     }
 
     /// 試作 `ENOMOTO_MIP_CONFCUT` の `n` ([`Solver::confcut_node_round`]): 衝突・証明のカットの候補だけで、[`Self::node_cut_round`] と同じく
@@ -9760,7 +9765,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// 年齢での削除で、カット `id` を守るか
     fn prot_aging(&self, id: u64) -> bool {
-        self.prot_aging_on() && self.queue.is_protected(id)
+        self.brx.ids.contains_key(&id) || self.prot_aging_on() && self.queue.is_protected(id)
     }
 
     /// 今の LP の基底で効いている (論理変数が非基底の) カットの番号 (待ち行列に入れるノードに持たせ、その間は年齢で

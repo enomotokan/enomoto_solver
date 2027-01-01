@@ -1792,7 +1792,7 @@ fn fast_finish_dual_bad(std: &StdForm, basis_pos: &[Option<usize>], nb_status: &
     }
     let obj: f64 = (0..std.n_total).map(|j| std.c[j] * x[j]).sum();
     let (gap, _) = noise_accept_gap(std, x, y, &dj);
-    let bad = if gap.is_finite() { gap > 1e-6 * obj.abs().max(1.0) } else { worst > 1e-6 };
+    let bad = if gap.is_finite() { gap > 1e-6 * std.obj_size(obj).max(1.0) } else { worst > 1e-6 };
     if bad {
         FAST_FINISH_OBJ.with(|c| c.set(Some(obj)));
     }
@@ -4209,10 +4209,8 @@ impl RowDevCache {
 /// たびに [`RowBounds::mark_noise`] で更新しなければならない。[`RowBounds::deviation`] は
 /// [`row_deviation`] とビット単位で一致する(`debug_assertions` で検査)。
 struct RowBounds {
-    /// 行 `i` の基底変数の下側境界。
-    lower: Vec<Option<Affine1>>,
-    /// 行 `i` の基底変数の上側境界。
-    upper: Vec<Option<Affine1>>,
+    /// 行 `i` の基底変数の下側・上側の境界 ([`ColCache::sides`] の写し)。
+    sides: Vec<[PackedAffine; 2]>,
     /// [`deviation_flat`] 用の `(lower, upper)` の `f64` 版: 実の有限境界(傾き 0)ならその値、
     /// 無いか人工 `∓M` 側なら `∓inf`。`noise` の行は `(-inf, +inf)` として格納するので、
     /// 平坦経路は 1 行あたり 16 バイトの組だけを読めばよい(S10)。
@@ -4247,8 +4245,7 @@ impl RowBounds {
     /// 現在の基底 `basis` から全行分を作る。
     fn new(cache: &ColCache, basis: &[usize], noise_feasible: &[bool]) -> Self {
         RowBounds {
-            lower: basis.iter().map(|&j| cache.lower(j)).collect(),
-            upper: basis.iter().map(|&j| cache.upper(j)).collect(),
+            sides: basis.iter().map(|&j| cache.sides[j]).collect(),
             flat: basis.iter().map(|&j| flat_pair(cache.lower(j), cache.upper(j), noise_feasible[j])).collect(),
             noise: basis.iter().map(|&j| noise_feasible[j]).collect(),
             tol: row_infeas_tol(),
@@ -4258,8 +4255,7 @@ impl RowBounds {
     /// 行 `i` の基底変数が `j` になった(境界を差し替える)。
     #[inline]
     fn assign(&mut self, i: usize, j: usize, cache: &ColCache, noise_feasible: &[bool]) {
-        self.lower[i] = cache.lower(j);
-        self.upper[i] = cache.upper(j);
+        self.sides[i] = cache.sides[j];
         self.flat[i] = flat_pair(cache.lower(j), cache.upper(j), noise_feasible[j]);
         self.noise[i] = noise_feasible[j];
     }
@@ -4284,7 +4280,8 @@ impl RowBounds {
             let [lo, hi] = self.flat[i];
             deviation_flat(false, lo, hi, x, xs, self.tol)
         } else {
-            deviation_core(self.noise[i], self.lower[i], self.upper[i], x, xs, self.tol)
+            let [lo, up] = self.sides[i];
+            deviation_core(self.noise[i], lo.get(), up.get(), x, xs, self.tol)
         }
     }
 }
@@ -4572,7 +4569,7 @@ mod xb_fast_tests {
                 })
                 .collect();
             let bound = |v: f64| v.is_finite().then(|| Affine1::new(v, 0.0));
-            let rb = RowBounds { lower: flat.iter().map(|f| bound(f[0])).collect(), upper: flat.iter().map(|f| bound(f[1])).collect(), flat, noise: vec![false; m], tol: 1e-9 };
+            let rb = RowBounds { sides: flat.iter().map(|f| [PackedAffine::new(bound(f[0])), PackedAffine::new(bound(f[1]))]).collect(), flat, noise: vec![false; m], tol: 1e-9 };
             let theta = [1.0, -0.5, 1e-9, 0.0, 7.0][case % 5];
             let use_flip = case % 2 == 0;
             let touched: Vec<u32> = (0..m).filter(|&i| alpha[i] != 0.0 || (use_flip && flip[i] != 0.0)).map(|i| i as u32).collect();
@@ -5220,8 +5217,7 @@ impl ColCache {
         ColCache { sides: it.map(|(lo, up)| [PackedAffine::new(lo), PackedAffine::new(up)]).collect() }
     }
 
-    /// 元問題(`M`-アフィン境界)のキャッシュ(テスト用。求解では [`ColTables`] が作る)。
-    #[cfg(test)]
+    /// 元問題(`M`-アフィン境界)のキャッシュ(再最適化の求解では [`ColTables`] が作り、持ち越す)。
     fn build(std: &StdForm, n_orig: usize) -> Self {
         Self::from_sides((0..std.n_total).map(|j| (hat_lower(std, n_orig, j), hat_upper(std, n_orig, j))))
     }
@@ -5329,6 +5325,40 @@ thread_local! {
     static COL_TABLES: std::cell::RefCell<Option<Box<ColTables>>> = const { std::cell::RefCell::new(None) };
 }
 
+/// 元問題の境界 ([`ColTables::orig`]) の引き方。再最適化の求解では求解をまたいで持つ表を引く。1 回だけの求解では表を持たず
+/// (列ごとに 32 B。thk_63 で 395 MB。analysis/memlp_20270101)、1 列ずつはその場で計算し、全列が要る所 (局面の切り替えと仕上げ) だけで作る。
+/// どちらも値はビット単位で同じ
+enum OrigBounds<'a> {
+    Kept(std::rc::Rc<ColCache>),
+    OnDemand { std: &'a StdForm, n_orig: usize },
+}
+
+impl OrigBounds<'_> {
+    #[inline]
+    fn lower(&self, j: usize) -> Option<Affine1> {
+        match self {
+            OrigBounds::Kept(c) => c.lower(j),
+            OrigBounds::OnDemand { std, n_orig } => PackedAffine::new(hat_lower(std, *n_orig, j)).get(),
+        }
+    }
+
+    #[inline]
+    fn upper(&self, j: usize) -> Option<Affine1> {
+        match self {
+            OrigBounds::Kept(c) => c.upper(j),
+            OrigBounds::OnDemand { std, n_orig } => PackedAffine::new(hat_upper(std, *n_orig, j)).get(),
+        }
+    }
+
+    /// 全列の表
+    fn table(&self) -> std::rc::Rc<ColCache> {
+        match self {
+            OrigBounds::Kept(c) => c.clone(),
+            OrigBounds::OnDemand { std, n_orig } => ColCache::build(std, *n_orig).into(),
+        }
+    }
+}
+
 impl ColTables {
     /// 列 `j` の表の値: (delta, 元の下・上, 切片の下・上)
     #[inline]
@@ -5342,18 +5372,22 @@ impl ColTables {
         (delta, [lo, up].map(PackedAffine::new), [blo, bup].map(PackedAffine::new))
     }
 
-    fn build(std: &StdForm, n_orig: usize) -> Self {
+    /// `keep` が偽なら、求解をまたいで持つときだけ要るもの (境界の控えと `orig`) を空にする
+    fn build(std: &StdForm, n_orig: usize, keep: bool) -> Self {
         let n = std.n_total;
-        let new_cache = || ColCache { sides: Vec::with_capacity(n) };
-        let (mut delta, mut orig, mut zb, mut inf) = (Vec::with_capacity(n), new_cache(), new_cache(), Vec::with_capacity(n));
+        let new_cache = |n: usize| ColCache { sides: Vec::with_capacity(n) };
+        let (mut delta, mut orig, mut zb, mut inf) = (Vec::with_capacity(n), new_cache(if keep { n } else { 0 }), new_cache(n), Vec::with_capacity(n));
         for j in 0..n {
             let (d, o, b) = Self::column(std, n_orig, j);
             delta.push(d);
-            orig.sides.push(o);
+            if keep {
+                orig.sides.push(o);
+            }
             zb.sides.push(b);
             inf.push(zb.width(j).is_none());
         }
-        ColTables { n_orig, lb: std.lb[..n].to_vec(), ub: std.ub[..n].to_vec(), delta: delta.into(), orig: orig.into(), zero_b: zb.into(), zero_b_width_inf: inf.into() }
+        let held = |v: &[f64]| if keep { v[..n].to_vec() } else { Vec::new() };
+        ColTables { n_orig, lb: held(&std.lb), ub: held(&std.ub), delta: delta.into(), orig: orig.into(), zero_b: zb.into(), zero_b_width_inf: inf.into() }
     }
 
     /// 持っている表を今の境界に合わせる。大きさが違うか、前の求解がまだ表を使っていれば偽 (作り直す)。
@@ -5395,12 +5429,13 @@ impl ColTables {
 
     /// 今の境界の表。`keep` (再最適化の求解) なら求解をまたいで持つ表を直して使う。大きな LP を 1 回だけ解くときは持たない (メモリを残さない)。
     #[allow(clippy::type_complexity)]
-    fn take(std: &StdForm, n_orig: usize, keep: bool) -> (std::rc::Rc<Vec<MSide>>, std::rc::Rc<ColCache>, std::rc::Rc<ColCache>, std::rc::Rc<Vec<bool>>) {
-        let mut t = COL_TABLES.with(|c| c.borrow_mut().take()).filter(|_| keep && col_tables_on());
+    fn take(std: &StdForm, n_orig: usize, keep: bool) -> (std::rc::Rc<Vec<MSide>>, OrigBounds<'_>, std::rc::Rc<ColCache>, std::rc::Rc<Vec<bool>>) {
+        let keep = keep && col_tables_on();
+        let mut t = COL_TABLES.with(|c| c.borrow_mut().take()).filter(|_| keep);
         if !t.as_mut().is_some_and(|t| t.refresh(std, n_orig)) {
-            t = Some(Box::new(Self::build(std, n_orig)));
+            t = Some(Box::new(Self::build(std, n_orig, keep)));
         } else if memlp_check() {
-            let (a, b) = (t.as_ref().unwrap(), Self::build(std, n_orig));
+            let (a, b) = (t.as_ref().unwrap(), Self::build(std, n_orig, true));
             let same_c = |x: &ColCache, y: &ColCache| x.bits() == y.bits();
             assert!(
                 *a.delta == *b.delta && same_c(&a.orig, &b.orig) && same_c(&a.zero_b, &b.zero_b) && *a.zero_b_width_inf == *b.zero_b_width_inf,
@@ -5408,8 +5443,9 @@ impl ColTables {
             );
         }
         let t = t.unwrap();
-        let r = (t.delta.clone(), t.orig.clone(), t.zero_b.clone(), t.zero_b_width_inf.clone());
-        if keep && col_tables_on() {
+        let orig = if keep { OrigBounds::Kept(t.orig.clone()) } else { OrigBounds::OnDemand { std, n_orig } };
+        let r = (t.delta.clone(), orig, t.zero_b.clone(), t.zero_b_width_inf.clone());
+        if keep {
             COL_TABLES.with(|c| *c.borrow_mut() = Some(t));
         }
         r
@@ -5790,9 +5826,10 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         // 制約が無い: 各列を(摂動済み)コストの符号が好む側に置く。その側が真の `M` 側で
         // コストが非ゼロなら非有界。
         let mut x = vec![0.0; n_total];
+        let orig = cache_orig.table();
         for j in 0..n_orig {
             let status = if active_cost[j] >= -TOL { NbStatus::Lower } else { NbStatus::Upper };
-            let val = nb_value_affine(&cache_orig, status, j)?;
+            let val = nb_value_affine(&orig, status, j)?;
             if val.slope != 0.0 && active_cost[j].abs() > TOL {
                 crate::phase_timing::mark("trivial_unbounded");
                 return Some(SimplexResult { status: Status::Unbounded, x: None });
@@ -5882,7 +5919,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             return None;
         }
         if memlp_check() {
-            let c = ColCache::intercept_problem(&cache_orig, &nb_status, &basis, &vec![0.0; m])?;
+            let c = ColCache::intercept_problem(&cache_orig.table(), &nb_status, &basis, &vec![0.0; m])?;
             assert!(
                 c.bits() == zero_b.bits(),
                 "MEMLP CHECK: intercept bounds for x^1 = 0 differ from intercept_problem"
@@ -5891,8 +5928,8 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         zero_b.clone()
     } else {
         match phase {
-            Phase::A => ColCache::slope_problem(&cache_orig).into(),
-            _ => cache_orig.clone(),
+            Phase::A => ColCache::slope_problem(&cache_orig.table()).into(),
+            _ => cache_orig.table(),
         }
     };
     if nl_diag {
@@ -5900,6 +5937,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     }
     // `cache.width(j).is_none()`(幅が真の無限)を 1 列 1 バイトで持つ。chuzc1 の停止候補判定用。
     let mut width_inf: std::rc::Rc<Vec<bool>> = if std::rc::Rc::ptr_eq(&cache, &zero_b) { zero_b_width_inf } else { std::rc::Rc::new(cache.width_inf()) };
+    drop(zero_b);
 
     // この求解のピボット閾値の段階的引き上げを既定値から始める(スレッドローカルなので
     // 前の求解が上げた閾値を引き継がないようリセットする)。
@@ -7378,7 +7416,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                         return Some(SimplexResult { status: Status::NotSolved, x: None });
                     }
                 }
-                cache = ColCache::intercept_problem(&cache_orig, &nb_status, &basis, &x_b_slope)?.into();
+                cache = ColCache::intercept_problem(&cache_orig.table(), &nb_status, &basis, &x_b_slope)?.into();
                 if z1 < -Z_SLOPE_TOL && WANT_INTERCEPT.with(|w| w.get()) {
                     let bases = |k: usize| cache.sides.iter().map(|s| s[k].get().map(|a| a.base)).collect::<Vec<_>>();
                     LAST_INTERCEPT.with(|d| *d.borrow_mut() = Some((bases(0), bases(1))));
@@ -7437,12 +7475,12 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             // 最後の DSE 重みは cleanup・polish のピボットの分も更新してから保存する ([`finish`] の `dse`)
             let want_dse = WANT_LU.with(|w| w.get());
             let res = if fast_reopt && warm_started && cost_is_true(&active_cost) {
-                match fast_finish(std, &basis, &basis_pos, &nb_status, &cache_orig, n_orig, lu, &d) {
+                match fast_finish(std, &basis, &basis_pos, &nb_status, &cache_orig.table(), n_orig, lu, &d) {
                     Ok(r) => Some(r),
                     Err(l) => {
                         let bad = FAST_FINISH_OBJ.with(|c| c.take());
                         let it0 = ext_polish_iterations();
-                        let r = finish(std, &mut basis, &mut basis_pos, &mut nb_status, &delta, &cache_orig, n_orig, l, want_dse.then_some(&mut dse));
+                        let r = finish(std, &mut basis, &mut basis_pos, &mut nb_status, &delta, &cache_orig.table(), n_orig, l, want_dse.then_some(&mut dse));
                         if let (Some(z), true) = (bad, env_str!("ENOMOTO_DEBUG_FAST_FINISH").is_some()) {
                             let z1 = r.as_ref().and_then(|r| r.x.as_ref()).map(|x| x.iter().zip(&std.c).map(|(x, c)| x * c).sum::<f64>());
                             eprintln!("FAST_FINISH: after the cleanup {:?}: objective {z:.9e} -> {z1:?} ({} polish iterations)", r.as_ref().map(|r| r.status.clone()), ext_polish_iterations() - it0);
@@ -7451,7 +7489,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                     }
                 }
             } else {
-                finish(std, &mut basis, &mut basis_pos, &mut nb_status, &delta, &cache_orig, n_orig, lu, want_dse.then_some(&mut dse))
+                finish(std, &mut basis, &mut basis_pos, &mut nb_status, &delta, &cache_orig.table(), n_orig, lu, want_dse.then_some(&mut dse))
             };
             if want_dse {
                 LAST_DSE.with(|l| *l.borrow_mut() = Some(dse.w.clone()));
@@ -10588,7 +10626,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                 if loosened_ok && nb_strict > 0 {
                     let obj: f64 = (0..n_total).map(|j| std.c[j] * x[j]).sum();
                     let (gap, theta) = noise_accept_gap(std, &x, &polish_y, &true_d);
-                    let ok = gap <= TOL * obj.abs().max(1.0);
+                    let ok = gap <= TOL * std.obj_size(obj).max(1.0);
                     noise_accept_count(nb_strict, gap, obj, ok);
                     if env_str!("ENOMOTO_DEBUG_DUAL_TOL_NOISE").is_some() {
                         eprintln!("DUAL_TOL_NOISE: gap check: {nb_strict} columns dual infeasible at the strict tol, gap bound {gap:.3e} (objective {obj:.6e}) -> {}", if ok { "accept" } else { "fall back to the strict tol" });
@@ -10856,7 +10894,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                     }
                     let obj: f64 = (0..n_total).map(|j| std.c[j] * x[j]).sum();
                     let (gap, _) = noise_accept_gap(std, &x, &vec![0.0; m], &d1);
-                    let lim = if onesided_mode == 1 { TOL } else { 1e-6 } * obj.abs().max(1.0);
+                    let lim = if onesided_mode == 1 { TOL } else { 1e-6 } * std.obj_size(obj).max(1.0);
                     if ranged || (gap.is_finite() && gap > lim) {
                         onesided_rounds += 1;
                         let big = bad.iter().fold(0.0f64, |a, &(_, v)| a.max(v));
@@ -11686,7 +11724,7 @@ mod tests {
         assert_eq!(c.len(), n_total);
         assert_eq!(ub.len(), n_total);
         let cols = CscMat::from_rows(rows, n_total);
-        StdForm { n_total, n_rows, c, rows: CsrMat::from_rows(rows, n_total).into(), cols: cols.into(), b, lb, ub, b_tol: Vec::new(), tags: None }
+        StdForm { n_total, n_rows, c, rows: CsrMat::from_rows(rows, n_total).into(), cols: cols.into(), b, lb, ub, b_tol: Vec::new(), tags: None, off: Default::default() }
     }
 
     /// 絶対誤差 `1e-6` 以内で等しいか(テスト用の近似比較)。

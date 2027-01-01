@@ -444,26 +444,9 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
     let p = a.nrows();
     let debug = env_str!("ENOMOTO_DEBUG_IPM").is_some();
     let debug2 = env_str!("ENOMOTO_DEBUG_IPM") == Some("2");
-    let lo_idx: Vec<usize> = (0..n).filter(|&j| l[j].is_finite()).collect();
-    let up_idx: Vec<usize> = (0..n).filter(|&j| u[j].is_finite()).collect();
-    let mut lo = Side::new(-1.0, lo_idx.clone(), lo_idx.iter().map(|&j| l[j]).collect());
-    let mut up = Side::new(1.0, up_idx.clone(), up_idx.iter().map(|&j| u[j]).collect());
-    let n_bnd = lo.len() + up.len();
-    let mut pos = Pos { lo: vec![usize::MAX; n], up: vec![usize::MAX; n] };
-    for (k, &j) in lo.idx.iter().enumerate() {
-        pos.lo[j] = k;
-    }
-    for (k, &j) in up.idx.iter().enumerate() {
-        pos.up[j] = k;
-    }
-    let pos = pos;
-
     let t_kkt = std::time::Instant::now();
     // 診断用 (ENOMOTO_DEBUG_IPM): 数値分解・Newton 系の求解 (反復改良を含む) の累計時間。
     let mut prof = (0.0f64, 0.0f64);
-    // `Aᵀ` を行圧縮で持ち、`Aᵀ y` を行ごとに並列に計算する (`A` の行圧縮のまま足し込むと逐次: osa-60 は列が 24 万本で
-    // `Aᵀ y` が反復の時間の多くを占めた)。
-    let at = csr_transpose(a);
     let prebuilt = PREBUILT_KKT.with(|c| c.borrow_mut().take()).filter(|(ptr, nr, nc, _)| *ptr == a.values().as_ptr() as usize && *nr == a.nrows() && *nc == a.ncols());
     let Some(mut kkt) = prebuilt.map(|t| t.3).or_else(|| IpmKkt::new(a)) else {
         // 因子が大きすぎる (`MAX_FACTOR_NNZ`): 内点法を諦める。
@@ -473,6 +456,24 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
         crate::phase_timing::mark("ipm_factor_too_large");
         return not_solved(n, p);
     };
+    // `Aᵀ` を行圧縮で持ち、`Aᵀ y` を行ごとに並列に計算する (`A` の行圧縮のまま足し込むと逐次: osa-60 は列が 24 万本で
+    // `Aᵀ y` が反復の時間の多くを占めた)。KKT 系の並べ替えの頂に重ねないよう、その後で作る。
+    let at = csr_transpose(a);
+    // 境界の側の配列も、並べ替えの頂に重ねないようここで作る
+    let lo_idx: Vec<usize> = (0..n).filter(|&j| l[j].is_finite()).collect();
+    let up_idx: Vec<usize> = (0..n).filter(|&j| u[j].is_finite()).collect();
+    let (lo_bnd, up_bnd) = (lo_idx.iter().map(|&j| l[j]).collect(), up_idx.iter().map(|&j| u[j]).collect());
+    let mut lo = Side::new(-1.0, lo_idx, lo_bnd);
+    let mut up = Side::new(1.0, up_idx, up_bnd);
+    let n_bnd = lo.len() + up.len();
+    let mut pos = Pos { lo: vec![usize::MAX; n], up: vec![usize::MAX; n] };
+    for (k, &j) in lo.idx.iter().enumerate() {
+        pos.lo[j] = k;
+    }
+    for (k, &j) in up.idx.iter().enumerate() {
+        pos.up[j] = k;
+    }
+    let pos = pos;
     // `ENOMOTO_LP_ALT1T`: 数値分解の演算数が分かったので、手間の見込みを出し、二段解法がそこまで使うまで待つ
     crate::cancel::alt_reserve(alt_ipm_work(Some(&kkt), a.compute_nnz(), a.ncols(), a.nrows()));
     // 診断 (ENOMOTO_DEBUG_IPM): 設定 (`Aᵀ`・正規方程式か拡大系の組み立て・並べ替え・記号分解) の秒と、分解・求解の集計の始まり

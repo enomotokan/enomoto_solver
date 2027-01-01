@@ -78,6 +78,8 @@ pub struct Pseudocost {
     conflict: [Vec<f64>; 2],
     pub(super) conflict_inc: f64,
     conflict_total: f64,
+    /// 列の数 (試作 `ENOMOTO_MIP_BRROW` では、後ろに行の分が続く。[`Self::set_rows`])
+    ncol: usize,
     /// 試作 `ENOMOTO_MIP_S4_DEGSCORE` (既定では使わない): 今のノードの LP の退化の度合い (HiGHS の `computeLPDegneracy` に倣う。1 = 退化なし)。
     /// [`Self::hybrid`] の擬似費用の項をこれで割る (退化したノードでは推論・打ち切りの点数で選ぶ)
     pub degen_fac: f64,
@@ -187,6 +189,7 @@ impl Pseudocost {
             conflict: [vec![0.0; n], vec![0.0; n]],
             conflict_inc: 1.0,
             conflict_total: 0.0,
+            ncol: n,
             degen_fac: 1.0,
             degen_w: 0.0,
             degen_lin: false,
@@ -266,6 +269,49 @@ impl Pseudocost {
         self.cut_recount();
     }
 
+    /// 試作 `ENOMOTO_MIP_BRROW`: 列の後ろに行 `m` 本分の置き場を付ける (0 なら外す)。全体の平均は列と行で共有し、変えない
+    pub fn set_rows(&mut self, m: usize) {
+        let t = self.ncol + m;
+        if t == self.len() {
+            return;
+        }
+        for v in [&mut self.sum_up, &mut self.sum_down, &mut self.sq_up, &mut self.sq_down].into_iter().chain(&mut self.inf_sum).chain(&mut self.conflict) {
+            v.truncate(self.ncol);
+            v.resize(t, 0.0);
+        }
+        for v in [&mut self.n_up, &mut self.n_down, &mut self.cutoff_up, &mut self.cutoff_down].into_iter().chain(&mut self.inf_n) {
+            v.truncate(self.ncol);
+            v.resize(t, 0);
+        }
+        self.cut_recount();
+    }
+
+    /// 診断用: 列 `j` の向き `up` の (0 = 衝突の点数、1 = 推論の数の平均、2 = 打ち切りの率)
+    pub fn side_rate(&self, j: usize, up: bool, what: usize) -> f64 {
+        let k = up as usize;
+        match what {
+            0 => self.conflict[k][j],
+            1 => self.inf_sum[k][j] / (self.inf_n[k][j] as f64).max(1.0),
+            _ => {
+                let (c, n) = if up { (self.cutoff_up[j], self.n_up[j]) } else { (self.cutoff_down[j], self.n_down[j]) };
+                c as f64 / ((c + n) as f64).max(1.0)
+            }
+        }
+    }
+
+    /// 列の後ろの置き場を全部で `t` まで延ばす (今の中身は残す)
+    pub fn grow_to(&mut self, t: usize) {
+        if t <= self.len() {
+            return;
+        }
+        for v in [&mut self.sum_up, &mut self.sum_down, &mut self.sq_up, &mut self.sq_down].into_iter().chain(&mut self.inf_sum).chain(&mut self.conflict) {
+            v.resize(t, 0.0);
+        }
+        for v in [&mut self.n_up, &mut self.n_down, &mut self.cutoff_up, &mut self.cutoff_down].into_iter().chain(&mut self.inf_n) {
+            v.resize(t, 0);
+        }
+    }
+
     /// `ENOMOTO_MIP_SUBCOMPACT` (既定、[`super::subcompact`]): 列を `keep` (新しい列 -> 元の列) だけにする。落とした列にも観測はあったので、
     /// 正規化に使う全体の平均は落とす前のままにする (列の数で割る衝突の合計だけ、平均が同じになるよう縮める)
     pub fn select(&mut self, keep: &[usize]) {
@@ -280,6 +326,7 @@ impl Pseudocost {
             s(v, keep);
         }
         self.conflict_total *= f;
+        self.ncol = keep.len();
         if let Some(sh) = self.dcb_conf.as_mut() {
             for x in sh.iter_mut() {
                 x.c.iter_mut().for_each(|v| s(v, keep));
@@ -685,7 +732,7 @@ impl Pseudocost {
         let cut = self.cutoff_rate(j, false).max(eps) * self.cutoff_rate(j, true).max(eps);
         let dynw = (self.infeasible_leaves + 1) as f64 / (self.objlim_leaves + 1) as f64;
         // 衝突スコア (SCIP の conflictweight は 0.01。ここでは既定 0: misc07・rout で下界の伸びが悪くなった): 両側の積を、全列の平均の 2 乗で正規化する
-        let n = self.conflict[0].len().max(1) as f64;
+        let n = self.ncol.max(1) as f64;
         let (cf, conflict_total) = match &self.dcb_conf {
             Some(sh) if self.dcb.0 == K::Bump as u8 => {
                 let x = &sh[(self.dcb.1 > 1.0) as usize];
@@ -833,6 +880,20 @@ impl Pseudocost {
         }
         let frac = frac + self.degen_w * (0.5 - frac);
         self.hybrid(j, self.cost_down(j) * frac, self.cost_up(j) * (1.0 - frac))
+    }
+
+    /// [`Self::hybrid_score`] の、単位あたりの伸びを (下, 上) で渡す版 (`ENOMOTO_MIP_BRROW` の `b`)
+    pub fn hybrid_score_unit(&self, j: usize, frac: f64, (cd, cu): (f64, f64)) -> f64 {
+        if self.degen_lin {
+            return self.hybrid_x(j, cd * frac, cu * (1.0 - frac), Some((cd, cu)));
+        }
+        let frac = frac + self.degen_w * (0.5 - frac);
+        self.hybrid(j, cd * frac, cu * (1.0 - frac))
+    }
+
+    /// 片側 (`up` なら上) の目的の伸びの観測の数
+    pub fn side_observations(&self, j: usize, up: bool) -> u32 {
+        if up { self.n_up[j] } else { self.n_down[j] }
     }
 
     /// 強分岐の実測値による [`Self::hybrid`] スコア。

@@ -7,12 +7,14 @@
 //! ここでは有限の大きな値 (`BIG_M`) に置き換えない。前処理で消えずに残った
 //! 無限境界だけを、単体法の標準形構築 (`build_std_form_presolved`) で扱う。
 
-use pyo3::exceptions::PyValueError;
+use pyo3::exceptions::{PyIndexError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use crate::mip::solve_mip;
+use crate::mps::{Lines, MpsData, Names};
 
 use crate::types::{normalize_bounds, Coeffs, ConstraintRow, LinearExpr, LpOptions, Objective, RootSolver, RowSense, Sense, VarType, VariableData, MipSettings};
 
@@ -50,6 +52,87 @@ fn to_linear_expr(coeffs: Vec<(usize, f64)>, constant: f64, n_vars: usize) -> Py
             .or_insert((v, 0.0));
     }
     Ok(LinearExpr { coeffs: map.into_iter().map(|(j, (v, _))| (j, v)).collect(), constant })
+}
+
+/// 読んだ MPS の列の名前 (列番号の順)。Python の文字列は引かれた分だけ作る
+#[pyclass(module = "enomoto_solver._core")]
+pub struct ColumnNames {
+    names: Names,
+}
+
+#[pymethods]
+impl ColumnNames {
+    fn __len__(&self) -> usize {
+        self.names.len()
+    }
+
+    fn __getitem__(&self, j: usize) -> PyResult<&str> {
+        if j < self.names.len() { Ok(self.names.get(j)) } else { Err(PyIndexError::new_err(format!("no column {j}"))) }
+    }
+
+    /// 名前が `name` の列の番号 (なければ `None`)
+    fn find(&mut self, name: &str) -> Option<usize> {
+        self.names.open();
+        self.names.find(name)
+    }
+}
+
+fn mps_error(e: String) -> PyErr {
+    PyValueError::new_err(format!("MPS: {e}"))
+}
+
+impl PyModel {
+    fn check_empty(&self) -> PyResult<()> {
+        if self.variables.is_empty() && self.constraints.is_empty() && self.objective.is_none() {
+            return Ok(());
+        }
+        Err(PyValueError::new_err("read_mps needs an empty model"))
+    }
+
+    /// 読んだ MPS を空のモデルに入れ、`(問題の名前, 列の名前, 注意)` を返す
+    fn take_mps(&mut self, d: MpsData) -> PyResult<(String, Names, Vec<String>)> {
+        let n = d.col_names.len();
+        let mut vars = Vec::with_capacity(n);
+        for j in 0..n {
+            let (lb, ub) = (d.col_lb[j], d.col_ub[j]);
+            if lb > ub {
+                return Err(PyValueError::new_err(format!(
+                    "MPS: the column {:?} has lower bound {lb} greater than upper bound {ub}",
+                    d.col_names.get(j)
+                )));
+            }
+            let vtype = if d.is_int[j] { VarType::Integer } else { VarType::Continuous };
+            vars.push(VariableData { vtype, lb, ub });
+        }
+        let mut cons = Vec::with_capacity(d.rows.len());
+        for i in 0..d.rows.len() {
+            let (lo, hi) = (d.row_lo[i], d.row_hi[i]);
+            if lo == f64::NEG_INFINITY && hi == f64::INFINITY {
+                continue;
+            }
+            let expr = LinearExpr { coeffs: d.rows.row(i).collect(), constant: 0.0 };
+            if lo.is_finite() && hi.is_finite() && (hi - lo).abs() < 1e-12 {
+                cons.push(ConstraintRow { expr, sense: RowSense::Eq, rhs: hi });
+                continue;
+            }
+            if hi.is_finite() {
+                if !lo.is_finite() {
+                    cons.push(ConstraintRow { expr, sense: RowSense::Le, rhs: hi });
+                    continue;
+                }
+                cons.push(ConstraintRow { expr: expr.clone(), sense: RowSense::Le, rhs: hi });
+            }
+            if lo.is_finite() {
+                cons.push(ConstraintRow { expr, sense: RowSense::Ge, rhs: lo });
+            }
+        }
+        let coeffs: Coeffs = d.cost.iter().enumerate().filter(|(_, &c)| c != 0.0).map(|(j, &c)| (j, c)).collect();
+        let sense = if d.maximize { Sense::Maximize } else { Sense::Minimize };
+        self.variables = vars;
+        self.constraints = cons;
+        self.objective = Some(Objective { expr: LinearExpr { coeffs, constant: d.offset }, sense });
+        Ok((d.name, d.col_names, d.warnings))
+    }
 }
 
 #[pymethods]
@@ -165,51 +248,53 @@ impl PyModel {
     /// (HiGHS で読んで組み立てる `benchmark_highs._build_our_model` と同じ形)。
     /// 戻り値は `(問題の名前, 列の名前の一覧, 読み飛ばした箇所の注意の一覧)`。
     fn read_mps(&mut self, text: &str) -> PyResult<(String, Vec<String>, Vec<String>)> {
-        if !self.variables.is_empty() || !self.constraints.is_empty() || self.objective.is_some() {
-            return Err(PyValueError::new_err("read_mps needs an empty model"));
+        self.check_empty()?;
+        let (name, cols, notes) = self.take_mps(crate::mps::parse_mps(text).map_err(mps_error)?)?;
+        Ok((name, cols.iter().map(str::to_string).collect(), notes))
+    }
+
+    /// [`Self::read_mps`] と同じ読み方で、本文の全体を文字列にせずにファイルから塊ごとに読む。`open` は本文 (latin-1、gzip は展開済み) を
+    /// 始めから読むバイナリのファイルを返す関数 (固定欄形式で読み直すときにもう一度呼ぶ。ファイルは Python 側で閉じる)。
+    /// 列の名前は一覧にせず [`ColumnNames`] で返す (列ごとの Python の文字列を作らない)
+    fn read_mps_file(&mut self, open: &Bound<'_, PyAny>) -> PyResult<(String, ColumnNames, Vec<String>)> {
+        /// 一度に読む長さ (バイト)。入出力の区切りで、結果は変わらない
+        const CHUNK: usize = 1 << 20;
+        self.check_empty()?;
+        // ファイルの側の例外 (見つからない・gzip が壊れているなど) はそのままの型で返す
+        let failed: RefCell<Option<PyErr>> = RefCell::new(None);
+        let keep = |e: PyErr| {
+            let s = e.to_string();
+            *failed.borrow_mut() = Some(e);
+            s
+        };
+        let d = crate::mps::parse_mps_from(|| {
+            let read = open.call0().and_then(|f| f.getattr("read")).map_err(keep)?;
+            Ok(Lines::latin1(move |buf| {
+                let b = read.call1((CHUNK,)).map_err(keep)?;
+                buf.extend_from_slice(b.extract::<&[u8]>().map_err(keep)?);
+                Ok(())
+            }))
+        });
+        if let Some(e) = failed.take() {
+            return Err(e);
         }
-        let d = crate::mps::parse_mps(text).map_err(|e| PyValueError::new_err(format!("MPS: {e}")))?;
-        let n = d.col_names.len();
-        let mut vars = Vec::with_capacity(n);
-        for j in 0..n {
-            let (lb, ub) = (d.col_lb[j], d.col_ub[j]);
-            if lb > ub {
-                return Err(PyValueError::new_err(format!(
-                    "MPS: the column {:?} has lower bound {lb} greater than upper bound {ub}",
-                    d.col_names[j]
-                )));
-            }
-            let vtype = if d.is_int[j] { VarType::Integer } else { VarType::Continuous };
-            vars.push(VariableData { vtype, lb, ub });
-        }
-        let mut cons = Vec::with_capacity(d.rows.len());
-        for (i, terms) in d.rows.iter().enumerate() {
-            let (lo, hi) = (d.row_lo[i], d.row_hi[i]);
-            if lo == f64::NEG_INFINITY && hi == f64::INFINITY {
-                continue;
-            }
-            let expr = LinearExpr { coeffs: terms.iter().copied().collect(), constant: 0.0 };
-            if lo.is_finite() && hi.is_finite() && (hi - lo).abs() < 1e-12 {
-                cons.push(ConstraintRow { expr, sense: RowSense::Eq, rhs: hi });
-                continue;
-            }
-            if hi.is_finite() {
-                if !lo.is_finite() {
-                    cons.push(ConstraintRow { expr, sense: RowSense::Le, rhs: hi });
-                    continue;
-                }
-                cons.push(ConstraintRow { expr: expr.clone(), sense: RowSense::Le, rhs: hi });
-            }
-            if lo.is_finite() {
-                cons.push(ConstraintRow { expr, sense: RowSense::Ge, rhs: lo });
-            }
-        }
-        let coeffs: Coeffs = d.cost.iter().enumerate().filter(|(_, &c)| c != 0.0).map(|(j, &c)| (j, c)).collect();
-        let sense = if d.maximize { Sense::Maximize } else { Sense::Minimize };
-        self.variables = vars;
-        self.constraints = cons;
-        self.objective = Some(Objective { expr: LinearExpr { coeffs, constant: d.offset }, sense });
-        Ok((d.name, d.col_names, d.warnings))
+        let (name, names, notes) = self.take_mps(d.map_err(mps_error)?)?;
+        Ok((name, ColumnNames { names }, notes))
+    }
+
+    /// 目的関数の向き (目的がなければ `"minimize"`)
+    fn objective_sense(&self) -> &'static str {
+        if self.objective.as_ref().is_some_and(|o| o.sense == Sense::Maximize) { "maximize" } else { "minimize" }
+    }
+
+    /// 整数変数の数
+    fn n_integers(&self) -> usize {
+        self.variables.iter().filter(|v| v.vtype == VarType::Integer).count()
+    }
+
+    /// 変数 `j` の `(下限, 上限, 整数か)`
+    fn variable(&self, j: usize) -> PyResult<(f64, f64, bool)> {
+        self.variables.get(j).map(|v| (v.lb, v.ub, v.vtype == VarType::Integer)).ok_or_else(|| PyValueError::new_err(format!("no variable {j}")))
     }
 
     /// モデルを解き、結果を dict で返す。整数変数があれば分枝限定法、なければ LP を
@@ -290,8 +375,9 @@ impl PyModel {
         let dict = PyDict::new_bound(py);
         dict.set_item(pyo3::intern!(py, "status"), result.status.as_str())?;
         if result.x.is_some() {
-            dict.set_item(pyo3::intern!(py, "objective"), result.objective)?;
-            dict.set_item(pyo3::intern!(py, "x"), result.x)?;
+            // -0.0 は 0.0 にそろえて返す (値は同じで、表示だけが変わる)
+            dict.set_item(pyo3::intern!(py, "objective"), result.objective.map(|v| v + 0.0))?;
+            dict.set_item(pyo3::intern!(py, "x"), result.x.map(|x| x.into_iter().map(|v| v + 0.0).collect::<Vec<f64>>()))?;
         } else {
             dict.set_item(pyo3::intern!(py, "objective"), py.None())?;
             dict.set_item(pyo3::intern!(py, "x"), py.None())?;

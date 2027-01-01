@@ -305,7 +305,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let dead = self
             .queue
             .iter()
-            .filter(|n| n.changes.iter().any(|c| if c.upper { c.value < lo[c.col] - 1e-6 } else { c.value > up[c.col] + 1e-6 }))
+            .filter(|n| n.changes.iter().filter(|c| c.col < lo.len()).any(|c| if c.upper { c.value < lo[c.col] - 1e-6 } else { c.value > up[c.col] + 1e-6 }))
             .count();
         pool.treefix.add(DEAD, dead);
     }

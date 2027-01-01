@@ -44,7 +44,7 @@ use super::{perturb_random, sparse_lu, NbStatus, SimplexResult, StdForm};
 use crate::interior_point::boxed::{solve_box_lp, solve_box_lp_warm, BoxIpmResult, WarmStart};
 use crate::interior_point::pdlp::{solve_pdlp, PdlpOptions, PdlpResult};
 use crate::interior_point::kkt::AugKkt;
-use crate::sparse::{csr_from_rows, csr_row_iter, sparse_dot_dense, FaerCsr};
+use crate::sparse::{csr_from_row_fn, csr_from_rows, csr_row_iter, sparse_dot_dense, FaerCsr};
 use crate::types::Status;
 use std::time::Instant;
 
@@ -741,8 +741,8 @@ fn ipm_prescaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], mode: 
             }
         }
     }
-    let rows: Vec<Vec<(usize, f64)>> = (0..m).map(|i| csr_row_iter(a, i).map(|(j, v)| (j, v * dr[i] * dc[j])).collect()).collect();
-    let a_s = csr_from_rows(&rows, n);
+    drop(rows);
+    let a_s = csr_from_row_fn(m, n, a.compute_nnz(), |i, r| r.extend(csr_row_iter(a, i).map(|(j, v)| (j, v * dr[i] * dc[j]))));
     let b_s = (0..m).map(|i| b[i] * dr[i]).collect();
     let c_s = (0..n).map(|j| c[j] * dc[j]).collect();
     let l_s = (0..n).map(|j| l[j] / dc[j]).collect();
@@ -758,10 +758,10 @@ fn reduce_fixed(std: &StdForm) -> Reduced {
     for (k, &j) in free_cols.iter().enumerate() {
         new_idx[j] = k;
     }
-    let mut rows_j: Vec<Vec<(usize, f64)>> = Vec::with_capacity(m);
     let mut b = std.b.clone();
-    for i in 0..m {
-        let mut r = Vec::with_capacity(std.rows.row(i).len());
+    let nnz = free_cols.iter().map(|&j| std.cols.col(j).len()).sum();
+    let a = csr_from_row_fn(m, free_cols.len(), nnz, |i, r| {
+        b[i] = std.b[i];
         for &(j, v) in std.rows.row(i) {
             if new_idx[j] != usize::MAX {
                 r.push((new_idx[j], v));
@@ -769,9 +769,7 @@ fn reduce_fixed(std: &StdForm) -> Reduced {
                 b[i] -= v * std.lb[j];
             }
         }
-        rows_j.push(r);
-    }
-    let a = csr_from_rows(&rows_j, free_cols.len());
+    });
     let l = free_cols.iter().map(|&j| std.lb[j]).collect();
     let u = free_cols.iter().map(|&j| std.ub[j]).collect();
     Reduced { free_cols, a, b, l, u }
@@ -2629,7 +2627,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         if let Some(xv) = vertex_solution(std, &basis_pos, &nb_status, &lu) {
             let obj: f64 = (0..n).map(|j| std.c[j] * xv[j]).sum();
             let lbv = lagrangian_lower_bound(std, yi);
-            let mut gap = (obj - lbv) / (1.0 + obj.abs());
+            let mut gap = (obj - lbv) / (1.0 + std.obj_size(obj));
             crate::phase_timing::record("xo_vertex_gap", gap);
             if debug {
                 eprintln!("CROSSOVER vertex obj={obj:.12e} L(y_ipm)={lbv:.12e} rel gap={gap:.3e}");
@@ -2657,7 +2655,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
                 };
                 let try_y = |name: &str, y: &[f64], gap: &mut f64| {
                     let l = lagrangian_lower_bound_with(std, y, lbs, ubs);
-                    let g = (obj - l) / (1.0 + obj.abs());
+                    let g = (obj - l) / (1.0 + std.obj_size(obj));
                     if debug {
                         eprintln!("CROSSOVER vertex L({name})={l:.12e} rel gap={g:.3e}");
                     }
@@ -3072,6 +3070,11 @@ fn fix_and_resolve(std: &StdForm, ps: &[PStat], x: &[f64], x0: &[f64], y0: &[f64
         ub: keep.iter().map(|&j| std.ub[j]).collect(),
         b_tol: Vec::new(),
         tags: None,
+        off: {
+            // 固定して除いた列の分は残りの定数に入れる
+            let gone: f64 = (0..n_orig).filter(|&j| new_idx[j] == usize::MAX).map(|j| std.c[j] * x[j]).sum();
+            super::ObjOffset { on: std.off.on, cols: Vec::new(), rest: std.off.total() + gone, split: std.off.split }
+        },
     };
     let xr: Vec<f64> = keep.iter().map(|&j| x0[j]).collect();
     crate::phase_timing::record("xo_fix_cols", nfix as f64);
@@ -3345,6 +3348,7 @@ fn repair_vertex(
         ub: std.ub.clone(),
         b_tol: std.b_tol.clone(),
         tags: std.tags.clone(),
+        off: std.off.clone(),
     };
     set_cleanup_hint(nb_status, 1);
     use super::slope_intercept_dual::{ext_control, set_ext_control, ExtControl};
@@ -3383,7 +3387,7 @@ fn repair_vertex(
     let dy = yfix_delta(std, yi, &xv, basis, lu);
     let yt: Vec<f64> = (0..m).map(|i| yi[i] + dy[i]).collect();
     best = best.max(lagrangian_lower_bound(std, &yt));
-    let gap = (obj - best) / (1.0 + obj.abs());
+    let gap = (obj - best) / (1.0 + std.obj_size(obj));
     crate::phase_timing::record("xo_repair_gap", gap);
     if debug {
         eprintln!(

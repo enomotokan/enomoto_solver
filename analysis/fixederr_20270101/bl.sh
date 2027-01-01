@@ -1,0 +1,1 @@
+o=$(ENOMOTO_T_ROWERR_BOUND=$2 ENOMOTO_MIP_LOG=1 ENOMOTO_T_MIP_SEED=$1 timeout 250 python3 scripts/run_miplib_benchmark.py --worker-ours $3/p58/$4.mps --time-limit 200 --threads 1 2>&1 < /dev/null); echo "$4 札$2 種$1 $(echo "$o" | grep '^{"status' | python3 -c "import json,sys; d=json.loads(sys.stdin.read()); print(d['status'],d['objective'],d['nodes'],round(d['time'],2))")"

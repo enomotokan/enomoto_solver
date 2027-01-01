@@ -51,6 +51,7 @@ pub mod smallcoeff;
 pub mod sparsify;
 pub mod stuffing;
 
+use std::borrow::Cow;
 use crate::sparse::{FaerCsr, CsrRowBuilder, csr_from_rows, csr_row_vec, csr_rows};
 use crate::types::{ConstraintRow, RowSense, VariableData};
 use scaling::Scaling;
@@ -580,6 +581,24 @@ pub fn run_extended(
     inner_rounds: usize,
     allow_unbounded_verdict: bool,
 ) -> ExtendedPresolveResult {
+    run_extended_cow(n, (Cow::Borrowed(a), b.into(), Cow::Borrowed(g), h.into()), c, ruiz_iters, prop_passes, rounds, inner_rounds, allow_unbounded_verdict)
+}
+
+/// [`run_extended`] の問題 `(A, b, G, h)`。渡しきり (`Owned`) なら、尺度をそろえた写しを作ったところで捨てる
+/// (大きな LP では元の行列の分だけ前処理の頂が下がる。analysis/memlp_20270101)
+pub type ProblemCow<'a> = (Cow<'a, FaerCsr>, Cow<'a, [f64]>, Cow<'a, FaerCsr>, Cow<'a, [f64]>);
+
+/// [`run_extended`] の、問題を渡しきりにもできる形
+pub fn run_extended_cow(
+    n: usize,
+    (a0, b0, g0, h0): ProblemCow<'_>,
+    c: &[f64],
+    ruiz_iters: usize,
+    prop_passes: usize,
+    rounds: usize,
+    inner_rounds: usize,
+    allow_unbounded_verdict: bool,
+) -> ExtendedPresolveResult {
     // `ENOMOTO_PROF_PRESOLVE` が設定されていれば各段の所要時間を stderr に出す。
     let profile = env_str!("ENOMOTO_PROF_PRESOLVE").is_some();
     // `$body` を評価し、プロファイル有効時はその所要時間を `$label` 付きで表示する。
@@ -610,8 +629,11 @@ pub fn run_extended(
     // 前処理全体の開始時刻 (プロファイル表示用)。
     let wall_t0 = std::time::Instant::now();
 
-    let sc = timed_step!("scaling::compute", scaling::compute(n, a, g, c, ruiz_iters));
-    let (mut a, mut g, mut b, mut h, mut c) = timed_step!("scaling::apply", scaling::apply(&sc, a, g, b, h, c));
+    let mut sc = timed_step!("scaling::compute", scaling::compute(n, &a0, &g0, c, ruiz_iters));
+    let (mut a, mut g, mut b, mut h, mut c) = timed_step!("scaling::apply", scaling::apply(&sc, &a0, &g0, &b0, &h0, c));
+    // 元の問題と行の尺度はこの先使わない (解を戻すのに要るのは列の尺度だけ)
+    drop((a0, b0, g0, h0));
+    (sc.e_a, sc.e_g) = (Vec::new(), Vec::new());
 
     // 等式の冗長行削除をどこで行うか (`ENOMOTO_REDEQ_MODE`):
     //   0 = ここで完全版 (重複 + 階数判定) を実行。
@@ -646,6 +668,8 @@ pub fn run_extended(
     // ラウンド開始前の上下限を凍結して保持する (`dualpropagate::propagate_dual_bounds` は伝播で
     // 狭める前の元の上下限を必要とする)。同じ抽出結果を最初のラウンドの伝播にも使う。
     let (first_lb, first_ub, first_rows, first_rhs) = propagate::extract_bounds(n, &g, &h);
+    // `G` は分離形式 (下の `carry`) で渡すので、行列の形は次に組み直すまで要らない
+    (g, h) = (csr_from_rows(&[], n), Vec::new());
     let (orig_lb, orig_ub) = (first_lb.clone(), first_ub.clone());
     // 大きな問題向けの設定 (`LARGE_PRESOLVE_MIN_ROWS` 参照): 外側ラウンドの延長と `ineqsingleton` の既定有効化。
     let large = {
@@ -808,6 +832,9 @@ pub fn run_extended(
                 lazy = None;
                 if split_enabled && propagate::split_is_canonical(n, &cur_real_rows, &lb, &ub) {
                     g_split = true;
+                    if g.nrows() > 0 {
+                        (g, h) = (csr_from_rows(&[], n), Vec::new());
+                    }
                 } else {
                     let (ng, nh) = timed_step!($label, propagate::rebuild_g_ref(n, &cur_real_rows, &cur_real_rhs, &lb, &ub));
                     g = ng;
