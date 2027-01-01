@@ -656,6 +656,16 @@ impl CliqueGraph {
         CliqueGraph { adj, crows: self.crows.clone(), lit_crows: self.lit_crows.clone(), tab: self.tab, exp, ccompat: self.ccompat.clone() }
     }
 
+    /// 文字 `u` を含む表のクリークの番号
+    pub fn cliques_of(&self, u: u32) -> &[u32] {
+        self.lit_crows.get(u as usize).map_or(&[], |v| v.as_slice())
+    }
+
+    /// 表のクリーク `c` の文字 (昇順)
+    pub fn clique(&self, c: u32) -> &[u32] {
+        &self.crows[c as usize]
+    }
+
     /// 文字の数 (2 × 列の数)。
     pub fn num_lits(&self) -> usize {
         self.adj.len()

@@ -3,12 +3,15 @@
 //! 整数列だけ・係数を誤差なしで整数に直せる行 `i` の左辺を、係数の最大公約数の刻み `g` で割った `t = a x / g` は、整数解ではいつも整数。
 //! 今の LP 解で `t` が小数なら `t <= ⌊t⌋` と `t >= ⌈t⌉` で分けられる。分枝の変数として論理変数の番号 `n + i` を使い、列の候補と同じ点数・
 //! 同じ強分枝の枠で競わせる。行は足さず、行の上下限を節の中だけ変える (LP: [`crate::simplex::mip_lp::TwoStageLp::set_row_units`]、
-//! 定義域: [`super::domain::Domain::set_row_units`])。
+//! 定義域: [`super::domain::Domain::set_row_units`])。`e` は LP にない式 (行の一部の和・クリークの全体と半分・GMI の元の離接。1 種だけなら
+//! `S`・`Q`・`D`) も候補にし、行を 1 本足して分ける (1 スレッドだけ)。`F` は式があれば必ず式で分ける (fuzz 用)。`b` は観測のない候補の初めの予測を罰金 (双対単体法 1 歩分の伸び) にする
 //!
 //! 値の文字: `1` (ほかの文字だけでもよい) で使う。`f` は候補があれば必ず行で分ける (fuzz 用)。`p` は節だけの行の上下限が LP にある間も、
 //! 大域の行の上下限だけから作る証明を許す (証明の右辺は [`super::lp_api::MipLp::row_bounds`] = 大域の値から計算するので正しい)
+use super::lp::VarStatus;
 use super::lp_api::MipLp;
-use super::domain::FEASTOL;
+use super::domain::{BranchExpr, FEASTOL};
+use crate::fixhash::{HashMap, HashSet};
 use super::problem::MipProblem;
 use super::solver::Solver;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -23,8 +26,8 @@ pub(crate) fn has(c: char) -> bool {
     env_str!("ENOMOTO_MIP_BRROW").is_some_and(|v| v.contains(c))
 }
 
-/// 数え: [候補に行があった分枝の選び, 行で分けた節, 強分枝で片側が閉じて締めた行, 強分枝で測った行, 候補の行の延べ]
-static STATS: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+/// 数え: [候補に行があった分枝の選び, 行で分けた節, 強分枝で片側が閉じて締めた行, 強分枝で測った行, 候補の行の延べ, 罰金を出した候補, その μ 秒, 種類ごとの (分けた節・強分枝した数) が 7〜9・10〜12, 作った式の延べ, 表に入れた式, LP に足した式の行]
+static STATS: [AtomicU64; 16] = [const { AtomicU64::new(0) }; 16];
 
 pub(crate) fn count(k: usize, v: u64) {
     if v != 0 {
@@ -34,7 +37,7 @@ pub(crate) fn count(k: usize, v: u64) {
 
 pub(crate) fn report(nodes: u64) {
     let g = |k: usize| STATS[k].load(Relaxed);
-    eprintln!("BRROW: nodes {nodes} selections_with_rows {} branched_on_rows {} row_sides_closed {} rows_strong_branched {} row_candidates {}", g(0), g(1), g(2), g(3), g(4));
+    eprintln!("BRROW: nodes {nodes} selections_with_rows {} branched_on_rows {} row_sides_closed {} rows_strong_branched {} row_candidates {} penalties {} penalty_secs {:.2} expr_branched sum {} clique {} disj {} expr_sb sum {} clique {} disj {} exprs made {} kept {} rows_added {}", g(0), g(1), g(2), g(3), g(4), g(5), g(6) as f64 * 1e-6, g(7), g(8), g(9), g(10), g(11), g(12), g(13), g(14), g(15));
 }
 
 /// 分けられる行の表
@@ -94,7 +97,8 @@ impl Units {
                 rows.push((i, tol));
             }
         }
-        (!rows.is_empty()).then(|| Units { g: Arc::new(g), rows })
+        // 候補の行がなくても、`e` の式は列だけから作れる
+        (!rows.is_empty() || has('e') || has('D') || has('Q')).then(|| Units { g: Arc::new(g), rows })
     }
 }
 
@@ -111,6 +115,7 @@ impl<L: MipLp> Solver<'_, L> {
         if self.params.verbose && self.snap.is_none() {
             eprintln!("MIP: BRROW: {} of {} rows can be branched on", u.rows.len(), self.p.m);
         }
+        self.brx.on = self.params.threads <= 1 && ['e', 'S', 'Q', 'D'].into_iter().any(has);
         self.brrow = Some(Arc::new(u));
     }
 
@@ -143,12 +148,78 @@ impl<L: MipLp> Solver<'_, L> {
         out
     }
 
+    /// 候補のうち片側でも観測がないものについて、双対単体法 1 歩分の伸びを単位あたりで [下, 上] に出す (罰金。Driebeek 1966・Tomlin 1971、
+    /// 並べ方としての当たりは analysis/treecnt_20270101 の 1.3 節)。基底にある `x_k` の単体表の行 `x_k + Σ ᾱ_j x_j = β` で、動ける非基底の
+    /// 変数の比 |d_j| / |ᾱ_j| の最小が 1 単位動かす費用。BTRAN は候補ごとに 1 回で、一度出した値は観測が入るまで使い回す。動かせる変数がない側 (子は実行不能) は打ち切り値までの隙間
+    pub(super) fn brrow_penalties(&mut self, cands: &[(usize, f64, f64)], node_obj: f64) -> HashMap<usize, [f64; 2]> {
+        let mut out = HashMap::default();
+        let (n, m) = (self.p.n, self.lp.num_rows());
+        let mut want: HashMap<usize, f64> = HashMap::default();
+        for c in cands {
+            if self.pc.side_observations(c.0, false) == 0 || self.pc.side_observations(c.0, true) == 0 {
+                want.insert(c.0, self.bfr(c.0, c.1));
+            }
+        }
+        if want.is_empty() {
+            return out;
+        }
+        let t0 = std::time::Instant::now();
+        let mut fresh = 0u64;
+        let gap = self.prune_limit() - node_obj;
+        let gap = if gap.is_finite() && gap > 0.0 { gap } else { 1e20 };
+        let pos: Vec<(usize, usize)> = (0..m).map(|s| (s, self.lp.basic_var(s))).filter(|e| want.contains_key(&e.1)).collect();
+        let mut t = self.tab_ctx();
+        for (s, k) in pos {
+            let f = want[&k];
+            let unit = |t: f64, dist: f64| t.min(gap / dist.max(1e-6));
+            let u = match self.brx.col_pen.get(&k) {
+                Some(&u) => u,
+                None => {
+                    let w = self.lp.basis_inverse_row_sparse(s);
+                    let th = self.tab_row(&mut t, &w, &[], k);
+                    let g = if k < n { 1.0 } else { self.brrow.as_ref().map_or(1.0, |u| u.g[k - n]) };
+                    fresh += 1;
+                    let u = [th[0] * g, th[1] * g];
+                    self.brx.col_pen.insert(k, u);
+                    u
+                }
+            };
+            out.insert(k, [unit(u[0], f), unit(u[1], 1.0 - f)]);
+        }
+        count(5, fresh);
+        count(6, t0.elapsed().as_micros() as u64);
+        out
+    }
+
+    /// 罰金で予測した候補の点数。観測のある側は擬似費用のまま、ない側は罰金 × (今までの実際の伸び ÷ 罰金)
+    pub(super) fn brrow_score(&self, j: usize, frac: f64, u: [f64; 2]) -> f64 {
+        let r = if self.brrow_cal[0] > 0.0 && self.brrow_cal[1] > 0.0 { self.brrow_cal[0] / self.brrow_cal[1] } else { 1.0 };
+        let cd = if self.pc.side_observations(j, false) > 0 { self.pc.cost_down(j) } else { r * u[0] };
+        let cu = if self.pc.side_observations(j, true) > 0 { self.pc.cost_up(j) } else { r * u[1] };
+        self.pc.hybrid_score_unit(j, frac, (cd, cu))
+    }
+
+    /// 強分枝で測った伸びで、罰金の目盛りを合わせる (どちらも打ち切り値までの隙間で頭打ちにして足す)
+    pub(super) fn brrow_calibrate(&mut self, frac: f64, u: [f64; 2], gains: [f64; 2], node_obj: f64) {
+        let gap = (self.prune_limit() - node_obj).max(0.0);
+        for (p, g) in [(u[0] * frac, gains[0]), (u[1] * (1.0 - frac), gains[1])] {
+            let (p, g) = (p.min(gap), g.max(0.0).min(gap));
+            if p.is_finite() && g.is_finite() && p < 1e19 {
+                self.brrow_cal[0] += g;
+                self.brrow_cal[1] += p;
+            }
+        }
+    }
+
     /// 点 `x` での列 `j` の値。`j >= n` なら行の左辺 ÷ 刻み
     pub(super) fn brrow_val(&self, x: &[f64], j: usize) -> f64 {
         if j < self.p.n {
             return x[j];
         }
         let i = j - self.p.n;
+        if i >= self.p.m {
+            return self.brx.ex[i - self.p.m].c.iter().map(|&(k, a)| a * x[k]).sum();
+        }
         let g = self.brrow.as_ref().map_or(1.0, |u| u.g[i]);
         self.p.rows[i].iter().map(|&(k, a)| a * x[k]).sum::<f64>() / g
     }
@@ -159,8 +230,478 @@ impl<L: MipLp> Solver<'_, L> {
             return self.lp.col_value(j);
         }
         let i = j - self.p.n;
+        if i >= self.p.m {
+            return self.brx.ex[i - self.p.m].c.iter().map(|&(k, a)| a * self.lp.col_value(k)).sum();
+        }
         let g = self.brrow.as_ref().map_or(1.0, |u| u.g[i]);
         self.p.rows[i].iter().map(|&(k, a)| a * self.lp.col_value(k)).sum::<f64>() / g
+    }
+}
+
+/// 行を足して分ける式の表 (`e`)。番号 k の式は分枝の変数 `n + m + k`
+#[derive(Default)]
+pub(super) struct Exprs {
+    pub on: bool,
+    ex: Vec<Arc<BranchExpr>>,
+    /// 係数の並びの指紋 → 番号 (同じ指紋なら中身も比べる)
+    by_key: HashMap<u64, Vec<usize>>,
+    /// 式の行に付けたカットの番号 → 式の番号
+    pub ids: HashMap<u64, usize>,
+    /// 罰金の控え: 列・行は番号、式は係数の並びの指紋で
+    col_pen: HashMap<usize, [f64; 2]>,
+    ex_pen: HashMap<u64, [f64; 2]>,
+    /// 元の行の左辺の刻み (整数だけの行でなければ 0。初めに使うときに作る)
+    row_unit: Vec<f64>,
+    cut_unit: HashMap<u64, f64>,
+}
+
+/// 単体表の行を出すための今の LP の写しと作業域
+struct Tab {
+    cst: Vec<VarStatus>,
+    rst: Vec<VarStatus>,
+    d: Vec<f64>,
+    y: Vec<f64>,
+    alpha: Vec<f64>,
+    touched: Vec<usize>,
+    /// 最後に出した行の (列, ᾱ)・(行, ᾱ)
+    cols: Vec<(usize, f64)>,
+    rows: Vec<(usize, f64)>,
+}
+
+fn fp(c: &[(usize, f64)]) -> u64 {
+    c.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &(j, a)| (h ^ (j as u64) ^ a.to_bits().rotate_left(17)).wrapping_mul(0x0000_0100_0000_01b3).rotate_left(23))
+}
+
+/// 値 `v` が、係数の絶対値の和 `s` から見た許容の外で小数か (列の整数の許容 `FEASTOL` を式に直したもの。係数の大きい式は自然に外れる)
+fn is_frac(v: f64, s: f64) -> bool {
+    (v - v.round()).abs() > FEASTOL * s
+}
+
+/// (文字・列, 値) を値の大きい順に取り、和が全体の半分に一番近い、小数の所で切る。取った数
+fn half(v: &mut [(u32, f64)]) -> Option<usize> {
+    v.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    let tot: f64 = v.iter().map(|e| e.1).sum();
+    let (mut s, mut best) = (0.0, None::<(f64, usize)>);
+    for (k, e) in v.iter().enumerate() {
+        s += e.1;
+        if k + 1 == v.len() {
+            break;
+        }
+        let d = (s - 0.5 * tot).abs();
+        if is_frac(s, (k + 1) as f64) && best.is_none_or(|b| d < b.0) {
+            best = Some((d, k + 1));
+        }
+    }
+    best.map(|b| b.1)
+}
+
+/// 文字の和を列の式に直す: (係数, 定数)。`Σ 文字 = Σ c x + 定数`
+fn lits_expr(l: &[u32]) -> (Vec<(usize, f64)>, f64) {
+    let mut c: Vec<(usize, f64)> = l.iter().map(|&u| ((u / 2) as usize, if u % 2 == 0 { 1.0 } else { -1.0 })).collect();
+    c.sort_unstable_by_key(|e| e.0);
+    (c, l.iter().filter(|&&u| u % 2 == 1).count() as f64)
+}
+
+impl<L: MipLp> Solver<'_, L> {
+    pub(super) fn brx_note(&self, j: usize, off: usize) {
+        if let Some(e) = j.checked_sub(self.p.n + self.p.m).and_then(|k| self.brx.ex.get(k)) {
+            count(7 + off + e.kind as usize, 1);
+        }
+    }
+
+    fn tab_ctx(&self) -> Tab {
+        let b = self.lp.basis_ref();
+        Tab {
+            cst: b.col.clone(),
+            rst: b.row.clone(),
+            d: self.lp.reduced_costs_ref().into_owned(),
+            y: self.lp.row_duals(),
+            alpha: vec![0.0; self.p.n],
+            touched: Vec::new(),
+            cols: Vec::new(),
+            rows: Vec::new(),
+        }
+    }
+
+    /// 式 `e` (基底の変数 `k`、または `pi` の式で `k` は `usize::MAX`) の単体表の行 `e + Σ ᾱ_j x_j = β` を `w = (e の基底の係数)ᵀ B⁻¹` から作り、
+    /// `e` を [下, 上] に 1 単位動かす費用 (双対単体法の比の最小) を返す。ᾱ は `t.cols`・`t.rows` に残す
+    fn tab_row(&self, t: &mut Tab, w: &[(usize, f64)], pi: &[(usize, f64)], k: usize) -> [f64; 2] {
+        let eps = 1e-9;
+        // e を σ の向きに動かすには Σ ᾱ_j Δx_j = -σ。下限の変数は増える向き、上限の変数は減る向きにだけ動ける
+        let mut th = [f64::INFINITY; 2];
+        let mut look = |st: VarStatus, a: f64, d: f64| {
+            let (side, r) = match st {
+                VarStatus::Lower => (usize::from(a < 0.0), d.max(0.0) / a.abs()),
+                VarStatus::Upper => (usize::from(a > 0.0), (-d).max(0.0) / a.abs()),
+                VarStatus::Zero => {
+                    th = [0.0; 2];
+                    return;
+                }
+                _ => return,
+            };
+            th[side] = th[side].min(r);
+        };
+        t.cols.clear();
+        t.rows.clear();
+        let mut work = (w.len() + pi.len()) as u64;
+        let put = |alpha: &mut [f64], touched: &mut Vec<usize>, j: usize, v: f64| {
+            if alpha[j] == 0.0 {
+                touched.push(j);
+            }
+            alpha[j] += v;
+            if alpha[j] == 0.0 {
+                alpha[j] = 1e-300;
+            }
+        };
+        for &(i, wi) in w {
+            let r = self.lp.row_ref(i);
+            work += r.len() as u64;
+            for &(j, a) in r {
+                put(&mut t.alpha, &mut t.touched, j, wi * a);
+            }
+            let (l, u) = self.lp.row_bounds_node(i);
+            if l < u && wi.abs() > eps {
+                look(t.rst[i], -wi, t.y[i]);
+                t.rows.push((i, -wi));
+            }
+        }
+        for &(j, c) in pi {
+            put(&mut t.alpha, &mut t.touched, j, -c);
+        }
+        for q in 0..t.touched.len() {
+            let j = t.touched[q];
+            let a = std::mem::take(&mut t.alpha[j]);
+            if a.abs() > eps && j != k {
+                let (l, u) = self.lp.col_bounds(j);
+                if l < u {
+                    look(t.cst[j], a, t.d[j]);
+                    t.cols.push((j, a));
+                }
+            }
+        }
+        t.touched.clear();
+        crate::ticks::add(crate::ticks::HEUR, work);
+        th
+    }
+
+    /// 単体表の行 (`t` に残した、基底の整数列 `k`、値の小数部 `f0`) から GMI カットの元の離接を作る (Karamanov・Cornuéjols "Branching on
+    /// general disjunctions")。整数の非基底は ᾱ の小数部が `f0` 以下なら切り捨て、越えれば切り上げ。左辺が整数の行の余りは行の式に戻す
+    fn disj_of(&mut self, t: &Tab, k: usize, f0: f64) -> Option<Vec<(usize, f64)>> {
+        let rnd = |g: f64| {
+            let fl = (g + 1e-9).floor();
+            if g - fl <= f0 { fl } else { fl + 1.0 }
+        };
+        let mut acc: std::collections::BTreeMap<usize, f64> = std::collections::BTreeMap::new();
+        acc.insert(k, 1.0);
+        for &(j, a) in &t.cols {
+            if self.p.is_int[j] {
+                let s = match t.cst[j] {
+                    VarStatus::Lower => 1.0,
+                    VarStatus::Upper => -1.0,
+                    _ => continue,
+                };
+                let v = s * rnd(s * a);
+                if v != 0.0 {
+                    *acc.entry(j).or_insert(0.0) += v;
+                }
+            }
+        }
+        for &(i, a) in &t.rows {
+            let s = match t.rst[i] {
+                VarStatus::Lower => 1.0,
+                VarStatus::Upper => -1.0,
+                _ => continue,
+            };
+            let g = self.int_unit(i);
+            if g > 0.0 {
+                let v = s * rnd(s * a * g);
+                if v != 0.0 {
+                    for &(j, c) in self.lp.row_ref(i) {
+                        *acc.entry(j).or_insert(0.0) += v * (c / g);
+                    }
+                }
+            }
+        }
+        let c: Vec<(usize, f64)> = acc.into_iter().filter(|e| e.1 != 0.0).collect();
+        // 係数の和の誤差の許し ([`is_frac`]) で大きい式は外れる。長さは節のカットと同じ上限
+        (c.len() > 1 && c.len() <= self.node_maxlen() && c.iter().all(|e| e.1.fract() == 0.0)).then_some(c)
+    }
+
+    /// LP の行 `i` の左辺が整数列だけで、刻み g の倍数になるなら g (そうでなければ 0)。上下限も g の倍数のときだけ
+    fn int_unit(&mut self, i: usize) -> f64 {
+        let (n, m) = (self.p.n, self.p.m);
+        let calc = |s: &Self| {
+            let r = s.lp.row_ref(i);
+            let g = if r.iter().all(|&(j, _)| j < n && s.p.is_int[j]) { unit(r).unwrap_or(0.0) } else { 0.0 };
+            let (l, u) = s.lp.row_bounds(i);
+            if g > 0.0 && [l, u].iter().all(|b| b.is_infinite() || (b / g).fract() == 0.0) { g } else { 0.0 }
+        };
+        if i < m {
+            if self.brx.row_unit.is_empty() {
+                self.brx.row_unit = vec![-1.0; m];
+            }
+            if self.brx.row_unit[i] < 0.0 {
+                self.brx.row_unit[i] = calc(self);
+            }
+            return self.brx.row_unit[i];
+        }
+        let id = self.cut_ids[i - m];
+        if let Some(&g) = self.brx.cut_unit.get(&id) {
+            return g;
+        }
+        let g = calc(self);
+        self.brx.cut_unit.insert(id, g);
+        g
+    }
+
+    /// 式の最小・最大 (`lo`・`up` の箱で)
+    fn brx_range(c: &[(usize, f64)], lo: &[f64], up: &[f64]) -> (f64, f64) {
+        c.iter().fold((0.0, 0.0), |(l, u), &(j, a)| if a > 0.0 { (l + a * lo[j], u + a * up[j]) } else { (l + a * up[j], u + a * lo[j]) })
+    }
+
+    /// LP にある式の行を今の定義域に合わせる: 今締まっていない式の (余裕のある) 行を外し、締まっていて LP にない式の行を足し、上下限を写す。
+    /// 足す行の大域の上下限は大域の箱での式の範囲 (何も切らない) なので、大域に正しい行として扱ってよい
+    pub(super) fn brx_sync(&mut self) {
+        // やめた (`on` を下ろした) 後も、残った行の上下限は節に合わせ続ける
+        if self.brx.ex.is_empty() {
+            return;
+        }
+        let m = self.p.m;
+        let act = self.dom.active_exprs(m);
+        let mut have: HashSet<usize> = HashSet::default();
+        let mut remove = vec![false; self.lp.num_rows()];
+        let mut any = false;
+        {
+            let b = self.lp.basis_ref();
+            for (r, id) in self.cut_ids.iter().enumerate() {
+                let Some(&k) = self.brx.ids.get(id) else { continue };
+                let on = act.binary_search(&k).is_ok();
+                if (!on || have.contains(&k)) && b.row[m + r] == VarStatus::Basic {
+                    remove[m + r] = true;
+                    any = true;
+                } else if on {
+                    have.insert(k);
+                }
+            }
+        }
+        if any {
+            self.delete_lp_rows(&remove);
+        }
+        let need: Vec<usize> = act
+            .iter()
+            .copied()
+            .filter(|k| !have.contains(k))
+            .filter(|&k| {
+                // 列の境界だけで成り立つ (固定だけで済む) 式は足さない
+                let (l, u) = Self::brx_range(&self.brx.ex[k].c, &self.dom.lo, &self.dom.up);
+                let (bl, bu) = self.dom.bounds_of(self.p.n + m + k);
+                l < bl || u > bu
+            })
+            .collect();
+        self.brx_add_rows(&need);
+        self.brx_tag();
+    }
+
+    fn brx_add_rows(&mut self, ks: &[usize]) {
+        let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = ks
+            .iter()
+            .map(|&k| {
+                let (l, u) = Self::brx_range(&self.brx.ex[k].c, &self.dom.global_lo, &self.dom.global_up);
+                (self.brx.ex[k].c.clone(), l, u)
+            })
+            .collect();
+        if rows.is_empty() {
+            return;
+        }
+        let id0 = self.next_cut_id;
+        self.add_cut_rows(&rows);
+        for (t, &k) in ks.iter().enumerate() {
+            self.brx.ids.insert(id0 + t as u64, k);
+        }
+        count(15, rows.len() as u64);
+    }
+
+    /// 式の行の位置を LP に教え、今の定義域の上下限を写す
+    fn brx_tag(&mut self) {
+        let m = self.p.m;
+        let tags: Vec<(usize, usize)> = self.cut_ids.iter().enumerate().filter_map(|(r, id)| self.brx.ids.get(id).map(|&k| (k, m + r))).collect();
+        self.lp.set_expr_rows(tags.clone());
+        for (k, _) in tags {
+            let j = self.p.n + m + k;
+            let (l, u) = self.dom.bounds_of(j);
+            if self.lp.col_bounds(j) != (l, u) {
+                self.lp.set_col_bounds(j, l, u);
+            }
+        }
+    }
+
+    /// 行を足して分ける式を作り、罰金 (観測があれば履歴) で点数を付け、強分枝が見る本数の上限まで候補に混ぜる。LP に切らない行を足して
+    /// 解き直す。解き直しが最適にならなければ偽 (式をやめて節を解き直す)
+    pub(super) fn brx_add_cands(&mut self, cands: &mut Vec<(usize, f64, f64)>, pens: &mut HashMap<usize, [f64; 2]>, frac: &[(usize, f64)], node_obj: f64, allow_sb: bool) -> bool {
+        let t0 = std::time::Instant::now();
+        let (p, n, m) = (self.p, self.p.n, self.p.m);
+        let x = self.lp.col_values();
+        let all = has('e');
+        let mut made: Vec<BranchExpr> = Vec::new();
+        let lit_val = |u: u32| if u % 2 == 0 { x[(u / 2) as usize] } else { 1.0 - x[(u / 2) as usize] };
+        if all || has('S') {
+            let mut rows: Vec<usize> = frac.iter().flat_map(|&(j, _)| p.cols[j].iter().map(|e| e.0)).collect();
+            rows.sort_unstable();
+            rows.dedup();
+            for i in rows {
+                let g = self.int_unit(i);
+                let r = &p.rows[i];
+                // 係数が全部同じ行 (個数の行・クリーク・分割)
+                if g <= 0.0 || !(r.iter().all(|e| e.1 == g) || r.iter().all(|e| e.1 == -g)) {
+                    continue;
+                }
+                let mut v: Vec<(u32, f64)> = r.iter().filter(|e| x[e.0] > FEASTOL).map(|e| (2 * e.0 as u32, x[e.0])).collect();
+                let Some(h) = half(&mut v) else { continue };
+                let a: Vec<u32> = v[..h].iter().map(|e| e.0).collect();
+                let cap = if r[0].1 > 0.0 { p.row_up[i] / g } else { -p.row_lo[i] / g };
+                let clq = cap < 2.0 && r.iter().all(|e| p.col_lo[e.0] >= 0.0 && p.col_up[e.0] <= 1.0);
+                let rest = if clq { r.iter().map(|e| 2 * e.0 as u32).filter(|u| !a.contains(u)).collect() } else { Vec::new() };
+                made.push(BranchExpr { c: lits_expr(&a).0, rest, rest_at: if clq { 1.0 } else { f64::INFINITY }, kind: 0 });
+            }
+        }
+        if all || has('Q') {
+            let g = self.clique_graph_get();
+            let mut cs: Vec<u32> = frac.iter().flat_map(|&(j, _)| [2 * j as u32, 2 * j as u32 + 1]).flat_map(|u| g.cliques_of(u).iter().copied()).collect();
+            cs.sort_unstable();
+            cs.dedup();
+            for c in cs {
+                let l = g.clique(c);
+                let mut v: Vec<(u32, f64)> = l.iter().map(|&u| (u, lit_val(u))).filter(|e| e.1 > FEASTOL).collect();
+                if is_frac(v.iter().map(|e| e.1).sum(), v.len() as f64) {
+                    made.push(BranchExpr { c: lits_expr(l).0, rest: Vec::new(), rest_at: f64::INFINITY, kind: 1 });
+                }
+                if let Some(h) = half(&mut v) {
+                    let a: Vec<u32> = v[..h].iter().map(|e| e.0).collect();
+                    let (e, neg) = lits_expr(&a);
+                    made.push(BranchExpr { c: e, rest: l.iter().copied().filter(|u| !a.contains(u)).collect(), rest_at: 1.0 - neg, kind: 1 });
+                }
+            }
+        }
+        let la = (2.0 * tunable!("ENOMOTO_T_MIP_SB_LOOKAHEAD", 9.0, f64)) as usize;
+        let mr = self.lp.num_rows();
+        let mut pos: HashMap<usize, usize> = HashMap::default();
+        for s in 0..mr {
+            pos.insert(self.lp.basic_var(s), s);
+        }
+        let mut t = self.tab_ctx();
+        if all || has('D') {
+            let mut cols: Vec<(usize, f64, f64)> = cands.iter().filter(|c| c.0 < n).copied().collect();
+            cols.sort_by(|a, b| b.2.total_cmp(&a.2));
+            for &(j, v, _) in cols.iter().take(la) {
+                let Some(&s) = pos.get(&j) else { continue };
+                let w = self.lp.basis_inverse_row_sparse(s);
+                self.tab_row(&mut t, &w, &[], j);
+                if let Some(c) = self.disj_of(&t, j, v - v.floor()) {
+                    made.push(BranchExpr { c, rest: Vec::new(), rest_at: f64::INFINITY, kind: 2 });
+                }
+            }
+        }
+        count(13, made.len() as u64);
+        // 点数
+        let gap = self.prune_limit() - node_obj;
+        let gap = if gap.is_finite() && gap > 0.0 { gap } else { 1e20 };
+        let none = n + m + self.brx.ex.len();
+        self.pc.grow_to((none + 1).next_power_of_two().max(none + 1));
+        let mut bs = None;
+        let mut seen: HashSet<u64> = HashSet::default();
+        let mut sc: Vec<(f64, f64, [f64; 2], Option<usize>, u64, BranchExpr)> = Vec::new();
+        for e in made {
+            let key = fp(&e.c);
+            // 同じ列の x と 1 − x を両方含むクリークは使わない
+            if e.c.len() < 2 || e.c.windows(2).any(|w| w[0].0 == w[1].0) || !seen.insert(key) {
+                continue;
+            }
+            let (v, s) = e.c.iter().fold((0.0, 0.0), |(v, s), &(j, a)| (v + a * x[j], s + a.abs()));
+            let (gl, gu) = Self::brx_range(&e.c, &self.dom.global_lo, &self.dom.global_up);
+            if !is_frac(v, s) || !gl.is_finite() || !gu.is_finite() {
+                continue;
+            }
+            let old = self.brx.by_key.get(&key).and_then(|l| l.iter().copied().find(|&k| self.brx.ex[k].c == e.c));
+            let j = old.map_or(none, |k| n + m + k);
+            let (l, h) = old.map_or((f64::NEG_INFINITY, f64::INFINITY), |_| self.dom.bounds_of(j));
+            if v.floor() < l || v.ceil() > h {
+                continue;
+            }
+            let u = match self.brx.ex_pen.get(&key) {
+                Some(&u) => u,
+                None => {
+                    if bs.is_none() {
+                        bs = self.lp.basis_solver();
+                    }
+                    let Some(b) = bs.as_mut() else { return true };
+                    let mut c = vec![0.0; mr];
+                    for &(j, a) in &e.c {
+                        if let Some(&s) = pos.get(&j) {
+                            c[s] = a;
+                        }
+                    }
+                    b.btran(&mut c);
+                    let w: Vec<(usize, f64)> = c.into_iter().enumerate().filter(|e| e.1 != 0.0).collect();
+                    let u = self.tab_row(&mut t, &w, &e.c, usize::MAX);
+                    count(5, 1);
+                    self.brx.ex_pen.insert(key, u);
+                    u
+                }
+            };
+            let f = v - v.floor();
+            let u = [u[0].min(gap / f.max(1e-6)), u[1].min(gap / (1.0 - f).max(1e-6))];
+            let score = self.brrow_score(j, f, u);
+            sc.push((score, v, u, old, key, e));
+        }
+        sc.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.4.cmp(&b.4)));
+        // 強分枝をしない節では、今の一番に勝つ 1 本だけ
+        let force = has('F') && !sc.is_empty();
+        let top = cands.iter().map(|c| c.2).fold(f64::NEG_INFINITY, f64::max);
+        if allow_sb {
+            sc.truncate(la);
+        } else {
+            sc.truncate(1);
+            if !force {
+                sc.retain(|e| e.0 > top);
+            }
+        }
+        if force {
+            cands.clear();
+        }
+        let mut ks = Vec::new();
+        for (score, v, u, old, key, e) in sc {
+            let k = old.unwrap_or_else(|| {
+                let k = self.brx.ex.len();
+                let e = Arc::new(e);
+                self.dom.add_branch_expr(e.clone());
+                self.brx.ex.push(e);
+                self.brx.by_key.entry(key).or_default().push(k);
+                count(14, 1);
+                k
+            });
+            ks.push(k);
+            pens.insert(n + m + k, u);
+            cands.push((n + m + k, v, score));
+        }
+        let need = n + m + self.brx.ex.len();
+        self.pc.grow_to(if need > self.pc.len() { need.next_power_of_two() } else { need });
+        cands.sort_by(|a, b| b.2.total_cmp(&a.2));
+        let inlp: HashSet<usize> = self.cut_ids.iter().filter_map(|id| self.brx.ids.get(id).copied()).collect();
+        ks.retain(|k| !inlp.contains(k));
+        count(6, t0.elapsed().as_micros() as u64);
+        if ks.is_empty() {
+            return true;
+        }
+        self.brx_add_rows(&ks);
+        self.brx_tag();
+        let it0 = self.lp.total_iterations();
+        let st = self.lp.solve(&self.limits_k((10 * self.avg_node_iters()).max(20_000), 0));
+        self.node_iters += self.lp.total_iterations() - it0;
+        if st != super::lp::LpStatus::Optimal {
+            self.brx.on = false;
+            return false;
+        }
+        true
     }
 }
 

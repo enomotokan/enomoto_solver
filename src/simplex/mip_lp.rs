@@ -261,6 +261,8 @@ pub struct TwoStageLp {
     br_g: Option<Arc<Vec<f64>>>,
     /// 同じ試作: 節だけの上下限を持つ行 (行, 大域の下限, 大域の上限)。`row_lo`・`row_up` には節の値が入っている
     br_rows: Vec<(usize, f64, f64)>,
+    /// 試作 `ENOMOTO_MIP_BRROW` の `e`: 分枝のために足した式の (式の番号, 行)。列 `n + br_g の長さ + 式の番号` の境界として行を締める
+    br_ex: Vec<(usize, usize)>,
 }
 
 /// 試作 `ENOMOTO_MIP_LPSCALE` の双子の状態 ([`TwoStageState`]・[`LuSnapshot`] に付ける)。
@@ -1779,6 +1781,7 @@ impl TwoStageLp {
             hide: None,
             br_g: None,
             br_rows: Vec::new(),
+            br_ex: Vec::new(),
             tw_lazy: false,
             resume_nb: None,
             basis_nb: None,
@@ -1953,9 +1956,8 @@ impl TwoStageLp {
     /// 列 `j` の境界。`j >= n` は行 `j - n` の節だけの上下限 (左辺を刻みで割った単位、節の値がない側は無限。[`Self::set_row_units`])
     pub fn col_bounds(&self, j: usize) -> (f64, f64) {
         if j >= self.n {
-            let i = j - self.n;
+            let Some((i, g)) = self.br_row(j - self.n) else { return (f64::NEG_INFINITY, f64::INFINITY) };
             let Some(&(_, gl, gu)) = self.br_rows.iter().find(|r| r.0 == i) else { return (f64::NEG_INFINITY, f64::INFINITY) };
-            let g = self.br_g.as_ref().map_or(1.0, |v| v[i]);
             let (l, u) = (self.row_lo[i], self.row_up[i]);
             return (if l > gl { l / g } else { f64::NEG_INFINITY }, if u < gu { u / g } else { f64::INFINITY });
         }
@@ -2069,11 +2071,24 @@ impl TwoStageLp {
         }
     }
 
+    /// 列 `n + i` が指す (LP の行, 刻み)
+    fn br_row(&self, i: usize) -> Option<(usize, f64)> {
+        let v = self.br_g.as_ref()?;
+        match v.get(i) {
+            Some(&g) => (g > 0.0).then_some((i, g)),
+            None => self.br_ex.iter().find(|e| e.0 == i - v.len()).map(|e| (e.1, 1.0)),
+        }
+    }
+
+    /// 分枝のために足した式が LP のどの行にあるか ((式の番号, 行)) を置き直す
+    pub fn set_expr_rows(&mut self, v: Vec<(usize, usize)>) {
+        self.br_ex = v;
+    }
+
     pub fn set_col_bounds(&mut self, j: usize, lo: f64, up: f64) {
         if j >= self.n {
-            let i = j - self.n;
-            // 刻みの表がない LP・分けない行では縛らない (緩いままで正しい)
-            let Some(g) = self.br_g.as_ref().map(|v| v[i]).filter(|&g| g > 0.0) else { return };
+            // 刻みの表がない LP・分けない行・LP にない式では縛らない (緩いままで正しい)
+            let Some((i, g)) = self.br_row(j - self.n) else { return };
             return self.set_row_node(i, lo * g, up * g);
         }
         let (lo, up) = match self.hide {
@@ -2565,6 +2580,10 @@ impl TwoStageLp {
         self.br_rows.retain_mut(|r| {
             r.0 = new_index[r.0];
             r.0 != usize::MAX
+        });
+        self.br_ex.retain_mut(|r| {
+            r.1 = new_index[r.1];
+            r.1 != usize::MAX
         });
         let mut i = 0;
         Arc::make_mut(&mut self.rows).retain(|_| {
