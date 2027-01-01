@@ -959,6 +959,9 @@ impl<L: MipLp> Solver<'_, L> {
             made.extend(deep.into_iter().take(la).map(|e| e.1));
         }
         count(13, made.len() as u64);
+        if let Some(f) = env_str!("ENOMOTO_MIP_BRROW_DUMP").filter(|_| self.nodes == 0 || self.nodes.is_power_of_two()) {
+            self.brx_dump(f, &x, &made);
+        }
         // 点数
         let gap = self.prune_limit() - node_obj;
         let gap = if gap.is_finite() && gap > 0.0 { gap } else { 1e20 };
@@ -1067,6 +1070,30 @@ impl<L: MipLp> Solver<'_, L> {
             return false;
         }
         true
+    }
+
+    /// 診断 `ENOMOTO_MIP_BRROW_DUMP=ファイル`: 刻みの数え上げ (analysis/brrow_20270101/tick.py) のため、整数列だけの行 (1 回目だけ) と、
+    /// 節 1・2・4・8… での大域で固定の列・LP 解・作った式を書き足す
+    fn brx_dump(&self, f: &str, x: &[f64], made: &[BranchExpr]) {
+        use std::io::Write;
+        let p = self.p;
+        let Ok(mut o) = std::fs::OpenOptions::new().create(true).append(true).open(f) else { return };
+        let terms = |c: &[(usize, f64)]| c.iter().map(|e| format!("{} {}", e.0, e.1)).collect::<Vec<_>>().join(" ");
+        let mut s = String::new();
+        if o.metadata().is_ok_and(|m| m.len() == 0) {
+            for (i, r) in p.rows.iter().enumerate().filter(|(_, r)| !r.is_empty() && r.iter().all(|e| p.is_int[e.0])) {
+                s += &format!("R {} {} {}\n", p.row_lo[i], p.row_up[i], terms(r));
+            }
+        }
+        let (gl, gu) = (&self.dom.global_lo, &self.dom.global_up);
+        let fixed: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.is_int[j] && gl[j] == gu[j]).map(|j| (j, gl[j])).collect();
+        let pt: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.is_int[j] && x[j] != 0.0).map(|j| (j, x[j])).collect();
+        s += &format!("N {}\nF {}\nX {}\n", self.nodes, terms(&fixed), terms(&pt));
+        for e in made {
+            s += &format!("E {} {}\n", e.kind, terms(&e.c));
+        }
+        s += "END\n";
+        let _ = o.write_all(s.as_bytes());
     }
 }
 
