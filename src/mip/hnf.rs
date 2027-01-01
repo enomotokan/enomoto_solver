@@ -970,10 +970,12 @@ pub(crate) fn apply_bounds(col_lo: &mut [f64], col_up: &mut [f64], info: &[(usiz
     Ok(k)
 }
 
-/// 試作 `ENOMOTO_MIP_CONGFIX` (既定オフ、analysis/congfix_20270101): 等式の合同を「1 つだけ選ぶ」組の候補へ戻す ([`candidates`])。
-/// `1` = 1 本でも締まれば使う、`count` = 数えてログに出すだけ。固定が少ないときに捨てる条件は試して外した (並べ替え 6 通りで得がなかった、同 README 7 節)。サブ MIP の中で使わない形も試して外した (差がなかった、9 節)
+/// `ENOMOTO_MIP_CONGFIX` (既定 `1`): 等式の合同を「1 つだけ選ぶ」組の候補へ戻す ([`candidates`])。`0` で前の動きに戻る。
+/// 2027-01-01 に利用者の承認で既定にした (analysis/congfix_20270101: 証明は 3 節、正しさの確かめは 5 節、根拠は 6〜9 節、既定化の記録は 10 節)。
+/// `1` = 1 本でも締まれば使う、`count` = 数えてログに出すだけ。固定が少ないときに捨てる条件 (7 節) と、サブ MIP の中で使わない形 (9 節) は、
+/// 試して差がなかったので外した
 pub(crate) fn congfix() -> bool {
-    env_def!("ENOMOTO_MIP_CONGFIX", "0").is_some_and(|v| v == "1" || v == "count")
+    env_def!("ENOMOTO_MIP_CONGFIX", "1").is_some_and(|v| v == "1" || v == "count")
 }
 
 /// ログ用: サブ MIP (ヒューリスティックの部分問題) の中か。同じスレッドの入れ子・手伝いのスレッド・サブ MIP の前処理のどれも見る
@@ -981,9 +983,9 @@ pub(crate) fn in_submip() -> bool {
     super::solver::in_submip_thread() || super::PRESOLVE_IN_SUBMIP.with(|f| f.get())
 }
 
-/// 試作 [`congfix`] の `count`: 数えてログに出すだけ (問題は変えない)
+/// [`congfix`] の `count`: 数えてログに出すだけ (問題は変えない)
 pub(crate) fn congfix_count() -> bool {
-    env_def!("ENOMOTO_MIP_CONGFIX", "0").is_some_and(|v| v == "count")
+    env_def!("ENOMOTO_MIP_CONGFIX", "1").is_some_and(|v| v == "count")
 }
 
 /// [`candidates`] の結果。`lo`・`up` は締めた境界 (`p` と同じ長さ)
@@ -1018,7 +1020,7 @@ fn solve_cong(a: i128, c: i128, g: i128) -> Option<Option<(i128, i128)>> {
     Some(Some((s0.rem_euclid(m).checked_mul(c)?.rem_euclid(m), m)))
 }
 
-/// 試作 [`congfix`]: 等式の合同から、列の合同式・境界と、「1 つだけ選ぶ」組の候補の固定を出す。
+/// [`congfix`]: 等式の合同から、列の合同式・境界と、「1 つだけ選ぶ」組の候補の固定を出す。
 ///
 /// Hermite 標準形の核の基底 ([`analyze_inner`]) は 0-1 の境界を見ないので、`Σ z_k = 1`・`x = Σ v_k z_k`・`x ≡ r (mod g)` があっても
 /// z の 1 本ずつの行の gcd は 1 になり、候補 `v_k ≢ r` を消せない。ここでは「組の中で 1 になるのは高々 1 本」を使う。
@@ -1562,7 +1564,7 @@ mod tests {
         assert_eq!(rat(1e12), Some((1_000_000_000_000, 1)));
     }
 
-    /// 試作 `ENOMOTO_MIP_CONGFIX` ([`candidates`]): 乱数の小さい問題で、整数の点を全部並べ、固定・境界・等式にした行が実行可能な点を 1 つも
+    /// `ENOMOTO_MIP_CONGFIX` ([`candidates`]): 乱数の小さい問題で、整数の点を全部並べ、固定・境界・等式にした行が実行可能な点を 1 つも
     /// 失わないことと、連鎖した合同で値の表の候補が消えることを確かめる
     #[test]
     fn candidates_keep_all_points() {
