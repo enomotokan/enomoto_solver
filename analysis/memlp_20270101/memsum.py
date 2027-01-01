@@ -48,7 +48,7 @@ def show(s):
     for w, v in sorted(g.items(), key=lambda y: -sum(z[0] for z in y[1]))[:TOP]:
         d = [z[2] for z in v]; r = [z[3] for z in v if z[3] is not None]
         print(f"{sum(z[0] for z in v)/1e9:6.2f} GB ×{len(v):<3d} {min(z[1] for z in v)-t0:6.1f}〜{'終わり' if None in d else f'{max(d)-t0:.1f}':>6s} 載 {sum(r)/1e9 if r else float('nan'):5.2f}  {w}")
-big = sorted(st, key=lambda s: -s["peak"]); 
+big = sorted(st, key=lambda s: -s["peak"]);
 for s in sorted({id(s): s for s in [st[0]] + big[:int(sys.argv[4]) if len(sys.argv) > 4 else 2]}.values(), key=lambda s: s["t0"]): show(s)
 def who(x):
     f = [y.split(":")[0] for a in x for y in loc.get(a, []) if y[0] != "("]
