@@ -7,7 +7,7 @@ import highspy
 from enomoto_solver import Model
 inf = float("inf"); os.environ.setdefault("ENOMOTO_MIP_LOG", "1")
 def gen(seed):
-    g = random.Random(seed); k = seed % 7
+    g = random.Random(seed); k = seed % 7 if seed < 100000 else 7 + seed % 3  # 10 万からは、同じ係数の行・クリークがあって木が要る型
     lo, up, c, it, rows, rl, ru = [], [], [], [], [], [], []
     def col(l, u, co, i=True): lo.append(float(l)); up.append(float(u)); c.append(float(co)); it.append(i); return len(lo) - 1
     def row(r, l, u): rows.append(r); rl.append(l); ru.append(u)
@@ -46,6 +46,23 @@ def gen(seed):
         y = [col(0, 1, 1) for _ in range(B)]; x = [[col(0, 1, 0) for _ in range(B)] for _ in range(I)]
         for i in range(I): row([(x[i][b], 1.0) for b in range(B)], 1.0, 1.0)
         for b in range(B): row([(x[i][b], float(w[i])) for i in range(I)] + [(y[b], -float(C))], -inf, 0.0)
+    elif k == 7:  # 多肢選択の多次元ナップサック (各組から 1 つ、等式または以下)
+        G, K, m = g.randint(8, 12), g.randint(4, 6), g.randint(3, 5); x = [[col(0, 1, -g.randint(20, 99)) for _ in range(K)] for _ in range(G)]
+        for q in x: row([(j, 1.0) for j in q], 1.0 if g.random() < .5 else -inf, 1.0)
+        for _ in range(m):
+            r = [(j, float(g.randint(5, 60))) for q in x for j in q]; row(r, -inf, float(int(sum(a for _, a in r) / K * g.uniform(.75, .95))))
+    elif k == 8:  # クリークの重なった詰め合わせとナップサック (補数の文字も)
+        n = g.randint(30, 45)
+        for _ in range(n): col(0, 1, -g.randint(30, 60))
+        for _ in range(n):
+            r = g.sample(range(n), g.randint(3, 7)); neg = {j for j in r if g.random() < .15}; row([(j, -1.0 if j in neg else 1.0) for j in r], -inf, 1.0 - len(neg))
+        for _ in range(3): r = [(j, float(g.randint(5, 40))) for j in range(n)]; row(r, -inf, float(int(sum(a for _, a in r) * .15)))
+    elif k == 9:  # 個数の行 (0-1 と一般整数) と等式・両側のナップサック
+        n = g.randint(20, 30)
+        for _ in range(n): col(0, g.choice([1, 1, 1, 3]), g.randint(-50, 50))
+        for _ in range(g.randint(4, 7)):
+            r = g.sample(range(n), g.randint(5, 10)); q = float(g.choice([1, 1, 2])); b = g.randint(2, 4); row([(j, q) for j in r], q * (b - g.randint(0, 2)), q * b)
+        for _ in range(2): r = [(j, float(g.randint(11, 97))) for j in range(n)]; b = int(sum(a for _, a in r) * .35); row(r, float(b - g.randint(0, 6)), float(b))
     else:         # 割り当て (GAP)
         A, J = g.randint(3, 4), g.randint(7, 11); x = [[col(0, 1, g.randint(10, 40)) for _ in range(J)] for _ in range(A)]
         for j in range(J): row([(x[a][j], 1.0) for a in range(A)], 1.0, 1.0)
@@ -75,7 +92,7 @@ def feas(lp, x):
     return all(l - 1e-6 <= v <= u + 1e-6 and (not i or abs(v - round(v)) < 1e-5) for v, l, u, i in zip(x, lo, up, it)) and \
         all(l - 1e-5 <= sum(a * x[j] for j, a in r) <= u + 1e-5 for r, l, u in zip(rows, rl, ru))
 if __name__ == "__main__":
-    N, s0, th = map(int, sys.argv[1:4]); bad = 0; t0 = time.time(); st = {}
+    N, s0, th = map(int, sys.argv[1:4]); bad = 0; t0 = time.time(); st = {}; ex = ""
     log = tempfile.TemporaryFile(mode="w+b"); err = os.dup(2); tot = [0] * 6; outfd = os.dup(1)
     for seed in range(s0, s0 + N):
         lp = gen(seed); hs, ho = highs(lp)
@@ -84,6 +101,7 @@ if __name__ == "__main__":
         finally: sys.stdout.flush(); os.dup2(err, 2); os.dup2(outfd, 1)
         log.seek(0); txt = log.read().decode(errors="replace")
         for m in re.finditer(r"BRROW: nodes (\d+) selections_with_rows (\d+) branched_on_rows (\d+) row_sides_closed (\d+) rows_strong_branched (\d+) row_candidates (\d+)", txt): last = list(map(int, m.groups()))
+        for m in re.finditer(r"expr_branched (.*)", txt): ex = m.group(1)  # プロセス通しの数
         if "BRROW: nodes" in txt: prev = tot; tot = [tot[0] + last[0]] + last[1:]  # 2 つ目からはプロセス通しの数
         st[o] = st.get(o, 0) + 1
         if o == "time_limit":  # 8 秒で未了 (`f` は木が膨らむ): 下界・暫定解が正しい側にあるかだけを見る
@@ -93,4 +111,5 @@ if __name__ == "__main__":
         if o != hs or (o == "optimal" and (abs(oo - ho) > 1e-6 * max(1, abs(ho)) or not feas(lp, x))):
             bad += 1; print(f"BAD seed {seed} kind {seed % 7}: highs {hs} {ho} ours {o} {oo} feas {x and feas(lp, x)}", flush=True)
     print(f"{N} 問 (seed {s0}〜, {th}T): 誤り {bad}、{st}、節 {tot[0]}・行で分けた節 {tot[2]}・片側が閉じた行 {tot[3]}・強分枝した行 {tot[4]}、{time.time() - t0:.0f} 秒")
+    print(f"  式で分けた節・式の数: {ex}")
     sys.exit(bad > 0)

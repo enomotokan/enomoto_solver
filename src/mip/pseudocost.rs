@@ -286,6 +286,19 @@ impl Pseudocost {
         self.cut_recount();
     }
 
+    /// 列の後ろの置き場を全部で `t` まで延ばす (今の中身は残す)
+    pub fn grow_to(&mut self, t: usize) {
+        if t <= self.len() {
+            return;
+        }
+        for v in [&mut self.sum_up, &mut self.sum_down, &mut self.sq_up, &mut self.sq_down].into_iter().chain(&mut self.inf_sum).chain(&mut self.conflict) {
+            v.resize(t, 0.0);
+        }
+        for v in [&mut self.n_up, &mut self.n_down, &mut self.cutoff_up, &mut self.cutoff_down].into_iter().chain(&mut self.inf_n) {
+            v.resize(t, 0);
+        }
+    }
+
     /// `ENOMOTO_MIP_SUBCOMPACT` (既定、[`super::subcompact`]): 列を `keep` (新しい列 -> 元の列) だけにする。落とした列にも観測はあったので、
     /// 正規化に使う全体の平均は落とす前のままにする (列の数で割る衝突の合計だけ、平均が同じになるよう縮める)
     pub fn select(&mut self, keep: &[usize]) {
