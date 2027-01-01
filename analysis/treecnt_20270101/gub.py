@@ -250,10 +250,11 @@ def run(kc, kg, order, arm=""):
         b = bc if order == "bfs" or bg is None or bg[0] <= bc[0] * 1.0001 else bg
         if order == "bfs":
             by = {}
-            for e in Q: t = e[3][0]; by[t] = max(by.get(t, (0, None)), (e[0], [e[1][0], e[1][1], e[3][1]]), key=lambda v: v[0])
-            rec.append(dict(d=nd.depth, z=(z - z0) / GAP, nf=int(((np.abs(x - np.round(x)) > 1e-6) & isint).sum()), nc=len(R), ng=len(Q), c=[v / GAP for v in bc[1]], cmin=max(min(e[1]) for e in R) / GAP,
+            for e in Q: t = e[3][0] + ("全" if e[3][1].endswith("全部") else ""); by[t] = max(by.get(t, (0, None)), (e[0], [e[1][0], e[1][1], e[3][1]]), key=lambda v: v[0])
+            fs = [int((np.abs(v_ - np.round(v_)) > 1e-3).sum()) for v_ in ([MS @ x] if MS is not None else []) + ([MG @ x] if MG is not None else [])]
+            rec.append(dict(d=nd.depth, fsum=fs, z=(z - z0) / GAP, nf=int(((np.abs(x - np.round(x)) > 1e-6) & isint).sum()), nc=len(R), ng=len(Q), c=[v / GAP for v in bc[1]], cmin=max(min(e[1]) for e in R) / GAP,
                             g=[v / GAP for v in bg[1]] + [bg[3][0] + " " + bg[3][1]] if bg else None, gmin=max(min(e[1]) for e in Q) / GAP if Q else None, by={t: [v[1][0] / GAP, v[1][1] / GAP, v[1][2]] for t, v in by.items()}))
-            if mode == "clq": rec[-1]["clq"], rec[-1]["cphi"] = clqnode(z, x, dj, bas, lo, up, bc)
+            if mode == "clq": rec[-1]["clq"], rec[-1]["cphi"] = clqnode(z, x, dj, bas, lo, up, bc); rec[-1]["nfrac"] = getattr(TAB, "nfrac", (0, 0)) if mode == "clq" else None
         use[b[3][0]] = use.get(b[3][0], 0) + 1
         for sd in (0, 1):
             c = child(nd, b[3], sd, lo, up, b[1], bas, ids + 1); c.lb = max(c.lb, z); ids += 1

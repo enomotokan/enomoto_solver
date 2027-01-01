@@ -48,6 +48,10 @@ class Table:
             L = by.setdefault(s.src[k], [])
             if len(L) < K: L.append((s.C[k], float(T[k])))
             elif all(len(z) >= K for z in by.values()) and len(by) >= len(set(s.src)): break
+        s.nfrac = (int(((T > 1e-3) & (T < 1 - 1e-3) & (nf >= 2)).sum()), int((nf >= 2).sum())); q = np.where((T > 1e-3) & (T < 1 - 1e-3) & (nf >= 2), np.minimum(T, 1 - T) * np.sqrt(nf), 0) # 和が分数のクリークの数 / 分数の文字が 2 つ以上のクリークの数
+        have = {id(c) for L in by.values() for c, _ in L}
+        for k in np.argsort(-q, kind="stable")[:K]: # 和が分数のものは、上で漏れても別に K 個まで拾う
+            if q[k] > 0 and id(s.C[k]) not in have: by.setdefault(s.src[k], []).append((s.C[k], float(T[k])))
         out = [(c[fr[c]], t, sr) for sr, L in by.items() for c, t in L]; known = {c.tobytes() for c, _, _ in out}; F = np.flatnonzero(f); F = F[np.argsort(-v[F], kind="stable")]; mg = []
         for l in F[:60]: # 合わせ: 分数の文字から、LP の値の大きい順に広げる。そのあと値 0 の文字も足す
             cand = s.nbr(l); cand = cand[fr[cand] & (cand != l)]; cl = [l]
@@ -66,6 +70,7 @@ def splits(c, x, cost, dj, n): # 並べ方ごとに、LP の値の和が全体�
         for tag, q in ((nm, int(np.argmin(np.abs(cs[:-1] - T / 2)))), (nm + "0.5", int(np.argmin(np.abs(cs - 0.5))))):
             if cs[q] < 1e-6 or cs[q] > 1 - 1e-6: continue
             A = np.sort(c[o[:q + 1]]); R.setdefault(A.tobytes(), (A, np.setdiff1d(c, A), []))[2].append(tag)
+    if 1e-3 < T < 1 - 1e-3: R.setdefault(np.sort(c).tobytes(), (np.sort(c), c[:0], []))[2].append("全体") # クリーク全体の和で 0 か 1 か
     return list(R.values())
 def propagate(M, Mc, rlo, rup, lo, up, isint, L, n, mn, mx): # 文字 L を全部 0 にしたとき、1 回の行の伝播で決まる整数の列の数 (L 自身は除く)
     if not len(L): return 0
