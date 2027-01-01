@@ -856,6 +856,20 @@ impl Pseudocost {
         self.hybrid(j, self.cost_down(j) * frac, self.cost_up(j) * (1.0 - frac))
     }
 
+    /// [`Self::hybrid_score`] の、単位あたりの伸びを (下, 上) で渡す版 (`ENOMOTO_MIP_BRROW` の `b`)
+    pub fn hybrid_score_unit(&self, j: usize, frac: f64, (cd, cu): (f64, f64)) -> f64 {
+        if self.degen_lin {
+            return self.hybrid_x(j, cd * frac, cu * (1.0 - frac), Some((cd, cu)));
+        }
+        let frac = frac + self.degen_w * (0.5 - frac);
+        self.hybrid(j, cd * frac, cu * (1.0 - frac))
+    }
+
+    /// 片側 (`up` なら上) の目的の伸びの観測の数
+    pub fn side_observations(&self, j: usize, up: bool) -> u32 {
+        if up { self.n_up[j] } else { self.n_down[j] }
+    }
+
     /// 強分岐の実測値による [`Self::hybrid`] スコア。
     pub fn hybrid_score_with_gains(&self, j: usize, down: f64, up: f64) -> f64 {
         self.hybrid(j, down, up)
