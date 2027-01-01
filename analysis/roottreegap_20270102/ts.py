@@ -45,6 +45,10 @@ def scip(T):
     return R
 def ours(T): # T: 行 (先頭に秒が付いていれば「@秒 」)
     R = []; t0 = n0 = 0.0; lt = ln = 0.0; rs = False; stamp = T and T[0].startswith("@"); inc = None; best = -1e99; seen = False
+    # TCTRACE の glb・ub は前処理後の目的の値で、定数の項が入っていない。終わりの行と JSON の値の差 (off) を、最後の再スタートの行から引く。前の再スタートの行は差が分からないので 0 とし、終わりの下界を超える値は捨てる
+    fin = next((json.loads(l[l.index("{"):]) for l in reversed(T) if "{" in l[:12]), {}); tc = [re.search(r"restarts (\d+) .*glb (\S+) ub (\S+)", l) for l in T if "TCTRACE" in l]; off, last, lim = 0.0, "0", 1e99
+    if fin.get("bound") is not None: lim = fin["bound"] + 1e-6 * max(1, abs(fin["bound"]))
+    if fin and tc: last = tc[-1][1]; off = float(tc[-1][3]) - fin["objective"] if fin.get("objective") is not None else float(tc[-1][2]) - fin["bound"]
     for l in T:
         ts = None
         if stamp and l.startswith("@"): a, _, l = l.partition(" "); ts = float(a[1:])
@@ -55,9 +59,9 @@ def ours(T): # T: 行 (先頭に秒が付いていれば「@秒 」)
         m = re.match(r"MIP: root LP (-?[\d.e+-]+) \(.*?([\d.]+)s\)", l) or re.match(r"MIP: cut round \d+: \d+ cuts \(.*?obj (-?[\d.e+-]+) \(([\d.]+)s\)", l); q = None
         if m: q = (float(m[2]), 0, 1, float(m[1]), inc)
         elif m := re.match(r"MIP: +([\d.]+)s nodes +(\d+) open +(\d+) lb (\S+) ub (\S+)", l): q = (float(m[1]), int(m[2]), int(m[3]), num(m[4]), num(m[5])); inc = q[4] if q[4] is not None else inc
-        elif m := re.match(r"TCTRACE outer (\S+) solve (\S+) restarts (\d+) nodes (\d+) open (\d+) glb (\S+) ub (\S+)", l): q = (float(m[2]), int(m[4]), int(m[5]), num(m[6]), num(m[7])); inc = q[4] if q[4] is not None else inc
+        elif m := re.match(r"TCTRACE outer (\S+) solve (\S+) restarts (\d+) nodes (\d+) open (\d+) glb (\S+) ub (\S+)", l): o = off if m[3] == last else 0.0; q = (float(m[2]), int(m[4]), int(m[5]), num(m[6]) - o, num(m[7]) and num(m[7]) - o); inc = q[4] if q[4] is not None else inc
         if stamp and l.startswith("MIP: ") and " nodes " in l: continue # 働き手 1 本の値なので使わない
-        if q and q[3] is not None and abs(q[3]) < 1e50:
+        if q and q[3] is not None and abs(q[3]) < 1e50 and q[3] <= lim:
             lt, ln = max(lt, q[0]), max(ln, q[1]); best = max(best, q[3]); R.append([round(ts if ts is not None else t0 + q[0], 2), int(n0 + q[1]), q[2], best, q[4], "R" if rs else ""]); rs = False
     return R
 if __name__ == "__main__":
