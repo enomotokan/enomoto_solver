@@ -11,7 +11,7 @@ def project(m,mode):
         cnt=collections.Counter(i for x in list(a)+list(b) for i in C.indices[C.indptr[x]:C.indptr[x+1]] if not drop[i])
         i=max(cnt,key=lambda i:(cnt[i],-A[i].nnz)); j=A.indices[A.indptr[i]:A.indptr[i+1]]; v=A.data[A.indptr[i]:A.indptr[i+1]]
         assert m['rl'][i]==m['ru'][i]==0 and (abs(v)==1).all(), (m['cn'][z],cnt.most_common(3))
-        P=set(j[v>0]); N=set(j[v<0]); 
+        P=set(j[v>0]); N=set(j[v<0]);
         if sum(x in P for x in a)<sum(x in N for x in a): P,N=N,P
         bad=[x for x in a if x not in P]+[x for x in b if x not in N]
         L,U=m['lb'][z],m['ub'][z]

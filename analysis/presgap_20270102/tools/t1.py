@@ -16,7 +16,7 @@ adj=collections.defaultdict(set)
 for c in cl:
     for a in c: adj[a].update(c)
 def split(S):
-    S=list(S); col={}; 
+    S=list(S); col={};
     # 衝突グラフの補グラフ (両立する対) が 2 部で、各側がクリーク ⇔ 補グラフが 2 部
     comp=0
     for r in S:
@@ -29,7 +29,7 @@ def split(S):
                     if b not in col: col[b]=1-col[a]; st.append(b)
                     elif col[b]==col[a]: return None,comp
     return col,comp
-R=collections.Counter(); 
+R=collections.Counter();
 for S in N: c,k=split(S); R[('2部' if c else '×', min(k,3), len(S) if len(S)<6 else 6)]+=1
 print(R)
 print('費用',collections.Counter(np.sign(m['c'])), (m['c']!=0).sum())
