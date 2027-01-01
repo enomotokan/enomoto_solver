@@ -461,6 +461,18 @@ def flat(dj, bas, lo, up): # 非基底で固定されていない列のうち、
     k = np.array([v != highspy.HighsBasisStatus.kBasic for v in bas.col_status]) & (up - lo > 1e-9); return round(float((np.abs(dj[k]) < 1e-9 * max(1, np.abs(cost).max())).mean()), 5) if k.any() else 0.0
 def nfr(x): return int(((np.abs(x - np.round(x)) > 1e-6) & isint).sum())
 def zup(z): return max(0.0, (math.ceil((z - OFF) / OG - 1e-6) * OG + OFF - z)) / GAP if OG else None # 分けなくても切り上げで得られる分
+WHY = int(os.environ.get("TN_WHY", "0")) # 丸めが損をする訳 (1.15 節): 1 問で 2 段先まで比べる節の数
+def shrink(l, u, l1, u1, z_, dj, x): # 子の節で、行の活動量の伝播 (木で足した行も。5 周まで) と被約費用の固定をした後に、親 (l, u) より範囲が縮んだ整数の列の数と、新しく固定された数
+    LL = h.getLp(); aa = LL.a_matrix_; A_ = (sp.csc_matrix if aa.format_ == highspy.MatrixFormat.kColwise else sp.csr_matrix)((np.array(aa.value_), np.array(aa.index_), np.array(aa.start_)), shape=(LL.num_row_, n)).tocoo(); i, j, a = A_.row, A_.col, A_.data; rl, ru = np.array(LL.row_lower_), np.array(LL.row_upper_); l1, u1 = l1.copy(), u1.copy(); pos = a > 0; m_ = LL.num_row_
+    room = CUT - z_; k = np.abs(dj) > 1e-7; t = np.where(k, room / np.where(k, np.abs(dj), 1), INF); atl = x - l1 <= u1 - x; s_ = k & atl & isint; u1[s_] = np.minimum(u1[s_], np.floor(l1[s_] + t[s_] + 1e-6)); s_ = k & ~atl & isint; l1[s_] = np.maximum(l1[s_], np.ceil(u1[s_] - t[s_] - 1e-6))
+    for _ in range(5):
+        lj, uj = l1[j], u1[j]; mn, mx = np.where(pos, a * lj, a * uj), np.where(pos, a * uj, a * lj); fm, fx = np.isfinite(mn), np.isfinite(mx); nm, nx = np.bincount(i, ~fm, m_), np.bincount(i, ~fx, m_); sm, sx = np.bincount(i, np.where(fm, mn, 0), m_), np.bincount(i, np.where(fx, mx, 0), m_)
+        rm = np.where(nm[i] - ~fm == 0, sm[i] - np.where(fm, mn, 0), -INF); rx = np.where(nx[i] - ~fx == 0, sx[i] - np.where(fx, mx, 0), INF); hi, lw = ru[i] - rm, rl[i] - rx # a_j x_j <= hi, >= lw
+        ub, lb = np.where(pos, hi, lw) / a, np.where(pos, lw, hi) / a; nu, nl = u1.copy(), l1.copy(); I = isint[j]; np.minimum.at(nu, j[I], np.floor(ub[I] + 1e-6)); np.maximum.at(nl, j[I], np.ceil(lb[I] - 1e-6)); ch = (nu < u1 - 1e-6).any() or (nl > l1 + 1e-6).any(); l1, u1 = nl, nu
+        if not ch or (l1 > u1 + 1e-6).any(): break
+    q = isint & (u - l > 1e-9); return [int((q & ((l1 > l + 1e-6) | (u1 < u - 1e-6))).sum()), int((q & (u1 - l1 < 1e-9)).sum()), int((l1 > u1 + 1e-6).any()), int(q.sum())]
+def two(e, L): # 積の 2 段版: 両側で (1 段の伸び + その子の一番の伸びの積の根) を出して掛ける
+    return math.prod(max(s_[0] + (math.sqrt(max(s_[3][0], 1e-6) * max(s_[3][1], 1e-6)) if s_[3] else 0.0), 1e-6) for s_ in L)
 def look2(nd, d, lo, up, g, bas): # この式で分けた後の、両側の [下界の伸び, 平らさ, 分数の数, 子の一番 (上位 10 本を解いた中、積) の両側の伸び, その式の目的との |cos|]。伸びはこの節の下界から
     r = []
     for sd in (0, 1):
@@ -468,14 +480,14 @@ def look2(nd, d, lo, up, g, bas): # この式で分けた後の、両側の [下
         if st != "opt": r.append([(CUT - nd.lb) / GAP, None, None, None, None]); continue
         x = np.array(h.getSolution().col_value); dj = np.array(h.getSolution().col_dual); b_ = h.getBasis(); A_ = light(allcands(x, dj, l_, u_, 40, 30, 30, 20, 40))[:10]
         P_ = [(probe(z_, e[1], b_, l_, u_, n), e[1]) for e in A_]; w = max(P_, key=lambda e: prod(e[0])) if P_ else None
-        r.append([(z_ - nd.lb) / GAP, flat(dj, b_, l_, u_), nfr(x), [v / GAP for v in w[0]] if w else [0.0, 0.0], ocos(w[1], dj)[0] if w else None])
+        r.append([(z_ - nd.lb) / GAP, flat(dj, b_, l_, u_), nfr(x), [v / GAP for v in w[0]] if w else [0.0, 0.0], ocos(w[1], dj)[0] if w else None] + ([shrink(lo, up, l_, u_, z_, dj, x), kind(w[1]) if w else None] if WHY else []))
     return r
 def score(sc, g, it, avg): # 分枝を選ぶ点数: 積 / 小さい側 (同じなら積) / 伸び ÷ 手間 (積の根 ÷ (この木の節の LP の平均の反復 + この候補の片側の平均の反復)) / 木の大きさの目安
     return prod(g) if sc == "prod" else min(g) + 1e-4 * math.sqrt(prod(g)) if sc == "min" else math.sqrt(prod(g)) / (avg + it / 2 + 1) if sc == "eff" else 1 / phi([max(v, EPS) / GAP for v in g])
 def run(kc, kg, order, arm=""):
     hist.clear(); hist2.clear(); root = Node(); root.lb = z0; root.depth = 0; root.ch = (); root.rows = (); root.pv = (); root.par = None; root.id = 0; root.bas = ROOTB
     if h.getNumRow() > len(ROOTB.row_status): h.deleteRows(h.getNumRow() - len(ROOTB.row_status), np.arange(len(ROOTB.row_status), h.getNumRow(), dtype=np.int32))
-    DEF.clear(); arm, *opt = arm.split(":"); sc = next((o for o in opt if o in ("min", "eff", "phi", "pt", "mt", "lt")), "prod"); ex_ = [o[1:] for o in opt if o[0] == "-"]; nt = next((int(o) for o in opt if o.isdigit()), 40); res = next((int(o[1:]) for o in opt if o[0] == "c"), 0); dmax = next((int(o[1:]) for o in opt if o[0] == "d" and o[1:].isdigit()), 10**9); deep = []; pr_ = []; ob = []; pw = []; hv = []; tab = {}; q = [((0, 0), 0, root)]; ids = 0; done = 0; curve = []; rec = []; t1 = time.time(); leaf = math.inf; use = {}; s0 = dict(stat); why = "節の上限"
+    DEF.clear(); arm, *opt = arm.split(":"); sc = next((o for o in opt if o in ("min", "eff", "phi", "pt", "mt", "lt")), "prod"); ex_ = [o[1:] for o in opt if o[0] == "-"]; nt = next((int(o) for o in opt if o.isdigit()), 40); res = next((int(o[1:]) for o in opt if o[0] == "c"), 0); dmax = next((int(o[1:]) for o in opt if o[0] == "d" and o[1:].isdigit()), 10**9); deep = []; pr_ = []; ob = []; pw = []; wy = []; hv = []; tab = {}; q = [((0, 0), 0, root)]; ids = 0; done = 0; curve = []; rec = []; t1 = time.time(); leaf = math.inf; use = {}; s0 = dict(stat); why = "節の上限"
     while q and done < NODES:
         if time.time() - t1 > WALL: why = "時間"; break
         _, _, nd = heapq.heappop(q)
@@ -489,7 +501,7 @@ def run(kc, kg, order, arm=""):
         if not C: leaf = min(leaf, z); continue
         AC = allcands(x, dj, lo, up, 40, 30, 30, 20, 40) if mode == "mix" else allcands(x, dj, lo, up, 40, 30, 30, 20, 40, rounds(x, lo, up)) if mode == "rnd" else allcands(x, dj, lo, up, *dict(C=(40, 0, 0, 0, 0), CR=(40, 0, 0, 0, 40), MIX=(40, 30, 30, 20, 40))[arm if nd.depth <= dmax else "C"], rounds(x, lo, up) if "r" in opt else ()) if arm in ("C", "CR", "MIX") else []
         if arm in ("C", "CR", "MIX"): # 全種類を同じ点数で: 軽い点数の上位 40 本を両側とも解く
-            A_ = [e for e in light(AC) if not any(kind(e[1]).startswith(o) for o in ex_)]; A_ = A_[:nt] if not res else [e for e in A_ if e[1][0] == "col"][:res] + [e for e in A_ if e[1][0] != "col"][:nt - res]; T_ = []
+            A_ = [e for e in light(AC) if not any(kind(e[1]).startswith(o) for o in ex_)]; A_ = [e for z_ in zip_long([e for e in A_ if str(e[1][1]).startswith("丸め/")], [e for e in A_ if not str(e[1][1]).startswith("丸め/")]) for e in z_ if e][:nt] if "h" in opt else A_[:nt] if not res else [e for e in A_ if e[1][0] == "col"][:res] + [e for e in A_ if e[1][0] != "col"][:nt - res]; T_ = []
             avg = (stat["nodeit"] - s0.get("nodeit", 0)) / max(1, done)
             for k, d, s in A_: i_ = stat["iters"]; g = probe(z, d, bas, lo, up, n); T_.append((score(sc, g, stat["iters"] - i_, avg), g, k, d, s))
             C = []; R0_ = len(ROOTB.row_status); rs_ = list(bas.row_status)[R0_:]; ks_ = list(dict.fromkeys(r_[0] for r_ in nd.rows)); own = max(1, stat["iters"] - i0_); e_ = tab.setdefault(len(ks_), [0.0, 0]); e_[0] += own; e_[1] += 1
@@ -524,6 +536,14 @@ def run(kc, kg, order, arm=""):
             if mode == "ecut":
                 X_ = [(d, k, g_) for g_, d, k in [(probe(z, d, bas, lo, up, n), d, k) for _, k, d in DJ[:10]]]; rec[-1]["hist"] = [["列" if d[0] == "col" else "D" if d[1] == "D" else "組", kid(k), g_[0] / GAP, g_[1] / GAP] for d, k, g_ in [(e[3], e[2], e[1]) for e in R + Q] + X_]
                 if done <= 4: rec[-1]["E"] = ecut(z, x, dj, bas, lo, up, y0); h.setBasis(bas)
+        if "L" in opt or "P" in opt: # 1 段の点数の上位 5 本を 2 段先まで見て、積の 2 段版 (L)・木の大きさ φ (P) で選ぶ
+            nd.lb = z; w_ = sorted(T_, key=lambda e: -e[0])[:5]
+            if len(w_) > 1: lk = [look2(nd, e[3], lo, up, e[1], bas) for e in w_]; b = w_[max(range(len(w_)), key=lambda q_: two(w_[q_], lk[q_]) if "L" in opt else 1 / phi([s_[0] + v_ for s_ in lk[q_] for v_ in (s_[3] or [0.0, 0.0])]))]
+        if WHY and len(wy) < WHY: # 丸めの一番と、元の種類の一番 (元の種類だけの上位 40 本から) を 2 段先まで。押し出された元の種類の一番も
+            isr = lambda d: str(d[1]).startswith("丸め/"); K_ = {id(e[3]) for e in T_}; o_ = [(k, d, s_) for k, d, s_ in light(AC) if not isr(d)][:40]; nd.lb = z; hr = [e for e in T_ if isr(e[3])]; hn = [e for e in T_ if not isr(e[3])]
+            if hr:
+                load(nd); hp = [(prod(g_ := probe(z, d, bas, lo, up, n)), g_, k, d, s_) for k, d, s_ in o_ if id(d) not in K_]; bp = max(hn + hp, key=lambda e: e[0]); br = max(hr, key=lambda e: e[0]); R_ = lambda e: [kind(e[3]), [v / GAP for v in e[1]], look2(nd, e[3], lo, up, e[1], bas)]
+                if math.sqrt(max(bp[0], br[0])) >= 5e-3 * GAP: wy.append([done - 1, nd.depth, len(hr), R_(br), R_(bp), id(bp[3]) not in K_, math.sqrt(max([e[0] for e in hn] or [EPS * EPS])) / GAP])
         oc = ocos(b[3], dj) + (pr_[-1][1][next(q_ for q_, e in enumerate(T_) if e[2] == b[2])][6][2:5] if PAR else []) if OBJ else None
         if OBJ: ob.append([nd.depth, nd.par, (z - z0) / GAP, flat(dj, bas, lo, up), nfr(x), [v / GAP for v in b[1]], oc, kind(b[3]), zup(z), [[kind(e[3]), *(float(f"{v / GAP:.4g}") for v in e[1]), *ocos(e[3], dj), *(pr_[-1][1][q_][6][2:5] if PAR else [])] for q_, e in enumerate(T_)]])
         kk_ = kind(b[3]); use[kk_] = use.get(kk_, 0) + 1
@@ -540,7 +560,7 @@ def run(kc, kg, order, arm=""):
                 for q_ in sorted({q_ for v_ in sel.values() for q_ in v_}): e = T_[q_]; done2[q_] = [kind(e[3]), [v / GAP for v in e[1]], co[q_] + (PV[q_][6][2:5] if PAR else []), look2(nd, e[3], lo, up, e[1], bas)]
                 if sel: pw.append([done - 1, nd.depth, sel, done2])
         if order != "bfs": curve.append((min([e[2].lb for e in q] + [leaf, CUT]) - z0) / GAP)
-    return dict(done=done, open=len(q), why=why if q else "解けた", curve=curve, deep=deep, heavy=hv, **(dict(obj=ob, pair=pw, og=OG) if OBJ else {}), **(dict(par=pr_) if PAR else {}), nodes=rec, use=use, secs=round(time.time() - t1, 1), lps=stat["lps"] - s0["lps"], iters=stat["iters"] - s0["iters"], nodeit=stat.get("nodeit", 0) - s0.get("nodeit", 0))
+    return dict(done=done, open=len(q), why=why if q else "解けた", curve=curve, deep=deep, heavy=hv, **(dict(obj=ob, pair=pw, og=OG) if OBJ else {}), **(dict(why2=wy) if WHY else {}), **(dict(par=pr_) if PAR else {}), nodes=rec, use=use, secs=round(time.time() - t1, 1), lps=stat["lps"] - s0["lps"], iters=stat["iters"] - s0["iters"], nodeit=stat.get("nodeit", 0) - s0.get("nodeit", 0))
 ROOTB = h.getBasis(); base = dict(z0=z0, cut=CUT, n=n, m=m0, rows=h.getNumRow(), ngub=len(gubs), nsum=len(sums), nint=len(ints))
 if mode != "tree": emit(arm=mode, **base, **run(40, 40, "bfs"))
 else:
