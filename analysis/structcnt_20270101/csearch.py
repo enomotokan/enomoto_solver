@@ -15,13 +15,16 @@ def outer_cols(q, names, spec):
     G = dict(G); return np.array(sorted(j for k in spec for j in G[k]), int)
 class Inner:
     def __init__(s, q, O, x, kind, t):
-        s.q = q; s.O = O; isO = np.zeros(q.n, bool); isO[O] = True; s.isO = isO; s.lpk = kind in ("連続", "網"); I = np.flatnonzero(~isO); s.AO = q.A.tocsc()[:, O].tocsc(); AI = q.A.tocsc()[:, I].tocsr(); ni = np.diff(AI.indptr); s.only = np.flatnonzero(ni == 0)
-        R = np.flatnonzero(ni > 0); nc, lab = sp.csgraph.connected_components(sp.bmat([[None, AI[R] != 0], [(AI[R] != 0).T, None]], format="csr"), directed=False); s.rc = np.full(q.m, -1); s.rc[R] = lab[:len(R)]; cl = lab[len(R):]; oc = np.argsort(cl, kind="stable"); orr = np.argsort(s.rc[R], kind="stable"); cc = np.searchsorted(cl[oc], np.arange(nc + 1)); cr = np.searchsorted(s.rc[R][orr], np.arange(nc + 1))
+        # 連続の混じる網は LP が整数とは限らないので、整数計画として解く
+        s.q = q; s.O = O; isO = np.zeros(q.n, bool); isO[O] = True; s.isO = isO; s.lpk = kind == "連続" or kind == "網" and not (~q.int & ~isO & (q.up > q.lo)).any(); I = np.flatnonzero(~isO); s.AO = q.A.tocsc()[:, O].tocsc(); AI = q.A.tocsc()[:, I].tocsr(); ni = np.diff(AI.indptr); s.only = np.flatnonzero(ni == 0)
+        R = np.flatnonzero(ni > 0); nc, lab = sp.csgraph.connected_components(sp.bmat([[None, AI[R] != 0], [(AI[R] != 0).T, None]], format="csr"), directed=False); s.rc = np.full(q.m, -1); s.rc[R] = lab[:len(R)]; cl = lab[len(R):]
+        if s.lpk and nc > 200: s.rc[R] = s.rc[R] % 200; cl = cl % 200; nc = 200    # 成分ごとに求解器を作るとメモリが足りない (map10)。LP なのでまとめて解いても同じ
+        oc = np.argsort(cl, kind="stable"); orr = np.argsort(s.rc[R], kind="stable"); cc = np.searchsorted(cl[oc], np.arange(nc + 1)); cr = np.searchsorted(s.rc[R][orr], np.arange(nc + 1))
         s.C = [I[oc[cc[k]:cc[k + 1]]] for k in range(nc)]; s.R = [R[orr[cr[k]:cr[k + 1]]] for k in range(nc)]; s.nc = nc; s.act = np.zeros(q.m); s.h = [None] * nc; s.val = np.zeros(nc); s.pi = np.zeros(q.m); s.x = x.copy(); s.t = t; s.pos = np.zeros(q.m, int); s.n = 0
         for r in s.R: s.pos[r] = np.arange(len(r))
         s.csr = q.A.tocsr(); s.single = [len(r) == 0 for r in s.R]
         for k in range(nc):
-            if s.single[k]: j = s.C[k][0]; s.x[j] = q.lo[j] if q.c[j] > 0 else q.up[j] if q.c[j] < 0 else s.x[j]; s.val[k] = q.c[j] * s.x[j]
+            if s.single[k]: J = s.C[k]; s.x[J] = np.where(q.c[J] > 0, q.lo[J], np.where(q.c[J] < 0, q.up[J], s.x[J])); s.val[k] = float(q.c[J] @ s.x[J])
     def solve(s, k, act):
         q = s.q
         if s.single[k]: return s.val[k], None, None
@@ -67,7 +70,9 @@ class Inner:
 def main():
     f, xf, T, name = sys.argv[1], sys.argv[2], float(sys.argv[3]), sys.argv[4]; no = int(sys.argv[5]) if len(sys.argv) > 5 else 0; rng = np.random.default_rng(int(sys.argv[6]) if len(sys.argv) > 6 else 1)
     q = detect.load(f); h = highspy.Highs(); h.setOptionValue("output_flag", False); h.readModel(f); names = list(h.getLp().col_names_); del h
-    r = next(r for r in map(json.loads, open(Path(__file__).parent / "outer.jsonl")) if r["problem"] == name); o = r["out"][no]; O = outer_cols(q, names, o["co"]); x0 = np.loadtxt(xf); x0[q.int] = np.round(x0[q.int]); z0 = float(q.c @ x0); t0 = time.time(); S = Inner(q, O, x0, o["kind"], t0 + T); v0 = S.start(); t1 = time.time() - t0
+    r = next(r for r in map(json.loads, open(Path(__file__).parent / "outer.jsonl")) if r["problem"] == name); o = r["out"][no]; 
+    if len(sys.argv) > 7 or (o["kind"] == "網" and o["incont"]): o = dict(kind="連続", co=list(r["groups"]))    # 整数列を全部外に置く
+    O = outer_cols(q, names, o["co"]); x0 = np.loadtxt(xf); x0[q.int] = np.round(x0[q.int]); z0 = float(q.c @ x0); t0 = time.time(); S = Inner(q, O, x0, o["kind"], t0 + T); v0 = S.start(); t1 = time.time() - t0
     out = dict(problem=name, kind=o["kind"], outer=len(O), comps=S.nc, start=z0, inner=v0, tinner=round(t1, 2))
     if not np.isfinite(v0): print(json.dumps(dict(out, err="内側が解けない"), ensure_ascii=False)); return
     cur = best = v0; xb = S.x.copy(); tb = 0.; tabu = np.zeros(len(O), int); it = tr = acc = 0; AOr = S.AO.tocsr(); cO = q.c[O]
@@ -75,7 +80,7 @@ def main():
         it += 1; gr = cO - S.AO.T @ np.where(S.rc >= 0, S.pi, 0); xo = S.x[O]; mv = []; cu = np.flatnonzero(xo < q.up[O] - .5); cd = np.flatnonzero(xo > q.lo[O] + .5)
         C = [(gr[j], j, 1.) for j in cu] + [(-gr[j], j, -1.) for j in cd]; C = [(e + 1e-9 * rng.random(), j, v) for e, j, v in C]; C.sort(); cand = []
         for e, j, v in C[:4000]:
-            if len(cand) > 400 or time.time() - t0 > T: break
+            if len(cand) > 4000 or time.time() - t0 > T: break
             b = S.bad(S.delta([(j, v)]))
             if not b: cand.append((e, [(j, v)])); continue
             i = b[0]; a, bb = AOr.indptr[i], AOr.indptr[i + 1]; L = []    # 破れた行を直す 2 本目
@@ -88,10 +93,12 @@ def main():
                 if not S.bad(S.delta([(j, v), (j2, v2)])): cand.append((e + e2, [(j, v), (j2, v2)])); n += 1
                 if n >= 4: break
         cand.sort(key=lambda a: a[0]); bm = None; got = False
-        for e, m in cand[:200]:
-            if time.time() - t0 > T: break
+        nf = 0
+        for e, m in cand:
+            if nf >= 200 or time.time() - t0 > T: break
             tb_ = any(tabu[j] > it for j, _ in m); g, inf = S.trial(m); tr += 1
-            if not np.isfinite(g): continue
+            if not np.isfinite(g): continue    # 実行不能な手は 200 に数えない (数えると、先頭が全部不能な問題で止まる)
+            nf += 1
             if cur + g < best - 1e-7 * max(1, abs(best)): S.take(m, inf); cur += g; best = cur; xb = S.x.copy(); tb = time.time() - t0; got = True; acc += 1
             elif tb_: continue
             elif g < -1e-7 * max(1, abs(cur)): S.take(m, inf); cur += g; got = True
