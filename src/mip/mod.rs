@@ -5970,8 +5970,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         _ => presolved,
     };
     // 試作 `ENOMOTO_MIP_ZEROCOL` ([`zerocol`]、既定は切): LP の実行可能領域でいつも境界にある整数列を固定し、前処理をもう一巡する (外側の最初の求解だけ)
-    let mut zerocol_ran = false;
-    let presolved = if use_presolve && zerocol::mode().is_some() && outer_first(&params) && !params.submip && !compsplit::in_child() {
+    let mut zerocol_ran = None;
+    let presolved = if use_presolve && zerocol::mode().is_some_and(|v| !v.contains('r')) && outer_first(&params) && !params.submip && !compsplit::in_child() {
         let r = zerocol::after_presolve(p, presolved, &params, &mut zerocol_ran);
         let l = liftspp::take_raw();
         if !l.is_empty() {
