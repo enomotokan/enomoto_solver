@@ -3,7 +3,7 @@ import json, math, collections, statistics as st, os
 pr = lambda g: math.sqrt(max(g[0], 1e-6) * max(g[1], 1e-6)); gm = lambda v: math.exp(st.mean(map(math.log, v))) if v else float("nan"); BAD = ("mas74", "mik-250-20-75-4", "gen-ip054", "gen-ip002")
 two = lambda L: math.sqrt(math.prod(max(s[0] + (pr(s[3]) if s[3] else 0), 1e-6) for s in L)); mn = lambda L: min(s[0] + v for s in L for v in (s[3] or [0, 0]))
 print("丸めの一番 (丸) と元の種類の一番 (元) を同じ節で。比は 丸÷元 の幾何平均\n| 問題 | 節 | 1 段の積 | 積の 2 段版 | 2 段先の下界 丸の勝ち・分け・負け | 子の一番の伸び | 1 段で丸が勝つ節での 2 段版の比 (節) | 縮んだ列 % 丸 / 元 | 固定された列 % 丸 / 元 | 片側が消える節 % 丸 / 元 | 元の一番が 40 本の外 % | そのうち丸にも勝つ % |\n" + "|---" * 12 + "|")
-for r in map(json.loads, open("gub_rwhy.jsonl")):
+for r in map(json.loads, open("gub_tree_rwhy.jsonl")):
     W = r.get("why2") or []
     if not W: print("|", r["problem"], "| 0 |"); continue
     a = [pr(w[3][1]) / pr(w[4][1]) for w in W]; b = [two(w[3][2]) / two(w[4][2]) for w in W]; c = collections.Counter(); ch, S, Fx, C1 = [], ([], []), ([], []), [0, 0]
