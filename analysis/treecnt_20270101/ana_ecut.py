@@ -43,6 +43,6 @@ for p in ALL:
             ck += [v for k, v in s.items() if k.startswith("chk") and v is not None]; rt += [(k[-1], s[k] / s["br"]) for k in ("節1", "節2") if k in s]; one_ += [max(s.get("節1", 0), s.get("節2", 0)) / s["br"]] if "節1" in s or "節2" in s else []
 print(f"\n根で 3 周の伸びが分枝 1 回を超え、かつ 2% 以上: {len(M)} 問 (対照でない {sum(GROUP[p] != '対照' for p in M)}) {M}")
 print(f"検算 chk {len(ck)} 個: 最小 {min(ck):.2e}、-1e-6 未満 {sum(v < -1e-6 for v in ck)} 個"); print("1 本の伸び ÷ 小さい側: " + "、".join(f"N{k} 中央 {med([v for q, v in rt if q == k]):.3f} (0.9 以上 {100*np.mean([v >= .9 for q, v in rt if q == k]):.0f}%)" for k in "12") + f"、良い方 {med(one_):.3f} (0.9 以上 {100*np.mean([v >= .9 for v in one_]):.0f}%)、最大 {max(one_):.3f}")
-print("\n(4) 全部の節をまとめて、上がり分のうち節の下界で説明できる分"); 
+print("\n(4) 全部の節をまとめて、上がり分のうち節の下界で説明できる分");
 for a in AR: z = [(v - u, v - max(u, g)) for u, v, g, *_ in AL[a] if v - u >= .005]; print(f"{a}: 上がった節 {len(z)}/{len(AL[a])}、分枝の得の割合 (上がり分の中、中央) {100*med([y / x for x, y in z]):.0f}%、大きい側が 1.2 倍以上の節 {sum(max(r[5:]) >= 1.2 * max(r[3:5]) for r in AL[a])}")
 it = [(e["F"]["it"], R[p]["nodeit"] / max(1, R[p]["done"])) for p in R for e in R[p]["nodes"] if e.get("F")]
