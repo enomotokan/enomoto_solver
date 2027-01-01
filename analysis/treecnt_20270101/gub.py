@@ -387,6 +387,18 @@ def child(nd, d, side, lo, up, g, bas, idn):
     else:
         J, w = d[2]; ky = (J.tobytes(), w.tobytes()); DEF[ky] = (np.asarray(J, dtype=np.int32), np.asarray(w, float)); c.rows = nd.rows + ((ky, -INF, math.floor(d[3])) if side == 0 else (ky, math.ceil(d[3]), INF),)
     return c
+BASEW = None
+def rowwt(keys): # 行の重さ: (非零 + 行の数) の、木で足す前に対する比
+    global BASEW
+    if BASEW is None: BASEW = float(h.getNumNz() - sum(len(DEF[k][0]) for k in keys) + len(ROOTB.row_status))
+    return 1 + sum(len(DEF[k][0]) + 1 for k in keys) / BASEW
+def newrow(d): # この分枝で LP に足す行の鍵と長さ (1 列なら None)
+    return (("1", d[2].tobytes()), len(d[2])) if d[0] == "one" else None if d[0] in ("col", "gub") else ((d[2][0].tobytes(), d[2][1].tobytes()), len(d[2][0]))
+def cost_t(d, keys, own, tab): # 分けた後の 1 節の LP の手間の予測: この節の反復 × 足した行の数ごとの実測の平均の比 × 行の重さ
+    w = rowwt(keys); r = newrow(d); k = len(keys)
+    if r is None or r[0] in keys: return own * w
+    a, b = tab.get(k), tab.get(k + 1); q = min(max((b[0] / b[1]) / (a[0] / a[1]), 0.5), 2.0) if a and b and min(a[1], b[1]) >= 5 and a[0] > 0 else 1.0
+    return own * q * (w + (r[1] + 1) / BASEW)
 def heavy(z, bas, C10, lo, up): # 道の行を全部載せた LP と、効いていない (基底の) 道の行を外した LP で、同じ 10 本の列を両側試したときの [反復, 秒, 伸びの和]
     R0 = len(ROOTB.row_status); st_ = list(bas.row_status); kb = highspy.HighsBasisStatus.kBasic; off = [i for i in range(R0, len(st_)) if st_[i] == kb]; r = []
     for cut in (0, 1):
@@ -405,7 +417,7 @@ def score(sc, g, it, avg): # 分枝を選ぶ点数: 積 / 小さい側 (同じ�
 def run(kc, kg, order, arm=""):
     hist.clear(); hist2.clear(); root = Node(); root.lb = z0; root.depth = 0; root.ch = (); root.rows = (); root.id = 0; root.bas = ROOTB
     if h.getNumRow() > len(ROOTB.row_status): h.deleteRows(h.getNumRow() - len(ROOTB.row_status), np.arange(len(ROOTB.row_status), h.getNumRow(), dtype=np.int32))
-    DEF.clear(); arm, *opt = arm.split(":"); sc = next((o for o in opt if o in ("min", "eff", "phi")), "prod"); ex_ = [o[1:] for o in opt if o[0] == "-"]; nt = next((int(o) for o in opt if o.isdigit()), 40); res = next((int(o[1:]) for o in opt if o[0] == "c"), 0); deep = []; hv = []; q = [((0, 0), 0, root)]; ids = 0; done = 0; curve = []; rec = []; t1 = time.time(); leaf = math.inf; use = {}; s0 = dict(stat); why = "節の上限"
+    DEF.clear(); arm, *opt = arm.split(":"); sc = next((o for o in opt if o in ("min", "eff", "phi", "pt", "mt", "lt")), "prod"); ex_ = [o[1:] for o in opt if o[0] == "-"]; nt = next((int(o) for o in opt if o.isdigit()), 40); res = next((int(o[1:]) for o in opt if o[0] == "c"), 0); deep = []; hv = []; tab = {}; q = [((0, 0), 0, root)]; ids = 0; done = 0; curve = []; rec = []; t1 = time.time(); leaf = math.inf; use = {}; s0 = dict(stat); why = "節の上限"
     while q and done < NODES:
         if time.time() - t1 > WALL: why = "時間"; break
         _, _, nd = heapq.heappop(q)
@@ -422,7 +434,10 @@ def run(kc, kg, order, arm=""):
             A_ = [e for e in light(AC) if not any(kind(e[1]).startswith(o) for o in ex_)]; A_ = A_[:nt] if not res else [e for e in A_ if e[1][0] == "col"][:res] + [e for e in A_ if e[1][0] != "col"][:nt - res]; T_ = []
             avg = (stat["nodeit"] - s0.get("nodeit", 0)) / max(1, done)
             for k, d, s in A_: i_ = stat["iters"]; g = probe(z, d, bas, lo, up, n); T_.append((score(sc, g, stat["iters"] - i_, avg), g, k, d, s))
-            C = []; R0_ = len(ROOTB.row_status); rs_ = list(bas.row_status)[R0_:]; deep.append([nd.depth, len(rs_), sum(v != highspy.HighsBasisStatus.kBasic for v in rs_), stat["iters"] - iN_, nit_])
+            C = []; R0_ = len(ROOTB.row_status); rs_ = list(bas.row_status)[R0_:]; ks_ = list(dict.fromkeys(r_[0] for r_ in nd.rows)); own = max(1, stat["iters"] - i0_); e_ = tab.setdefault(len(ks_), [0.0, 0]); e_[0] += own; e_[1] += 1
+            if sc in ("pt", "mt", "lt"): # 積 ÷ 手間・小さい側 ÷ 手間・部分木を閉じる手間 log t + G ln φ (小さいほど良い) の符号を逆に
+                T_ = [((prod(g) / t_ if sc == "pt" else (min(g) + 1e-4 * math.sqrt(prod(g))) / t_ if sc == "mt" else 1e3 - math.log(t_) - (CUT - z) / GAP * phi([max(v, EPS) / GAP for v in g])), g, k, d, s) for _, g, k, d, s in T_ for t_ in (cost_t(d, ks_, own, tab),)]
+            deep.append([nd.depth, len(rs_), sum(v != highspy.HighsBasisStatus.kBasic for v in rs_), stat["iters"] - iN_, nit_, round(rowwt(ks_), 4)])
             if (done + 1) % HV == 0:
                 c_ = [d for _, d, _ in A_ if d[0] == "col"][:10]
                 if c_: hv.append([done + 1, nd.depth, heavy(z, bas, c_, lo, up)])
