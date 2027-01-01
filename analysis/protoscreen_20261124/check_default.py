@@ -238,6 +238,8 @@ mik-250-20-75-4 (5849 → 5081) のノード数が変わった (目的値は同�
 呼ぶと、この台本のある作業木の古い .so を測った。qnet1 4・mik 6327 の「台による違い」の正体、analysis/rootbd_20261228)。
 2026-12-29 (利用者の承認・HEAD5 の依頼、analysis/bound18_20261229 の 3.8 節): `ENOMOTO_MIP_VALLINK=eq` (等式 2 組を値ごとの行に分ける) を既定にした。6 問とも基準と一致した
 (当てはまる行がない) ので、`ref_default.json` は書き直していない。
+2027-01-01: `ENOMOTO_MIP_CONGFIX=1` の既定化では 6 問とも基準と一致した (道筋が変わらない) ので、`ref_default.json` は書き直していない
+(analysis/congfix_20270101 10 節)。
 """
 import json, os, subprocess, sys
 from pathlib import Path
