@@ -849,6 +849,66 @@ pub(crate) fn lower_bound_safe_at(std: &StdForm, y: &[f64]) -> f64 {
 
 /// 標準形の行の双対 `y` (どの `y` でもよい) からラグランジュ緩和の下界 `L(y) = b·y + Σ_j min_{l_j <= x_j <= u_j} (c - A^T y)_j x_j`
 /// (標準形の目的の単位、浮動小数の誤差の余裕を引いた値) と構造列の被約費用を返す。無限の境界の向きに被約費用がある列があれば `L = -inf`。
+thread_local! {
+    /// 診断 `ENOMOTO_MIP_SBCAPPEN` の `g` ([`StopDual`]): `Some` の間だけ、反復の上限で止まったときに書く
+    static STOP_DUAL: std::cell::Cell<Option<StopDual>> = const { std::cell::Cell::new(None) };
+}
+
+/// 反復の上限で止めた時点の双対 `y1` の下界が −∞ のときの内訳 (LP の座標、定数を含む)
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct StopDual {
+    /// 無限の向きの被約費用の項を 0 とみなした値 (正しい下界ではない)、その項の数、|d| の最大
+    pub relaxed: f64,
+    pub bad: usize,
+    pub dmax: f64,
+    /// 解き始めの双対 `y0` との間 `y0 + θ (y1 − y0)` で、無限の向きの項が出ない一番先の θ と、そこでの値
+    pub theta: f64,
+    pub mixed: f64,
+}
+
+pub(crate) fn stop_dual_set(v: Option<StopDual>) -> Option<StopDual> {
+    STOP_DUAL.with(|c| c.replace(v))
+}
+
+/// `y` のラグランジュの値 (無限の向きの項は 0 とみなす) と、列ごとの被約費用、その項の数、|d| の最大
+fn lag_relaxed(std: &StdForm, y: &[f64]) -> (f64, Vec<f64>, usize, f64) {
+    let mut v: f64 = std.b.iter().zip(y).map(|(b, y)| b * y).sum();
+    let (mut bad, mut dmax) = (0usize, 0.0f64);
+    let d: Vec<f64> = (0..std.n_total).map(|j| std.c[j] - std.cols.col(j).iter().map(|&(i, a)| a * y[i]).sum::<f64>()).collect();
+    for (j, &d) in d.iter().enumerate() {
+        let b = if d > 0.0 { std.lb[j] } else { std.ub[j] };
+        if d == 0.0 {
+        } else if b.is_finite() {
+            v += d * b;
+        } else {
+            bad += 1;
+            dmax = dmax.max(d.abs());
+        }
+    }
+    (v, d, bad, dmax)
+}
+
+/// [`StopDual`] を作る。`y0`・`y1` は標準形の行の双対
+fn stop_dual(std: &StdForm, y0: &[f64], y1: &[f64]) -> StopDual {
+    let (relaxed, d1, bad, dmax) = lag_relaxed(std, y1);
+    let mut r = StopDual { relaxed, bad, dmax, theta: 0.0, mixed: f64::NEG_INFINITY };
+    if y0.len() == y1.len() {
+        let (_, d0, ..) = lag_relaxed(std, y0);
+        let mut th = 1.0f64;
+        for j in 0..std.n_total {
+            if (d1[j] < 0.0 && std.ub[j] == f64::INFINITY) || (d1[j] > 0.0 && std.lb[j] == f64::NEG_INFINITY) {
+                // 親の側の向きの誤差は 0 とみなす
+                let (a, b) = if d1[j] < 0.0 { (d0[j].max(0.0), -d1[j]) } else { ((-d0[j]).max(0.0), d1[j]) };
+                th = th.min(a / (a + b));
+            }
+        }
+        let y: Vec<f64> = y0.iter().zip(y1).map(|(a, b)| a + th * (b - a)).collect();
+        r.theta = th;
+        r.mixed = lag_relaxed(std, &y).0;
+    }
+    r
+}
+
 fn lagrange_std(std: &StdForm, n: usize, y: &[f64]) -> Option<(f64, Vec<f64>)> {
     lagrange_std_c(std, n, y, false)
 }
@@ -5832,6 +5892,13 @@ impl TwoStageLp {
                     // 定数 (列のずらし) の和も丸めの分だけ下げる
                     let cm: f64 = (0..n).map(|j| (self.cost[j] * self.shift[j]).abs()).sum();
                     let lb = self.std_lower_bound_safe(&yb) + const_obj - (n as f64 + 1.0) * f64::EPSILON * cm;
+                    if !lb.is_finite() && yb.len() == self.rows.len() && STOP_DUAL.with(|c| c.get()).is_some() {
+                        // `self.y` は最後まで解いたときだけ書くので、まだ解き始めの双対
+                        let mut r = stop_dual(&self.std, &self.y, &yb);
+                        r.relaxed += const_obj;
+                        r.mixed += const_obj;
+                        stop_dual_set(Some(r));
+                    }
                     // `ENOMOTO_MIP_PRUNECHK` の `s` (既定で入): 今の行と境界からも確かめる (標準形の右辺は行の追加・境界の変更で差分で更新した値)
                     let lb = if lb.is_finite() && super::prunechk::stopped_too() {
                         let v = super::prunechk::View { rows: &self.rows, row_lo: &self.row_lo, row_up: &self.row_up, lo: &self.lo, up: &self.up };
