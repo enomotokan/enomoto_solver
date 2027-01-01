@@ -51,7 +51,7 @@ if md == "dis":
         print(f"| {p} | {GROUP[p]} | {n_} | {st.median(v['nd'] for v in N):.0f} | {med([min(v['c']) for v in N])} / {med([min(v['g'][:2]) for v in N if v['g']])} / {med([min(b[4:6]) for b in B])} | {pc(h_, n_)} | {'—' if not C else f'{st.median(C):.2f}'} | {st.median(b[0] + 1 for b in B):.0f} | {st.median(v['it'][0] for v in N):.0f} / {st.median(v['it'][1] for v in N):.0f} / {st.median(st.mean(e[6] for e in v['dis']) for v in N):.0f} |")
     print("\n当たりの節が 2 割以上:", len(hit), hit)
 if md == "mix":
-    S = lambda e: P(e[1], e[2]); KS = ["列", "和の全部", "和の一部", "整数の和", "クリーク全体", "クリーク半分", "D"]
+    S = lambda e: P(e[1], e[2]); KS = ["列", "和の全部", "和の一部", "整数の和", "クリーク全体", "クリーク半分", "D", "R", "Rカット"]
     print("| 問題 | 群 | 節 | 一番の種類の割合 (" + "/".join(KS) + ") | 1 列の一番 ÷ 全種類の一番 (積の根、中央値) | 小さい側 1 列 → 全種類 (中央値 %) |\n|---|---|---|---|---|---|")
     for p in ALL:
         if p not in R: continue
