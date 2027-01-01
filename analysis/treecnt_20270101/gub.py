@@ -1,9 +1,9 @@
-"""A: 組の分枝の数え。python3 gub.py <問題> <書き出しの接頭辞 (…_t0)> <出力.jsonl> [count|tree|clq] [種=1]
+"""A: 組の分枝の数え。python3 gub.py <問題> <書き出しの接頭辞 (…_t0)> <出力.jsonl> [count|tree|clq|dis] [種=1]
 書き出し (run_dump.py、ENOMOTO_MIP_DIAG_RECUTDUMP) の pool.mps (前処理の後の問題 + 根のカット + 大域の境界、最適値を打ち切り値に使った固定つき) を highspy の LP で解く。
 ソルバーの木とは別の、外の小さな木で測る。1T、HiGHS の双対単体法。
 
 count: 列の分枝 (強分枝の値が最良の列) で幅優先に浅い木 (31 節まで) を作り、各節で列の候補と組の候補を同じ数 (40 ずつ) まで両側とも LP で解く。
-tree : 下界の小さい節から開く木 (最良優先) を 3 つの腕で作り、下界の伸びをノード数ごとに記す。C20 = 列 20、C40 = 列 40、G = 列 20 + 組 20。
+tree : 下界の小さい節から開く木 (最良優先) を 4 つの腕で作り、下界の伸びをノード数ごとに記す。C40 = 列 40、G = 列 20 + 組 20、K = 列 20 + クリーク 20、D = 列 20 + カットの元の離接 20。
 組の候補:
   gub : 0-1 だけ・係数が同じで「ちょうど 1 つ / 高々 1 つ」の行。並べ方 4 つ (番号・目的・LP の値・同じ列を一番多く含むほかの行の係数) で前から足して和が半分に近い所で 2 つに割り、片側の和 = 0 で分ける。
   sum : 行の 0-1 の部分の和 (全部と、並べ方ごとの前の部分)。和が分数なら <= 切り下げ / >= 切り上げ。
@@ -63,6 +63,7 @@ def mat(S): # 和の行列
     if not S: return None
     return sp.csr_matrix((np.concatenate([w for _, w in S]), np.concatenate([j for j, _ in S]), np.cumsum([0] + [len(j) for j, _ in S])), shape=(len(S), n))
 G1 = [(j, np.ones(len(j))) for j in gubs]; S1 = [(j, np.ones(len(j))) for j in sums]; MG, MS, MI = mat(G1), mat(S1), mat(ints)
+ROWINT = np.array([isint[M.indices[M.indptr[i]:M.indptr[i + 1]]].all() and np.abs(M.data[M.indptr[i]:M.indptr[i + 1]] - np.round(M.data[M.indptr[i]:M.indptr[i + 1]])).max(initial=0) < 1e-9 for i in range(m0)], bool) if mode in ('dis', 'tree') else None
 refc = {}
 def refrow(k): # 組の列を一番多く含み、係数が 1 通りでないほかの行の係数 (順序の手がかり)
     if k not in refc:
@@ -171,6 +172,28 @@ def sugg_clq(x, lo, up, dj, K): # tree の腕 K: 本命の形。出どころを�
             if q in kk: continue
             kk.add(q); v = np.where(A_ < n, x[A_ % n], 1 - x[A_ % n]).sum(); s = max(min(v, 1 - v), 1e-6); w = hist.get(q); L_[0 if w else 1].append((w[0] / w[1] * s if w else s, q, ("one", sr + " " + nm[0], A_, B_)))
     return [(q, d, {"s": s}) for s, q, d in [e for z in zip_long(*[sorted(v, key=lambda e: -e[0]) for v in L_]) for e in z if e][:K]]
+def disj(x, lo, up, lim=200): # D: 単体表の行から出る GMI の元の離接 (π x <= ⌊⌋ | >= ⌈⌉)。π は整数の列だけ (全部が整数の行の余りは、行の式に戻して入れる)。深さ = 非基底の空間で、切れる平面までの距離
+    nc = h.getNumCol(); nr = h.getNumRow(); bv = np.asarray(h.getBasicVariables()[1]); S_ = h.getSolution(); rv = np.array(S_.row_value); B_ = h.getBasis(); nb = highspy.HighsBasisStatus; LL = h.getLp(); rl, ru = np.array(LL.row_lower_), np.array(LL.row_upper_)
+    cs = B_.col_status; cN = np.array([s != nb.kBasic for s in cs]); rN = np.array([s != nb.kBasic for s in B_.row_status]); fx = np.minimum(x - np.floor(x), np.ceil(x) - x); ks = [k for k, b in enumerate(bv) if b >= 0 and isint[b] and fx[b] > 1e-3]; ks.sort(key=lambda k: -fx[bv[k]]); out = []; seen = set()
+    cU = cN & (up - x < x - lo); rU = rN & (np.abs(ru - rv) < np.abs(rv - rl)); cF = up - lo < 1e-9; rF = ru - rl < 1e-9
+    for k in ks[:lim]:
+        b = bv[k]; f0 = x[b] - math.floor(x[b]); a = np.asarray(h.getReducedRow(k)[1]).copy(); y = -np.asarray(h.getBasisInverseRow(k)[1]) # x_b + Σ a_j x_j + Σ y_i r_i = 0 (i, j は非基底)
+        a[~cN] = 0; y[~rN] = 0; a[np.abs(a) < 1e-9] = 0; y[np.abs(y) < 1e-9] = 0
+        if abs(x[b] + a @ x + y @ rv) > 1e-5 * max(1, abs(x[b])): continue
+        pi = np.zeros(nc); pi[b] = 1.0; gs = 0.0; rk = []
+        for v, up_, fixed, INTG, tgt in ((a, cU, cF, isint, 0), (y, rU, rF, ROWINT, 1)):
+            J = np.flatnonzero(v); s = np.where(up_[J], -v[J], v[J]) # ずらした変数 (>= 0) の係数
+            I = INTG[J] if len(INTG) == len(v) else np.concatenate([INTG, np.zeros(len(v) - len(INTG), bool)])[J]; f = s - np.floor(s); dn = f <= f0 + 1e-12; r = np.where(dn, np.floor(s), np.ceil(s)) * I
+            gm = np.where(I, np.where(dn, f / f0, (1 - f) / (1 - f0)), np.where(s > 0, s / f0, -s / (1 - f0))); gs += float((gm[~fixed[J]] ** 2).sum()); q = r * np.where(up_[J], -1.0, 1.0)
+            if tgt == 0: pi[J] += q
+            else: rk = [(i, w) for i, w in zip(J, q) if w]
+        for i, w in rk: pi[M.indices[M.indptr[i]:M.indptr[i + 1]]] += w * M.data[M.indptr[i]:M.indptr[i + 1]]
+        pi = np.round(pi, 9); J = np.flatnonzero(pi); w = pi[J]
+        if len(J) < 2 or np.abs(w).max() > 1e4 or np.abs(w - np.round(w)).max() > 1e-7 or not isint[J].all(): continue # 1 列だけの離接は列の分枝そのもの
+        w = np.round(w); v = float(w @ x[J]); ky = (J.tobytes(), w.tobytes())
+        if min(fr(v), 1 - fr(v)) < 1e-4 or ky in seen: continue
+        seen.add(ky); out.append((1 / math.sqrt(max(gs, 1e-30)), ("d",) + ky, ("sum", "D", (J.astype(np.int64), w), v)))
+    out.sort(key=lambda e: -e[0]); return out
 def phi(g): # 伸びの組 g で隙間を閉じるまでの木の大きさの伸び率: Σ exp(-t g_i) = 1 の t (木の大きさは exp(t) の目安。小さいほど良い)
     g = [max(v, 1e-9) for v in g]; a, b = 0.0, 1.0
     while sum(math.exp(-b * v) for v in g) > 1: b *= 2
@@ -241,10 +264,10 @@ def run(kc, kg, order, arm=""):
         z, st = solve(nd.lb, True)
         if st == "cut": continue
         if st == "lim": why = "節の LP"; break
-        x = np.array(h.getSolution().col_value); dj = np.array(h.getSolution().col_dual); bas = h.getBasis(); C = sugg_cols(x, lo, up, kc)
+        x = np.array(h.getSolution().col_value); dj = np.array(h.getSolution().col_dual); bas = h.getBasis(); C = sugg_cols(x, lo, up, kc); DJ = disj(x, lo, up) if mode == "dis" or arm == "D" else []
         if not C: leaf = min(leaf, z); continue
         R = [(prod(g := probe(z, d, bas, lo, up, n)), g, k, d, s) for k, d, s in C]
-        Q = [(prod(g := probe(z, d, bas, lo, up, n)), g, k, d, s) for k, d, s in ([] if not kg or mode == "clq" else sugg_clq(x, lo, up, dj, kg) if arm == "K" else sugg_groups(x, lo, up, kg))]
+        Q = [(prod(g := probe(z, d, bas, lo, up, n)), g, k, d, s) for k, d, s in ([] if not kg or mode == "clq" else [(k, d, {"s": 1.0}) for _, k, d in DJ[:kg]] if arm == "D" else sugg_clq(x, lo, up, dj, kg) if arm == "K" else sugg_groups(x, lo, up, kg))]
         for _, g, k, d, s in R + Q: learn(k, d, g, s)
         bc = max(R, key=lambda e: e[0]); bg = max(Q, key=lambda e: e[0]) if Q else None; done += 1
         b = bc if order == "bfs" or bg is None or bg[0] <= bc[0] * 1.0001 else bg
@@ -255,6 +278,10 @@ def run(kc, kg, order, arm=""):
             rec.append(dict(d=nd.depth, fsum=fs, z=(z - z0) / GAP, nf=int(((np.abs(x - np.round(x)) > 1e-6) & isint).sum()), nc=len(R), ng=len(Q), c=[v / GAP for v in bc[1]], cmin=max(min(e[1]) for e in R) / GAP,
                             g=[v / GAP for v in bg[1]] + [bg[3][0] + " " + bg[3][1]] if bg else None, gmin=max(min(e[1]) for e in Q) / GAP if Q else None, by={t: [v[1][0] / GAP, v[1][1] / GAP, v[1][2]] for t, v in by.items()}))
             if mode == "clq": rec[-1]["clq"], rec[-1]["cphi"] = clqnode(z, x, dj, bas, lo, up, bc); rec[-1]["nfrac"] = getattr(TAB, "nfrac", (0, 0)) if mode == "clq" else None
+            if mode == "dis": # 深さの順に 10 本と、残りから等間隔に 10 本。列 10 本・組 10 本の両側の LP の反復も
+                rk = list(range(min(10, len(DJ)))) + ([int(v_) for v_ in np.unique(np.linspace(10, len(DJ) - 1, 10).round())] if len(DJ) > 10 else []); dd = []
+                for i_ in rk: s_ = stat["iters"]; g_ = probe(z, DJ[i_][2], bas, lo, up, n); dd.append([i_, DJ[i_][0], len(DJ[i_][2][2][0]), DJ[i_][2][3], g_[0] / GAP, g_[1] / GAP, stat["iters"] - s_])
+                rec[-1]["dis"] = dd; rec[-1]["nd"] = len(DJ); s_ = stat["iters"]; [probe(z, e[3], bas, lo, up, n) for e in R[:10]]; a_ = stat["iters"]; [probe(z, e[3], bas, lo, up, n) for e in Q[:10]]; rec[-1]["it"] = [(a_ - s_) / max(1, len(R[:10])), (stat["iters"] - a_) / max(1, len(Q[:10]))]
         use[b[3][0]] = use.get(b[3][0], 0) + 1
         for sd in (0, 1):
             c = child(nd, b[3], sd, lo, up, b[1], bas, ids + 1); c.lb = max(c.lb, z); ids += 1
@@ -264,4 +291,4 @@ def run(kc, kg, order, arm=""):
 ROOTB = h.getBasis(); base = dict(z0=z0, cut=CUT, n=n, m=m0, rows=h.getNumRow(), ngub=len(gubs), nsum=len(sums), nint=len(ints))
 if mode != "tree": emit(arm=mode, **base, **run(40, 40, "bfs"))
 else:
-    for arm, kc, kg in (("C20", 20, 0), ("C40", 40, 0), ("G", 20, 20), ("K", 20, 20)): emit(arm=arm, **base, **run(kc, kg, "best", arm))
+    for arm, kc, kg in (("C40", 40, 0), ("G", 20, 20), ("K", 20, 20), ("D", 20, 20)): emit(arm=arm, **base, **run(kc, kg, "best", arm))
