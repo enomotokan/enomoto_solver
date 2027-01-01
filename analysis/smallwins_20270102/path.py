@@ -1,14 +1,15 @@
 """段 3a: 道筋が変わる問題を探す (秒は使わない。1T・種 1・元の並び)。
 python3 path.py run <版の python/> <結果.jsonl> <同時の本数> <腕,..> [問題,..]  … 時間の上限は 300 秒として渡し、30 秒で自分の子だけを止める
   (上限を 30 秒として渡すと、上限に比例する根の予算が変わり、300 秒の走と道筋が変わるため)
-進みの行 (ENOMOTO_MIP_LOG=1) から秒の字を消した並びのハッシュを、行ごとに積み上げて残す (`h`: 行の数ごとの積み上げハッシュ)。ログそのものは残さない。"""
+道筋の印 (KEY に当たる行から秒を消したもの) のハッシュを 1 行ずつ `lines` に残す。ログそのものは残さない。集計は pathsum.py。"""
 import hashlib, json, os, re, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 from arms import env_of
 H = os.path.dirname(os.path.abspath(__file__)); R = os.path.dirname(os.path.dirname(H)); MPS = "/home/user/mps_bench/"
 def norm(l):
     l = re.sub(r"[-+]?\d+(\.\d+)?(e[-+]?\d+)?\s*(ms|us|µs|ns|s|sec|秒)\b", "T", l)
-    return l
+    return re.sub(r"\b(at=|secs=|outer |solve |root |tree )\d+(\.\d+)?\b", r"\1T", l)
+KEY = re.compile(r"^(TRSTAT: (due|tree start)|ROOTBD |MIP: SHRINK )")  # 節の数で出る行と根の段の行だけ。時刻で出る「nodes」の行と、札が自分で出す行は使わない
 def one(a):
     p, arm = a
     env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
@@ -20,7 +21,7 @@ def one(a):
         L = open(f.name, errors="replace").read().split("\n")[:-1]
     d = next((json.loads(l) for l in reversed(out.splitlines()) if l.startswith("{")), None)
     if os.environ.get("KEEP"): open(f"{os.environ['KEEP']}/{p}.{arm}.log", "w").write("\n".join(L))
-    return dict(p=p, arm=arm, r=d, rc=c.returncode, n=len(L), lines=[hashlib.md5(norm(l).encode()).hexdigest()[:8] for l in L if l.startswith("MIP")])
+    return dict(p=p, arm=arm, r=d, rc=c.returncode, n=len(L), lines=[hashlib.md5(norm(l).encode()).hexdigest()[:8] for l in L if KEY.match(l)])
 if __name__ == "__main__":
     V, O, J, AR = sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5].split(",")
     TMP = os.environ.get("TMPDIR", "/tmp"); S = json.load(open(H + "/sets.json"))["tune"]
