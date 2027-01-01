@@ -188,12 +188,28 @@ pub enum ConflictStart<'a> {
     Lits(&'a [(usize, bool, f64)]),
 }
 
+/// 試作 `ENOMOTO_MIP_BRROW` (analysis/brrow_20270101): 節だけの行の上下限。行 `i` の左辺を刻み `g[i]` で割った `t = a x / g` の範囲で持つ
+/// (節の値がない側は無限)。変更は列の記録 `stack` に「何も変えない記録」を 1 つ積み、その位置と前の値を `log` に残して、
+/// [`Domain::backtrack_to`] で同じ位置まで戻す
+#[derive(Clone, Default)]
+struct NodeRows {
+    g: std::sync::Arc<Vec<f64>>,
+    lo: Vec<f64>,
+    up: Vec<f64>,
+    /// (`stack` の位置, 行, 上限か, 前の値)
+    log: Vec<(usize, usize, bool, f64)>,
+    /// LP にまだ写していない行
+    changed: Vec<usize>,
+}
+
 /// 変数の定義域。
 #[derive(Clone)]
 pub struct Domain {
     /// 現在の下限・上限。
     pub lo: Vec<f64>,
     pub up: Vec<f64>,
+    /// 試作 `ENOMOTO_MIP_BRROW` ([`NodeRows`]): 節だけの行の上下限。`None` なら使わない
+    nrows: Option<Box<NodeRows>>,
     /// 行ごとの最小活動量の有限部分と、`-inf` の項の数。
     min_act: Vec<f64>,
     /// `ENOMOTO_MIP_ACTCOMP` ([`actcomp_on`]、既定で使う): 最小・最大の活動量の丸めの誤差 (補償の項)。切ってあれば空
@@ -666,6 +682,7 @@ impl Domain {
         let mut d = Domain {
             lo: p.col_lo.clone(),
             up: p.col_up.clone(),
+            nrows: None,
             min_act: vec![0.0; p.m],
             act_exact: if env_def!("ENOMOTO_MIP_ACTEXACT", "1").is_some() { act_exact_bound(p) } else { -1.0 },
             min_err: if actcomp_on() { vec![0.0; p.m] } else { Vec::new() },
@@ -1398,8 +1415,94 @@ impl Domain {
         }
     }
 
+    /// 試作 `ENOMOTO_MIP_BRROW`: 節だけの行の上下限を使い始める (`g` は行の左辺の刻み、0 の行は使わない)
+    pub fn set_row_units(&mut self, g: std::sync::Arc<Vec<f64>>) {
+        let m = g.len();
+        self.nrows = Some(Box::new(NodeRows { g, lo: vec![f64::NEG_INFINITY; m], up: vec![f64::INFINITY; m], log: Vec::new(), changed: Vec::new() }));
+    }
+
+    /// 節だけの行の上下限が効いているか (この間は、行の足し合わせや道の文字だけから大域の推論をしてはいけない)
+    pub fn has_node_rows(&self) -> bool {
+        self.nrows.as_ref().is_some_and(|r| !r.log.is_empty())
+    }
+
+    /// 効いている節だけの行の上下限の (行, 上限か, 値) (行の番号の順)
+    pub fn node_rows(&self) -> Vec<(usize, bool, f64)> {
+        let Some(r) = self.nrows.as_ref().filter(|r| !r.log.is_empty()) else { return Vec::new() };
+        let mut v: Vec<(usize, bool)> = r.log.iter().map(|t| (t.1, t.2)).collect();
+        v.sort_unstable();
+        v.dedup();
+        v.into_iter().map(|(i, up)| (i, up, if up { r.up[i] } else { r.lo[i] })).collect()
+    }
+
+    /// 列 `j` の境界。`j >= n` なら行 `j - n` の節の範囲 (左辺を刻みで割った単位、節の値がない側は無限)
+    #[inline]
+    pub fn bounds_of(&self, j: usize) -> (f64, f64) {
+        if let Some(&l) = self.lo.get(j) {
+            return (l, self.up[j]);
+        }
+        let i = j - self.lo.len();
+        self.nrows.as_ref().map_or((f64::NEG_INFINITY, f64::INFINITY), |r| (r.lo[i], r.up[i]))
+    }
+
+    /// 伝播に使う行 `i` の上下限 (節の値を重ねたもの) と、節の値で締まっているか
+    #[inline]
+    fn row_now(&self, p: &MipProblem, i: usize) -> (f64, f64, bool) {
+        let (l, u) = (p.row_lo[i], p.row_up[i]);
+        match &self.nrows {
+            Some(r) if r.lo[i] > f64::NEG_INFINITY || r.up[i] < f64::INFINITY => {
+                let (l2, u2) = (l.max(r.g[i] * r.lo[i]), u.min(r.g[i] * r.up[i]));
+                (l2, u2, l2 > l || u2 < u)
+            }
+            _ => (l, u, false),
+        }
+    }
+
+    /// 節の範囲が動いた行を取り出す (LP への反映用)
+    pub fn take_changed_rows(&mut self) -> Vec<usize> {
+        self.nrows.as_mut().map_or_else(Vec::new, |r| {
+            let mut v = std::mem::take(&mut r.changed);
+            v.sort_unstable();
+            v.dedup();
+            v
+        })
+    }
+
+    /// 行 `i` の節の範囲の片側を `v` に締める。締まったら真
+    #[cold]
+    fn tighten_row(&mut self, p: &MipProblem, i: usize, upper: bool, v: f64) -> bool {
+        let Some(r) = self.nrows.as_mut() else { return false };
+        let old = if upper { r.up[i] } else { r.lo[i] };
+        if if upper { v >= old } else { v <= old } {
+            return false;
+        }
+        r.log.push((self.stack.len(), i, upper, old));
+        if upper { r.up[i] = v } else { r.lo[i] = v }
+        r.changed.push(i);
+        let empty = r.lo[i] > r.up[i];
+        // 巻き戻しの位置を 1 つ取るための、何も変えない記録 (理由は「説明できない外からの変更」)
+        let j = p.rows[i][0].0;
+        self.stack.push(Change { col: j, upper: false, old: self.lo[j], new: self.lo[j], reason: -2, weak: false });
+        if self.lcg_flag_on {
+            self.lcg_flag.resize(self.stack.len(), false);
+        }
+        if self.mk_on {
+            let m = self.mk_lo[j];
+            self.mk_old.resize(self.stack.len() - 1, false);
+            self.mk_old.push(m);
+        }
+        self.mark_row(i);
+        if empty {
+            self.infeasible = true;
+        }
+        true
+    }
+
     /// 下限を `v` 以上に締める (整数列は丸める)。締まったら真。
     pub fn tighten_lower(&mut self, p: &MipProblem, j: usize, v: f64) -> bool {
+        if j >= p.n {
+            return self.tighten_row(p, j - p.n, false, v);
+        }
         let v = if p.is_int[j] { (v - FEASTOL).ceil() } else { v };
         let v = match &self.cong {
             Some(t) if p.is_int[j] => t.round_up(j, v),
@@ -1415,6 +1518,9 @@ impl Domain {
 
     /// 上限を `v` 以下に締める (整数列は丸める)。締まったら真。
     pub fn tighten_upper(&mut self, p: &MipProblem, j: usize, v: f64) -> bool {
+        if j >= p.n {
+            return self.tighten_row(p, j - p.n, true, v);
+        }
         let v = if p.is_int[j] { (v + FEASTOL).floor() } else { v };
         let v = match &self.cong {
             Some(t) if p.is_int[j] => t.round_down(j, v),
@@ -1552,6 +1658,13 @@ impl Domain {
             // `ENOMOTO_MIP_TREEFAST` の `b`: 行を待ち行列に積まない (下で待ち行列を全部捨てるので、積んでも使われない)
             self.update_activity_mark(p, c.col, c.upper, cur, c.old, !tf_b);
             self.mark_changed(c.col);
+        }
+        if let Some(r) = self.nrows.as_mut() {
+            while let Some(&(_, i, upper, old)) = r.log.last().filter(|t| t.0 >= pos) {
+                if upper { r.up[i] = old } else { r.lo[i] = old }
+                r.changed.push(i);
+                r.log.pop();
+            }
         }
         while let Some(&(_, i, old)) = self.weak_log.last().filter(|t| t.0 >= pos) {
             self.weak[i] = old;
@@ -1742,6 +1855,10 @@ impl Domain {
 
     /// 根にいる間に積んだ変更を大域的なもの (巻き戻されないもの) にする。
     pub fn commit_root(&mut self) {
+        // 深さ 0 で強分枝が片側を閉じた行の上下限は、列の境界と同じく以後ずっと正しい (巻き戻さない)。伝播の理由は -2 のまま
+        if let Some(r) = self.nrows.as_mut() {
+            r.log.clear();
+        }
         self.stack.clear();
         self.dcap_log.clear();
         if let Some(c) = &mut self.cyc {
@@ -1939,9 +2056,10 @@ impl Domain {
                 // 手間の数えは走査したものとして足す (数えを見る判断が変わらないように)
                 if !self.nonint {
                     let cap = self.dcap[i];
+                    let (rlo, rup, _) = self.row_now(p, i);
                     // 走る側の全部で余裕が足りるときだけ行ごと省く (片側だけ省くと、走査の途中でもう片側が締めて余裕が減った分を拾えず、順が変わる)
-                    let up_ok = !use_up || (self.min_inf[i] == 0 && p.row_up[i] - self.min_act[i] >= cap);
-                    if up_ok && (!use_lo || (self.max_inf[i] == 0 && self.max_act[i] - p.row_lo[i] >= cap)) {
+                    let up_ok = !use_up || (self.min_inf[i] == 0 && rup - self.min_act[i] >= cap);
+                    if up_ok && (!use_lo || (self.max_inf[i] == 0 && self.max_act[i] - rlo >= cap)) {
                         (use_up, use_lo) = (false, false);
                         idle = cap >= 0.0;
                     }
@@ -1957,7 +2075,8 @@ impl Domain {
                         sh.rescan += p.rows[i].len() as u64;
                     }
                 }
-                self.cur_reason = i as i32;
+                // 節だけで締まった行からの締めは、大域の行では説明できないので葉 (-2) にする
+                self.cur_reason = if self.row_now(p, i).2 { -2 } else { i as i32 };
                 let r0 = self.stack.len();
                 let ok = self.propagate_row(p, i, use_up, use_lo);
                 self.cur_reason = -1;
@@ -2000,7 +2119,7 @@ impl Domain {
     /// どの境界も締まらない。
     fn row_sides(&self, p: &MipProblem, i: usize) -> (bool, bool) {
         let cap = self.row_cap[i];
-        let (lo_r, up_r) = (p.row_lo[i], p.row_up[i]);
+        let (lo_r, up_r, _) = self.row_now(p, i);
         // 幅 `cap` に 1 足りない余裕を「足りる」とみてよいのは、厳密な整数の行でないときだけ
         let enough = |slack: f64| slack >= cap - 1e-9 * (1.0 + cap) && !(slack < cap - 0.5 && self.unit_row(p, i));
         let up_side = up_r.is_finite() && self.min_inf[i] <= 1 && !(self.min_inf[i] == 0 && enough(up_r - self.min_act[i]));
@@ -2030,16 +2149,17 @@ impl Domain {
     fn propagate_row(&mut self, p: &MipProblem, i: usize, use_up: bool, use_lo: bool) -> bool {
         // 係数の範囲が広い問題では、行の両側を活動量の丸めの分だけ外へ緩めてから使う ([`row_round_err`]。ふつうの問題では 0)
         let err = self.row_err(i);
-        let lo_r = p.row_lo[i] - err;
-        let up_r = p.row_up[i] + err;
+        let (lo_r, up_r, node_only) = self.row_now(p, i);
+        let lo_r = lo_r - err;
+        let up_r = up_r + err;
         if up_r.is_finite() && self.min_inf[i] == 0 && (self.min_act[i] > up_r + row_tol(up_r, self.min_act[i]) || self.unit_broken(p, i, self.min_act[i] - up_r)) {
-            if self.conflict.is_none() {
+            if self.conflict.is_none() && !node_only {
                 self.conflict = Some(ConflictSrc::Row(i, true));
             }
             return false;
         }
         if lo_r.is_finite() && self.max_inf[i] == 0 && (self.max_act[i] < lo_r - row_tol(lo_r, self.max_act[i]) || self.unit_broken(p, i, lo_r - self.max_act[i])) {
-            if self.conflict.is_none() {
+            if self.conflict.is_none() && !node_only {
                 self.conflict = Some(ConflictSrc::Row(i, false));
             }
             return false;
@@ -2181,7 +2301,7 @@ impl Domain {
     /// 今の伝播 (`propose_upper`) は y の候補 (右辺 − 残り) / a を 1e-6 の余裕で丸めるので、破れが |a| × 1e-6 を越えないと決まらない
     /// (M = 1e7 なら 10)。ここでは破れを行の単位で比べる。理由は行 `i` (今の `cur_reason`)。矛盾なら偽
     fn bigm_fix_y(&mut self, p: &MipProblem, i: usize, j: usize, a: f64, use_up: bool, use_lo: bool) -> bool {
-        let (lo_r, up_r) = (p.row_lo[i], p.row_up[i]);
+        let (lo_r, up_r, _) = self.row_now(p, i);
         let mut fix: Option<f64> = None;
         let mut extra = false;
         if use_up && up_r.is_finite() && self.min_inf[i] == 0 {
@@ -4235,6 +4355,30 @@ mod tests {
                 assert_eq!(int_bound(-room, -a, true), ge_lo); // -a x <= -room
             }
         }
+    }
+
+    /// 節だけの行の上下限 (`ENOMOTO_MIP_BRROW`): 伝播に効き、巻き戻すと元に戻り、破れは衝突の出どころにしない
+    #[test]
+    fn node_row_bounds_propagate_and_undo() {
+        // 2 x + 2 y <= 4、x・y は 0〜2 の整数 (左辺の刻み 2)
+        let p = MipProblem::from_rows(vec![0.0, 0.0], vec![2.0, 2.0], vec![0.0, 0.0], 0.0, 1.0, vec![true, true], vec![vec![(0, 2.0), (1, 2.0)]], vec![f64::NEG_INFINITY], vec![4.0]);
+        let mut d = Domain::new(&p);
+        assert!(d.propagate(&p));
+        d.set_row_units(std::sync::Arc::new(vec![2.0]));
+        let pos = d.stack_len();
+        assert!(d.tighten_upper(&p, 2, 1.0) && !d.tighten_upper(&p, 2, 1.0));
+        assert!(d.propagate(&p) && d.has_node_rows());
+        assert_eq!((d.up[0], d.up[1], d.bounds_of(2)), (1.0, 1.0, (f64::NEG_INFINITY, 1.0)));
+        assert_eq!((d.node_rows(), d.take_changed_rows()), (vec![(0, true, 1.0)], vec![0]));
+        let pos2 = d.stack_len();
+        assert!(d.tighten_lower(&p, 0, 1.0) && d.tighten_lower(&p, 1, 1.0));
+        assert!(!d.propagate(&p) && d.conflict.is_none());
+        d.backtrack_to(&p, pos2);
+        assert!(d.tighten_lower(&p, 2, 1.0) && d.propagate(&p));
+        assert!(d.tighten_lower(&p, 2, 2.0) && d.infeasible);
+        d.backtrack_to(&p, pos);
+        assert!(!d.infeasible && !d.has_node_rows() && d.take_changed_rows() == vec![0]);
+        assert_eq!((d.up[0], d.up[1], d.bounds_of(2)), (2.0, 2.0, (f64::NEG_INFINITY, f64::INFINITY)));
     }
 
     /// 右辺 1e9 級の整数だけの行の 1 の破れを、伝播が矛盾とみる。連続列の行は前の許容のまま
