@@ -82,6 +82,7 @@ fn metis_ordering(pat: &SymbolicSparseColMat<usize>) -> Option<(Vec<usize>, Vec<
     for v in 0..n {
         xadj[v + 1] = xadj[v] + deg[v] as i32;
     }
+    drop(deg);
     let mut fill: Vec<usize> = xadj[..n].iter().map(|&v| v as usize).collect();
     let mut adj = vec![0i32; xadj[n] as usize];
     for c in 0..n {
@@ -94,6 +95,7 @@ fn metis_ordering(pat: &SymbolicSparseColMat<usize>) -> Option<(Vec<usize>, Vec<
             }
         }
     }
+    drop(fill);
     let mut nv = n as i32;
     let mut perm = vec![0i32; n];
     let mut iperm = vec![0i32; n];
@@ -128,7 +130,7 @@ fn metis_ordering(pat: &SymbolicSparseColMat<usize>) -> Option<(Vec<usize>, Vec<
 /// 2 は 2026-10-09 の比較 (auto の内点法を成分ごとに解くのと合わせて) で既定にした: Mittelmann 9 問のシフト付き幾何平均
 /// 0.818 倍 (nug08-3rd 425 → 160 秒、supportcase10 26 → 18 秒)、Netlib + Kennington 0.998 倍。以前 METIS で悪化した
 /// fome13 は、auto で 8 成分をまとめて 1 つの内点法で解いていたのが原因で、成分ごとに解けば悪化しない。
-fn symbolic_with_ordering(pat: &SymbolicSparseColMat<usize>, dbg: bool, limit: usize) -> Option<SymbolicCholesky<usize>> {
+fn symbolic_with_ordering(pat: &std::sync::Arc<SymbolicSparseColMat<usize>>, dbg: bool, limit: usize) -> Option<SymbolicCholesky<usize>> {
     crate::memguard::trace(&format!("IPM symbolic start (pattern nnz {}, dim {})", pat.compute_nnz(), pat.nrows()));
     // 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `y`: 並べ替え・記号分解の前。大きさは AMD の作業の配列 (対称にしたパターンの番号 8 B × 2 + 消去の木の
     // 並び 8 B、次元あたり 8 B の配列 10 本) と記号分解の結果 (列の先頭 8 B × 次元)
@@ -146,7 +148,7 @@ fn symbolic_with_ordering(pat: &SymbolicSparseColMat<usize>, dbg: bool, limit: u
     Some(s)
 }
 
-fn symbolic_with_ordering_inner(pat: &SymbolicSparseColMat<usize>, dbg: bool, limit: usize) -> Option<SymbolicCholesky<usize>> {
+fn symbolic_with_ordering_inner(pat: &std::sync::Arc<SymbolicSparseColMat<usize>>, dbg: bool, limit: usize) -> Option<SymbolicCholesky<usize>> {
     let size = (pat.compute_nnz() + pat.nrows()) as f64;
     crate::cancel::alt_chunk(crate::ticks::IC_AMD, size);
     // `ENOMOTO_IPM_ORDER_DETACH` (既定オン、2026-11-29、`0` か `off` で前の形): 並べ替え (AMD・METIS) と記号分解は faer・METIS の中で
@@ -172,7 +174,8 @@ fn symbolic_with_ordering_inner(pat: &SymbolicSparseColMat<usize>, dbg: bool, li
         }
         // 同時に計算するか (下の `rayon::join`) は、呼んだスレッドの rayon のスレッド数で決める (別スレッドは rayon の外なので)
         let par = rayon::current_num_threads() > 1;
-        let pat = pat.clone();
+        // パターンは共有する (写さない)。待つのをやめた後も別スレッドが使い終わるまで生きている
+        let pat = std::sync::Arc::clone(pat);
         let (tx, rx) = std::sync::mpsc::channel();
         // 0: 計算中、1: 終わった、2: 呼び手が待つのをやめた ([`ORDER_ABANDONED`] に数えてある)
         let state = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0));
@@ -607,16 +610,10 @@ pub struct AugKkt {
     pub n: usize,
     /// 等式乗数 (下段) の数。
     pub p: usize,
-    /// `values` 内で上段対角が並ぶ範囲。
-    top_range: Range<usize>,
-    /// `values` 内で下段対角が並ぶ範囲。
-    mid_range: Range<usize>,
-    /// 非零値 (挿入順)。対角以外 (`A`) は構築時のまま。
+    /// 非零値 (`symbolic_base` の順)。上段対角は先頭の `n` 個、下段対角は各列の最後。対角以外 (`A`) は構築時のまま。
     values: Vec<f64>,
     /// 固定の非零パターン (上三角)。
-    symbolic_base: SymbolicSparseColMat<usize>,
-    /// 三つ組の並べ替え順序。
-    order: ValuesOrder<usize>,
+    symbolic_base: std::sync::Arc<SymbolicSparseColMat<usize>>,
     /// AMD 順序付きの記号分解。
     chol_symbolic: SymbolicCholesky<usize>,
     /// 数値分解 `L D Lᵀ` の値。
@@ -668,36 +665,32 @@ impl AugKkt {
         let p = a.nrows();
         let n = a.ncols();
         let dim = n + p;
-        let mut positions: Vec<(usize, usize)> = Vec::with_capacity(dim + a.compute_nnz());
-        let mut values: Vec<f64> = Vec::with_capacity(dim + a.compute_nnz());
-        for i in 0..n {
-            positions.push((i, i));
-            values.push(1.0);
-        }
-        let top_range = 0..n;
+        // 上三角のパターンと値を列の順に直接書く: 列 `j < n` は対角だけ、列 `n + i` は `A` の行 `i` (列番号の昇順) と対角。
+        // 前は (行, 列) の組を全部並べて faer に並べ替えさせていたので、非零ごとに一時で 48 B、終わりまで 8 B (順序) 余計に持っていた
+        // (analysis/memlp_20270101)
+        let cap = dim + a.compute_nnz();
+        let (mut col_ptr, mut row_ind, mut values) = (Vec::with_capacity(dim + 1), Vec::with_capacity(cap), Vec::with_capacity(cap));
+        col_ptr.extend(0..=n);
+        row_ind.extend(0..n);
+        values.resize(n, 1.0);
         for i in 0..p {
             for (j, v) in csr_row_iter(a, i) {
                 if v != 0.0 {
-                    positions.push((j, n + i));
+                    row_ind.push(j);
                     values.push(v);
                 }
             }
-        }
-        let mid_start = positions.len();
-        for i in 0..p {
-            positions.push((n + i, n + i));
+            row_ind.push(n + i);
             values.push(-1.0);
+            col_ptr.push(row_ind.len());
         }
-        let mid_range = mid_start..positions.len();
-        crate::memguard::trace(&format!("AugKkt: positions built ({} entries, dim {dim})", positions.len()));
-        let (symbolic_base, order) =
-            SymbolicSparseColMat::<usize>::try_new_from_indices(dim, dim, &positions).expect("valid KKT sparsity pattern");
-        crate::memguard::trace("AugKkt: pattern built (try_new_from_indices)");
+        crate::memguard::trace(&format!("AugKkt: pattern built ({} entries, dim {dim})", row_ind.len()));
+        let symbolic_base = std::sync::Arc::new(SymbolicSparseColMat::<usize>::new_checked(dim, dim, col_ptr, None, row_ind));
         // `ENOMOTO_T_AUG_ORDER=1` (既定): 正規方程式と同じ並べ替えの選び方 (AMD と METIS の演算量の少ない方)。0 は AMD だけ。
         let chol_symbolic = if tunable!("ENOMOTO_T_AUG_ORDER", 1u8, u8) == 1 {
             symbolic_with_ordering(&symbolic_base, env_str!("ENOMOTO_DEBUG_IPM").is_some(), max_nnz)?
         } else {
-            factorize_symbolic_cholesky::<usize>(symbolic_base.as_ref(), Side::Upper, SymmetricOrdering::Amd, Default::default()).ok()?
+            factorize_symbolic_cholesky::<usize>((*symbolic_base).as_ref(), Side::Upper, SymmetricOrdering::Amd, Default::default()).ok()?
         };
         if chol_symbolic.len_values() > max_nnz {
             if env_str!("ENOMOTO_DEBUG_IPM").is_some() {
@@ -726,11 +719,8 @@ impl AugKkt {
         Some(AugKkt {
             n,
             p,
-            top_range,
-            mid_range,
             values,
             symbolic_base,
-            order,
             chol_symbolic,
             l_values,
             numeric_buf,
@@ -758,12 +748,12 @@ impl AugKkt {
     pub fn factor(&mut self, top: &[f64], mid: &[f64]) {
         debug_assert_eq!(top.len(), self.n);
         debug_assert_eq!(mid.len(), self.p);
-        self.values[self.top_range.clone()].copy_from_slice(top);
-        self.values[self.mid_range.clone()].copy_from_slice(mid);
+        self.values[..self.n].copy_from_slice(top);
+        for (&end, &v) in self.symbolic_base.col_ptrs()[self.n + 1..].iter().zip(mid) {
+            self.values[end - 1] = v;
+        }
         self.top.copy_from_slice(top);
         self.mid.copy_from_slice(mid);
-        let a_upper = SparseColMat::<usize, f64>::new_from_order_and_values(self.symbolic_base.clone(), &self.order, &self.values)
-            .expect("value reorder failed");
         let reg = LdltRegularization {
             dynamic_regularization_signs: Some(&self.signs),
             dynamic_regularization_delta: tunable!("ENOMOTO_T_KKT_PIVOT_DELTA", PIVOT_DELTA, f64),
@@ -771,13 +761,13 @@ impl AugKkt {
         };
         if let Some(mf) = self.mf.as_mut() {
             let t_aug = std::time::Instant::now();
-            let ok = mf.factor(a_upper.values(), reg.dynamic_regularization_delta, reg.dynamic_regularization_epsilon);
+            let ok = mf.factor(&self.values, reg.dynamic_regularization_delta, reg.dynamic_regularization_epsilon);
             if let Some((work, crit, bigsum, critb)) = mf.trace_summary() {
                 eprintln!("MFTRACE wall={:.4} work={work:.4} crit={crit:.4} big={bigsum:.4} crit_big={critb:.4} threads={}", t_aug.elapsed().as_secs_f64(), rayon::current_num_threads());
             }
             self.n_regularized = super::multifrontal::DYNREG.swap(0, std::sync::atomic::Ordering::Relaxed);
             if env_str!("ENOMOTO_DEBUG_REFINE").is_some() {
-                let vmax = a_upper.values().iter().fold(0.0f64, |m, v| m.max(v.abs()));
+                let vmax = self.values.iter().fold(0.0f64, |m, v| m.max(v.abs()));
                 eprintln!("FACTOR aug mf ok={ok} dynreg={} max|value|={vmax:.2e} top[min,max]=[{:.2e},{:.2e}] mid[min,max]=[{:.2e},{:.2e}]", self.n_regularized,
                     top.iter().cloned().fold(f64::INFINITY, f64::min), top.iter().cloned().fold(0.0, f64::max),
                     mid.iter().cloned().fold(f64::INFINITY, f64::min), mid.iter().cloned().fold(f64::NEG_INFINITY, f64::max));
@@ -793,7 +783,7 @@ impl AugKkt {
         }
         let _ = self.chol_symbolic.factorize_numeric_ldlt::<f64>(
             &mut self.l_values,
-            a_upper.as_ref(),
+            faer::sparse::SparseColMatRef::new((*self.symbolic_base).as_ref(), self.values.as_slice()),
             Side::Upper,
             reg,
             factor_par(self.chol_symbolic.len_values()),
@@ -910,7 +900,7 @@ pub struct NormalKkt {
     diag_dest: Vec<u32>,
     /// CSC の値 (上三角)。
     values: Vec<f64>,
-    symbolic_base: SymbolicSparseColMat<usize>,
+    symbolic_base: std::sync::Arc<SymbolicSparseColMat<usize>>,
     chol_symbolic: SymbolicCholesky<usize>,
     l_values: Vec<f64>,
     numeric_buf: GlobalPodBuffer,
@@ -1076,17 +1066,21 @@ impl NormalKkt {
         for j in 0..n {
             cnt[j + 1] += cnt[j];
         }
-        let col_ptr = cnt.clone();
-        let mut fill = cnt;
+        // `col_ptr[j]` を列 `j` の次の書き込み位置に使い、後で 1 つずらして戻す
+        let mut col_ptr = cnt;
         let mut col_ent = vec![(0usize, 0.0f64); col_ptr[n]];
         for i in 0..p {
             for (j, v) in csr_row_iter(a, i) {
                 if v != 0.0 {
-                    col_ent[fill[j]] = (i, v);
-                    fill[j] += 1;
+                    col_ent[col_ptr[j]] = (i, v);
+                    col_ptr[j] += 1;
                 }
             }
         }
+        for j in (1..=n).rev() {
+            col_ptr[j] = col_ptr[j - 1];
+        }
+        col_ptr[0] = 0;
         let dense_cols = dense_cols_of(&col_ptr, p);
         let mut is_dense = vec![false; n];
         for &j in &dense_cols {
@@ -1139,7 +1133,9 @@ impl NormalKkt {
                 m_ptr[c + 1] = m_rows.len();
             }
         }
-        let symbolic_base = SymbolicSparseColMat::<usize>::new_checked(p, p, m_ptr, None, m_rows);
+        // 伸ばした余りを返す
+        m_rows.shrink_to_fit();
+        let symbolic_base = std::sync::Arc::new(SymbolicSparseColMat::<usize>::new_checked(p, p, m_ptr, None, m_rows));
         if normal_lb2() {
             let z = symbolic_base.compute_nnz();
             if z > max_factor_nnz() {
@@ -1154,6 +1150,37 @@ impl NormalKkt {
                 return None;
             }
         }
+        drop(is_dense);
+        if dbg {
+            eprintln!(
+                "NormalKkt: dense_cols={} triplets={n_trip} pattern nnz={} built in {:.2}s",
+                dense_cols.len(),
+                symbolic_base.compute_nnz(),
+                t0.elapsed().as_secs_f64()
+            );
+        }
+        // 0: faer、1: MKL PARDISO (試験用)、2: 自前のマルチフロンタル法 (既定、第 61 回の比較で決めた)。
+        let backend = tunable!("ENOMOTO_T_CHOL_BACKEND", 2u8, u8);
+        if g5cancel() {
+            return None;
+        }
+        let chol_symbolic = symbolic_with_ordering(&symbolic_base, dbg, max_factor_nnz())?;
+        if g5cancel() {
+            return None;
+        }
+        if dbg {
+            eprintln!("NormalKkt: symbolic (AMD) nnz(L)={} at {:.2}s", chol_symbolic.len_values(), t0.elapsed().as_secs_f64());
+        }
+        // 因子の大きさの判定はマルチフロンタル法の準備 (因子の値の配列 `nnz(L)` 個を確保する) より前に行う
+        // (後で判定していたので、rmine15 の元の問題で 61 億個 = 48.8 GB を確保しようとして落ちた)。
+        if chol_symbolic.len_values() > max_factor_nnz() {
+            if dbg {
+                eprintln!("NormalKkt: nnz(L)={} exceeds {} (flops {:.2e}); giving up", chol_symbolic.len_values(), max_factor_nnz(), chol_flops(&chol_symbolic));
+            }
+            NORMAL_TOO_LARGE.with(|c| c.set(true));
+            return None;
+        }
+        // 行き先の表は並べ替えの間は使わないので、因子の大きさが決まってから作る (並べ替えの頂に重ねない)
         // 各組の行き先 (CSC の値の位置) を列内の二分探索で求める (組の順は `trip_start` と同じ)。
         let col_ptrs = symbolic_base.col_ptrs();
         let row_idx = symbolic_base.row_indices();
@@ -1188,35 +1215,7 @@ impl NormalKkt {
             }
         }
         let diag_dest: Vec<u32> = (0..p).map(|i| find(i, i)).collect();
-        if dbg {
-            eprintln!(
-                "NormalKkt: dense_cols={} triplets={n_trip} pattern nnz={} built in {:.2}s",
-                dense_cols.len(),
-                symbolic_base.compute_nnz(),
-                t0.elapsed().as_secs_f64()
-            );
-        }
-        // 0: faer、1: MKL PARDISO (試験用)、2: 自前のマルチフロンタル法 (既定、第 61 回の比較で決めた)。
-        let backend = tunable!("ENOMOTO_T_CHOL_BACKEND", 2u8, u8);
-        if g5cancel() {
-            return None;
-        }
-        let chol_symbolic = symbolic_with_ordering(&symbolic_base, dbg, max_factor_nnz())?;
-        if g5cancel() {
-            return None;
-        }
-        if dbg {
-            eprintln!("NormalKkt: symbolic (AMD) nnz(L)={} at {:.2}s", chol_symbolic.len_values(), t0.elapsed().as_secs_f64());
-        }
-        // 因子の大きさの判定はマルチフロンタル法の準備 (因子の値の配列 `nnz(L)` 個を確保する) より前に行う
-        // (後で判定していたので、rmine15 の元の問題で 61 億個 = 48.8 GB を確保しようとして落ちた)。
-        if chol_symbolic.len_values() > max_factor_nnz() {
-            if dbg {
-                eprintln!("NormalKkt: nnz(L)={} exceeds {} (flops {:.2e}); giving up", chol_symbolic.len_values(), max_factor_nnz(), chol_flops(&chol_symbolic));
-            }
-            NORMAL_TOO_LARGE.with(|c| c.set(true));
-            return None;
-        }
+        drop(pos_table);
         // 2: faer が supernodal を選び、演算量の見積もりが `ENOMOTO_T_MF_MIN_FLOPS` 以上なら自前のマルチフロンタル法で
         // 分解する (小さな・simplicial 向きの因子は faer のまま: osa-60 は因子が 3.2 万で、supernodal にすると遅い)。
         let mf = if backend == 2 && chol_flops(&chol_symbolic) >= tunable!("ENOMOTO_T_MF_MIN_FLOPS", 2e7f64, f64) {
@@ -1733,7 +1732,7 @@ impl NormalKkt {
             let (a, n_) = c.get();
             c.set((a + t_asm.elapsed().as_secs_f64(), n_));
         });
-        let m = faer::sparse::SparseColMatRef::<usize, f64>::new(self.symbolic_base.as_ref(), &self.values);
+        let m = faer::sparse::SparseColMatRef::<usize, f64>::new((*self.symbolic_base).as_ref(), &self.values);
         let reg = faer::sparse::linalg::cholesky::LltRegularization {
             dynamic_regularization_delta: tunable!("ENOMOTO_T_NORMAL_PIVOT_DELTA", 1e-8, f64),
             dynamic_regularization_epsilon: tunable!("ENOMOTO_T_NORMAL_PIVOT_EPS", 1e-14, f64),
@@ -2377,7 +2376,7 @@ mod chol_bench {
         let t0 = std::time::Instant::now();
         let mf_mode = std::env::var("ENOMOTO_T_CHOL_BACKEND").map_or(false, |v| v == "2");
         super::FORCE_SUPERNODAL.with(|c| c.set(mf_mode));
-        let chol = super::symbolic_with_ordering(&sym, false, usize::MAX).unwrap();
+        let chol = super::symbolic_with_ordering(&std::sync::Arc::new(sym.clone()), false, usize::MAX).unwrap();
         super::FORCE_SUPERNODAL.with(|c| c.set(false));
         if mf_mode {
             let t0 = std::time::Instant::now();
