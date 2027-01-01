@@ -7101,7 +7101,7 @@ mod tests {
         let (x, w) = (nums(2), nums(3));
         let n = d.cost.len();
         assert_eq!(b.len(), d.rows.len());
-        let mut lp = TwoStageLp::new(&d.col_lb, &d.col_ub, &d.cost, &d.rows, &d.row_lo, &d.row_hi);
+        let mut lp = TwoStageLp::new(&d.col_lb, &d.col_ub, &d.cost, &(0..d.rows.len()).map(|i| d.rows.row(i).collect()).collect::<Vec<_>>(), &d.row_lo, &d.row_hi);
         if mode == "slack" {
             lp.set_basis_cols(&(n..n + b.len()).collect::<Vec<_>>(), Some(&vec![0.0; n]));
         } else {

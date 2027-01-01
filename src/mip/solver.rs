@@ -35900,7 +35900,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // `s` (切り分け用): どの節でも、列・行と式の上位を同じ本数だけ必ず強分枝する (信頼度・予算・lookahead で止めない)
         let sball = self.brrow.is_some() && !brdeep && super::brrow::has('s');
         let allow_sb = allow_sb || sball;
-        if self.brx.on && !brdeep && hybrid && !self.params.submip && !self.brx_add_cands(&mut cands, &mut brpen, frac, node_obj, allow_sb) {
+        // `v`: 減り分が手間に見合う節・候補だけ、行・式を作って測る (始めの比べの相手は、予測で一番の列)
+        let brv = self.brrow.is_some() && !brdeep && super::brrow::has('v') && hybrid && !self.params.submip;
+        if brv {
+            let top = cands.iter().filter(|c| c.0 < self.p.n).max_by(|a, b| a.2.total_cmp(&b.2)).map(|c| (c.0, c.1));
+            self.brv_begin(top, &brpen);
+        }
+        let brgen = self.brx.on && !brdeep && hybrid && !self.params.submip && (!brv || self.brv_gen(node_obj, reliable_thr));
+        if brgen && !self.brx_add_cands(&mut cands, &mut brpen, frac, node_obj, allow_sb) {
             return BranchAction::Resolve;
         }
         // `N` (切り分け用): 行・式の候補は作り、LP にも足すが、選ばない
@@ -36090,7 +36097,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                 }
             }
-            if is_reliable || !allow_sb || tried >= max_tried || la_stop(self, &mut plsb) || self.time_up() || (self.sb_iters as f64) > maxsb {
+            let brskip = brv && !is_reliable && allow_sb && j >= self.p.n && !self.brv_worth(j, v, &brpen, node_obj, reliable_thr);
+            if brskip || is_reliable || !allow_sb || tried >= max_tried || la_stop(self, &mut plsb) || self.time_up() || (self.sb_iters as f64) > maxsb {
                 // 診断 `ENOMOTO_MIP_DYNCOUNT`: 止めた理由 (上の判定と同じ順に、副作用のない読みだけで分ける)
                 if !self.params.submip && !dc_sb_stopped && super::dyncount::on() {
                     dc_sb_stopped = true;
@@ -36123,6 +36131,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 } else {
                     pscore
                 };
+                if brv {
+                    self.brv_seen(j, self.brv_pred(j, v, &brpen), best.is_none_or(|(_, _, s)| pscore > s));
+                }
                 if best.is_none_or(|(_, _, s)| pscore > s) {
                     best = Some((j, v, pscore));
                     best_sb = None;
@@ -37210,6 +37221,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if let Some(pn) = plsb.as_mut() {
                 self.plsb_record(pn, gains[0], gains[1]);
             }
+            if brv {
+                self.brv_measured(j, gains);
+                self.brv_seen(j, gains, best.is_none_or(|(_, _, s)| score > s));
+            }
             if best.is_none_or(|(_, _, s)| score > s) {
                 best = Some((j, v, score));
                 best_sb = Some((j, child_obj[0], child_obj[1]));
@@ -37225,6 +37240,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // `q`: 強分枝を終えたら作業のスレッドを止めて待つ
         drop(parsb_pipe.take());
+        if brgen && brv {
+            self.brv_end();
+        }
         if self.params.verbose && self.nodes <= 1 && self.pool_tid == 0 && tried > 0 {
             eprintln!("MIP: root node strong branching: {} candidates, {:.3}s", tried, sb_t0.elapsed().as_secs_f64());
         }

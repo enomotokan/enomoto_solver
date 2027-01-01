@@ -1494,6 +1494,30 @@ impl CsrRowBuilder {
     }
 }
 
+/// 行 `i` を `fill(i, &mut 行)` (渡すときは空) で順に作り、[`csr_from_rows`] と同じ行列にする。全行の `Vec<Vec<_>>` を作らない
+/// (analysis/memlp_20270101: 内点法の直前に、この一時の行が行列と同じ大きさだけ重なっていた)。`nnz` は非零の数の上限。
+/// 重複列があれば三つ組の経路で作り直すので、`fill` は同じ `i` に何度呼んでも同じ行を返すこと。
+pub(crate) fn csr_from_row_fn(n_rows: usize, n_cols: usize, nnz: usize, mut fill: impl FnMut(usize, &mut Vec<(usize, f64)>)) -> FaerCsr {
+    let mut builder = CsrRowBuilder::with_capacity(n_cols, n_rows, nnz);
+    let mut row = Vec::new();
+    for i in 0..n_rows {
+        row.clear();
+        fill(i, &mut row);
+        if !builder.push_row(&row) {
+            drop(builder);
+            let rows: Vec<Vec<(usize, f64)>> = (0..n_rows)
+                .map(|i| {
+                    let mut r = Vec::new();
+                    fill(i, &mut r);
+                    r
+                })
+                .collect();
+            return csr_from_rows(&rows, n_cols);
+        }
+    }
+    builder.finish()
+}
+
 /// faer の [`FaerCsr`] の行 `i` を `(列, 値)` のイテレータとして返す
 /// (格納された 0 もそのまま返す)。
 #[inline]
@@ -1571,16 +1595,37 @@ pub fn csr_mat_t_vec_into(mat: &FaerCsr, y: &[f64], out: &mut [f64]) {
 }
 
 /// `mat` (`m x n`) の転置 `matᵀ` (`n x m`) を行圧縮で作る (内点法で `Aᵀ y` を行ごとに並列に計算するため。
-/// 行圧縮のまま `Aᵀ y` を足し込むと逐次になる)。
+/// 行圧縮のまま `Aᵀ y` を足し込むと逐次になる)。厳密な 0 は捨てる。計数ソート 1 回で作る。
 pub fn csr_transpose(mat: &FaerCsr) -> FaerCsr {
     let r = mat.as_ref();
-    let mut rows: Vec<Vec<(usize, f64)>> = vec![Vec::new(); r.ncols()];
-    for i in 0..r.nrows() {
+    let (m, n) = (r.nrows(), r.ncols());
+    let mut ptr = vec![0usize; n + 1];
+    for i in 0..m {
         for (j, &v) in r.col_indices_of_row(i).zip(r.values_of_row(i)) {
-            rows[j].push((i, v));
+            ptr[j + 1] += (v != 0.0) as usize;
         }
     }
-    csr_from_rows(&rows, r.nrows())
+    for j in 0..n {
+        ptr[j + 1] += ptr[j];
+    }
+    let (mut ind, mut val) = (vec![0usize; ptr[n]], vec![0.0f64; ptr[n]]);
+    // `ptr[j]` を行 `j` の次の書き込み位置に使い、後で 1 つずらして戻す
+    for i in 0..m {
+        for (j, &v) in r.col_indices_of_row(i).zip(r.values_of_row(i)) {
+            if v != 0.0 {
+                let p = &mut ptr[j];
+                ind[*p] = i;
+                val[*p] = v;
+                *p += 1;
+            }
+        }
+    }
+    for j in (1..=n).rev() {
+        ptr[j] = ptr[j - 1];
+    }
+    ptr[0] = 0;
+    // 同じ行に同じ列が 2 度あれば `new_checked` が止める ([`FaerCsr`] は重複列を持たない約束)
+    FaerCsr::new(faer::sparse::SymbolicSparseRowMat::new_checked(n, m, ptr, None, ind), val)
 }
 
 /// `mat * x` を新しい `Vec` で返す (`mat_vec_into` の確保版)。

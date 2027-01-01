@@ -19,7 +19,7 @@ import os
 import time
 import warnings
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import List, Optional, Sequence
 
 from . import _core
 from .constraint import Constraint
@@ -79,13 +79,17 @@ class Model:
     def __init__(self):
         """空のモデルを作る。"""
         self._core = _core.PyModel()
-        self._variables: List["Variable"] = []  # noqa: F821 - 循環 import を避けるため Variable は遅延 import
-        self._objective: Optional[Function] = None
+        # MPS から読んだ列 (番号は 0 から) の名前と、そのうち求められて作った Variable (番号 -> Variable)。列ごとの Variable は
+        # 1 つ約 500 B あり、大きい問題では求解中ずっと数 GB を占めるので、求められるまで作らない (analysis/memlp_20270101)
+        self._read_names: Sequence[str] = ()
+        self._read_variables: dict = {}
+        self._variables: List["Variable"] = []  # noqa: F821 - add_variable で作った変数 (循環 import を避けるため Variable は遅延 import)
+        self._has_objective = False
         self._sense = "minimize"
         self._constraints: List[Constraint] = []
         self._solution: Optional[Solution] = None
         self._name = ""  # 問題の名前 (MPS の NAME。readModel で設定)
-        self._names: Optional[dict] = None  # get_variable 用の 名前 -> Variable (遅延して作る)
+        self._names: Optional[dict] = None  # get_variable 用の、_variables の 名前 -> Variable (遅延して作る)
 
     # -- 変数 --------------------------------------------------------------
     def add_variable(self, vtype, lb: float, ub: float, name: Optional[str] = None) -> "Variable":  # noqa: F821
@@ -120,7 +124,7 @@ class Model:
             raise TypeError(f"Model.set_objective expects a Function, got {type(f).__name__}")
         if sense not in ("minimize", "maximize"):
             raise ValueError("sense must be 'minimize' or 'maximize'")
-        self._objective = f
+        self._has_objective = True
         self._sense = sense
         self._core.set_objective(f.nonzero_terms(), f.constant, sense)
 
@@ -236,29 +240,24 @@ class Model:
         境界・右辺・範囲の絶対値 1e20 以上の値は無限大とみなす (HiGHS と同じ。係数はそのまま)。
         読み込んだ後に ``add_variable`` や ``add_constraint`` で変数・制約を足してもよい。
         変数・目的関数・制約のどれかが既にある Model では ValueError。"""
-        from .variable import Variable
-
-        if self._variables or self._constraints or self._objective is not None or self._core.n_variables():
+        if self._variables or self._constraints or self._has_objective or self._core.n_variables():
             raise ValueError("Model.readModel needs an empty Model (create a new one with Model())")
         p = os.fspath(path)
         opener = gzip.open if p.endswith(".gz") else open
-        with opener(p, "rt", encoding="latin-1") as fh:
-            text = fh.read()
-        name, col_names, notes = self._core.read_mps(text)
+        with opener(p, "rb") as fh:
+            # Rust コアが塊ごとに読む。固定欄形式で読み直すときは始めに戻して渡す
+            def start():
+                fh.seek(0)
+                return fh
+
+            name, self._read_names, notes = self._core.read_mps_file(start)
         if notes:
             # 定義されていない行・列への参照は飛ばして読む (HiGHS と同じ)。最初の数件だけ見せる
             shown = "; ".join(notes[:3]) + (f"; ... ({len(notes)} in total)" if len(notes) > 3 else "")
             warnings.warn(f"readModel({p!r}): {shown}", stacklevel=2)
-        lb, ub, is_int = self._core.variable_bounds()
-        # Rust コアに登録済みの列を指す Variable を作る
-        for j, cname in enumerate(col_names):
-            vtype = "integer" if is_int[j] else "continuous"
-            self._variables.append(Variable._attach(self, j, vtype, lb[j], ub[j], cname))
-        coeffs, constant, sense = self._core.objective_terms()
-        self._objective = Function(self, dict(coeffs), constant)
-        self._sense = sense
+        self._has_objective = True
+        self._sense = self._core.objective_sense()
         self._name = name
-        self._names = None
 
     # MPS を読む口の別名 (このパッケージの他のメソッドに合わせた snake_case)
     read_model = readModel
@@ -266,7 +265,18 @@ class Model:
     @property
     def variables(self) -> List["Variable"]:  # noqa: F821
         """登録順 (MPS を読んだときは列の順) の変数の一覧 (複製)。"""
-        return list(self._variables)
+        return [self._read_variable(j) for j in range(len(self._read_names))] + self._variables
+
+    def _read_variable(self, j: int) -> "Variable":  # noqa: F821
+        """MPS から読んだ列 ``j`` の変数。初めて求められたときに作り、次からは同じものを返す。"""
+        v = self._read_variables.get(j)
+        if v is None:
+            from .variable import Variable
+
+            lb, ub, is_int = self._core.variable(j)
+            v = Variable._attach(self, j, "integer" if is_int else "continuous", lb, ub, self._read_names[j])
+            self._read_variables[j] = v
+        return v
 
     def get_variable(self, name: str) -> "Variable":  # noqa: F821
         """名前が ``name`` の変数を返す。見つからなければ KeyError。"""
@@ -274,7 +284,13 @@ class Model:
         if names is None or len(names) != len(self._variables):
             names = {v.name: v for v in self._variables}
             self._names = names
-        return names[name]
+        # 同じ名前なら後から足した変数を返す
+        if name in names:
+            return names[name]
+        j = self._read_names.find(name) if self._read_names else None
+        if j is None:
+            raise KeyError(name)
+        return self._read_variable(j)
 
     # -- 求解 ------------------------------------------------------------
     def solve(
@@ -355,7 +371,7 @@ class Model:
                 stacklevel=2,
             )
             lp_solver = root_solver
-        if lp_solver not in (None, "auto") and any(v.vtype == "integer" for v in self._variables):
+        if lp_solver not in (None, "auto") and self._core.n_integers():
             warnings.warn(
                 f"lp_solver={lp_solver!r} has no effect on a model with integer variables: "
                 "the relaxations of an integer program are always solved by the slope-intercept dual two-phase method",
@@ -367,7 +383,7 @@ class Model:
                 raise TypeError(f"seed must be an int or None, got {type(seed).__name__}")
             if not 0 <= seed < 2**64:
                 raise ValueError(f"seed must be in [0, 2**64), got {seed}")
-        if log and self._objective is not None:
+        if log and self._has_objective:
             self._log_header(threads)
         t0 = time.perf_counter()
         result = self._core.solve(
@@ -397,7 +413,7 @@ class Model:
 
     def _log_header(self, threads: Optional[int]) -> None:
         """``solve(log=True)`` の最初の案内と問題の大きさを出す。"""
-        n_int = sum(1 for v in self._variables if v.vtype == "integer")
+        n_int = self._core.n_integers()
         nnz = self._core.n_nonzeros()
         used = min(max(threads or _core.default_threads(), 1), _core.max_threads())
         print(_BANNER.format(version=_version()).replace("  ", " "), flush=True)
@@ -420,5 +436,5 @@ class Model:
         return (
             f"Model(variables={self._core.n_variables()}, "
             f"constraints={self._core.n_constraints()}, "
-            f"objective={'set' if self._objective is not None else 'unset'})"
+            f"objective={'set' if self._has_objective else 'unset'})"
         )
