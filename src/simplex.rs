@@ -2697,6 +2697,7 @@ fn solve_lp_dual_full_status(variables: &[VariableData], objective: &Objective, 
     // 出口の確かめに落ちた後の締めた解き直し ([`lpcheck::solve`]): 右辺と境界を 2 の冪 `k` 倍にして解き、点を戻す。丸めは入らず、
     // 主の許容 (絶対値) が元の座標で `1/k` になる
     let k = TIGHTEN.with(|t| t.replace(1.0));
+    lpcheck::SOLVED_SIZE.with(|s| s.set(std.b.iter().chain(&std.lb).chain(&std.ub).map(|v| v.abs()).filter(|v| v.is_finite()).fold(0.0, f64::max)));
     if k != 1.0 {
         std.off.cols.iter_mut().for_each(|v| *v *= k);
         std.off.rest *= k;

@@ -1677,6 +1677,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) brrow: Option<std::sync::Arc<super::brrow::Units>>,
     /// `ENOMOTO_MIP_BRROW` の `b`: 強分枝で測った伸びの和と、同じ候補の双対単体法 1 歩分の伸びの和 (予測の目盛り合わせ)
     pub(super) brrow_cal: [f64; 2],
+    /// `ENOMOTO_MIP_BRROW` の `e`: 行を足して分ける式の表
+    pub(super) brx: super::brrow::Exprs,
     /// 試作 `ENOMOTO_MIP_DUALSTACK` ([`super::dualstack`]): 列ごとの、いちばん強い双対の根拠
     pub(super) ds: super::dualstack::Store,
     pub(super) incumbent: Option<(f64, Vec<f64>)>,
@@ -2491,7 +2493,7 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) rens_succ: (f64, u32),
     pub(super) rens_infeas: (f64, u32),
     /// ノードの LP (強分岐以外) に使った反復数と回数。
-    node_iters: u64,
+    pub(super) node_iters: u64,
     /// `ENOMOTO_MIP_NODELP_BFRT_GROUP=h` (既定、analysis/lpwarm_20261211): このスレッドのノードの LP が重いと分かった後か (一度立てたら下ろさない)
     nbg_heavy: bool,
     /// 試作 `ENOMOTO_MIP_NODELP_BFRT_GROUP=c` (analysis/lpwarm_20261211): このスレッドの [ノードの種類][腕] ごとの
@@ -10900,6 +10902,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         queue: NodeQueue::new(),
         brrow: None,
         brrow_cal: [0.0; 2],
+        brx: Default::default(),
         pc: snap.as_ref().map_or_else(
             || {
                 let mut pc = Pseudocost::new(p.n);
@@ -26536,6 +26539,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 super::fold::count_node(self.p, &self.dom.lo, &self.dom.up, node.depth as usize);
             }
             self.sync_lp();
+            self.brx_sync();
             xp("m_sync");
             // ノードの LP を解く (強分岐で境界が締まったら解き直す)。
             let mut node_obj;
@@ -29162,6 +29166,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if self.brrow.is_some() && col >= self.p.n {
                 super::brrow::count(1, 1);
+                self.brx_note(col, 0);
             }
             let sb_child = self.sb_child_inherit(&node);
             // 試作 `ENOMOTO_MIP_NODE_ROWSCOPE`: 子の行の鎖 = 親の鎖 + このノードで加えて LP に残っている行
@@ -35891,6 +35896,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let pcl_c = super::pcl('c') && !self.params.submip;
         let pcl_ci = tunable!("ENOMOTO_T_MIP_PCL_CI", 0.3, f64);
+        // `ENOMOTO_MIP_BRROW` の `e`: 行を足して分ける式も同じ点数で競わせる。LP に (切らない) 行を足すので、強分枝の前に置く
+        if self.brx.on && hybrid && !self.params.submip && !self.brx_add_cands(&mut cands, &mut brpen, frac, node_obj, allow_sb) {
+            return BranchAction::Resolve;
+        }
         let unreliable: usize = cands.iter().filter(|&&(j, _, _)| (self.pc.min_observations(j) as f64) < thr_of(self, j) && !(pcl_c && self.pc.ci_reliable(j, pcl_ci))).count();
         let lookahead = (tunable!("ENOMOTO_T_MIP_SB_LOOKAHEAD", 9.0, f64) * (1.0 + unreliable as f64 / cands.len().max(1) as f64)) as usize;
         let max_tried = tunable!("ENOMOTO_T_MIP_SB_MAXCAND", 100usize, usize);
@@ -36099,6 +36108,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             tried += 1;
             super::brrow::count(3, (j >= self.p.n) as u64);
+            self.brx_note(j, 3);
             // 根の解発見スレッドが動いている間は、強分岐の候補ごとにその解を受け取る (既定で使う。`ENOMOTO_MIP_NO_FIND_POLL_SB` で使わない)。
             // neos-950242 では解発見スレッドの局所探索が 12.5 秒に 4 (= 根の LP の値) を出すが、主は最初のノードの強分岐
             // (約 13 秒) の間受け取らず、25.5 秒まで暫定解が 19 のままだった。暫定解でこのノードが刈れるなら強分岐をやめる
