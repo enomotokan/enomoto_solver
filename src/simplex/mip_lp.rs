@@ -192,6 +192,10 @@ pub struct TwoStageLp {
     /// `ENOMOTO_T_DUAL_TOL_NOISE` (既定 16): 直近の求解の仕上げが緩めた許容で最適と受け入れたときの、c·x と安全なラグランジュの下界の差の上限
     /// ([`sid::take_polish_gap`])。[`Self::objective`] はこれを引いた値を返す (受け入れのない求解では 0 で、前と同じ)
     polish_gap: f64,
+    /// LP の外で足す目的の定数 ([`Self::set_objective_offset`]、既定 0)。目的値の相対差の許容の基準だけに使う。
+    /// 与えられていないか、費用が `obj_off0` の費用の写しと違うあいだ (発見法などの別の目的) は `None`
+    obj_off: Option<f64>,
+    obj_off0: Option<(f64, Arc<[f64]>)>,
     /// 目的値の格子 ([`Self::set_objective_grid`]): 費用がこの写しと同じあいだ、整数解の c·x は刻み `.0` の倍数。
     /// [`Self::objective`] が c·x − gap を格子の点に切り上げるのに使う (gap が 0 なら使わない)
     obj_grid: Option<(f64, Arc<[f64]>)>,
@@ -1812,6 +1816,8 @@ impl TwoStageLp {
             y: vec![0.0; m],
             status: None,
             polish_gap: 0.0,
+            obj_off: None,
+            obj_off0: None,
             obj_grid: None,
             obj_grid_on: false,
             lu: None,
@@ -2308,12 +2314,14 @@ impl TwoStageLp {
     pub fn set_costs(&mut self, c: &[f64]) {
         self.cost.copy_from_slice(c);
         self.obj_grid_on = self.obj_grid.as_ref().is_some_and(|(_, c0)| c0[..] == c[..]);
+        self.obj_off = self.obj_off0.as_ref().filter(|(_, c0)| c0[..] == c[..]).map(|v| v.0);
         self.std.c[..self.n].copy_from_slice(c);
         self.status = None;
         self.clear_state_memo();
         if let Some(t) = self.tw.as_mut() {
             let cs: Vec<f64> = c.iter().zip(self.tw_cs.iter()).map(|(v, s)| v * s).collect();
             t.set_costs(&cs);
+            t.obj_off = self.obj_off;
         }
     }
 
@@ -3361,7 +3369,7 @@ impl TwoStageLp {
         let t0 = std::time::Instant::now();
         let ns = |t: std::time::Instant| t.elapsed().as_nanos() as u64;
         let Some(k) = self.prunechk_kind(st, lim.cutoff) else {
-            if st == LpStatus::Optimal && pc::optimal_too() {
+            if st == LpStatus::Optimal && (pc::optimal_too() || pc::offset_mode() == 2 && self.offset_cancels()) {
                 self.prunechk_optimal();
                 pc::add(13, ns(t0));
             }
@@ -3381,7 +3389,7 @@ impl TwoStageLp {
         }
         if k != 2 {
             let v = pc::View { rows: &self.rows, row_lo: &self.row_lo, row_up: &self.row_up, lo: &self.lo, up: &self.up };
-            if pc::polish_ok(&v, &self.cost, &self.row_duals(), (k == 1).then_some(&self.x[..]), lim.cutoff) {
+            if pc::polish_ok(&v, &self.cost, &self.row_duals(), (k == 1).then_some(&self.x[..]), lim.cutoff, self.obj_off.unwrap_or(0.0)) {
                 pc::add(18, 1);
                 return st;
             }
@@ -3430,13 +3438,26 @@ impl TwoStageLp {
         LpStatus::Error
     }
 
+    /// 今の費用の、LP の外で足す目的の定数を与える (元の目的値 = `c·x` + 定数)。[`super::prunechk::size`] と
+    /// [`StdForm::obj_size`] が許容の基準に使う
+    pub(crate) fn set_objective_offset(&mut self, off: f64) {
+        self.obj_off0 = (super::prunechk::offset_mode() != 0 && off.is_finite()).then(|| (off, Arc::from(&self.cost[..])));
+        self.obj_off = self.obj_off0.as_ref().map(|v| v.0);
+    }
+
+    /// 最適値 `c·x` が目的の定数と打ち消し合い、元の目的値が `c·x` より小さいか (`ENOMOTO_MIP_PRUNECHK_OFF=1o` で打ち切り値より下の最適値も検算する場合)
+    fn offset_cancels(&self) -> bool {
+        let v = self.objective();
+        self.obj_off.is_some_and(|o| (v + o).abs() < v.abs())
+    }
+
     /// 最適に終わった LP の値を確かめ、行の重みから言える下界に届かない分を `polish_gap` に入れる ([`Self::objective`] はこれを引く)
     fn prunechk_optimal(&mut self) {
         use super::prunechk as pc;
         pc::add(15, 1);
         let v = pc::View { rows: &self.rows, row_lo: &self.row_lo, row_up: &self.row_up, lo: &self.lo, up: &self.up };
         let obj = self.objective();
-        match pc::optimal_gap(&v, &self.cost, &self.row_duals(), &self.x, obj) {
+        match pc::optimal_gap(&v, &self.cost, &self.row_duals(), &self.x, obj, self.obj_off.unwrap_or(0.0)) {
             Some(g) if g > 0.0 => {
                 pc::add(16, 1);
                 if env_str!("ENOMOTO_MIP_DEBUG_PRUNECHK").is_some() {
@@ -3472,7 +3493,7 @@ impl TwoStageLp {
         if k == 2 {
             self.farkas_ray().is_some_and(|y| super::prunechk::infeasible_ok(&v, &y))
         } else {
-            super::prunechk::bound_ok(&v, &self.cost, &self.row_duals(), cutoff)
+            super::prunechk::bound_ok(&v, &self.cost, &self.row_duals(), cutoff, self.obj_off.unwrap_or(0.0))
         }
     }
 
@@ -4061,6 +4082,7 @@ impl TwoStageLp {
         // 出発の基底は列の番号なので尺度によらない
         let mut t = TwoStageLp { start_basis: self.start_basis.clone(), start_after: self.start_after, ..scaled_copy_of(&self.lo, &self.up, &self.cost, &self.rows, &self.row_lo, &self.row_up, rs, cs, self.share.as_deref()) };
         t.std.tags = self.std.tags.clone();
+        t.obj_off = self.obj_off;
         t
     }
 
@@ -5627,6 +5649,8 @@ impl TwoStageLp {
         let n = self.n;
         // 目的値の定数 (平行移動の分): c·x = c·x' + c·shift
         let const_obj: f64 = (0..n).map(|j| self.cost[j] * self.shift[j]).sum();
+        // 被約費用の符号違いを許す判定など (`sid::fast_finish_dual_bad`) が、`c·x'` でなく元の目的値の大きさでも差を測るように
+        self.std.off = self.obj_off.map_or_else(Default::default, |o| super::ObjOffset { on: true, cols: Vec::new(), rest: const_obj + o, split: false });
         let ctrl = ExtControl {
             iteration_limit: usize::try_from(lim.iteration_limit).unwrap_or(usize::MAX),
             cutoff: lim.cutoff - const_obj,
@@ -5903,7 +5927,7 @@ impl TwoStageLp {
                     let lb = if lb.is_finite() && super::prunechk::stopped_too() {
                         let v = super::prunechk::View { rows: &self.rows, row_lo: &self.row_lo, row_up: &self.row_up, lo: &self.lo, up: &self.up };
                         let y: Vec<f64> = yb.iter().zip(&self.sigma).map(|(y, s)| y * s).collect();
-                        super::prunechk::stopped_bound(&v, &self.cost, &y, lb)
+                        super::prunechk::stopped_bound(&v, &self.cost, &y, lb, self.obj_off.unwrap_or(0.0))
                     } else {
                         lb
                     };
