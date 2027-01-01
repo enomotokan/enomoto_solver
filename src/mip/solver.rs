@@ -109,7 +109,8 @@ pub(crate) static INTNODE_BRANCH: std::sync::atomic::AtomicU64 = std::sync::atom
 #[derive(Debug, Clone, Copy)]
 pub struct MipParams {
     /// 試作 `ENOMOTO_MIP_ZEROCOL` の `m`: 前処理の終わりに費用 0 の内点法を回した (最初の根では `HO4_ACFIX` の `d` を省く)。
-    pub(crate) zerocol_ran: bool,
+    /// 値は、`d` を省く根の再スタートの回数 (前処理の終わり・最初の根の LP の直後で回せば 0、それで再スタートすれば 1)
+    pub(crate) zerocol_ran: Option<u32>,
     /// 時間上限 [秒]。
     pub time_limit: f64,
     /// ノード数上限。
@@ -186,7 +187,7 @@ impl MipParams {
     /// ほかの値は `MipParams { cutoff: .., ..MipParams::submip_base(..) }` の形で上書きする
     pub fn submip_base(time_limit: f64, node_limit: u64, seed: u64) -> MipParams {
         MipParams {
-            zerocol_ran: false,
+            zerocol_ran: None,
             time_limit,
             node_limit,
             rel_gap: 0.0,
@@ -576,7 +577,7 @@ fn light_root_heur(name: &str) -> bool {
 
 impl Default for MipParams {
     fn default() -> Self {
-        MipParams { zerocol_ran: false, time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0, sub_outer: false, wall_end: None, lost_cols: 0, lost_nnz: 0, objub_in: false, nest_off: true, nest_led: None }
+        MipParams { zerocol_ran: None, time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0, sub_outer: false, wall_end: None, lost_cols: 0, lost_nnz: 0, objub_in: false, nest_off: true, nest_led: None }
     }
 }
 
@@ -22127,6 +22128,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.join_fj_thread();
                 return self.finish_root_gap("root LP bound after ROOTLPRND", self.root_bound_now(root_obj));
             }
+        }
+        // 試作 `ENOMOTO_MIP_ZEROCOL` の `r` ([`super::zerocol`]、既定は切): 根の LP の直後に、いつも境界にある整数列を固定し、得なら作り直す
+        if super::zerocol::mode().is_some_and(|v| v.contains('r')) && self.params.restarts == 0 && !self.params.submip && self.snap.is_none() && self.pool_tid == 0 && !self.time_up() && self.zerocol_root() {
+            self.params.zerocol_ran = Some(1);
+            self.force_restart = true;
+            let r = self.maybe_restart();
+            self.force_restart = false;
+            if let Some(r) = r {
+                return r;
+            }
+            self.params.zerocol_ran = Some(0);
         }
         // 試作 `ENOMOTO_MIP_LPLCG` ([`super::lplcg`]): 根の LP の値が刈りの上限に届かなければ、カットの前に LCG を回す (閉じれば根を閉じる)
         if super::lplcg() && !self.params.submip && self.snap.is_none() && self.pool_tid == 0 && !self.lcgt_active() && self.incumbent.is_some() && self.obj_step.is_some() && !self.dom.root_dead && !self.dom.infeasible && root_obj < self.prune_limit() && !self.time_up() && self.hy_lcg_ensure() {

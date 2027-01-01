@@ -5970,8 +5970,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         _ => presolved,
     };
     // 試作 `ENOMOTO_MIP_ZEROCOL` ([`zerocol`]、既定は切): LP の実行可能領域でいつも境界にある整数列を固定し、前処理をもう一巡する (外側の最初の求解だけ)
-    let mut zerocol_ran = false;
-    let presolved = if use_presolve && zerocol::mode().is_some() && outer_first(&params) && !params.submip && !compsplit::in_child() {
+    let mut zerocol_ran = None;
+    let presolved = if use_presolve && zerocol::mode().is_some_and(|v| !v.contains('r')) && outer_first(&params) && !params.submip && !compsplit::in_child() {
         let r = zerocol::after_presolve(p, presolved, &params, &mut zerocol_ran);
         let l = liftspp::take_raw();
         if !l.is_empty() {
@@ -11084,7 +11084,7 @@ fn hnf_presolve(mut prob: MipProblem, mut postsolve: Vec<crate::presolve::Postso
         if !quiet {
             eprintln!("HNFPRE: round {round} tightened {k} columns");
         }
-        // 試作 `ENOMOTO_MIP_CONGFIX`: 列の合同式を「1 つだけ選ぶ」組の候補へ戻す ([`hnf::candidates`])
+        // `ENOMOTO_MIP_CONGFIX`: 列の合同式を「1 つだけ選ぶ」組の候補へ戻す ([`hnf::candidates`])
         let mut k = k;
         if hnf::congfix() {
             let mut q = prob.clone();
@@ -11234,7 +11234,7 @@ fn presolve_mip(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Opti
             });
         }
     }
-    // 試作 `ENOMOTO_MIP_CONGFIX` (既定オフ、[`hnf::candidates`]): 等式の合同で候補を消してから本体に渡す。前処理のかけ直し (入れ子の呼び出し) の
+    // `ENOMOTO_MIP_CONGFIX` (既定オン、[`hnf::candidates`]): 等式の合同で候補を消してから本体に渡す。前処理のかけ直し (入れ子の呼び出し) の
     // たびに見直す。固定・境界は解を 1 つも失わないので、残りの前処理が何も変えなくても締めた問題を返す
     if hnf::congfix() && !submip && !presolve_stop() {
         match congfix_apply(p, &vec![true; p.n], &[], "entry") {
@@ -11251,7 +11251,7 @@ fn presolve_mip(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Opti
     presolve_mip_body(p, verbose, submip, lp_probe_secs)
 }
 
-/// 試作 `ENOMOTO_MIP_CONGFIX`: [`hnf::candidates`] の固定・境界・等式にした行を入れた問題を返す (何も出なければ `None`、実行不能なら `Err`)
+/// `ENOMOTO_MIP_CONGFIX`: [`hnf::candidates`] の固定・境界・等式にした行を入れた問題を返す (何も出なければ `None`、実行不能なら `Err`)
 fn congfix_apply(p: &MipProblem, int_ok: &[bool], info: &[(usize, i64, i64)], tag: &str) -> Result<Option<MipProblem>, ()> {
     let _pt = pretime::guard("congfix");
     let t0 = std::time::Instant::now();
