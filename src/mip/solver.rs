@@ -1673,6 +1673,12 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) lp: L,
     pub(super) queue: NodeQueue,
     pub(super) pc: Pseudocost,
+    /// 試作 `ENOMOTO_MIP_BRROW` ([`super::brrow`]): 左辺が小数の行で分ける分枝の、行の刻みの表 (切なら `None`)
+    pub(super) brrow: Option<std::sync::Arc<super::brrow::Units>>,
+    /// `ENOMOTO_MIP_BRROW` の `b`: 強分枝で測った伸びの和と、同じ候補の双対単体法 1 歩分の伸びの和 (予測の目盛り合わせ)
+    pub(super) brrow_cal: [f64; 2],
+    /// `ENOMOTO_MIP_BRROW` の `e`: 行を足して分ける式の表
+    pub(super) brx: super::brrow::Exprs,
     /// 試作 `ENOMOTO_MIP_DUALSTACK` ([`super::dualstack`]): 列ごとの、いちばん強い双対の根拠
     pub(super) ds: super::dualstack::Store,
     pub(super) incumbent: Option<(f64, Vec<f64>)>,
@@ -2487,7 +2493,7 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) rens_succ: (f64, u32),
     pub(super) rens_infeas: (f64, u32),
     /// ノードの LP (強分岐以外) に使った反復数と回数。
-    node_iters: u64,
+    pub(super) node_iters: u64,
     /// `ENOMOTO_MIP_NODELP_BFRT_GROUP=h` (既定、analysis/lpwarm_20261211): このスレッドのノードの LP が重いと分かった後か (一度立てたら下ろさない)
     nbg_heavy: bool,
     /// 試作 `ENOMOTO_MIP_NODELP_BFRT_GROUP=c` (analysis/lpwarm_20261211): このスレッドの [ノードの種類][腕] ごとの
@@ -6698,7 +6704,7 @@ fn lp_bound_rounded<L: MipLp>(lp: &L, offset: f64) -> bool {
     let mut s = 0.0f64;
     for i in 0..lp.num_rows().min(y.len()) {
         if y[i] != 0.0 {
-            let (lo, up) = lp.row_bounds(i);
+            let (lo, up) = lp.row_bounds_node(i);
             let b = if y[i] > 0.0 { lo } else { up };
             if b.is_finite() {
                 s += (y[i] * b).abs();
@@ -6906,7 +6912,7 @@ fn farkas_ratio<L: MipLp>(lp: &L, n: usize, fixed_exact: bool) -> f64 {
         for &(j, a) in lp.row_ref(i) {
             z[j] += yi * a;
         }
-        let (lo, up) = lp.row_bounds(i);
+        let (lo, up) = lp.row_bounds_node(i);
         let (a, b) = if yi > 0.0 { (yi * lo, yi * up) } else { (yi * up, yi * lo) };
         rlo += a;
         rhi += b;
@@ -10894,6 +10900,9 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         dom,
         lp,
         queue: NodeQueue::new(),
+        brrow: None,
+        brrow_cal: [0.0; 2],
+        brx: Default::default(),
         pc: snap.as_ref().map_or_else(
             || {
                 let mut pc = Pseudocost::new(p.n);
@@ -12485,7 +12494,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             looked += 1;
             nb.clear();
             work += ch.len() as u64 + 1;
-            for c in ch {
+            for c in ch.iter().filter(|c| c.col < glo.len()) {
                 let e = nb.entry(c.col).or_insert((glo[c.col], gup[c.col]));
                 if c.upper {
                     e.1 = e.1.min(c.value);
@@ -12579,7 +12588,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if !self.dbg_on {
             return false;
         }
-        DEBUG_SOL.with(|d| d.borrow().as_ref().is_some_and(|x| changes.iter().all(|c| if c.upper { x[c.col] <= c.value + 1e-6 } else { x[c.col] >= c.value - 1e-6 })))
+        DEBUG_SOL.with(|d| d.borrow().as_ref().is_some_and(|x| changes.iter().all(|c| { let v = self.brrow_val(x, c.col); if c.upper { v <= c.value + 1e-6 } else { v >= c.value - 1e-6 } })))
     }
 
     /// 診断用: デバッグ解の対称な像 (オービトープの生成元で閉じた集合) のどれかを、ノード `n` の分枝が含むか。
@@ -12621,7 +12630,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.dbg_imgs = Some(imgs);
         }
         let imgs = self.dbg_imgs.as_ref().unwrap();
-        imgs.iter().any(|x| n.changes.iter().all(|c| if c.upper { x[c.col] <= c.value + 1e-6 } else { x[c.col] >= c.value - 1e-6 }))
+        imgs.iter().any(|x| n.changes.iter().all(|c| { let v = self.brrow_val(x, c.col); if c.upper { v <= c.value + 1e-6 } else { v >= c.value - 1e-6 } }))
     }
 
     /// 診断用: `ENOMOTO_MIP_DEBUG_NODE` のノードで、今の定義域がデバッグ解の像を含むかを表示する。
@@ -12757,7 +12766,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let n = self.p.n;
         let m = self.lp.num_rows();
         let rows: Vec<Vec<(usize, f64)>> = (0..m).map(|i| self.lp.row_ref(i).to_vec()).collect();
-        let (rlo, rup): (Vec<f64>, Vec<f64>) = (0..m).map(|i| self.lp.row_bounds(i)).unzip();
+        let (rlo, rup): (Vec<f64>, Vec<f64>) = (0..m).map(|i| self.lp.row_bounds_node(i)).unzip();
         let (clo, cup): (Vec<f64>, Vec<f64>) = (0..n).map(|j| self.lp.col_bounds(j)).unzip();
         let mut fresh = L::new(&clo, &cup, &self.lp.costs(), &rows, &rlo, &rup);
         fresh.set_lost(self.params.lost_cols, self.params.lost_nnz);
@@ -12810,7 +12819,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let n = self.p.n;
         let m = self.lp.num_rows();
         let rows: Vec<Vec<(usize, f64)>> = (0..m).map(|i| self.lp.row_ref(i).to_vec()).collect();
-        let (rlo, rup): (Vec<f64>, Vec<f64>) = (0..m).map(|i| self.lp.row_bounds(i)).unzip();
+        let (rlo, rup): (Vec<f64>, Vec<f64>) = (0..m).map(|i| self.lp.row_bounds_node(i)).unzip();
         let mut fresh = L::new(&self.dom.lo, &self.dom.up, &self.lp.costs(), &rows, &rlo, &rup);
         fresh.set_lost(self.params.lost_cols, self.params.lost_nnz);
         fresh.set_col_tags(self.p.col_tags.clone());
@@ -14643,6 +14652,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             } else {
                 self.lp.set_col_bounds(j, self.dom.lo[j], self.dom.up[j]);
             }
+        }
+        // `ENOMOTO_MIP_BRROW`: 節だけの行の上下限 (列 `n + i` の境界として渡す)
+        for i in self.dom.take_changed_rows() {
+            let (lo, up) = self.dom.bounds_of(self.p.n + i);
+            self.lp.set_col_bounds(self.p.n + i, lo, up);
         }
     }
 
@@ -16948,7 +16962,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         self.subnogood_stats[3] += 1;
         let (mut lo, mut up) = (self.dom.global_lo.clone(), self.dom.global_up.clone());
-        for c in &node.changes {
+        for c in node.changes.iter().filter(|c| c.col < self.p.n) {
             if c.upper {
                 up[c.col] = up[c.col].min(c.value);
             } else {
@@ -16988,7 +17002,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.nodepre_colnnz = p.cols.iter().map(|c| c.len() as u32).collect();
         }
         let (mut lo, mut up) = (self.dom.global_lo.clone(), self.dom.global_up.clone());
-        for c in &node.changes {
+        for c in node.changes.iter().filter(|c| c.col < self.p.n) {
             if c.upper {
                 up[c.col] = up[c.col].min(c.value);
             } else {
@@ -17106,7 +17120,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let p = self.p;
         let (mut lo, mut up) = (self.dom.global_lo.clone(), self.dom.global_up.clone());
-        for c in &node.changes {
+        for c in node.changes.iter().filter(|c| c.col < self.p.n) {
             if c.upper {
                 up[c.col] = up[c.col].min(c.value);
             } else {
@@ -18610,7 +18624,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// `ENOMOTO_MIP_HNFBR`: 値 `v` の列 j で分けたときの下の子の上限 (合同式があれば `v` 以下で合う最大の値。なければ `v.floor()`)
     #[inline]
     fn bfl(&self, j: usize, v: f64) -> f64 {
-        match self.dom.cong.as_deref().filter(|t| hnfbr_on() && t.m[j] > 1) {
+        match self.dom.cong.as_deref().filter(|t| hnfbr_on() && t.m.get(j).is_some_and(|&m| m > 1)) {
             Some(t) => t.round_down(j, (v + FEASTOL).floor()),
             None => v.floor(),
         }
@@ -18619,7 +18633,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// `ENOMOTO_MIP_HNFBR`: 上の子の下限 (合同式があれば `v` 以上で合う最小の値。なければ `v.ceil()`)
     #[inline]
     fn bce(&self, j: usize, v: f64) -> f64 {
-        match self.dom.cong.as_deref().filter(|t| hnfbr_on() && t.m[j] > 1) {
+        match self.dom.cong.as_deref().filter(|t| hnfbr_on() && t.m.get(j).is_some_and(|&m| m > 1)) {
             Some(t) => t.round_up(j, (v - FEASTOL).ceil()),
             None => v.ceil(),
         }
@@ -18628,7 +18642,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// `ENOMOTO_MIP_HNFBR`: 分数部分 (合同式があれば y = (x - r)/m の刻みで。なければ `v - v.floor()`)
     #[inline]
     pub(super) fn bfr(&self, j: usize, v: f64) -> f64 {
-        match self.dom.cong.as_deref().filter(|t| hnfbr_on() && t.m[j] > 1) {
+        match self.dom.cong.as_deref().filter(|t| hnfbr_on() && t.m.get(j).is_some_and(|&m| m > 1)) {
             Some(_) => {
                 let (d, u) = (self.bfl(j, v), self.bce(j, v));
                 if u > d { ((v - d) / (u - d)).clamp(0.0, 1.0) } else { v - v.floor() }
@@ -18647,7 +18661,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// ノードの擬似費用の観測の距離を y の刻みに直す (合同式がなければ `delta` のまま)
     #[inline]
     fn hnfbr_obs_delta(&self, j: usize, up: bool, x: f64, parent_val: f64, delta: f64) -> f64 {
-        match self.dom.cong.as_deref().filter(|t| hnfbr_on() && t.m[j] > 1) {
+        match self.dom.cong.as_deref().filter(|t| hnfbr_on() && t.m.get(j).is_some_and(|&m| m > 1)) {
             Some(t) => {
                 let m = t.m[j] as f64;
                 let d0 = if up { 1.0 - self.bfr(j, parent_val) } else { self.bfr(j, parent_val) };
@@ -19227,7 +19241,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut d: Vec<Dd> = self.lp.costs().iter().map(|&c| Dd(c, 0.0)).collect();
         let mut dm: Vec<(f64, f64)> = d.iter().map(|c| (c.0.abs(), 2.0)).collect();
         for i in 0..m {
-            let (lo, up) = self.lp.row_bounds(i);
+            let (lo, up) = self.lp.row_bounds_node(i);
             let v = pi[i];
             let b = if v > 0.0 { lo } else { up };
             if v == 0.0 || !v.is_finite() || !b.is_finite() {
@@ -19277,7 +19291,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut y = vec![0.0f64; m];
         let (mut lb, mut mag, mut terms) = (0.0f64, 0.0f64, 0usize);
         for i in 0..m {
-            let (lo, up) = self.lp.row_bounds(i);
+            let (lo, up) = self.lp.row_bounds_node(i);
             let v = pi[i];
             let t = if v > 0.0 && lo.is_finite() {
                 y[i] = v;
@@ -20698,6 +20712,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if tubr_on() {
             self.tubr_get();
         }
+        self.brrow_init();
         // `ENOMOTO_MIP_RESTART_PC` (試作): 再スタート前の pseudocost (前処理の後の列へ写したもの) から始める
         if !self.params.submip && self.params.restarts > 0 && self.snap.is_none() {
             if let Some(pc) = super::RESTART_PC.with(|s| s.borrow_mut().take()) {
@@ -20705,6 +20720,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let min_reliable = self.pc.min_reliable;
                     self.pc = *pc;
                     self.pc.min_reliable = min_reliable;
+                    self.pc.set_rows(self.brrow.as_ref().map_or(0, |_| self.p.m));
                     if self.params.verbose {
                         let (up, down, both, su, sd) = self.pc.observation_counts();
                         eprintln!("MIP: restart {}: started from the mapped pseudocost: columns up {up}, down {down}, both {both}; observations up {su}, down {sd}", self.params.restarts);
@@ -26523,6 +26539,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 super::fold::count_node(self.p, &self.dom.lo, &self.dom.up, node.depth as usize);
             }
             self.sync_lp();
+            self.brx_sync();
             xp("m_sync");
             // ノードの LP を解く (強分岐で境界が締まったら解き直す)。
             let mut node_obj;
@@ -27509,7 +27526,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 if resolves == 0 {
                     if let Some((j, up, parent_val, parent_obj)) = node.branch.filter(|b| b.3.is_finite()) {
-                        let x = self.lp.col_value(j);
+                        let x = self.brrow_lp_val(j);
                         let delta = (x - parent_val).abs().max(if up { parent_val.ceil() - parent_val } else { parent_val - parent_val.floor() });
                         // `ENOMOTO_MIP_HNFBR`: 合同式の列は y = (x - r)/m の刻みで学ぶ
                         let delta = self.hnfbr_obs_delta(j, up, x, parent_val, delta);
@@ -28291,7 +28308,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             }
                         }
                         // `l`: LCG の探索役。閉じたらノードを刈り込み扱いにする
-                        if arm == 2 {
+                        if arm == 2 && !self.dom.has_node_rows() {
                             let it = self.lp.total_iterations().max(1) as f64;
                             let per_it = crate::ticks::total() / it;
                             // LP の潜りと同じ窓 (前に役を選んでからこのスレッドが使った LP 反復) を、LP 反復あたりの tick で手間に直す (Gm3w と合意)
@@ -28893,7 +28910,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         // 試作 `ENOMOTO_MIP_ORBITOPE_PREBRANCH` (既定は切、analysis/slow_coll_20261219/neos-826650.md): 分枝する 0-1 列が完全オービトープに
                         // あれば、分枝の前に両方の子の境界でオービトープの固定と行の伝播を試す ([`Self::orbitope_prebranch`])。矛盾する子は作らず、
                         // もう一方の向きをこのノードで固定して LP を解き直す。両方とも矛盾すればノードを刈る
-                        if rp_force.is_none() && orbitope_prebranch() {
+                        if rp_force.is_none() && col < self.p.n && orbitope_prebranch() {
                             match self.orbitope_prebranch(&node, col) {
                                 Some(None) => {}
                                 Some(Some(up)) => {
@@ -29008,8 +29025,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let f = self.bfr(col, value);
             // `ENOMOTO_MIP_HNFPRE` (既定 `full`): 合同式があれば子の上下限を合同式に合う値まで詰める
             let (vdn, vup) = match &self.dom.cong {
-                Some(t) => (t.round_down(col, value.floor()), t.round_up(col, value.ceil())),
-                None => (value.floor(), value.ceil()),
+                Some(t) if col < self.p.n => (t.round_down(col, value.floor()), t.round_up(col, value.ceil())),
+                _ => (value.floor(), value.ceil()),
             };
             let down = BoundChange { col, upper: true, value: vdn, sym: false };
             let up = BoundChange { col, upper: false, value: vup, sym: false };
@@ -29138,6 +29155,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.tc_len[1] += 1;
                 self.tc_len[2] = self.tc_len[2].max(own as u64);
                 self.tc_len[3] += node.depth as u64 + 1;
+            }
+            // `ENOMOTO_MIP_BRROW`: 強分枝が片側を閉じて締めた行の節の範囲も、列の強分枝の締め (理由 -4) と同じく子に渡す
+            for (i, upper, v) in self.dom.node_rows() {
+                let c = self.p.n + i;
+                if !node.changes.iter().chain(&of_fixes).any(|b| b.col == c && b.upper == upper && if upper { b.value <= v } else { b.value >= v }) {
+                    of_fixes.insert(0, BoundChange { col: c, upper, value: v, sym: true });
+                    tc_base_len = if tc_base_len == usize::MAX { tc_base_len } else { tc_base_len + 1 };
+                }
+            }
+            if self.brrow.is_some() && col >= self.p.n {
+                super::brrow::count(1, 1);
+                self.brx_note(col, 0);
             }
             let sb_child = self.sb_child_inherit(&node);
             // 試作 `ENOMOTO_MIP_NODE_ROWSCOPE`: 子の行の鎖 = 親の鎖 + このノードで加えて LP に残っている行
@@ -32324,7 +32353,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let lim = self.prune_limit();
         let (glo, gup) = (&self.dom.global_lo, &self.dom.global_up);
         let wt = |lb: f64, ch: &[BoundChange], depth: usize| {
-            let dead = lb >= lim || ch.iter().any(|c| if c.upper { c.value < glo[c.col] - FEASTOL } else { c.value > gup[c.col] + FEASTOL });
+            let dead = lb >= lim || ch.iter().filter(|c| c.col < glo.len()).any(|c| if c.upper { c.value < glo[c.col] - FEASTOL } else { c.value > gup[c.col] + FEASTOL });
             if dead { crate::mip::half_pow(depth.min(2000) as i32) } else { 0.0 }
         };
         let own = wt(cur.lower_bound, &cur.changes, cur.depth) + self.queue.iter().map(|n| wt(n.lower_bound, &n.changes, n.depth)).sum::<f64>();
@@ -35136,7 +35165,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     fn parsb_items(&mut self, batch: &[(usize, f64)], sb_prop: bool, cutoff: u64, spec: &mut crate::fixhash::HashMap<usize, ParsbSpec>) -> Vec<(usize, usize, Vec<(usize, f64, f64)>)> {
         let mut items: Vec<(usize, usize, Vec<(usize, f64, f64)>)> = Vec::new();
         for &(j, v) in batch {
-            let (lo, up) = (self.dom.lo[j], self.dom.up[j]);
+            let (lo, up) = self.dom.bounds_of(j);
             let orb = self.sb_down_orbit(j);
             let mut extra: [Option<Vec<(usize, u64, u64)>>; 2] = [None, None];
             for (side, is_up) in [(0usize, false), (1usize, true)] {
@@ -35500,7 +35529,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 分枝した列の両側の子の LP を反復の上限なしで解いた値 (どの設定でも同じ物差しで分枝の上がり幅を比べる。LP の状態は戻す)
             if let BranchAction::Branch { col, value } = r {
                 let saved = self.lp.save_state();
-                let (lo, up) = (self.dom.lo[col], self.dom.up[col]);
+                let (lo, up) = self.dom.bounds_of(col);
                 let mut val = [String::new(), String::new()];
                 for (side, is_up) in [(0usize, false), (1usize, true)] {
                     if is_up {
@@ -35616,6 +35645,24 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.pc.degen_fac = fac;
         }
         let mut cands: Vec<(usize, f64, f64)> = frac.iter().map(|&(j, v)| (j, v, score_of(self, j, v, node_obj))).collect();
+        // `ENOMOTO_MIP_BRROW`: 左辺が小数の行も同じ点数で並べる (列 `n + i`、値は左辺を刻みで割ったもの)
+        if self.brrow.is_some() {
+            let rows = self.brrow_cands();
+            if super::brrow::has('f') && !rows.is_empty() {
+                cands.clear();
+            }
+            cands.extend(rows.into_iter().map(|(j, v)| (j, v, score_of(self, j, v, node_obj))));
+        }
+        // `ENOMOTO_MIP_BRROW` の `b`: 観測のない候補 (列も行も) の初めの予測を、平均の擬似費用でなく双対単体法 1 歩分の伸びにする
+        let mut brpen: crate::fixhash::HashMap<usize, [f64; 2]> = crate::fixhash::HashMap::default();
+        if self.brrow.is_some() && super::brrow::has('b') && hybrid {
+            brpen = self.brrow_penalties(&cands, node_obj);
+            for c in cands.iter_mut() {
+                if let Some(&u) = brpen.get(&c.0) {
+                    c.2 = self.brrow_score(c.0, self.bfr(c.0, c.1), u);
+                }
+            }
+        }
         // 診断 (p2inf_20261119 8 節): RAMP の重みを 0 にしたときの 1 位と比べる (選び方には使わない)
         if cw_ramp().is_some() && !self.params.submip && !cands.is_empty() {
             self.cwr_diag[0] += 1;
@@ -35725,7 +35772,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // `W`: 今のノードの定義域で、行の中の固定されていない列の数の最小 (動的な first fail。直前の分枝の近くの行ほど少なく、探索が局所に留まる)
                     // 第 1 の鍵は静的な行の長さ (`w`)、第 2 の鍵が今のノードの自由な列の数
                     let (lo, up, p, ml) = (&self.dom.lo, &self.dom.up, self.p, &self.ff_minlen);
-                    let key = |j: usize| (ml[j], p.cols[j].iter().map(|&(i, _)| p.rows[i].iter().filter(|&&(c, _)| lo[c] < up[c]).count()).min().unwrap_or(usize::MAX));
+                    let key = |j: usize| if j >= p.n { (u32::MAX, usize::MAX) } else { (ml[j], p.cols[j].iter().map(|&(i, _)| p.rows[i].iter().filter(|&&(c, _)| lo[c] < up[c]).count()).min().unwrap_or(usize::MAX)) };
                     let mut keyed: Vec<((u32, usize), (usize, f64, f64))> = cands[..k].iter().map(|&c| (key(c.0), c)).collect();
                     keyed.sort_by_key(|t| t.0);
                     for (i, t) in keyed.into_iter().enumerate() {
@@ -35733,7 +35780,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                 } else {
                     let ml = &self.ff_minlen;
-                    cands[..k].sort_by_key(|c| ml[c.0]);
+                    cands[..k].sort_by_key(|c| ml.get(c.0).copied().unwrap_or(u32::MAX));
                 }
                 let reordered = cands[..k].iter().zip(&orig).any(|(a, b)| a.0 != b.0);
                 let cat = if reordered && ff_adapt().is_some() && !self.ff_adapt_use() {
@@ -35849,6 +35896,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let pcl_c = super::pcl('c') && !self.params.submip;
         let pcl_ci = tunable!("ENOMOTO_T_MIP_PCL_CI", 0.3, f64);
+        // `ENOMOTO_MIP_BRROW` の `e`: 行を足して分ける式も同じ点数で競わせる。LP に (切らない) 行を足すので、強分枝の前に置く
+        if self.brx.on && hybrid && !self.params.submip && !self.brx_add_cands(&mut cands, &mut brpen, frac, node_obj, allow_sb) {
+            return BranchAction::Resolve;
+        }
         let unreliable: usize = cands.iter().filter(|&&(j, _, _)| (self.pc.min_observations(j) as f64) < thr_of(self, j) && !(pcl_c && self.pc.ci_reliable(j, pcl_ci))).count();
         let lookahead = (tunable!("ENOMOTO_T_MIP_SB_LOOKAHEAD", 9.0, f64) * (1.0 + unreliable as f64 / cands.len().max(1) as f64)) as usize;
         let max_tried = tunable!("ENOMOTO_T_MIP_SB_MAXCAND", 100usize, usize);
@@ -35993,7 +36044,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let (j, v, pscore) = cands[ci];
             ci += 1;
             // 試作 `ENOMOTO_MIP_SBLPP`: 前の候補の共通の固定と伝播で固定された候補は飛ばす
-            if sbproto && self.dom.lo[j] >= self.dom.up[j] {
+            if sbproto && j < self.p.n && self.dom.lo[j] >= self.dom.up[j] {
                 super::sblpp::proto_add(7, 1);
                 continue;
             }
@@ -36056,6 +36107,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 continue;
             }
             tried += 1;
+            super::brrow::count(3, (j >= self.p.n) as u64);
+            self.brx_note(j, 3);
             // 根の解発見スレッドが動いている間は、強分岐の候補ごとにその解を受け取る (既定で使う。`ENOMOTO_MIP_NO_FIND_POLL_SB` で使わない)。
             // neos-950242 では解発見スレッドの局所探索が 12.5 秒に 4 (= 根の LP の値) を出すが、主は最初のノードの強分岐
             // (約 13 秒) の間受け取らず、25.5 秒まで暫定解が 19 のままだった。暫定解でこのノードが刈れるなら強分岐をやめる
@@ -36071,7 +36124,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 parsb_snap = Some(self.lp.clone());
             }
             let saved = &*sb_saved.get_or_insert_with(|| self.lp.save_state());
-            let (lo, up) = (self.dom.lo[j], self.dom.up[j]);
+            let (lo, up) = self.dom.bounds_of(j);
             let mut gains = [0.0f64; 2];
             let mut child_obj = [f64::NEG_INFINITY; 2];
             // 子の LP での x_j の被約費用 (`ENOMOTO_MIP_SB_RC`。分けた境界にないか使わなければ 0)
@@ -36102,7 +36155,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         break;
                     }
                     if (self.pc.min_observations(j2) as f64) < thr_of(self, j2) {
-                        batch.push((j2, v2, self.dom.lo[j2], self.dom.up[j2]));
+                        let b2 = self.dom.bounds_of(j2);
+                        batch.push((j2, v2, b2.0, b2.1));
                     }
                 }
                 let lim = self.limits_k(sb_iter_limit, 1);
@@ -36841,6 +36895,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.dom.set_external_tag(2);
                     self.dom.tighten_lower(self.p, j, self.bce(j, v));
                     self.dom.set_external(false);
+                    super::brrow::count(2, (j >= self.p.n) as u64);
                     if had && !self.dbg_contains() {
                         self.dbg_lost(&format!("strong branching fixing x{j} >= {}", self.bce(j, v)), true);
                     }
@@ -36854,6 +36909,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.dom.set_external_tag(2);
                     self.dom.tighten_upper(self.p, j, self.bfl(j, v));
                     self.dom.set_external(false);
+                    super::brrow::count(2, (j >= self.p.n) as u64);
                     if had && !self.dbg_contains() {
                         self.dbg_lost(&format!("strong branching fixing x{j} <= {}", self.bfl(j, v)), true);
                     }
@@ -36928,7 +36984,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // (CBC の `CBCNODE_TIGHTEN_BOUNDS`、CbcNode.cpp)。LP の値は x_j の境界の凸関数なので、下の子の値 o_d から
                     // 1 単位あたりの増分 (o_d − z)/(v − ⌊v⌋) を取ると、x_j <= t の値は z + (v − t)·増分 以上。これが打ち切り値を
                     // 超える t は除ける。今の LP 解は新しい境界の内側にあるので、解き直しは要らない
-                    if (sb_tighten() || sb_ancestor()) && self.dom.up[j] - self.dom.lo[j] > 1.5 {
+                    if (sb_tighten() || sb_ancestor()) && j < self.p.n && self.dom.up[j] - self.dom.lo[j] > 1.5 {
                         let cutoff = self.prune_limit();
                         for (side, is_up) in [(0usize, false), (1usize, true)] {
                             let o = child_obj[side];
@@ -37012,6 +37068,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             // 整数の LP 解は呼び出し側で扱う
                             return BranchAction::Resolve;
                         }
+                        // `ENOMOTO_MIP_BRROW`: 行の候補も新しい LP 解で作り直す (`nf` は列だけのまま渡す)
+                        let mut nc = nf.clone();
+                        if self.brrow.is_some() {
+                            let rows = self.brrow_cands();
+                            if super::brrow::has('f') && !rows.is_empty() {
+                                nc.clear();
+                            }
+                            nc.extend(rows);
+                        }
                         node_obj = o;
                         bound_changes = 0;
                         pre.clear();
@@ -37019,7 +37084,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         // 今までの最良の候補は、まだ分数で、分ける値の整数部分が同じなら残す (子の LP の値は、境界が締まった
                         // LP では下がらないので、下界として使ってよい)
                         if let Some((bj, bv, bs)) = best {
-                            match nf.iter().find(|&&(k, _)| k == bj) {
+                            match nc.iter().find(|&&(k, _)| k == bj) {
                                 Some(&(_, nv)) if nv.floor() == bv.floor() => best = Some((bj, nv, bs)),
                                 _ => {
                                     best = None;
@@ -37029,7 +37094,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                         // 残りの候補を新しい LP 解で作り直す (調べた候補は除く)
                         let done: crate::fixhash::HashSet<usize> = cands[..ci].iter().map(|c| c.0).collect();
-                        let mut rest: Vec<(usize, f64, f64)> = nf.iter().filter(|c| !done.contains(&c.0)).map(|&(k, vk)| (k, vk, score_of(self, k, vk, node_obj))).collect();
+                        let mut rest: Vec<(usize, f64, f64)> = nc.iter().filter(|c| !done.contains(&c.0)).map(|&(k, vk)| (k, vk, score_of(self, k, vk, node_obj))).collect();
                         rest.sort_by(|a, b| b.2.total_cmp(&a.2));
                         cands.truncate(ci);
                         cands.extend(rest);
@@ -37066,6 +37131,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             let score = if hybrid { self.pc.hybrid_score_with_gains(j, gains[0], gains[1]) } else { super::pseudocost::gain_prod(gains[0].max(1e-6), gains[1].max(1e-6)) };
             sb_eval.push((pscore, score));
+            if let Some(&u) = brpen.get(&j) {
+                self.brrow_calibrate(self.bfr(j, v), u, gains, node_obj);
+            }
             if dcq {
                 dcb_ev.push((j, gains, score));
                 dcq_g.push((j, super::pseudocost::gain_prod(gains[0].max(1e-6), gains[1].max(1e-6)).sqrt()));
@@ -37967,7 +38035,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let mr = self.lp.num_rows();
         // 試作 `ENOMOTO_MIP_BASIS_NB` (場所 `t`): 保存した基底の上限・下限の置き場所も渡す。根からの分枝で締めた列は推し量りのまま
-        let nb_skip: Option<Vec<usize>> = (crate::simplex::mip_lp::basis_nb_on('t') || self.nl2_on('b')).then(|| changes.iter().map(|c| c.col).collect());
+        let nb_skip: Option<Vec<usize>> = (crate::simplex::mip_lp::basis_nb_on('t') || self.nl2_on('b')).then(|| changes.iter().map(|c| c.col).filter(|&j| j < self.p.n).collect());
         if env_str!("ENOMOTO_MIP_RESTORE_DIAG").is_some() && epoch <= self.row_log.len() {
             let (mut a, mut d) = (0usize, 0usize);
             for e in &self.row_log[epoch..] {
@@ -38374,7 +38442,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 分枝した順に並べた行列で固定する (HiGHS・Bendotti らの dynamic orbitopal fixing。順は道ごとに決まるので道の上で
     /// 一貫している)。`ENOMOTO_MIP_ORBITOPE_STATIC` なら全ての行を固定の順で使う。
     fn orbitope_propagate(&mut self, changes: &[BoundChange]) -> bool {
-        if self.orbitopes.is_empty() {
+        // 行で分けた道 (`ENOMOTO_MIP_BRROW`) では、節の領域が列の入れ替えで閉じないので固定しない
+        if self.orbitopes.is_empty() || self.dom.has_node_rows() || changes.iter().any(|c| c.col >= self.p.n) {
             return true;
         }
         let orbs = self.orbitopes.clone();
@@ -38541,7 +38610,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let Some(orbits) = self.of_node_orbits.as_ref() else { return Vec::new() };
         let p = self.p;
-        if !(p.is_int[j] && p.col_lo[j] >= 0.0 && p.col_up[j] <= 1.0) {
+        if j >= p.n || self.dom.has_node_rows() || !(p.is_int[j] && p.col_lo[j] >= 0.0 && p.col_up[j] <= 1.0) {
             return Vec::new();
         }
         let Some(orb) = orbits.iter().find(|o| o.contains(&j)) else { return Vec::new() };
@@ -38556,7 +38625,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let p = self.p;
         self.dom.set_external_tag(2);
         for c in &sb.fixes {
-            let changed = if c.upper { c.value < self.dom.up[c.col] && self.dom.tighten_upper(p, c.col, c.value) } else { c.value > self.dom.lo[c.col] && self.dom.tighten_lower(p, c.col, c.value) };
+            let changed = if c.upper { c.value < self.dom.bounds_of(c.col).1 && self.dom.tighten_upper(p, c.col, c.value) } else { c.value > self.dom.bounds_of(c.col).0 && self.dom.tighten_lower(p, c.col, c.value) };
             self.sb_inherit_stats[0] += changed as u64;
             if self.dom.infeasible {
                 self.dom.set_external(false);
@@ -38655,6 +38724,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// [`Self::orbital_fixing`] を呼び、矛盾なら衝突を作って刈った数を数える。
     fn orbital_fixing_checked(&mut self, changes: &[BoundChange]) -> bool {
+        // 行で分けた道 (`ENOMOTO_MIP_BRROW`) では使わない ([`Self::orbitope_propagate`] と同じ)
+        if self.dom.has_node_rows() || changes.iter().any(|c| c.col >= self.p.n) {
+            return true;
+        }
         if let Some(sd) = self.symdyn.clone() {
             // 試作 `ENOMOTO_MIP_SYMDYN`: orbital fixing の代わりに動的な辞書式の縮小 (分枝した列の順)。`=f` なら orbital fixing の後に足す
             if super::symdyn::symdyn_keep_of() && !self.of_gens.is_empty() && !self.orbital_fixing(changes, of_branch_only()) {
@@ -39871,7 +39944,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let p = self.p;
         let mut b: std::collections::BTreeMap<usize, (f64, f64)> = std::collections::BTreeMap::new();
         for c in ch {
-            if !p.is_int[c.col] {
+            if c.col >= p.n || !p.is_int[c.col] {
                 continue;
             }
             let e = b.entry(c.col).or_insert((f64::NEG_INFINITY, f64::INFINITY));
@@ -41113,6 +41186,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     fn local_cond(&self, lit: super::conflict_pool::Lit, cap: usize) -> Option<Vec<super::conflict_pool::Lit>> {
         let p = self.p;
         let d = &self.dom;
+        // 節だけの行の上下限は列の文字で書けないので、条件にできない
+        if lit.0 >= p.n || d.has_node_rows() {
+            return None;
+        }
         let mut c = vec![lit];
         if d.stack_len() != 0 {
             for jj in 0..p.n {
@@ -45192,14 +45269,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut up = self.dom.global_up.clone();
         for n in &nodes {
             let ch = full_changes(n);
-            for c in ch.iter() {
+            for c in ch.iter().filter(|c| c.col < p.n) {
                 if c.upper { up[c.col] = up[c.col].min(c.value) } else { lo[c.col] = lo[c.col].max(c.value) }
             }
             for j in 0..p.n {
                 min_lo[j] = min_lo[j].min(lo[j]);
                 max_up[j] = max_up[j].max(up[j]);
             }
-            for c in ch.iter() {
+            for c in ch.iter().filter(|c| c.col < p.n) {
                 lo[c.col] = self.dom.global_lo[c.col];
                 up[c.col] = self.dom.global_up[c.col];
             }
@@ -45426,7 +45503,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let mut lo_m: Vec<(usize, f64)> = Vec::new();
                 let mut up_m: Vec<(usize, f64)> = Vec::new();
                 for c in full_changes(n).iter() {
-                    if !p.is_int[c.col] {
+                    if c.col >= p.n || !p.is_int[c.col] {
                         continue;
                     }
                     if c.upper {
@@ -46707,7 +46784,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             su + sd > 0
         };
         if tree_carry || pc_obs {
-            super::RESTART_PC.with(|s| *s.borrow_mut() = Some(Box::new(self.pc.clone())));
+            let mut pc = self.pc.clone();
+            pc.set_rows(0);
+            super::RESTART_PC.with(|s| *s.borrow_mut() = Some(Box::new(pc)));
         }
         super::RESTART_HCM.with(|f| f.set(self.sep.hcm_auto && super::restart_hcm_keep()));
         let tree_lb = std::mem::replace(&mut self.restart_tree_lb, f64::NEG_INFINITY);
@@ -52967,6 +53046,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if env_str!("ENOMOTO_MIP_LPSCALE_LOG").is_some() && self.snap.is_none() && !self.params.submip && self.pool_tid == 0 {
             crate::simplex::mip_lp::lpscale_report();
         }
+        if self.params.verbose && super::brrow::on() && self.snap.is_none() && !self.params.submip && self.pool_tid == 0 {
+            super::brrow::report(self.nodes);
+        }
         // 手間の単位 ([`crate::ticks`]) の診断: このスレッド (外側の主) の部分ごとの手間と CPU の秒 (当てはめ用。サブ MIP を含む)
         if self.params.verbose && self.snap.is_none() && !self.params.submip && self.pool_tid == 0 {
             let r = crate::ticks::raw();
@@ -54359,9 +54441,9 @@ fn sb_rc() -> bool {
 
 /// 強分岐の子の LP (最適) での列 `j` の被約費用。下の子なら上限に、上の子なら下限にあって、向きの合うものだけ (なければ 0)
 fn sb_child_rc<L: MipLp>(lp: &L, j: usize, is_up: bool) -> f64 {
+    let Some(&d) = lp.reduced_costs_ref().get(j) else { return 0.0 };
     let (lo, up) = lp.col_bounds(j);
     let x = lp.col_value(j);
-    let d = lp.reduced_costs_ref()[j];
     if !is_up && d < -1e-7 && x >= up - 1e-9 {
         d
     } else if is_up && d > 1e-7 && x <= lo + 1e-9 {
