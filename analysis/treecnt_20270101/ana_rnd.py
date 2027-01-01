@@ -1,8 +1,8 @@
 """丸めた式の集計: python3 ana_rnd.py [jsonl]。一番 = 両側の伸びの積が最大"""
-import collections, json, math, statistics as st, sys
+import collections, json, lzma, math, statistics as st, sys
 from probs import GROUP
 pr = lambda e: math.sqrt(max(e[1], 1e-6) * max(e[2], 1e-6)); hit = []; typ = collections.Counter(); print("| 問題 | 群 | 節 | 丸めの候補 (中央値) | 1.1 倍以上 | 1.5 倍以上 | 1.5 倍以上 (小さい側) | 伸び 全種類 → 丸め込み (積の根、中央値 %) | 丸めが勝つ節の式の形 | 非零 (中央値、元の行) | 係数の最大 |\n|" + "---|" * 11)
-for r in map(json.loads, open(sys.argv[1] if len(sys.argv) > 1 else "gub_rnd.jsonl")):
+for r in map(json.loads, (open(sys.argv[1]) if len(sys.argv) > 1 else lzma.open("gub_rnd.jsonl.xz", "rt"))):
     N = r.get("nodes") or []; c = [0, 0, 0]; f = collections.Counter(); nz = []; A, B = [], []
     for v in N:
         a = [e for e in v["mix"] if not e[0].startswith("丸め/")]; b = [e for e in v["mix"] if e[0].startswith("丸め/")]; x = max(a, key=pr); y = max(b, key=pr) if b else None; A.append(100 * pr(x)); B.append(max(100 * pr(x), 100 * pr(y) if y else 0))

@@ -135,7 +135,18 @@ def sugg_cols(x, lo, up, K):
         w = hist.get(("c", int(j))); e = (w[0] / w[1] * f[j] if w else f[j] + tie[j] + 1e-3 * abs(cost[j]) / (np.abs(cost).max() + 1e-30), int(j)); (a if w else b).append(e)
     a.sort(reverse=True); b.sort(reverse=True); r = [e for z in zip_long(a, b) for e in z if e][:K]
     return [(("c", j), ("col", "", j, float(x[j])), {"s": s}) for s, j in r]
-class Node: __slots__ = ("lb", "depth", "ch", "rows", "bas", "id")
+class Node: __slots__ = ("lb", "depth", "ch", "rows", "bas", "id", "pv")
+PAR = bool(os.environ.get("TN_PAR"))
+CNORM = None
+def parallel(T_, nd, lo, up): # TN_PAR: 試した候補ごとに [種類, 罰金の両側, 実測の両側, 道の式との |cos| の最大 (生・列のノルムで割った形・この節で自由な列だけ)、同じ式が道にあるか] と、候補どうしの |cos| (生、100 倍の整数、上三角)
+    global CNORM
+    if CNORM is None: CNORM = np.sqrt(np.asarray(M.multiply(M).sum(axis=0)).ravel()); CNORM[CNORM < 1e-12] = 1.0
+    def mk(V): return sp.csr_matrix((np.concatenate([w for _, w in V]), np.concatenate([np.asarray(j, np.int64) for j, _ in V]), np.cumsum([0] + [len(j) for j, _ in V])), shape=(len(V), n))
+    def nz_(A_, f): A_ = A_ @ sp.diags(f); l = np.sqrt(np.asarray(A_.multiply(A_).sum(axis=1)).ravel()); return sp.diags(1 / np.where(l > 1e-12, l, 1.0)) @ A_
+    V = mk([(np.asarray(piv(d)[0]), np.asarray(piv(d)[1], float)) for _, _, _, d, _ in T_]); one = np.ones(n); Z = []
+    for f in (one, 1 / CNORM, (up - lo > 1e-9) * 1.0): Z.append(np.abs((nz_(V, f) @ nz_(mk(nd.pv), f).T).toarray()).max(axis=1) if nd.pv else np.zeros(len(T_)))
+    C2 = np.abs((nz_(V, one) @ nz_(V, one).T).toarray()); iu = np.triu_indices(len(T_), 1)
+    return [[[kind(d), *(float(f"{v:.4g}") for v in s["pen"]), *(float(f"{v / GAP:.4g}") for v in g), *(round(float(z_[i]), 6) for z_ in Z)] for i, (_, g, k, d, s) in enumerate(T_)], np.round(100 * C2[iu]).astype(int).tolist()]
 def setb(J, lo, up): J = np.asarray(J, dtype=np.int32); h.changeColsBounds(len(J), J, np.asarray(lo, float), np.asarray(up, float))
 stat = dict(lps=0, iters=0)
 def solve(z, full=False):
@@ -399,7 +410,7 @@ def load(nd):
     if k > 0: b2 = h.getBasis(); b2.col_status = b.col_status; b2.row_status = list(b.row_status) + [highspy.HighsBasisStatus.kBasic] * k; b2.valid = True; b = b2
     h.setBasis(b); return lo, up, (lo > up).any() or any(a > b for a, b in rows.values())
 def child(nd, d, side, lo, up, g, bas, idn):
-    c = Node(); c.depth = nd.depth + 1; c.id = idn; c.lb = nd.lb + g[side]; c.bas = bas; c.ch = nd.ch; c.rows = nd.rows
+    c = Node(); c.depth = nd.depth + 1; c.id = idn; c.lb = nd.lb + g[side]; c.bas = bas; c.ch = nd.ch; c.rows = nd.rows; c.pv = nd.pv + ((np.asarray(piv(d)[0]), np.asarray(piv(d)[1], float)),) if PAR else ()
     if d[0] in ("col", "gub"): c.ch = nd.ch + sides(d, lo, up)[side]
     elif d[0] == "one":
         c.ch = nd.ch + tuple(zero(d[2] if side == 0 else d[3]))
@@ -435,9 +446,9 @@ def heavy(z, bas, C10, lo, up): # 道の行を全部載せた LP と、効いて
 def score(sc, g, it, avg): # 分枝を選ぶ点数: 積 / 小さい側 (同じなら積) / 伸び ÷ 手間 (積の根 ÷ (この木の節の LP の平均の反復 + この候補の片側の平均の反復)) / 木の大きさの目安
     return prod(g) if sc == "prod" else min(g) + 1e-4 * math.sqrt(prod(g)) if sc == "min" else math.sqrt(prod(g)) / (avg + it / 2 + 1) if sc == "eff" else 1 / phi([max(v, EPS) / GAP for v in g])
 def run(kc, kg, order, arm=""):
-    hist.clear(); hist2.clear(); root = Node(); root.lb = z0; root.depth = 0; root.ch = (); root.rows = (); root.id = 0; root.bas = ROOTB
+    hist.clear(); hist2.clear(); root = Node(); root.lb = z0; root.depth = 0; root.ch = (); root.rows = (); root.pv = (); root.id = 0; root.bas = ROOTB
     if h.getNumRow() > len(ROOTB.row_status): h.deleteRows(h.getNumRow() - len(ROOTB.row_status), np.arange(len(ROOTB.row_status), h.getNumRow(), dtype=np.int32))
-    DEF.clear(); arm, *opt = arm.split(":"); sc = next((o for o in opt if o in ("min", "eff", "phi", "pt", "mt", "lt")), "prod"); ex_ = [o[1:] for o in opt if o[0] == "-"]; nt = next((int(o) for o in opt if o.isdigit()), 40); res = next((int(o[1:]) for o in opt if o[0] == "c"), 0); dmax = next((int(o[1:]) for o in opt if o[0] == "d" and o[1:].isdigit()), 10**9); deep = []; hv = []; tab = {}; q = [((0, 0), 0, root)]; ids = 0; done = 0; curve = []; rec = []; t1 = time.time(); leaf = math.inf; use = {}; s0 = dict(stat); why = "節の上限"
+    DEF.clear(); arm, *opt = arm.split(":"); sc = next((o for o in opt if o in ("min", "eff", "phi", "pt", "mt", "lt")), "prod"); ex_ = [o[1:] for o in opt if o[0] == "-"]; nt = next((int(o) for o in opt if o.isdigit()), 40); res = next((int(o[1:]) for o in opt if o[0] == "c"), 0); dmax = next((int(o[1:]) for o in opt if o[0] == "d" and o[1:].isdigit()), 10**9); deep = []; pr_ = []; hv = []; tab = {}; q = [((0, 0), 0, root)]; ids = 0; done = 0; curve = []; rec = []; t1 = time.time(); leaf = math.inf; use = {}; s0 = dict(stat); why = "節の上限"
     while q and done < NODES:
         if time.time() - t1 > WALL: why = "時間"; break
         _, _, nd = heapq.heappop(q)
@@ -449,7 +460,7 @@ def run(kc, kg, order, arm=""):
         if st == "lim": why = "節の LP"; break
         x = np.array(h.getSolution().col_value); dj = np.array(h.getSolution().col_dual); y0 = np.array(h.getSolution().row_dual); bas = h.getBasis(); C = sugg_cols(x, lo, up, kc); DJ = disj(x, lo, up) if mode in ("dis", "ecut") or arm == "D" else []
         if not C: leaf = min(leaf, z); continue
-        AC = allcands(x, dj, lo, up, 40, 30, 30, 20, 40) if mode == "mix" else allcands(x, dj, lo, up, 40, 30, 30, 20, 40, rounds(x, lo, up)) if mode == "rnd" else allcands(x, dj, lo, up, *dict(C=(40, 0, 0, 0, 0), CR=(40, 0, 0, 0, 40), MIX=(40, 30, 30, 20, 40))[arm if nd.depth <= dmax else "C"]) if arm in ("C", "CR", "MIX") else []
+        AC = allcands(x, dj, lo, up, 40, 30, 30, 20, 40) if mode == "mix" else allcands(x, dj, lo, up, 40, 30, 30, 20, 40, rounds(x, lo, up)) if mode == "rnd" else allcands(x, dj, lo, up, *dict(C=(40, 0, 0, 0, 0), CR=(40, 0, 0, 0, 40), MIX=(40, 30, 30, 20, 40))[arm if nd.depth <= dmax else "C"], rounds(x, lo, up) if "r" in opt else ()) if arm in ("C", "CR", "MIX") else []
         if arm in ("C", "CR", "MIX"): # 全種類を同じ点数で: 軽い点数の上位 40 本を両側とも解く
             A_ = [e for e in light(AC) if not any(kind(e[1]).startswith(o) for o in ex_)]; A_ = A_[:nt] if not res else [e for e in A_ if e[1][0] == "col"][:res] + [e for e in A_ if e[1][0] != "col"][:nt - res]; T_ = []
             avg = (stat["nodeit"] - s0.get("nodeit", 0)) / max(1, done)
@@ -458,6 +469,7 @@ def run(kc, kg, order, arm=""):
             if sc in ("pt", "mt", "lt"): # 積 ÷ 手間・小さい側 ÷ 手間・部分木を閉じる手間 log t + G ln φ (小さいほど良い) の符号を逆に
                 T_ = [((prod(g) / t_ if sc == "pt" else (min(g) + 1e-4 * math.sqrt(prod(g))) / t_ if sc == "mt" else 1e3 - math.log(t_) - (CUT - z) / GAP * phi([max(v, EPS) / GAP for v in g])), g, k, d, s) for _, g, k, d, s in T_ for t_ in (cost_t(d, ks_, own, tab),)]
             deep.append([nd.depth, len(rs_), sum(v != highspy.HighsBasisStatus.kBasic for v in rs_), stat["iters"] - iN_, nit_, round(rowwt(ks_), 4)] + [[round(v_ / GAP, 7) for v_ in max(L_, key=lambda e: prod(e[1]))[1]] if L_ else None for L_ in ([e for e in T_ if e[3][0] == "col"], [e for e in T_ if e[3][0] != "col"])]) # 後ろの 2 つ = 列の一番・式の一番の両側の伸び
+            if PAR and T_: pr_.append([nd.depth] + parallel(T_, nd, lo, up))
             if (done + 1) % HV == 0:
                 c_ = [d for _, d, _ in A_ if d[0] == "col"][:10]
                 if c_: hv.append([done + 1, nd.depth, heavy(z, bas, c_, lo, up)])
@@ -490,7 +502,7 @@ def run(kc, kg, order, arm=""):
             c = child(nd, b[3], sd, lo, up, b[1], bas, ids + 1); c.lb = max(c.lb, z); ids += 1
             if c.lb < CUT - 1e-9 * abs(CUT): heapq.heappush(q, ((c.depth, c.id) if order == "bfs" else (c.lb, -c.depth), c.id, c))
         if order != "bfs": curve.append((min([e[2].lb for e in q] + [leaf, CUT]) - z0) / GAP)
-    return dict(done=done, open=len(q), why=why if q else "解けた", curve=curve, deep=deep, heavy=hv, nodes=rec, use=use, secs=round(time.time() - t1, 1), lps=stat["lps"] - s0["lps"], iters=stat["iters"] - s0["iters"], nodeit=stat.get("nodeit", 0) - s0.get("nodeit", 0))
+    return dict(done=done, open=len(q), why=why if q else "解けた", curve=curve, deep=deep, heavy=hv, **(dict(par=pr_) if PAR else {}), nodes=rec, use=use, secs=round(time.time() - t1, 1), lps=stat["lps"] - s0["lps"], iters=stat["iters"] - s0["iters"], nodeit=stat.get("nodeit", 0) - s0.get("nodeit", 0))
 ROOTB = h.getBasis(); base = dict(z0=z0, cut=CUT, n=n, m=m0, rows=h.getNumRow(), ngub=len(gubs), nsum=len(sums), nint=len(ints))
 if mode != "tree": emit(arm=mode, **base, **run(40, 40, "bfs"))
 else:
