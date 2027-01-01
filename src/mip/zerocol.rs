@@ -6,7 +6,10 @@
 //! `y` は内点法の近似でよく、`L`・`d` は行列から計算し直し、受け取りの許容 (1e-6) と丸めの分を引く ([`crate::simplex::mip_lp::TwoStageLp::acdual_of`])。
 //! 違いは場所: ACFIX は根のカットの後 (固定しても、根の段の手間と再スタートの見込みに縛られる)、こちらは前処理の終わりで、縮んだ問題から根を始める。
 //!
-//! 値の文字: `1` は `a`。`a` 内点法 1 回の双対で証明。`t` 1 行の記録をいつも出す。`k` 反復ごとに固定できる数を記録。`x` 記録の後にプロセスを終える (数えるだけ)
+//! 根の終わりの ACFIX は同じ列をほぼ同じ本数だけ消す (README の 8 節) ので、`m` では内点法を足さずに前へ移す: 回す条件 (両側とも無限の自由な列がない)・
+//! 予算 (全体の `ENOMOTO_T_MIP_IPM_TIME_FRAC`、1 スレッドは手間でも数える) は ACFIX のものを使い、回したら最初の根の ACFIX を省く。
+//!
+//! 値の文字: `1` は `am`。`a` 内点法 1 回の双対で証明。`m` ACFIX の条件と予算で回し、根の ACFIX の代わりにする。`t` 1 行の記録をいつも出す。`k` 反復ごとに固定できる数を記録。`x` 記録の後にプロセスを終える (数えるだけ)
 
 use super::problem::MipProblem;
 use super::Presolved;
@@ -15,7 +18,7 @@ use std::time::{Duration, Instant};
 pub(super) fn mode() -> Option<&'static str> {
     match env_str!("ENOMOTO_MIP_ZEROCOL") {
         None | Some("0") | Some("off") => None,
-        Some("1") => Some("a"),
+        Some("1") => Some("am"),
         Some(v) => Some(v),
     }
 }
@@ -55,19 +58,35 @@ fn count(p: &MipProblem, g: f64, d: &[f64]) -> usize {
 }
 
 /// 前処理の終わりの問題 `q` の締め。戻り値は (列, 上限を締めるか, 新しい境界) の並び
-fn find(q: &MipProblem, m: &str, verbose: bool) -> Vec<(usize, bool, f64)> {
+fn find(q: &MipProblem, m: &str, params: &super::solver::MipParams, ran: &mut bool) -> Vec<(usize, bool, f64)> {
+    let verbose = params.verbose;
     let t0 = Instant::now();
     let nfree = (0..q.n).filter(|&j| q.is_int[j] && q.col_lo[j] < q.col_up[j]).count();
     if nfree == 0 || q.m == 0 {
         return Vec::new();
     }
+    // `m`: ACFIX と同じ条件。両側とも無限の自由な列は被約費用がちょうど 0 でないと証明の下界が -∞ になる
+    if m.contains('m') {
+        if super::heur_ipm::acfix_has_free_column(q) {
+            if verbose {
+                eprintln!("MIP: ZEROCOL: skipped (a column is free on both sides even with the derived bounds)");
+            }
+            return Vec::new();
+        }
+        *ran = true;
+    }
     let Some(_mg) = crate::memguard::acquire(crate::memguard::Kind::Ipm, crate::memguard::est_ipm(q.m, q.n, q.nnz)) else {
         return Vec::new();
     };
     let deadline = super::presolve_deadline().unwrap_or_else(|| Instant::now() + Duration::from_secs(1 << 30));
+    // `m`: 予算は ACFIX と同じ (全体の割合。時間制限がなければ 10 秒)
+    let budget = m.contains('m').then(|| if params.frac_tl().is_finite() { tunable!("ENOMOTO_T_MIP_IPM_TIME_FRAC", 0.05, f64) * params.frac_tl() } else { 10.0 });
+    let deadline = budget.map_or(deadline, |b| deadline.min(t0 + Duration::from_secs_f64(b)));
     let lp = Lp::new_arc(&q.col_lo, &q.col_up, &q.cost, q.rows.arc(), &q.row_lo, &q.row_up);
     let pre = crate::ticks::total();
     let ic0 = crate::ticks::alt_clock();
+    let w0 = crate::ticks::total_with_ipm() - crate::ticks::total();
+    let guard = budget.map(|b| (crate::ticks::ipm_work_guard(), super::solver::det1t('i').then(|| crate::ticks::budget_guard(w0 + b * 1e9))));
     let mut traj: Vec<String> = Vec::new();
     let ip = if m.contains('k') {
         let mut obs = |it: usize, y: &[f64]| -> bool {
@@ -79,6 +98,12 @@ fn find(q: &MipProblem, m: &str, verbose: bool) -> Vec<(usize, bool, f64)> {
     } else {
         lp.interior_point(true, false, deadline)
     };
+    drop(guard);
+    if budget.is_some() {
+        // ACFIX と同じく、内点法の手間をスレッドの手間の合計に足す
+        let wk = (crate::ticks::total_with_ipm() - crate::ticks::total() - w0).max(0.0);
+        crate::ticks::add(crate::ticks::HEUR, (wk / crate::ticks::weight(crate::ticks::HEUR)) as u64);
+    }
     let mut out = Vec::new();
     let mut gap = f64::NAN;
     let solved = ip.is_some();
@@ -104,7 +129,8 @@ fn find(q: &MipProblem, m: &str, verbose: bool) -> Vec<(usize, bool, f64)> {
 }
 
 /// 前処理の結果 `r` (前処理が何も減らさなければ `None`、問題は `p`) に当てる。固定があれば、境界を締めた問題に前処理をもう一巡かけ、後処理を並べる
-pub(super) fn after_presolve(p: &MipProblem, r: Option<Presolved>, verbose: bool) -> Option<Presolved> {
+pub(super) fn after_presolve(p: &MipProblem, r: Option<Presolved>, params: &super::solver::MipParams, ran: &mut bool) -> Option<Presolved> {
+    let verbose = params.verbose;
     let Some(m) = mode() else { return r };
     if super::presolve_stop() {
         return r;
@@ -116,7 +142,7 @@ pub(super) fn after_presolve(p: &MipProblem, r: Option<Presolved>, verbose: bool
         Some(Presolved::Reduced { prob, .. }) => prob,
         None => p,
     };
-    let f = find(q, m, verbose);
+    let f = find(q, m, params, ran);
     if m.contains('x') {
         std::process::exit(0);
     }
