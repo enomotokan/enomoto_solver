@@ -431,7 +431,7 @@ impl St<'_> {
     }
 
     /// 連鎖の手 ([`chain_move`]) を、向きで数えるスコアで作る。
-    fn chain_move(&mut self, i: usize, max_depth: usize, max_cand: usize, set_of: &[Vec<u32>], abort: &dyn Fn() -> bool) -> Option<(f64, Vec<(usize, f64)>)> {
+    fn chain_move(&mut self, i: usize, max_depth: usize, max_cand: usize, set_of: &SetRows, abort: &dyn Fn() -> bool) -> Option<(f64, Vec<(usize, f64)>)> {
         // 確かめ用 (`ENOMOTO_MIP_CHAIN_CHECK`、既定では使わない): 今までの形と `h` の形を同じ乱数の状態から呼び、同じ手・同じ乱数の進みかを確かめる
         if env_str!("ENOMOTO_MIP_CHAIN_CHECK").is_some() {
             let (rng0, cw0) = (self.rng, self.col_work.get());
@@ -565,7 +565,7 @@ pub(super) struct LocalMip<'a> {
     pub res: LocalMipResult,
     start: Vec<f64>,
     lift_order: Vec<usize>,
-    set_of: Vec<Vec<u32>>,
+    set_of: SetRows,
     cand: Vec<(usize, f64)>,
     buf: Vec<(usize, f64)>,
     best_obj: f64,
@@ -657,7 +657,7 @@ impl<'a> LocalMip<'a> {
         let obj_cols: Vec<(usize, f64)> = (0..n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
         let mut s = St { p, lo: lb, up: ub, x: start.clone(), act: vec![0.0; m + 1], w: vec![1.0; m + 1], obj_up: f64::INFINITY, vset: Vec::new(), vpos: vec![usize::MAX; m + 1], tabu: vec![[0, 0]; n], rng: seed | 1, obj_cols, moves: 0, lift_d: Vec::new(), lift_at: u64::MAX, lift_mark: Vec::new(), tier2: false, last: vec![0; n], lift_work: 0, col_work: std::cell::Cell::new(0), undo: Vec::new(), undo_on: lsboost('r'), grp: None };
         s.reset();
-        let set_of = if chain { set_rows(p, &s.lo, &s.up) } else { Vec::new() };
+        let set_of = if chain { set_rows(p, &s.lo, &s.up) } else { SetRows::default() };
         Some(LocalMip {
             s,
             res: LocalMipResult { best: None, least_viol: usize::MAX, viol_step: 0, first_time: None, steps: 0, pair_moves: 0, chain_len: 0 },
@@ -1800,7 +1800,7 @@ pub(crate) fn count_chain_guard() -> impl Drop {
 /// `abort` は手の評価 32 回ごと (と深さごと) に見て、真なら手を返さずに止める (時間の上限・止めの合図)。列が多くの行に出る問題
 /// (sorrell3: 前処理のクリーク行の拡張で非零が 700 万増え、0-1 列 1024 本がそれぞれ数千行に出る) では、入れ替えの候補の評価だけで
 /// 1 回の連鎖に数秒かかり、呼び出し側が 16 手ごとに時間を見るのでは時間の上限を 50 秒以上超えた (analysis/cand_default_20261031.md)
-pub(super) fn chain_move<V: ChainView + ?Sized>(v: &mut V, i: usize, max_depth: usize, max_cand: usize, set_of: &[Vec<u32>], abort: &dyn Fn() -> bool) -> Option<(f64, Vec<(usize, f64)>, u64)> {
+pub(super) fn chain_move<V: ChainView + ?Sized>(v: &mut V, i: usize, max_depth: usize, max_cand: usize, set_of: &SetRows, abort: &dyn Fn() -> bool) -> Option<(f64, Vec<(usize, f64)>, u64)> {
     // `ENOMOTO_MIP_CHAIN_FAST` (既定で使う。`=0`・`off` で今までの HashMap の形に戻す): [`chain_move_fast`] を使う。
     // 同じ手を返すことを確かめた上での速さの直し (analysis/lsboost_20261202 の 9・10 節)
     if env_def!("ENOMOTO_MIP_CHAIN_FAST", "1").is_some() {
@@ -1810,7 +1810,7 @@ pub(super) fn chain_move<V: ChainView + ?Sized>(v: &mut V, i: usize, max_depth: 
 }
 
 /// [`chain_move`] の今までの形 (行・列の記録を `HashMap` で持つ)
-pub(super) fn chain_move_hash<V: ChainView + ?Sized>(v: &mut V, i: usize, max_depth: usize, max_cand: usize, set_of: &[Vec<u32>], abort: &dyn Fn() -> bool) -> Option<(f64, Vec<(usize, f64)>, u64)> {
+pub(super) fn chain_move_hash<V: ChainView + ?Sized>(v: &mut V, i: usize, max_depth: usize, max_cand: usize, set_of: &SetRows, abort: &dyn Fn() -> bool) -> Option<(f64, Vec<(usize, f64)>, u64)> {
     use crate::fixhash::HashMap;
     let m = v.prob().m;
     let mag = v.magnitude();
@@ -2101,7 +2101,7 @@ thread_local! {
 /// 連鎖の手の既定の形 (`ENOMOTO_MIP_CHAIN_FAST`、2026-12-02 に試作 `ENOMOTO_MIP_LSBOOST` の `h` から既定に): [`chain_move_hash`] と同じ探索 (同じ候補を同じ順に評価し、同じ手を返す。乱数の引き方も同じ) を、
 /// `HashMap` の代わりに印付きの密な配列と触った行の表で行う。評価の和は行の番号の順に足す (既定の `ENOMOTO_MIP_DETHASH` と同じ)。
 /// 悪くなった行の選び方は同点を行の番号で崩すので、行を見る順によらない
-pub(super) fn chain_move_fast<V: ChainView + ?Sized>(v: &mut V, i: usize, max_depth: usize, max_cand: usize, set_of: &[Vec<u32>], abort: &dyn Fn() -> bool) -> Option<(f64, Vec<(usize, f64)>, u64)> {
+pub(super) fn chain_move_fast<V: ChainView + ?Sized>(v: &mut V, i: usize, max_depth: usize, max_cand: usize, set_of: &SetRows, abort: &dyn Fn() -> bool) -> Option<(f64, Vec<(usize, f64)>, u64)> {
     let m = v.prob().m;
     let n = v.prob().n;
     let mag = v.magnitude();
@@ -2345,20 +2345,49 @@ pub(super) fn chain_move_fast<V: ChainView + ?Sized>(v: &mut V, i: usize, max_de
     })
 }
 
+/// [`set_rows`] の表: 列 `j` の行は `self[j]` (昇順)。列ごとの `Vec` にせず 1 本に並べる (スレッドごとに持つので、大きい問題で
+/// 列ごとの確保が積み重なる。analysis/memlp_20270101)
+#[derive(Default)]
+pub(super) struct SetRows {
+    start: Vec<usize>,
+    row: Vec<u32>,
+}
+
+impl std::ops::Index<usize> for SetRows {
+    type Output = [u32];
+    #[inline]
+    fn index(&self, j: usize) -> &[u32] {
+        &self.row[self.start[j]..self.start[j + 1]]
+    }
+}
+
 /// 0-1 列ごとの集合分割 (パッキング) の行: 係数が全部 1、上限 1、0-1 列と 0 固定の列だけの行。
-pub(super) fn set_rows(p: &MipProblem, lo: &[f64], up: &[f64]) -> Vec<Vec<u32>> {
+pub(super) fn set_rows(p: &MipProblem, lo: &[f64], up: &[f64]) -> SetRows {
     let fb = |j: usize| p.is_int[j] && lo[j] == 0.0 && up[j] == 1.0;
-    let mut so = vec![Vec::new(); p.n];
-    for i in 0..p.m {
-        if p.row_up[i] == 1.0 && p.rows[i].iter().all(|&(j, a)| a == 1.0 && (fb(j) || up[j] <= 0.0)) {
-            for &(j, _) in &p.rows[i] {
-                if fb(j) {
-                    so[j].push(i as u32);
-                }
+    let sets: Vec<u32> = (0..p.m).filter(|&i| p.row_up[i] == 1.0 && p.rows[i].iter().all(|&(j, a)| a == 1.0 && (fb(j) || up[j] <= 0.0))).map(|i| i as u32).collect();
+    // 列 j の数を start[j + 2] に入れて累積すると start[j + 1] が列 j の始まりになり、詰め終わると列 j の終わりになる
+    let mut start = vec![0usize; p.n + 2];
+    for &i in &sets {
+        for &(j, _) in &p.rows[i as usize] {
+            if fb(j) {
+                start[j + 2] += 1;
             }
         }
     }
-    so
+    for j in 2..start.len() {
+        start[j] += start[j - 1];
+    }
+    let mut row = vec![0u32; start[p.n + 1]];
+    for &i in &sets {
+        for &(j, _) in &p.rows[i as usize] {
+            if fb(j) {
+                row[start[j + 1]] = i;
+                start[j + 1] += 1;
+            }
+        }
+    }
+    start.pop();
+    SetRows { start, row }
 }
 
 /// 診断用: 違反の行を形で分けて数える (集合分割 sp・「0-1 列の和 = c y」の強制の等式 force・ほかの等式 eq・不等式 ineq・目的 obj)
@@ -2385,4 +2414,45 @@ fn viol_kinds(s: &St) -> String {
         c[k] += 1;
     }
     format!("sp {} force {} eq {} ineq {} obj {}", c[0], c[1], c[2], c[3], c[4])
+}
+
+#[cfg(test)]
+mod set_rows_tests {
+    use super::*;
+
+    /// 列ごとに行を足していく作り方 (1 本に並べる前の形) と同じ表になる
+    #[test]
+    fn flat_table_matches_per_column_lists() {
+        let (mut seed, n, m) = (12345u64, 40usize, 60usize);
+        let mut next = |k: u64| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) % k
+        };
+        // 0-1 列・0 固定の列・広い整数列・連続列を混ぜる
+        let kind: Vec<u64> = (0..n).map(|_| next(12)).collect();
+        let up: Vec<f64> = kind.iter().map(|&k| if k == 0 { 0.0 } else if k == 1 { 5.0 } else { 1.0 }).collect();
+        let is_int: Vec<bool> = kind.iter().map(|&k| k != 2).collect();
+        let rows: Vec<Vec<(usize, f64)>> = (0..m)
+            .map(|_| {
+                let (every, bad) = (4 + next(20), next(4) == 0);
+                (0..n).filter(|_| next(every) == 0).collect::<Vec<_>>().into_iter().map(|j| (j, if bad { 2.0 } else { 1.0 })).collect()
+            })
+            .collect();
+        let row_up: Vec<f64> = (0..m).map(|_| if next(5) == 0 { 2.0 } else { 1.0 }).collect();
+        let p = MipProblem::from_rows(vec![0.0; n], up, vec![1.0; n], 0.0, 1.0, is_int, rows, vec![f64::NEG_INFINITY; m], row_up);
+        let fb = |j: usize| p.is_int[j] && p.col_lo[j] == 0.0 && p.col_up[j] == 1.0;
+        let mut want = vec![Vec::new(); p.n];
+        for i in 0..p.m {
+            if p.row_up[i] == 1.0 && p.rows[i].iter().all(|&(j, a)| a == 1.0 && (fb(j) || p.col_up[j] <= 0.0)) {
+                for &(j, _) in p.rows[i].iter().filter(|e| fb(e.0)) {
+                    want[j].push(i as u32);
+                }
+            }
+        }
+        let got = set_rows(&p, &p.col_lo, &p.col_up);
+        assert!(want.iter().map(Vec::len).sum::<usize>() > 0 && want.iter().any(Vec::is_empty));
+        for j in 0..p.n {
+            assert_eq!(&got[j], &want[j][..], "列 {j}");
+        }
+    }
 }
