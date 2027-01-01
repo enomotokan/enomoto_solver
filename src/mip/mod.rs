@@ -64,6 +64,7 @@ pub(crate) mod rootalns;
 pub(crate) mod structype;
 pub(crate) mod carry;
 pub(crate) mod rcrow;
+pub(crate) mod brrow;
 pub(crate) mod regprobe;
 /// 試作 `ENOMOTO_MIP_REGPROBE` の `l`: 条件つきの下界の溜め
 pub(crate) mod condlb;
