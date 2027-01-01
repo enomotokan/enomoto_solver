@@ -22,6 +22,14 @@ pub trait MipLp: Clone + Send + 'static {
     fn restore_lu_ticks(&self, t: [Option<u64>; 2]);
     fn col_bounds(&self, j: usize) -> (f64, f64);
     fn row_bounds(&self, i: usize) -> (f64, f64);
+    /// 今の LP が使っている行の上下限 (節だけの値を含む。[`Self::row_bounds`] は大域の値)
+    fn row_bounds_node(&self, i: usize) -> (f64, f64);
+    /// 節だけの上下限を持つ行があるか (試作 `ENOMOTO_MIP_BRROW`)
+    fn has_node_rows(&self) -> bool;
+    /// 列 `n + i` の境界として置く行の左辺の刻み (同じ試作、[`TwoStageLp::set_row_units`])
+    fn set_row_units(&mut self, g: std::sync::Arc<Vec<f64>>);
+    /// 節だけの行の上下限を全部外す
+    fn drop_node_rows(&mut self);
     fn row(&self, i: usize) -> Vec<(usize, f64)>;
     /// 行 `i` の係数を複製せずに見る ([`Self::row`] と同じ中身)
     fn row_ref(&self, i: usize) -> &[(usize, f64)];
@@ -244,6 +252,10 @@ macro_rules! forward_impl {
             fn restore_lu_ticks(&self, t: [Option<u64>; 2]) { <$t>::restore_lu_ticks(self, t) }
             fn col_bounds(&self, j: usize) -> (f64, f64) { <$t>::col_bounds(self, j) }
             fn row_bounds(&self, i: usize) -> (f64, f64) { <$t>::row_bounds(self, i) }
+            fn row_bounds_node(&self, i: usize) -> (f64, f64) { <$t>::row_bounds_node(self, i) }
+            fn has_node_rows(&self) -> bool { <$t>::has_node_rows(self) }
+            fn set_row_units(&mut self, g: std::sync::Arc<Vec<f64>>) { <$t>::set_row_units(self, g) }
+            fn drop_node_rows(&mut self) { <$t>::drop_node_rows(self) }
             fn row(&self, i: usize) -> Vec<(usize, f64)> { <$t>::row(self, i) }
             fn row_ref(&self, i: usize) -> &[(usize, f64)] { <$t>::row_ref(self, i) }
             fn set_col_bounds(&mut self, j: usize, lo: f64, up: f64) { <$t>::set_col_bounds(self, j, lo, up) }

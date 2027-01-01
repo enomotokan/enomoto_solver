@@ -257,6 +257,10 @@ pub struct TwoStageLp {
     dc_iters: u64,
     /// 分解できた基底の控え ([`back`]、根のカットのループの間だけ持つ。[`Self::set_basis_back`])
     back: Option<Box<back::Back>>,
+    /// 試作 `ENOMOTO_MIP_BRROW` ([`Self::set_row_units`]): 行の左辺の刻み g (列 `n + i` の境界の単位。0 の行は分けない)
+    br_g: Option<Arc<Vec<f64>>>,
+    /// 同じ試作: 節だけの上下限を持つ行 (行, 大域の下限, 大域の上限)。`row_lo`・`row_up` には節の値が入っている
+    br_rows: Vec<(usize, f64, f64)>,
 }
 
 /// 試作 `ENOMOTO_MIP_LPSCALE` の双子の状態 ([`TwoStageState`]・[`LuSnapshot`] に付ける)。
@@ -689,6 +693,8 @@ pub struct TwoStageState {
     dse_age: u64,
     /// 試作 `ENOMOTO_MIP_LPSCALE` の双子の状態
     tw: Option<Box<TwState>>,
+    /// 節だけの上下限を持つ行 (行, 下限, 上限)
+    br: Vec<(usize, f64, f64)>,
 }
 
 /// 取り出した LU キャッシュと DSE 重み ([`TwoStageLp::lu_snapshot`]。どちらも `Arc` の共有)。分枝で潜らない側の
@@ -1625,12 +1631,22 @@ impl TwoStageLp {
         if rs.iter().chain(&cs).all(|&v| v == 1.0) {
             return;
         }
-        let tw = self.scaled_copy(&rs, &cs);
+        // 双子の行の上下限も、大域の値で作ってから節の値を当てる (`ENOMOTO_MIP_BRROW`)
+        let node = self.node_rows_now();
+        for &(i, l, u) in &self.br_rows {
+            self.row_lo[i] = l;
+            self.row_up[i] = u;
+        }
+        let mut tw = self.scaled_copy(&rs, &cs);
+        for (i, l, u) in node {
+            self.row_lo[i] = l;
+            self.row_up[i] = u;
+            tw.set_row_node(i, l * rs[i], u * rs[i]);
+        }
         if env_str!("ENOMOTO_MIP_LPSCALE_LOG").is_some() {
             eprintln!("LPSCALE: scaled twin for {} rows x {} cols (range {range:.3e} -> {:.3e})", self.rows.len(), self.n, coef_range(&tw.rows));
         }
         lpscale_add(8, 1);
-        let mut tw = tw;
         tw.lu_ext_tree = self.lu_ext_tree;
         self.tw = Some(Box::new(tw));
         self.tw_rs = rs;
@@ -1761,6 +1777,8 @@ impl TwoStageLp {
             tw_cs: Arc::new(Vec::new()),
             tw_sync: false,
             hide: None,
+            br_g: None,
+            br_rows: Vec::new(),
             tw_lazy: false,
             resume_nb: None,
             basis_nb: None,
@@ -1861,7 +1879,20 @@ impl TwoStageLp {
         (StdForm { n_total, n_rows: m, c, rows: rows_m, cols: cols_m, b, lb: slb, ub: sub, b_tol, tags: None, off: Default::default() }, sigma)
     }
 
+    /// 標準形を作り直す。節だけの行の上下限 ([`Self::br_rows`]) があれば、行の符号 σ が変わらないよう大域の値で作ってから当て直す
     fn rebuild(&mut self) {
+        let node = self.node_rows_now();
+        for &(i, l, u) in &std::mem::take(&mut self.br_rows) {
+            self.row_lo[i] = l;
+            self.row_up[i] = u;
+        }
+        self.rebuild_global();
+        for (i, l, u) in node {
+            self.put_row_node(i, l, u);
+        }
+    }
+
+    fn rebuild_global(&mut self) {
         // 行か行の境界が変わった: ほかの LP と共有していた行列はもう使えない
         self.share = None;
         sid::xcount("n_rebuild");
@@ -1919,12 +1950,87 @@ impl TwoStageLp {
         }
     }
 
+    /// 列 `j` の境界。`j >= n` は行 `j - n` の節だけの上下限 (左辺を刻みで割った単位、節の値がない側は無限。[`Self::set_row_units`])
     pub fn col_bounds(&self, j: usize) -> (f64, f64) {
+        if j >= self.n {
+            let i = j - self.n;
+            let Some(&(_, gl, gu)) = self.br_rows.iter().find(|r| r.0 == i) else { return (f64::NEG_INFINITY, f64::INFINITY) };
+            let g = self.br_g.as_ref().map_or(1.0, |v| v[i]);
+            let (l, u) = (self.row_lo[i], self.row_up[i]);
+            return (if l > gl { l / g } else { f64::NEG_INFINITY }, if u < gu { u / g } else { f64::INFINITY });
+        }
         (self.lo[j], self.up[j])
     }
 
+    /// 行 `i` の大域の上下限 (節だけの値は含まない)
     pub fn row_bounds(&self, i: usize) -> (f64, f64) {
+        if let Some(r) = self.br_rows.iter().find(|r| r.0 == i) {
+            return (r.1, r.2);
+        }
         (self.row_lo[i], self.row_up[i])
+    }
+
+    /// 今の LP が使っている行 `i` の上下限 (節だけの値を含む)
+    pub fn row_bounds_node(&self, i: usize) -> (f64, f64) {
+        (self.row_lo[i], self.row_up[i])
+    }
+
+    /// 節だけの上下限を持つ行があるか (あれば、行の重みの足し合わせは大域の証明にならない)
+    pub fn has_node_rows(&self) -> bool {
+        !self.br_rows.is_empty()
+    }
+
+    /// 試作 `ENOMOTO_MIP_BRROW`: 行の左辺の刻みを置く。以後 `set_col_bounds(n + i, lo, up)` は行 `i` を `g lo <= a x <= g up` にも縛る
+    pub fn set_row_units(&mut self, g: Arc<Vec<f64>>) {
+        self.br_g = Some(g);
+    }
+
+    /// 行 `i` の節だけの上下限を、大域の値と重ねて置く (行列・行の符号・基底は変えない)。大域の値と同じなら節の値を外す
+    fn set_row_node(&mut self, i: usize, lo: f64, up: f64) {
+        let (gl, gu) = self.row_bounds(i);
+        // 両側とも無限の行は標準形では空の行なので縛れない (節の LP が緩いままになるだけ)
+        if gl == f64::NEG_INFINITY && gu == f64::INFINITY {
+            return;
+        }
+        let (lo, up) = (lo.max(gl), up.min(gu));
+        if (lo, up) == (self.row_lo[i], self.row_up[i]) {
+            return;
+        }
+        self.put_row_node(i, lo, up);
+        self.status = None;
+        self.clear_state_memo();
+        if let Some(t) = self.tw.as_mut() {
+            let r = self.tw_rs[i];
+            t.set_row_node(i, lo * r, up * r);
+        }
+    }
+
+    /// [`Self::set_row_node`] の、行の値と標準形の右辺・スラックの幅を置く所
+    fn put_row_node(&mut self, i: usize, lo: f64, up: f64) {
+        let (gl, gu) = self.row_bounds(i);
+        self.br_rows.retain(|r| r.0 != i);
+        if (lo, up) != (gl, gu) {
+            self.br_rows.push((i, gl, gu));
+        }
+        self.row_lo[i] = lo;
+        self.row_up[i] = up;
+        self.fresh_rhs(i);
+        // 行の符号は大域の値で決めたもの (σ > 0 なら s = up - a x、σ < 0 なら s = a x - lo)
+        let w = up - lo;
+        self.std.ub[self.n + i] = if w.is_nan() { f64::INFINITY } else { w.max(0.0) };
+    }
+
+    /// 行 `i` の標準形の右辺を、今のずらしから計算し直す (採り方は [`Self::build_std`] と同じ)
+    fn fresh_rhs(&mut self, i: usize) {
+        let (l, u, sg) = (self.row_lo[i], self.row_up[i], self.sigma[i]);
+        let mut rhs = if sg < 0.0 && l.is_finite() { -l } else if u.is_finite() { u } else { 0.0 };
+        let mut mag = rhs.abs();
+        for &(k, a) in &self.rows[i] {
+            rhs -= sg * a * self.shift[k];
+            mag = mag.max((a * self.shift[k]).abs());
+        }
+        self.std.b[i] = rhs;
+        self.std.b_tol[i] = RHS_ROUND * mag;
     }
 
     pub fn row(&self, i: usize) -> Vec<(usize, f64)> {
@@ -1951,24 +2057,25 @@ impl TwoStageLp {
     /// 最適値を越えて最適解を切った (fuzz_genlazy 種 988 の 1T、analysis/kumeu_cut_20261228)。`ENOMOTO_T_LP_SHIFT_FRESH=inf` で従来
     #[cold]
     fn refresh_rhs(&mut self, j: usize, d: f64, fresh: f64) {
+        let mut todo = Vec::new();
         for &(i, v) in self.std.cols.col(j) {
             if RHS_ROUND * (v * d).abs() <= fresh {
                 continue;
             }
-            // 右辺の採り方は [`Self::build_std`] と同じ
-            let (l, u, sg) = (self.row_lo[i], self.row_up[i], self.sigma[i]);
-            let mut rhs = if u.is_finite() { u } else if l.is_finite() { -l } else { 0.0 };
-            let mut mag = rhs.abs();
-            for &(k, a) in &self.rows[i] {
-                rhs -= sg * a * self.shift[k];
-                mag = mag.max((a * self.shift[k]).abs());
-            }
-            self.std.b[i] = rhs;
-            self.std.b_tol[i] = RHS_ROUND * mag;
+            todo.push(i);
+        }
+        for i in todo {
+            self.fresh_rhs(i);
         }
     }
 
     pub fn set_col_bounds(&mut self, j: usize, lo: f64, up: f64) {
+        if j >= self.n {
+            let i = j - self.n;
+            // 刻みの表がない LP・分けない行では縛らない (緩いままで正しい)
+            let Some(g) = self.br_g.as_ref().map(|v| v[i]).filter(|&g| g > 0.0) else { return };
+            return self.set_row_node(i, lo * g, up * g);
+        }
         let (lo, up) = match self.hide {
             Some((k, true, v)) if k == j => (lo, v),
             Some((k, false, v)) if k == j => (v, up),
@@ -2021,6 +2128,8 @@ impl TwoStageLp {
         if ch.is_empty() {
             return;
         }
+        let node = self.node_rows_now();
+        self.drop_node_rows();
         for &(i, lo, up) in ch {
             self.row_lo[i] = lo;
             self.row_up[i] = up;
@@ -2038,6 +2147,14 @@ impl TwoStageLp {
             t.set_row_bounds_many(&ch2);
             self.tw_sync = sync;
         }
+        for (i, l, u) in node {
+            self.set_row_node(i, l, u);
+        }
+    }
+
+    /// 節だけの上下限を持つ行の (行, 今の下限, 今の上限)
+    fn node_rows_now(&self) -> Vec<(usize, f64, f64)> {
+        self.br_rows.iter().map(|r| (r.0, self.row_lo[r.0], self.row_up[r.0])).collect()
     }
 
     /// 試作 `ENOMOTO_MIP_GCUTTIGHT` (既定は切、analysis/finclean_20261209): 行の係数と境界をその場で差し替える (行の番号・基底はそのまま)。
@@ -2047,6 +2164,8 @@ impl TwoStageLp {
         if ch.is_empty() {
             return;
         }
+        let node = self.node_rows_now();
+        self.drop_node_rows();
         for (i, r, lo, up) in ch {
             let mut r: Vec<(usize, f64)> = r.iter().filter(|&&(_, v)| v != 0.0).cloned().collect();
             r.sort_unstable_by_key(|&(j, _)| j);
@@ -2075,9 +2194,25 @@ impl TwoStageLp {
             self.tw.as_mut().unwrap().replace_rows(&ch2);
             self.tw_sync = sync;
         }
+        // 差し替えた行は左辺が別物になりうるので、節の値は差し替えていない行にだけ戻す
+        for (i, l, u) in node {
+            if !ch.iter().any(|c| c.0 == i) {
+                self.set_row_node(i, l, u);
+            }
+        }
+    }
+
+    /// 節だけの行の上下限を全部外して大域の値に戻す
+    pub fn drop_node_rows(&mut self) {
+        for (i, l, u) in self.br_rows.clone() {
+            self.set_row_node(i, l, u);
+            debug_assert!(!self.br_rows.iter().any(|r| r.0 == i));
+        }
     }
 
     pub fn set_row_bounds(&mut self, i: usize, lo: f64, up: f64) {
+        let node = self.node_rows_now();
+        self.drop_node_rows();
         self.row_lo[i] = lo;
         self.row_up[i] = up;
         self.has_free_rows = (0..self.rows.len()).any(|k| self.free_row(k));
@@ -2089,6 +2224,9 @@ impl TwoStageLp {
             let r = self.tw_rs[i];
             t.set_row_bounds(i, lo * r, up * r);
             self.tw_sync = sync;
+        }
+        for (k, l, u) in node {
+            self.set_row_node(k, l, u);
         }
     }
 
@@ -2424,6 +2562,10 @@ impl TwoStageLp {
         keep(&mut self.row_lo);
         keep(&mut self.row_up);
         keep(&mut self.y);
+        self.br_rows.retain_mut(|r| {
+            r.0 = new_index[r.0];
+            r.0 != usize::MAX
+        });
         let mut i = 0;
         Arc::make_mut(&mut self.rows).retain(|_| {
             i += 1;
@@ -3056,7 +3198,7 @@ impl TwoStageLp {
     /// LU と DSE 重みは `Arc` の共有 (複製しない)。
     pub fn save_state(&self) -> TwoStageState {
         let tw = self.tw.as_deref().map(|t| Box::new(TwState { basis: t.basis.clone(), x: t.x.clone(), lu_cache: t.lu_cache.clone(), dse_cache: t.dse_cache.clone(), dse_age: t.dse_age, sync: self.tw_sync }));
-        TwoStageState { lo: self.lo.clone(), up: self.up.clone(), basis: self.basis.clone(), x: self.x.clone(), y: self.y.clone(), status: self.status, lu_cache: self.lu_cache.clone(), dse_cache: self.dse_cache.clone(), dse_age: self.dse_age, tw }
+        TwoStageState { lo: self.lo.clone(), up: self.up.clone(), basis: self.basis.clone(), x: self.x.clone(), y: self.y.clone(), status: self.status, lu_cache: self.lu_cache.clone(), dse_cache: self.dse_cache.clone(), dse_age: self.dse_age, tw, br: self.node_rows_now() }
     }
 
     pub fn restore_state(&mut self, s: &TwoStageState) {
@@ -3064,6 +3206,16 @@ impl TwoStageLp {
         for j in 0..self.n {
             if self.lo[j] != s.lo[j] || self.up[j] != s.up[j] {
                 self.set_col_bounds(j, s.lo[j], s.up[j]);
+            }
+        }
+        if !self.br_rows.is_empty() || !s.br.is_empty() {
+            for (i, l, u) in self.br_rows.clone() {
+                if !s.br.iter().any(|r| r.0 == i) {
+                    self.set_row_node(i, l, u);
+                }
+            }
+            for &(i, l, u) in &s.br {
+                self.set_row_node(i, l, u);
             }
         }
         if self.basis != s.basis {
@@ -6792,6 +6944,57 @@ mod tests {
         let (f, _) = TwoStageLp::build_std(lp.n, &lp.rows, &lp.row_lo, &lp.row_up, &lp.cost, &lp.lo, &lp.up, &lp.shift, None);
         for (a, b) in f.b.iter().zip(&lp.std.b) {
             assert!((a - b).abs() <= 1e-12 * (1.0 + a.abs()), "{a} {b}");
+        }
+    }
+
+    /// 節だけの行の上下限 (`ENOMOTO_MIP_BRROW`): 置いた LP は初めから作った LP と同じ値、行の追加・削除をまたいで残り、外せば元の標準形に戻る
+    #[test]
+    fn node_row_bounds_match_a_fresh_lp_and_undo() {
+        let inf = f64::INFINITY;
+        let rows = vec![vec![(0, 2.0), (1, 4.0), (2, 2.0)], vec![(0, 1.0), (1, 1.0)], vec![(1, 3.0), (2, 1.0)]];
+        let (lo, up, cost) = ([1.0, 0.0, -2.0], [5.0, 4.0, 6.0], [-3.0, -5.0, -1.0]);
+        // (下限だけの行・上限だけの行・両側の行)
+        let (rl, ru) = ([-2.0, -inf, 1.0], [inf, 6.0, 11.0]);
+        let lim = SolveLimits::default();
+        let val = |rl: &[f64], ru: &[f64], c: &[f64]| {
+            let mut f = TwoStageLp::new(&lo, &up, c, &rows, rl, ru);
+            (f.solve(&lim), f.objective())
+        };
+        for sg in [1.0, -1.0] {
+            let cost = cost.map(|v| v * sg);
+            let mut lp = TwoStageLp::new(&lo, &up, &cost, &rows, &rl, &ru);
+            lp.set_row_units(Arc::new(vec![2.0, 1.0, 1.0]));
+            assert_eq!(lp.solve(&lim), LpStatus::Optimal);
+            let base = (lp.std.b.clone(), lp.std.lb.clone(), lp.std.ub.clone(), lp.sigma.clone());
+            let st = lp.save_state();
+            for (i, l, u) in [(0usize, -inf, 7.0), (0, 3.0, 5.0), (1, 3.0, inf), (1, -inf, 4.0), (2, 2.0, 8.0)] {
+                lp.set_col_bounds(3 + i, l, u);
+                assert!(lp.has_node_rows());
+                assert_eq!(lp.row_bounds(i), (rl[i], ru[i]));
+                let g = [2.0, 1.0, 1.0][i];
+                let (mut l2, mut u2) = (rl, ru);
+                l2[i] = l2[i].max(g * l);
+                u2[i] = u2[i].min(g * u);
+                assert_eq!(lp.row_bounds_node(i), (l2[i], u2[i]));
+                let (s, z) = val(&l2, &u2, &cost);
+                assert_eq!(lp.solve(&lim), s);
+                assert!(s != LpStatus::Optimal || (lp.objective() - z).abs() < 1e-7, "row {i}: {} {z}", lp.objective());
+                // 行を足して外しても残る
+                lp.add_rows(&[(vec![(0, 1.0), (2, 1.0)], -inf, 100.0)]);
+                assert_eq!(lp.row_bounds_node(i), (l2[i], u2[i]));
+                assert_eq!(lp.sigma[..3], base.3[..]);
+                lp.delete_rows(&[false, false, false, true]);
+                assert_eq!(lp.solve(&lim), s);
+                assert!(s != LpStatus::Optimal || (lp.objective() - z).abs() < 1e-7);
+                let inner = lp.save_state();
+                lp.restore_state(&st);
+                assert!(!lp.has_node_rows());
+                assert_eq!((&lp.std.b, &lp.std.lb, &lp.std.ub, &lp.sigma), (&base.0, &base.1, &base.2, &base.3));
+                lp.restore_state(&inner);
+                assert_eq!(lp.row_bounds_node(i), (l2[i], u2[i]));
+                lp.set_col_bounds(3 + i, -inf, inf);
+                assert_eq!((&lp.std.b, &lp.std.ub), (&base.0, &base.2));
+            }
         }
     }
 

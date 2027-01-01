@@ -7,7 +7,7 @@ D = Path(__file__).resolve().parent; W = D.parents[1]; pkg, tag, th, tl, par, va
 if P == ["P58"]: P = json.load(open(W / "analysis/lcggain_20261208/p58.json")); P = [x if isinstance(x, str) else x["problem"] for x in (P if isinstance(P, list) else P.get("p58") or list(P))]
 done = {(r["problem"], r["var"], r["arm"]) for r in map(json.loads, open(O))} if O.exists() else set()
 if par == "1":
-    MK = Path(subprocess.run(["git", "-C", str(D), "rev-parse", "--absolute-git-dir"], capture_output=True, text=True).stdout.strip()) / "measuring"; MK.write_text(f"pid {os.getpid()}\nwhat congfix {tag}\n"); atexit.register(lambda: MK.unlink(missing_ok=True))
+    MK = Path(subprocess.run(["git", "-C", str(D), "rev-parse", "--absolute-git-dir"], capture_output=True, text=True).stdout.strip()) / "measuring"; MK.exists() and Path("/proc/" + MK.read_text().split()[1]).exists() and sys.exit("計測中の印があるので始めない: " + MK.read_text()); MK.write_text(f"pid {os.getpid()}\nwhat congfix {tag}\n"); atexit.register(lambda: MK.unlink(missing_ok=True))
 V = dict(d="", c=os.environ.get("CF", "1"), a="all", g="1"); ARMS = os.environ.get("ARMS", "dc")
 def one(p, v, arm):
     if (p, v, arm) in done: return

@@ -3,7 +3,7 @@ import atexit, json, os, re, subprocess, sys, tempfile
 from pathlib import Path
 D = Path(__file__).resolve().parent; W = D.parents[1]; pkg, n = sys.argv[1], int(sys.argv[2]); P = sys.argv[3:]
 if not P: P = json.load(open(W / "analysis/lcggain_20261208/p58.json")); P = [x if isinstance(x, str) else x["problem"] for x in (P if isinstance(P, list) else P.get("p58") or list(P))]
-MK = Path(subprocess.run(["git", "-C", str(D), "rev-parse", "--absolute-git-dir"], capture_output=True, text=True).stdout.strip()) / "measuring"; MK.write_text(f"pid {os.getpid()}\nwhat congfix presec\n"); atexit.register(lambda: MK.unlink(missing_ok=True))
+MK = Path(subprocess.run(["git", "-C", str(D), "rev-parse", "--absolute-git-dir"], capture_output=True, text=True).stdout.strip()) / "measuring"; MK.exists() and Path("/proc/" + MK.read_text().split()[1]).exists() and sys.exit("計測中の印があるので始めない: " + MK.read_text()); MK.write_text(f"pid {os.getpid()}\nwhat congfix presec\n"); atexit.register(lambda: MK.unlink(missing_ok=True))
 O = open(D / "presec.jsonl", "w"); A = {"0": 0.0, "1": 0.0}; cf = 0.0
 for p in P:
     t = {"0": [], "1": []}; c = []
