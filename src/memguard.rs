@@ -360,6 +360,18 @@ pub fn room_for(tag: &str, bytes: u64) -> bool {
     ok
 }
 
+/// 今の使用量 + `bytes` が上限以下か。答えが同じ 2 つの計算の仕方 (速いが多く使う・遅いが少ない) を選ぶためだけに使う
+/// (どちらでも道筋は変わらない)。見張りが切・読めないときは真
+pub fn fits(bytes: u64) -> bool {
+    if !on() {
+        return true;
+    }
+    let (Some(lim), Some(cur)) = (limit(), current()) else { return true };
+    let ok = cur.saturating_add(bytes) <= lim;
+    trace(&format!("fits {:.2} GB: {ok} (in use {:.2} GB, limit {:.2} GB)", bytes as f64 / 1e9, cur as f64 / 1e9, lim as f64 / 1e9));
+    ok
+}
+
 /// 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `y`: 同時実行の内点法側の写しを持つ前に、待つのをやめた並べ替えがまだ回っているか
 /// ([`crate::interior_point::kkt::ordering_abandoned`])。回っていれば持たない
 pub fn race_blocked() -> bool {
