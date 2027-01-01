@@ -17,8 +17,8 @@ def mark(what):
     def un():
         if M.exists() and M.read_text().startswith(f"pid {os.getpid()}\n"): M.unlink()
     atexit.register(un); signal.signal(signal.SIGTERM, lambda *a: sys.exit(143))
-def one(p, seed, arm, tl, th, cut):
-    e = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")} | {"OPENBLAS_NUM_THREADS": "1", "ENOMOTO_MIP_LOG": "1", "ENOMOTO_MIP_REL_GAP": "1e-4", "ENOMOTO_MIP_THREADS": str(th), "PYTHONPATH": str(R / "python")}
+def one(p, seed, arm, tl, th, cut, more={}):
+    e = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")} | {"OPENBLAS_NUM_THREADS": "1", "ENOMOTO_MIP_LOG": "1", "ENOMOTO_MIP_REL_GAP": "1e-4", "ENOMOTO_MIP_THREADS": str(th), "PYTHONPATH": str(R / "python")} | more
     if seed[0] == "q": e |= {"ENOMOTO_T_MIP_SEED": "1", "ENOMOTO_MIP_REORDER": "0"}
     else: e["ENOMOTO_T_MIP_SEED"] = seed
     if arm != "base": e["ENOMOTO_MIP_BRROW"] = arm.split("@")[0]
