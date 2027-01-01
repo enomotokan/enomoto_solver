@@ -100,7 +100,7 @@ p0201・timtab1・fiber・qnet1 で台本を試し、そのとき 1 回分の伸
 | 効き目の順位相関 (生と射影) | | 0.970 |
 | 点数の順位相関 | | 0.957 |
 
-違いは問題による。proteindesign・tbfp-network・trento1・10teams・neos-1456979・tutaki では点数の順がほとんど別物 (相関 0.8 以下)、
+違いは問題による。proteindesign・tbfp-network・neos-860300・10teams・neos-1456979・tutaki では点数の順がほとんど別物 (相関 0.8 以下)、
 ネットワーク型 (lotsize・exp-1-500-5-5・nexp など) では生と射影がほぼ同じ。
 
 ### 2.2 選び直し: 下界の伸び (69 問)
