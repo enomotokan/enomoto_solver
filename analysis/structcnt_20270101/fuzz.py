@@ -73,4 +73,4 @@ def main():
                 v = x[j] + (1 if x[j] < p.up[j] - 1e-9 and x[j] <= p.lo[j] + 1e-9 else -1); t = con + val(p, j, v, False, r, d); C["網の列"] += 1
                 assert b <= t + 1e-6, ("網: 値が大きすぎ", s, j, b, t); C["網の一致"] += abs(b - t) < 1e-6 or (np.isinf(b) and np.isinf(t))
     print(dict(C), "誤り 0")
-main()
+if int(sys.argv[2]): main()
