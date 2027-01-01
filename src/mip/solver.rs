@@ -26311,6 +26311,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if !inf_all() {
                 if let Some((j, up, _, _)) = node.branch {
                     self.pc.add_inference(j, up, self.dom.stack_len().saturating_sub(stack_before_prop) as f64);
+                    self.brx_infer(j, self.dom.stack_len().saturating_sub(stack_before_prop));
                 }
             }
             xp("m_prop");
@@ -26392,6 +26393,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if inf_all() {
                 if let Some((j, up, _, _)) = node.branch {
                     self.pc.add_inference(j, up, self.dom.stack_len().saturating_sub(stack_before_prop) as f64);
+                    self.brx_infer(j, self.dom.stack_len().saturating_sub(stack_before_prop));
                 }
             }
             xp("m_proof");
@@ -27537,6 +27539,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             pcl_d = Some((j, up, delta, parent_obj));
                         } else {
                             self.pc.add_observation(j, up, delta, node_obj - parent_obj);
+                        }
+                        if self.brrow.is_some() && super::brrow::has('g') {
+                            self.brx_child(j, up, parent_val, x, node_obj - parent_obj, node_obj >= self.prune_limit(), node.depth);
                         }
                     }
                 }
@@ -35645,8 +35650,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.pc.degen_fac = fac;
         }
         let mut cands: Vec<(usize, f64, f64)> = frac.iter().map(|&(j, v)| (j, v, score_of(self, j, v, node_obj))).collect();
+        // 切り分け用 `ENOMOTO_MIP_BRROW_DMAX`: この深さより深い節では行・式を一切使わず、行・式に使った強分枝の反復も予算から除く
+        let brdeep = self.brrow.is_some() && self.brx_deep(depth);
         // `ENOMOTO_MIP_BRROW`: 左辺が小数の行も同じ点数で並べる (列 `n + i`、値は左辺を刻みで割ったもの)
-        if self.brrow.is_some() {
+        if self.brrow.is_some() && !brdeep {
             let rows = self.brrow_cands();
             if super::brrow::has('f') && !rows.is_empty() {
                 cands.clear();
@@ -35655,7 +35662,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // `ENOMOTO_MIP_BRROW` の `b`: 観測のない候補 (列も行も) の初めの予測を、平均の擬似費用でなく双対単体法 1 歩分の伸びにする
         let mut brpen: crate::fixhash::HashMap<usize, [f64; 2]> = crate::fixhash::HashMap::default();
-        if self.brrow.is_some() && super::brrow::has('b') && hybrid {
+        if self.brrow.is_some() && !brdeep && super::brrow::has('b') && hybrid {
             brpen = self.brrow_penalties(&cands, node_obj);
             for c in cands.iter_mut() {
                 if let Some(&u) = brpen.get(&c.0) {
@@ -35830,7 +35837,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         // 診断 `ENOMOTO_MIP_DYNCOUNT` の `sbq_*` を数えるか
         let dcq = !self.params.submip && super::dyncount::on();
-        let sb = self.sb_iters as f64;
+        let brx_extra = if brdeep { self.brx.sb_extra as f64 } else { 0.0 };
+        let sb = self.sb_iters as f64 - brx_extra;
         // 双対退化の強いノードでは強分岐をしない (根以外)
         // `ENOMOTO_MIP_SB_NO_DEGEN_SKIP`: 双対退化でも強分岐を止めない
         let degenerate = depth > 0 && env_str!("ENOMOTO_MIP_SB_NO_DEGEN_SKIP").is_none() && {
@@ -35897,8 +35905,21 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let pcl_c = super::pcl('c') && !self.params.submip;
         let pcl_ci = tunable!("ENOMOTO_T_MIP_PCL_CI", 0.3, f64);
         // `ENOMOTO_MIP_BRROW` の `e`: 行を足して分ける式も同じ点数で競わせる。LP に (切らない) 行を足すので、強分枝の前に置く
-        if self.brx.on && hybrid && !self.params.submip && !self.brx_add_cands(&mut cands, &mut brpen, frac, node_obj, allow_sb) {
+        // `s` (切り分け用): どの節でも、列・行と式の上位を同じ本数だけ必ず強分枝する (信頼度・予算・lookahead で止めない)
+        let sball = self.brrow.is_some() && !brdeep && super::brrow::has('s');
+        let allow_sb = allow_sb || sball;
+        if self.brx.on && !brdeep && hybrid && !self.params.submip && !self.brx_add_cands(&mut cands, &mut brpen, frac, node_obj, allow_sb) {
             return BranchAction::Resolve;
+        }
+        if sball {
+            cands.sort_by(|a, b| b.2.total_cmp(&a.2));
+            let k = if self.brx.on { 18 } else { 36 };
+            let (mut a, mut b) = (0, 0);
+            cands.retain(|c| {
+                let t = if c.0 < self.p.n + self.p.m { &mut a } else { &mut b };
+                *t += 1;
+                *t <= k
+            });
         }
         let unreliable: usize = cands.iter().filter(|&&(j, _, _)| (self.pc.min_observations(j) as f64) < thr_of(self, j) && !(pcl_c && self.pc.ci_reliable(j, pcl_ci))).count();
         let lookahead = (tunable!("ENOMOTO_T_MIP_SB_LOOKAHEAD", 9.0, f64) * (1.0 + unreliable as f64 / cands.len().max(1) as f64)) as usize;
@@ -35945,6 +35966,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             _ => sb_iter_limit,
         };
         let maxsb = if rsb.is_some() { self.sb_iters as f64 + (rsb_work - self.rootsb_used as f64) } else { maxsb };
+        let maxsb = maxsb + brx_extra;
+        let (sb_iter_limit, lookahead, maxsb) = if sball { (500, usize::MAX, f64::INFINITY) } else { (sb_iter_limit, lookahead, maxsb) };
         self.rootsb_active = rsb.is_some();
         let mut best: Option<(usize, f64, f64)> = None; // (列, 値, スコア)
         self.last_sb = None;
@@ -36049,7 +36072,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 continue;
             }
             // 試作 `ENOMOTO_MIP_PCL` の `c`: 観測の数が足りなくても、ばらつきの信頼区間が `ENOMOTO_T_MIP_PCL_CI` (既定 0.3) × 平均以内なら信頼する
-            let is_reliable = (self.pc.min_observations(j) as f64) >= thr_of(self, j) || (pcl_c && self.pc.ci_reliable(j, pcl_ci));
+            let is_reliable = !sball && ((self.pc.min_observations(j) as f64) >= thr_of(self, j) || (pcl_c && self.pc.ci_reliable(j, pcl_ci)));
             let la_stop = |s: &mut Self, pl: &mut Option<super::plsb::PlsbNode>| match pl {
                 None => no_improve >= lookahead as f64,
                 Some(pn) => s.plsb_lookahead_stop(pn, no_improve, lookahead as f64, node_obj),
@@ -36091,6 +36114,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if !is_reliable {
                     drop(parsb_pipe.take());
                 }
+                // `ENOMOTO_MIP_BRROW` の `m`: 両側の観測がない式は、予測だけでは選ばない
+                if self.brx.on && j >= self.p.n + self.p.m && super::brrow::has('m') && self.pc.min_observations(j) == 0 {
+                    continue;
+                }
                 // 試作 `ENOMOTO_MIP_RELPS` の `u`: 強分枝をしたノードでは、強分枝していない信頼できない列の点数を信頼度の重みで弱める
                 let uninit = !is_reliable && tried > 0;
                 let pscore = if uninit && relps_has('u') && !self.params.submip {
@@ -36109,6 +36136,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             tried += 1;
             super::brrow::count(3, (j >= self.p.n) as u64);
             self.brx_note(j, 3);
+            self.brx_mark(Some(j));
+            if self.brrow.is_some() && super::brrow::has('g') {
+                self.brx_pre(j, v, brpen.get(&j).copied());
+            }
             // 根の解発見スレッドが動いている間は、強分岐の候補ごとにその解を受け取る (既定で使う。`ENOMOTO_MIP_NO_FIND_POLL_SB` で使わない)。
             // neos-950242 では解発見スレッドの局所探索が 12.5 秒に 4 (= 根の LP の値) を出すが、主は最初のノードの強分岐
             // (約 13 秒) の間受け取らず、25.5 秒まで暫定解が 19 のままだった。暫定解でこのノードが刈れるなら強分岐をやめる
@@ -37125,6 +37156,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     super::dyncount_branch::rec(super::dyncount_branch::K::SbBdchg, dcb_bd.is_some_and(|t| tried > t), more);
                 }
                 return BranchAction::Resolve;
+            }
+            if self.brrow.is_some() && super::brrow::has('g') {
+                self.brx_diag(j, v, pscore, gains, cut, node_obj);
             }
             if cut[0] || cut[1] {
                 continue;
