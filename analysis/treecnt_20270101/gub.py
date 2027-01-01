@@ -64,7 +64,7 @@ def mat(S): # 和の行列
     if not S: return None
     return sp.csr_matrix((np.concatenate([w for _, w in S]), np.concatenate([j for j, _ in S]), np.cumsum([0] + [len(j) for j, _ in S])), shape=(len(S), n))
 G1 = [(j, np.ones(len(j))) for j in gubs]; S1 = [(j, np.ones(len(j))) for j in sums]; MG, MS, MI = mat(G1), mat(S1), mat(ints)
-ROWINT = np.array([isint[M.indices[M.indptr[i]:M.indptr[i + 1]]].all() and np.abs(M.data[M.indptr[i]:M.indptr[i + 1]] - np.round(M.data[M.indptr[i]:M.indptr[i + 1]])).max(initial=0) < 1e-9 for i in range(m0)], bool) if mode in ('dis', 'tree', 'ecut', 'mix') else None
+ROWINT = np.array([isint[M.indices[M.indptr[i]:M.indptr[i + 1]]].all() and np.abs(M.data[M.indptr[i]:M.indptr[i + 1]] - np.round(M.data[M.indptr[i]:M.indptr[i + 1]])).max(initial=0) < 1e-9 for i in range(m0)], bool) if mode in ('dis', 'tree', 'ecut', 'mix', 'rnd') else None
 refc = {}
 def refrow(k): # 組の列を一番多く含み、係数が 1 通りでないほかの行の係数 (順序の手がかり)
     if k not in refc:
@@ -334,9 +334,29 @@ def rowsR(x, lo, up, K): # R: もう LP にある行で、自由な列が整数�
     v = MR @ x; f = np.abs(v - np.round(v)); nf = (MR != 0).astype(float) @ (((np.abs(x - np.round(x)) > 1e-6) & isint) * 1.0); ok = np.flatnonzero((f > 1e-4) & (nf >= 2)); ok = ok[np.argsort(-(f * np.sqrt(nf))[ok], kind="stable")]
     return [(("sum", S_[i][1].tobytes(), S_[i][2].tobytes()), ("sum", "R" if S_[i][0] < m0 else "Rカット", (S_[i][1], S_[i][2]), float(v[i]))) for i in ok[:K]], [int(sum(S_[i][0] < m0 for i in ok)), int(sum(S_[i][0] >= m0 for i in ok))]
 NR = [0, 0]
-def allcands(x, dj, lo, up, nc, ng, nk, nd, nr): # 全種類の候補と軽い点数。LP (節の最適基底) が載っている間に呼ぶ
+RW = None
+def rounds(x, lo, up, cap=300): # 丸め: 行 (元の行とカット) の整数の列の係数を δ で割って丸めた式 π_j = round(a_j/δ)。δ は、LP の値が境界でない整数の列の |a_j|。双対が 0 でない行から順に cap 本まで
+    global RW
+    if RW is None:
+        LL = h.getLp(); aa = LL.a_matrix_; RW = (sp.csc_matrix if aa.format_ == highspy.MatrixFormat.kColwise else sp.csr_matrix)((np.array(aa.value_), np.array(aa.index_), np.array(aa.start_)), shape=(LL.num_row_, n)).tocsr()
+    yy = np.abs(np.array(h.getSolution().row_dual))[:RW.shape[0]]; ins = isint & (x > lo + 1e-6) & (x < up - 1e-6); nf = (RW != 0).astype(float) @ (ins & (np.abs(x - np.round(x)) > 1e-6)).astype(float); out = []; seen = set()
+    for i in np.lexsort((-nf, yy <= 1e-9)):
+        if nf[i] < 1: continue
+        J, a = RW.indices[RW.indptr[i]:RW.indptr[i + 1]], RW.data[RW.indptr[i]:RW.indptr[i + 1]]; k = isint[J] & free[J]; J, a = J[k], a[k]; o = np.argsort(J); J, a = J[o], a[o]
+        if len(J) < 2: continue
+        ds = np.unique(np.round(np.abs(a[ins[J]]), 9)); ds = ds[np.unique(np.linspace(0, len(ds) - 1, 12).round().astype(int))] if len(ds) > 12 else ds
+        for d in ds:
+            w = np.round(a / d); m_ = w != 0; K, w = J[m_], w[m_]
+            if len(K) < 2 or np.abs(w).max() > 1e5: continue
+            w = w / np.gcd.reduce(np.abs(w).astype(np.int64)); w = w * np.sign(w[0]); v = float(w @ x[K]); ky = (K.tobytes(), w.tobytes())
+            if min(fr(v), 1 - fr(v)) < 1e-4 or ky in seen: continue
+            seen.add(ky); q = a[m_] / w; t = "行そのもの" if m_.all() and np.ptp(q) < 1e-7 * np.abs(q).max() else "係数1" if (np.abs(w) == 1).all() else "丸め"
+            out.append((("sum", K.astype(np.int64).tobytes(), w.tobytes()), ("sum", "丸め/" + t + f"/{len(K)}/{len(J)}/{int(np.abs(w).max())}", (K.astype(np.int64), w), v)))
+            if len(out) >= cap: return out
+    return out
+def allcands(x, dj, lo, up, nc, ng, nk, nd, nr, extra=()): # 全種類の候補と軽い点数。LP (節の最適基底) が載っている間に呼ぶ
     LR, NR[:] = rowsR(x, lo, up, nr)
-    L_ = [(k, d) for k, d, _ in sugg_cols(x, lo, up, nc)] + LR + [(k, d) for k, d, _ in (sugg_groups(x, lo, up, ng) if ng else []) if d[0] != "gub"] + [(k, d) for k, d, _ in (sugg_clq(x, lo, up, dj, nk) if nk else [])] + [(k, d) for _, k, d in (disj(x, lo, up)[:nd] if nd else [])]
+    L_ = [(k, d) for k, d, _ in sugg_cols(x, lo, up, nc)] + LR + [(k, d) for k, d, _ in (sugg_groups(x, lo, up, ng) if ng else []) if d[0] != "gub"] + [(k, d) for k, d, _ in (sugg_clq(x, lo, up, dj, nk) if nk else [])] + [(k, d) for _, k, d in (disj(x, lo, up)[:nd] if nd else [])] + list(extra)
     LL = h.getLp(); aa = LL.a_matrix_; N_ = (sp.csc_matrix if aa.format_ == highspy.MatrixFormat.kColwise else sp.csr_matrix)((np.array(aa.value_), np.array(aa.index_), np.array(aa.start_)), shape=(LL.num_row_, n)).tocsr(); NT = N_.T.tocsr(); S_ = h.getSolution(); rv, rd = np.array(S_.row_value), np.array(S_.row_dual); l, u = np.array(LL.row_lower_), np.array(LL.row_upper_)
     bv = np.asarray(h.getBasicVariables()[1]); nb = highspy.HighsBasisStatus.kBasic; Bs = h.getBasis(); cN = np.array([s != nb for s in Bs.col_status]) & (up > lo + 1e-9); rN = np.array([s != nb for s in Bs.row_status]) & (u > l + 1e-9); fixr = np.array([s != nb for s in Bs.row_status])
     cU, rU = up - x < x - lo, np.abs(u - rv) < np.abs(rv - l); out = []; seen = set(); BC = np.flatnonzero(bv >= 0)
@@ -360,7 +380,7 @@ def light(AC): # 罰金 (積) の順 (mix の「選ぶ」側の 18 問で最良�
     return sorted(AC, key=lambda e: -max(e[2]["pen"][0], 1e-9) * max(e[2]["pen"][1], 1e-9))
 hist2 = {} # 候補の鍵 -> 両側の伸びの和と回数 (この木の前の節)
 def learn2(k, g_): w = hist2.setdefault(k, [0.0, 0.0, 0]); w[0] += g_[0] / GAP; w[1] += g_[1] / GAP; w[2] += 1
-def kind(d): return "列" if d[0] == "col" else "クリーク" + ("全体" if not len(d[3]) else "半分") if d[0] == "one" else d[1] if d[1] in ("D", "R", "Rカット") else "和の全部" if d[1].endswith("全部") else "整数の和" if d[0] == "int" else "和の一部"
+def kind(d): return d[1] if d[1:] and str(d[1]).startswith("丸め/") else "列" if d[0] == "col" else "クリーク" + ("全体" if not len(d[3]) else "半分") if d[0] == "one" else d[1] if d[1] in ("D", "R", "Rカット") else "和の全部" if d[1].endswith("全部") else "整数の和" if d[0] == "int" else "和の一部"
 import zlib
 def kid(k): return zlib.crc32(repr([a if isinstance(a, (str, int)) else a.hex() for a in k]).encode())
 def prod(g): return max(g[0], EPS) * max(g[1], EPS)
@@ -429,7 +449,7 @@ def run(kc, kg, order, arm=""):
         if st == "lim": why = "節の LP"; break
         x = np.array(h.getSolution().col_value); dj = np.array(h.getSolution().col_dual); y0 = np.array(h.getSolution().row_dual); bas = h.getBasis(); C = sugg_cols(x, lo, up, kc); DJ = disj(x, lo, up) if mode in ("dis", "ecut") or arm == "D" else []
         if not C: leaf = min(leaf, z); continue
-        AC = allcands(x, dj, lo, up, 40, 30, 30, 20, 40) if mode == "mix" else allcands(x, dj, lo, up, *dict(C=(40, 0, 0, 0, 0), CR=(40, 0, 0, 0, 40), MIX=(40, 30, 30, 20, 40))[arm if nd.depth <= dmax else "C"]) if arm in ("C", "CR", "MIX") else []
+        AC = allcands(x, dj, lo, up, 40, 30, 30, 20, 40) if mode == "mix" else allcands(x, dj, lo, up, 40, 30, 30, 20, 40, rounds(x, lo, up)) if mode == "rnd" else allcands(x, dj, lo, up, *dict(C=(40, 0, 0, 0, 0), CR=(40, 0, 0, 0, 40), MIX=(40, 30, 30, 20, 40))[arm if nd.depth <= dmax else "C"]) if arm in ("C", "CR", "MIX") else []
         if arm in ("C", "CR", "MIX"): # 全種類を同じ点数で: 軽い点数の上位 40 本を両側とも解く
             A_ = [e for e in light(AC) if not any(kind(e[1]).startswith(o) for o in ex_)]; A_ = A_[:nt] if not res else [e for e in A_ if e[1][0] == "col"][:res] + [e for e in A_ if e[1][0] != "col"][:nt - res]; T_ = []
             avg = (stat["nodeit"] - s0.get("nodeit", 0)) / max(1, done)
@@ -458,7 +478,8 @@ def run(kc, kg, order, arm=""):
                 rk = list(range(min(10, len(DJ)))) + ([int(v_) for v_ in np.unique(np.linspace(10, len(DJ) - 1, 10).round())] if len(DJ) > 10 else []); dd = []
                 for i_ in rk: s_ = stat["iters"]; g_ = probe(z, DJ[i_][2], bas, lo, up, n); dd.append([i_, DJ[i_][0], len(DJ[i_][2][2][0]), DJ[i_][2][3], g_[0] / GAP, g_[1] / GAP, stat["iters"] - s_])
                 rec[-1]["dis"] = dd; rec[-1]["nd"] = len(DJ); s_ = stat["iters"]; [probe(z, e[3], bas, lo, up, n) for e in R[:10]]; a_ = stat["iters"]; [probe(z, e[3], bas, lo, up, n) for e in Q[:10]]; rec[-1]["it"] = [(a_ - s_) / max(1, len(R[:10])), (stat["iters"] - a_) / max(1, len(Q[:10]))]
-            if mode == "mix":
+            if mode == "rnd": nr_ = [e for e in AC if kind(e[1]).startswith("丸め/")]; rec[-1]["nrnd"] = len(nr_); AC = [e for e in AC if not kind(e[1]).startswith("丸め/")] + light(nr_)[:40]
+            if mode in ("mix", "rnd"):
                 rec[-1]["mix"] = []; rec[-1]["nR"] = list(NR)
                 for k, d, s in AC: i0 = stat["iters"]; g_ = probe(z, d, bas, lo, up, n); rec[-1]["mix"].append([kind(d), round(g_[0] / GAP, 8), round(g_[1] / GAP, 8), stat["iters"] - i0, s]); learn2(k, g_)
             if mode == "ecut":
