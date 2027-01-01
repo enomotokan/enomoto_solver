@@ -7678,8 +7678,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // `ENOMOTO_MIP_PAR4ROLE` の `a`: 主の周の下界を手伝いに知らせる (下界の伸びの止まり方 m を配分に使う)
             if job.is_none() && !self.params.submip {
                 self.par4_publish(obj + p.offset);
-                // 試作 `ENOMOTO_MIP_ROOTALNS` ([`super::rootalns`]): 手伝いを起こす・解をやり取りする
-                self.ralns_poll(true);
                 // 診断 `ENOMOTO_MIP_LRNDIAG` ([`super::lrncut`]): 学んだ不等式がこの周の LP 解を切るかを数える (rlpp_round の sync_lp の前に読む)
                 if super::lrncut::on() {
                     self.lrndiag_round(round);

@@ -1,5 +1,5 @@
 """13 節の計測 (4T・直列): BT_PKG=版 python3 ut4.py 出力.jsonl 組 [分]  (あるものは飛ばす。分を過ぎたら次を始めない)
-組: a (18 問 × 種 7・8 × off・1・off2) / b (P58 × x1・q1・q2 × off・1) / c (見ていない 24 問、種 7、off・1・off2) / one:問題,.. (札だけの試し運転、種 1。UT_TL で秒)"""
+組: a (18 問 × 種 7・8 × off・1・off2) / b (P58 × x1・q1・q2 × off・1) / c (見ていない 24 問、種 7、off・1・off2) / b2 (b で試しが動いた 32 問 × q3〜q5 × off・1・off2) / c2 (c の 24 問 × q3・q4 × off・1・off2) / one:問題,.. (札だけの試し運転、種 1。UT_TL で秒)"""
 import json, os, random, re, subprocess, sys, time
 from pathlib import Path
 D = Path(__file__).resolve().parent; C = D.parents[1] / ".miplib_cache"; PERM = Path(os.environ.get("BT_PERM", "/nonexistent"))
@@ -11,13 +11,14 @@ arms = lambda i: [("off", "1", "off2"), ("1", "off2", "off"), ("off2", "off", "1
 if what == "a": J = [(n, "q0", s, a) for s in (7, 8) for i, n in enumerate(WIN) for a in arms(i + s)]
 elif what == "b": J = [(n, x, 7, a) for k, x in enumerate(("x1", "q1", "q2")) for i, n in enumerate(S["p58"]) for a in (("off", "1") if (i + k) % 2 else ("1", "off"))]
 elif what == "c": J = [(n, "q0", 7, a) for i, n in enumerate(json.loads((D / "ut4_c.json").read_text())) for a in arms(i)]
+elif what in ("b2", "c2"): J = [(n, x, 7, a) for k, x in enumerate(("q3", "q4", "q5")[:3 if what == "b2" else 2]) for i, n in enumerate(json.loads((D / ("ut4_b2.json" if what == "b2" else "ut4_c.json")).read_text())) for a in arms(i + k)]
 else: J = [(n, "q0", 1, "1") for n in what[4:].split(",")]
 done = {(r["problem"], r["perm"], r["seed"], r["arm"]) for r in rd(sys.argv[1])}; T0 = time.time(); M = D.parents[1] / ".git/measuring"; M.write_text(f"pid {os.getpid()}\nwhat ut4 {what}\n"); left = 0
 try:
     for n, x, s, a in J:
         if (n, x, s, a) in done: continue
         if time.time() - T0 > 60 * mins: left += 1; continue
-        f = PERM / f"{n}__{x}.mps" if x in ("q1", "q2") else C / f"{n}.mps"
+        f = PERM / f"{n}__{x}.mps" if x not in ("x1", "q0") else C / f"{n}.mps"
         env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")} | dict(PYTHONPATH=str(PKG), OPENBLAS_NUM_THREADS="1", ENOMOTO_T_MIP_SEED=str(s), ENOMOTO_MIP_THREADS="4", ENOMOTO_MIP_LOG="1")
         if x != "x1": env["ENOMOTO_MIP_REORDER"] = "0"
         if a == "1": env["ENOMOTO_MIP_UTRY"] = "1"

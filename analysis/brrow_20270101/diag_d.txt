@@ -1,0 +1,15 @@
+# 1esg (点数の並びは既定の式): 列 18438 は 57 番目
+== supportcase42
+BRD 1 src 18438 rank Some(57)/231 depth 0.18065 len 1 max 486 costed 0 v 27.343539 frac true range -inf inf key a642f4a3acd7aaad [(18438, 1.0, -inf, inf)]
+BRD 1 src 18439 rank Some(8)/231 depth 0.02772 len 1 max 486 costed 0 v 166.392966 frac true range -inf inf key 2642f4a2d357aaad [(18439, 1.0, -inf, inf)]
+# 1besg (罰金で並べる): 列 18438 は 1 番目、強分枝の実測は両側 0 (上限 500 反復で止まり、途中の下界は -inf)
+BRD 1 src 18438 rank Some(0)/231 depth 0.18065 len 1 max 486 costed 0 v 27.343539 frac true range -inf inf key a642f4a3acd7aaad [(18438, 1.0, -inf, inf)]
+BRG 1 -2 1 0 27.343539 1.027249e-1 0.000000e0 0.000000e0 0 0 6.556612e-1 0.000e0
+# ENOMOTO_MIP_SBERR=1 (上限なしの解き直し)
+SBERR node 1 depth 0 col 18438 up 0 limit 500 avg_it 2 node 7.343538815932e0 est 7.343538815932e0 true 7.502502165618e0 st Optimal extra 8691 cutoff 7.999200000000e0 caplb -inf
+SBERR node 1 depth 0 col 18438 up 1 limit 500 avg_it 2 node 7.343538815932e0 est 7.343538815932e0 true 7.519889527184e0 st Optimal extra 538 cutoff 7.999200000000e0 caplb -inf
+SBERR node 1 depth 0 col 18598 up 1 limit 500 avg_it 2 node 7.343538815932e0 est 7.343538815932e0 true 7.348994489107e0 st Optimal extra 628 cutoff 7.999200000000e0 caplb -inf
+SBERR node 1 depth 0 col 18528 up 1 limit 500 avg_it 2 node 7.343538815932e0 est 7.343538815932e0 true 7.345988789158e0 st Optimal extra 680 cutoff 7.999200000000e0 caplb -inf
+SBERR node 1 depth 0 col 18517 up 0 limit 500 avg_it 2 node 7.343538815932e0 est 7.343538815932e0 true 7.343545522384e0 st Optimal extra 25473 cutoff 7.999200000000e0 caplb -inf
+# 1esg の単体表の行 (列 18437 は出てこない)
+BRT src 18438 x 27.343538815932348 nz 76 ints 1 fixed 0 rows 75 introws 0 : [(18438, 1.0000000000000002, 27.343538815932348, (20.0, 240.0), Basic)]
