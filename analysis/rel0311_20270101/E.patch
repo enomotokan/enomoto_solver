@@ -1,0 +1,1653 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 35cb8e89e7..23d225a88b 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -190,7 +190,7 @@ checksum = "252afb9ae5eaa683babdc6a068b3f5726eb19e05070c731f9b2a23a7c3e8ed34"
+ 
+ [[package]]
+ name = "enomoto_core"
+-version = "0.3.10"
++version = "0.3.11"
+ dependencies = [
+  "faer 0.20.2",
+  "faer 0.24.4",
+diff --git a/Cargo.toml b/Cargo.toml
+index 8c16956f54..f5318c26a6 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -1,6 +1,6 @@
+ [package]
+ name = "enomoto_core"
+-version = "0.3.10"
++version = "0.3.11"
+ edition = "2021"
+ license = "MIT"
+ authors = ["Kan Enomoto"]
+diff --git a/docs/improvement_history.md b/docs/improvement_history.md
+index 28bdcc855d..63dc9dd3cb 100644
+--- a/docs/improvement_history.md
++++ b/docs/improvement_history.md
+@@ -14492,3 +14492,22 @@ analysis/wrongans_20261224/README.md (直し 3・4、8be29760b)、analysis/inter
+   失敗したら、必ず分解できる別の形の行列に切り替える (`src/interior_point/boxed.rs` の `factor_start`)。分解が失敗しない問題の動きは変わらない。
+ - 残る点: 係数が 1e9〜1e11 級の整数の行を 1 単位だけ破る点を、許容の内とみなして返すことがある (実行不能な問題を「最適」とする例もある)。費用に 1e-9 級以下の小さいものがある問題では、
+   まだ最適でない値を返すことがある。係数 1e6 以上の big-M と桁の小さい係数が混ざる問題で、まれに誤った値や「結論なし」を返す。制限時間を付けないと返らない小さな問題がある (付ければ守る)。
++
++## 2027-01-01: 版 0.3.11。係数が 1e9 級の整数の行や、大きい右辺・境界を持つ問題の誤答の直し (0.3.10 にこの直しだけを入れた版)
++
++記録: 作業ブランチの analysis/rel0311_20270101/README.md。
++
++- 直し 1: 整数の変数だけの行で、係数が 1e9〜1e11 級のとき、行を 1 単位だけ破る点を許容の内とみなして「最適」と返すことがあった (実行不能な問題を「最適」とする例もある)。
++  変数・係数・右辺がすべて整数の行は、破れを 1 の単位で判定する (`src/mip/domain.rs`・`src/mip/problem.rs`・`src/presolve/introw.rs`、`ENOMOTO_T_MIP_INTROW=0` で前の形)。
++  あわせて、線形計画の仕上げで、係数の大きい行の変数が自分の範囲を 1 だけ破っていても計算の雑音とみなしていた所を、行の値の丸めの見積もりの内のときだけ雑音とする
++  (`src/simplex/slope_intercept_dual.rs` の `polish_with_true_bounds`、`ENOMOTO_T_POLISH_NOISE_UNIT=0` で前の形)。制限時間なしで返らない小さな問題の一部も返るようになる。
++- 直し 2: 右辺が 1e10〜1e13 級の行を、変数の範囲だけでほぼ満たされるとみて前処理が捨て、その行を破る点を返すことがあった。捨てるときの許容が右辺の大きさに比例して広がらないようにする
++  (`src/mip/mod.rs` の `rowdrop_tol`、`ENOMOTO_T_MIP_ROWDROP_ABS=0` で前の形)。
++- 直し 3: 整数の行を最大公約数で割って整数にそろえるとき、係数のごく小さい端数 (1e-9 以下) を消していた。範囲の広い変数があると、その端数の分だけ行が動いて最適解を切り、
++  最適でない値を返すことがあった。消した端数 × 変数の範囲を右辺の余裕に足す (`src/mip/mod.rs` の `normalize_integer_rows`、`ENOMOTO_T_NORMROW_SNAP=0` で前の形)。
++- 直し 4: 連続の変数だけの問題を内点法とクロスオーバーで解くと、目的の値の一致の判定を、大きい定数を含んだ値の大きさで行っていたため、最適でない点を「最適」と返すことがあった。
++  元の問題の目的の値の大きさで判定する (`src/simplex.rs` の `ObjOffset`、`ENOMOTO_T_LP_GAP_ORIG=0` で前の形)。
++- 直し 5: 1e8 級の境界を持つ変数を 0 に寄せるとき、右辺の引き算の丸めが行の許容を越え、最適でない値を返すことがあった。許容を越えて丸めが出る行だけ、丸めのない計算で求めた値に替える
++  (`src/simplex.rs` の `MovedRhs`、`ENOMOTO_T_SHIFT_EXACT=0` で前の形)。
++- 残る点: 桁の大きく違う係数 (1e-6〜1e6 以上) が混ざる小さな MIP で、前処理の丸めのために最適でない値・「実行不能」・「結論なし」をまれに返す。4 スレッドでは、大きい右辺の行を破る点を
++  まだ返すことがある。制限時間を付けないと返らない小さな問題がある (付ければ守る)。
+diff --git a/src/mip/domain.rs b/src/mip/domain.rs
+index c5d56b3cf6..63a397b6f1 100644
+--- a/src/mip/domain.rs
++++ b/src/mip/domain.rs
+@@ -1472,11 +1472,31 @@ impl Domain {
+     fn row_sides(&self, p: &MipProblem, i: usize) -> (bool, bool) {
+         let cap = self.row_cap[i];
+         let (lo_r, up_r) = (p.row_lo[i], p.row_up[i]);
+-        let up_side = up_r.is_finite() && self.min_inf[i] <= 1 && !(self.min_inf[i] == 0 && up_r - self.min_act[i] >= cap - 1e-9 * (1.0 + cap));
+-        let lo_side = lo_r.is_finite() && self.max_inf[i] <= 1 && !(self.max_inf[i] == 0 && self.max_act[i] - lo_r >= cap - 1e-9 * (1.0 + cap));
++        // 幅 `cap` に 1 足りない余裕を「足りる」とみてよいのは、厳密な整数の行でないときだけ
++        let enough = |slack: f64| slack >= cap - 1e-9 * (1.0 + cap) && !(slack < cap - 0.5 && self.unit_row(p, i));
++        let up_side = up_r.is_finite() && self.min_inf[i] <= 1 && !(self.min_inf[i] == 0 && enough(up_r - self.min_act[i]));
++        let lo_side = lo_r.is_finite() && self.max_inf[i] <= 1 && !(self.max_inf[i] == 0 && enough(self.max_act[i] - lo_r));
+         (up_side, lo_side)
+     }
+ 
++    /// 行 `i` の破れを 1 の単位で判定するか ([`super::problem::exact_int_row`]、誤差の控えのない行だけ)
++    #[cold]
++    fn unit_row(&self, p: &MipProblem, i: usize) -> bool {
++        super::problem::introw_on() && self.row_err(i) == 0.0 && p.exact_int_row(i)
++    }
++
++    /// 行の列の今の境界がどれも整数か (端数があると、活動の和が誤差なしと言えない)
++    #[cold]
++    fn whole_bounds(&self, row: &[(usize, f64)]) -> bool {
++        row.iter().all(|&(j, _)| self.lo[j].fract() == 0.0 && self.up[j].fract() == 0.0)
++    }
++
++    /// 行 `i` の活動が右辺を `d` だけ破る ([`row_tol`] の内) とき、厳密な整数の行の 1 以上の破れとして矛盾とみるか
++    #[inline]
++    fn unit_broken(&self, p: &MipProblem, i: usize, d: f64) -> bool {
++        d > 0.5 && self.unit_row(p, i)
++    }
++
+     /// 行 `i` の誤差の上界 (付いていなければ 0)。行を伝播の外で使う所 ([`super::linlearn`]) も、この分だけ緩める
+     #[inline]
+     pub(crate) fn row_err(&self, i: usize) -> f64 {
+@@ -1489,13 +1509,13 @@ impl Domain {
+         let err = self.row_err(i);
+         let lo_r = p.row_lo[i] - err;
+         let up_r = p.row_up[i] + err;
+-        if up_r.is_finite() && self.min_inf[i] == 0 && self.min_act[i] > up_r + row_tol(up_r, self.min_act[i]) {
++        if up_r.is_finite() && self.min_inf[i] == 0 && (self.min_act[i] > up_r + row_tol(up_r, self.min_act[i]) || self.unit_broken(p, i, self.min_act[i] - up_r)) {
+             if self.conflict.is_none() {
+                 self.conflict = Some(ConflictSrc::Row(i, true));
+             }
+             return false;
+         }
+-        if lo_r.is_finite() && self.max_inf[i] == 0 && self.max_act[i] < lo_r - row_tol(lo_r, self.max_act[i]) {
++        if lo_r.is_finite() && self.max_inf[i] == 0 && (self.max_act[i] < lo_r - row_tol(lo_r, self.max_act[i]) || self.unit_broken(p, i, lo_r - self.max_act[i])) {
+             if self.conflict.is_none() {
+                 self.conflict = Some(ConflictSrc::Row(i, false));
+             }
+@@ -1512,6 +1532,8 @@ impl Domain {
+         if fine {
+             self.cont_frac = Some(bigmprop_frac());
+         }
++        // 厳密な整数の行か (境界の丸めの余裕 1e-6 が行の 1 単位を越える、|係数| 1e6 以上の整数列で初めて調べる)
++        let mut unit: Option<bool> = None;
+         for k in 0..row.len() {
+             let (j, a) = row[k];
+             if by == j + 1 && bigmprop('y') && self.lo[j] < self.up[j] {
+@@ -1536,6 +1558,7 @@ impl Domain {
+                 };
+                 if let Some(rest) = rest {
+                     let v = (up_r - rest) / a;
++                    let v = if a.abs() * FEASTOL >= 1.0 && *unit.get_or_insert_with(|| self.unit_row(p, i) && self.whole_bounds(row)) { int_bound(up_r - rest, a, true) } else { v };
+                     if a > 0.0 {
+                         self.propose_upper(p, j, v);
+                     } else {
+@@ -1562,6 +1585,7 @@ impl Domain {
+                 };
+                 if let Some(rest) = rest {
+                     let v = (lo_r - rest) / a;
++                    let v = if a.abs() * FEASTOL >= 1.0 && *unit.get_or_insert_with(|| self.unit_row(p, i) && self.whole_bounds(row)) { int_bound(lo_r - rest, a, false) } else { v };
+                     if a > 0.0 {
+                         self.propose_lower(p, j, v);
+                     } else {
+@@ -2435,25 +2459,35 @@ impl Domain {
+                 return None;
+             }
+             lkind.set(if c.reason >= 0 { 0 } else if c.reason == OBJ_REASON { 1 } else { 2 });
++            // 厳密な整数の行の、|係数| 1e6 以上の列 ([`Self::propagate_row`] の `int_bound`): 1 つ外側の値では行が 1 以上破れる、が必要量
++            let unit = int && c.reason >= 0 && a_c.abs() * FEASTOL >= 1.0 && self.unit_row(p, c.reason as usize);
++            let (w, one, tol_cap) = if unit { (if c.upper { v + 1.0 } else { v - 1.0 }, 1.0, 0.5) } else { (w, 0.0, tol_cap) };
+             let r = if min_side {
+-                explain(&mut terms.iter().copied(), row_up - a_c * w, k, c.col, tol_cap, err)
++                explain(&mut terms.iter().copied(), row_up - a_c * w + one, k, c.col, tol_cap, err)
+             } else {
+-                explain(&mut terms.iter().map(|&(j, a)| (j, -a)), -row_lo + a_c * w, k, c.col, tol_cap, err)
++                explain(&mut terms.iter().map(|&(j, a)| (j, -a)), -row_lo + a_c * w + one, k, c.col, tol_cap, err)
+             };
+             lkind.set(0);
+             r
+         };
++        // 破れた行から始めるときの (右辺からの破れの必要量, 許容の上限)。厳密な整数の行の破れは 1 以上 ([`Self::unit_broken`])
++        let start_need = |i: usize, rhs: f64| {
++            let t = row_tol(rhs, rhs);
++            if t > 0.5 && self.unit_row(p, i) { (1.0, 0.5) } else { (t, f64::INFINITY) }
++        };
+         let init: Vec<usize> = match start {
+             ConflictStart::Src(ConflictSrc::Row(i, true)) => {
+                 let u = p.row_up[i];
+-                match explain(&mut p.rows[i].iter().copied(), u + row_tol(u, u), end, usize::MAX, f64::INFINITY, self.row_err(i)) {
++                let (need, cap) = start_need(i, u);
++                match explain(&mut p.rows[i].iter().copied(), u + need, end, usize::MAX, cap, self.row_err(i)) {
+                     Some(v) => v,
+                     None => return Vec::new(),
+                 }
+             }
+             ConflictStart::Src(ConflictSrc::Row(i, false)) => {
+                 let l = p.row_lo[i];
+-                match explain(&mut p.rows[i].iter().map(|&(j, a)| (j, -a)), -l + row_tol(l, l), end, usize::MAX, f64::INFINITY, self.row_err(i)) {
++                let (need, cap) = start_need(i, l);
++                match explain(&mut p.rows[i].iter().map(|&(j, a)| (j, -a)), -l + need, end, usize::MAX, cap, self.row_err(i)) {
+                     Some(v) => v,
+                     None => return Vec::new(),
+                 }
+@@ -3167,6 +3201,24 @@ pub(crate) fn wide_range(p: &MipProblem) -> bool {
+     FEASTOL * hi >= lo || row_round_err(p).is_some()
+ }
+ 
++/// 厳密な整数の行で `a x <= room` (`le`) または `a x >= room` から出る、整数の列の境界 (余りまで正確)。商の丸めは 1 つずれるだけなので、
++/// 隣を積の誤差のない FMA で確かめて直す
++#[cold]
++fn int_bound(room: f64, a: f64, le: bool) -> f64 {
++    // `a x <= room` の形にそろえる
++    let (room, a) = if le { (room, a) } else { (-room, -a) };
++    let up = a > 0.0;
++    let ok = |q: f64| a.mul_add(q, -room) <= 0.0;
++    let mut q = (room / a).round();
++    let step = if up { 1.0 } else { -1.0 };
++    if !ok(q) {
++        q -= step;
++    } else if ok(q + step) {
++        q += step;
++    }
++    q
++}
++
+ fn row_tol(rhs: f64, act: f64) -> f64 {
+     FEASTOL * (1.0 + rhs.abs().max(act.abs())).min(1e6)
+ }
+@@ -3175,6 +3227,31 @@ fn row_tol(rhs: f64, act: f64) -> f64 {
+ mod tests {
+     use super::*;
+ 
++    /// 商の丸めで 1 ずれる所を余りで直す (analysis/introw_20261229)
++    #[test]
++    fn int_bound_uses_the_exact_remainder() {
++        let a = 1e9;
++        for q in [-3.0, 0.0, 4.0] {
++            for (d, le_up, ge_lo) in [(-1.0, q - 1.0, q), (0.0, q, q), (1.0, q, q + 1.0)] {
++                let room = a * q + d;
++                assert_eq!(int_bound(room, a, true), le_up); // a x <= room
++                assert_eq!(int_bound(room, a, false), ge_lo); // a x >= room
++                assert_eq!(int_bound(-room, -a, false), le_up); // -a x >= -room
++                assert_eq!(int_bound(-room, -a, true), ge_lo); // -a x <= -room
++            }
++        }
++    }
++
++    /// 右辺 1e9 級の整数だけの行の 1 の破れを、伝播が矛盾とみる。連続列の行は前の許容のまま
++    #[test]
++    fn propagation_sees_unit_violation_in_exact_int_row() {
++        for (int, want) in [(true, false), (false, true)] {
++            let p = MipProblem::from_rows(vec![1.0, 1.0], vec![1.0, 1.0], vec![0.0, 0.0], 0.0, 1.0, vec![true, int], vec![vec![(0, 1e9), (1, 1e9)]], vec![f64::NEG_INFINITY], vec![2e9 - 1.0]);
++            let mut d = Domain::new(&p);
++            assert_eq!(d.propagate(&p), want);
++        }
++    }
++
+     /// 足した含意は対偶の向きにも伝播する: `x0 = 1 => x2 = 0` (文字 0 と 4 の衝突) を足すと、x2 = 1 で x0 = 0
+     #[test]
+     fn add_implications_propagates_contrapositive() {
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index 601ec5ef97..31114e8573 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -2336,6 +2336,8 @@ pub(super) fn refine_fixed(p: &MipProblem, x: &[f64]) -> Refined {
+             // 連続列のない行は、ここで決まる
+             if !p.rows[i].iter().any(|&(j, a)| a != 0.0 && !p.is_int[j]) && {
+                 let w = domain::FEASTOL + 8.0 * f64::EPSILON * p.rows[i].iter().map(|&(j, a)| (a * x[j]).abs()).sum::<f64>();
++                // 厳密な整数の行は 1 の単位で ([`problem::exact_int_row`])
++                let w = if w > 0.5 && problem::introw_on() && p.exact_int_row(i) { 0.5 } else { w };
+                 lo[i] > w || up[i] < -w
+             } {
+                 return Refined::Infeasible;
+@@ -7907,6 +7909,18 @@ pub(crate) fn rowclean_on() -> bool {
+     env_def!("ENOMOTO_MIP_ROWCLEAN", "1").is_some()
+ }
+ 
++/// 列の境界だけで満たされる行を捨てる判定の許容 `t` (右辺・活動量に比例) を、解の受け取りの幅 `1e-6 + 4 ε mag` (`mag` は |右辺| と項の大きさの和) で
++/// 頭打ちにする。比例だけだと、右辺 2.3e11 の行は 57 足りなくても「満たされる」として捨てられ、その行を破る点が最適になった (fuzz_smallcoef 種 9340343)。
++/// 右辺が 1e3 より小さい行では変わらない。`ENOMOTO_T_MIP_ROWDROP_ABS=0` で前の形。
++/// 量が 1e15 級の行では丸めの幅も 1 を越えるので、厳密な整数の行 ([`problem::exact_int_row`]) は 1 の単位で見る (解の受け取り・伝播と同じ判定)
++pub(crate) fn rowdrop_tol(p: &MipProblem, i: usize, t: f64, mag: f64) -> f64 {
++    if tunable!("ENOMOTO_T_MIP_ROWDROP_ABS", 1usize, usize) == 0 {
++        return t;
++    }
++    let t = t.min(1e-6 + 4.0 * f64::EPSILON * mag);
++    if t > 0.5 && p.exact_int_row(i) { 0.5 } else { t }
++}
++
+ /// 試作 `ENOMOTO_MIP_ROWCLEAN`: 前処理の後の最後のプロービング・列挙の固定 (ここでは前処理をかけ直さない) で、列の境界だけで
+ /// 両辺が満たされるようになった行 (全部の列が固定された行を含む) を落とす。ex9 は最後のプロービングが 1250 列を固定し、
+ /// 自由な列 196 本に対して 13727 行が根の LP に残っていた (HiGHS・SCIP は前処理で空)。行の活動の最小が下限以上、最大が上限以下
+@@ -7914,18 +7928,20 @@ pub(crate) fn rowclean_on() -> bool {
+ /// 全部の列が固定されて破れている行は残す (実行不能の判定は LP に任せる)。落とした行の数が 0 なら問題をそのまま返す
+ fn drop_redundant_rows(prob: MipProblem, verbose: bool) -> MipProblem {
+     let t0 = std::time::Instant::now();
+-    let tol = |b: f64| 1e-9 * (1.0 + b.abs());
++    let tol = |i: usize, b: f64, mag: f64| rowdrop_tol(&prob, i, 1e-9 * (1.0 + b.abs()), b.abs() + mag);
+     let keep: Vec<bool> = (0..prob.m)
+         .map(|i| {
+-            let (mut lo, mut up) = (0.0f64, 0.0f64);
++            let (mut lo, mut up, mut mlo, mut mup) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+             for &(j, a) in &prob.rows[i] {
+                 let (l, u) = (prob.col_lo[j], prob.col_up[j]);
+                 let (x, y) = if a > 0.0 { (a * l, a * u) } else { (a * u, a * l) };
+                 lo += if x.is_nan() { f64::NEG_INFINITY } else { x };
+                 up += if y.is_nan() { f64::INFINITY } else { y };
++                mlo += x.abs();
++                mup += y.abs();
+             }
+-            let ok_lo = prob.row_lo[i] == f64::NEG_INFINITY || (lo.is_finite() && lo >= prob.row_lo[i] - tol(prob.row_lo[i]));
+-            let ok_up = prob.row_up[i] == f64::INFINITY || (up.is_finite() && up <= prob.row_up[i] + tol(prob.row_up[i]));
++            let ok_lo = prob.row_lo[i] == f64::NEG_INFINITY || (lo.is_finite() && lo >= prob.row_lo[i] - tol(i, prob.row_lo[i], mlo));
++            let ok_up = prob.row_up[i] == f64::INFINITY || (up.is_finite() && up <= prob.row_up[i] + tol(i, prob.row_up[i], mup));
+             !(ok_lo && ok_up)
+         })
+         .collect();
+@@ -9212,7 +9228,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
+         COEF_TIGHTEN_SKIPPED.with(|c| c.set(0));
+         let tightened = tighten_coefficients(&mut rows, &mut row_lo, &mut row_up, &pre.lb, &pre.ub, &is_int_now, env_str!("ENOMOTO_MIP_COEF_TIGHTEN_GENERAL").is_some());
+         let skipped = COEF_TIGHTEN_SKIPPED.with(|c| c.get());
+-        let normalized = normalize_integer_rows(&mut rows, &mut row_lo, &mut row_up, &is_int_now);
++        let normalized = normalize_integer_rows(&mut rows, &mut row_lo, &mut row_up, &pre.lb, &pre.ub, &is_int_now);
+         if verbose && (tightened > 0 || normalized > 0 || skipped > 0) {
+             eprintln!("MIP: presolve: tightened {tightened} coefficients (skipped {skipped} in rows redundant within tolerance), normalized {normalized} integer rows");
+         }
+@@ -9852,7 +9868,8 @@ fn orbpp_reprobe(prob: &mut MipProblem, orbs: &[symmetry::Orbitope]) -> [usize;
+                         hi += a * l;
+                     }
+                 }
+-                let tol = 1e-9 * (1.0 + lo.abs().max(hi.abs()));
++                let mag: f64 = prob.rows[i].iter().map(|&(j, a)| (a * prob.col_lo[j]).abs().max((a * prob.col_up[j]).abs())).sum();
++                let tol = rowdrop_tol(prob, i, 1e-9 * (1.0 + lo.abs().max(hi.abs())), mag);
+                 !(lo.is_finite() && hi.is_finite() && lo >= prob.row_lo[i] - tol && hi <= prob.row_up[i] + tol)
+             })
+             .collect();
+@@ -9957,7 +9974,8 @@ fn finclean(mut prob: MipProblem) -> (MipProblem, [usize; 6]) {
+                     hi += a * l;
+                 }
+             }
+-            let tol = 1e-9 * (1.0 + lo.abs().max(hi.abs()));
++            let mag: f64 = p.rows[i].iter().map(|&(j, a)| (a * p.col_lo[j]).abs().max((a * p.col_up[j]).abs())).sum();
++            let tol = rowdrop_tol(p, i, 1e-9 * (1.0 + lo.abs().max(hi.abs())), mag);
+             lo.is_finite() && hi.is_finite() && lo >= p.row_lo[i] - tol && hi <= p.row_up[i] + tol
+         };
+         let drop: Vec<bool> = (0..prob.m).map(|i| !protect[i] && redundant(&prob, i)).collect();
+@@ -9974,7 +9992,7 @@ fn finclean(mut prob: MipProblem) -> (MipProblem, [usize; 6]) {
+             0
+         };
+         let before: Vec<(f64, f64)> = rlo.iter().copied().zip(rup.iter().copied()).collect();
+-        let normalized = if fz2_fix('n') { normalize_integer_rows(&mut rows, &mut rlo, &mut rup, &prob.is_int) } else { 0 };
++        let normalized = if fz2_fix('n') { normalize_integer_rows(&mut rows, &mut rlo, &mut rup, &prob.col_lo, &prob.col_up, &prob.is_int) } else { 0 };
+         // 正規化は割った・丸めた行を数える。同じ行を毎回数えないよう、右辺が変わった行だけを繰り返しの理由にする
+         let renorm = before.iter().zip(rlo.iter().zip(rup.iter())).filter(|((a, b), (c, d))| a != *c || b != *d).count();
+         for (k, &i) in idx.iter().enumerate() {
+@@ -15947,7 +15965,7 @@ fn normrow_abs() -> bool {
+ 
+ /// 整数列だけで係数が整数の片側の行を係数の最大公約数で割り、右辺を整数に丸める (`<=` は切り下げ、`>=` は切り上げ。
+ /// 整数解では左辺が整数なので成り立つ)。例: `2 y0 + 2 y1 >= 2` -> `y0 + y1 >= 1`。割った (または丸めた) 行の数を返す。
+-fn normalize_integer_rows(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &mut [f64], is_int: &[bool]) -> usize {
++fn normalize_integer_rows(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &mut [f64], lo: &[f64], up: &[f64], is_int: &[bool]) -> usize {
+     fn gcd(a: u64, b: u64) -> u64 {
+         if b == 0 { a } else { gcd(b, a % b) }
+     }
+@@ -15973,8 +15991,19 @@ fn normalize_integer_rows(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], ro
+         // 右辺が k に切り上がって 1 単位の破れを許し、前処理の後の問題の「解」が元の問題で退けられて、実行可能な問題を実行不能と返していた。
+         // `ENOMOTO_T_NORMROW_ABS=0` で以前の動き (割った後の 1e-6。analysis/kumeu_cut_20261228)
+         let b = if u.is_finite() { u } else { l };
++        // 係数の 1e-9 までの端数を消すと、左辺が「端数 × 列の値」だけ動く。その分も右辺の余裕に足す: 係数の強化で 1 - 2e-11 になった
++        // 係数を 1 に丸めた行 `x4 - x7 <= -86149` の右辺が、x7 の下限 86149 倍の端数で -86150 に切り下がり、最適解を切っていた
++        // (lp_fuzz_wide の MIP の種 1616089、analysis/fixederr_20270101 の 8 節)。範囲が無限の列は端数の分を抑えられないので割らない。`ENOMOTO_T_NORMROW_SNAP=0` で以前の動き
++        let snap: f64 = if tunable!("ENOMOTO_T_NORMROW_SNAP", 1usize, usize) == 0 {
++            0.0
++        } else {
++            rows[i].iter().filter(|e| e.1 != e.1.round()).map(|&(j, a)| (a - a.round()).abs() * lo[j].abs().max(up[j].abs())).sum()
++        };
++        if !snap.is_finite() {
++            continue;
++        }
+         let ulp = tunable!("ENOMOTO_T_NORMROW_ULP", 4.0f64, f64) * f64::EPSILON * b.abs();
+-        let rt = if normrow_abs() { rt / g } else { rt } + (crate::presolve::rowerr::get(&rows[i]) + ulp) / g;
++        let rt = if normrow_abs() { rt / g } else { rt } + (crate::presolve::rowerr::get(&rows[i]) + snap + ulp) / g;
+         let (nl, nu) = if u.is_finite() { (l, (u / g + rt).floor()) } else { ((l / g - rt).ceil(), u) };
+         if g > 1.0 || (u.is_finite() && nu != u) || (l.is_finite() && nl != l) {
+             for e in rows[i].iter_mut() {
+@@ -17339,7 +17368,7 @@ mod tests {
+     fn integer_row_rhs_survives_one_ulp() {
+         let mut rows = vec![vec![(0, 647840000.0), (1, -1.0)]];
+         let (mut lo, mut up) = (vec![f64::NEG_INFINITY], vec![64783999998.99999]);
+-        super::normalize_integer_rows(&mut rows, &mut lo, &mut up, &[true, true]);
++        super::normalize_integer_rows(&mut rows, &mut lo, &mut up, &[0.0; 2], &[1.0; 2], &[true, true]);
+         assert_eq!(up[0], 64783999999.0);
+     }
+ 
+@@ -17429,6 +17458,28 @@ mod tests {
+ 
+     use super::*;
+ 
++    /// 右辺 2.3e11 の行は 57 足りなければ満たされない (相対の許容 1e-9 では 230 の内。fuzz_smallcoef 種 9340343 の 0.3.9 の誤答)。丸めの分の足りなさや、
++    /// 右辺の小さい行の 1e-9 の足りなさは今までどおり捨てる
++    #[test]
++    fn a_big_row_short_by_units_is_not_redundant() {
++        let rows = |b: f64, d: f64| (vec![vec![(0usize, 1.0), (1, -d)]], vec![b], vec![f64::INFINITY]);
++        let left = |b: f64, d: f64| {
++            let (r, lo, up) = rows(b, d);
++            let q = MipProblem::from_rows(vec![b, 0.0], vec![b, 1.0], vec![0.0, -1.0], 0.0, 1.0, vec![false, true], r, lo, up);
++            drop_redundant_rows(q, false).m
++        };
++        assert_eq!(left(2.3e11, 57.0), 1);
++        assert_eq!(left(2.3e11, 1e-5), 0);
++        assert_eq!(left(100.0, 1e-8), 0);
++        assert_eq!(left(100.0, 1e-3), 1);
++        // 4e15 の行では丸めの幅が 1 を越えるが、整数だけの行の 1 の不足は残す (連続列があれば幅の内)
++        let unit = |int0: bool| {
++            let q = MipProblem::from_rows(vec![4.0, 0.0], vec![4.0, 1.0], vec![0.0, -1.0], 0.0, 1.0, vec![int0, true], vec![vec![(0, 1e15), (1, -1.0)]], vec![4e15], vec![f64::INFINITY]);
++            drop_redundant_rows(q, false).m
++        };
++        assert_eq!((unit(true), unit(false)), (1, 0));
++    }
++
+     /// 上の写しの端から端まで: 再スタートの後の求解に正しいカット x0 + y0 <= 3 (x0 <= 2) を LP の行として渡す。前処理が連続の平行列 x0・x1 を
+     /// 併合するので、そのまま写すと和 (最大 7) に掛かって最適解を切る (見つけ手が先に最適解を拾うと隠れるので、係数を変えて多数回す。
+     /// `ENOMOTO_MIP_MERGEMAP=0` では 60 問中 3 問が誤る)
+@@ -17654,13 +17705,13 @@ mod tests {
+         assert_eq!(rows[0], vec![(0, 2.0), (1, 2.0), (2, 2.0)]);
+         assert_eq!(lo[0], 2.0);
+         // 最大公約数で割って y0 + y1 + y2 >= 1
+-        assert_eq!(normalize_integer_rows(&mut rows, &mut lo, &mut up, &[true; 3]), 1);
++        assert_eq!(normalize_integer_rows(&mut rows, &mut lo, &mut up, &[0.0; 3], &[1.0; 3], &[true; 3]), 1);
+         assert_eq!(rows[0], vec![(0, 1.0), (1, 1.0), (2, 1.0)]);
+         assert_eq!(lo[0], 1.0);
+         // 3 x0 + 6 x1 <= 7 -> x0 + 2 x1 <= 2
+         let mut r2 = vec![vec![(0, 3.0), (1, 6.0)]];
+         let (mut l2, mut u2) = (vec![f64::NEG_INFINITY], vec![7.0]);
+-        assert_eq!(normalize_integer_rows(&mut r2, &mut l2, &mut u2, &[true; 2]), 1);
++        assert_eq!(normalize_integer_rows(&mut r2, &mut l2, &mut u2, &[0.0; 2], &[1.0; 2], &[true; 2]), 1);
+         assert_eq!(r2[0], vec![(0, 1.0), (1, 2.0)]);
+         assert_eq!(u2[0], 2.0);
+     }
+diff --git a/src/mip/problem.rs b/src/mip/problem.rs
+index 77ac6b9077..0c71250635 100644
+--- a/src/mip/problem.rs
++++ b/src/mip/problem.rs
+@@ -497,14 +497,24 @@ impl MipProblem {
+         self.offset + (0..self.n).map(|j| self.cost[j] * x[j]).sum::<f64>()
+     }
+ 
++    /// 行 `i` が「厳密な整数の行」([`exact_int_row`]) か
++    pub(crate) fn exact_int_row(&self, i: usize) -> bool {
++        let fin = |b: f64| if b.is_finite() { b } else { 0.0 };
++        exact_int_row(self.rows[i].iter().copied(), fin(self.row_lo[i]), fin(self.row_up[i]), |j| self.is_int[j], &self.col_lo, &self.col_up)
++    }
++
+     /// 点 `x` が許容誤差 `tol` で実行可能か (整数性も確かめる)。行・境界の許容誤差は
+     /// 絶対値 `tol` に、右辺の大きさに比例する丸め誤差分 (`1e-9 |rhs|`) を足したもの。
+     pub fn is_feasible(&self, x: &[f64], tol: f64) -> bool {
++        let unit = introw_on();
++        // 整数の列に端数が残るか (残れば、返すときに丸める点でも厳密な整数の行を確かめる)
++        let mut frac = false;
+         for j in 0..self.n {
+             let v = x[j];
+             if !v.is_finite() {
+                 return false;
+             }
++            frac |= self.is_int[j] && v != v.round();
+             if v < self.col_lo[j] - feas_tol(tol, self.col_lo[j]) || v > self.col_up[j] + feas_tol(tol, self.col_up[j]) {
+                 return false;
+             }
+@@ -517,6 +527,14 @@ impl MipProblem {
+             if act < self.row_lo[i] - feas_tol(tol, self.row_lo[i]) || act > self.row_up[i] + feas_tol(tol, self.row_up[i]) {
+                 return false;
+             }
++            // 厳密な整数の行 ([`exact_int_row`]) は 1 の単位で: 列の端数 1e-6 に係数 1e11 が掛かると 1 の破れが隠れ、丸めて返すと現れる
++            // (analysis/introw_20261229)
++            if unit {
++                let act = if frac { self.rows[i].iter().map(|&(j, a)| a * x[j].round()).sum() } else { act };
++                if (act < self.row_lo[i] - 0.5 || act > self.row_up[i] + 0.5) && self.exact_int_row(i) {
++                    return false;
++                }
++            }
+         }
+         true
+     }
+@@ -697,6 +715,24 @@ fn feas_tol(tol: f64, b: f64) -> f64 {
+ mod tests {
+     use super::*;
+ 
++    /// 厳密な整数の行の 1 の破れ (右辺 1.76e11) は、列の端数 1e-11 に隠れていても受け入れない。連続列が混ざる行・境界が無限の行は前の許容のまま
++    /// (analysis/introw_20261229 の `big` 種 829)
++    #[test]
++    fn exact_int_rows_are_judged_by_units() {
++        let make = |int1: bool, up1: f64| {
++            MipProblem::from_rows(vec![0.0, 1.0], vec![1.0, up1], vec![1.0, 1.0], 0.0, 1.0, vec![true, int1], vec![vec![(0, -99999999999.0), (1, 1e11)]], vec![2.0], vec![f64::INFINITY])
++        };
++        // 活動 −(1e11 − 1) + 1e11 (1 + 1e-11) = 2 に見えるが、丸めると 1
++        let x = [1.0, 1.0 + 1e-11];
++        assert!(make(true, 5.0).exact_int_row(0));
++        assert!(!make(true, 5.0).is_feasible(&x, 1e-6));
++        assert!(make(true, 5.0).is_feasible(&[0.0, 1.0], 1e-6));
++        assert!(make(false, 5.0).is_feasible(&x, 1e-6));
++        assert!(!make(true, f64::INFINITY).exact_int_row(0));
++        // Σ|a| max|境界| が 2^53 を越える行も前のまま
++        assert!(!make(true, 1e6).exact_int_row(0));
++    }
++
+     #[test]
+     fn implied_integers_chain_through_equalities() {
+         // x0, x1 整数。s2: 2 x0 + 3 x1 + s2 = 7 → s2 は暗黙の整数。
+@@ -798,3 +834,43 @@ pub(crate) fn dual_implint_multi() -> bool {
+ pub(crate) fn dual_implint_multi_h() -> bool {
+     env_def!("ENOMOTO_MIP_DUAL_IMPLINT_MULTI", "1h").is_some_and(|v| v.contains('h'))
+ }
++
++/// `ENOMOTO_T_MIP_INTROW` (既定 1、0 で以前の動き。analysis/introw_20261229): 厳密な整数の行 ([`exact_int_row`]) の破れを 1 の単位で判定する。
++/// 受け入れ・伝播・衝突の説明・前処理が同じ札を見る (片方だけ厳しいと、食い違って「結論なし」になる)
++pub(crate) fn introw_on() -> bool {
++    tunable!("ENOMOTO_T_MIP_INTROW", 1usize, usize) != 0
++}
++
++/// 厳密な整数の行か: 列が全部整数で境界が有限の整数、係数と右辺 `lo`・`up` (無限の側は 0 を渡す) が整数、`Σ|a| max|境界| + |右辺|` が 2^53 以下。
++/// このとき活動は倍精度で誤差なしに出て、破れは 0 か 1 以上なので、許容は 0 と 1 の真ん中 0.5 を越えなくてよい。
++/// 許容が 0.5 を越えうる所 (係数か右辺が 1e6 級以上の行) でだけ呼ぶ
++#[cold]
++pub(crate) fn exact_int_row(row: impl Iterator<Item = (usize, f64)>, lo: f64, up: f64, is_int: impl Fn(usize) -> bool, col_lo: &[f64], col_up: &[f64]) -> bool {
++    let int = |v: f64| v.is_finite() && v == v.trunc();
++    let mut s = lo.abs().max(up.abs());
++    if !int(lo) || !int(up) {
++        return false;
++    }
++    for (j, a) in row {
++        if a == 0.0 {
++            continue;
++        }
++        if !is_int(j) || !int(a) || !int(col_lo[j]) || !int(col_up[j]) {
++            return false;
++        }
++        s += a.abs() * col_lo[j].abs().max(col_up[j].abs());
++    }
++    s <= 2.0f64.powi(53) && introw_hit()
++}
++
++/// 1 の単位の判定が効いた (前の許容と答えが変わりうる) 回数。0 の求解は札を切ったのと同じ道筋。診断 `ENOMOTO_DEBUG_INTROW` で最初の 1 回を出す
++static INTROW_HITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++
++/// [`INTROW_HITS`] を数えて真を返す
++pub(crate) fn introw_hit() -> bool {
++    if INTROW_HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0 && env_str!("ENOMOTO_DEBUG_INTROW").is_some() {
++        eprintln!("INTROW: a row was judged by units");
++    }
++    true
++}
++
+diff --git a/src/presolve.rs b/src/presolve.rs
+index 92e67278bf..53285a8a92 100644
+--- a/src/presolve.rs
++++ b/src/presolve.rs
+@@ -36,6 +36,7 @@ pub mod fmelim;
+ pub mod slackcol;
+ pub mod freevar;
+ pub mod ineqsingleton;
++pub(crate) mod introw;
+ pub mod ordkey;
+ pub mod parallelcols;
+ pub mod parallelrows;
+diff --git a/src/presolve/aggregator.rs b/src/presolve/aggregator.rs
+index 32719fed7c..c6a304c403 100644
+--- a/src/presolve/aggregator.rs
++++ b/src/presolve/aggregator.rs
+@@ -716,7 +716,7 @@ fn pivot_col_on() -> bool {
+ /// 整数解で必ず整数になるか (残りが全て整数列、`a_k / coeff` と `rhs / coeff` が整数)
+ fn int_pivot_row(row: &[(usize, f64)], j: usize, coeff: f64, rhs: f64, int_mask: &[bool]) -> bool {
+     let is_intv = |v: f64| (v - v.round()).abs() <= (1e-9 * v.abs().max(1.0)).min(1e-6);
+-    is_intv(rhs / coeff) && row.iter().all(|&(k, v)| k == j || v == 0.0 || (int_mask.get(k).copied().unwrap_or(false) && is_intv(v / coeff)))
++    super::introw::divides(rhs, coeff, is_intv) && row.iter().all(|&(k, v)| k == j || v == 0.0 || (int_mask.get(k).copied().unwrap_or(false) && super::introw::divides(v, coeff, is_intv)))
+ }
+ 
+ /// [`eliminate_implied_free_columns_v2`] の候補リストが空でないかを判定する。
+diff --git a/src/presolve/doubleton.rs b/src/presolve/doubleton.rs
+index de1a7f34c8..baa308032a 100644
+--- a/src/presolve/doubleton.rs
++++ b/src/presolve/doubleton.rs
+@@ -282,7 +282,7 @@ fn eliminate_doubleton_equalities_full(n: usize, a: &FaerCsr, b: &[f64], gv: GVi
+             if is_int(term_keep.0) {
+                 // 係数の絶対値の小さい方を消せば比が整数になりうる
+                 std::mem::swap(&mut term_elim, &mut term_keep);
+-                if !int_pairs || term_elim.1.abs() < TOL || !is_integral(term_keep.1 / term_elim.1) || !is_integral(b[i] / term_elim.1) {
++                if !int_pairs || term_elim.1.abs() < TOL || !super::introw::divides(term_keep.1, term_elim.1, is_integral) || !super::introw::divides(b[i], term_elim.1, is_integral) {
+                     continue;
+                 }
+                 // 整数と判定した比・右辺は丸めた値で代入する (既定。`ENOMOTO_PRESOLVE_NO_INT_DOUBLETON_SNAP` で従来の丸めない値)。
+diff --git a/src/presolve/dualtightineq.rs b/src/presolve/dualtightineq.rs
+index 1b2516c2c2..981ea92ed7 100644
+--- a/src/presolve/dualtightineq.rs
++++ b/src/presolve/dualtightineq.rs
+@@ -71,7 +71,7 @@ pub fn find_dual_tight_inequalities(n: usize, a_rows: &[Vec<(usize, f64)>], real
+                 continue;
+             }
+             // 3: 整数列なら余裕 / a が整数
+-            if int(j) && !(all_int && is_integral(h / a) && row.iter().all(|&(_, v)| is_integral(v / a))) {
++            if int(j) && !(all_int && super::introw::divides(h, a, is_integral) && row.iter().all(|&(_, v)| super::introw::divides(v, a, is_integral))) {
+                 continue;
+             }
+             // 4: 境界に着いたら等号 (境界が無限なら必ず等号まで動ける)
+diff --git a/src/presolve/foldfixed.rs b/src/presolve/foldfixed.rs
+index 609e789dee..ea7b4b8efa 100644
+--- a/src/presolve/foldfixed.rs
++++ b/src/presolve/foldfixed.rs
+@@ -52,6 +52,8 @@ pub fn fold_fixed_columns(rows: &[Vec<(usize, f64)>], rhs: &[f64], lb: &[f64], u
+         let mut scale = r.abs();
+         // 移した量の和 (丸め誤差の見積もり用)
+         let mut moved = r.abs();
++        // 右辺と移した項がどれも整数か (整数の足し算には丸めがない)
++        let mut whole = r.fract() == 0.0;
+         for &(j, v) in row {
+             if v == 0.0 {
+                 continue;
+@@ -61,6 +63,7 @@ pub fn fold_fixed_columns(rows: &[Vec<(usize, f64)>], rhs: &[f64], lb: &[f64], u
+                 folded -= t;
+                 scale = scale.max(t.abs());
+                 moved += t.abs();
++                whole &= t.fract() == 0.0;
+             } else {
+                 live.push((j, v));
+             }
+@@ -72,6 +75,8 @@ pub fn fold_fixed_columns(rows: &[Vec<(usize, f64)>], rhs: &[f64], lb: &[f64], u
+             // `scale` が誤差そのもの (1e-9 程度) になって、許容誤差内の幅の固定の誤差だけで実行不能と判定していた
+             // (fuzz の seed 3470、analysis/wrong3470_20261114.md)
+             let tol = infeas_tol(TOL, scale).max(empty_tol);
++            // 厳密な整数の行 ([`super::introw`]) の残りは 0 か 1 以上
++            let tol = if tol > 0.5 && whole && super::introw::exact(row.iter().copied(), r, lb, ub) && super::rowerr::get(row) == 0.0 { 0.5 } else { tol };
+             let ok = match sense {
+                 RowSense::Eq => folded.abs() <= tol,
+                 RowSense::Le => folded >= -tol,
+diff --git a/src/presolve/introw.rs b/src/presolve/introw.rs
+new file mode 100644
+index 0000000000..a84d7e1fe5
+--- /dev/null
++++ b/src/presolve/introw.rs
+@@ -0,0 +1,33 @@
++//! 整数最適化の前処理で、整数の列だけ・整数の係数と右辺だけの行の破れを 1 の単位で判定する (`ENOMOTO_T_MIP_INTROW`、analysis/introw_20261229)。
++//!
++//! 前処理の許容は行の量に比例する (1e-9 倍) ので、1e9 級の行では 1 の破れを見逃して行を落としていた。判定そのものは木の側
++//! ([`crate::mip::problem::exact_int_row`]) と同じ。MIP の前処理の外 (純 LP) では何もしない。
++use crate::mip::problem::{exact_int_row, introw_hit, introw_on};
++
++/// 行 `row` (右辺 `b`) が、境界 `lb`・`ub` の下で厳密な整数の行か。行の誤差の控え ([`super::rowerr`]) は呼ぶ側で見る
++#[cold]
++pub(crate) fn exact(row: impl Iterator<Item = (usize, f64)>, b: f64, lb: &[f64], ub: &[f64]) -> bool {
++    introw_on() && super::int_mask().is_some_and(|m| exact_int_row(row, b, b, |j| m.get(j).copied().unwrap_or(false), lb, ub))
++}
++
++/// `v` が倍精度で誤差なしに足し引きできる整数か
++#[inline]
++fn whole(v: f64) -> bool {
++    v == v.trunc() && v.abs() <= 2.0f64.powi(53)
++}
++
++/// 1 列だけの行 `a x (≤, =) b` の係数と右辺が整数か (列 `j` は整数列)
++pub(crate) fn single(j: usize, a: f64, b: f64) -> bool {
++    whole(a) && whole(b) && introw_on() && super::is_int_col(j) && introw_hit()
++}
++
++/// 係数と右辺がどれも整数で、列も全部整数か (境界を使わず、行と行を比べる所)
++pub(crate) fn data(row: &[(usize, f64)], b: f64) -> bool {
++    whole(b) && row.iter().all(|&(_, v)| whole(v)) && introw_on() && super::int_mask().is_some_and(|m| row.iter().all(|&(j, _)| m.get(j).copied().unwrap_or(false))) && introw_hit()
++}
++
++/// `num / den` を整数とみるか。どちらも整数なら余りで正確に (1e9 + 1 を 1e9 で割った比は相対 1e-9 で 1 に見える)、そうでなければ `loose` で
++#[inline]
++pub(crate) fn divides(num: f64, den: f64, loose: impl Fn(f64) -> bool) -> bool {
++    loose(num / den) && !(whole(num) && whole(den) && num % den != 0.0 && introw_on() && introw_hit())
++}
+diff --git a/src/presolve/parallelrows.rs b/src/presolve/parallelrows.rs
+index 63ca17f078..f5a24c02d9 100644
+--- a/src/presolve/parallelrows.rs
++++ b/src/presolve/parallelrows.rs
+@@ -96,6 +96,14 @@ pub fn merge_parallel_rows(a: &FaerCsr, b: &[f64], g: &FaerCsr, h: &[f64], n: us
+                 let lower = -h[j] / s;
+                 let upper = h[i];
+                 let tol = TOL * (1.0 + upper.abs().max(lower.abs()));
++                // 整数だけの 2 行 ([`super::introw`]) は、許容の内の差でも本物: 同じ大きさなら実行不能、そうでなければ 1 本にまとめない
++                if lower != upper && (lower - upper).abs() <= tol && super::introw::data(&rows[i], h[i]) && super::introw::data(&rows[j], h[j]) {
++                    if s == 1.0 && lower > upper {
++                        infeasible = true;
++                        break 'groups;
++                    }
++                    continue;
++                }
+                 if lower > upper + tol {
+                     infeasible = true;
+                     break 'groups;
+diff --git a/src/presolve/propagate.rs b/src/presolve/propagate.rs
+index 1d8e219f4e..2025a3e3be 100644
+--- a/src/presolve/propagate.rs
++++ b/src/presolve/propagate.rs
+@@ -112,7 +112,7 @@ pub fn extract_bounds(n: usize, g: &FaerCsr, h: &[f64]) -> (Vec<f64>, Vec<f64>,
+         if cols.len() == 1 {
+             let (j, v) = (cols[0], gr.values_of_row(i)[0]);
+             // v * x_j <= h_i を x_j の境界値に直したもの
+-            let bound = int_inward(ints.as_deref(), j, h[i] / v, v > 0.0, h[i], v, super::rowerr::single(j, v), || 0.0);
++            let bound = int_inward(ints.as_deref(), j, h[i] / v, v > 0.0, h[i], v, super::rowerr::single(j, v), || super::introw::single(j, v, h[i]), || 0.0);
+             if v > 0.0 {
+                 if bound < ub[j] {
+                     ub[j] = bound;
+@@ -138,7 +138,7 @@ pub fn extract_bounds_only(n: usize, g: &FaerCsr, h: &[f64]) -> (Vec<f64>, Vec<f
+         let cols = gr.col_indices_of_row_raw(i);
+         if cols.len() == 1 {
+             let (j, v) = (cols[0], gr.values_of_row(i)[0]);
+-            let bound = int_inward(ints.as_deref(), j, h[i] / v, v > 0.0, h[i], v, super::rowerr::single(j, v), || 0.0);
++            let bound = int_inward(ints.as_deref(), j, h[i] / v, v > 0.0, h[i], v, super::rowerr::single(j, v), || super::introw::single(j, v, h[i]), || 0.0);
+             if v > 0.0 {
+                 if bound < ub[j] {
+                     ub[j] = bound;
+@@ -223,14 +223,16 @@ const CROSSING_EPS: f64 = 1e-7;
+ /// `EMPTY_ROW_FEAS_TOL` (1e-7) より厳しくしない。行の大きさの手がかり (消えた項・折り込んだ定数) を失っており、
+ /// 右辺に残る丸め (大きい M の行 `x0 + x2 + 2e7 z ≥ h` で −1.3e-9) だけで実行不能と判定していた
+ /// (乱数問題の seed 9981・378、analysis/wrongans_20261117)。`ENOMOTO_T_EMPTY_ROW_FEAS_TOL=0` で従来の判定。
+-fn violation_exceeds_tol(violation: f64, b: f64, row: impl Iterator<Item = (usize, f64)>, lb: &[f64], ub: &[f64], upper: bool) -> bool {
++fn violation_exceeds_tol(violation: f64, b: f64, row_err: f64, row: impl Iterator<Item = (usize, f64)> + Clone, lb: &[f64], ub: &[f64], upper: bool) -> bool {
++    let all = row.clone();
+     let mut row = row.peekable();
+     let tol = if row.peek().is_none() {
+         infeas_tol(PROPAGATE_EPS, b.abs()).max(tunable!("ENOMOTO_T_EMPTY_ROW_FEAS_TOL", EMPTY_ROW_FEAS_TOL, f64))
+     } else {
+         infeas_tol(PROPAGATE_EPS, abs_activity(row, lb, ub, upper).max(b.abs()))
+     };
+-    violation > tol
++    // 厳密な整数の行の破れは 1 以上 ([`super::introw`])
++    violation > tol || (violation > 0.5 && row_err == 0.0 && super::introw::exact(all, b, lb, ub))
+ }
+ 
+ /// 強制行の判定: 最小活動度 (`upper == false`、上側の強制なら最大活動度 `upper == true`) が右辺に届いているか。`slack` は
+@@ -311,7 +313,7 @@ fn relax_rounding_now(c: f64, upper: bool, b: f64, ak: f64, scale: impl FnOnce()
+ /// (mip_fuzz_bigm の種 11990・12761)。外側の整数にすると行を解の受け取りの許容 (`max(1e-6, 1e-9 × 行の大きさ)`) より
+ /// 大きく破るときだけ内側の整数にする (絶対の 1e-6 だけだと、右辺 5e10 が桁落ちした行の丸め 9e-6 で正しい点を切った。lp_fuzz_wide の種 802・2430)。破れが許容の内なら今までどおり外側に丸まる。`ENOMOTO_T_PRESOLVE_INT_INWARD=0` で使わない
+ #[inline]
+-fn int_inward(mask: Option<&Vec<bool>>, k: usize, c: f64, upper: bool, b: f64, ak: f64, row_err: f64, scale: impl FnOnce() -> f64) -> f64 {
++fn int_inward(mask: Option<&Vec<bool>>, k: usize, c: f64, upper: bool, b: f64, ak: f64, row_err: f64, exact: impl FnOnce() -> bool, scale: impl FnOnce() -> f64) -> f64 {
+     if !mask.is_some_and(|m| m.get(k).copied().unwrap_or(false)) || !c.is_finite() {
+         return c;
+     }
+@@ -332,7 +334,8 @@ fn int_inward(mask: Option<&Vec<bool>>, k: usize, c: f64, upper: bool, b: f64, a
+     }
+     let sc = scale();
+     let sc = if sc.is_finite() { sc } else { 0.0 };
+-    if d * ak.abs() <= row_err + (1e-9 * (b.abs() + sc + (ak * c).abs())).max(1e-6) {
++    // 厳密な整数の行 ([`super::introw`]) では外側の整数は行を 1 以上破るので、大きさによらず内側にする
++    if d * ak.abs() <= row_err + (1e-9 * (b.abs() + sc + (ak * c).abs())).max(1e-6) && !(row_err == 0.0 && exact()) {
+         return c;
+     }
+     if upper { out - 1.0 } else { out + 1.0 }
+@@ -575,7 +578,7 @@ pub fn propagate_split(n: usize, mut lb: Vec<f64>, mut ub: Vec<f64>, mut rows: V
+             // 実行不能判定の許容誤差は既定で `PROPAGATE_EPS * (1 + max(Σ|項|, |b|))` (相対形、作業 #9)。
+             // 絶対 `PROPAGATE_EPS` を超えるがこの範囲に収まる違反は、下の強制行として扱う。
+             // Σ|項| は絶対の判定を超えたとき (まれ) だけ行を走査し直して求める (主ループの積算に足すと fit2d などの長い行で目に見えて遅い)。
+-            if min_activity > b + PROPAGATE_EPS + row_err && violation_exceeds_tol(min_activity - b, b, row.iter().copied(), &lb, &ub, false) {
++            if min_activity > b + PROPAGATE_EPS + row_err && violation_exceeds_tol(min_activity - b, b, row_err, row.iter().copied(), &lb, &ub, false) {
+                 if env_str!("ENOMOTO_DEBUG_PRESOLVE_INFEAS").is_some() {
+                     eprintln!("PROP_INFEAS: row {:?} <= {b:e}, min activity {min_activity:e}, bounds {:?}", row, row.iter().map(|&(j, _)| (lb[j], ub[j])).collect::<Vec<_>>());
+                 }
+@@ -644,7 +647,7 @@ pub fn propagate_split(n: usize, mut lb: Vec<f64>, mut ub: Vec<f64>, mut rows: V
+                     if tightens_ub(ub[k], candidate) {
+                         let candidate = refine_candidate(candidate, b, aik, bound_abs, coeff, || activity_excluding(row.iter().copied(), k, &lb, &ub, false));
+                         let candidate = relax_rounding(candidate, true, b, aik, row_err, || finite_abs_activity(row.iter().copied(), k, &lb, &ub, false));
+-                        let candidate = int_inward(ints.as_deref(), k, candidate, true, b, aik, row_err, || finite_abs_activity(row.iter().copied(), k, &lb, &ub, false));
++                        let candidate = int_inward(ints.as_deref(), k, candidate, true, b, aik, row_err, || super::introw::exact(row.iter().copied(), b, &lb, &ub), || finite_abs_activity(row.iter().copied(), k, &lb, &ub, false));
+                         if tightens_ub(ub[k], candidate) {
+                             significant |= significant_change(ub[k], candidate, limit.sig_reltol);
+                             ub[k] = candidate;
+@@ -656,7 +659,7 @@ pub fn propagate_split(n: usize, mut lb: Vec<f64>, mut ub: Vec<f64>, mut rows: V
+                     if tightens_lb(lb[k], candidate) {
+                         let candidate = refine_candidate(candidate, b, aik, bound_abs, coeff, || activity_excluding(row.iter().copied(), k, &lb, &ub, false));
+                         let candidate = relax_rounding(candidate, false, b, aik, row_err, || finite_abs_activity(row.iter().copied(), k, &lb, &ub, false));
+-                        let candidate = int_inward(ints.as_deref(), k, candidate, false, b, aik, row_err, || finite_abs_activity(row.iter().copied(), k, &lb, &ub, false));
++                        let candidate = int_inward(ints.as_deref(), k, candidate, false, b, aik, row_err, || super::introw::exact(row.iter().copied(), b, &lb, &ub), || finite_abs_activity(row.iter().copied(), k, &lb, &ub, false));
+                         if tightens_lb(lb[k], candidate) {
+                             significant |= significant_change(lb[k], candidate, limit.sig_reltol);
+                             lb[k] = candidate;
+@@ -812,7 +815,7 @@ mod tests {
+     #[test]
+     fn int_inward_only_when_the_row_would_break() {
+         let m = vec![true, false];
+-        let f = |k, c, up, b, a| int_inward(Some(&m), k, c, up, b, a, 0.0, || 1e7);
++        let f = |k, c, up, b, a| int_inward(Some(&m), k, c, up, b, a, 0.0, || false, || 1e7);
+         assert_eq!(f(0, 0.999999358, true, 9999993.58, 1e7), 0.0);
+         assert_eq!(f(0, 1e-6, false, 1.0, -1e6), 1.0);
+         // 係数が小さく、破れが許容の内
+@@ -1019,8 +1022,9 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
+             // 実行不能判定の許容誤差は既定で `PROPAGATE_EPS * (1 + max(Σ|項|, |b|))` (相対形、作業 #9)。
+             // 絶対 `PROPAGATE_EPS` を超えるがこの範囲に収まる違反は、下の強制行として扱う。
+             // Σ|項| は絶対の判定を超えたとき (まれ) だけ行を走査し直して求める (主ループの積算に足すと fit2d などの長い行で目に見えて遅い)。
+-            if (min_activity > bi + PROPAGATE_EPS + row_err && min_activity > bi + infeas_tol(PROPAGATE_EPS, abs_activity(csr_row_iter(a, i), lb, ub, false).max(bi.abs())))
+-                || (max_activity < bi - PROPAGATE_EPS - row_err && max_activity < bi - infeas_tol(PROPAGATE_EPS, abs_activity(csr_row_iter(a, i), lb, ub, true).max(bi.abs())))
++            let unit = |d: f64| d > 0.5 && row_err == 0.0 && super::introw::exact(csr_row_iter(a, i), bi, lb, ub);
++            if (min_activity > bi + PROPAGATE_EPS + row_err && (min_activity > bi + infeas_tol(PROPAGATE_EPS, abs_activity(csr_row_iter(a, i), lb, ub, false).max(bi.abs())) || unit(min_activity - bi)))
++                || (max_activity < bi - PROPAGATE_EPS - row_err && (max_activity < bi - infeas_tol(PROPAGATE_EPS, abs_activity(csr_row_iter(a, i), lb, ub, true).max(bi.abs())) || unit(bi - max_activity)))
+             {
+                 res.infeasible = true;
+                 return res;
+@@ -1119,7 +1123,7 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
+                         if tightens_ub(ub[k], candidate) {
+                             let candidate = refine_candidate(candidate, bi, aik, bound_abs, coeff, || activity_excluding(csr_row_iter(a, i), k, lb, ub, false));
+                             let candidate = relax_rounding(candidate, true, bi, aik, row_err, || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, false));
+-                            let candidate = int_inward(ints.as_deref(), k, candidate, true, bi, aik, row_err, || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, false));
++                            let candidate = int_inward(ints.as_deref(), k, candidate, true, bi, aik, row_err, || super::introw::exact(csr_row_iter(a, i), bi, lb, ub), || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, false));
+                             if tightens_ub(ub[k], candidate) {
+                                 significant |= significant_change(ub[k], candidate, limit.sig_reltol);
+                                 ub[k] = candidate;
+@@ -1130,7 +1134,7 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
+                     } else if tightens_lb(lb[k], candidate) {
+                         let candidate = refine_candidate(candidate, bi, aik, bound_abs, coeff, || activity_excluding(csr_row_iter(a, i), k, lb, ub, false));
+                         let candidate = relax_rounding(candidate, false, bi, aik, row_err, || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, false));
+-                        let candidate = int_inward(ints.as_deref(), k, candidate, false, bi, aik, row_err, || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, false));
++                        let candidate = int_inward(ints.as_deref(), k, candidate, false, bi, aik, row_err, || super::introw::exact(csr_row_iter(a, i), bi, lb, ub), || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, false));
+                         if tightens_lb(lb[k], candidate) {
+                             significant |= significant_change(lb[k], candidate, limit.sig_reltol);
+                             lb[k] = candidate;
+@@ -1154,7 +1158,7 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
+                         if tightens_lb(lb[k], candidate) {
+                             let candidate = refine_candidate(candidate, bi, aik, bound_abs, coeff, || activity_excluding(csr_row_iter(a, i), k, lb, ub, true));
+                             let candidate = relax_rounding(candidate, false, bi, aik, row_err, || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, true));
+-                            let candidate = int_inward(ints.as_deref(), k, candidate, false, bi, aik, row_err, || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, true));
++                            let candidate = int_inward(ints.as_deref(), k, candidate, false, bi, aik, row_err, || super::introw::exact(csr_row_iter(a, i), bi, lb, ub), || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, true));
+                             if tightens_lb(lb[k], candidate) {
+                                 significant |= significant_change(lb[k], candidate, limit.sig_reltol);
+                                 lb[k] = candidate;
+@@ -1165,7 +1169,7 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
+                     } else if tightens_ub(ub[k], candidate) {
+                         let candidate = refine_candidate(candidate, bi, aik, bound_abs, coeff, || activity_excluding(csr_row_iter(a, i), k, lb, ub, true));
+                         let candidate = relax_rounding(candidate, true, bi, aik, row_err, || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, true));
+-                        let candidate = int_inward(ints.as_deref(), k, candidate, true, bi, aik, row_err, || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, true));
++                        let candidate = int_inward(ints.as_deref(), k, candidate, true, bi, aik, row_err, || super::introw::exact(csr_row_iter(a, i), bi, lb, ub), || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, true));
+                         if tightens_ub(ub[k], candidate) {
+                             significant |= significant_change(ub[k], candidate, limit.sig_reltol);
+                             ub[k] = candidate;
+diff --git a/src/presolve/rowsingleton.rs b/src/presolve/rowsingleton.rs
+index 6c9991ff2e..aa79d884bc 100644
+--- a/src/presolve/rowsingleton.rs
++++ b/src/presolve/rowsingleton.rs
+@@ -73,6 +73,10 @@ pub fn fix_singleton_equalities(n: usize, a: &FaerCsr, b: &[f64], lb: &[f64], ub
+                     continue;
+                 }
+             }
++            // 整数の列・係数・右辺の行は、割り切れないか境界の外なら実行不能 ([`super::introw`])
++            if super::rowerr::get(&row) == 0.0 && (b[i] % coeff != 0.0 || (lb_j - value).max(value - ub_j) > 0.5) && super::introw::single(j, coeff, b[i]) && scale.and_then(|s| s.get(i)).is_none_or(|&s| s <= 2.0f64.powi(53)) {
++                return RowSingletonResult { a: csr_from_rows(&[], n), b: Vec::new(), fixes: Vec::new(), bounds: Vec::new(), infeasible: true };
++            }
+             // 境界からのはみ出し (境界内なら 0 以下)
+             let viol = (lb_j - value).max(value - ub_j);
+             if viol > 0.0 {
+diff --git a/src/simplex.rs b/src/simplex.rs
+index 003986ace9..400d4e2eee 100644
+--- a/src/simplex.rs
++++ b/src/simplex.rs
+@@ -337,6 +337,45 @@ struct StdForm {
+     /// (前処理の代入の誤差を含む)、MIP の LP ([`mip_lp`]) では丸めの分だけ。実行不能の証明 ([`slope_intercept_dual`] の
+     /// `infeasibility_certified`) はこの分の余裕を求める (analysis/widecoef_20261224)
+     b_tol: Vec<f64>,
++    /// 目的値から落とした定数 ([`ObjOffset`]、既定は「なし」)。目的値の相対差の分母だけに使う
++    off: ObjOffset,
++}
++
++/// 前処理の代入・列の固定・平行移動で標準形の目的値 `c·x` から落ちた定数。元の目的値 = `c·x + 定数` (最小化の向き)。
++///
++/// 頂点を最適と採る判定などは差を目的値で割って測るが、落ちた定数が大きいと `c·x` は元の目的値よりずっと大きく、粗い差を通す
++/// (scripts/lp_fuzz_wide.py の LP の種 25574: `c·x` = -1.45e8、元は 1.28e4 で、1.09 の差を相対 7.5e-9 と見て 0.49 悪い点を最適と返した。
++/// analysis/gapden_20261231)
++#[derive(Clone, Default)]
++struct ObjOffset {
++    /// 定数を持つか (偽なら分母は `|c·x|` のまま)
++    on: bool,
++    /// 列ごとの分 (平行移動の `c_j × 移動量`、構造列の順)。空なら 0
++    cols: Vec<f64>,
++    /// 列に割り振れない残り (代入・固定)
++    rest: f64,
++    /// 成分に分けた標準形か (残りがどの成分のものか分からない)
++    split: bool,
++}
++
++impl ObjOffset {
++    /// 落ちた定数の和
++    fn total(&self) -> f64 {
++        self.cols.iter().sum::<f64>() + self.rest
++    }
++}
++
++impl StdForm {
++    /// 目的値 `obj = c·x` の相対差の分母に使う大きさ: `|c·x|` と元の目的値の大きさの小さい方。大きい方に替えることはない
++    /// (前から通らない差が通るようにはならない)。成分に分けた形では、残りの定数を足した値と足さない値の小さい方も見る
++    fn obj_size(&self, obj: f64) -> f64 {
++        if !self.off.on {
++            return obj.abs();
++        }
++        let shifted = obj + self.off.cols.iter().sum::<f64>();
++        let size = obj.abs().min((shifted + self.off.rest).abs());
++        if self.off.split { size.min(shifted.abs()) } else { size }
++    }
+ }
+ 
+ /// 行リスト `rows` から [`StdForm`] 用の行形式/列形式の行列対を作る。
+@@ -405,7 +444,7 @@ fn build_std_form(variables: &[VariableData], objective: &Objective, constraints
+     }
+ 
+     let (rows, cols) = freeze_std_matrices(&rows, n_total);
+-    StdForm { n_total, n_rows, c, rows, cols, b, lb, ub, b_tol: Vec::new() }
++    StdForm { n_total, n_rows, c, rows, cols, b, lb, ub, b_tol: Vec::new(), off: ObjOffset::default() }
+ }
+ 
+ /// [`build_std_form_presolved`] の戻り値: 前処理・圧縮済みの [`StdForm`] と、
+@@ -432,6 +471,45 @@ struct PresolvedForm {
+     shift: Vec<f64>,
+ }
+ 
++/// 列の平行移動・固定列の畳み込みで右辺へ移す量を、丸めの誤差ごと足し上げる (誤差のない積と和。`hi + lo` が真の値)
++struct MovedRhs {
++    hi: f64,
++    lo: f64,
++}
++
++impl MovedRhs {
++    fn new(rhs: f64) -> Self {
++        MovedRhs { hi: rhs, lo: 0.0 }
++    }
++
++    /// `a * s` を引く
++    #[inline]
++    fn sub(&mut self, a: f64, s: f64) {
++        let p = -(a * s);
++        let ep = (-a).mul_add(s, -p);
++        let t = self.hi + p;
++        let z = t - self.hi;
++        self.lo += (self.hi - (t - z)) + (p - z) + ep;
++        self.hi = t;
++    }
++
++    /// ふつうに引いた右辺 `plain` の丸めが行の主の許容 [`ROW_INFEAS_TOL`](crate::params::slope_intercept_dual::ROW_INFEAS_TOL) を越えるなら、
++    /// 正しい値に替える (越えない行は変えない)。大きさ 5e8 の列の下限を 0 に寄せると、右辺が 2.9e8 から -0.011 に縮んで 3e-8 の丸めが残り、
++    /// 双対 1.2e7 の行だったので最適値が 0.64 ずれていた (lp_fuzz_wide の LP の種 130687、analysis/fixederr_20270101)。
++    /// `ENOMOTO_T_SHIFT_EXACT=0` で以前の動き
++    fn settle(&self, plain: f64) -> f64 {
++        let v = self.hi + self.lo;
++        if !(v.is_finite() && (v - plain).abs() > crate::params::slope_intercept_dual::ROW_INFEAS_TOL) || tunable!("ENOMOTO_T_SHIFT_EXACT", 1usize, usize) == 0 {
++            return plain;
++        }
++        // 診断用: どの行の右辺を替えたか
++        if env_str!("ENOMOTO_DEBUG_SHIFT_EXACT").is_some() {
++            eprintln!("SHIFT_EXACT: right-hand side {plain:e} -> {v:e} (off by {:.2e})", v - plain);
++        }
++        v
++    }
++}
++
+ /// 共通前処理 (`presolve::run_extended`: Ruiz スケーリング、冗長行除去、制約伝播、
+ /// 各種消去) を実行し、その出力から [`PresolvedForm`] を作る。
+ ///
+@@ -585,15 +663,18 @@ fn build_std_form_presolved(
+         let slack = n_kept + i;
+         let mut rhs_i = pre.b[i];
+         let mut mag_i = rhs_i.abs();
++        let mut moved = MovedRhs::new(rhs_i);
+         for (j, v) in csr_row_iter(&pre.a, i) {
+             match new_index[j] {
+                 Some(nj) => {
+                     entries.push((nj, v * sign[nj]));
+                     rhs_i -= v * sign[nj] * shift[j];
++                    moved.sub(v * sign[nj], shift[j]);
+                     mag_i += (v * shift[j]).abs();
+                 }
+                 None => {
+                     rhs_i -= v * lb[j];
++                    moved.sub(v, lb[j]);
+                     mag_i += (v * lb[j]).abs();
+                 }
+             }
+@@ -602,22 +683,25 @@ fn build_std_form_presolved(
+         new_ub[slack] = 0.0;
+         entries.push((slack, 1.0));
+         offsets.push(entries.len());
+-        b_out.push(rhs_i);
++        b_out.push(moved.settle(rhs_i));
+         b_tol.push(crate::params::simplex::PRIMAL_FEAS_TOL * mag_i);
+     }
+     for (k, row) in g_rows.into_iter().enumerate() {
+         let slack = n_kept + n_eq + k;
+         let mut rhs_k = g_rhs[k];
+         let mut mag_k = rhs_k.abs();
++        let mut moved = MovedRhs::new(rhs_k);
+         for (j, v) in row {
+             match new_index[j] {
+                 Some(nj) => {
+                     entries.push((nj, v * sign[nj]));
+                     rhs_k -= v * sign[nj] * shift[j];
++                    moved.sub(v * sign[nj], shift[j]);
+                     mag_k += (v * shift[j]).abs();
+                 }
+                 None => {
+                     rhs_k -= v * lb[j];
++                    moved.sub(v, lb[j]);
+                     mag_k += (v * lb[j]).abs();
+                 }
+             }
+@@ -626,7 +710,7 @@ fn build_std_form_presolved(
+         new_ub[slack] = f64::INFINITY;
+         entries.push((slack, 1.0));
+         offsets.push(entries.len());
+-        b_out.push(rhs_k);
++        b_out.push(moved.settle(rhs_k));
+         b_tol.push(crate::params::simplex::PRIMAL_FEAS_TOL * mag_k);
+     }
+ 
+@@ -638,7 +722,7 @@ fn build_std_form_presolved(
+     let cols = rows.to_csc();
+     let shift_of_kept: Vec<f64> = orig_of_kept.iter().map(|&j| shift[j]).collect();
+     Ok(PresolvedForm {
+-        std: StdForm { n_total, n_rows, c, rows, cols, b: b_out, lb: new_lb, ub: new_ub, b_tol },
++        std: StdForm { n_total, n_rows, c, rows, cols, b: b_out, lb: new_lb, ub: new_ub, b_tol, off: ObjOffset::default() },
+         scaling: pre.scaling,
+         postsolve_log: pre.postsolve_log,
+         orig_of_kept,
+@@ -1881,6 +1965,12 @@ fn split_std_form(std: &StdForm, components: &[Vec<usize>]) -> Vec<StdForm> {
+             lb: std::mem::take(&mut lb_acc[cid]),
+             ub: std::mem::take(&mut ub_acc[cid]),
+             b_tol: std::mem::take(&mut mag_acc[cid]),
++            off: ObjOffset {
++                on: std.off.on,
++                cols: components[cid].iter().filter_map(|&j| std.off.cols.get(j).copied()).collect(),
++                rest: std.off.rest,
++                split: true,
++            },
+         });
+     }
+     result
+@@ -2513,6 +2603,15 @@ thread_local! {
+     pub(crate) static PRESOLVE_GATE_SIGNAL: std::cell::RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicU8>>> = const { std::cell::RefCell::new(None) };
+ }
+ 
++/// 元の座標の点 `x` の目的値を最小化の向きで (最大化は符号を反転)
++fn min_objective(objective: &Objective, x: &[f64]) -> f64 {
++    let v = objective.expr.constant + objective.expr.coeffs.iter().map(|(&j, &c)| c * x[j]).sum::<f64>();
++    match objective.sense {
++        Sense::Minimize => v,
++        Sense::Maximize => -v,
++    }
++}
++
+ fn solve_lp_dual_full_status(variables: &[VariableData], objective: &Objective, constraints: &[ConstraintRow], opts: crate::types::LpOptions) -> SimplexResult {
+     crate::phase_timing::start();
+     let t0 = std::time::Instant::now();
+@@ -2586,7 +2685,23 @@ fn solve_lp_dual_full_status(variables: &[VariableData], objective: &Objective,
+         Some((s2, dc)) => (s2, Some(dc)),
+         None => (std, None),
+     };
+-    let result = solve_presolved(std, &opts);
++    let mut std = std;
++    // `ENOMOTO_LP_GAP_ORIG` (既定 1): 目的値の相対差の分母に、落とした定数を足した元の目的値も見る ([`ObjOffset`])。0 で以前の動き
++    if env_def!("ENOMOTO_LP_GAP_ORIG", "1").is_some_and(|v| v == "1") {
++        // 標準形の原点を元の座標に戻した点の目的値が、落とした定数 (代入は一次式なので、どの点で測っても同じ)
++        let n1 = std.n_total - std.n_rows;
++        let zero = SimplexResult { status: Status::Optimal, x: Some(vec![0.0; n1]) };
++        let at0 = unscale_result(zero, &sc, &postsolve_log, &orig_of_kept, &sign, &fixed_values, &shift, variables.len());
++        let total = min_objective(objective, at0.x.as_deref().unwrap_or(&[]));
++        let cols: Vec<f64> = (0..n1).map(|j| std.c[j] * shift[j] / post_dc.as_ref().map_or(1.0, |d| d[j])).collect();
++        if total.is_finite() {
++            std.off = ObjOffset { on: true, rest: total - cols.iter().sum::<f64>(), cols, split: false };
++        }
++    }
++    // 診断 `ENOMOTO_DEBUG_LPCHECK`: 落とした定数から出した目的値を、戻した点の目的値と比べる
++    let dbg = (std.off.on && env_str!("ENOMOTO_DEBUG_LPCHECK").is_some()).then(|| (std.c.clone(), std.off.total(), std.n_total - std.n_rows));
++    let mut result = solve_presolved(std, &opts);
++    let predicted = dbg.and_then(|(c, off, n1)| result.x.as_ref().map(|x| ((0..n1).map(|j| c[j] * x[j]).sum::<f64>(), off)));
+     crate::phase_timing::mark("simplex_end");
+     if env_str!("ENOMOTO_DEBUG_EXT_ITERS").is_some() {
+         eprintln!("DEBUG_EXT: solve_std_form_decomposed returned {:?}", result.status);
+@@ -2597,7 +2712,11 @@ fn solve_lp_dual_full_status(variables: &[VariableData], objective: &Objective,
+             *v *= d;
+         }
+     }
+-    unscale_result(result, &sc, &postsolve_log, &orig_of_kept, &sign, &fixed_values, &shift, variables.len())
++    let result = unscale_result(result, &sc, &postsolve_log, &orig_of_kept, &sign, &fixed_values, &shift, variables.len());
++    if let (Some((cx, off)), Some(x)) = (predicted, result.x.as_ref()) {
++        eprintln!("OBJ_OFFSET: c·x {:.12e} + offset {:.12e} = {:.12e}, objective of the returned point {:.12e}", cx, off, cx + off, min_objective(objective, x));
++    }
++    result
+ }
+ 
+ /// 前処理後の標準形の行・列をそろえ直す (`mode` 1: Ruiz、2: Ruiz + Pock–Chambolle、3: Pock–Chambolle、0: しない)。
+@@ -2671,7 +2790,7 @@ fn post_scale(std: &StdForm, mode: u8) -> Option<(StdForm, Vec<f64>)> {
+         ub[ns + i] *= dr[i];
+     }
+     let b = (0..m).map(|i| std.b[i] * dr[i]).collect();
+-    Some((StdForm { n_total: n, n_rows: m, c, rows: rows_m, cols: cols_m, b, lb, ub, b_tol: std.b_tol.iter().zip(&dr).map(|(g, r)| g * r).collect() }, dc))
++    Some((StdForm { n_total: n, n_rows: m, c, rows: rows_m, cols: cols_m, b, lb, ub, b_tol: std.b_tol.iter().zip(&dr).map(|(g, r)| g * r).collect(), off: std.off.clone() }, dc))
+ }
+ 
+ /// 前処理後の標準形を、`opts` で選ばれた 1 つのエンジンで解く (同時実行しない場合)。
+@@ -3465,7 +3584,7 @@ mod tests {
+         let lb = vec![0.0; n_total];
+         let mut ub = vec![1.0; n_orig];
+         ub.extend([f64::INFINITY, f64::INFINITY]);
+-        StdForm { n_total, n_rows: 2, c, rows, cols, b: caps.to_vec(), lb, ub, b_tol: Vec::new() }
++        StdForm { n_total, n_rows: 2, c, rows, cols, b: caps.to_vec(), lb, ub, b_tol: Vec::new(), off: ObjOffset::default() }
+     }
+ 
+     /// 各 250 変数の 2 ブロック (`PARALLEL_COMPONENT_MIN_VARS` 以上) を rayon 並列の傾き・切片二段解法で解くこと。
+diff --git a/src/simplex/crossover.rs b/src/simplex/crossover.rs
+index 740174f425..5dc0ac1b45 100644
+--- a/src/simplex/crossover.rs
++++ b/src/simplex/crossover.rs
+@@ -2490,7 +2490,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
+         if let Some(xv) = vertex_solution(std, &basis_pos, &nb_status, &lu) {
+             let obj: f64 = (0..n).map(|j| std.c[j] * xv[j]).sum();
+             let lbv = lagrangian_lower_bound(std, yi);
+-            let mut gap = (obj - lbv) / (1.0 + obj.abs());
++            let mut gap = (obj - lbv) / (1.0 + std.obj_size(obj));
+             crate::phase_timing::record("xo_vertex_gap", gap);
+             if debug {
+                 eprintln!("CROSSOVER vertex obj={obj:.12e} L(y_ipm)={lbv:.12e} rel gap={gap:.3e}");
+@@ -2518,7 +2518,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
+                 };
+                 let try_y = |name: &str, y: &[f64], gap: &mut f64| {
+                     let l = lagrangian_lower_bound_with(std, y, lbs, ubs);
+-                    let g = (obj - l) / (1.0 + obj.abs());
++                    let g = (obj - l) / (1.0 + std.obj_size(obj));
+                     if debug {
+                         eprintln!("CROSSOVER vertex L({name})={l:.12e} rel gap={g:.3e}");
+                     }
+@@ -2915,6 +2915,11 @@ fn fix_and_resolve(std: &StdForm, ps: &[PStat], x: &[f64], x0: &[f64], y0: &[f64
+         lb: keep.iter().map(|&j| std.lb[j]).collect(),
+         ub: keep.iter().map(|&j| std.ub[j]).collect(),
+         b_tol: Vec::new(),
++        off: {
++            // 固定して除いた列の分は残りの定数に入れる
++            let gone: f64 = (0..n_orig).filter(|&j| new_idx[j] == usize::MAX).map(|j| std.c[j] * x[j]).sum();
++            super::ObjOffset { on: std.off.on, cols: Vec::new(), rest: std.off.total() + gone, split: std.off.split }
++        },
+     };
+     let xr: Vec<f64> = keep.iter().map(|&j| x0[j]).collect();
+     crate::phase_timing::record("xo_fix_cols", nfix as f64);
+@@ -3187,6 +3192,7 @@ fn repair_vertex(
+         lb: std.lb.clone(),
+         ub: std.ub.clone(),
+         b_tol: std.b_tol.clone(),
++        off: std.off.clone(),
+     };
+     set_cleanup_hint(nb_status, 1);
+     use super::slope_intercept_dual::{ext_control, set_ext_control, ExtControl};
+@@ -3225,7 +3231,7 @@ fn repair_vertex(
+     let dy = yfix_delta(std, yi, &xv, basis, lu);
+     let yt: Vec<f64> = (0..m).map(|i| yi[i] + dy[i]).collect();
+     best = best.max(lagrangian_lower_bound(std, &yt));
+-    let gap = (obj - best) / (1.0 + obj.abs());
++    let gap = (obj - best) / (1.0 + std.obj_size(obj));
+     crate::phase_timing::record("xo_repair_gap", gap);
+     if debug {
+         eprintln!(
+diff --git a/src/simplex/dualize.rs b/src/simplex/dualize.rs
+index 2785ed678b..45fd573ba9 100644
+--- a/src/simplex/dualize.rs
++++ b/src/simplex/dualize.rs
+@@ -236,7 +236,10 @@ pub(super) fn build_with(std: &StdForm, max_col_nnz: f64) -> Option<Dualized> {
+     }
+     let (rmat, cmat) = super::freeze_std_matrices(&rows, n_total);
+     drop(rows);
+-    let dual = StdForm { n_total, n_rows: nd, c: cost, rows: rmat, cols: cmat, b: c_rhs, lb, ub, b_tol: Vec::new() };
++    // 双対 LP の最小値 = `c·x0 - 元の c·x` なので、落とした定数もその分ずらして符号を変える
++    let base: f64 = x0.iter().zip(&std.c).map(|(x, c)| x * c).sum();
++    let off = super::ObjOffset { on: std.off.on, cols: Vec::new(), rest: -(base + std.off.total()), split: std.off.split };
++    let dual = StdForm { n_total, n_rows: nd, c: cost, rows: rmat, cols: cmat, b: c_rhs, lb, ub, b_tol: Vec::new(), off };
+     Some(Dualized { dual, x0, kind, width, rows_of, y_start })
+ }
+ 
+diff --git a/src/simplex/lpcheck.rs b/src/simplex/lpcheck.rs
+index 53aedacaf4..8a5fcdd3e7 100644
+--- a/src/simplex/lpcheck.rs
++++ b/src/simplex/lpcheck.rs
+@@ -348,6 +348,48 @@ mod tests {
+         }
+     }
+ 
++    /// 大きさ 5e8 の列の下限を 0 に寄せるとき、右辺が 2.9e8 から -0.011 に縮んで 3e-8 の丸めが残り、双対 1.2e7 の行だったので 181224.752 を
++    /// 最適と返していた ([`super::super::MovedRhs`])。最適値は有理数の厳密な計算
++    #[test]
++    fn shifting_a_large_bound_keeps_the_row_exact() {
++        let (vars, obj, cons) = load("wide_lp_130687");
++        for ipm_crossover in [false, true] {
++            let r = solve_lp_dual_with(&vars, &obj, &cons, LpOptions { ipm_crossover, ..Default::default() });
++            assert_eq!(r.status, Status::Optimal);
++            let z = value(&obj, &r.x.unwrap());
++            assert!((z - 181224.11674076522).abs() <= 1e-6 * z.abs(), "{z}");
++        }
++    }
++
++    /// 整数の行の正規化で消した係数の端数 (1 - 2e-11) が、列の値 86149 を掛けた分だけ右辺を動かし、最適解を切って 262017.404 を最適と返していた
++    /// (`mip::normalize_integer_rows`)
++    #[test]
++    fn normalized_rows_keep_the_dropped_fractions() {
++        for threads in [1, 4] {
++            check_mips_t(&[("wide_mip_1616089", 261994.51602864583)], threads);
++        }
++    }
++
++    /// 係数 1e9 級の整数だけの行を 1 単位破る点を、行の大きさに比例する許容の内とみて最適と返していた (`ENOMOTO_T_MIP_INTROW`)。3002523・3013255 は、LP の仕上げが
++    /// 境界を 1 破る点を雑音とみて返す (`ENOMOTO_T_POLISH_NOISE_UNIT=0`) と、木がそれを退け続けて終わらない
++    #[test]
++    fn integer_rows_are_checked_to_the_unit() {
++        for threads in [1, 4] {
++            check_mips_t(&[("wideint_mip_3009371", -2.0), ("wideint_mip_1007439", -32.0), ("wideint_mip_1009303", -11.0), ("wideint_mip_3002523", -6.0), ("wideint_mip_3013255", -31.0)], threads);
++        }
++    }
++
++    /// 前処理の後の目的値が -1.45e8 (元は 1.28e4) で、1.09 の差を相対 7.5e-9 と見て、修復した頂点を最適と返していた。
++    /// 最適値は有理数の厳密な計算 (analysis/widecoef_20261224/exact.py)
++    #[test]
++    fn crossover_vertices_are_judged_by_the_original_objective() {
++        let (vars, obj, cons) = load("wide_lp_25574");
++        let r = solve_lp_dual_with(&vars, &obj, &cons, LpOptions { ipm_crossover: true, ..Default::default() });
++        assert_eq!(r.status, Status::Optimal);
++        let z = value(&obj, &r.x.unwrap());
++        assert!((z - 12815.05490704061).abs() <= 1e-6 * z.abs(), "{z}");
++    }
++
+     /// 前処理の伝播 (30)・LCG の葉の LP の際どい証明 (86)・行の伝播の丸め (262・2291)・平行移動した右辺の桁落ち (295) で、実行不能としていた
+     #[test]
+     fn wide_range_mips_are_not_declared_infeasible() {
+diff --git a/src/simplex/mip_lp.rs b/src/simplex/mip_lp.rs
+index a31ff59747..27b9e90380 100644
+--- a/src/simplex/mip_lp.rs
++++ b/src/simplex/mip_lp.rs
+@@ -1249,7 +1249,7 @@ impl TwoStageLp {
+         let mut c = vec![0.0; n_total];
+         c[..n].copy_from_slice(cost);
+         let (rows_m, cols_m) = freeze_std_matrices(&std_rows, n_total);
+-        (StdForm { n_total, n_rows: m, c, rows: rows_m, cols: cols_m, b, lb: slb, ub: sub, b_tol }, sigma)
++        (StdForm { n_total, n_rows: m, c, rows: rows_m, cols: cols_m, b, lb: slb, ub: sub, b_tol, off: Default::default() }, sigma)
+     }
+ 
+     fn rebuild(&mut self) {
+@@ -5235,6 +5235,18 @@ impl TwoStageLp {
+ mod tests {
+     use super::*;
+ 
++    /// 係数 2e9 の行で、基底の列が境界を 1 単位破っても「行の右辺の 1e-9 倍の内」として最適を返していた (境界 [6, 6] の列が 5)。
++    /// 逸脱は列の単位で測る (`polish_with_true_bounds`、scripts/mip_fuzz_wideint.py の種 2009592)
++    #[test]
++    fn a_unit_violation_in_a_huge_row_is_not_noise() {
++        let mut lp = TwoStageLp::new(&[0.0, 5.0], &[9.0, 7.0], &[-1.0, 1.0], &[vec![(0, 1.0), (1, -2e9)]], &[f64::NEG_INFINITY], &[-9999999996.0]);
++        for (j, l, u, x1) in [(0, 0.0, 9.0, 5.0), (0, 9.0, 9.0, 5.0), (1, 6.0, 7.0, 6.0), (1, 6.0, 6.0, 6.0)] {
++            lp.set_col_bounds(j, l, u);
++            assert_eq!(lp.solve(&SolveLimits::default()), LpStatus::Optimal);
++            assert!((lp.x[1] - x1).abs() < 1e-6, "[{l}, {u}] {:?}", lp.x);
++        }
++    }
++
+     #[test]
+     fn small_lp_and_bound_change() {
+         // min -x - y  s.t. x + 2y <= 4, 3x + y <= 6, x, y in [0, 10]
+diff --git a/src/simplex/sifting.rs b/src/simplex/sifting.rs
+index 8c3ffd65d4..7ed1abe173 100644
+--- a/src/simplex/sifting.rs
++++ b/src/simplex/sifting.rs
+@@ -460,5 +460,8 @@ fn build_sub(std: &StdForm, w: &[usize], arts: &[(usize, f64)], xdef: &[f64], pe
+         }
+     }
+     let (rows, cols) = super::freeze_std_matrices(&rows, n_total);
+-    StdForm { n_total, n_rows: m, c, rows, cols, b, lb, ub, b_tol: Vec::new() }
++    // 固定して除いた列の分は残りの定数に入れる
++    let gone: f64 = (0..n).filter(|&j| new_of[j] == usize::MAX).map(|j| std.c[j] * xdef[j]).sum();
++    let off = super::ObjOffset { on: std.off.on, cols: Vec::new(), rest: std.off.total() + gone, split: std.off.split };
++    StdForm { n_total, n_rows: m, c, rows, cols, b, lb, ub, b_tol: Vec::new(), off }
+ }
+diff --git a/src/simplex/slope_intercept_dual.rs b/src/simplex/slope_intercept_dual.rs
+index 0d15853f1a..7ef244df82 100644
+--- a/src/simplex/slope_intercept_dual.rs
++++ b/src/simplex/slope_intercept_dual.rs
+@@ -1524,7 +1524,7 @@ fn fast_finish_dual_bad(std: &StdForm, basis_pos: &[Option<usize>], nb_status: &
+     }
+     let obj: f64 = (0..std.n_total).map(|j| std.c[j] * x[j]).sum();
+     let (gap, _) = noise_accept_gap(std, x, y, &dj);
+-    let bad = if gap.is_finite() { gap > 1e-6 * obj.abs().max(1.0) } else { worst > 1e-6 };
++    let bad = if gap.is_finite() { gap > 1e-6 * std.obj_size(obj).max(1.0) } else { worst > 1e-6 };
+     if bad {
+         FAST_FINISH_OBJ.with(|c| c.set(Some(obj)));
+     }
+@@ -2955,6 +2955,31 @@ fn polish_fresh_d(std: &StdForm, lu: &sparse_lu::FtLu, basis: &[usize], active_c
+     }
+ }
+ 
++/// 行 `r` の基底変数の値 `x_B[r] = rho^T b - Σ_N (rho^T a_j) x_j` の丸め誤差の見積もり (足し合わせる項の大きさの和の `100 eps` 倍と、
++/// 前処理で生じた右辺の誤差 `b_tol` の分。[`infeasibility_certified`] の余裕と同じ数え方で、相対 1e-9 の分は足さない)。`x(j)` は非基底列の値
++#[inline(never)]
++fn row_value_noise(std: &StdForm, basis_pos: &[Option<usize>], rho: &[f64], x: impl Fn(usize) -> f64) -> f64 {
++    let mut g_abs = vec![0.0f64; std.n_total];
++    let (mut err, mut rhs_err) = (0.0f64, 0.0f64);
++    for i in 0..std.n_rows {
++        let ri = rho[i];
++        if ri == 0.0 {
++            continue;
++        }
++        err += (ri * std.b[i]).abs();
++        rhs_err += ri.abs() * std.b_tol.get(i).copied().unwrap_or(0.0);
++        for &(j, v) in std.rows.row(i) {
++            g_abs[j] += (ri * v).abs();
++        }
++    }
++    for j in 0..std.n_total {
++        if g_abs[j] != 0.0 && basis_pos[j].is_none() {
++            err += g_abs[j] * x(j).abs();
++        }
++    }
++    100.0 * f64::EPSILON * err + rhs_err
++}
++
+ /// 作業 #5 M2: 行 `r` の BTRAN `rho = B^-T e_r` を Farkas の証明として、`A x = b`・`bound(j)` の
+ /// 境界で実行不能であることを確かめる(主ループの `Eligible = ∅`/BFRT 使い切り、polish の実行不能判定の直前)。
+ /// `g = rho^T A` と `t = rho^T b` について、境界上の `g^T x` の範囲 `[lo, hi]` が `t` を
+@@ -2962,8 +2987,19 @@ fn polish_fresh_d(std: &StdForm, lu: &sparse_lu::FtLu, basis: &[usize], active_c
+ /// 理論上 0 で、`|g_j| <= 1e-9 max(Σ_i |rho_i a_ij|, ‖rho‖∞ ‖a_j‖∞)`(後退安定な LU の残差の水準)なら 0 とみなし、
+ /// 非基底列は比率テストと同じく `|g_j| <= TOL` を 0 とみなす。
+ /// LU が不安定(pilot87 を閾値 1e-3 で解くとき)や `x_B` が壊れているときの誤った `Infeasible` を防ぐ。
++/// `rho` の要素がどれも 1 より小さい行 (係数の大きい行) では、絶対の `TOL` で証明の行・列が全部落ちて何も言えない。そのときは 0 とみなす線を
++/// `rho` の大きさに合わせてもう一度だけ確かめる
+ #[inline(never)]
+ fn infeasibility_certified(std: &StdForm, basis_pos: &[Option<usize>], nb_status: &[Option<NbStatus>], rho: &[f64], r: usize, bound: impl Fn(usize) -> (f64, f64)) -> bool {
++    if infeasibility_certified_tol(std, basis_pos, nb_status, rho, r, &bound, TOL) {
++        return true;
++    }
++    let rho_max = rho.iter().fold(0.0f64, |a, v| a.max(v.abs()));
++    rho_max <= TOL && rho_max > 0.0 && infeasibility_certified_tol(std, basis_pos, nb_status, rho, r, &bound, TOL * rho_max)
++}
++
++#[inline(never)]
++fn infeasibility_certified_tol(std: &StdForm, basis_pos: &[Option<usize>], nb_status: &[Option<NbStatus>], rho: &[f64], r: usize, bound: &dyn Fn(usize) -> (f64, f64), zero_tol: f64) -> bool {
+     let m = std.n_rows;
+     let n = std.n_total;
+     let mut g = vec![0.0f64; n];
+@@ -2977,7 +3013,7 @@ fn infeasibility_certified(std: &StdForm, basis_pos: &[Option<usize>], nb_status
+         let ri = rho[i];
+         // PRICE と同じく `|rho_i| <= TOL` の行は使わない(証明に使う `y` を `rho` から作り直すだけなので、
+         // `g` と `t` を同じ `y` から計算する限り証明としての正しさは変わらない)。
+-        if ri.abs() <= TOL {
++        if ri.abs() <= zero_tol {
+             continue;
+         }
+         t += ri * std.b[i];
+@@ -3011,7 +3047,7 @@ fn infeasibility_certified(std: &StdForm, basis_pos: &[Option<usize>], nb_status
+         } else {
+             // 非基底列: 比率テスト(`chuzc1_filter_one`)と同じく `|alpha_j| <= TOL` は 0 とみなす(M1' の雑音判定は
+             // `rho` の誤差についての判定で、この `y` による証明の正しさとは関係しないので使わない)。
+-            gj.abs() <= TOL
++            gj.abs() <= zero_tol
+         };
+         if dropped {
+             let (ea, eb) = ((gj * l).abs(), (gj * u).abs());
+@@ -9273,6 +9309,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
+             }
+         }};
+     }
++    let mut fine_row: Option<usize> = None;
+     let max_iters = super::max_iters_for(m, n_total);
+     for iter_idx in 0..max_iters {
+         if iter_idx & 63 == 0 && crate::cancel::is_cancelled() {
+@@ -9610,10 +9647,14 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
+ 
+         // 行方向の疎 PRICE: `rho` の非ゼロ行だけを走査して `a_p = rho^T A` を作る
+         // (固定列は除外。基底列は除外しない)。`rho_sq` は作業 #5 の雑音判定用の `‖rho‖^2`(`|rho_i| > TOL` の行)。
++        // `fine_row`: この行は候補が 1 本もなかったので、係数を 0 とみなす線を rho の大きさに合わせて作り直す (係数 2e9 の行のスラックの係数は
++        // 5e-10 で、絶対の `TOL` では落ちる)
++        let fine = fine_row == Some(r);
++        let zero_tol = if fine { TOL * rho.iter().fold(0.0f64, |a, v| a.max(v.abs())).min(1.0) } else { TOL };
+         let mut rho_sq = 0.0f64;
+         for &i in &rho_rows {
+             let rv = rho[i];
+-            if rv.abs() <= TOL {
++            if rv.abs() <= zero_tol {
+                 continue;
+             }
+             rho_sq += rv * rv;
+@@ -9646,7 +9687,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
+         for &j in &touched_cols {
+             let Some(status) = nb_status[j] else { continue };
+             let alpha_j = a_p[j];
+-            if alpha_j.abs() <= TOL {
++            if alpha_j.abs() <= zero_tol {
+                 continue;
+             }
+             if noise_thr > 0.0 && alpha_j.abs() <= noise_thr * polish_col_inf_norm[j] {
+@@ -9691,11 +9732,28 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
+             touched_cols.clear();
+             // Eligible が空: 行 `r` の逸脱がその行の丸め誤差程度(RHS の大きさで尺度付け)なら
+             // noise_feasible として以後除外し、そうでなければ真に実行不能と結論する。
+-            if needed <= tunable!("ENOMOTO_T_PRIMAL_FEAS_TOL", PRIMAL_FEAS_TOL, f64) * std.b[r].abs().max(1.0) {
++            // 右辺は行の単位、`needed` は基底変数の単位なので、係数の大きい行 (2e9 x) では 1 単位の境界破りも右辺の 1e-9 倍に入る。
++            // 1e-6 を越える逸脱は、行の値の丸めの見積もり ([`row_value_noise`]) の内のときだけ雑音とみなす
++            // (`ENOMOTO_T_POLISH_NOISE_UNIT`、0 で従来。scripts/mip_fuzz_wideint.py の種 2009592: 境界 [6, 6] の列が 5)
++            let in_rhs = needed <= tunable!("ENOMOTO_T_PRIMAL_FEAS_TOL", PRIMAL_FEAS_TOL, f64) * std.b[r].abs().max(1.0);
++            let noise = in_rhs
++                && (needed <= 1e-6 || tunable!("ENOMOTO_T_POLISH_NOISE_UNIT", 1u8, u8) == 0 || {
++                    let nb = |j: usize| match nb_status[j] {
++                        Some(NbStatus::Lower) => std.lb[j],
++                        Some(NbStatus::Upper) => std.ub[j],
++                        _ => 0.0,
++                    };
++                    needed <= row_value_noise(std, basis_pos, &rho, nb)
++                });
++            if noise {
+                 noise_feasible[basis[r]] = true;
+                 infeasible_rows.set(r, false);
+                 continue;
+             }
++            if in_rhs && !fine {
++                fine_row = Some(r);
++                continue;
++            }
+             polish_infeas_check!(r, needed);
+             crate::phase_timing::mark("stage_b_infeasible");
+             xprof("main_inf");
+@@ -9865,6 +9923,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
+             dse.update_after_pivot(r, &alpha_full, &dse_tau, &rho);
+         }
+         // 基底交換: `basis[r]` が離基して境界に、`q` が入基する。
++        fine_row = None;
+         let leaving_var = basis[r];
+         nb_status[leaving_var] = Some(if d_dir > 0 { NbStatus::Lower } else { NbStatus::Upper });
+         basis_pos[leaving_var] = None;
+@@ -10092,7 +10151,7 @@ mod tests {
+         assert_eq!(c.len(), n_total);
+         assert_eq!(ub.len(), n_total);
+         let cols = CscMat::from_rows(rows, n_total);
+-        StdForm { n_total, n_rows, c, rows: CsrMat::from_rows(rows, n_total), cols, b, lb, ub, b_tol: Vec::new() }
++        StdForm { n_total, n_rows, c, rows: CsrMat::from_rows(rows, n_total), cols, b, lb, ub, b_tol: Vec::new(), off: Default::default() }
+     }
+ 
+     /// 絶対誤差 `1e-6` 以内で等しいか(テスト用の近似比較)。
+diff --git a/tests/data/lp_bugs/wide_lp_130687.txt b/tests/data/lp_bugs/wide_lp_130687.txt
+new file mode 100644
+index 0000000000..c79246be2f
+--- /dev/null
++++ b/tests/data/lp_bugs/wide_lp_130687.txt
+@@ -0,0 +1,48 @@
++18 29
++0.0 1.0 5.55
++0.0 6.0 3.74
++0.0 12.0 0.52
++0.0 10000.0 -1.56
++0.0 10000.0 5.43
++0.0 100000.0 4.62
++0.0 1.0 5.4
++0.0 15.0 -2.95
++0.0 1.0 0.93
++0.0 1.0 5.12
++0.0 1000.0 -1.7
++0.0 1.0 1.38
++0.0 1.0 -1.79
++0.0 1.0 -0.32
++0.0 7.0 0.43
++0.0 1.0 6.5
++0.0 13.0 0.4
++0.0 1.0 0.92
++-inf 6055.625 2 11 -4.0 13 48445.0
++-inf -8055.875 3 3 -2.0 10 1.0 11 1.0
++-inf 3.625 4 1 -9.0 8 1.0 13 4.0 14 2.0
++-inf 28806.25 8 0 -9.0 1 7.0 2 -3.0 3 3.0 4 2.0 12 -4.0 13 3.0 15 -6.0
++1.75 1.75 5 0 6.0 6 7.0 11 -7.0 13 3.0 17 -1.0
++-111278.0 inf 7 2 -7.0 3 3.0 5 -4.0 13 1.0 14 1.0 16 1.0 17 3.0
++8239.03125 8239.03125 4 1 -8.0 2 1168.25 10 -1.0 17 3.0
++-inf 519926.75 2 2 1.0 13 4159357.0
++8132.5 8132.5 3 3 2.0 6 1.0 12 -2.0
++-185165.625 inf 6 5 -6.0 6 -4716.625 11 3617.625 12 6.0 16 -3.0 17 3.0
++-inf 0.0 2 6 9.0 11 -6.0
++9158264013.671875 inf 2 5 296774.125 11 3.0
++-inf 28312418267.5625 4 2 7.0 5 917525.0 10 -23725.5 11 30230.0
++-101541542.5578125 inf 4 2 6.0 3 -6.0 10 -1012441.125 13 -7.0
++-inf 860023570.21875 2 3 -1.0 5 27869.25
++-1078758.1875 inf 2 6 -2279575.75 17 -8630065.5
++-269023.125 inf 6 0 4.0 1 -269026.0 6 3363780.0 8 3.0 11 -199499.0 12 -3.0
++4337840.5109375 inf 6 0 -19022.5 3 -5.0 6 183668.875 7 681880.125 10 -2.0 12 5.0
++-inf 54357.678375 8 1 2.0 3 -3.0 4 8.0 6 3.0 8 6.0 9 -5.0 12 -4.0 15 -9.0
++-inf -57.837500000000006 6 7 -8.0 8 -6.0 11 -7.0 13 -3.0 16 -1.0 17 -2.0
++-inf -16627.25 4 4 -2.0 6 -3.0 9 -2.0 13 -4.0
++587843.25 inf 3 2 16394.0 7 51854.0 12 -8527.0
++-4.375 -4.375 3 6 2.0 9 -8.0 13 5.0
++-inf -2181303.7003125 3 0 -8799094.75 1 -16964.5 4 4.0
++-inf -140868235.1875 5 4 2.0 5 6.0 6 -2771.5 10 -1828180.0 13 -573075.5
++-inf -148.75 8 2 -7.0 6 -6.0 7 -7.0 9 -3.0 10 -1.0 11 -2.0 13 -8.0 14 8.0
++-52789214722.125 -52789214722.125 5 0 26400.0 3 -9.0 4 8.0 5 -1710595.0 12 -5434590.0
++15141.421546875 inf 4 6 152631.0 7 1694.0 11 -7.0 17 -2409.375
++-inf -580.625 7 0 -5.0 1 -2.0 7 4.0 9 7.0 10 -8.0 12 -7.0 17 4.0
+diff --git a/tests/data/lp_bugs/wide_lp_25574.txt b/tests/data/lp_bugs/wide_lp_25574.txt
+new file mode 100644
+index 0000000000..f930df2a8f
+--- /dev/null
++++ b/tests/data/lp_bugs/wide_lp_25574.txt
+@@ -0,0 +1,51 @@
++30 20
++0.0 100.0 5.47
++0.0 1.0 -1.32
++0.0 1.0 4.75
++0.0 1000.0 0.44
++0.0 1.0 4.7
++0.0 100.0 2.1
++0.0 16.0 3.76
++0.0 100.0 5.38
++0.0 100000.0 1.52
++0.0 3.0 -2.77
++0.0 1.0 -2.14
++0.0 1.0 6.88
++0.0 13.0 6.1
++0.0 20.0 0.84
++0.0 1.0 -0.79
++0.0 100000.0 -1.5
++0.0 7.0 4.45
++0.0 1.0 6.63
++0.0 10.0 2.83
++0.0 1.0 1.7
++0.0 100.0 6.87
++0.0 100000.0 -0.08
++0.0 100.0 4.99
++0.0 19.0 -2.61
++0.0 1.0 4.73
++0.0 100000.0 1.65
++0.0 11.0 5.13
++0.0 12.0 -0.61
++0.0 1.0 4.61
++0.0 1.0 3.44
++-152280187.5625 inf 4 2 -6115.0 18 -9.0 23 5.0 25 -2783.25
++-31087.375 -31087.375 5 0 4.0 4 -9.0 9 2.0 21 -3.0 27 9.0
++-inf 1.3 2 1 -4.0 22 4.0
++-inf 497888.3 2 14 6.0 25 7.0
++-2.5 inf 2 14 4.0 19 -8.0
++-51885.25 -51885.25 4 3 7.0 6 -5.0 21 -5.0 29 2.0
++-174387.875 -174387.875 3 12 1.0 15 -3.0 21 -2.0
++-inf -153357.225 5 2 3.0 9 2.0 12 -7.0 20 -3.0 25 -4.0
++-51.426375 inf 6 2 9.0 3 -4.0 9 -9.0 19 -4.0 26 4.0 27 8.0
++-inf -12.875 2 18 9.0 26 -5.0
++-inf 48.5 3 0 8.0 3 -5.0 24 -6.0
++253580.425 inf 8 2 -8.0 9 2.0 18 6.0 19 -4.0 21 -2.0 22 -5.0 25 7.0 26 7.0
++6984273.90625 6984273.90625 7 1 -1.0 2 9.0 3 4.0 5 8.0 9 3103861.625 23 4.0 24 3.0
++273523.75 inf 5 14 6.0 16 -9.0 19 -5.0 22 -3.0 25 5.0
++483.25 483.25 7 3 9.0 5 4.0 9 9.0 10 -2.0 14 4.0 23 -4.0 29 7.0
++-16669.0875 inf 2 8 -7.0 17 9.0
++-inf -41602.980375 7 4 4.0 10 2.0 18 -8.0 19 -1.0 21 -4.0 22 -7.0 28 -6.0
++-204925.5 -204925.5 4 5 -3.0 15 -4.0 16 7.0 27 1.0
++-195276.625 inf 8 2 8.0 6 8.0 10 -8.0 13 -9.0 17 -7.0 21 -3.0 25 -3.0 29 7.0
++-328756.553125 inf 4 0 -7.0 4 -2.0 13 7.0 25 -6.0
+diff --git a/tests/data/lp_bugs/wide_mip_1616089.txt b/tests/data/lp_bugs/wide_mip_1616089.txt
+new file mode 100644
+index 0000000000..2eeeb2ce3d
+--- /dev/null
++++ b/tests/data/lp_bugs/wide_mip_1616089.txt
+@@ -0,0 +1,58 @@
++34 23
++0.0 1.0 0.24 i
++0.0 1.0 2.66 i
++0.0 3.0 4.97 i
++0.0 13.0 6.85
++0.0 1.0 0.6 i
++0.0 11.0 2.07 i
++0.0 18.0 -0.18
++0.0 100000.0 2.67 i
++0.0 5.0 3.74
++0.0 100.0 5.93
++0.0 11.0 -1.75
++0.0 20.0 -2.15 i
++0.0 1.0 2.23 i
++0.0 14.0 0.65
++0.0 1.0 0.88 i
++0.0 10.0 0.45
++0.0 16.0 3.15
++0.0 9.0 0.18
++0.0 1000.0 6.13
++0.0 100.0 1.95
++0.0 1.0 3.63 i
++0.0 1.0 1.69 i
++0.0 1.0 4.27 i
++0.0 10000.0 5.58 i
++0.0 1.0 2.68 i
++0.0 13.0 5.34
++0.0 1.0 3.74 i
++0.0 1000.0 -2.82 i
++0.0 1.0 0.65 i
++0.0 10000.0 -1.85
++0.0 100.0 -2.02
++0.0 1.0 1.52 i
++0.0 14.0 5.17
++0.0 1.0 1.08 i
++-91.0 -91.0 7 2 9.0 5 -9.0 11 -8.0 14 4.0 16 1.0 24 -8.0 25 2.0
++9.975000000000001 inf 4 1 -5.0 3 -3.0 24 9.0 32 7.0
++-inf 434487.25 8 0 -2.0 4 -9.0 7 5.0 10 -2.0 11 2.0 17 -6.0 19 2.0 27 4.0
++-inf -28.25 4 0 8.0 8 -7.0 12 -7.0 26 4.0
++-344502.625 -344502.625 2 7 -4.0 10 9.0
++1206.875 1206.875 7 0 -8.0 9 9.0 16 -7.0 19 -4.0 21 -8.0 30 7.0 33 -7.0
++-inf 2975.375 3 8 1.0 18 7.0 30 8.0
++-inf -96.625 8 0 3.0 1 -4.0 9 1.0 10 9.0 13 4.0 28 -6.0 30 -4.0 31 -7.0
++-inf -294.875 8 1 2.0 8 -6.0 13 -6.0 19 6.0 20 2.0 24 1.0 25 -8.0 30 -3.0
++1318.92975 inf 8 5 -1.0 11 -9.0 13 3.0 16 4.0 18 4.0 20 2.0 24 4.0 31 4.0
++-inf 184.275 5 5 9.0 19 5.0 26 -3.0 28 -6.0 33 2.0
++-129888.75 -129888.75 4 1 3461745.5 17 -27345.0 22 -8389.0 24 -8.0
++-inf 628.0 7 1 1.0 5 9.0 8 -1.0 16 6.0 22 -8.0 30 6.0 33 2.0
++-1130.25 -1130.25 5 3 5.0 5 -4.0 9 7.0 13 6.0 27 -2.0
++-inf 650864.125 6 3 203109.0 6 -4.0 7 -6.0 8 -9.0 17 9.0 30 -1.0
++-1959.5 -1959.5 5 2 -6.0 9 -1.0 12 4.0 26 -5.0 27 -2.0
++-2643.0 -2643.0 3 2 -2.0 14 -8.0 18 -8.0
++-18525.325 inf 8 2 -3.0 3 -9.0 15 -2.0 17 -2.0 18 6.0 20 -4.0 24 -8.0 29 -4.0
++64971.0 64971.0 5 1 2.0 13 -8.0 23 8.0 24 -9.0 27 9.0
++-inf -83.0 3 4 1.0 10 -8.0 24 8.0
++-inf -1310.625 4 1 -2.0 2 -4.0 15 1.0 18 -4.0
++21301.0 inf 4 5 2.0 23 3.0 31 -3.0 32 8.0
++32345.0 32345.0 4 8 3.0 17 5.0 21 4.0 29 8.0
+diff --git a/tests/data/lp_bugs/wideint_mip_1007439.txt b/tests/data/lp_bugs/wideint_mip_1007439.txt
+new file mode 100644
+index 0000000000..b49072c327
+--- /dev/null
++++ b/tests/data/lp_bugs/wideint_mip_1007439.txt
+@@ -0,0 +1,11 @@
++5 5
++5.0 10.0 -3.0 i
++0.0 1.0 -3.0 i
++0.0 9.0 -1.0 i
++1.0 2.0 0.0 i
++0.0 5.0 -1.0 i
++-inf 9.0 2 4 1.0 0 1.0
++-inf -5499999997.0 5 4 1000000000.0 3 -2000000000.0 2 1.0 1 1.0 0 -500000000.0
++-4000000000.0 inf 2 2 -1000000000.0 3 -500000000.0
++-11.0 -11.0 2 0 -1.0 3 -2.0
++-inf 6000000007.0 2 0 1.0 2 2000000000.0
+diff --git a/tests/data/lp_bugs/wideint_mip_1009303.txt b/tests/data/lp_bugs/wideint_mip_1009303.txt
+new file mode 100644
+index 0000000000..be2a370dc1
+--- /dev/null
++++ b/tests/data/lp_bugs/wideint_mip_1009303.txt
+@@ -0,0 +1,11 @@
++5 5
++1.0 10.0 0.0 i
++-3.0 -1.0 0.0 i
++-3.0 6.0 -1.0 i
++1.0 3.0 0.0 i
++5.0 14.0 -1.0 i
++-inf 5794067184.0 5 0 526733382.0 2 -526733382.0 4 -1.0 3 1053466762.0 1 2.0
++-inf 1580200145.0 3 3 1.0 1 -526733381.0 2 -526733381.0
++-4740600438.0 -4740600438.0 5 4 -1053466762.0 1 -526733380.0 3 1053466762.0 2 -1.0 0 526733380.0
++2633666905.0 inf 3 2 -2.0 1 526733381.0 0 526733381.0
++-inf -1053466763.0 2 1 526733381.0 3 -1.0
+diff --git a/tests/data/lp_bugs/wideint_mip_3002523.txt b/tests/data/lp_bugs/wideint_mip_3002523.txt
+new file mode 100644
+index 0000000000..b1dc5d7244
+--- /dev/null
++++ b/tests/data/lp_bugs/wideint_mip_3002523.txt
+@@ -0,0 +1,8 @@
++5 2
++-3 6 2 i
++-3 -2 0 i
++-3 -1 0 i
++0 5 -1 i
++0 9 -1 i
++-inf 2000000015 5 4 1 0 1000000000 3 -999999999 1 -1000000001 2 1000000000
++9000000010 inf 5 4 1 3 -1 1 -1000000001 0 1000000001 2 -999999999
+diff --git a/tests/data/lp_bugs/wideint_mip_3009371.txt b/tests/data/lp_bugs/wideint_mip_3009371.txt
+new file mode 100644
+index 0000000000..8d5d21807d
+--- /dev/null
++++ b/tests/data/lp_bugs/wideint_mip_3009371.txt
+@@ -0,0 +1,7 @@
++4 2
++0.0 1.0 -1.0 i
++5.0 7.0 -1.0 i
++0.0 2.0 1.0 i
++0.0 2.0 2.0 i
++1999999997.0 inf 2 0 1000000000.0 3 999999999.0
++-15000000001.0 -15000000001.0 3 1 -2000000000.0 2 -1000000001.0 3 -1000000000.0
+diff --git a/tests/data/lp_bugs/wideint_mip_3013255.txt b/tests/data/lp_bugs/wideint_mip_3013255.txt
+new file mode 100644
+index 0000000000..9865c63163
+--- /dev/null
++++ b/tests/data/lp_bugs/wideint_mip_3013255.txt
+@@ -0,0 +1,10 @@
++5 4
++0 9 -3 i
++0 5 -3 i
++0 5 1 i
++-3 -1 2 i
++0 5 0 i
++-1 inf 3 1 1 2 1 4 -1
++-3000000007 -3000000007 5 0 -1000000001 2 1000000000 3 -1000000000 1 1 4 -1000000001
++-inf 28 5 1 -9 4 9 3 -1 2 1 0 1
++-inf 9000000011 5 4 2000000000 0 1000000001 1 500000000 3 -2 2 -1
