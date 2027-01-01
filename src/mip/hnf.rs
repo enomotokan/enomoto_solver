@@ -971,9 +971,14 @@ pub(crate) fn apply_bounds(col_lo: &mut [f64], col_up: &mut [f64], info: &[(usiz
 }
 
 /// 試作 `ENOMOTO_MIP_CONGFIX` (既定オフ、analysis/congfix_20270101): 等式の合同を「1 つだけ選ぶ」組の候補へ戻す ([`candidates`])。
-/// `1` = 1 本でも締まれば使う、`count` = 数えてログに出すだけ。固定が少ないときに捨てる条件は試して外した (並べ替え 6 通りで得がなかった、同 README 7 節)
+/// `1` = 1 本でも締まれば使う、`top` = `1` と同じだがサブ MIP の中では使わない (同 README 9 節)、`count` = 数えてログに出すだけ。固定が少ないときに捨てる条件は試して外した (並べ替え 6 通りで得がなかった、同 README 7 節)
 pub(crate) fn congfix() -> bool {
-    env_def!("ENOMOTO_MIP_CONGFIX", "0").is_some_and(|v| v == "1" || v == "count")
+    env_def!("ENOMOTO_MIP_CONGFIX", "0").is_some_and(|v| v == "1" || v == "count" || (v == "top" && !in_submip()))
+}
+
+/// サブ MIP (ヒューリスティックの部分問題) の中か。同じスレッドの入れ子・手伝いのスレッド・サブ MIP の前処理のどれも見る
+pub(crate) fn in_submip() -> bool {
+    super::solver::in_submip_thread() || super::PRESOLVE_IN_SUBMIP.with(|f| f.get())
 }
 
 /// 試作 [`congfix`] の `count`: 数えてログに出すだけ (問題は変えない)
