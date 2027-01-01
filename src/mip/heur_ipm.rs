@@ -272,8 +272,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 演算数を数えて手間の期限で止める (スレッドの手間の合計には足さない: [`crate::ticks::ipm_add`])。壁時計の期限は 10 倍の安全網にする
         // 試作 `ENOMOTO_MIP_HO4_ACFIX=d` ([`Self::acfix_dual`]): 費用 0 の内点法を、丸めの内点法とは別に同じ予算 (壁時計) で先に回す
         // (丸めの手間の予算 (`DET1T` の `i`) の中で回すと、satellites2-40 では 14 反復で手間の上限に当たり、双対が固定を示せなかった)
-        // 試作 `ENOMOTO_MIP_ZEROCOL` の `m`: 前処理の終わりで同じ内点法を済ませていれば、最初の根では回さない
-        if !self.params.submip && self.snap.is_none() && acfix_d() && !(self.params.zerocol_ran && self.params.restarts == 0) {
+        // 試作 `ENOMOTO_MIP_ZEROCOL` の `m`: 同じ内点法を済ませていれば、その根では回さない
+        if !self.params.submip && self.snap.is_none() && acfix_d() && self.params.zerocol_ran != Some(self.params.restarts) {
             // 1 スレッドの手間の時計 (`DET1T` の `i`) では、予算を手間でも数えて止める (道筋が壁時計によらない)。壁時計の期限は予算のまま:
             // 内点法の下ごしらえ (KKT の並べ方など) は手間に入らないので、丸めと同じ 10 倍の安全網にすると、bohle では下ごしらえだけで
             // 300 秒 (600 秒の 1T) 回った。壁時計で止まるのは手間の進みが遅い下ごしらえの間だけになる
