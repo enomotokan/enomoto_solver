@@ -4,7 +4,8 @@
 //! 今の LP 解で `t` が小数なら `t <= ⌊t⌋` と `t >= ⌈t⌉` で分けられる。分枝の変数として論理変数の番号 `n + i` を使い、列の候補と同じ点数・
 //! 同じ強分枝の枠で競わせる。行は足さず、行の上下限を節の中だけ変える (LP: [`crate::simplex::mip_lp::TwoStageLp::set_row_units`]、
 //! 定義域: [`super::domain::Domain::set_row_units`])。`e` は LP にない式 (行の一部の和・クリークの全体と半分・GMI の元の離接。1 種だけなら
-//! `S`・`Q`・`D`) も候補にし、行を 1 本足して分ける (1 スレッドだけ)。`F` は式があれば必ず式で分ける (fuzz 用)。`b` は観測のない候補の初めの予測を罰金 (双対単体法 1 歩分の伸び) にする
+//! `S`・`Q`・`D`) も候補にし、行を 1 本足して分ける (1 スレッドだけ)。`F` は式があれば必ず式で分ける (fuzz 用)。
+//! `m` は両側の観測がない式を予測だけでは選ばない、`w` は D を全部の小数の列から作って深さの順に取る、`g` は予測と実測を書き出す (診断)。`b` は観測のない候補の初めの予測を罰金 (双対単体法 1 歩分の伸び) にする
 //!
 //! 値の文字: `1` (ほかの文字だけでもよい) で使う。`f` は候補があれば必ず行で分ける (fuzz 用)。`p` は節だけの行の上下限が LP にある間も、
 //! 大域の行の上下限だけから作る証明を許す (証明の右辺は [`super::lp_api::MipLp::row_bounds`] = 大域の値から計算するので正しい)
@@ -427,6 +428,65 @@ impl<L: MipLp> Solver<'_, L> {
         (c.len() > 1 && c.len() <= self.node_maxlen() && c.iter().all(|e| e.1.fract() == 0.0)).then_some(c)
     }
 
+    /// GMI カットの非基底の空間での係数の 2 乗和 (小さいほど、切る平面が今の解から遠い)
+    fn disj_norm(&mut self, t: &Tab, f0: f64) -> f64 {
+        let mut gs = 0.0;
+        let mut add = |s: f64, int: bool| {
+            let g = if int {
+                let f = s - (s + 1e-9).floor();
+                if f <= f0 { f / f0 } else { (1.0 - f) / (1.0 - f0) }
+            } else if s > 0.0 {
+                s / f0
+            } else {
+                -s / (1.0 - f0)
+            };
+            gs += g * g;
+        };
+        for &(j, a) in &t.cols {
+            add(if t.cst[j] == VarStatus::Upper { -a } else { a }, self.p.is_int[j]);
+        }
+        for &(i, a) in &t.rows {
+            if matches!(t.rst[i], VarStatus::Lower | VarStatus::Upper) {
+                let g = self.int_unit(i);
+                let a = if t.rst[i] == VarStatus::Upper { -a } else { a };
+                add(if g > 0.0 { a * g } else { a }, g > 0.0);
+            }
+        }
+        gs
+    }
+
+    /// 診断 `g`: 強分枝で測った候補の、予測の点数・実測の伸び・打ち切りと、式なら構成する列の衝突・推論・打ち切りの率の集め方 3 通り
+    /// (平均・小数の度合いの重み付き平均・最大) を [下, 上] で出す
+    pub(super) fn brx_diag(&self, j: usize, v: f64, pred: f64, gains: [f64; 2], cut: [bool; 2], node_obj: f64) {
+        let (n, m) = (self.p.n, self.p.m);
+        let gap = self.prune_limit() - node_obj;
+        let c: Vec<(usize, f64)> = match j {
+            _ if j < n => vec![(j, 1.0)],
+            _ if j < n + m => self.p.rows[j - n].clone(),
+            _ => self.brx.ex[j - n - m].c.clone(),
+        };
+        let kind = if j < n { -2 } else if j < n + m { -1 } else { self.brx.ex[j - n - m].kind as i32 };
+        let mut out = String::new();
+        for what in 0..3 {
+            for up in [false, true] {
+                let (mut s, mut ws, mut w, mut mx) = (0.0, 0.0, 0.0, 0.0f64);
+                for &(k, a) in &c {
+                    // 式を下げるのは、係数が正の列を下げ、負の列を上げること
+                    let d = up == (a > 0.0);
+                    let z = self.pc.side_rate(k, d, what);
+                    let x = self.lp.col_value(k);
+                    let f = a.abs() * (x - x.round()).abs();
+                    s += z;
+                    ws += f * z;
+                    w += f;
+                    mx = mx.max(z);
+                }
+                out += &format!(" {:.6e} {:.6e} {:.6e}", s / c.len() as f64, if w > 0.0 { ws / w } else { s / c.len() as f64 }, mx);
+            }
+        }
+        eprintln!("BRG {} {kind} {} {} {v:.6} {pred:.6e} {:.6e} {:.6e} {} {} {gap:.6e} {:.3e}{out}", self.nodes, c.len(), self.pc.min_observations(j), gains[0], gains[1], cut[0] as u8, cut[1] as u8, self.pc.cw_dyn * self.pc.cw_mult);
+    }
+
     /// LP の行 `i` の左辺が整数列だけで、刻み g の倍数になるなら g (そうでなければ 0)。上下限も g の倍数のときだけ
     fn int_unit(&mut self, i: usize) -> f64 {
         let (n, m) = (self.p.n, self.p.m);
@@ -538,6 +598,10 @@ impl<L: MipLp> Solver<'_, L> {
     /// 行を足して分ける式を作り、罰金 (観測があれば履歴) で点数を付け、強分枝が見る本数の上限まで候補に混ぜる。LP に切らない行を足して
     /// 解き直す。解き直しが最適にならなければ偽 (式をやめて節を解き直す)
     pub(super) fn brx_add_cands(&mut self, cands: &mut Vec<(usize, f64, f64)>, pens: &mut HashMap<usize, [f64; 2]>, frac: &[(usize, f64)], node_obj: f64, allow_sb: bool) -> bool {
+        // `m` で強分枝をしない節では、測っていない式は選ばれないので作らない
+        if has('m') && !allow_sb {
+            return true;
+        }
         let t0 = std::time::Instant::now();
         let (p, n, m) = (self.p, self.p.n, self.p.m);
         let x = self.lp.col_values();
@@ -592,14 +656,19 @@ impl<L: MipLp> Solver<'_, L> {
         if all || has('D') {
             let mut cols: Vec<(usize, f64, f64)> = cands.iter().filter(|c| c.0 < n).copied().collect();
             cols.sort_by(|a, b| b.2.total_cmp(&a.2));
-            for &(j, v, _) in cols.iter().take(la) {
+            let wide = has('w');
+            let mut deep: Vec<(f64, BranchExpr)> = Vec::new();
+            for &(j, v, _) in cols.iter().take(if wide { usize::MAX } else { la }) {
                 let Some(&s) = pos.get(&j) else { continue };
                 let w = self.lp.basis_inverse_row_sparse(s);
                 self.tab_row(&mut t, &w, &[], j);
                 if let Some(c) = self.disj_of(&t, j, v - v.floor()) {
-                    made.push(BranchExpr { c, rest: Vec::new(), rest_at: f64::INFINITY, kind: 2 });
+                    let d = if wide { self.disj_norm(&t, v - v.floor()) } else { 0.0 };
+                    deep.push((d, BranchExpr { c, rest: Vec::new(), rest_at: f64::INFINITY, kind: 2 }));
                 }
             }
+            deep.sort_by(|a, b| a.0.total_cmp(&b.0));
+            made.extend(deep.into_iter().take(la).map(|e| e.1));
         }
         count(13, made.len() as u64);
         // 点数

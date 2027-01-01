@@ -36091,6 +36091,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if !is_reliable {
                     drop(parsb_pipe.take());
                 }
+                // `ENOMOTO_MIP_BRROW` の `m`: 両側の観測がない式は、予測だけでは選ばない
+                if self.brx.on && j >= self.p.n + self.p.m && super::brrow::has('m') && self.pc.min_observations(j) == 0 {
+                    continue;
+                }
                 // 試作 `ENOMOTO_MIP_RELPS` の `u`: 強分枝をしたノードでは、強分枝していない信頼できない列の点数を信頼度の重みで弱める
                 let uninit = !is_reliable && tried > 0;
                 let pscore = if uninit && relps_has('u') && !self.params.submip {
@@ -37125,6 +37129,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     super::dyncount_branch::rec(super::dyncount_branch::K::SbBdchg, dcb_bd.is_some_and(|t| tried > t), more);
                 }
                 return BranchAction::Resolve;
+            }
+            if self.brrow.is_some() && super::brrow::has('g') {
+                self.brx_diag(j, v, pscore, gains, cut, node_obj);
             }
             if cut[0] || cut[1] {
                 continue;
