@@ -1,7 +1,7 @@
 import numpy as np, scipy.sparse as sp, highspy, re, collections
 INF=highspy.kHighsInf
 def read(f):
-    h=highspy.Highs(); h.setOptionValue("output_flag",False); h.readModel(f); l=h.getLp()
+    h=highspy.Highs(); h.setOptionValue("output_flag",False); h.setOptionValue("threads",1); h.readModel(f); l=h.getLp()
     A=sp.csc_matrix((np.array(l.a_matrix_.value_),np.array(l.a_matrix_.index_),np.array(l.a_matrix_.start_)),shape=(l.num_row_,l.num_col_))
     if l.a_matrix_.format_!=highspy.MatrixFormat.kColwise: raise 1
     I=np.array([int(x)==1 for x in l.integrality_]) if len(l.integrality_) else np.zeros(l.num_col_,bool)
@@ -21,15 +21,15 @@ def froml(l):
     I=np.array([int(x)==1 or int(x)==4 for x in l.integrality_]) if len(l.integrality_) else np.zeros(l.num_col_,bool)
     return dict(A=M,c=np.array(l.col_cost_),lb=np.array(l.col_lower_),ub=np.array(l.col_upper_),rl=np.array(l.row_lower_),ru=np.array(l.row_upper_),I=I,cn=list(l.col_names_),rn=list(l.row_names_),off=l.offset_,sense=l.sense_)
 def hpre(m,offrules=0,**o):
-    h=highspy.Highs(); h.setOptionValue("output_flag",False)
+    h=highspy.Highs(); h.setOptionValue("output_flag",False); h.setOptionValue("threads",1)
     if offrules: h.setOptionValue("presolve_rule_off",offrules)
     for k,v in o.items(): h.setOptionValue(k,v)
     h.passModel(toh(m)); h.presolve(); r=froml(h.getPresolvedLp()); return r
 def lp(m,solver='choose',tl=600,pre='on'):
-    h=highspy.Highs(); h.setOptionValue("output_flag",False); h.setOptionValue("solver",solver); h.setOptionValue("time_limit",float(tl)); h.setOptionValue("presolve",pre)
+    h=highspy.Highs(); h.setOptionValue("output_flag",False); h.setOptionValue("threads",1); h.setOptionValue("solver",solver); h.setOptionValue("time_limit",float(tl)); h.setOptionValue("presolve",pre)
     q=dict(m); q['I']=np.zeros(len(m['c']),bool); h.passModel(toh(q)); h.run(); s=h.getSolution()
     return h.getInfo().objective_function_value, h.modelStatusToString(h.getModelStatus()), np.array(s.col_value), np.array(s.col_dual), np.array(s.row_dual)
-def write(m,f): h=highspy.Highs(); h.setOptionValue("output_flag",False); h.passModel(toh(m)); h.writeModel(f)
+def write(m,f): h=highspy.Highs(); h.setOptionValue("output_flag",False); h.setOptionValue("threads",1); h.passModel(toh(m)); h.writeModel(f)
 def kinds(m,top=22,show=6):
     A=m['A'].tocsr(); I=m['I']; B=I&(m['lb']>=0)&(m['ub']<=1); K=collections.defaultdict(list)
     b=lambda n: n if n<=3 else '4-9' if n<10 else '10+'
