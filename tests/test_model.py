@@ -702,3 +702,15 @@ def test_mps_huge_values(tmp_path, marker):
     assert s.status == "optimal" and approx(s.objective, -5)
     with pytest.raises(ValueError):
         solve("RHS\n    R r 1e30\n")
+
+
+def test_no_negative_zero_in_the_solution():
+    """README の論理の例: 返す解と目的値の 0 は -0.0 でなく 0.0"""
+    M = Model()
+    a, b, c = (M.add_variable(int, 0, 1) for _ in range(3))
+    M.add_or(a, b, c)
+    M.add_implies(a, ~b)
+    M.add_at_most_one(a, c)
+    M.set_objective(3 * a + 2 * b + 4 * c)
+    sol = M.solve()
+    assert [str(v) for v in (sol.objective, a.value, b.value, c.value)] == ["2.0", "0.0", "1.0", "0.0"]
