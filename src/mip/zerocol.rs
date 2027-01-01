@@ -67,7 +67,7 @@ fn find(q: &MipProblem, m: &str, verbose: bool) -> Vec<(usize, bool, f64)> {
     let deadline = super::presolve_deadline().unwrap_or_else(|| Instant::now() + Duration::from_secs(1 << 30));
     let lp = Lp::new_arc(&q.col_lo, &q.col_up, &q.cost, q.rows.arc(), &q.row_lo, &q.row_up);
     let pre = crate::ticks::total();
-    let ic0 = crate::ticks::ipm_diag();
+    let ic0 = crate::ticks::alt_clock();
     let mut traj: Vec<String> = Vec::new();
     let ip = if m.contains('k') {
         let mut obs = |it: usize, y: &[f64]| -> bool {
@@ -91,8 +91,10 @@ fn find(q: &MipProblem, m: &str, verbose: bool) -> Vec<(usize, bool, f64)> {
         let cand = ip.as_ref().map_or(0, |ip| (0..q.n).filter(|&j| q.is_int[j] && q.col_lo[j] < q.col_up[j] && (ip.x[j] - q.col_lo[j] < 1e-6 || q.col_up[j] - ip.x[j] < 1e-6)).count());
         let nfix = out.iter().filter(|&&(j, up, v)| if up { v <= q.col_lo[j] } else { v >= q.col_up[j] }).count();
         eprintln!(
-            "MIP: ZEROCOL: rows {} free integer columns {nfree} nonzeros {}: zero-cost IPM solved {solved}, -L {gap:.3e}, candidates {cand}, fixed {nfix}, tightened {}, {:.3}s (IPM work {:.3e}, presolve work so far {pre:.3e})",
-            q.m, q.nnz, out.len() - nfix, t0.elapsed().as_secs_f64(), crate::ticks::ipm_diag_weighted(ic0)
+            "MIP: ZEROCOL: rows {} free integer columns {nfree} nonzeros {}: zero-cost IPM solved {solved}, -L {gap:.3e}, candidates {cand}, fixed {nfix}, tightened {}, {:.3}s (work {:.3e}, presolve work so far {pre:.3e}, equality rows {}, with zero rhs and mixed signs {})",
+            q.m, q.nnz, out.len() - nfix, t0.elapsed().as_secs_f64(), crate::ticks::alt_clock() - ic0,
+            (0..q.m).filter(|&i| q.row_lo[i] == q.row_up[i]).count(),
+            (0..q.m).filter(|&i| q.row_lo[i] == 0.0 && q.row_up[i] == 0.0 && q.rows[i].iter().any(|&(_, a)| a > 0.0) && q.rows[i].iter().any(|&(_, a)| a < 0.0)).count()
         );
         if !traj.is_empty() {
             eprintln!("MIP: ZEROCOL: k: iteration:count:-L:seconds {}", traj.join(" "));
