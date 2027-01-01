@@ -58,15 +58,17 @@ class Table:
             c = np.sort(np.array(cl)); cf = c[f[c]]
             if len(c) >= 3 and len(cf) >= 2 and c.tobytes() not in known and not any(np.isin(c, s.C[r]).all() for r in s.T.indices[s.T.indptr[l]:s.T.indptr[l + 1]]): known.add(c.tobytes()); mg.append((c, float(v[c].sum()), "合わせ"))
         mg.sort(key=lambda e: -min(e[1], 1)); return out + mg[:K]
-def splits(c, x, cost, dj, n): # 並べ方ごとに、LP の値の和が半分に近い所で 2 つに
+def splits(c, x, cost, dj, n): # 並べ方ごとに、LP の値の和が全体の半分に近い所と、0.5 に近い所 (名前に「0.5」。全部が A になってもよい) で 2 つに
     v = np.where(c < n, x[c % n], 1 - x[c % n]); sg = np.where(c < n, 1.0, -1.0); T = v.sum(); R = {}
     for nm, key in (("列の順", c % n), ("目的", sg * cost[c % n]), ("被約費用", sg * dj[c % n]), ("LP", -v)):
         if nm in ("目的", "被約費用") and np.ptp(key) < 1e-12: continue
-        o = np.argsort(key, kind="stable"); cs = np.cumsum(v[o]); q = int(np.argmin(np.abs(cs[:-1] - T / 2)))
-        if cs[q] < 1e-6 or T - cs[q] < 1e-6: continue
-        A = np.sort(c[o[:q + 1]]); B = np.setdiff1d(c, A); k = (A if A[0] < B[0] else B).tobytes(); R.setdefault(k, (A, B, []))[2].append(nm)
+        o = np.argsort(key, kind="stable"); cs = np.cumsum(v[o])
+        for tag, q in ((nm, int(np.argmin(np.abs(cs[:-1] - T / 2)))), (nm + "0.5", int(np.argmin(np.abs(cs - 0.5))))):
+            if cs[q] < 1e-6 or cs[q] > 1 - 1e-6: continue
+            A = np.sort(c[o[:q + 1]]); R.setdefault(A.tobytes(), (A, np.setdiff1d(c, A), []))[2].append(tag)
     return list(R.values())
 def propagate(M, Mc, rlo, rup, lo, up, isint, L, n, mn, mx): # 文字 L を全部 0 にしたとき、1 回の行の伝播で決まる整数の列の数 (L 自身は除く)
+    if not len(L): return 0
     J = L % n; l1, u1 = lo.copy(), up.copy(); one = L >= n; u1[J[~one]] = lo[J[~one]]; l1[J[one]] = up[J[one]]
     R = np.unique(np.concatenate([Mc.indices[Mc.indptr[j]:Mc.indptr[j + 1]] for j in J])); S = M[R]; r = np.repeat(np.arange(len(R)), np.diff(S.indptr)); a, j = S.data, S.indices
     with np.errstate(invalid="ignore"):

@@ -149,6 +149,7 @@ def sides(d, lo, up): # 両側: (列の変更, 行の変更)
     if d[0] == "gub": return tuple((int(j % n), float(j >= n), float(j >= n)) for j in d[2]), tuple((int(j % n), float(j >= n), float(j >= n)) for j in d[3])
 def probe(z, d, bas, lo, up, cols, ok=True):
     r = []
+    if d[0] == "one": return try0(d[2], z, bas, lo, up) - z, try1(d[2], d[3], z, bas, lo, up) - z
     if d[0] in ("col", "gub"):
         for s in sides(d, lo, up):
             J = [e[0] for e in s]; h.setBasis(bas)
@@ -162,35 +163,44 @@ def probe(z, d, bas, lo, up, cols, ok=True):
         h.deleteRows(1, np.array([i], dtype=np.int32))
     return r[0] - z, r[1] - z
 EPS = 1e-6 * GAP
-def sugg_clq(x, lo, up, dj, K): # tree の腕 K: 出どころを混ぜて、クリークごとの割り方を並べる。見た候補は見た伸びの順
+def sugg_clq(x, lo, up, dj, K): # tree の腕 K: 本命の形。出どころを混ぜて、クリークごとの割り方を並べる。見た候補は見た伸びの順
     L_, kk = [[], []], set()
     for c, T, sr in TAB.pick(x, lo, up, 10):
         for A_, B_, nm in CQ.splits(c, x, cost, dj, n):
-            q = ("k", min(A_.tobytes(), B_.tobytes()), c.tobytes())
+            q = ("k", A_.tobytes(), B_.tobytes())
             if q in kk: continue
-            kk.add(q); v = np.where(A_ < n, x[A_ % n], 1 - x[A_ % n]).sum(); s = max(min(v, T - v), 1e-6); w = hist.get(q); L_[0 if w else 1].append((w[0] / w[1] * s if w else s, q, ("gub", sr + " " + nm[0], A_, B_)))
+            kk.add(q); v = np.where(A_ < n, x[A_ % n], 1 - x[A_ % n]).sum(); s = max(min(v, 1 - v), 1e-6); w = hist.get(q); L_[0 if w else 1].append((w[0] / w[1] * s if w else s, q, ("one", sr + " " + nm[0], A_, B_)))
     return [(q, d, {"s": s}) for s, q, d in [e for z in zip_long(*[sorted(v, key=lambda e: -e[0]) for v in L_]) for e in z if e][:K]]
 def phi(g): # 伸びの組 g で隙間を閉じるまでの木の大きさの伸び率: Σ exp(-t g_i) = 1 の t (木の大きさは exp(t) の目安。小さいほど良い)
     g = [max(v, 1e-9) for v in g]; a, b = 0.0, 1.0
     while sum(math.exp(-b * v) for v in g) > 1: b *= 2
     for _ in range(60): m = (a + b) / 2; a, b = (m, b) if sum(math.exp(-m * v) for v in g) > 1 else (a, m)
     return b
-def clqnode(z, x, dj, bas, lo, up, bc): # clq: クリークを出どころごとに 6 つ、割り方全部。出どころごとの最良は 3 つに分ける形も
-    r = []; seen = set()
-    for c, T, sr in TAB.pick(x, lo, up, 6):
+def zero(L_): return [(int(j % n), float(j >= n), float(j >= n)) for j in L_]
+def ones(A_): return np.asarray(A_ % n, np.int32), np.where(A_ < n, 1.0, -1.0), 1 - float((A_ >= n).sum()) # 文字の和 >= 1 の行
+def try0(L_, z, bas, lo, up): # 文字 L_ を全部 0
+    J = L_ % n
+    if ((L_ >= n) & (up[J] < 1) | (L_ < n) & (lo[J] > 0)).any(): return CUT
+    h.setBasis(bas); v = (L_ >= n) * 1.0; setb(J, v, v); r = solve(z)[0]; setb(J, lo[J], up[J]); return r
+def try1(A_, B_, z, bas, lo, up): # A から 1 つ、B は全部 0
+    J, w, r0 = ones(A_); i = h.getNumRow(); h.addRow(r0, INF, len(J), J, w); b2 = h.getBasis(); b2.col_status = bas.col_status; b2.row_status = list(bas.row_status) + [highspy.HighsBasisStatus.kBasic]; b2.valid = True
+    K_ = B_ % n; v = (B_ >= n) * 1.0; h.setBasis(b2)
+    if len(K_): setb(K_, v, v)
+    r = solve(z)[0]
+    if len(K_): setb(K_, lo[K_], up[K_])
+    h.deleteRows(1, np.array([i], dtype=np.int32)); return r
+def clqnode(z, x, dj, bas, lo, up, bc): # clq: クリークを出どころごとに 5 つ、割り方全部。A0・A1 (本命)、B0・B1 (A と B を入れ替えた本命)、A0・B0 (対照、重なりあり)、A1・B1・なし (対照、3 つ)
+    r = []; ids = {}
+    for c, T, sr in TAB.pick(x, lo, up, 5):
+        S = []
         for A_, B_, nm in CQ.splits(c, x, cost, dj, n):
-            g = probe(z, ("gub", "", A_, B_), bas, lo, up, n); pr = [CQ.propagate(M, Mc, rlo, rup, lo, up, isint, L_, n, None, None) for L_ in (A_, B_)]; r.append([sr, len(c), T, nm, [v / GAP for v in g], pr, (A_, B_), c.tobytes()])
-    best = {}
-    for k, e in enumerate(r):
-        if e[0] not in best or prod([v * GAP for v in e[4]]) > prod([v * GAP for v in r[best[e[0]]][4]]): best[e[0]] = k
-    for k in best.values():
-        A_, B_ = r[k][6]; g3 = []
-        for L_ in (A_, B_): # この側からちょうど 1 つ (もう片側は 0)
-            J = np.asarray(L_ % n, np.int32); w = np.where(L_ < n, 1.0, -1.0); i = h.getNumRow(); h.addRow(1 - float((L_ >= n).sum()), INF, len(J), J, w); b2 = h.getBasis(); b2.col_status = bas.col_status; b2.row_status = list(bas.row_status) + [highspy.HighsBasisStatus.kBasic]; b2.valid = True
-            O = B_ if L_ is A_ else A_; h.setBasis(b2); setb(O % n, (O >= n) * 1.0, (O >= n) * 1.0); g3.append((solve(z)[0] - z) / GAP); setb(O % n, lo[O % n], up[O % n]); h.deleteRows(1, np.array([i], dtype=np.int32))
-        L_ = np.concatenate([A_, B_]); h.setBasis(bas); setb(L_ % n, (L_ >= n) * 1.0, (L_ >= n) * 1.0); g3.append((solve(z)[0] - z) / GAP); setb(L_ % n, lo[L_ % n], up[L_ % n]); r[k].append(g3); r[k].append([phi(r[k][4]), phi(g3)])
-    ids = {}
-    return [[e[0], e[1], round(e[2], 6), e[3], e[4], e[5], ids.setdefault(e[7], len(ids))] + e[8:] for e in r], phi([v / GAP for v in bc[1]])
+            g = [try0(A_, z, bas, lo, up), try1(A_, B_, z, bas, lo, up)] + ([try0(B_, z, bas, lo, up), try1(B_, A_, z, bas, lo, up)] if len(B_) else [z, CUT]); pr = [CQ.propagate(M, Mc, rlo, rup, lo, up, isint, L_, n, None, None) for L_ in (A_, B_)]
+            vA = float(np.where(A_ < n, x[A_ % n], 1 - x[A_ % n]).sum()); S.append(dict(src=sr, len=len(c), T=round(T, 6), nm=nm, vA=round(vA, 6), g=[(v - z) / GAP for v in g], pr=pr, id=ids.setdefault(c.tobytes(), len(ids))))
+        if S:
+            g0 = (try0(c, z, bas, lo, up) - z) / GAP
+            for e in S: a0, a1, b0, b1 = e["g"]; e["g0"] = g0; e["phi"] = [phi((a0, a1)), phi((b0, b1)), phi((a0, b0)), phi((a1, b1, g0))]
+        r += S
+    return r, phi([v / GAP for v in bc[1]])
 def prod(g): return max(g[0], EPS) * max(g[1], EPS)
 def learn(q, d, g, s):
     w = hist.setdefault(q, [0.0, 0]); f = s["s"] if d[0] != "col" else min(fr(d[3]), 1 - fr(d[3]))
@@ -207,6 +217,12 @@ def load(nd):
 def child(nd, d, side, lo, up, g, bas, idn):
     c = Node(); c.depth = nd.depth + 1; c.id = idn; c.lb = nd.lb + g[side]; c.bas = bas; c.ch = nd.ch; c.rows = nd.rows
     if d[0] in ("col", "gub"): c.ch = nd.ch + sides(d, lo, up)[side]
+    elif d[0] == "one":
+        c.ch = nd.ch + tuple(zero(d[2] if side == 0 else d[3]))
+        if side == 1:
+            J, w, r0 = ones(d[2]); ky = ("1", d[2].tobytes())
+            if ky not in RX: RX[ky] = h.getNumRow(); h.addRow(-INF, INF, len(J), J, w)
+            c.rows = nd.rows + ((RX[ky], r0, INF),)
     else:
         J, w = d[2]; ky = (J.tobytes(), w.tobytes())
         if ky not in RX: RX[ky] = h.getNumRow(); h.addRow(-INF, INF, len(J), np.asarray(J, dtype=np.int32), np.asarray(w, float))
