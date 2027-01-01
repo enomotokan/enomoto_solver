@@ -12342,6 +12342,13 @@ fn sbcaplb_on() -> bool {
     env_def!("ENOMOTO_MIP_SBCAPLB", "1").is_some_and(|v| !v.is_empty())
 }
 
+/// 試作 `ENOMOTO_MIP_SBCAPPEN` (既定は切、analysis/brrow_20270101): 強分枝の子の LP (逐次) が反復の上限で止まったとき、点数に使う伸びを
+/// 罰金 (節の最適基底からの双対単体法 1 歩、[`Solver::cap_penalty`]) より小さくしない。`c` 列、`e` 行・式、`g` 診断の行 `SBCAP` を出す
+/// (それだけなら点数は変えない)。節の下界・刈り込み・擬似費用の観測には使わない
+fn sbcappen(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_SBCAPPEN").is_some_and(|v| v.contains(c))
+}
+
 /// 診断 `ENOMOTO_MIP_PCLOG` ([`Solver::pclog_emit`])
 fn pclog_on() -> bool {
     env_str!("ENOMOTO_MIP_PCLOG").is_some_and(|v| v != "0")
@@ -35887,6 +35894,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.brx.on && !brdeep && hybrid && !self.params.submip && !self.brx_add_cands(&mut cands, &mut brpen, frac, node_obj, allow_sb) {
             return BranchAction::Resolve;
         }
+        // `N` (切り分け用): 行・式の候補は作り、LP にも足すが、選ばない
+        if self.brrow.is_some() && super::brrow::has('N') {
+            cands.retain(|c| c.0 < self.p.n);
+        }
         if sball {
             cands.sort_by(|a, b| b.2.total_cmp(&a.2));
             let k = if self.brx.on { 18 } else { 36 };
@@ -36373,6 +36384,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                 }
             } else {
+            let capg = !self.params.submip && sbcappen('g');
+            let mut cap_u: Option<Option<[f64; 2]>> = None;
+            if capg {
+                eprintln!("SBCAP1 {} {depth} {j}", self.nodes);
+            }
             for (side, is_up) in [(0usize, false), (1usize, true)] {
                 // 子の定義域を LP の前に伝播する (HiGHS): 矛盾すれば LP を解かずに切る (衝突解析もする)。矛盾しなければ
                 // 伝播で締まった境界も子の LP に渡す
@@ -36569,7 +36585,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if sbproto {
                     crate::simplex::mip_lp::take_stop_rc();
                 }
+                if capg {
+                    crate::simplex::mip_lp::stop_dual_set(Some(Default::default()));
+                }
                 let st = self.lp.solve(&self.limits_k(sb_iter_limit, 1));
+                let mut cap_pen = false;
                 if let Some(q) = self.qs.as_mut() {
                     q.note_sb(&self.lp, &self.cut_ids, j, is_up, st, self.lp.total_iterations() - it0);
                 }
@@ -36838,6 +36858,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         let est = if sbcaplb_on() { caplb.unwrap_or(node_obj) } else { self.lp.objective() + self.p.offset };
                         gains[side] = (est - node_obj).max(0.0);
                         sb_capped = true;
+                        cap_pen = !self.params.submip && st == LpStatus::IterationLimit && (capg || sbcappen(if j < self.p.n { 'c' } else { 'e' }));
                         if sbcaplb_on() {
                             self.sbcaplb_stats[0] += 1;
                             self.sbcaplb_stats[2] += caplb.is_some_and(|z| z > node_obj) as u64;
@@ -36864,7 +36885,26 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                     }
                 }
+                let sd = if capg { crate::simplex::mip_lp::stop_dual_set(None) } else { None };
                 self.lp.restore_state(saved);
+                if cap_pen {
+                    let u = match cap_u {
+                        Some(u) => u,
+                        None => *cap_u.insert(self.cap_penalty(j)),
+                    };
+                    let f = v - v.floor();
+                    let pen = u.map_or(f64::NAN, |u| u[side] * if is_up { 1.0 - f } else { f });
+                    if capg {
+                        let sd = sd.unwrap_or_default();
+                        eprintln!(
+                            "SBCAP {} {depth} {j} {} {sb_iter_limit} {node_obj:.10e} {:.4e} {:.4e} {:.4e} {pen:.4e} {:.4e} {} {:.3e} {:.4e} {:.4e}",
+                            self.nodes, is_up as u8, self.prune_limit() - node_obj, caplb.map_or(f64::NEG_INFINITY, |z| z - node_obj), gains[side], sd.relaxed + self.p.offset - node_obj, sd.bad, sd.dmax, sd.theta, sd.mixed + self.p.offset - node_obj
+                        );
+                    }
+                    if pen > gains[side] && sbcappen(if j < self.p.n { 'c' } else { 'e' }) {
+                        gains[side] = pen.min((self.prune_limit() - node_obj).max(0.0));
+                    }
+                }
                 if sb_prop {
                     self.dom.backtrack_to(self.p, pos);
                 }

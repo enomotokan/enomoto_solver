@@ -326,11 +326,11 @@ impl<L: MipLp> Solver<'_, L> {
         }
     }
 
-    /// 分枝の選びの始め: 深さを控え、`ENOMOTO_MIP_BRROW_DMAX` (診断、なければ無制限) より深いか
+    /// 分枝の選びの始め: 深さを控え、`ENOMOTO_MIP_BRROW_DMAX` (診断、なければ無制限) より深いか。負なら全部の節で使わない (札を入れるだけで変わる所の切り分け)
     pub(super) fn brx_deep(&mut self, depth: usize) -> bool {
         self.brx_mark(None);
         self.brx.depth = depth;
-        env_str!("ENOMOTO_MIP_BRROW_DMAX").and_then(|v| v.parse::<usize>().ok()).is_some_and(|d| depth > d)
+        env_str!("ENOMOTO_MIP_BRROW_DMAX").and_then(|v| v.parse::<i64>().ok()).is_some_and(|d| depth as i64 > d)
     }
 
     /// 強分枝の反復を、行・式の分だけ [`Exprs::sb_extra`] に足す。次に測る候補が `j`
@@ -343,6 +343,38 @@ impl<L: MipLp> Solver<'_, L> {
             }
             self.brx.cur = j.map(|j| (j, self.sb_iters));
         }
+    }
+
+    /// 今の LP (節の最適基底) での列・式 `j` の罰金 (列 `j` の単位あたり、[下, 上])。基底にないか、被約費用の向きが許容を越えて違う
+    /// (摂動・シフトが残った) 基底なら使わない
+    pub(super) fn cap_penalty(&mut self, j: usize) -> Option<[f64; 2]> {
+        let (n, m) = (self.p.n, self.p.m);
+        let (key, g) = if j < n {
+            (j, 1.0)
+        } else if j < n + m {
+            (j, self.brrow.as_ref().map_or(1.0, |u| u.g[j - n]))
+        } else {
+            // LP に足した式の行
+            let r = self.cut_ids.iter().position(|id| self.brx.ids.get(id) == Some(&(j - n - m)))?;
+            (n + m + r, 1.0)
+        };
+        let s = (0..self.lp.num_rows()).find(|&s| self.lp.basic_var(s) == key)?;
+        let mut t = self.tab_ctx();
+        let eps = 1e-7;
+        let off = |st: VarStatus, d: f64| match st {
+            VarStatus::Lower => d < -eps,
+            VarStatus::Upper => d > eps,
+            VarStatus::Zero => d.abs() > eps,
+            VarStatus::Basic => false,
+        };
+        let bad = (0..n).any(|k| off(t.cst[k], t.d[k]) && self.lp.col_bounds(k).0 < self.lp.col_bounds(k).1)
+            || (0..t.rst.len()).any(|i| off(t.rst[i], t.y[i]) && self.lp.row_bounds_node(i).0 < self.lp.row_bounds_node(i).1);
+        if bad {
+            return None;
+        }
+        let w = self.lp.basis_inverse_row_sparse(s);
+        let th = self.tab_row(&mut t, &w, &[], key);
+        Some([th[0] * g, th[1] * g])
     }
 
     pub(super) fn brx_note(&self, j: usize, off: usize) {
@@ -440,9 +472,11 @@ impl<L: MipLp> Solver<'_, L> {
                 let s = match t.cst[j] {
                     VarStatus::Lower => 1.0,
                     VarStatus::Upper => -1.0,
-                    _ => continue,
+                    // 境界のない非基底の列は両向きに動くので、係数は今の ᾱ に一番近い整数 (残すと式の罰金が 0 になる)
+                    VarStatus::Zero => 0.0,
+                    VarStatus::Basic => continue,
                 };
-                let v = s * rnd(s * a);
+                let v = if s == 0.0 { a.round() } else { s * rnd(s * a) };
                 if v != 0.0 {
                     *acc.entry(j).or_insert(0.0) += v;
                 }
@@ -779,7 +813,8 @@ impl<L: MipLp> Solver<'_, L> {
             }
             let (v, s) = e.c.iter().fold((0.0, 0.0), |(v, s), &(j, a)| (v + a * x[j], s + a.abs()));
             let (gl, gu) = Self::brx_range(&e.c, &self.dom.global_lo, &self.dom.global_up);
-            if !is_frac(v, s) || !gl.is_finite() || !gu.is_finite() {
+            // 両側とも無限の行は LP で縛れない (`set_row_node`)
+            if !is_frac(v, s) || !(gl.is_finite() || gu.is_finite()) {
                 continue;
             }
             let old = self.brx.by_key.get(&key).and_then(|l| l.iter().copied().find(|&k| self.brx.ex[k].c == e.c));
