@@ -375,8 +375,9 @@ impl PyModel {
         let dict = PyDict::new_bound(py);
         dict.set_item(pyo3::intern!(py, "status"), result.status.as_str())?;
         if result.x.is_some() {
-            dict.set_item(pyo3::intern!(py, "objective"), result.objective)?;
-            dict.set_item(pyo3::intern!(py, "x"), result.x)?;
+            // -0.0 は 0.0 にそろえて返す (値は同じで、表示だけが変わる)
+            dict.set_item(pyo3::intern!(py, "objective"), result.objective.map(|v| v + 0.0))?;
+            dict.set_item(pyo3::intern!(py, "x"), result.x.map(|x| x.into_iter().map(|v| v + 0.0).collect::<Vec<f64>>()))?;
         } else {
             dict.set_item(pyo3::intern!(py, "objective"), py.None())?;
             dict.set_item(pyo3::intern!(py, "x"), py.None())?;
