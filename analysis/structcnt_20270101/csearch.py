@@ -15,7 +15,8 @@ def outer_cols(q, names, spec):
     G = dict(G); return np.array(sorted(j for k in spec for j in G[k]), int)
 class Inner:
     def __init__(s, q, O, x, kind, t):
-        s.q = q; s.O = O; isO = np.zeros(q.n, bool); isO[O] = True; s.isO = isO; s.lpk = kind in ("連続", "網"); I = np.flatnonzero(~isO); s.AO = q.A.tocsc()[:, O].tocsc(); AI = q.A.tocsc()[:, I].tocsr(); ni = np.diff(AI.indptr); s.only = np.flatnonzero(ni == 0)
+        s.q = q; s.O = O; isO = np.zeros(q.n, bool); isO[O] = True; s.isO = isO; s.lpk = kind == "連続" or kind == "網" and not (~q.int & ~isO & (q.up > q.lo)).any()    # 連続の混じる網は LP が整数とは限らない
+       ; I = np.flatnonzero(~isO); s.AO = q.A.tocsc()[:, O].tocsc(); AI = q.A.tocsc()[:, I].tocsr(); ni = np.diff(AI.indptr); s.only = np.flatnonzero(ni == 0)
         R = np.flatnonzero(ni > 0); nc, lab = sp.csgraph.connected_components(sp.bmat([[None, AI[R] != 0], [(AI[R] != 0).T, None]], format="csr"), directed=False); s.rc = np.full(q.m, -1); s.rc[R] = lab[:len(R)]; cl = lab[len(R):]; oc = np.argsort(cl, kind="stable"); orr = np.argsort(s.rc[R], kind="stable"); cc = np.searchsorted(cl[oc], np.arange(nc + 1)); cr = np.searchsorted(s.rc[R][orr], np.arange(nc + 1))
         s.C = [I[oc[cc[k]:cc[k + 1]]] for k in range(nc)]; s.R = [R[orr[cr[k]:cr[k + 1]]] for k in range(nc)]; s.nc = nc; s.act = np.zeros(q.m); s.h = [None] * nc; s.val = np.zeros(nc); s.pi = np.zeros(q.m); s.x = x.copy(); s.t = t; s.pos = np.zeros(q.m, int); s.n = 0
         for r in s.R: s.pos[r] = np.arange(len(r))
@@ -67,7 +68,9 @@ class Inner:
 def main():
     f, xf, T, name = sys.argv[1], sys.argv[2], float(sys.argv[3]), sys.argv[4]; no = int(sys.argv[5]) if len(sys.argv) > 5 else 0; rng = np.random.default_rng(int(sys.argv[6]) if len(sys.argv) > 6 else 1)
     q = detect.load(f); h = highspy.Highs(); h.setOptionValue("output_flag", False); h.readModel(f); names = list(h.getLp().col_names_); del h
-    r = next(r for r in map(json.loads, open(Path(__file__).parent / "outer.jsonl")) if r["problem"] == name); o = r["out"][no]; O = outer_cols(q, names, o["co"]); x0 = np.loadtxt(xf); x0[q.int] = np.round(x0[q.int]); z0 = float(q.c @ x0); t0 = time.time(); S = Inner(q, O, x0, o["kind"], t0 + T); v0 = S.start(); t1 = time.time() - t0
+    r = next(r for r in map(json.loads, open(Path(__file__).parent / "outer.jsonl")) if r["problem"] == name); o = r["out"][no]; 
+    if len(sys.argv) > 7 or (not o["co"] and o["incont"]): o = dict(kind="連続", co=list(r["groups"]))    # 整数列を全部外に置く
+    O = outer_cols(q, names, o["co"]); x0 = np.loadtxt(xf); x0[q.int] = np.round(x0[q.int]); z0 = float(q.c @ x0); t0 = time.time(); S = Inner(q, O, x0, o["kind"], t0 + T); v0 = S.start(); t1 = time.time() - t0
     out = dict(problem=name, kind=o["kind"], outer=len(O), comps=S.nc, start=z0, inner=v0, tinner=round(t1, 2))
     if not np.isfinite(v0): print(json.dumps(dict(out, err="内側が解けない"), ensure_ascii=False)); return
     cur = best = v0; xb = S.x.copy(); tb = 0.; tabu = np.zeros(len(O), int); it = tr = acc = 0; AOr = S.AO.tocsr(); cO = q.c[O]
