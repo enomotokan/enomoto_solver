@@ -11260,8 +11260,8 @@ fn congfix_apply(p: &MipProblem, int_ok: &[bool], info: &[(usize, i64, i64)], ta
     let c = hnf::candidates(p, int_ok, info);
     crate::ticks::pre_add(crate::ticks::PX_HNF, c.work);
     diag_log!(
-        "CONGFIX: {tag} rows {} fixed {} tightened {} congs {} must {} infeasible {} work {} ({:.4}s)",
-        c.rows, c.fixed, c.tightened, c.congs, c.must.len(), c.infeasible, c.work, t0.elapsed().as_secs_f64()
+        "CONGFIX: {tag} rows {} fixed {} tightened {} congs {} must {} infeasible {} work {} ({:.4}s) sub {}",
+        c.rows, c.fixed, c.tightened, c.congs, c.must.len(), c.infeasible, c.work, t0.elapsed().as_secs_f64(), hnf::in_submip()
     );
     if hnf::congfix_count() {
         return Ok(None);
@@ -11270,13 +11270,6 @@ fn congfix_apply(p: &MipProblem, int_ok: &[bool], info: &[(usize, i64, i64)], ta
         return Err(());
     }
     if c.fixed + c.tightened + c.must.len() == 0 {
-        return Ok(None);
-    }
-    // 固定が少ないと、前処理はほとんど縮まないのに道筋だけが変わる (proteindesign は 0.3% 縮んで種をそろえて 1.5 倍遅く、並べ替えると両側に散った。
-    // analysis/congfix_20270101 の 7 節)。支配される 0-1 列の固定と同じ割合に満たなければ捨てて、普段の道筋に戻す (「実行不能」は証明なので上で使う)
-    let nfree = (0..p.n).filter(|&j| p.col_lo[j] < p.col_up[j]).count();
-    if !hnf::congfix_all() && (c.fixed as f64) < tunable!("ENOMOTO_T_MIP_DOMCOL_MIN_FRAC", 0.1, f64) * nfree as f64 {
-        diag_log!("CONGFIX: {tag} dropped: {} fixed of {nfree} free columns", c.fixed);
         return Ok(None);
     }
     let mut q = p.clone();

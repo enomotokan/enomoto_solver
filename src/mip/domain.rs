@@ -200,6 +200,21 @@ struct NodeRows {
     log: Vec<(usize, usize, bool, f64)>,
     /// LP にまだ写していない行
     changed: Vec<usize>,
+    /// 分枝のための式 (行の番号 `p.m + k`、同じ試作の `e`)。`g`・`lo`・`up` も同じ番号で続く
+    ex: Vec<std::sync::Arc<BranchExpr>>,
+    /// 深さ 0 で締まったまま大域に残った式
+    perm: Vec<usize>,
+}
+
+/// 分枝のための式 `Σ c_j x_j` (整数列だけ、整数係数)
+#[derive(Debug)]
+pub struct BranchExpr {
+    pub c: Vec<(usize, f64)>,
+    /// 式がクリークの一部の和のとき、残りの文字 (`2j` = x_j、`2j + 1` = 1 − x_j)。式の下限が `rest_at` 以上なら全部偽
+    pub rest: Vec<u32>,
+    pub rest_at: f64,
+    /// 候補の種類 (数えるためだけ。0 = 行の一部の和、1 = クリーク、2 = GMI の元の離接)
+    pub kind: u8,
 }
 
 /// 変数の定義域。
@@ -1418,7 +1433,69 @@ impl Domain {
     /// 試作 `ENOMOTO_MIP_BRROW`: 節だけの行の上下限を使い始める (`g` は行の左辺の刻み、0 の行は使わない)
     pub fn set_row_units(&mut self, g: std::sync::Arc<Vec<f64>>) {
         let m = g.len();
-        self.nrows = Some(Box::new(NodeRows { g, lo: vec![f64::NEG_INFINITY; m], up: vec![f64::INFINITY; m], log: Vec::new(), changed: Vec::new() }));
+        self.nrows = Some(Box::new(NodeRows { g, lo: vec![f64::NEG_INFINITY; m], up: vec![f64::INFINITY; m], log: Vec::new(), changed: Vec::new(), ex: Vec::new(), perm: Vec::new() }));
+    }
+
+    /// 分枝のための式を足す (番号は足した順)
+    pub fn add_branch_expr(&mut self, e: std::sync::Arc<BranchExpr>) {
+        if let Some(r) = self.nrows.as_mut() {
+            std::sync::Arc::make_mut(&mut r.g).push(1.0);
+            r.lo.push(f64::NEG_INFINITY);
+            r.up.push(f64::INFINITY);
+            r.ex.push(e);
+        }
+    }
+
+    /// 今締まっている式 (行の番号 − `p.m`、昇順)
+    pub fn active_exprs(&self, m: usize) -> Vec<usize> {
+        let Some(r) = self.nrows.as_ref().filter(|r| !r.ex.is_empty()) else { return Vec::new() };
+        let mut v: Vec<usize> = r.log.iter().map(|t| t.1).filter(|&i| i >= m).map(|i| i - m).chain(r.perm.iter().copied()).collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+
+    /// 締まっている式で 1 回ずつ締める。理由は -2 (外からの変更) のまま、破れは衝突の出どころにしない。動いたら真
+    fn propagate_exprs(&mut self, p: &MipProblem) -> bool {
+        let act = self.active_exprs(p.m);
+        if act.is_empty() {
+            return false;
+        }
+        let pos = self.stack.len();
+        let saved = std::mem::replace(&mut self.cur_reason, -2);
+        for k in act {
+            let r = self.nrows.as_ref().unwrap();
+            let (e, lo, up) = (r.ex[k].clone(), r.lo[p.m + k], r.up[p.m + k]);
+            let mut bad = false;
+            if up < f64::INFINITY {
+                bad |= self.tighten_le_row(p, e.c.iter().copied(), up, 0.0, false, |_| {}) == LeRowTighten::Infeasible;
+            }
+            if !bad && !self.infeasible && lo > f64::NEG_INFINITY {
+                bad |= self.tighten_le_row(p, e.c.iter().map(|&(j, a)| (j, -a)), -lo, 0.0, false, |_| {}) == LeRowTighten::Infeasible;
+                if lo >= e.rest_at {
+                    for &l in &e.rest {
+                        let j = (l / 2) as usize;
+                        if l % 2 == 0 {
+                            if self.up[j] > 0.0 {
+                                self.tighten_upper(p, j, 0.0);
+                            }
+                        } else if self.lo[j] < 1.0 {
+                            self.tighten_lower(p, j, 1.0);
+                        }
+                        if self.infeasible {
+                            break;
+                        }
+                    }
+                }
+            }
+            if bad || self.infeasible {
+                self.infeasible = true;
+                self.conflict = None;
+                break;
+            }
+        }
+        self.cur_reason = saved;
+        self.stack.len() > pos
     }
 
     /// 節だけの行の上下限が効いているか (この間は、行の足し合わせや道の文字だけから大域の推論をしてはいけない)
@@ -1481,7 +1558,7 @@ impl Domain {
         r.changed.push(i);
         let empty = r.lo[i] > r.up[i];
         // 巻き戻しの位置を 1 つ取るための、何も変えない記録 (理由は「説明できない外からの変更」)
-        let j = p.rows[i][0].0;
+        let j = if i < p.m { p.rows[i][0].0 } else { self.nrows.as_ref().unwrap().ex[i - p.m].c[0].0 };
         self.stack.push(Change { col: j, upper: false, old: self.lo[j], new: self.lo[j], reason: -2, weak: false });
         if self.lcg_flag_on {
             self.lcg_flag.resize(self.stack.len(), false);
@@ -1491,7 +1568,9 @@ impl Domain {
             self.mk_old.resize(self.stack.len() - 1, false);
             self.mk_old.push(m);
         }
-        self.mark_row(i);
+        if i < p.m {
+            self.mark_row(i);
+        }
         if empty {
             self.infeasible = true;
         }
@@ -1857,6 +1936,8 @@ impl Domain {
     pub fn commit_root(&mut self) {
         // 深さ 0 で強分枝が片側を閉じた行の上下限は、列の境界と同じく以後ずっと正しい (巻き戻さない)。伝播の理由は -2 のまま
         if let Some(r) = self.nrows.as_mut() {
+            let m = r.g.len() - r.ex.len();
+            r.perm.extend(r.log.iter().filter(|t| t.1 >= m).map(|t| t.1 - m));
             r.log.clear();
         }
         self.stack.clear();
@@ -1888,6 +1969,28 @@ impl Domain {
     }
 
     fn propagate_impl(&mut self, p: &MipProblem, mut stop: Option<&mut dyn FnMut() -> bool>) -> Option<bool> {
+        if self.nrows.as_ref().is_none_or(|r| r.ex.is_empty()) {
+            return self.propagate_rows(p, stop);
+        }
+        loop {
+            let r = match stop.as_mut() {
+                Some(f) => self.propagate_rows(p, Some(&mut **f)),
+                None => self.propagate_rows(p, None),
+            };
+            if r != Some(true) {
+                return r;
+            }
+            let moved = self.propagate_exprs(p);
+            if self.infeasible {
+                return Some(false);
+            }
+            if !moved {
+                return Some(true);
+            }
+        }
+    }
+
+    fn propagate_rows(&mut self, p: &MipProblem, mut stop: Option<&mut dyn FnMut() -> bool>) -> Option<bool> {
         if self.infeasible {
             return Some(false);
         }
@@ -4379,6 +4482,28 @@ mod tests {
         d.backtrack_to(&p, pos);
         assert!(!d.infeasible && !d.has_node_rows() && d.take_changed_rows() == vec![0]);
         assert_eq!((d.up[0], d.up[1], d.bounds_of(2)), (2.0, 2.0, (f64::NEG_INFINITY, f64::INFINITY)));
+    }
+
+    /// 分枝のための式 (`ENOMOTO_MIP_BRROW` の `e`): 伝播・クリークの残りの固定・巻き戻し
+    #[test]
+    fn branch_expr_propagates_and_undoes() {
+        // x0 + x1 + x2 <= 1 の一部 x0 + x1
+        let p = MipProblem::from_rows(vec![0.0; 3], vec![1.0; 3], vec![0.0; 3], 0.0, 1.0, vec![true; 3], vec![vec![(0, 1.0), (1, 1.0), (2, 1.0)]], vec![f64::NEG_INFINITY], vec![1.0]);
+        let mut d = Domain::new(&p);
+        d.set_row_units(std::sync::Arc::new(vec![0.0]));
+        d.add_branch_expr(std::sync::Arc::new(BranchExpr { c: vec![(0, 1.0), (1, 1.0)], rest: vec![4], rest_at: 1.0, kind: 1 }));
+        assert!(d.propagate(&p));
+        let pos = d.stack_len();
+        assert!(d.tighten_upper(&p, 4, 0.0) && d.propagate(&p));
+        assert_eq!((d.up[0], d.up[1], d.up[2]), (0.0, 0.0, 1.0));
+        d.backtrack_to(&p, pos);
+        assert_eq!((d.up[0], d.active_exprs(1).len()), (1.0, 0));
+        assert!(d.tighten_lower(&p, 4, 1.0) && d.propagate(&p));
+        assert_eq!((d.up[0], d.up[2]), (1.0, 0.0));
+        assert!(d.tighten_upper(&p, 0, 0.0) && d.propagate(&p) && d.lo[1] == 1.0);
+        assert!(d.tighten_upper(&p, 4, 0.0) && !d.propagate(&p) && d.conflict.is_none());
+        d.backtrack_to(&p, pos);
+        assert!(!d.infeasible && d.up[2] == 1.0 && d.propagate(&p));
     }
 
     /// 右辺 1e9 級の整数だけの行の 1 の破れを、伝播が矛盾とみる。連続列の行は前の許容のまま
