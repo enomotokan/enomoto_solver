@@ -63,7 +63,9 @@ def start():
 
 
 def prox():
-    M.loop(1e30, True, left() / 2); lb = root = M.obj  # 元の LP は解かない (supportcase12 は単体法で 75 秒)。式が出なくなるか時間の半分まで
+    e_ = M.loop(1e30, True, left() / 2)[2]
+    if not hasattr(M, "obj"): out(err="親の LP が解けない: " + e_); return
+    lb = root = M.obj  # 元の LP は解かない (supportcase12 は単体法で 75 秒)。式が出なくなるか時間の半分まで
     x, z = start(); z0 = z; tr = [(round(clock(), 2), S * z)] if x is not None else []; n = fail = 0; s = 0.5; st = ""
     while left() > 0:
         n += 1

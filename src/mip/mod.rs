@@ -40,6 +40,7 @@ pub(crate) mod intbin;
 pub(crate) mod balcut;
 pub(crate) mod mtz;
 pub(crate) mod vallink;
+mod zerocol;
 pub(crate) mod psplit;
 pub(crate) mod eqlit;
 pub(crate) mod symbrk;
@@ -58,6 +59,8 @@ pub(crate) mod packcut;
 pub(crate) mod enumrel;
 /// `ENOMOTO_MIP_ZEROSIDE`: 暫定解がない間、目的を 0 にした根の問題を横で解いて最初の解を渡す
 pub(crate) mod zeroside;
+// 試作 `ENOMOTO_MIP_ROOTALNS` (根の空いた 1 本で ALNS を回す、analysis/primal20_20261229 の 13 節)
+pub(crate) mod rootalns;
 pub(crate) mod structype;
 pub(crate) mod carry;
 pub(crate) mod rcrow;
@@ -3808,7 +3811,18 @@ pub(crate) fn diag_predump_on() -> bool {
 /// - `ENOMOTO_MIP_DIAG_PREORDER=k` (`ENOMOTO_MIP_DIAG_PREDUMP` と一緒のときだけ): k ≥ 1 なら行・列を種 k の乱数で並べ替えた同値な問題
 ///   ([`permuted_problem`]) を前処理にかける。並べ替えは種から決まる。前処理の各段が行・列を見る順が変わる。0・未設定は並べ替えない
 /// どれも未設定なら問題をそのまま返す (道筋は変わらない)
+/// - `ENOMOTO_MIP_CONGFIX_CHECK_INPUT=ファイル` (列の順の値): 読んだままの問題に [`hnf::candidates`] だけをかけ、締めた境界・等式にした行・
+///   「実行不能」を点が破らないかを出して、プロセスを終える (求解はしない)
 fn diag_pre_input(mut p: MipProblem) -> MipProblem {
+    if let Some(f) = env_str!("ENOMOTO_MIP_CONGFIX_CHECK_INPUT") {
+        let x: Vec<f64> = std::fs::read_to_string(f).unwrap_or_default().split_whitespace().filter_map(|v| v.parse().ok()).collect();
+        let c = hnf::candidates(&p, &vec![true; p.n], &[]);
+        let same = x.len() == p.n;
+        let bad = (0..p.n).filter(|&j| same && (x[j] < c.lo[j] - 1e-6 || x[j] > c.up[j] + 1e-6)).count();
+        let badrow = c.must.iter().filter(|&&i| same && p.rows[i].iter().all(|e| x[e.0].abs() < 0.5 || p.col_lo[e.0] == p.col_up[e.0])).count();
+        eprintln!("CONGFIX_INPUT: 列 {} 同じ {same} 点が実行可能 {} 固定 {} 締め {} 等式 {} 実行不能 {} 破る {bad} {badrow} 手間 {}", p.n, same && p.is_feasible(&x, 1e-5), c.fixed, c.tightened, c.must.len(), c.infeasible, c.work);
+        std::process::exit(0);
+    }
     if let Some(f) = env_str!("ENOMOTO_MIP_DIAG_PREBOUNDS") {
         let s = std::fs::read_to_string(f).unwrap_or_default();
         let (mut nlo, mut nup) = (0usize, 0usize);
@@ -4709,10 +4723,12 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     if objub::has('3') && outer && !compsplit::in_child() {
         objub::begin();
     }
-    // 試作 `ENOMOTO_MIP_UTRY` ([`utry`]): 1 スレッドの一番外の求解に、元の問題と勘定を置く
-    let utry_on = utry::on() && use_presolve && outer && !compsplit::in_child() && params.threads <= 1 && p.cost.iter().any(|&c| c != 0.0);
-    if utry_on {
+    // 試作 `ENOMOTO_MIP_UTRY` ([`utry`]): 一番外の求解に、元の問題と勘定を置く
+    let utry_on = utry::on() && use_presolve && outer && !compsplit::in_child() && p.cost.iter().any(|&c| c != 0.0);
+    if utry_on && params.threads <= 1 {
         utry::begin(p);
+    } else if utry_on {
+        utry::begin_mt(p, chk_dl(params.time_limit), params.verbose);
     }
     // 試作 `ENOMOTO_MIP_OBJUB` の `f`: 前処理の前に元の問題で短く解を探し、その値を目的の列の境界に入れてから前処理する (かけ直しが要らない)
     let first = if objub::has('f') && objub::pre_on() && use_presolve && outer && outer_first(&params) && !compsplit::in_child() { objub::first_solution(p, &params, t0) } else { None };
@@ -4764,12 +4780,12 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
         objub::set_orig(None);
     }
     // 試作 `ENOMOTO_MIP_UTRY`: 試しが見つけた解と、示した下界を答えに入れる
-    if let Some(st) = utry_on.then(utry::end).flatten() {
-        if let Some((u, x)) = st.best {
+    if let Some((lb, best)) = utry_on.then(utry::end).flatten() {
+        if let Some((u, x)) = best {
             r = objub_patch(p, r, u, x, &params, chk_dl((params.time_limit - t0.elapsed().as_secs_f64()).max(0.0)));
         }
         if !matches!(r.status, MipStatus::Optimal | MipStatus::Infeasible | MipStatus::InfeasibleOrUnbounded | MipStatus::Unbounded) {
-            r.best_bound = r.best_bound.max(st.lb.min(r.objective.unwrap_or(f64::INFINITY)));
+            r.best_bound = r.best_bound.max(lb.min(r.objective.unwrap_or(f64::INFINITY)));
         }
     }
     if outer {
@@ -5953,6 +5969,17 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             r
         }
         _ => presolved,
+    };
+    // 試作 `ENOMOTO_MIP_ZEROCOL` ([`zerocol`]、既定は切): LP の実行可能領域でいつも境界にある整数列を固定し、前処理をもう一巡する (外側の最初の求解だけ)
+    let presolved = if use_presolve && zerocol::mode().is_some() && outer_first(&params) && !params.submip && !compsplit::in_child() {
+        let r = zerocol::after_presolve(p, presolved, params.verbose);
+        let l = liftspp::take_raw();
+        if !l.is_empty() {
+            lift_raw = l;
+        }
+        r
+    } else {
+        presolved
     };
     // PRELCG の印は前処理 (やり直しを含む) の間だけ
     // 印は前処理の間だけ (求解・再スタートの前処理では回さない。落とし忘れると再スタートの前処理で、最初の前処理の始めからの手間を
@@ -11056,6 +11083,25 @@ fn hnf_presolve(mut prob: MipProblem, mut postsolve: Vec<crate::presolve::Postso
         if !quiet {
             eprintln!("HNFPRE: round {round} tightened {k} columns");
         }
+        // 試作 `ENOMOTO_MIP_CONGFIX`: 列の合同式を「1 つだけ選ぶ」組の候補へ戻す ([`hnf::candidates`])
+        let mut k = k;
+        if hnf::congfix() {
+            let mut q = prob.clone();
+            q.col_lo = lo.clone();
+            q.col_up = up.clone();
+            match congfix_apply(&q, &int_ok, &res.info, "hnf") {
+                Err(()) => return Some(Presolved::Infeasible),
+                Ok(Some(q)) => {
+                    k += (0..q.n).filter(|&j| q.col_lo[j] != lo[j] || q.col_up[j] != up[j]).count();
+                    k += (0..q.m).filter(|&i| q.row_lo[i] != prob.row_lo[i] || q.row_up[i] != prob.row_up[i]).count();
+                    lo = q.col_lo;
+                    up = q.col_up;
+                    prob.row_lo = q.row_lo;
+                    prob.row_up = q.row_up;
+                }
+                Ok(None) => {}
+            }
+        }
         // 試作 `ENOMOTO_T_MIP_HNFPRE_REPRE_MIN` (既定 1 = 今まで通り、analysis/slow2_20261117): 締めた列がこの本数より少なければ、
         // 前処理を (プロービングごと) かけ直さず、締めた境界だけ置いて返す。mzzv42z の再スタートでは 1 列締めるたびのかけ直しが 2 回で 11.6 秒
         if k == 0 || round == 3 || k < tunable!("ENOMOTO_T_MIP_HNFPRE_REPRE_MIN", 1usize, usize) {
@@ -11187,7 +11233,66 @@ fn presolve_mip(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Opti
             });
         }
     }
+    // 試作 `ENOMOTO_MIP_CONGFIX` (既定オフ、[`hnf::candidates`]): 等式の合同で候補を消してから本体に渡す。前処理のかけ直し (入れ子の呼び出し) の
+    // たびに見直す。固定・境界は解を 1 つも失わないので、残りの前処理が何も変えなくても締めた問題を返す
+    if hnf::congfix() && !submip && !presolve_stop() {
+        match congfix_apply(p, &vec![true; p.n], &[], "entry") {
+            Err(()) => return Some(Presolved::Infeasible),
+            Ok(Some(q)) => {
+                return presolve_mip_body(&q, verbose, submip, lp_probe_secs).or_else(|| {
+                    let scaling = crate::presolve::scaling::Scaling { d: vec![1.0; q.n], e_a: Vec::new(), e_g: Vec::new() };
+                    Some(Presolved::Reduced { prob: q, postsolve: Vec::new(), scaling })
+                })
+            }
+            Ok(None) => {}
+        }
+    }
     presolve_mip_body(p, verbose, submip, lp_probe_secs)
+}
+
+/// 試作 `ENOMOTO_MIP_CONGFIX`: [`hnf::candidates`] の固定・境界・等式にした行を入れた問題を返す (何も出なければ `None`、実行不能なら `Err`)
+fn congfix_apply(p: &MipProblem, int_ok: &[bool], info: &[(usize, i64, i64)], tag: &str) -> Result<Option<MipProblem>, ()> {
+    let _pt = pretime::guard("congfix");
+    let t0 = std::time::Instant::now();
+    let c = hnf::candidates(p, int_ok, info);
+    crate::ticks::pre_add(crate::ticks::PX_HNF, c.work);
+    diag_log!(
+        "CONGFIX: {tag} rows {} fixed {} tightened {} congs {} must {} infeasible {} work {} ({:.4}s)",
+        c.rows, c.fixed, c.tightened, c.congs, c.must.len(), c.infeasible, c.work, t0.elapsed().as_secs_f64()
+    );
+    if hnf::congfix_count() {
+        return Ok(None);
+    }
+    if c.infeasible {
+        return Err(());
+    }
+    if c.fixed + c.tightened + c.must.len() == 0 {
+        return Ok(None);
+    }
+    let mut q = p.clone();
+    q.col_lo = c.lo;
+    q.col_up = c.up;
+    for i in c.must {
+        // `a Σz ≤ a` (a > 0) は上側、a < 0 は下側が「高々 1 つ」の側
+        let a = p.rows[i].iter().find(|e| p.col_lo[e.0] < p.col_up[e.0]).map_or(1.0, |e| e.1);
+        if a > 0.0 {
+            q.row_lo[i] = q.row_up[i];
+        } else {
+            q.row_up[i] = q.row_lo[i];
+        }
+    }
+    // 診断 `ENOMOTO_MIP_CONGFIX_CHECK=ファイル` (列の順の値を空白で並べたもの。`ENOMOTO_MIP_REORDER=0` で使う): 締める前の問題で実行可能な
+    // 点が、締めた後も実行可能か (双対の簡約などで先に外れた点は「外れ済み」)
+    if let Some(f) = env_str!("ENOMOTO_MIP_CONGFIX_CHECK") {
+        let x: Vec<f64> = std::fs::read_to_string(f).unwrap_or_default().split_whitespace().filter_map(|v| v.parse().ok()).collect();
+        // 列の数が増えていたら (前処理のスラック列など)、前にある列だけで境界を照らす
+        let before = x.len() == p.n && p.is_feasible(&x, 1e-6);
+        // 今回締めた境界のうち、締める前は満たし、締めた後に点が破るもの (点がほかの所で先に外れていても数える)
+        let bad = (0..p.n.min(x.len())).filter(|&j| x[j] >= p.col_lo[j] - 1e-6 && x[j] <= p.col_up[j] + 1e-6 && (x[j] < q.col_lo[j] - 1e-6 || x[j] > q.col_up[j] + 1e-6)).count();
+        let hit = (0..p.n.min(x.len())).filter(|&j| q.col_lo[j] != p.col_lo[j] || q.col_up[j] != p.col_up[j]).count();
+        eprintln!("CONGFIX_CHECK: {tag} {} 締めた {hit} 破る {bad} 列 {}/{}", if !before { "外れ済み" } else if q.is_feasible(&x, 1e-6) { "残った" } else { "失った" }, x.len(), p.n);
+    }
+    Ok(Some(q))
 }
 
 fn presolve_mip_body(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Option<f64>) -> Option<Presolved> {
