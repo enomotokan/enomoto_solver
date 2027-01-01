@@ -1,4 +1,4 @@
-"""13.2 節の集計: python3 ut4sum.py 出力.jsonl [b]。揺れの幅 w = max(2 つの種の |off − off2|, 相対 1e-4)、同じ種の既定 2 回の平均との差が w を越えたときだけ良い・悪い"""
+"""13.2 節の集計: python3 ut4sum.py 出力.jsonl [b|b2|c2]。揺れの幅 w = max(2 つの種の |off − off2|, 相対 1e-4)、同じ種の既定 2 回の平均との差が w を越えたときだけ良い・悪い"""
 import collections, json, math, sys
 R = {(r["problem"], r["perm"], r["seed"], r["arm"]): r for r in map(json.loads, open(sys.argv[1]))}; ok = lambda r: r["status"] in ("optimal", "infeasible"); INF = float("inf")
 print("誤り", sum("WRONG" in r for r in R.values()), "panic", sum(r["panic"] for r in R.values()), "crash", sum("crash" in r["status"] for r in R.values()), "走", len(R))
@@ -9,6 +9,14 @@ if sys.argv[2:] == ["b"]:
         if P: L.append(math.exp(sum(math.log((b["time"] + 10) / (a["time"] + 10)) for a, b in P) / len(P))); print(x, len(P), "比", round(L[-1], 4), "解けた", sum(ok(a) for a, _ in P), "→", sum(ok(b) for _, b in P), "試した", sum(b["tries"] > 0 for _, b in P))
     if L: print("平均", round(sum(L) / len(L), 4))
     sys.exit()
+if sys.argv[2:] == ["b2"]:   # 13.7 節: 動かない問題の比は 1 (P58 で割る)
+    E, C2 = {}, {}; K = [k[:3] for k in R if k[3] == "off" and all((*k[:3], a) in R for a in ("1", "off2"))]; lt = lambda k, a: math.log(R[*k, a]["time"] + 10)
+    for k in K: E[k] = lt(k, "1") - (lt(k, "off") + lt(k, "off2")) / 2; C2[k] = lt(k, "off2") - lt(k, "off")
+    X = sorted({k[1] for k in K}); N = 58 * len(X)
+    for x in X: print(x, sum(k[1] == x for k in K), "問 試作 ÷ 既定", round(math.exp(sum(E[k] for k in K if k[1] == x) / 58), 4), "既定 2 ÷ 既定 1", round(math.exp(sum(C2[k] for k in K if k[1] == x) / 58), 4), "解けた", *(f"{a} {sum(ok(R[*k, a]) for k in K if k[1] == x)}" for a in ("off", "off2", "1")), "試した", sum(R[*k, "1"]["tries"] > 0 for k in K if k[1] == x))
+    if X: print("平均", round(math.exp(sum(E.values()) / N), 4), "対照", round(math.exp(sum(C2.values()) / N), 4), "揺れの幅 (2 倍)", round(math.exp(2 * math.sqrt(0.75 * sum(d * d for d in C2.values())) / N), 4))
+    sys.exit()
+if sys.argv[2:] == ["c2"]: R = {(n, "-", x, a): r for (n, x, s, a), r in R.items()}   # 2 つの並びを、2 つの種と同じに扱う
 def val(r, k, o, sg):
     if ok(r): return sg * (o if o is not None else r["objective"]) if k == "bound" else sg * r["objective"] if r["objective"] is not None else INF
     return (-INF if k == "bound" else INF) if r[k] is None else sg * r[k]
