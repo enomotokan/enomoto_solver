@@ -415,6 +415,59 @@ def test_read_model_mps(tmp_path):
     assert approx(M2.solve(log=False).objective, 12.5)
 
 
+def test_read_model_variables_are_made_once(tmp_path):
+    """読んだ列の Variable は求められたときに作るが、どの口から取っても同じもの。後から足した変数はその後ろに並び、同じ名前ならそちらが引かれる。"""
+    path = tmp_path / "small.mps"
+    path.write_text(_SMALL_MPS)
+    M = Model()
+    M.readModel(path)
+    y = M.get_variable("y")
+    with pytest.raises(KeyError):
+        M.get_variable("nothing")
+    z = M.add_variable(float, 0, 1, name="z")
+    assert M.variables[1] is y and M.variables[1] is M.get_variable("y")
+    assert [(v.name, v.index) for v in M.variables] == [("x", 0), ("y", 1), ("n", 2), ("z", 3)] and M.get_variable("z") is z
+    y2 = M.add_variable(float, 0, 1, name="y")
+    assert M.get_variable("y") is y2 and M.variables[1] is y
+    M.add_constraint(y + z <= 1)
+    assert approx(M.solve(log=False).objective, 12.5) and approx(y.value, 1)
+    assert repr(M) == "Model(variables=5, constraints=5, objective=set)"
+    with pytest.raises(ValueError):
+        M.readModel(path)
+
+
+def test_read_model_line_ends_fixed_format_and_file_errors(tmp_path):
+    """改行の形・latin-1 の名前・固定欄形式での読み直し (gzip も) で同じに読み、ファイルの側の誤りはそのままの例外になる。"""
+    import gzip
+
+    for k, nl in enumerate(["\r\n", "\r"]):
+        p = tmp_path / f"nl{k}.mps"
+        p.write_bytes(_SMALL_MPS.replace("x", "x\u00e9").replace("\n", nl).encode("latin-1"))
+        M = Model()
+        M.readModel(p)
+        assert M.variables[0].name == "x\u00e9" and approx(M.solve(log=False).objective, 12.5)
+    fixed = (
+        "NAME          FIXSP\nROWS\n N  OB J\n L  CAP A\nCOLUMNS\n    X 1       OB J               -1.   CAP A               1.\n"
+        "RHS\n    RHS       CAP A              10.\nENDATA\n"
+    )
+    p = tmp_path / "fixed.mps.gz"
+    with gzip.open(p, "wb") as fh:
+        fh.write(fixed.encode())
+    M = Model()
+    M.readModel(p)
+    assert approx(M.solve(log=False).objective, -10) and approx(M.get_variable("X 1").value, 10)
+    with pytest.raises(FileNotFoundError):
+        Model().readModel(tmp_path / "nothing.mps")
+    bad = tmp_path / "bad.mps.gz"
+    bad.write_bytes(b"not gzip")
+    with pytest.raises(gzip.BadGzipFile):
+        Model().readModel(bad)
+    cut = tmp_path / "cut.mps.gz"
+    cut.write_bytes(p.read_bytes()[:-20])
+    with pytest.raises(EOFError):
+        Model().readModel(cut)
+
+
 def test_read_model_needs_empty_model_and_rejects_quadratic(tmp_path):
     path = tmp_path / "small.mps"
     path.write_text(_SMALL_MPS)
