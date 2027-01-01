@@ -85,23 +85,27 @@ fn find(q: &MipProblem, m: &str, params: &super::solver::MipParams, ran: &mut bo
     let lp = Lp::new_arc(&q.col_lo, &q.col_up, &q.cost, q.rows.arc(), &q.row_lo, &q.row_up);
     let pre = crate::ticks::total();
     let ic0 = crate::ticks::alt_clock();
-    let w0 = crate::ticks::total_with_ipm() - crate::ticks::total();
-    let guard = budget.map(|b| (crate::ticks::ipm_work_guard(), super::solver::det1t('i').then(|| crate::ticks::budget_guard(w0 + b * 1e9))));
+    // 予算の手間は [`crate::ticks::alt_clock`] (1 ≒ 1 ns に合わせた決定的な時計) で反復ごとに見る。ACFIX の数え方 (`ipm_add`) は実際の 5 倍ほどに
+    // 数え、satellites2-40 (5 秒) を双対が固定を示す前に止めていた (README の 9 節)
+    let cap = budget.filter(|_| super::solver::det1t('i')).map(|b| b * 1e9);
     let mut traj: Vec<String> = Vec::new();
-    let ip = if m.contains('k') {
+    let k = m.contains('k');
+    let mut stopped = false;
+    let ip = {
         let mut obs = |it: usize, y: &[f64]| -> bool {
-            let (g, c) = lp.acdual_of(y).map_or((f64::NAN, 0), |(l, d)| (-l, count(q, -l, &d)));
-            traj.push(format!("{it}:{c}:{g:.2e}:{:.2}", t0.elapsed().as_secs_f64()));
-            false
+            if k {
+                let (g, c) = lp.acdual_of(y).map_or((f64::NAN, 0), |(l, d)| (-l, count(q, -l, &d)));
+                traj.push(format!("{it}:{c}:{g:.2e}:{:.2}", t0.elapsed().as_secs_f64()));
+            }
+            stopped = cap.is_some_and(|c| crate::ticks::alt_clock() - ic0 > c);
+            stopped
         };
         crate::interior_point::boxed::with_iter_observer(&mut obs, || lp.interior_point(true, false, deadline))
-    } else {
-        lp.interior_point(true, false, deadline)
     };
-    drop(guard);
+    let work = crate::ticks::alt_clock() - ic0;
     if budget.is_some() {
-        // ACFIX と同じく、内点法の手間をスレッドの手間の合計に足す
-        let wk = (crate::ticks::total_with_ipm() - crate::ticks::total() - w0).max(0.0);
+        // 内点法の手間をスレッドの手間の合計に足す (後の見積もり・予算の割合が狂わないように。合計にもう入っている分は除く)
+        let wk = (work - (crate::ticks::total() - pre)).max(0.0);
         crate::ticks::add(crate::ticks::HEUR, (wk / crate::ticks::weight(crate::ticks::HEUR)) as u64);
     }
     let mut out = Vec::new();
@@ -116,8 +120,8 @@ fn find(q: &MipProblem, m: &str, params: &super::solver::MipParams, ran: &mut bo
         let cand = ip.as_ref().map_or(0, |ip| (0..q.n).filter(|&j| q.is_int[j] && q.col_lo[j] < q.col_up[j] && (ip.x[j] - q.col_lo[j] < 1e-6 || q.col_up[j] - ip.x[j] < 1e-6)).count());
         let nfix = out.iter().filter(|&&(j, up, v)| if up { v <= q.col_lo[j] } else { v >= q.col_up[j] }).count();
         eprintln!(
-            "MIP: ZEROCOL: rows {} free integer columns {nfree} nonzeros {}: zero-cost IPM solved {solved}, -L {gap:.3e}, candidates {cand}, fixed {nfix}, tightened {}, {:.3}s (work {:.3e}, presolve work so far {pre:.3e}, equality rows {}, with zero rhs and mixed signs {})",
-            q.m, q.nnz, out.len() - nfix, t0.elapsed().as_secs_f64(), crate::ticks::alt_clock() - ic0,
+            "MIP: ZEROCOL: rows {} free integer columns {nfree} nonzeros {}: zero-cost IPM solved {solved}{}, -L {gap:.3e}, candidates {cand}, fixed {nfix}, tightened {}, {:.3}s (work {:.3e}, presolve work so far {pre:.3e}, equality rows {}, with zero rhs and mixed signs {})",
+            q.m, q.nnz, if stopped { " (stopped at the work budget)" } else { "" }, out.len() - nfix, t0.elapsed().as_secs_f64(), work,
             (0..q.m).filter(|&i| q.row_lo[i] == q.row_up[i]).count(),
             (0..q.m).filter(|&i| q.row_lo[i] == 0.0 && q.row_up[i] == 0.0 && q.rows[i].iter().any(|&(_, a)| a > 0.0) && q.rows[i].iter().any(|&(_, a)| a < 0.0)).count()
         );
