@@ -5971,8 +5971,9 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         _ => presolved,
     };
     // 試作 `ENOMOTO_MIP_ZEROCOL` ([`zerocol`]、既定は切): LP の実行可能領域でいつも境界にある整数列を固定し、前処理をもう一巡する (外側の最初の求解だけ)
+    let mut zerocol_ran = false;
     let presolved = if use_presolve && zerocol::mode().is_some() && outer_first(&params) && !params.submip && !compsplit::in_child() {
-        let r = zerocol::after_presolve(p, presolved, params.verbose);
+        let r = zerocol::after_presolve(p, presolved, &params, &mut zerocol_ran);
         let l = liftspp::take_raw();
         if !l.is_empty() {
             lift_raw = l;
@@ -5981,6 +5982,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     } else {
         presolved
     };
+    let params = MipParams { zerocol_ran, ..params };
     // PRELCG の印は前処理 (やり直しを含む) の間だけ
     // 印は前処理の間だけ (求解・再スタートの前処理では回さない。落とし忘れると再スタートの前処理で、最初の前処理の始めからの手間を
     // 1 回の予算にして回していた: mzzv42z・swath1)
