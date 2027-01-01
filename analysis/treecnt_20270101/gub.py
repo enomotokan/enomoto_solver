@@ -417,7 +417,7 @@ def score(sc, g, it, avg): # 分枝を選ぶ点数: 積 / 小さい側 (同じ�
 def run(kc, kg, order, arm=""):
     hist.clear(); hist2.clear(); root = Node(); root.lb = z0; root.depth = 0; root.ch = (); root.rows = (); root.id = 0; root.bas = ROOTB
     if h.getNumRow() > len(ROOTB.row_status): h.deleteRows(h.getNumRow() - len(ROOTB.row_status), np.arange(len(ROOTB.row_status), h.getNumRow(), dtype=np.int32))
-    DEF.clear(); arm, *opt = arm.split(":"); sc = next((o for o in opt if o in ("min", "eff", "phi", "pt", "mt", "lt")), "prod"); ex_ = [o[1:] for o in opt if o[0] == "-"]; nt = next((int(o) for o in opt if o.isdigit()), 40); res = next((int(o[1:]) for o in opt if o[0] == "c"), 0); deep = []; hv = []; tab = {}; q = [((0, 0), 0, root)]; ids = 0; done = 0; curve = []; rec = []; t1 = time.time(); leaf = math.inf; use = {}; s0 = dict(stat); why = "節の上限"
+    DEF.clear(); arm, *opt = arm.split(":"); sc = next((o for o in opt if o in ("min", "eff", "phi", "pt", "mt", "lt")), "prod"); ex_ = [o[1:] for o in opt if o[0] == "-"]; nt = next((int(o) for o in opt if o.isdigit()), 40); res = next((int(o[1:]) for o in opt if o[0] == "c"), 0); dmax = next((int(o[1:]) for o in opt if o[0] == "d" and o[1:].isdigit()), 10**9); deep = []; hv = []; tab = {}; q = [((0, 0), 0, root)]; ids = 0; done = 0; curve = []; rec = []; t1 = time.time(); leaf = math.inf; use = {}; s0 = dict(stat); why = "節の上限"
     while q and done < NODES:
         if time.time() - t1 > WALL: why = "時間"; break
         _, _, nd = heapq.heappop(q)
@@ -429,7 +429,7 @@ def run(kc, kg, order, arm=""):
         if st == "lim": why = "節の LP"; break
         x = np.array(h.getSolution().col_value); dj = np.array(h.getSolution().col_dual); y0 = np.array(h.getSolution().row_dual); bas = h.getBasis(); C = sugg_cols(x, lo, up, kc); DJ = disj(x, lo, up) if mode in ("dis", "ecut") or arm == "D" else []
         if not C: leaf = min(leaf, z); continue
-        AC = allcands(x, dj, lo, up, 40, 30, 30, 20, 40) if mode == "mix" else allcands(x, dj, lo, up, *dict(C=(40, 0, 0, 0, 0), CR=(40, 0, 0, 0, 40), MIX=(40, 30, 30, 20, 40))[arm]) if arm in ("C", "CR", "MIX") else []
+        AC = allcands(x, dj, lo, up, 40, 30, 30, 20, 40) if mode == "mix" else allcands(x, dj, lo, up, *dict(C=(40, 0, 0, 0, 0), CR=(40, 0, 0, 0, 40), MIX=(40, 30, 30, 20, 40))[arm if nd.depth <= dmax else "C"]) if arm in ("C", "CR", "MIX") else []
         if arm in ("C", "CR", "MIX"): # 全種類を同じ点数で: 軽い点数の上位 40 本を両側とも解く
             A_ = [e for e in light(AC) if not any(kind(e[1]).startswith(o) for o in ex_)]; A_ = A_[:nt] if not res else [e for e in A_ if e[1][0] == "col"][:res] + [e for e in A_ if e[1][0] != "col"][:nt - res]; T_ = []
             avg = (stat["nodeit"] - s0.get("nodeit", 0)) / max(1, done)
@@ -437,7 +437,7 @@ def run(kc, kg, order, arm=""):
             C = []; R0_ = len(ROOTB.row_status); rs_ = list(bas.row_status)[R0_:]; ks_ = list(dict.fromkeys(r_[0] for r_ in nd.rows)); own = max(1, stat["iters"] - i0_); e_ = tab.setdefault(len(ks_), [0.0, 0]); e_[0] += own; e_[1] += 1
             if sc in ("pt", "mt", "lt"): # 積 ÷ 手間・小さい側 ÷ 手間・部分木を閉じる手間 log t + G ln φ (小さいほど良い) の符号を逆に
                 T_ = [((prod(g) / t_ if sc == "pt" else (min(g) + 1e-4 * math.sqrt(prod(g))) / t_ if sc == "mt" else 1e3 - math.log(t_) - (CUT - z) / GAP * phi([max(v, EPS) / GAP for v in g])), g, k, d, s) for _, g, k, d, s in T_ for t_ in (cost_t(d, ks_, own, tab),)]
-            deep.append([nd.depth, len(rs_), sum(v != highspy.HighsBasisStatus.kBasic for v in rs_), stat["iters"] - iN_, nit_, round(rowwt(ks_), 4)])
+            deep.append([nd.depth, len(rs_), sum(v != highspy.HighsBasisStatus.kBasic for v in rs_), stat["iters"] - iN_, nit_, round(rowwt(ks_), 4)] + [[round(v_ / GAP, 7) for v_ in max(L_, key=lambda e: prod(e[1]))[1]] if L_ else None for L_ in ([e for e in T_ if e[3][0] == "col"], [e for e in T_ if e[3][0] != "col"])]) # 後ろの 2 つ = 列の一番・式の一番の両側の伸び
             if (done + 1) % HV == 0:
                 c_ = [d for _, d, _ in A_ if d[0] == "col"][:10]
                 if c_: hv.append([done + 1, nd.depth, heavy(z, bas, c_, lo, up)])
