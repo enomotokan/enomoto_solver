@@ -334,6 +334,8 @@ impl<L: MipLp> Solver<'_, L> {
         if (w.n as f64) < thr.max(1.0) || has('K') {
             if tried > 0 {
                 let t0 = std::time::Instant::now();
+                // LU は写しと共有で、その演算量の数えを次の再分解の判断が読むので、手間の数えと一緒に戻す
+                let lu = self.lp.lu_ticks();
                 super::sblpp::no_ticks(|| {
                     let lp = self.lp.clone();
                     let (lp, pc) = (std::mem::replace(&mut self.lp, lp), self.pc.clone());
@@ -343,6 +345,7 @@ impl<L: MipLp> Solver<'_, L> {
                     self.brs_measure(&u, cands, node_obj, thr, lim, look);
                     (self.lp, self.pc, self.brrow) = (lp, pc, None);
                 });
+                self.lp.restore_lu_ticks(lu);
                 self.brv_end();
                 count(26, 1);
                 count(27, t0.elapsed().as_micros() as u64);
