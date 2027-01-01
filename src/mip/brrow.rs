@@ -331,10 +331,12 @@ impl<L: MipLp> Solver<'_, L> {
         let extra = self.brx.sb_extra;
         let w = &mut self.brx.v;
         (w.best, w.col, w.cost, w.extra0) = (y, y, 0, extra);
-        if (w.n as f64) < thr.max(1.0) || has('K') {
+        // `F` と組なら測らずに切り替える (fuzz 用: 木の途中から使い始める所の正しさ)
+        if ((w.n as f64) < thr.max(1.0) || has('K')) && !has('F') {
             if tried > 0 {
                 let t0 = std::time::Instant::now();
-                // LU は写しと共有で、その演算量の数えを次の再分解の判断が読むので、手間の数えと一緒に戻す
+                // 式を作る所はこのスレッドで (手間の数えは戻す)、LP を解く所は別のスレッドで行う ([`Self::brs_measure`])。
+                // LU は写しと共有で、その演算量の数えを次の再分解の判断が読むので、これも戻す
                 let lu = self.lp.lu_ticks();
                 super::sblpp::no_ticks(|| {
                     let lp = self.lp.clone();
@@ -342,8 +344,8 @@ impl<L: MipLp> Solver<'_, L> {
                     self.lp.set_row_units(u.g.clone());
                     self.pc.set_rows(self.p.m);
                     self.brrow = Some(u.clone());
-                    self.brs_measure(&u, cands, node_obj, thr, lim, look);
-                    (self.lp, self.pc, self.brrow) = (lp, pc, None);
+                    self.brs_measure(lp, &u, cands, node_obj, thr, lim, look);
+                    (self.pc, self.brrow) = (pc, None);
                 });
                 self.lp.restore_lu_ticks(lu);
                 self.brv_end();
@@ -352,7 +354,7 @@ impl<L: MipLp> Solver<'_, L> {
             }
             return;
         }
-        if (self.prune_limit() - node_obj).is_finite() && self.brv_gen(node_obj, thr) {
+        if has('F') || (self.prune_limit() - node_obj).is_finite() && self.brv_gen(node_obj, thr) {
             self.brx.pend = None;
             STATS[28].store(self.nodes, Relaxed);
             if self.params.verbose {
@@ -363,8 +365,10 @@ impl<L: MipLp> Solver<'_, L> {
         }
     }
 
-    /// 写し (`self.lp`・`self.pc`・`self.brrow` は差し替え済み) の上で、行・式を点数の上から強分枝し、一番を `self.brx.v.best` に残す
-    fn brs_measure(&mut self, u: &Units, cands: &[(usize, f64, f64)], node_obj: f64, thr: f64, lim: u64, look: usize) {
+    /// 写し (`self.lp`・`self.pc`・`self.brrow` は差し替え済み) の上で、行・式を点数の上から強分枝し、一番を `self.brx.v.best` に残す。
+    /// `self.lp` は本物 (`real`) に戻す。LP の求解はスレッドごとの控えを多く持つので、写しは別の 1 本のスレッドで解いて切り離す (`CUTPIPE` と同じ考え)
+    #[allow(clippy::too_many_arguments)]
+    fn brs_measure(&mut self, real: L, u: &Units, cands: &[(usize, f64, f64)], node_obj: f64, thr: f64, lim: u64, look: usize) {
         let (p, n, m) = (self.p, self.p.n, self.p.m);
         let x = self.lp.col_values();
         let cols: Vec<(usize, f64, f64)> = cands.iter().filter(|c| c.0 < n && is_frac(x[c.0], 1.0)).map(|c| (c.0, x[c.0], c.2)).collect();
@@ -380,69 +384,95 @@ impl<L: MipLp> Solver<'_, L> {
         // (分枝の変数, 値, 点数, 罰金, 種類)
         let pen = self.brrow_predict(&mut rows, node_obj);
         let mut all: Vec<(usize, f64, f64, Option<[f64; 2]>, usize)> = rows.iter().map(|r| (r.0, r.1, r.2, pen.get(&r.0).copied(), 0)).collect();
-        let Some(mut sc) = self.brx_make(&cols, &frac, node_obj) else { return };
+        let made = self.brx_make(&cols, &frac, node_obj);
+        let mut lp = std::mem::replace(&mut self.lp, real);
+        let Some(mut sc) = made else { return };
         sc.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.4.cmp(&b.4)));
         sc.truncate((2.0 * tunable!("ENOMOTO_T_MIP_SB_LOOKAHEAD", 9.0, f64)) as usize);
         self.pc.grow_to(n + m + sc.len() + 1);
-        let r0 = self.lp.num_rows();
+        let r0 = lp.num_rows();
         all.extend(sc.iter().enumerate().map(|(k, e)| (n + m + k, e.1, e.0, Some(e.2), 1 + e.5.kind as usize)));
         all.sort_by(|a, b| b.2.total_cmp(&a.2));
-        let it0 = self.lp.total_iterations();
-        if !sc.is_empty() {
-            let add: Vec<(Vec<(usize, f64)>, f64, f64)> = sc
-                .into_iter()
-                .map(|e| {
-                    let (l, h) = Self::brx_range(&e.5.c, &self.dom.global_lo, &self.dom.global_up);
-                    (e.5.c, l, h)
-                })
-                .collect();
-            self.lp.add_rows(&add);
-            self.lp.set_expr_rows((0..add.len()).map(|k| (k, r0 + k)).collect());
-            let st = self.lp.solve(&self.limits((10 * self.avg_node_iters()).max(20_000)));
-            self.brx.v.cost += self.lp.total_iterations() - it0;
-            if st != super::lp::LpStatus::Optimal {
-                return;
+        let add: Vec<(Vec<(usize, f64)>, f64, f64)> = sc
+            .into_iter()
+            .map(|e| {
+                let (l, h) = Self::brx_range(&e.5.c, &self.dom.global_lo, &self.dom.global_up);
+                (e.5.c, l, h)
+            })
+            .collect();
+        let (lim0, lim1, off, cut) = (self.limits((10 * self.avg_node_iters()).max(20_000)), self.limits(lim), p.offset, self.prune_limit());
+        let halt = crate::cancel::inherit().flag();
+        let bg = crate::simplex::slope_intercept_dual::BFRT_GROUP_SCOPE.with(|c| c.get());
+        // 頼み: (分枝の変数, 値)。答え: (両側の伸び, 反復)。初めの答えは、式の行を足して解き直した反復 (最適でなければ閉じる)
+        let (ask, asked) = std::sync::mpsc::channel::<(usize, f64)>();
+        let (tell, told) = std::sync::mpsc::channel::<([f64; 2], u64)>();
+        let work = move || {
+            use super::lp::LpStatus as St;
+            crate::simplex::slope_intercept_dual::BFRT_GROUP_SCOPE.with(|c| c.set(bg));
+            let it0 = lp.total_iterations();
+            if !add.is_empty() {
+                lp.add_rows(&add);
+                lp.set_expr_rows((0..add.len()).map(|k| (k, r0 + k)).collect());
+                if lp.solve(&lim0) != St::Optimal {
+                    return;
+                }
             }
-        }
-        let saved = self.lp.save_state();
-        let mut bad = 0;
-        for (j, v, _, pen, kind) in all {
-            if bad >= look || self.time_up() {
-                break;
+            let _ = tell.send(([0.0; 2], lp.total_iterations() - it0));
+            let saved = lp.save_state();
+            while let Ok((j, v)) = asked.recv() {
+                let (mut g, it0) = ([0.0; 2], lp.total_iterations());
+                for up in [false, true] {
+                    let (l, h) = if up { (v.ceil(), f64::INFINITY) } else { (f64::NEG_INFINITY, v.floor()) };
+                    lp.set_col_bounds(j, l, h);
+                    let st = lp.solve(&lim1);
+                    let o = lp.objective() + off;
+                    g[up as usize] = match st {
+                        St::Infeasible | St::ObjectiveBound => f64::INFINITY,
+                        St::Optimal | St::IterationLimit if o >= cut => f64::INFINITY,
+                        St::Optimal | St::IterationLimit => (o - node_obj).max(0.0),
+                        _ => 0.0,
+                    };
+                    lp.restore_state(&saved);
+                }
+                if tell.send((g, lp.total_iterations() - it0)).is_err() {
+                    return;
+                }
             }
-            let f = self.bfr(j, v);
-            let (cd, cu) = pen.map_or_else(|| (self.pc.cost_down(j), self.pc.cost_up(j)), |q| self.brrow_unit(j, q));
-            if !self.brv_worth_y(kind, y_of([cd * f, cu * (1.0 - f)]), node_obj, thr) {
-                continue;
+        };
+        std::thread::scope(|sc| {
+            sc.spawn(crate::mip::domain::own(move || crate::cancel::with_halt(halt, work)));
+            let Ok((_, it)) = told.recv() else { return };
+            self.brx.v.cost += it;
+            let mut bad = 0;
+            for (j, v, _, pen, kind) in all {
+                if bad >= look || self.time_up() {
+                    break;
+                }
+                let f = self.bfr(j, v);
+                let (cd, cu) = pen.map_or_else(|| (self.pc.cost_down(j), self.pc.cost_up(j)), |q| self.brrow_unit(j, q));
+                if !self.brv_worth_y(kind, y_of([cd * f, cu * (1.0 - f)]), node_obj, thr) {
+                    continue;
+                }
+                if ask.send((j, v)).is_err() {
+                    break;
+                }
+                let Ok((g, it)) = told.recv() else { break };
+                self.brx.sb_extra += it;
+                self.brx.v.tests += 1;
+                if let Some(q) = pen {
+                    self.brrow_calibrate(f, q, g, node_obj);
+                }
+                let y = y_of(g);
+                self.brv_ratio(kind, y);
+                if y > self.brx.v.best {
+                    self.brx.v.best = y;
+                    bad = 0;
+                } else {
+                    bad += 1;
+                }
             }
-            let (mut g, it0) = ([0.0; 2], self.lp.total_iterations());
-            for up in [false, true] {
-                let (l, h) = if up { (v.ceil(), f64::INFINITY) } else { (f64::NEG_INFINITY, v.floor()) };
-                self.lp.set_col_bounds(j, l, h);
-                let st = self.lp.solve(&self.limits(lim));
-                let o = self.lp.objective() + p.offset;
-                g[up as usize] = match st {
-                    super::lp::LpStatus::Infeasible | super::lp::LpStatus::ObjectiveBound => f64::INFINITY,
-                    super::lp::LpStatus::Optimal | super::lp::LpStatus::IterationLimit if o >= self.prune_limit() => f64::INFINITY,
-                    super::lp::LpStatus::Optimal | super::lp::LpStatus::IterationLimit => (o - node_obj).max(0.0),
-                    _ => 0.0,
-                };
-                self.lp.restore_state(&saved);
-            }
-            self.brx.sb_extra += self.lp.total_iterations() - it0;
-            self.brx.v.tests += 1;
-            if let Some(q) = pen {
-                self.brrow_calibrate(f, q, g, node_obj);
-            }
-            let y = y_of(g);
-            self.brv_ratio(kind, y);
-            if y > self.brx.v.best {
-                self.brx.v.best = y;
-                bad = 0;
-            } else {
-                bad += 1;
-            }
-        }
+            drop(ask);
+        });
     }
 
     /// 罰金で予測した候補の点数。観測のある側は擬似費用のまま、ない側は罰金 × (今までの実際の伸び ÷ 罰金)
@@ -1014,7 +1044,6 @@ impl<L: MipLp> Solver<'_, L> {
         let t0 = std::time::Instant::now();
         let (n, m) = (self.p.n, self.p.m);
         let Some(mut sc) = self.brx_make(cands, frac, node_obj) else { return true };
-        let none = n + m + self.brx.ex.len();
         let la = (2.0 * tunable!("ENOMOTO_T_MIP_SB_LOOKAHEAD", 9.0, f64)) as usize;
         sc.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.4.cmp(&b.4)));
         // 強分枝をしない節では、今の一番に勝つ 1 本だけ
