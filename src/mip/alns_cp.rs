@@ -215,7 +215,7 @@ pub(crate) const TREE_LABELS: [&str; NARM] = [
     "tree ALNS-CP crossover", "tree ALNS-CP dins", "tree ALNS-CP mutation", "tree ALNS-CP lcgnbr", "tree ALNS-CP unused11", "tree ALNS-CP bigm", "tree ALNS-CP unused13",
     "tree ALNS-CP nb14", "tree ALNS-CP unused15", "tree ALNS-CP nb16", "tree ALNS-CP packdp",
 ];
-const ROOT_LABELS: [&str; NARM] = [
+pub(crate) const ROOT_LABELS: [&str; NARM] = [
     "root ALNS-CP rins", "root ALNS-CP random", "root ALNS-CP graph", "root ALNS-CP xo", "root ALNS-CP guide", "root ALNS-CP rnd_cst", "root ALNS-CP graph_cst",
     "root ALNS-CP crossover", "root ALNS-CP dins", "root ALNS-CP mutation", "root ALNS-CP lcgnbr", "root ALNS-CP unused11", "root ALNS-CP bigm", "root ALNS-CP unused13",
     "root ALNS-CP nb14", "root ALNS-CP unused15", "root ALNS-CP nb16", "root ALNS-CP packdp",
@@ -808,6 +808,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let dt = (crate::ticks::total() - t0) / 1e9;
         let z1 = self.incumbent.as_ref().map_or(z0, |(z, _)| *z);
         let Some((st, acc)) = r else { return false };
+        // 試作 `ENOMOTO_MIP_ROOTALNS` ([`super::rootalns`]): 木の始まりの止めの合図で切れた 1 回は、d・UCB に数えない
+        if super::rootalns::cut() {
+            return acc && z1 < z0;
+        }
         let solved = matches!(st, MipStatus::Optimal | MipStatus::Infeasible);
         let mut s = state();
         if solved {
