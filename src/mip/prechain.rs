@@ -2159,11 +2159,6 @@ impl Shared {
         Some(ls.view(r, 0))
     }
 
-    /// まだ終わっていないスレッドの数
-    pub(crate) fn live(&self) -> usize {
-        self.running.load(Ordering::Acquire)
-    }
-
     /// スレッドが全部終わったか
     pub(crate) fn all_done(&self) -> bool {
         self.running.load(Ordering::Acquire) == 0
