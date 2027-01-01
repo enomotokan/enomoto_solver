@@ -5971,8 +5971,9 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         _ => presolved,
     };
     // 試作 `ENOMOTO_MIP_ZEROCOL` ([`zerocol`]、既定は切): LP の実行可能領域でいつも境界にある整数列を固定し、前処理をもう一巡する (外側の最初の求解だけ)
+    let mut zerocol_ran = false;
     let presolved = if use_presolve && zerocol::mode().is_some() && outer_first(&params) && !params.submip && !compsplit::in_child() {
-        let r = zerocol::after_presolve(p, presolved, params.verbose);
+        let r = zerocol::after_presolve(p, presolved, &params, &mut zerocol_ran);
         let l = liftspp::take_raw();
         if !l.is_empty() {
             lift_raw = l;
@@ -5981,6 +5982,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     } else {
         presolved
     };
+    let params = MipParams { zerocol_ran, ..params };
     // PRELCG の印は前処理 (やり直しを含む) の間だけ
     // 印は前処理の間だけ (求解・再スタートの前処理では回さない。落とし忘れると再スタートの前処理で、最初の前処理の始めからの手間を
     // 1 回の予算にして回していた: mzzv42z・swath1)
@@ -11267,6 +11269,13 @@ fn congfix_apply(p: &MipProblem, int_ok: &[bool], info: &[(usize, i64, i64)], ta
         return Err(());
     }
     if c.fixed + c.tightened + c.must.len() == 0 {
+        return Ok(None);
+    }
+    // 固定が少ないと、前処理はほとんど縮まないのに道筋だけが変わる (proteindesign は 0.3% 縮んで種をそろえて 1.5 倍遅く、並べ替えると両側に散った。
+    // analysis/congfix_20270101 の 7 節)。支配される 0-1 列の固定と同じ割合に満たなければ捨てて、普段の道筋に戻す (「実行不能」は証明なので上で使う)
+    let nfree = (0..p.n).filter(|&j| p.col_lo[j] < p.col_up[j]).count();
+    if !hnf::congfix_all() && (c.fixed as f64) < tunable!("ENOMOTO_T_MIP_DOMCOL_MIN_FRAC", 0.1, f64) * nfree as f64 {
+        diag_log!("CONGFIX: {tag} dropped: {} fixed of {nfree} free columns", c.fixed);
         return Ok(None);
     }
     let mut q = p.clone();

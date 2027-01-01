@@ -1,0 +1,18 @@
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index 37ac1681b8..b0ecb37440 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -13944,10 +13944,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         let ntree = self.cut_ids.iter().filter(|id| self.ts_cut_ids.contains(id)).count();
+         let npost = self.ts2_tree_rows();
+         eprintln!(
+-            "TSDIAG tid {} t {:.1} nodes {} lb {:.10e} rows {} cuts {} treecuts {} postroot {npost} | dt {:.1} lps {} rows/lp {:.1} it/lp {:.1} cutsecs {:.2} | ts rounds {} added {} rows {} del tree {} other {} aged-tree {} forced {}",
++            "TSDIAG tid {} t {:.1} nodes {} lb {:.10e} rows {} cuts {} treecuts {} postroot {npost} | dt {:.1} lps {} rows/lp {:.1} it/lp {:.1} cutsecs {:.2} | ts rounds {} added {} rows {} del tree {} other {} aged-tree {} forced {} | ticks {:.0} cutticks {:.0} lpticks {:.0} ema {:.4} nca {:?} ub {:.10e} rsum {:.4} rcnt {} hist {:?}",
+             self.pool_tid, t, self.nodes, self.global_lower_bound(), self.lp.num_rows(), ncut, ntree,
+             t - t0, self.node_lps - l0, (self.node_lp_rows - r0) as f64 / dl, (self.node_iters - i0) as f64 / dl, self.node_cut_secs - c0,
+-            self.sstat.tsd[3], self.sstat.tsd[4], self.sstat.tsd[0], self.sstat.tsd[1], self.sstat.tsd[2], self.sstat.tsd[5], self.ts2_forced
++            self.sstat.tsd[3], self.sstat.tsd[4], self.sstat.tsd[0], self.sstat.tsd[1], self.sstat.tsd[2], self.sstat.tsd[5], self.ts2_forced,
++            crate::ticks::total() - self.ticks0, self.node_cut_ticks, self.node_lp_ticks, self.nca_ema, self.nca_stats, self.prune_limit(), self.sstat.dcd[6], self.sstat.dcd[7], self.nca_hist
+         );
+         self.tsd_last = (t, self.node_lps, self.node_iters, self.node_lp_rows, self.node_cut_secs);
+     }
