@@ -12343,6 +12343,13 @@ fn sbcaplb_on() -> bool {
     env_def!("ENOMOTO_MIP_SBCAPLB", "1").is_some_and(|v| !v.is_empty())
 }
 
+/// 試作 `ENOMOTO_MIP_SBCAPPEN` (既定は切、analysis/brrow_20270101): 強分枝の子の LP (逐次) が反復の上限で止まったとき、点数に使う伸びを
+/// 罰金 (節の最適基底からの双対単体法 1 歩、[`Solver::cap_penalty`]) より小さくしない。`c` 列、`e` 行・式、`g` 診断の行 `SBCAP` を出す
+/// (それだけなら点数は変えない)。節の下界・刈り込み・擬似費用の観測には使わない
+fn sbcappen(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_SBCAPPEN").is_some_and(|v| v.contains(c))
+}
+
 /// 診断 `ENOMOTO_MIP_PCLOG` ([`Solver::pclog_emit`])
 fn pclog_on() -> bool {
     env_str!("ENOMOTO_MIP_PCLOG").is_some_and(|v| v != "0")
@@ -35650,13 +35657,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // `ENOMOTO_MIP_BRROW` の `b`: 観測のない候補 (列も行も) の初めの予測を、平均の擬似費用でなく双対単体法 1 歩分の伸びにする
         let mut brpen: crate::fixhash::HashMap<usize, [f64; 2]> = crate::fixhash::HashMap::default();
-        if self.brrow.is_some() && !brdeep && super::brrow::has('b') && hybrid {
-            brpen = self.brrow_penalties(&cands, node_obj);
-            for c in cands.iter_mut() {
-                if let Some(&u) = brpen.get(&c.0) {
-                    c.2 = self.brrow_score(c.0, self.bfr(c.0, c.1), u);
-                }
-            }
+        // (`r`: 行だけ。列は既定の予測のまま)
+        let brpred = self.brrow.is_some() && !brdeep && (super::brrow::has('b') || super::brrow::has('r')) && hybrid;
+        if brpred {
+            brpen = self.brrow_predict(&mut cands, node_obj);
         }
         // 診断 (p2inf_20261119 8 節): RAMP の重みを 0 にしたときの 1 位と比べる (選び方には使わない)
         if cw_ramp().is_some() && !self.params.submip && !cands.is_empty() {
@@ -35899,6 +35903,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.brx.on && !brdeep && hybrid && !self.params.submip && !self.brx_add_cands(&mut cands, &mut brpen, frac, node_obj, allow_sb) {
             return BranchAction::Resolve;
         }
+        // `N` (切り分け用): 行・式の候補は作り、LP にも足すが、選ばない
+        if self.brrow.is_some() && super::brrow::has('N') {
+            cands.retain(|c| c.0 < self.p.n);
+        }
         if sball {
             cands.sort_by(|a, b| b.2.total_cmp(&a.2));
             let k = if self.brx.on { 18 } else { 36 };
@@ -36103,7 +36111,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     drop(parsb_pipe.take());
                 }
                 // `ENOMOTO_MIP_BRROW` の `m`: 両側の観測がない式は、予測だけでは選ばない
-                if self.brx.on && j >= self.p.n + self.p.m && super::brrow::has('m') && self.pc.min_observations(j) == 0 {
+                // `M`: 行も同じ (行だけで分ける形でも)
+                if (self.brx.on && j >= self.p.n + self.p.m && super::brrow::has('m') || self.brrow.is_some() && j >= self.p.n && super::brrow::has('M')) && self.pc.min_observations(j) == 0 {
                     continue;
                 }
                 // 試作 `ENOMOTO_MIP_RELPS` の `u`: 強分枝をしたノードでは、強分枝していない信頼できない列の点数を信頼度の重みで弱める
@@ -36385,6 +36394,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                 }
             } else {
+            let capg = !self.params.submip && sbcappen('g');
+            let mut cap_u: Option<Option<[f64; 2]>> = None;
+            if capg {
+                eprintln!("SBCAP1 {} {depth} {j}", self.nodes);
+            }
             for (side, is_up) in [(0usize, false), (1usize, true)] {
                 // 子の定義域を LP の前に伝播する (HiGHS): 矛盾すれば LP を解かずに切る (衝突解析もする)。矛盾しなければ
                 // 伝播で締まった境界も子の LP に渡す
@@ -36581,7 +36595,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if sbproto {
                     crate::simplex::mip_lp::take_stop_rc();
                 }
+                if capg {
+                    crate::simplex::mip_lp::stop_dual_set(Some(Default::default()));
+                }
                 let st = self.lp.solve(&self.limits_k(sb_iter_limit, 1));
+                let mut cap_pen = false;
                 if let Some(q) = self.qs.as_mut() {
                     q.note_sb(&self.lp, &self.cut_ids, j, is_up, st, self.lp.total_iterations() - it0);
                 }
@@ -36850,6 +36868,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         let est = if sbcaplb_on() { caplb.unwrap_or(node_obj) } else { self.lp.objective() + self.p.offset };
                         gains[side] = (est - node_obj).max(0.0);
                         sb_capped = true;
+                        cap_pen = !self.params.submip && st == LpStatus::IterationLimit && (capg || sbcappen(if j < self.p.n { 'c' } else { 'e' }));
                         if sbcaplb_on() {
                             self.sbcaplb_stats[0] += 1;
                             self.sbcaplb_stats[2] += caplb.is_some_and(|z| z > node_obj) as u64;
@@ -36876,7 +36895,26 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                     }
                 }
+                let sd = if capg { crate::simplex::mip_lp::stop_dual_set(None) } else { None };
                 self.lp.restore_state(saved);
+                if cap_pen {
+                    let u = match cap_u {
+                        Some(u) => u,
+                        None => *cap_u.insert(self.cap_penalty(j)),
+                    };
+                    let f = v - v.floor();
+                    let pen = u.map_or(f64::NAN, |u| u[side] * if is_up { 1.0 - f } else { f });
+                    if capg {
+                        let sd = sd.unwrap_or_default();
+                        eprintln!(
+                            "SBCAP {} {depth} {j} {} {sb_iter_limit} {node_obj:.10e} {:.4e} {:.4e} {:.4e} {pen:.4e} {:.4e} {} {:.3e} {:.4e} {:.4e}",
+                            self.nodes, is_up as u8, self.prune_limit() - node_obj, caplb.map_or(f64::NEG_INFINITY, |z| z - node_obj), gains[side], sd.relaxed + self.p.offset - node_obj, sd.bad, sd.dmax, sd.theta, sd.mixed + self.p.offset - node_obj
+                        );
+                    }
+                    if pen > gains[side] && sbcappen(if j < self.p.n { 'c' } else { 'e' }) {
+                        gains[side] = pen.min((self.prune_limit() - node_obj).max(0.0));
+                    }
+                }
                 if sb_prop {
                     self.dom.backtrack_to(self.p, pos);
                 }
@@ -37089,7 +37127,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                         // `ENOMOTO_MIP_BRROW`: 行の候補も新しい LP 解で作り直す (`nf` は列だけのまま渡す)
                         let mut nc = nf.clone();
-                        if self.brrow.is_some() {
+                        if self.brrow.is_some() && !brdeep {
                             let rows = self.brrow_cands();
                             if super::brrow::has('f') && !rows.is_empty() {
                                 nc.clear();
@@ -37114,6 +37152,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         // 残りの候補を新しい LP 解で作り直す (調べた候補は除く)
                         let done: crate::fixhash::HashSet<usize> = cands[..ci].iter().map(|c| c.0).collect();
                         let mut rest: Vec<(usize, f64, f64)> = nc.iter().filter(|c| !done.contains(&c.0)).map(|&(k, vk)| (k, vk, score_of(self, k, vk, node_obj))).collect();
+                        if brpred {
+                            brpen = self.brrow_predict(&mut rest, node_obj);
+                        }
                         rest.sort_by(|a, b| b.2.total_cmp(&a.2));
                         cands.truncate(ci);
                         cands.extend(rest);
