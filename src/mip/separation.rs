@@ -7020,7 +7020,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let tick = lp_tick;
                 let st = {
                     let _budget = tick.then(|| crate::ticks::budget_guard(cap * 1e9));
-                    let deadline = if tick { Some(self.deadline_in(10.0 * cap)) } else { lp_deadline };
+                    let deadline = if tick { Some(self.deadline_in(super::solver::net_secs(10.0 * cap))) } else { lp_deadline };
                     self.lp.solve(&SolveLimits { iteration_limit: solve_lim, cutoff: cut_cutoff, deadline })
                 };
                 pipe_sl.1 = t.elapsed().as_secs_f64();
@@ -7259,7 +7259,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     let _budget = lp_tick.then(|| crate::ticks::budget_guard(cap * 1e9));
                     let d = hd(if cap.is_finite() {
-                        Some(self.deadline_in(if lp_tick { 10.0 * cap } else { cap }))
+                        Some(self.deadline_in(if lp_tick { super::solver::net_secs(10.0 * cap) } else { cap }))
                     } else {
                         self.deadline
                     });
@@ -11705,7 +11705,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if super::solver::rr2_det() {
                     tk_budget = Some(safe * 1e9);
                 }
-                (if tk_budget.is_some() { 10.0 * safe } else { safe }, piv.min(k))
+                (if tk_budget.is_some() { super::solver::net_secs(10.0 * safe) } else { safe }, piv.min(k))
             } else {
                 (cap, piv)
             };

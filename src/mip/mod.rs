@@ -5819,7 +5819,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     // (手間の時計で切るサブ MIP (`wall_end`) では、使った手間の秒を引く)
     let tk_pre = crate::ticks::total();
     let remaining = |params: MipParams| {
-        let used = if params.wall_end.is_some() { (crate::ticks::total() - tk_pre) * 1e-9 } else { t_pre.elapsed().as_secs_f64() };
+        let used = if params.wall_end.is_some() || (params.net && solver::det1t_nonet()) { (crate::ticks::total() - tk_pre) * 1e-9 } else { t_pre.elapsed().as_secs_f64() };
         MipParams { time_limit: (params.time_limit - used).max(0.0), ..params }
     };
     // 前処理の LP による固定 ([`lp_probe`]) は最初の求解だけ (サブ MIP・再スタートの後は使わない)
@@ -7856,7 +7856,7 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
         }
     };
     let t_end = if tk_f {
-        let safe = t0 + Duration::from_secs_f64(10.0 * cap.max(0.0));
+        let safe = if solver::det1t_nonet() { solver::net_at(1e6) } else { t0 + Duration::from_secs_f64(10.0 * cap.max(0.0)) };
         match deadline {
             Some(d) if env_str!("ENOMOTO_MIP_FEAS_EARLY_NO_DEADLINE").is_none() => d.min(safe),
             _ => safe,

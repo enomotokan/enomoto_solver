@@ -286,7 +286,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         };
         let det_i = super::solver::det1t('i');
-        let deadline = Instant::now() + Duration::from_secs_f64(if det_i { 10.0 * budget } else { budget });
+        let deadline = if det_i { super::solver::net_at(10.0 * budget) } else { Instant::now() + Duration::from_secs_f64(budget) };
         // `ENOMOTO_MIP_IPM_HEUR_GDL` (既定オン、2026-11-29、`0` か `off` で前の形): 壁時計の安全網 (`DET1T` の `i` では予算の 10 倍) を全体の期限までにする
         // (neos-3402454-bohle の 1 スレッド 600 秒では、403 秒に始まった内点法の期限が 10 倍の 278 秒後で、全体の期限を越えていた。analysis/hang_20261129)
         let deadline = match self.deadline {
