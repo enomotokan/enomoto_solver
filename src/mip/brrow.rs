@@ -109,9 +109,10 @@ impl Units {
 }
 
 impl<L: MipLp> Solver<'_, L> {
-    /// 求解の始めに 1 回: 行の刻みの表を作り、LP・定義域・擬似費用に行の置き場を用意する。サブ MIP では使わない
+    /// 求解の始めに 1 回: 行の刻みの表を作り、LP・定義域・擬似費用に行の置き場を用意する。サブ MIP と、目的を 0 にして
+    /// 解だけを探す横の求解 (`ENOMOTO_MIP_ZEROSIDE` の子。下界の伸びがないので点数が付かない) では使わない
     pub(super) fn brrow_init(&mut self) {
-        if !on() || self.params.submip {
+        if !on() || self.params.submip || super::zeroside::child_on() {
             return;
         }
         let Some(u) = Units::new(self.p) else { return };
