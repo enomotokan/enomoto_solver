@@ -3,7 +3,7 @@
 //! 整数列だけ・係数を誤差なしで整数に直せる行 `i` の左辺を、係数の最大公約数の刻み `g` で割った `t = a x / g` は、整数解ではいつも整数。
 //! 今の LP 解で `t` が小数なら `t <= ⌊t⌋` と `t >= ⌈t⌉` で分けられる。分枝の変数として論理変数の番号 `n + i` を使い、列の候補と同じ点数・
 //! 同じ強分枝の枠で競わせる。行は足さず、行の上下限を節の中だけ変える (LP: [`crate::simplex::mip_lp::TwoStageLp::set_row_units`]、
-//! 定義域: [`super::domain::Domain::set_row_units`])。
+//! 定義域: [`super::domain::Domain::set_row_units`])。`b` は観測のない候補の初めの予測を罰金 (双対単体法 1 歩分の伸び) にする
 //!
 //! 値の文字: `1` (ほかの文字だけでもよい) で使う。`f` は候補があれば必ず行で分ける (fuzz 用)。`p` は節だけの行の上下限が LP にある間も、
 //! 大域の行の上下限だけから作る証明を許す (証明の右辺は [`super::lp_api::MipLp::row_bounds`] = 大域の値から計算するので正しい)
@@ -23,8 +23,8 @@ pub(crate) fn has(c: char) -> bool {
     env_str!("ENOMOTO_MIP_BRROW").is_some_and(|v| v.contains(c))
 }
 
-/// 数え: [候補に行があった分枝の選び, 行で分けた節, 強分枝で片側が閉じて締めた行, 強分枝で測った行, 候補の行の延べ]
-static STATS: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+/// 数え: [候補に行があった分枝の選び, 行で分けた節, 強分枝で片側が閉じて締めた行, 強分枝で測った行, 候補の行の延べ, 罰金を出した候補, その μ 秒]
+static STATS: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
 
 pub(crate) fn count(k: usize, v: u64) {
     if v != 0 {
@@ -34,7 +34,7 @@ pub(crate) fn count(k: usize, v: u64) {
 
 pub(crate) fn report(nodes: u64) {
     let g = |k: usize| STATS[k].load(Relaxed);
-    eprintln!("BRROW: nodes {nodes} selections_with_rows {} branched_on_rows {} row_sides_closed {} rows_strong_branched {} row_candidates {}", g(0), g(1), g(2), g(3), g(4));
+    eprintln!("BRROW: nodes {nodes} selections_with_rows {} branched_on_rows {} row_sides_closed {} rows_strong_branched {} row_candidates {} penalties {} penalty_secs {:.2}", g(0), g(1), g(2), g(3), g(4), g(5), g(6) as f64 * 1e-6);
 }
 
 /// 分けられる行の表
@@ -141,6 +141,110 @@ impl<L: MipLp> Solver<'_, L> {
         count(0, !out.is_empty() as u64);
         count(4, out.len() as u64);
         out
+    }
+
+    /// 候補のうち片側でも観測がないものについて、双対単体法 1 歩分の伸びを単位あたりで [下, 上] に出す (罰金。Driebeek 1966・Tomlin 1971、
+    /// 並べ方としての当たりは analysis/treecnt_20270101 の 1.3 節)。基底にある `x_k` の単体表の行 `x_k + Σ ᾱ_j x_j = β` で、動ける非基底の
+    /// 変数の比 |d_j| / |ᾱ_j| の最小が 1 単位動かす費用。BTRAN は候補ごとに 1 回。動かせる変数がない側 (子は実行不能) は打ち切り値までの隙間
+    pub(super) fn brrow_penalties(&mut self, cands: &[(usize, f64, f64)], node_obj: f64) -> crate::fixhash::HashMap<usize, [f64; 2]> {
+        use crate::mip::lp::VarStatus;
+        let mut out = crate::fixhash::HashMap::default();
+        let (n, m) = (self.p.n, self.lp.num_rows());
+        let mut want: crate::fixhash::HashMap<usize, f64> = crate::fixhash::HashMap::default();
+        for c in cands {
+            if self.pc.side_observations(c.0, false) == 0 || self.pc.side_observations(c.0, true) == 0 {
+                want.insert(c.0, self.bfr(c.0, c.1));
+            }
+        }
+        if want.is_empty() {
+            return out;
+        }
+        let t0 = std::time::Instant::now();
+        let gap = self.prune_limit() - node_obj;
+        let gap = if gap.is_finite() && gap > 0.0 { gap } else { 1e20 };
+        let pos: Vec<(usize, usize)> = (0..m).map(|s| (s, self.lp.basic_var(s))).filter(|e| want.contains_key(&e.1)).collect();
+        let basis = self.lp.basis_ref().into_owned();
+        let d = self.lp.reduced_costs_ref().into_owned();
+        let y = self.lp.row_duals();
+        let mut alpha = vec![0.0f64; n];
+        let mut touched: Vec<usize> = Vec::new();
+        let eps = 1e-9;
+        for (s, k) in pos {
+            let w = self.lp.basis_inverse_row_sparse(s);
+            // [下, 上] の向きに動かすときの比の最小
+            let mut th = [f64::INFINITY; 2];
+            let mut look = |st: VarStatus, a: f64, d: f64| {
+                // x_k を σ の向きに動かすには Σ ᾱ_j Δx_j = -σ。下限の変数は増える向き (ᾱ の符号が -σ)、上限の変数は減る向きにだけ動ける
+                let side = match st {
+                    VarStatus::Lower => usize::from(a < 0.0),
+                    VarStatus::Upper => usize::from(a > 0.0),
+                    VarStatus::Zero => {
+                        th = [0.0; 2];
+                        return;
+                    }
+                    _ => return,
+                };
+                let r = if st == VarStatus::Lower { d.max(0.0) } else { (-d).max(0.0) } / a.abs();
+                th[side] = th[side].min(r);
+            };
+            let mut work = w.len() as u64;
+            for &(i, wi) in &w {
+                let r = self.lp.row_ref(i);
+                work += r.len() as u64;
+                for &(j, a) in r {
+                    if alpha[j] == 0.0 {
+                        touched.push(j);
+                    }
+                    alpha[j] += wi * a;
+                    if alpha[j] == 0.0 {
+                        alpha[j] = 1e-300;
+                    }
+                }
+                let (l, u) = self.lp.row_bounds_node(i);
+                if l < u && wi.abs() > eps {
+                    look(basis.row[i], -wi, y[i]);
+                }
+            }
+            for &j in &touched {
+                let a = std::mem::take(&mut alpha[j]);
+                if a.abs() > eps && j != k {
+                    let (l, u) = self.lp.col_bounds(j);
+                    if l < u {
+                        look(basis.col[j], a, d[j]);
+                    }
+                }
+            }
+            touched.clear();
+            crate::ticks::add(crate::ticks::HEUR, work);
+            // 行は刻みの単位に直す
+            let g = if k < n { 1.0 } else { self.brrow.as_ref().map_or(1.0, |u| u.g[k - n]) };
+            let f = want[&k];
+            let unit = |t: f64, dist: f64| (t * g).min(gap / dist.max(1e-6));
+            out.insert(k, [unit(th[0], f), unit(th[1], 1.0 - f)]);
+        }
+        count(5, out.len() as u64);
+        count(6, t0.elapsed().as_micros() as u64);
+        out
+    }
+
+    /// 罰金で予測した候補の点数。観測のある側は擬似費用のまま、ない側は罰金 × (今までの実際の伸び ÷ 罰金)
+    pub(super) fn brrow_score(&self, j: usize, frac: f64, u: [f64; 2]) -> f64 {
+        let r = if self.brrow_cal[0] > 0.0 && self.brrow_cal[1] > 0.0 { self.brrow_cal[0] / self.brrow_cal[1] } else { 1.0 };
+        let cd = if self.pc.side_observations(j, false) > 0 { self.pc.cost_down(j) } else { r * u[0] };
+        let cu = if self.pc.side_observations(j, true) > 0 { self.pc.cost_up(j) } else { r * u[1] };
+        self.pc.hybrid_score_unit(j, frac, (cd, cu))
+    }
+
+    /// 強分枝で測った伸びで、罰金の目盛りを合わせる (どちらも打ち切り値までの隙間で頭打ちにして足す)
+    pub(super) fn brrow_calibrate(&mut self, frac: f64, u: [f64; 2], gains: [f64; 2], node_obj: f64) {
+        let gap = (self.prune_limit() - node_obj).max(0.0);
+        for (p, g) in [(u[0] * frac, gains[0]), (u[1] * (1.0 - frac), gains[1])] {
+            let (p, g) = (p.min(gap), g.max(0.0).min(gap));
+            if p.is_finite() && g.is_finite() && p < 1e19 {
+                self.brrow_cal[0] += g;
+                self.brrow_cal[1] += p;
+            }
+        }
     }
 
     /// 点 `x` での列 `j` の値。`j >= n` なら行の左辺 ÷ 刻み

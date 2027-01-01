@@ -1675,6 +1675,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) pc: Pseudocost,
     /// 試作 `ENOMOTO_MIP_BRROW` ([`super::brrow`]): 左辺が小数の行で分ける分枝の、行の刻みの表 (切なら `None`)
     pub(super) brrow: Option<std::sync::Arc<super::brrow::Units>>,
+    /// `ENOMOTO_MIP_BRROW` の `b`: 強分枝で測った伸びの和と、同じ候補の双対単体法 1 歩分の伸びの和 (予測の目盛り合わせ)
+    pub(super) brrow_cal: [f64; 2],
     /// 試作 `ENOMOTO_MIP_DUALSTACK` ([`super::dualstack`]): 列ごとの、いちばん強い双対の根拠
     pub(super) ds: super::dualstack::Store,
     pub(super) incumbent: Option<(f64, Vec<f64>)>,
@@ -10897,6 +10899,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         lp,
         queue: NodeQueue::new(),
         brrow: None,
+        brrow_cal: [0.0; 2],
         pc: snap.as_ref().map_or_else(
             || {
                 let mut pc = Pseudocost::new(p.n);
@@ -35645,6 +35648,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             cands.extend(rows.into_iter().map(|(j, v)| (j, v, score_of(self, j, v, node_obj))));
         }
+        // `ENOMOTO_MIP_BRROW` の `b`: 観測のない候補 (列も行も) の初めの予測を、平均の擬似費用でなく双対単体法 1 歩分の伸びにする
+        let mut brpen: crate::fixhash::HashMap<usize, [f64; 2]> = crate::fixhash::HashMap::default();
+        if self.brrow.is_some() && super::brrow::has('b') && hybrid {
+            brpen = self.brrow_penalties(&cands, node_obj);
+            for c in cands.iter_mut() {
+                if let Some(&u) = brpen.get(&c.0) {
+                    c.2 = self.brrow_score(c.0, self.bfr(c.0, c.1), u);
+                }
+            }
+        }
         // 診断 (p2inf_20261119 8 節): RAMP の重みを 0 にしたときの 1 位と比べる (選び方には使わない)
         if cw_ramp().is_some() && !self.params.submip && !cands.is_empty() {
             self.cwr_diag[0] += 1;
@@ -37045,6 +37058,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             // 整数の LP 解は呼び出し側で扱う
                             return BranchAction::Resolve;
                         }
+                        // `ENOMOTO_MIP_BRROW`: 行の候補も新しい LP 解で作り直す (`nf` は列だけのまま渡す)
+                        let mut nc = nf.clone();
+                        if self.brrow.is_some() {
+                            let rows = self.brrow_cands();
+                            if super::brrow::has('f') && !rows.is_empty() {
+                                nc.clear();
+                            }
+                            nc.extend(rows);
+                        }
                         node_obj = o;
                         bound_changes = 0;
                         pre.clear();
@@ -37052,7 +37074,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         // 今までの最良の候補は、まだ分数で、分ける値の整数部分が同じなら残す (子の LP の値は、境界が締まった
                         // LP では下がらないので、下界として使ってよい)
                         if let Some((bj, bv, bs)) = best {
-                            match nf.iter().find(|&&(k, _)| k == bj) {
+                            match nc.iter().find(|&&(k, _)| k == bj) {
                                 Some(&(_, nv)) if nv.floor() == bv.floor() => best = Some((bj, nv, bs)),
                                 _ => {
                                     best = None;
@@ -37062,7 +37084,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                         // 残りの候補を新しい LP 解で作り直す (調べた候補は除く)
                         let done: crate::fixhash::HashSet<usize> = cands[..ci].iter().map(|c| c.0).collect();
-                        let mut rest: Vec<(usize, f64, f64)> = nf.iter().filter(|c| !done.contains(&c.0)).map(|&(k, vk)| (k, vk, score_of(self, k, vk, node_obj))).collect();
+                        let mut rest: Vec<(usize, f64, f64)> = nc.iter().filter(|c| !done.contains(&c.0)).map(|&(k, vk)| (k, vk, score_of(self, k, vk, node_obj))).collect();
                         rest.sort_by(|a, b| b.2.total_cmp(&a.2));
                         cands.truncate(ci);
                         cands.extend(rest);
@@ -37099,6 +37121,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             let score = if hybrid { self.pc.hybrid_score_with_gains(j, gains[0], gains[1]) } else { super::pseudocost::gain_prod(gains[0].max(1e-6), gains[1].max(1e-6)) };
             sb_eval.push((pscore, score));
+            if let Some(&u) = brpen.get(&j) {
+                self.brrow_calibrate(self.bfr(j, v), u, gains, node_obj);
+            }
             if dcq {
                 dcb_ev.push((j, gains, score));
                 dcq_g.push((j, super::pseudocost::gain_prod(gains[0].max(1e-6), gains[1].max(1e-6)).sqrt()));
