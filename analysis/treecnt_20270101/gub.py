@@ -1,4 +1,4 @@
-"""A: 組の分枝の数え。python3 gub.py <問題> <書き出しの接頭辞 (…_t0)> <出力.jsonl> [count|tree|clq|dis] [種=1]
+"""A: 組の分枝の数え。python3 gub.py <問題> <書き出しの接頭辞 (…_t0)> <出力.jsonl> [count|tree|clq|dis|ecut] [種=1]
 書き出し (run_dump.py、ENOMOTO_MIP_DIAG_RECUTDUMP) の pool.mps (前処理の後の問題 + 根のカット + 大域の境界、最適値を打ち切り値に使った固定つき) を highspy の LP で解く。
 ソルバーの木とは別の、外の小さな木で測る。1T、HiGHS の双対単体法。
 
@@ -63,7 +63,7 @@ def mat(S): # 和の行列
     if not S: return None
     return sp.csr_matrix((np.concatenate([w for _, w in S]), np.concatenate([j for j, _ in S]), np.cumsum([0] + [len(j) for j, _ in S])), shape=(len(S), n))
 G1 = [(j, np.ones(len(j))) for j in gubs]; S1 = [(j, np.ones(len(j))) for j in sums]; MG, MS, MI = mat(G1), mat(S1), mat(ints)
-ROWINT = np.array([isint[M.indices[M.indptr[i]:M.indptr[i + 1]]].all() and np.abs(M.data[M.indptr[i]:M.indptr[i + 1]] - np.round(M.data[M.indptr[i]:M.indptr[i + 1]])).max(initial=0) < 1e-9 for i in range(m0)], bool) if mode in ('dis', 'tree') else None
+ROWINT = np.array([isint[M.indices[M.indptr[i]:M.indptr[i + 1]]].all() and np.abs(M.data[M.indptr[i]:M.indptr[i + 1]] - np.round(M.data[M.indptr[i]:M.indptr[i + 1]])).max(initial=0) < 1e-9 for i in range(m0)], bool) if mode in ('dis', 'tree', 'ecut') else None
 refc = {}
 def refrow(k): # 組の列を一番多く含み、係数が 1 通りでないほかの行の係数 (順序の手がかり)
     if k not in refc:
@@ -224,6 +224,93 @@ def clqnode(z, x, dj, bas, lo, up, bc): # clq: クリークを出どころごと
             for e in S: a0, a1, b0, b1 = e["g"]; e["g0"] = g0; e["phi"] = [phi((a0, a1)), phi((b0, b1)), phi((a0, b0)), phi((a1, b1, g0))]
         r += S
     return r, phi([v / GAP for v in bc[1]])
+def side_dual(J, w, a, b): # 行 a <= w x <= b を足して解き、行の双対だけの式 (π_k x >= b_k) を返す。実行不能・打ち切りなら None
+    i = h.getNumRow(); h.addRow(a, b, len(J), np.asarray(J, np.int32), np.asarray(w, float)); h.setOptionValue("objective_bound", INF); v = solve(-INF, True); h.setOptionValue("objective_bound", CUT); r = None
+    if v[1] == "cut" and h.getModelStatus() != highspy.HighsModelStatus.kInfeasible or v[1] == "opt":
+        S_ = h.getSolution(); y = np.array(S_.row_dual); LL = h.getLp(); l, u = np.array(LL.row_lower_), np.array(LL.row_upper_); y[((y > 0) & (l <= -INF)) | ((y < 0) & (u >= INF))] = 0; y[np.abs(y) < 1e-11] = 0; aa = LL.a_matrix_
+        N_ = (sp.csc_matrix if aa.format_ == highspy.MatrixFormat.kColwise else sp.csr_matrix)((np.array(aa.value_), np.array(aa.index_), np.array(aa.start_)), shape=(LL.num_row_, n)); nz = y != 0
+        r = (np.asarray(N_.T @ y).ravel(), float(y[nz] @ np.where(y > 0, l, u)[nz]), np.array(S_.col_dual), np.array(S_.row_dual), b if b < INF else a, N_, l, u)
+    h.deleteRows(1, np.array([i], dtype=np.int32)); return r
+def dcut(s0, s1, x, lo, up, norm, P=None): # 離接カット α x >= β。境界 lo・up で正しい。norm 1 = 両側の双対の式をそのまま合わせる。
+    # norm 2 = 親の LP の式を引いてから、右辺をそろえて合わせる (交差カットの形): (d0 - dk) x + (y0 - yk) A x = u_k π x >= u_k π0_k を、境界・行の余り (>= 0) で書き直し、右辺で割って係数ごとに大きい方
+    fl, fu = lo > -INF, up < INF; atl = np.where(fl, x - lo, INF) <= np.where(fu, up - x, INF); s = np.where(atl, lo, up); bad = np.abs(s) >= INF; s = np.where(bad, 0, s); sg = np.where(atl, 1.0, -1.0)
+    if norm == 1:
+        a0, b0, a1, b1 = s0[0], s0[1], s1[0], s1[1]
+        if ((np.abs(a0 - a1) > 1e-9) & bad).any(): return None
+        al = np.where(atl, np.maximum(a0, a1), np.minimum(a0, a1)); be = min(b0 - float(a0 @ s), b1 - float(a1 @ s)) + float(al @ s)
+    else:
+        d0, y0 = P; A_ = s0[5][:-1]; l, u = s0[6][:-1], s0[7][:-1]; r = A_ @ x; rl = np.where(l > -INF, r - l, INF) <= np.where(u < INF, u - r, INF); rb = np.where(rl, l, u); rn = np.abs(rb) >= INF; rb = np.where(rn, 0, rb); rs = np.where(rl, 1.0, -1.0); C_ = []
+        for sk in (s0, s1):
+            dc, dy = d0 - sk[2], y0 - sk[3][:-1]; rhs = sk[3][-1] * sk[4] - float(dc @ s) - float(dy @ rb)
+            if rhs <= 1e-7 * GAP or ((np.abs(dy) > 1e-9) & rn).any() or ((np.abs(dc) > 1e-9) & bad).any(): return None
+            C_.append((dc * sg / rhs, dy * rs / rhs))
+        cx, cs = np.maximum(C_[0][0], C_[1][0]), np.maximum(C_[0][1], C_[1][1]); cs[rn] = 0; cx[bad] = 0; al = cx * sg + A_.T @ (cs * rs); be = 1 + float((cx * sg) @ s) + float((cs * rs) @ rb)
+    m = np.abs(al).max()
+    if not m > 0: return None
+    al, be = al / m, be / m; sm = (np.abs(al) < 1e-9) & (al != 0) # ごく小さい係数は境界で外す
+    if (sm & (np.where(al > 0, up, -lo) >= INF)).any(): return None
+    be -= float((al * np.where(al > 0, up, lo))[sm].sum()); al[sm] = 0; return al, be - 1e-9 * max(1, abs(be))
+def asum(d): return (d[2][0], d[2][1], d[3]) if d[0] == "sum" or d[0] == "int" else None
+def cands(x, lo, up, dj, ng, nk, nd):
+    r = [(k, asum(d), d[0] + " " + d[1]) for k, d, _ in sugg_groups(x, lo, up, ng) if d[0] != "gub"] + [(k, asum(d), "D") for _, k, d in disj(x, lo, up)[:nd]]
+    for k, d, _ in sugg_clq(x, lo, up, dj, nk): J, w, r0 = ones(d[2]); r.append((k, (J.astype(np.int64), w, float(w @ x[J])), "クリーク " + d[1]))
+    return [(k, (J, w, v), t) for k, (J, w, v), t in r if min(fr(v), 1 - fr(v)) > 1e-5]
+def ecut(z, x, dj, bas, lo, up, y0):
+    R0 = h.getNumRow(); out = dict(single=[], rounds={}); loc = (lo > lo0 + 1e-9).any() or (up < up0 - 1e-9).any(); x_, dj_, bas_ = x, dj, bas
+    def best(x, dj, bas, zz): # 候補を両側解いて、小さい側の順に
+        h.setBasis(bas); C_ = []
+        for k, q, t in cands(x, lo, up, dj, 15, 15, 10): C_.append((probe(zz, ("sum", t, (q[0], q[1]), q[2]), bas, lo, up, n), k, q, t))
+        C_.sort(key=lambda e: -min(e[0])); return C_
+    B0 = best(x, dj, bas, z); out["cand"] = [[e[3], e[0][0] / GAP, e[0][1] / GAP] for e in B0]; mb = min(B0[0][0]) / GAP if B0 else 0.0; out["best"] = mb
+    def add(al, be): J = np.flatnonzero(al); h.addRow(be, INF, len(J), J.astype(np.int32), al[J])
+    def duals(C_, bas, k): # 上位 k 本の離接の両側の双対
+        r = []
+        for g_, _, (J, w, v), t in C_[:k]:
+            if min(g_) <= 1e-3 * GAP: break
+            h.setBasis(bas); s0 = side_dual(J, w, -INF, math.floor(v)); h.setBasis(bas); s1 = side_dual(J, w, math.ceil(v), INF); r.append((g_, t, s0, s1, (J, w, v)))
+        return r
+    DU = duals(B0, bas, 10); out["onesided"] = sum(d[2] is None or d[3] is None for d in DU)
+    for q_, (g_, t, s0, s1, (J, w, v)) in enumerate(DU[:5]):
+        if s0 is None or s1 is None: continue
+        e = dict(t=t, br=min(g_) / GAP)
+        for nm in (1, 2):
+            for tag, l, u in (("節", lo, up),) + ((("大域", lo0, up0),) if loc else ()):
+                c = dcut(s0, s1, x, l, u, nm, (dj, y0))
+                if c is None: continue
+                h.setBasis(bas); add(*c); e[f"{tag}{nm}"] = (solve(z, True)[0] - z) / GAP; e[f"nz{tag}{nm}"] = int((c[0] != 0).sum()); h.deleteRows(1, np.array([R0], dtype=np.int32))
+                if q_ == 0: # 検算: 両側の LP で α x の最小が β 以上か (負なら誤り)
+                    h.changeColsCost(n, np.arange(n, dtype=np.int32), c[0]); mv = []; h.setOptionValue("objective_bound", INF)
+                    if tag == "大域": h.changeColsBounds(n, np.arange(n, dtype=np.int32), lo0, up0)
+                    for a, b in ((-INF, math.floor(v)), (math.ceil(v), INF)):
+                        h.addRow(a, b, len(J), np.asarray(J, np.int32), np.asarray(w, float)); h.run()
+                        if h.getModelStatus() == highspy.HighsModelStatus.kOptimal: mv.append(h.getInfo().objective_function_value - lp.offset_ - c[1])
+                        h.deleteRows(1, np.array([R0], dtype=np.int32))
+                    h.changeColsCost(n, np.arange(n, dtype=np.int32), cost); h.changeColsBounds(n, np.arange(n, dtype=np.int32), lo, up); h.setOptionValue("objective_bound", CUT); e[f"chk{tag}{nm}"] = min(mv) if mv else None
+        out["single"].append(e)
+    for tag, l, u in (("節", lo, up),) + ((("大域", lo0, up0),) if loc else ()): # 3 周。上位 10 本の離接から、2 つの正規化のカットを全部足す
+        zz, xx, djj, bb, yy = z, x, dj, bas, y0; C_ = B0; tr = []; pv = {e[1]: min(e[0]) for e in B0}; corr = []
+        for it in range(3):
+            if time.time() - T0 > WALL * 2: break
+            m_ = 0
+            for g_, t, s0, s1, q in (DU if it == 0 else duals(C_, bb, 10)):
+                if s0 is None or s1 is None:
+                    o = s1 if s0 is None else s0
+                    if o is not None: J, w, v = q; h.addRow(*((math.ceil(v), INF) if s0 is None else (-INF, math.floor(v))), len(J), np.asarray(J, np.int32), np.asarray(w, float)) if not loc or tag == "節" else None; m_ += 1
+                    continue
+                for nm in (1, 2):
+                    c = dcut(s0, s1, xx, l, u, nm, (djj, yy))
+                    if c is not None: add(*c); m_ += 1
+            if not m_: break
+            b2 = h.getBasis(); nr_ = h.getNumRow(); b2.col_status = bb.col_status; b2.row_status = list(bb.row_status) + [highspy.HighsBasisStatus.kBasic] * (nr_ - len(bb.row_status)); b2.valid = True; h.setBasis(b2); zn, st_ = solve(zz, True); tr.append([(zn - z) / GAP, m_])
+            if st_ != "opt": break
+            zz = zn; S_ = h.getSolution(); xx, djj, bb = np.array(S_.col_value), np.array(S_.col_dual), h.getBasis(); yy = np.array(S_.row_dual)
+            if it < 2 and mode == "ecut":
+                C_ = best(xx, djj, bb, zz); tr[-1].append(min(C_[0][0]) / GAP if C_ else 0.0); corr += [[pv[e[1]] / GAP, min(e[0]) / GAP] for e in C_ if e[1] in pv]; pv.update({e[1]: min(e[0]) for e in C_})
+        out["rounds"][tag] = tr; out["corr_" + tag] = corr
+        if h.getNumRow() > R0: h.deleteRows(h.getNumRow() - R0, np.arange(R0, h.getNumRow(), dtype=np.int32))
+    return out
+import zlib
+def kid(k): return zlib.crc32(repr([a if isinstance(a, (str, int)) else a.hex() for a in k]).encode())
 def prod(g): return max(g[0], EPS) * max(g[1], EPS)
 def learn(q, d, g, s):
     w = hist.setdefault(q, [0.0, 0]); f = s["s"] if d[0] != "col" else min(fr(d[3]), 1 - fr(d[3]))
@@ -264,7 +351,7 @@ def run(kc, kg, order, arm=""):
         z, st = solve(nd.lb, True)
         if st == "cut": continue
         if st == "lim": why = "節の LP"; break
-        x = np.array(h.getSolution().col_value); dj = np.array(h.getSolution().col_dual); bas = h.getBasis(); C = sugg_cols(x, lo, up, kc); DJ = disj(x, lo, up) if mode == "dis" or arm == "D" else []
+        x = np.array(h.getSolution().col_value); dj = np.array(h.getSolution().col_dual); y0 = np.array(h.getSolution().row_dual); bas = h.getBasis(); C = sugg_cols(x, lo, up, kc); DJ = disj(x, lo, up) if mode in ("dis", "ecut") or arm == "D" else []
         if not C: leaf = min(leaf, z); continue
         R = [(prod(g := probe(z, d, bas, lo, up, n)), g, k, d, s) for k, d, s in C]
         Q = [(prod(g := probe(z, d, bas, lo, up, n)), g, k, d, s) for k, d, s in ([] if not kg or mode == "clq" else [(k, d, {"s": 1.0}) for _, k, d in DJ[:kg]] if arm == "D" else sugg_clq(x, lo, up, dj, kg) if arm == "K" else sugg_groups(x, lo, up, kg))]
@@ -282,6 +369,9 @@ def run(kc, kg, order, arm=""):
                 rk = list(range(min(10, len(DJ)))) + ([int(v_) for v_ in np.unique(np.linspace(10, len(DJ) - 1, 10).round())] if len(DJ) > 10 else []); dd = []
                 for i_ in rk: s_ = stat["iters"]; g_ = probe(z, DJ[i_][2], bas, lo, up, n); dd.append([i_, DJ[i_][0], len(DJ[i_][2][2][0]), DJ[i_][2][3], g_[0] / GAP, g_[1] / GAP, stat["iters"] - s_])
                 rec[-1]["dis"] = dd; rec[-1]["nd"] = len(DJ); s_ = stat["iters"]; [probe(z, e[3], bas, lo, up, n) for e in R[:10]]; a_ = stat["iters"]; [probe(z, e[3], bas, lo, up, n) for e in Q[:10]]; rec[-1]["it"] = [(a_ - s_) / max(1, len(R[:10])), (stat["iters"] - a_) / max(1, len(Q[:10]))]
+            if mode == "ecut":
+                X_ = [(d, k, g_) for g_, d, k in [(probe(z, d, bas, lo, up, n), d, k) for _, k, d in DJ[:10]]]; rec[-1]["hist"] = [["列" if d[0] == "col" else "D" if d[1] == "D" else "組", kid(k), g_[0] / GAP, g_[1] / GAP] for d, k, g_ in [(e[3], e[2], e[1]) for e in R + Q] + X_]
+                if done <= 4: rec[-1]["E"] = ecut(z, x, dj, bas, lo, up, y0); h.setBasis(bas)
         use[b[3][0]] = use.get(b[3][0], 0) + 1
         for sd in (0, 1):
             c = child(nd, b[3], sd, lo, up, b[1], bas, ids + 1); c.lb = max(c.lb, z); ids += 1
