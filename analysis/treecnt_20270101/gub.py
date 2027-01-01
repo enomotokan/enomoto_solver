@@ -356,11 +356,8 @@ def allcands(x, dj, lo, up, nc, ng, nk, nd, nr): # 全種類の候補と軽い�
         pr = [CQ.propagate(M, Mc, rlo, rup, lo, up, isint, np.asarray(L2, np.int64), n, None, None) if len(L2) else 0 for L2 in s2] if s2 else [0, 0]; hs = hist2.get(k)
         out.append((k, d, dict(f=min(f, 1 - f), dep=min(f, 1 - f) / nw, pen=R_, pr=pr, row=int(d[0] != "col"), hs=[hs[0] / hs[2], hs[1] / hs[2]] if hs else None)))
     return out
-def light(AC): # 罰金の積の順位 + 履歴の順位 (履歴は「ある」ものを先に)
-    a = sorted(range(len(AC)), key=lambda i: -max(AC[i][2]["pen"][0], 1e-9) * max(AC[i][2]["pen"][1], 1e-9)); b = sorted(range(len(AC)), key=lambda i: -(max(AC[i][2]["hs"][0], 1e-6) * max(AC[i][2]["hs"][1], 1e-6) if AC[i][2]["hs"] else -1)); r = [0] * len(AC)
-    for o in (a, b):
-        for k, i in enumerate(o): r[i] += k
-    return [AC[i] for i in sorted(range(len(AC)), key=lambda i: r[i])]
+def light(AC): # 罰金 (積) の順 (mix の「選ぶ」側の 18 問で最良だった点数。1.3 節)
+    return sorted(AC, key=lambda e: -max(e[2]["pen"][0], 1e-9) * max(e[2]["pen"][1], 1e-9))
 hist2 = {} # 候補の鍵 -> 両側の伸びの和と回数 (この木の前の節)
 def learn2(k, g_): w = hist2.setdefault(k, [0.0, 0.0, 0]); w[0] += g_[0] / GAP; w[1] += g_[1] / GAP; w[2] += 1
 def kind(d): return "列" if d[0] == "col" else "クリーク" + ("全体" if not len(d[3]) else "半分") if d[0] == "one" else d[1] if d[1] in ("D", "R", "Rカット") else "和の全部" if d[1].endswith("全部") else "整数の和" if d[0] == "int" else "和の一部"
