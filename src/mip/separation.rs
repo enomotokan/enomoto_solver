@@ -9207,7 +9207,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// LP の行に局所カット (`ENOMOTO_MIP_LOCALCUT`) が入っているか
     pub(super) fn local_rows_in_lp(&self) -> bool {
-        !self.local_cut_ids.is_empty()
+        !self.local_cut_ids.is_empty() || (self.dom.has_node_rows() && !super::brrow::has('p'))
     }
 
     /// 試作 `ENOMOTO_MIP_ROWSYMH` の `g`: LP の行 `i` が支配のカットか
