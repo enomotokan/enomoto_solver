@@ -26,7 +26,7 @@ class Span:
             if a is None or j not in s.piv: continue
             for k, b in s.piv[j].items():
                 v = (r.get(k, 0) - a * b) % q
-                if v: 
+                if v:
                     if k not in r and k in s.piv: todo.append(k)
                     r[k] = v
                 else: r.pop(k, None)
@@ -70,7 +70,7 @@ def one(a):
                     if e is None: continue
                     c, (b,), _, _ = e; b -= sum(a * int(fx[j]) for j, a in c.items() if j in fx); c = {j: a for j, a in c.items() if j not in fx}
                     if not c: continue
-                    h = gcd(*c.values()); 
+                    h = gcd(*c.values());
                     if b % h: continue
                     L.append({j: a // h for j, a in c.items()} | {-1: b // h})
                     for j in c: S.cnt[j] = S.cnt.get(j, 0) + 1
