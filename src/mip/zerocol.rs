@@ -9,9 +9,13 @@
 //! 根の終わりの ACFIX は同じ列をほぼ同じ本数だけ消す (README の 8 節) ので、`m` では内点法を足さずに前へ移す: 回す条件 (両側とも無限の自由な列がない)・
 //! 予算 (全体の `ENOMOTO_T_MIP_IPM_TIME_FRAC`、1 スレッドは手間でも数える) は ACFIX のものを使い、回したら最初の根の ACFIX を省く。
 //!
+//! `r`: 前処理の終わりでなく、最初の根の LP の直後 (カットの前) に回す ([`Solver::zerocol_root`])。`m` は、根の LP の前や直後で終わる問題 (ns1116954 は 3 秒 → 19 秒)
+//! と、根の LP が予算を越えて既定なら ACFIX を省く問題に、払わなくてよい内点法を払わせていた。`r` は根の LP が予算内のときだけ回し、固定があって得なら再スタートする。
+//!
 //! 値の文字: `1` は `am`。`a` 内点法 1 回の双対で証明。`m` ACFIX の条件と予算で回し、根の ACFIX の代わりにする。`t` 1 行の記録をいつも出す。`k` 反復ごとに固定できる数を記録。`x` 記録の後にプロセスを終える (数えるだけ)
 
 use super::problem::MipProblem;
+use super::solver::Solver;
 use super::Presolved;
 use std::time::{Duration, Instant};
 
@@ -58,7 +62,7 @@ fn count(p: &MipProblem, g: f64, d: &[f64]) -> usize {
 }
 
 /// 前処理の終わりの問題 `q` の締め。戻り値は (列, 上限を締めるか, 新しい境界) の並び
-fn find(q: &MipProblem, m: &str, params: &super::solver::MipParams, ran: &mut bool) -> Vec<(usize, bool, f64)> {
+fn find(q: &MipProblem, m: &str, params: &super::solver::MipParams, ran: &mut Option<u32>) -> Vec<(usize, bool, f64)> {
     let verbose = params.verbose;
     let t0 = Instant::now();
     let nfree = (0..q.n).filter(|&j| q.is_int[j] && q.col_lo[j] < q.col_up[j]).count();
@@ -73,7 +77,7 @@ fn find(q: &MipProblem, m: &str, params: &super::solver::MipParams, ran: &mut bo
             }
             return Vec::new();
         }
-        *ran = true;
+        *ran = Some(0);
     }
     let Some(_mg) = crate::memguard::acquire(crate::memguard::Kind::Ipm, crate::memguard::est_ipm(q.m, q.n, q.nnz)) else {
         return Vec::new();
@@ -133,7 +137,7 @@ fn find(q: &MipProblem, m: &str, params: &super::solver::MipParams, ran: &mut bo
 }
 
 /// 前処理の結果 `r` (前処理が何も減らさなければ `None`、問題は `p`) に当てる。固定があれば、境界を締めた問題に前処理をもう一巡かけ、後処理を並べる
-pub(super) fn after_presolve(p: &MipProblem, r: Option<Presolved>, params: &super::solver::MipParams, ran: &mut bool) -> Option<Presolved> {
+pub(super) fn after_presolve(p: &MipProblem, r: Option<Presolved>, params: &super::solver::MipParams, ran: &mut Option<u32>) -> Option<Presolved> {
     let verbose = params.verbose;
     let Some(m) = mode() else { return r };
     if super::presolve_stop() {
@@ -172,5 +176,43 @@ pub(super) fn after_presolve(p: &MipProblem, r: Option<Presolved>, params: &supe
             Some(Presolved::Reduced { prob, postsolve, scaling })
         }
         _ => Some(Presolved::Reduced { prob: q, postsolve, scaling }),
+    }
+}
+
+impl<L: super::lp_api::MipLp> Solver<'_, L> {
+    /// `r`: 根の LP の直後。回す条件は ACFIX (丸めの内点法) と同じで、根の LP が予算 (全体の割合) 以内のときだけ。証明できた締めを大域の境界に当て、
+    /// 再スタートが得なら `true`: (消えた整数列の割合) × 残り時間 が、やり直しの手間 (ここまでの時間 = 前処理と根の LP) を越えるとき。
+    /// 得でなければ締めは残してそのまま続け、根の終わりの ACFIX は省く
+    pub(super) fn zerocol_root(&mut self) -> bool {
+        let p = self.p;
+        let budget = if self.params.frac_tl().is_finite() { tunable!("ENOMOTO_T_MIP_IPM_TIME_FRAC", 0.05, f64) * self.params.frac_tl() } else { 10.0 };
+        let det = super::solver::det1t('i');
+        let lp_secs = if det { self.root_lp_ticks * 1e-9 } else { self.root_lp_secs };
+        if lp_secs > budget {
+            if self.params.verbose {
+                eprintln!("MIP: ZEROCOL: r: skipped (root LP {lp_secs:.2}s > budget {budget:.2}s)");
+            }
+            return false;
+        }
+        let mut ran = None;
+        let n0 = self.newly_fixed_ints();
+        let f = find(p, "amr", &self.params, &mut ran);
+        self.params.zerocol_ran = ran;
+        for (j, up, v) in f {
+            let (lo, hi) = (self.dom.global_lo[j], self.dom.global_up[j]);
+            if up && v < hi {
+                self.tighten_global_here(j, true, v.max(lo));
+            } else if !up && v > lo {
+                self.tighten_global_here(j, false, v.min(hi));
+            }
+        }
+        let newly = self.newly_fixed_ints() - n0;
+        let free = p.nint.saturating_sub(self.root_fixed0).max(1);
+        let (left, spent) = (self.secs_left(), if det { crate::ticks::total() * 1e-9 } else { self.start.elapsed().as_secs_f64() });
+        let go = newly > 0 && newly as f64 / free as f64 * left > spent;
+        if self.params.verbose && newly > 0 {
+            eprintln!("MIP: ZEROCOL: r: {newly} of {free} free integer columns fixed after the root LP; share x time left ({left:.1}s) vs time so far {spent:.2}s -> restart {go}");
+        }
+        go
     }
 }

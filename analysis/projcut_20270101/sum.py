@@ -4,7 +4,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from probs import P58
 D = Path(__file__).resolve().parent; SOL = {t[1]: float(t[2]) for t in map(str.split, open(D.parents[1] / "scripts/miplib2017-v31.solu")) if len(t) == 3 and t[0] in ("=opt=", "=best=")}  # 隙間を測るだけなので、最良値でもよい
-R = [json.loads(l) for l in open(sys.argv[1] if len(sys.argv) > 1 else D / "ana.jsonl")]; G = defaultdict(list)
+R = [json.loads(l) for f in (sys.argv[1:] or [D / "ana.jsonl"]) for l in open(f)]; G = defaultdict(list)
 for r in R: G[r["problem"]].append(r)
 GAP = {p: abs(SOL[p] - g["lp0"]) for p, v in G.items() if p in SOL for g in [min(v, key=lambda r: r["k"])] if "lp0" in g}
 print("隙間の分からない問題 (伸びの最大で割る)", [p for p in G if p not in GAP]); print("回", len(R), "飛ばした", Counter(r.get("skip", "")[:40] for r in R if r.get("skip")), "生が一致", Counter(r.get("match") for r in R if not r.get("skip")), "等式なしの回", sum(r.get("neq") == 0 for r in R))
@@ -25,9 +25,9 @@ for h, step in (("1 回分", 0), ("続き 3 回分", 2)):
         g = [r for r in G[p] if r.get("match") and r["neq"] > 0 and r.get("z0") is not None and all(len(r.get("z_" + a, [])) > step and r["z_" + a][step] is not None for a in ("raw",) + ARMS)]
         if not g: continue
         n += 1; d = {a: sum(r["z_" + a][step] - r["z0"] for r in g) for a in ("raw",) + ARMS}; tol = 1e-6 * max(1, abs(g[0]["z0"])) ; e = max(d["raw"], 0)
-        gap = GAP.get(p) or max(1e-9, max(abs(v) for v in d.values()), tol); row = []
+        gap = GAP.get(p, 0); tiny = p in GAP and gap <= tol; gap = gap if gap > tol else max(1e-9, max(abs(v) for v in d.values()), tol); row = []
         for a in ARMS:
-            x, y = max(d[a], 0), e; q = math.log((x / gap + 1e-3) / (y / gap + 1e-3)); L[a].append(q); t = 2
+            x, y = max(d[a], 0), e; q = math.log((x / gap + 1e-3) / (y / gap + 1e-3)); L[a].append(0.0 if tiny else q); t = 2
             if abs(d[a] - d["raw"]) > tol: t = 0 if x >= 1.05 * y else 1 if y >= 1.05 * x else 2
             W[a][t] += 1; row.append(f"{x / y:.3f}{'○' if t == 0 else '×' if t == 1 else ''}" if y > tol else ("0" if x <= tol else "生は 0") + ("○" if t == 0 else ""))
             if abs(x - y) / gap > 1e-3 and t < 2: WG[a][t] += 1
