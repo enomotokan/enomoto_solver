@@ -845,7 +845,6 @@ impl ParHold {
     pub(crate) fn enter(extra: usize) -> Self {
         if extra > 0 {
             PAR_EXTRA.fetch_add(extra, std::sync::atomic::Ordering::Relaxed);
-            PAR_OWN.with(|o| o.set(o.get() + extra));
         }
         ParHold(extra)
     }
@@ -855,19 +854,8 @@ impl Drop for ParHold {
     fn drop(&mut self) {
         if self.0 > 0 {
             PAR_EXTRA.fetch_sub(self.0, std::sync::atomic::Ordering::Relaxed);
-            PAR_OWN.with(|o| o.set(o.get().saturating_sub(self.0)));
         }
     }
-}
-
-thread_local! {
-    /// [`PAR_EXTRA`] のうち、このスレッドが自分で足した分
-    static PAR_OWN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// ほかのスレッドが足した並列の区間の本数 ([`PAR_EXTRA`] − 自分の分)。自分の中の並列の区間を待って止まらないように分ける ([`super::rootalns`])
-pub(crate) fn par_extra_others() -> usize {
-    PAR_EXTRA.load(std::sync::atomic::Ordering::Relaxed).saturating_sub(PAR_OWN.with(|o| o.get()))
 }
 
 /// 求解のスレッドの数 ([`set_threads`] で置いた値。口を使わないなら 0)
