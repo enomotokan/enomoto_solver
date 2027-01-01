@@ -44,7 +44,7 @@ use super::{perturb_random, sparse_lu, NbStatus, SimplexResult, StdForm};
 use crate::interior_point::boxed::{solve_box_lp, solve_box_lp_warm, BoxIpmResult, WarmStart};
 use crate::interior_point::pdlp::{solve_pdlp, PdlpOptions, PdlpResult};
 use crate::interior_point::kkt::AugKkt;
-use crate::sparse::{csr_from_rows, csr_row_iter, sparse_dot_dense, FaerCsr};
+use crate::sparse::{csr_from_row_fn, csr_from_rows, csr_row_iter, sparse_dot_dense, FaerCsr};
 use crate::types::Status;
 use std::time::Instant;
 
@@ -741,8 +741,8 @@ fn ipm_prescaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], mode: 
             }
         }
     }
-    let rows: Vec<Vec<(usize, f64)>> = (0..m).map(|i| csr_row_iter(a, i).map(|(j, v)| (j, v * dr[i] * dc[j])).collect()).collect();
-    let a_s = csr_from_rows(&rows, n);
+    drop(rows);
+    let a_s = csr_from_row_fn(m, n, a.compute_nnz(), |i, r| r.extend(csr_row_iter(a, i).map(|(j, v)| (j, v * dr[i] * dc[j]))));
     let b_s = (0..m).map(|i| b[i] * dr[i]).collect();
     let c_s = (0..n).map(|j| c[j] * dc[j]).collect();
     let l_s = (0..n).map(|j| l[j] / dc[j]).collect();
@@ -758,10 +758,10 @@ fn reduce_fixed(std: &StdForm) -> Reduced {
     for (k, &j) in free_cols.iter().enumerate() {
         new_idx[j] = k;
     }
-    let mut rows_j: Vec<Vec<(usize, f64)>> = Vec::with_capacity(m);
     let mut b = std.b.clone();
-    for i in 0..m {
-        let mut r = Vec::with_capacity(std.rows.row(i).len());
+    let nnz = free_cols.iter().map(|&j| std.cols.col(j).len()).sum();
+    let a = csr_from_row_fn(m, free_cols.len(), nnz, |i, r| {
+        b[i] = std.b[i];
         for &(j, v) in std.rows.row(i) {
             if new_idx[j] != usize::MAX {
                 r.push((new_idx[j], v));
@@ -769,9 +769,7 @@ fn reduce_fixed(std: &StdForm) -> Reduced {
                 b[i] -= v * std.lb[j];
             }
         }
-        rows_j.push(r);
-    }
-    let a = csr_from_rows(&rows_j, free_cols.len());
+    });
     let l = free_cols.iter().map(|&j| std.lb[j]).collect();
     let u = free_cols.iter().map(|&j| std.ub[j]).collect();
     Reduced { free_cols, a, b, l, u }
