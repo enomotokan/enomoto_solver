@@ -22,6 +22,8 @@ if step == "obj": # 目的と平行な式 (1.13 節)
 RP = ["mas74", "mik-250-20-75-4", "gen-ip054", "gen-ip002", "mas76", "timtab1", "50v-10", "neos-3024952-loue", "nexp-150-20-8-5", "leo1", "neos-5195221-niemur", "roll3000"]
 if step == "rwhy": T = [(p, 1, 200, {"TN_ARMS": "MIX:r", "TN_NODES": "60", "TN_WHY": "12"}) for p in RP] # 丸めが損をする訳 (1.15 節)
 if step == "rfix": T = [(p, s, 150, {"TN_ARMS": a}) for s in (1, 2) for p in RP for a in ("MIX,MIX:r,MIX:r:h", "MIX:L,MIX:r:L,MIX:r:P")]
+EP = ["50v-10", "blp-ic98", "leo1", "n3div36", "milo-v12-6-r2-40-1", "uct-subprob", "lotsize", "neos-3024952-loue", "map10", "nexp-150-20-8-5", "neos-5107597-kakapo", "gen-ip054", "gen-ip002", "mas74", "mas76", "neos5", "pk1", "timtab1", "mik-250-20-75-4", "neos-1456979", "qiu", "roll3000", "supportcase26", "eil33-2"]
+if step == "ecut": T = [(p, s, 120, {"TN_ARMS": "C:oc,C:oc:e,MIX:oc,MIX:o,MIX:o:e,MIX:o:e3"}) for s in map(int, sys.argv[2:] or "12") for p in EP] # 双対から作るカットを木で (1.20 節)
 done = {(r["problem"], r["seed"], r.get("arm")) for r in map(json.loads, open(OUT))} if OUT.exists() else set()
 def one(t):
     p, s, w, e = t; a = [x for x in e.get("TN_ARMS", "C,CR,MIX").split(",") if (p, s, x) not in done]
