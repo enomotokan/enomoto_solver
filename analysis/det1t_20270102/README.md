@@ -32,3 +32,10 @@ LU の数え・スレッドごとの控え・HashMap の並び・アドレスは
 - 全体の上限の時刻を ZEROSIDE の子などのスレッドにも写す (`overrun::set_limit`)。
 - 前の形は `ENOMOTO_MIP_DET1T=onilkWPFGRJQ`。2 スレッド以上は変わらない。
 - 触っていない所: `resolve_unbounded_root` (`Q` で済み)、`acfix_dual` の壁時計の予算、対称性の検出・前処理などの秒、TIMEDEP の番人。
+
+## 4. 混んだ台での一致 (`loadcheck.py`、1T、種 1、節 200、6 本ずつ、12 本同時、4 コア)
+- P58: 58 問 × 6 本で割れ 0、時間切れ 0 (状態・目的・下界・節・反復・LP ごとの行)。
+
+## 5. 直した後の確かめ
+- cargo test (release、全件): 835 + 2 + 1 件通過、失敗 0 (もとから外してある 22 件は走らせていない)。
+- fuzz の一式 (`scripts/fuzz_all.sh`、1T): 21 本を完走、panic 0。食い違いは slack2 の 1 件・smallcoef の 7 件だけで、`N` なしでも同じ種・同じ値 (もとからあるもの)。
