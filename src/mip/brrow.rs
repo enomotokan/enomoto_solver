@@ -7,6 +7,7 @@
 //! `S`・`Q`・`D`) も候補にし、行を 1 本足して分ける (1 スレッドだけ)。`F` は式があれば必ず式で分ける (fuzz 用)。
 //! `m` は両側の観測がない式を予測だけでは選ばない、`w` は D を全部の小数の列から作って深さの順に取る、`g` は予測と実測を書き出す (診断)、
 //! `r` は `b` を行だけに (列は既定の予測のまま)、`M` は `m` を行にも広げたもの、`N` は候補を作り LP にも足すが選ばない (切り分け用)、
+//! `v` は見込める木の減り分が手間に見合う節・候補だけで行・式を作って測る、
 //! `s` はどの節でも列・行と式の上位を同じ本数だけ必ず強分枝する (切り分け用)。`b` は観測のない候補の初めの予測を罰金 (双対単体法 1 歩分の伸び) にする
 //!
 //! 値の文字: `1` (ほかの文字だけでもよい) で使う。`f` は候補があれば必ず行で分ける (fuzz 用)。`p` は節だけの行の上下限が LP にある間も、
@@ -29,8 +30,8 @@ pub(crate) fn has(c: char) -> bool {
     env_str!("ENOMOTO_MIP_BRROW").is_some_and(|v| v.contains(c))
 }
 
-/// 数え: [候補に行があった分枝の選び, 行で分けた節, 強分枝で片側が閉じて締めた行, 強分枝で測った行, 候補の行の延べ, 罰金を出した候補, その μ 秒, 種類ごとの (分けた節・強分枝した数) が 7〜9・10〜12, 作った式の延べ, 表に入れた式, LP に足した式の行, 分枝の後の伝播で締まった数 (列・行・式の順に 回数, 合計)]
-static STATS: [AtomicU64; 22] = [const { AtomicU64::new(0) }; 22];
+/// 数え: [候補に行があった分枝の選び, 行で分けた節, 強分枝で片側が閉じて締めた行, 強分枝で測った行, 候補の行の延べ, 罰金を出した候補, その μ 秒, 種類ごとの (分けた節・強分枝した数) が 7〜9・10〜12, 作った式の延べ, 表に入れた式, LP に足した式の行, 分枝の後の伝播で締まった数 (列・行・式の順に 回数, 合計), `v` で候補を作らなかった・作った節、測らなかった・測った行と式]
+static STATS: [AtomicU64; 26] = [const { AtomicU64::new(0) }; 26];
 
 pub(crate) fn count(k: usize, v: u64) {
     if v != 0 {
@@ -40,7 +41,7 @@ pub(crate) fn count(k: usize, v: u64) {
 
 pub(crate) fn report(nodes: u64) {
     let g = |k: usize| STATS[k].load(Relaxed);
-    eprintln!("BRROW: nodes {nodes} selections_with_rows {} branched_on_rows {} row_sides_closed {} rows_strong_branched {} row_candidates {} penalties {} penalty_secs {:.2} expr_branched sum {} clique {} disj {} expr_sb sum {} clique {} disj {} exprs made {} kept {} rows_added {} infer col {} {} row {} {} expr {} {}", g(0), g(1), g(2), g(3), g(4), g(5), g(6) as f64 * 1e-6, g(7), g(8), g(9), g(10), g(11), g(12), g(13), g(14), g(15), g(16), g(17), g(18), g(19), g(20), g(21));
+    eprintln!("BRROW: nodes {nodes} selections_with_rows {} branched_on_rows {} row_sides_closed {} rows_strong_branched {} row_candidates {} penalties {} penalty_secs {:.2} expr_branched sum {} clique {} disj {} expr_sb sum {} clique {} disj {} exprs made {} kept {} rows_added {} infer col {} {} row {} {} expr {} {} gen_skip {} gen_go {} test_skip {} test_go {}", g(0), g(1), g(2), g(3), g(4), g(5), g(6) as f64 * 1e-6, g(7), g(8), g(9), g(10), g(11), g(12), g(13), g(14), g(15), g(16), g(17), g(18), g(19), g(20), g(21), g(22), g(23), g(24), g(25));
 }
 
 /// 分けられる行の表
@@ -207,6 +208,99 @@ impl<L: MipLp> Solver<'_, L> {
         pen
     }
 
+    /// 測る前の両側の伸びの予測 [下, 上] (罰金があればそれ、なければ擬似費用)
+    pub(super) fn brv_pred(&self, j: usize, v: f64, pens: &HashMap<usize, [f64; 2]>) -> [f64; 2] {
+        let (cd, cu) = pens.get(&j).map_or_else(|| (self.pc.cost_down(j), self.pc.cost_up(j)), |&u| self.brrow_unit(j, u));
+        let f = self.bfr(j, v);
+        [cd * f, cu * (1.0 - f)]
+    }
+
+    /// 分枝の選びの始め: 比べる相手を、予測で一番の列にする
+    pub(super) fn brv_begin(&mut self, top: Option<(usize, f64)>, pens: &HashMap<usize, [f64; 2]>) {
+        let y = top.map_or(0.0, |(j, v)| y_of(self.brv_pred(j, v, pens)));
+        let w = &mut self.brx.v;
+        (w.best, w.col, w.cost, w.extra0) = (y, y, 0, self.brx.sb_extra);
+    }
+
+    /// この節で行・式の候補を作るか: 今までの縮み方で見込める木の減り分 (反復) が、今までの 1 節あたりの手間を上回るか。
+    /// 作った節の記録が擬似費用の信頼の数 `thr` に届くまでは作る
+    pub(super) fn brv_gen(&self, node_obj: f64, thr: f64) -> bool {
+        let (w, gap) = (&self.brx.v, self.prune_limit() - node_obj);
+        if (w.n as f64) < thr.max(1.0) || !gap.is_finite() {
+            return true;
+        }
+        // 減り分の期待値。e^ が溢れるなら、縮んだことがあるかだけで決める
+        let l = gap / w.col;
+        let gain = if l.exp().is_finite() { w.shrink.mean(|r| l.exp() - (l * r).exp()) } else { w.shrink.mean(|r| if r < 1.0 { f64::INFINITY } else { 0.0 }) };
+        let ok = gain * self.avg_node_iters().max(1) as f64 > w.total as f64 / w.n as f64;
+        count(22 + ok as usize, 1);
+        ok
+    }
+
+    /// 行・式の種類 (行・和・クリーク・D)
+    fn brv_kind(&self, j: usize) -> usize {
+        let m = self.p.n + self.p.m;
+        if j < m { 0 } else { 1 + self.brx.ex[j - m].kind as usize }
+    }
+
+    /// 行・式 `j` を強分枝するか: 同じ種類の今までの「実測 ÷ 予測」の分布で見た、今の一番より減る木の大きさ (反復) の期待値が、
+    /// 今までの 1 本あたりの反復を上回るか。その種類の記録が擬似費用の信頼の数 `thr` に届くまでは測る
+    pub(super) fn brv_worth(&mut self, j: usize, v: f64, pens: &HashMap<usize, [f64; 2]>, node_obj: f64, thr: f64) -> bool {
+        let gap = self.prune_limit() - node_obj;
+        let y = y_of(self.brv_pred(j, v, pens));
+        let k = self.brv_kind(j);
+        let w = &mut self.brx.v;
+        w.pre = (y, gap);
+        let h = &w.ratio[k][(y <= 0.0) as usize];
+        if w.tests == 0 || (h.n as f64) < thr.max(1.0) {
+            return true;
+        }
+        let unit = if y > 0.0 { y } else if gap.is_finite() { gap } else { return true };
+        // e^ が溢れるか隙間が無限なら、今の一番に勝ったことがありうるかだけで決める
+        let (best, t) = (w.best, |y: f64| (gap / y).exp());
+        let fin = gap.is_finite() && t(best).is_finite();
+        let gain = h.mean(|r| if r * unit <= best { 0.0 } else if fin { t(best) - t(r * unit) } else { f64::INFINITY });
+        let ok = gain * self.avg_node_iters().max(1) as f64 > self.brx.sb_extra as f64 / self.brx.v.tests as f64;
+        count(24 + ok as usize, 1);
+        ok
+    }
+
+    /// 強分枝で測った行・式の、実測 ÷ 予測を足す
+    pub(super) fn brv_measured(&mut self, j: usize, g: [f64; 2]) {
+        if j < self.p.n {
+            return;
+        }
+        let (k, y) = (self.brv_kind(j), y_of(g));
+        let (p, gap) = self.brx.v.pre;
+        if p > 0.0 && p.is_finite() {
+            self.brx.v.ratio[k][0].add(y / p);
+        } else if gap.is_finite() && gap > 0.0 {
+            self.brx.v.ratio[k][1].add(y / gap);
+        }
+    }
+
+    /// 候補 `j` の伸び (実測か予測) を見た。`best` なら今の一番になる
+    pub(super) fn brv_seen(&mut self, j: usize, g: [f64; 2], best: bool) {
+        let (y, n) = (y_of(g), self.p.n);
+        let w = &mut self.brx.v;
+        if j < n {
+            w.col = w.col.max(y);
+        }
+        if best {
+            w.best = y;
+        }
+    }
+
+    /// 候補を作った節の終わり: 縮み方と手間を足す
+    pub(super) fn brv_end(&mut self) {
+        self.brx_mark(None);
+        let extra = self.brx.sb_extra;
+        let w = &mut self.brx.v;
+        w.n += 1;
+        w.shrink.add(if w.best > w.col { w.col / w.best } else { 1.0 });
+        w.total += w.cost + (extra - w.extra0);
+    }
+
     /// 罰金で予測した候補の点数。観測のある側は擬似費用のまま、ない側は罰金 × (今までの実際の伸び ÷ 罰金)
     pub(super) fn brrow_score(&self, j: usize, frac: f64, u: [f64; 2]) -> f64 {
         self.pc.hybrid_score_unit(j, frac, self.brrow_unit(j, u))
@@ -281,6 +375,59 @@ pub(super) struct Exprs {
     depth: usize,
     pub sb_extra: u64,
     cur: Option<(usize, u64)>,
+    v: Worth,
+}
+
+/// `v` (手間を絞る) の控え。y = 1 / ln φ (φ^(−l) + φ^(−r) = 1 の φ、Le Bodic・Nemhauser 2017) で、隙間 G を閉じる木の大きさは e^(G / y)
+#[derive(Default)]
+struct Worth {
+    /// この節の今の一番の y、列の一番の y
+    best: f64,
+    col: f64,
+    /// 行・式を強分枝した本数 (反復の合計は `sb_extra`)
+    tests: u64,
+    /// 測る前の (y の予測, 隙間)
+    pre: (f64, f64),
+    /// この節の候補作りの手間 (反復に直したもの) と、始めの `sb_extra`
+    cost: u64,
+    extra0: u64,
+    /// 候補を作った節の数、ln T(選んだもの) ÷ ln T(列の一番) の分布、手間の合計
+    n: u64,
+    shrink: Hist,
+    total: u64,
+    /// 強分枝した行・式の、y の実測 ÷ 予測の分布と、予測が 0 のものの y の実測 ÷ 隙間の分布 (種類ごとに 行・和・クリーク・D)
+    ratio: [[Hist; 2]; 4],
+}
+
+/// 正の値の分布。2^(1/2) 刻みの箱に数え、箱の中の平均で代表する (0 は別)
+#[derive(Default, Clone)]
+struct Hist {
+    zero: u64,
+    n: u64,
+    bins: std::collections::BTreeMap<i32, (u64, f64)>,
+}
+
+impl Hist {
+    fn add(&mut self, x: f64) {
+        self.n += 1;
+        if x > 0.0 && x.is_finite() {
+            let b = self.bins.entry((2.0 * x.log2()).floor() as i32).or_default();
+            *b = (b.0 + 1, b.1 + x);
+        } else {
+            self.zero += 1;
+        }
+    }
+    /// f の期待値 (0 の分は f(0))
+    fn mean(&self, f: impl Fn(f64) -> f64) -> f64 {
+        let z = if self.zero > 0 { self.zero as f64 * f(0.0) } else { 0.0 };
+        (z + self.bins.values().map(|&(k, s)| k as f64 * f(s / k as f64)).sum::<f64>()) / self.n.max(1) as f64
+    }
+}
+
+/// 両側の伸び [下, 上] の y。片側でも 0 なら 0 (閉じない)
+fn y_of(g: [f64; 2]) -> f64 {
+    let (lo, hi) = if g[0] < g[1] { (g[0], g[1]) } else { (g[1], g[0]) };
+    if lo <= 1e-9 || !hi.is_finite() { if lo > 1e-9 { f64::INFINITY } else { 0.0 } } else { hi / super::pseudocost::ratio_rule_y(lo / hi) }
 }
 
 /// 単体表の行を出すための今の LP の写しと作業域
@@ -353,6 +500,7 @@ impl<L: MipLp> Solver<'_, L> {
             if let Some((k, it)) = self.brx.cur.take() {
                 if k >= self.p.n {
                     self.brx.sb_extra += self.sb_iters - it;
+                    self.brx.v.tests += 1;
                 }
             }
             self.brx.cur = j.map(|j| (j, self.sb_iters));
@@ -854,6 +1002,7 @@ impl<L: MipLp> Solver<'_, L> {
                     let w: Vec<(usize, f64)> = c.into_iter().enumerate().filter(|e| e.1 != 0.0).collect();
                     let u = self.tab_row(&mut t, &w, &e.c, usize::MAX);
                     count(5, 1);
+                    self.brx.v.cost += 1;
                     self.brx.ex_pen.insert(key, u);
                     u
                 }
@@ -912,6 +1061,7 @@ impl<L: MipLp> Solver<'_, L> {
         let it0 = self.lp.total_iterations();
         let st = self.lp.solve(&self.limits_k((10 * self.avg_node_iters()).max(20_000), 0));
         self.node_iters += self.lp.total_iterations() - it0;
+        self.brx.v.cost += self.lp.total_iterations() - it0;
         if st != super::lp::LpStatus::Optimal {
             self.brx.on = false;
             return false;

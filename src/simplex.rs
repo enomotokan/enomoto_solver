@@ -62,6 +62,7 @@
 //! 呼び出しオーバーヘッドが本体の計算を上回るため逐次実行にしている。
 //! 大幅に大きな問題を対象にする場合は再計測してから並列化すること。
 
+use std::borrow::Cow;
 use crate::presolve::{self, scaling};
 use crate::sparse::{CscMat, CsrMat, csr_row_iter, sparse_axpy_dense, sparse_dot_dense};
 use crate::types::{ConstraintRow, Objective, RowSense, Sense, Status, VariableData};
@@ -660,12 +661,9 @@ fn build_std_form_presolved(
 
     let (a, b, g, h) = presolve::build_a_g(variables, constraints);
 
-    let pre = presolve::run_extended(
+    let pre = presolve::run_extended_cow(
         n,
-        &a,
-        &b,
-        &g,
-        &h,
+        (Cow::Owned(a), b.into(), Cow::Owned(g), h.into()),
         &c0,
         tunable!("ENOMOTO_T_RUIZ_ITERS", RUIZ_ITERS, usize),
         tunable!("ENOMOTO_T_PROPAGATION_PASSES", PROPAGATION_PASSES, usize),
@@ -839,6 +837,7 @@ fn build_std_form_presolved(
         offsets.windows(2).all(|w| entries[w[0]..w[1]].windows(2).all(|e| e[0].0 < e[1].0)),
         "StdForm rows must be strictly column-ascending"
     );
+    drop((pre.a, pre.b, pre.c, new_index, reflect_sign, slot_lb, slot_ub, lb, ub));
     let rows = CsrMat::from_flat(n_total, offsets, entries);
     let cols = rows.to_csc();
     let shift_of_kept: Vec<f64> = orig_of_kept.iter().map(|&j| shift[j]).collect();
