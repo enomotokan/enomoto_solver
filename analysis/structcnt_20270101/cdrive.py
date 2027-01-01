@@ -19,8 +19,8 @@ for p in L:
 def go(a):
     p, k = a; x = C / f"{p}.x"
     if not x.exists(): put(k, dict(problem=p, err="出発の解なし")); return
-    if k == "csearch.jsonl": r = run([D / "csearch.py", C / f"{p}.mps", x, 60, p], 400)
-    else: r = run([D / "sol.py", C / f"{p}.mps", C / f"{p}.ref.x", 60, 1], 300, dict(E, ENOMOTO_MIP_START_FILE=str(x)))
+    if k == "csearch2.jsonl": r = run([D / "csearch.py", C / f"{p}.mps", x, 60, p], 400)
+    else: r = run([D / "sol.py", C / f"{p}.mps", C / f"{p}.ref.x", 60, 1], 300, dict(E, ENOMOTO_MIP_START_FILE=str(x), ENOMOTO_MIP_NO_PRESOLVE="1"))
     put(k, dict(r, problem=p))
-with ThreadPoolExecutor(2) as ex: list(ex.map(go, [(p, k) for k in ("csearch.jsonl", "cref.jsonl") for p in L if p not in done(k)]))
-(S / "c.done").write_text("ok")
+with ThreadPoolExecutor(2) as ex: list(ex.map(go, [(p, k) for k in ("csearch2.jsonl", "cref2.jsonl") for p in L if p not in done(k)]))
+(S / "c2.done").write_text("ok")
