@@ -3701,10 +3701,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let o1 = self.lp.objective();
         if rounds > 0 {
             super::record_root_bound(o1 + p.offset);
-            // 段の LP の値も問題全体の下界 (ループの中の回と同じ扱い)。入れないと、戻ったループが 1 本も足さないとき失われる (neos22 は段で最適値に
-            // 着いても、根の終わりの下界が段の前のままだった)
+            // 段の LP の値も問題全体の下界 (ループの中の回と同じ扱い)。入れないと、戻ったループが 1 本も足さないとき、根で止める計測
+            // (`FORMSTAGE=x`) の下界が段の前のままになる (neos22)
             self.root_cut_lb = self.root_cut_lb.max(o1 + p.offset);
             self.sumcut_note(self.root_cut_lb);
+            self.note_root_proven(o1 + p.offset);
         }
         if self.params.verbose {
             let fams: Vec<String> = fam.iter().enumerate().filter(|f| *f.1 > 0).map(|(i, n)| format!("{} {n}", sepprof::SRC_NAMES[i])).collect();
@@ -3792,6 +3793,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // [`Self::form_stage`] と同じ: 足した行の LP の値も問題全体の下界
             self.root_cut_lb = self.root_cut_lb.max(self.lp.objective() + p.offset);
             self.sumcut_note(self.root_cut_lb);
+            self.note_root_proven(self.root_cut_lb);
         } else {
             // 何も足さなければ、探した手間の数えも戻す (道筋を変えない)
             crate::ticks::restore(&snap0);
