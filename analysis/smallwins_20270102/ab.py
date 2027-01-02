@@ -45,6 +45,7 @@ if __name__ == "__main__" and sys.argv[1] == "run":
             if time.time() > END: print("STOP (時間)"); break
             for x in a:
                 if (p, q, x) in done: continue
+                if time.time() > END: break   # 組の途中でも止める (次に同じ命令で、同じ順の続きから)
                 d = one(V, p, q, x, TL, T); open(O, "a").write(json.dumps(d, ensure_ascii=False) + "\n"); print(p, q, x, d["status"], d.get("time"), d.get("nodes"), flush=True)
         else: print("RUNDONE")
     finally: os.remove(mark)

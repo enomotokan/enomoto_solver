@@ -81,7 +81,7 @@ pub(crate) fn row_imps(p: &super::problem::MipProblem, glo: &[f64], gup: &[f64],
             let upper = b > 0.0;
             let mut v = [rhs / b.abs(), (rhs - a) / b.abs()]; // y = 0・y = 1 のときの上限
             if p.is_int[k] {
-                v = v.map(|t| (t + 1e-6).floor());
+                v = v.map(super::problem::int_up);
             }
             let t = usize::from(v[1] < v[0]);
             // 厳しい側の文字: 2y (y = 1) か 2y + 1 (y = 0)

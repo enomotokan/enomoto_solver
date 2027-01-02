@@ -16,7 +16,7 @@ R={}
 for (a,f),(b,g) in itertools.product(list(fam()),repeat=2):
     v=tuple(f(int(x))*g(int(y)) for x,y in zip(sx,sy))
     if sum(v)>1: R.setdefault(v,(a,b))
-V0=list(R); 
+V0=list(R);
 # 支配された行を除く
 V0.sort(key=lambda v:-sum(v)); K=[]
 for v in V0:

@@ -48,7 +48,7 @@ def minimal(k,dm):
         t=sum(cap[i] for i in c)
         if t>=dm and all(ci==0 or t-cap[ci]+cap[ci-1]<dm for ci in c): P.append(c)
     return P
-T=time.time(); 
+T=time.time();
 for it in range(30):
     x=np.array(h.getSolution().col_value); new=0
     for d,dm in cut.items():
@@ -58,7 +58,7 @@ for it in range(30):
             for dl in ([0]+U if MODE=='m' else [0]):
                 if dl==0: w_=np.minimum(u,dm)/dm; b_=1.
                 else:
-                    r=dm/dl-math.floor(dm/dl); 
+                    r=dm/dl-math.floor(dm/dl);
                     if r<1e-9: r=1.
                     w_=np.floor(u/dl+1e-9); fr_=u/dl-w_; w_=w_+np.minimum(1,fr_/r); b_=math.ceil(dm/dl-1e-9); w_,b_=w_/b_,1.
                 v_=b_-w_@z
@@ -75,7 +75,7 @@ for it in range(30):
         if M.shape[0]==0: print('不能',d,dm); continue
         # min a·z s.t. M a ≥ 1, 単調 a (段が大きいほど大きい), a≥0  (極小点より上の点も満たすよう単調にする)
         from scipy.optimize import linprog
-        G=[]; 
+        G=[];
         for i in range(k):
             for b in (0,1): g=np.zeros(3*k); g[3*i+b]=1; g[3*i+b+1]=-1; G.append(g)
         r=linprog(z,A_ub=np.vstack([-M,G]),b_ub=np.r_[-np.ones(len(M)),np.zeros(len(G))],bounds=(0,1),method='highs')
