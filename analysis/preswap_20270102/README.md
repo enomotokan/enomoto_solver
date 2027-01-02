@@ -209,3 +209,48 @@ EQACT の fuzz (`fuzz_eqact.py` の種 1513) の食い違いは EQACT でなく�
 | `mod.rs` `sparsify_rows` (前の形)、`presolve/sparsify.rs`、`presolve/fmelim.rs`、`hnfsubst.rs` | 切 | **渡していない**。既定にするなら先に直す |
 | `formup/` の `agg`・`merge`・`lot`・`knap`・`hull`・`node`・`prod` | 切 | 元の行の誤差は読む (誤差のある行を使わないか余裕に足す)。新しい行の足し引きの分は FORMUP-SRC の受け持ちなので見ていない |
 | 切除平面 (`separation.rs`) | 入 | 6 節 |
+
+## 6. 3 つ目の誤答 (m 10267・11204、CONGFIX を切ったときだけ): 切除平面の「整数の行」の丸め (直した)
+
+値が 6e4〜1.3e5 の問題で、`ENOMOTO_MIP_CONGFIX=0`・1T のとき −253978 を −253970、−257832 を −257824 と答えた。0.3.11 と既定は正しい値を返す。
+
+**前処理は正しく、根の切除平面が正しい解を 0.5 ほど切っていた** (`ENOMOTO_MIP_DEBUG_SOL`・`ENOMOTO_MIP_LC_DEBUG` で、正しい解を破るカットを特定)。
+
+- 前の回のカットの行は、係数が 0.99999999997 のように 1 からわずかにずれている。
+- `separate` は、列がみな整数で係数も整数から 1e-9 の内なら、行の活動量を整数の変数とみなして両側を丸める。ところが、ずれに**列の値を掛けていない**。
+- 活動量は整数から約 4e-6 ずれ、上限も同じだけ小さい。切り下げの余裕は 1e-6 なので、1 つ小さい整数に落ちる。
+
+**直し** (`ENOMOTO_T_CUT_INTROW_SNAP`、`=0` で以前の動き、関数 `integral_row_sides`): 「端数 × 列の値」の和が整数の許容 1e-6 を越える行は整数とみなさず、越えなければ余裕に足す。`normalize_integer_rows` の `snap` と同じ見方。
+係数がちょうど整数の行は、値が約 1e9 までは変わらない。
+
+- ゼロ半分 (`zerohalf.rs`)・`snfmodk.rs` は右辺も整数から 1e-9 の内の行だけを使うので、同じ落ち方はしない。
+- CONGFIX が入ると出ないのは、連続列の端数の境界 (−128896.5 など) が先に整数になり、根の道筋が変わるため。つまり CONGFIX を切ることは、この誤りの逃げ道にならない。
+- **公開中の 0.3.11 でも起きる。** 分離器が同じ決まりを使っている (`8aef13d8ba` の `separation.rs` 9222・9224 行)。REL040 が見つけた m 34304 (1T、正しくは −1529323、0.3.11 は −1529308) を追うと、
+  係数 −0.99999999997 の行 (列の値 −509737、ずれ 1.5e-5) から作ったカットが正しい解を切っていた。
+
+### 6.1 「整数とみなす」ところの一覧 (端数に列の値を掛けているか)
+
+| 所 | 既定 | 見たこと |
+|---|---|---|
+| `separation.rs` `separate` の LP の行 (CG・MIR・持ち上げの全部がこの行を使う) | 入 | **掛けていなかった。直した** |
+| `separation.rs` `sep_lp_rows` の控え (`SEP_NO_ROWCLONE`) | 切 | 係数だけの印。使う所で同じ関数を通るので直った |
+| `problem.rs` `implied_integers` (連続列を整数とみなす。`cut_int` の元)・`implied_integers_ho2`・`implied_integers_tu`、`implint_tu.rs`、`rcstrong.rs` `primal_implint_mask` | 最初の 1 つは入 | **係数の比の端数に列の値を掛けていない**。同じ落ち方が理屈では起きる。誤る例は見つけていない。別に直す |
+| `zerohalf.rs`・`snfmodk.rs` | 入 | 右辺も整数から 1e-9 の内の行だけ。整数にそろえた係数での活動量は右辺から 0.5 も離れないので、次の整数を落とさない |
+| `mod.rs` `normalize_integer_rows`・`unit_integer_rows` | 入 | 掛けている |
+| `mod.rs` DUALEQ | 入 | 掛けている (`ENOMOTO_T_DUALEQ_INTROW`) |
+| `problem.rs` 目的の刻み (`step_error_ok`)、`solver.rs` の目的の格子 (`ObjLat`)、`hnf.rs` の格子 | 入 | 掛けている (幅に入れる)。刈りの上限と下界の切り上げはこの刻みを使い、余裕は相対 1e-6 (刻みの半分まで) |
+| カットの係数の締め (`tighten_cut`・`finish_cut`)、前処理の係数の強化 | 入 | 見るのは境界が整数かだけで、行の値は丸めない |
+| `hnfsubst.rs` `normalize_row`、`hnflat.rs` | 切 | 掛けていない。既定にするなら先に直す |
+| `cutmix.rs`・`heuristics.rs` `ls_obj_step`・`binpack.rs` | 入 | 数えるだけ・解を探すだけで、解を切らない (`binpack.rs` の下界は中まで読んでいない) |
+
+### 6.2 確かめ (5 節と 6 節の直しを両方入れた版)
+
+- 例: n 10606・m 10267・m 11204・m 27571・m 34304 は、CONGFIX の入・切、1T・4T のどれも正しい。m 27571 は 6 節の札を切ると誤答に戻る。
+- 乱数 (REL040 の型 `xf.py`、1T、CONGFIX 入・切と 0.3.11 と HiGHS): n 14000・m 3000・c 5000・w 3000・e 2000 種で誤答 0。4T は n 0〜3999・m 10000〜11999 で 0。
+  仕分けに 1 件だけ残った m 324 は、よりよく見えた値 (−30.00003) の解が行を絶対値で 1.5e-5 破っていて、既定の答え −30 が正しい。「端」(列の値が 1e8〜1e9 で、行の許容の端を使った点) は数えていない。
+- ほかの乱数の台本: `fuzz_eqact` 3000・`mip_fuzz_cong` 1500・`wideint` 1500・`bigm` 1500・`implint` 1500・`roundoff` 1500・`intbin` 1000 (種は 50000 から、`fuzz_eqact` は 200000 から) で食い違い 0。
+- `cargo test` 861 件が通る。足した試験: `sparsify_rounding_is_carried_to_later_substitutions`・`near_integer_rows_do_not_lose_the_integer_activity`・`rounds_keep_all_points_with_implied_integers`。
+- **P58 の道筋 (1T・種 1)**: 変わったのは 3 問で、どれも 5 節の直しによる。6 節の直しで変わる問題はない。
+  blend2 (節 169 → 151)、roll3000 (節 7946 → 5258、57 → 45 秒)、swath1 (節 1 のまま、下界の末尾の桁だけ)。最適値は同じ。1 走ずつなので、速くなったとは言えない。
+  timtab1 は 60 秒の切れ目で違って見えたが、120 秒では節 21608 で一致。ほかは、解けた問題は全部一致、時間切れの 11 問は途中の解の列まで一致。
+- `check_default.py`: 6 問とも一致。

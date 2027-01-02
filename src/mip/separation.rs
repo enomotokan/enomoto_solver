@@ -1430,6 +1430,25 @@ pub(super) fn implbd_clq_on() -> bool {
 
 const SEP_ADAPT_SRCS: [u8; 7] = [sepprof::SRC_ROWS, sepprof::SRC_ZH, sepprof::SRC_CLIQUE, sepprof::SRC_IMPLBD, sepprof::SRC_PATHH, sepprof::SRC_PATH, sepprof::SRC_MCF];
 
+/// 係数がみな整数の近く (1e-9 以内) で列もみな整数の行 (`near`) の活動量を整数の変数とみなしてよいかと、そのときの丸めた両側。
+/// 係数の整数からの端数は、活動量を `端数 × 列の値` の和だけ整数からずらす。前のカットの係数が 0.99999999997 になっていると、列の値 1.3e5 の行の上限は
+/// 整数より 3.7e-6 小さく、余裕 1e-6 の切り下げで 1 小さい整数に落ちて、正しい解を 0.5 破るカットができていた (乱数の種 m 10267・11204、
+/// analysis/preswap_20270102 の 6 節)。ずれの合計が整数の許容を越える行 (端数のある係数の列に境界がない行も) は整数とみなさず、越えなければ余裕に足す。
+/// 前処理の `normalize_integer_rows` の `snap` と同じ見方。`ENOMOTO_T_CUT_INTROW_SNAP=0` で以前の動き
+fn integral_row_sides(near: bool, row: &[(usize, f64)], l: f64, u: f64, lo: &[f64], up: &[f64]) -> (bool, f64, f64) {
+    if !near {
+        return (false, l, u);
+    }
+    if tunable!("ENOMOTO_T_CUT_INTROW_SNAP", 1usize, usize) == 0 {
+        return (true, (l - FEASTOL).ceil(), (u + FEASTOL).floor());
+    }
+    let snap: f64 = row.iter().filter(|e| e.1 != e.1.round()).map(|&(j, a)| (a - a.round()).abs() * lo[j].abs().max(up[j].abs())).sum();
+    if !(snap <= FEASTOL) {
+        return (false, l, u);
+    }
+    (true, super::problem::int_lo(l - snap), super::problem::int_up(u + snap))
+}
+
 /// `ENOMOTO_MIP_SEP_NO_ROWCLONE` (試作、既定では使わない): [`Solver::separate`] で使う LP の行の写しと、行ごとの「整数の行か」
 /// (係数と列がすべて整数) を、LP の行列の識別子 ([`MipLp::matrix_key`]) が同じ間は使い回す (毎回すべての行を複製し、整数の行かを
 /// 数え直していた)。整数の行かは `cut_int` にもよるので、それが同じときだけ使う
@@ -12256,8 +12275,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 暗黙の整数列の境界も整数に丸める (整数列は丸め済み)
         for j in 0..n {
             if is_int[j] && !p.is_int[j] {
-                lo[j] = (lo[j] - FEASTOL).ceil();
-                up[j] = (up[j] + FEASTOL).floor();
+                lo[j] = super::problem::int_lo(lo[j]);
+                up[j] = super::problem::int_up(up[j]);
             }
         }
         if !light && !self.params.submip && self.snap.is_none() && env_str!("ENOMOTO_MIP_PATHVAR").is_some() {
@@ -12275,7 +12294,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 Some(v) => v[i],
                 None => lp_rows[i].iter().all(|&(j, a)| self.smat.cut_int[j] && (a - a.round()).abs() <= 1e-9),
             };
-            let (l, u) = if integral { ((l - FEASTOL).ceil(), (u + FEASTOL).floor()) } else { (l, u) };
+            let (integral, l, u) = integral_row_sides(integral, &lp_rows[i], l, u, &lo[..n], &up[..n]);
             lo.push(l);
             up.push(u);
             is_int.push(integral);
@@ -17249,5 +17268,26 @@ impl<L: MipLp> Solver<'_, L> {
         PATHDIAG_LIGHT.with(|c| c.set(light));
         self.rng = rng;
         pathcmp::OUT.with(|c| *c.borrow_mut() = Some((stem, o)));
+    }
+}
+
+#[cfg(test)]
+mod integral_row_tests {
+    /// 係数が 1 からわずかにずれたカットの行 (m 11204 の LP の行 12 と同じ形): 活動量の上限を、正しい整数より小さい整数に切り下げない
+    #[test]
+    fn near_integer_rows_do_not_lose_the_integer_activity() {
+        let (lo, up) = ([0.0, -128912.0, 0.0], [1.0, -128896.0, f64::INFINITY]);
+        let (a, e) = (1.0 - 2.9103830456733704e-11, 1.0);
+        // 整数の点 (1, -128909): 活動量 a * 128909 + 1。上限はこの点でちょうど等号
+        let u = -a * -128909.0 + e;
+        for (row, l, u) in [(vec![(0, e), (1, -a)], f64::NEG_INFINITY, u), (vec![(0, -e), (1, a)], -u, f64::INFINITY)] {
+            let (int, l2, u2) = super::integral_row_sides(true, &row, l, u, &lo, &up);
+            let act: f64 = row.iter().map(|&(j, v): &(usize, f64)| if int { v.round() } else { v } * [1.0, -128909.0][j]).sum();
+            assert!(l2 <= act && act <= u2, "{int} {l2} {act} {u2}");
+        }
+        // ずれが許容の内なら整数とみなして丸める。係数がちょうど整数なら列に境界がなくてもよい。端数のある係数の列に境界がなければ整数とみなさない
+        assert_eq!(super::integral_row_sides(true, &[(0, 1.0 - 1e-10), (2, 2.0)], 0.5, 3.0 - 1e-10, &lo, &up), (true, 1.0, 3.0));
+        assert!(!super::integral_row_sides(true, &[(2, 1.0 - 1e-10)], 0.0, 3.0, &lo, &up).0);
+        assert!(!super::integral_row_sides(false, &[(0, 0.5)], 0.0, 3.0, &lo, &up).0);
     }
 }
