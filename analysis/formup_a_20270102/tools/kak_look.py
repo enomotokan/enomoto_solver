@@ -1,7 +1,7 @@
 from lib import *; import pickle,os
 W=os.environ['W']; m,g=pickle.load(open(f'{W}/w/neos-5107597-kakapo.pkl','rb')); A=m['A'].tocsr(); N=m['cn']; x=np.load(f'{W}/w/neos-5107597-kakapo.opt.npy')
 print('目的',[(N[j],m['c'][j],m['lb'][j],m['ub'][j],x[j]) for j in np.where(m['c'])[0]])
-c=[j for j in range(len(N)) if not m['I'][j]]; 
+c=[j for j in range(len(N)) if not m['I'][j]];
 E=[];P=collections.defaultdict(list)
 for i in range(A.shape[0]):
     s,e=A.indptr[i:i+2]; J=A.indices[s:e];V=A.data[s:e]; b=m['I'][J]

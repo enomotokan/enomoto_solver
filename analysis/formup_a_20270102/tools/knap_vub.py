@@ -31,7 +31,7 @@ def main(f,out,mir=1,m=None,verbose=1):
             if mir:
                 for d in sorted(set(c.values())):
                     f0=b/d-np.floor(b/d+1e-9)
-                    if d>=b-1e-9 or f0<1e-6: 
+                    if d>=b-1e-9 or f0<1e-6:
                         if d<b and f0<1e-6: continue
                     if d==b: continue
                     f0=b/d-np.floor(b/d); up=np.ceil(b/d-1e-9)
@@ -41,7 +41,7 @@ def main(f,out,mir=1,m=None,verbose=1):
             for c_,b_ in R:
                 k=(frozenset((j,round(v/b_,9)) for j,v in c_.items()))
                 if k not in seen: seen.add(k); new.append((c_,b_))
-    k=len(new); M=sp.lil_matrix((k,n)); 
+    k=len(new); M=sp.lil_matrix((k,n));
     for i,(c,b) in enumerate(new):
         for j,v in c.items(): M[i,j]=v
     q=dict(m,A=sp.vstack([A,M]).tocsc(),rl=np.r_[rl,[b for _,b in new]],ru=np.r_[ru,np.full(k,INF)],rn=m['rn']+[f'kn{i}' for i in range(k)]) if k else m; el=time.time()-t0

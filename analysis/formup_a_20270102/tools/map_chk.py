@@ -16,7 +16,7 @@ def doms(nc,rows,lim=None):    # rows: (v, 組)。a を 0 にすると 0 にな�
         if len(dead)>1: out[a]=dead-{a}
     return out
 if sys.argv[1]=='opt':
-    m,_=pickle.load(open(f'{W}/w/map10.pkl','rb')); A=m['A'].tocsr(); x=np.load(f'{W}/w/map10.opt.npy'); R=[]; t=time.time(); 
+    m,_=pickle.load(open(f'{W}/w/map10.pkl','rb')); A=m['A'].tocsr(); x=np.load(f'{W}/w/map10.opt.npy'); R=[]; t=time.time();
     for i in range(A.shape[0]):
         J=A.indices[A.indptr[i]:A.indptr[i+1]];V=A.data[A.indptr[i]:A.indptr[i+1]]
         if len(J)<2 or m['rl'][i]==m['ru'][i]: continue

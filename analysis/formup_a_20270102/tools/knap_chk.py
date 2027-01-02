@@ -14,7 +14,7 @@ while time.time()-t0<45:
         r={e:1.}
         if both and e+1<ne: r[e+1]=1.
         for k in range(L):
-            j=ne+e*L+k; r[j]=-float(rng.integers(1,12)); 
+            j=ne+e*L+k; r[j]=-float(rng.integers(1,12));
             if gen and k==0: ub[j]=3.
         rows.append(r);rl.append(-INF);ru.append(0.)
         if rng.random()<.5 and not gen: rows.append({ne+e*L+k:1. for k in range(L)});rl.append(-INF);ru.append(1.)

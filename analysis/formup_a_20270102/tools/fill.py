@@ -5,7 +5,7 @@ for l in open(sys.argv[2]):
     t=l.split()
     if len(t)>=2 and t[0] in N: v[N[t[0]]]=float(t[1])
 A=m['A'].tocsr(); dep=set()     # 等式に係数 -1/+1 で 1 本だけ孤立した形で決まる列、または等式に現れない連続列
-ineq=set(j for j in v if not m['I'][j]); 
+ineq=set(j for j in v if not m['I'][j]);
 for i in range(A.shape[0]):
     if m['rl'][i]==m['ru'][i]:
         J=A.indices[A.indptr[i]:A.indptr[i+1]]

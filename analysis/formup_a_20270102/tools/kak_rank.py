@@ -16,7 +16,7 @@ due={}   # 終わりの列 -> (T の列, E の列, 納期)
 for i in range(A.shape[0]):
     s,e=A.indptr[i:i+2]; J=A.indices[s:e];V=A.data[s:e]
     if len(J)==3 and not I[J].any() and m['rl'][i]==m['ru'][i]: k=[j for j in J if m['c'][j]==0][0]; t=[j for j,v in zip(J,V) if m['c'][j] and v<0][0]; due[k]=(t,[j for j in J if j not in(k,t)][0],m['rl'][i])
-n0=len(N); new=0; rows=list(eq+fw); names=[]; 
+n0=len(N); new=0; rows=list(eq+fw); names=[];
 for mi,c_ in enumerate(cs):
     K=len(c_); z={}; p={a:min(sep[a,b] for b in c_ if b!=a) for a in c_}; hmin=min(E0[a] for a in c_)
     for a in c_:
@@ -39,7 +39,7 @@ for i,(r,l,h_) in enumerate(rows):
     lo.append(l);hi.append(h_)
 q=dict(m,A=sp.vstack([sp.hstack([m['A'],sp.csc_matrix((m['A'].shape[0],new))]),M.tocsc()]).tocsc(),rl=np.r_[m['rl'],lo],ru=np.r_[m['ru'],hi],rn=m['rn']+[f'p{i}' for i in range(len(rows))],c=np.r_[m['c'],np.zeros(new)],lb=np.r_[m['lb'],np.zeros(new)],ub=np.r_[m['ub'],np.ones(new)],I=np.r_[I,np.ones(new,bool)],cn=N+names)
 # 最適解を延ばす
-y=np.zeros(n); y[:n0]=x; 
+y=np.zeros(n); y[:n0]=x;
 for c_ in cs:
     for k,a in enumerate(sorted(c_,key=lambda a:x[a])): y[q['cn'].index(f'z_{N[a]}_{k}')]=1
 a_=q['A']@y; print('足した列',new,'行',len(rows),'最適解の破れ',max((q['rl']-a_).max(),(a_-q['ru']).max())); r=lp(q); print('LP',r[:2],'最適 3645'); write(q,f'{W}/w/kak_rank.mps')

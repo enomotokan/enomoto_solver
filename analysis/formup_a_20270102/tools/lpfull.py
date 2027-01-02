@@ -1,7 +1,7 @@
 """全体の LP での試し固定 (温め直し)。0-1 を 0・1 に置いた LP が実行不能か、値が上界を越えたら固定。固定が増えなくなるか秒まで繰り返す: python3 lpfull.py 元 秒 上界|- 出力|- [前処理 0/1]"""
 from lib import *; import sys,time
 def main(f,TL,UB,out,pre=1):
-    m=read(f); 
+    m=read(f);
     if m['sense']!=highspy.ObjSense.kMinimize: m['c']=-m['c'];m['off']=-m['off'];m['sense']=highspy.ObjSense.kMinimize
     g=hpre(m) if pre else m; n=len(g['c']); B=[j for j in range(n) if g['I'][j] and g['lb'][j]==0 and g['ub'][j]==1]; h=highspy.Highs(); [h.setOptionValue(k,v) for k,v in (('output_flag',False),('threads',1),('presolve','off'))]; h.passModel(toh(dict(g,I=np.zeros(n,bool)))); h.run(); z0=z=h.getInfo().objective_function_value; t0=time.time(); fx={}; its=0; rd=0; full=False
     if UB is not None: h.setOptionValue('objective_bound',UB+1e-6*abs(UB))

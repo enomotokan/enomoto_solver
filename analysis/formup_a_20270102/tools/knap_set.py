@@ -34,7 +34,7 @@ def main(f,TL,KM,out='-'):
         x=np.array(h.getSolution().col_value); L=[]; rd+=1
         for i in R:
             for s in (1,-1):
-                S={i}; w={j:s*v for j,v in row[i].items()}; l=s*(rl[i] if s>0 else ru[i]); 
+                S={i}; w={j:s*v for j,v in row[i].items()}; l=s*(rl[i] if s>0 else ru[i]);
                 if abs(l)>1e20: continue
                 best=None
                 while len(S)<=KM:

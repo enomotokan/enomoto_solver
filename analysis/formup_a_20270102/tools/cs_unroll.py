@@ -17,7 +17,7 @@ if row0 is not None:
     s,e=A.indptr[row0:row0+2]; d=dict(zip(A.indices[s:e],A.data[s:e])); z=[j for j in d if j in zs][0]; c=d.pop(z); val[z]=({j:-v/c for j,v in d.items()},m['rl'][row0]/c)
 todo=dict(ch); pr=True
 if not val: # 始まりの z は固定か調べる
-    f=[z for z in Z if m['lb'][z]==m['ub'][z]]; print('固定の z',[(N[z],m['lb'][z]) for z in f]); 
+    f=[z for z in Z if m['lb'][z]==m['ub'][z]]; print('固定の z',[(N[z],m['lb'][z]) for z in f]);
     for z in f: val[z]=({},m['lb'][z])
 while todo and pr:
     pr=False

@@ -1,7 +1,7 @@
 """csched007 のほどいた形の MPS: add = 鎖を残して容量の行を足す、rep = 鎖と z を消して容量の行に置き換える"""
 from lib import *; import pickle,os
 W=os.environ['W']; m,g=pickle.load(open(f'{W}/w/csched007.pkl','rb')); val,Z=pickle.load(open(f'{W}/w/cs.pkl','rb')); n=len(m['c']); rows=[(e,m['lb'][z]-k,m['ub'][z]-k) for z,(e,k) in val.items() if e]
-seen={}; 
+seen={};
 for e,l,h in rows: seen[frozenset(e.items())]=(e,l,h)
 rows=list(seen.values()); print('容量の行',len(rows)); M=sp.lil_matrix((len(rows),n))
 for i,(e,_,_) in enumerate(rows):

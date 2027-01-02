@@ -11,7 +11,7 @@ print('対ごとの行の数',collections.Counter((len(v),tuple(sorted((a,c) for
 for p in (('C0001','C0006'),('C0006','C0001'),('C0001','C0020'),('C0020','C0001'),('C0001','C0002')):
     print(p,[(a,N[k],c,x[k]) for a,k,c in need[N.index(p[0]),N.index(p[1])]])
 C=m['A'].tocsc(); nb=[j for j in range(len(N)) if I[j] and C.indptr[j+1]-C.indptr[j]>2]; print('機械の選びの列',len(nb),[N[j] for j in nb][:10])
-j=nb[0]; 
+j=nb[0];
 for i in C.indices[C.indptr[j]:C.indptr[j+1]][:10]: s,e=A.indptr[i:i+2]; print('  ',' '.join(f"{v:+g}{N[q]}" for q,v in zip(A.indices[s:e],A.data[s:e])),m['rl'][i],m['ru'][i])
 # 間が 1 より長い対のグラフの成分
 adj=collections.defaultdict(set)
@@ -52,10 +52,10 @@ eq=[({k1:1.,k2:(1. if not s else -1.)},1. if not s else 0.,1. if not s else 0.) 
 q0=run(eq,'裏返しの等式')
 # 最早開始 = 仕事の中の先行だけの最長路
 c=[j for j in range(len(N)) if not I[j]]; ea=lp(dict(m,c=np.zeros(len(N))))  # 使わない
-prec=[]; 
+prec=[];
 for i in range(A.shape[0]):
     s,e=A.indptr[i:i+2]; J=A.indices[s:e];V=A.data[s:e]
-    if len(J)==2 and not I[J].any(): fr=J[V<0][0];to=J[V>0][0]; prec.append((fr,to,m['rl'][i])); 
+    if len(J)==2 and not I[J].any(): fr=J[V<0][0];to=J[V>0][0]; prec.append((fr,to,m['rl'][i]));
     if len(J)==2 and not I[J].any() and m['rl'][i]==m['ru'][i]: prec.append((to,fr,-m['rl'][i]))
 E0={j:0. for j in c}
 for _ in range(200):

@@ -9,7 +9,7 @@ def lots(m):
         r=C.indices[C.indptr[j]:C.indptr[j+1]]; v=C.data[C.indptr[j]:C.indptr[j+1]]; e=[(int(i),a) for i,a in zip(r,v) if i in S]; o=[int(i) for i in r if i not in S]
         if len(e)==2 and abs(e[0][1]+e[1][1])<1e-9: adj[e[0][0]].add(e[1][0]); adj[e[1][0]].add(e[0][0])
         elif len(e)==1: ext[e[0][0]].append((j,e[0][1],o))
-        else: 
+        else:
             for i,_ in e: ext[i].append((j,0.,o))
     seen=set(); good=[];line=0
     for i in R:
@@ -32,7 +32,7 @@ def lots(m):
         if ok: good.append(len(c))
     return line,good
 def dom(m,T):
-    A=m['A'].tocsr(); n=A.shape[1]; I=m['I']; cont=(~I)&(m['lb']==0)&(m['ub']<=1); 
+    A=m['A'].tocsr(); n=A.shape[1]; I=m['I']; cont=(~I)&(m['lb']==0)&(m['ub']<=1);
     if not cont.any(): return None
     rows=[]; bad=set(); t0=time.time()
     for i in range(A.shape[0]):

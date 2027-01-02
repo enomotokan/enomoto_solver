@@ -3,7 +3,7 @@ from lib import *; import os,sys,json,time,subprocess
 W=os.environ['W']; out=f'{W}/w/count_k.jsonl'
 if len(sys.argv)>2:
     from knap_vub import main; p=sys.argv[2]; m=hpre(read(f'{W}/all/{p}.mps.gz'),time_limit=60.); r=dict(p=p)
-    if len(m['c']): 
+    if len(m['c']):
         _,q,k,el=main('','-',0,m,0); r.update(rows=k,sec=round(el,2),nnz=[m['A'].nnz,q['A'].nnz])
         if k: a=lp(m,tl=50); b=lp(q,tl=50); r.update(lp0=a[0] if a[1]=='Optimal' else None,lp1=b[0] if b[1]=='Optimal' else None,max=m['sense']!=highspy.ObjSense.kMinimize)
     open(out,'a').write(json.dumps(r)+'\n')
