@@ -3,6 +3,7 @@ from lib import *
 import gzip,re,json,sys
 L='/home/user/enomoto_solver/analysis/formup_b_20270102/logs/'
 D=dict(glass4=('glass4','rb_glass4.mps','rb'),uct=('uct-subprob','uct.rb3.mps','rb300'),blp=('blp-ic98','rb_blp-ic98.mps','rb'),nidda=('neos-3754480-nidda','rb_neos-3754480-nidda.mps','rb'),nexp=('nexp-150-20-8-5','rb_nexp-150-20-8-5.mps','rb'),ic97=('ic97_potential','rb_ic97_potential.mps','rb'))
+if len(sys.argv)>1: D={p:(p,'rb_'+p+'.mps','rb') for p in sys.argv[1:]}
 for k,(nm,f,t) in D.items():
     a=read('../mps/'+nm+'.mps.gz') if __import__('os').path.exists('../mps/'+nm+'.mps.gz') else read('../mps/'+nm+'.mps'); b=read(f)
     A,B=a['A'],b['A']; r=B.shape[0]-A.shape[0]; E=B.tocsr()[-r:]; ln=np.diff(E.indptr); print(f'\n{k}: 行 {A.shape[0]} 列 {A.shape[1]} 非零 {A.nnz} (平均 {A.nnz/A.shape[0]:.1f}) / 足した行 {r} 非零 {E.nnz} 中央 {np.median(ln):.0f} 最大 {ln.max()} → 非零 {B.nnz/A.nnz:.2f} 倍')
