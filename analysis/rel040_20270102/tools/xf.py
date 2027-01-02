@@ -1,4 +1,4 @@
-"""合同式・「等式から整数と分かる連続の列」を多めにした乱数の小さい MIP。xf.py H|A|B|B2|B2C <e|c|w|n|m> <種の始め> <数> <スレッド> <出力.jsonl>  1 問 1 行で状態・値・解を書く。
+"""合同式・「等式から整数と分かる連続の列」を多めにした乱数の小さい MIP。xf.py H|A|B|B2|B2C <e|c|w|n|m|i> <種の始め> <数> <スレッド> <出力.jsonl>  1 問 1 行で状態・値・解を書く。
 H は HiGHS (1T、ギャップ 0)。同じ種はどの版でも同じ MPS (値は repr で書くので丸めなし)。比べるのは xfdiff.py。
 型 n・m = c・w と同じ種・同じ式で、境界のずれだけを混ぜない物 (行の分母の丸めは残る)。
 型 e = preswap_20270102/fuzz_eqact.py と同じ作り (種 1513 が見つかった誤答)。c = 整数の等式で連続の列が整数と決まり、係数に公約数があって合同式が出る。境界と右辺には
@@ -37,7 +37,11 @@ def gen_c(sd, big, clean=False):
     if g.random() < .1: k = int(g.integers(nc)); R[k][1] = R[k][2] = R[k][1] + float(g.integers(1, 6))
     c = g.integers(-6, 9, n).astype(float); c[nb + ni:] = g.integers(1, 5, nc) * g.choice([-1, 1], nc)
     return [tuple(r) for r in R], c, lb, ub, I
-def gen(t, sd): return gen_e(sd) if t == "e" else gen_c(sd, t in "wm", t in "nm")
+def gen_i(sd):  # 型 i = preswap_20270102/ii.py の gen (PRESWAP の狙った型。比が 1 からわずかにずれた等式で決まる、値 1e5 級の連続列)
+    global II
+    if "II" not in globals(): p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../preswap_20270102/ii.py"); s = open(p).read(); II = {"random": __import__("random")}; exec(s[s.index("def gen("):s.index("def viol(")], II)
+    R, c, lo, up, I = II["gen"](sd); return [(a, -INF if l < -1e29 else l, INF if u > 1e29 else u) for a, l, u in R], c, lo, up, I
+def gen(t, sd): return gen_i(sd) if t == "i" else gen_e(sd) if t == "e" else gen_c(sd, t in "wm", t in "nm")
 def mps(P):
     R, c, lb, ub, I = P; n = len(c); o = ["NAME x", "ROWS", " N obj"]; f = lambda v: repr(float(v))  # noqa: E731
     o += [f" {'E' if a == b else 'L' if b < INF else 'G'} r{i}" for i, (_, a, b) in enumerate(R)] + ["COLUMNS"]

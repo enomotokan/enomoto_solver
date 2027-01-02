@@ -538,7 +538,7 @@ pub(super) fn cutvert_mode() -> Option<char> {
 }
 
 /// 試作 `ENOMOTO_MIP_CAPAGG` ([`Solver::cap_aggregation`]、既定では使わない) の札: `1` = 根のカットのループの中、`f` = ループの前の段、
-/// `a` = ループの後の段 (伸びたらループに戻る)、`c` = カットの行も足し合わせに使う、`x` = 照合の負の対照
+/// `a` = ループの後の段 (伸びたらループに戻る)、`c` = カットの行も足し合わせに使う、`m` = 段の手間を、伸び ÷ 手間 の平均と直前の LP の手間で抑える、`x` = 照合の負の対照
 fn capagg(c: char) -> bool {
     env_str!("ENOMOTO_MIP_CAPAGG").is_some_and(|v| v.contains(c))
 }
@@ -1225,6 +1225,8 @@ pub(super) struct SepState {
     pub(super) cap_only: bool,
     /// 同、始点の行ごとの (カットの出た回, 試した回)。次の回の試す順に使う
     pub(super) cap_hits: Vec<(u32, u32)>,
+    /// 同、段の直前の LP の手間
+    pub(super) cap_lp: f64,
     /// 同、後の段から根のカットのループに戻った回か (カットの選び方の比べをやり直さない)
     pub(super) form_back: bool,
     /// 試作 `ENOMOTO_MIP_MPSEP` (既定では使わない、analysis/mpsep_20261106.md): 分離する点が LP の頂点でないとき、[`Self::separate`] が
@@ -1443,8 +1445,8 @@ const SEP_ADAPT_SRCS: [u8; 7] = [sepprof::SRC_ROWS, sepprof::SRC_ZH, sepprof::SR
 /// 係数がみな整数の近く (1e-9 以内) で列もみな整数の行 (`near`) の活動量を整数の変数とみなしてよいかと、そのときの丸めた両側。
 /// 係数の整数からの端数は、活動量を `端数 × 列の値` の和だけ整数からずらす。前のカットの係数が 0.99999999997 になっていると、列の値 1.3e5 の行の上限は
 /// 整数より 3.7e-6 小さく、余裕 1e-6 の切り下げで 1 小さい整数に落ちて、正しい解を 0.5 破るカットができていた (乱数の種 m 10267・11204、
-/// analysis/preswap_20270102 の 6 節)。ずれの合計が整数の許容を越える行 (端数のある係数の列に境界がない行も) は整数とみなさず、越えなければ余裕に足す。
-/// 前処理の `normalize_integer_rows` の `snap` と同じ見方。`ENOMOTO_T_CUT_INTROW_SNAP=0` で以前の動き
+/// analysis/preswap_20270102 の 6 節)。ずれの合計が 1e-9 (係数の端数を見る線と同じ) を越える行 (端数のある係数の列に境界がない行も) は
+/// 整数とみなさず、越えなければ余裕に足す。整数の許容 1e-6 までは通さない: カットの係数がずれを増幅する (同 6.3 節)。`ENOMOTO_T_CUT_INTROW_SNAP=0` で以前の動き
 fn integral_row_sides(near: bool, row: &[(usize, f64)], l: f64, u: f64, lo: &[f64], up: &[f64]) -> (bool, f64, f64) {
     if !near {
         return (false, l, u);
@@ -1453,7 +1455,7 @@ fn integral_row_sides(near: bool, row: &[(usize, f64)], l: f64, u: f64, lo: &[f6
         return (true, (l - FEASTOL).ceil(), (u + FEASTOL).floor());
     }
     let snap: f64 = row.iter().filter(|e| e.1 != e.1.round()).map(|&(j, a)| (a - a.round()).abs() * lo[j].abs().max(up[j].abs())).sum();
-    if !(snap <= FEASTOL) {
+    if !(snap <= 1e-9) {
         return (false, l, u);
     }
     (true, super::problem::int_lo(l - snap), super::problem::int_up(u + snap))
@@ -3542,16 +3544,23 @@ impl<'a, L: MipLp> Solver<'a, L> {
     fn root_cut_loop_capagg(&mut self, root_iters: u64) -> bool {
         let (o0, k0) = (self.lp.objective(), crate::ticks::total());
         let mut ok = self.root_cut_loop_plain(root_iters);
-        if !capagg('a') {
+        // 比べ用: 計測の札 `FORMSTAGE` が立っているときの `FORMUP` の `2` (手 `g` などをループの後に) も、同じ場所・同じ戻り方で回す
+        let soft2 = super::formstage::log() && super::formup::soft_on() && super::formup::has('2');
+        if !capagg('a') && !soft2 {
             return ok;
         }
         let rate = |s: &Self, o: f64, k: f64| (s.lp.objective() - o) / (crate::ticks::total() - k).max(1.0);
         let mut last = rate(self, o0, k0);
         while ok && !self.early_restart && !self.time_up() && !self.root_gap_closed() {
             let (o, k) = (self.lp.objective(), crate::ticks::total());
-            self.sep.cap_only = true;
-            let g = self.form_stage("capagg after");
-            self.sep.cap_only = false;
+            let g = if soft2 {
+                self.formup_front().map(|k| k > 0)
+            } else {
+                self.sep.cap_only = true;
+                let g = self.form_stage("capagg after");
+                self.sep.cap_only = false;
+                g
+            };
             ok = g.is_some();
             if g != Some(true) || self.time_up() {
                 break;
@@ -3658,7 +3667,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             rounds += 1;
             // 1 回の LP は、そこまでの求解の手間まで
             // ([`Self::cap_aggregation`] の段だけは、双対単体法の途中の目的が伸びている間は続ける。cost266-UUE が 4 回で止まっていた)
-            let mut last = o_last;
+            let (mut last, klp) = (o_last, crate::ticks::total());
             let st = loop {
                 let guard = crate::ticks::budget_guard(crate::ticks::total() - self.ticks0);
                 let st = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
@@ -3669,6 +3678,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 last = z;
             };
+            self.sep.cap_lp = crate::ticks::total() - klp;
             if st != LpStatus::Optimal {
                 let remove: Vec<bool> = (0..self.lp.num_rows()).map(|i| i >= m).collect();
                 self.delete_lp_rows(&remove);
@@ -3694,6 +3704,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     why = "no gain";
                     break;
                 }
+                // 札 `m`: この 1 口の 伸び ÷ 手間 が、段の伸び ÷ (段の手間 + 段までの求解の手間) を下回ったら終わり。段までの手間は段を何回続けても
+                // 1 度だけ払うので、平均がこれより下がる手前が一番割のよい止め時 (限界の割合 = 平均の割合)
+                if self.sep.cap_only && capagg('m') && (o - so) * (k - self.ticks0) < (o - o0) * (k - sk) {
+                    why = "below average";
+                    break;
+                }
                 (so, sk) = (o, k);
             }
         }
@@ -3704,6 +3720,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let o1 = self.lp.objective();
         if rounds > 0 {
             super::record_root_bound(o1 + p.offset);
+            // 段の LP の値も問題全体の下界 (ループの中の回と同じ扱い)。入れないと、戻ったループが 1 本も足さないとき、根で止める計測
+            // (`FORMSTAGE=x`) の下界が段の前のままになる (neos22)
+            self.root_cut_lb = self.root_cut_lb.max(o1 + p.offset);
+            self.sumcut_note(self.root_cut_lb);
+            self.note_root_proven(o1 + p.offset);
         }
         if self.params.verbose {
             let fams: Vec<String> = fam.iter().enumerate().filter(|f| *f.1 > 0).map(|(i, n)| format!("{} {n}", sepprof::SRC_NAMES[i])).collect();
@@ -3788,6 +3809,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if rounds > 0 {
             super::record_root_bound(self.lp.objective() + p.offset);
+            // [`Self::form_stage`] と同じ: 足した行の LP の値も問題全体の下界
+            self.root_cut_lb = self.root_cut_lb.max(self.lp.objective() + p.offset);
+            self.sumcut_note(self.root_cut_lb);
+            self.note_root_proven(self.root_cut_lb);
         } else {
             // 何も足さなければ、探した手間の数えも戻す (道筋を変えない)
             crate::ticks::restore(&snap0);
@@ -10674,7 +10699,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             .collect();
         order.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.total_cmp(&b.2)).then(a.3.cmp(&b.3)));
         for (si, &(_, _, _, start)) in order.iter().enumerate() {
-            if si % 16 == 0 && self.time_up() || crate::ticks::total() - idle0 > root {
+            // 札 `m`: 当たりが続いていても、1 回の手間は直前の LP の手間 (根の LP の手間より小さければそちら) まで
+            let now = crate::ticks::total();
+            if si % 16 == 0 && self.time_up() || now - idle0 > root || capagg('m') && now - tk0 > root.max(self.sep.cap_lp) {
                 st[3] = order.len() - si;
                 break;
             }
