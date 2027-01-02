@@ -14440,7 +14440,7 @@ pub(crate) fn clqact_tighten(prob: &mut MipProblem, verbose: bool) -> (usize, us
                 if a > 0.0 {
                     let mut nv = v + 1e-9 * (1.0 + v.abs());
                     if prob.is_int[j] {
-                        nv = (v + 1e-6).floor();
+                        nv = problem::int_up(v);
                     }
                     if nv < prob.col_up[j] - 1e-7 * (1.0 + prob.col_up[j].abs()) && nv >= prob.col_lo[j] {
                         prob.col_up[j] = nv;
@@ -14449,7 +14449,7 @@ pub(crate) fn clqact_tighten(prob: &mut MipProblem, verbose: bool) -> (usize, us
                 } else {
                     let mut nv = v - 1e-9 * (1.0 + v.abs());
                     if prob.is_int[j] {
-                        nv = (v - 1e-6).ceil();
+                        nv = problem::int_lo(v);
                     }
                     if nv > prob.col_lo[j] + 1e-7 * (1.0 + prob.col_lo[j].abs()) && nv <= prob.col_up[j] {
                         prob.col_lo[j] = nv;
