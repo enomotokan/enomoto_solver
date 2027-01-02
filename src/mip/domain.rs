@@ -8,6 +8,59 @@
 
 use super::problem::{int_lo, int_up, MipProblem};
 
+/// 新しい境界 `v` が今の境界 `old` より意味のある幅 (`eps (1 + |old|)`) だけ締まっているか (`upper` なら上限)。
+/// `old` が無限の側だと右辺が ∞ − ∞ = NaN になり、前は無限 → 有限の締まりを必ず捨てていた (analysis/roottreegap_20270102)。
+/// 試作 `ENOMOTO_MIP_INFTIGHT=1` (既定は切) で採る。切なら前と同じ (`old` が無限なら偽)
+pub(crate) fn tighter(upper: bool, v: f64, old: f64, eps: f64) -> bool {
+    tighter_ex(upper, v, old, eps, env_str!("ENOMOTO_MIP_INFTIGHT").is_some_and(|s| s != "0" && s != "off"))
+}
+
+fn tighter_ex(upper: bool, v: f64, old: f64, eps: f64, inf: bool) -> bool {
+    if old.is_infinite() {
+        let t = inf && v.is_finite() && upper == (old > 0.0);
+        if t {
+            INFTIGHT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        return t;
+    }
+    let w = eps * (1.0 + old.abs());
+    if upper { v < old - w } else { v > old + w }
+}
+
+/// [`tighter`] で無限 → 有限の締まりを採った数 (全スレッドの合計、発火の数え)
+pub(crate) static INFTIGHT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(test)]
+mod inftight_tests {
+    use super::tighter_ex as t;
+    const I: f64 = f64::INFINITY;
+
+    #[test]
+    fn infinite_sides() {
+        for on in [false, true] {
+            // 無限 → 有限: スイッチのときだけ採る
+            assert_eq!(t(true, 295.0, I, 1e-9, on), on);
+            assert_eq!(t(false, -40.0, -I, 1e-9, on), on);
+            // 有限 → 無限は緩みなので採らない。両方無限は変わらない
+            assert!(!t(true, I, 3.0, 1e-9, on) && !t(false, -I, 3.0, 1e-9, on));
+            assert!(!t(true, I, I, 1e-9, on) && !t(false, -I, -I, 1e-9, on));
+            // 逆の側の無限 (矛盾した境界) と NaN は採らない
+            assert!(!t(true, 1.0, -I, 1e-9, on) && !t(false, 1.0, I, 1e-9, on));
+            assert!(!t(true, f64::NAN, I, 1e-9, on) && !t(true, f64::NAN, 1.0, 1e-9, on));
+        }
+    }
+
+    #[test]
+    fn finite_sides_are_unchanged() {
+        for on in [false, true] {
+            for &(v, o) in &[(1.0, 2.0), (2.0, 2.0), (2.0 - 1e-9, 2.0), (2.0 - 4e-9, 2.0), (-7.0, 1e6), (3.0, 2.0)] {
+                assert_eq!(t(true, v, o, 1e-9, on), v < o - 1e-9 * (1.0 + o.abs()));
+                assert_eq!(t(false, -v, -o, 1e-9, on), -v > -o + 1e-9 * (1.0 + o.abs()));
+            }
+        }
+    }
+}
+
 /// 実行可能性の許容誤差。
 pub const FEASTOL: f64 = 1e-6;
 
