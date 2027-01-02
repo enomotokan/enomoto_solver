@@ -484,6 +484,15 @@ mod tests {
         }
     }
 
+    /// 目的の定数 5.45e8 を足す前の LP の値 -5.45e8 の相対 1e-6 を許容にして検算し、3.4 高い根の下界を通して、42665.960 を最適と返していた
+    /// ([`crate::simplex::prunechk::size`])
+    #[test]
+    fn lp_bounds_are_checked_at_the_size_of_the_original_objective() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_1813810", 42664.948145021925)], threads);
+        }
+    }
+
     /// 大きさ 3.7e10 の行がある問題。連続列を直す LP の最適な点が絶対値の確かめを 5e-6 破って捨てられ、前処理なしの解き直しが
     /// 時間いっぱい終わらなかった (`mip::repair_postsolved` の磨き)
     #[test]
