@@ -354,6 +354,9 @@ pub(crate) struct Shared {
     pub closed: Arc<AtomicBool>,
     /// 閉じたときの LCG の打ち切り値 (`f64` のビット、定数項を除く)。閉じた印の印 ([`super::knowscope`]、木の側で自分の刈りの上限と比べる)
     pub closed_u: AtomicU64,
+    /// 診断 (`ENOMOTO_MIP_KNOWCLOSE` の `d`): 閉じたときの、LCG 自身の解の最良の値と、木が書いた打ち切り値 (`f64` のビット、定数項を除く)
+    pub(crate) closed_best: AtomicU64,
+    pub(crate) closed_lim: AtomicU64,
     /// 数え: tainted なので捨てた「閉じた」の回数と、初めに捨てた時刻 (求解の始めからの ms。0 はなし)
     pub(crate) dropped: AtomicU64,
     pub(crate) drop_at: AtomicU64,
@@ -1185,7 +1188,12 @@ impl Host for H<'_> {
             }
             self.best = z;
             let r = if has('o') { *self.sh.rule.lock().unwrap() } else { None };
-            self.own_lim = self.own_lim.min(r.map_or(z, |r| r.limit(z + p.offset)));
+            let v = if super::knowscope::close_has('g') {
+                r.map_or(z, |r| r.own(p.objective(x), z))
+            } else {
+                r.map_or(z, |r| r.limit(z + p.offset))
+            };
+            self.own_lim = self.own_lim.min(v);
             let mut g = self.sh.out.lock().unwrap();
             if g.sol.as_ref().is_none_or(|(z0, _)| z < *z0) {
                 g.sol = Some((z, x.to_vec()));
@@ -1938,6 +1946,8 @@ pub(crate) fn spawn(
                     }
                     st[6].store(start.elapsed().as_millis().max(1) as u64, Ordering::Relaxed);
                     sh.closed_u.store(sh.limit().min(h.own_lim).to_bits(), Ordering::Relaxed);
+                    sh.closed_best.store(h.best.to_bits(), Ordering::Relaxed);
+                    sh.closed_lim.store(sh.limit().to_bits(), Ordering::Relaxed);
                     sh.closed.store(true, Ordering::Release);
                     break;
                 }
@@ -2317,6 +2327,21 @@ impl Rule {
     /// 目的値 `z` (定数項を含む) の解があるときの打ち切り値 (定数項なし、LCG の空間)
     pub(crate) fn limit(&self, z: f64) -> f64 {
         super::solver::prune_limit_of(Some(z), f64::INFINITY, self.obj_step, self.lat, self.off, self.rel_gap, self.abs_gap, self.cutoff) - self.off
+    }
+
+    /// `ENOMOTO_MIP_KNOWCLOSE` の `g`: LCG 自身の解 (目的値 `z`、定数項を除いた値 `z0`) で締める打ち切り値 (定数項なし)。許容ギャップは引かない。
+    /// 目的値の格子があればその解より良い最大の格子の点まで、なければ解の値まで。
+    ///
+    /// LCG と木は同じ解を別々に計算する (木は研磨する) ので、木の値が LCG の値よりわずかに大きいことがある。両方がギャップを引くと、LCG の
+    /// 打ち切り値 `f(z)` が木の `f(z')` をその差だけ下回り、LCG の知識を木が使えなくなる。引かなければ、差がギャップより小さい限り `f(z')` の方が
+    /// 小さく、木の値が届いた後の LCG の打ち切り値は `f(z')` そのものになる
+    pub(crate) fn own(&self, z: f64, z0: f64) -> f64 {
+        let lattice = self.lat.map_or(self.obj_step, |l| Some(l.s)).is_some_and(|s| super::solver::obj_step_usable(s, z));
+        if lattice {
+            super::solver::prune_limit_of(Some(z), f64::INFINITY, self.obj_step, self.lat, self.off, 0.0, 0.0, self.cutoff) - self.off
+        } else {
+            z0.min(self.cutoff - self.off)
+        }
     }
 }
 
