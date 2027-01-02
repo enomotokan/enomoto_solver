@@ -4286,6 +4286,34 @@ thread_local! {
     pub static GEN_PROF: std::cell::RefCell<([usize; 4], [f64; 4])> = const { std::cell::RefCell::new(([0; 4], [0.0; 4])) };
 }
 
+/// 試作 `ENOMOTO_MIP_CAPAGG` の切り詰めの行: 置き換えた項が全部 `Σ w y + Σ c s ≥ b` (w, c ≥ 0、y は 0 以上の整数、b > 0) の形なら `Σ min(w, b) y + Σ c s ≥ b`。
+/// y のどれかで `w ≥ b` なら 1 以上で右辺を満たし、全部 0 なら元のままなので正しい。除数を最大の係数より大きく取った MIR と同じだが、そちらは
+/// f0 = 1 − b / δ が 1 に近くて捨てられる (容量 120960 の段に需要 12800 など)。切り詰めが起きない行は LP の行の和なので返さない
+pub fn trunc_cut(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Option<RawCut> {
+    let (mut terms, mut beta) = substitute(vars, base, rhs)?;
+    crate::ticks::add(crate::ticks::SEP, terms.len() as u64);
+    for t in terms.iter_mut().filter(|t| t.a > 0.0) {
+        // 整数の項は向きを返す (y' = yu − y)
+        if !t.int || !t.yu.is_finite() {
+            return None;
+        }
+        beta -= t.a * t.yu;
+        *t = Term { a: -t.a, comp: !t.comp, yv: (t.yu - t.yv).max(0.0), ..*t };
+    }
+    if beta >= -1e-6 || !terms.iter().any(|t| t.int && t.a < beta * (1.0 + 1e-9)) {
+        return None;
+    }
+    // b で割って大きさをそろえる
+    let (mut coefs, mut r, mut act) = (Vec::with_capacity(terms.len()), -1.0, 0.0);
+    for t in &terms {
+        let c = if t.int { (t.a / -beta).max(-1.0) } else { t.a / -beta };
+        act += c * t.yv;
+        r += unsubstitute(vars, t, c, &mut coefs);
+    }
+    terms_put(terms);
+    (act > -1.0 + 1e-6 && !coefs.is_empty()).then_some(RawCut { coefs, rhs: r, kind: 0 })
+}
+
 /// 試作 `ENOMOTO_MIP_MUSHAGG`: 変数上下限による「0-1 列の cover」。元になる不等式 `sum a_k v_k <= rhs` (`v_k` は構造変数と論理変数) の各項に
 /// 「状態を縛る 0-1 の条件 (リテラル)」を選ぶ:
 /// - 一般整数列 `w` で `a > 0` なら VLB `w >= d z + e` (`z = 0` で `w >= e`)、`a < 0` なら VUB `w <= d z + e` (`z = 0` で `w <= e`)。
