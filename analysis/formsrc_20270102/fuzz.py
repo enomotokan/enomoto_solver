@@ -136,7 +136,74 @@ def gen_h(seed):
     return [0.] * len(up), up, c, it, rows, rl, ru
 
 
-GEN = {"k": gen_k, "K": gen_k, "p": gen_p, "n": gen_n, "m": gen_m, "h": gen_h}
+def gen_l(seed):
+    """品種 1〜3 × 期 2〜6 の生産計画: 段取り・在庫・品切れ (文字の抜けあり)、期ごとに高々 1 品種、品切れの期の数の上限、終わりの行どうしをつなぐ行。需要 0・負の費用・列の倍率つき"""
+    r = np.random.default_rng(seed); up, c, it, rows, rl, ru = [], [], [], [], [], []; K, N, L = int(r.integers(1, 4)), int(r.integers(2, 7)), int(r.integers(0, 4)); Y = {}
+    def col(u, k, i): up.append(float(u)); c.append(float(k)); it.append(bool(i)); return len(up) - 1
+    def add(d, l, u):
+        s = float(r.choice([1., -1., 2.])); d = {j: v * s for j, v in d.items()}; l, u = (l * s, u * s) if s > 0 else (u * s, l * s); rows.append(sorted(d.items())); rl.append(float(l)); ru.append(float(u))
+    for k in range(K):
+        d = r.integers(0, 9, N) * (r.random(N) < .8); M = float(d.sum() + r.integers(0, 3)) * (1. if r.random() < .9 else .6); bal = [{} for _ in range(N)]; Z = []
+        def arc(ends, cost, lit, fix):
+            g = float(r.choice([1., 1., 2.])); j = col(INF, cost * g, False)
+            for i, a in ends: bal[i][j] = a * g
+            if lit: y = col(1, fix, True); neg = r.random() < .15; add({j: g, y: M if neg else -M}, -INF, M if neg else 0.); return y, neg
+        for t in range(N):
+            if r.random() < .9:
+                l = arc([(t, 1.)], r.integers(-1, 5), r.random() < .9, r.integers(0, 40))
+                if l and not l[1]: Y.setdefault(t, []).append(l[0])
+            if t + 1 < N:
+                h = int(r.integers(-1, 5)); arc([(t, -1.), (t + 1, 1.)], h, r.random() < .15, r.integers(0, 9))
+                if r.random() < .8:
+                    l = arc([(t, 1.), (t + 1, -1.)], r.integers(max(0, -h), 6), r.random() < .8, 0)
+                    if l and not l[1]: Z.append(l[0])
+        for b, q in zip(bal, d):
+            if b: add(b, q, q)
+        if Z: add({j: 1. for j in Z}, -INF, L)
+    for y in Y.values():
+        if len(y) > 1: add({j: 1. for j in y}, -INF, 1.)
+    return [0.] * len(up), up, c, it, rows, rl, ru
+
+
+def gen_t(seed):
+    """app1-2 の型: 重み w (和 1) の下で、組ごとに「本命の得点が最小」なら 1 の列 (目的に良い)、ほかの候補の印 (費用 0)、印どうしの行。両向き (1 − x) と費用の符号・列の倍率つき"""
+    r = np.random.default_rng(seed); W = int(r.integers(2, 5)); up, c, it, rows, rl, ru = [1.] * W, [float(v) for v in r.integers(-1, 2, W)], [False] * W, [], [], []; X = []
+    def col(u, k, i): up.append(float(u)); c.append(float(k)); it.append(bool(i)); return len(up) - 1
+    def add(d, l, u):
+        s = float(r.choice([1., -1., 2.])); d = {j: v * s for j, v in d.items() if v}; l, u = (l * s, u * s) if s > 0 else (u * s, l * s); rows.append(sorted(d.items())); rl.append(float(l)); ru.append(float(u))
+    add({j: 1. for j in range(W)}, 1., 1.)
+    for _ in range(int(r.integers(3, 9))):
+        K = int(r.integers(2, 5)); a = r.integers(0, 10, (K, W)).astype(float); u = col(9, 0, False); neg = r.random() < .4; M = float(r.integers(9, 15)); S = []
+        x = col(1, r.integers(1, 9) * (1 if neg else -1), True); X.append((x, neg))
+        for k in range(K):
+            z, g = (x, neg) if k == 0 else (col(1, 0, True), False)
+            # 文字が 1 なら a_k w <= u、いつも a_k w >= u
+            add({**{j: a[k, j] for j in range(W)}, u: -1., z: -M if g else M}, -INF, 0. if g else M); add({**{j: a[k, j] for j in range(W)}, u: -1.}, 0., INF); S.append((z, g))
+        add({z: -1. if g else 1. for z, g in S}, 1. - sum(g for _, g in S), INF)
+    for _ in range(int(r.integers(0, 3))): J = r.choice(len(X), 2, replace=False); q = [X[int(j)] for j in J]; add({x: -1. if n else 1. for x, n in q}, -INF, 1. - sum(n for _, n in q))
+    return [0.] * len(up), up, c, it, rows, rl, ru
+
+
+def gen_c(seed):
+    """多品種の網の設計: 点 3〜6、品種 1〜3、枝の容量の段 1〜3 (0-1 で高々 1 つ、または上限 1〜3 の整数)、両向き、需要の等式・不等式、行の向きと倍率"""
+    r = np.random.default_rng(seed); V, Q, L = int(r.integers(3, 7)), int(r.integers(1, 4)), int(r.integers(1, 4)); up, c, it, rows, rl, ru = [], [], [], [], [], []
+    def col(u, k, i): up.append(float(u)); c.append(float(k)); it.append(bool(i)); return len(up) - 1
+    def add(d, l, u):
+        s = float(r.choice([1., -1., 2.])); d = {j: v * s for j, v in d.items()}; l, u = (l * s, u * s) if s > 0 else (u * s, l * s); rows.append(sorted(d.items())); rl.append(float(l)); ru.append(float(u))
+    E = [(a, b) for a in range(V) for b in range(a) if r.random() < .8]; one = r.random() < .5; two = r.random() < .6
+    F = {(q, a, b): col(INF, r.integers(0, 3), False) for q in range(Q) for e in E for a, b in ([e, e[::-1]] if two else [e])}
+    for q in range(Q):
+        s = int(r.integers(V)); d = -r.integers(0, 8, V).astype(float); d[s] = 0; d[s] = -d.sum(); eq = r.random() < .6
+        for v in range(V):
+            w = {j: (1. if b == v else -1.) for (k, a, b), j in F.items() if k == q and v in (a, b)}
+            if w: add(w, -d[v], -d[v] if eq else INF)
+    for a, b in E:
+        X = [col(1 if one else r.integers(1, 4), r.integers(3, 30), True) for _ in range(L)]; u = np.cumsum(r.integers(2, 12, L)); add({**{j: 1. for (q, x, y), j in F.items() if {x, y} == {a, b}}, **{j: -float(k) for j, k in zip(X, u)}}, -INF, float(r.choice([0, 0, 2])))
+        if one and L > 1: add({j: 1. for j in X}, -INF, 1.)
+    return [0.] * len(up), up, c, it, rows, rl, ru
+
+
+GEN = {"c": gen_c, "t": gen_t, "l": gen_l, "k": gen_k, "K": gen_k, "p": gen_p, "n": gen_n, "m": gen_m, "h": gen_h}
 
 
 def highs(p):
@@ -154,17 +221,17 @@ if __name__ == "__main__":
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
         from mip_fuzz_bigm import ours, viol
         for s in range(int(sys.argv[3]), int(sys.argv[3]) + int(sys.argv[2])):
-            p = GEN[sys.argv[4]](s); st, z, x = ours(p); w = viol(p, x) if x else None; print("R " + json.dumps([s, st, z, w[0] if w else None]), flush=True)
+            p = GEN[sys.argv[4][0]](s); st, z, x = ours(p); w = viol(p, x) if x else None; print("R " + json.dumps([s, st, z, w[0] if w else None]), flush=True)
         sys.exit()
     N, S0, arms = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3].split(",") if len(sys.argv) > 3 else ["k"]
     base = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")} | dict(ENOMOTO_MIP_THREADS=os.environ.get("T", "1"), OPENBLAS_NUM_THREADS="1", ENOMOTO_MIP_LOG="1") | ({} if os.environ.get("DEEP") == "0" else dict(ENOMOTO_MIP_PRELCG="0", ENOMOTO_MIP_ROOTLCG="0"))
     for a in arms:
         P = [(o, subprocess.Popen([sys.executable, __file__, "child", str(N), str(S0), a], env=base | ({"ENOMOTO_MIP_FORMUP": a} if o else {}), stdout=subprocess.PIPE, stderr=open(f"/tmp/fz_{os.getpid()}_{a}_{o}", "w"), text=True)) for o in (0, 1)]
         R = {o: {r[0]: r[1:] for r in (json.loads(l[2:]) for l in q.communicate()[0].splitlines() if l.startswith("R "))} for o, q in P}
-        w0, err = [open(f"/tmp/fz_{os.getpid()}_{a}_{o}").read() for o in (0, 1)]; hit = sum("FORMUP" in l and " 0 rows" not in l and ("front" not in l or "no violated" in l) for l in err.splitlines())
+        w0, err = [open(f"/tmp/fz_{os.getpid()}_{a}_{o}").read() for o in (0, 1)]; hit = sum("FORMUP" in l and " 0 rows" not in l and ("front" not in l or "no violated" in l) and " 0 fixed" not in l for l in err.splitlines())
         [os.unlink(f"/tmp/fz_{os.getpid()}_{a}_{o}") for o in (0, 1)]; bad = [0, 0]; inf = 0
         for s in range(S0, S0 + N):
-            t, z = highs(GEN[a](s)); inf += t != "optimal"
+            t, z = highs(GEN[a[0]](s)); inf += t != "optimal"
             for o in (0, 1):
                 r = R[o].get(s); ok = r is not None and (r[0] == "infeasible" if t == "infeasible" else r[0] == "optimal" and abs(r[1] - z) <= 1e-5 * (1 + abs(z)) and (r[2] or 0) <= 2e-6)
                 if not ok:
