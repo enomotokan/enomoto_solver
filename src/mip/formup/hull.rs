@@ -140,7 +140,7 @@ fn go(p: &MipProblem, force: bool) -> Option<Edit> {
         }
     }
     let mut side = vec![0u8; p.m];
-    let mut e = Edit { dead: Vec::new(), add: Vec::new(), cols: Vec::new() };
+    let mut e = Edit { dead: Vec::new(), add: Vec::new(), ..Default::default() };
     let mut zero: std::collections::BTreeSet<Lit> = Default::default();
     let mut bud = Budget::new(p.nnz);
     for ((g, y), rows) in &at {
@@ -387,7 +387,7 @@ mod tests {
             hit += 1;
             copied += usize::from(!ed.cols.is_empty());
             gone += usize::from(ed.dead.iter().any(|d| *d));
-            let q = super::super::rebuild(&p, ed);
+            let q = super::super::rebuild(&p, ed).0;
             for code in 0..1usize << k {
                 // 選びの行を破る値は、どちらの問題でも行が残っているので見ない
                 let on = (0..k).filter(|&j| (code >> j & 1 == 1) != neg[j]).count();
