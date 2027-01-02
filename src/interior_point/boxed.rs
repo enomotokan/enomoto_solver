@@ -650,7 +650,7 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
         if tunable!("ENOMOTO_T_IPM_INIT_IPX", 0u8, u8) != 0 || warm.is_some_and(|w| w.init_ipx) {
             init_ipx(&mut kkt, a, &at, b, c, l, u, delta, &mut top, &mut mid, &mut rhs, &mut refine_work, &mut x, &mut y, &mut lo, &mut up);
             xi.copy_from_slice(&x);
-        } else if env_def!("ENOMOTO_IPM_INIT_PICK", "0").is_some() && warm.is_none_or(|w| w.x.is_none() && w.y.is_none()) {
+        } else if env_def!("ENOMOTO_IPM_INIT_PICK", "0").is_some_and(|v| v == "1") && warm.is_none_or(|w| w.x.is_none() && w.y.is_none()) {
             // 試作 (既定オフ、analysis/lpcap_20270102): 上の初期点は費用と境界を 1 つの系に混ぜるので、大きな境界があると、その違反の分だけ全部の
             // s と z を持ち上げて μ が桁違いになる (Linf_520c 2e9、tpl-tub-ws1617 4e12。IPX の作り方なら 1e3、2e5)。そこから始めると、外れた
             // 列が戻れず収束しない。費用と右辺は大きさ 1 にそろえてあるので良い初期点の μ は 1 の桁で、反復 1 回で μ はおよそ 1 桁下がる。

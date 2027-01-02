@@ -2196,7 +2196,7 @@ impl IpmKkt {
             // 試作 `ENOMOTO_IPM_KKT_WORK` (既定オフ、analysis/lpcap_20270102): r 倍という固定の比の代わりに、反復 1 回の手間の見込み
             // ([`Self::iter_work`]、分解と求解の仕事の量に実測の重みを掛けたもの) を比べ、軽い方を使う。下限での打ち切りも、分解の演算量の下限だけで
             // 拡大系の 1 反復より重いときだけにする (選ばれる系は全部作って比べたときと同じ)
-            let by_work = env_def!("ENOMOTO_IPM_KKT_WORK", "0").is_some();
+            let by_work = env_def!("ENOMOTO_IPM_KKT_WORK", "0").is_some_and(|v| v == "1");
             let (nz, nc) = (a.compute_nnz(), a.ncols());
             let heavier = |fl_n: f64, ak: &IpmKkt| {
                 if by_work {
@@ -2224,7 +2224,7 @@ impl IpmKkt {
             // 試作 `ENOMOTO_IPM_AUG_LB` (既定オフ、analysis/lpcap_20270102): 正規方程式を密に分解しても (`p³/3`) 拡大系の下限の目安の r 倍に届かないなら、
             // 比べる結果は決まっているので拡大系を組まない。scpm1 (5,000 行 × 50 万列、正規方程式はほぼ密) は、組んで捨てる拡大系の AMD が
             // 内点法の反復 35 回とほぼ同じ時間だった
-            let aug_lb_on = env_def!("ENOMOTO_IPM_AUG_LB", "0").is_some();
+            let aug_lb_on = env_def!("ENOMOTO_IPM_AUG_LB", "0").is_some_and(|v| v == "1");
             let mut skip_aug = false;
             let mut lost = false;
             let nk = NormalKkt::new_unless(a, &mut |lb, lb_aug| {
