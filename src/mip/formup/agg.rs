@@ -27,8 +27,10 @@ pub(super) struct Data<'a> {
     one: Vec<Vec<u32>>,
     nodes: Vec<Vec<Bal>>,
     nbr: Vec<Vec<u32>>,
-    /// 面を探す段: (その回の手間の枠 (0 ならまだ), 次に見る始め方)
-    deep: Cell<(usize, usize)>,
+    /// 探し方の段 ([`Data::rows`]) と、次に見る始め方
+    lv: Cell<(u8, usize)>,
+    /// 時間の上限
+    end: Option<std::time::Instant>,
 }
 
 /// 足し合わせの作業域。行は `Σ c x ≥ b`
@@ -89,7 +91,7 @@ fn depth(r: &Row, x: &[f64]) -> f64 {
 }
 
 impl<'a> Data<'a> {
-    pub(super) fn new(p: &'a MipProblem) -> Option<Self> {
+    pub(super) fn new(p: &'a MipProblem, end: Option<std::time::Instant>) -> Option<Self> {
         let bin = |j: usize| p.is_int[j] && p.col_lo[j] >= 0.0 && p.col_up[j] <= 1.0;
         let flow = |j: usize| !bin(j);
         let mut caps: Vec<(u32, f64)> = Vec::new();
@@ -212,7 +214,7 @@ impl<'a> Data<'a> {
                 q
             })
             .collect();
-        Some(Data { p, caps, of, one, nodes, nbr, deep: Cell::new((0, 0)) })
+        Some(Data { p, caps, of, one, nodes, nbr, lv: Cell::new((1, 0)), end })
     }
 
     /// 正の係数で残った 0-1 でない列を、押さえる行 (`wide` なら押さえる列の多いもの、でなければ容量の小さいもの) を足して打ち消す。
@@ -236,8 +238,9 @@ impl<'a> Data<'a> {
     }
 
     /// 足し合わせた行の連続列を境界で消し、整数列を下限からのずれ y ≥ 0 で見た `Σ w y ≥ b` (負の係数の整数列も下限で消す)
-    fn base(&self, k: &Work) -> Option<(Vec<(usize, f64)>, f64)> {
+    fn base(&self, k: &Work, bud: &mut Budget) -> Option<(Vec<(usize, f64)>, f64)> {
         let p = self.p;
+        bud.spend(k.idx.len());
         let (mut c, mut b, mut mag, mut exact) = (Vec::new(), k.b, k.mag, k.exact);
         for &j in k.idx.iter().filter(|&&j| k.c[j] != 0.0) {
             let a = k.c[j];
@@ -390,39 +393,52 @@ impl<'a> Data<'a> {
         !k.idx.is_empty() && self.cancel(k, true, bud)
     }
 
-    /// LP 解 `x` が破る行。まず CMIR だけで探し、それで破れる行がなくなったら面も探す。`cap` は行が見つからないまま使ってよい手間。
-    /// 面を探す 1 回の手間は `cap` から始めて回ごとに倍にする (呼ぶ側は下界が伸びた時だけ次の回へ来る)。枠を使い切ったら、次の回はその続きから
+    fn late(&self) -> bool {
+        self.end.is_some_and(|t| std::time::Instant::now() >= t) || crate::cancel::is_cancelled()
+    }
+
+    /// LP 解 `x` が破る行。手間の小さい探し方から順に使い、行が見つかればそこで返す: 段 0 は 1 行から、段 1 は点の集まりから (どちらも CMIR)、
+    /// 段 2 は全部の始め方で面も探す。段 1・2 は問題の非零の数の手間から始め、見つからない間は枠を倍にして続きから探し、合わせて `cap` を使うか
+    /// 1 周したら次の段へ移る (見つけるのに要った手間の 2 倍ほどで済む)
     pub(super) fn rows(&self, x: &[f64], cap: usize) -> Vec<Row> {
-        let (mut d, mut at) = self.deep.get();
-        if d == 0 {
-            let out = self.search(x, &mut Budget::new(cap), false, &mut at);
-            if !out.is_empty() {
-                return out;
-            }
-            (d, at) = (cap.max(1), 0);
+        // 段 0 は手間が小さいので、毎回初めに見る
+        let mut out = self.search(x, &mut Budget::new(cap), 0, &mut 0, &mut usize::MAX.clone());
+        let (mut lv, mut at) = self.lv.get();
+        if !out.is_empty() {
+            return out;
         }
-        let out = self.search(x, &mut Budget::new(d), true, &mut at);
-        self.deep.set((d.saturating_mul(2), at));
+        while lv < 3 && !self.late() {
+            let (mut b, mut used, mut left) = (self.p.nnz.min(cap), 0, usize::MAX);
+            while used <= cap && left > 0 && out.is_empty() && !self.late() {
+                let mut bud = Budget::new(b);
+                out = self.search(x, &mut bud, lv, &mut at, &mut left);
+                used += bud.idle.max(1);
+                b = b.saturating_mul(2);
+            }
+            if !out.is_empty() {
+                break;
+            }
+            (lv, at) = (lv + 1, 0);
+        }
+        self.lv.set((lv, at));
         out
     }
 
-    /// CMIR の段なら面の段へ移る。もう移っていれば偽
-    pub(super) fn deepen(&self, cap: usize) -> bool {
-        let new = self.deep.get().0 == 0;
-        if new {
-            self.deep.set((cap.max(1), 0));
-        }
-        new
+    /// 次の段へ移る。もう終わりの段なら偽
+    pub(super) fn deepen(&self) -> bool {
+        let lv = self.lv.get().0;
+        self.lv.set((lv + 1, 0));
+        lv < 2
     }
 
-    /// 始め方 (1 行、点と向き) を `at` から順に 1 周見る
-    fn search(&self, x: &[f64], bud: &mut Budget, deep: bool, at: &mut usize) -> Vec<Row> {
-        let p = self.p;
+    /// 段 `lv` の始め方 (1 行、点と向き) を `at` から順に、残り `left` 個まで見る
+    fn search(&self, x: &[f64], bud: &mut Budget, lv: u8, at: &mut usize, left: &mut usize) -> Vec<Row> {
+        let (p, deep) = (self.p, lv == 2);
         let mut k = Work { c: vec![0.0; p.n], on: vec![false; p.n], idx: Vec::new(), b: 0.0, mag: 0.0, exact: true, terms: 0 };
         let mut out: Vec<Row> = Vec::new();
         let mut seen: HashSet<Vec<(usize, u64)>> = Default::default();
         let find = |k: &Work, bud: &mut Budget| -> Option<(f64, Row)> {
-            let b = if deep { self.base(k) } else { None };
+            let b = if deep { self.base(k, bud) } else { None };
             self.strong(k, b.as_ref(), x, bud).map(|r| (depth(&r, x), r))
         };
         let mut put = |r: Row| {
@@ -433,11 +449,10 @@ impl<'a> Data<'a> {
             }
             new
         };
-        // 点の集まりで見つけた一番深い破れ。越えた時だけ手間の枠を戻す
-        let mut top = 0.0f64;
+
         // 1 行から: 手間の小さい順
         let mut ord: Vec<(usize, u32, bool)> = Vec::new();
-        for (i, r) in p.rows[..p.m].iter().enumerate() {
+        for (i, r) in p.rows[..p.m].iter().enumerate().filter(|_| lv != 1) {
             for neg in [false, true] {
                 let (sg, b) = if neg { (-1.0, p.row_up[i]) } else { (1.0, p.row_lo[i]) };
                 let hit = |t: &&(usize, f64)| sg * t.1 > 0.0 && self.of[t.0].0.is_some();
@@ -448,18 +463,17 @@ impl<'a> Data<'a> {
         }
         ord.sort_unstable();
         const MODES: [i8; 3] = [0, 1, -1];
-        let n = ord.len() + 3 * self.nodes.len();
+        let n = ord.len() + if lv == 0 { 0 } else { 3 * self.nodes.len() };
+        *left = (*left).min(n);
         let mut been: HashSet<(i8, Vec<u32>)> = Default::default();
-        for _ in 0..n {
-            if !bud.spend(1) {
-                break;
-            }
+        while *left > 0 && bud.spend(1) && !self.late() {
+            *left -= 1;
             let s = *at % n;
             *at = s + 1;
             if let Some(&(_, i, neg)) = ord.get(s) {
                 k.clear();
                 if k.add(p, i as usize, if neg { -1.0 } else { 1.0 }, bud) && self.cancel(&mut k, false, bud) {
-                    if find(&k, bud).is_some_and(|r| put(r.1)) && !deep {
+                    if find(&k, bud).is_some_and(|r| put(r.1)) && lv == 0 {
                         bud.found();
                     }
                 }
@@ -474,7 +488,7 @@ impl<'a> Data<'a> {
                         best = Some(r);
                     }
                 }
-                if 2 * (t.len() + 1) > self.nodes.len() || !bud.spend(1) {
+                if 2 * (t.len() + 1) > self.nodes.len() || !bud.spend(1) || self.late() {
                     break;
                 }
                 let mut q: Vec<u32> = t.iter().flat_map(|&u| self.nbr[u as usize].iter().copied()).filter(|u| t.binary_search(u).is_err()).collect();
@@ -485,7 +499,7 @@ impl<'a> Data<'a> {
                     let mut s = t.clone();
                     s.insert(s.partition_point(|&a| a < u), u);
                     if self.cutset(&s, m, &mut k, bud) {
-                        if let Some((c, b)) = self.base(&k) {
+                        if let Some((c, b)) = self.base(&k, bud) {
                             let z = self.score(&c, b, x);
                             if next.is_none_or(|n| z < n.0) {
                                 next = Some((z, u));
@@ -500,11 +514,8 @@ impl<'a> Data<'a> {
                     break;
                 }
             }
-            if let Some((z, r)) = best {
-                if put(r) && z > top && !deep {
-                    bud.found();
-                }
-                top = top.max(z);
+            if let Some((_, r)) = best {
+                put(r);
             }
         }
         out
@@ -628,7 +639,7 @@ mod tests {
                 }
             }
             let p = MipProblem::from_rows(vec![0.0; n], (0..n).map(|j| if j < nf { f64::INFINITY } else { up }).collect(), vec![0.0; n], 0.0, 1.0, (0..n).map(|j| j >= nf).collect(), rows.iter().map(|r| r.0.clone()).collect::<Vec<_>>(), rows.iter().map(|r| r.1).collect(), rows.iter().map(|r| r.2).collect());
-            let Some(d) = Data::new(&p) else { continue };
+            let Some(d) = Data::new(&p, None) else { continue };
             let x: Vec<f64> = (0..n).map(|j| if j < nf { 0.0 } else { up * rnd(50) as f64 / 100.0 }).collect();
             let found = d.rows(&x, usize::MAX >> 1);
             if found.is_empty() {
