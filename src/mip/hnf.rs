@@ -1564,6 +1564,152 @@ mod tests {
         assert_eq!(rat(1e12), Some((1_000_000_000_000, 1)));
     }
 
+    /// 連続列が等式から整数と決まり、等式が鎖になる型 (analysis/rel040_20270102 の型 n) で、前処理のかけ直しと同じ並び (格子の解析 → 境界 → 組の候補) を
+    /// 列を 1 本ずつ固定しながら繰り返し、段ごとに、実行可能な点を 1 つも失わないことを総当たりで確かめる
+    #[test]
+    fn rounds_keep_all_points_with_implied_integers() {
+        let inf = f64::INFINITY;
+        let mut s = 987654321u64;
+        let mut rnd = |k: i64| {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((s >> 33) as i64).rem_euclid(k)
+        };
+        // 締めた列・行の数 (回ごと)、整数と決まる連続列が締まった数、等式になった行、解なしと分かった数、残った点があった段の数
+        let (mut hit, mut cont, mut must, mut none, mut live) = ([0usize; 4], 0, 0, 0, 0);
+        for it in 0..6000 {
+            let (nz, ni, nc) = (2 + rnd(3) as usize, 1 + rnd(2) as usize, 1 + rnd(3) as usize);
+            let (k, n) = (nz + ni, nz + ni + nc);
+            let (mut lo, mut up) = (vec![0.0f64; n], vec![1.0f64; n]);
+            for j in nz..k {
+                lo[j] = (rnd(9) - 6) as f64;
+                up[j] = lo[j] + (1 + rnd(6)) as f64;
+            }
+            // 連続列 y_t の定義: s y_t + q Σ a x + q d y_{t-1} = b。行の全体に刻み (1/den など) を掛ける。y_t の値は x から (s, 係数, 定数) で出す
+            let (mut rows, mut rl, mut ru) = (Vec::new(), Vec::new(), Vec::new());
+            let mut defs: Vec<(Vec<(usize, f64)>, f64, f64)> = Vec::new();
+            for t in 0..nc {
+                let q = [1, 2, 3, 4, 5, 6, 8, 12][rnd(8) as usize];
+                let mut r: Vec<(usize, f64)> = Vec::new();
+                for j in 0..k {
+                    let a = q * (rnd(7) - 3);
+                    if rnd(5) < 3 && a != 0 {
+                        r.push((j, a as f64));
+                    }
+                }
+                if t > 0 && rnd(5) < 3 {
+                    r.push((k + rnd(t as i64) as usize, (q * (1 + rnd(3))) as f64));
+                }
+                let (sg, b) = ([1.0, -1.0][rnd(2) as usize], (rnd(25) - 12) as f64);
+                let f = [1.0, 1.0, 1.0, 1.0 / 3.0, 0.1, 1.0 / 7.0][rnd(6) as usize];
+                let mut full: Vec<(usize, f64)> = r.iter().map(|&(j, a)| (j, a * f)).collect();
+                full.push((k + t, sg * f));
+                rows.push(full);
+                rl.push(b * f);
+                ru.push(b * f);
+                defs.push((r, sg, b));
+                // 境界は整数から丸めの分だけずれた値も混ぜる
+                let noise = [0.0, 0.0, 1.0, -1.0, 2.0][rnd(5) as usize] * f64::EPSILON;
+                (lo[k + t], up[k + t]) = (-inf, inf);
+                if rnd(3) > 0 {
+                    lo[k + t] = (-rnd(30)) as f64 * (1.0 + noise);
+                }
+                if rnd(3) > 0 {
+                    up[k + t] = (rnd(30)) as f64 * (1.0 + noise);
+                }
+            }
+            if rnd(4) > 0 {
+                let a = [1.0, -1.0, 2.0][rnd(3) as usize];
+                let eq = rnd(2) == 0;
+                rows.push((0..nz).map(|j| (j, a)).collect());
+                rl.push(if eq || a < 0.0 { a } else { -inf });
+                ru.push(if eq || a > 0.0 { a } else { inf });
+            }
+            let mut is_int = vec![true; n];
+            is_int[k..].fill(false);
+            let mut p = MipProblem::from_rows(lo.clone(), up.clone(), vec![0.0; n], 0.0, 1.0, is_int, rows, rl, ru);
+            // 実行可能な点を全部並べる
+            let (mut pts, mut x) = (Vec::new(), lo.clone());
+            'pts: loop {
+                for (t, (r, sg, b)) in defs.iter().enumerate() {
+                    x[k + t] = (b - r.iter().map(|&(j, a)| a * x[j]).sum::<f64>()) * sg;
+                }
+                if p.is_feasible(&x, 1e-9) {
+                    pts.push(x.clone());
+                }
+                for j in 0..k {
+                    if x[j] < up[j] {
+                        x[j] += 1.0;
+                        continue 'pts;
+                    }
+                    x[j] = lo[j];
+                }
+                break;
+            }
+            let ok = vec![true; n];
+            for (round, h) in hit.iter_mut().enumerate() {
+                live += !pts.is_empty() as usize;
+                let same = |q: &MipProblem, what: &str| {
+                    for x in &pts {
+                        assert!(q.is_feasible(x, 1e-9), "{it} {round} {what} {x:?}");
+                    }
+                };
+                // 入口 (`info` なし)
+                match super::super::congfix_apply(&p, &ok, &[], "test") {
+                    Err(()) => {
+                        assert!(pts.is_empty(), "{it} {round} entry");
+                        none += 1;
+                        break;
+                    }
+                    Ok(Some(q)) => {
+                        same(&q, "entry");
+                        *h += 1;
+                        cont += (k..n).any(|j| q.col_lo[j] != p.col_lo[j] || q.col_up[j] != p.col_up[j]) as usize;
+                        must += (0..p.m).any(|i| q.row_lo[i] != p.row_lo[i] || q.row_up[i] != p.row_up[i]) as usize;
+                        p = q;
+                    }
+                    Ok(None) => {}
+                }
+                // 前処理の最後 (格子の解析の合同式つき)
+                let res = analyze_inner(&p, &ok, false);
+                let mut q = p.clone();
+                if res.stats.infeasible || apply_bounds(&mut q.col_lo, &mut q.col_up, &res.info).is_err() {
+                    assert!(pts.is_empty(), "{it} {round} lattice");
+                    none += 1;
+                    break;
+                }
+                same(&q, "bounds");
+                match super::super::congfix_apply(&q, &ok, &res.info, "test") {
+                    Err(()) => {
+                        assert!(pts.is_empty(), "{it} {round} hnf");
+                        none += 1;
+                        break;
+                    }
+                    Ok(Some(r)) => {
+                        same(&r, "hnf");
+                        *h += 1;
+                        q = r;
+                    }
+                    Ok(None) => {}
+                }
+                p = q;
+                // ほかの段の締めの代わり: 列を 1 本、残っている点のどれかの値に固定するか、境界をその値まで締める (残る点だけを次の回で照らす)
+                let Some(x) = (!pts.is_empty()).then(|| pts[rnd(pts.len() as i64) as usize].clone()) else { break };
+                let j = rnd(n as i64) as usize;
+                if rnd(2) == 0 {
+                    p.col_lo[j] = x[j];
+                }
+                if rnd(3) > 0 {
+                    p.col_up[j] = x[j];
+                }
+                if p.col_lo[j] > p.col_up[j] {
+                    (p.col_lo[j], p.col_up[j]) = (x[j], x[j]);
+                }
+                pts.retain(|x| p.is_feasible(x, 1e-9));
+            }
+        }
+        assert!(hit.iter().all(|&h| h > 200) && cont > 200 && must > 20 && none > 20 && live > 5000, "{hit:?} {cont} {must} {none} {live}");
+    }
+
     /// `ENOMOTO_MIP_CONGFIX` ([`candidates`]): 乱数の小さい問題で、整数の点を全部並べ、固定・境界・等式にした行が実行可能な点を 1 つも
     /// 失わないことと、連鎖した合同で値の表の候補が消えることを確かめる
     #[test]
