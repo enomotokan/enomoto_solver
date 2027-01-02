@@ -14,6 +14,19 @@ pub(crate) fn optimal_too() -> bool {
     *V.get_or_init(|| mode() != 0 && env_str!("ENOMOTO_MIP_PRUNECHK").is_some_and(|v| v.contains('o')))
 }
 
+/// `ENOMOTO_MIP_PRUNECHK_OFF` (既定 1、`0` で前の形。analysis/wa1813810_20270102): MIP の LP の目的値の相対差の許容を、LP の外で足す目的の定数を
+/// 足した元の目的値でも測る ([`size`]・[`super::StdForm::obj_size`])。`1o`: 打ち消しのある LP では打ち切り値より下の最適値も検算する (2)
+pub(crate) fn offset_mode() -> u8 {
+    static V: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_PRUNECHK_OFF").map_or(1, |v| if v == "0" { 0 } else { 1 + v.contains('o') as u8 }))
+}
+
+/// 値 `v` の検算の許容の基準。LP の値 `c·x` は目的の定数 `off` を足す前なので、定数と打ち消し合うと元の目的値よりずっと大きく、相対 1e-6 が
+/// 粗い差を通す (scripts/lp_fuzz_wide.py の MIP の種 1813810: `c·x` = -5.45e8、元は 4.27e4)。小さい方なので、前に落ちた検算が通ることはない
+pub(crate) fn size(v: f64, off: f64) -> f64 {
+    v.abs().min((v + off).abs()).max(1.0)
+}
+
 /// 札の `s` (既定で入、`1` で切): 時間・反復の上限で止まった LP の双対の下界 (強分枝の子・根の LP) も、元の行と境界から確かめる
 pub(crate) fn stopped_too() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -151,13 +164,13 @@ pub(crate) fn bound(v: &View, cost: Option<&[f64]>, y: &[f64], sign: f64, tiny: 
 }
 
 /// 下界が打ち切り値 `cutoff` に届くか。届かない幅は、丸めを見込んだ今の刈りの許容 (目的値の相対 1e-6、`ENOMOTO_T_MIP_BOUND_ROUND` と同じ) まで許す
-pub(crate) fn bound_ok(v: &View, cost: &[f64], y: &[f64], cutoff: f64) -> bool {
+pub(crate) fn bound_ok(v: &View, cost: &[f64], y: &[f64], cutoff: f64, off: f64) -> bool {
     if y.len() < v.rows.len() || y.iter().any(|t| !t.is_finite()) {
         return false;
     }
     let ymax = y.iter().fold(0.0f64, |a, t| a.max(t.abs()));
     let tiny = tiny(ymax);
-    let need = cutoff - 1e-6 * cutoff.abs().max(1.0);
+    let need = cutoff - 1e-6 * size(cutoff, off);
     if bound(v, Some(cost), y, 1.0, tiny, false) >= need {
         return true;
     }
@@ -168,10 +181,10 @@ pub(crate) fn bound_ok(v: &View, cost: &[f64], y: &[f64], cutoff: f64) -> bool {
 
 /// 上限で止まった LP の重み `y` からの下界 `lb` (標準形の右辺から計算したもの) を、元の行と境界からも計算し、許容を越えて足りなければそちらを返す。
 /// どちらも同じ y の下界なので、足りないのは標準形の右辺・ずらしの誤差か、丸めの引きしろ
-pub(crate) fn stopped_bound(v: &View, cost: &[f64], y: &[f64], lb: f64) -> f64 {
+pub(crate) fn stopped_bound(v: &View, cost: &[f64], y: &[f64], lb: f64, off: f64) -> f64 {
     let t0 = std::time::Instant::now();
     add(20, 1);
-    let r = if bound_ok(v, cost, y, lb) {
+    let r = if bound_ok(v, cost, y, lb, off) {
         lb
     } else {
         add(21, 1);
@@ -252,11 +265,11 @@ fn polish(v: &View, cost: Option<&[f64]>, y: &[f64], x: Option<&[f64]>, share: f
 }
 
 /// 落ちた `y` を磨いて ([`polish`])、下界が打ち切り値に届くか。`x` は最適に終わった点 (打ち切り値で止めたときはない)
-pub(crate) fn polish_ok(v: &View, cost: &[f64], y: &[f64], x: Option<&[f64]>, cutoff: f64) -> bool {
+pub(crate) fn polish_ok(v: &View, cost: &[f64], y: &[f64], x: Option<&[f64]>, cutoff: f64, off: f64) -> bool {
     if y.len() < v.rows.len() || x.is_some_and(|x| x.len() < v.lo.len()) || y.iter().any(|t| !t.is_finite()) {
         return false;
     }
-    let w = 1e-6 * cutoff.abs().max(1.0);
+    let w = 1e-6 * size(cutoff, off);
     polish(v, Some(cost), y, x, w / (v.rows.len() + v.lo.len()).max(1) as f64).is_some_and(|z| {
         let tiny = tiny(z.iter().fold(0.0f64, |a, t| a.max(t.abs())));
         bound(v, Some(cost), &z, 1.0, tiny, true) >= cutoff - w
@@ -292,17 +305,17 @@ pub(crate) fn split(v: &View, cost: &[f64], y: &[f64], x: &[f64]) -> [(f64, f64,
 }
 
 /// 最適に終わった LP の目的値 `obj` から引く幅。下界が `obj` に届くなら 0、下界がなければ `None`
-pub(crate) fn optimal_gap(v: &View, cost: &[f64], y: &[f64], x: &[f64], obj: f64) -> Option<f64> {
+pub(crate) fn optimal_gap(v: &View, cost: &[f64], y: &[f64], x: &[f64], obj: f64, off: f64) -> Option<f64> {
     if y.len() < v.rows.len() || y.iter().any(|t| !t.is_finite()) {
         return None;
     }
     let tiny = tiny(y.iter().fold(0.0f64, |a, t| a.max(t.abs())));
-    let need = obj - 1e-6 * obj.abs().max(1.0);
+    let need = obj - 1e-6 * size(obj, off);
     if bound(v, Some(cost), y, 1.0, tiny, false) >= need {
         return Some(0.0);
     }
     let b = bound(v, Some(cost), y, 1.0, tiny, true);
-    if b >= need || polish_ok(v, cost, y, Some(x), obj) { Some(0.0) } else if b.is_finite() { Some(obj - b) } else { None }
+    if b >= need || polish_ok(v, cost, y, Some(x), obj, off) { Some(0.0) } else if b.is_finite() { Some(obj - b) } else { None }
 }
 
 /// 行の重み `y` (向きはどちらでもよい) が実行不能の証明か
@@ -341,11 +354,24 @@ mod tests {
     fn prunechk_bound_accepts_only_what_the_rows_prove() {
         let rows = vec![vec![(0, 1.0), (1, 2.0)]];
         let v = view(&rows, &[3.0], &[f64::INFINITY], &[0.0, 0.0], &[10.0, 10.0]);
-        assert!(bound_ok(&v, &[1.0, 1.0], &[0.5], 1.5));
-        assert!(!bound_ok(&v, &[1.0, 1.0], &[0.5], 1.6));
-        assert!(!bound_ok(&v, &[1.0, 1.0], &[2.0], 1.5));
+        assert!(bound_ok(&v, &[1.0, 1.0], &[0.5], 1.5, 0.0));
+        assert!(!bound_ok(&v, &[1.0, 1.0], &[0.5], 1.6, 0.0));
+        assert!(!bound_ok(&v, &[1.0, 1.0], &[2.0], 1.5, 0.0));
         // 符号が逆の y は、境界が無限の側なので落とされ、下界は 0
-        assert!(!bound_ok(&v, &[1.0, 1.0], &[-0.5], 1.5));
+        assert!(!bound_ok(&v, &[1.0, 1.0], &[-0.5], 1.5, 0.0));
+    }
+
+    /// 目的の定数と打ち消し合う値は、足した後の大きさの相対 1e-6 で確かめる: min x0, x0 >= 1e8 に 50 の過大は、定数なしなら許容 100 の内、
+    /// 定数 -1e8 + 7 なら外
+    #[test]
+    fn prunechk_tolerance_follows_the_original_objective() {
+        let rows = vec![vec![(0, 1.0)]];
+        let v = view(&rows, &[1e8], &[f64::INFINITY], &[0.0], &[1e9]);
+        assert!(bound_ok(&v, &[1.0], &[1.0], 1e8 + 50.0, 0.0));
+        assert!(!bound_ok(&v, &[1.0], &[1.0], 1e8 + 50.0, -1e8 + 7.0));
+        assert!(bound_ok(&v, &[1.0], &[1.0], 1e8, -1e8 + 7.0));
+        assert_eq!(optimal_gap(&v, &[1.0], &[1.0], &[1e8 + 50.0], 1e8 + 50.0, 0.0), Some(0.0));
+        assert!(optimal_gap(&v, &[1.0], &[1.0], &[1e8 + 50.0], 1e8 + 50.0, -1e8 + 7.0).is_some_and(|g| (g - 50.0).abs() < 1e-6));
     }
 
     /// x0 + x1 >= 3, 0 <= x <= 1 は実行不能。範囲を 0..2 にすると可能なので、同じ重みは証明にならない
@@ -365,9 +391,9 @@ mod tests {
         let rows = vec![vec![(0, 1.0), (1, -1.0)]];
         let v = view(&rows, &[5.0], &[5.0], &[0.0, 0.0], &[1e12, 10.0]);
         let y = [1.0 + 1e-13];
-        assert!(!bound_ok(&v, &[1.0, 0.0], &y, 5.0));
-        assert!(polish_ok(&v, &[1.0, 0.0], &y, Some(&[5.0, 0.0]), 5.0));
-        assert!(!polish_ok(&v, &[1.0, 0.0], &y, Some(&[5.0, 0.0]), 5.1));
+        assert!(!bound_ok(&v, &[1.0, 0.0], &y, 5.0, 0.0));
+        assert!(polish_ok(&v, &[1.0, 0.0], &y, Some(&[5.0, 0.0]), 5.0, 0.0));
+        assert!(!polish_ok(&v, &[1.0, 0.0], &y, Some(&[5.0, 0.0]), 5.1, 0.0));
     }
 
     /// 右辺 1e16 どうしの差が 1 だけの隙間: 倍精度の丸めの幅では言えず、倍々精度で言える

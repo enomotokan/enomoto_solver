@@ -2,6 +2,7 @@
 import json, os, re, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from common import *
+while os.path.exists("/tmp/claude-0/s/447483074584/scratchpad/hold"): time.sleep(2) # push の切れ目 (測る前に待つ)
 S = Path(sys.argv[1]); TL = sys.argv[2] if len(sys.argv) > 2 else "90"; E = os.environ | {"OPENBLAS_NUM_THREADS": "1"}
 SEP = "gomorymi strongcg cmir flowcover knapsackcover clique zerohalf impliedbounds disjunctive mcf oddcycle intobj mixing cgmip rapidlearning lagromory".split()
 ARM = ["none", "fix", "allsep", "fix+allsep", "restart", "hrow:none", "hrow:fix+allsep"] + [f"sep:{s}" for s in SEP]
@@ -24,4 +25,4 @@ def one(q):
         L = run([str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(MAIN / ".miplib_cache" / f"{p}.mps"), "--time-limit", "300", "--threads", "1"], 420, v).splitlines()
         j = next((json.loads(l) for l in L if l.startswith("{")), {}); cr = [(float(m[2]), float(m[1])) for l in L if (m := re.match(r"MIP: cut round \d+: \d+ cuts \(.*?obj (-?[\d.e+-]+) \(([\d.]+)s\)", l))]
         r = dict(problem=p, arm=a, bound=j.get("bound"), root_bound=j.get("root_bound"), status=j.get("status"), nodes=j.get("nodes"), rounds=len(cr), lastcut=cr[-1] if cr else None, t=round(time.time() - t, 1), tr=cr[::max(1, len(cr) // 40)] + cr[-1:]); open(D / "ourroot.jsonl", "a").write(json.dumps(r) + "\n"); print(short(p), a, r["bound"], r["root_bound"], r["rounds"], r["t"], flush=True)
-with ThreadPoolExecutor(4) as ex: list(ex.map(one, [("our", a, p) for a in OUR for p in B] + [("sc", a, p) for a in ARM for p in B] + [("lap", "", p) for p in B]))
+with ThreadPoolExecutor(4) as ex: list(ex.map(one, [("our", a, p) for a in OUR for p in B] + [("sc", a, p) for a in ARM for p in B + ["neos-3024952-loue", "neos-5195221-niemur", "leo1", "uct-subprob", "lotsize"]] + [("lap", "", p) for p in B]))
