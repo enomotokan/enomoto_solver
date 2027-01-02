@@ -1,3 +1,37 @@
+diff --git a/src/mip/separation.rs b/src/mip/separation.rs
+index 3a652c94c..468043cd6 100644
+--- a/src/mip/separation.rs
++++ b/src/mip/separation.rs
+@@ -14016,7 +14016,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                     base.push((n + i, -wi));
+                 }
+                 // 重みの比が大きすぎる集約は数値的に危ないので使わない
+-                if wmax / wnz_min > 1e6 || (tab_budget && base.len() <= 1) || cut_rows_amplified(&w[..mr], wmin_keep, self.p.m) {
++                if wmax / wnz_min > rtg_wratio() || (tab_budget && base.len() <= 1) || cut_rows_amplified(&w[..mr], wmin_keep, self.p.m) {
+                     ok = false;
+                 }
+                 for &j in &touched {
+@@ -16614,6 +16614,11 @@ fn cut_rows_amplified(w: &[f64], keep: f64, m0: usize) -> bool {
+ }
+ 
+ /// tableau の行の [`keep_tiny`]
++/// 診断 `ENOMOTO_RTG_WRATIO` (analysis/roottreegap_20270102): tableau 行の重みの比の上限 (既定 1e6 = 今の値)
++fn rtg_wratio() -> f64 {
++    tunable!("ENOMOTO_RTG_WRATIO", 1e6, f64)
++}
++
+ /// tableau 行の集約 `Σ_i w_i (a_i x − r_i)` を、重みの比が大きすぎて (`wmax / 最小の重み > 1e6`、`tab_budget` なら重みが 1 本以下も) 使わないか。
+ /// 集約の後の判定 (`ok`) と同じ値を、集約の前に重み `w[..mr]` だけから出す (重みは `wmin_keep` を超えるものだけ数える)
+ fn tab_weight_reject(w: &[f64], mr: usize, wmax: f64, wmin_keep: f64, tab_budget: bool) -> bool {
+@@ -16624,7 +16629,7 @@ fn tab_weight_reject(w: &[f64], mr: usize, wmax: f64, wmin_keep: f64, tab_budget
+             cnt += 1;
+         }
+     }
+-    wmax / wnz_min > 1e6 || (tab_budget && cnt <= 1)
++    wmax / wnz_min > rtg_wratio() || (tab_budget && cnt <= 1)
+ }
+ 
+ fn keep_tiny_terms(base: &mut Vec<(usize, f64)>, tiny: &mut Vec<(usize, f64)>, n: usize, vars: &super::cuts::CutVars, mags: impl FnOnce(&mut ColMag)) {
 diff --git a/src/mip/solver.rs b/src/mip/solver.rs
 index 71002426e..1db8a1734 100644
 --- a/src/mip/solver.rs
