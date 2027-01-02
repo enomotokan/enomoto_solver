@@ -2117,6 +2117,8 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         let dist = (x[j] - std.lb[j]).min(std.ub[j] - x[j]);
         dist / s[j].abs().max(1e-12)
     };
+    // 先に選びたい候補の数 (2 段の並びの前の段。段がなければ全部)
+    let mut tier1 = cand_b.len();
     if li_order == 1 {
         cand_b.sort_by(|&a, &b| li_score(b).partial_cmp(&li_score(a)).unwrap_or(std::cmp::Ordering::Equal));
     } else if li_order == 2 {
@@ -2134,6 +2136,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         let mut sc: Vec<f64> = cand_b.iter().map(|&j| li_score(j)).collect();
         let (_, &mut thr, _) = sc.select_nth_unstable_by(excess, |a, b| a.total_cmp(b));
         let (mut t0, t1): (Vec<usize>, Vec<usize>) = cand_b.iter().partition(|&&j| li_score(j) >= thr);
+        tier1 = t0.len();
         t0.extend(t1);
         cand_b = t0;
     }
@@ -2218,6 +2221,18 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
     let mut li_match_ok = match_min_m > 0 && m >= match_min_m && cand_d.is_empty();
     let elim_budget = tunable!("ENOMOTO_T_XO_LI_ELIM_BUDGET", 50.0f64, f64) * cand_b.iter().map(|&j| col(std, j).len()).sum::<usize>() as f64;
     let mut switched: Option<Vec<(usize, Option<usize>)>> = None;
+    let li_log_every = (cand_b.len() / 20).max(1);
+    // 試作 `ENOMOTO_XO_LI_LU=1` (既定オフ、analysis/lpbasis_20270102): 列の順を先に決める消去の手間が膨らんだら、残りの詰まり具合で
+    // ピボットを選ぶ Markowitz 消去 ([`sparse_lu::MarkowitzColumnSelector`]) を別に始め、2 つを手間の予算を倍々に増やしながら
+    // 交互に進めて、先に終わった方を使う。どちらが速いかを大きさで決め打ちせず、遅い方に払う手間は速い方の定数倍で済む。
+    // 順を先に決める消去は、塊の中の並びが偶然よい (帯状など) ときだけ安く、並べ替えると急に密になる (cont1・cont11)。
+    let li_lu = env_def!("ENOMOTO_XO_LI_LU", "0").is_some() && int_hint.is_none() && matches!(li_order, 0 | 3);
+    let cand_nnz = cand_b[..tier1].iter().map(|&j| col(std, j).len()).sum::<usize>() as f64;
+    // Markowitz 消去の用意 (行への並べ替え・次数のバケット・列の写し) の手間の見積もり。これを超えるまでは始めない
+    let mut lu_next = LI_LU_SETUP_WORK * (cand_nnz + m as f64);
+    let mut lu: Option<sparse_lu::MarkowitzColumnSelector> = None;
+    let mut lu_won = false;
+    let mut lu_tick = 0usize;
     for &j in &cand_b {
         if sel.full() {
             break;
@@ -2233,8 +2248,55 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
             }
             li_match_ok = false;
         }
+        if li_lu && (sel.stat[0] + sel.stat[1] + sel.stat[3]) as f64 > lu_next {
+            let lt0 = Instant::now();
+            let l = lu.get_or_insert_with(|| {
+                let cols: Vec<&[(usize, f64)]> = cand_b[..tier1].iter().map(|&j| col(std, j)).collect();
+                sparse_lu::MarkowitzColumnSelector::new(m, &cols, sel.piv_rel, tunable!("ENOMOTO_T_XO_LI_TOL", prm::LI_TOL, f64))
+            });
+            let fin = l.run(lu_next, &mut || g5cancel_tick(&mut lu_tick));
+            if debug {
+                eprintln!(
+                    "CROSSOVER basis markowitz: static work={} tried={g5k} | pivots={} rejected={} work={} done={fin:?} took={:.3}s t={:.3}s",
+                    sel.stat[0] + sel.stat[1] + sel.stat[3], l.pivots.len(), l.rejected, l.work(), lt0.elapsed().as_secs_f64(), t0.elapsed().as_secs_f64()
+                );
+            }
+            match fin {
+                None => return None,
+                Some(true) => {
+                    lu_won = true;
+                    break;
+                }
+                Some(false) => lu_next *= 2.0,
+            }
+        }
         if sel.try_add(j, col(std, j)) {
             st.li_from_b += 1;
+        }
+        if debug && g5k % li_log_every == 0 {
+            eprintln!(
+                "CROSSOVER basis progress: tried={g5k} chosen={} reach={} elim={} nnz(L)={} scanned={} t={:.3}s",
+                sel.chosen.len(), sel.stat[0], sel.stat[1], sel.stat[2], sel.stat[3], t0.elapsed().as_secs_f64()
+            );
+        }
+    }
+    if let Some(l) = lu.take().filter(|_| lu_won) {
+        let row_cnt = std::mem::take(&mut sel.row_cnt);
+        sel = BasisSelector::new(m, n);
+        sel.row_cnt = row_cnt;
+        st.li_from_b = l.pivots.len();
+        sel.preload(&cand_b, l);
+        // 後の段の候補 (境界に近い方) は、選んだ列の L の続きで従来どおり 1 列ずつ試す
+        for &j in &cand_b[tier1..] {
+            if sel.full() {
+                break;
+            }
+            if g5cancel_tick(&mut g5k) {
+                return None;
+            }
+            if sel.try_add(j, col(std, j)) {
+                st.li_from_b += 1;
+            }
         }
     }
     if let Some(ord) = switched {
@@ -5070,6 +5132,9 @@ fn g5cancel_tick(k: &mut usize) -> bool {
     hit
 }
 
+/// 試作 `ENOMOTO_XO_LI_LU`: Markowitz 消去の用意の手間の見積もり (候補の非零 1 個・行 1 本あたり、消去で触れる L の非零の数に直した値)。
+const LI_LU_SETUP_WORK: f64 = 20.0;
+
 struct BasisSelector {
     m: usize,
     /// しきい値つきの部分ピボットの比 ([`prm::LI_PIV_REL`])。
@@ -5122,6 +5187,19 @@ impl BasisSelector {
             topo: Vec::new(),
             stack: Vec::new(),
         }
+    }
+
+    /// Markowitz 消去で選んだ列 (候補 `cand` の番号) とその L を、ここまでに受理した列として引き継ぐ (空の状態で呼ぶ)。
+    fn preload(&mut self, cand: &[usize], l: sparse_lu::MarkowitzColumnSelector) {
+        debug_assert!(self.chosen.is_empty());
+        for (k, &(i, c)) in l.pivots.iter().enumerate() {
+            self.chosen.push(cand[c]);
+            self.is_chosen[cand[c]] = true;
+            self.piv.push(i);
+            self.pivot_of_row[i] = k;
+        }
+        self.stat[2] = l.l_cols.iter().map(|c| c.len() as u64).sum();
+        self.lcols = l.l_cols;
     }
 
     fn full(&self) -> bool {
