@@ -42,7 +42,7 @@ def s1(m):
             else: A.data[s+q]+=sg*de; b+=de*l[q]
         if sg>0: ru[i]=b
         else: rl[i]=-b
-    q=dict(m); A.eliminate_zeros(); q['A']=A.tocsc(); q['rl'],q['ru']=rl,ru; return q,hit,nco
+    q=dict(m,cn=None,rn=None); A.eliminate_zeros(); q['A']=A.tocsc(); q['rl'],q['ru']=rl,ru; return q,hit,nco
 def clauses(m):
     A=m['A'].tocsr(); B=m['I']&(m['lb']==0)&(m['ub']==1); out=[]
     for i in range(A.shape[0]):
@@ -56,7 +56,7 @@ def clauses(m):
 def rowof(L): return {f>>1:(-1. if f&1 else 1.) for f in L}, 1.-sum(f&1 for f in L)
 def addrows(m,R):
     if not R: return m
-    q=dict(m); r=[];c=[];d=[]
+    q=dict(m,cn=None,rn=None); r=[];c=[];d=[]
     for k,(L,lo,hi) in enumerate(R):
         D,_=rowof(L); r+=[k]*len(D); c+=list(D); d+=list(D.values())
     o=np.array([-sum(f&1 for f in L) for L,_,_ in R],float); q['A']=sp.vstack([m['A'],sp.csr_matrix((d,(r,c)),shape=(len(R),m['A'].shape[1]))]).tocsc()
