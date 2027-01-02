@@ -231,6 +231,12 @@ pub struct Domain {
     min_err: Vec<f64>,
     /// 活動量の足し引きに丸めが起きない問題での、境界の大きさの上限 ([`act_exact_bound`])。起きうる問題では負
     act_exact: f64,
+    /// `ENOMOTO_MIP_TREEFAST` の `a`・`u` ([`Self::act_comp_fin`]) を使うか
+    act_fast: bool,
+    act_undo: bool,
+    /// `u`: 記録 (`stack`) の変更ごとの、変える前の活動量と補償の項 (列の行の順)。`act_log_at` は (記録の位置, `act_log` の始まり)
+    act_log: Vec<(f64, f64)>,
+    act_log_at: Vec<(usize, usize)>,
     max_err: Vec<f64>,
     /// 慎重な解き直し ([`careful`]) の間、係数の範囲が広い問題だけ: 行ごとの活動量の丸めの大きさの上界 ([`row_round_err`])。ふだんは、前処理の代入で桁落ちした行があるときだけその誤差 ([`tagged_row_err`])、なければ空 (伝播は変わらない)。
     /// `ENOMOTO_T_MIP_ROUND_ERR`: 0 で使わない、1 (既定) で解き直しの間だけ、2 で常に
@@ -700,6 +706,10 @@ impl Domain {
             nrows: None,
             min_act: vec![0.0; p.m],
             act_exact: if env_def!("ENOMOTO_MIP_ACTEXACT", "1").is_some() { act_exact_bound(p) } else { -1.0 },
+            act_fast: super::solver::treefast('a'),
+            act_undo: super::solver::treefast('u'),
+            act_log: Vec::new(),
+            act_log_at: Vec::new(),
             min_err: if actcomp_on() { vec![0.0; p.m] } else { Vec::new() },
             max_err: if actcomp_on() { vec![0.0; p.m] } else { Vec::new() },
             round_err: max_row_err(careful(tunable!("ENOMOTO_T_MIP_ROUND_ERR", 1usize, usize)).then(|| row_round_err(p)).flatten(), int_row_err(p, tagged_row_err(p))),
@@ -789,6 +799,7 @@ impl Domain {
     }
 
     fn recompute_activities(&mut self, p: &MipProblem) {
+        self.act_log_clear();
         for i in 0..p.m {
             let (mut mn, mut mni, mut mx, mut mxi) = (0.0, 0u32, 0.0, 0u32);
             for &(j, a) in &p.rows[i] {
@@ -1254,9 +1265,7 @@ impl Domain {
 
     /// [`Self::update_activity`] で、`mark` が偽なら行を伝播の待ち行列に積まない (戻しの終わりで待ち行列を全部捨てる [`Self::backtrack_to`] 用)
     fn update_activity_mark(&mut self, p: &MipProblem, j: usize, upper: bool, old: f64, new: f64, mark: bool) {
-        ACT_WORK.with(|w| w.set(w.get() + p.cols[j].len() as u64 + 1));
-        crate::ticks::add(crate::ticks::PROP, p.cols[j].len() as u64 + 1);
-        CHG_COUNT.with(|w| w.set(w.get() + 1));
+        act_count(p, j);
         // `ENOMOTO_MIP_ACTCOMP` (既定で使う): 活動量を補償つきで足し引きし (two-sum)、大きい項を外したときの一からの計算 (`ACTRECOMP`) をしない
         let comp = !self.min_err.is_empty();
         // 係数も境界も整数で和が 2^53 に収まるなら、足し引きは正確で補償の項はいつも 0 なので、補償つきの形と同じ値を 1 回の足し算で出せる
@@ -1272,6 +1281,15 @@ impl Domain {
                 if mark {
                     self.mark_row(i);
                 }
+            }
+            return;
+        }
+        // `ENOMOTO_MIP_TREEFAST` の `a`: 両方の境界が有限なら、同じ計算を無駄な分かれ道と配列の範囲の確かめなしで行う
+        if comp && self.act_fast && old.is_finite() && new.is_finite() {
+            if mark {
+                self.act_comp_fin::<true, false>(p, j, upper, old, new);
+            } else {
+                self.act_comp_fin::<false, false>(p, j, upper, old, new);
             }
             return;
         }
@@ -1323,6 +1341,59 @@ impl Domain {
                 self.mark_row(i);
             }
         }
+    }
+
+    /// [`Self::update_activity_mark`] の補償つきの足し引きで、`old`・`new` が有限のときの形 (値はビットまで同じ)。`MARK` は行を待ち行列に積むか、
+    /// `LOG` は変える前の値を `act_log` に残すか (analysis/nodecost_20270102 の 6 節)
+    fn act_comp_fin<const MARK: bool, const LOG: bool>(&mut self, p: &MipProblem, j: usize, upper: bool, old: f64, new: f64) {
+        let m = self.min_act.len();
+        let (mna, mne, mni) = (&mut self.min_act[..m], &mut self.min_err[..m], &mut self.min_inf[..m]);
+        let (mxa, mxe, mxi) = (&mut self.max_act[..m], &mut self.max_err[..m], &mut self.max_inf[..m]);
+        let inq = &mut self.in_queue[..m];
+        for &(i, a) in &p.cols[j] {
+            let (oc, nc) = (a * old, a * new);
+            let (act, err) = if (a > 0.0) != upper { (&mut mna[i], &mut mne[i]) } else { (&mut mxa[i], &mut mxe[i]) };
+            let (mut x, mut e) = (*act, *err);
+            if LOG {
+                self.act_log.push((x, e));
+            }
+            if oc.abs() <= HUGE_ACT && nc.abs() <= HUGE_ACT {
+                comp_add(&mut x, &mut e, -oc);
+                comp_add(&mut x, &mut e, nc);
+            } else {
+                let inf = if (a > 0.0) != upper { &mut mni[i] } else { &mut mxi[i] };
+                if act_fin(oc) {
+                    comp_add(&mut x, &mut e, -oc);
+                } else {
+                    *inf -= 1;
+                }
+                if act_fin(nc) {
+                    comp_add(&mut x, &mut e, nc);
+                } else {
+                    *inf += 1;
+                }
+            }
+            (*act, *err) = (x, e);
+            if MARK && !inq[i] {
+                inq[i] = true;
+                self.queue.push(i);
+            }
+        }
+    }
+
+    /// 列 `j` の変更を `act_log` に残してよいか: どの行の項も有限として足し引きされ (無限の項の数が動かない)、足し引きが正確な形でもない
+    fn log_ok(&self, p: &MipProblem, j: usize, old: f64, new: f64) -> bool {
+        if !self.nonint && old.abs() <= self.act_exact && new.abs() <= self.act_exact {
+            return false;
+        }
+        let b = old.abs().max(new.abs());
+        p.cols[j].iter().all(|t| t.1.abs() * b <= HUGE_ACT)
+    }
+
+    /// `act_log` を捨てる (記録の順によらずに活動量が変わったとき。控えが古くなる)
+    fn act_log_clear(&mut self) {
+        self.act_log.clear();
+        self.act_log_at.clear();
     }
 
     /// 行 `i` の活動量を、今の境界から一から計算し直す ([`Self::recompute_activities`] の 1 行分)
@@ -1412,7 +1483,16 @@ impl Domain {
         if let Some(c) = &mut self.cyc {
             c.note(j);
         }
-        self.update_activity(p, j, upper, old, v);
+        if !record {
+            self.act_log_clear();
+        }
+        if self.act_undo && record && !self.min_err.is_empty() && old.is_finite() && v.is_finite() && self.log_ok(p, j, old, v) {
+            act_count(p, j);
+            self.act_log_at.push((self.stack.len() - 1, self.act_log.len()));
+            self.act_comp_fin::<true, true>(p, j, upper, old, v);
+        } else {
+            self.update_activity(p, j, upper, old, v);
+        }
         self.mark_changed(j);
         if self.impl_adj.is_some() && self.lo[j] == self.up[j] && (self.lo[j] == 0.0 || self.lo[j] == 1.0) && p.is_int[j] {
             self.impl_queue.push(j);
@@ -1735,7 +1815,25 @@ impl Domain {
                 self.lo[c.col] = c.old;
             }
             // `ENOMOTO_MIP_TREEFAST` の `b`: 行を待ち行列に積まない (下で待ち行列を全部捨てるので、積んでも使われない)
-            self.update_activity_mark(p, c.col, c.upper, cur, c.old, !tf_b);
+            if let Some(&(_, at)) = self.act_log_at.last().filter(|t| t.0 == self.stack.len()) {
+                act_count(p, c.col);
+                for (&(i, a), &(x, e)) in p.cols[c.col].iter().zip(&self.act_log[at..]) {
+                    if (a > 0.0) != c.upper {
+                        (self.min_act[i], self.min_err[i]) = (x, e);
+                    } else {
+                        (self.max_act[i], self.max_err[i]) = (x, e);
+                    }
+                }
+                if !tf_b {
+                    for &(i, _) in &p.cols[c.col] {
+                        self.mark_row(i);
+                    }
+                }
+                self.act_log.truncate(at);
+                self.act_log_at.pop();
+            } else {
+                self.update_activity_mark(p, c.col, c.upper, cur, c.old, !tf_b);
+            }
             self.mark_changed(c.col);
         }
         if let Some(r) = self.nrows.as_mut() {
@@ -1941,6 +2039,7 @@ impl Domain {
             r.log.clear();
         }
         self.stack.clear();
+        self.act_log_clear();
         self.dcap_log.clear();
         if let Some(c) = &mut self.cyc {
             c.commit();
@@ -4931,6 +5030,15 @@ fn act_exact_bound(p: &MipProblem) -> f64 {
     let lim = (2.0f64.powi(53)).min(HUGE_ACT);
     let ok = p.rows.iter().all(|r| r.iter().all(|t| int(t.1)) && 2.0 * b * r.iter().map(|t| t.1.abs()).sum::<f64>() < lim);
     if ok { b } else { -1.0 }
+}
+
+/// 活動量の足し引きの手間を数える
+#[inline]
+fn act_count(p: &MipProblem, j: usize) {
+    let n = p.cols[j].len() as u64 + 1;
+    ACT_WORK.with(|w| w.set(w.get() + n));
+    crate::ticks::add(crate::ticks::PROP, n);
+    CHG_COUNT.with(|w| w.set(w.get() + 1));
 }
 
 #[inline]
