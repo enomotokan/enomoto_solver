@@ -1,7 +1,7 @@
 """行の試し (ENOMOTO_MIP_ROWPROBE) の乱数の突き合わせ: python rpfuzz.py <始めの種> <件数>。HiGHS の最適値・実行不能と比べる。
 小さい被覆・詰め込み・容量・つり合い・連続列つきの問題。標準エラーを読んで、試しが当たった (締めた) 件数も数える。"""
 import os,sys,tempfile,re,json
-os.environ.update(ENOMOTO_MIP_ROWPROBE='1',ENOMOTO_MIP_LOG='1',OPENBLAS_NUM_THREADS='1')
+os.environ.setdefault('ENOMOTO_MIP_ROWPROBE','rick'); os.environ.update(ENOMOTO_MIP_LOG='1',OPENBLAS_NUM_THREADS='1')
 import numpy as np, highspy
 from pathlib import Path
 from enomoto_solver import benchmark_highs as bh
@@ -50,12 +50,28 @@ def gen2(s):
         if r.random()<.5:
             T=[(X[j,t],1) for j in range(nj) if ok[j,t]]+[(X[j,t+1],-1) for j in range(nj) if ok[j,t+1]]; v=int(a[:,t].sum()-a[:,t+1].sum()); row(v-r.integers(0,2),v+r.integers(0,2),T) if r.random()<.5 else row(-INF,v+r.integers(0,2),T)
     return h
-if len(sys.argv)>3: gen=gen2
-d=Path(tempfile.mkdtemp()); a,k=int(sys.argv[1]),int(sys.argv[2]); bad=[];hit=ran=inf=0; err=os.open(str(d/'err'),os.O_RDWR|os.O_CREAT|os.O_TRUNC); keep=os.dup(2)
+def gen3(s):
+    # 最大の荷 (makespan) 型: 大きな荷を少ない枠に割り当て、最大の荷を受ける列 z (整数か連続、枠ごとに割る数・向き・ずらしつき) にだけ主な費用を置く
+    r=np.random.default_rng(s); nj=int(r.integers(4,10)); nt=int(r.integers(2,5)); h=highspy.Highs(); sg=1 if r.random()<.6 else -1
+    for k,v in dict(output_flag=False,threads=1,mip_rel_gap=0.).items(): h.setOptionValue(k,v)
+    def col(c,l,u,i): h.addCol(float(c),float(l),float(u),0,[],[]); h.changeColIntegrality(h.numVariables-1,highspy.HighsVarType.kInteger if i else highspy.HighsVarType.kContinuous); return h.numVariables-1
+    def row(l,u,T): h.addRow(float(l),float(u),len(T),np.array([j for j,_ in T],np.int32),np.array([float(a) for _,a in T]))
+    w=r.integers(5,30,(nj,nt)) if r.random()<.4 else np.repeat(r.integers(5,30,nj)[:,None],nt,1); W=int(w.sum(0).max()); X=[[col(r.integers(-1,2)*(r.random()<.2),0,1,True) for t in range(nt)] for j in range(nj)]
+    for j in range(nj): row(1,1,[(k,1) for k in X[j]])
+    for z in range(int(r.integers(1,3))):
+        I=r.random()<.5; q=int(r.integers(1,6)); off=int(r.integers(-6,7)); ub=W//q+2; J=[t for t in range(nt) if r.random()<.85] or [0]
+        y=col(sg*r.integers(1,9),off if sg>0 else off-ub,off+ub if sg>0 else off,I)
+        for t in J: row(-INF,-sg*q*off,[(X[j][t],w[j,t]) for j in range(nj)]+[(y,-sg*q)])   # 荷 <= q |y - off|
+    for _ in range(int(r.integers(0,6))):
+        a,b=r.choice(nj,2,False); t=int(r.integers(nt)); row(-INF,1,[(X[a][t],1),(X[b][t],1)])
+    return h
+if len(sys.argv)>3: gen=gen3 if sys.argv[3]=='3' else gen2
+d=Path(tempfile.mkdtemp()); a,k=int(sys.argv[1]),int(sys.argv[2]); bad=[];hit=ran=inf=cols=0; err=os.open(str(d/'err'),os.O_RDWR|os.O_CREAT|os.O_TRUNC); keep=os.dup(2)
 for s in range(a,a+k):
     h=gen(s); f=d/'p.mps'; h.writeModel(str(f)); h.run(); st=h.modelStatusToString(h.getModelStatus()); z=h.getInfo().objective_function_value
     m=bh._read_our_model(f)[0]; os.ftruncate(err,0); os.lseek(err,0,0); os.dup2(err,2); q=m.solve(None,False,20.,0.,None,1); os.dup2(keep,2)
     t=(d/'err').read_text(errors='replace'); g=re.search(r'ROWPROBE: .*?(\d+) tightened',t); ran+=bool(g); hit+=bool(g and int(g[1])); inf+=st=='Infeasible'
+    gc=re.search(r'ROWPROBE: .*?(\d+) columns tightened',t); hit=hit+bool(gc and int(gc[1])) if not(g and int(g[1])) else hit; cols+=bool(gc and int(gc[1]))
     ok=q['status']=='infeasible' if st=='Infeasible' else q['status']=='optimal' and abs(q['objective']-z)<=1e-5*(1+abs(z)) if st=='Optimal' else True
     if not ok: bad.append((s,st,z,q['status'],q['objective'],bool(g and int(g[1]))))
-print(json.dumps(dict(a=a,k=k,ran=ran,hit=hit,inf=inf,bad=bad)))
+print(json.dumps(dict(a=a,k=k,ran=ran,hit=hit,cols=cols,inf=inf,bad=bad)))

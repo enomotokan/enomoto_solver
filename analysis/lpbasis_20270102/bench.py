@@ -1,6 +1,6 @@
 """LP を既定と試作で直列に解く: python3 bench.py <出力.jsonl> <版の置き場> <mps の置き場の親 (lp・q1・q2 を持つ)> <一覧>
-一覧の 1 行: 問題 並び (lp・q1・q2) スレッド 上限 腕,腕,… (base = 既定、li = ENOMOTO_XO_LI_LU=2。書いた順に流す。同じ腕を 2 度書けば 2 回)。
-腕に ? を付けた li? は「先に試作だけ流し、Markowitz が始まった走なら base,li,base を続ける」(見張り用)。
+一覧の 1 行: 問題 並び (lp・q1・q2) スレッド 上限 腕,腕,… (base = 既定、li = ENOMOTO_XO_LI_LU=1。書いた順に流す。同じ腕を 2 度書けば 2 回)。
+腕に ? を付けた li? は「先に試作だけ流し、xo_li_lu_* の記録がある走なら base,li,base を続ける」(見張り用)。
 目的値を LP4T の参照 (ref.json、相対 1e-6) と比べ、違えば ALARM と出す。計測の間は .git/measuring の印を置く。済んだ行は飛ばす。"""
 import atexit, json, os, signal, subprocess, sys, time
 from pathlib import Path
@@ -12,7 +12,7 @@ M = e.Model(); M.readModel(sys.argv[1]); t = time.time(); s = M.solve(threads=in
 print("RES " + json.dumps(dict(st=s.status, obj=s.objective, t=round(t, 3), ev=[(k, round(v, 2)) for k, v in e._core.last_solve_events()], rss=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024)), flush=True)
 import os; os._exit(0)
 '''
-REF = json.load(open(H.parent / "lp4t_20270101/ref.json")); ENV = {"base": {}, "li": {"ENOMOTO_XO_LI_LU": "2"}}
+REF = json.load(open(H.parent / "lp4t_20270101/ref.json")); ENV = {"base": {}, "li": {"ENOMOTO_XO_LI_LU": "1"}}
 base = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}; base.update(OPENBLAS_NUM_THREADS="1", PYTHONPATH=V)
 done = {}
 for r in map(json.loads, open(out)) if out.exists() else []: done.setdefault((r["p"], r["pm"], r["th"]), []).append(r)
