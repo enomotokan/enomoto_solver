@@ -825,8 +825,12 @@ impl Tree {
 
     /// ノードの局所の境界で見る。`price` = ふつうの伝播が 1 つ締めるのに使っている手間。締めは (列, 上限側か, 値)。矛盾なら `None`
     pub(crate) fn node(&mut self, is_int: &[bool], lo: &[f64], up: &[f64], moved: impl Iterator<Item = usize>, price: f64) -> Option<Vec<(usize, bool, f64)>> {
-        self.gen += 1;
         let mut out = Vec::new();
+        // 休んだ行しか残っていなくても、動いた列の行の並びを見て回る手間はかかる。全体でも同じ線で休む
+        if self.stat[3] as f64 > (self.stat[1] + self.stat[2] + self.rows.len() as u64) as f64 * price {
+            return Some(out);
+        }
+        self.gen += 1;
         let (mut work, mut bad) = (0u64, false);
         'cols: for j in moved {
             for &k in &self.of[self.at[j] as usize..self.at[j + 1] as usize] {
