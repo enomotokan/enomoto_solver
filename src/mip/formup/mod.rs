@@ -13,7 +13,7 @@
 //! 大文字は、足すだけの手の行を前処理の終わりに全部の行として足す比べ用の形 (`K`)。
 use super::problem::MipProblem;
 
-mod cut;
+mod agg;
 mod hull;
 mod knap;
 mod lot;
@@ -98,7 +98,7 @@ pub(crate) fn has(c: char) -> bool {
 
 /// 足すだけの手がどれか入っているか
 pub(crate) fn soft_on() -> bool {
-    has('k') || has('p') || has('c')
+    has('k') || has('p') || has('g')
 }
 
 /// 足すだけの手の行の元 (問題ごとに 1 回作り、LP 解ごとに [`Soft::violated`] で破れた行を出す)
@@ -107,7 +107,7 @@ pub(crate) struct Soft<'a> {
     cap: usize,
     knap: Option<knap::Data>,
     prod: Option<prod::Data>,
-    cut: Option<cut::Data<'a>>,
+    agg: Option<agg::Data<'a>>,
 }
 
 impl<'a> Soft<'a> {
@@ -118,11 +118,21 @@ impl<'a> Soft<'a> {
         let cap = cap.saturating_mul(tunable!("ENOMOTO_T_MIP_FORMUP_CAPX", 1usize, usize));
         let knap = if has('k') { knap::Data::new(p) } else { None };
         let prod = if has('p') { prod::Data::new(p, cap) } else { None };
-        let cut = if has('c') { cut::Data::new(p) } else { None };
-        (knap.is_some() || prod.is_some() || cut.is_some()).then_some(Soft { p, cap, knap, prod, cut })
+        let agg = if has('g') { agg::Data::new(p) } else { None };
+        (knap.is_some() || prod.is_some() || agg.is_some()).then_some(Soft { p, cap, knap, prod, agg })
     }
 
-    /// 全部の行 (診断。手 `c` は LP 解ごとに作るので入らない)
+    /// 足す行をカットの選び方に通すか (手 `g` は似た行をたくさん出す)
+    pub(crate) fn select(&self) -> bool {
+        self.agg.is_some()
+    }
+
+    /// 次の回から手間のかかる探し方に移る。移る先がなければ偽
+    pub(crate) fn deepen(&self) -> bool {
+        self.agg.as_ref().is_some_and(|d| d.deepen(self.cap))
+    }
+
+    /// 全部の行 (診断。手 `g` は LP 解ごとに作るので入らない)
     fn all(&self) -> Vec<Row> {
         let mut r = self.knap.as_ref().map_or_else(Vec::new, |k| k.rows(self.p, None, usize::MAX));
         r.extend(self.prod.as_ref().into_iter().flat_map(|d| d.rows(None, usize::MAX)));
@@ -133,7 +143,7 @@ impl<'a> Soft<'a> {
     pub(crate) fn violated(&self, x: &[f64]) -> Vec<Row> {
         let mut r = self.knap.as_ref().map_or_else(Vec::new, |k| k.rows(self.p, Some(x), self.cap));
         r.extend(self.prod.as_ref().into_iter().flat_map(|d| d.rows(Some(x), self.cap)));
-        r.extend(self.cut.as_ref().into_iter().flat_map(|d| d.rows(x, self.cap)));
+        r.extend(self.agg.as_ref().into_iter().flat_map(|d| d.rows(x, self.cap)));
         r
     }
 }
