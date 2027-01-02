@@ -462,7 +462,8 @@ fn trsm_rows(l11: MatRef<'_, f64>, mut l21: faer::MatMut<'_, f64>, unit: bool, w
 }
 
 /// 右辺 1 本の三角の求解の核 (試作 `ENOMOTO_IPM_SOLVE_KERNEL`、analysis/lpcap_20270102)。前線の左の列 (`l`: `f x nc`、列優先) を 8 列ずつなぞる。
-/// faer の行列積・三角求解を右辺 1 本で呼ぶと、行列積の詰め直しなどで因子を読む速さの数分の 1 になる (physiciansched3-3: 因子 173 MB に 1 回 0.24 秒)。
+/// 前は faer の行列積・三角求解を右辺 1 本で呼び、前線の中は逐次だった。1 回の求解は 1 スレッドで 0〜15% 短く、3 スレッドで 1.5〜1.8 倍速い
+/// (physiciansched3-3・triptim1。正式なビルド)。丸めが変わるだけで s100 の頂点化の当たり外れが替わるので、既定にする束には入れていない。
 /// 行 (前進)・列 (後退) ごとの計算は区切り方によらないので、並列にしても結果は同じ
 mod solve1 {
     use rayon::prelude::*;
@@ -776,7 +777,7 @@ impl Multifrontal {
             ea_par: tunable!("ENOMOTO_T_MF_EA_PAR", 1e6f64, f64),
             pool: std::sync::Mutex::new(Vec::new()),
             solve_kernel: env_def!("ENOMOTO_IPM_SOLVE_KERNEL", "0").is_some_and(|v| v == "1"),
-            ldlt_block: env_def!("ENOMOTO_IPM_LDLT_BLOCK", "0").is_some_and(|v| v == "1"),
+            ldlt_block: ipm_switch!("ENOMOTO_IPM_LDLT_BLOCK"),
             serial: Vec::new(),
             trace: std::env::var("ENOMOTO_DEBUG_MF_TRACE").is_ok().then(|| (0..ns).map(|_| std::sync::atomic::AtomicU64::new(0)).collect()),
             signs: None,
