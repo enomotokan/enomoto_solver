@@ -11,6 +11,7 @@
 pub(crate) mod rmcut;
 mod orbdir;
 pub(crate) mod dropmap;
+mod dualagg;
 pub(crate) mod finaldrop;
 pub(crate) mod clqstr;
 pub(crate) mod viagg;
@@ -12019,6 +12020,19 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
                 }
                 None => {}
             }
+        }
+    }
+    // 試作 `ENOMOTO_MIP_DUALAGG` (既定は切、[`dualagg`]): 双対の集約の一般形で等式・固定を足し、前処理をかけ直す (1 回だけ)
+    if dualagg::on() && !submip && !PRESOLVE_IN_SUBMIP.with(|f| f.get()) && !sumcut::lossless() && dualagg::run(&mut prob, verbose) > 0 {
+        match dualagg::nested(|| presolve_mip_depth(&prob, verbose, submip, lp_probe_secs, depth)) {
+            Some(Presolved::Infeasible) => return Some(Presolved::Infeasible),
+            Some(Presolved::Reduced { prob: prob2, postsolve: post2, scaling: sc2 }) => {
+                debug_assert!(sc2.d.iter().chain(&pre.scaling.d).all(|&d| d == 1.0));
+                let mut postsolve = pre.postsolve_log;
+                postsolve.extend(post2);
+                return Some(Presolved::Reduced { prob: prob2, postsolve, scaling: pre.scaling });
+            }
+            None => {}
         }
     }
     // `ENOMOTO_MIP_PAIRROW` (既定で入、[`pairrow`]): 連続列の部分が同じ行の引き算で出る同値・固定を足し、前処理をかけ直す (1 回だけ)。
