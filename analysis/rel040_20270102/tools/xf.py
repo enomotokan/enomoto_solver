@@ -1,4 +1,4 @@
-"""合同式・「等式から整数と分かる連続の列」を多めにした乱数の小さい MIP。xf.py H|A|B|B2 <e|c|w|n|m> <種の始め> <数> <スレッド> <出力.jsonl>  1 問 1 行で状態・値・解を書く。
+"""合同式・「等式から整数と分かる連続の列」を多めにした乱数の小さい MIP。xf.py H|A|B|B2|B2C <e|c|w|n|m> <種の始め> <数> <スレッド> <出力.jsonl>  1 問 1 行で状態・値・解を書く。
 H は HiGHS (1T、ギャップ 0)。同じ種はどの版でも同じ MPS (値は repr で書くので丸めなし)。比べるのは xfdiff.py。
 型 n・m = c・w と同じ種・同じ式で、境界のずれだけを混ぜない物 (行の分母の丸めは残る)。
 型 e = preswap_20270102/fuzz_eqact.py と同じ作り (種 1513 が見つかった誤答)。c = 整数の等式で連続の列が整数と決まり、係数に公約数があって合同式が出る。境界と右辺には
@@ -52,7 +52,8 @@ if __name__ == "__main__":
     ver, t, s0, N, th, out = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5]), sys.argv[6]; tmp = tempfile.mktemp(suffix=".mps")
     if ver == "H": import highspy
     else:
-        V = "/home/user/rel040/" + ver; sys.path.insert(0, V + "/python"); from enomoto_solver import _core; assert _core.__file__.startswith(V + "/")
+        if ver.endswith("C"): os.environ["ENOMOTO_MIP_CONGFIX"] = "0"  # その版で合同式の前処理だけを切った形
+        V = "/home/user/rel040/" + ver.rstrip("C"); sys.path.insert(0, V + "/python"); from enomoto_solver import _core; assert _core.__file__.startswith(V + "/")
     with open(out + ".tmp", "w") as O:
         for sd in range(s0, s0 + N):
             s = mps(gen(t, sd)); a = time.time()
