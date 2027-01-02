@@ -2166,6 +2166,11 @@ impl NormalKkt {
     }
 }
 
+/// 拡大系の分解 (LDLᵀ、`ENOMOTO_IPM_LDLT_BLOCK` あり) の演算 1 つの時間が、正規方程式の分解 (LLᵀ) の何倍か (`ENOMOTO_IPM_KKT_WORK` の比べで使う)。
+/// 初めの分解 5 回の秒を演算量で割った比の中央値: qap15 0.82・triptim1 1.18・nug08-3rd 1.19 (4 スレッド)・supportcase10 1.31・opm2-z10-s4 1.31
+/// (analysis/lpcap_20270102)
+const LDLT_FLOP_COST: f64 = 1.19;
+
 /// 内点法の Newton 系 `[diag(top) A^T; A -δI]` の解法: 正規方程式 (既定) か拡大系。
 pub enum IpmKkt {
     Normal(NormalKkt),
@@ -2246,9 +2251,12 @@ impl IpmKkt {
             // 拡大系の 1 反復より重いときだけにする (選ばれる系は全部作って比べたときと同じ)
             let by_work = env_def!("ENOMOTO_IPM_KKT_WORK", "0").is_some_and(|v| v == "1");
             let (nz, nc) = (a.compute_nnz(), a.ncols());
+            // LDLᵀ の演算 1 つは LLᵀ の [`LDLT_FLOP_COST`] 倍かかるので、その分を拡大系に足して比べる (手間の時計 `iter_work` の数え方は変えない)
+            let w_fl = crate::ticks::ic_weights()[crate::ticks::IC_FLOPS];
+            let aug_work = |ak: &IpmKkt| ak.iter_work(nz, nc) + (LDLT_FLOP_COST - 1.0) * w_fl * ak.factor_flops();
             let heavier = |fl_n: f64, ak: &IpmKkt| {
                 if by_work {
-                    crate::ticks::ic_weights()[crate::ticks::IC_FLOPS] * fl_n > ak.iter_work(nz, nc)
+                    w_fl * fl_n > aug_work(ak)
                 } else {
                     fl_n > r * ak.factor_flops()
                 }
@@ -2304,9 +2312,9 @@ impl IpmKkt {
                     if let Some(ak) = aug.take().unwrap_or_else(|| Self::try_augmented(a)) {
                         let fl_a = ak.factor_flops();
                         if env_str!("ENOMOTO_DEBUG_IPM").is_some() {
-                            eprintln!("IpmKkt: normal flops {fl_n:.2e} vs augmented {fl_a:.2e} (ratio {r}), work per iteration {:.2e} vs {:.2e}", nk.iter_work(nz, nc), ak.iter_work(nz, nc));
+                            eprintln!("IpmKkt: normal flops {fl_n:.2e} vs augmented {fl_a:.2e} (ratio {r}), work per iteration {:.2e} vs {:.2e}", nk.iter_work(nz, nc), aug_work(&ak));
                         }
-                        if if by_work { nk.iter_work(nz, nc) > ak.iter_work(nz, nc) } else { heavier(fl_n, &ak) } {
+                        if if by_work { nk.iter_work(nz, nc) > aug_work(&ak) } else { heavier(fl_n, &ak) } {
                             return Some(ak);
                         }
                     }

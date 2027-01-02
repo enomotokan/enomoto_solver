@@ -138,7 +138,7 @@ pub(crate) fn run(mut p: MipProblem, verbose: bool) -> MipProblem {
     if super::prelcg::no_race(|| lp.solve(&lim)) != LpStatus::Optimal {
         return p;
     }
-    let (x, z0) = (lp.col_values(), lp.objective());
+    let (x, z0, it0) = (lp.col_values(), lp.objective(), lp.total_iterations());
     let old = (p.row_lo.clone(), p.row_up.clone(), p.col_lo.clone(), p.col_up.clone());
     let tk1 = crate::ticks::total();
     let mut c: Vec<Cand> = Vec::new();
@@ -376,7 +376,7 @@ pub(crate) fn run(mut p: MipProblem, verbose: bool) -> MipProblem {
     }
     let tk2 = crate::ticks::total();
     // 締めても根の LP の値が上がらなければ、全部戻す (co-100: 当たり前の締めを 45 行に入れて LP は動かず、カットの道筋だけが変わって終わりの下界が 3〜4 割悪くなった)
-    let (mut z1, mut back) = (z0, false);
+    let (mut z1, mut back, mut tkl) = (z0, false, 0.0);
     if hit + chit > 0 {
         let ch: Vec<(usize, f64, f64)> = (0..p.m).filter(|&i| p.row_lo[i] != old.0[i] || p.row_up[i] != old.1[i]).map(|i| (i, p.row_lo[i], p.row_up[i])).collect();
         lp.set_row_bounds_many(&ch);
@@ -385,8 +385,20 @@ pub(crate) fn run(mut p: MipProblem, verbose: bool) -> MipProblem {
                 lp.set_col_bounds(j, p.col_lo[j], p.col_up[j]);
             }
         }
-        z1 = if super::prelcg::no_race(|| lp.solve(&lim)) == LpStatus::Optimal { lp.objective() } else { f64::NAN };
-        back = (z1.is_nan() || z1 - z0 <= 1e-6 * (1.0 + z0.abs())) && !env_str!("ENOMOTO_MIP_ROWPROBE").is_some_and(|v| v.contains('k'));
+        // 知りたいのは上がったかだけなので、目的値がそこを越えたら止める (最後まで解くと puriri は 150 秒かかった)。反復は初めの求解の分まで
+        let cut = z0 + 1e-6 * (1.0 + z0.abs());
+        let l2 = SolveLimits { cutoff: cut, iteration_limit: it0.max(1000), ..lim };
+        let st = super::prelcg::no_race(|| lp.solve(&l2));
+        back = !(matches!(st, LpStatus::ObjectiveBound | LpStatus::Infeasible) || st == LpStatus::Optimal && lp.objective() > cut) && !env_str!("ENOMOTO_MIP_ROWPROBE").is_some_and(|v| v.contains('k'));
+        z1 = if back { z0 } else { f64::NAN };
+        // 記録用: 締めた後の LP を初めから解いて値も出す
+        if !back && verbose && env_str!("ENOMOTO_MIP_ROWPROBE_LP").is_some() {
+            let mut lp = super::presolve_lp(&p, &p.col_lo, &p.col_up, &p.cost);
+            if super::prelcg::no_race(|| lp.solve(&lim)) == LpStatus::Optimal {
+                z1 = lp.objective();
+            }
+        }
+        tkl = crate::ticks::total() - tk2;
         if back {
             (p.row_lo, p.row_up, p.col_lo, p.col_up) = old;
         }
@@ -394,7 +406,7 @@ pub(crate) fn run(mut p: MipProblem, verbose: bool) -> MipProblem {
     if verbose {
         let t2 = t0.elapsed().as_secs_f64();
         eprintln!(
-            "MIP: ROWPROBE: {ncand} candidates ({nrow} row sides), {seen} tried, {hit} tightened (mean core {:.1}), {chit} columns tightened, {fixed} columns fixed, {sat} reached a leaf, {weak} cores not confirmed, {conf} conflicts; LP {:.6} -> {:.6}{}; ticks LP {:.2e} probe {:.2e} ({:.2}s, first {first:.2}s)",
+            "MIP: ROWPROBE: {ncand} candidates ({nrow} row sides), {seen} tried, {hit} tightened (mean core {:.1}), {chit} columns tightened, {fixed} columns fixed, {sat} reached a leaf, {weak} cores not confirmed, {conf} conflicts; LP {:.6} -> {:.6}{}; ticks LP {:.2e} probe {:.2e} ({:.2}s, first {first:.2}s), check {tkl:.2e}",
             core_len as f64 / hit.max(1) as f64,
             z0 + p.offset,
             z1 + p.offset,
