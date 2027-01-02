@@ -145,11 +145,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     continue;
                 }
                 let (glo, gup) = (self.dom.global_lo[j], self.dom.global_up[j]);
-                if d.lo[j] > glo + 1e-9 * (1.0 + glo.abs()) {
+                if super::domain::tighter(false, d.lo[j], glo, 1e-9) {
                     self.tighten_global_here(j, false, d.lo[j]);
                     nt += 1;
                 }
-                if d.up[j] < gup - 1e-9 * (1.0 + gup.abs()) {
+                if super::domain::tighter(true, d.up[j], gup, 1e-9) {
                     self.tighten_global_here(j, true, d.up[j]);
                     nt += 1;
                 }

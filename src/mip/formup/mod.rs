@@ -10,16 +10,20 @@
 //!   足す列は終わりに置くので、後処理は元の列だけを読めばよい (FACTOR と同じ)
 //!
 //! 数字 `2` は、足すだけの手を根のカットのループの後に回す比べ用の札 (`k2`): ループの後の LP でも破れる行だけを足す。
+//! `r` は行をファイルから読む診断 ([`file`])。
 //! 大文字は、足すだけの手の行を前処理の終わりに全部の行として足す比べ用の形 (`K`)。
 use super::problem::MipProblem;
 
 mod agg;
+mod chain;
+mod file;
 mod hull;
 mod knap;
 mod lot;
 mod merge;
 mod node;
 mod prod;
+mod switch;
 
 /// 足す行 `Σ c x ≥ b` (列の昇順)
 #[derive(Clone, Debug, PartialEq)]
@@ -36,6 +40,21 @@ pub(crate) struct Edit {
     pub cols: Vec<Copy>,
     /// 手 `l` の道の列 (0 以上 1 以下、費用つき) と、費用を移し終えた元の列
     pub paths: lot::Paths,
+    /// 手 `l` の一般形: 足す列 (費用つき) と、代入して消した元の列
+    pub flow: chain::Flow,
+}
+
+/// 外側の段で作り直した問題の点を、元の問題の点に戻す写し
+pub(crate) struct Forms {
+    paths: lot::Paths,
+    flow: chain::Flow,
+}
+
+impl Forms {
+    pub(crate) fn back(&self, x: &mut Vec<f64>) {
+        self.flow.back(x);
+        self.paths.fill(x);
+    }
 }
 
 /// 足す列: `when` の選びのときだけ元の列 `of` と同じ値で、ほかは 0 の写し
@@ -98,7 +117,7 @@ pub(crate) fn has(c: char) -> bool {
 
 /// 足すだけの手がどれか入っているか
 pub(crate) fn soft_on() -> bool {
-    has('k') || has('p') || has('g')
+    has('k') || has('p') || has('g') || has('r')
 }
 
 /// 足すだけの手の行の元 (問題ごとに 1 回作り、LP 解ごとに [`Soft::violated`] で破れた行を出す)
@@ -108,18 +127,20 @@ pub(crate) struct Soft<'a> {
     knap: Option<knap::Data>,
     prod: Option<prod::Data>,
     agg: Option<agg::Data<'a>>,
+    file: Option<file::Data>,
 }
 
 impl<'a> Soft<'a> {
     /// どの手の形もなければ `None`。`lp` は根の LP の手間 (ns)
-    pub(crate) fn new(p: &'a MipProblem, lp: f64) -> Option<Self> {
+    pub(crate) fn new(p: &'a MipProblem, lp: f64, end: Option<std::time::Instant>) -> Option<Self> {
         let cap = ((lp / crate::ticks::weight(crate::ticks::LU)) as usize).max(p.nnz);
         // 診断 `ENOMOTO_T_MIP_FORMUP_CAPX`: 探す手間の上限の倍率
         let cap = cap.saturating_mul(tunable!("ENOMOTO_T_MIP_FORMUP_CAPX", 1usize, usize));
         let knap = if has('k') { knap::Data::new(p) } else { None };
         let prod = if has('p') { prod::Data::new(p, cap) } else { None };
-        let agg = if has('g') { agg::Data::new(p) } else { None };
-        (knap.is_some() || prod.is_some() || agg.is_some()).then_some(Soft { p, cap, knap, prod, agg })
+        let agg = if has('g') { agg::Data::new(p, end) } else { None };
+        let file = if has('r') { file::Data::new(p) } else { None };
+        (knap.is_some() || prod.is_some() || agg.is_some() || file.is_some()).then_some(Soft { p, cap, knap, prod, agg, file })
     }
 
     /// 足す行をカットの選び方に通すか (手 `g` は似た行をたくさん出す)
@@ -129,7 +150,7 @@ impl<'a> Soft<'a> {
 
     /// 次の回から手間のかかる探し方に移る。移る先がなければ偽
     pub(crate) fn deepen(&self) -> bool {
-        self.agg.as_ref().is_some_and(|d| d.deepen(self.cap))
+        self.agg.as_ref().is_some_and(|d| d.deepen())
     }
 
     /// 全部の行 (診断。手 `g` は LP 解ごとに作るので入らない)
@@ -143,7 +164,8 @@ impl<'a> Soft<'a> {
     pub(crate) fn violated(&self, x: &[f64]) -> Vec<Row> {
         let mut r = self.knap.as_ref().map_or_else(Vec::new, |k| k.rows(self.p, Some(x), self.cap));
         r.extend(self.prod.as_ref().into_iter().flat_map(|d| d.rows(Some(x), self.cap)));
-        r.extend(self.agg.as_ref().into_iter().flat_map(|d| d.rows(x, self.cap)));
+        r.extend(self.agg.as_ref().into_iter().flat_map(|d| d.rows(x, (self.cap as f64 * crate::ticks::weight(crate::ticks::LU) / crate::ticks::weight(crate::ticks::SEP)) as usize)));
+        r.extend(self.file.as_ref().into_iter().flat_map(|d| d.rows(x)));
         r
     }
 }
@@ -151,9 +173,9 @@ impl<'a> Soft<'a> {
 type Hard = (char, fn(&MipProblem) -> Option<Edit>);
 
 /// 前処理の一番始めの段 (最初の求解だけ) の手: 前処理が形を崩す手
-const ENTRY: [Hard; 2] = [('p', prod::replace), ('m', merge::run)];
+const ENTRY: [Hard; 3] = [('d', switch::run), ('p', prod::replace), ('m', merge::run)];
 /// 前処理の終わりの段の手: 前処理の後に初めて形が現れる手、先に置くと前処理が崩す手、列を足す手
-const LATE: [Hard; 4] = [('p', prod::replace), ('n', node::run), ('h', hull::run), ('K', all_knap)];
+const LATE: [Hard; 5] = [('d', switch::run), ('p', prod::replace), ('n', node::run), ('h', hull::run), ('K', all_knap)];
 
 fn all_knap(p: &MipProblem) -> Option<Edit> {
     let add: Vec<_> = knap::Data::new(p)?.rows(p, None, p.nnz).into_iter().map(|r| (r.c, r.b, f64::INFINITY)).collect();
@@ -168,9 +190,12 @@ pub(crate) fn presolve_step(mut prob: MipProblem, verbose: bool, mut extend: imp
         }
         if c == 'h' {
             // 列と行が大きく増えうる手: 置き換えの前に根の LP で得を確かめる
-            prob = match f(&prob).map(|e| rebuild(&prob, e).0) {
-                Some(q) if worth(&prob, &q, verbose) => edit(&prob, "h", f, verbose, &mut extend).unwrap_or(prob),
-                _ => prob,
+            prob = match f(&prob).map(|e| rebuild(&prob, e)) {
+                Some(q) => match worth(&prob, |_| Some(q), verbose) {
+                    Some(_) => edit(&prob, "h", f, verbose, &mut extend).unwrap_or(prob),
+                    None => prob,
+                },
+                None => prob,
             };
             continue;
         }
@@ -179,16 +204,38 @@ pub(crate) fn presolve_step(mut prob: MipProblem, verbose: bool, mut extend: imp
     prob
 }
 
-/// 前処理より外側 (畳み込みの前) の段: 前処理が形を崩し、列を足す手 `l`。解は [`lot::Paths::fill`] で直し、初めの `p.n` 列を読む。
+/// 前処理より外側 (畳み込みの前) の段: 前処理が形を崩し、列を足す手 `l`。軽い道の形 ([`lot`]) を先に当て、残った線に一般形 ([`chain`]) を当てる。
+/// 一般形は列と行が増えるので、根の LP で得を確かめてから使う ([`worth`])。解は [`Forms::back`] で直し、初めの `p.n` 列を読む。
 /// `extend` は手持ちの開始解に足す手続き
-pub(crate) fn outer_step(p: &MipProblem, verbose: bool, mut extend: impl FnMut(&dyn Fn(&mut Vec<f64>))) -> Option<(MipProblem, lot::Paths)> {
-    has('l').then(|| edit_with(p, "l outer", lot::run, verbose, &mut extend)).flatten()
+pub(crate) fn outer_step(p: &MipProblem, verbose: bool, mut extend: impl FnMut(&dyn Fn(&mut Vec<f64>))) -> Option<(MipProblem, Forms)> {
+    if !has('l') {
+        return None;
+    }
+    let path = edit_with(p, "l path", lot::run, verbose, &mut extend);
+    let q = path.as_ref().map_or(p, |t| &t.0);
+    let flow = chain::find(q, p.n).and_then(|fd| {
+        let r = worth(q, |cap| chain::build(q, fd, cap).map(|e| rebuild(q, e)), verbose)?;
+        extend(&|x: &mut Vec<f64>| {
+            if x.len() == q.n {
+                r.1.flow.forward(x);
+            }
+        });
+        if verbose {
+            eprintln!("MIP: FORMUP l flow: rows {} -> {}, columns {} + {} (substituted {}), nonzeros {} -> {}", q.m, r.0.m, q.n, r.0.n - q.n, r.1.flow.gone().count(), q.nnz, r.0.nnz);
+        }
+        Some(r)
+    });
+    match (path, flow) {
+        (Some((_, a)), Some((q, b))) => Some((q, Forms { paths: a.paths, flow: b.flow })),
+        (a, b) => b.or(a),
+    }
 }
 
-/// 置き換えた問題 `q` の根の LP が、元の問題 `p` の根の LP の下界を相対 1e-4 (停滞の判定と同じ) より伸ばすか。`q` の LP は、ここまでの仕事と同じ手間ずつ
-/// 解き、終わらなくても目的が 1 区切りごとに伸びて元の下界を越えている間だけ続ける。得がなければ手間の数えを戻す
+/// 置き換えた問題 `q` の根の LP が、元の問題 `p` の根の LP の下界を相対 1e-4 (停滞の判定と同じ) より伸ばすか。`q` の LP は、まず元の LP の手間から見積もった分
+/// (とここまでの仕事の手間の大きい方)、その後はここまでの仕事と同じ手間ずつ解き、終わらなくても目的が 1 区切りごとに伸びて元の下界を越えている間だけ続ける。得がなければ手間の数えを戻す
 /// (momentum1 の `h`: 行が 2 万増え、根の LP が 200 秒で終わらなかった。analysis/formup_d_20270102)
-fn worth(p: &MipProblem, q: &MipProblem, verbose: bool) -> bool {
+/// `make` は、元の根の LP の手間を非零の数に直した上限を受け取って `q` を作る (越えるなら `None`)
+fn worth(p: &MipProblem, make: impl FnOnce(usize) -> Option<(MipProblem, Forms)>, verbose: bool) -> Option<(MipProblem, Forms)> {
     use super::lp::{LpStatus, SolveLimits};
     let (t0, snap, tk0) = (std::time::Instant::now(), crate::ticks::snap(), crate::ticks::total());
     let new = |p: &MipProblem| crate::simplex::mip_lp::TwoStageLp::new(&p.col_lo, &p.col_up, &p.cost, &p.rows, &p.row_lo, &p.row_up);
@@ -198,10 +245,13 @@ fn worth(p: &MipProblem, q: &MipProblem, verbose: bool) -> bool {
     let sa = a.solve(&lim);
     let (z0, w0) = (a.objective() + p.offset, crate::ticks::total() - tk0);
     let (mut z, mut keep) = (f64::NEG_INFINITY, false);
-    if sa == LpStatus::Optimal {
+    let r = if sa == LpStatus::Optimal { make((w0 / crate::ticks::weight(crate::ticks::SEP)) as usize) } else { None };
+    if let Some((q, _)) = &r {
         let mut b = new(q);
+        // 大きくなった LP の手間の見積もり: 1 反復は非零の数に、反復の数は行の数に比例するとみる
+        let like = w0 * (q.nnz as f64 / p.nnz.max(1) as f64).max(1.0) * (q.m as f64 / p.m.max(1) as f64).max(1.0);
         loop {
-            let guard = crate::ticks::budget_guard(crate::ticks::total());
+            let guard = crate::ticks::budget_guard(crate::ticks::total().max(if z == f64::NEG_INFINITY { like } else { 0.0 }));
             let st = b.solve(&lim);
             drop(guard);
             let (last, now) = (z, b.objective() + q.offset);
@@ -210,6 +260,10 @@ fn worth(p: &MipProblem, q: &MipProblem, verbose: bool) -> bool {
                 keep = true;
             } else if st == LpStatus::Optimal {
                 keep = up(z0, z);
+                // 書き換えは元の問題より緩くならないはずなので、下がったら誤り
+                if up(z, z0) {
+                    eprintln!("MIP: WARNING: FORMUP: the root LP of the rewritten problem is lower ({z0:.10e} -> {z:.10e})");
+                }
             } else if !crate::cancel::is_cancelled() && up(z0, z) && (last == f64::NEG_INFINITY || up(last, z)) {
                 continue;
             }
@@ -223,7 +277,7 @@ fn worth(p: &MipProblem, q: &MipProblem, verbose: bool) -> bool {
     if !keep {
         crate::ticks::restore(&snap);
     }
-    keep
+    r.filter(|_| keep)
 }
 
 pub(crate) fn entry_step(p: &MipProblem, verbose: bool) -> Option<MipProblem> {
@@ -252,7 +306,7 @@ pub(crate) fn check_input(p: &MipProblem, s: &str) {
     let q1 = presolve_step(q.clone().unwrap_or_else(|| p.clone()), true, |f| f(&mut xe));
     let t1 = t0.elapsed().as_secs_f64();
     let hard = q.is_some() || q1.m != p.m || q1.nnz != p.nnz;
-    let soft = Soft::new(&q1, 0.0).map_or_else(Vec::new, |d| d.all());
+    let soft = Soft::new(&q1, 0.0, None).map_or_else(Vec::new, |d| d.all());
     let w = if same { soft.iter().map(|r| viol(&xe, &r.c, r.b, f64::INFINITY)).fold(0.0f64, f64::max) } else { f64::NAN };
     let (a, b) = if same { (worst(p, &x), worst(&q1, &xe)) } else { (f64::NAN, f64::NAN) };
     eprintln!("FORMUP_INPUT: 同じ {same} 元の破れ {a:.1e} 置き換え {hard} 破れ {b:.1e} 目的 {} -> {} 足す行 {} 破れ {w:.1e} 秒 {t1:.3} {:.3}", if same { p.objective(&x) } else { f64::NAN }, if same { q1.objective(&xe) } else { f64::NAN }, soft.len(), t0.elapsed().as_secs_f64() - t1);
@@ -262,7 +316,7 @@ fn edit(p: &MipProblem, name: &str, f: impl Fn(&MipProblem) -> Option<Edit>, ver
     edit_with(p, name, f, verbose, extend).map(|t| t.0)
 }
 
-fn edit_with(p: &MipProblem, name: &str, f: impl Fn(&MipProblem) -> Option<Edit>, verbose: bool, extend: &mut impl FnMut(&dyn Fn(&mut Vec<f64>))) -> Option<(MipProblem, lot::Paths)> {
+fn edit_with(p: &MipProblem, name: &str, f: impl Fn(&MipProblem) -> Option<Edit>, verbose: bool, extend: &mut impl FnMut(&dyn Fn(&mut Vec<f64>))) -> Option<(MipProblem, Forms)> {
     let t0 = std::time::Instant::now();
     let e = f(p);
     if verbose && e.is_none() && t0.elapsed().as_secs_f64() > 0.01 {
@@ -285,15 +339,15 @@ fn edit_with(p: &MipProblem, name: &str, f: impl Fn(&MipProblem) -> Option<Edit>
         });
     }
     let (k, a) = (e.dead.iter().filter(|d| **d).count(), e.add.len());
-    let (q, paths) = rebuild(p, e);
+    let (q, forms) = rebuild(p, e);
     if verbose {
         eprintln!("MIP: FORMUP {name}: rows {} - {k} + {a}, columns {} + {}, nonzeros {} -> {} ({:.3}s)", p.m, p.n, q.n - p.n, p.nnz, q.nnz, t0.elapsed().as_secs_f64());
     }
-    Some((q, paths))
+    Some((q, forms))
 }
 
 /// 印の行を外し、行 (列の昇順, 下限, 上限) と連続列を足した問題 (元の列と、列の番号で持つ知識は同じ)
-fn rebuild(p: &MipProblem, Edit { dead, add, cols, paths }: Edit) -> (MipProblem, lot::Paths) {
+fn rebuild(p: &MipProblem, Edit { dead, add, cols, paths, flow }: Edit) -> (MipProblem, Forms) {
     let keep: Vec<usize> = (0..p.m).filter(|&i| !dead[i]).collect();
     let mut rows: Vec<Vec<(usize, f64)>> = keep.iter().map(|&i| p.rows[i].clone()).collect();
     let (mut lo, mut up): (Vec<f64>, Vec<f64>) = (keep.iter().map(|&i| p.row_lo[i]).collect(), keep.iter().map(|&i| p.row_up[i]).collect());
@@ -309,10 +363,16 @@ fn rebuild(p: &MipProblem, Edit { dead, add, cols, paths }: Edit) -> (MipProblem
         cost.push(0.0);
         int.push(false);
     }
-    paths.moved().for_each(|j| cost[j] = 0.0);
+    paths.moved().chain(flow.gone()).for_each(|j| cost[j] = 0.0);
     for c in paths.costs() {
         cl.push(0.0);
         cu.push(1.0);
+        cost.push(c);
+        int.push(false);
+    }
+    for &(l, u, c) in &flow.new {
+        cl.push(l);
+        cu.push(u);
         cost.push(c);
         int.push(false);
     }
@@ -323,5 +383,5 @@ fn rebuild(p: &MipProblem, Edit { dead, add, cols, paths }: Edit) -> (MipProblem
         q.col_tags.clone_from(&p.col_tags);
     }
     q.lost_int = p.lost_int;
-    (q, paths)
+    (q, Forms { paths, flow })
 }
