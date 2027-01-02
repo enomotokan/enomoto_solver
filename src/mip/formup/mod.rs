@@ -10,16 +10,19 @@
 //!   足す列は終わりに置くので、後処理は元の列だけを読めばよい (FACTOR と同じ)
 //!
 //! 数字 `2` は、足すだけの手を根のカットのループの後に回す比べ用の札 (`k2`): ループの後の LP でも破れる行だけを足す。
+//! `r` は行をファイルから読む診断 ([`file`])。
 //! 大文字は、足すだけの手の行を前処理の終わりに全部の行として足す比べ用の形 (`K`)。
 use super::problem::MipProblem;
 
 mod agg;
+mod file;
 mod hull;
 mod knap;
 mod lot;
 mod merge;
 mod node;
 mod prod;
+mod switch;
 
 /// 足す行 `Σ c x ≥ b` (列の昇順)
 #[derive(Clone, Debug, PartialEq)]
@@ -98,7 +101,7 @@ pub(crate) fn has(c: char) -> bool {
 
 /// 足すだけの手がどれか入っているか
 pub(crate) fn soft_on() -> bool {
-    has('k') || has('p') || has('g')
+    has('k') || has('p') || has('g') || has('r')
 }
 
 /// 足すだけの手の行の元 (問題ごとに 1 回作り、LP 解ごとに [`Soft::violated`] で破れた行を出す)
@@ -108,18 +111,20 @@ pub(crate) struct Soft<'a> {
     knap: Option<knap::Data>,
     prod: Option<prod::Data>,
     agg: Option<agg::Data<'a>>,
+    file: Option<file::Data>,
 }
 
 impl<'a> Soft<'a> {
     /// どの手の形もなければ `None`。`lp` は根の LP の手間 (ns)
-    pub(crate) fn new(p: &'a MipProblem, lp: f64) -> Option<Self> {
+    pub(crate) fn new(p: &'a MipProblem, lp: f64, end: Option<std::time::Instant>) -> Option<Self> {
         let cap = ((lp / crate::ticks::weight(crate::ticks::LU)) as usize).max(p.nnz);
         // 診断 `ENOMOTO_T_MIP_FORMUP_CAPX`: 探す手間の上限の倍率
         let cap = cap.saturating_mul(tunable!("ENOMOTO_T_MIP_FORMUP_CAPX", 1usize, usize));
         let knap = if has('k') { knap::Data::new(p) } else { None };
         let prod = if has('p') { prod::Data::new(p, cap) } else { None };
-        let agg = if has('g') { agg::Data::new(p) } else { None };
-        (knap.is_some() || prod.is_some() || agg.is_some()).then_some(Soft { p, cap, knap, prod, agg })
+        let agg = if has('g') { agg::Data::new(p, end) } else { None };
+        let file = if has('r') { file::Data::new(p) } else { None };
+        (knap.is_some() || prod.is_some() || agg.is_some() || file.is_some()).then_some(Soft { p, cap, knap, prod, agg, file })
     }
 
     /// 足す行をカットの選び方に通すか (手 `g` は似た行をたくさん出す)
@@ -129,7 +134,7 @@ impl<'a> Soft<'a> {
 
     /// 次の回から手間のかかる探し方に移る。移る先がなければ偽
     pub(crate) fn deepen(&self) -> bool {
-        self.agg.as_ref().is_some_and(|d| d.deepen(self.cap))
+        self.agg.as_ref().is_some_and(|d| d.deepen())
     }
 
     /// 全部の行 (診断。手 `g` は LP 解ごとに作るので入らない)
@@ -143,7 +148,8 @@ impl<'a> Soft<'a> {
     pub(crate) fn violated(&self, x: &[f64]) -> Vec<Row> {
         let mut r = self.knap.as_ref().map_or_else(Vec::new, |k| k.rows(self.p, Some(x), self.cap));
         r.extend(self.prod.as_ref().into_iter().flat_map(|d| d.rows(Some(x), self.cap)));
-        r.extend(self.agg.as_ref().into_iter().flat_map(|d| d.rows(x, self.cap)));
+        r.extend(self.agg.as_ref().into_iter().flat_map(|d| d.rows(x, (self.cap as f64 * crate::ticks::weight(crate::ticks::LU) / crate::ticks::weight(crate::ticks::SEP)) as usize)));
+        r.extend(self.file.as_ref().into_iter().flat_map(|d| d.rows(x)));
         r
     }
 }
@@ -151,9 +157,9 @@ impl<'a> Soft<'a> {
 type Hard = (char, fn(&MipProblem) -> Option<Edit>);
 
 /// 前処理の一番始めの段 (最初の求解だけ) の手: 前処理が形を崩す手
-const ENTRY: [Hard; 2] = [('p', prod::replace), ('m', merge::run)];
+const ENTRY: [Hard; 3] = [('d', switch::run), ('p', prod::replace), ('m', merge::run)];
 /// 前処理の終わりの段の手: 前処理の後に初めて形が現れる手、先に置くと前処理が崩す手、列を足す手
-const LATE: [Hard; 4] = [('p', prod::replace), ('n', node::run), ('h', hull::run), ('K', all_knap)];
+const LATE: [Hard; 5] = [('d', switch::run), ('p', prod::replace), ('n', node::run), ('h', hull::run), ('K', all_knap)];
 
 fn all_knap(p: &MipProblem) -> Option<Edit> {
     let add: Vec<_> = knap::Data::new(p)?.rows(p, None, p.nnz).into_iter().map(|r| (r.c, r.b, f64::INFINITY)).collect();
@@ -252,7 +258,7 @@ pub(crate) fn check_input(p: &MipProblem, s: &str) {
     let q1 = presolve_step(q.clone().unwrap_or_else(|| p.clone()), true, |f| f(&mut xe));
     let t1 = t0.elapsed().as_secs_f64();
     let hard = q.is_some() || q1.m != p.m || q1.nnz != p.nnz;
-    let soft = Soft::new(&q1, 0.0).map_or_else(Vec::new, |d| d.all());
+    let soft = Soft::new(&q1, 0.0, None).map_or_else(Vec::new, |d| d.all());
     let w = if same { soft.iter().map(|r| viol(&xe, &r.c, r.b, f64::INFINITY)).fold(0.0f64, f64::max) } else { f64::NAN };
     let (a, b) = if same { (worst(p, &x), worst(&q1, &xe)) } else { (f64::NAN, f64::NAN) };
     eprintln!("FORMUP_INPUT: 同じ {same} 元の破れ {a:.1e} 置き換え {hard} 破れ {b:.1e} 目的 {} -> {} 足す行 {} 破れ {w:.1e} 秒 {t1:.3} {:.3}", if same { p.objective(&x) } else { f64::NAN }, if same { q1.objective(&xe) } else { f64::NAN }, soft.len(), t0.elapsed().as_secs_f64() - t1);
