@@ -10,6 +10,11 @@
 //! - 打ち切り値・対称性を崩す行は使わない (実行可能性だけの推論)。置き場所は対称性の検出の後・崩す行を足す前で、実行可能な解の集合は変わらない。
 //! - 順: 「締まれば今の LP 解が切れる」行だけを、LP 解の近さ ÷ √長さ の順と、近さ × 仮定で決まる自由な列の数の順で交互に。
 //! - 手間: 1 行 `ENOMOTO_T_MIP_ROWPROBE_ROW`、全体 `ENOMOTO_T_MIP_ROWPROBE_TOTAL` (ticks、1e9 がおよそ 1 秒) まで。秒は期限だけに使う。
+//!
+//! 値の文字 (`1` は全部): `r` = 行、`i` = 目的に効く一般の整数列 (行 = 列 1 本の特別な場合、`ENOMOTO_MIP_INTPROBE` の LCG の形)、`c` = 目的に効く連続列。
+//! 列の仮定は境界の文字 1 つ。整数列は `x ≤ ⌊LP の値⌋`、連続列は `x ≤ LP の値 + 幅` と置き (締まれば LP 解が切れる点から始める)、矛盾したら幅を倍に、外れたら 1/4 にする。
+//! `k` = 根の LP の値が上がらなくても戻さない (突き合わせ用。`rick` で全部)。
+//! 連続列の矛盾では端を仮定した値までしか動かさない (`x ≥ v`。その点は残す)。
 use super::conflict_pool::Lit;
 use super::domain::Domain;
 use super::lcg::{Engine, Host, Leaf, Params, Under};
@@ -20,6 +25,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub(crate) fn on() -> bool {
     env_str!("ENOMOTO_MIP_ROWPROBE").is_some_and(|v| !v.is_empty() && v != "0" && v != "off")
 }
+
+fn has(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_ROWPROBE").is_some_and(|v| v == "1" || v.contains(c))
+}
+
+/// 列の仮定の値の絶対値の上限 (`intprobe` の `MAX_ABS` と同じ理由: 整数の丸めの許容が倍精度の桁に近づく)
+const MAX_ABS: f64 = 1e9;
 
 /// 葉・解に着いたら止める (仮定の下に矛盾がなさそうなので、その行は締まらない)
 struct H<'a> {
@@ -49,11 +61,15 @@ impl Host for H<'_> {
                 return Leaf::Feasible(x);
             }
         }
-        Leaf::Pending(1)
+        Leaf::Unknown
+    }
+    /// 確かめられない葉では、探索役を汚さずにその場で止める
+    fn leaf_cut(&mut self) -> bool {
+        true
     }
 }
 
-/// 候補: 行 `i` の下の端 (`up` = false) か上の端
+/// 候補: 行 `i` (`i >= m` なら列 `i - m`) の下の端 (`up` = false) か上の端
 struct Cand {
     i: usize,
     up: bool,
@@ -85,9 +101,33 @@ fn end_of(p: &MipProblem, i: usize, up: bool) -> Option<(f64, f64, usize)> {
     (free >= 2 && if up { side >= act - tol } else { side <= act + tol }).then_some((act, g, free))
 }
 
+/// 連続列の最初の進み幅: 範囲の 1/64 (反対の端が無限なら、値の大きさの 1/64)
+fn cont_step(p: &MipProblem, j: usize, up: bool, x: f64) -> f64 {
+    let w = p.col_up[j] - p.col_lo[j];
+    let e = if up { p.col_up[j] } else { p.col_lo[j] };
+    (if w.is_finite() { w } else { 1.0f64.max(x.abs()).max(e.abs()) }) / 64.0
+}
+
+/// 列 `j` の最初の仮定の値: LP 解がその中に入る最も狭い境界 (整数は LP の値の切り捨て・切り上げ、連続は LP の値 + 幅)。
+/// 矛盾すれば LP 解が切れる。反対の端に届く・端が無限・大きすぎるなら `None`
+fn first_target(p: &MipProblem, j: usize, up: bool, x: f64) -> Option<f64> {
+    let (lo, hi) = (p.col_lo[j], p.col_up[j]);
+    if !(if up { hi } else { lo }).is_finite() {
+        return None;
+    }
+    let v = match (p.is_int[j], up) {
+        (true, false) => (x + 1e-6).floor().max(lo),
+        (true, true) => (x - 1e-6).ceil().min(hi),
+        (false, false) => x.max(lo) + cont_step(p, j, up, x),
+        (false, true) => x.min(hi) - cont_step(p, j, up, x),
+    };
+    (v.abs() <= MAX_ABS && if up { v > lo } else { v < hi }).then_some(v)
+}
+
 /// 対称性の検出の後の問題に行の試しを当てる。行の側と列の境界だけを変える
 pub(crate) fn run(mut p: MipProblem, verbose: bool) -> MipProblem {
-    if p.m == 0 || p.n == 0 {
+    // 費用のない問題では根の LP の値が上がらないので、締めても戻すだけになる
+    if p.m == 0 || p.n == 0 || p.cost.iter().all(|&c| c == 0.0) {
         return p;
     }
     let t0 = std::time::Instant::now();
@@ -99,6 +139,7 @@ pub(crate) fn run(mut p: MipProblem, verbose: bool) -> MipProblem {
         return p;
     }
     let (x, z0) = (lp.col_values(), lp.objective());
+    let old = (p.row_lo.clone(), p.row_up.clone(), p.col_lo.clone(), p.col_up.clone());
     let tk1 = crate::ticks::total();
     let mut c: Vec<Cand> = Vec::new();
     for i in 0..p.m {
@@ -114,18 +155,34 @@ pub(crate) fn run(mut p: MipProblem, verbose: bool) -> MipProblem {
             }
         }
     }
+    let nrow = c.len();
+    if !has('r') {
+        c.clear();
+    }
+    // 列: 費用のある一般の整数列・連続列の、目的に良い側の端。順は 締まったときに目的が動く見込み (|費用| × 切れる量) の大きい順
+    for j in 0..p.n {
+        let (lo, hi, a) = (p.col_lo[j], p.col_up[j], p.cost[j]);
+        if a == 0.0 || lo >= hi || (p.is_int[j] && lo >= 0.0 && hi <= 1.0) || !has(if p.is_int[j] { 'i' } else { 'c' }) {
+            continue;
+        }
+        let up = a < 0.0;
+        if first_target(&p, j, up, x[j]).is_some() {
+            let d = if p.is_int[j] { if up { x[j] - (x[j] - 1e-6).ceil() + 1.0 } else { (x[j] + 1e-6).floor() + 1.0 - x[j] } } else { cont_step(&p, j, up, x[j]) };
+            c.push(Cand { i: p.m + j, up, d: d * a.abs(), free: 1, len: 1 });
+        }
+    }
     let ncand = c.len();
     if ncand == 0 {
         return p;
     }
-    let order = |key: &dyn Fn(&Cand) -> f64| {
-        let mut o: Vec<usize> = (0..c.len()).collect();
+    let order = |col: bool, key: &dyn Fn(&Cand) -> f64| {
+        let mut o: Vec<usize> = (0..c.len()).filter(|&k| (c[k].i >= p.m) == col).collect();
         o.sort_by(|&a, &b| key(&c[b]).total_cmp(&key(&c[a])).then(a.cmp(&b)));
         o
     };
-    let (o1, o2) = (order(&|c| c.d / (c.len as f64).sqrt()), order(&|c| c.d * c.free as f64));
+    let (o1, o2, o3) = (order(false, &|c| c.d / (c.len as f64).sqrt()), order(false, &|c| c.d * c.free as f64), order(true, &|c| c.d));
     let mut used = vec![false; c.len()];
-    let seq: Vec<usize> = o2.iter().zip(&o1).flat_map(|(&a, &b)| [a, b]).filter(|&k| !std::mem::replace(&mut used[k], true)).collect();
+    let seq: Vec<usize> = (0..o1.len().max(o3.len())).flat_map(|q| [o3.get(q), o2.get(q), o1.get(q)]).flatten().copied().filter(|&k| !std::mem::replace(&mut used[k], true)).collect();
 
     let mut dom = Domain::new(&p);
     if !dom.propagate(&p) {
@@ -133,9 +190,10 @@ pub(crate) fn run(mut p: MipProblem, verbose: bool) -> MipProblem {
     }
     let phase: Vec<f64> = x.clone();
     let mut eng = Engine::new(&p, &dom, phase.clone(), true);
+    eng.set_cont_open(true);
     let row_cap = tunable!("ENOMOTO_T_MIP_ROWPROBE_ROW", 1e8, f64);
     let total = tunable!("ENOMOTO_T_MIP_ROWPROBE_TOTAL", 3e9, f64);
-    let (mut seen, mut hit, mut fixed, mut sat, mut conf, mut core_len, mut first, mut weak) = (0usize, 0usize, 0usize, 0usize, 0u64, 0usize, -1.0f64, 0usize);
+    let (mut seen, mut hit, mut fixed, mut sat, mut conf, mut core_len, mut first, mut weak, mut chit) = (0usize, 0usize, 0usize, 0usize, 0u64, 0usize, -1.0f64, 0usize, 0usize);
     let stop = AtomicBool::new(false);
     for k in seq {
         let used = crate::ticks::total() - tk1;
@@ -143,6 +201,99 @@ pub(crate) fn run(mut p: MipProblem, verbose: bool) -> MipProblem {
             break;
         }
         let (i, up) = (c[k].i, c[k].up);
+        if i >= p.m {
+            let j = i - p.m;
+            let Some(mut v) = first_target(&p, j, up, x[j]) else { continue };
+            let s0 = if up { p.col_up[j] } else { p.col_lo[j] };
+            seen += 1;
+            let (mut step, mut moved, mut dirty) = (if p.is_int[j] { 1.0 } else { cont_step(&p, j, up, x[j]) }, false, false);
+            // 一番細かい幅。連続は最初の幅の 1/256 (範囲の 1/16384)
+            let fine = if p.is_int[j] { 1.0 } else { step / 256.0 };
+            loop {
+                let left = total - (crate::ticks::total() - tk1);
+                if left <= 0.0 || crate::cancel::halted() {
+                    break;
+                }
+                stop.store(false, Ordering::Relaxed);
+                let prm = Params { budget_ticks: row_cap.min(left), deadline: None, max_len: p.n, obj: &[], phase: Vec::new(), stop: Some(&stop), max_restarts: u64::MAX };
+                let mut h = H { p: &p, stop: &stop, leaf: false, sol: None };
+                let lit: Lit = (j, !up, v);
+                let (u, o) = eng.solve_under(&p, None, &prm, &mut h, &[lit]);
+                conf += o.conflicts;
+                sat += usize::from(h.leaf || h.sol.is_some());
+                dirty = eng.is_tainted() || o.unknown_leaves > 0;
+                let (core, false) = (match u {
+                    Under::Unsat { core, cutoff: None } => Some(core),
+                    _ => None,
+                }, dirty) else { break };
+                let Some(core) = core else {
+                    // 締まらなかった: 手間の上限で終わったのでなければ、今の端から幅を 1/4 にして置き直す
+                    if step <= fine || !(h.leaf || h.sol.is_some()) {
+                        break;
+                    }
+                    let s = if up { p.col_up[j] } else { p.col_lo[j] };
+                    step = if p.is_int[j] { (step / 4.0).floor().max(1.0) } else { step / 4.0 };
+                    let base = if p.is_int[j] || moved { s } else if up { x[j].min(s) } else { x[j].max(s) };
+                    v = if up { base - step } else { base + step };
+                    if p.is_int[j] {
+                        v = if up { v + 1.0 } else { v - 1.0 };
+                    }
+                    continue;
+                };
+                if core.is_empty() {
+                    break;
+                }
+                // 矛盾: 仮定した値より内側へ (整数は次の整数、連続はその値まで)
+                let s = match (p.is_int[j], up) {
+                    (true, false) => v + 1.0,
+                    (true, true) => v - 1.0,
+                    _ => v,
+                };
+                if up {
+                    p.col_up[j] = s;
+                } else {
+                    p.col_lo[j] = s;
+                }
+                eng.add_learned(&p, &[vec![lit]]);
+                moved = true;
+                if first < 0.0 {
+                    first = t0.elapsed().as_secs_f64();
+                }
+                step *= 2.0;
+                v = if up { s - step } else { s + step };
+                if p.is_int[j] {
+                    // 整数は端そのものも調べる点なので、幅 w は「端から w 個の値」
+                    v = if up { v + 1.0 } else { v - 1.0 };
+                }
+                // 反対の端に着く仮定は何も言わないので、その手前 (整数) まで。連続は反対の端まで進んだらやめる
+                if p.is_int[j] {
+                    v = if up { v.max(p.col_lo[j] + 1.0) } else { v.min(p.col_up[j] - 1.0) };
+                    if if up { v > p.col_up[j] } else { v < p.col_lo[j] } {
+                        break;
+                    }
+                } else if if up { v <= p.col_lo[j] } else { v >= p.col_up[j] } {
+                    break;
+                }
+                if v.abs() > MAX_ABS {
+                    break;
+                }
+            }
+            if moved {
+                chit += 1;
+                if verbose && chit <= 12 {
+                    eprintln!("MIP: ROWPROBE column {j} ({}, {} side, cost {}): {s0} -> {}", if p.is_int[j] { "integer" } else { "continuous" }, if up { "upper" } else { "lower" }, p.cost[j], if up { p.col_up[j] } else { p.col_lo[j] });
+                }
+            }
+            if dirty {
+                let mut d = Domain::new(&p);
+                if !d.propagate(&p) {
+                    break;
+                }
+                eng = Engine::new(&p, &d, phase.clone(), true);
+                eng.set_cont_open(true);
+            }
+            continue;
+        }
         // 前の締めで境界・側が変わっているかもしれないので、今の問題で端を取り直す
         let Some((e, _, _)) = end_of(&p, i, up) else { continue };
         let assum: Vec<Lit> = p.rows[i].iter().filter(|&&(j, _)| p.col_lo[j] < p.col_up[j]).map(|&(j, a)| if (a > 0.0) != up { (j, true, p.col_lo[j]) } else { (j, false, p.col_up[j]) }).collect();
@@ -220,21 +371,34 @@ pub(crate) fn run(mut p: MipProblem, verbose: bool) -> MipProblem {
                 break;
             }
             eng = Engine::new(&p, &d, phase.clone(), true);
+            eng.set_cont_open(true);
+        }
+    }
+    let tk2 = crate::ticks::total();
+    // 締めても根の LP の値が上がらなければ、全部戻す (co-100: 当たり前の締めを 45 行に入れて LP は動かず、カットの道筋だけが変わって終わりの下界が 3〜4 割悪くなった)
+    let (mut z1, mut back) = (z0, false);
+    if hit + chit > 0 {
+        let ch: Vec<(usize, f64, f64)> = (0..p.m).filter(|&i| p.row_lo[i] != old.0[i] || p.row_up[i] != old.1[i]).map(|i| (i, p.row_lo[i], p.row_up[i])).collect();
+        lp.set_row_bounds_many(&ch);
+        for j in 0..p.n {
+            if p.col_lo[j] != old.2[j] || p.col_up[j] != old.3[j] {
+                lp.set_col_bounds(j, p.col_lo[j], p.col_up[j]);
+            }
+        }
+        z1 = if super::prelcg::no_race(|| lp.solve(&lim)) == LpStatus::Optimal { lp.objective() } else { f64::NAN };
+        back = (z1.is_nan() || z1 - z0 <= 1e-6 * (1.0 + z0.abs())) && !env_str!("ENOMOTO_MIP_ROWPROBE").is_some_and(|v| v.contains('k'));
+        if back {
+            (p.row_lo, p.row_up, p.col_lo, p.col_up) = old;
         }
     }
     if verbose {
-        let (tk2, t2) = (crate::ticks::total(), t0.elapsed().as_secs_f64());
-        let z1 = if hit > 0 && env_str!("ENOMOTO_MIP_ROWPROBE_LP").is_some() {
-            let mut lp = super::presolve_lp(&p, &p.col_lo, &p.col_up, &p.cost);
-            if super::prelcg::no_race(|| lp.solve(&lim)) == LpStatus::Optimal { lp.objective() } else { f64::NAN }
-        } else {
-            f64::NAN
-        };
+        let t2 = t0.elapsed().as_secs_f64();
         eprintln!(
-            "MIP: ROWPROBE: {ncand} candidate sides, {seen} tried, {hit} tightened (mean core {:.1}), {fixed} columns fixed, {sat} reached a leaf, {weak} cores not confirmed, {conf} conflicts; LP {:.6} -> {:.6}; ticks LP {:.2e} probe {:.2e} ({:.2}s, first {first:.2}s)",
+            "MIP: ROWPROBE: {ncand} candidates ({nrow} row sides), {seen} tried, {hit} tightened (mean core {:.1}), {chit} columns tightened, {fixed} columns fixed, {sat} reached a leaf, {weak} cores not confirmed, {conf} conflicts; LP {:.6} -> {:.6}{}; ticks LP {:.2e} probe {:.2e} ({:.2}s, first {first:.2}s)",
             core_len as f64 / hit.max(1) as f64,
             z0 + p.offset,
             z1 + p.offset,
+            if back { " (not kept)" } else { "" },
             tk1 - tk0,
             tk2 - tk1,
             t2

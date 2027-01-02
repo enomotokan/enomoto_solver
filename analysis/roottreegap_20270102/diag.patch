@@ -59,6 +59,37 @@ index 27f7310ec8..02951cce10 100644
      let Some((terms, beta)) = sub else {
          return out;
      };
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index fb5096a4e7..3594e0097e 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -5659,6 +5659,10 @@ fn objub_again(p: &MipProblem, params: &MipParams, presolved: &Option<Presolved>
+     } else {
+         objub::unuse(clk);
+     }
++    // 診断 `ENOMOTO_RTG_UBNO` (analysis/roottreegap_20270102): かけ直す判断は同じにして、解の値から出した上下限は書かない対照
++    if go && objub::ubno() {
++        q = p.clone();
++    }
+     go.then_some((q, u, x))
+ }
+ 
+diff --git a/src/mip/objub.rs b/src/mip/objub.rs
+index 3ac8213e90..97f4953bcc 100644
+--- a/src/mip/objub.rs
++++ b/src/mip/objub.rs
+@@ -373,6 +373,11 @@ pub(crate) fn bounds(p: &MipProblem, z: f64, verbose: bool) -> Option<Option<(Ve
+     Some(Some((lo, up)))
+ }
+ 
++/// 診断 `ENOMOTO_RTG_UBNO`: 解の値から出した上下限を、前処理のかけ直しと再スタートに渡す問題に書かない
++pub(crate) fn ubno() -> bool {
++    env_str!("ENOMOTO_RTG_UBNO").is_some()
++}
++
+ /// `p`: 解の値 `z` で決まる境界を問題 `q` に写す。締まった列があれば真
+ pub(crate) fn tighten(q: &mut MipProblem, z: f64, verbose: bool) -> bool {
+     // 見積もりで求めた境界があれば使う (同じ問題・同じ値)
 diff --git a/src/mip/separation.rs b/src/mip/separation.rs
 index 3a652c94c5..4a23f484ad 100644
 --- a/src/mip/separation.rs
@@ -149,7 +180,7 @@ index 3a652c94c5..4a23f484ad 100644
  
  fn keep_tiny_terms(base: &mut Vec<(usize, f64)>, tiny: &mut Vec<(usize, f64)>, n: usize, vars: &super::cuts::CutVars, mags: impl FnOnce(&mut ColMag)) {
 diff --git a/src/mip/solver.rs b/src/mip/solver.rs
-index 71002426e5..61776466b7 100644
+index 71002426e5..1829f8982b 100644
 --- a/src/mip/solver.rs
 +++ b/src/mip/solver.rs
 @@ -2074,6 +2074,8 @@ pub(super) struct Solver<'a, L: MipLp> {
@@ -248,7 +279,25 @@ index 71002426e5..61776466b7 100644
          for j in 0..p.n {
              let is_obj = p.cost[j] != 0.0;
              if !(p.is_int[j] || (is_obj && cont_obj)) {
-@@ -51520,6 +51565,45 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -46619,6 +46664,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         // 試作 `ENOMOTO_MIP_OBJUB` の `a`・`k`: 解の値を目的の列の境界にして渡す (刈りの上限でなく解の値そのもの。暫定解を外さないため)
+         if super::objub::pre_on() && !self.params.submip && super::objub::restart_pays(p, &glo, &gup, self.objub_z(), rr2_now().unwrap_or(0.0), self.rr2_restart_cost().0, self.params.verbose) {
+             let z = self.objub_z();
++            let rtg_keep = super::objub::ubno().then(|| (glo.clone(), gup.clone()));
+             if super::objub::has('p') {
+                 let k = super::objub::apply_to_restart(p, &mut glo, &mut gup, z, self.params.verbose);
+                 if self.params.verbose {
+@@ -46635,6 +46681,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             } else {
+                 false
+             };
++            if let Some((l, u)) = rtg_keep {
++                (glo, gup) = (l, u);
++            }
+             super::objub::note(z);
+             if put && self.params.verbose {
+                 eprintln!("MIP: OBJUB: restart {}: the objective is bounded by the solution value {z:.10e}", self.params.restarts + 1);
+@@ -51520,6 +51569,45 @@ impl<'a, L: MipLp> Solver<'a, L> {
          self.deadline.is_none() || self.frac_left() >= tunable!("ENOMOTO_T_MIP_TREE_RESTART_MIN_LEFT", 0.1, f64) * self.params.frac_tl()
      }
  
@@ -294,7 +343,7 @@ index 71002426e5..61776466b7 100644
      /// 木の中の再スタート (`ENOMOTO_MIP_TREE_RESTART` の判定を通った後、従を止める前) の時点の量を `TRSTAT:` の行に書き
      /// (`ENOMOTO_MIP_LOG` か `ENOMOTO_MIP_TREE_RESTART_LOG`。ログだけ)、`ENOMOTO_MIP_TREE_RESTART_GUARD` (試作、既定では使わない) の
      /// 文字の条件のどれかに当たれば再スタートを止める (false を返す)。
-@@ -51641,6 +51725,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -51641,6 +51729,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
          };
          let tcuts = tcuts + tcuts_nra;
          let rowdrop_ok = (rowdrop as f64) >= tunable!("ENOMOTO_T_MIP_TREE_RESTART_GUARD_CROWS", 0.1, f64) * self.p.m as f64;
@@ -309,7 +358,7 @@ index 71002426e5..61776466b7 100644
          let mut stop: Option<char> = None;
          for c in guard.chars() {
              let hit = match c {
-@@ -51673,15 +51765,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -51673,15 +51769,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                      let tf = treeeff('f') && q > 0.0;
                      let tw = treeeff('w') || tf;
                      let rr = (1.0 - newly as f64 / free0 as f64).clamp(0.0, 1.0).powi(2);
@@ -329,7 +378,7 @@ index 71002426e5..61776466b7 100644
                          && !rowdrop_ok
                          // 固定のない再スタートでカットの例外を外すのは `w` だけ (`f` は固定による木の縮みだけを費用に入れるので、カットを持ち込む
                          // 再スタートは今のまま通す。外すと rococoC10-001000 (固定 0・効くカット 254 / 544 行) の 4T 種 2 が 142 秒 → 時間切れ、
-@@ -51758,7 +51851,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -51758,7 +51855,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
          self.tr_rstop = stop == Some('R');
          if log {
              eprintln!(
@@ -338,7 +387,7 @@ index 71002426e5..61776466b7 100644
                  super::outer_elapsed().unwrap_or(f64::NAN),
                  // `DET1T` の `G` では判定と同じ手間の秒を出す
                  if tg { ((self.tr_tk0 - self.ticks0) * 1e-9).max(0.0) } else { self.tr_t0 },
-@@ -54839,3 +54932,12 @@ mod heurshare_tests {
+@@ -54839,3 +54936,12 @@ mod heurshare_tests {
          assert_eq!(g.wait1, 0.0);
      }
  }
