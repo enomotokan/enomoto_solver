@@ -9,7 +9,7 @@ D="neos-2746589-doon lotsize neos-4300652-rahue"
 python3 ab.py $M 300 4 1 d0=0,c=c,d1=0 app1-2 co-100 || exit
 python3 ab.py $M 300 4 1 d0=0,k=k,k2=k2,K=K,g=g,d1=0 neos-4387871-tavua || exit   # ほかの K の問題の種 1 は 9.1 節で測った
 python3 ab.py $M 300 4 1 d0=0,g=g nexp-150-20-8-5 thor50dday || exit
-python3 ab.py $M 300 4 2 d0=0,c=c,d1=0 app1-2 || exit; python3 ab.py $M 300 1 1 d0=0,c=c,d1=0 app1-2 || exit
+python3 ab.py $M 300 4 2,q1 d0=0,c=c,d1=0 app1-2 || exit; python3 ab.py $M 300 1 1,2,q1 d0=0,c=c,d1=0 app1-2 || exit
 for c in "4 2" "1 1"; do set -- $c; python3 ab.py $M 300 $1 $2 d0=0,l=l,d1=0 tr12-30 lotsize exp-1-500-5-5 || exit; done
 python3 ab.py $M 300 4 1 d0=0,a=klpnmh,d1=0 $F || exit
 python3 ab.py $M 300 4 1 d0=0,a=klpnmh,d1=0 $B || exit
