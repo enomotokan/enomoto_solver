@@ -2,12 +2,12 @@
 python3 parts.py <結果.jsonl> [nc|nc4] [詳しく (区間ごと) なら d]
 区間の表 NCTIME: 札 [結果あり, 結果なし, 区別なし] の ns。スレッドの分は足し合わせる (4T の秒はスレッド秒)。"""
 import collections as C, json, sys
-O = sys.argv[1]; ARM = sys.argv[2] if len(sys.argv) > 2 else "nc"; DET = "d" in sys.argv[3:]
+O = sys.argv[1] if len(sys.argv) > 1 else ""; ARM = sys.argv[2] if len(sys.argv) > 2 else "nc"; DET = "d" in sys.argv[3:]
 G = {}
 def g(name, *ks):
     for k in ks: G[k] = name
 g("節の LP", "nl_start", "nl_pre", "nl_post"); g("カットの後の解き直しの LP", "nc_start", "nc_pre", "nc_post"); g("ほかの解き直しの LP", "nr_start", "nr_pre", "nr_post")
-g("伝播: 元の行・目的", "m_prop", "m_pobj"); g("伝播: 双対証明", "p_enter", "p_refresh", "p_delta", "p_scan", "p_rowprop", "p_other", "m_pdual"); g("伝播: 衝突の節", "m_plit"); g("伝播: カットの溜め", "m_proof"); g("伝播: 対称性", "m_orb")
+g("伝播: 元の行・目的", "m_prop", "m_pobj"); g("伝播: 双対証明", "p_enter", "p_refresh", "p_delta", "p_scan", "p_absorb", "p_rowprop", "p_other", "m_pdual"); g("伝播: 衝突の節", "m_plit"); g("伝播: カットの溜め", "m_proof"); g("伝播: 対称性", "m_orb")
 g("衝突解析と学び", "a_conf", "a_proof", "p_conflict"); g("被約費用の固定", "r_pre", "r_basis", "r_d", "r_scan", "r_fix", "r_prop", "r_sync", "m_redcost")
 g("分離", "m_presep", "m_sepcut", "m_pool"); g("強分枝", "m_sb"); g("分枝の点数だけ", "m_sel")
 g("解探し: 毎節の丸め", "m_round"); g("解探し: 大近傍", "h_lns"); g("解探し: 時分け・局所", "h_hyb"); g("解探し: 潜り", "m_dive"); g("LCG", "h_lcg", "w_lcgrole"); g("解探し: 4T の役 (大近傍・改善)", "h_swing", "h_role", "h_polish")
