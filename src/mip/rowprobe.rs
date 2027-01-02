@@ -349,9 +349,10 @@ pub(crate) fn run(mut p: MipProblem, verbose: bool) -> MipProblem {
             if moved && !int {
                 // 探して得た値をそのまま書くと、本当の端 (データの簡単な組み合わせ) からわずかに外れた境界が残り、後の求解が鈍る
                 // (GENAUDIT: graphdraw-gemcutter は 0 と示せる所に −2.6e-5 を書くと 3 種とも解けなくなった)。
-                // 締まった点と締まらなかった点の間の一番簡単な有理数 t を、すぐ内が矛盾し、すぐ外が矛盾しないと確かめて書く
+                // 締まった点と締まらなかった点の間の一番簡単な有理数 t を、すぐ内が矛盾し、すぐ外が矛盾しないと確かめて使う。
+                // 書くのは証明した値だけ
                 let sg = if up { -1.0 } else { 1.0 };
-                let (mut lo, mut hi) = (sg * if up { p.col_up[j] } else { p.col_lo[j] }, sg * open);
+                let (mut lo, hi) = (sg * if up { p.col_up[j] } else { p.col_lo[j] }, sg * open);
                 let mut end = None;
                 let dbg = env_str!("ENOMOTO_MIP_ROWPROBE").is_some_and(|v| v.contains('d'));
                 if dbg {
@@ -362,19 +363,20 @@ pub(crate) fn run(mut p: MipProblem, verbose: bool) -> MipProblem {
                         if lo > hi {
                             break;
                         }
-                        let t = simplest(lo, hi);
+                        // 伝播だけで矛盾するなら、端は証明に使った行からちょうどに計算できる (許容を使わない)
+                        let w = super::intprobe::end_from_rows(&p, &mut dom, j, !up, sg * lo).map(|w| sg * w).filter(|&w| w >= lo);
+                        let t = w.unwrap_or_else(|| simplest(lo, hi));
                         if dbg {
-                            eprintln!("MIP: ROWPROBE end of {j}: try {t} in [{lo}, {hi}]");
+                            eprintln!("MIP: ROWPROBE end of {j}: try {t} in [{lo}, {hi}] (from rows {})", w.is_some());
                         }
-                        let del = 1e-6 * (1.0 + t.abs());
-                        if lo < t - del {
-                            match ask(&mut eng, &p, sg * (t - del)) {
-                                Ask::Empty => lo = t - del,
-                                Ask::Open(y) => {
-                                    hi = (sg * y).min(t - del);
-                                    continue;
-                                }
-                                Ask::Stop => break,
+                        let (del, near) = (1e-6 * (1.0 + t.abs()), 1e-9 * (1.0 + t.abs()));
+                        // 探索が要る矛盾は、t のすぐ内 (相対 1e-9) まで矛盾すると確かめ、確かめたその値を書く。t そのものを書くと、証明のない幅 1e-6 の
+                        // 帯の最適解を捨てることがある (rpfuzz の型 4 で 600 問中 3 問)
+                        let val = if w.is_some() { t } else { t - near };
+                        if w.is_none() && lo < val {
+                            match ask(&mut eng, &p, sg * val) {
+                                Ask::Empty => lo = val,
+                                _ => break,
                             }
                         }
                         if hi > t + del {
@@ -383,11 +385,11 @@ pub(crate) fn run(mut p: MipProblem, verbose: bool) -> MipProblem {
                                     lo = t + del;
                                     continue;
                                 }
-                                Ask::Open(y) => hi = (sg * y).min(t + del),
+                                Ask::Open(_) => {}
                                 Ask::Stop => break,
                             }
                         }
-                        end = Some(t);
+                        end = Some(val);
                         break;
                     }
                 }
