@@ -3045,6 +3045,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     obj_cols: Option<std::rc::Rc<Vec<(usize, f64)>>>,
     /// 試作 `ENOMOTO_MIP_OBJCLQ` の `g`・`n` ([`super::objclq::Part`]): 費用つきの 0-1 列の文字のクリークへの分け方 (求解ごとに 1 回作る)
     objclq_part: Option<std::rc::Rc<super::objclq::Part>>,
+    /// 試作 `ENOMOTO_MIP_GRPACT` の `t` ([`super::grpact::Tree`])。初めて使うときに作る
+    grpact_tree: Option<Box<super::grpact::Tree>>,
     /// 試作 `ENOMOTO_MIP_LCG1` の `o`: 目的の伝播 (理由つき) に使った打ち切り値 (定数項を除いたもの) の最小。解析で目的の行を
     /// 理由として使うのは、今の打ち切り値がこれ以下のとき (どの変更のときの行よりも今の行の方が強いか同じ) だけ
     objprop_umin: f64,
@@ -10909,6 +10911,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         tab_stage: None,
         tab_lift: false,
         bal_only: false,
+        cap_only: false,
+        cap_hits: Vec::new(),
         form_back: false,
         sep_act_override: None,
         path_collect: None,
@@ -11681,6 +11685,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         rlt_sel: None,
         obj_cols: None,
         objclq_part: None,
+        grpact_tree: None,
         objprop_umin: f64::INFINITY,
         logic: None,
         rc_expl: std::collections::VecDeque::new(),
@@ -42866,6 +42871,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if !self.rcs_propagate() {
             return false;
         }
+        if super::grpact::tree_on() && !self.params.submip && !self.grpact_node() {
+            return false;
+        }
         // `ENOMOTO_MIP_OBJ_PROP`: **2026-11-25 に既定にした (`ENOMOTO_MIP_OBJ_PROP_INT` と組。`0`・`off` で前の動き = ノードでは伝播しない)。**
         // 以前は既定で無効だった (40 問で +0.2〜0.6%)。悪化は連続列の境界を打ち切り値に締める形 (mas76) から来ていて、連続列を締めない形
         // (`OBJ_PROP_INT`) では P (analysis/objprop_20261124 3.2・5 節) で同じビルドの既定との比が 1 スレッド 0.989 [0.979, 0.999]・4 スレッド 1.004、
@@ -42905,6 +42913,39 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         self.objclq_part = Some(part.clone());
         part
+    }
+
+    /// 試作 `ENOMOTO_MIP_GRPACT` の `t`: 行の活動量を選びの組ごとに見る伝播。締めは外からの変更として入れる。矛盾なら偽
+    fn grpact_node(&mut self) -> bool {
+        let p = self.p;
+        if self.dom.infeasible || self.dom.stack_len() == 0 {
+            return !self.dom.infeasible;
+        }
+        let mut t = self.grpact_tree.take().unwrap_or_else(|| Box::new(super::grpact::Tree::new(p, &self.dom.global_lo, &self.dom.global_up)));
+        let mut ok = true;
+        if t.len() > 0 {
+            let price = crate::ticks::raw()[crate::ticks::PROP] as f64 / super::domain::chg_count().max(1) as f64;
+            match t.node(&p.is_int, &self.dom.lo, &self.dom.up, self.dom.changes_since(0).map(|c| c.0), price) {
+                None => ok = false,
+                Some(v) => {
+                    self.dom.set_external(true);
+                    for (j, hi, v) in v {
+                        if self.dom.infeasible {
+                            break;
+                        }
+                        if hi { self.dom.tighten_upper(p, j, v) } else { self.dom.tighten_lower(p, j, v) };
+                    }
+                    self.dom.set_external(false);
+                    ok = !self.dom.infeasible;
+                }
+            }
+            // 2 の冪ごとに数えを出す (診断)
+            if t.stat[0].is_power_of_two() {
+                diag_log!("MIP: GRPACT tree: rows {} seen {} tightened {} infeasible {} work {} price {price:.1} tid {}", t.len(), t.stat[0], t.stat[1], t.stat[2], t.stat[3], self.pool_tid);
+            }
+        }
+        self.grpact_tree = Some(t);
+        ok
     }
 
     /// 試作 `ENOMOTO_MIP_OBJCLQ` の `n`: ノードの局所の境界でクリークを使う目的の伝播。固定は外からの変更として入れる。矛盾なら偽
