@@ -149,7 +149,7 @@ index 3a652c94c..4a23f484a 100644
  
  fn keep_tiny_terms(base: &mut Vec<(usize, f64)>, tiny: &mut Vec<(usize, f64)>, n: usize, vars: &super::cuts::CutVars, mags: impl FnOnce(&mut ColMag)) {
 diff --git a/src/mip/solver.rs b/src/mip/solver.rs
-index 71002426e..4095a6fae 100644
+index 71002426e..c64e794ff 100644
 --- a/src/mip/solver.rs
 +++ b/src/mip/solver.rs
 @@ -9950,6 +9950,15 @@ fn careful_rst() -> usize {
@@ -195,7 +195,7 @@ index 71002426e..4095a6fae 100644
          }
          let (mut nfix, mut nint, mut nobj) = (0usize, 0usize, 0usize);
 +        // 診断 `ENOMOTO_RTG_INFT` (analysis/roottreegap_20270102): `i` = 無限だった側の整数列の締めを採る (下の判定は無限だと NaN になり常に偽)、
-+        // `c` = 無限だった側の連続列 (目的の列を除く) も採る、`v` = 問題の境界には書かず、カットの分離にだけ見せる
++        // `c` = 無限だった側の連続列も採る (目的の列は `o` もあるとき)、`v` = 問題の境界には書かず、カットの分離にだけ見せる
 +        let (ri, rc, rv) = (rtg_inft('i'), rtg_inft('c'), rtg_inft('v'));
 +        if rv && !self.params.submip && self.snap.is_none() {
 +            let nz = (0..p.n).filter(|&j| !self.dom.global_up[j].is_finite() && d.up[j].is_finite() || !self.dom.global_lo[j].is_finite() && d.lo[j].is_finite()).count();
@@ -205,7 +205,7 @@ index 71002426e..4095a6fae 100644
 +        if (ri || rc) && !self.params.submip && self.snap.is_none() {
 +            let (mut a, mut b) = (0usize, 0usize);
 +            for j in 0..p.n {
-+                if !(if p.is_int[j] { ri } else { rc && p.cost[j] == 0.0 }) {
++                if !(if p.is_int[j] { ri } else { rc && (p.cost[j] == 0.0 || rtg_inft('o')) }) {
 +                    continue;
 +                }
 +                for upper in [false, true] {
