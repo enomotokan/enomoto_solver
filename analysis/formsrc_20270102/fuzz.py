@@ -198,6 +198,25 @@ def gen_f(seed):
     return [0.] * len(up), up, c, it, rows, rl, ru
 
 
+def gen_r(seed):
+    """芯の緩和: 値段つきの 0-1・整数・連続の列の行と、費用 0 の 0-1 列 (切り替え) が出る行。切り替えはゆるい大 M から効く形まで"""
+    r = np.random.default_rng(seed); n, z, y = int(r.integers(4, 9)), int(r.integers(1, 5)), int(r.integers(0, 4)); N = n + z + y; rows, rl, ru = [], [], []
+    c = [float(r.integers(-9, 4)) for _ in range(n)] + [0.] * z + [float(r.integers(-3, 3)) for _ in range(y)]; up = [float(r.choice([1, 1, 1, 3])) for _ in range(n)] + [1.] * z + [float(r.integers(2, 9)) for _ in range(y)]; it = [True] * (n + z) + [False] * y; P = [*range(n), *range(n + z, N)]
+    def add(d, u):
+        if d: s = float(r.choice([1., -1.])); rows.append(sorted((j, s * v) for j, v in d.items())); rl.append(-INF if s > 0 else -u); ru.append(u if s > 0 else INF)
+    for _ in range(int(r.integers(1, 5))): d = {j: float(r.integers(1, 6)) for j in P if r.random() < .6}; add(d, float(int(sum(v * up[j] for j, v in d.items()) * r.uniform(.3, .8))) + .5)
+    for k in range(n, n + z):
+        for side in (0, 1):
+            for _ in range(int(r.integers(1, 3))):
+                d = {j: float(r.integers(1, 5)) for j in P if r.random() < .3}; t = sum(v * up[j] for j, v in d.items())
+                if d: u = float(int(t * r.uniform(.5, .9))); M = (t - u) * float(r.choice([1, 2, 2])); add(d | {k: M if side else -M}, u + (M if side else 0.))
+    for _ in range(int(r.integers(0, 2))):
+        d = {j: float(r.integers(1, 5)) for j in P if r.random() < .35}; t = sum(v * up[j] for j, v in d.items()); k = n + int(r.integers(z)); M = float(int(t * r.uniform(.3, 1.1)))
+        add(d | {k: M if r.random() < .5 else -M}, t if r.random() < .5 else float(int(t * .7)))
+    if z > 1 and r.random() < .5: add({n + j: 1. for j in range(z)}, float(r.integers(1, z)))
+    return [0.] * N, up, c, it, rows, rl, ru
+
+
 def gen_t(seed):
     """app1-2 の型: 重み w (和 1) の下で、組ごとに「本命の得点が最小」なら 1 の列 (目的に良い)、ほかの候補の印 (費用 0)、印どうしの行。両向き (1 − x) と費用の符号・列の倍率つき"""
     r = np.random.default_rng(seed); W = int(r.integers(2, 5)); up, c, it, rows, rl, ru = [1.] * W, [float(v) for v in r.integers(-1, 2, W)], [False] * W, [], [], []; X = []
@@ -266,7 +285,7 @@ def gen_d(seed):
     return [0.] * n, up, c, it, rows, rl, ru
 
 
-GEN = {"f": gen_f, "d": gen_d, "c": gen_c, "g": gen_g, "t": gen_t, "l": gen_l, "k": gen_k, "K": gen_k, "p": gen_p, "n": gen_n, "m": gen_m, "h": gen_h}
+GEN = {"r": gen_r, "f": gen_f, "d": gen_d, "c": gen_c, "g": gen_g, "t": gen_t, "l": gen_l, "k": gen_k, "K": gen_k, "p": gen_p, "n": gen_n, "m": gen_m, "h": gen_h}
 
 
 def highs(p):
@@ -289,7 +308,7 @@ if __name__ == "__main__":
             st, z, x = ours(p); w = viol(p, x) if x else None; print("R " + json.dumps([s, st, z, w[0] if w else None]), flush=True)
         sys.exit()
     N, S0, arms = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3].split(",") if len(sys.argv) > 3 else ["k"]
-    base = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")} | dict(ENOMOTO_MIP_THREADS=os.environ.get("T", "1"), OPENBLAS_NUM_THREADS="1", ENOMOTO_MIP_LOG="1") | ({} if os.environ.get("DEEP") == "0" else dict(ENOMOTO_MIP_PRELCG="0", ENOMOTO_MIP_ROOTLCG="0"))
+    base = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_") or k.startswith("ENOMOTO_T_FORMUP")} | dict(ENOMOTO_MIP_THREADS=os.environ.get("T", "1"), OPENBLAS_NUM_THREADS="1", ENOMOTO_MIP_LOG="1") | ({} if os.environ.get("DEEP") == "0" else dict(ENOMOTO_MIP_PRELCG="0", ENOMOTO_MIP_ROOTLCG="0"))
     for a in arms:
         P = [(o, subprocess.Popen([sys.executable, __file__, "child", str(N), str(S0), a], env=base | ({"ENOMOTO_MIP_FORMUP": a} if o else {}), stdout=subprocess.PIPE, stderr=open(f"/tmp/fz_{os.getpid()}_{a}_{o}", "w"), text=True)) for o in (0, 1)]
         R = {o: {r[0]: r[1:] for r in (json.loads(l[2:]) for l in q.communicate()[0].splitlines() if l.startswith("R "))} for o, q in P}

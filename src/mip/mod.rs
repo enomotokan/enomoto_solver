@@ -1004,7 +1004,7 @@ const INC_CTX_SUB: u64 = u64::MAX;
 /// 記録しない。`submip` が偽のサブ MIP も入れ子の深さで外す)。試作が切なら今までどおり (既定の記録は変えない)
 fn in_submip() -> bool {
     // `ENOMOTO_MIP_SUMCUT`・`ENOMOTO_MIP_ZEROSIDE` の子の値も主の求解の値ではない
-    sumcut::lossless() || zeroside::child_on() || heuristics::subouter_on() && heuristics::SUBMIP_DEPTH.with(|d| d.get()) > 0
+    sumcut::lossless() || zeroside::child_on() || formup::relax::aside() || heuristics::subouter_on() && heuristics::SUBMIP_DEPTH.with(|d| d.get()) > 0
 }
 
 pub(crate) static INC_TRACE: std::sync::Mutex<IncTrace> = std::sync::Mutex::new(IncTrace { best: f64::INFINITY, comp: None });
@@ -6938,6 +6938,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 sumfold::lp(&prob, "b");
             }
             let comp_r = if !early_sol && !diag_predump_on() { compsplit::try_solve(&prob, remaining(params)) } else { None };
+            // 試作 `ENOMOTO_MIP_FORMUP` の `c` (既定オフ、[`formup::relax`]): 費用 0 の整数列を外した芯を解いて 1 度だけ埋め直す。最適と示せた時だけ結果になる
+            let comp_r = if comp_r.is_none() && factor_ok && outer_first(&params) && !diag_predump_on() { formup::relax::try_solve(&prob, &remaining(params)) } else { comp_r };
             // 試作 `ENOMOTO_MIP_SUMCUT` ([`sumcut`]): 畳んだ問題の根のカットを戻して足す用意 (元の列への置き換えの記録が別にあるときは使わない)
             let _sumcut = if outer_first(&params) && !early_sol && comp_r.is_none() && hnf_subst_map.is_empty() { sumcut::start(p, &prob, &postsolve, &scaling.d, &remaining(params)) } else { None };
             let prob = if comp_r.is_none() && !early_sol && (!params.submip || subb::sub_tables()) && params.restarts == 0 && env_str!("ENOMOTO_MIP_NO_SYMMETRY").is_none() && !sumcut::lossless() && !sym_late {
@@ -17717,6 +17719,7 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
     // 縮むと広がる: 係数 8.67 を 0.875 に縮めた行の誤差 2.7e-15 が、係数の強化と代入で係数 1.25e-9 だけになった行で x <= 0.999998 になり、整数列の上限が 0 に
     // 切り下がって最適解を切った (round_mip_10606、analysis/preswap_20270102 の 5 節)。右辺は動かさず、小さい誤差 ([`crate::presolve::rowerr::carry_small`]) として渡す
     let mut fresh: Vec<f64> = if cancel && tunable!("ENOMOTO_T_ROWERR_SPARSIFY_NEW", 1usize, usize) != 0 { vec![0.0; rows.len()] } else { Vec::new() };
+    let term_range = tunable!("ENOMOTO_T_SPARSIFY_TERM_RANGE", 1usize, usize) != 0;
     let maxb = |j: usize| col_lo[j].abs().max(col_up[j].abs());
     let fin = |x: f64| if x.is_finite() { x } else { 0.0 };
     // 試作 `ENOMOTO_MIP_SPARSIFY_SIGN` (既定は切、analysis/bab6iter_20261226 の 9 節): 不等式の行の書き換えを係数の符号で見送る。
@@ -17872,6 +17875,29 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
                     sg_mix += mixes as usize;
                     sg_uni += (flips && mixes) as usize;
                     if (mode == "f" && flips) || (mode == "b" && mixes) || (mode == "m" && flips && mixes) || (mode == "u" && flips && before != (true, true)) {
+                        continue;
+                    }
+                }
+            }
+            // 係数が `small` 以下になって消える項は、列の値を掛けても無視できるときだけ消してよい: −2 + 1.9999999994 = −6e-10 の項は値 4252 の列で 2.6e-6 に
+            // なり、行が締まって最適解を切った (analysis/preswap_20270102 の 6.3 節)。代入の `rewrite_row`・`axpy_row_safe` と同じく、行の一番小さい係数の
+            // 列でも `small` を越えて動かさないことを見て、越えるなら打ち消せたとはみなさず書き換えを見送る。丸めの残り (`residue_top` の内) は消してよい
+            // (寄与は下の誤差の見積もりに入る)。`ENOMOTO_T_SPARSIFY_TERM_RANGE=0` で以前の動き
+            if term_range {
+                let mut lost = 0.0f64;
+                for &(j, a) in &re {
+                    let Some(&old) = r[row].get(&j) else { continue };
+                    let v = (old + scale * a).abs();
+                    if v > 0.0 && v <= small && v > crate::sparse::residue_top(old.abs() + (scale * a).abs()) {
+                        lost += v * maxb(j);
+                    }
+                }
+                if lost > 0.0 {
+                    let coef: HashMap<usize, f64> = re.iter().copied().collect();
+                    let kept = r[row].iter().map(|(j, &v)| (v + scale * coef.get(j).copied().unwrap_or(0.0)).abs());
+                    let added = re.iter().filter(|x| !r[row].contains_key(&x.0)).map(|x| (scale * x.1).abs());
+                    let fine = kept.chain(added).filter(|&v| v > small).fold(1.0, f64::min);
+                    if !(lost <= small * fine) {
                         continue;
                     }
                 }
