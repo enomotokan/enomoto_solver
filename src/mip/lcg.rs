@@ -863,6 +863,9 @@ pub struct Engine {
     /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `c` (腕 3、[`Engine::set_assume_only`]): 仮定つきの呼び出しで、仮定を全部置いて伝播が固定点に着いたら
     /// (自由な決定の前で) 止める (伝播だけ。仮定の下の境界を [`Engine::take_under_bounds`] で取れる)
     assume_only: bool,
+    /// 連続列の仮定 `x ≤ v` は、下限が `v` に届いたら破れたとみなす ([`super::rowprobe`])。否定の文字 `x ≥ v` は点 `x = v` を残すので、
+    /// 立てないと同じ矛盾を予算いっぱい繰り返す。このときの核の意味は「仮定の内側 (`x < v`) に解がない」
+    cont_open: bool,
     /// 学ぶ節を、短くなるときは決定だけの切り口に替える (core2 の仮定つきの探索だけ、[`Engine::set_dec_cut`])
     dec_cut: bool,
     /// 替えた数と、その前後の長さの和、解析した節の数
@@ -1486,6 +1489,7 @@ impl Engine {
             leafq: false,
             primal: false,
             assume_only: false,
+            cont_open: false,
             dec_cut: false,
             dec_cut_n: [0; 4],
             track_frac: false,
@@ -2744,6 +2748,11 @@ impl Engine {
     /// 何百もの境界」が並び、節も核も長くなる (splice1k1)
     pub(crate) fn set_dec_cut(&mut self, on: bool) {
         self.dec_cut = on;
+    }
+
+    /// 連続列の仮定を、反対の側の端が仮定の値に届いたら破れたとみなすか (行の試し)
+    pub fn set_cont_open(&mut self, on: bool) {
+        self.cont_open = on;
     }
 
     /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `c`: 仮定つきの呼び出しを、仮定を全部置いて伝播したところで止める形にするか
@@ -4252,7 +4261,7 @@ impl Engine {
                     }
                     all_held = false;
                     let (j, up, v) = *a;
-                    let falsified = if up { d.lo[j] > v } else { d.up[j] < v };
+                    let falsified = if up { d.lo[j] > v } else { d.up[j] < v } || (self.cont_open && !p.is_int[j] && if up { d.lo[j] >= v } else { d.up[j] <= v });
                     if !falsified {
                         next = Some(*a);
                         break;
