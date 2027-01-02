@@ -3,7 +3,7 @@ p58t4・p58t1 (P58、300 秒・種 1、切・入・切 (対照)。並びは問�
 計測中の印 <git dir>/measuring を置き、終わりに消す"""
 import json,os,subprocess,sys
 from pathlib import Path
-D=Path(__file__).resolve().parent; W=D.parents[1]; k=sys.argv[1]; M=Path(os.environ['MPS']); ON=dict(ENOMOTO_MIP_KNOWCLOSE='1')
+D=Path(__file__).resolve().parent; W=D.parents[1]; k=sys.argv[1]; M=Path(os.environ['MPS']); E=dict(off='d',off2='d',on='1d')
 p58=json.load(open(W/'analysis/lcggain_20261208/p58.json'))
 if k=='hit4': J=[(p,a,s,4) for s in (1,2,3) for i,p in enumerate(os.environ['HIT'].split(',')) for a in (('off','on') if (i+s)%2 else ('on','off'))]
 else:
@@ -14,6 +14,6 @@ mk=Path(subprocess.run(['git','rev-parse','--absolute-git-dir'],cwd=W,capture_ou
 mk.write_text(f'pid {os.getpid()}\nwhat knowclose {k}\n')
 try:
     for p,a,s,t in J:
-        if (p,a,s,t) not in done: subprocess.run([sys.executable,str(D/'go.py'),k,a,str(s),str(t),'300',str(next(M.glob(p+'.mps*')))]+([f'{x}={y}' for x,y in ON.items()] if a=='on' else []))
+        if (p,a,s,t) not in done: subprocess.run([sys.executable,str(D/'go.py'),k,a,str(s),str(t),'300',str(next(M.glob(p+'.mps*')))]+['ENOMOTO_MIP_KNOWCLOSE='+E[a]])
 finally: mk.unlink()
 print('ALLDONE',k)

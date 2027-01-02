@@ -1,7 +1,8 @@
 """4 台への割り振り。python3 split.py → jobs3b_m{1..4}.json・jobs4_m{1..4}_t{1,4}.json
 同じ問題の全部の腕・並びは同じ台。見込みの秒 (rel240g の既定の記録を 300 秒で切った平均。なければ 3a の既定、それもなければ 300) の合計が揃うように、重い順に、いちばん軽い台へ入れる。
 段 3b: jobs3b.json の前の方 (1 台目が割る前から回している分。見込みで 80 分ぶん。実際は 64 分で止まる。はみ出して重なった分は割り当てられた台の結果を使う) に出る問題は 1 台目に置く。
-段 4: 1T は当たる手だけの組に縮めて重なりを除く (M は 1T で働かないので落とす)。4T は 16 走の組をそのまま。どちらも既定 2 回を足す。"""
+段 4: 1T は当たる手だけの組に縮めて重なりを除く (M は 1T で働かないので落とす)。4T は 16 走の組をそのまま。どちらも既定 2 回を足す。
+traininstance6 には H だけの腕も足す (README 4.7)。"""
 import glob, json, random
 import doe
 T = {}
@@ -30,7 +31,7 @@ c4 = {p: 2 * (len(A1[p]) * est(p, 1) + len(A4) * est(p, 4)) for p in P}; load = 
 print("段 4 時間 (1T + 4T)", {m: round(v / 3600, 1) for m, v in load.items()}, "1T の走", 2 * sum(map(len, A1.values())), "4T の走", 2 * len(P) * len(A4))
 for t, A in ((1, A1), (4, {p: A4 for p in P})):
     for m in load:
-        K = [[p, q, A[p]] for p in P if M4[p] == m for q in ("q33", "q34")]; random.Random(t * 10 + m).shuffle(K); json.dump(K, open(f"jobs4_m{m}_t{t}.json", "w"))
+        K = [[p, q, A[p] + (["H"] if p == "traininstance6" else [])] for p in P if M4[p] == m for q in ("q33", "q34")]; random.Random(t * 10 + m).shuffle(K); json.dump(K, open(f"jobs4_m{m}_t{t}.json", "w"))
         print(f"  段 4 {t}T 台 {m}: 組 {len(K)} 走 {sum(len(k[2]) for k in K)} 見込み {sum(est(k[0], t) * len(k[2]) for k in K) / 3600:.1f} 時間")
 json.dump(dict(s3b=M3, s4=M4), open("share.json", "w"), indent=0, sort_keys=True)
 for m in load: print(f"台 {m} 3b:", " ".join(sorted(p for p in M3 if M3[p] == m)), "\n     4:", " ".join(sorted(p for p in M4 if M4[p] == m)))
