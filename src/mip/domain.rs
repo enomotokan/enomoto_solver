@@ -237,6 +237,8 @@ pub struct Domain {
     /// `u`: 記録 (`stack`) の変更ごとの、変える前の活動量と補償の項 (列の行の順)。`act_log_at` は (記録の位置, `act_log` の始まり)
     act_log: Vec<(f64, f64)>,
     act_log_at: Vec<(usize, usize)>,
+    /// `act_log` の長さの上限 = 行列の非零の数 (控えが問題そのものより大きくならないように。越えたら前の形で足し戻す)
+    act_log_cap: usize,
     max_err: Vec<f64>,
     /// 慎重な解き直し ([`careful`]) の間、係数の範囲が広い問題だけ: 行ごとの活動量の丸めの大きさの上界 ([`row_round_err`])。ふだんは、前処理の代入で桁落ちした行があるときだけその誤差 ([`tagged_row_err`])、なければ空 (伝播は変わらない)。
     /// `ENOMOTO_T_MIP_ROUND_ERR`: 0 で使わない、1 (既定) で解き直しの間だけ、2 で常に
@@ -710,6 +712,7 @@ impl Domain {
             act_undo: super::solver::treefast('u'),
             act_log: Vec::new(),
             act_log_at: Vec::new(),
+            act_log_cap: p.cols.iter().map(|c| c.len()).sum(),
             min_err: if actcomp_on() { vec![0.0; p.m] } else { Vec::new() },
             max_err: if actcomp_on() { vec![0.0; p.m] } else { Vec::new() },
             round_err: max_row_err(careful(tunable!("ENOMOTO_T_MIP_ROUND_ERR", 1usize, usize)).then(|| row_round_err(p)).flatten(), int_row_err(p, tagged_row_err(p))),
@@ -1344,8 +1347,10 @@ impl Domain {
     }
 
     /// [`Self::update_activity_mark`] の補償つきの足し引きで、`old`・`new` が有限のときの形 (値はビットまで同じ)。`MARK` は行を待ち行列に積むか、
-    /// `LOG` は変える前の値を `act_log` に残すか (analysis/nodecost_20270102 の 6 節)
-    fn act_comp_fin<const MARK: bool, const LOG: bool>(&mut self, p: &MipProblem, j: usize, upper: bool, old: f64, new: f64) {
+    /// `LOG` は変える前の値を `act_log` に残すか (analysis/nodecost_20270102 の 6 節)。
+    /// 返す値は、どの項も有限として足し引きしたか (偽なら無限の項の数が動いたので、控えを書き戻すだけでは戻らない)
+    fn act_comp_fin<const MARK: bool, const LOG: bool>(&mut self, p: &MipProblem, j: usize, upper: bool, old: f64, new: f64) -> bool {
+        let mut plain = true;
         let m = self.min_act.len();
         let (mna, mne, mni) = (&mut self.min_act[..m], &mut self.min_err[..m], &mut self.min_inf[..m]);
         let (mxa, mxe, mxi) = (&mut self.max_act[..m], &mut self.max_err[..m], &mut self.max_inf[..m]);
@@ -1361,6 +1366,7 @@ impl Domain {
                 comp_add(&mut x, &mut e, -oc);
                 comp_add(&mut x, &mut e, nc);
             } else {
+                plain = false;
                 let inf = if (a > 0.0) != upper { &mut mni[i] } else { &mut mxi[i] };
                 if act_fin(oc) {
                     comp_add(&mut x, &mut e, -oc);
@@ -1379,15 +1385,7 @@ impl Domain {
                 self.queue.push(i);
             }
         }
-    }
-
-    /// 列 `j` の変更を `act_log` に残してよいか: どの行の項も有限として足し引きされ (無限の項の数が動かない)、足し引きが正確な形でもない
-    fn log_ok(&self, p: &MipProblem, j: usize, old: f64, new: f64) -> bool {
-        if !self.nonint && old.abs() <= self.act_exact && new.abs() <= self.act_exact {
-            return false;
-        }
-        let b = old.abs().max(new.abs());
-        p.cols[j].iter().all(|t| t.1.abs() * b <= HUGE_ACT)
+        plain
     }
 
     /// `act_log` を捨てる (記録の順によらずに活動量が変わったとき。控えが古くなる)
@@ -1486,10 +1484,15 @@ impl Domain {
         if !record {
             self.act_log_clear();
         }
-        if self.act_undo && record && !self.min_err.is_empty() && old.is_finite() && v.is_finite() && self.log_ok(p, j, old, v) {
+        let exact = !self.nonint && old.abs() <= self.act_exact && v.abs() <= self.act_exact;
+        if self.act_undo && record && !exact && !self.min_err.is_empty() && old.is_finite() && v.is_finite() && self.act_log.len() + p.cols[j].len() <= self.act_log_cap {
             act_count(p, j);
-            self.act_log_at.push((self.stack.len() - 1, self.act_log.len()));
-            self.act_comp_fin::<true, true>(p, j, upper, old, v);
+            let at = self.act_log.len();
+            if self.act_comp_fin::<true, true>(p, j, upper, old, v) {
+                self.act_log_at.push((self.stack.len() - 1, at));
+            } else {
+                self.act_log.truncate(at);
+            }
         } else {
             self.update_activity(p, j, upper, old, v);
         }
@@ -1816,6 +1819,16 @@ impl Domain {
             }
             // `ENOMOTO_MIP_TREEFAST` の `b`: 行を待ち行列に積まない (下で待ち行列を全部捨てるので、積んでも使われない)
             if let Some(&(_, at)) = self.act_log_at.last().filter(|t| t.0 == self.stack.len()) {
+                if super::solver::treefast_check() {
+                    for (&(i, a), &(x, e)) in p.cols[c.col].iter().zip(&self.act_log[at..]) {
+                        let (mut y, mut f) = if (a > 0.0) != c.upper { (self.min_act[i], self.min_err[i]) } else { (self.max_act[i], self.max_err[i]) };
+                        comp_add(&mut y, &mut f, -(a * cur));
+                        comp_add(&mut y, &mut f, a * c.old);
+                        if (x, e) != (y, f) {
+                            super::solver::treefast_mismatch("u", &format!("列 {} 行 {i}: 控え {x:e} {e:e}、足し戻し {y:e} {f:e}", c.col));
+                        }
+                    }
+                }
                 act_count(p, c.col);
                 for (&(i, a), &(x, e)) in p.cols[c.col].iter().zip(&self.act_log[at..]) {
                     if (a > 0.0) != c.upper {

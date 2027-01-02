@@ -75,6 +75,8 @@ fn proof_min_activity(coefs: &[(usize, f64)], lo: &[f64], up: &[f64]) -> (f64, u
 /// - `b`: 定義域を戻すとき、行を伝播の待ち行列に積まない (戻しの終わりで待ち行列は全部捨てる) ([`super::domain::Domain::backtrack_to`])
 /// - `w`: `p` の輪に入る前に、列の幅の配列だけで締まる列があるかを見て、なければ輪に入らない ([`proof_width_max`]。analysis/nodecost_20270102)
 /// - `z`: 毎ノードの ZI round の作業用の配列を使い回す
+/// - `a`: 境界を変えたときの行の活動量の足し引き (補償つき) を、両方の境界が有限なら軽い形で行う ([`super::domain::Domain::act_comp_fin`]。analysis/nodecost_20270102)
+/// - `u`: 変える前の活動量を控え、定義域を戻すときは足し引きせずに書き戻す ([`super::domain::Domain::backtrack_to`])
 pub(crate) fn treefast(c: char) -> bool {
     env_def!("ENOMOTO_MIP_TREEFAST", "pcrbzw").is_some_and(|v| v.contains(c))
 }
