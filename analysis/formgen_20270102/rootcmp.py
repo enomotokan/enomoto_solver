@@ -13,7 +13,7 @@ def f(t):
     try: o = subprocess.run(["python3.13", str(R / "analysis/rel240g_20261228/worker.py"), "ours", f"{W}/mps/{p}.mps.gz", TL, "1", "1e-4"], env=env0 | ARM[a], capture_output=True, text=True, errors="replace", timeout=float(TL) * 1.5 + 40, cwd="/"); r = next((json.loads(l) for l in reversed(o.stdout.splitlines()) if l.startswith("{")), dict(status="crash", err=o.stderr[-300:])); L = o.stderr.splitlines()
     except subprocess.TimeoutExpired: r = dict(status="killed"); L = []
     c = [l for l in L if l.startswith("CAPAGG:")]; num = lambda l, k: float(l.split(f" {k} ")[1].split()[0])
-    q = dict(p=p, arm=a, tl=TL, ver=V, st=r.get("status"), obj=r.get("obj"), bound=r.get("bound"), sec=r.get("time"), wall=round(time.time() - t0, 1), cuts=sum(num(l, "cuts") for l in c), calls=len(c), ticks=sum(num(l, "ticks") for l in c), root=num(c[0], "root") if c else None, warn=sum("cuts off the incumbent" in l for l in L), log=[l[:400] for l in L if "FORMSTAGE stage" in l or "FORMUP" in l or "inside the bounds" in l][:12], err=r.get("err"))
+    q = dict(p=p, arm=a, tl=TL, ver=V, st=r.get("status"), obj=r.get("objective"), bound=r.get("bound"), sec=r.get("time"), wall=round(time.time() - t0, 1), cuts=sum(num(l, "cuts") for l in c), calls=len(c), ticks=sum(num(l, "ticks") for l in c), root=num(c[0], "root") if c else None, warn=sum("cuts off the incumbent" in l for l in L), log=[l[:400] for l in L if "FORMSTAGE stage" in l or "FORMUP" in l or "inside the bounds" in l][:12], err=r.get("err"))
     with lock: open(F, "a").write(json.dumps(q, ensure_ascii=False) + "\n")
     return p, a, q["st"], q["bound"], q["cuts"], q["wall"]
 with ThreadPoolExecutor(J) as E:
