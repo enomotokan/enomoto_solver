@@ -60,10 +60,34 @@ index 27f7310ec..02951cce1 100644
          return out;
      };
 diff --git a/src/mip/separation.rs b/src/mip/separation.rs
-index 3a652c94c..9d931759e 100644
+index 3a652c94c..4a23f484a 100644
 --- a/src/mip/separation.rs
 +++ b/src/mip/separation.rs
-@@ -14016,7 +14016,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -12156,6 +12156,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         // そのノードだけで使う)
+         let mut lo = if self.sep.sep_local { self.dom.lo.clone() } else { self.dom.global_lo.clone() };
+         let mut up = if self.sep.sep_local { self.dom.up.clone() } else { self.dom.global_up.clone() };
++        if super::solver::rtg_inft('v') && !self.params.submip && self.snap.is_none() && !self.sep.sep_local {
++            super::solver::RTG_VIEW.with(|c| {
++                if let Some((l, u)) = c.borrow().as_ref().filter(|t| t.0.len() == lo.len()) {
++                    lo.iter_mut().zip(l).for_each(|(a, &b)| *a = a.max(b));
++                    up.iter_mut().zip(u).for_each(|(a, &b)| *a = a.min(b));
++                }
++            });
++        }
+         let mut is_int = self.smat.cut_int.clone();
+         // 暗黙の整数列の境界も整数に丸める (整数列は丸め済み)
+         for j in 0..n {
+@@ -12171,7 +12179,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         // 同じく丸めたものにする。正しさに要るのは `finish_cut` の係数の締めだけで、それは `ENOMOTO_MIP_TIGHTEN_INTBOUND` (既定) が受け持つ
+         // (ゼロ半分は整数でない境界の列を自分で外す。ほかはどんな正しい境界でも妥当)。丸めはカットを変えるだけで、P で約 2% 遅かった
+         let round_sep = env_str!("ENOMOTO_MIP_SEP_ROUND_IMPLINT").is_some_and(|v| v != "0");
+-        let (sglo, sgup): (Vec<f64>, Vec<f64>) = if round_sep || self.sep.sep_local { (lo.clone(), up.clone()) } else { (self.dom.global_lo.clone(), self.dom.global_up.clone()) };
++        let (sglo, sgup): (Vec<f64>, Vec<f64>) = if super::solver::rtg_inft('v') || round_sep || self.sep.sep_local { (lo.clone(), up.clone()) } else { (self.dom.global_lo.clone(), self.dom.global_up.clone()) };
+         let mut xv = x.to_vec();
+         for i in 0..mr {
+             let (l, u) = self.lp.row_bounds(i);
+@@ -14016,7 +14024,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                      base.push((n + i, -wi));
                  }
                  // 重みの比が大きすぎる集約は数値的に危ないので使わない
@@ -72,7 +96,7 @@ index 3a652c94c..9d931759e 100644
                      ok = false;
                  }
                  for &j in &touched {
-@@ -15296,10 +15296,12 @@ fn finish_cut_impl_ws(
+@@ -15296,10 +15304,12 @@ fn finish_cut_impl_ws(
              }
              // 下限で閾値が上がった分 (以前の閾値を超え、新しい閾値以下) で境界が無限なら、吸収できないので捨てる (HiGHS も捨てる)
              if by_floor {
@@ -85,7 +109,7 @@ index 3a652c94c..9d931759e 100644
                  return None;
              }
          }
-@@ -15411,7 +15413,8 @@ fn finish_cut_impl_ws(
+@@ -15411,7 +15421,8 @@ fn finish_cut_impl_ws(
      let cmax = coefs.iter().fold(0.0f64, |m, &(_, c)| m.max(c.abs()));
      let cmin = coefs.iter().fold(f64::INFINITY, |m, &(_, c)| m.min(c.abs()));
      FINISH_DYN.with(|c| c.set(cmax / cmin));
@@ -95,7 +119,7 @@ index 3a652c94c..9d931759e 100644
          FINISH_DYN_REJ.with(|c| c.set(true));
          return None;
      }
-@@ -15426,6 +15429,7 @@ fn finish_cut_impl_ws(
+@@ -15426,6 +15437,7 @@ fn finish_cut_impl_ws(
      let viol = act - rhs;
      // 伝播専用の行 ([`finish_cut_any`]) は LP 解を切らなくても通す
      let any = FINISH_ANY.with(|c| c.get());
@@ -103,7 +127,7 @@ index 3a652c94c..9d931759e 100644
      if !any && viol <= 1e-6 * (1.0 + rhs.abs()) {
          return None;
      }
-@@ -16614,6 +16618,11 @@ fn cut_rows_amplified(w: &[f64], keep: f64, m0: usize) -> bool {
+@@ -16614,6 +16626,11 @@ fn cut_rows_amplified(w: &[f64], keep: f64, m0: usize) -> bool {
  }
  
  /// tableau の行の [`keep_tiny`]
@@ -115,7 +139,7 @@ index 3a652c94c..9d931759e 100644
  /// tableau 行の集約 `Σ_i w_i (a_i x − r_i)` を、重みの比が大きすぎて (`wmax / 最小の重み > 1e6`、`tab_budget` なら重みが 1 本以下も) 使わないか。
  /// 集約の後の判定 (`ok`) と同じ値を、集約の前に重み `w[..mr]` だけから出す (重みは `wmin_keep` を超えるものだけ数える)
  fn tab_weight_reject(w: &[f64], mr: usize, wmax: f64, wmin_keep: f64, tab_budget: bool) -> bool {
-@@ -16624,7 +16633,7 @@ fn tab_weight_reject(w: &[f64], mr: usize, wmax: f64, wmin_keep: f64, tab_budget
+@@ -16624,7 +16641,7 @@ fn tab_weight_reject(w: &[f64], mr: usize, wmax: f64, wmin_keep: f64, tab_budget
              cnt += 1;
          }
      }
@@ -125,7 +149,7 @@ index 3a652c94c..9d931759e 100644
  
  fn keep_tiny_terms(base: &mut Vec<(usize, f64)>, tiny: &mut Vec<(usize, f64)>, n: usize, vars: &super::cuts::CutVars, mags: impl FnOnce(&mut ColMag)) {
 diff --git a/src/mip/solver.rs b/src/mip/solver.rs
-index 71002426e..d4f02d9f6 100644
+index 71002426e..c64e794ff 100644
 --- a/src/mip/solver.rs
 +++ b/src/mip/solver.rs
 @@ -9950,6 +9950,15 @@ fn careful_rst() -> usize {
@@ -166,7 +190,39 @@ index 71002426e..d4f02d9f6 100644
              if tr_due && tree_rent_on() {
                  let s = self.newly_fixed_ints() as f64 / self.p.nint.saturating_sub(self.root_fixed0).max(1) as f64;
                  TREE_RENT_PREV.with(|c| c.set(self.tree_rent_work() * (1.0 - s).max(0.0)));
-@@ -51520,6 +51535,33 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -30033,6 +30048,31 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             return [0, 0, 0, 1];
+         }
+         let (mut nfix, mut nint, mut nobj) = (0usize, 0usize, 0usize);
++        // 診断 `ENOMOTO_RTG_INFT` (analysis/roottreegap_20270102): `i` = 無限だった側の整数列の締めを採る (下の判定は無限だと NaN になり常に偽)、
++        // `c` = 無限だった側の連続列も採る (目的の列は `o` もあるとき)、`v` = 問題の境界には書かず、カットの分離にだけ見せる
++        let (ri, rc, rv) = (rtg_inft('i'), rtg_inft('c'), rtg_inft('v'));
++        if rv && !self.params.submip && self.snap.is_none() {
++            let nz = (0..p.n).filter(|&j| !self.dom.global_up[j].is_finite() && d.up[j].is_finite() || !self.dom.global_lo[j].is_finite() && d.lo[j].is_finite()).count();
++            eprintln!("RTGINFT {tag}: view {nz} columns with a newly finite side, cutoff {:.10e} ({:.3}s)", u + p.offset, self.start.elapsed().as_secs_f64());
++            RTG_VIEW.with(|c| *c.borrow_mut() = Some((d.lo.clone(), d.up.clone())));
++        }
++        if (ri || rc) && !self.params.submip && self.snap.is_none() {
++            let (mut a, mut b) = (0usize, 0usize);
++            for j in 0..p.n {
++                if !(if p.is_int[j] { ri } else { rc && (p.cost[j] == 0.0 || rtg_inft('o')) }) {
++                    continue;
++                }
++                for upper in [false, true] {
++                    let (g, v) = if upper { (self.dom.global_up[j], d.up[j]) } else { (self.dom.global_lo[j], d.lo[j]) };
++                    if !g.is_finite() && v.is_finite() {
++                        self.tighten_global_here(j, upper, v);
++                        if p.is_int[j] { a += 1 } else { b += 1 }
++                    }
++                }
++            }
++            nint += a;
++            eprintln!("RTGINFT {tag}: wrote {a} integer and {b} continuous bounds, cutoff {:.10e} ({:.3}s)", u + p.offset, self.start.elapsed().as_secs_f64());
++        }
+         for j in 0..p.n {
+             let is_obj = p.cost[j] != 0.0;
+             if !(p.is_int[j] || (is_obj && cont_obj)) {
+@@ -51520,6 +51560,33 @@ impl<'a, L: MipLp> Solver<'a, L> {
          self.deadline.is_none() || self.frac_left() >= tunable!("ENOMOTO_T_MIP_TREE_RESTART_MIN_LEFT", 0.1, f64) * self.params.frac_tl()
      }
  
@@ -200,3 +256,16 @@ index 71002426e..d4f02d9f6 100644
      /// 木の中の再スタート (`ENOMOTO_MIP_TREE_RESTART` の判定を通った後、従を止める前) の時点の量を `TRSTAT:` の行に書き
      /// (`ENOMOTO_MIP_LOG` か `ENOMOTO_MIP_TREE_RESTART_LOG`。ログだけ)、`ENOMOTO_MIP_TREE_RESTART_GUARD` (試作、既定では使わない) の
      /// 文字の条件のどれかに当たれば再スタートを止める (false を返す)。
+@@ -54839,3 +54906,12 @@ mod heurshare_tests {
+         assert_eq!(g.wait1, 0.0);
+     }
+ }
++
++/// 診断 `ENOMOTO_RTG_INFT` (analysis/roottreegap_20270102)
++pub(super) fn rtg_inft(c: char) -> bool {
++    env_str!("ENOMOTO_RTG_INFT").is_some_and(|v| v.contains(c))
++}
++thread_local! {
++    /// 診断 `ENOMOTO_RTG_INFT=v`: カットの分離にだけ見せる列の上下限
++    pub(super) static RTG_VIEW: std::cell::RefCell<Option<(Vec<f64>, Vec<f64>)>> = const { std::cell::RefCell::new(None) };
++}

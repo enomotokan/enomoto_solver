@@ -5,24 +5,25 @@ use crate::types::{ConstraintRow, Objective, RowSense, Sense, VarType, VariableD
 /// 整数変数の境界を丸めるときの許容誤差。
 pub const INT_ROUND_TOL: f64 = 1e-6;
 
-/// 整数の値の丸めの余裕: [`INT_ROUND_TOL`] と、値の大きさに比例する丸めの分 4 ε |v| (`normalize_integer_rows` の右辺と同じ見積もり)。1e10 の大きさの
-/// 引き算は 1e-6 より大きくずれうる。整数でない値は |v| < 2^52 なので、余裕は 1 の位を越えないよう 1/2 で止める
-#[inline]
+/// 整数の値の丸めの余裕: [`INT_ROUND_TOL`] と、値の大きさに比例する丸めの分 4 ε |v| (`normalize_integer_rows` の右辺と同じ見積もり) の大きい方。
+/// 1e10 の大きさの引き算は 1e-6 より大きくずれうる。|v| が約 1e9 までは 1e-6 だけのときとビットまで同じ。整数でない値は |v| < 2^52 なので、
+/// 余裕は 1/4 で止める (1/2 だと 2^52 より上の整数から引いた値が偶数丸めで隣の整数になる)
+#[inline(always)]
 pub(crate) fn int_slack(v: f64) -> f64 {
-    (INT_ROUND_TOL + 4.0 * f64::EPSILON * v.abs()).min(0.5)
+    INT_ROUND_TOL.max(4.0 * f64::EPSILON * v.abs()).min(0.25)
 }
 
 /// 整数だけを取る列・行の下限 `v` を整数にする。切り上げるが、計算の丸めで整数をわずかに越えた値 (−14 が −13.999999999999998 になったもの) はその整数に
-/// 戻す。許容なしの切り上げは、その整数の値を失う (analysis/preswap_20270102 の 4 節)。無限はそのまま
-#[inline]
+/// 戻す。許容なしの切り上げは、その整数の値を失う (analysis/preswap_20270102 の 4 節)。整数の値と無限はそのまま
+#[inline(always)]
 pub(crate) fn int_lo(v: f64) -> f64 {
-    if v == v.round() { v } else { (v - int_slack(v)).ceil() }
+    (v - int_slack(v)).ceil()
 }
 
 /// 整数だけを取る列・行の上限 `v` を整数にする ([`int_lo`] の逆向き)
-#[inline]
+#[inline(always)]
 pub(crate) fn int_up(v: f64) -> f64 {
-    if v == v.round() { v } else { (v + int_slack(v)).floor() }
+    (v + int_slack(v)).floor()
 }
 
 /// 写しの間で共有し、書くときに初めて分ける入れ物 (`Arc::make_mut`)。問題の行・列の表は求解の中で何枚も写す (元の問題の空間での確かめ・
@@ -426,10 +427,10 @@ impl MipProblem {
         for j in 0..n {
             if is_int[j] {
                 if col_lo[j].is_finite() {
-                    col_lo[j] = (col_lo[j] - 1e-6).ceil();
+                    col_lo[j] = int_lo(col_lo[j]);
                 }
                 if col_up[j].is_finite() {
-                    col_up[j] = (col_up[j] + 1e-6).floor();
+                    col_up[j] = int_up(col_up[j]);
                 }
             }
         }
@@ -999,6 +1000,27 @@ fn feas_tol(tol: f64, b: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 約 1e9 までは 1e-6 の丸めとビットまで同じ、整数は 2^53 の先まで動かない、大きい値の数 ulp のずれは元の整数に戻る
+    #[test]
+    fn int_rounding() {
+        let mut s = 1u64;
+        for k in 0..200_000 {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let big = f64::from_bits(((1023 + (s >> 32) % 55) << 52) | (s >> 12));
+            let v = if k & 1 == 0 { big } else { -big };
+            let n = v.round();
+            assert_eq!((int_lo(n), int_up(n)), (n, n));
+            if v.abs() < 1e9 {
+                assert_eq!((int_lo(v), int_up(v)), ((v - 1e-6).ceil(), (v + 1e-6).floor()));
+            }
+            if n.abs() < 1e14 {
+                let e = 3.0 * f64::EPSILON * n;
+                assert_eq!((int_lo(n + e.abs()), int_up(n - e.abs())), (n, n), "{n}");
+            }
+        }
+        assert_eq!((int_lo(f64::NEG_INFINITY), int_up(f64::INFINITY)), (f64::NEG_INFINITY, f64::INFINITY));
+    }
 
     /// 厳密な整数の行の 1 の破れ (右辺 1.76e11) は、列の端数 1e-11 に隠れていても受け入れない。連続列が混ざる行・境界が無限の行は前の許容のまま
     /// (analysis/introw_20261229 の `big` 種 829)

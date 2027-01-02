@@ -89,10 +89,10 @@ fn round_int_bounds(lb: &mut [f64], ub: &mut [f64]) -> bool {
     for j in 0..lb.len().min(mask.len()) {
         if mask[j] {
             if lb[j].is_finite() {
-                lb[j] = (lb[j] - 1e-6).ceil();
+                lb[j] = crate::mip::problem::int_lo(lb[j]);
             }
             if ub[j].is_finite() {
-                ub[j] = (ub[j] + 1e-6).floor();
+                ub[j] = crate::mip::problem::int_up(ub[j]);
             }
             if lb[j] > ub[j] {
                 bad = true;
