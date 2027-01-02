@@ -49,7 +49,7 @@ for q,xx,S,a,i,u,b in P:
 if 'c' in mode:
     for i,(j,v) in enumerate(R):
         if m['ru'][i]==1 and m['rl'][i]==-INF and (v==1).all() and len(j)==2:
-            G={k[1] for k in Lk if 0} 
+            G={k[1] for k in Lk if 0}
     byx=collections.defaultdict(dict)
     for (xx,S),W in Lk.items(): byx[xx][S]=W
     nc=0

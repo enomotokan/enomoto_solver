@@ -22,7 +22,7 @@ for s,I in B.items():
         j=A.indices[A.indptr[i]:A.indptr[i+1]]; v=A.data[A.indptr[i]:A.indptr[i+1]]; un={int(a):-b for a,b in zip(j,v) if abs(b)==1 and a!=s}
         Y.append(un); D.append(int(-m['rl'][i]))
     R=[[(d0+k)%G for k in range(G)] for d0 in D]
-    if 'a' in mode: 
+    if 'a' in mode:
         e={}
         for u in Y: e.update(u)
         mn=min(sum(r[k] for r in R) for k in range(G)); add(e,mn,INF)

@@ -67,7 +67,7 @@ def rows(gub,a_,b_):
             if t>0: R.append(({w:1.,x:-t,**{q:t-s for q,s in a.items() if s<t}},0.))
     for (x,k),T in b_.items():
         if len(T)>=2:
-            d=collections.Counter({x:-1.}); 
+            d=collections.Counter({x:-1.});
             for q,(w,a,_) in T.items(): d[w]+=1./a
             for q in gub[k]:
                 if q not in T: d[q]+=1.

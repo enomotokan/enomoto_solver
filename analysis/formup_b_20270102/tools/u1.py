@@ -16,5 +16,5 @@ for NR in (8,12,18):
     print(NR,'破れ',len(seen))
     if seen: break
 for q in sorted(seen,key=lambda q:(q[0],-q[1]))[:2]:
-    _,dv,R,K,g,b,l=q; print('束の行',[m['rn'][i] for i in R]); print('式',' '.join(f"{c:+g}{m['cn'][j]}" for j,c in zip(K,g) if c),'>=',b,'LP で',round(l,3)); 
+    _,dv,R,K,g,b,l=q; print('束の行',[m['rn'][i] for i in R]); print('式',' '.join(f"{c:+g}{m['cn'][j]}" for j,c in zip(K,g) if c),'>=',b,'LP で',round(l,3));
     for i in R: print('   ',' '.join(f"{c:+g}{m['cn'][j]}({x[j]:.2g})" for j,c in zip(A.indices[A.indptr[i]:A.indptr[i+1]],A.data[A.indptr[i]:A.indptr[i+1]])),m['rl'][i],m['ru'][i])
