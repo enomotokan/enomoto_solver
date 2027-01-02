@@ -23,6 +23,7 @@ mod lot;
 mod merge;
 mod node;
 mod prod;
+pub(crate) mod relax;
 mod switch;
 
 /// 足す行 `Σ c x ≥ b` (列の昇順)
