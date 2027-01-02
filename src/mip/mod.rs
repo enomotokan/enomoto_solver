@@ -39,6 +39,7 @@ pub(crate) mod pairrow;
 pub(crate) mod intbin;
 pub(crate) mod balcut;
 pub(crate) mod mtz;
+pub(crate) mod formup;
 pub(crate) mod vallink;
 mod zerocol;
 pub(crate) mod psplit;
@@ -3810,6 +3811,7 @@ pub(crate) fn diag_predump_on() -> bool {
 /// - `ENOMOTO_MIP_DIAG_PREORDER=k` (`ENOMOTO_MIP_DIAG_PREDUMP` と一緒のときだけ): k ≥ 1 なら行・列を種 k の乱数で並べ替えた同値な問題
 ///   ([`permuted_problem`]) を前処理にかける。並べ替えは種から決まる。前処理の各段が行・列を見る順が変わる。0・未設定は並べ替えない
 /// どれも未設定なら問題をそのまま返す (道筋は変わらない)
+/// - `ENOMOTO_MIP_FORMUP_CHECK_INPUT=ファイル` (列の順の値): 読んだままの問題に `ENOMOTO_MIP_FORMUP` の手だけをかけ、足す行・置き換えた問題を点が破らないかを出して終える
 /// - `ENOMOTO_MIP_CONGFIX_CHECK_INPUT=ファイル` (列の順の値): 読んだままの問題に [`hnf::candidates`] だけをかけ、締めた境界・等式にした行・
 ///   「実行不能」を点が破らないかを出して、プロセスを終える (求解はしない)
 fn diag_pre_input(mut p: MipProblem) -> MipProblem {
@@ -3820,6 +3822,10 @@ fn diag_pre_input(mut p: MipProblem) -> MipProblem {
         let bad = (0..p.n).filter(|&j| same && (x[j] < c.lo[j] - 1e-6 || x[j] > c.up[j] + 1e-6)).count();
         let badrow = c.must.iter().filter(|&&i| same && p.rows[i].iter().all(|e| x[e.0].abs() < 0.5 || p.col_lo[e.0] == p.col_up[e.0])).count();
         eprintln!("CONGFIX_INPUT: 列 {} 同じ {same} 点が実行可能 {} 固定 {} 締め {} 等式 {} 実行不能 {} 破る {bad} {badrow} 手間 {}", p.n, same && p.is_feasible(&x, 1e-5), c.fixed, c.tightened, c.must.len(), c.infeasible, c.work);
+        std::process::exit(0);
+    }
+    if let Some(f) = env_str!("ENOMOTO_MIP_FORMUP_CHECK_INPUT") {
+        formup::check_input(&p, &std::fs::read_to_string(f).unwrap_or_default());
         std::process::exit(0);
     }
     if let Some(f) = env_str!("ENOMOTO_MIP_DIAG_PREBOUNDS") {
@@ -6788,6 +6794,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 Some(m) if factor_ok => intbin_step(prob, m, params.verbose),
                 _ => prob,
             };
+            // 試作 `ENOMOTO_MIP_FORMUP` の置き換える手 (既定オフ、[`formup`]): FACTOR と同じ場所・同じ条件
+            let prob = if factor_ok { formup::presolve_step(prob, params.verbose) } else { prob };
             // 診断用: クリーク行の拡張の後の問題 (`ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2=ファイル`)
             // 成分分解の子の問題 ([`compsplit::in_child`]) では書かない: 子が外側の問題の書き出しを上書きしていた (seymour1、analysis/lpstrong_20261218)
             if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2").filter(|_| !params.submip && params.restarts == 0 && !compsplit::in_child()) {
@@ -11228,6 +11236,15 @@ fn presolve_mip(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Opti
     if at.0 && !submip && vallink::has('s') && !presolve_stop() {
         if let Some(q) = vallink::run(p, verbose, "s") {
             // 書き換えた行は元の行より強いので、残りの前処理が何も変えなくても書き換えた問題を返す
+            return presolve_mip_body(&q, verbose, submip, lp_probe_secs).or_else(|| {
+                let scaling = crate::presolve::scaling::Scaling { d: vec![1.0; q.n], e_a: Vec::new(), e_g: Vec::new() };
+                Some(Presolved::Reduced { prob: q, postsolve: Vec::new(), scaling })
+            });
+        }
+    }
+    // 試作 `ENOMOTO_MIP_FORMUP` の、前処理の始めに置く手 (既定オフ、[`formup::entry_step`]): 最初の求解の最初の呼び出しだけ
+    if at.0 && !submip && !restart_presolve_now() && !presolve_stop() {
+        if let Some(q) = formup::entry_step(p, verbose) {
             return presolve_mip_body(&q, verbose, submip, lp_probe_secs).or_else(|| {
                 let scaling = crate::presolve::scaling::Scaling { d: vec![1.0; q.n], e_a: Vec::new(), e_g: Vec::new() };
                 Some(Presolved::Reduced { prob: q, postsolve: Vec::new(), scaling })

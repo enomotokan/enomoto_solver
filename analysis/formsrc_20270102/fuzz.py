@@ -1,0 +1,148 @@
+"""(既定では LCG が根の前に閉じるので、前処理と根の前の LCG を切って根まで届かせる。既定のままなら環境変数 DEEP=0)
+手の形を必ず含む乱数の小問題で、切・入 (既定の解き方) と HiGHS の最適値を比べる: python3 fuzz.py 件数 開始種 [文字,文字...]
+環境変数は読み込み時に固定されるので、文字ごとに子プロセスで解く。1 つの子が全件を続けて解く。"""
+import json, os, subprocess, sys
+import numpy as np
+INF = float("inf")
+
+
+def gen_k(seed):
+    """固定費の網: 点 2〜5、枝の容量の段 1〜3 (1〜40)、需要、一般の整数の段、枝 2 本で 1 つの上限、行の向きは半々"""
+    r = np.random.default_rng(seed)
+    while True:
+        V = int(r.integers(2, 6)); E = [(a, b) for a in range(V) for b in range(V) if a != b and r.random() < .7]
+        if E: break
+    L = int(r.integers(1, 4)); ne = len(E); n = ne * (1 + L); up = [INF] * ne + [1.] * (ne * L); it = [bool(r.random() < .3)] * ne + [True] * (ne * L); rows, lo, hi = [], [], []
+    def add(d, l, u):
+        if r.random() < .5: d, l, u = {j: -v for j, v in d.items()}, -u, -l
+        rows.append(sorted(d.items())); lo.append(l); hi.append(u)
+    rows_raw = []
+    for e in range(ne):
+        d = {e: float(r.choice([1, 1, 2, .3]))}
+        if r.random() < .2 and e + 1 < ne: d[e + 1] = 1.
+        for k in range(L):
+            d[ne + e * L + k] = -float(r.integers(1, 41))
+            if r.random() < .2: up[ne + e * L + k] = 3.
+        rows_raw.append(dict(d)); add(d, -INF, 0.)
+        if L > 1 and r.random() < .5: add({ne + e * L + k: 1. for k in range(L)}, -INF, 1.)
+    # 9 割は決め打ちの流れが通る需要にする
+    cap = [sum(-v * (r.random() < .6) for j, v in rows_raw[e].items() if v < 0) for e in range(ne)]; fl = [float(np.floor(c * r.random())) for c in cap]; plant = r.random() < .9
+    for v in range(V):
+        d = {}
+        for e, (a, b) in enumerate(E):
+            if b == v: d[e] = 1.
+            if a == v: d[e] = -1.
+        if d: q = sum(fl[e] * (b == v) - fl[e] * (a == v) for e, (a, b) in enumerate(E)) - float(r.integers(0, 3) * (r.random() < .5)) if plant else float(r.integers(-15, 12)); add(d, q if q > 0 or r.random() < .8 else q - 5, INF)
+    c = [float(x) for x in r.integers(0, 3, ne)] + [float(x) for x in r.integers(1, 30, ne * L)]
+    return [0.] * n, up, c, it, rows, lo, hi
+
+
+def gen_p(seed):
+    """選びの組と積: 組 1〜3 (大きさ 2〜4)、x (0-1 か、0-1 の列で抑えた連続。半分は等しい 2 列で書く)、積の大 M (抜けあり・上の行なしあり) と値の並び、x を立てさせる被覆の行"""
+    r = np.random.default_rng(seed); lo, up, c, it, rows, rl, ru = [], [], [], [], [], [], []
+    def col(l, u, k, i): lo.append(l); up.append(u); c.append(float(k)); it.append(bool(i)); return len(lo) - 1
+    def add(d, l, u):
+        if r.random() < .5: d, l, u = {j: -v for j, v in d.items()}, -u, -l
+        rows.append(sorted(d.items())); rl.append(float(l)); ru.append(float(u))
+    G = []
+    for _ in range(int(r.integers(1, 4))):
+        z = [col(0., 1., r.integers(-3, 6), True) for _ in range(int(r.integers(2, 5)))]; add({j: 1. for j in z}, 1., 1.); G.append(z)
+    X = []
+    for _ in range(int(r.integers(2, 6))):
+        if r.random() < .5: x = col(0., 1., r.integers(0, 4), True)
+        else: x = col(0., INF, r.integers(0, 4), False); y = col(0., 1., r.integers(0, 6), True); add({x: 1., y: -1.}, -INF, 0.)
+        t = x
+        if r.random() < .4: t = col(0., INF, 0., False); add({x: 1., t: -1.}, 0., 0.)
+        X.append((x, t))
+    for x, t in X:
+        for z in G:
+            if r.random() < .3: continue
+            u = lambda: t if r.random() < .5 else x
+            if r.random() < .4 and it[x]:
+                a = r.integers(-2, 7, len(z)).astype(float); U = max(a.max(), 0.) + r.integers(0, 2); q = max(U + r.integers(-1, 3), 1.); w = col(0., INF, r.integers(1, 9), False)
+                if U > 0: add({w: 1., u(): -float(q), **{k: -v for k, v in zip(z, a) if v}}, -float(U), INF)
+            else:
+                a = float(r.integers(1, 4)); full = r.random() < .5; le = r.random() < .7
+                for k in z:
+                    if not full and r.random() < .3: continue
+                    w = col(0., INF, r.integers(-2, 9), False) if le else col(0., INF, r.integers(0, 9), False); add({w: 1., u(): -a, k: -a}, -a, INF)
+                    if le: add({w: 1., u(): -a}, -INF, 0.); add({w: 1., k: -a}, -INF, 0.)
+    for _ in range(int(r.integers(1, 4))): J = r.choice(len(X), int(r.integers(2, min(len(X), 4) + 1)), replace=False); add({X[j][0]: 1. for j in J}, float(r.choice([.5, 1., 1., 1.5])), INF)
+    return lo, up, c, it, rows, rl, ru
+
+
+def gen_n(seed):
+    """「1 の数が 0 か 2」の点 (presgap_20270102/tools/gencheck.py の genB) を 2〜5 個、列を共有させてつなぐ"""
+    r = np.random.default_rng(seed); n = int(r.integers(8, 22)); rows, rl, ru = [], [], []
+    def add(d, l, u):
+        s = float(r.choice([1., -1., 2.])); d = {j: v * s for j, v in d.items()}; l, u = (l * s, u * s) if s > 0 else (u * s, l * s); rows.append(sorted(d.items())); rl.append(l); ru.append(u)
+    for _ in range(int(r.integers(2, 6))):
+        L = [int(j) for j in r.choice(n, int(r.integers(3, 8)), replace=False)]; k = len(L); col, comp = r.integers(0, 2, k), r.integers(0, 2, k); add({j: 1. for j in L}, -INF, 2.); bad = r.random() < .2
+        e = {(a, b) for a in range(k) for b in range(a) if comp[a] == comp[b] and col[a] != col[b] and r.random() < .9}; ok = lambda a, b: (max(a, b), min(a, b)) in e
+        for a in range(k):
+            for b in range(a):
+                if not ok(a, b) and not (bad and r.random() < .15):
+                    K = [a, b]
+                    for q in range(k):
+                        if q not in K and all(not ok(q, d) for d in K) and r.random() < .5: K.append(q)
+                    add({L[j]: 1. for j in K}, -INF, 1.)
+            T = [t for t in range(k) if t != a and (ok(a, t) or r.random() < .2) and r.random() > (.1 if bad else .03)]
+            if T: add({L[a]: 1., **{L[t]: -1. for t in T}}, -INF, 0.)
+    for _ in range(int(r.integers(0, 3))): J = r.choice(n, 3, replace=False); add({int(j): 1. for j in J}, 1., INF)
+    return [0.] * n, [1.] * n, [float(x) for x in r.integers(-9, 6, n)], [True] * n, rows, rl, ru
+
+
+def gen_m(seed):
+    """gencheck.py の genA (和 = 1 を割る等式 2 本、枠の等式、整数か連続の f の大 M) を 1〜3 組、f どうしをつなぐ行つき"""
+    r = np.random.default_rng(seed); up, c, it, rows, rl, ru, F = [], [], [], [], [], [], []
+    def col(u, k, i): up.append(float(u)); c.append(float(k)); it.append(bool(i)); return len(up) - 1
+    def add(d, l, u): rows.append(sorted(d.items())); rl.append(float(l)); ru.append(float(u))
+    for _ in range(int(r.integers(1, 4))):
+        k = int(r.integers(3, 7)); q = int(r.integers(1, k)); p1, p2 = int(r.integers(1, 5)), int(r.integers(1, 5)); T = int(r.integers(4, 15))
+        K, P, Q = ([col(1, r.integers(-4, 6), True) for _ in range(s)] for s in (k, p1 + p2, int(r.integers(2, 5)))); f = col(T, r.integers(-3, 4), r.random() < .6); F.append((f, T))
+        add({j: 1. for j in K}, 1. if r.random() < .7 else -INF, 1.)
+        for N, S in ((K[:q], P[:p1]), (K[q:], P[p1:])): s = float(r.choice([1., -1.])); iq = r.random() < .2; add({**{j: s for j in S}, **{j: -s for j in N}}, -INF if iq and s > 0 else 0., INF if iq and s < 0 else 0.)
+        add({**{j: 1. for j in P}, **{j: -1. for j in Q}}, 0., 0.); g = (lambda v: float(v)) if it[f] else (lambda v: float(v) * .7)
+        for j in P:
+            if r.random() < .9: a = g(r.integers(0, T + 1)); M = a + int(r.integers(0, 3)) * (r.random() < .5); s = float(r.choice([1., 2., -1.])); add({f: s, j: -s * M}, *((s * (a - M), INF) if s > 0 else (-INF, s * (a - M)))) if M else None
+        for j in Q:
+            if r.random() < .9: b = g(r.integers(0, T + 1)); M = T - b + int(r.integers(0, 3)) * (r.random() < .5); add({f: 1., j: M}, -INF, b + M) if M else None
+    for (a, s), (b, t) in zip(F, F[1:]): add({a: 1., b: float(r.choice([1., -1.]))}, -INF, float(r.integers(2, 10)))
+    return [0.] * len(up), up, c, it, rows, rl, ru
+
+
+GEN = {"k": gen_k, "K": gen_k, "p": gen_p, "n": gen_n, "m": gen_m}
+
+
+def highs(p):
+    import highspy
+    lo, up, c, it, rows, rl, ru = p; h = highspy.Highs(); h.setOptionValue("output_flag", False); h.setOptionValue("threads", 1); h.setOptionValue("mip_rel_gap", 0.)
+    for j in range(len(c)):
+        h.addVar(lo[j], up[j]); h.changeColCost(j, c[j])
+        if it[j]: h.changeColIntegrality(j, highspy.HighsVarType.kInteger)
+    for d, l, u in zip(rows, rl, ru): h.addRow(l, u, len(d), np.array([j for j, _ in d], np.int32), np.array([v for _, v in d]))
+    h.run(); s = h.modelStatusToString(h.getModelStatus()).lower(); return s, h.getInfo().objective_function_value if s == "optimal" else None
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "child":
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
+        from mip_fuzz_bigm import ours, viol
+        for s in range(int(sys.argv[3]), int(sys.argv[3]) + int(sys.argv[2])):
+            p = GEN[sys.argv[4]](s); st, z, x = ours(p); w = viol(p, x) if x else None; print("R " + json.dumps([s, st, z, w[0] if w else None]), flush=True)
+        sys.exit()
+    N, S0, arms = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3].split(",") if len(sys.argv) > 3 else ["k"]
+    base = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")} | dict(ENOMOTO_MIP_THREADS=os.environ.get("T", "1"), OPENBLAS_NUM_THREADS="1", ENOMOTO_MIP_LOG="1") | ({} if os.environ.get("DEEP") == "0" else dict(ENOMOTO_MIP_PRELCG="0", ENOMOTO_MIP_ROOTLCG="0"))
+    for a in arms:
+        P = [(o, subprocess.Popen([sys.executable, __file__, "child", str(N), str(S0), a], env=base | ({"ENOMOTO_MIP_FORMUP": a} if o else {}), stdout=subprocess.PIPE, stderr=open(f"/tmp/fz_{os.getpid()}_{a}_{o}", "w"), text=True)) for o in (0, 1)]
+        R = {o: {r[0]: r[1:] for r in (json.loads(l[2:]) for l in q.communicate()[0].splitlines() if l.startswith("R "))} for o, q in P}
+        w0, err = [open(f"/tmp/fz_{os.getpid()}_{a}_{o}").read() for o in (0, 1)]; hit = sum("FORMUP" in l and " 0 rows" not in l and ("front" not in l or "no violated" in l) for l in err.splitlines())
+        [os.unlink(f"/tmp/fz_{os.getpid()}_{a}_{o}") for o in (0, 1)]; bad = [0, 0]; inf = 0
+        for s in range(S0, S0 + N):
+            t, z = highs(GEN[a](s)); inf += t != "optimal"
+            for o in (0, 1):
+                r = R[o].get(s); ok = r is not None and (r[0] == "infeasible" if t == "infeasible" else r[0] == "optimal" and abs(r[1] - z) <= 1e-5 * (1 + abs(z)) and (r[2] or 0) <= 2e-6)
+                if not ok:
+                    bad[o] += 1
+                    if bad[o] <= 5: print("食い違い", a, "入" if o else "切", s, r, "HiGHS", t, z)
+        print(f"{a}: {N} 件 (解なし {inf})、手が当たった根 {hit}、食い違い 切 {bad[0]} 入 {bad[1]}、暫定解を切る警告 切 {w0.count('cuts off the incumbent')} 入 {err.count('cuts off the incumbent')} panic {err.count('panicked')}", flush=True)
