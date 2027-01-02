@@ -1,3 +1,44 @@
+diff --git a/src/mip/altroot.rs b/src/mip/altroot.rs
+index 90bf0c1f3..b5a62da00 100644
+--- a/src/mip/altroot.rs
++++ b/src/mip/altroot.rs
+@@ -37,6 +37,12 @@ pub(super) fn on() -> bool {
+     !letters().is_empty()
+ }
+ 
++/// 診断 `ENOMOTO_RTG_ALT`: 根に戻る節の数の並び
++fn rtg_alt() -> Option<&'static Vec<u64>> {
++    static V: std::sync::OnceLock<Option<Vec<u64>>> = std::sync::OnceLock::new();
++    V.get_or_init(|| env_str!("ENOMOTO_RTG_ALT").map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect())).as_ref()
++}
++
+ fn has(c: char) -> bool {
+     letters().contains(c)
+ }
+@@ -253,7 +259,13 @@ impl<L: MipLp> Solver<'_, L> {
+         let b = has('B');
+         let w = crate::ticks::total() - a.tree0.0;
+         let goal = if b { a.target } else { turn_mult(a.k) * self.alt_rc.0 };
+-        if self.queue.len() == 0 || self.time_up() || (!has('x') && w < goal) {
++        // 診断 `ENOMOTO_RTG_ALT=<節の数,…>` (analysis/roottreegap_20270102): 手間でなく節の数で戻る
++        let rtg = rtg_alt();
++        let early = match rtg {
++            Some(t) => t.get(a.k as usize).is_none_or(|&n| self.nodes < n),
++            None => !has('x') && w < goal,
++        };
++        if self.queue.len() == 0 || self.time_up() || early {
+             return AltStep::Tree;
+         }
+         let m0 = self.p.m;
+@@ -423,7 +435,7 @@ impl<L: MipLp> Solver<'_, L> {
+             return AltStep::Closed(self.alt_floor);
+         }
+         // 全体の下界が上がらなかったら、この木では以後戻らない (丸めの幅は上の被約費用の一覧と同じ)。`x` は戻り続ける
+-        if stop.is_none() && !has('x') && glb1.is_finite() && self.global_lower_bound() <= glb1 + 1e-9 * glb1.abs().max(1.0) {
++        if stop.is_none() && !has('x') && rtg_alt().is_none() && glb1.is_finite() && self.global_lower_bound() <= glb1 + 1e-9 * glb1.abs().max(1.0) {
+             self.altroot_stop("the turn did not raise the global lower bound");
+         }
+         AltStep::Tree
 diff --git a/src/mip/separation.rs b/src/mip/separation.rs
 index 3a652c94c..468043cd6 100644
 --- a/src/mip/separation.rs
@@ -33,7 +74,7 @@ index 3a652c94c..468043cd6 100644
  
  fn keep_tiny_terms(base: &mut Vec<(usize, f64)>, tiny: &mut Vec<(usize, f64)>, n: usize, vars: &super::cuts::CutVars, mags: impl FnOnce(&mut ColMag)) {
 diff --git a/src/mip/solver.rs b/src/mip/solver.rs
-index 71002426e..1db8a1734 100644
+index 71002426e..d4f02d9f6 100644
 --- a/src/mip/solver.rs
 +++ b/src/mip/solver.rs
 @@ -9950,6 +9950,15 @@ fn careful_rst() -> usize {
@@ -52,7 +93,21 @@ index 71002426e..1db8a1734 100644
      if !crate::solvestack::room() || careful_rst() == 1 {
          return 0;
      }
-@@ -25011,6 +25020,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -22344,7 +22353,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 if root_objcol_early() {
+                     self.root_objcol_start();
+                 }
+-                let mut cut_ok = no_root_cuts() || sc_first || self.root_cut_loop(root_iters);
++                // 診断 `ENOMOTO_RTG_NOCUT` (analysis/roottreegap_20270102): やり直した根ではカットのループを回さない (持ち込んだ行はそのまま)
++                let rtg_nocut = self.params.restarts > 0 && !self.params.submip && self.snap.is_none() && env_str!("ENOMOTO_RTG_NOCUT").is_some();
++                if rtg_nocut {
++                    eprintln!("RTGNOCUT: restart {} root LP {:.10e} rows {} of {}", self.params.restarts, self.lp.objective() + self.p.offset, self.lp.num_rows(), self.p.m);
++                }
++                let mut cut_ok = no_root_cuts() || rtg_nocut || sc_first || self.root_cut_loop(root_iters);
+                 // `ENOMOTO_MIP_RR2_RESUME` ([`rr2_resume_on`]、既定は入): `m` でループを抜けたら、根の終わりの判定 (`e` の式) をここで当て、
+                 // 再スタートしないなら早めの再スタートを取り消し、この根では `m` を止めてカットのループを続け直す
+                 if cut_ok && rr2_resume_on() && self.rr2_m_left && self.early_restart && !self.time_up() {
+@@ -25011,6 +25025,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
              } else {
                  tree_restart_on() && self.tree_restart_due(plunge.as_ref()) && (std::mem::take(&mut self.objub_due) || self.tree_restart_guard_ok(plunge.as_ref(), "due"))
              };
@@ -60,7 +115,7 @@ index 71002426e..1db8a1734 100644
              if tr_due && tree_rent_on() {
                  let s = self.newly_fixed_ints() as f64 / self.p.nint.saturating_sub(self.root_fixed0).max(1) as f64;
                  TREE_RENT_PREV.with(|c| c.set(self.tree_rent_work() * (1.0 - s).max(0.0)));
-@@ -51520,6 +51530,33 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -51520,6 +51535,33 @@ impl<'a, L: MipLp> Solver<'a, L> {
          self.deadline.is_none() || self.frac_left() >= tunable!("ENOMOTO_T_MIP_TREE_RESTART_MIN_LEFT", 0.1, f64) * self.params.frac_tl()
      }
  
