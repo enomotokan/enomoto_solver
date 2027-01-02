@@ -1,5 +1,5 @@
 diff --git a/src/mip/altroot.rs b/src/mip/altroot.rs
-index 90bf0c1f3..b5a62da00 100644
+index 90bf0c1f30..b5a62da000 100644
 --- a/src/mip/altroot.rs
 +++ b/src/mip/altroot.rs
 @@ -37,6 +37,12 @@ pub(super) fn on() -> bool {
@@ -40,7 +40,7 @@ index 90bf0c1f3..b5a62da00 100644
          }
          AltStep::Tree
 diff --git a/src/mip/cuts.rs b/src/mip/cuts.rs
-index 27f7310ec..02951cce1 100644
+index 27f7310ec8..02951cce10 100644
 --- a/src/mip/cuts.rs
 +++ b/src/mip/cuts.rs
 @@ -4493,6 +4493,15 @@ fn generate_cuts_impl(vars: &CutVars, base: &[(usize, f64)], rhs: f64, flow_cove
@@ -60,7 +60,7 @@ index 27f7310ec..02951cce1 100644
          return out;
      };
 diff --git a/src/mip/separation.rs b/src/mip/separation.rs
-index 3a652c94c..4a23f484a 100644
+index 3a652c94c5..4a23f484ad 100644
 --- a/src/mip/separation.rs
 +++ b/src/mip/separation.rs
 @@ -12156,6 +12156,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
@@ -149,10 +149,19 @@ index 3a652c94c..4a23f484a 100644
  
  fn keep_tiny_terms(base: &mut Vec<(usize, f64)>, tiny: &mut Vec<(usize, f64)>, n: usize, vars: &super::cuts::CutVars, mags: impl FnOnce(&mut ColMag)) {
 diff --git a/src/mip/solver.rs b/src/mip/solver.rs
-index 71002426e..c64e794ff 100644
+index 71002426e5..61776466b7 100644
 --- a/src/mip/solver.rs
 +++ b/src/mip/solver.rs
-@@ -9950,6 +9950,15 @@ fn careful_rst() -> usize {
+@@ -2074,6 +2074,8 @@ pub(super) struct Solver<'a, L: MipLp> {
+     tr_est: f64,
+     /// `ENOMOTO_MIP_TREE_RESTART_GUARD` の `R` (試作) 用: 前にガードを見た時点の (木の秒, 刈った重み q) と、そのとき `R` で止めたか。
+     tr_qprev: (f64, f64),
++    /// 診断 `ENOMOTO_RTG_RLB`: 木の中の (木の手間の秒, 全体の下界) の跡
++    tr_trail: Vec<(f64, f64)>,
+     tr_rstop: bool,
+     /// 試作 `ENOMOTO_MIP_TREERENT` ([`Self::tree_rent_due`]): 前に見送ったときの新たな固定の数と、調べ直す木の手間 (どちらかを越えるまで調べ直さない)
+     tr_rent: Option<(usize, f64)>,
+@@ -9950,6 +9952,15 @@ fn careful_rst() -> usize {
  /// 持ち越し (`RESTART_SOL` など) はスレッドごとの欄で、外側の求解の途中で使うと混ざる。hsfast.md の 12 節)
  /// 残りのスタックが少なければ 0 (再スタートは入れ子の呼び出し。[`crate::solvestack`])
  fn max_restarts(p: &MipProblem) -> u32 {
@@ -168,7 +177,15 @@ index 71002426e..c64e794ff 100644
      if !crate::solvestack::room() || careful_rst() == 1 {
          return 0;
      }
-@@ -22344,7 +22353,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -11118,6 +11129,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
+         tr_root_lb: f64::NEG_INFINITY,
+         tr_est: f64::NAN,
+         tr_qprev: (0.0, 0.0),
++        tr_trail: Vec::new(),
+         tr_rstop: false,
+         tr_rent: None,
+         force_restart: false,
+@@ -22344,7 +22356,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                  if root_objcol_early() {
                      self.root_objcol_start();
                  }
@@ -182,15 +199,24 @@ index 71002426e..c64e794ff 100644
                  // `ENOMOTO_MIP_RR2_RESUME` ([`rr2_resume_on`]、既定は入): `m` でループを抜けたら、根の終わりの判定 (`e` の式) をここで当て、
                  // 再スタートしないなら早めの再スタートを取り消し、この根では `m` を止めてカットのループを続け直す
                  if cut_ok && rr2_resume_on() && self.rr2_m_left && self.early_restart && !self.time_up() {
-@@ -25011,6 +25025,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -24910,6 +24927,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         self.tr_w0 = ((self.lp.total_iterations() + self.heur_iters) as f64, self.node_iters + self.sb_iters);
+         self.tr_root_lb = self.global_lower_bound().min(plunge.as_ref().map_or(f64::INFINITY, |n| n.lower_bound));
+         self.tr_qprev = (0.0, 0.0);
++        self.tr_trail = vec![(0.0, self.tr_root_lb)];
+         self.tr_rstop = false;
+         self.tr_rent = None;
+         if !self.params.submip && self.snap.is_none() && self.watch.is_none() && self.pool_tid == 0 && self.params.restarts == 0 {
+@@ -25011,6 +25029,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
              } else {
                  tree_restart_on() && self.tree_restart_due(plunge.as_ref()) && (std::mem::take(&mut self.objub_due) || self.tree_restart_guard_ok(plunge.as_ref(), "due"))
              };
++            self.rtg_trail();
 +            let tr_due = tr_due || self.rtg_force_due();
              if tr_due && tree_rent_on() {
                  let s = self.newly_fixed_ints() as f64 / self.p.nint.saturating_sub(self.root_fixed0).max(1) as f64;
                  TREE_RENT_PREV.with(|c| c.set(self.tree_rent_work() * (1.0 - s).max(0.0)));
-@@ -30033,6 +30048,31 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -30033,6 +30053,31 @@ impl<'a, L: MipLp> Solver<'a, L> {
              return [0, 0, 0, 1];
          }
          let (mut nfix, mut nint, mut nobj) = (0usize, 0usize, 0usize);
@@ -222,10 +248,22 @@ index 71002426e..c64e794ff 100644
          for j in 0..p.n {
              let is_obj = p.cost[j] != 0.0;
              if !(p.is_int[j] || (is_obj && cont_obj)) {
-@@ -51520,6 +51560,33 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -51520,6 +51565,45 @@ impl<'a, L: MipLp> Solver<'a, L> {
          self.deadline.is_none() || self.frac_left() >= tunable!("ENOMOTO_T_MIP_TREE_RESTART_MIN_LEFT", 0.1, f64) * self.params.frac_tl()
      }
  
++    /// 診断 `ENOMOTO_RTG_RLB`: 木の手間が前の控えから 2% 増えるごとに、全体の下界を控える
++    fn rtg_trail(&mut self) {
++        if self.params.submip || self.pool_tid != 0 || self.tr_trail.is_empty() || env_str!("ENOMOTO_RTG_RLB").is_none() {
++            return;
++        }
++        let t = if det1t_guard() { (crate::ticks::total() - self.tr_tk0) * 1e-9 } else { self.start.elapsed().as_secs_f64() - self.tr_t0 };
++        if t > 1.02 * self.tr_trail[self.tr_trail.len() - 1].0 {
++            let lb = self.global_lower_bound();
++            self.tr_trail.push((t, lb));
++        }
++    }
++
 +    /// 診断 `ENOMOTO_RTG_FORCE=<節の数,…>` (analysis/roottreegap_20270102): 全部の求解を通した節の累計がそれぞれの数に届いたら、固定の数によらず
 +    /// 木の再スタートを起こす。「木を捨ててやり直す」ことの効きを見るための実験用で、節の数に意味はない
 +    fn rtg_force_due(&mut self) -> bool {
@@ -256,7 +294,51 @@ index 71002426e..c64e794ff 100644
      /// 木の中の再スタート (`ENOMOTO_MIP_TREE_RESTART` の判定を通った後、従を止める前) の時点の量を `TRSTAT:` の行に書き
      /// (`ENOMOTO_MIP_LOG` か `ENOMOTO_MIP_TREE_RESTART_LOG`。ログだけ)、`ENOMOTO_MIP_TREE_RESTART_GUARD` (試作、既定では使わない) の
      /// 文字の条件のどれかに当たれば再スタートを止める (false を返す)。
-@@ -54839,3 +54906,12 @@ mod heurshare_tests {
+@@ -51641,6 +51725,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         };
+         let tcuts = tcuts + tcuts_nra;
+         let rowdrop_ok = (rowdrop as f64) >= tunable!("ENOMOTO_T_MIP_TREE_RESTART_GUARD_CROWS", 0.1, f64) * self.p.m as f64;
++        // 診断 `ENOMOTO_RTG_RLB` (HEAD5 の依頼 2027-01-02): 木の残りを、刈った重み q でなく下界の伸びから見る。伸びの速さは、木の手間の後ろ半分で
++        // 測る (始めの速い伸びを入れると残りを小さく見る)。残り = (暫定解 − 下界) ÷ 速さ。伸びがなければ ∞
++        let rlb = env_str!("ENOMOTO_RTG_RLB").is_some();
++        let est_b = {
++            let h = self.tr_trail.iter().rev().find(|x| x.0 <= 0.5 * tree_t).copied().unwrap_or((0.0, self.tr_root_lb));
++            let d = lb - h.1;
++            if ub.is_finite() && d > 1e-9 * lb.abs().max(1.0) { (ub - lb).max(0.0) * (tree_t - h.0) / d } else { f64::INFINITY }
++        };
+         let mut stop: Option<char> = None;
+         for c in guard.chars() {
+             let hit = match c {
+@@ -51673,15 +51765,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                     let tf = treeeff('f') && q > 0.0;
+                     let tw = treeeff('w') || tf;
+                     let rr = (1.0 - newly as f64 / free0 as f64).clamp(0.0, 1.0).powi(2);
+-                    let cost = if tf { root_cost + rr * tree_t / q } else if tw { root_cost + rr * tree_t } else { root_cost };
++                    // (`ENOMOTO_RTG_RLB=w`: 費用は根のやり直し + 捨てる木の手間だけ。やり直した木の残りは入れない)
++                    let cost = if rlb && env_str!("ENOMOTO_RTG_RLB").is_some_and(|v| v == "w") { root_cost + rr * tree_t } else if rlb && est_b.is_finite() { root_cost + rr * (tree_t + est_b) } else if rlb { root_cost + rr * tree_t } else if tf { root_cost + rr * tree_t / q } else if tw { root_cost + rr * tree_t } else { root_cost };
+                     // `f`: 費用と同じく木の全体の平均の進み (木の秒 × (1 − q) / q) で残りを見る (前の判定からの q の伸びで見ると、伸びの遅い
+                     // 短い区間で残りが大きく出て、1 回目に止めた再スタートが直後の判定で通る。wachplan 種 5・6)
+                     // 試作 `ENOMOTO_MIP_TREEEFF_MAX` (既定は切、analysis/v031cmp_20261223/rdrp): `f` の残りに、前の判定からの q の伸びで
+                     // 見た残り `est_r` (`f` が無かった時の見込み) を合わせ、大きいほうを使う。rd-rplusc-21 4T は q がすぐ 0.92〜0.99 に上がり、
+                     // 全体の平均の残りが 1.5〜11 秒と小さく出て (実際は数百秒)、`R` が再スタートを毎回見送った。q の伸びが止まっている
+                     // (`stalled`、`est_r` = ∞) ときは `est_left` だけを見る (∞ を合わせると `f` を外したのと同じになる)
+-                    let rest = if tf && treeeff_max() && !stalled { est_left.max(est_r) } else if tf { est_left } else { est_r };
+-                    (rest < tunable!("ENOMOTO_T_MIP_TREE_RESTART_GUARD_COST", 1.0, f64) * cost || (stalled && self.tr_rstop))
++                    let rest = if rlb { est_b } else if tf && treeeff_max() && !stalled { est_left.max(est_r) } else if tf { est_left } else { est_r };
++                    (rest < tunable!("ENOMOTO_T_MIP_TREE_RESTART_GUARD_COST", 1.0, f64) * cost || (!rlb && stalled && self.tr_rstop))
+                         && !rowdrop_ok
+                         // 固定のない再スタートでカットの例外を外すのは `w` だけ (`f` は固定による木の縮みだけを費用に入れるので、カットを持ち込む
+                         // 再スタートは今のまま通す。外すと rococoC10-001000 (固定 0・効くカット 254 / 544 行) の 4T 種 2 が 142 秒 → 時間切れ、
+@@ -51758,7 +51851,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         self.tr_rstop = stop == Some('R');
+         if log {
+             eprintln!(
+-                "TRSTAT: {why} outer {:.2} solve {solve_t:.2} root {:.2} tree {tree_t:.2} restarts {} nodes {done} open {open} q {q:.4} est {:.0} est_left {est_left:.2} est_left_h {est_left_h:.1} lb {lb:.10e} root_lb {:.10e} ub {ub:.10e} gap {gap:.3e} newly {newly}/{free0} ({:.4}) cuts {cuts}/{} tcuts {tcuts} (nra {tcuts_nra}, pool {}, rec {}) rowdrop {rowdrop} est_r {est_r:.2} left {left:.1} guard {}",
++                "TRSTAT: {why} outer {:.2} solve {solve_t:.2} root {:.2} tree {tree_t:.2} restarts {} nodes {done} open {open} q {q:.4} est {:.0} est_left {est_left:.2} est_left_h {est_left_h:.1} lb {lb:.10e} root_lb {:.10e} ub {ub:.10e} gap {gap:.3e} newly {newly}/{free0} ({:.4}) cuts {cuts}/{} tcuts {tcuts} (nra {tcuts_nra}, pool {}, rec {}) rowdrop {rowdrop} est_r {est_r:.2} est_b {est_b:.2} left {left:.1} guard {}",
+                 super::outer_elapsed().unwrap_or(f64::NAN),
+                 // `DET1T` の `G` では判定と同じ手間の秒を出す
+                 if tg { ((self.tr_tk0 - self.ticks0) * 1e-9).max(0.0) } else { self.tr_t0 },
+@@ -54839,3 +54932,12 @@ mod heurshare_tests {
          assert_eq!(g.wait1, 0.0);
      }
  }
