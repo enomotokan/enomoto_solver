@@ -1501,7 +1501,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let sub = super::problem::MipProblem::from_rows(lo, up, cost, offset, 1.0, p.is_int.clone(), rows, row_lo, row_up);
         // `SUBMIP_TICKS` の `f`: 時間の上限は手間の上限の 10 倍 (壁時計の残りで頭打ち) の安全網
         let time_limit = if tk_f { (10.0 * cap).min(wall_left) } else { cap };
-        let params = super::solver::MipParams::submip_base(time_limit, ((500.0 * fa).round() as u64).max(1), self.params.seed);
+        let params = super::solver::MipParams { net: tk_f, ..super::solver::MipParams::submip_base(time_limit, ((500.0 * fa).round() as u64).max(1), self.params.seed) };
         let tk_prev = tk_f.then(|| crate::ticks::push_budget(cap.max(0.0) * 1e9));
         let res = super::solve_problem(&sub, params, true);
         if let Some(prev) = tk_prev {
@@ -1599,7 +1599,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             };
             // `ENOMOTO_MIP_DET1T` の `J` ([`super::solver::det1t_fj`]): 上限を手間で数え、壁時計は番人 (上限の 10 倍と求解の期限の早い方) だけにする
             if super::solver::det1t_fj() {
-                let net = Instant::now() + crate::cancel::secs(10.0 * time_cap);
+                let net = Instant::now() + crate::cancel::secs(super::solver::net_secs(10.0 * time_cap));
                 crate::ticks::with_fj_clock(self.deadline.map_or(net, |d| d.min(net)), run)
             } else {
                 run()
@@ -2722,7 +2722,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         // `ENOMOTO_MIP_DET1T` (既定 `onil`) の `n` (analysis/det1t_20261120): 手間の期限の中 (木の大近傍探索の `ENOMOTO_MIP_TICKS` の `n` など) で解く
         // サブ MIP は、時間の上限を 10 倍の安全網にする (手間の期限より先に壁時計で止まり、同じ種でも止まる所が回ごとに変わっていた。neos-1456979)
-        let time_limit = if super::solver::det1t('n') && tk_u_budget.is_none() && crate::ticks::has_budget() && !self.parallel_submips {
+        let net_n = super::solver::det1t('n') && tk_u_budget.is_none() && crate::ticks::has_budget() && !self.parallel_submips;
+        let time_limit = if net_n {
             self.tick_net(time_limit)
         } else {
             time_limit
@@ -2749,6 +2750,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         let params = super::solver::MipParams {
             time_limit,
+            net: tk_u_budget.is_some() || net_n,
             // `ENOMOTO_T_MIP_SUBMIP_NODES_MULT`: サブ MIP のノード上限 (多くは 500) の倍率 (既定 1)
             // `ENOMOTO_T_MIP_SUBMIP_NODES_MULT_ROOT`・`_TREE`・`_DEEP` (試作、既定 1): さらに、外側の根のサブ MIP・外側の木の中のサブ MIP・
             // サブ MIP の中のサブ MIP (入れ子) だけに掛ける倍率 (analysis/submip_nodes_20261101.md)
