@@ -1,0 +1,269 @@
+diff --git a/src/mip/ibagg.rs b/src/mip/ibagg.rs
+index 19be8b145..97bd9cc7a 100644
+--- a/src/mip/ibagg.rs
++++ b/src/mip/ibagg.rs
+@@ -9,6 +9,8 @@
+ //!   - 列の上限が無限だと、プロービングの含意からの implied bound カット (separation.rs の `SRC_IMPLBD`) は作られない。
+ //! - カット `x_k − (u_k − b_k)·y ≤ b_k` は、y = 0 で x_k ≤ b_k、y = 1 で x_k ≤ u_k なので妥当。u_k ≤ b_k の組は作らない。
+ //! - 足し方は implied bound カットと同じ (`forced`、選びと平行度の判定を通さない)。LP 解で違反するものだけ。
++//! - 一般形 (試作 `ENOMOTO_MIP_IBAGG=g`、既定は今の型だけ。[`general`]、analysis/genaudit_20270102): y は 0-1 でも一般の整数でも、x_k は連続でも整数でも、
++//!   係数の向きも 0-1 列の数も問わない。正しさに要るのは、残りの列の最小の活動量が有限なことだけ。
+ //! - 組は前処理の後の問題 (分離器の `p`) の行と列の境界から一度だけ作る。列の境界は大域で締まるだけなので、作ったときの境界で妥当。
+ 
+ use super::problem::MipProblem;
+@@ -18,6 +20,120 @@ pub(super) fn on() -> bool {
+     env_str!("ENOMOTO_MIP_IBAGG").map_or(true, |v| v != "0" && v != "off")
+ }
+ 
++/// 一般形 ([`general`]) を使うか (`ENOMOTO_MIP_IBAGG` に `g`)。`s` も入れると、全部足さずにふつうの選びを通す。
++pub(super) fn general_on() -> bool {
++    env_str!("ENOMOTO_MIP_IBAGG").is_some_and(|v| v.contains('g'))
++}
++pub(super) fn general_select() -> bool {
++    env_str!("ENOMOTO_MIP_IBAGG").is_some_and(|v| v.contains('g') && v.contains('s'))
++}
++
++/// 列の境界と、入る行から (ほかの列の境界での最小・最大の活動量で) 出る境界の、きつい方。1 巡だけ。
++pub(super) fn implied_box(p: &MipProblem) -> (Vec<f64>, Vec<f64>) {
++    let (mut lo, mut up) = (p.col_lo.clone(), p.col_up.clone());
++    for i in 0..p.m {
++        for (s, r) in [(1.0f64, p.row_up[i]), (-1.0f64, -p.row_lo[i])] {
++            if !r.is_finite() {
++                continue;
++            }
++            let (mut mn, mut ninf) = (0.0f64, 0usize);
++            for &(j, a) in &p.rows[i] {
++                let v = (s * a * p.col_lo[j]).min(s * a * p.col_up[j]);
++                if v.is_finite() { mn += v } else { ninf += 1 }
++            }
++            if ninf > 1 {
++                continue;
++            }
++            for &(j, a) in &p.rows[i] {
++                let a = s * a;
++                let v = (a * p.col_lo[j]).min(a * p.col_up[j]);
++                if ninf == 1 && v.is_finite() {
++                    continue;
++                }
++                let b = (r - if v.is_finite() { mn - v } else { mn }) / a;
++                if a > 0.0 { up[j] = up[j].min(b) } else { lo[j] = lo[j].max(b) }
++            }
++        }
++    }
++    (lo, up)
++}
++
++/// 一般形: 行 `Σ a_j z_j ≤ r` の整数列 y と列 k について、y を決めたときの `a_k x_k` の上限 `h(y) = min(U, r − (残りの最小の活動量) − a_y y)`
++/// (U は k のいちばんきつい境界での値、ほかの行から出る境界 `bx` も使う) は y について凹なので、続く 2 つの整数 f, f+1 での値を結ぶ直線
++/// `a_k x_k ≤ h(f) + (h(f+1) − h(f))(y − f)` は全部の整数 y で成り立つ。LP 解で破れる物だけを返す。
++/// 折れ目 (行の上限が U を越える所) が f と f+1 の間にないときは直線は行か境界そのもので、破れないので見ない。
++/// x_k が整数で y の取れる値が f と f+1 だけなら、2 つの値を切り下げてよい。
++pub(super) fn general(p: &MipProblem, x: &[f64], glo: &[f64], gup: &[f64], bx: &(Vec<f64>, Vec<f64>)) -> Vec<(Vec<(usize, f64)>, f64)> {
++    let mut out = Vec::new();
++    let mut ys: Vec<(usize, f64)> = Vec::new();
++    for i in 0..p.m {
++        ys.clear();
++        ys.extend(p.rows[i].iter().filter(|&&(j, _)| p.is_int[j] && glo[j] < gup[j] && (x[j] - x[j].round()).abs() > 1e-6));
++        if ys.is_empty() {
++            continue;
++        }
++        for (s, r) in [(1.0f64, p.row_up[i]), (-1.0f64, -p.row_lo[i])] {
++            if !r.is_finite() {
++                continue;
++            }
++            // 最小の活動量は大域の境界で (ほかの行から出た境界も使ってよい: どれも全部の解で成り立つ)
++            let least = |j: usize, a: f64| if a > 0.0 { a * glo[j].max(bx.0[j]) } else { a * gup[j].min(bx.1[j]) };
++            let most = |j: usize, a: f64| if a > 0.0 { a * gup[j].min(bx.1[j]) } else { a * glo[j].max(bx.0[j]) };
++            let (mut mn, mut ninf) = (0.0f64, 0usize);
++            for &(j, a) in &p.rows[i] {
++                let v = least(j, s * a);
++                if v.is_finite() { mn += v } else { ninf += 1 }
++            }
++            if ninf > 1 {
++                continue;
++            }
++            let room = r - mn;
++            // 折れ目に届く y の動きの最大。k の幅がこれより狭い側にしか折れ目はない
++            let reach = ys.iter().map(|&(j, a)| a.abs() * (gup[j] - glo[j])).fold(0.0, f64::max);
++            for &(k, a) in &p.rows[i] {
++                let a = s * a;
++                let (lk, uk) = (least(k, a), most(k, a));
++                if !uk.is_finite() || (ninf == 1 && lk.is_finite()) || glo[k] == gup[k] {
++                    continue;
++                }
++                // y がいちばんよい境界にあるときの、行からの上限 − U
++                let top = room + if lk.is_finite() { lk } else { 0.0 };
++                if top - uk <= 0.0 || top - uk >= reach {
++                    continue;
++                }
++                let t = a * x[k];
++                for &(y, ay) in &ys {
++                    if y == k {
++                        continue;
++                    }
++                    let ay = s * ay;
++                    let base = top + least(y, ay); // h(y) = min(uk, base − ay·y)
++                    if !base.is_finite() {
++                        continue;
++                    }
++                    let f = x[y].floor();
++                    let (mut v0, mut v1) = (uk.min(base - ay * f), uk.min(base - ay * (f + 1.0)));
++                    if p.is_int[k] && glo[y] >= f && gup[y] <= f + 1.0 {
++                        let cut = |v: f64| if a > 0.0 { a * (v / a + 1e-6).floor() } else { a * (v / a - 1e-6).ceil() };
++                        (v0, v1) = (cut(v0), cut(v1));
++                    }
++                    let d = v1 - v0;
++                    if d == 0.0 {
++                        continue;
++                    }
++                    // a x_k − d y ≤ v0 − d f を、x_k の係数を ±1 にして
++                    let (dk, rhs) = (d / a.abs(), (v0 - d * f) / a.abs());
++                    if t / a.abs() - dk * x[y] - rhs > 1e-6 * (1.0 + dk * dk).sqrt() * (1.0 + rhs.abs()) {
++                        let (ck, cy) = ((k, a.signum()), (y, -dk));
++                        out.push((if y < k { vec![cy, ck] } else { vec![ck, cy] }, rhs));
++                    }
++                }
++            }
++        }
++    }
++    out
++}
++
+ /// 分けた結びつき 1 本: `x_k − (u − b)·y ≤ b`。
+ #[derive(Clone, Copy, Debug)]
+ pub(super) struct Link {
+@@ -158,4 +274,83 @@ mod tests {
+             vec![vec![(0, 1.0), (2, -10.0), (3, -10.0)], vec![(0, 1.0), (1, -1.0), (2, -10.0)]], vec![-inf, -inf], vec![0.0, 0.0]);
+         assert!(links(&p).is_empty());
+     }
++
++    /// 一般形: 乱数の小さな問題で、総当たりの整数解 (連続列は行と境界から出る端の値) を 1 つも切らない。
++    #[test]
++    fn general_valid_by_enumeration() {
++        let mut st = 20270102u64;
++        let mut rnd = |k: i64| -> i64 {
++            st ^= st << 13;
++            st ^= st >> 7;
++            st ^= st << 17;
++            (st % k as u64) as i64
++        };
++        let (mut ncut, mut npt) = (0usize, 0usize);
++        for _ in 0..4000 {
++            let (n, m) = (4usize, 3usize);
++            let cont = rnd(3) as usize; // 連続列の番号 (2 なら全部整数)
++            let is_int: Vec<bool> = (0..n).map(|j| cont == 2 || j != cont).collect();
++            let lo: Vec<f64> = (0..n).map(|_| (rnd(3) - 1) as f64).collect();
++            let up: Vec<f64> = (0..n).map(|j| lo[j] + (1 + rnd(3)) as f64).collect();
++            let rows: Vec<Vec<(usize, f64)>> = (0..m).map(|_| (0..n).filter_map(|j| { let a = rnd(9) - 4; (a != 0).then_some((j, a as f64)) }).collect()).collect();
++            let rup: Vec<f64> = (0..m).map(|_| (rnd(9) - 2) as f64).collect();
++            let rlo: Vec<f64> = rup.iter().map(|u| if rnd(3) == 0 { u - rnd(4) as f64 } else { f64::NEG_INFINITY }).collect();
++            let p = MipProblem::from_rows(lo.clone(), up.clone(), vec![0.0; n], 0.0, 1.0, is_int.clone(), rows.clone(), rlo.clone(), rup.clone());
++            let bx = implied_box(&p);
++            let mut cuts = Vec::new();
++            for _ in 0..8 {
++                let x: Vec<f64> = (0..n).map(|j| lo[j] + (up[j] - lo[j]) * rnd(101) as f64 / 100.0).collect();
++                cuts.extend(general(&p, &x, &lo, &up, &bx));
++            }
++            ncut += cuts.len();
++            // 整数列を総当たり。連続列は残りを決めたときの区間の両端
++            let grid: Vec<usize> = (0..n).map(|j| if is_int[j] { (up[j] - lo[j]) as usize + 1 } else { 1 }).collect();
++            for c in 0..grid.iter().product::<usize>() {
++                let (mut c, mut z) = (c, lo.clone());
++                for j in 0..n {
++                    z[j] += (c % grid[j]) as f64;
++                    c /= grid[j];
++                }
++                let (mut a0, mut a1, mut ok) = (if cont < 2 { lo[cont] } else { 0.0 }, if cont < 2 { up[cont] } else { 0.0 }, true);
++                for i in 0..m {
++                    let (mut rest, mut ac) = (0.0, 0.0);
++                    for &(j, a) in &rows[i] {
++                        if is_int[j] { rest += a * z[j] } else { ac = a }
++                    }
++                    if ac == 0.0 {
++                        ok &= rest <= rup[i] && rest >= rlo[i];
++                    } else {
++                        let (u, l) = ((rup[i] - rest) / ac, (rlo[i] - rest) / ac);
++                        a0 = a0.max(u.min(l));
++                        a1 = a1.min(u.max(l));
++                    }
++                }
++                if !ok || a0 > a1 + 1e-12 {
++                    continue;
++                }
++                for e in [a0, a1] {
++                    if cont < 2 { z[cont] = e }
++                    npt += 1;
++                    for (co, r) in &cuts {
++                        let v: f64 = co.iter().map(|&(j, a)| a * z[j]).sum();
++                        assert!(v <= r + 1e-7, "cut {co:?} <= {r} breaks {z:?} ({v}) rows {rows:?} [{rlo:?}, {rup:?}] box [{lo:?}, {up:?}] int {is_int:?}");
++                    }
++                }
++            }
++        }
++        assert!(ncut > 1000 && npt > 10000, "cuts {ncut} points {npt}");
++    }
++
++    /// 一般の整数列 x ≤ 10 と 0-1 列 2 本: x ≤ 4 y1 + 8 y2 + 2。y1 = 0 なら x ≤ 10 (境界に当たる)、よって y1 の組は無く、上限 6 なら y2 の組 x ≤ 6 (y1 = 1 の側でも 6)。
++    /// ここでは x ≤ 8 y + 3·z、x ≤ 6、z ≤ 1: y = 0 で x ≤ 3、y = 1 で x ≤ 6 → x ≤ 3 + 3 y。
++    #[test]
++    fn general_two_binaries_and_integer() {
++        let inf = f64::INFINITY;
++        let p = MipProblem::from_rows(vec![0.0; 3], vec![6.0, 1.0, 1.0], vec![0.0; 3], 0.0, 1.0, vec![true, true, true],
++            vec![vec![(0, 1.0), (1, -8.0), (2, -3.0)]], vec![-inf], vec![0.0]);
++        let bx = implied_box(&p);
++        let c = general(&p, &[6.0, 0.5, 1.0], &[0.0; 3], &[6.0, 1.0, 1.0], &bx);
++        assert_eq!(c, vec![(vec![(0, 1.0), (1, -3.0)], 3.0)]);
++        assert!(links(&p).is_empty());
++    }
+ }
+diff --git a/src/mip/separation.rs b/src/mip/separation.rs
+index 821a2d256..da42d7c2b 100644
+--- a/src/mip/separation.rs
++++ b/src/mip/separation.rs
+@@ -13246,7 +13246,24 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         self.lzp.implied = lzp_implied;
+         // `ENOMOTO_MIP_IBAGG` ([`super::ibagg`]、既定で入る。`0`・`off` で切る): 集約した結びつき `Σ a_i x_i ≤ M y + b` を分けた `x_k ≤ b_k + (u_k − b_k) y` を、
+         // 根で違反するものだけ全部足す (implied bound カットと同じく選びを通さない)。u_k は行から出る上限も使う (列の上限が無限でも作れる)
+-        if !light && super::ibagg::on() && self.sep_src_on(sepprof::SRC_IMPLBD, light) {
++        if !light && super::ibagg::general_on() && self.sep_src_on(sepprof::SRC_IMPLBD, light) {
++            // 試作 `g`: 型を問わない一般形 ([`super::ibagg::general`])
++            let bx = self.ibagg_box.get_or_insert_with(|| std::rc::Rc::new(super::ibagg::implied_box(p))).clone();
++            let n0 = cands.len();
++            let found = super::ibagg::general(p, x, &sglo, &sgup, &bx);
++            let nf = found.len();
++            for (coefs, rhs) in found {
++                push(Some(RawCut { coefs, rhs, kind: 0 }), &mut cands, self);
++            }
++            if self.params.verbose && nf > 0 {
++                eprintln!("MIP: IBAGG g: {nf} violated, {} kept", cands.len() - n0);
++            }
++            if !super::ibagg::general_select() {
++                for c in &mut cands[n0..] {
++                    c.forced = true;
++                }
++            }
++        } else if !light && super::ibagg::on() && self.sep_src_on(sepprof::SRC_IMPLBD, light) {
+             let links = match &self.ibagg_links {
+                 Some(l) => l.clone(),
+                 None => {
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index 36d23356f..4f91a0553 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -3016,6 +3016,8 @@ pub(super) struct Solver<'a, L: MipLp> {
+     wclock0: f64,
+     /// `ENOMOTO_MIP_IBAGG` ([`super::ibagg`]、既定で入る): 集約した結びつきの行を分けた組 (最初に使うときに作る)
+     pub(super) ibagg_links: Option<std::rc::Rc<Vec<super::ibagg::Link>>>,
++    /// `ENOMOTO_MIP_IBAGG=g` ([`super::ibagg::general`]、試作): 行から出る境界も入れた列の箱 (最初に使うときに作る)
++    pub(super) ibagg_box: Option<std::rc::Rc<(Vec<f64>, Vec<f64>)>>,
+     /// 試作 `ENOMOTO_MIP_RLT` ([`super::rlt`]): 見つけた積の関係 (最初の分離で 1 度だけ作る) と、族の中の選びの状態
+     pub(super) rlt_prods: Option<std::sync::Arc<super::rlt::Prods>>,
+     /// RLT の検出と分離に使った手間の累計と、伸び ÷ 手間の比の貯め ([`Solver::rlt_budget`])
+@@ -11656,6 +11658,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
+         multi_ticks: 0.0,
+         wclock0: crate::ticks::work_clock(),
+         ibagg_links: None,
++        ibagg_box: None,
+         rlt_prods: snap.as_ref().and_then(|sn| sn.rlt_prods.clone()),
+         rlt_used: 0.0,
+         rlt_credit: 0.0,
