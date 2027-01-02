@@ -28,6 +28,9 @@
 //!   - `xo_leftover`: 基底に選ばれず、境界から離れたまま残った基底候補 (超基底変数) の数。
 //!   - `xo_megiddo_pivots` / `xo_megiddo_bound` / `xo_megiddo_unresolved`: Megiddo 式の押し出しで、
 //!     基底と入れ替えた数・自身の境界に達した数・押し出せず境界へ移した数。
+//!   - `xo_li_lu_started` / `xo_li_lu_won`: 基底の選択の試作 `ENOMOTO_XO_LI_LU` の Markowitz 消去を始めた・先に終わって使った
+//!   - `xo_li_lu_match_unfinished`: 同じ試作で、マッチングの順の探索を 1 回目の手間の予算で終えられなかった (値は消去の手間)
+//!     (値はその時点の手間)。
 
 use std::sync::Mutex;
 use std::time::Instant;

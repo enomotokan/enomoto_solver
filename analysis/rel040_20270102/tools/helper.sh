@@ -3,7 +3,8 @@
 set -u
 n=$2; H=$(cd "$(dirname "$0")/.." && pwd); R=$(git -C "$H" rev-parse --show-toplevel); V=/home/user/rel040; mkdir -p $V
 if [ "$1" = prepA ]; then
-  set -e; python3 -c "import highspy" 2>/dev/null || python3 -m pip install -q highspy==1.16.1; git -C "$R" cat-file -e 8aef13d8ba^{commit} 2>/dev/null || git -C "$R" fetch -q origin ccr-1beed81b-ex0uhq --deepen 5000
+  set -e; python3 -c "import highspy" 2>/dev/null || python3 -m pip install -q highspy==1.16.1; git -C "$R" cat-file -e 8aef13d8ba^{commit} 2>/dev/null || { git -C "$R" fetch -q origin ccr-1beed81b-ex0uhq --deepen 5000
+    git -C "$R" fetch -q --depth 1 origin 8aef13d8bac155f07daf823f291277b43cd62f0b; }  # A は main の先端で、作業の枝の履歴にはない
   A=$(git -C "$R" rev-parse 8aef13d8ba^{commit}); [ -d $V/A ] || git -C "$R" worktree add -q --detach $V/A "$A"
   (cd $V/A && cargo build --release > ../build_A.log 2>&1 && cp target/release/lib_core.so "python/enomoto_solver/_core.$(python3 -c "import sysconfig; print(sysconfig.get_config_var('SOABI'))").so" && md5sum python/enomoto_solver/_core*.so)
   (cd "$R" && python3 -c "
