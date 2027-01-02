@@ -62,7 +62,7 @@ def addrows(m,R):
     o=np.array([-sum(f&1 for f in L) for L,_,_ in R],float); q['A']=sp.vstack([m['A'],sp.csr_matrix((d,(r,c)),shape=(len(R),m['A'].shape[1]))]).tocsc()
     q['rl']=np.r_[m['rl'],o+[lo for _,lo,_ in R]]; q['ru']=np.r_[m['ru'],o+[hi for _,_,hi in R]]; return q
 def s34(m,C,tl=20):
-    cl,_,mem=C; cs=clauses(m); g=an=sh=sub=0; G=[]; T=[]; t0=time.time(); occ=collections.defaultdict(list)
+    cl,_,mem=C; cs=clauses(m); g=an=sh=sub=0; G=[]; T=[]; global TI; TI=[]; t0=time.time(); occ=collections.defaultdict(list)
     for k,(i,L,e) in enumerate(cs):
         for f in L: occ[f].append(k)
     S=[frozenset(L) for _,L,_ in cs]
@@ -81,7 +81,7 @@ def s34(m,C,tl=20):
             if len(occ[f^1])>200: continue
             if any(len(S[c])<=len(R) and (S[c]-{f^1})<=set(R)-{f} and c!=k for c in occ[f^1]): R.remove(f); S[k]=frozenset(R)
         if len(R)<r0: sub+=1
-        if len(R)<len(L): T.append((R,1.,INF))
+        if len(R)<len(L): T.append((R,1.,INF)); TI.append(-1 if e or m['rl'][i]>-INF and m['ru'][i]<INF else i)
         # and: 行 {r, ¬x_1..} と r → x_i。r ∈ L、ほかの文字 h の否定が x_i: r と h の衝突
         if len(L)>2 and not e and any(set(L)-{f}<=N[f] for f in L): an+=1
     return dict(clause=len(cs),gate=g,and_=an,short=sh,selfsub=sub,t=round(time.time()-t0,2)),G,T
@@ -113,6 +113,9 @@ def s5(m,maxlen=100):
         if b is not None and abs(a-b)>1e-7: z['pairs']+=1; ys.add(y)
     for y in ys: z['b' if B[y] else 'i' if m['I'][y] else 'c']+=1
     return z
+def form4(m,C):
+    """短縮した行に置き換えた問題 (等式の行は残して足すだけ)"""
+    _,_,T=s34(m,C,tl=60); k=np.setdiff1d(np.arange(m['A'].shape[0]),[i for i in TI if i>=0]); q=dict(m,cn=None,rn=None); q['A']=m['A'].tocsr()[k].tocsc(); q['rl']=m['rl'][k]; q['ru']=m['ru'][k]; return addrows(q,T)
 if __name__=='__main__':
     p=sys.argv[2] if len(sys.argv)>2 else os.path.basename(sys.argv[1]); m=read(sys.argv[1]); r=dict(p=p,size=[*m['A'].shape,int(m['A'].nnz)]); pr=lambda: print(json.dumps(r),flush=True)
     t=time.time(); a,h,n=s1(m); r['s1']=dict(rows=h,coefs=n,t=round(time.time()-t,2)); C=cliques(m,tl=10); d,G,T=s34(m,C); r['s34']=d; t=time.time(); r['s5']=dict(s5(m),t=round(time.time()-t,2))

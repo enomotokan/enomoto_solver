@@ -2717,6 +2717,106 @@ pub(crate) fn independent_rows_until(ncols: usize, rows_in: &[Vec<(usize, f64)>]
     Some((0..p).filter(|&i| indep[i]).collect())
 }
 
+/// 長方形の疎行列 (行 = 制約、列 = 基底の候補) から一次独立な列を Markowitz 消去で選ぶ途中の状態
+/// (クロスオーバーの最初の基底作り、`ENOMOTO_XO_LI_MARKOWITZ_LU`、analysis/lpbasis_20270102)。
+///
+/// 列の順を先に決めず、残りの詰まり具合 (行・列の次数の積) を見て毎回ピボットを選ぶ。消去は基底の LU と同じ [`MarkowitzState`] を
+/// `max(行, 候補)` の正方に埋めて使う。`U` は持たず、`L` の列 (ピボットの時点で残っている行の乗数) だけを残すので、
+/// 左から順の消去 (`BasisSelector`) の続きにそのまま渡せる。手間の上限で止めて、後で続きから進められる。
+pub(crate) struct MarkowitzColumnSelector {
+    st: MarkowitzState,
+    /// 各候補の受理のしきい値 (残った最大成分がこれ以下なら一次従属として外す)。
+    tol: Vec<f64>,
+    /// ピボット `(行, 候補)` の並び (選んだ順)。
+    pub pivots: Vec<(usize, usize)>,
+    /// [`Self::pivots`] と同じ並びの `L` の列。
+    pub l_cols: Vec<Vec<(usize, f64)>>,
+    /// 一次従属として外した候補の数。
+    pub rejected: usize,
+    snap: Vec<(usize, f64)>,
+    retire: Vec<usize>,
+}
+
+impl MarkowitzColumnSelector {
+    /// `cols[c]` は候補 `c` の非零。`threshold` は閾値ピボットの比 (列の残りの最大成分に対する)、`li_tol` は受理の比
+    /// (元の列の最大成分と 1 の大きい方に対する)。
+    pub fn new(m: usize, cols: &[&[(usize, f64)]], threshold: f64, li_tol: f64) -> Self {
+        let size = m.max(cols.len());
+        let mut cnt = vec![0usize; size];
+        for c in cols {
+            for &(i, _) in *c {
+                cnt[i] += 1;
+            }
+        }
+        let mut rows: Vec<Vec<(usize, f64)>> = cnt.iter().map(|&c| Vec::with_capacity(c)).collect();
+        for (c, col) in cols.iter().enumerate() {
+            for &(i, v) in *col {
+                rows[i].push((c, v));
+            }
+        }
+        let mut st = MarkowitzState::new(size, &rows);
+        st.threshold = threshold;
+        let tol = cols.iter().map(|c| li_tol * c.iter().fold(1.0f64, |a, &(_, v)| a.max(v.abs()))).collect();
+        MarkowitzColumnSelector { st, tol, pivots: Vec::new(), l_cols: Vec::new(), rejected: 0, snap: Vec::new(), retire: Vec::new() }
+    }
+
+    /// これまでの手間 (消去で読み書きした行の要素と、列の最大値の計算し直しで読んだ要素の数)。壁時計に依らない。
+    pub fn work(&self) -> u64 {
+        (self.st.prof_elim_row_entries + self.st.prof_colmax_rescan_entries + self.st.prof_candidates) as u64
+    }
+
+    /// 手間が `limit` を超えるか、選べる列がなくなるまで進める。終わったら `Some(true)`、上限で止まったら `Some(false)`、
+    /// 止めの合図 `stop` (ピボットごとに呼ぶ) が立ったら `None`。
+    pub fn run(&mut self, limit: f64, stop: &mut dyn FnMut() -> bool) -> Option<bool> {
+        loop {
+            if self.work() as f64 > limit {
+                return Some(false);
+            }
+            if stop() {
+                return None;
+            }
+            let st = &mut self.st;
+            let Some((pi, pj)) = st.find_best_pivot(true).or_else(|| st.find_best_pivot(false)) else { return Some(true) };
+            st.ensure_col_max_abs(pj);
+            if st.col_max_abs[pj] <= self.tol[pj] {
+                self.drop_column(pj);
+                continue;
+            }
+            st.row_used[pi] = true;
+            st.col_used[pj] = true;
+            st.remove_from_bucket_row(pi);
+            st.remove_from_bucket_col(pj);
+            let pv = st.value_at(pi, pj).unwrap();
+            self.snap.clear();
+            self.snap.extend(st.row(pi).filter(|&(_, v)| v != 0.0));
+            st.eliminate(pi, pj, pv, &self.snap);
+            self.pivots.push((pi, pj));
+            // 左から順の消去と同じく、雑音の大きさの乗数は持たない
+            self.l_cols.push(st.l_out().iter().copied().filter(|&(_, v)| v.abs() > 1e-14).collect());
+        }
+    }
+
+    /// 候補 `j` を一次従属として外す (行のランと列ミラーから実際に除き、行の次数を下げる)。
+    fn drop_column(&mut self, j: usize) {
+        let st = &mut self.st;
+        st.remove_from_bucket_col(j);
+        st.col_used[j] = true;
+        self.rejected += 1;
+        self.retire.clear();
+        self.retire.extend(st.mat.col(j).iter().map(|&r| r as usize));
+        for &i in &self.retire {
+            let (s, len) = (st.mat.row_start[i], st.mat.row_len[i]);
+            if let Some(p) = sorted_find(&st.mat.row_idx[s..s + len], j as u32) {
+                st.mat.row_idx.copy_within(s + p + 1..s + len, s + p);
+                st.mat.row_val.copy_within(s + p + 1..s + len, s + p);
+                st.mat.row_len[i] = len - 1;
+                st.update_row_degree(i, len - 1);
+            }
+        }
+        st.mat.col_clear(j);
+    }
+}
+
 pub fn factorize<R: LuRow>(m: usize, rows_in: &[R]) -> Option<LuFactors> {
     let border = detect_border_columns(m, rows_in);
     factorize_routed(m, rows_in, &border, is_dense_input(m, rows_in), explicit_dense_switch())
@@ -9498,6 +9598,78 @@ mod tests {
             rows[i].sort_unstable_by_key(|&(c, _)| c);
         }
         rows
+    }
+
+    /// 密なガウス消去 (完全ピボット) の階数。
+    fn dense_rank(m: usize, cols: &[Vec<(usize, f64)>]) -> usize {
+        let mut a: Vec<Vec<f64>> = cols.iter().map(|c| { let mut v = vec![0.0; m]; c.iter().for_each(|&(i, x)| v[i] += x); v }).collect();
+        let mut rank = 0;
+        while rank < a.len() {
+            let (mut best, mut at) = (1e-7, None);
+            for (c, v) in a.iter().enumerate().skip(rank) {
+                for (i, x) in v.iter().enumerate() {
+                    if x.abs() > best {
+                        (best, at) = (x.abs(), Some((c, i)));
+                    }
+                }
+            }
+            let Some((c, i)) = at else { break };
+            a.swap(rank, c);
+            let p = a[rank].clone();
+            for v in &mut a[rank + 1..] {
+                let f = v[i] / p[i];
+                v.iter_mut().zip(&p).for_each(|(x, y)| *x -= f * y);
+            }
+            rank += 1;
+        }
+        rank
+    }
+
+    #[test]
+    fn markowitz_column_selector_picks_a_maximal_independent_set() {
+        let mut state = 20270102u64;
+        for trial in 0..200usize {
+            let m = 3 + trial % 13;
+            let n = 2 + (trial * 7) % 25;
+            // 係数 ±1・±2 の疎な列。3 本に 1 本は前の 2 本の和 (一次従属)
+            let mut cols: Vec<Vec<(usize, f64)>> = Vec::new();
+            for j in 0..n {
+                let mut v = vec![0.0; m];
+                if j >= 2 && j % 3 == 2 {
+                    for c in [j - 1, j - 2] {
+                        cols[c].iter().for_each(|&(i, x)| v[i] += x);
+                    }
+                } else {
+                    for _ in 0..3 {
+                        let i = (next_rand(&mut state).abs() * 1e6) as usize % m;
+                        v[i] = [1.0, -1.0, 2.0, -2.0][(next_rand(&mut state).abs() * 1e6) as usize % 4];
+                    }
+                }
+                cols.push(v.iter().enumerate().filter(|(_, x)| **x != 0.0).map(|(i, &x)| (i, x)).collect());
+            }
+            let refs: Vec<&[(usize, f64)]> = cols.iter().map(|c| c.as_slice()).collect();
+            let run = |step: f64| {
+                let mut sel = MarkowitzColumnSelector::new(m, &refs, 0.5, 1e-6);
+                let mut limit = step;
+                while !sel.run(limit, &mut || false).unwrap() {
+                    limit += step;
+                }
+                sel
+            };
+            let sel = run(f64::INFINITY);
+            let picked: Vec<Vec<(usize, f64)>> = sel.pivots.iter().map(|&(_, c)| cols[c].clone()).collect();
+            assert_eq!(picked.len(), dense_rank(m, &cols), "trial {trial}");
+            assert_eq!(dense_rank(m, &picked), picked.len(), "trial {trial}");
+            // 途中で止めて続けても同じ。L は、後でピボットになる行か、ならない行だけを持つ
+            let part = run(3.0);
+            assert_eq!(part.pivots, sel.pivots);
+            let mut done = vec![false; m];
+            for (&(i, _), l) in sel.pivots.iter().zip(&sel.l_cols) {
+                assert!(!done[i]);
+                done[i] = true;
+                assert!(l.iter().all(|&(r, v)| !done[r] && v.abs() <= 2.0 + 1e-9), "trial {trial}");
+            }
+        }
     }
 
     /// `l_row` が `l_col` のちょうど転置である (全要素が 1 回ずつ、同じ値で対応する)。
