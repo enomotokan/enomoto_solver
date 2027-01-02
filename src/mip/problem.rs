@@ -5,6 +5,26 @@ use crate::types::{ConstraintRow, Objective, RowSense, Sense, VarType, VariableD
 /// 整数変数の境界を丸めるときの許容誤差。
 pub const INT_ROUND_TOL: f64 = 1e-6;
 
+/// 整数の値の丸めの余裕: [`INT_ROUND_TOL`] と、値の大きさに比例する丸めの分 4 ε |v| (`normalize_integer_rows` の右辺と同じ見積もり)。1e10 の大きさの
+/// 引き算は 1e-6 より大きくずれうる。整数でない値は |v| < 2^52 なので、余裕は 1 の位を越えないよう 1/2 で止める
+#[inline]
+pub(crate) fn int_slack(v: f64) -> f64 {
+    (INT_ROUND_TOL + 4.0 * f64::EPSILON * v.abs()).min(0.5)
+}
+
+/// 整数だけを取る列・行の下限 `v` を整数にする。切り上げるが、計算の丸めで整数をわずかに越えた値 (−14 が −13.999999999999998 になったもの) はその整数に
+/// 戻す。許容なしの切り上げは、その整数の値を失う (analysis/preswap_20270102 の 4 節)。無限はそのまま
+#[inline]
+pub(crate) fn int_lo(v: f64) -> f64 {
+    if v == v.round() { v } else { (v - int_slack(v)).ceil() }
+}
+
+/// 整数だけを取る列・行の上限 `v` を整数にする ([`int_lo`] の逆向き)
+#[inline]
+pub(crate) fn int_up(v: f64) -> f64 {
+    if v == v.round() { v } else { (v + int_slack(v)).floor() }
+}
+
 /// 写しの間で共有し、書くときに初めて分ける入れ物 (`Arc::make_mut`)。問題の行・列の表は求解の中で何枚も写す (元の問題の空間での確かめ・
 /// 対称性の行を足す前の問題・ヒューリスティクス・木のスレッド) のに、ほとんどの写しは読むだけなので、深く写すと大きい問題で 1 枚 数百 MB を
 /// 取っていた (neos-3402454-bohle の 4T で約 400 MB × 5 枚。analysis/memtree_20261224 の 5.17 節)。読み書きの仕方は中身と同じ
@@ -323,10 +343,10 @@ impl MipProblem {
         for j in 0..n {
             if is_int[j] {
                 if col_lo[j].is_finite() {
-                    col_lo[j] = (col_lo[j] - INT_ROUND_TOL).ceil();
+                    col_lo[j] = int_lo(col_lo[j]);
                 }
                 if col_up[j].is_finite() {
-                    col_up[j] = (col_up[j] + INT_ROUND_TOL).floor();
+                    col_up[j] = int_up(col_up[j]);
                 }
             }
         }
