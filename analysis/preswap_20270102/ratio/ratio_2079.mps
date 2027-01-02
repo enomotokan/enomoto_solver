@@ -1,0 +1,58 @@
+NAME x
+ROWS
+ N o
+ E r0
+ L r1
+ L r2
+ L r3
+COLUMNS
+ M0 'MARKER' 'INTORG'
+ x0 o 1.0
+ x0 r0 1.0
+ x0 r1 5.0
+ x0 r3 7.0
+ M0e 'MARKER' 'INTEND'
+ M1 'MARKER' 'INTORG'
+ x1 o 6.0
+ x1 r1 1.0
+ x1 r2 3.0
+ M1e 'MARKER' 'INTEND'
+ M2 'MARKER' 'INTORG'
+ x2 o 3.0
+ x2 r0 0.9999999997008985
+ x2 r1 -2.0
+ x2 r3 -8.0
+ M2e 'MARKER' 'INTEND'
+ M3 'MARKER' 'INTORG'
+ x3 o 3.0
+ x3 r3 -9000.0
+ M3e 'MARKER' 'INTEND'
+ M4 'MARKER' 'INTORG'
+ x4 o -2.0
+ x4 r1 5.0
+ x4 r2 4000.0
+ x4 r3 -8.0
+ M4e 'MARKER' 'INTEND'
+ x5 o -5.0
+ x5 r0 -1.0
+ x5 r1 2.0
+ x5 r2 1.0
+RHS
+ R r0 0.0
+ R r1 30231.0
+ R r2 30904.0
+ R r3 39834.0
+BOUNDS
+ LO B x0 0.0
+ UP B x0 10000.0
+ LO B x1 0.0
+ UP B x1 10000.0
+ LO B x2 0.0
+ UP B x2 10000.0
+ LO B x3 0.0
+ UP B x3 1.0
+ LO B x4 0.0
+ UP B x4 1.0
+ LO B x5 0.0
+ UP B x5 8570.0
+ENDATA
