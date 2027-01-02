@@ -46,6 +46,8 @@ pub struct Multifrontal {
     signs: Option<Vec<i8>>,
     /// 更新行列の配列の使い回し (確保と初めて触るときのページフォールトを減らす)。
     pool: std::sync::Mutex<Vec<Vec<f64>>>,
+    /// 大きな前線の対角ブロックの LDLᵀ もかたまりごとに行うか ([`ldlt_blocked`])
+    ldlt_block: bool,
     /// 子を 1 本ずつ処理する節点 ([`Self::fit`]。空ならどこも並列)
     serial: Vec<bool>,
     /// 計測用 (`ENOMOTO_DEBUG_MF_TRACE`): 直近の分解での supernode ごとの所要時間 (ナノ秒、前線の用意を含む)。
@@ -391,6 +393,42 @@ fn chol_blocked(mut a: faer::MatMut<'_, f64>, reg: LltRegularization<f64>, bs: u
     Ok(dynreg)
 }
 
+/// [`chol_blocked`] の LDLᵀ 版 (準定値。`signs` は列ごとの期待する符号): かたまりの対角を逐次に `L11 D11 L11ᵀ` に分解し、`W = F21 L11^{-T}`、
+/// `L21 = W D11^{-1}`、残りの下三角から `W L21ᵀ` を引く。faer の密な LDLᵀ は同じ演算量の LLᵀ の 2 倍ほどかかる (qap15 の根の前線 (演算量の
+/// 9 割) は 1 スレッドで 146 億に 0.9 秒、LLᵀ は 247 億に 0.55 秒。analysis/lpcap_20270102)。置き換えたピボットの数を返す
+fn ldlt_blocked(mut a: faer::MatMut<'_, f64>, reg: faer::linalg::cholesky::ldlt_diagonal::compute::LdltRegularization<'_, f64>, bs: usize, par: Parallelism) -> usize {
+    use faer::linalg::cholesky::ldlt_diagonal::compute::{raw_cholesky_in_place, raw_cholesky_in_place_req, LdltRegularization};
+    let n = a.nrows();
+    let bs = bs.max(1);
+    let mut buf = GlobalPodBuffer::new(raw_cholesky_in_place_req::<f64>(bs.min(n), Parallelism::None, Default::default()).unwrap());
+    let mut w = vec![0.0f64; n.saturating_sub(bs) * bs.min(n)];
+    let mut dynreg = 0;
+    let mut k0 = 0;
+    while k0 < n {
+        let kb = bs.min(n - k0);
+        let m = n - k0 - kb;
+        let (mut a11, _, mut a21, a22) = a.rb_mut().submatrix_mut(k0, k0, n - k0, n - k0).split_at_mut(kb, kb);
+        let lreg = LdltRegularization {
+            dynamic_regularization_signs: reg.dynamic_regularization_signs.map(|s| &s[k0..k0 + kb]),
+            dynamic_regularization_delta: reg.dynamic_regularization_delta,
+            dynamic_regularization_epsilon: reg.dynamic_regularization_epsilon,
+        };
+        dynreg += raw_cholesky_in_place(a11.rb_mut(), lreg, Parallelism::None, PodStack::new(&mut buf), Default::default()).dynamic_regularization_count;
+        if m > 0 {
+            trsm_lower(a11.rb(), a21.rb_mut().transpose_mut(), true, par);
+            for (j, wj) in w[..m * kb].chunks_exact_mut(m).enumerate() {
+                let dinv = 1.0 / a11.read(j, j);
+                let col = a21.rb_mut().col_mut(j).try_as_slice_mut().expect("column-major");
+                wj.copy_from_slice(col);
+                col.iter_mut().for_each(|v| *v *= dinv);
+            }
+            gemm_sub(a22, BlockStructure::TriangularLower, from_column_major_slice::<f64, usize, usize>(&w[..m * kb], m, kb), a21.rb().transpose(), par);
+        }
+        k0 += kb;
+    }
+    dynreg
+}
+
 /// `L21 = F21 L11^{-T}` (`unit` なら単位下三角の `L11`) を、`L21` の行のかたまり (`rows` 行ずつ) ごとに並列に解く
 /// (行どうしは独立。faer の並列の三角行列の解法は 4 コアで 20〜50 GFLOPS しか出ない)。`w` (LDLᵀ: `W` の配列
 /// `r x nc` 列優先と、`D11` の逆数) があれば、解いた行を `W` に写してから `L21` を `D11` で割る。
@@ -593,6 +631,7 @@ impl Multifrontal {
             seq_flops: tunable!("ENOMOTO_T_MF_SEQ_FLOPS", 2e6f64, f64),
             ea_par: tunable!("ENOMOTO_T_MF_EA_PAR", 1e6f64, f64),
             pool: std::sync::Mutex::new(Vec::new()),
+            ldlt_block: env_def!("ENOMOTO_IPM_LDLT_BLOCK", "0").is_some_and(|v| v == "1"),
             serial: Vec::new(),
             trace: std::env::var("ENOMOTO_DEBUG_MF_TRACE").is_ok().then(|| (0..ns).map(|_| std::sync::atomic::AtomicU64::new(0)).collect()),
             signs: None,
@@ -715,6 +754,7 @@ impl Multifrontal {
     pub fn set_bchol(&mut self, bs: usize, min: usize) {
         self.bchol_bs = bs;
         self.bchol_min = min;
+        self.ldlt_block = true;
     }
 
     /// 試験用: 下の行の数の最大・行の写像が飛び飛びの子の数・葉の数。
@@ -1138,15 +1178,20 @@ impl Multifrontal {
             // LDLᵀ (準定値の拡大系): F11 = L11 D11 L11ᵀ (期待する符号と合わない・小さいピボットは置き換える)、
             // W = F21 L11^{-T} (= L21 D11)、L21 = W D11^{-1}、U = F22 - W L21ᵀ。
             use faer::linalg::cholesky::ldlt_diagonal::compute::{raw_cholesky_in_place, raw_cholesky_in_place_req, LdltRegularization};
-            let mut buf = GlobalPodBuffer::new(raw_cholesky_in_place_req::<f64>(nc, par, Default::default()).unwrap());
             let lreg = LdltRegularization {
                 dynamic_regularization_signs: Some(&signs[self.begin[s]..self.end[s]]),
                 dynamic_regularization_delta: reg.dynamic_regularization_delta,
                 dynamic_regularization_epsilon: reg.dynamic_regularization_epsilon,
             };
-            let info = raw_cholesky_in_place(l11.rb_mut(), lreg, par, PodStack::new(&mut buf), Default::default());
-            if info.dynamic_regularization_count > 0 {
-                DYNREG.fetch_add(info.dynamic_regularization_count, std::sync::atomic::Ordering::Relaxed);
+            // 試作 `ENOMOTO_IPM_LDLT_BLOCK` (既定オフ、[`ldlt_blocked`])。使う大きさは LLᵀ の [`chol_blocked`] と同じ
+            let cnt = if self.ldlt_block && self.bchol_bs > 0 && big && nc >= self.bchol_min {
+                ldlt_blocked(l11.rb_mut(), lreg, self.bchol_bs, par)
+            } else {
+                let mut buf = GlobalPodBuffer::new(raw_cholesky_in_place_req::<f64>(nc, par, Default::default()).unwrap());
+                raw_cholesky_in_place(l11.rb_mut(), lreg, par, PodStack::new(&mut buf), Default::default()).dynamic_regularization_count
+            };
+            if cnt > 0 {
+                DYNREG.fetch_add(cnt, std::sync::atomic::Ordering::Relaxed);
             }
             if !(0..nc).all(|j| l11.read(j, j).is_finite() && l11.read(j, j) != 0.0) {
                 ok.store(false, std::sync::atomic::Ordering::Relaxed);

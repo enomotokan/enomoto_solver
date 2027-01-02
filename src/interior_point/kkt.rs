@@ -2758,7 +2758,7 @@ mod mf_variants {
                 assert!(d <= 1e-9 * xmax, "par_trsm pack_bw={pack_bw} seq={seq}: diff {d:e}");
             }
         }
-        // 大きな前線の対角ブロックをかたまりごとに Cholesky する版 (LLᵀ のときだけ使う)。
+        // 大きな前線の対角ブロックをかたまりごとに分解する版 (LLᵀ・LDLᵀ)。
         for (bs, min) in [(7usize, 0usize), (64, 0), (16, 100)] {
             for pack_bw in [0usize, 64] {
                 let mut mf = make();
