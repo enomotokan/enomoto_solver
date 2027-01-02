@@ -1,5 +1,5 @@
 diff --git a/src/mip/conflict_pool.rs b/src/mip/conflict_pool.rs
-index 494fbd258..01adad0c2 100644
+index 494fbd258..50fb9d098 100644
 --- a/src/mip/conflict_pool.rs
 +++ b/src/mip/conflict_pool.rs
 @@ -357,6 +357,8 @@ pub struct LitConflictPool {
@@ -54,6 +54,15 @@ index 494fbd258..01adad0c2 100644
          self.uses[slot] = 0;
          self.lcg_stats[2] += u64::from(self.mark_lcg);
          self.dive_stats[2] += u64::from(self.mark_dive);
+@@ -1574,7 +1598,7 @@ impl LitConflictPool {
+             let npc = super::nodeprof::on();
+             let tf_check = self.flat_on && super::solver::treefast_check();
+             // 見たリテラルの数を使う診断・試作があるときは、`open2` を使わず前と同じだけ読む
+-            let use_pair = self.flat_on && !npc && !tf_check && !deep_on() && !agediag();
++            let use_pair = self.flat_on && !tf_check && !deep_on() && !agediag();
+             let mut nlit = 0u64;
+             let mut nchg = 0u64;
+             // 生きた節をこの回に全部見たら、残りの項目はどれも「見た」か空の枠なので読まない (小さな問題では変わった列のほとんどが同じ節を指し、
 diff --git a/src/mip/nodeprof.rs b/src/mip/nodeprof.rs
 index 0da5b9237..b8a3c7d9c 100644
 --- a/src/mip/nodeprof.rs
@@ -341,10 +350,10 @@ index 0da5b9237..b8a3c7d9c 100644
          kind_report();
      }
 diff --git a/src/mip/solver.rs b/src/mip/solver.rs
-index 71002426e..eac6ae1d4 100644
+index 1ad470a0e..d63dea561 100644
 --- a/src/mip/solver.rs
 +++ b/src/mip/solver.rs
-@@ -24993,6 +24993,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -25022,6 +25022,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
              super::rootcpu::mark(&format!("tree restarts {}", self.params.restarts), super::outer_elapsed().unwrap_or(f64::NAN));
          }
          loop {
@@ -352,7 +361,7 @@ index 71002426e..eac6ae1d4 100644
              if self.pool.is_none() && gredundant_on() && !self.params.submip && self.watch.is_none() && self.nodes % 64 == 0 {
                  self.gred_maybe();
              }
-@@ -25206,6 +25207,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -25235,6 +25236,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                  continue;
              }
              // 木を分け合う: 大域的な境界の締め付けを共有する (64 ノードおき)
@@ -360,7 +369,7 @@ index 71002426e..eac6ae1d4 100644
              let t_sync = Instant::now();
              // 診断 `ENOMOTO_T_MIP_TREE_SYNC_EVERY` (treeclose 9.75 節、既定 64): 大域の境界と双対証明・衝突を取り込む間隔 (ノード数)
              let sync_every = tunable!("ENOMOTO_T_MIP_TREE_SYNC_EVERY", 64u64, u64).max(1);
-@@ -25242,7 +25244,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -25271,7 +25273,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
              if super::gapalloc::has('n') {
                  if let Some(sh) = self.pool.as_ref().and_then(|pool| pool.lcgt_swing.get().filter(|(_, t)| *t == self.pool_tid).map(|(sh, _)| sh.clone())) {
                      if sh.role_imp() && !sh.closed.load(std::sync::atomic::Ordering::Relaxed) && !self.time_up() {
@@ -373,7 +382,7 @@ index 71002426e..eac6ae1d4 100644
                          continue;
                      }
                  }
-@@ -25346,16 +25353,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -25375,16 +25382,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
                      self.pool1_diag_line();
                  }
                  if env_str!("ENOMOTO_MIP_TREE_NO_BALANCE").is_none() && self.nodes % tunable!("ENOMOTO_T_MIP_TREE_BALANCE_EVERY", 32u64, u64) == 0 {
@@ -396,7 +405,7 @@ index 71002426e..eac6ae1d4 100644
                  }
                  // 試作 `ENOMOTO_MIP_PARORD` の `a`: 作業者 0 の合図があれば、手元の下界最小の 1 個を共有の待ち行列に出す
                  if parord('a') && self.pool_tid != 0 {
-@@ -25372,9 +25385,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -25401,9 +25414,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                  }
                  self.tprof.sync_s += t_sync.elapsed().as_secs_f64();
              }
@@ -409,7 +418,7 @@ index 71002426e..eac6ae1d4 100644
              }
              // `ENOMOTO_MIP_MEM2` の `b` (試作): 開いたノードの持ち物を数え、上限に近ければ捨てる
              if mem2('b') && !self.params.submip {
-@@ -25403,7 +25419,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -25432,7 +25448,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                          eprintln!("FRAG: role entry mid-plunge tid {} t {:.2} nodes {}", self.pool_tid, self.frag_t(), self.nodes);
                      }
                  }
@@ -424,7 +433,7 @@ index 71002426e..eac6ae1d4 100644
                      Some(true) => break,
                      Some(false) => return self.finish_limit(MipStatus::TimeLimit, None),
                      None => continue,
-@@ -25418,6 +25440,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -25447,6 +25469,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                  }
              }
              // 試作 `ENOMOTO_MIP_OBJSHAVE`: 下界の専任が示した「この値未満の解はない」(二分探索と同じ `bisect_lb` に入れる) と見つけた解を受け取る
@@ -432,7 +441,7 @@ index 71002426e..eac6ae1d4 100644
              if self.shave.is_some() {
                  self.objshave_poll();
              }
-@@ -25456,6 +25479,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -25485,6 +25508,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                      None => continue,
                  }
              }
@@ -440,7 +449,7 @@ index 71002426e..eac6ae1d4 100644
              // 試作 `ENOMOTO_MIP_UTRY` の複数スレッドの形: 主は示した下界と解を受け取り、決まった番号の従は木の下界が動かない間だけ役に就く
              if self.pool.is_some() && super::utry::on() && !self.params.submip {
                  if self.utry_poll() {
-@@ -25521,6 +25545,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -25550,6 +25574,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                  }
              }
              // 試作 `ENOMOTO_MIP_OUTCOME_PRE` の `sub` ([`super::outcome_pre`]): 解を見つけたサブ MIP はノード数で止めず、成果連動の打ち切りに任せる
@@ -448,7 +457,7 @@ index 71002426e..eac6ae1d4 100644
              let op_sub = self.outcome_sub();
              // 試作 `ENOMOTO_MIP_NESTHS` の `n` ([`nesths`]): 入れ子のサブ MIP が使ったノードも数える
              let nest = if self.params.submip && self.nest_on('n') { super::heuristics::NEST_NODES.with(|c| c.get()) } else { 0 };
-@@ -25567,6 +25592,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -25596,6 +25621,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
              }
              // 潜りが枝刈りで終わったら、潜った道の兄弟ノード (新しいものから) に戻る (HiGHS の backtrackPlunge)。
              // 潜りの打ち切りの条件 (下界が 全体の下界 + q (打ち切り値 - 全体の下界) 以下) を満たすものだけ
@@ -456,7 +465,7 @@ index 71002426e..eac6ae1d4 100644
              let mut sib_lu = None;
              // `ENOMOTO_MIP_POOL3_BEST` (試作): 全体の最小の下界のノードを処理する番なら、潜りの子を待ち行列に戻し、兄弟にも戻らない
              let force3 = !first && replay.is_none() && (pool3_best_secs() > 0.0 || pool3_taken()) && {
-@@ -25739,6 +25765,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -25768,6 +25794,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                      }
                      self.rowscope_sync(&n.scope);
                      self.restore_why = 5;
@@ -464,7 +473,7 @@ index 71002426e..eac6ae1d4 100644
                      if let Some(b) = &n.basis {
                          self.restore_node_basis(b, n.basis_epoch, n.dse.as_ref().map(|d| d.pairs(b)).as_deref(), &full_changes(&n), n.prot.as_deref().map(|v| v.as_slice()));
                          if ncl_has('s') {
-@@ -26293,7 +26320,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -26322,7 +26349,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
              self.hy_obj_used = false;
              self.hy_obj_fail = false;
              self.objub_hit = false;
@@ -476,7 +485,7 @@ index 71002426e..eac6ae1d4 100644
              if !prop_ok {
                  rp_stage = "p_dom";
              }
-@@ -26309,7 +26340,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -26338,7 +26369,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                      self.brx_infer(j, self.dom.stack_len().saturating_sub(stack_before_prop));
                  }
              }
@@ -487,7 +496,7 @@ index 71002426e..eac6ae1d4 100644
              // 目的関数の伝播 (目的値 <= 打ち切り値)
              let prop_ok = prop_ok && self.propagate_objective();
              if !prop_ok && rp_stage.is_empty() {
-@@ -26317,6 +26350,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -26346,6 +26379,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
              }
              // 区間計時 (`ENOMOTO_MIP_XPROF`、analysis/proofprop_20261123): m_proof の内訳 (目的・双対証明・リテラル・カットプール)
              xp("m_pobj");
@@ -497,7 +506,7 @@ index 71002426e..eac6ae1d4 100644
              self.dbg_trace("after objective propagation");
              // 双対証明による枝刈りと境界の締め付け
              let prop_ok = prop_ok && {
-@@ -26335,6 +26371,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -26364,6 +26400,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                  }
                  if !ok {
                      xp("p_other");
@@ -505,7 +514,7 @@ index 71002426e..eac6ae1d4 100644
                      if self.dom.conflict.is_some() && env_str!("ENOMOTO_MIP_NO_EXTRA_CONFLICTS").is_none() {
                          self.add_conflict();
                      }
-@@ -26351,6 +26388,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -26380,6 +26417,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                  rp_stage = "p_proof";
              }
              xp("m_pdual");
@@ -515,7 +524,7 @@ index 71002426e..eac6ae1d4 100644
              // 境界リテラルの衝突による伝播
              let prop_ok = prop_ok && {
                  // 前回調べた後の変更だけを調べる (巻き戻しでそれより短くなっていればそこから、衝突が増えていれば最初から)
-@@ -26381,6 +26421,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -26410,6 +26450,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                  rp_stage = "p_lit";
              }
              xp("m_plit");
@@ -525,7 +534,7 @@ index 71002426e..eac6ae1d4 100644
              let prop_ok = prop_ok && (!cutpool_prop() || self.propagate_cut_pool());
              if !prop_ok && rp_stage.is_empty() {
                  rp_stage = "p_cpool";
-@@ -26392,6 +26435,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -26421,6 +26464,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                  }
              }
              xp("m_proof");
@@ -533,7 +542,7 @@ index 71002426e..eac6ae1d4 100644
              self.dbg_trace("after dual proofs and literal conflicts");
              // 完全オービトープの固定 (列を辞書式で減少に並べた解だけを残す)
              let prop_ok = prop_ok && {
-@@ -26480,6 +26524,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -26509,6 +26553,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                  super::s3shadow::note(&r);
                  r
              });
@@ -542,7 +551,7 @@ index 71002426e..eac6ae1d4 100644
              self.nl_after_prop();
              if !prop_ok {
                  // `4`: 伝播で閉じたノードは、そのノードで LCG の節の締めがあれば数える。`5`・`6`: 矛盾の行で使った境界に LCG 由来の印があれば数える
-@@ -26650,6 +26696,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -26683,6 +26729,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                  // 1 回の LP の時間の上限 (平均の 50 倍、最低 0.5 秒): 数値的に悪条件の LP が再分解を繰り返して
                  // 残り時間を使い切るのを防ぐ。超えたら全論理変数基底から解き直し、それも超えたら LP なしで分枝する
                  // 区間計時 (`ENOMOTO_MIP_XPROF`、analysis/lpiter_20261123): ノードの LP の前の木の処理をここで切る
@@ -551,7 +560,7 @@ index 71002426e..eac6ae1d4 100644
                  xp("nl_start");
                  let t_lp = Instant::now();
                  let tk_lp = crate::ticks::total();
-@@ -27046,6 +27094,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -27079,6 +27127,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                  }
                  // 区間計時: LP の後の確かめ・解き直し・記録 (LP の中の最後の印 `after` からここまで)
                  xp("nl_post");
@@ -560,7 +569,7 @@ index 71002426e..eac6ae1d4 100644
                  if let Some((t0, b0)) = &np_lp {
                      super::nodeprof::kind_lp(self.lp.total_iterations() - it0, crate::simplex::lu::LU_BUILDS.with(|c| c.get()) - b0, t_lp.elapsed().as_nanos() as u64, t0);
                  }
-@@ -27308,6 +27358,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -27341,6 +27391,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                          }
                          self.ln_leaf(&node.changes, st == LpStatus::Infeasible);
                          // 際どい実行不能 (一から作った LP で確かめた) の射線からは証明を作らない (許容誤差の内の解を切りうる)
@@ -569,7 +578,7 @@ index 71002426e..eac6ae1d4 100644
                          self.nl.expl_open = true;
                          if st == LpStatus::Infeasible {
                              if !lpinf_marg {
-@@ -27318,6 +27370,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -27351,6 +27403,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                              self.add_dual_proof();
                          }
                          self.nl.expl_open = false;
@@ -577,7 +586,7 @@ index 71002426e..eac6ae1d4 100644
                          if self.dbg_on {
                              let c = dn && self.dbg_contains();
                              self.dbg_lost(&format!("node LP {st:?}"), c);
-@@ -27544,13 +27597,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -27577,13 +27630,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
                  if node.depth == 0 && node_obj < self.prune_limit() && super::rcrow::has('e') {
                      self.rcrow_offer();
                  }
@@ -600,7 +609,7 @@ index 71002426e..eac6ae1d4 100644
                      self.pc.objlim_leaves += 1;
                      self.ln_leaf(&node.changes, false);
                      if self.dbg_on {
-@@ -27741,6 +27803,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -27774,6 +27836,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                      break None;
                  }
                  xp("m_frac");
@@ -608,7 +617,7 @@ index 71002426e..eac6ae1d4 100644
                  // 被約費用による局所的な固定。LP 解が新しい境界から外れたら解き直す。
                  let deg_cnt0 = self.hy_deg_cnt;
                  let rc_fixed = self.has_cutoff_value() && self.local_redcost_fixing(node_obj_lb.min(node_obj));
-@@ -27754,6 +27817,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -27787,6 +27850,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                  let t_dd = std::time::Instant::now();
                  let dd_fixed = nodecnt_on() && !self.dom.infeasible && self.degen_dual_fixing(node_obj_lb.min(node_obj));
                  self.tc_e_secs += t_dd.elapsed().as_secs_f64();
@@ -617,7 +626,7 @@ index 71002426e..eac6ae1d4 100644
                  if rc_fixed || dd_fixed {
                      if dn && !self.dbg_contains() {
                          self.dbg_lost("local redcost fixing", true);
-@@ -27775,6 +27840,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -27808,6 +27873,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                      xp("r_prop");
                      self.sync_lp();
                      xp("r_sync");
@@ -625,7 +634,7 @@ index 71002426e..eac6ae1d4 100644
                      let x2 = self.lp.col_values();
                      let moved = (0..self.p.n).any(|j| (self.p.is_int[j] || !lp_int_bounds()) && (x2[j] < self.dom.lo[j] - FEASTOL || x2[j] > self.dom.up[j] + FEASTOL));
                      if moved {
-@@ -27783,6 +27849,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -27816,6 +27882,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                      }
                  }
                  xp("m_redcost");
@@ -635,7 +644,7 @@ index 71002426e..eac6ae1d4 100644
                  // ノードのヒューリスティクス (安価な単純丸めは毎回、ランダム丸めは予算内で待ち行列から取り出したノードのみ)
                  if resolves == 0 && !(tree_heur_off() && !self.params.submip) {
                      self.heur_label = "tree rounding";
-@@ -27816,6 +27885,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -27849,6 +27918,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                      self.heur_label = "";
                      // 区間計時 (`ENOMOTO_MIP_NODEPROF`、analysis/effaudit_20261204): 毎ノードの丸め (m_round) と大近傍探索 (m_heur) を分ける
                      xp("m_round");
@@ -645,7 +654,7 @@ index 71002426e..eac6ae1d4 100644
                      let budget = self.lp.total_iterations() / 20 + 10_000;
                      if node.depth > 0 && plunge_depth == 0 {
                          crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::TREE_RR_BUDGET, (self.heur_iters - self.heur_iters_root) as f64, budget as f64);
-@@ -28231,6 +28303,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -28264,6 +28336,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                      // 試作 `ENOMOTO_MIP_T1PRIMAL` ([`super::t1primal`]): 貯えがたまっていれば FJ + Local-MIP の補助のスレッドを回す。
                      // 貯えを見るだけなら安いので、潜りの途中のノードでも見る (潜りの頭だけだと、長く潜る 30n20b8 では 40 秒以上
                      // 呼ばれない。analysis/t1primal_20261126 8 節)
@@ -656,7 +665,7 @@ index 71002426e..eac6ae1d4 100644
                      if self.t1p.is_some() && heur_ok && node.depth > 0 && !super::hybrid::has('l') {
                          self.t1primal_tick(false);
                      }
-@@ -28253,17 +28329,26 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -28286,17 +28362,26 @@ impl<'a, L: MipLp> Solver<'a, L> {
                      }
                      // 試作 `ENOMOTO_MIP_LCGBANK` ([`super::hybrid::lcgbank`]): 木のノードの区切りで、行き詰まりの兆しで決めた取り分の LCG を回す
                      // 試作 `ENOMOTO_MIP_LCGTHREAD` があれば、その代わりに専用のスレッドと受け渡しをする (取り分の LCG は回さない)
@@ -683,7 +692,7 @@ index 71002426e..eac6ae1d4 100644
                              self.nl.own = true;
                              break None;
                          }
-@@ -28275,7 +28360,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -28308,7 +28393,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                          }
                          break None;
                      }
@@ -695,7 +704,7 @@ index 71002426e..eac6ae1d4 100644
                      // 試作 `ENOMOTO_MIP_NODEROLE` の `t` ([`noderole`]): 待ち行列から取ったノードで役を選び、LP の潜りなら 1 本回す
                      if noderole('t') && heur_ok && node.depth > 0 && plunge_depth == 0 && !self.params.submip && self.snap.is_none() && NR_PREV.with(|c| c.get()).is_none() {
                          let mut st = NR_RNG.with(|c| c.get());
-@@ -28472,6 +28560,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -28505,6 +28593,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                      }
                  }
                  xp("m_dive");
@@ -703,7 +712,7 @@ index 71002426e..eac6ae1d4 100644
                  // 試作 `ENOMOTO_MIP_ROWSYMH` の `g` ([`super::rowsym::dom_cuts`]): LP 解で破れた支配のカットを大域の行として入れて解き直す (ノードで 2 ラウンドまで)
                  if dom_rounds < 2 && self.dom_round(&x) {
                      dom_rounds += 1;
-@@ -28758,7 +28847,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -28791,7 +28880,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                      // 行の位置では見分けられない)
                      self.sync_cut_age();
                      let id0 = self.next_cut_id;
@@ -714,7 +723,7 @@ index 71002426e..eac6ae1d4 100644
                      let added = self.node_cut_round(&x);
                      if added && densecut_has('g') {
                          self.dcut_round = Some((id0, self.next_cut_id));
-@@ -28791,6 +28882,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -28824,6 +28915,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                          self.node_sep_stats[1] += added as u64;
                      }
                      ts_rounds = if added { ts_rounds + 1 } else { usize::MAX };
@@ -727,7 +736,7 @@ index 71002426e..eac6ae1d4 100644
                      if added {
                          self.nca_pending = Some(node_obj);
                          resolves += 1;
-@@ -28854,6 +28951,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -28887,6 +28984,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                      }
                  }
                  xp("m_pool");
@@ -736,7 +745,7 @@ index 71002426e..eac6ae1d4 100644
                  let before_sb = dn && self.dbg_contains();
                  let rp_force = rp_entry.filter(|e| e.col >= 0 && (e.col as usize) < self.p.n).map(|e| {
                      let c = e.col as usize;
-@@ -28878,7 +28977,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -28911,7 +29010,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                  if before_sb && matches!(sel, BranchAction::Prune) {
                      self.dbg_lost("strong branching pruned the node", true);
                  }
@@ -747,7 +756,7 @@ index 71002426e..eac6ae1d4 100644
                  match sel {
                      BranchAction::Resolve => {
                          resolves += 1;
-@@ -36142,6 +36243,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -36180,6 +36281,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                  continue;
              }
              tried += 1;
@@ -755,7 +764,7 @@ index 71002426e..eac6ae1d4 100644
              super::brrow::count(3, (j >= self.p.n) as u64);
              self.brx_note(j, 3);
              self.brx_mark(Some(j));
-@@ -37293,6 +37395,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -37334,6 +37436,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
          if tried > 0 && !self.params.submip {
              self.relps_stats[0] += 1;
              self.relps_stats[1] += best_uninit as u64;
@@ -763,7 +772,7 @@ index 71002426e..eac6ae1d4 100644
          }
          // 診断 `sbq_*`: 選んだ列と擬似費用の 1 位の列の伸びの差から、このノードの節約の割合を足す (測っていない列は擬似費用の見積もり)
          if dcq && bound_changes == 0 && !dcq_g.is_empty() {
-@@ -39656,6 +39759,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -39700,6 +39803,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
          self.dual_proofs[k].1 = f64::INFINITY;
          self.dual_proofs[k].2 = false;
          (self.proof_base[k].konst, self.proof_base[k].obj) = (f64::INFINITY, false);
@@ -771,7 +780,7 @@ index 71002426e..eac6ae1d4 100644
          self.proof_state[k] = ProofState::Dead;
          self.proof_keys[k] = Vec::new();
          self.proof_cuts[k] = None;
-@@ -39707,6 +39811,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -39751,6 +39855,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
      /// `k` 番目の証明が刈り込み・締め付けに使われた: 自前でまだ知らせていなければ、ほかのスレッドに知らせる
      /// (長さが `ENOMOTO_T_MIP_TREE_SHARE_PROOF_LEN` 以下のものだけ)。
      fn proof_used(&mut self, k: usize) {
@@ -779,7 +788,7 @@ index 71002426e..eac6ae1d4 100644
          self.proof_ref[k] = true;
          let ProofState::Own(uses) = self.proof_state[k] else { return };
          let uses = uses.saturating_add(1);
-@@ -44323,6 +44428,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -44370,6 +44475,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
          let early = env_str!("ENOMOTO_MIP_PROOF_NO_EARLY_STOP").is_none();
  
          let mut nc = [0u64; 5];
@@ -787,7 +796,7 @@ index 71002426e..eac6ae1d4 100644
          for pass in 0..8 {
              nc[0] += 1;
              let mut tightened_now = false;
-@@ -44372,7 +44478,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -44419,7 +44525,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                      }
                      self.proof_prune_after_tighten = tightened;
                      xp("p_scan");
@@ -796,7 +805,7 @@ index 71002426e..eac6ae1d4 100644
                      return false;
                  }
                  if !full && slack >= b.cap {
-@@ -44431,6 +44537,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -44498,6 +44604,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                  let mut used = false;
                  let mut cc_row = None;
                  nc[4] += changes.len() as u64;
@@ -804,7 +813,7 @@ index 71002426e..eac6ae1d4 100644
                  for (j, upper, v) in changes {
                      if self.dbg_on {
                          self.proof_diag_tighten(k, j, upper, v, rhs, minact);
-@@ -44468,7 +44575,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -44535,7 +44642,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                          }
                          self.proof_prune_after_tighten = true;
                          xp("p_scan");
@@ -813,7 +822,7 @@ index 71002426e..eac6ae1d4 100644
                          return false;
                      }
                  }
-@@ -44480,13 +44587,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -44547,13 +44654,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                  break;
              }
              let cols = self.dom.take_changed_for_proofs();
@@ -831,7 +840,7 @@ index 71002426e..eac6ae1d4 100644
          if tightened {
              let r = self.dom.propagate(p);
              xp("p_rowprop");
-@@ -50137,6 +50247,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -50210,6 +50320,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                      DEBUG_SOL.with(|d| *d.borrow_mut() = dbg);
                      let r = crate::cancel::with_halt(halt, || solve_worker(snap, Some(pool), params));
                      crate::simplex::slope_intercept_dual::xprof_flush_workers();
@@ -839,7 +848,7 @@ index 71002426e..eac6ae1d4 100644
                      set_thread_portfolio(None);
                      r
                  }))
-@@ -51825,10 +51936,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -51898,10 +52009,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
              self.tprof.ready_s = pool.t0.elapsed().as_secs_f64();
          }
          let mut waited = false;
@@ -853,7 +862,7 @@ index 71002426e..eac6ae1d4 100644
                  self.tprof.pool_len_sum += g.nodes.len() as u64;
                  let sl = pool.slots.get(self.pool_tid as usize);
                  if let Some(sl) = sl {
-@@ -51838,6 +51952,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -51911,6 +52025,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                  pool.wtree_clear(self.pool_tid);
                  // 試作 `ENOMOTO_MIP_LCGTHREAD` の `e`: 入れ替わりのスレッドは、役が LCG の間はノードを取らない (待っているスレッドとして数える)
                  let parked = pool.lcgt_swing.get().is_some_and(|(sh, t)| *t == self.pool_tid && sh.role_lcg() && !sh.closed.load(Ordering::Relaxed));
@@ -861,7 +870,7 @@ index 71002426e..eac6ae1d4 100644
                  let got = if parked { None } else { g.nodes.pop_best() };
                  if let Some(sn) = got {
                      pool.wtree_shift(self.pool_tid, snap_weight(std::slice::from_ref(&sn)));
-@@ -51983,7 +52098,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -52056,7 +52171,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
              }
              waited = true;
              let t_sleep = Instant::now();
@@ -871,7 +880,7 @@ index 71002426e..eac6ae1d4 100644
              self.tprof.sleep_s += t_sleep.elapsed().as_secs_f64();
          };
          let w = t_wait.elapsed().as_secs_f64();
-@@ -52256,6 +52373,21 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -52329,6 +52446,21 @@ impl<'a, L: MipLp> Solver<'a, L> {
      }
  
      fn finish(&mut self, status: MipStatus, best_bound: f64) -> MipResult {
@@ -894,10 +903,10 @@ index 71002426e..eac6ae1d4 100644
              super::enumrel::finish(self.incumbent.as_ref());
          }
 diff --git a/src/simplex/mip_lp.rs b/src/simplex/mip_lp.rs
-index 8dc09803e..4caca96df 100644
+index 821a1aad8..c122d5cc0 100644
 --- a/src/simplex/mip_lp.rs
 +++ b/src/simplex/mip_lp.rs
-@@ -5624,6 +5624,20 @@ impl TwoStageLp {
+@@ -5691,6 +5691,20 @@ impl TwoStageLp {
      }
  
      fn solve_inner_std(&mut self, lim: &SolveLimits) -> LpStatus {
@@ -918,7 +927,7 @@ index 8dc09803e..4caca96df 100644
          let n = self.n;
          // 目的値の定数 (平行移動の分): c·x = c·x' + c·shift
          let const_obj: f64 = (0..n).map(|j| self.cost[j] * self.shift[j]).sum();
-@@ -7426,3 +7440,7 @@ pub(crate) fn lu_extend_root() -> bool {
+@@ -7495,3 +7509,7 @@ pub(crate) fn lu_extend_root() -> bool {
      static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
      *V.get_or_init(|| env_str!("ENOMOTO_MIP_LU_EXTEND").is_some_and(|v| v.contains('r')))
  }
