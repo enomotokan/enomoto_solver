@@ -12916,7 +12916,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 実行不能の判定を信用しないか: 確かめが有効 (`ENOMOTO_MIP_NO_LPINF_CHECK` でない) で、直前の LP が実行不能で、その証明が際どい。
-    pub(super) fn lpinf_untrusted(&self, st: LpStatus) -> bool {
+    fn lpinf_untrusted(&self, st: LpStatus) -> bool {
         st == LpStatus::Infeasible && lpinf_check_on() && self.lp_infeasible_marginal() || self.bound_untrusted(st)
     }
 
