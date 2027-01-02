@@ -44,6 +44,7 @@ pub(crate) mod vallink;
 mod zerocol;
 pub(crate) mod psplit;
 pub(crate) mod eqact;
+pub(crate) mod grpact;
 pub(crate) mod eqlit;
 pub(crate) mod symbrk;
 pub(crate) mod symkeep;
@@ -6810,6 +6811,13 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             } else {
                 prob
             };
+            // 診断 `ENOMOTO_MIP_DIAG_GRPACT` ([`grpact::census`]): 前処理の後の問題で、組ごとの活動量で新しく締まる分を数える。値が `stop` なら数えて終える
+            if let Some(v) = env_str!("ENOMOTO_MIP_DIAG_GRPACT").filter(|_| !params.submip && params.restarts == 0 && !compsplit::in_child()) {
+                grpact::census(&prob);
+                if v == "stop" {
+                    std::process::exit(0);
+                }
+            }
             // 診断用: クリーク行の拡張の後の問題 (`ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2=ファイル`)
             // 成分分解の子の問題 ([`compsplit::in_child`]) では書かない: 子が外側の問題の書き出しを上書きしていた (seymour1、analysis/lpstrong_20261218)
             if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2").filter(|_| !params.submip && params.restarts == 0 && !compsplit::in_child()) {
@@ -11265,6 +11273,24 @@ fn presolve_mip(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Opti
             });
         }
     }
+    // 試作 `ENOMOTO_MIP_GRPACT` (既定は切、[`grpact`]): 選びの組 (ちょうど 1 つ・高々 1 つ) ごとの活動量で締めてから、残りの前処理に渡す (かけ直しのたびに見直す)
+    thread_local!(static GRPACT_IN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    if grpact::on(false) && !submip && !presolve_stop() && !GRPACT_IN.with(|f| f.replace(false)) {
+        match grpact::apply(p, false) {
+            Err(()) => return Some(Presolved::Infeasible),
+            Ok(Some(q)) => {
+                // すぐ下の呼び出しの入口だけを飛ばす (その中のかけ直しでは、またここを通る)
+                GRPACT_IN.with(|f| f.set(true));
+                let r = presolve_mip(&q, verbose, submip, lp_probe_secs);
+                GRPACT_IN.with(|f| f.set(false));
+                return r.or_else(|| {
+                    let scaling = crate::presolve::scaling::Scaling { d: vec![1.0; q.n], e_a: Vec::new(), e_g: Vec::new() };
+                    Some(Presolved::Reduced { prob: q, postsolve: Vec::new(), scaling })
+                });
+            }
+            Ok(None) => {}
+        }
+    }
     // 試作 `ENOMOTO_MIP_EQACT` (既定は切、[`eqact`]): 「ちょうど 1 つ」の等式を使う活動量で境界を締めてから、残りの前処理に渡す (かけ直しのたびに見直す)
     thread_local!(static EQACT_IN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
     if eqact::on() && !submip && !presolve_stop() && !EQACT_IN.with(|f| f.replace(false)) {
@@ -11905,6 +11931,14 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     // ([`clqact_tighten`])。LP による固定の後にかけると、その LP の基底を根で使えなくなる (uccase9 で根の LP が 130 → 16462 反復)
     if clqact_on() && lp_probe_secs.is_some() && !submip && depth == 0 && !RESTART_PRESOLVE.with(|f| f.get()) && !QUICK_PROBE_ACTIVE.with(|f| f.get()) {
         clqact_tighten(&mut prob, verbose);
+    }
+    // 試作 `ENOMOTO_MIP_GRPACT` ([`grpact`]): 同じ所で、列ごとの締めが済んだ後の問題に組ごとの活動量をかける (行の並びを変えるので、LP による固定の前)
+    if grpact::on(true) && lp_probe_secs.is_some() && !submip && depth == 0 && !RESTART_PRESOLVE.with(|f| f.get()) && !QUICK_PROBE_ACTIVE.with(|f| f.get()) {
+        match grpact::apply(&prob, true) {
+            Err(()) => return Some(Presolved::Infeasible),
+            Ok(Some(q)) => prob = q,
+            Ok(None) => {}
+        }
     }
     if env_str!("ENOMOTO_MIP_DEBUG_INTCENSUS").is_some() && lp_probe_secs.is_some() && !submip && depth == 0 && !RESTART_PRESOLVE.with(|f| f.get()) && !QUICK_PROBE_ACTIVE.with(|f| f.get()) {
         int_census(&prob, &prob.col_lo, &prob.col_up, None, "a_presolve");
