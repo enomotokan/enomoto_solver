@@ -1,7 +1,7 @@
 """腕を並べて解く: python3 run.py <出力.jsonl> <秒> <スレッド> <種,..> <並列> <腕,..> <問題の一覧のファイル | 問題,..> → 出力.jsonl と logs/
 腕 (名=MPS とも書ける): a = 元の MPS、b = HiGHS の前処理の後 (mkb.py)、q1・q2 = a の行と列を並べ替えたもの (../frac_20261226/permute_mps.py)、b1 = b の並べ替え。
 REORDER=0 は環境変数 PSW_REORDER0=1 で全部の腕に付ける (段 2)。並列 1 のときは計測中の印を置く。済んだ組は飛ばす。組の順は 問題 → 種 → 腕 (腕は続けて交互)。"""
-import atexit, gzip, json, os, re, subprocess, sys, threading
+import atexit, gzip, json, os, re, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 D = Path(__file__).resolve().parent; W = D.parents[1]; C = W / ".miplib_cache"; HP = Path("/home/user/psw/hp"); PM = Path("/home/user/psw/perm"); PM.mkdir(exist_ok=True, parents=True)
@@ -32,6 +32,7 @@ def parse(e):
     g["restarts"] = max([int(v) for v in f(r"restarts=(\d+) tid")] or [0]); m = f(r"REORDER h gate: .*?; (\w+)"); g["gate"] = m[0] if m else None
     return g
 def one(j):
+    while Path('/home/user/psw/PAUSE').exists(): time.sleep(2)  # push の間は新しい走を始めない
     p, s, a = j; f = mps(p, a)
     if a[0] == "b" and a not in XP and not f.exists(): return print(p, a, "b の MPS なし", flush=True)
     q = subprocess.run([sys.executable, str(W / "analysis/rel240g_20261228/worker.py"), "ours", str(f), str(TL), T, "1e-4"], env=env | dict(ENOMOTO_T_MIP_SEED=s), capture_output=True, text=True, errors="replace", cwd="/")
