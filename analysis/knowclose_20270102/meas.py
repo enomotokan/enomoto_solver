@@ -1,7 +1,7 @@
 """測り (直列・腕を交互に): python3 meas.py 組 → <組>.jsonl。組: hit4 (当たった問題と束ねた rd、4T・300 秒・種 1〜3、切・入)、
 p58t4・p58q4 (並べ替え q1・q2、MPS の隣の perm/)・p58t1 (P58、300 秒・種 1、切・入・切 (対照)。並びは問題ごとに回す)。済んだ走は飛ばす。MPS の置き場は環境変数 MPS。
-計測中の印 <git dir>/measuring を置き、終わりに消す"""
-import json,os,subprocess,sys
+環境変数 SEC (秒) を過ぎたら走の切れ目で止まる (同じ命令で続きから)。計測中の印 <git dir>/measuring を置き、終わりに消す"""
+import json,os,subprocess,sys,time
 from pathlib import Path
 D=Path(__file__).resolve().parent; W=D.parents[1]; k=sys.argv[1]; M=Path(os.environ['MPS']).parent/'perm' if k=='p58q4' else Path(os.environ['MPS']); E=dict(off='d',off2='d',on='1d')
 p58=json.load(open(W/'analysis/lcggain_20261208/p58.json'))
@@ -16,8 +16,10 @@ else:
 o=D/f'{k}.jsonl'; done={(r['p'],r['arm'],r['seed'],r['th']) for r in map(json.loads,open(o))} if o.exists() else set()
 mk=Path(subprocess.run(['git','rev-parse','--absolute-git-dir'],cwd=W,capture_output=True,text=True).stdout.strip())/'measuring'
 mk.write_text(f'pid {os.getpid()}\nwhat knowclose {k}\n')
+t0=time.time(); full=True
 try:
     for p,a,s,t in J:
+        if time.time()-t0>float(os.environ.get('SEC','inf')): full=False; break
         if (p,a,s,t) not in done: subprocess.run([sys.executable,str(D/'go.py'),k,a,str(s),str(t),'300',str(next(M.glob(p+'.mps*')))]+['ENOMOTO_MIP_KNOWCLOSE='+E[a]]+(['ENOMOTO_MIP_REORDER=0'] if k=='p58q4' else []))
 finally: mk.unlink()
-print('ALLDONE',k)
+print('ALLDONE' if full else 'PART',k)
