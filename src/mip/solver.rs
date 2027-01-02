@@ -12916,7 +12916,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 実行不能の判定を信用しないか: 確かめが有効 (`ENOMOTO_MIP_NO_LPINF_CHECK` でない) で、直前の LP が実行不能で、その証明が際どい。
-    pub(super) fn lpinf_untrusted(&self, st: LpStatus) -> bool {
+    fn lpinf_untrusted(&self, st: LpStatus) -> bool {
         st == LpStatus::Infeasible && lpinf_check_on() && self.lp_infeasible_marginal() || self.bound_untrusted(st)
     }
 
@@ -18653,7 +18653,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     #[inline]
     fn bfl(&self, j: usize, v: f64) -> f64 {
         match self.dom.cong.as_deref().filter(|t| hnfbr_on() && t.m.get(j).is_some_and(|&m| m > 1)) {
-            Some(t) => t.round_down(j, (v + FEASTOL).floor()),
+            Some(t) => t.round_down(j, super::problem::int_up(v)),
             None => v.floor(),
         }
     }
@@ -18662,7 +18662,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     #[inline]
     fn bce(&self, j: usize, v: f64) -> f64 {
         match self.dom.cong.as_deref().filter(|t| hnfbr_on() && t.m.get(j).is_some_and(|&m| m > 1)) {
-            Some(t) => t.round_up(j, (v - FEASTOL).ceil()),
+            Some(t) => t.round_up(j, super::problem::int_lo(v)),
             None => v.ceil(),
         }
     }
@@ -33203,7 +33203,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let st = Rc::try_unwrap(st).ok().expect("ROOTLCG state still shared").into_inner();
         self.hy_lcg = Some(st.eng);
         self.logic = st.logic;
-        let (n_sol, n_cl, calls, mut closed, lp_wall, lp_used) = (st.n_sol, st.learned.len(), st.calls, st.closed, st.lp_wall, st.lp_used);
+        let (n_sol, n_cl, calls, closed, lp_wall, lp_used) = (st.n_sol, st.learned.len(), st.calls, st.closed, st.lp_wall, st.lp_used);
         self.lcgb = Some(st.bank);
         // 試し `ENOMOTO_MIP_KNOWTEST` の `q`: 合間の LCG の解を受け取らない
         if let Some(x) = st.sol.filter(|_| !knowscope::test('q')) {
@@ -33211,26 +33211,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let _ = self.try_incumbent(x);
             self.heur_label = "";
         }
-        // `ENOMOTO_MIP_KNOWCLOSE` の `r`: 合間の LCG は自分の解の値 `best` より良い解だけを探した。木がその解を断っていれば (木の上限の方が緩い)、
-        // 節も閉じた印も使わず、それに頼りうる探索役も捨てる (次に要るときに根から作り直す)
-        let keep = if knowscope::close_has('r') {
-            let lim = self.prune_limit();
-            let u = self.lcg_mark(st.best, lim);
-            let k = knowscope::keep(knowscope::Store::LcgClosed, u, lim);
-            if !k {
-                if self.params.verbose {
-                    eprintln!("MIP: KNOWCLOSE: the LCG in the root LP relied on the cutoff {u:.17e}, tighter than the tree's {lim:.17e}; dropped its clauses and the search engine (closed {closed})");
-                }
-                if closed && knowscope::close_has('b') {
-                    self.alt_floor = self.alt_floor.max(u);
-                }
-                closed = false;
-                self.hy_lcg = None;
+        // `ENOMOTO_MIP_KNOWROOT`: 合間の LCG の節と閉じた印は、自分の解で締めた打ち切り値 `best` より良い解だけで成り立つ。木がその解を受け取って
+        // いれば木の上限は `best` 以下。断っていれば (木の上限の方が緩い)、`best` と木の上限の間は調べていないので、節も閉じた印も使わず、
+        // それに頼りうる探索役も捨てる (次に要るときに根から作り直す)。`best` は定数項を除いた値なので、木の上限も同じ引き算をしてから比べる
+        let lim = self.prune_limit() - self.p.offset;
+        let keep = !knowscope::root_on() || knowscope::keep(knowscope::Store::LcgClosed, st.best, lim);
+        if !keep {
+            self.hy_lcg = None;
+            if self.params.verbose {
+                eprintln!("MIP: KNOWROOT: the LCG in the root LP relied on the cutoff {:.12e}, tighter than the tree's {lim:.12e}; dropped its {n_cl} clauses, closed {closed} and the search engine", st.best);
             }
-            k
-        } else {
-            true
-        };
+        }
+        let closed = closed && keep;
         self.lit_conflicts.mark_lcg = true;
         for cl in st.learned.iter().filter(|_| keep) {
             self.add_lit_conflict(cl);
