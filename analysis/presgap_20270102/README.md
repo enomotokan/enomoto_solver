@@ -481,3 +481,10 @@ puriri (数えを 3 本並べた台での 1 回、秒は目安): 行 4 本、根
 突き合わせ: 型 4 を 1350 問 (締まったもの 927 問)・型 3 を 900 問・割り当て型を 450 問で、誤り 0。
 
 根の LP (25 節の表のうち変わったもの): glass4 1194002400 (1200 は許容のせいで 1e-9 まで詰められず 1194)、joes **−607704727** (28 本とも 0。最適 −607702988)、istanbul 86.62 (2 本)。graphdraw-domain は 15 本、graphdraw-gemcutter は 11 本とも 0.5 ちょうど (gemcutter の根の LP 4310 → 4390)。
+
+## 27. 数え直し (26 節の版、244 問 = 240 問 + b-ball・graphdraw-gemcutter ほか、`probecount2.jsonl`)
+
+試したのは 171 問。締まったのは 20 問、根の LP が上がったのは 17 問、戻したのは 3 問 (co-100・rahue・piperout-08)。**5% 以上は 11 問**: b-ball 100%・joes 99.9%・glass4 98.5%・fastxgemm 97.0%・flugpl 54.0%・istanbul-no-cutoff 20.7%・waihi 12.9%・kumeu 10.9%・puriri 10.0%・dws008-01 8.9%・traininstance6 7.8%。ほかに graphdraw-gemcutter 2.8%・traininstance2 2.4%・graphdraw-domain 1.3%・map16715-04 0.1%・rocI-4-11 0.2%・rocII-5-11 0.1%。
+
+- 手間の中央値は 3.3e8 ticks (22 節は 3e9)。上限の 3e9 に達したのは 8 問 (22 節は 94 問)。
+- 22 節にあって今回ない assign1-5-8 (1.4%) は、やめる決まりか端の直しで取れなくなった (どちらかは見ていない)。
