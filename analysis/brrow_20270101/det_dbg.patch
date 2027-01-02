@@ -1,0 +1,4 @@
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ select_branch_inner の終わりの方、`if let (Some(y), Some(_)) = (brs_y, best) {` の直前に 1 行足す (測りの後に外した)
++        if std::env::var("BRDBG").is_ok() { eprintln!("BRDBG c{} n{} it{} rows{} thr{} tk{:?}", crate::mip::zeroside::child_on() as u8, self.nodes, self.lp.total_iterations(), self.lp.num_rows(), self.params.threads, crate::ticks::raw()); }
