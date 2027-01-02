@@ -1,0 +1,110 @@
+## neos-2746589-doon
+- COPT 元: 31530 rows, 50936 columns and 271072 non-zero elements; 50704 binaries and 224 integers
+- COPT 後: 6360 rows, 33750 columns and 128311 non-zero elements; 33732 binaries and 18 integers
+- COPT 範囲: Range of matrix coefficients: [1e+00,1e+03]; Range of rhs coefficients: [1e+00,4e+03]; Range of bound coefficients: [1e+00,8e+02]; Range of cost coefficients: [2e+00,4e+01]; Density of cost: 99.7%
+- COPT 根の下界の動き: 2.14s 0.000000e+00 (分数 0) → 2.38s 2.002244e+03 (分数 21) → 4.90s 2.002244e+03 (分数 60) → 5.07s 2.003090e+03 (分数 42) → 5.14s 2.004293e+03 (分数 61) → 5.15s 2.004293e+03 (分数 56) → 5.22s 2.004339e+03 (分数 53) → 5.31s 2.004684e+03 (分数 51) → 5.39s 2.004917e+03 (分数 39) → 5.45s 2.006090e+03 (分数 10) → 5.52s 2.006438e+03 (分数 10)
+- Optverse 後: 10371 rows, 33384 columns (33344 binary, 40 integer, 0 continuous) and 132890 nonzeros | Presolve time: 2.35s
+- Optverse 根の下界の動き: 3.0s 0.000000e+00 → 3.3s 1.985940e+03 → 5.4s 1.986090e+03 → 6.8s 1.986407e+03 → 7.6s 1.986713e+03 → 8.2s 1.987496e+03 → 10.2s 1.988409e+03 → 17.9s 1.988985e+03 → 21.2s 1.991372e+03 → 22.5s 1.991390e+03
+- HiGHS 段: 31530 rows, 50936 cols, 271072 nonzeros 0s → 20662 rows, 42528 cols, 198784 nonzeros 0s → 18518 rows, 40502 cols, 172140 nonzeros 1s
+- HiGHS 後: 18518 rows; 40502 cols (40390 binary, 112 integer, 0 implied int., 0 continuous, 0 domain fixed); 172140 nonzeros
+- HiGHS 根の下界: 0.00%
+## neos-3555904-turama
+- COPT 元: 146493 rows, 37461 columns and 793605 non-zero elements; 37461 binaries
+- COPT 後: 14602 rows, 13310 columns and 74928 non-zero elements; 13310 binaries
+- COPT 範囲: Range of matrix coefficients: [1e+00,1e+00]; Range of rhs coefficients: [1e+00,2e+00]; Range of bound coefficients: [1e+00,1e+00]; Range of cost coefficients: [7e-01,2e+01]; Density of cost: 60.2%
+- COPT 根の下界の動き: 6.05s -2.596570e+04 (分数 0) → 6.86s -4.095000e+01 (分数 9) → 7.62s -4.095000e+01 (分数 18) → 7.67s -4.095000e+01 (分数 775) → 8.24s -4.095000e+01 (分数 490) → 8.38s -4.095000e+01 (分数 471) → 8.53s -4.095000e+01 (分数 682) → 8.71s -4.095000e+01 (分数 681) → 8.88s -4.095000e+01 (分数 856) → 9.10s -4.095000e+01 (分数 849) → 9.33s -4.095000e+01 (分数 812) → 9.54s -4.095000e+01 (分数 279) → 9.63s -4.095000e+01 (分数 440) → 9.93s -4.095000e+01 (分数 210)
+- Optverse 後: 15481 rows, 24350 columns (24350 binary, 0 integer, 0 continuous) and 87680 nonzeros | Presolve time: 19.10s
+- Optverse 根の下界の動き: 19.3s -9.220000e+01 → 22.8s -4.120000e+01 → 33.3s -4.080000e+01 → 46.7s -3.973333e+01 → 54.5s -3.619360e+01
+- HiGHS 段: 146493 rows, 37461 cols, 793605 nonzeros 0s → 78971 rows, 33346 cols, 414826 nonzeros 1s → 62179 rows, 22191 cols, 369961 nonzeros 2s → 61884 rows, 22114 cols, 370695 nonzeros 7s
+- HiGHS 後: 61884 rows; 22114 cols (22114 binary, 0 integer, 0 implied int., 0 continuous, 0 domain fixed); 370695 nonzeros
+- HiGHS 根の下界: 0.00%
+## neos-3216931-puriri
+- COPT 元: 5989 rows, 3555 columns and 91691 non-zero elements; 3268 binaries
+- COPT 後: 3350 rows, 2865 columns and 40061 non-zero elements; 2697 binaries and 42 integers
+- COPT 範囲: Range of matrix coefficients: [1e+00,1e+01]; Range of rhs coefficients: [1e+00,2e+01]; Range of bound coefficients: [1e+00,3e+00]; Range of cost coefficients: [4e+01,1e+04]; Density of cost: 48.7%
+- COPT 根の下界の動き: 0.74s -2.485000e+03 (分数 0) → 1.67s 6.037412e+04 (分数 512) → 2.18s 6.054313e+04 (分数 658) → 2.53s 6.066601e+04 (分数 672) → 2.79s 6.071321e+04 (分数 758) → 3.08s 6.075713e+04 (分数 680) → 3.39s 6.082641e+04 (分数 647) → 3.67s 6.098906e+04 (分数 535) → 3.85s 6.104141e+04 (分数 580) → 4.03s 6.111447e+04 (分数 584) → 4.18s 6.116977e+04 (分数 533) → 4.29s 6.124048e+04 (分数 513) → 4.36s 6.124590e+04 (分数 546) → 4.43s 6.125255e+04 (分数 535)
+- Optverse 後: 3983 rows, 3585 columns (3262 binary, 0 integer, 323 continuous) and 43540 nonzeros | Presolve time: 0.19s
+- Optverse 根の下界の動き: 0.2s -6.100000e+03 → 2.3s 5.893963e+04
+- HiGHS 段: 5989 rows, 3555 cols, 91691 nonzeros 0s → 4216 rows, 3471 cols, 77141 nonzeros 0s → 3669 rows, 2861 cols, 68811 nonzeros 3s → 3659 rows, 2853 cols, 63599 nonzeros 3s
+- HiGHS 後: 3659 rows; 2853 cols (2602 binary, 0 integer, 125 implied int., 126 continuous, 0 domain fixed); 63599 nonzeros
+- HiGHS 根の下界: 0.00%
+## traininstance2
+- COPT 元: 15603 rows, 12890 columns and 41531 non-zero elements; 5278 binaries and 2602 integers
+- COPT 後: 846 rows, 434 columns and 2873 non-zero elements; 349 binaries and 85 integers
+- COPT 範囲: Range of matrix coefficients: [1e+00,6e+05]; Range of rhs coefficients: [1e+00,6e+05]; Range of bound coefficients: [1e+00,6e+05]; Range of cost coefficients: [1e+00,1e+00]; Density of cost: 1.2%
+- COPT 根の下界の動き: 0.31s 0.000000e+00 (分数 0) → 0.37s 0.000000e+00 (分数 32) → 0.44s 1.000000e+00 (分数 32) → 0.45s 8.668197e+01 (分数 27) → 0.46s 8.700000e+01 (分数 37) → 0.47s 3.042007e+02 (分数 68) → 0.48s 8.736178e+03 (分数 74) → 0.48s 1.046229e+04 (分数 59) → 0.49s 1.149072e+04 (分数 65) → 0.50s 3.195445e+04 (分数 77) → 0.50s 3.217034e+04 (分数 68) → 0.51s 4.697792e+04 (分数 80) → 0.52s 4.701730e+04 (分数 78) → 0.52s 4.701730e+04 (分数 79)
+- Optverse 後: 865 rows, 449 columns (362 binary, 87 integer, 0 continuous) and 2921 nonzeros | Presolve time: 0.11s
+- Optverse 根の下界の動き: 0.1s 0.000000e+00 → 0.3s 1.106414e+03 → 0.4s 6.633009e+03 → 0.4s 6.998625e+03 → 0.4s 7.082566e+03 → 0.4s 7.378937e+03 → 0.5s 7.985597e+03
+- HiGHS 段: 15603 rows, 12890 cols, 41531 nonzeros 0s → 5501 rows, 2767 cols, 21262 nonzeros 0s → 3387 rows, 1221 cols, 12237 nonzeros 1s → 2446 rows, 1221 cols, 10389 nonzeros 1s
+- HiGHS 後: 2446 rows; 1221 cols (1155 binary, 66 integer, 0 implied int., 0 continuous, 0 domain fixed); 10389 nonzeros
+- HiGHS 根の下界: 0.00%
+## map10
+- COPT 元: 328818 rows, 164547 columns and 549920 non-zero elements; 146 binaries
+- COPT 後: 19253 rows, 9366 columns and 44880 non-zero elements; 118 binaries
+- COPT 範囲: Range of matrix coefficients: [1e+00,1e+07]; Range of rhs coefficients: [9e+07,9e+07]; Range of bound coefficients: [1e+00,1e+00]; Range of cost coefficients: [1e+00,4e+00]; Density of cost: 16.8%
+- COPT 根の下界の動き: 1.70s -1.675000e+03 (分数 0) → 2.35s -6.021762e+02 (分数 65)
+- Optverse 後: 19470 rows, 9447 columns (118 binary, 0 integer, 9329 continuous) and 45194 nonzeros | Presolve time: 33.99s
+- Optverse 根の下界の動き: 34.0s -1.675000e+03 → 36.3s -5.976839e+02 → 38.8s -5.969049e+02 → 39.7s -5.966686e+02 → 40.6s -5.956020e+02 → 41.2s -5.952642e+02 → 42.4s -5.952280e+02 → 43.3s -5.949861e+02 → 43.3s -5.948729e+02
+- HiGHS 段: 328818 rows, 164547 cols, 549920 nonzeros 0s → 71338 rows, 37549 cols, 151723 nonzeros 0s → 39657 rows, 16380 cols, 85792 nonzeros 1s → 28676 rows, 13887 cols, 63828 nonzeros 1s → 28052 rows, 13543 cols, 62457 nonzeros 1s
+- HiGHS 後: 28052 rows; 13543 cols (118 binary, 0 integer, 0 implied int., 13425 continuous, 0 domain fixed); 62457 nonzeros
+- HiGHS 根の下界: 0.00%
+## neos-5107597-kakapo
+- COPT 元: 6498 rows, 3114 columns and 19392 non-zero elements; 2976 binaries
+- COPT 後: 3204 rows, 1512 columns and 9510 non-zero elements; 1443 binaries
+- COPT 範囲: Range of matrix coefficients: [1e+00,8e+03]; Range of rhs coefficients: [1e+00,8e+03]; Range of bound coefficients: [1e+00,5e+02]; Range of cost coefficients: [2e+01,3e+01]; Density of cost: 1.6%
+- COPT 根の下界の動き: 0.54s -7.900200e+04 (分数 0) → 0.65s 0.000000e+00 (分数 41) → 0.70s 0.000000e+00 (分数 40) → 0.72s 2.704056e-02 (分数 40) → 0.75s 1.517706e+00 (分数 33) → 0.77s 1.517706e+00 (分数 30) → 0.78s 9.954744e+00 (分数 30) → 0.80s 2.162341e+02 (分数 33) → 0.82s 2.708661e+02 (分数 25) → 0.83s 2.736093e+02 (分数 25) → 0.85s 2.880151e+02 (分数 28) → 0.85s 3.001003e+02 (分数 30) → 0.86s 3.565115e+02 (分数 27) → 0.87s 4.702262e+02 (分数 24)
+- Optverse 後: 1608 rows, 1512 columns (1443 binary, 0 integer, 69 continuous) and 4767 nonzeros | Presolve time: 0.05s
+- Optverse 根の下界の動き: 0.5s -7.900200e+04 → 0.5s 0.000000e+00 → 2.2s 6.636166e-01 → 2.2s 2.622440e+00
+- HiGHS 段: 6498 rows, 3114 cols, 19392 nonzeros 0s → 3249 rows, 3057 cols, 9702 nonzeros 0s → 3249 rows, 3057 cols, 9702 nonzeros 0s
+- HiGHS 後: 3249 rows; 3057 cols (2976 binary, 0 integer, 0 implied int., 81 continuous, 0 domain fixed); 9702 nonzeros
+- HiGHS 根の下界: 0.00%
+## app1-2
+- COPT 元: 53467 rows, 26871 columns and 199175 non-zero elements; 13300 binaries
+- COPT 後: 36613 rows, 24886 columns and 146578 non-zero elements; 11328 binaries
+- COPT 範囲: Range of matrix coefficients: [1e-06,1e+00]; Range of rhs coefficients: [1e-05,1e+00]; Range of bound coefficients: [7e-02,1e+00]; Range of cost coefficients: [1e+00,1e+00]; Density of cost: 1.0%
+- COPT 根の下界の動き: 3.97s -2.470000e+02 (分数 0) → 4.45s -2.381547e+02 (分数 225) → 4.67s -2.324711e+02 (分数 220) → 4.83s -2.206814e+02 (分数 202) → 5.03s -2.057970e+02 (分数 187) → 5.25s -1.917121e+02 (分数 173) → 5.45s -1.765705e+02 (分数 157) → 5.66s -1.622943e+02 (分数 139) → 5.83s -1.479501e+02 (分数 126) → 6.02s -1.335317e+02 (分数 111) → 6.20s -1.190626e+02 (分数 96) → 6.38s -1.045239e+02 (分数 84) → 6.56s -9.093452e+01 (分数 78) → 6.73s -8.018114e+01 (分数 57)
+- Optverse 後: 7381 rows, 2731 columns (2488 binary, 0 integer, 243 continuous) and 43278 nonzeros | Presolve time: 32.44s
+- Optverse 根の下界の動き: 32.9s -8.800000e+01 → 33.0s -8.695904e+01 → 33.7s -8.647905e+01 → 33.9s -8.552103e+01 → 34.2s -8.373506e+01 → 34.6s -8.165719e+01 → 35.0s -7.964594e+01 → 35.5s -7.836426e+01 → 35.9s -7.769408e+01 → 36.5s -7.653924e+01
+- HiGHS 段: 53467 rows, 26871 cols, 199175 nonzeros 0s → 39849 rows, 13559 cols, 275633 nonzeros 0s → 35689 rows, 11373 cols, 210938 nonzeros 14s → 35339 rows, 11373 cols, 209188 nonzeros 14s
+- HiGHS 後: 35339 rows; 11373 cols (11108 binary, 0 integer, 0 implied int., 265 continuous, 0 domain fixed); 209188 nonzeros
+- HiGHS 根の下界: 0.00%
+## neos-4300652-rahue
+- COPT 元: 76992 rows, 33003 columns and 183616 non-zero elements; 20900 binaries
+- COPT 後: 69261 rows, 27512 columns and 169827 non-zero elements; 20687 binaries
+- COPT 範囲: Range of matrix coefficients: [1e+00,3e+01]; Range of rhs coefficients: [1e+00,4e+01]; Range of bound coefficients: [1e+00,1e+00]; Range of cost coefficients: [3e-03,7e-02]; Density of cost: 37.4%
+- COPT 根の下界の動き: 2.67s 0.000000e+00 (分数 0) → 3.80s 0.000000e+00 (分数 82) → 8.27s 6.400000e-02 (分数 263) → 9.46s 6.173917e-01 (分数 440) → 10.89s 1.094317e+00 (分数 810) → 13.98s 1.593825e+00 (分数 902) → 17.90s 1.988017e+00 (分数 1270) → 21.27s 2.081335e+00 (分数 1367) → 23.51s 2.110571e+00 (分数 1490) → 23.98s 2.113773e+00 (分数 667) → 24.24s 2.117555e+00 (分数 716) → 24.65s 2.121969e+00 (分数 766) → 24.95s 2.123195e+00 (分数 665) → 25.47s 2.126187e+00 (分数 1311)
+- Optverse 後: 70626 rows, 26979 columns (20687 binary, 0 integer, 6292 continuous) and 175956 nonzeros | Presolve time: 2.90s
+- Optverse 根の下界の動き: 4.0s 0.000000e+00 → 12.3s 1.381600e+00 → 22.6s 2.103797e+00 → 25.9s 2.110643e+00 → 27.3s 2.111785e+00
+- HiGHS 段: 76992 rows, 33003 cols, 183616 nonzeros 0s → 70551 rows, 27189 cols, 177132 nonzeros 1s
+- HiGHS 後: 70551 rows; 27189 cols (20837 binary, 0 integer, 0 implied int., 6352 continuous, 0 domain fixed); 177132 nonzeros
+- HiGHS 根の下界: 0.00%
+## neos-5195221-niemur
+- COPT 元: 42256 rows, 14546 columns and 176586 non-zero elements; 9792 binaries
+- COPT 後: 21791 rows, 8596 columns and 101944 non-zero elements; 4672 binaries
+- COPT 範囲: Range of matrix coefficients: [2e-04,1e+02]; Range of rhs coefficients: [2e-04,2e+02]; Range of bound coefficients: [5e-04,1e+00]; Range of cost coefficients: [2e-01,8e-01]; Density of cost: 0.0%
+- COPT 根の下界の動き: 1.21s 5.203190e-04 (分数 0) → 1.98s 5.203190e-04 (分数 997) → 2.67s 5.203190e-04 (分数 1012) → 2.87s 5.203190e-04 (分数 1004) → 3.06s 5.203190e-04 (分数 974) → 3.19s 5.203190e-04 (分数 966) → 3.29s 5.203190e-04 (分数 942) → 3.44s 5.203190e-04 (分数 932) → 3.54s 5.203190e-04 (分数 934) → 3.73s 5.203190e-04 (分数 929) → 3.84s 5.203190e-04 (分数 919) → 3.93s 5.203190e-04 (分数 920) → 4.02s 5.203190e-04 (分数 906) → 4.23s 5.203190e-04 (分数 895)
+- Optverse 後: 23134 rows, 9184 columns (5140 binary, 0 integer, 4044 continuous) and 110126 nonzeros | Presolve time: 0.95s
+- Optverse 根の下界の動き: 1.0s 0.000000e+00 → 3.2s 3.255211e-05 → 5.0s 3.320313e-04 → 9.2s 5.977251e-04 → 11.0s 6.992872e-04
+- HiGHS 段: 42256 rows, 14546 cols, 176586 nonzeros 0s → 29444 rows, 10426 cols, 123957 nonzeros 0s → 23628 rows, 8820 cols, 111424 nonzeros 1s → 22353 rows, 8643 cols, 108888 nonzeros 1s
+- HiGHS 後: 22353 rows; 8643 cols (4693 binary, 0 integer, 0 implied int., 3950 continuous, 0 domain fixed); 108888 nonzeros
+- HiGHS 根の下界: 0.00%
+## supportcase42
+- COPT 元: 18439 rows, 19466 columns and 435653 non-zero elements; 1026 integers
+- COPT 後: 18157 rows, 19183 columns and 435089 non-zero elements; 1026 integers
+- COPT 範囲: Range of matrix coefficients: [2e-04,1e+00]; Range of rhs coefficients: [2e+01,3e+02]; Range of bound coefficients: [3e+02,3e+02]; Range of cost coefficients: [1e+00,1e+00]; Density of cost: 95.4%
+- COPT 根の下界の動き: 0.67s 0.000000e+00 (分数 0) → 1.45s 7.343597e+00 (分数 145) → 2.72s 7.343597e+00 (分数 144) → 2.85s 7.612103e+00 (分数 143)
+- Optverse 後: 17411 rows, 19463 columns (0 binary, 1026 integer, 18437 continuous) and 434623 nonzeros | Presolve time: 0.82s
+- Optverse 根の下界の動き: 2.0s 0.000000e+00 → 111s 7.343539e+00
+- HiGHS 段: 18439 rows, 19466 cols, 435653 nonzeros 0s → 18157 rows, 19183 cols, 435089 nonzeros 0s
+- HiGHS 後: 18157 rows; 19183 cols (0 binary, 1026 integer, 1773 implied int., 16384 continuous, 0 domain fixed); 435089 nonzeros
+- HiGHS 根の下界: 0.00%
+## n3div36
+- COPT 元: 4484 rows, 22120 columns and 340740 non-zero elements; 22120 binaries
+- COPT 後: 4515 rows, 20769 columns and 162588 non-zero elements; 20767 binaries and 2 integers
+- COPT 範囲: Range of matrix coefficients: [1e+00,2e+01]; Range of rhs coefficients: [1e+00,6e+00]; Range of bound coefficients: [1e+00,2e+02]; Range of cost coefficients: [1e+04,1e+05]; Density of cost: 99.2%
+- COPT 根の下界の動き: 0.47s 0.000000e+00 (分数 0) → 0.84s 1.191692e+05 (分数 52) → 2.99s 1.227971e+05 (分数 56) → 3.07s 1.229559e+05 (分数 62) → 3.31s 1.234123e+05 (分数 63)
+- Optverse 後: 4450 rows, 20602 columns (20602 binary, 0 integer, 0 continuous) and 161462 nonzeros | Presolve time: 1.30s
+- Optverse 根の下界の動き: 1.4s 0.000000e+00 → 1.4s 1.143334e+05 → 31.7s 1.177556e+05 → 32.8s 1.193477e+05 → 33.9s 1.199632e+05 → 34.1s 1.200635e+05
+- HiGHS 段: 4484 rows, 22120 cols, 340740 nonzeros 0s → 4453 rows, 20602 cols, 169941 nonzeros 0s
+- HiGHS 後: 4453 rows; 20602 cols (20602 binary, 0 integer, 0 implied int., 0 continuous, 0 domain fixed); 169941 nonzeros
+- HiGHS 根の下界: 0.00%
