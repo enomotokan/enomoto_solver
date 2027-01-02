@@ -1049,12 +1049,17 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         return None;
     }
     crate::phase_timing::mark("xo_ipm_start");
-    let _ = crate::interior_point::kkt::take_too_large();
+    let _ = (crate::interior_point::kkt::take_too_large(), crate::interior_point::kkt::take_no_room());
     // 下のやり直し (`ENOMOTO_XO_IPM_RETRY_PC`) をするか
     let retry_pc = if xo.given_point.is_none() && pc.is_none() && pdlp_mode == 0 && cost_perturb == 0.0 { tunable!("ENOMOTO_XO_IPM_RETRY_PC", 3u8, u8) } else { 0 };
     // 試作 `ENOMOTO_T_XO_IPM_RETRY_UNCONV=1` (既定 0、analysis/rootlp5_20261229 の 4・5 節): やり直しを「受理できないとき」でなく「収束しなかったとき」に
     // 走らせる。停滞は [`WarmStart::stale_stop`] で見つけ、受理できる点があれば、やり直しが収束したときだけ置き換える
     let retry_unconv = retry_pc != 0 && tunable!("ENOMOTO_T_XO_IPM_RETRY_UNCONV", 0u8, u8) != 0;
+    // 試作 `ENOMOTO_IPM_PROGRESS` (既定オフ、analysis/lpcap_20270102): 反復の上限の代わりに進みで止め ([`WarmStart::progress_stop`])、止まったら
+    // 行・列をそろえ、初期点も IPX の作り方に替えてやり直す。やり直しも同じ規則で止まる
+    let progress = retry_pc != 0 && env_def!("ENOMOTO_IPM_PROGRESS", "0").is_some_and(|v| v == "1");
+    let max_iters = if progress && env_str!("ENOMOTO_T_IPM_MAX_ITERS").is_none() { usize::MAX } else { max_iters };
+    let _ = crate::interior_point::boxed::take_no_progress();
     let mut ipm = if let Some((gx, gy, _)) = xo.given_point {
         BoxIpmResult {
             status: Status::Optimal,
@@ -1088,7 +1093,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         }
         r
     } else if pdlp_mode == 0 {
-        if xo.dual_center.is_some() || xo.dual_feasible_known || bound_gap > 0.0 || retry_unconv {
+        if xo.dual_center.is_some() || xo.dual_feasible_known || bound_gap > 0.0 || retry_unconv || progress {
             let warm = WarmStart {
                 y: xo.dual_center,
                 dual_feasible_known: xo.dual_feasible_known,
@@ -1096,6 +1101,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
                 bound_gap,
                 bound_pres: tunable!("ENOMOTO_T_XO_BOUND_PRES", prm::IPM_ACCEPT_REL, f64),
                 stale_stop: retry_unconv.then(|| (prm::IPM_ACCEPT_REL, tunable!("ENOMOTO_T_XO_ACCEPT_GAP_REL", prm::IPM_ACCEPT_GAP_REL, f64))),
+                progress_stop: progress,
                 ..Default::default()
             };
             solve_box_lp_warm(&a_j, &b_j, &c_j, &l_j, &u_j, max_iters, Some(&warm))
@@ -1150,7 +1156,9 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
     // 達しなければ、行・列をそろえた問題 ([`ipm_prescaled`] の `mode` = k) で一度だけ解き直す。mas74 (MIP の根の LP) は上限 6.4e6 の
     // 列があり、そろえない内点法は相補性 1e-60 でもギャップ 0.25 のまま 172 反復で破綻したが、k = 2・3 なら数ミリ秒で収束した。
     crate::interior_point::boxed::clear_prebuilt_kkt();
-    let too_large = crate::interior_point::kkt::take_too_large() && ipm.status == Status::NotSolved && ipm.iters == 0;
+    // メモリが尽きる前に止めたときも、やり直せば同じことになる
+    let too_large = (crate::interior_point::kkt::take_too_large() && ipm.status == Status::NotSolved && ipm.iters == 0) || crate::interior_point::kkt::take_no_room();
+    let stuck = crate::interior_point::boxed::take_no_progress();
     if retry_pc != 0 && !crate::cancel::is_cancelled() && !(xo.dual_feasible_known && ipm.status == Status::Infeasible) {
         let acc_gap = tunable!("ENOMOTO_T_XO_ACCEPT_GAP_REL", prm::IPM_ACCEPT_GAP_REL, f64);
         let ok = ipm.rel_res.0.max(ipm.rel_res.1) <= prm::IPM_ACCEPT_REL && ipm.rel_res.2 <= acc_gap;
@@ -1160,7 +1168,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         if same && debug {
             eprintln!("CROSSOVER ipm: KKT factor too large; not retrying with prescaling mode {retry_pc} (same pattern)");
         }
-        if ipm.status != Status::Optimal && (retry_unconv || !(ipm.status == Status::NotSolved && ok)) && !same {
+        if ipm.status != Status::Optimal && (retry_unconv || stuck || !(ipm.status == Status::NotSolved && ok)) && !same {
             if debug {
                 eprintln!("CROSSOVER ipm status={:?} iters={} rel_res={:?}; retrying with prescaling mode {retry_pc}", ipm.status, ipm.iters, ipm.rel_res);
             }
@@ -1173,6 +1181,8 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
                 lower_bound: if bound_gap > 0.0 { Some(&lb_fn) } else { None },
                 bound_gap,
                 bound_pres: tunable!("ENOMOTO_T_XO_BOUND_PRES", prm::IPM_ACCEPT_REL, f64),
+                progress_stop: progress,
+                init_ipx: progress,
                 ..Default::default()
             };
             let mut r = solve_box_lp_warm(&a_s, &b_s, &c_s, &l_s, &u_s, max_iters, Some(&warm));
@@ -2117,6 +2127,8 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         let dist = (x[j] - std.lb[j]).min(std.ub[j] - x[j]);
         dist / s[j].abs().max(1e-12)
     };
+    // 先に選びたい候補の数 (2 段の並びの前の段。段がなければ全部)
+    let mut tier1 = cand_b.len();
     if li_order == 1 {
         cand_b.sort_by(|&a, &b| li_score(b).partial_cmp(&li_score(a)).unwrap_or(std::cmp::Ordering::Equal));
     } else if li_order == 2 {
@@ -2134,6 +2146,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         let mut sc: Vec<f64> = cand_b.iter().map(|&j| li_score(j)).collect();
         let (_, &mut thr, _) = sc.select_nth_unstable_by(excess, |a, b| a.total_cmp(b));
         let (mut t0, t1): (Vec<usize>, Vec<usize>) = cand_b.iter().partition(|&&j| li_score(j) >= thr);
+        tier1 = t0.len();
         t0.extend(t1);
         cand_b = t0;
     }
@@ -2218,6 +2231,23 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
     let mut li_match_ok = match_min_m > 0 && m >= match_min_m && cand_d.is_empty();
     let elim_budget = tunable!("ENOMOTO_T_XO_LI_ELIM_BUDGET", 50.0f64, f64) * cand_b.iter().map(|&j| col(std, j).len()).sum::<usize>() as f64;
     let mut switched: Option<Vec<(usize, Option<usize>)>> = None;
+    let li_log_every = (cand_b.len() / 20).max(1);
+    // 試作 `ENOMOTO_XO_LI_LU=1` (既定オフ、analysis/lpbasis_20270102): 列の順を先に決める消去の手間が膨らんだら、残りの詰まり具合で
+    // ピボットを選ぶ Markowitz 消去 ([`sparse_lu::MarkowitzColumnSelector`]) を別に始め、2 つを手間の予算を倍々に増やしながら
+    // 交互に進めて、先に終わった方を使う。どちらが速いかを大きさで決め打ちせず、遅い方に払う手間は速い方の定数倍で済む。
+    // 順を先に決める消去は、塊の中の並びが偶然よい (帯状など) ときだけ安く、並べ替えると急に密になる (cont1・cont11)。
+    let li_lu_on = env_def!("ENOMOTO_XO_LI_LU", "0").is_some_and(|v| matches!(v, "1" | "2"));
+    let li_lu = li_lu_on && int_hint.is_none() && matches!(li_order, 0 | 3);
+    let cand_nnz = cand_b[..tier1].iter().map(|&j| col(std, j).len()).sum::<usize>() as f64;
+    // Markowitz 消去の用意 (行への並べ替え・次数のバケット・列の写し) の手間の見積もり。これを超えるまでは始めない
+    let mut lu_next = LI_LU_SETUP_WORK * (cand_nnz + m as f64);
+    let mut lu: Option<sparse_lu::MarkowitzColumnSelector> = None;
+    let mut lu_won = false;
+    // `=2`: マッチングの順 (上) は使わない。大きな塊ではマッチングを作るだけで数秒かかり (cont11 で 4.9 秒)、塊が大きくて結局使えない
+    if li_lu && env_def!("ENOMOTO_XO_LI_LU", "0").is_some_and(|v| v == "2") {
+        li_match_ok = false;
+    }
+    let mut lu_tick = 0usize;
     for &j in &cand_b {
         if sel.full() {
             break;
@@ -2233,8 +2263,55 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
             }
             li_match_ok = false;
         }
+        if li_lu && (sel.stat[0] + sel.stat[1] + sel.stat[3]) as f64 > lu_next {
+            let lt0 = Instant::now();
+            let l = lu.get_or_insert_with(|| {
+                let cols: Vec<&[(usize, f64)]> = cand_b[..tier1].iter().map(|&j| col(std, j)).collect();
+                sparse_lu::MarkowitzColumnSelector::new(m, &cols, sel.piv_rel, tunable!("ENOMOTO_T_XO_LI_TOL", prm::LI_TOL, f64))
+            });
+            let fin = l.run(lu_next, &mut || g5cancel_tick(&mut lu_tick));
+            if debug {
+                eprintln!(
+                    "CROSSOVER basis markowitz: static work={} tried={g5k} | pivots={} rejected={} work={} done={fin:?} took={:.3}s t={:.3}s",
+                    sel.stat[0] + sel.stat[1] + sel.stat[3], l.pivots.len(), l.rejected, l.work(), lt0.elapsed().as_secs_f64(), t0.elapsed().as_secs_f64()
+                );
+            }
+            match fin {
+                None => return None,
+                Some(true) => {
+                    lu_won = true;
+                    break;
+                }
+                Some(false) => lu_next *= 2.0,
+            }
+        }
         if sel.try_add(j, col(std, j)) {
             st.li_from_b += 1;
+        }
+        if debug && g5k % li_log_every == 0 {
+            eprintln!(
+                "CROSSOVER basis progress: tried={g5k} chosen={} reach={} elim={} nnz(L)={} scanned={} t={:.3}s",
+                sel.chosen.len(), sel.stat[0], sel.stat[1], sel.stat[2], sel.stat[3], t0.elapsed().as_secs_f64()
+            );
+        }
+    }
+    if let Some(l) = lu.take().filter(|_| lu_won) {
+        let row_cnt = std::mem::take(&mut sel.row_cnt);
+        sel = BasisSelector::new(m, n);
+        sel.row_cnt = row_cnt;
+        st.li_from_b = l.pivots.len();
+        sel.preload(&cand_b, l);
+        // 後の段の候補 (境界に近い方) は、選んだ列の L の続きで従来どおり 1 列ずつ試す
+        for &j in &cand_b[tier1..] {
+            if sel.full() {
+                break;
+            }
+            if g5cancel_tick(&mut g5k) {
+                return None;
+            }
+            if sel.try_add(j, col(std, j)) {
+                st.li_from_b += 1;
+            }
         }
     }
     if let Some(ord) = switched {
@@ -5070,6 +5147,9 @@ fn g5cancel_tick(k: &mut usize) -> bool {
     hit
 }
 
+/// 試作 `ENOMOTO_XO_LI_LU`: Markowitz 消去の用意の手間の見積もり (候補の非零 1 個・行 1 本あたり、消去で触れる L の非零の数に直した値)。
+const LI_LU_SETUP_WORK: f64 = 20.0;
+
 struct BasisSelector {
     m: usize,
     /// しきい値つきの部分ピボットの比 ([`prm::LI_PIV_REL`])。
@@ -5122,6 +5202,19 @@ impl BasisSelector {
             topo: Vec::new(),
             stack: Vec::new(),
         }
+    }
+
+    /// Markowitz 消去で選んだ列 (候補 `cand` の番号) とその L を、ここまでに受理した列として引き継ぐ (空の状態で呼ぶ)。
+    fn preload(&mut self, cand: &[usize], l: sparse_lu::MarkowitzColumnSelector) {
+        debug_assert!(self.chosen.is_empty());
+        for (k, &(i, c)) in l.pivots.iter().enumerate() {
+            self.chosen.push(cand[c]);
+            self.is_chosen[cand[c]] = true;
+            self.piv.push(i);
+            self.pivot_of_row[i] = k;
+        }
+        self.stat[2] = l.l_cols.iter().map(|c| c.len() as u64).sum();
+        self.lcols = l.l_cols;
     }
 
     fn full(&self) -> bool {

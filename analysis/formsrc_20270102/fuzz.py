@@ -184,7 +184,38 @@ def gen_t(seed):
     return [0.] * len(up), up, c, it, rows, rl, ru
 
 
-GEN = {"t": gen_t, "l": gen_l, "k": gen_k, "K": gen_k, "p": gen_p, "n": gen_n, "m": gen_m, "h": gen_h}
+def gen_c(seed):
+    """多品種の網の設計: 点 3〜6、品種 1〜3、枝の容量の段 1〜3 (0-1 で高々 1 つ、または上限 1〜3 の整数)、両向き、需要の等式・不等式、行の向きと倍率"""
+    r = np.random.default_rng(seed); V, Q, L = int(r.integers(3, 7)), int(r.integers(1, 4)), int(r.integers(1, 4)); up, c, it, rows, rl, ru = [], [], [], [], [], []
+    def col(u, k, i): up.append(float(u)); c.append(float(k)); it.append(bool(i)); return len(up) - 1
+    def add(d, l, u):
+        s = float(r.choice([1., -1., 2.])); d = {j: v * s for j, v in d.items()}; l, u = (l * s, u * s) if s > 0 else (u * s, l * s); rows.append(sorted(d.items())); rl.append(float(l)); ru.append(float(u))
+    E = [(a, b) for a in range(V) for b in range(a) if r.random() < .8]; one = r.random() < .5; two = r.random() < .6
+    F = {(q, a, b): col(INF, r.integers(0, 3), False) for q in range(Q) for e in E for a, b in ([e, e[::-1]] if two else [e])}
+    for q in range(Q):
+        s = int(r.integers(V)); d = -r.integers(0, 8, V).astype(float); d[s] = 0; d[s] = -d.sum(); eq = r.random() < .6
+        for v in range(V):
+            w = {j: (1. if b == v else -1.) for (k, a, b), j in F.items() if k == q and v in (a, b)}
+            if w: add(w, -d[v], -d[v] if eq else INF)
+    for a, b in E:
+        X = [col(1 if one else r.integers(1, 4), r.integers(3, 30), True) for _ in range(L)]; u = np.cumsum(r.integers(2, 12, L)); add({**{j: 1. for (q, x, y), j in F.items() if {x, y} == {a, b}}, **{j: -float(k) for j, k in zip(X, u)}}, -INF, float(r.choice([0, 0, 2])))
+        if one and L > 1: add({j: 1. for j in X}, -INF, 1.)
+    return [0.] * len(up), up, c, it, rows, rl, ru
+
+
+def gen_g(seed):
+    """手 c の網 (半分は、等式のつり合いの行の ±1 倍を容量の行に足して形を崩す) か、手 k の形"""
+    r = np.random.default_rng(seed + 7)
+    if r.random() < .3: return gen_k(seed)
+    c, up, k, it, rows, rl, ru = gen_c(seed); eq = [i for i in range(len(rows)) if rl[i] == ru[i]]; cap = [i for i in range(len(rows)) if any(it[j] for j, _ in rows[i]) and any(not it[j] for j, _ in rows[i])]
+    for _ in range(int(r.integers(0, 4)) if eq and cap else 0):
+        i, e, s = int(r.choice(cap)), int(r.choice(eq)), float(r.choice([1., -1.])); d = dict(rows[i])
+        for j, v in rows[e]: d[j] = d.get(j, 0.) + s * v
+        rows[i] = sorted((j, v) for j, v in d.items() if v); rl[i] += s * rl[e]; ru[i] += s * rl[e]
+    return c, up, k, it, rows, rl, ru
+
+
+GEN = {"c": gen_c, "g": gen_g, "t": gen_t, "l": gen_l, "k": gen_k, "K": gen_k, "p": gen_p, "n": gen_n, "m": gen_m, "h": gen_h}
 
 
 def highs(p):
@@ -202,7 +233,9 @@ if __name__ == "__main__":
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
         from mip_fuzz_bigm import ours, viol
         for s in range(int(sys.argv[3]), int(sys.argv[3]) + int(sys.argv[2])):
-            p = GEN[sys.argv[4]](s); st, z, x = ours(p); w = viol(p, x) if x else None; print("R " + json.dumps([s, st, z, w[0] if w else None]), flush=True)
+            p = GEN[sys.argv[4][0]](s)
+            if not p[0]: continue   # 列のない問題
+            st, z, x = ours(p); w = viol(p, x) if x else None; print("R " + json.dumps([s, st, z, w[0] if w else None]), flush=True)
         sys.exit()
     N, S0, arms = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3].split(",") if len(sys.argv) > 3 else ["k"]
     base = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")} | dict(ENOMOTO_MIP_THREADS=os.environ.get("T", "1"), OPENBLAS_NUM_THREADS="1", ENOMOTO_MIP_LOG="1") | ({} if os.environ.get("DEEP") == "0" else dict(ENOMOTO_MIP_PRELCG="0", ENOMOTO_MIP_ROOTLCG="0"))
@@ -212,7 +245,8 @@ if __name__ == "__main__":
         w0, err = [open(f"/tmp/fz_{os.getpid()}_{a}_{o}").read() for o in (0, 1)]; hit = sum("FORMUP" in l and " 0 rows" not in l and ("front" not in l or "no violated" in l) and " 0 fixed" not in l for l in err.splitlines())
         [os.unlink(f"/tmp/fz_{os.getpid()}_{a}_{o}") for o in (0, 1)]; bad = [0, 0]; inf = 0
         for s in range(S0, S0 + N):
-            t, z = highs(GEN[a](s)); inf += t != "optimal"
+            if not GEN[a[0]](s)[0]: continue
+            t, z = highs(GEN[a[0]](s)); inf += t != "optimal"
             for o in (0, 1):
                 r = R[o].get(s); ok = r is not None and (r[0] == "infeasible" if t == "infeasible" else r[0] == "optimal" and abs(r[1] - z) <= 1e-5 * (1 + abs(z)) and (r[2] or 0) <= 2e-6)
                 if not ok:
