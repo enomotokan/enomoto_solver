@@ -18653,7 +18653,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     #[inline]
     fn bfl(&self, j: usize, v: f64) -> f64 {
         match self.dom.cong.as_deref().filter(|t| hnfbr_on() && t.m.get(j).is_some_and(|&m| m > 1)) {
-            Some(t) => t.round_down(j, (v + FEASTOL).floor()),
+            Some(t) => t.round_down(j, super::problem::int_up(v)),
             None => v.floor(),
         }
     }
@@ -18662,7 +18662,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     #[inline]
     fn bce(&self, j: usize, v: f64) -> f64 {
         match self.dom.cong.as_deref().filter(|t| hnfbr_on() && t.m.get(j).is_some_and(|&m| m > 1)) {
-            Some(t) => t.round_up(j, (v - FEASTOL).ceil()),
+            Some(t) => t.round_up(j, super::problem::int_lo(v)),
             None => v.ceil(),
         }
     }

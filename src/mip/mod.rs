@@ -43,6 +43,7 @@ pub(crate) mod formup;
 pub(crate) mod vallink;
 mod zerocol;
 pub(crate) mod psplit;
+pub(crate) mod eqact;
 pub(crate) mod eqlit;
 pub(crate) mod symbrk;
 pub(crate) mod symkeep;
@@ -11262,6 +11263,24 @@ fn presolve_mip(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Opti
                 let scaling = crate::presolve::scaling::Scaling { d: vec![1.0; q.n], e_a: Vec::new(), e_g: Vec::new() };
                 Some(Presolved::Reduced { prob: q, postsolve: Vec::new(), scaling })
             });
+        }
+    }
+    // 試作 `ENOMOTO_MIP_EQACT` (既定は切、[`eqact`]): 「ちょうど 1 つ」の等式を使う活動量で境界を締めてから、残りの前処理に渡す (かけ直しのたびに見直す)
+    thread_local!(static EQACT_IN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    if eqact::on() && !submip && !presolve_stop() && !EQACT_IN.with(|f| f.replace(false)) {
+        match eqact::apply(p) {
+            Err(()) => return Some(Presolved::Infeasible),
+            Ok(Some(q)) => {
+                // すぐ下の呼び出しの入口だけを飛ばす (その中のかけ直しでは、またここを通る)
+                EQACT_IN.with(|f| f.set(true));
+                let r = presolve_mip(&q, verbose, submip, lp_probe_secs);
+                EQACT_IN.with(|f| f.set(false));
+                return r.or_else(|| {
+                    let scaling = crate::presolve::scaling::Scaling { d: vec![1.0; q.n], e_a: Vec::new(), e_g: Vec::new() };
+                    Some(Presolved::Reduced { prob: q, postsolve: Vec::new(), scaling })
+                });
+            }
+            Ok(None) => {}
         }
     }
     // `ENOMOTO_MIP_CONGFIX` (既定オン、[`hnf::candidates`]): 等式の合同で候補を消してから本体に渡す。前処理のかけ直し (入れ子の呼び出し) の
