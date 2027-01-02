@@ -228,6 +228,13 @@ impl MipParams {
         self.wall_end.or_else(|| self.time_limit.is_finite().then(|| start + Duration::from_secs_f64(self.time_limit.max(0.0))))
     }
 
+    /// 使った時間を `time_limit` から引いて次の段に渡すときの時計。1 スレッドのサブ MIP ([`det1t_nonet`]) では手間の秒で数える:
+    /// サブ MIP では `time_limit` が割合で決める量の基準 ([`Self::frac_tl`]) でもあるので、壁時計の秒を引くとカットの LP の上限などが揺れる
+    /// (supportcase42。analysis/det1t_20270102)
+    pub(crate) fn lap(&self) -> LapClock {
+        LapClock::start((self.wall_end.is_some() || self.net) && det1t_nonet())
+    }
+
     /// 割合で決める量 (時間の上限の x 倍) の基準。`ENOMOTO_MIP_TIMEDEP` の `b` (既定、analysis/timedep_20261114.md・det1t_20261120) なら外側の求解では
     /// 元の時間上限 `tl_base` (前処理・再スタートに使った壁時計の秒で変わらない)、それ以外は `time_limit` (残り時間)。期限は `time_limit` のまま
     pub fn frac_tl(&self) -> f64 {
