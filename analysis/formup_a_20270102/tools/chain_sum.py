@@ -41,7 +41,7 @@ for L in lines:
             for sg in (1,-1):
                 D=sg*float(d[k:l+1].sum())
                 if D>1e-9: SR.append((L,k,l,sg,D,at,d))
-print('区間の和',len(SR)); B={}
+print('区間の和',len(SR)); B={}; OP=np.load(sys.argv[4]) if len(sys.argv)>4 else None; worst=0.
 def base(a):
     L,k,l,sg,D,at,d=SR[a]
     if a not in B:
@@ -67,5 +67,6 @@ while time.time()-T0<TL:
     V.sort(key=lambda t:-t[0]); V=V[:2000]
     if not V: print('切る式なし'); break
     for _,a,ch in V:
-        w=collections.defaultdict(float); [w.__setitem__(j,w[j]+c) for j,c in ch]; h.addRow(SR[a][4],INF,len(w),np.array(list(w),dtype=np.int32),np.array(list(w.values()),dtype=float)); na+=1
+        w=collections.defaultdict(float); [w.__setitem__(j,w[j]+c) for j,c in ch]; worst=max(worst,(SR[a][4]-sum(c*OP[j] for j,c in w.items()))/SR[a][4]) if OP is not None else 0.; h.addRow(SR[a][4],INF,len(w),np.array(list(w),dtype=np.int32),np.array(list(w.values()),dtype=float)); na+=1
     h.run(); rd+=1; print('周',rd,'足した',na,'LP',h.getInfo().objective_function_value,round(time.time()-T0,1),flush=True)
+print('終わり LP',h.getInfo().objective_function_value,'最適解の一番大きい破れ (右辺との比)',worst)

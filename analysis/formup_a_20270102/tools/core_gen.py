@@ -41,7 +41,8 @@ if __name__=='__main__':
     p=sys.argv[2]; out=f'{W}/w/cg{sys.argv[1]}.jsonl'; g=load(p); r=dict(p=p)
     if g['A'].shape[0]:
         a=lp(g,tl=60.); r.update(lp0=a[0] if a[1]=='Optimal' else None,m=g['A'].shape[0],nI=int(g['I'].sum()),n=len(g['c']),nnz=int(g['A'].nnz))
-        if a[1]=='Optimal':
+        if a[1]=='Optimal' and len(a[4])!=r['m']: a=lp(g,solver='simplex',tl=60.,pre='off')
+        if a[1]=='Optimal' and len(a[4])==r['m']:
             R,nb,nd=sets(g,a[4]); r.update(nb=nb,nd=nd)
             for k,S in R.items():
                 q,_,hit=drop(g,S) if S.any() else (None,None,np.zeros(1,bool)); D=dict(S=int(S.sum()),SI=int((S&g['I']).sum()),H=int(hit.sum()),nz=int(q['A'].nnz) if q else r['nnz'],left=int(q['I'].sum()) if q else r['nI'],cost=bool(q is not None and (q['c']!=0).any()))
