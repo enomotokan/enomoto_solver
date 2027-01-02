@@ -1,0 +1,34 @@
+"""同じ役の 0-1 の組を 1 本にまとめる (huahum 型)。python3 dupsw.py MPS out.mps
+条件: 0-1 の列 a・b の目的が 0 で、a の出る行と b の出る行が 1 対 1 に対応し、対応する行は a と b の係数・右辺・ほかの列と係数が同じ (ほかの列に 0-1 があってもよい)。
+このとき (a, b) の値が違う解は、a と b を同じ値にした解に負けない側が必ずある (行ごとに、係数の符号から「緩い側」が決まり、全部の行で同じ側なら)。ここでは係数が全部同じ符号の向きの組 (行の左辺 ≤ 右辺で、係数 c・c) だけを扱い、
+a = b にしても最適解が 1 つ残ることを、行ごとの (min / max) で確かめる: 行 r で係数 c < 0 なら行は 240 min(a,b) 側、c > 0 なら max 側。全行がどちらかに決まれば (a,b) を (1,1) か (0,0) にした方が、全部の行で緩いか同じ… とは限らないので、
+組ごとに 4 通りの (a,b) で行の右辺の実効値を比べ、(1,0)・(0,1) が (0,0) か (1,1) のどちらかに全行で負ける (右辺が小さいか同じ) ことを確かめてから、b を a に置き換える。"""
+import sys, numpy as np, scipy.sparse as sp
+from lib import *
+m = hpre(read(sys.argv[1])); A = m['A'].tocsr(); C = m['A'].tocsc(); n = len(m['c'])
+B = [j for j in range(n) if m['I'][j] and m['lb'][j] == 0 and m['ub'][j] == 1 and m['c'][j] == 0]
+def sig(j):
+    out = []
+    for i, v in zip(C.indices[C.indptr[j]:C.indptr[j+1]], C.data[C.indptr[j]:C.indptr[j+1]]):
+        s, e = A.indptr[i:i+2]; out.append((i, v, frozenset((k, a) for k, a in zip(A.indices[s:e], A.data[s:e]) if k != j), m['rl'][i], m['ru'][i]))
+    return out
+S = {j: sig(j) for j in B}; key = {}
+for j in B: key.setdefault(frozenset((v, F, l, u) for _, v, F, l, u in S[j]), []).append(j)
+sub = {}; drop = set()
+for g in key.values():
+    if len(g) < 2: continue
+    a = g[0]
+    for b in g[1:]:
+        # 行は片側 (≤) だけ、と決めて 4 通りを比べる: 行の左辺の a・b 以外は同じなので、a·c + (ほか) ≤ u と b·c + (ほか) ≤ u の 2 行の実効の右辺は u − c·a と u − c·b。
+        # (a,b) の実効の右辺の組 = 各「行の型」で min(u − c a, u − c b)。(1,0) の値は、どの型でも (0,0) か (1,1) のどちらかの、同じ側以下であればよい
+        ok = all(l == -INF for _, v, F, l, u in S[a])
+        if not ok: continue
+        r10 = [min(u - v * 1, u - v * 0) for _, v, F, l, u in S[a]]; r00 = [u for _, v, F, l, u in S[a]]; r11 = [u - v for _, v, F, l, u in S[a]]
+        if all(x <= y for x, y in zip(r10, r00)) or all(x <= y for x, y in zip(r10, r11)):
+            sub[b] = a; drop |= {i for i, *_ in S[b]}
+print('0-1 (目的 0)', len(B), 'まとめた', len(sub), '外した行', len(drop))
+keep = [i for i in range(A.shape[0]) if i not in drop]; cols = [j for j in range(n) if j not in sub]
+q = dict(m); q['A'] = A[keep][:, cols].tocsc(); q['rl'] = m['rl'][keep]; q['ru'] = m['ru'][keep]
+for k in ('c', 'lb', 'ub', 'I'): q[k] = m[k][cols]
+q['cn'] = [m['cn'][j] for j in cols] if m.get('cn') else None; q['rn'] = None
+print('LP 前', lp(m)[0], '後', lp(q)[0]); write(q, sys.argv[2])
