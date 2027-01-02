@@ -39,8 +39,28 @@ index 90bf0c1f3..b5a62da00 100644
              self.altroot_stop("the turn did not raise the global lower bound");
          }
          AltStep::Tree
+diff --git a/src/mip/cuts.rs b/src/mip/cuts.rs
+index 27f7310ec..02951cce1 100644
+--- a/src/mip/cuts.rs
++++ b/src/mip/cuts.rs
+@@ -4493,6 +4493,15 @@ fn generate_cuts_impl(vars: &CutVars, base: &[(usize, f64)], rhs: f64, flow_cove
+     let rhs_noised = rhs + base_rhs_noise(vars, base);
+     let sub = substitute_noised(vars, base, rhs_noised);
+     mark(0, &mut prof);
++    // 診断 `ENOMOTO_RTG_GEN` (analysis/roottreegap_20270102): 集約した行ごとに、置き換えの結果と行の中身を書く
++    if base.len() > 1 && env_str!("ENOMOTO_RTG_GEN").is_some() {
++        let inf: Vec<(usize, f64, f64, f64, f64, bool)> = base.iter().filter(|&&(k, a)| a != 0.0 && (!vars.lo[k].is_finite() && !vars.up[k].is_finite() || a.abs() < 1e-7)).map(|&(k, a)| (k, a, vars.lo[k], vars.up[k], vars.x[k], vars.is_int[k])).collect();
++        let amax = base.iter().fold(0.0f64, |m, t| m.max(t.1.abs()));
++        match &sub {
++            None => eprintln!("RTGGEN none len {} ints {} amax {amax:.3e} odd {} {:?}", base.len(), base.iter().filter(|t| vars.is_int[t.0]).count(), inf.len(), &inf[..inf.len().min(3)]),
++            Some((t, b)) => eprintln!("RTGGEN some len {} ints {} amax {amax:.3e} terms {} (int {}, frac {}) beta {b:.6e} maxact {:.6e} odd {}", base.len(), base.iter().filter(|t| vars.is_int[t.0]).count(), t.len(), t.iter().filter(|t| t.int).count(), t.iter().filter(|t| t.int && (t.yv - t.yv.round()).abs() > 1e-6).count(), t.iter().filter(|t| t.int && t.a > 0.0).map(|t| t.a * t.yu).sum::<f64>(), inf.len()),
++        }
++    }
+     let Some((terms, beta)) = sub else {
+         return out;
+     };
 diff --git a/src/mip/separation.rs b/src/mip/separation.rs
-index 3a652c94c..468043cd6 100644
+index 3a652c94c..9d931759e 100644
 --- a/src/mip/separation.rs
 +++ b/src/mip/separation.rs
 @@ -14016,7 +14016,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
@@ -52,7 +72,38 @@ index 3a652c94c..468043cd6 100644
                      ok = false;
                  }
                  for &j in &touched {
-@@ -16614,6 +16614,11 @@ fn cut_rows_amplified(w: &[f64], keep: f64, m0: usize) -> bool {
+@@ -15296,10 +15296,12 @@ fn finish_cut_impl_ws(
+             }
+             // 下限で閾値が上がった分 (以前の閾値を超え、新しい閾値以下) で境界が無限なら、吸収できないので捨てる (HiGHS も捨てる)
+             if by_floor {
++                if env_str!("ENOMOTO_RTG_GEN").is_some() && lp_rows.len() > 10000 { eprintln!("RTGFIN floor c {c:.3e} cmax {cmax:.3e} n {}", dense.len()); }
+                 SMALL_FLOOR_STATS[3].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                 return None;
+             }
+             if c.abs() <= 1e-9 * cmax {
++                if env_str!("ENOMOTO_RTG_GEN").is_some() && lp_rows.len() > 10000 { eprintln!("RTGFIN tiny c {c:.3e} cmax {cmax:.3e} int {} lo {} up {} n {}", is_int[j], lo[j], up[j], dense.len()); }
+                 return None;
+             }
+         }
+@@ -15411,7 +15413,8 @@ fn finish_cut_impl_ws(
+     let cmax = coefs.iter().fold(0.0f64, |m, &(_, c)| m.max(c.abs()));
+     let cmin = coefs.iter().fold(f64::INFINITY, |m, &(_, c)| m.min(c.abs()));
+     FINISH_DYN.with(|c| c.set(cmax / cmin));
+-    if cmax / cmin > 1e6 {
++    if cmax / cmin > env_str!("ENOMOTO_RTG_DYN").and_then(|v| v.parse().ok()).unwrap_or(1e6) {
++        if env_str!("ENOMOTO_RTG_GEN").is_some() && lp_rows.len() > 10000 { eprintln!("RTGFIN dyn {:.3e} n {}", cmax / cmin, coefs.len()); }
+         FINISH_DYN_REJ.with(|c| c.set(true));
+         return None;
+     }
+@@ -15426,6 +15429,7 @@ fn finish_cut_impl_ws(
+     let viol = act - rhs;
+     // 伝播専用の行 ([`finish_cut_any`]) は LP 解を切らなくても通す
+     let any = FINISH_ANY.with(|c| c.get());
++    if env_str!("ENOMOTO_RTG_GEN").is_some() && lp_rows.len() > 10000 { eprintln!("RTGFIN viol {viol:.3e} rhs {rhs:.3e} eff {:.3e} dyn {:.2e} n {}", viol / norm, cmax / cmin, coefs.len()); }
+     if !any && viol <= 1e-6 * (1.0 + rhs.abs()) {
+         return None;
+     }
+@@ -16614,6 +16618,11 @@ fn cut_rows_amplified(w: &[f64], keep: f64, m0: usize) -> bool {
  }
  
  /// tableau の行の [`keep_tiny`]
@@ -64,7 +115,7 @@ index 3a652c94c..468043cd6 100644
  /// tableau 行の集約 `Σ_i w_i (a_i x − r_i)` を、重みの比が大きすぎて (`wmax / 最小の重み > 1e6`、`tab_budget` なら重みが 1 本以下も) 使わないか。
  /// 集約の後の判定 (`ok`) と同じ値を、集約の前に重み `w[..mr]` だけから出す (重みは `wmin_keep` を超えるものだけ数える)
  fn tab_weight_reject(w: &[f64], mr: usize, wmax: f64, wmin_keep: f64, tab_budget: bool) -> bool {
-@@ -16624,7 +16629,7 @@ fn tab_weight_reject(w: &[f64], mr: usize, wmax: f64, wmin_keep: f64, tab_budget
+@@ -16624,7 +16633,7 @@ fn tab_weight_reject(w: &[f64], mr: usize, wmax: f64, wmin_keep: f64, tab_budget
              cnt += 1;
          }
      }

@@ -3449,8 +3449,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if outer && super::formup::has('t') && !self.formup_trial() {
             return false;
         }
-        if outer && super::formup::soft_on() && !self.formup_front() {
-            return false;
+        let soft = outer && super::formup::soft_on();
+        if soft && !super::formup::has('2') {
+            if self.formup_front().is_none() {
+                return false;
+            }
+        } else if soft && !super::formstage::log() {
+            // 札 `2`: カットのループの後の LP でも破れる行だけを足し、下界が伸びたらループをもう一度回す
+            let ok = self.root_cut_loop_plain(root_iters);
+            if !ok || self.early_restart || self.time_up() {
+                return ok;
+            }
+            return match self.formup_front() {
+                None => false,
+                Some(0) => true,
+                Some(_) => self.time_up() || self.root_cut_loop_plain(root_iters),
+            };
         }
         if outer && super::formstage::log() {
             return self.root_cut_loop_form(root_iters);
@@ -3688,11 +3702,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// 試作 `ENOMOTO_MIP_FORMUP` の足すだけの手 ([`super::formup::Soft`]): カットのループの前に、LP 解が破る行だけを足して解き直すのを、破れがなくなるまで回す。
     /// 1 回で下界が伸びなければ (停滞の判定はループと同じ相対 1e-4)、その回の行・LP の状態・手間の数えを足す前に戻して終える。
-    /// 1 回の LP の手間はそこまでの求解の手間まで。偽は LP が最適に戻らなかったとき
-    fn formup_front(&mut self) -> bool {
+    /// 1 回の LP の手間はそこまでの求解の手間まで。返すのは伸びた回の数 (`None` は LP が最適に戻らなかったとき)
+    fn formup_front(&mut self) -> Option<usize> {
         let p = self.p;
         let (t0, tk0) = (std::time::Instant::now(), crate::ticks::total());
-        let Some(soft) = super::formup::Soft::new(p, self.root_lp_ticks) else { return true };
+        let Some(soft) = super::formup::Soft::new(p, self.root_lp_ticks) else { return Some(0) };
         let det = t0.elapsed().as_secs_f64();
         // 伸びは下界の大きさに対する比で見る (niemur は最適値が 0.0038 なので、1 を下限にした尺度では伸びが見えない)。1e-9 は目的値の計算の誤差
         let gained = |a: f64, b: f64| {
@@ -3753,7 +3767,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.params.restarts, o0 + p.offset, self.lp.objective() + p.offset, crate::ticks::total() - tk0, self.root_lp_ticks, self.lp.total_iterations() - i0, t0.elapsed().as_secs_f64()
             );
         }
-        true
+        Some(rounds)
     }
 
     fn psplit_init(&mut self) {
