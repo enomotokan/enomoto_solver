@@ -6,7 +6,7 @@ import random
 from prod import detect,replace
 N=int(sys.argv[1]); random.seed(int(sys.argv[2])); hit=bad=0
 def val(m):
-    h=highspy.Highs(); h.setOptionValue('output_flag',False); h.setOptionValue('threads',1); h.passModel(toh(m)); h.run(); return h.modelStatusToString(h.getModelStatus()),h.getInfo().objective_function_value
+    h=highspy.Highs(); h.setOptionValue('output_flag',False); h.setOptionValue('threads',1); [h.setOptionValue(o,1e-9) for o in ('primal_feasibility_tolerance','dual_feasibility_tolerance','mip_feasibility_tolerance')]; h.setOptionValue('mip_rel_gap',0.); h.setOptionValue('mip_abs_gap',0.); h.passModel(toh(m)); h.run(); return h.modelStatusToString(h.getModelStatus()),h.getInfo().objective_function_value
 for it in range(N):
     nx=random.randint(1,3); g=random.randint(2,4); nb=nx+g; n=nb+nx*g; R=[({nx+k:1. for k in range(g)},1.,1.)]; W=lambda i,k:nb+i*g+k
     for i in range(nx):
