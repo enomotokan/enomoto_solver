@@ -13,5 +13,5 @@ for f in sorted(glob.glob("*_1ervKL")):
     p=f[:-7];K=rd(f);k=rd(p+"_1ervkL");a=[x for x in k if x[1]==1 and x[0]>0];sh=[x for x in k][:8];post=k[8:]
     b,q=R[p,"base"],R[p,"1ervk"];sb=b["time"]/b["nodes"];sq=q["time"]/q["nodes"];
     L=sorted(x[4]/x[3] for x in K if x[3]>0 and x[4]<1e200) or [float("nan")]
-    c=m([x[5]/max(1,x[6]) for x in post]) 
+    c=m([x[5]/max(1,x[6]) for x in post])
     print(f"{p[:20]:20} {len(K):4} {m([r(x) for x in K[:8]]):.3f} {m([r(x) for x in K[8:]]):.3f} {L[len(L)//2]:8.1f} | {post[0][0] if post else -1:6} {len(post):5} {m([r(x) for x in post]):.3f} {c:6.1f} | {sb*1e3:7.2f} {sq*1e3:7.2f} {sq/sb:.2f} | {b['nodes']} {q['nodes']} {b['status'][:3]}{q['status'][:3]}")

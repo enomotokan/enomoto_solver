@@ -5,7 +5,7 @@ def out(p):
     b,q=R[p,"base"],R[p,"1ervk"]
     if b["status"]==q["status"]=="optimal": return -math.log(q["time"]/b["time"])
     if b["status"]!=q["status"]: return 2 if q["status"]=="optimal" else -2
-    o=V.get(p); 
+    o=V.get(p);
     if o is None or b["root_bound"] is None: return 0
     x,y=abs(o-b["bound"]),abs(o-q["bound"]); return math.log(x/y) if y else 0
 def early(p):
