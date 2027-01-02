@@ -75,4 +75,4 @@ if __name__ == '__main__':
         if not new or time.time() - t0 > 60: break
         p2 = addrows(p2, new); tot += len(new); s = lp(p2, tl=120); x = s[2]; v = s[0]
     print(json.dumps(dict(p=name, vub=sum(1 for t in vub if t), cand=len(cand), rows=tot, lp0=v0, lp1=v, sec=round(time.time() - t0, 1)), ensure_ascii=False))
-    if len(sys.argv) > 4: write(p2, sys.argv[4])
+    if len(sys.argv) > 4: write(p2, sys.argv[4] + '_kr.mps'); write(p, sys.argv[4] + '_hp.mps')
