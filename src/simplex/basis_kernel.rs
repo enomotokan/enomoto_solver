@@ -752,6 +752,18 @@ pub(super) fn factorize_basis(
             basis_of[col] = j;
         }
     }
+    // 直前のピボット順を再利用する分解は列だけで足りるので、行への組み直しを省く (結果は下の道と同じ)
+    let mut tried = false;
+    if let Some(p) = prev.filter(|_| basis_of.iter().all(|&j| j != usize::MAX)) {
+        match sparse_lu::factorize_reusing_cols(m, |k| std.cols.col(basis_of[k]), p) {
+            sparse_lu::ColsReuse::Done(lu) => {
+                log_lu_cal(t_build, prev);
+                return Some(lu);
+            }
+            sparse_lu::ColsReuse::Rejected => tried = true,
+            sparse_lu::ColsReuse::Skipped => {}
+        }
+    }
     // `std.cols` による列駆動の構築(`nnz(A_B)` の手間)。基底位置 `col` の昇順に訪れるので
     // 各行の要素は列番号順に並び、`KernelMatrix::new` の安定ソートが並べ替えなしで済む
     // (整列済み入力なので分解結果は変数番号順に積んだ場合と同一)。
@@ -782,17 +794,19 @@ pub(super) fn factorize_basis(
     drop(start);
     let r = sparse_lu::factorize_diagonal(m, &rows)
         .map(sparse_lu::FtLu::new)
-        .or_else(|| sparse_lu::factorize_reusing(m, &rows, prev));
+        .or_else(|| sparse_lu::factorize_reusing_after(m, &rows, prev, tried));
     drop(rows);
     drop(flat);
-    r.map(|lu| {
-        if let Some(t0) = t_build {
-            let secs = t0.elapsed().as_secs_f64();
-            let [mm, nnz, flops, bt] = sparse_lu::LU_CAL.with(|c| c.get());
-            eprintln!("LU_CAL m={mm} nnz={nnz} flops={flops} build_tick={bt} secs={secs:.6} prev_solve_tick={}", prev.map_or(0, |p| p.synth_tick()));
-        }
-        lu
-    })
+    r.inspect(|_| log_lu_cal(t_build, prev))
+}
+
+/// 診断 (`ENOMOTO_DEBUG_LU_CAL`): 分解 1 回の数えと秒。
+fn log_lu_cal(t_build: Option<std::time::Instant>, prev: Option<&sparse_lu::FtLu>) {
+    if let Some(t0) = t_build {
+        let secs = t0.elapsed().as_secs_f64();
+        let [mm, nnz, flops, bt] = sparse_lu::LU_CAL.with(|c| c.get());
+        eprintln!("LU_CAL m={mm} nnz={nnz} flops={flops} build_tick={bt} secs={secs:.6} prev_solve_tick={}", prev.map_or(0, |p| p.synth_tick()));
+    }
 }
 
 /// 試作 `ENOMOTO_MIP_LU_EXTEND` (analysis/lpiter_20261123、既定では使わない): [`factorize_basis`] と同じ入力を作り、与えた列順・行順の

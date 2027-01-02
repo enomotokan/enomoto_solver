@@ -15,24 +15,73 @@ use crate::fixhash::HashMap;
 /// 戻り値は `match_row[i] = Some(列)` (行 `i` がマッチした列) で、マッチできなかった行は
 /// `None`。DFS は長い増加路でもスタックオーバーフローしないよう明示的なスタックで行う。
 pub fn max_bipartite_matching(adj: &[Vec<usize>], n_cols: usize) -> Vec<Option<usize>> {
-    let n_rows = adj.len();
-    // 列 → その列にマッチしている行
-    let mut match_col: Vec<Option<usize>> = vec![None; n_cols];
+    let mut mt = BipartiteMatcher::new(n_cols);
+    mt.run(adj, u64::MAX);
+    mt.match_rows(adj.len())
+}
 
-    // 増加路 DFS の反復版。再帰版の `for col in adj[row]` を、フレームごとの
-    // カーソル `idx` で再開できる形にしたもの。成功した経路上の全フレームは
-    // 「自分が試していた列を自分の行にマッチさせる」という同じ最終処理を行うので、
-    // 1 回の成功で経路全体を一気に巻き戻して割り当てればよい。
-    /// 増加路 DFS のスタックフレーム。
-    struct Frame {
-        /// 探索中の行。
-        row: usize,
-        /// `adj[row]` の次に試す位置。
-        idx: usize,
+/// 増加路 DFS のスタックフレーム。
+struct Frame {
+    /// 探索中の行。
+    row: usize,
+    /// `adj[row]` の次に試す位置。
+    idx: usize,
+}
+
+/// [`max_bipartite_matching`] を、手間の上限で止めて続きから再開できる形にしたもの (最後まで進めた結果は同じ)。
+/// 手間は探索で見た辺の数。
+pub struct BipartiteMatcher {
+    /// 列 → その列にマッチしている行
+    match_col: Vec<Option<usize>>,
+    /// 訪問済み印 (エポックスタンプ方式: 行ごとに番号を変えることで、毎回 O(n_cols) で
+    /// クリアせずに新しい訪問集合として使える)
+    visited: Vec<u32>,
+    /// 次に探索を始める行。
+    next: usize,
+    /// これまでに見た辺の数。
+    work: u64,
+}
+
+impl BipartiteMatcher {
+    /// 空のマッチングから始める。
+    pub fn new(n_cols: usize) -> Self {
+        Self { match_col: vec![None; n_cols], visited: vec![0; n_cols], next: 0, work: 0 }
     }
+
+    /// 手間の累計が `limit` を超えるまで、行を番号順に進める。全部の行を終えたら `true`。
+    /// 止めるのは行の切れ目なので、1 行の探索の分 (最大で辺の総数) だけ上限を超えうる。`adj` は毎回同じ物を渡すこと。
+    pub fn run(&mut self, adj: &[Vec<usize>], limit: u64) -> bool {
+        while self.next < adj.len() {
+            if self.work > limit {
+                return false;
+            }
+            self.next += 1;
+            self.try_augment(self.next - 1, adj);
+        }
+        true
+    }
+
+    /// 行 → マッチした列。
+    pub fn match_rows(&self, n_rows: usize) -> Vec<Option<usize>> {
+        let mut match_row: Vec<Option<usize>> = vec![None; n_rows];
+        for (col, row) in self.match_col.iter().enumerate() {
+            if let Some(r) = *row {
+                match_row[r] = Some(col);
+            }
+        }
+        match_row
+    }
+
     /// 行 `start` から増加路を探し、見つかれば経路に沿ってマッチングを更新して true を返す。
     /// `visited[col] == stamp` の列はこの探索で訪問済み。
-    fn try_augment(start: usize, adj: &[Vec<usize>], visited: &mut [u32], stamp: u32, match_col: &mut [Option<usize>]) -> bool {
+    ///
+    /// 増加路 DFS の反復版。再帰版の `for col in adj[row]` を、フレームごとの
+    /// カーソル `idx` で再開できる形にしたもの。成功した経路上の全フレームは
+    /// 「自分が試していた列を自分の行にマッチさせる」という同じ最終処理を行うので、
+    /// 1 回の成功で経路全体を一気に巻き戻して割り当てればよい。
+    fn try_augment(&mut self, start: usize, adj: &[Vec<usize>]) -> bool {
+        let Self { match_col, visited, work, .. } = self;
+        let stamp = (start + 1) as u32;
         let mut stack: Vec<Frame> = vec![Frame { row: start, idx: 0 }];
         // `col_stack[k]` は `stack[k]` が `stack[k+1]` を積んだときに試していた列
         // (その時点で `match_col[col_stack[k]] == Some(stack[k+1].row)`)。
@@ -47,6 +96,7 @@ pub fn max_bipartite_matching(adj: &[Vec<usize>], n_cols: usize) -> Vec<Option<u
             while stack[top].idx < adj[row].len() {
                 let col = adj[row][stack[top].idx];
                 stack[top].idx += 1;
+                *work += 1;
                 if visited[col] == stamp {
                     continue;
                 }
@@ -83,21 +133,6 @@ pub fn max_bipartite_matching(adj: &[Vec<usize>], n_cols: usize) -> Vec<Option<u
             }
         }
     }
-
-    // 訪問済み印 (エポックスタンプ方式: 行ごとに番号を変えることで、毎回 O(n_cols) で
-    // クリアせずに新しい訪問集合として使える)
-    let mut visited: Vec<u32> = vec![0; n_cols];
-    for i in 0..n_rows {
-        try_augment(i, adj, &mut visited, (i + 1) as u32, &mut match_col);
-    }
-
-    let mut match_row: Vec<Option<usize>> = vec![None; n_rows];
-    for (col, row) in match_col.into_iter().enumerate() {
-        if let Some(r) = row {
-            match_row[r] = Some(col);
-        }
-    }
-    match_row
 }
 
 /// 反復版の Tarjan 強連結成分分解 (再帰版は長い依存鎖でスタックオーバーフローしうるため)。

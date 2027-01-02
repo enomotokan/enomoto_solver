@@ -2011,6 +2011,66 @@ impl RowOwners {
     }
 }
 
+/// `U` の行の格納: 全行を 1 本の配列に詰める (行ごとの `Vec` では、行の多い基底の再分解のたびに行数だけ確保と解放が要り、
+/// savsched1 (28.9 万行、`U` は 1 行 2 個弱) の押し出しで分解の手間の多くを占めた。analysis/lpbasis_20270102)。
+#[derive(Clone, Default)]
+pub struct URows {
+    /// 行 `s` は `ent[start[s]..start[s + 1]]`。
+    start: Vec<usize>,
+    ent: Vec<(usize, f64)>,
+}
+
+impl URows {
+    /// 行数。
+    pub fn n_rows(&self) -> usize {
+        self.start.len().saturating_sub(1)
+    }
+
+    /// 行を順に回す。
+    pub fn iter(&self) -> impl Iterator<Item = &[(usize, f64)]> + '_ {
+        self.start.windows(2).map(|w| &self.ent[w[0]..w[1]])
+    }
+
+    /// 行ごとの `Vec` から詰める。
+    fn from_vecs(rows: Vec<Vec<(usize, f64)>>) -> Self {
+        let mut start = Vec::with_capacity(rows.len() + 1);
+        let mut ent = Vec::with_capacity(rows.iter().map(|r| r.len()).sum());
+        start.push(0);
+        for r in &rows {
+            ent.extend_from_slice(r);
+            start.push(ent.len());
+        }
+        URows { start, ent }
+    }
+
+    /// `(行, 列, 値)` の並びから `m` 行に詰める。行の中の並びは、入力に現れた順のまま。
+    fn from_triples(m: usize, tri: &[(u32, u32, f64)]) -> Self {
+        let mut start = vec![0usize; m + 2];
+        for &(r, _, _) in tri {
+            start[r as usize + 2] += 1;
+        }
+        for i in 2..m + 2 {
+            start[i] += start[i - 1];
+        }
+        let mut ent = vec![(0usize, 0.0f64); tri.len()];
+        for &(r, c, v) in tri {
+            let at = &mut start[r as usize + 1];
+            ent[*at] = (c as usize, v);
+            *at += 1;
+        }
+        start.truncate(m + 1);
+        URows { start, ent }
+    }
+}
+
+impl std::ops::Index<usize> for URows {
+    type Output = [(usize, f64)];
+    #[inline]
+    fn index(&self, s: usize) -> &[(usize, f64)] {
+        &self.ent[self.start[s]..self.start[s + 1]]
+    }
+}
+
 /// 1 回の分解結果 `P_row B P_col = L U` (更新前の素の因子)。
 /// すべて消去ステップ番号の空間で格納される。
 #[derive(Clone)]
@@ -2023,9 +2083,8 @@ pub struct LuFactors {
     /// (各分解は `L` の列をステップ昇順に出力するので中間 `Vec<Vec>` もコピーも不要)。
     pub l_col: LPack,
     /// `u_row[s]`: `U` の行 `s` の要素 `(col_step, 値)` (`col_step >= s`、
-    /// 対角 `col_step == s` を含む)。`FtLu::new` が `u_seq` を作るときに
-    /// 1 回読むだけなので `Vec<Vec>` のまま。
-    pub u_row: Vec<Vec<(usize, f64)>>,
+    /// 対角 `col_step == s` を含む)。`FtLu::new` が `u_seq` を作るときに 1 回読む。
+    pub u_row: URows,
     /// [`Self::l_col`] の行優先ミラー (HiGHS の `lr_start/lr_index/lr_value`)。
     /// `l_row.row(r)` は `L` の行 `r` の非ゼロ `(s, 乗数)` (すべて `s < r`)。
     /// BTRAN の `L^{-T}` をスキャッタ形式で解き、`w[s] == 0.0` のステップを
@@ -2127,7 +2186,7 @@ fn factorize_dense_faer<R: LuRow>(m: usize, rows_in: &[R]) -> Option<LuFactors> 
     }
 
     let l_row = l_col.transposed(m);
-    Some(LuFactors { m, l_col, l_row, u_row, row_perm, col_perm, col_perm_inv, row_perm_inv, dense_s0: usize::MAX })
+    Some(LuFactors { m, l_col, l_row, u_row: URows::from_vecs(u_row), row_perm, col_perm, col_perm_inv, row_perm_inv, dense_s0: usize::MAX })
 }
 
 /// 診断用 (`ENOMOTO_DEBUG_BLOCK_SIZES`、本番経路では未使用)。この基底行列を
@@ -2184,7 +2243,7 @@ pub fn factorize_diagonal<R: LuRow>(m: usize, rows_in: &[R]) -> Option<LuFactors
     if !diagonal {
         return None;
     }
-    let u_row: Vec<Vec<(usize, f64)>> = rows_in.iter().enumerate().map(|(i, row)| vec![(i, row[0].1)]).collect();
+    let u_row = URows { start: (0..=m).collect(), ent: rows_in.iter().enumerate().map(|(i, row)| (i, row[0].1)).collect() };
     let identity: Vec<usize> = (0..m).collect();
     // `L` は単位行列: `m` 列すべて空。
     let l_col = LPack::empty(m);
@@ -2251,6 +2310,65 @@ fn reuse_pivot_order_enabled() -> bool {
 ///   (`reuse_fail_streak` / `reuse_skips_left`)。
 /// - 特異なら `None`。
 pub fn factorize_reusing<R: LuRow>(m: usize, rows_in: &[R], prev: Option<&FtLu>) -> Option<FtLu> {
+    factorize_reusing_after(m, rows_in, prev, false)
+}
+
+/// [`factorize_reusing_cols`] の結果。
+pub enum ColsReuse {
+    /// 再利用で分解できた。
+    Done(FtLu),
+    /// 再利用を試して棄却された (呼び出し側は行を組み立て、[`factorize_reusing_after`] に `tried = true` で渡す)。
+    Rejected,
+    /// 試していない (対象外か、列の並びが昇順でない)。呼び出し側は行を組み立てて従来どおり進める。
+    Skipped,
+}
+
+/// [`factorize_reusing`] の再利用の部分だけを、行列を行に組み直さずに基底の列 `col(スロット)` (行番号の昇順) から行う。
+/// 判定・演算の順・結果は行から行うときと同じ (列 → 行 → 列の 2 回の並べ替えを省くだけ)。
+pub fn factorize_reusing_cols<'a>(m: usize, col: impl Fn(usize) -> &'a [(usize, f64)], prev: &FtLu) -> ColsReuse {
+    let after_switch = prev.base.dense_s0 < m && !matches!(env_str!("ENOMOTO_LU_REUSE_AFTER_SWITCH"), Some("1"));
+    if !reuse_pivot_order_enabled() || m == 0 || after_switch || prev.reuse_skips_left > 0 || dcl::on() {
+        return ColsReuse::Skipped;
+    }
+    // 形の判定 ([`is_dense_input`]・[`detect_border_columns`]・[`factorize_diagonal`]) を列から行う
+    let threshold = tunable!("ENOMOTO_T_DENSE_COL_FRACTION", DENSE_COL_FRACTION, f64) * m as f64;
+    let (mut nnz, mut border, mut diagonal) = (0usize, 0usize, true);
+    let mut row_len = vec![0u32; m];
+    for j in 0..m {
+        let c = col(j);
+        nnz += c.len();
+        diagonal &= matches!(c, [(i, v)] if *i == j && *v != 0.0);
+        if c.len() as f64 > threshold && c.iter().filter(|&&(_, v)| v != 0.0).count() as f64 > threshold {
+            border += 1;
+        }
+        let mut last = usize::MAX;
+        for &(i, _) in c {
+            if last != usize::MAX && i <= last {
+                return ColsReuse::Skipped;
+            }
+            last = i;
+            row_len[i] += 1;
+        }
+    }
+    let dense = nnz as f64 > tunable!("ENOMOTO_T_DENSE_INPUT_FRACTION", DENSE_INPUT_FRACTION, f64) * (m as f64) * (m as f64);
+    if diagonal || dense || border_wanted(m, border) {
+        return ColsReuse::Skipped;
+    }
+    let t0 = std::time::Instant::now();
+    PROF_REBUILD_ATTEMPTS.fetch_add(1, Ordering::Relaxed);
+    let max_nnz = (reuse_fill_limit() * prev.fill_baseline as f64) as usize + m;
+    let rebuilt = replay_order(m, |j| col(j).iter().copied(), nnz, row_len, &prev.base.col_perm, &prev.base.row_perm, max_nnz);
+    PROF_REBUILD_NS.fetch_add(t0.elapsed().as_nanos() as usize, Ordering::Relaxed);
+    let Some(lu) = rebuilt else { return ColsReuse::Rejected };
+    PROF_REBUILD_ACCEPTED.fetch_add(1, Ordering::Relaxed);
+    let mut ft = FtLu::new(lu);
+    PROF_REBUILD_ACCEPTED_NNZ.fetch_add(ft.fill_baseline, Ordering::Relaxed);
+    ft.fill_baseline = prev.fill_baseline;
+    ColsReuse::Done(ft)
+}
+
+/// [`factorize_reusing`] の本体。`tried` なら再利用はもう試して棄却されている ([`factorize_reusing_cols`])。
+pub fn factorize_reusing_after<R: LuRow>(m: usize, rows_in: &[R], prev: Option<&FtLu>, tried: bool) -> Option<FtLu> {
     let Some(prev) = prev else {
         return factorize(m, rows_in).map(FtLu::new);
     };
@@ -2263,7 +2381,7 @@ pub fn factorize_reusing<R: LuRow>(m: usize, rows_in: &[R], prev: Option<&FtLu>)
     // `ENOMOTO_LU_REUSE_AFTER_SWITCH=1` で従来どおり試す)。
     let after_switch = prev.base.dense_s0 < m && !matches!(env_str!("ENOMOTO_LU_REUSE_AFTER_SWITCH"), Some("1"));
     let eligible = reuse_pivot_order_enabled() && m > 0 && !dense && !border_wanted(m, border.len()) && !after_switch;
-    if eligible && prev.reuse_skips_left == 0 {
+    if eligible && prev.reuse_skips_left == 0 && !tried {
         let t0 = std::time::Instant::now();
         PROF_REBUILD_ATTEMPTS.fetch_add(1, Ordering::Relaxed);
         // 再利用分解が許される因子の最大非ゼロ数
@@ -2392,22 +2510,9 @@ fn factorize_reusing_order<R: LuRow>(
     pivot_row_hint: &[usize],
     max_nnz: usize,
 ) -> Option<LuFactors> {
-    if m == 0 || pivot_col.len() != m || pivot_row_hint.len() != m || rows_in.len() != m {
+    if m == 0 || rows_in.len() != m {
         return None;
     }
-    {
-        let mut seen = vec![false; m];
-        for &j in pivot_col {
-            if j >= m || seen[j] {
-                return None;
-            }
-            seen[j] = true;
-        }
-    }
-    // `MarkowitzState::new` と同じく分解全体で 1 回だけ読む
-    // (引き上げた閾値がこの経路にも届くように)。
-    let threshold = pivot_threshold();
-
     // 入力 (行優先) の列優先コピー。基底スロット番号で添字付けする、分解後に捨てる
     // 一時配列 (`O(nnz)` の計数ソート)。
     let mut col_start = vec![0usize; m + 1];
@@ -2422,18 +2527,47 @@ fn factorize_reusing_order<R: LuRow>(
     for j in 0..m {
         col_start[j + 1] += col_start[j];
     }
-    let mut col_row = vec![0usize; col_start[m]];
-    let mut col_val = vec![0.0f64; col_start[m]];
+    let mut col_ent = vec![(0usize, 0.0f64); col_start[m]];
     {
         let mut cursor = col_start.clone();
         for (i, row) in rows_in.iter().enumerate() {
             for &(j, v) in row.iter() {
-                col_row[cursor[j]] = i;
-                col_val[cursor[j]] = v;
+                col_ent[cursor[j]] = (i, v);
                 cursor[j] += 1;
             }
         }
     }
+    let row_len: Vec<u32> = rows_in.iter().map(|row| row.len() as u32).collect();
+    replay_order(m, |j| col_ent[col_start[j]..col_start[j + 1]].iter().copied(), col_start[m], row_len, pivot_col, pivot_row_hint, max_nnz)
+}
+
+/// [`factorize_reusing_order`] の本体。入力は列ごと (`col(j)` = スロット `j` の `(行, 値)`、行番号の昇順) と、行ごとの非零の数 `row_remaining`。
+fn replay_order<I: Iterator<Item = (usize, f64)>>(
+    m: usize,
+    col: impl Fn(usize) -> I,
+    nnz: usize,
+    mut row_remaining: Vec<u32>,
+    pivot_col: &[usize],
+    pivot_row_hint: &[usize],
+    max_nnz: usize,
+) -> Option<LuFactors> {
+    if pivot_col.len() != m || pivot_row_hint.len() != m {
+        return None;
+    }
+    // 診断 (`ENOMOTO_DEBUG_ELIMINATE_COST`): 用意・消去・詰め直しの秒
+    let dbg_t0 = env_str!("ENOMOTO_DEBUG_ELIMINATE_COST").map(|_| std::time::Instant::now());
+    {
+        let mut seen = vec![false; m];
+        for &j in pivot_col {
+            if j >= m || seen[j] {
+                return None;
+            }
+            seen[j] = true;
+        }
+    }
+    // `MarkowitzState::new` と同じく分解全体で 1 回だけ読む
+    // (引き上げた閾値がこの経路にも届くように)。
+    let threshold = pivot_threshold();
 
     // 現在の列を元の行番号で展開した密作業ベクトル
     let mut work = vec![0.0f64; m];
@@ -2452,7 +2586,8 @@ fn factorize_reusing_order<R: LuRow>(
     // `l_entries` における各列の開始オフセット
     let mut l_offsets: Vec<usize> = Vec::with_capacity(m + 1);
     l_offsets.push(0);
-    let mut u_row: Vec<Vec<(usize, f64)>> = vec![Vec::new(); m];
+    // `U` の要素 `(行のステップ, 列のステップ, 値)` (列のステップの昇順に出る)
+    let mut u_tri: Vec<(u32, u32, f64)> = Vec::with_capacity(nnz + m);
     // これまでに作った `L`+`U` の非ゼロ数
     let mut lu_nnz = 0usize;
 
@@ -2464,17 +2599,35 @@ fn factorize_reusing_order<R: LuRow>(
     // `row_remaining[r]`: 行 `r` の要素のうち、まだ到達していない列にあるものの数
     // (入力行列上の Markowitz 数の行側)。記録された行が使えないときの行選択で、
     // フィル抑制のために使う。
-    let mut row_remaining: Vec<u32> = rows_in.iter().map(|row| row.len() as u32).collect();
 
+    let dbg_t1 = dbg_t0.map(|t| t.elapsed().as_secs_f64());
     for s in 0..m {
         let pj = pivot_col[s];
-        for p in col_start[pj]..col_start[pj + 1] {
-            row_remaining[col_row[p]] = row_remaining[col_row[p]].saturating_sub(1);
+        // 非零 1 個の列 (スラックなど) で、その行がまだ空いていれば、消去も行の選択も要らない (下の一般の道と同じ結果)。
+        {
+            let mut it = col(pj);
+            if let (Some((r, v)), None) = (it.next(), it.next()) {
+                if row_step[r] == usize::MAX && v.abs() >= tunable!("ENOMOTO_T_REBUILD_MIN_PIVOT", REBUILD_MIN_PIVOT, f64) && v.is_finite() {
+                    row_remaining[r] = row_remaining[r].saturating_sub(1);
+                    row_step[r] = s;
+                    row_perm[s] = r;
+                    u_tri.push((s as u32, s as u32, v));
+                    lu_nnz += 1;
+                    l_offsets.push(l_entries.len());
+                    if lu_nnz > max_nnz {
+                        PROF_REBUILD_FAIL_FILL.fetch_add(1, Ordering::Relaxed);
+                        return None;
+                    }
+                    continue;
+                }
+            }
+        }
+        for (r, _) in col(pj) {
+            row_remaining[r] = row_remaining[r].saturating_sub(1);
         }
 
-        for p in col_start[pj]..col_start[pj + 1] {
-            let r = col_row[p];
-            work[r] += col_val[p];
+        for (r, v) in col(pj) {
+            work[r] += v;
             if !in_touched[r] {
                 in_touched[r] = true;
                 touched.push(r);
@@ -2562,8 +2715,6 @@ fn factorize_reusing_order<R: LuRow>(
         let pivot = work[pi];
         row_step[pi] = s;
         row_perm[s] = pi;
-        // `U` の行 `s` は入力行 `pi` の残りの列から埋まるので、その長さで予約する。
-        u_row[s].reserve(rows_in[pi].len());
 
         for &r in &touched {
             let v = work[r];
@@ -2577,7 +2728,7 @@ fn factorize_reusing_order<R: LuRow>(
                 l_entries.push((r, v / pivot));
             } else {
                 // ここでは `t <= s` (以前のピボット行か、今選んだピボット行)。
-                u_row[t].push((s, v));
+                u_tri.push((t as u32, s as u32, v));
             }
             lu_nnz += 1;
         }
@@ -2589,6 +2740,7 @@ fn factorize_reusing_order<R: LuRow>(
         }
     }
 
+    let dbg_t2 = dbg_t0.map(|t| t.elapsed().as_secs_f64());
     let mut col_perm_inv = vec![0usize; m];
     for (s, &j) in pivot_col.iter().enumerate() {
         col_perm_inv[j] = s;
@@ -2603,12 +2755,15 @@ fn factorize_reusing_order<R: LuRow>(
     }
     let l_col = l_build.build();
     let l_row = l_col.transposed(m);
+    if let (Some(t0), Some(t1), Some(t2)) = (dbg_t0, dbg_t1, dbg_t2) {
+        eprintln!("REUSE_COST m={m} nnz={nnz} lu_nnz={lu_nnz} l_nnz={} setup_ms={:.2} elim_ms={:.2} assemble_ms={:.2}", l_col.nnz(), t1 * 1e3, (t2 - t1) * 1e3, (t0.elapsed().as_secs_f64() - t2) * 1e3);
+    }
 
     Some(LuFactors {
         m,
         l_col,
         l_row,
-        u_row,
+        u_row: URows::from_triples(m, &u_tri),
         row_perm,
         col_perm: pivot_col.to_vec(),
         col_perm_inv,
@@ -3108,16 +3263,17 @@ fn factorize_flat_markowitz_routed<R: LuRow>(m: usize, rows_in: &[R], dense: boo
         l_build.end_column();
     }
     let l_col = l_build.build();
-    // `u_entries` もステップ昇順にまとまっているので、各行をちょうどの容量で 1 回で作る。
+    // `u_entries` もステップ昇順にまとまっているので、そのまま詰める。
     debug_assert!(u_entries.windows(2).all(|w| w[0].0 <= w[1].0), "U entries must be grouped by ascending pivot step");
-    let mut u_row: Vec<Vec<(usize, f64)>> = Vec::with_capacity(m);
+    let mut u_row = URows { start: Vec::with_capacity(m + 1), ent: Vec::with_capacity(u_entries.len()) };
+    u_row.start.push(0);
     let mut next = 0usize;
     for step in 0..m {
-        let start = next;
         while next < u_entries.len() && u_entries[next].0 == step {
+            u_row.ent.push((col_perm_inv[u_entries[next].1], u_entries[next].2));
             next += 1;
         }
-        u_row.push(u_entries[start..next].iter().map(|&(_, orig_col, val)| (col_perm_inv[orig_col], val)).collect());
+        u_row.start.push(next);
     }
 
     // 密行列の分解 #2: 稠密切替した分解は、ブロック (ステップ `switched_at..m`) の `L` を密な区間で持つ
@@ -3383,7 +3539,7 @@ fn factorize_bordered<R: LuRow>(m: usize, rows_in: &[R], border: &[usize]) -> Op
     }
 
     let l_row = l_col.transposed(m);
-    Some(LuFactors { m, l_col, l_row, u_row, row_perm, col_perm, col_perm_inv: col_perm_inv_full, row_perm_inv: row_perm_inv_full, dense_s0: usize::MAX })
+    Some(LuFactors { m, l_col, l_row, u_row: URows::from_vecs(u_row), row_perm, col_perm, col_perm_inv: col_perm_inv_full, row_perm_inv: row_perm_inv_full, dense_s0: usize::MAX })
 }
 
 impl LuFactors {
@@ -8990,7 +9146,7 @@ mod tests {
             for &c in &lu.col_perm {
                 mix(c as u64);
             }
-            for row in &lu.u_row {
+            for row in lu.u_row.iter() {
                 for &(c, v) in row {
                     mix(c as u64);
                     mix(v.to_bits());

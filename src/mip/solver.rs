@@ -68,7 +68,7 @@ fn proof_min_activity(coefs: &[(usize, f64)], lo: &[f64], up: &[f64]) -> (f64, u
 
 /// 診断用の区間計時 (`ENOMOTO_MIP_XPROF`)。
 /// `ENOMOTO_MIP_TREEFAST` (2026-12-05 に既定化、analysis/effaudit_20261204/tree.md 6 節): 木のノードの処理を、結果 (道筋) を変えずに速くする直し。
-/// 部品を文字で選ぶ (既定 `pcrbzw`、`0`・`off` で全部前の形、一部の文字だけ書けばその部品だけ):
+/// 部品を文字で選ぶ (既定 `pcrbzwa`、`0`・`off` で全部前の形、一部の文字だけ書けばその部品だけ):
 /// - `p`: 双対証明の係数の輪を、証明ごとの整数列の max |a|·幅 の上界 (`ProofHot::thr`) が余裕以下なら飛ばす ([`Solver::apply_dual_proofs`])
 /// - `c`: 衝突の節のリテラルを 1 本の平たい配列に詰め、列の索引の古い項目を早く詰める ([`super::conflict_pool::ConflictPool`])
 /// - `r`: 双対証明の基準の取り直しで、列の索引と根の境界の配列を使い回す
@@ -76,9 +76,9 @@ fn proof_min_activity(coefs: &[(usize, f64)], lo: &[f64], up: &[f64]) -> (f64, u
 /// - `w`: `p` の輪に入る前に、列の幅の配列だけで締まる列があるかを見て、なければ輪に入らない ([`proof_width_max`]。analysis/nodecost_20270102)
 /// - `z`: 毎ノードの ZI round の作業用の配列を使い回す
 /// - `a`: 境界を変えたときの行の活動量の足し引き (補償つき) を、両方の境界が有限なら軽い形で行う ([`super::domain::Domain::act_comp_fin`]。analysis/nodecost_20270102)
-/// - `u`: 変える前の活動量を控え、定義域を戻すときは足し引きせずに書き戻す ([`super::domain::Domain::backtrack_to`])
+/// - `u`: 変える前の活動量を控え、定義域を戻すときは足し引きせずに書き戻す ([`super::domain::Domain::backtrack_to`]。既定に入れない: 命令数は減るが、traininstance2・timtab1 で 10 回中 8 回が前以上の時間。analysis/nodecost_20270102 6 節)
 pub(crate) fn treefast(c: char) -> bool {
-    env_def!("ENOMOTO_MIP_TREEFAST", "pcrbzw").is_some_and(|v| v.contains(c))
+    env_def!("ENOMOTO_MIP_TREEFAST", "pcrbzwa").is_some_and(|v| v.contains(c))
 }
 
 /// 証明の項の |a_j|·(列 j の幅) の最大 (0 以上)。`ENOMOTO_MIP_TREEFAST` の `w` ([`Solver::apply_dual_proofs`])。最大は順によらないので 4 本ずつ並べて求める
@@ -10913,6 +10913,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         bal_only: false,
         cap_only: false,
         cap_hits: Vec::new(),
+        cap_lp: 0.0,
         form_back: false,
         sep_act_override: None,
         path_collect: None,
