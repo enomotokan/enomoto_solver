@@ -161,7 +161,7 @@ pub(super) fn run(p: &MipProblem) -> Option<Edit> {
         }
         l.iter().for_each(|&j| loc[j] = usize::MAX);
     }
-    (!add.is_empty()).then_some(Edit { dead, add })
+    (!add.is_empty()).then_some(Edit { dead, add, ..Default::default() })
 }
 
 #[cfg(test)]

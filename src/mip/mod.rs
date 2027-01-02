@@ -1562,6 +1562,10 @@ fn solve_mip_inner(
         None
     };
     let pr = bigmcyc.as_ref().unwrap_or(pr);
+    // 試作 `ENOMOTO_MIP_FORMUP` の `l` (既定オフ、[`formup::outer_step`]): 列を終わりに足した問題を解き、解の連続の列を直して初めの `pr.n` 列を返す
+    let formed = if params.submip { None } else { formup::outer_step(pr, params.verbose, |f| RESTART_SOL.with(|s| s.borrow_mut().as_mut().into_iter().for_each(f))) };
+    let formed_from = pr;
+    let pr = formed.as_ref().map_or(pr, |t| &t.0);
     if !params.submip {
         bigmcyc_eff_reset();
     }
@@ -1642,6 +1646,11 @@ fn solve_mip_inner(
         }
         r = careful_np(pr, None, false);
         careful_done = true;
+    }
+    if let (Some((_, paths)), Some(x)) = (&formed, r.x.as_mut()) {
+        paths.fill(x);
+        x.truncate(formed_from.n);
+        r.objective = Some(formed_from.objective(x));
     }
     if let (Some((_, pairs)), Some(x)) = (&vub, r.x.as_mut()) {
         for &(j, y, _) in pairs {
@@ -6795,7 +6804,11 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 _ => prob,
             };
             // 試作 `ENOMOTO_MIP_FORMUP` の置き換える手 (既定オフ、[`formup`]): FACTOR と同じ場所・同じ条件
-            let prob = if factor_ok { formup::presolve_step(prob, params.verbose) } else { prob };
+            let prob = if factor_ok {
+                formup::presolve_step(prob, params.verbose, |f| [&solver::START_SOL, &solver::REF_SOL, &solver::DEBUG_SOL].into_iter().for_each(|s| s.with(|t| t.borrow_mut().as_mut().into_iter().for_each(f))))
+            } else {
+                prob
+            };
             // 診断用: クリーク行の拡張の後の問題 (`ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2=ファイル`)
             // 成分分解の子の問題 ([`compsplit::in_child`]) では書かない: 子が外側の問題の書き出しを上書きしていた (seymour1、analysis/lpstrong_20261218)
             if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2").filter(|_| !params.submip && params.restarts == 0 && !compsplit::in_child()) {

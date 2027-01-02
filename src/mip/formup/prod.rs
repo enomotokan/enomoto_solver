@@ -248,7 +248,7 @@ pub(super) fn replace(p: &MipProblem) -> Option<Edit> {
         c.sort_unstable_by_key(|e| e.0);
         add.push((c, f64::NEG_INFINITY, 0.0));
     }
-    (!add.is_empty()).then_some(Edit { dead, add })
+    (!add.is_empty()).then_some(Edit { dead, add, ..Default::default() })
 }
 
 #[cfg(test)]
@@ -313,7 +313,7 @@ mod tests {
             let add = Data::new(&p, 1 << 40).map_or_else(Vec::new, |d| d.rows(None, 1 << 40));
             let rep = replace(&p);
             soft += usize::from(!add.is_empty());
-            let new: Option<Vec<(Vec<(usize, f64)>, f64, f64)>> = rep.map(|Edit { dead, add: a }| {
+            let new: Option<Vec<(Vec<(usize, f64)>, f64, f64)>> = rep.map(|Edit { dead, add: a, .. }| {
                 hard += 1;
                 part += usize::from(a.iter().any(|r| r.1 != r.2));
                 rows.iter().zip(&dead).filter(|t| !t.1).map(|t| t.0.clone()).chain(a).collect()

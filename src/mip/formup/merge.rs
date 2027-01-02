@@ -185,7 +185,7 @@ pub(super) fn run(p: &MipProblem) -> Option<Edit> {
     // 範囲の行は、両側とも使ったときだけ外す
     let dead = (0..p.m).map(|i| side[i] >= u8::from(p.row_lo[i].is_finite()) + u8::from(p.row_up[i].is_finite())).collect();
     thresholds(p, &cl, &gs, &bal, &mut add);
-    (!add.is_empty()).then_some(Edit { dead, add })
+    (!add.is_empty()).then_some(Edit { dead, add, ..Default::default() })
 }
 
 /// クリークを、側まるごとの写し (Σ_P = Σ_N の片側がクリークなら反対側も) と入れ替えで広げる
@@ -395,7 +395,7 @@ mod tests {
                 vec![0.0; n + 1], (0..=n).map(|j| if j < n { 1.0 } else { t as f64 }).collect(), vec![0.0; n + 1], 0.0, 1.0, vec![true; n + 1],
                 rows.iter().map(|r| r.0.clone()).collect::<Vec<_>>(), rows.iter().map(|r| r.1).collect(), rows.iter().map(|r| r.2).collect(),
             );
-            let Some(Edit { dead, add }) = run(&p) else { continue };
+            let Some(Edit { dead, add, .. }) = run(&p) else { continue };
             hit += 1;
             gone += usize::from(dead.iter().any(|d| *d));
             big += usize::from(add.iter().any(|r| r.0.iter().all(|t| t.0 < n)));
