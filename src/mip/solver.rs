@@ -2405,6 +2405,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     lcgt_z: Option<f64>,
     /// 診断 `ENOMOTO_MIP_KNOWCLOSE` の `d`: 閉じた印を最後に出したときの (印, 木の上限) (同じ行を繰り返さない)
     know_close_seen: (f64, f64),
+    /// `ENOMOTO_MIP_KNOWEND` の `t` で受け取った閉じた印 (定数項を含む): この値より良い解はない。受け取っていなければ無限大
+    know_end_u: f64,
     /// `ENOMOTO_MIP_LCGTHREAD` の `g`: LCG の節を取り込んで大域的な境界が締まった分 ([`Domain::gtight_w`] のうち LCG の分。木の成果から引く)
     lcgt_gtight_lcg: f64,
     /// 試作 `ENOMOTO_MIP_LCGSHARE` ([`super::hybrid::lcgshare`]): 木の衝突のプールから LCG に渡した最後の通し番号、最後に置き直したときの
@@ -11321,6 +11323,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         lcg_lbd_next: None,
         lcgt_z: None,
         know_close_seen: (0.0, 0.0),
+        know_end_u: f64::INFINITY,
         lcgt_gtight_lcg: 0.0,
         hy_lcg_node: None,
         hy_lcg_node_z: None,
@@ -14503,7 +14506,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if lim >= strict || z - lim <= 1e-9 * z.abs().max(1.0) {
             return z;
         }
-        self.step_lb(lim.max(self.root_proven)).min(z)
+        // `ENOMOTO_MIP_KNOWEND` の `t`: 丸めの幅だけ打ち切り値に届かない閉じた印で終えたなら、証明できているのは印の値まで
+        self.step_lb(lim.min(self.know_end_u).max(self.root_proven)).min(z)
     }
 
     /// 根の LP の値 `lb` を、[`Self::closed_bound`] で使える下界として覚える。それまでに打ち切り値で除いた解は今の打ち切り値以上なので
@@ -32545,7 +32549,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return 0;
         }
         let lim = self.prune_limit();
-        let u = self.lcg_mark(h.u, lim);
+        let u = self.lcg_mark(h.u, lim, knowscope::close_has);
         knowscope::add(knowscope::Store::LcgOut, u, h.cl.len() as u64);
         knowscope::read(knowscope::Store::LcgOut, u, lim, h.cl.len() as u64);
         if !knowscope::keep(knowscope::Store::LcgOut, u, lim) {
@@ -32839,17 +32843,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// LCG の専用スレッドの印 `u` (定数項を除く) を、木の刈りの上限と比べる値 (定数項を含む) に直す。`ENOMOTO_MIP_KNOWCLOSE` ([`knowscope::close_has`])
-    /// の `o`・`l` では、木の上限と同じ範囲を言うと示せる印を木の上限そのものに引き上げる
-    fn lcg_mark(&self, u: f64, lim: f64) -> f64 {
+    /// の `o`・`l` (閉じた印では `ENOMOTO_MIP_KNOWEND` の同じ文字も) では、木の上限と同じ範囲を言うと示せる印を木の上限そのものに引き上げる。
+    /// `has` は文字が入っているか
+    fn lcg_mark(&self, u: f64, lim: f64, has: impl Fn(char) -> bool) -> f64 {
         let v = u + self.p.offset;
         if v >= lim {
             return v;
         }
         // 木の上限も同じ引き算で LCG へ渡している ([`Self::lcgt_drain`] の `post_limit`) ので、引いた後の値で比べればよい
-        if knowscope::close_has('o') && u >= lim - self.p.offset {
+        if has('o') && u >= lim - self.p.offset {
             return lim;
         }
-        if knowscope::close_has('l') {
+        if has('l') {
             let (s, base, m, mm) = match (self.obj_lat, self.obj_step) {
                 (Some(l), _) => (l.s, l.base, l.m, l.mm),
                 (None, Some(s)) => (s, self.p.offset, 0.0, 0.0),
@@ -32896,7 +32901,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let lim = self.prune_limit();
         // 診断の切り分け `ENOMOTO_MIP_LCGGIVE` の `n`: 学んだ節を渡さない
         if !cl.is_empty() && !super::hybrid::lcg_give_stop('n') {
-            let u = self.lcg_mark(cu, lim);
+            let u = self.lcg_mark(cu, lim, knowscope::close_has);
             knowscope::add(knowscope::Store::LcgOut, u, cl.len() as u64);
             knowscope::read(knowscope::Store::LcgOut, u, lim, cl.len() as u64);
             if knowscope::close_diag() && lim > u {
@@ -32915,11 +32920,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         if closed {
-            let u = self.lcg_mark(f64::from_bits(sh.closed_u.load(std::sync::atomic::Ordering::Relaxed)), lim);
+            let u = self.lcg_mark(f64::from_bits(sh.closed_u.load(std::sync::atomic::Ordering::Relaxed)), lim, |c| knowscope::close_has(c) || knowscope::end_has(c));
             knowscope::read(knowscope::Store::LcgClosed, u, lim, 1);
             closed = knowscope::keep(knowscope::Store::LcgClosed, u, lim);
-            // `ENOMOTO_MIP_KNOWCLOSE` の `b`: 閉じた印は「`u` より良い解はない」という証明なので、木の上限に届かなくても大域の下界としては正しい
-            if !closed && knowscope::close_has('b') && u > self.alt_floor {
+            // `ENOMOTO_MIP_KNOWEND` の `t`: 印の値と暫定解の差が、許容ギャップに「同じ値」とみなす幅を足した内なら終える
+            if !closed && knowscope::end_has('t') && self.params.gap_given() && self.incumbent.as_ref().is_some_and(|(z, _)| knowscope::end_within(u, *z, self.params.rel_gap, self.params.abs_gap)) {
+                closed = true;
+                self.know_end_u = u;
+                if self.params.verbose {
+                    eprintln!("MIP: KNOWEND: the LCG closed below {u:.17e}, short of the prune limit {lim:.17e} by rounding only (incumbent {:?}, {:.2}s)", self.incumbent.as_ref().map(|(z, _)| *z), self.start.elapsed().as_secs_f64());
+                }
+            }
+            // `ENOMOTO_MIP_KNOWCLOSE`・`ENOMOTO_MIP_KNOWEND` の `b`: 閉じた印は「`u` より良い解はない」という証明なので、木の上限に届かなくても大域の下界としては正しい
+            if !closed && (knowscope::close_has('b') || knowscope::end_has('b')) && u > self.alt_floor {
                 self.alt_floor = u;
                 if self.params.verbose {
                     eprintln!("MIP: KNOWCLOSE: the LCG closed below {u:.17e} but the tree needs {lim:.17e} (incumbent {:?}); kept as a global lower bound ({:.2}s)", self.incumbent.as_ref().map(|(z, _)| *z), self.start.elapsed().as_secs_f64());
@@ -42932,7 +42945,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return !self.dom.infeasible;
         }
         let mut t = self.grpact_tree.take().unwrap_or_else(|| Box::new(super::grpact::Tree::new(p, &self.dom.global_lo, &self.dom.global_up)));
-        let mut ok = true;
+        let (mut ok, seen0) = (true, t.stat[0]);
         if t.len() > 0 {
             let price = crate::ticks::raw()[crate::ticks::PROP] as f64 / super::domain::chg_count().max(1) as f64;
             match t.node(&p.is_int, &self.dom.lo, &self.dom.up, self.dom.changes_since(0).map(|c| c.0), price) {
@@ -42950,7 +42963,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
             // 2 の冪ごとに数えを出す (診断)
-            if t.stat[0].is_power_of_two() {
+            if t.stat[0].checked_ilog2() != seen0.checked_ilog2() {
                 diag_log!("MIP: GRPACT tree: rows {} seen {} tightened {} infeasible {} work {} price {price:.1} tid {}", t.len(), t.stat[0], t.stat[1], t.stat[2], t.stat[3], self.pool_tid);
             }
         }
