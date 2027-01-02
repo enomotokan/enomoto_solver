@@ -215,7 +215,25 @@ def gen_g(seed):
     return c, up, k, it, rows, rl, ru
 
 
-GEN = {"c": gen_c, "g": gen_g, "t": gen_t, "l": gen_l, "k": gen_k, "K": gen_k, "p": gen_p, "n": gen_n, "m": gen_m, "h": gen_h}
+def gen_d(seed):
+    """重なった切り替え: 0-1 の文字 2〜4 本の組 1〜3 組、流れ 3〜8 本。組の文字ごとに同じ行を写す (列の反転・行の向きは乱数)。目的の符号はそろう組とそろわない組"""
+    r = np.random.default_rng(seed); G = [int(r.integers(2, 5)) for _ in range(int(r.integers(1, 4)))]; Z, F = sum(G), int(r.integers(3, 9)); n = Z + F
+    neg = r.random(Z) < .3; c = [0.] * Z + [float(-r.integers(1, 9)) for _ in range(F)]; up = [1.] * Z + [float(r.integers(2, 12)) for _ in range(F)]; it = [True] * Z + [bool(r.random() < .3) for _ in range(F)]; rows, rl, ru = [], [], []
+    def add(d, u):
+        t = float(r.choice([1., -1.])); rows.append(sorted((j, t * v) for j, v in d.items() if v)); rl.append(-INF if t > 0 else -u); ru.append(u if t > 0 else INF)
+    z = 0
+    for k in G:
+        s = r.choice([1., -1.]); mix = r.random() < .3
+        for j in range(z, z + k): c[j] = float(r.integers(0, 15)) * (r.choice([1., -1.]) if mix else s) * (-1 if neg[j] else 1)
+        for _ in range(int(r.integers(1, 4))):
+            f = {Z + int(q): 1. for q in r.choice(F, int(r.integers(1, F + 1)), replace=False)}; M = float(r.integers(3, 25)); v, u = ((-M, 0.) if r.random() < .5 else (M, M + float(r.integers(0, 6))))
+            for j in range(z, z + k): add({**f, j: -v if neg[j] else v}, u - v if neg[j] else u)
+        z += k
+    for _ in range(int(r.integers(1, 4))): add({Z + int(q): float(r.integers(1, 5)) for q in r.choice(F, int(r.integers(2, F + 1)), replace=False)}, float(r.integers(8, 50)))
+    return [0.] * n, up, c, it, rows, rl, ru
+
+
+GEN = {"d": gen_d, "c": gen_c, "g": gen_g, "t": gen_t, "l": gen_l, "k": gen_k, "K": gen_k, "p": gen_p, "n": gen_n, "m": gen_m, "h": gen_h}
 
 
 def highs(p):
