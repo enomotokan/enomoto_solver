@@ -42,6 +42,7 @@ def main(f,out,m=None,verbose=1,strong=1):
         if not ok or any(s<=0 for s in scale): continue
         d=np.array([m['rl'][i]*s for i,s in zip(L,scale)]); sgn=1. if (d>=0).all() and d.any() else -1. if (d<=0).all() and d.any() else 0.
         if not sgn: continue
+        if any((lambda R:len(R)>2 or (len(R)==2 and j not in nb[R[0]].get(R[1],())))([a for a in co(j)[0] if a in pos]) for i in L for j in ro(i)[0]): continue   # 線の 2 行に同じ符号で出る列・3 行以上に出る列があれば、流れではない
         d=d*sgn; ins=[];outs=[];ln=[]; done=set()
         for t,i in enumerate(L):
             for j,v in zip(*ro(i)):
@@ -87,7 +88,10 @@ def main(f,out,m=None,verbose=1,strong=1):
                     rows.append(([(k,1.,1),(x,-1.,0)],-INF,0.)); prev,old=k,z
             bo={b[0] for b in outs}
             for j in ex: imp[j]=INF if outs and any(nm.startswith('h') for nm in (newc[k][0] for k,_ in ex[j])) else sum({u:a for (k,a) in ex[j] for u in [newc[k][0].split('_')[2]]}.values())   # 締めた行の下での一番大きい値
-        sub.update(ex); drop|=set(L); nd+=1; info.append((len(L),len(ins),len(outs),len(U)))
+        for j,e in ex.items():   # 2 本の線に出る列: 前の線の式と今の線の式を等しくする
+            if j in sub: rows.append(([(k,a,1) for k,a in e]+[(k,-a,1) for k,a in sub[j]],0.,0.))
+            else: sub[j]=e
+        drop|=set(L); nd+=1; info.append((len(L),len(ins),len(outs),len(U)))
     if not nd: 
         if verbose: print('線',len(lines),'置き換え 0'); 
         return m,m,{},info
