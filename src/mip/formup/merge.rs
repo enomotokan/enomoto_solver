@@ -185,7 +185,7 @@ pub(super) fn run(p: &MipProblem) -> Option<Edit> {
     // 範囲の行は、両側とも使ったときだけ外す
     let dead = (0..p.m).map(|i| side[i] >= u8::from(p.row_lo[i].is_finite()) + u8::from(p.row_up[i].is_finite())).collect();
     thresholds(p, &cl, &gs, &bal, &mut add);
-    (!add.is_empty()).then_some(Edit { dead, add, cols: Vec::new() })
+    (!add.is_empty()).then_some(Edit { dead, add, ..Default::default() })
 }
 
 /// クリークを、側まるごとの写し (Σ_P = Σ_N の片側がクリークなら反対側も) と入れ替えで広げる
