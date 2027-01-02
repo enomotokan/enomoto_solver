@@ -4270,6 +4270,15 @@ impl Engine {
                     let fin = d.analyze_multi_bumps(p, ConflictStart::Lits(&[neg]), usize::MAX / 8, false, None, Some(&lookup));
                     d.final_mode = false;
                     let lits: Option<&Vec<Lit>> = fin.first().filter(|c| !c.is_empty());
+                    // 残った文字に、置いた仮定から出ないもの (理由の付かない伝播で決まった変更) があれば、どの仮定に頼ったかは分からない。
+                    // 仮定の全部を核とする (弱くなる向きだけ)。黙って落とすと、要る仮定の抜けた核になる (analysis/presgap_20270102 の 17 節)
+                    let sure = lits.is_none_or(|c| c.iter().all(|l| assum.iter().any(|b| b.0 == l.0 && b.1 == l.1 && if l.1 { b.2 <= l.2 + 1e-9 * (1.0 + l.2.abs()) } else { b.2 >= l.2 - 1e-9 * (1.0 + l.2.abs()) })));
+                    // 診断 `ENOMOTO_MIP_DEBUG_CORE`: 核を作るたびに 1 行 (仮定の数・置いた仮定の全部にしたか・自由な決定の数)
+                    if env_str!("ENOMOTO_MIP_DEBUG_CORE").is_some() {
+                        let free = decs.iter().filter(|&&(k, _)| { let (j, up, v, _) = d.trail_entry(k); !aset.contains(&(j, up, v.to_bits())) }).count();
+                        eprintln!("MIP: DEBUG_CORE assum {} all {} free {free} lits {:?}", assum.len(), !sure, lits.filter(|_| !sure).map(|c| c.iter().take(6).collect::<Vec<_>>()));
+                    }
+                    let lits = lits.filter(|_| sure);
                     // core: 組に決定として現れた仮定 (同じ列・側) と、成り立たなくなった仮定そのもの。解析できなければ、置いた仮定の全部
                     let mut core: Vec<Lit> = assum
                         .iter()
@@ -5147,6 +5156,28 @@ mod tests {
         match u {
             Under::Sat(x) => assert_eq!(x, vec![0.0, 1.0, 0.0]),
             other => panic!("expected a solution, got {other:?}"),
+        }
+    }
+
+    /// 理由の付かない伝播 (理由なしの含意の表: x0 = 1 なら x1 = 0) で仮定 x1 >= 1 が成り立たなくなったら、core に x0 を落とさない
+    #[test]
+    fn solve_under_core_without_reason() {
+        let n = 3;
+        let p = MipProblem::from_rows(vec![0.0; n], vec![1.0; n], vec![0.0; n], 0.0, 1.0, vec![true; n], vec![vec![(0, 1.0), (1, 1.0), (2, 1.0)]], vec![f64::NEG_INFINITY], vec![2.0]);
+        let mut dom = Domain::new(&p);
+        assert!(dom.propagate(&p));
+        let prm = Params { budget_ticks: 1e12, deadline: None, max_len: 100, obj: &[], phase: vec![0.0; n], stop: None, max_restarts: u64::MAX };
+        let mut h = TestHost { p: &p, best: f64::INFINITY, step: 0.0, sols: 0 };
+        let mut e = Engine::new(&p, &dom, vec![0.0; n], true);
+        e.add_conflict_pairs(&p, &[(0, 2)]);
+        e.d.as_mut().unwrap().bimpl_reason = false;
+        let (u, _) = e.solve_under(&p, None, &prm, &mut h, &[(0, false, 1.0), (1, false, 1.0)]);
+        match u {
+            Under::Unsat { mut core, .. } => {
+                core.sort_by_key(|l| l.0);
+                assert_eq!(core, vec![(0, false, 1.0), (1, false, 1.0)]);
+            }
+            other => panic!("expected a core, got {other:?}"),
         }
     }
 
