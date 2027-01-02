@@ -12,7 +12,11 @@
 //! `r`: 前処理の終わりでなく、最初の根の LP の直後 (カットの前) に回す ([`Solver::zerocol_root`])。`m` は、根の LP の前や直後で終わる問題 (ns1116954 は 3 秒 → 19 秒)
 //! と、根の LP が予算を越えて既定なら ACFIX を省く問題に、払わなくてよい内点法を払わせていた。`r` は根の LP が予算内のときだけ回し、固定があって得なら再スタートする。
 //!
-//! 値の文字: `1` は `am`。`a` 内点法 1 回の双対で証明。`m` ACFIX の条件と予算で回し、根の ACFIX の代わりにする。`t` 1 行の記録をいつも出す。`k` 反復ごとに固定できる数を記録。`x` 記録の後にプロセスを終える (数えるだけ)
+//! `s` (`r` と組にする、README の 14 節): `r` の回す条件と作り直しの判断を、既存の見積もりに替える。(1) 固定は根の LP の直後に当て、作り直しは既存の判定
+//! ([`Solver::rr2_value`]、残りの手間 w × 縮み s と手間 C の比べ) に任せる。C には縮んだ後の大きさ 1 − s を掛ける (`ENOMOTO_MIP_RR2COST=s` の形。ここで固定した根だけ)。
+//! (2)(3) 内点法は「今も境界に寄り続けている列の割合 × w」が残りの内点法の手間の見込みを下回ったら、始めの反復も含めてそこで止める ([`Hug`])。止める前に、もう証明できた列の割合も見て、止めるときは証明できた分を当てる。止めた根では ACFIX を既定どおり回す
+//!
+//! 値の文字: `1` は `am`。`a` 内点法 1 回の双対で証明。`m` ACFIX の条件と予算で回し、根の ACFIX の代わりにする。`t` 1 行の記録をいつも出す。`k` 反復ごとに固定できる数を記録。`e` (`s` と組、試験用) 見切らずに終わりまで回す。`x` 記録の後にプロセスを終える (数えるだけ)
 
 use super::problem::MipProblem;
 use super::solver::Solver;
@@ -55,14 +59,76 @@ fn each_tight(p: &MipProblem, g: f64, d: &[f64], mut f: impl FnMut(usize, bool, 
     }
 }
 
+/// 双対 `y` の証明 (-L, d)。`repair` (`s`): 境界が無限の側をわずかに向いた列のせいで下界が -∞ なら、その列が触れる行の `y` を 0 にして計算し直す
+/// ([`Lp::acdual_repair`]。余裕は変えない)
+fn prove(lp: &Lp, y: &[f64], repair: bool) -> Option<(f64, Vec<f64>)> {
+    let r = lp.acdual_of(y).map(|(l, d)| (-l, d));
+    if !repair || r.as_ref().is_some_and(|r| r.0.is_finite()) {
+        return r;
+    }
+    let neg: Vec<f64> = y.iter().map(|v| -v).collect();
+    [y, &neg[..]].into_iter().filter_map(|y| lp.acdual_repair(y)).filter_map(|(y, ..)| lp.acdual_of(&y)).map(|(l, d)| (-l, d)).filter(|r| r.0.is_finite()).min_by(|a, b| a.0.total_cmp(&b.0))
+}
+
 fn count(p: &MipProblem, g: f64, d: &[f64]) -> usize {
     let mut c = 0;
     each_tight(p, g, d, |_, _, _| c += 1);
     c
 }
 
-/// 前処理の終わりの問題 `q` の締め。戻り値は (列, 上限を締めるか, 新しい境界) の並び
-fn find(q: &MipProblem, m: &str, params: &super::solver::MipParams, ran: &mut Option<u32>) -> Vec<(usize, bool, f64)> {
+/// 内点法の反復の間に、境界に寄り続けている列の割合を数える。いつも境界にある列は、距離が双対より速く縮む (費用 0 の中心路では、寄る側の距離は 0 へ、
+/// 双対は正の値へ行く)。前の反復との比どうしの比べなので、列の縮尺にもしきい値にもよらない (Tapia の指標)。
+#[derive(Default)]
+struct Hug {
+    prev: [Vec<(f64, f64)>; 2],
+    mark: Vec<bool>,
+    last: Option<f64>,
+}
+
+impl Hug {
+    /// 有限の境界がある列のうち、どちらかの側に寄り続けている列の割合。最初の反復は比べる相手がないので 1
+    fn share(&mut self, v: &crate::interior_point::boxed::IterView) -> f64 {
+        // 内点法が動かなかった反復 (終わりの判定・やり直しの前に同じ点で呼ばれる) は比がどれも 1 で、何も語らない。前の割合を保つ
+        if let Some(l) = self.last {
+            if self.prev.iter().zip(&v.sides).all(|(pv, s)| pv.len() == s.0.len() && pv.iter().enumerate().all(|(k, &(s0, z0))| s0 == s.1[k] && z0 == s.2[k])) {
+                return l;
+            }
+        }
+        let n = v.sides.iter().flat_map(|s| s.0.iter()).max().map_or(0, |&j| j + 1);
+        self.mark.clear();
+        self.mark.resize(n, false);
+        let mut first = true;
+        for (pv, &(idx, s, z)) in self.prev.iter_mut().zip(&v.sides) {
+            if pv.len() == idx.len() && !idx.is_empty() {
+                first = false;
+                for (k, &j) in idx.iter().enumerate() {
+                    let (s0, z0) = pv[k];
+                    if s[k] * z0 < z[k] * s0 {
+                        self.mark[j] = true;
+                    }
+                }
+            }
+            pv.clear();
+            pv.extend(s.iter().copied().zip(z.iter().copied()));
+        }
+        if first {
+            self.last = Some(1.0);
+            return 1.0;
+        }
+        let hug = self.mark.iter().filter(|&&b| b).count();
+        for s in &v.sides {
+            for &j in s.0 {
+                self.mark[j] = true;
+            }
+        }
+        let share = hug as f64 / self.mark.iter().filter(|&&b| b).count().max(1) as f64;
+        self.last = Some(share);
+        share
+    }
+}
+
+/// 前処理の終わりの問題 `q` の締め。`worth` (`s`): 列が全部消えたときに浮く手間の見込み [秒] (残りの手間 w)。見合わなくなったら内点法を止め、`ran` を立てない。戻り値は (列, 上限を締めるか, 新しい境界) の並び
+fn find(q: &MipProblem, m: &str, params: &super::solver::MipParams, ran: &mut Option<u32>, worth: Option<f64>) -> Vec<(usize, bool, f64)> {
     let verbose = params.verbose;
     let t0 = Instant::now();
     let nfree = (0..q.n).filter(|&j| q.is_int[j] && q.col_lo[j] < q.col_up[j]).count();
@@ -95,13 +161,41 @@ fn find(q: &MipProblem, m: &str, params: &super::solver::MipParams, ran: &mut Op
     let mut traj: Vec<String> = Vec::new();
     let k = m.contains('k');
     let mut stopped = false;
+    let mut hug = Hug::default();
+    let mut gave_up: Option<(usize, f64, f64, Option<(f64, Vec<f64>)>)> = None;
+    let mut last_y: Vec<f64> = Vec::new();
+    let mut first: Option<(Instant, f64)> = None;
     let ip = {
-        let mut obs = |it: usize, y: &[f64]| -> bool {
+        let mut obs = |it: usize, y: &[f64], v: &crate::interior_point::boxed::IterView| -> bool {
             if k {
-                let (g, c) = lp.acdual_of(y).map_or((f64::NAN, 0), |(l, d)| (-l, count(q, -l, &d)));
+                let (g, c) = prove(&lp, y, worth.is_some()).map_or((f64::NAN, 0), |(g, d)| (g, count(q, g, &d)));
                 traj.push(format!("{it}:{c}:{g:.2e}:{:.2}", t0.elapsed().as_secs_f64()));
             }
             stopped = cap.is_some_and(|c| crate::ticks::alt_clock() - ic0 > c);
+            if let Some(w) = worth {
+                last_y.clear();
+                last_y.extend_from_slice(y);
+                let (now, wk) = (Instant::now(), crate::ticks::alt_clock());
+                let (t1, w1) = *first.get_or_insert((now, wk));
+                // 残りの手間: 見込みの残りか、見込みを越えたらこれまでと同じだけ。壁時計で数えるときは、ここまでの秒 ÷ 手間で秒に直す
+                let spent = wk - w1;
+                let rem = (v.est_work - spent).max(spent);
+                let rate = if super::solver::rr2_det() || spent <= 0.0 { 1e-9 } else { (now - t1).as_secs_f64() / spent };
+                let mut sh = hug.share(v);
+                // 止める前に、もう証明できた列の割合を見る (終わりの近くで歩幅が小さい反復では、寄り続ける向きの割合は当てにならない)
+                let mut got = None;
+                if sh * w < rem * rate {
+                    got = prove(&lp, y, true).map(|(g, d)| (count(q, g, &d), g, d)).filter(|g| g.0 > 0);
+                    sh = sh.max(got.as_ref().map_or(0.0, |g| g.0 as f64 / nfree as f64));
+                }
+                if k {
+                    traj.push(format!("hug {sh:.3} rem {:.3}", rem * rate));
+                }
+                if sh * w < rem * rate {
+                    gave_up = Some((it, sh, rem * rate, got.map(|(_, g, d)| (g, d))));
+                    return true;
+                }
+            }
             stopped
         };
         crate::interior_point::boxed::with_iter_observer(&mut obs, || lp.interior_point(true, false, deadline))
@@ -112,20 +206,37 @@ fn find(q: &MipProblem, m: &str, params: &super::solver::MipParams, ran: &mut Op
         let wk = (work - (crate::ticks::total() - pre)).max(0.0);
         crate::ticks::add(crate::ticks::HEUR, (wk / crate::ticks::weight(crate::ticks::HEUR)) as u64);
     }
+    if let Some((it, sh, rem, got)) = gave_up {
+        let mut out = Vec::new();
+        if let Some((g, d)) = &got {
+            each_tight(q, *g, d, |j, up, v| out.push((j, up, v)));
+        }
+        *ran = None;
+        if verbose || m.contains('t') {
+            eprintln!("MIP: ZEROCOL: s: given up at iteration {it} ({} columns proved): share still at a bound {sh:.3} x work left {:.3}s < interior point work left {rem:.3}s ({:.3}s spent){}{}", out.len(), worth.unwrap_or(f64::NAN), t0.elapsed().as_secs_f64(), if traj.is_empty() { "" } else { " k: " }, traj.join(" "));
+        }
+        return out;
+    }
     let mut out = Vec::new();
     let mut gap = f64::NAN;
     let solved = ip.is_some();
-    if let Some((l, d)) = ip.as_ref().and_then(|ip| ip.acdual.as_ref()) {
-        gap = -l;
-        each_tight(q, -l, d, |j, up, v| out.push((j, up, v)));
+    let cert = match ip.as_ref().and_then(|ip| ip.acdual.as_ref()) {
+        Some((l, d)) if l.is_finite() || last_y.is_empty() => Some((-l, d.clone())),
+        _ if !solved || last_y.is_empty() => None,
+        _ => prove(&lp, &last_y, true),
+    };
+    let repaired = cert.is_some() && ip.as_ref().and_then(|ip| ip.acdual.as_ref()).is_none_or(|a| !a.0.is_finite());
+    if let Some((g, d)) = &cert {
+        gap = *g;
+        each_tight(q, *g, d, |j, up, v| out.push((j, up, v)));
     }
     if verbose || m.contains('t') {
         // 内点が 1e-6 以内で境界に寄っている列 (証明の前の候補) も数える
         let cand = ip.as_ref().map_or(0, |ip| (0..q.n).filter(|&j| q.is_int[j] && q.col_lo[j] < q.col_up[j] && (ip.x[j] - q.col_lo[j] < 1e-6 || q.col_up[j] - ip.x[j] < 1e-6)).count());
         let nfix = out.iter().filter(|&&(j, up, v)| if up { v <= q.col_lo[j] } else { v >= q.col_up[j] }).count();
         eprintln!(
-            "MIP: ZEROCOL: rows {} free integer columns {nfree} nonzeros {}: zero-cost IPM solved {solved}{}, -L {gap:.3e}, candidates {cand}, fixed {nfix}, tightened {}, {:.3}s (work {:.3e}, presolve work so far {pre:.3e}, equality rows {}, with zero rhs and mixed signs {})",
-            q.m, q.nnz, if stopped { " (stopped at the work budget)" } else { "" }, out.len() - nfix, t0.elapsed().as_secs_f64(), work,
+            "MIP: ZEROCOL: rows {} free integer columns {nfree} nonzeros {}: zero-cost IPM solved {solved}{}{}, -L {gap:.3e}, candidates {cand}, fixed {nfix}, tightened {}, {:.3}s (work {:.3e}, presolve work so far {pre:.3e}, equality rows {}, with zero rhs and mixed signs {})",
+            q.m, q.nnz, if stopped { " (stopped at the work budget)" } else { "" }, if repaired { " (dual repaired)" } else { "" }, out.len() - nfix, t0.elapsed().as_secs_f64(), work,
             (0..q.m).filter(|&i| q.row_lo[i] == q.row_up[i]).count(),
             (0..q.m).filter(|&i| q.row_lo[i] == 0.0 && q.row_up[i] == 0.0 && q.rows[i].iter().any(|&(_, a)| a > 0.0) && q.rows[i].iter().any(|&(_, a)| a < 0.0)).count()
         );
@@ -150,7 +261,7 @@ pub(super) fn after_presolve(p: &MipProblem, r: Option<Presolved>, params: &supe
         Some(Presolved::Reduced { prob, .. }) => prob,
         None => p,
     };
-    let f = find(q, m, params, ran);
+    let f = find(q, m, params, ran, None);
     if m.contains('x') {
         std::process::exit(0);
     }
@@ -196,7 +307,13 @@ impl<L: super::lp_api::MipLp> Solver<'_, L> {
         }
         let mut ran = None;
         let n0 = self.newly_fixed_ints();
-        let f = find(p, "amr", &self.params, &mut ran);
+        let mode = mode().unwrap_or("amr");
+        let s_on = mode.contains('s');
+        let worth = s_on.then(|| if mode.contains('e') { f64::INFINITY } else { self.rr2_next_work() });
+        if worth.is_some_and(|w| w <= 0.0) {
+            return false;
+        }
+        let f = find(p, mode, &self.params, &mut ran, worth);
         self.params.zerocol_ran = ran;
         for (j, up, v) in f {
             let (lo, hi) = (self.dom.global_lo[j], self.dom.global_up[j]);
@@ -208,6 +325,14 @@ impl<L: super::lp_api::MipLp> Solver<'_, L> {
         }
         let newly = self.newly_fixed_ints() - n0;
         let free = p.nint.saturating_sub(self.root_fixed0).max(1);
+        if s_on {
+            if newly == 0 {
+                return false;
+            }
+            // 1 = この根で固定した印 ([`Solver::rr2_value`] が C に縮みを掛ける) と、次の根の ACFIX も省くこと
+            self.params.zerocol_ran = Some(1);
+            return self.rr2_heur_e_ok("ZEROCOL");
+        }
         let (left, spent) = (self.secs_left(), if det { crate::ticks::total() * 1e-9 } else { self.start.elapsed().as_secs_f64() });
         let go = newly > 0 && newly as f64 / free as f64 * left > spent;
         if self.params.verbose && newly > 0 {
