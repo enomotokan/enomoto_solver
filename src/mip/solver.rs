@@ -25038,7 +25038,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.tree_rent_due(plunge.as_ref())
                     || (tree_restart_on() && self.tree_restart_due(plunge.as_ref()) && (std::mem::take(&mut self.objub_due) || (self.tree_rent_cuts() && self.tree_restart_guard_ok(plunge.as_ref(), "due"))))
             } else {
-                tree_restart_on() && self.tree_restart_due(plunge.as_ref()) && (std::mem::take(&mut self.objub_due) || self.tree_restart_guard_ok(plunge.as_ref(), "due"))
+                // 試作 `ENOMOTO_MIP_ZEROCOL` の `s`: 最初の根の LP の直後に列を固定したまま木に入ったら、木で使った手間でも決める
+                self.zerocol_fixed_here() && self.tree_rent_due(plunge.as_ref()) || tree_restart_on() && self.tree_restart_due(plunge.as_ref()) && (std::mem::take(&mut self.objub_due) || self.tree_restart_guard_ok(plunge.as_ref(), "due"))
             };
             if tr_due && tree_rent_on() {
                 let s = self.newly_fixed_ints() as f64 / self.p.nint.saturating_sub(self.root_fixed0).max(1) as f64;
@@ -45917,7 +45918,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_RR2COST` ([`rr2cost`]): 残る割合と、前の再スタートの実測の比を掛ける
         let (mut c, mut ratio, mut rest) = (c0, 1.0, 0.0);
         // 試作 `ENOMOTO_MIP_ZEROCOL` の `s`: 根の LP の直後に列を固定した最初の根では、`RR2COST` がなくても残る割合を掛ける
-        let zc = self.params.restarts == 0 && self.params.zerocol_ran == Some(1);
+        let zc = self.zerocol_fixed_here();
         if rr2cost('s') || zc {
             // `a`・`u`: 今の根のほかの手間 (発見法と裏の待ち)
             if let (true, Some(now)) = (rr2cost('a') || rr2cost('u'), rr2_now()) {
@@ -51370,6 +51371,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
     }
 
+    /// 試作 `ENOMOTO_MIP_ZEROCOL` の `s`: 今の求解が最初の根で、根の LP の直後に列を固定したか (再スタートの後の根では偽)
+    fn zerocol_fixed_here(&self) -> bool {
+        self.params.restarts == 0 && self.params.zerocol_ran == Some(1)
+    }
+
     /// この求解で木に入ってからの手間 (1 スレッドでは手間の秒、ほかは壁時計の秒)
     fn tree_rent_work(&self) -> f64 {
         if rr2_det() { (crate::ticks::total() - self.tr_tk0) * 1e-9 } else { self.start.elapsed().as_secs_f64() - self.tr_t0 }
@@ -51388,7 +51394,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         }
         let t = self.tree_rent_work();
-        let (c, measured) = self.rr2_restart_cost();
+        let (mut c, measured) = self.rr2_restart_cost();
+        // `ENOMOTO_MIP_ZEROCOL` の `s`: 根の判定 ([`Self::rr2_value`]) と同じく、縮んだ後の大きさを掛ける
+        if self.zerocol_fixed_here() {
+            c *= 1.0 - self.newly_fixed_ints() as f64 / self.p.nint.saturating_sub(self.root_fixed0).max(1) as f64;
+        }
         // s ≤ 1 なので、費用に届くまでは固定を数えない
         if t < c || (t < TREE_RENT_PREV.with(|p| p.get()) && env_str!("ENOMOTO_MIP_TREERENT").is_some_and(|v| v.contains('g'))) {
             return false;
