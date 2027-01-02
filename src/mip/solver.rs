@@ -68,14 +68,37 @@ fn proof_min_activity(coefs: &[(usize, f64)], lo: &[f64], up: &[f64]) -> (f64, u
 
 /// 診断用の区間計時 (`ENOMOTO_MIP_XPROF`)。
 /// `ENOMOTO_MIP_TREEFAST` (2026-12-05 に既定化、analysis/effaudit_20261204/tree.md 6 節): 木のノードの処理を、結果 (道筋) を変えずに速くする直し。
-/// 部品を文字で選ぶ (既定 `pcrbz`、`0`・`off` で全部前の形、一部の文字だけ書けばその部品だけ):
+/// 部品を文字で選ぶ (既定 `pcrbzw`、`0`・`off` で全部前の形、一部の文字だけ書けばその部品だけ):
 /// - `p`: 双対証明の係数の輪を、証明ごとの整数列の max |a|·幅 の上界 (`ProofHot::thr`) が余裕以下なら飛ばす ([`Solver::apply_dual_proofs`])
 /// - `c`: 衝突の節のリテラルを 1 本の平たい配列に詰め、列の索引の古い項目を早く詰める ([`super::conflict_pool::ConflictPool`])
 /// - `r`: 双対証明の基準の取り直しで、列の索引と根の境界の配列を使い回す
 /// - `b`: 定義域を戻すとき、行を伝播の待ち行列に積まない (戻しの終わりで待ち行列は全部捨てる) ([`super::domain::Domain::backtrack_to`])
+/// - `w`: `p` の輪に入る前に、列の幅の配列だけで締まる列があるかを見て、なければ輪に入らない ([`proof_width_max`]。analysis/nodecost_20270102)
 /// - `z`: 毎ノードの ZI round の作業用の配列を使い回す
 pub(crate) fn treefast(c: char) -> bool {
-    env_def!("ENOMOTO_MIP_TREEFAST", "pcrbz").is_some_and(|v| v.contains(c))
+    env_def!("ENOMOTO_MIP_TREEFAST", "pcrbzw").is_some_and(|v| v.contains(c))
+}
+
+/// 証明の項の |a_j|·(列 j の幅) の最大 (0 以上)。`ENOMOTO_MIP_TREEFAST` の `w` ([`Solver::apply_dual_proofs`])。最大は順によらないので 4 本ずつ並べて求める
+#[inline]
+fn proof_width_max(terms: &[(usize, f64)], wid: &[f64]) -> f64 {
+    let up = |m: &mut f64, &(j, a): &(usize, f64)| {
+        let v = a.abs() * wid[j];
+        if v > *m {
+            *m = v;
+        }
+    };
+    let mut m = [0.0f64; 4];
+    let mut it = terms.chunks_exact(4);
+    for c in &mut it {
+        for (m, t) in m.iter_mut().zip(c) {
+            up(m, t);
+        }
+    }
+    for t in it.remainder() {
+        up(&mut m[0], t);
+    }
+    m[0].max(m[1]).max(m[2].max(m[3]))
 }
 
 /// `ENOMOTO_MIP_TREEFAST` の確かめの口 `ENOMOTO_MIP_TREEFAST_CHECK` (既定オフ): 新しい形と前の形を両方計算して比べ、違えば
@@ -2956,6 +2979,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// `proof_delta` が反映している各列の境界 (この値から今の境界への差を次に足す)。
     proof_val_lo: Vec<f64>,
     proof_val_up: Vec<f64>,
+    /// 整数列の `proof_val_up - proof_val_lo` (連続列は 0)。`ENOMOTO_MIP_TREEFAST` の `w` で、証明の係数の輪に入る前に、締まる列があるかだけを見る
+    proof_wid: Vec<f64>,
     proof_dirty: bool,
     /// 作った衝突制約の数。
     conflicts_added: u64,
@@ -11610,6 +11635,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         proof_always: Vec::new(),
         proof_val_lo: Vec::new(),
         proof_val_up: Vec::new(),
+        proof_wid: Vec::new(),
         proof_dirty: true,
         conflicts_added: 0,
         multi_stats: [0; 4],
@@ -25012,7 +25038,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.tree_rent_due(plunge.as_ref())
                     || (tree_restart_on() && self.tree_restart_due(plunge.as_ref()) && (std::mem::take(&mut self.objub_due) || (self.tree_rent_cuts() && self.tree_restart_guard_ok(plunge.as_ref(), "due"))))
             } else {
-                tree_restart_on() && self.tree_restart_due(plunge.as_ref()) && (std::mem::take(&mut self.objub_due) || self.tree_restart_guard_ok(plunge.as_ref(), "due"))
+                // 試作 `ENOMOTO_MIP_ZEROCOL` の `s`: 最初の根の LP の直後に列を固定したまま木に入ったら、木で使った手間でも決める
+                self.zerocol_fixed_here() && self.tree_rent_due(plunge.as_ref()) || tree_restart_on() && self.tree_restart_due(plunge.as_ref()) && (std::mem::take(&mut self.objub_due) || self.tree_restart_guard_ok(plunge.as_ref(), "due"))
             };
             if tr_due && tree_rent_on() {
                 let s = self.newly_fixed_ints() as f64 / self.p.nint.saturating_sub(self.root_fixed0).max(1) as f64;
@@ -44293,6 +44320,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let (slo, sup) = self.proof_snap.as_ref().unwrap();
             self.proof_val_lo.clone_from(slo);
             self.proof_val_up.clone_from(sup);
+            self.proof_wid.clear();
+            self.proof_wid.extend(slo.iter().zip(sup).zip(&p.is_int).map(|((&l, &u), &int)| if int { u - l } else { 0.0 }));
             let _ = self.dom.take_changed_for_proofs();
             crate::ticks::add(crate::ticks::PROP, 2 * p.n as u64 + npool as u64);
             (0..p.n).filter(|&j| self.dom.lo[j] != slo[j] || self.dom.up[j] != sup[j]).collect()
@@ -44336,6 +44365,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // `ENOMOTO_MIP_TREEFAST` の `p` (全部の証明を調べる `PROOF_FULL_SCAN` では差分を使わないので使わない) と確かめの口
         let tf_p = !full && treefast('p');
         let tf_check = tf_p && treefast_check();
+        let tf_w = tf_p && treefast('w');
 
         let tp = prof_tree_par();
         let early = env_str!("ENOMOTO_MIP_PROOF_NO_EARLY_STOP").is_none();
@@ -44410,6 +44440,23 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let mut tf_max = 0.0f64;
                 let mut tf_cut = 0.0f64;
                 let lim = slack + 1e-9;
+                // `w`: 輪の約 9 割は締まる列を見つけない (analysis/nodecost_20270102)。先に、打ち切る所までの |a|·(反映済みの幅) の最大だけを求め、
+                // 余裕以下なら上界 `thr` を下げて次の証明に移る。今の幅は反映済みの幅以下なので、輪を回しても締まる列はない (`thr` も同じ値になる)
+                let mut tf_none = false;
+                if tf_w {
+                    let cut = if early { keys.iter().position(|&key| key <= lim).unwrap_or(keys.len()) } else { keys.len() };
+                    let m = proof_width_max(&self.dual_proofs[k].0[..cut], &self.proof_wid);
+                    if m <= lim {
+                        if !tf_check {
+                            let t = m.max(keys.get(cut).copied().unwrap_or(0.0));
+                            if !t.is_nan() {
+                                self.proof_hot[k].thr = t;
+                            }
+                            continue;
+                        }
+                        tf_none = true;
+                    }
+                }
                 // この輪でまだ締めていなければ、今の境界は差分に反映済みの境界 (`proof_val_*`) と同じなので、幅は 1 回だけ読む
                 let synced = !full && !tightened_now;
                 let (lo, up, is_int) = (&self.dom.lo[..], &self.dom.up[..], &p.is_int[..]);
@@ -44440,6 +44487,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if tf_p {
                     if tf_skip && !changes.is_empty() {
                         treefast_mismatch("p", &format!("proof {k}: skipped by the bound {:.6e} <= slack {slack:.6e} but {} tightenings", self.proof_hot[k].thr, changes.len()));
+                    }
+                    if tf_none && !changes.is_empty() {
+                        treefast_mismatch("w", &format!("proof {k}: no column is wider than slack {slack:.6e} but {} tightenings", changes.len()));
                     }
                     let t = tf_max.max(tf_cut);
                     if !t.is_nan() {
@@ -44632,6 +44682,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let stamp = self.proof_chg_stamp;
         let (first, tp) = (self.proof_first_id as u32, prof_tree_par());
+        let is_int = &self.p.is_int[..];
         let hot = &mut self.proof_hot[..];
         for &j in cols {
             let idx = [&self.proof_col_index[0][j][..], &self.proof_col_index[1][j][..]];
@@ -44642,6 +44693,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 下で差分を足す側は、足しながら一緒に上げる (索引を 2 回たどらない。`thr` は最大を取るだけなので順によらない)
             let w = new[1] - new[0];
             let widen = tf_p && !(w <= old[1] - old[0]);
+            if is_int[j] {
+                self.proof_wid[j] = w;
+            }
             for side in 0..2 {
                 let (old_v, new_v) = (old[side], new[side]);
                 if old_v == new_v {
@@ -45864,7 +45918,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_RR2COST` ([`rr2cost`]): 残る割合と、前の再スタートの実測の比を掛ける
         let (mut c, mut ratio, mut rest) = (c0, 1.0, 0.0);
         // 試作 `ENOMOTO_MIP_ZEROCOL` の `s`: 根の LP の直後に列を固定した最初の根では、`RR2COST` がなくても残る割合を掛ける
-        let zc = self.params.restarts == 0 && self.params.zerocol_ran == Some(1);
+        let zc = self.zerocol_fixed_here();
         if rr2cost('s') || zc {
             // `a`・`u`: 今の根のほかの手間 (発見法と裏の待ち)
             if let (true, Some(now)) = (rr2cost('a') || rr2cost('u'), rr2_now()) {
@@ -51317,6 +51371,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
     }
 
+    /// 試作 `ENOMOTO_MIP_ZEROCOL` の `s`: 今の求解が最初の根で、根の LP の直後に列を固定したか (再スタートの後の根では偽)
+    fn zerocol_fixed_here(&self) -> bool {
+        self.params.restarts == 0 && self.params.zerocol_ran == Some(1)
+    }
+
     /// この求解で木に入ってからの手間 (1 スレッドでは手間の秒、ほかは壁時計の秒)
     fn tree_rent_work(&self) -> f64 {
         if rr2_det() { (crate::ticks::total() - self.tr_tk0) * 1e-9 } else { self.start.elapsed().as_secs_f64() - self.tr_t0 }
@@ -51335,7 +51394,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         }
         let t = self.tree_rent_work();
-        let (c, measured) = self.rr2_restart_cost();
+        let (mut c, measured) = self.rr2_restart_cost();
+        // `ENOMOTO_MIP_ZEROCOL` の `s`: 根の判定 ([`Self::rr2_value`]) と同じく、縮んだ後の大きさを掛ける
+        if self.zerocol_fixed_here() {
+            c *= 1.0 - self.newly_fixed_ints() as f64 / self.p.nint.saturating_sub(self.root_fixed0).max(1) as f64;
+        }
         // s ≤ 1 なので、費用に届くまでは固定を数えない
         if t < c || (t < TREE_RENT_PREV.with(|p| p.get()) && env_str!("ENOMOTO_MIP_TREERENT").is_some_and(|v| v.contains('g'))) {
             return false;
