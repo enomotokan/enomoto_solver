@@ -12,7 +12,15 @@ def same(x, y):
     if a or b:  # 片方だけ 30 秒で終わった: 終わった方の印が、止めた方より短ければ道筋が違う
         f, u = (x, y) if a else (y, x); return len(f["lines"]) >= len(u["lines"])
     return True
-P = sorted({p for p, a in D if (p, "def2") in D}); split = [p for p in P if not same(D[p, "def"], D[p, "def2"])]; none = [p for p in P if not D[p, "def"]["lines"] and not D[p, "def"]["r"]]
+P = sorted({p for p, a in D if (p, "def2") in D}); split = []
+# ROOTBD hit の行の「t=秒」を消し忘れて採った結果 (path1.jsonl) のための手当て: def と def2 で行の数が同じで、割れた行が 1 本だけなら、その番号の行を全部の腕から除いて比べ直す
+for p in P:
+    x, y = D[p, "def"]["lines"], D[p, "def2"]["lines"]; i = [k for k, (a, b) in enumerate(zip(x, y)) if a != b]
+    if len(x) == len(y) and len(i) == 1:
+        print("秒の残った行を除いた", p, i)
+        for a in list(A) + ["def", "def2"]:
+            if (p, a) in D and len(D[p, a]["lines"]) > i[0]: D[p, a]["lines"][i[0]] = "-"
+split = [p for p in P if not same(D[p, "def"], D[p, "def2"])]; none = [p for p in P if not D[p, "def"]["lines"] and not D[p, "def"]["r"]]
 for k, d in D.items():
     if d["rc"] not in (0, -9): print("異常", k, d["rc"])
 H = {}
