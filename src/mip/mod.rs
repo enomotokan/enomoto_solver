@@ -31,6 +31,7 @@ pub(crate) mod lpconf;
 pub(crate) mod lpcut;
 // 試作 `ENOMOTO_MIP_PRELCG` (既定は切、analysis/prelcg_20261206): 前処理の回の区切りで全体の LCG を回し、前処理と教え合う
 pub(crate) mod prelcg;
+pub(crate) mod rowprobe;
 pub(crate) mod liftspp;
 // 試作 `ENOMOTO_MIP_SCCEQ` (強連結成分による同値の代入、analysis/scceq_20261207)
 pub(crate) mod scceq;
@@ -9318,6 +9319,8 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
     } else {
         prob
     };
+    // 試作 `ENOMOTO_MIP_ROWPROBE` (既定は切、[`rowprobe`]): 行の活動を端の値と仮定して LCG を回し、矛盾した行の端を締める
+    let prob = if rowprobe::on() && !in_sub && !restart && outer_first(&params) { rowprobe::run(prob, verbose) } else { prob };
     let Some(sym) = sym else {
         if !refl.is_empty() {
             symdyn::set_refl(refl);
