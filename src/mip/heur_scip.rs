@@ -826,7 +826,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 1 スレッドの手間の時計では、枠を手間で数え、秒は番人 (全体の残りと枠の 10 倍の短い方) だけにする (`ENOMOTO_MIP_VB01TICK` と同じ形)。
         // 壁時計の枠だと、irish-electricity 1T (枠 6 秒のうち 2.7 秒) のような問題で、台の速さで補助 MIP の終わりが変わる (analysis/wallclock_20261225)
         let _budget = (super::solver::rr2_det() && time_limit.is_finite()).then(|| {
-            let wall = self.secs_left().min((10.0 * time_limit).clamp(1.0, 1e6));
+            let wall = self.secs_left().min(super::solver::net_secs((10.0 * time_limit).clamp(1.0, 1e6)));
             params.wall_end = Some(std::time::Instant::now() + std::time::Duration::from_secs_f64(wall));
             crate::ticks::budget_guard(time_limit * 1e9)
         });
@@ -1238,7 +1238,7 @@ fn vb01_submip(p: &MipProblem, lo: Vec<f64>, up: Vec<f64>, best: &mut Option<(f6
     // `ENOMOTO_MIP_VB01TICK` ([`vb01_tick`]): 上限を手間で数え、秒は番人 (全体の残りと、手間の予算の換算の 10 倍の短い方) だけにする
     let tick = vb01_tick() && params.time_limit.is_finite();
     let _budget = tick.then(|| {
-        let wall = left.min((10.0 * params.time_limit).clamp(1.0, 1e6));
+        let wall = left.min(super::solver::net_secs((10.0 * params.time_limit).clamp(1.0, 1e6)));
         params.wall_end = Some(std::time::Instant::now() + std::time::Duration::from_secs_f64(wall));
         crate::ticks::budget_guard((params.time_limit * 1e9).min(tick_cap.unwrap_or(f64::INFINITY)))
     });
