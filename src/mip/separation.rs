@@ -1445,8 +1445,8 @@ const SEP_ADAPT_SRCS: [u8; 7] = [sepprof::SRC_ROWS, sepprof::SRC_ZH, sepprof::SR
 /// 係数がみな整数の近く (1e-9 以内) で列もみな整数の行 (`near`) の活動量を整数の変数とみなしてよいかと、そのときの丸めた両側。
 /// 係数の整数からの端数は、活動量を `端数 × 列の値` の和だけ整数からずらす。前のカットの係数が 0.99999999997 になっていると、列の値 1.3e5 の行の上限は
 /// 整数より 3.7e-6 小さく、余裕 1e-6 の切り下げで 1 小さい整数に落ちて、正しい解を 0.5 破るカットができていた (乱数の種 m 10267・11204、
-/// analysis/preswap_20270102 の 6 節)。ずれの合計が整数の許容を越える行 (端数のある係数の列に境界がない行も) は整数とみなさず、越えなければ余裕に足す。
-/// 前処理の `normalize_integer_rows` の `snap` と同じ見方。`ENOMOTO_T_CUT_INTROW_SNAP=0` で以前の動き
+/// analysis/preswap_20270102 の 6 節)。ずれの合計が 1e-9 (係数の端数を見る線と同じ) を越える行 (端数のある係数の列に境界がない行も) は
+/// 整数とみなさず、越えなければ余裕に足す。整数の許容 1e-6 までは通さない: カットの係数がずれを増幅する (同 6.3 節)。`ENOMOTO_T_CUT_INTROW_SNAP=0` で以前の動き
 fn integral_row_sides(near: bool, row: &[(usize, f64)], l: f64, u: f64, lo: &[f64], up: &[f64]) -> (bool, f64, f64) {
     if !near {
         return (false, l, u);
@@ -1455,7 +1455,7 @@ fn integral_row_sides(near: bool, row: &[(usize, f64)], l: f64, u: f64, lo: &[f6
         return (true, (l - FEASTOL).ceil(), (u + FEASTOL).floor());
     }
     let snap: f64 = row.iter().filter(|e| e.1 != e.1.round()).map(|&(j, a)| (a - a.round()).abs() * lo[j].abs().max(up[j].abs())).sum();
-    if !(snap <= FEASTOL) {
+    if !(snap <= 1e-9) {
         return (false, l, u);
     }
     (true, super::problem::int_lo(l - snap), super::problem::int_up(u + snap))
