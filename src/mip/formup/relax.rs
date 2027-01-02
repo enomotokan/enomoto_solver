@@ -9,6 +9,7 @@
 use super::super::lp::{LpStatus, SolveLimits};
 use super::super::problem::MipProblem;
 use super::super::solver::{self, MipParams, MipResult, MipStatus};
+use std::cell::Cell;
 use crate::presolve::rowerr;
 use crate::ticks;
 
@@ -72,6 +73,51 @@ fn same_lp(p: &MipProblem, end: Option<std::time::Instant>) -> Option<f64> {
     (st == LpStatus::Optimal && lp.objective() <= z + tol).then_some(z + p.offset)
 }
 
+/// 芯の求解の手間の枠: 仕込んだ時の期限、今の枠の始まりと終わり、始まりの時の下界、次に見る手間
+#[derive(Clone, Copy)]
+struct Span {
+    base: f64,
+    /// 芯の求解の始まり
+    t0: f64,
+    from: f64,
+    to: f64,
+    lb: f64,
+    next: f64,
+    /// 延ばした回数
+    k: usize,
+}
+
+thread_local! {
+    static SPAN: Cell<Option<Span>> = const { Cell::new(None) };
+}
+
+/// 芯の求解の中で、枠を見直す時か (枠の半分を使ってから)
+pub(crate) fn due() -> bool {
+    SPAN.with(|s| s.get()).is_some_and(|s| ticks::total() >= s.next)
+}
+
+/// 枠の始まりから上がった下界が残りの隙間 `ub − lb` 以上なら、同じ速さで、枠の始まりから使った手間の中で閉じる。その時は、残りの枠を
+/// 「芯の始めから使った手間と同じだけ」に延ばし、次は延ばした所から測り直す。延ばすたびに隙間が半分以下にならないといけないので、
+/// 見込みのない問題で使うのは初めの枠まで
+pub(crate) fn extend(lb: f64, ub: f64, nodes: u64) {
+    let (Some(s), t) = (SPAN.with(|s| s.get()), ticks::total()) else { return };
+    let used = t - s.from;
+    let go = ub.is_finite() && lb - s.lb >= ub - lb;
+    let n = if go {
+        let to = s.to.max(t + (t - s.t0));
+        // 期限を直接上げると、中の手続きが積んだ期限を戻す時に元へ戻るので、仕込んだ時の期限の値で見分けて延ばす
+        ticks::extend_at(s.base, f64::INFINITY, to);
+        Span { from: t, to, lb, next: t + 0.5 * (to - t), k: s.k + 1, ..s }
+    } else {
+        // 見直しの手間を抑えるため、残りの枠を細かく割った間隔で見る
+        Span { next: t + (s.to - s.from) / 64.0, ..s }
+    };
+    SPAN.with(|c| c.set(Some(n)));
+    if go && env_str!("ENOMOTO_MIP_LOG").is_some() {
+        eprintln!("MIP: FORMUP c: core bound {:.6e} -> {lb:.6e} (incumbent {ub:.6e}, nodes {nodes}) in {used:.3e}: limit raised to {:.3e}", s.lb, n.to);
+    }
+}
+
 /// 芯を解いている求解の番号に立てる印
 static ASIDE: crate::solve_id::PerSolve<bool> = crate::solve_id::PerSolve::new();
 
@@ -117,11 +163,20 @@ pub(crate) fn try_solve(p: &MipProblem, params: &MipParams) -> Option<MipResult>
             };
             let _e = full.then(|| rowerr::Carried::enter(c.err.clone()));
             let t = ticks::total();
-            let r = ticks::with_budget(cap, || super::super::solve_problem(q, pr, true));
+            let r = ticks::with_budget(cap, || {
+                let to = ticks::deadline();
+                SPAN.with(|s| s.set((full && to.is_finite()).then_some(Span { base: to, t0: t, from: t, to, lb: z, next: t + 0.5 * (to - t), k: 0 })));
+                super::super::solve_problem(q, pr, true)
+            });
+            let k = SPAN.with(|s| s.take()).map_or(0, |s| s.k);
+            if k > 0 {
+                ticks::clear_extend();
+            }
             (r, ticks::total() - t)
         };
         let (r, w) = run(&c.q, cap - (tk1 - tk0), true);
-        let f = r.x.as_ref().filter(|_| r.status != MipStatus::Infeasible).map(|y| {
+        // 芯が解き切れなかった時は、埋めても最適と示せないので埋めない
+        let f = r.x.as_ref().filter(|_| r.status == MipStatus::Optimal).map(|y| {
             let mut q = p.clone();
             for (&j, v) in c.cols.iter().zip(y).filter(|t| p.is_int[*t.0]) {
                 (q.col_lo[j], q.col_up[j]) = (v.round(), v.round());
