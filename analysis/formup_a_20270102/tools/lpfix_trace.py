@@ -27,4 +27,4 @@ for a,j in enumerate(Q):
         h,w=solve(dict(A=S.tocsc(),c=np.zeros(len(K)),lb=l,ub=u,rl=m['rl'][rows],ru=m['ru'][rows],I=np.zeros(len(K),bool)),10.); hit=h.getModelStatus()==highspy.HighsModelStatus.kInfeasible; L.append((d+1,float(w),bool(hit)))
         if hit or rl[rows].sum()>=NZ*.9: break
     T.append(dict(j=int(j),g=g,c=float(abs(c[j])),x=float(abs(x[j]-v)) if ok else None,L=L))   # x = 根の LP が良い側からどれだけ離れているか
-json.dump(dict(p=p,root=float(w0),ok=ok,n=len(Q),T=T),open(f'{W}/w/tr_{p}.json','w')); print(p,'列',len(Q),'見た',len(T),'組',len(sig),'固定',sum(t['L'] and t['L'][-1][2] for t in T),'手間/根の LP',round(sum(w for t in T for _,w,_ in t['L'])/w0,2),'秒',round(time.time()-t0,1),flush=True)
+json.dump(dict(p=p,root=float(w0),ok=ok,n=len(Q),T=T),open(f'{W}/w/tr_{p}.json','w')); print(p,'列',len(Q),'見た',len(T),'組',len(sig),'固定',sum(bool(t['L'] and t['L'][-1][2]) for t in T),'手間/根の LP',round(sum(w for t in T for _,w,_ in t['L'])/w0,2),'秒',round(time.time()-t0,1),flush=True)
