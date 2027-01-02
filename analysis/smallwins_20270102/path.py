@@ -8,7 +8,7 @@ from arms import env_of
 H = os.path.dirname(os.path.abspath(__file__)); R = os.path.dirname(os.path.dirname(H)); MPS = "/home/user/mps_bench/"
 def norm(l):
     l = re.sub(r"[-+]?\d+(\.\d+)?(e[-+]?\d+)?\s*(ms|us|µs|ns|s|sec|秒)\b", "T", l)
-    return re.sub(r"\b(at=|secs=|outer |solve |root |tree )\d+(\.\d+)?\b", r"\1T", l)
+    return re.sub(r"\b(at=|secs=|t=|outer |solve |root |tree )\d+(\.\d+)?\b", r"\1T", l)
 KEY = re.compile(r"^(TRSTAT: (due|tree start)|ROOTBD |MIP: SHRINK )")  # 節の数で出る行と根の段の行だけ。時刻で出る「nodes」の行と、札が自分で出す行は使わない
 def one(a):
     p, arm = a
