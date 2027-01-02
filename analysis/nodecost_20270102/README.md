@@ -185,3 +185,38 @@ LCG は kakapo の種 1 だけ 20% (種 2 は 7%)。
 
 残り: 直した後も `p_scan` は 1T で木の 16〜23%、4T で 24〜33% (gen-ip002・gen-ip054・mas74)。輪の数は変わらないので、縮めるなら見る証明の数を減らすことになり、道筋が変わる (溜めの上限と「省けた÷手間」は smallnode_20261228 で閉じた)。
 係数の並べ替えは datalayout_20261223 で得がなかったので試していない。
+
+## 5. 命令数 (木だけ、1T、種 1)
+
+valgrind (callgrind) で、節の上限を 2 つ変えて走らせた差。根の仕事は引かれて消える。版は `w` を入れた後の既定。上位 15 関数の全部は `ins_top15.txt`、表は上位 5 つ。
+採れなかった問題: rococoB10-011000 は 1 走 2400 秒で終わらず、supportcase42 は節がほとんど進まないので走らせていない。節の差が 150〜500 の問題 (csched008・uct-subprob・milo・leo1・kakapo) は、たまにしか走らない仕事 (再開・解探し) の当たり外れが大きいので目安。
+
+| 問題 | 節 | 百万命令/節 | 上位 15 の計 % | 上位 5 (木の命令数に対する %) |
+|---|---|---|---|---|
+| gen-ip002 | 5000→25000 | 1.94 | 65 | `Domain::update_activity_mark` 15.6、`Solver::apply_dual_proofs` 10.8、`LitConflictPool::propagate_inner` 9.4、`Domain::tighten_le_row` 6.2、`MirEval::efficacy` 4.2 |
+| gen-ip054 | 5000→25000 | 1.45 | 64 | `Solver::apply_dual_proofs` 17.6、`Domain::update_activity_mark` 13.0、`LitConflictPool::propagate_inner` 8.7、`Solver::proof_absorb` 4.4、`MirEval::efficacy` 4.2 |
+| mas74 | 5000→25000 | 1.39 | 58 | `Solver::proof_absorb` 14.7、`Solver::apply_dual_proofs` 12.3、`Domain::update_activity_mark` 10.1、`solve_slope_intercept_dual_impl` 3.1、`FtLu::pair_r_u_permute` 2.3 |
+| mas76 | 5000→20000 | 1.40 | 55 | `Solver::proof_absorb` 12.5、`Solver::apply_dual_proofs` 8.2、`Domain::update_activity_mark` 8.0、`Domain::propagate_rows` 4.5、`FtLu::pair_r_u_permute` 3.3 |
+| pk1 | 5000→20000 | 1.22 | 53 | `LitConflictPool::propagate_inner` 7.2、`Solver::proof_absorb` 6.5、`FtLu::pair_r_u_permute` 5.5、`Solver::apply_dual_proofs` 5.5、`Domain::update_activity_mark` 4.9 |
+| neos5 | 2000→8000 | 2.09 | 44 | `FtLu::pair_r_u_permute` 8.7、`solve_slope_intercept_dual_impl` 4.6、`Domain::update_activity_mark` 4.1、`MipProblem::is_feasible` 2.8、`LitConflictPool::propagate_inner` 2.7 |
+| graphdraw-domain | 1000→3000 | 8.07 | 47 | `__memset` 9.1、`FtLu::permute_out` 6.8、`FtLu::pair_r_u_permute_tracked` 6.0、`solve_slope_intercept_dual_impl` 3.6、`LitConflictPool::propagate_inner` 2.8 |
+| traininstance2 | 1000→3000 | 13.31 | 54 | `Domain::propagate_rows` 10.4、`LitConflictPool::propagate_inner` 7.7、`__memset` 6.0、`Domain::update_activity_mark` 5.5、`FtLu::permute_out` 5.0 |
+| supportcase26 | 1000→3000 | 4.63 | 47 | `__memset` 7.8、`Domain::tighten_le_row` 7.4、`Solver::apply_dual_proofs` 5.0、`LitConflictPool::propagate_inner` 3.2、`Domain::propagate_rows` 3.2 |
+| assign1-5-8 | 2000→6000 | 5.12 | 48 | `FtLu::pair_r_u_permute` 9.1、`LitConflictPool::propagate_inner` 7.1、`solve_slope_intercept_dual_impl` 4.7、`Domain::propagate_rows` 4.2、`Solver::proof_absorb` 2.7 |
+| timtab1 | 2000→5000 | 15.28 | 41 | `Engine::run_under_inner` 8.3、`Domain::propagate_rows` 3.8、`FtLu::pair_r_u_permute_tracked` 3.3、`LitConflictPool::propagate_tag` 3.2、`Domain::update_activity_mark` 2.8 |
+| bppc4-08 | 800→2400 | 13.92 | 60 | `solve_slope_intercept_dual_impl` 11.6、`FtLu::pair_r_u_permute` 8.9、`price_row_dense` 6.4、`chuzc1_filter` 5.0、`polish_with_true_bounds` 3.7 |
+| 50v-10 | 300→1200 | 13.11 | 48 | `FtLu::pair_r_u_permute_tracked` 5.3、`MipProblem::is_feasible` 5.2、`chuzc1_filter` 5.0、`solve_slope_intercept_dual_impl` 4.1、`__memset` 4.1 |
+| csched008 | 200→700 | 22.68 | 49 | `FtLu::pair_r_u_permute_tracked` 7.9、`solve_slope_intercept_dual_impl` 6.2、`chuzc1_filter` 3.7、`__memset` 3.6、`MarkowitzState::find_best_pivot` 3.4 |
+| uct-subprob | 200→700 | 65.28 | 53 | `FtLu::pair_r_u_permute_tracked` 12.8、`solve_slope_intercept_dual_impl` 6.4、`FtLu::permute_out` 6.2、`__memset` 4.8、`FtLu::solve_transpose_unit_work_sparse` 2.8 |
+| milo-v12-6-r2-40-1 | 100→400 | 264.12 | 56 | `FtLu::pair_r_u_permute_tracked` 9.6、`FtLu::permute_out` 6.5、`cuts::substitute_with` 4.8、`solve_slope_intercept_dual_impl` 4.6、`MirEval::efficacy` 4.3 |
+| leo1 | 50→300 | 115.13 | 55 | `price_row_dense` 7.3、`separation::finish_cut_impl` 7.1、`chuzc1_filter` 6.1、`polish_with_true_bounds` 5.6、`__memset` 3.5 |
+| neos-5107597-kakapo | 50→200 | 114.71 | 63 | `Domain::propagate_rows` 18.8、`Domain::update_activity_mark` 6.7、`FtLu::pair_r_u_permute_tracked` 5.1、`FtLu::permute_out` 5.1、`__memset` 4.3 |
+
+見えること (確かめたこと):
+
+- 一番大きい関数でも 19% (kakapo の `propagate_rows`) で、20% に届く関数は無い。多くの問題は LP の三角解・双対単体法の本体・価格付けに細かく散る。
+- `apply_dual_proofs` は `w` を入れた後も gen-ip054 18%・mas74 12%・gen-ip002 11%。3 節の残りと合う。溜めへの取り込み `proof_absorb` と足すと mas74 27%・gen-ip054 22%・mas76 21% になるが、これは証明を見る仕事の全体で、そのうち空振りと前に分かる分は `w` で除いてある。
+- `update_activity_mark` (境界が動いた列の行の活動量の足し引き) は gen-ip002 16%・gen-ip054 13%・mas74 10%。呼び元は gen-ip002・mas74・kakapo で「締めるとき」と「戻すとき」がほぼ半々 (`callers.py`)。戻す側は gen-ip002 で 7.5%・mas74 4.8%・kakapo 3.2%。
+- `memset` は graphdraw-domain 9%・supportcase26 8%・traininstance2 6%。graphdraw-domain・traininstance2・uct-subprob では約半分が 0 で埋めた配列を新しく取る仕事 (1 節に 45〜137 回) で、木の命令数の 3〜5%。
+
+推測 (試していない): 戻す側の活動量を控えから戻す、配列を使い回す、の 2 つは道筋を変えずに書ける見込みがある (控えから戻すほうは、足し引きが正確な整数の係数の問題だけ。ほかは丸めが変わり得る)。ただし全部なくせても上の割合が上限で、控えを取る手間・使い回しでも要る 0 埋めが残る。20% の線に届かないので案にしない。

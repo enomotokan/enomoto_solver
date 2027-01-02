@@ -21,6 +21,7 @@
 
 use super::cuts::RawCut;
 use super::hnf::CongTable;
+use super::problem::{int_lo, int_up};
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -187,8 +188,8 @@ pub(crate) fn stats_line() -> String {
 /// 列 `k` の `lo..=up` に入る `z = (x - r)/g` の範囲 `(lz, uz)` (無限の側は無限)。空なら `None`。
 pub(crate) fn z_range(t: &CongTable, k: usize, lo: f64, up: f64) -> Option<(f64, f64)> {
     let (r, g) = (t.r[k] as f64, t.m[k] as f64);
-    let lz = if lo.is_finite() { ((lo - r) / g - 1e-9).ceil() } else { f64::NEG_INFINITY };
-    let uz = if up.is_finite() { ((up - r) / g + 1e-9).floor() } else { f64::INFINITY };
+    let lz = if lo.is_finite() { ((int_lo(lo) - r) / g - 1e-9).ceil() } else { f64::NEG_INFINITY };
+    let uz = if up.is_finite() { ((int_up(up) - r) / g + 1e-9).floor() } else { f64::INFINITY };
     if lz > uz || (lo.is_finite() && lo.abs() > 1e12) || (up.is_finite() && up.abs() > 1e12) {
         return None;
     }
@@ -274,8 +275,8 @@ pub(crate) fn map_rows(
                 if g > 1 {
                     let gf = g as f64;
                     let (l2, u2) = (zrlo[i] - c, zrup[i] - c);
-                    let l3 = if l2.is_finite() { gf * (l2 / gf - 1e-9).ceil() } else { l2 };
-                    let u3 = if u2.is_finite() { gf * (u2 / gf + 1e-9).floor() } else { u2 };
+                    let l3 = if l2.is_finite() { gf * (int_lo(l2) / gf - 1e-9).ceil() } else { l2 };
+                    let u3 = if u2.is_finite() { gf * (int_up(u2) / gf + 1e-9).floor() } else { u2 };
                     if l3 <= u3 && (l3 > l2 + 1e-9 || u3 < u2 - 1e-9) {
                         zrlo[i] = l3 + c;
                         zrup[i] = u3 + c;
