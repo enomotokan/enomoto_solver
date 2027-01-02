@@ -80,7 +80,7 @@ def merge(m, C, only_nonbin=True):
             for j,v in key: R.append(k);Cc.append(j);V.append(v)
             for f in S:
                 q=a[f]-b0
-                if q: 
+                if q:
                     if f&1: const+=q; R.append(k);Cc.append(f>>1);V.append(q)
                     else: R.append(k);Cc.append(f>>1);V.append(-q)
                 for _,i in rest.pop(f): used[i]+=1
