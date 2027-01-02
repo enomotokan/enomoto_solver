@@ -42936,7 +42936,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return !self.dom.infeasible;
         }
         let mut t = self.grpact_tree.take().unwrap_or_else(|| Box::new(super::grpact::Tree::new(p, &self.dom.global_lo, &self.dom.global_up)));
-        let mut ok = true;
+        let (mut ok, seen0) = (true, t.stat[0]);
         if t.len() > 0 {
             let price = crate::ticks::raw()[crate::ticks::PROP] as f64 / super::domain::chg_count().max(1) as f64;
             match t.node(&p.is_int, &self.dom.lo, &self.dom.up, self.dom.changes_since(0).map(|c| c.0), price) {
@@ -42954,7 +42954,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
             // 2 の冪ごとに数えを出す (診断)
-            if t.stat[0].is_power_of_two() {
+            if t.stat[0].checked_ilog2() != seen0.checked_ilog2() {
                 diag_log!("MIP: GRPACT tree: rows {} seen {} tightened {} infeasible {} work {} price {price:.1} tid {}", t.len(), t.stat[0], t.stat[1], t.stat[2], t.stat[3], self.pool_tid);
             }
         }
