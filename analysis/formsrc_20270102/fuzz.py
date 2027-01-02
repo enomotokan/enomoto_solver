@@ -111,7 +111,32 @@ def gen_m(seed):
     return [0.] * len(up), up, c, it, rows, rl, ru
 
 
-GEN = {"k": gen_k, "K": gen_k, "p": gen_p, "n": gen_n, "m": gen_m}
+def gen_h(seed):
+    """選びの組 2〜4 (ちょうど 1 つ・高々 1 つ、1 − z の文字まじり) と、組ごとに外の列 2 本 (0-1 と連続、または連続 2 本、列は組の間で共有) の大 M・表の行。半分は traininstance の型 (y_2 ≈ v_k y_1)"""
+    r = np.random.default_rng(seed); up, c, it, rows, rl, ru = [], [], [], [], [], []
+    def col(u, k, i): up.append(float(u)); c.append(float(k)); it.append(bool(i)); return len(up) - 1
+    def add(d, l, u):
+        if r.random() < .5: d, l, u = {j: -v for j, v in d.items()}, -u, -l
+        rows.append(sorted(d.items())); rl.append(float(l)); ru.append(float(u))
+    Y = [col(r.integers(3, 20), r.integers(-4, 5), r.random() < .2) for _ in range(int(r.integers(2, 5)))]; B = [col(1, r.integers(-3, 4), True) for _ in range(2)]
+    for _ in range(int(r.integers(2, 5))):
+        k = int(r.integers(2, 7)); z = [col(1, r.integers(-3, 7), True) for _ in range(k)]; ng = [r.random() < .5 for _ in z] if r.random() < .2 else [False] * k; eq = r.random() < .7
+        add({j: -1. if g else 1. for j, g in zip(z, ng)}, 1. - sum(ng) if eq else -INF, 1. - sum(ng))
+        y = [int(j) for j in r.choice(Y, 2, replace=False)]
+        if r.random() < .3: y[0] = B[int(r.integers(2))]
+        H = []
+        for q in range(k):
+            if r.random() < .5: v = float(r.integers(1, 5)) / float(r.integers(1, 3)); H += [(q, (-v, 1.), 0.), (q, (v, -1.), -float(r.integers(0, 2)))]
+            else: H += [(q, tuple(float(v) for v in r.integers(-3, 4, 2)), None) for _ in range(int(r.integers(0, 3)))]
+        for q, a, d in H:
+            bm = sum(min(0., v * up[j]) for v, j in zip(a, y)); d = bm + float(r.integers(0, 9)) if d is None else d; b0 = bm - float(r.integers(0, 2))
+            if not any(a) or d <= b0: continue
+            add({**{j: v for j, v in zip(y, a) if v}, z[q]: (d - b0) if ng[q] else (b0 - d)}, d if ng[q] else b0, INF)
+    for _ in range(int(r.integers(0, 3))): J = r.choice(len(up), 3, replace=False); add({int(j): float(r.integers(1, 4)) for j in J}, float(r.integers(1, 5)), INF)
+    return [0.] * len(up), up, c, it, rows, rl, ru
+
+
+GEN = {"k": gen_k, "K": gen_k, "p": gen_p, "n": gen_n, "m": gen_m, "h": gen_h}
 
 
 def highs(p):

@@ -6795,7 +6795,11 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 _ => prob,
             };
             // 試作 `ENOMOTO_MIP_FORMUP` の置き換える手 (既定オフ、[`formup`]): FACTOR と同じ場所・同じ条件
-            let prob = if factor_ok { formup::presolve_step(prob, params.verbose) } else { prob };
+            let prob = if factor_ok {
+                formup::presolve_step(prob, params.verbose, |f| [&solver::START_SOL, &solver::REF_SOL, &solver::DEBUG_SOL].into_iter().for_each(|s| s.with(|t| t.borrow_mut().as_mut().into_iter().for_each(f))))
+            } else {
+                prob
+            };
             // 診断用: クリーク行の拡張の後の問題 (`ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2=ファイル`)
             // 成分分解の子の問題 ([`compsplit::in_child`]) では書かない: 子が外側の問題の書き出しを上書きしていた (seymour1、analysis/lpstrong_20261218)
             if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2").filter(|_| !params.submip && params.restarts == 0 && !compsplit::in_child()) {
