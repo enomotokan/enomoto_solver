@@ -21,6 +21,7 @@
 
 use super::domain::Domain;
 use super::problem::MipProblem;
+use crate::fixhash::HashMap;
 
 pub(crate) fn has(c: char) -> bool {
     env_def!("ENOMOTO_MIP_INTPROBE", "a").is_some_and(|v| v.contains(c))
@@ -90,6 +91,9 @@ struct Aff {
     t: f64,
 }
 
+/// 仮定の下の境界 (列, 上限か) → w の一次式
+type Ends = HashMap<(usize, bool), Aff>;
+
 /// `f > 0` が成り立つ範囲 (`w < 返り値`)。`scale` は足した項の大きさ。w が増えると成り立ちやすくなる式 (伝播の向きに反する) や、
 /// 丸めと見分けられない式では `None`
 fn holds_below(f: Aff, scale: f64) -> Option<f64> {
@@ -112,16 +116,16 @@ fn holds_below(f: Aff, scale: f64) -> Option<f64> {
 /// W もその計算のままの値になる。行でない理由 (含意・カットなど) が記録にあれば `None`
 fn exact_end(p: &MipProblem, dom: &Domain, pos: usize, j: usize, lower: bool) -> Option<f64> {
     let s = if lower { 1.0 } else { -1.0 };
-    let mut over: std::collections::HashMap<(usize, bool), Aff> = Default::default();
-    let mut base: std::collections::HashMap<(usize, bool), f64> = Default::default();
+    let mut over: Ends = Default::default();
+    let mut base: HashMap<(usize, bool), f64> = Default::default();
     for (k, u, old, _, _) in dom.trail(pos) {
         base.entry((k, u)).or_insert(old);
     }
-    let at = |over: &std::collections::HashMap<(usize, bool), Aff>, k: usize, u: bool| -> Aff {
+    let at = |over: &Ends, k: usize, u: bool| -> Aff {
         over.get(&(k, u)).copied().unwrap_or_else(|| Aff { c: base.get(&(k, u)).copied().unwrap_or(if u { dom.up[k] } else { dom.lo[k] }), g: 0.0, t: f64::INFINITY })
     };
     // 行 i の端の和 − 右辺 (`over_up`: 最小の和 − 上限、でなければ 下限 − 最大の和)。列 `skip` は除く。正なら破れている
-    let excess = |over: &std::collections::HashMap<(usize, bool), Aff>, i: usize, over_up: bool, skip: usize| -> Option<(Aff, f64)> {
+    let excess = |over: &Ends, i: usize, over_up: bool, skip: usize| -> Option<(Aff, f64)> {
         let (sg, rhs) = if over_up { (1.0, p.row_up[i]) } else { (-1.0, p.row_lo[i]) };
         if !rhs.is_finite() {
             return None;
