@@ -3,6 +3,7 @@ import json, math, sys
 from collections import defaultdict
 R = {}; f = sys.argv[1]; b = sys.argv[2] if len(sys.argv) > 2 else "def"; k = sys.argv[3] if len(sys.argv) > 3 else "time"; ad = 10 if k == "time" else 1
 for l in open(f): r = json.loads(l); R[r["p"], r["q"], r["arm"]] = r
+R = {x: r for x, r in R.items() if k == "time" or r.get("work") or r.get("status") not in ("optimal", "infeasible")}  # 手間の行が出ない走 (終わり方による) は比べから外す
 A = list(dict.fromkeys(a for *_, a in R)); J = list(dict.fromkeys((p, q) for p, q, _ in R)); gm = lambda v: math.exp(sum(map(math.log, v)) / len(v)) if v else float("nan")
 val = lambda r: (r.get(k) or 0) if r.get("status") in ("optimal", "infeasible") else (r["tl"] if k == "time" else max(r.get("work") or 0, 1e-9))
 mk = lambda r: "" if r.get("status") in ("optimal", "infeasible") else f"*({r.get('objective')}/{r.get('bound') and round(r['bound'], 3)})"
