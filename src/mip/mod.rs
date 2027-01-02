@@ -32,6 +32,7 @@ pub(crate) mod lpconf;
 pub(crate) mod lpcut;
 // 試作 `ENOMOTO_MIP_PRELCG` (既定は切、analysis/prelcg_20261206): 前処理の回の区切りで全体の LCG を回し、前処理と教え合う
 pub(crate) mod prelcg;
+pub(crate) mod rowprobe;
 pub(crate) mod liftspp;
 // 試作 `ENOMOTO_MIP_SCCEQ` (強連結成分による同値の代入、analysis/scceq_20261207)
 pub(crate) mod scceq;
@@ -9320,6 +9321,8 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
     } else {
         prob
     };
+    // 試作 `ENOMOTO_MIP_ROWPROBE` (既定は切、[`rowprobe`]): 行の活動を端の値と仮定して LCG を回し、矛盾した行の端を締める
+    let prob = if rowprobe::on() && !in_sub && !restart && outer_first(&params) { rowprobe::run(prob, verbose) } else { prob };
     let Some(sym) = sym else {
         if !refl.is_empty() {
             symdyn::set_refl(refl);
@@ -14209,7 +14212,7 @@ pub(crate) fn clqact_census(prob: &MipProblem, tag: &str) {
                     // a x_j <= b - (min - a の端)
                     let cmin = if a > 0.0 { a * lo[j] } else { a * up[j] };
                     let (bo, bn) = ((b - (min_old - cmin)) / a, (b - (min_new - cmin)) / a);
-                    let improved = if a > 0.0 { bn < bo - 1e-9 * (1.0 + bo.abs()) && bn < up[j] - 1e-9 * (1.0 + up[j].abs()) } else { bn > bo + 1e-9 * (1.0 + bo.abs()) && bn > lo[j] + 1e-9 * (1.0 + lo[j].abs()) };
+                    let improved = if a > 0.0 { bn < bo - 1e-9 * (1.0 + bo.abs()) && domain::tighter(true, bn, up[j], 1e-9) } else { bn > bo + 1e-9 * (1.0 + bo.abs()) && domain::tighter(false, bn, lo[j], 1e-9) };
                     if improved {
                         if prob.is_int[j] { bnd_int += 1 } else { bnd_cont += 1 }
                     }
@@ -14476,7 +14479,7 @@ pub(crate) fn clqact_tighten(prob: &mut MipProblem, verbose: bool) -> (usize, us
                     if prob.is_int[j] {
                         nv = problem::int_up(v);
                     }
-                    if nv < prob.col_up[j] - 1e-7 * (1.0 + prob.col_up[j].abs()) && nv >= prob.col_lo[j] {
+                    if domain::tighter(true, nv, prob.col_up[j], 1e-7) && nv >= prob.col_lo[j] {
                         prob.col_up[j] = nv;
                         nbnd += 1;
                     }
@@ -14485,7 +14488,7 @@ pub(crate) fn clqact_tighten(prob: &mut MipProblem, verbose: bool) -> (usize, us
                     if prob.is_int[j] {
                         nv = problem::int_lo(v);
                     }
-                    if nv > prob.col_lo[j] + 1e-7 * (1.0 + prob.col_lo[j].abs()) && nv <= prob.col_up[j] {
+                    if domain::tighter(false, nv, prob.col_lo[j], 1e-7) && nv <= prob.col_up[j] {
                         prob.col_lo[j] = nv;
                         nbnd += 1;
                     }
