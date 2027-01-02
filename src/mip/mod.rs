@@ -1004,7 +1004,7 @@ const INC_CTX_SUB: u64 = u64::MAX;
 /// 記録しない。`submip` が偽のサブ MIP も入れ子の深さで外す)。試作が切なら今までどおり (既定の記録は変えない)
 fn in_submip() -> bool {
     // `ENOMOTO_MIP_SUMCUT`・`ENOMOTO_MIP_ZEROSIDE` の子の値も主の求解の値ではない
-    sumcut::lossless() || zeroside::child_on() || heuristics::subouter_on() && heuristics::SUBMIP_DEPTH.with(|d| d.get()) > 0
+    sumcut::lossless() || zeroside::child_on() || (heuristics::subouter_on() || formup::has('c')) && heuristics::SUBMIP_DEPTH.with(|d| d.get()) > 0
 }
 
 pub(crate) static INC_TRACE: std::sync::Mutex<IncTrace> = std::sync::Mutex::new(IncTrace { best: f64::INFINITY, comp: None });
@@ -6938,6 +6938,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 sumfold::lp(&prob, "b");
             }
             let comp_r = if !early_sol && !diag_predump_on() { compsplit::try_solve(&prob, remaining(params)) } else { None };
+            // 試作 `ENOMOTO_MIP_FORMUP` の `c` (既定オフ、[`formup::relax`]): 費用 0 の整数列を外した芯を解いて 1 度だけ埋め直す。最適と示せた時だけ結果になる
+            let comp_r = if comp_r.is_none() && factor_ok && outer_first(&params) && !diag_predump_on() { formup::relax::try_solve(&prob, &remaining(params)) } else { comp_r };
             // 試作 `ENOMOTO_MIP_SUMCUT` ([`sumcut`]): 畳んだ問題の根のカットを戻して足す用意 (元の列への置き換えの記録が別にあるときは使わない)
             let _sumcut = if outer_first(&params) && !early_sol && comp_r.is_none() && hnf_subst_map.is_empty() { sumcut::start(p, &prob, &postsolve, &scaling.d, &remaining(params)) } else { None };
             let prob = if comp_r.is_none() && !early_sol && (!params.submip || subb::sub_tables()) && params.restarts == 0 && env_str!("ENOMOTO_MIP_NO_SYMMETRY").is_none() && !sumcut::lossless() && !sym_late {
