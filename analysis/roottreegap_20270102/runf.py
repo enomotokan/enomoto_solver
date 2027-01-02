@@ -3,6 +3,7 @@
 import atexit, gzip, json, os, signal, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from common import *
+while os.path.exists("/tmp/claude-0/s/447483074584/scratchpad/hold"): time.sleep(2) # push の切れ目 (測る前に待つ)
 TH, SEED, TL = sys.argv[1], sys.argv[2].split(","), sys.argv[3]; W = Path("/home/user/es_rtgd"); OUT = D / "force.jsonl"; P = "n3div36 blp-ic98 leo1 50v-10 milo-v12-6-r2-40-1 uct-subprob lotsize neos-1354092 neos-3024952-loue neos-5195221-niemur".split()
 if TH != "1":
     M = Path(subprocess.run(["git", "-C", str(MAIN), "rev-parse", "--absolute-git-dir"], capture_output=True, text=True).stdout.strip()) / "measuring"; M.write_text(f"pid {os.getpid()}\nwhat roottreegap runf\n"); atexit.register(lambda: M.exists() and M.read_text().startswith(f"pid {os.getpid()}\n") and M.unlink()); signal.signal(signal.SIGTERM, lambda *a: sys.exit(143))
