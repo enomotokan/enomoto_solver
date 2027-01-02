@@ -66,6 +66,7 @@ def merge(m, C, only_nonbin=True):
                 tight,loose,e=(U,U-w,x+1) if w<0 else (U-w,U,x)
                 if loose>=up-1e-7 and tight<up-1e-7: G[key,1].setdefault(e,[]).append((tight,i))
             if only_nonbin and len(r)==2: pair[tuple(r.tolist())][x,round(float(v[1]/v[0]),9)]=i
+    merge.G=G
     R=[];Cc=[];V=[];rl=[];ru=[];k=0; used=collections.Counter(); ng=0; big=0
     for (key,d),L in G.items():
         if len(L)<2: continue
@@ -93,14 +94,90 @@ def merge(m, C, only_nonbin=True):
     q=dict(m); M=sp.csr_matrix((V,(R,Cc)),shape=(k,A.shape[1])); M.sum_duplicates(); q['A']=sp.vstack([A[keep],M]).tocsc(); q['rl']=np.r_[m['rl'][keep],rl]; q['ru']=np.r_[m['ru'][keep],ru]; q['rn']=[x for x,w in zip(m['rn'],keep) if w]+[f'G{i}' for i in range(k)]
     prod=[(len(v)) for p,v in pair.items() if len(v)>=3 and len({a for _,a in v})>=3]
     return q,dict(rows=ng,gone=int((~keep).sum()),used=len(used),big=big,prod=len(prod),prodrows=int(sum(prod)))
+def swap(m, C, depth=3, cap=4000, tl=20):
+    """クリーク K の中の組 N を、つり合いの行 Σ_P x = Σ_N x (または Σ_P <= Σ_N) の反対側 P と入れ替える (K∖N ∪ P もクリーク)。重ならない N をできるだけ多く一度に入れ替える。
+    1 つの K に、側の向きの違う組がいくつかあれば分けて作る。新しいものだけを C に足し、足したものの一覧を返す"""
+    cl,eq,mem=C; A=m['A'].tocsr(); B=m['I']&(m['lb']==0)&(m['ub']==1); t0=time.time(); S=[]; by=collections.defaultdict(list)
+    for i in range(A.shape[0]):
+        J=A.indices[A.indptr[i]:A.indptr[i+1]]; V=A.data[A.indptr[i]:A.indptr[i+1]]
+        if not 2<=len(J)<=2000 or not B[J].all() or not (np.abs(V)==abs(V[0])).all(): continue
+        P=[2*int(x) for x in J[V>0]]; N=[2*int(x) for x in J[V<0]]
+        if not P or not N: continue
+        for a,b,ok in ((P,N,m['ru'][i]==0),(N,P,m['rl'][i]==0)):   # Σ_a <= Σ_b
+            if ok: k=len(S); S.append((a,b)); [by[x].append(k) for x in b]
+    out=[]; todo=list(range(len(cl)))
+    for d in range(depth):
+        nx=[]
+        for c in todo:
+            if time.time()-t0>tl or len(out)>=cap: break
+            K=cl[c]; cnt=collections.Counter(k for x in K for k in by.get(x,())); full=[k for k,q in cnt.items() if q==len(S[k][1]) and not K.issuperset(S[k][0])]
+            full.sort(key=lambda k:(-len(S[k][0]),k)); fam=0
+            while full and fam<4:
+                fam+=1; used=set(); take=[]; rest=[]
+                for k in full:
+                    (rest if used.intersection(S[k][1]) else take).append(k)
+                    if take and take[-1]==k: used.update(S[k][1])
+                Q=set(K)-used
+                for k in take: Q.update(S[k][0])
+                full=rest
+                if any(f^1 in Q for f in Q): continue
+                L=sorted(Q,key=lambda f:len(mem.get(f,())))
+                if len(Q)<3 or set.intersection(*[mem.get(f,set()) for f in L]): continue
+                k=len(cl); cl.append(frozenset(Q)); eq.append(False); [mem[f].add(k) for f in Q]; out.append(cl[-1]); nx.append(k)
+        todo=nx
+    return out
+def thresh(m, C, G, tl=20, cap=5000):
+    """しきい値の行 (x = 1 なら f >= a の組と、y = 1 なら f <= b の組が同じ f に付くとき)。merge(only_nonbin=True) の後の merge.G を渡す。
+    eq: つり合いの行 Σ_P = Σ_N (Σ_P <= Σ_N) があり P がクリークなら Σ_{P, a>=θ} x <= Σ_{N, b>=θ or 上限なし} y。cl: 無ければ Σ_{a>θ} x + Σ_{b<=θ} y <= 1 (どちらもクリークの中)。返すのは行を足した問題"""
+    cl,eq,mem=C; A=m['A'].tocsr(); B=m['I']&(m['lb']==0)&(m['ub']==1); t0=time.time(); S=[]; by=collections.defaultdict(list); R=[]; ne=nc=0
+    for i in range(A.shape[0]):
+        J=A.indices[A.indptr[i]:A.indptr[i+1]]; V=A.data[A.indptr[i]:A.indptr[i+1]]
+        if not 2<=len(J)<=2000 or not B[J].all() or not (np.abs(V)==abs(V[0])).all(): continue
+        P=[2*int(x) for x in J[V>0]]; N=[2*int(x) for x in J[V<0]]
+        for a,b,ok in ((P,N,m['ru'][i]==0),(N,P,m['rl'][i]==0)):
+            if ok and a and b: [by[x].append(len(S)) for x in a]; S.append((a,b))
+    keys=[k for k,d in G if d==0 and (k,1) in G]
+    for key in keys:
+        if time.time()-t0>tl or len(R)>=cap: break
+        lo={f:max(t for t,_ in v) for f,v in G[key,0].items()}; up={f:min(t for t,_ in v) for f,v in G[key,1].items()}; mx=max(lo.values()); mn=min(up.values())
+        if mx<=mn+1e-7: continue
+        cand=collections.Counter(k for f in lo for k in by.get(f,())); done=False; best=None
+        for k,_ in cand.most_common(8):
+            P,N=S[k]; Y=[x for x in P if x in lo]; w=sum(x in up for x in N)
+            if len(Y)>=1 and w and (len(P)==1 or set.intersection(*[mem.get(x,set()) for x in P])) and (best is None or len(Y)+w>best[0]): best=(len(Y)+w,k)
+        if best:
+            P,N=S[best[1]]; last=None
+            for th in sorted({lo[x] for x in P if x in lo}):
+                X=frozenset(x for x in N if up.get(x,INF)>=th-1e-7)
+                if len(X)==len(N) or X==last: continue
+                last=X; R.append(({x:1. for x in P if lo.get(x,-INF)>=th-1e-9},X,0.)); ne+=1; done=True
+        if not done:
+            c=lambda D: max(((sum(x in D for x in cl[k]),k) for k in {k for x in D for k in mem.get(x,())}),default=None)
+            a,b=c(lo),c(up)
+            if not a or not b: continue
+            a=[x for x in cl[a[1]] if x in lo]; b=[x for x in cl[b[1]] if x in up]; last=None
+            for th in sorted({lo[x] for x in a}):
+                X=frozenset(x for x in b if up[x]<th-1e-7)
+                if not X or X==last: continue
+                last=X; Y=[x for x in a if lo[x]>=th-1e-9]
+                if set(Y)&X or any(x^1 in X for x in Y) or set.intersection(*[mem.get(x,set()) for x in list(Y)+list(X)]): continue
+                R.append(({**{x:1. for x in Y},**{x:1. for x in X}},(),1.)); nc+=1
+    M=[];J=[];V=[];ru=[]
+    for k,(Y,X,b) in enumerate(R):
+        for x,v in list(Y.items())+[(x,-1.) for x in X]:
+            M.append(k); J.append(x>>1); V.append(-v if x&1 else v); b-=v if x&1 else 0
+        ru.append(b)
+    q=dict(m); k=len(R)
+    if k: q['A']=sp.vstack([m['A'].tocsr(),sp.csr_matrix((V,(M,J)),shape=(k,len(m['c'])))]).tocsc(); q['rl']=np.r_[m['rl'],np.full(k,-INF)]; q['ru']=np.r_[m['ru'],ru]; q['rn']=list(m['rn'])+[f'H{i}' for i in range(k)]
+    return q,dict(keys=len(keys),eq=ne,cl=nc,rows=k,gone=0)
 def xfer(m,new):
     """つり合いの行ごしに写した新しいクリーク (長さ 3 以上) を行として足す"""
-    L=[sorted(f>>1 for f in c) for c in new if len(c)>2]; q=dict(m); k=len(L)
-    if k:
-        R=[i for i,c in enumerate(L) for _ in c]; J=[j for c in L for j in c]
-        q['A']=sp.vstack([m['A'].tocsr(),sp.csr_matrix((np.ones(len(J)),(R,J)),shape=(k,len(m['c'])))]).tocsc(); q['rl']=np.r_[m['rl'],np.full(k,-INF)]; q['ru']=np.r_[m['ru'],np.ones(k)]; q['rn']=list(m['rn'])+[f'X{i}' for i in range(k)]
+    L=[sorted(c) for c in new if len(c)>2]; q=dict(m); k=len(L)
+    if k:   # 文字 2j+1 = 1-x は係数 -1、右辺を 1 減らす
+        R=[i for i,c in enumerate(L) for _ in c]; J=[f>>1 for c in L for f in c]; V=[-1. if f&1 else 1. for c in L for f in c]
+        q['A']=sp.vstack([m['A'].tocsr(),sp.csr_matrix((V,(R,J)),shape=(k,len(m['c'])))]).tocsc(); q['rl']=np.r_[m['rl'],np.full(k,-INF)]; q['ru']=np.r_[m['ru'],[1.-sum(f&1 for f in c) for c in L]]; q['rn']=list(m['rn'])+[f'X{i}' for i in range(k)]
     return q,dict(new=len(new),new3=k,gone=0,rows=k,big=max(map(len,L),default=0))
-def nodes(m, C):
+def nodes(m, C, lpsafe=False):
     """「1 の数が 0 か 2」の点 → 入る和 = 出る和"""
     cl,eq,mem=C; A=m['A'].tocsr(); B=m['I']&(m['lb']==0)&(m['ub']==1); n=A.shape[1]; cf=lambda a,b: not mem[2*a].isdisjoint(mem[2*b]); two=[]; imp=collections.defaultdict(list); W=[]
     for i in range(A.shape[0]):
@@ -112,7 +189,7 @@ def nodes(m, C):
             if b==0:
                 K=J[u*sg>0].tolist(); T=J[u*sg<0].tolist(); W.append((i,sg,K,T))
                 for x in K: imp[x].append(T)
-    E=[];Ss=[];dead=set();good=0;byc=collections.defaultdict(list)
+    E=[];Ss=[];dead=set();good=0;miss=0;byc=collections.defaultdict(list)
     for i,L in two:
         col={};comps=[];ok=True
         for r in L:
@@ -133,10 +210,12 @@ def nodes(m, C):
         for x in L: byc[x].append(k)
     for i,sg,K,T in W:
         if (m['rl'][i]>-INF) and (m['ru'][i]<INF): continue
-        if all(cf(a,b) for p,a in enumerate(K) for b in K[:p]) and any(Ss[k].issuperset(K) and Ss[k].issuperset(T) for k in byc.get(K[0],())): dead.add(i)
+        # 捨ててよいのは、x in K と同時に 1 になれる相手 (点の中で衝突しない列) が全部 T に入っているときだけ
+        if K and all(cf(a,b) for p,a in enumerate(K) for b in K[:p]) and any(Ss[k].issuperset(K) and Ss[k].issuperset(T) and all(y==x or y in T or cf(x,y) for x in K for y in Ss[k]) for k in byc.get(K[0],()) if not lpsafe or any((set(K)<=set(a) and set(b)<=set(T)) or (set(K)<=set(b) and set(a)<=set(T)) for a,b in E[k])): dead.add(i)
+        elif K: miss+=1
     keep=np.array([i not in dead for i in range(A.shape[0])]); R=[];Cc=[];V=[];rl=[];ru=[];k=0
     for comps in E:
         for a,b in comps: R+=[k]*(len(a)+len(b));Cc+=a+b;V+=[1.]*len(a)+[-1.]*len(b);rl.append(0.);ru.append(0.);k+=1
         l=[x for a,_ in comps for x in a]; R+=[k]*len(l);Cc+=l;V+=[1.]*len(l);rl.append(-INF);ru.append(1.);k+=1
     M=sp.csr_matrix((V,(R,Cc)),shape=(k,n)); q=dict(m);q['A']=sp.vstack([A[keep],M]).tocsc();q['rl']=np.r_[m['rl'][keep],rl];q['ru']=np.r_[m['ru'][keep],ru];q['rn']=[x for x,w in zip(m['rn'],keep) if w]+[f'N{i}' for i in range(k)]
-    return q,dict(two=len(two),good=good,gone=len(dead),new=k)
+    return q,dict(two=len(two),good=good,gone=len(dead),new=k,miss=miss)
