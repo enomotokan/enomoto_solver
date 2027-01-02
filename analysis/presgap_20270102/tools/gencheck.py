@@ -51,7 +51,7 @@ def test(nm,m,q,X,F,hit):
 for it in range(K):
     for g,hs in ((genA,'A'),(genB,'B')):
         m=g(); X=np.array(list(itertools.product(*[range(int(u)+1) for u in m['ub']])),float); F=feas(m,X); new=[]; C=cliques(m,new=new); C0=len(C[0]); cnt[hs,'実行可能']+=bool(F.any())
-        if hs=='B': q,s=nodes(m,C); test('点の分け',m,q,X,F,s['good']>0)
+        if hs=='B': q,s=nodes(m,C); test('点の分け',m,q,X,F,s['good']>0); q,s=nodes(m,C,True); test('点の分け (LP を弱めない)',m,q,X,F,s['good']>0)
         sw=swap(m,C); q,_=xfer(m,new+sw); test(hs+' 写し・入れ替え',m,q,X,F,q['A'].shape[0]>m['A'].shape[0])
         if hs=='A':
             q,s=merge(m,C,True); G=merge.G; test('1 本化',m,q,X,F,s['gone']>0); h,t=thresh(m,C,G); test('しきい値',m,h,X,F,t['rows']>0); h,t=thresh(q,C,G); test('1 本化 + しきい値',m,h,X,F,t['rows']>0)

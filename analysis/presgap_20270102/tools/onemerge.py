@@ -177,7 +177,7 @@ def xfer(m,new):
         R=[i for i,c in enumerate(L) for _ in c]; J=[f>>1 for c in L for f in c]; V=[-1. if f&1 else 1. for c in L for f in c]
         q['A']=sp.vstack([m['A'].tocsr(),sp.csr_matrix((V,(R,J)),shape=(k,len(m['c'])))]).tocsc(); q['rl']=np.r_[m['rl'],np.full(k,-INF)]; q['ru']=np.r_[m['ru'],[1.-sum(f&1 for f in c) for c in L]]; q['rn']=list(m['rn'])+[f'X{i}' for i in range(k)]
     return q,dict(new=len(new),new3=k,gone=0,rows=k,big=max(map(len,L),default=0))
-def nodes(m, C):
+def nodes(m, C, lpsafe=False):
     """「1 の数が 0 か 2」の点 → 入る和 = 出る和"""
     cl,eq,mem=C; A=m['A'].tocsr(); B=m['I']&(m['lb']==0)&(m['ub']==1); n=A.shape[1]; cf=lambda a,b: not mem[2*a].isdisjoint(mem[2*b]); two=[]; imp=collections.defaultdict(list); W=[]
     for i in range(A.shape[0]):
@@ -211,7 +211,7 @@ def nodes(m, C):
     for i,sg,K,T in W:
         if (m['rl'][i]>-INF) and (m['ru'][i]<INF): continue
         # 捨ててよいのは、x in K と同時に 1 になれる相手 (点の中で衝突しない列) が全部 T に入っているときだけ
-        if K and all(cf(a,b) for p,a in enumerate(K) for b in K[:p]) and any(Ss[k].issuperset(K) and Ss[k].issuperset(T) and all(y==x or y in T or cf(x,y) for x in K for y in Ss[k]) for k in byc.get(K[0],())): dead.add(i)
+        if K and all(cf(a,b) for p,a in enumerate(K) for b in K[:p]) and any(Ss[k].issuperset(K) and Ss[k].issuperset(T) and all(y==x or y in T or cf(x,y) for x in K for y in Ss[k]) for k in byc.get(K[0],()) if not lpsafe or any((set(K)<=set(a) and set(b)<=set(T)) or (set(K)<=set(b) and set(a)<=set(T)) for a,b in E[k])): dead.add(i)
         elif K: miss+=1
     keep=np.array([i not in dead for i in range(A.shape[0])]); R=[];Cc=[];V=[];rl=[];ru=[];k=0
     for comps in E:
