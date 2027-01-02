@@ -16,7 +16,7 @@
 //! `ENOMOTO_MIP_OBJINT` の `l` (2026-12-04 に既定 `hfcldr` に入った、candp2_20261203。analysis/deep_triptim1_20261203): 同じ消去に目的の行 `Σ D c_j x_j − t = 0` を足し、
 //! 合同式と一緒に目的値の格子 (基点つき) を出す ([`analyze`]・[`cached_objective_lattice`]・[`objective_lattice`])。
 
-use super::problem::MipProblem;
+use super::problem::{int_lo, int_slack, int_up, MipProblem};
 use std::sync::Arc;
 
 /// 動き方。`None` = 使わない (`ENOMOTO_MIP_HNFPRE=0`)。既定は `Full`。
@@ -941,20 +941,20 @@ pub(crate) fn apply_bounds(col_lo: &mut [f64], col_up: &mut [f64], info: &[(usiz
         let (mut l2, mut u2) = (lo, up);
         if g == 0 {
             let v = r as f64;
-            if v < lo - 1e-9 || v > up + 1e-9 {
+            if v < lo - int_slack(lo) || v > up + int_slack(up) {
                 return Err(());
             }
             l2 = v;
             u2 = v;
         } else {
+            // 整数から丸めの分だけ内側にずれた境界 (整数と証明した連続列の −13.999999999999998 など) を切り上げると、その整数の値を失うので、
+            // 整数の許容の内なら一番近い整数にする (analysis/preswap_20270102 の 4 節: 解 −30 の問題を −9 と答えていた)
             if lo.is_finite() && lo.abs() < 1e15 {
-                l2 = lo + ((r - lo.round() as i64).rem_euclid(g)) as f64;
-                if lo.round() != lo {
-                    l2 = lo.ceil() + ((r - lo.ceil() as i64).rem_euclid(g)) as f64;
-                }
+                let lc = int_lo(lo);
+                l2 = lc + ((r - lc as i64).rem_euclid(g)) as f64;
             }
             if up.is_finite() && up.abs() < 1e15 {
-                let uf = up.floor();
+                let uf = int_up(up);
                 u2 = uf - ((uf as i64 - r).rem_euclid(g)) as f64;
             }
             if l2 > u2 {
@@ -1128,7 +1128,7 @@ pub(crate) fn candidates(p: &MipProblem, int_ok: &[bool], info: &[(usize, i64, i
     for j in 0..p.n {
         had[j] = cg[j].1 != 1;
         if !free0(j) && as_int[j] {
-            cg[j] = (p.col_lo[j] as i128, 0);
+            cg[j] = (p.col_lo[j].round() as i128, 0);
         }
     }
     let mut inq = vec![false; p.m];
@@ -1159,7 +1159,7 @@ pub(crate) fn candidates(p: &MipProblem, int_ok: &[bool], info: &[(usize, i64, i
         let mut ovf = false;
         for &(j, a) in row {
             if !live(j, &out.lo, &out.up) {
-                match a.checked_mul(out.lo[j] as i128).and_then(|v| rhs.checked_sub(v)) {
+                match a.checked_mul(out.lo[j].round() as i128).and_then(|v| rhs.checked_sub(v)) {
                     Some(v) => rhs = v,
                     None => ovf = true,
                 }
@@ -1335,7 +1335,7 @@ pub(crate) fn candidates(p: &MipProblem, int_ok: &[bool], info: &[(usize, i64, i
         let mut ks: Vec<usize> = Vec::new();
         for &j in &touched {
             if out.lo[j] == out.up[j] {
-                cg[j] = (out.lo[j] as i128, 0);
+                cg[j] = (out.lo[j].round() as i128, 0);
             }
             for &(k, _) in &p.cols[j] {
                 if rows[k].is_some() && !inq[k] {
@@ -1662,5 +1662,13 @@ mod tests {
         let p = MipProblem::from_rows(lo, up, vec![0.0; n], 0.0, 1.0, vec![true; n], rows, b.clone(), b);
         let r = candidates(&p, &vec![true; n], &[]);
         assert_eq!((0..k).filter(|&j| r.up[j] == 1.0).collect::<Vec<_>>(), vec![0, 10, 20]);
+    }
+
+    /// 丸めの分だけ整数の内側にずれた境界でも、その整数の値を失わない (fuzz_eqact.py の種 1513)
+    #[test]
+    fn apply_bounds_rounding() {
+        let (mut lo, mut up) = (vec![-13.999999999999998, -13.5], vec![12.000000023, 11.999999999999998]);
+        assert_eq!(apply_bounds(&mut lo, &mut up, &[(0, 8, 11), (1, 1, 11)]), Ok(2));
+        assert_eq!((lo, up), (vec![-14.0, -10.0], vec![8.0, 12.0]));
     }
 }

@@ -484,6 +484,15 @@ mod tests {
         }
     }
 
+    /// 目的の定数 5.45e8 を足す前の LP の値 -5.45e8 の相対 1e-6 を許容にして検算し、3.4 高い根の下界を通して、42665.960 を最適と返していた
+    /// ([`crate::simplex::prunechk::size`])
+    #[test]
+    fn lp_bounds_are_checked_at_the_size_of_the_original_objective() {
+        for threads in [1, 4] {
+            check_mips_t(&[("wide_mip_1813810", 42664.948145021925)], threads);
+        }
+    }
+
     /// 大きさ 3.7e10 の行がある問題。連続列を直す LP の最適な点が絶対値の確かめを 5e-6 破って捨てられ、前処理なしの解き直しが
     /// 時間いっぱい終わらなかった (`mip::repair_postsolved` の磨き)
     #[test]
@@ -709,6 +718,15 @@ mod tests {
     fn a_unit_in_billion_rows_is_kept() {
         for threads in [1, 4] {
             check_mips_t(&[("intbound_snap_300000", 0.0), ("bigm_mip_snap2140", -20.0), ("smallcoef_mip_width", -28.0), ("wideint_mip_6001531", 5.0), ("wideint_mip_1542", -7.0), ("wideint_mip_2000016", 3.0), ("wideint_mip_3006018", -8.0), ("wideint_mip_1007439", -32.0), ("wideint_mip_3010883", -32.0), ("wideint_mip_2009592", -9.0), ("wideint_mip_1009303", -11.0)], threads);
+        }
+    }
+
+    /// 整数と証明した連続列の境界が計算の丸めで −13.999999999999998 になり、合同式の丸め (`mip::hnf::apply_bounds`) が許容なしで −13 に切り上げて、
+    /// −30 の問題を −9 と返していた (analysis/preswap_20270102 の 4 節)
+    #[test]
+    fn congruence_bounds_absorb_rounding() {
+        for threads in [1, 4] {
+            check_mips_t(&[("cong_round_1513", -30.0)], threads);
         }
     }
 

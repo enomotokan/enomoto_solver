@@ -68,14 +68,37 @@ fn proof_min_activity(coefs: &[(usize, f64)], lo: &[f64], up: &[f64]) -> (f64, u
 
 /// 診断用の区間計時 (`ENOMOTO_MIP_XPROF`)。
 /// `ENOMOTO_MIP_TREEFAST` (2026-12-05 に既定化、analysis/effaudit_20261204/tree.md 6 節): 木のノードの処理を、結果 (道筋) を変えずに速くする直し。
-/// 部品を文字で選ぶ (既定 `pcrbz`、`0`・`off` で全部前の形、一部の文字だけ書けばその部品だけ):
+/// 部品を文字で選ぶ (既定 `pcrbzw`、`0`・`off` で全部前の形、一部の文字だけ書けばその部品だけ):
 /// - `p`: 双対証明の係数の輪を、証明ごとの整数列の max |a|·幅 の上界 (`ProofHot::thr`) が余裕以下なら飛ばす ([`Solver::apply_dual_proofs`])
 /// - `c`: 衝突の節のリテラルを 1 本の平たい配列に詰め、列の索引の古い項目を早く詰める ([`super::conflict_pool::ConflictPool`])
 /// - `r`: 双対証明の基準の取り直しで、列の索引と根の境界の配列を使い回す
 /// - `b`: 定義域を戻すとき、行を伝播の待ち行列に積まない (戻しの終わりで待ち行列は全部捨てる) ([`super::domain::Domain::backtrack_to`])
+/// - `w`: `p` の輪に入る前に、列の幅の配列だけで締まる列があるかを見て、なければ輪に入らない ([`proof_width_max`]。analysis/nodecost_20270102)
 /// - `z`: 毎ノードの ZI round の作業用の配列を使い回す
 pub(crate) fn treefast(c: char) -> bool {
-    env_def!("ENOMOTO_MIP_TREEFAST", "pcrbz").is_some_and(|v| v.contains(c))
+    env_def!("ENOMOTO_MIP_TREEFAST", "pcrbzw").is_some_and(|v| v.contains(c))
+}
+
+/// 証明の項の |a_j|·(列 j の幅) の最大 (0 以上)。`ENOMOTO_MIP_TREEFAST` の `w` ([`Solver::apply_dual_proofs`])。最大は順によらないので 4 本ずつ並べて求める
+#[inline]
+fn proof_width_max(terms: &[(usize, f64)], wid: &[f64]) -> f64 {
+    let up = |m: &mut f64, &(j, a): &(usize, f64)| {
+        let v = a.abs() * wid[j];
+        if v > *m {
+            *m = v;
+        }
+    };
+    let mut m = [0.0f64; 4];
+    let mut it = terms.chunks_exact(4);
+    for c in &mut it {
+        for (m, t) in m.iter_mut().zip(c) {
+            up(m, t);
+        }
+    }
+    for t in it.remainder() {
+        up(&mut m[0], t);
+    }
+    m[0].max(m[1]).max(m[2].max(m[3]))
 }
 
 /// `ENOMOTO_MIP_TREEFAST` の確かめの口 `ENOMOTO_MIP_TREEFAST_CHECK` (既定オフ): 新しい形と前の形を両方計算して比べ、違えば
@@ -2361,6 +2384,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 試作 `ENOMOTO_MIP_TPOOL`: 次に [`Self::add_lit_conflict`] で入れる LCG の節の LBD (LCG の側の値)
     lcg_lbd_next: Option<u32>,
     lcgt_z: Option<f64>,
+    /// 診断 `ENOMOTO_MIP_KNOWCLOSE` の `d`: 閉じた印を最後に出したときの (印, 木の上限) (同じ行を繰り返さない)
+    know_close_seen: (f64, f64),
     /// `ENOMOTO_MIP_LCGTHREAD` の `g`: LCG の節を取り込んで大域的な境界が締まった分 ([`Domain::gtight_w`] のうち LCG の分。木の成果から引く)
     lcgt_gtight_lcg: f64,
     /// 試作 `ENOMOTO_MIP_LCGSHARE` ([`super::hybrid::lcgshare`]): 木の衝突のプールから LCG に渡した最後の通し番号、最後に置き直したときの
@@ -2956,6 +2981,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// `proof_delta` が反映している各列の境界 (この値から今の境界への差を次に足す)。
     proof_val_lo: Vec<f64>,
     proof_val_up: Vec<f64>,
+    /// 整数列の `proof_val_up - proof_val_lo` (連続列は 0)。`ENOMOTO_MIP_TREEFAST` の `w` で、証明の係数の輪に入る前に、締まる列があるかだけを見る
+    proof_wid: Vec<f64>,
     proof_dirty: bool,
     /// 作った衝突制約の数。
     conflicts_added: u64,
@@ -10628,6 +10655,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
     // `ENOMOTO_MIP_FINALDROP`: LP の中の列の数・大きさで決まる線を、固定列を落とす前に合わせる
     lp.set_lost(params.lost_cols, params.lost_nnz);
     lp.set_col_tags(p.col_tags.clone());
+    lp.set_objective_offset(p.offset);
     // 試作 `ENOMOTO_MIP_OBJUB` ([`super::objub`]): 目的の列の境界に入れた解の値を LP から外す。`k` で境界をまだ入れていなければ、既定と同じ道筋に
     // なるように何もしない
     let mut params = params;
@@ -11268,6 +11296,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         lcgw: None,
         lcg_lbd_next: None,
         lcgt_z: None,
+        know_close_seen: (0.0, 0.0),
         lcgt_gtight_lcg: 0.0,
         hy_lcg_node: None,
         hy_lcg_node_z: None,
@@ -11609,6 +11638,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         proof_always: Vec::new(),
         proof_val_lo: Vec::new(),
         proof_val_up: Vec::new(),
+        proof_wid: Vec::new(),
         proof_dirty: true,
         conflicts_added: 0,
         multi_stats: [0; 4],
@@ -12767,6 +12797,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut fresh = L::new(&clo, &cup, &self.lp.costs(), &rows, &rlo, &rup);
         fresh.set_lost(self.params.lost_cols, self.params.lost_nnz);
         fresh.set_col_tags(self.p.col_tags.clone());
+        fresh.set_objective_offset(self.p.offset);
         let it0 = fresh.total_iterations();
         let st = fresh.solve(&SolveLimits { iteration_limit: lim.iteration_limit, deadline: lim.deadline, ..Default::default() });
         let mut untrusted = false;
@@ -12819,6 +12850,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut fresh = L::new(&self.dom.lo, &self.dom.up, &self.lp.costs(), &rows, &rlo, &rup);
         fresh.set_lost(self.params.lost_cols, self.params.lost_nnz);
         fresh.set_col_tags(self.p.col_tags.clone());
+        fresh.set_objective_offset(self.p.offset);
         let it0 = fresh.total_iterations();
         let st = fresh.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
         self.node_iters += fresh.total_iterations() - it0;
@@ -12884,7 +12916,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 実行不能の判定を信用しないか: 確かめが有効 (`ENOMOTO_MIP_NO_LPINF_CHECK` でない) で、直前の LP が実行不能で、その証明が際どい。
-    fn lpinf_untrusted(&self, st: LpStatus) -> bool {
+    pub(super) fn lpinf_untrusted(&self, st: LpStatus) -> bool {
         st == LpStatus::Infeasible && lpinf_check_on() && self.lp_infeasible_marginal() || self.bound_untrusted(st)
     }
 
@@ -22138,7 +22170,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if let Some(r) = r {
                 return r;
             }
-            self.params.zerocol_ran = Some(0);
+            self.params.zerocol_ran = Some(if super::zerocol::mode().is_some_and(|v| v.contains('s')) { 1 } else { 0 });
         }
         // 試作 `ENOMOTO_MIP_LPLCG` ([`super::lplcg`]): 根の LP の値が刈りの上限に届かなければ、カットの前に LCG を回す (閉じれば根を閉じる)
         if super::lplcg() && !self.params.submip && self.snap.is_none() && self.pool_tid == 0 && !self.lcgt_active() && self.incumbent.is_some() && self.obj_step.is_some() && !self.dom.root_dead && !self.dom.infeasible && root_obj < self.prune_limit() && !self.time_up() && self.hy_lcg_ensure() {
@@ -25009,7 +25041,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.tree_rent_due(plunge.as_ref())
                     || (tree_restart_on() && self.tree_restart_due(plunge.as_ref()) && (std::mem::take(&mut self.objub_due) || (self.tree_rent_cuts() && self.tree_restart_guard_ok(plunge.as_ref(), "due"))))
             } else {
-                tree_restart_on() && self.tree_restart_due(plunge.as_ref()) && (std::mem::take(&mut self.objub_due) || self.tree_restart_guard_ok(plunge.as_ref(), "due"))
+                // 試作 `ENOMOTO_MIP_ZEROCOL` の `s`: 最初の根の LP の直後に列を固定したまま木に入ったら、木で使った手間でも決める
+                self.zerocol_fixed_here() && self.tree_rent_due(plunge.as_ref()) || tree_restart_on() && self.tree_restart_due(plunge.as_ref()) && (std::mem::take(&mut self.objub_due) || self.tree_restart_guard_ok(plunge.as_ref(), "due"))
             };
             if tr_due && tree_rent_on() {
                 let s = self.newly_fixed_ints() as f64 / self.p.nint.saturating_sub(self.root_fixed0).max(1) as f64;
@@ -26534,6 +26567,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 試作 `ENOMOTO_MIP_FOLD_COUNT` (診断): 分枝・固定の後のノードで畳める構造を数える
             if !self.params.submip {
                 super::fold::count_node(self.p, &self.dom.lo, &self.dom.up, node.depth as usize);
+            }
+            if let Some(u) = self.brrow.as_ref() {
+                // 木の途中で使い始めたとき (`k`)、控えから戻した LP に行の刻みがないことがある
+                self.lp.set_row_units(u.g.clone());
             }
             self.sync_lp();
             self.brx_sync();
@@ -32448,8 +32485,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if h.cl.is_empty() {
             return 0;
         }
-        let u = h.u + self.p.offset;
         let lim = self.prune_limit();
+        let u = self.lcg_mark(h.u, lim);
         knowscope::add(knowscope::Store::LcgOut, u, h.cl.len() as u64);
         knowscope::read(knowscope::Store::LcgOut, u, lim, h.cl.len() as u64);
         if !knowscope::keep(knowscope::Store::LcgOut, u, lim) {
@@ -32742,6 +32779,30 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
     }
 
+    /// LCG の専用スレッドの印 `u` (定数項を除く) を、木の刈りの上限と比べる値 (定数項を含む) に直す。`ENOMOTO_MIP_KNOWCLOSE` ([`knowscope::close_has`])
+    /// の `o`・`l` では、木の上限と同じ範囲を言うと示せる印を木の上限そのものに引き上げる
+    fn lcg_mark(&self, u: f64, lim: f64) -> f64 {
+        let v = u + self.p.offset;
+        if v >= lim {
+            return v;
+        }
+        // 木の上限も同じ引き算で LCG へ渡している ([`Self::lcgt_drain`] の `post_limit`) ので、引いた後の値で比べればよい
+        if knowscope::close_has('o') && u >= lim - self.p.offset {
+            return lim;
+        }
+        if knowscope::close_has('l') {
+            let (s, base, m, mm) = match (self.obj_lat, self.obj_step) {
+                (Some(l), _) => (l.s, l.base, l.m, l.mm),
+                (None, Some(s)) => (s, self.p.offset, 0.0, 0.0),
+                _ => return v,
+            };
+            if obj_step_usable(s, lim) && knowscope::same_lattice(v, lim, s, base, m, mm) {
+                return lim;
+            }
+        }
+        v
+    }
+
     /// 試作 `ENOMOTO_MIP_LCGTHREAD`: 専用のスレッドから見つけた解と学んだ節を取り込み (節は LCG の印を付けて衝突のプールへ、長さ 1 は大域の境界へ)、
     /// 打ち切り値と (暫定解が変わっていれば) 好む値を渡す。閉じていたら `root_dead` を立てて `true`
     pub(super) fn lcgt_drain(&mut self) -> bool {
@@ -32762,17 +32823,26 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if let Some(x) = x {
             // 出どころの札 (診断だけ: ログの `new incumbent ... [tree (LCG thread)]`。動きに効く `heur_label` は変えない)
             let lab = INCSRC_TAG.with(|t| t.replace("LCG thread"));
-            let _ = self.try_incumbent(x);
+            let diag = knowscope::close_diag().then(|| (self.p.objective(&x), self.incumbent.as_ref().map(|(z, _)| *z)));
+            let ok = self.try_incumbent(x);
             INCSRC_TAG.with(|t| t.set(lab));
+            // 診断 `ENOMOTO_MIP_KNOWCLOSE` の `d`: LCG の解の値と、木が受け取った (断った) 後の値
+            if let Some((zl, z0)) = diag {
+                let z1 = self.incumbent.as_ref().map(|(z, _)| *z);
+                eprintln!("KNOWCLOSE sol: {{\"t\": {:.3}, \"z_lcg\": {zl:.17e}, \"accepted\": {ok}, \"inc_before\": {}, \"inc_after\": {}, \"lim_after\": {:.17e}}}", self.start.elapsed().as_secs_f64(), knowscope::num(z0), knowscope::num(z1), self.prune_limit());
+            }
         }
         // 知識の印 ([`super::knowscope`]): LCG の節と閉じた印は、LCG の打ち切り値 (自分の解で締めた分を含む) の下で成り立つ。
         // 木がその解を受け取っていれば、木の刈りの上限はそれ以下。受け取らなかった (木の上限の方が緩い) ときは、段 0b の確かめで使わない
         let lim = self.prune_limit();
         // 診断の切り分け `ENOMOTO_MIP_LCGGIVE` の `n`: 学んだ節を渡さない
         if !cl.is_empty() && !super::hybrid::lcg_give_stop('n') {
-            let u = cu + self.p.offset;
+            let u = self.lcg_mark(cu, lim);
             knowscope::add(knowscope::Store::LcgOut, u, cl.len() as u64);
             knowscope::read(knowscope::Store::LcgOut, u, lim, cl.len() as u64);
+            if knowscope::close_diag() && lim > u {
+                eprintln!("KNOWCLOSE clauses: {{\"t\": {:.3}, \"off\": {:.17e}, \"n\": {}, \"u\": {u:.17e}, \"lim\": {lim:.17e}, \"inc\": {}}}", self.start.elapsed().as_secs_f64(), self.p.offset, cl.len(), knowscope::num(self.incumbent.as_ref().map(|(z, _)| *z)));
+            }
             if knowscope::keep(knowscope::Store::LcgOut, u, lim) {
                 self.know_imp_u = Some(u);
                 self.add_lcg_clauses(&cl, &lbds);
@@ -32786,9 +32856,34 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         if closed {
-            let u = f64::from_bits(sh.closed_u.load(std::sync::atomic::Ordering::Relaxed)) + self.p.offset;
+            let u = self.lcg_mark(f64::from_bits(sh.closed_u.load(std::sync::atomic::Ordering::Relaxed)), lim);
             knowscope::read(knowscope::Store::LcgClosed, u, lim, 1);
             closed = knowscope::keep(knowscope::Store::LcgClosed, u, lim);
+            // `ENOMOTO_MIP_KNOWCLOSE` の `b`: 閉じた印は「`u` より良い解はない」という証明なので、木の上限に届かなくても大域の下界としては正しい
+            if !closed && knowscope::close_has('b') && u > self.alt_floor {
+                self.alt_floor = u;
+                if self.params.verbose {
+                    eprintln!("MIP: KNOWCLOSE: the LCG closed below {u:.17e} but the tree needs {lim:.17e} (incumbent {:?}); kept as a global lower bound ({:.2}s)", self.incumbent.as_ref().map(|(z, _)| *z), self.start.elapsed().as_secs_f64());
+                }
+            }
+            if knowscope::close_diag() && self.know_close_seen != (u, lim) {
+                self.know_close_seen = (u, lim);
+                let off = self.p.offset;
+                let f = |a: &std::sync::atomic::AtomicU64| f64::from_bits(a.load(std::sync::atomic::Ordering::Relaxed)) + off;
+                eprintln!(
+                    "KNOWCLOSE closed: {{\"t\": {:.3}, \"kept\": {closed}, \"u\": {u:.17e}, \"lim\": {lim:.17e}, \"inc\": {}, \"shared\": {}, \"lcg_best\": {}, \"lcg_tree_lim\": {}, \"step\": {}, \"lat\": {}, \"rel_gap\": {:.3e}, \"abs_gap\": {:.3e}, \"cutoff\": {}}}",
+                    self.start.elapsed().as_secs_f64(),
+                    knowscope::num(self.incumbent.as_ref().map(|(z, _)| *z)),
+                    knowscope::num(self.shared.as_ref().map(|s| s.best())),
+                    knowscope::num(Some(f(&sh.closed_best))),
+                    knowscope::num(Some(f(&sh.closed_lim))),
+                    knowscope::num(self.obj_step),
+                    self.obj_lat.is_some(),
+                    self.params.rel_gap,
+                    self.params.abs_gap,
+                    knowscope::num(Some(self.params.cutoff))
+                );
+            }
         }
         // 試作 `ENOMOTO_MIP_CLAUSELEN` の `t`: LCG のスレッドが写した溜めの数で、木から渡す長さを選び直す
         if super::clauselen::has('t') {
@@ -33108,15 +33203,36 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let st = Rc::try_unwrap(st).ok().expect("ROOTLCG state still shared").into_inner();
         self.hy_lcg = Some(st.eng);
         self.logic = st.logic;
-        let (n_sol, n_cl, calls, closed, lp_wall, lp_used) = (st.n_sol, st.learned.len(), st.calls, st.closed, st.lp_wall, st.lp_used);
+        let (n_sol, n_cl, calls, mut closed, lp_wall, lp_used) = (st.n_sol, st.learned.len(), st.calls, st.closed, st.lp_wall, st.lp_used);
         self.lcgb = Some(st.bank);
-        if let Some(x) = st.sol {
+        // 試し `ENOMOTO_MIP_KNOWTEST` の `q`: 合間の LCG の解を受け取らない
+        if let Some(x) = st.sol.filter(|_| !knowscope::test('q')) {
             self.heur_label = "ROOTLCG";
             let _ = self.try_incumbent(x);
             self.heur_label = "";
         }
+        // `ENOMOTO_MIP_KNOWCLOSE` の `r`: 合間の LCG は自分の解の値 `best` より良い解だけを探した。木がその解を断っていれば (木の上限の方が緩い)、
+        // 節も閉じた印も使わず、それに頼りうる探索役も捨てる (次に要るときに根から作り直す)
+        let keep = if knowscope::close_has('r') {
+            let lim = self.prune_limit();
+            let u = self.lcg_mark(st.best, lim);
+            let k = knowscope::keep(knowscope::Store::LcgClosed, u, lim);
+            if !k {
+                if self.params.verbose {
+                    eprintln!("MIP: KNOWCLOSE: the LCG in the root LP relied on the cutoff {u:.17e}, tighter than the tree's {lim:.17e}; dropped its clauses and the search engine (closed {closed})");
+                }
+                if closed && knowscope::close_has('b') {
+                    self.alt_floor = self.alt_floor.max(u);
+                }
+                closed = false;
+                self.hy_lcg = None;
+            }
+            k
+        } else {
+            true
+        };
         self.lit_conflicts.mark_lcg = true;
-        for cl in &st.learned {
+        for cl in st.learned.iter().filter(|_| keep) {
             self.add_lit_conflict(cl);
         }
         self.lit_conflicts.mark_lcg = false;
@@ -35906,6 +36022,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let top = cands.iter().filter(|c| c.0 < self.p.n).max_by(|a, b| a.2.total_cmp(&b.2)).map(|c| (c.0, c.1));
             self.brv_begin(top, &brpen);
         }
+        // `k`: 本体は既定のまま、この節の列の一番の y だけを見ておく
+        let mut brs_y = (self.brx.pend.is_some() && hybrid && !self.params.submip).then_some(0.0f64);
         let brgen = self.brx.on && !brdeep && hybrid && !self.params.submip && (!brv || self.brv_gen(node_obj, reliable_thr));
         if brgen && !self.brx_add_cands(&mut cands, &mut brpen, frac, node_obj, allow_sb) {
             return BranchAction::Resolve;
@@ -36131,6 +36249,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 } else {
                     pscore
                 };
+                if let Some(y) = brs_y.as_mut() {
+                    *y = y.max(self.brs_y(j, v, None));
+                }
                 if brv {
                     self.brv_seen(j, self.brv_pred(j, v, &brpen), best.is_none_or(|(_, _, s)| pscore > s));
                 }
@@ -37221,6 +37342,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if let Some(pn) = plsb.as_mut() {
                 self.plsb_record(pn, gains[0], gains[1]);
             }
+            if let Some(y) = brs_y.as_mut() {
+                *y = y.max(self.brs_y(j, v, Some(gains)));
+            }
             if brv {
                 self.brv_measured(j, gains);
                 self.brv_seen(j, gains, best.is_none_or(|(_, _, s)| score > s));
@@ -37365,6 +37489,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 次の強分枝の始めか求解の終わりに「分枝せずに終わった」として数える)
         if sblpp {
             super::sblpp::finish(self.p, best.map(|b| b.0));
+        }
+        if let (Some(y), Some(_)) = (brs_y, best) {
+            self.brs_step(y, tried, &cands, node_obj, reliable_thr, sb_iter_limit, lookahead);
         }
         match best {
             Some((col, value, _)) => {
@@ -44275,6 +44402,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let (slo, sup) = self.proof_snap.as_ref().unwrap();
             self.proof_val_lo.clone_from(slo);
             self.proof_val_up.clone_from(sup);
+            self.proof_wid.clear();
+            self.proof_wid.extend(slo.iter().zip(sup).zip(&p.is_int).map(|((&l, &u), &int)| if int { u - l } else { 0.0 }));
             let _ = self.dom.take_changed_for_proofs();
             crate::ticks::add(crate::ticks::PROP, 2 * p.n as u64 + npool as u64);
             (0..p.n).filter(|&j| self.dom.lo[j] != slo[j] || self.dom.up[j] != sup[j]).collect()
@@ -44318,6 +44447,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // `ENOMOTO_MIP_TREEFAST` の `p` (全部の証明を調べる `PROOF_FULL_SCAN` では差分を使わないので使わない) と確かめの口
         let tf_p = !full && treefast('p');
         let tf_check = tf_p && treefast_check();
+        let tf_w = tf_p && treefast('w');
 
         let tp = prof_tree_par();
         let early = env_str!("ENOMOTO_MIP_PROOF_NO_EARLY_STOP").is_none();
@@ -44392,6 +44522,23 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let mut tf_max = 0.0f64;
                 let mut tf_cut = 0.0f64;
                 let lim = slack + 1e-9;
+                // `w`: 輪の約 9 割は締まる列を見つけない (analysis/nodecost_20270102)。先に、打ち切る所までの |a|·(反映済みの幅) の最大だけを求め、
+                // 余裕以下なら上界 `thr` を下げて次の証明に移る。今の幅は反映済みの幅以下なので、輪を回しても締まる列はない (`thr` も同じ値になる)
+                let mut tf_none = false;
+                if tf_w {
+                    let cut = if early { keys.iter().position(|&key| key <= lim).unwrap_or(keys.len()) } else { keys.len() };
+                    let m = proof_width_max(&self.dual_proofs[k].0[..cut], &self.proof_wid);
+                    if m <= lim {
+                        if !tf_check {
+                            let t = m.max(keys.get(cut).copied().unwrap_or(0.0));
+                            if !t.is_nan() {
+                                self.proof_hot[k].thr = t;
+                            }
+                            continue;
+                        }
+                        tf_none = true;
+                    }
+                }
                 // この輪でまだ締めていなければ、今の境界は差分に反映済みの境界 (`proof_val_*`) と同じなので、幅は 1 回だけ読む
                 let synced = !full && !tightened_now;
                 let (lo, up, is_int) = (&self.dom.lo[..], &self.dom.up[..], &p.is_int[..]);
@@ -44422,6 +44569,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if tf_p {
                     if tf_skip && !changes.is_empty() {
                         treefast_mismatch("p", &format!("proof {k}: skipped by the bound {:.6e} <= slack {slack:.6e} but {} tightenings", self.proof_hot[k].thr, changes.len()));
+                    }
+                    if tf_none && !changes.is_empty() {
+                        treefast_mismatch("w", &format!("proof {k}: no column is wider than slack {slack:.6e} but {} tightenings", changes.len()));
                     }
                     let t = tf_max.max(tf_cut);
                     if !t.is_nan() {
@@ -44614,6 +44764,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let stamp = self.proof_chg_stamp;
         let (first, tp) = (self.proof_first_id as u32, prof_tree_par());
+        let is_int = &self.p.is_int[..];
         let hot = &mut self.proof_hot[..];
         for &j in cols {
             let idx = [&self.proof_col_index[0][j][..], &self.proof_col_index[1][j][..]];
@@ -44624,6 +44775,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 下で差分を足す側は、足しながら一緒に上げる (索引を 2 回たどらない。`thr` は最大を取るだけなので順によらない)
             let w = new[1] - new[0];
             let widen = tf_p && !(w <= old[1] - old[0]);
+            if is_int[j] {
+                self.proof_wid[j] = w;
+            }
             for side in 0..2 {
                 let (old_v, new_v) = (old[side], new[side]);
                 if old_v == new_v {
@@ -45252,7 +45406,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 根の再スタートの判定の次の段の手間: [`Self::rr2_tree_work`]。`ENOMOTO_MIP_LOOPCUT` で切り上げた根では、残した周の手間とのうち大きいほう
-    fn rr2_next_work(&self) -> f64 {
+    pub(super) fn rr2_next_work(&self) -> f64 {
         let w = self.rr2_tree_work();
         self.loopcut.left.map_or(w, |(r, _)| w.max(r))
     }
@@ -45845,7 +45999,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (c0, measured) = self.rr2_restart_cost();
         // 試作 `ENOMOTO_MIP_RR2COST` ([`rr2cost`]): 残る割合と、前の再スタートの実測の比を掛ける
         let (mut c, mut ratio, mut rest) = (c0, 1.0, 0.0);
-        if rr2cost('s') {
+        // 試作 `ENOMOTO_MIP_ZEROCOL` の `s`: 根の LP の直後に列を固定した最初の根では、`RR2COST` がなくても残る割合を掛ける
+        let zc = self.zerocol_fixed_here();
+        if rr2cost('s') || zc {
             // `a`・`u`: 今の根のほかの手間 (発見法と裏の待ち)
             if let (true, Some(now)) = (rr2cost('a') || rr2cost('u'), rr2_now()) {
                 rest = (now - RR2_ROOT0.with(|c| c.get()) - c0).max(0.0);
@@ -45863,7 +46019,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let sig = 1.0 / (1.0 + (-g).exp());
         if self.params.verbose {
             eprintln!("MIP: ROOTRESTART2 {tag}: next stage {w:.2}s x shrink {s:.4} vs restart cost {c:.2}s{} (cut loop {cut:.2}s): sigmoid {sig:.3} -> restart {}", if last.is_finite() { " (measured)" } else { " (estimated)" }, sig >= 0.5);
-            if rr2cost('s') {
+            if rr2cost('s') || zc {
                 eprintln!("MIP: RR2COST {tag}: cost {c0:.2}s (+ heuristics and waits {rest:.2}s) x remaining {:.4} x measured ratio {ratio:.3} = {c:.2}s (restart without it: {})", 1.0 - s, w * s >= c0);
             }
         }
@@ -51297,6 +51453,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
     }
 
+    /// 試作 `ENOMOTO_MIP_ZEROCOL` の `s`: 今の求解が最初の根で、根の LP の直後に列を固定したか (再スタートの後の根では偽)
+    fn zerocol_fixed_here(&self) -> bool {
+        self.params.restarts == 0 && self.params.zerocol_ran == Some(1)
+    }
+
     /// この求解で木に入ってからの手間 (1 スレッドでは手間の秒、ほかは壁時計の秒)
     fn tree_rent_work(&self) -> f64 {
         if rr2_det() { (crate::ticks::total() - self.tr_tk0) * 1e-9 } else { self.start.elapsed().as_secs_f64() - self.tr_t0 }
@@ -51315,7 +51476,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         }
         let t = self.tree_rent_work();
-        let (c, measured) = self.rr2_restart_cost();
+        let (mut c, measured) = self.rr2_restart_cost();
+        // `ENOMOTO_MIP_ZEROCOL` の `s`: 根の判定 ([`Self::rr2_value`]) と同じく、縮んだ後の大きさを掛ける
+        if self.zerocol_fixed_here() {
+            c *= 1.0 - self.newly_fixed_ints() as f64 / self.p.nint.saturating_sub(self.root_fixed0).max(1) as f64;
+        }
         // s ≤ 1 なので、費用に届くまでは固定を数えない
         if t < c || (t < TREE_RENT_PREV.with(|p| p.get()) && env_str!("ENOMOTO_MIP_TREERENT").is_some_and(|v| v.contains('g'))) {
             return false;

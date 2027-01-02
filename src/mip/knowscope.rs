@@ -119,11 +119,50 @@ pub(crate) fn guard_on() -> bool {
 
 /// 試しの切り替え `ENOMOTO_MIP_KNOWTEST` (既定は切、fuzz 用。解き方を壊して、段 0b の確かめが誤答を防ぐかを見る):
 /// - `r`: 木が LCG の専用スレッドの解を受け取らない (LCG の打ち切り値が木より締まった状態を作る)。
+/// - `q`: 木が根の LP の合間の LCG (`with_root_lp_lcg`) の解を受け取らない (`r` と同じ形を 1 スレッドで作る)。
 /// - `d`: Dom-1 の備え ([`domsym_filter`]) で、全部の支配の固定を同点として扱う (備えが働く道を fuzz で通すため)。
 /// - `l`: 再スタートの後の求解に、打ち切り値として引き継ぐものだけで決まる上限 (段 0b の基準) を渡す (共有の最良値などで締まった上限を渡さない)。
 pub(crate) fn test(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_KNOWTEST").unwrap_or("").to_string()).contains(c)
+}
+
+/// `ENOMOTO_MIP_KNOWCLOSE` (試作、既定は切。analysis/knowclose_20270102): LCG の専用スレッドの節と閉じた印を、木が丸めの差で捨てないようにする。
+/// `1` は `oglbr` の全部。文字で一部だけ選べる (切り分け用):
+/// - `o`: 印と木の刈りの上限を、どちらも定数項を除いた値で比べる (足し引きの丸めで `u` が 1 ulp 下がるのを避ける)。
+/// - `g`: LCG 自身の解の打ち切り値は、許容ギャップを引かない値にする ([`super::lcgthread::Rule::own`])。木がその解を受け取れば、ギャップを
+///   引いた値は木の側から届く。LCG の打ち切り値の最小は木の値そのものになり、印が木の上限を下回らない。
+/// - `l`: 目的値の格子の上で同じ範囲を言う上限どうしは同じとみなす ([`same_lattice`])。
+/// - `b`: 閉じた印がそれでも木の上限に届かない (木が LCG の解を断った、研磨でギャップより大きく上がった) とき、「`u` より良い解はない」を大域の
+///   下界 `u` として受け取る (終わりにはしない)。
+/// - `r`: 1 スレッドの根の LP の合間の LCG ([`super::solver::Solver`] の `with_root_lp_lcg`) の節と閉じた印にも、同じ確かめ ([`keep`]) を通す
+///   (前は通していなかった。木が解を断ると、`u` と木の上限の間を調べないまま閉じた)。
+/// - `d`: 診断。木が LCG の解・節・閉じた印を読むたびに、両方の打ち切り値と暫定解の値を `KNOWCLOSE ...` の行に出す (動きは変えない)
+pub(crate) fn close_has(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_KNOWCLOSE").filter(|v| !matches!(*v, "" | "0" | "off")).map_or(String::new(), |v| v.replace('1', "oglbr"))).contains(c)
+}
+
+/// 目的値の取りうる範囲 `base + k s + [m, mm]` (k は整数、[`super::solver::ObjLat`]) のどれも `[u, l)` に掛からないか。
+///
+/// 掛からなければ「`u` より良い解だけで成り立つ」知識は「`l` より良い解だけで成り立つ」知識でもある: `l` より良い解があれば範囲に乗る値のものが
+/// あり、その値は `[u, l)` に入らないので `u` より小さい
+pub(crate) fn same_lattice(u: f64, l: f64, s: f64, base: f64, m: f64, mm: f64) -> bool {
+    if !(u.is_finite() && l.is_finite() && s > 0.0 && u < l) {
+        return false;
+    }
+    // 右端が u 以上の最初の範囲の左端が、l 以上か
+    let k = ((u - base - mm) / s).ceil();
+    k.is_finite() && base + k * s + mm >= u && base + (k - 1.0) * s + mm < u && base + k * s + m >= l
+}
+
+pub(crate) fn close_diag() -> bool {
+    close_has('d')
+}
+
+/// 診断の行の数 (有限でなければ `null`)
+pub(crate) fn num(v: Option<f64>) -> String {
+    v.filter(|v| v.is_finite()).map_or("null".into(), |v| format!("{v:.17e}"))
 }
 
 /// 書き手が `n` 本を入れた。`u` は書いた時点の刈りの上限 (無限なら Global)
@@ -221,4 +260,56 @@ pub(crate) fn report() {
         ));
     }
     eprintln!("KNOWSCOPE: {{{}}}", parts.join(", "));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_lattice;
+
+    #[test]
+    fn same_lattice_cases() {
+        // 刻み 1: 99 のわずかに上の上限どうしは同じ (99 までの解を除いた後の次の値は 100)
+        assert!(same_lattice(99.0001, 99.000100001, 1.0, 0.0, 0.0, 0.0));
+        assert!(same_lattice(99.0001, 100.0, 1.0, 0.0, 0.0, 0.0));
+        // 100 の解が残る
+        assert!(!same_lattice(99.0001, 100.0001, 1.0, 0.0, 0.0, 0.0));
+        // 格子の点ちょうど: u = 99 の知識は値 99 の解に何も言わない
+        assert!(!same_lattice(99.0, 99.0001, 1.0, 0.0, 0.0, 0.0));
+        // 幅のある範囲 [k + 0.1, k + 0.3]
+        assert!(same_lattice(5.35, 6.05, 1.0, 0.0, 0.1, 0.3));
+        assert!(!same_lattice(5.25, 5.35, 1.0, 0.0, 0.1, 0.3));
+        assert!(!same_lattice(5.35, 6.2, 1.0, 0.0, 0.1, 0.3));
+        // 負の値と定数項
+        assert!(same_lattice(-19.99, -19.98, 1.0, 0.0, 0.0, 0.0));
+        assert!(!same_lattice(-20.1, -19.98, 1.0, 0.0, 0.0, 0.0));
+        assert!(same_lattice(0.26, 0.74, 0.5, 0.25, 0.0, 0.0));
+        // 暫定解がない・上限が逆・刻みが丸めより小さい
+        assert!(!same_lattice(f64::INFINITY, f64::INFINITY, 1.0, 0.0, 0.0, 0.0));
+        assert!(!same_lattice(2.0, 1.0, 1.0, 0.0, 0.0, 0.0));
+        assert!(!same_lattice(1e16, 1e16 + 4.0, 1e-3, 0.0, 0.0, 0.0));
+    }
+
+    /// 乱数で、定義 (範囲を端から調べる) と一致する
+    #[test]
+    fn same_lattice_matches_enumeration() {
+        let mut r = 7u64;
+        let mut next = || {
+            r = r.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (r >> 40) as i64
+        };
+        for _ in 0..20000 {
+            // 全部 1/8 の倍数にして丸めをなくす
+            let s = (next() % 24 + 1) as f64;
+            let w = (next() % s as i64) as f64;
+            let (base, m) = ((next() % 50 - 25) as f64, (next() % 9 - 4) as f64);
+            let u = (next() % 200 - 100) as f64;
+            let l = u + (next() % 30 + 1) as f64;
+            let hit = (-300..300).any(|k| {
+                let (a, b) = (base + k as f64 * s + m, base + k as f64 * s + m + w);
+                b >= u && a < l
+            });
+            let e = 0.125;
+            assert_eq!(same_lattice(u * e, l * e, s * e, base * e, m * e, (m + w) * e), !hit, "u {u} l {l} s {s} w {w} base {base} m {m}");
+        }
+    }
 }
