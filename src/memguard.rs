@@ -385,7 +385,7 @@ pub fn free_now() -> Option<u64> {
 /// 試作 `ENOMOTO_IPM_FACTOR_FIT` (既定オフ、analysis/lpcap_20270102): 内点法の因子の大きさの上限を、固定の個数
 /// ([`crate::params::interior_point::MAX_FACTOR_NNZ`]) でなく空きメモリで決めるか
 pub fn factor_fit() -> bool {
-    env_def!("ENOMOTO_IPM_FACTOR_FIT", "0").is_some_and(|v| v == "1")
+    ipm_switch!("ENOMOTO_IPM_FACTOR_FIT")
 }
 
 /// 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `y`: 同時実行の内点法側の写しを持つ前に、待つのをやめた並べ替えがまだ回っているか
