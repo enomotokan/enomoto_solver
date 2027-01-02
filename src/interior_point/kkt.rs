@@ -2758,6 +2758,16 @@ mod mf_variants {
                 assert!(d <= 1e-9 * xmax, "par_trsm pack_bw={pack_bw} seq={seq}: diff {d:e}");
             }
         }
+        // 右辺 1 本の求解の核: 答えが丸めの範囲で同じで、並列にしない道ともビットまで同じ
+        {
+            let mut mf = make();
+            mf.set_solve_kernel(true);
+            let (x, mut xs) = (solve(&mut mf, false), b.clone());
+            super::with_inner_seq(true, || mf.solve_in_place(&mut xs));
+            let d = x.iter().zip(&x0).map(|(a, b)| (a - b).abs()).fold(0.0f64, f64::max);
+            assert!(d <= 1e-9 * xmax, "solve kernel: diff {d:e}");
+            assert!(x.iter().zip(&xs).all(|(u, v)| u.to_bits() == v.to_bits()), "solve kernel: sequential differs");
+        }
         // 大きな前線の対角ブロックをかたまりごとに分解する版 (LLᵀ・LDLᵀ)。
         for (bs, min) in [(7usize, 0usize), (64, 0), (16, 100)] {
             for pack_bw in [0usize, 64] {
