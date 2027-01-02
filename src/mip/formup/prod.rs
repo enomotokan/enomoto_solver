@@ -248,7 +248,7 @@ pub(super) fn replace(p: &MipProblem) -> Option<Edit> {
         c.sort_unstable_by_key(|e| e.0);
         add.push((c, f64::NEG_INFINITY, 0.0));
     }
-    (!add.is_empty()).then_some(Edit { dead, add, cols: Vec::new() })
+    (!add.is_empty()).then_some(Edit { dead, add, ..Default::default() })
 }
 
 #[cfg(test)]

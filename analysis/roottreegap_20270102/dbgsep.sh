@@ -1,0 +1,2 @@
+# 当方の根の分離の内訳 (調べ用): bash dbgsep.sh <問題> [環境変数=値 …]
+p=$1; shift; env OPENBLAS_NUM_THREADS=1 PYTHONPATH=/home/user/es_rtg/python ENOMOTO_MIP_LOG=1 ENOMOTO_MIP_DEBUG_SEP=1 ENOMOTO_MIP_DEBUG_SEPPROF=1 ENOMOTO_T_MIP_SEED=1 ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_NODE_LIMIT=1 "$@" nice -n 19 python3 /home/user/es_rtg/scripts/run_miplib_benchmark.py --worker-ours /home/user/enomoto_solver/.miplib_cache/$p.mps --time-limit 200 --threads 1 2>&1
