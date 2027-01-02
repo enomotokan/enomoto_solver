@@ -13888,7 +13888,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
         true
     }
 
+    /// 手 `c` の芯の求解 ([`super::formup::relax`]): 手間の枠の半分を使ってから、下界の伸びが残りの隙間に見合えば枠を延ばす
+    fn core_extend(&self) {
+        if self.params.sub_outer && super::formup::relax::due() {
+            let ub = self.incumbent.as_ref().map_or(f64::INFINITY, |i| i.0).min(self.shared.as_ref().map_or(f64::INFINITY, |s| s.best()));
+            super::formup::relax::extend(self.global_lower_bound().max(self.root_lb_now()), ub, self.nodes);
+        }
+    }
+
     pub(super) fn time_up(&self) -> bool {
+        self.core_extend();
         // `ENOMOTO_MIP_LCGTCLK` ([`super::lcgthread::tclk`]): 木のスレッドが自分の手間を、この求解の専用スレッドの受け渡し箱に書く
         // (サブ MIP・写しの外、複数スレッドのとき。主は自分の持つ箱、従は待ち行列に主が置いた箱)
         if super::lcgthread::tclk().is_some() && self.params.threads > 1 && !self.params.submip && self.snap.is_none() && self.watch.is_none() {

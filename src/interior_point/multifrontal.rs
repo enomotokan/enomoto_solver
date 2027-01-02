@@ -777,7 +777,7 @@ impl Multifrontal {
             ea_par: tunable!("ENOMOTO_T_MF_EA_PAR", 1e6f64, f64),
             pool: std::sync::Mutex::new(Vec::new()),
             solve_kernel: env_def!("ENOMOTO_IPM_SOLVE_KERNEL", "0").is_some_and(|v| v == "1"),
-            ldlt_block: env_def!("ENOMOTO_IPM_LDLT_BLOCK", "0").is_some_and(|v| v == "1"),
+            ldlt_block: ipm_switch!("ENOMOTO_IPM_LDLT_BLOCK"),
             serial: Vec::new(),
             trace: std::env::var("ENOMOTO_DEBUG_MF_TRACE").is_ok().then(|| (0..ns).map(|_| std::sync::atomic::AtomicU64::new(0)).collect()),
             signs: None,
