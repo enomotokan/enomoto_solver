@@ -2939,6 +2939,49 @@ impl TwoStageLp {
         })
     }
 
+    /// 試作 `ENOMOTO_MIP_ZEROCOL` の `s`: 近似の双対 `y` で、境界が無限の側をわずかに向いた構造列があると下界は -∞ になる。そういう列が触れる行の `y` を
+    /// ちょうど 0 にして (列の被約費用もちょうど 0 になる)、向く列がなくなるまで繰り返した `y` を返す。最大の絶対値で正規化する。触れる行が証明に要らない
+    /// (双対が 0 へ行く) なら失うものはわずかで、要る行なら下界が悪くなって証明が通らないだけ: どの `y` でも [`Self::acdual_of`] の証明は正しい。
+    /// 正規化・符号は [`Self::acdual_of`] が選ぶので、`y` と `-y` の両方に使うこと。戻り値は (y, 0 にした行の数, 0 にした |y| の最大)
+    pub fn acdual_repair(&self, y: &[f64]) -> Option<(Vec<f64>, usize, f64)> {
+        let (n, std) = (self.n, &self.std);
+        let s = y.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+        if y.len() != std.n_rows || !(s > 0.0 && s.is_finite()) {
+            return None;
+        }
+        let mut y: Vec<f64> = y.iter().map(|v| v / s).collect();
+        for j in n..std.n_total {
+            if let [(i, a)] = *std.cols.col(j) {
+                let d = -a * y[i];
+                if (d > 0.0 && !std.lb[j].is_finite()) || (d < 0.0 && !std.ub[j].is_finite()) {
+                    y[i] = 0.0;
+                }
+            }
+        }
+        let inf: Vec<usize> = (0..n).filter(|&j| !std.lb[j].is_finite() || !std.ub[j].is_finite()).collect();
+        let (mut cnt, mut big) = (0usize, 0.0f64);
+        loop {
+            let mut hit = false;
+            for &j in &inf {
+                let d: f64 = -std.cols.col(j).iter().map(|&(i, a)| a * y[i]).sum::<f64>();
+                if (d > 0.0 && !std.lb[j].is_finite()) || (d < 0.0 && !std.ub[j].is_finite()) {
+                    hit = true;
+                    for &(i, _) in std.cols.col(j) {
+                        if y[i] != 0.0 {
+                            cnt += 1;
+                            big = big.max(y[i].abs());
+                            y[i] = 0.0;
+                        }
+                    }
+                }
+            }
+            if !hit {
+                break;
+            }
+        }
+        Some((y, cnt, big))
+    }
+
     /// 試作 `ENOMOTO_MIP_HO4_ACFIX` の `k` の診断: [`Self::acdual_of`] と同じ正規化・両符号・許容の余裕で、構造列の無限の境界の側に
     /// `alt_lo`・`alt_up` (元の空間の構造列の境界。有限なら使う) を入れた下界と被約費用、無限の境界の列の内訳 ([`lagrange_std_alt`]) を返す
     #[allow(clippy::type_complexity)]
@@ -3027,12 +3070,14 @@ impl TwoStageLp {
                         token.store(true, Ordering::Relaxed);
                         return;
                     }
-                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    std::thread::park_timeout(std::time::Duration::from_millis(5));
                 }
             })
         };
         let r = crate::cancel::with_token(Some(token.clone()), || super::crossover::interior_point(&self.std, zero_cost, want_vertex));
         done.store(true, Ordering::Relaxed);
+        // 眠りの残り (最大 5 ミリ秒) を待たない: 小さい問題では内点法そのものより長い
+        watch.thread().unpark();
         let _ = watch.join();
         if token.load(Ordering::Relaxed) {
             return None;
