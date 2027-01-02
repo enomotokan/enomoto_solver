@@ -312,7 +312,13 @@ pub fn solve_box_lp_warm(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64]
 }
 
 /// [`with_iter_observer`] の見張り (寿命を消した生のポインタ。[`with_iter_observer`] の中だけで有効)
-type IterObs = *mut (dyn FnMut(usize, &[f64]) -> bool + 'static);
+type IterObs = *mut (dyn FnMut(usize, &[f64], &IterView) -> bool + 'static);
+
+/// 見張り ([`with_iter_observer`]) に見せる今の反復の中身: 下限側・上限側の (列, 境界からの距離, その双対) と、内点法 1 回の手間の見込み ([`alt_ipm_work`])
+pub struct IterView<'a> {
+    pub sides: [(&'a [usize], &'a [f64], &'a [f64]); 2],
+    pub est_work: f64,
+}
 
 thread_local! {
     static ITER_OBS: std::cell::Cell<Option<IterObs>> = const { std::cell::Cell::new(None) };
@@ -320,7 +326,7 @@ thread_local! {
 
 /// 試作 `ENOMOTO_MIP_HO4_ACFIX` の `k`・`p` (src/mip/heur_ipm.rs): `body` の間、このスレッドの内点法 ([`solve_box_lp_scaled`]) が
 /// 反復ごとに `obs(反復の番号, 今の双対 y)` を呼び、真が返れば止まる。入れ子の内点法には見せない (呼んでいる間は外しておく)
-pub fn with_iter_observer<R>(obs: &mut dyn FnMut(usize, &[f64]) -> bool, body: impl FnOnce() -> R) -> R {
+pub fn with_iter_observer<R>(obs: &mut dyn FnMut(usize, &[f64], &IterView) -> bool, body: impl FnOnce() -> R) -> R {
     struct Reset(Option<IterObs>);
     impl Drop for Reset {
         fn drop(&mut self) {
@@ -328,17 +334,17 @@ pub fn with_iter_observer<R>(obs: &mut dyn FnMut(usize, &[f64]) -> bool, body: i
         }
     }
     // SAFETY: ポインタは `body` の間だけ置き、`Reset` で必ず前の値に戻す (`obs` はその間ずっと生きている)
-    let ptr: IterObs = unsafe { std::mem::transmute::<*mut (dyn FnMut(usize, &[f64]) -> bool + '_), IterObs>(obs as *mut _) };
+    let ptr: IterObs = unsafe { std::mem::transmute::<*mut (dyn FnMut(usize, &[f64], &IterView) -> bool + '_), IterObs>(obs as *mut _) };
     let _r = Reset(ITER_OBS.with(|o| o.replace(Some(ptr))));
     body()
 }
 
-fn iter_observe(it: usize, y: &[f64]) -> bool {
+fn iter_observe(it: usize, y: &[f64], v: &IterView) -> bool {
     let Some(p) = ITER_OBS.with(|o| o.take()) else {
         return false;
     };
     // SAFETY: [`with_iter_observer`] の中でだけ置かれる。呼ぶ間は外しておくので、同じ見張りを 2 重に借りない
-    let stop = unsafe { (*p)(it, y) };
+    let stop = unsafe { (*p)(it, y, v) };
     ITER_OBS.with(|o| o.set(Some(p)));
     stop
 }
@@ -475,7 +481,8 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
     }
     let pos = pos;
     // `ENOMOTO_LP_ALT1T`: 数値分解の演算数が分かったので、手間の見込みを出し、二段解法がそこまで使うまで待つ
-    crate::cancel::alt_reserve(alt_ipm_work(Some(&kkt), a.compute_nnz(), a.ncols(), a.nrows()));
+    let est_work = alt_ipm_work(Some(&kkt), a.compute_nnz(), a.ncols(), a.nrows());
+    crate::cancel::alt_reserve(est_work);
     // 診断 (ENOMOTO_DEBUG_IPM): 設定 (`Aᵀ`・正規方程式か拡大系の組み立て・並べ替え・記号分解) の秒と、分解・求解の集計の始まり
     let setup_secs = t_kkt.elapsed().as_secs_f64();
     if debug {
@@ -1078,7 +1085,7 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
         }
         // 試作 `ENOMOTO_MIP_HO4_ACFIX` の `k`・`p` ([`with_iter_observer`]): 反復ごとに今の双対 `y` (行の向き・縮尺は標準形の行の定数倍) を見せ、
         // 真が返れば止める (止めた点は受け取りの許容に届かず捨てられうるので、見張りの側が自分で良い双対を持っておく)
-        if iter_observe(it, &y) {
+        if iter_observe(it, &y, &IterView { sides: [(&lo.idx, &lo.s, &lo.z), (&up.idx, &up.s, &up.z)], est_work }) {
             break;
         }
         // ---- 右辺 ----
