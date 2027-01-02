@@ -1004,7 +1004,7 @@ const INC_CTX_SUB: u64 = u64::MAX;
 /// 記録しない。`submip` が偽のサブ MIP も入れ子の深さで外す)。試作が切なら今までどおり (既定の記録は変えない)
 fn in_submip() -> bool {
     // `ENOMOTO_MIP_SUMCUT`・`ENOMOTO_MIP_ZEROSIDE` の子の値も主の求解の値ではない
-    sumcut::lossless() || zeroside::child_on() || (heuristics::subouter_on() || formup::has('c')) && heuristics::SUBMIP_DEPTH.with(|d| d.get()) > 0
+    sumcut::lossless() || zeroside::child_on() || formup::relax::aside() || heuristics::subouter_on() && heuristics::SUBMIP_DEPTH.with(|d| d.get()) > 0
 }
 
 pub(crate) static INC_TRACE: std::sync::Mutex<IncTrace> = std::sync::Mutex::new(IncTrace { best: f64::INFINITY, comp: None });
@@ -1679,6 +1679,9 @@ fn solve_mip_inner(
     }
     if !params.submip {
         cycrule::report();
+        if params.verbose {
+            grpact::report();
+        }
     }
     // 診断 (試作 `ENOMOTO_MIP_LIFTEXPL`・`ENOMOTO_MIP_LIFTEXPL_DIAG`、`ENOMOTO_MIP_LOG` のとき): 説明の持ち上げの数と、衝突の長さ・LBD の分布
     if !params.submip && params.verbose && (env_str!("ENOMOTO_MIP_LIFTEXPL").is_some() || domain::liftexpl_diag()) {

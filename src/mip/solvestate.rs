@@ -89,6 +89,9 @@ pub(crate) fn begin() {
     if super::cycrule::clear() {
         left.push("cycrule::CACHE");
     }
+    if super::grpact::clear() {
+        left.push("grpact::CACHE");
+    }
     if super::mtz::clear() {
         left.push("mtz::DATA");
     }

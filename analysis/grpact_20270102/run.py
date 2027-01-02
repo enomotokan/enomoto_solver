@@ -20,7 +20,7 @@ def mps(p, q):
     return g
 def one(j):
     p, q, a = j
-    if K == 1 and (G / "PAUSE").exists():
+    if (G / "PAUSE").exists():
         mark(False)
         while (G / "PAUSE").exists(): time.sleep(2)
         mark(True)
@@ -30,7 +30,7 @@ def one(j):
     d = next((json.loads(l) for l in reversed(o.splitlines()) if l.startswith("{")), dict(status="crash", rc=rc, err=e[-300:])); f = lambda s: re.findall(s, e)
     with gzip.open(LG / f"{p}_{q}_{a}_t{T}.log.gz", "wt") as g: g.write("\n".join(l[:400] for l in e.splitlines()))
     k = f(r"MIP: TICKS cpu ([\d.]+) total"); x = f(r"MIP: root LP (-?[\d.]+e-?\d+) \("); y = f(r"MIP: cut loop done: .*? obj (-?[\d.e+-]+) -> (-?[\d.e+-]+)"); z = f(r"MIP: root LP size: rows (\d+), free columns (\d+), nonzeros (\d+)")
-    d = dict(p=p, q=q, arm=a, T=int(T), tl=float(TL), set=arms[a], ver=V) | d | dict(work=float(k[-1]) if k else None, lp=float(x[0]) if x else None, cut=float(y[0][1]) if y else None, size=[int(v) for v in z[0]] if z else None, grp=[l[12:] for l in f(r"MIP: GRPACT .*")][:6])
+    d = dict(p=p, q=q, arm=a, T=int(T), tl=float(TL), set=arms[a], ver=V) | d | dict(work=float(k[-1]) if k else None, lp=float(x[0]) if x else None, cut=float(y[0][1]) if y else None, size=[int(v) for v in z[0]] if z else None, grp=[l[12:] for l in (lambda v: v[:5] + v[5:][-1:])(f(r"MIP: GRPACT .*"))])
     with L: open(out, "a").write(json.dumps(d) + "\n"); print(p, q, a, d["status"], d.get("objective"), d.get("bound"), d.get("nodes"), round(d.get("time") or 0, 1), d["work"], flush=True)
 done = {(r["p"], r["q"], r["arm"]) for r in map(json.loads, open(out))} if out.exists() else set(); J = []
 for i, p in enumerate(P):

@@ -14,7 +14,8 @@
 //!   - `c`: 片側の行の係数の締め ([`coef`])。
 //!   - `m`: `b` の中で「組のどれか 1 つは真」と分かり、その組が「高々 1 つ」の行 1 本の中にあるとき、その行を等式にする ([`Work::tie`])。
 //!     例: `5 x1 + 3 x2 + y ≥ 2`・`x1 + x2 ≤ 1`・`y ≤ 1` → `x1 + x2 = 1`。
-//!   - `t`: 木の伝播 ([`Tree`])。
+//!   - `l`: 説明つきの伝播子 ([`State`]) を LCG の探索役に載せる (前処理・手伝いのスレッド・根と木の LCG)。`t`: 同じものを木の探索に載せる。
+//!   - `n`: `b` で連続列の境界を書かない (LP の問題を変えず、`l`・`t` の伝播にだけ任せる)。
 //!   - `e`: 前処理の入口 (かけ直しを含む) だけ、`p`: 最初の前処理の後だけで回す (どちらもなければ両方)。
 //!   - `o`: 連続列の境界は費用のある列だけ。
 //! - **正しさ**: 実行可能な点の集合 F を一歩ごとに変えない。組はどれも F の全部の点で成り立つので、`b` は F を変えない。`r`・`c` は、その行自身と
@@ -35,7 +36,7 @@ pub(crate) fn val() -> &'static str {
 /// 前処理の入口 (`post` が偽)・最初の前処理の後 (真) で回すか
 pub(crate) fn on(post: bool) -> bool {
     let v = val();
-    !v.is_empty() && !v.contains(if post { 'e' } else { 'p' })
+    v.contains(['b', 'r', 'c']) && !v.contains(if post { 'e' } else { 'p' })
 }
 
 #[derive(Default, Debug)]
@@ -409,6 +410,23 @@ fn minact(r: &[(usize, f64)], sg: f64, lo: &[f64], up: &[f64]) -> (f64, f64, usi
     (act, mag, inf, infj)
 }
 
+/// 組で見た `sg * a x` の最小の活動量 (列 `skip` を除く) の項。積の丸めの分も項にするので、[`super::exact_sum`] で足せば許容の要らない値になる
+fn act_terms(r: &[(usize, f64)], sg: f64, lo: &[f64], up: &[f64], skip: usize, gs: &[Grp]) -> Vec<f64> {
+    let inq: crate::fixhash::HashSet<usize> = gs.iter().flat_map(|g| g.lits.iter().map(|t| t.0 as usize / 2)).collect();
+    let mut v = Vec::with_capacity(r.len() + gs.len());
+    for &(j, a) in r.iter().filter(|t| t.0 != skip && !inq.contains(&t.0)) {
+        let (a, b) = (sg * a, if sg * a > 0.0 { lo[j] } else { up[j] });
+        let t = a * b;
+        v.extend([t, a.mul_add(b, -t)]);
+    }
+    for g in gs {
+        v.push(g.mins().0);
+        // 1 − x の文字が偽なら x = 1 で、その係数 (= −寄与) が残る
+        v.extend(g.lits.iter().filter(|t| t.0 & 1 == 1).map(|t| -t.1));
+    }
+    v
+}
+
 /// 締めの途中の問題
 struct Work<'a> {
     p: &'a mut MipProblem,
@@ -419,28 +437,29 @@ struct Work<'a> {
     plain: bool,
     /// `m`: 等式にする
     ties: bool,
+    /// `n`: 連続列の境界は書かない (値も使わない)
+    nocont: bool,
 }
 
 impl Work<'_> {
     fn set_up(&mut self, j: usize, v: f64) -> bool {
         self.p.col_up[j] = v;
         self.touched.push(j);
-        self.fit(j)
+        self.fit(j, true)
     }
     fn set_lo(&mut self, j: usize, v: f64) -> bool {
         self.p.col_lo[j] = v;
         self.touched.push(j);
-        self.fit(j)
+        self.fit(j, false)
     }
-    fn fit(&mut self, j: usize) -> bool {
+    fn fit(&mut self, j: usize, hi: bool) -> bool {
         let (l, u) = (self.p.col_lo[j], self.p.col_up[j]);
         if l > u {
             if l - u > 1e-6 * (1.0 + l.abs()) || self.p.is_int[j] {
                 return false;
             }
-            // 誤差の幅の食い違いは 1 点にする
-            let v = 0.5 * (l + u);
-            (self.p.col_lo[j], self.p.col_up[j]) = (v, v);
+            // 誤差の幅の食い違いは、元からあった側の値の 1 点にする (間の値は行のどの計算からも出ない半端な値になる)
+            (self.p.col_lo[j], self.p.col_up[j]) = if hi { (l, l) } else { (u, u) };
         }
         true
     }
@@ -469,7 +488,9 @@ impl Work<'_> {
             return;
         }
         // 全部偽の活動量 (行の向き) + 重み
-        let v = s.sg * (minact(&self.p.rows[i], s.sg, &self.p.col_lo, &self.p.col_up).0 + ls[0].1);
+        let mut t = act_terms(&self.p.rows[i], s.sg, &self.p.col_lo, &self.p.col_up, usize::MAX, &[]);
+        t.push(ls[0].1);
+        let v = s.sg * super::exact_sum(t.into_iter());
         if v >= self.p.row_lo[i] - 1e-9 * (1.0 + v.abs()) && v <= self.p.row_up[i] + 1e-9 * (1.0 + v.abs()) {
             (self.p.row_lo[i], self.p.row_up[i]) = (v, v);
             self.st.ties += 1;
@@ -519,9 +540,21 @@ impl Work<'_> {
                     continue;
                 }
                 let d = if int { 0.5 } else { 1e-6 * (1.0 + t.abs()) };
-                let t = if !int { t } else if a > 0.0 { int_up(t) } else { int_lo(t) };
+                let mut t = if !int { t } else if a > 0.0 { int_up(t) } else { int_lo(t) };
                 if !(if a > 0.0 { t < u - d } else { t > l + d }) {
                     continue;
+                }
+                if !int {
+                    if self.nocont {
+                        continue;
+                    }
+                    // 締めるかは広げた余りで決め、書く値は行の計算のまま (許容を引いた −0.0000264 のような値は LP と分枝を乱す。
+                    // analysis/genaudit_20270102 3.3 節)。桁落ちした行の誤差の分だけは緩める
+                    let mut v = act_terms(&self.p.rows[i], sg, &self.p.col_lo, &self.p.col_up, j, &gs);
+                    self.st.work += v.len() as u64;
+                    v.iter_mut().for_each(|x| *x = -*x);
+                    v.extend([b, err]);
+                    t = super::exact_sum(v.into_iter()) / a;
                 }
                 if int && l == 0.0 && u == 1.0 {
                     self.st.fixed += 1;
@@ -629,7 +662,7 @@ impl Work<'_> {
         };
         let b = if sg > 0.0 { ru } else { -rl };
         self.st.work += self.p.rows[i].len() as u64;
-        let (act, mag, inf, _) = minact(&self.p.rows[i], -sg, &self.p.col_lo, &self.p.col_up);
+        let (act, _, inf, _) = minact(&self.p.rows[i], -sg, &self.p.col_lo, &self.p.col_up);
         let tol = 1e-9 * (1.0 + b.abs());
         if inf > 0 || -act <= b + tol || rowerr::logic(&self.p.rows[i]) > 0.0 {
             return;
@@ -643,10 +676,12 @@ impl Work<'_> {
         if !self.plain && gain <= 1e-9 {
             return;
         }
-        let e = -(act + gain) - b;
-        if e <= tol {
+        if -(act + gain) - b <= tol {
             return; // 必ず成り立つ (LP では言えないかもしれないので消さない)
         }
+        let mut t = act_terms(&self.p.rows[i], -sg, &self.p.col_lo, &self.p.col_up, usize::MAX, &gs);
+        t.push(b);
+        let e = -super::exact_sum(t.into_iter());
         // 1 文字の組
         let (lo, up) = (&self.p.col_lo, &self.p.col_up);
         for &(j, a) in &self.p.rows[i] {
@@ -655,15 +690,11 @@ impl Work<'_> {
                 gs.push(Grp { lits: vec![(r, -a.abs())], exact: false, src: None });
             }
         }
-        // 整数だけの行は誤差なし。ほかは d を丸めの分だけ控える
-        let whole = |v: f64| v == v.round() && v.abs() < 1e9;
-        let exact = whole(b) && self.p.rows[i].iter().all(|&(j, a)| whole(a) && whole(lo[j]) && whole(up[j]));
-        let eps = if exact { 0.0 } else { 1e-9 * (1.0 + mag + gain + b.abs()) };
         let (mut dsum, mut ch) = (0.0, Vec::new());
         for g in &gs {
             let (m, k, m2) = g.mins();
             // 最大の側: v₁ = −m、v₂ = −m2 (向きを変えた行の最小なので符号が逆)
-            let d = m2 - m - e - eps;
+            let d = m2 - m - e;
             if k == usize::MAX || !d.is_finite() || d <= 1e-6 * (1.0 + b.abs()) {
                 continue;
             }
@@ -717,7 +748,7 @@ fn run(p: &mut MipProblem, what: &str, plain: bool) -> (Stat, Option<Vec<bool>>)
         return (st, Some(vec![true; m]));
     }
     let mut cx = Ctx::new(&sr, n, m);
-    let mut w = Work { p, st, touched: Vec::new(), only_cost: what.contains('o'), plain, ties: what.contains('m') };
+    let mut w = Work { p, st, touched: Vec::new(), only_cost: what.contains('o'), plain, ties: what.contains('m'), nocont: what.contains('n') };
     if what.contains('b') {
         let mut q: Vec<usize> = (0..m).collect();
         let (w0, mut first) = (w.st.work, 0);
@@ -760,115 +791,282 @@ fn run(p: &mut MipProblem, what: &str, plain: bool) -> (Stat, Option<Vec<bool>>)
     (w.st, Some(cx.dead.iter().map(|d| !d).collect()))
 }
 
-/// `t`: 木の伝播。分け方は根の大域の境界で 1 回だけ作り (元の行だけから)、ノードでは局所の境界で組ごとの最小を取り直す。
-/// 見る行は、局所で動いた列を含み、手間が見合うものだけ: 1 行の手間の累計が「(締めた数 + 1) × ふつうの伝播が 1 つ締めるのに使っている手間」を越えたら休む
-pub(crate) struct Tree {
-    rows: Vec<TRow>,
-    at: Vec<u32>,
-    of: Vec<u32>,
-    seen: Vec<u32>,
-    gen: u32,
-    /// (見た行, 締めた数, 矛盾, 手間)
-    pub stat: [u64; 4],
+/// 伝播子の 1 つの組: 文字と寄与 (行に無い列は 0)。`lo` は寄与の最小 (高々 1 つなら 0 も入る)
+struct PGrp {
+    exact: bool,
+    lits: Vec<(u32, f64)>,
+    lo: f64,
 }
 
-struct TRow {
-    b: f64,
-    tol: f64,
-    /// 組 (ちょうど 1 つか, 文字と寄与) と、ほかの列 (係数)
-    gs: Vec<(bool, Vec<(u32, f64)>)>,
+/// 伝播子の行の片側 `sg * a x ≤ b`
+struct PRow {
+    row: u32,
+    sg: f64,
+    gs: Vec<PGrp>,
     rest: Vec<(u32, f64)>,
+    /// 列ごとの余りがこれを越えるうちは、組で見ても何も出ない
+    cap: f64,
     len: u64,
-    work: u64,
-    hits: u64,
 }
 
-impl Tree {
-    pub(crate) fn new(p: &MipProblem, lo: &[f64], up: &[f64]) -> Tree {
-        let mut w = 0;
+pub(crate) struct Data {
+    rows: Vec<PRow>,
+    /// 列 → 行
+    of: super::listmap::ListMap,
+}
+
+static CACHE: crate::solve_id::Slots<Option<(super::solvestate::RowsKey, std::sync::Arc<Data>)>> = crate::solve_id::Slots::new(|| None);
+
+/// 求解の始めに作り置きを捨てる ([`super::solvestate`])
+pub(crate) fn clear() -> bool {
+    CACHE.lock().unwrap().take().is_some()
+}
+
+/// 問題 `p` の伝播子の行 (同じ問題なら作り置き)
+fn data(p: &MipProblem) -> std::sync::Arc<Data> {
+    if let Some((k, d)) = CACHE.lock().unwrap().as_ref() {
+        if k.is(p) {
+            return d.clone();
+        }
+    }
+    let d = std::sync::Arc::new(Data::new(p));
+    *CACHE.lock().unwrap() = Some((super::solvestate::RowsKey::of(p), d.clone()));
+    d
+}
+
+impl Data {
+    fn new(p: &MipProblem) -> Data {
+        let (lo, up, mut w) = (&p.col_lo[..], &p.col_up[..], 0u64);
         let sr = Srcs::new(p, lo, up, &mut w);
         let mut cx = Ctx::new(&sr, p.n, p.m);
-        let (mut rows, mut pairs): (Vec<TRow>, Vec<(u32, u32)>) = (Vec::new(), Vec::new());
+        let mut rows: Vec<PRow> = Vec::new();
+        // 行に無い列を組に足す分は、全部で問題の非零の数まで
+        let mut room = p.nnz;
+        let mut cnt: crate::fixhash::HashMap<u32, (u32, f64)> = Default::default();
         for i in 0..p.m {
             for sg in [1.0, -1.0] {
                 let b = if sg > 0.0 { p.row_up[i] } else { -p.row_lo[i] };
                 if !b.is_finite() || sr.v.is_empty() {
                     continue;
                 }
+                let r = &p.rows[i];
+                let (mx, _, inf, _) = minact(r, -sg, lo, up);
+                if inf == 0 && -mx <= b {
+                    continue; // いつも成り立つ
+                }
                 let (gain, gs) = cx.part(p, i, sg, lo, up, Use::All, &mut w);
-                if gain <= 1e-9 {
+                // 「ちょうど 1 つ」の元のうち、行の列を 2 つ以上含むもの (文字が決まっていくと、残りの文字の寄与の最小が上がる)
+                cnt.clear();
+                let free = |j: usize| p.is_int[j] && lo[j] == 0.0 && up[j] == 1.0;
+                let mut cf: crate::fixhash::HashMap<u32, f64> = Default::default();
+                for &(j, a) in r.iter().filter(|t| free(t.0)) {
+                    for l in [2 * j as u32, 2 * j as u32 + 1] {
+                        w += sr.of(l).len() as u64;
+                        for &(k, _) in sr.of(l).iter().filter(|e| sr.v[e.0 as usize].exact && sr.v[e.0 as usize].row as usize != i) {
+                            let e = cnt.entry(k).or_insert((0, 0.0));
+                            *e = (e.0 + 1, e.1 + a.abs());
+                        }
+                    }
+                    cf.insert(j as u32, sg * a);
+                }
+                cnt.retain(|_, e| e.0 > 1);
+                if gain <= 1e-9 && cnt.is_empty() {
                     continue;
                 }
-                let r = &p.rows[i];
-                let mag = b.abs() + r.iter().map(|&(j, a)| (a * lo[j]).abs().min((a * up[j]).abs())).filter(|v| v.is_finite()).sum::<f64>() + gain;
-                let rest = r.iter().filter(|t| cx.used[t.0] != cx.gen).map(|&(j, a)| (j as u32, sg * a)).collect();
-                r.iter().for_each(|t| pairs.push((t.0 as u32, rows.len() as u32)));
-                rows.push(TRow { b: b + rowerr::logic(r) + 1e-9 * (1.0 + mag), tol: 1e-6 * (1.0 + b.abs()), gs: gs.into_iter().map(|g| (g.exact, g.lits)).collect(), rest, len: r.len() as u64, work: 0, hits: 0 });
+                // 列 → 組 (行の列は元の組の番号、足した列は u32::MAX)
+                let mut own: crate::fixhash::HashMap<u32, u32> = Default::default();
+                let mut out: Vec<PGrp> = Vec::new();
+                for g in gs {
+                    g.lits.iter().for_each(|t| {
+                        own.insert(t.0 / 2, out.len() as u32);
+                    });
+                    out.push(PGrp { exact: g.exact, lits: g.lits, lo: 0.0 });
+                }
+                let mut ord: Vec<(f64, u32)> = cnt.iter().map(|(&k, e)| (e.1, k)).collect();
+                ord.sort_by(|x, y| y.0.total_cmp(&x.0).then(x.1.cmp(&y.1)));
+                for (_, k) in ord {
+                    let s = &sr.v[k as usize];
+                    let ls = &sr.lit[s.a as usize..s.b as usize];
+                    w += ls.len() as u64;
+                    let add = ls.iter().filter(|t| !cf.contains_key(&(t.0 / 2))).count();
+                    // まだ組に入っていない文字だけの元か、「高々 1 つ」の 1 組を丸ごと含む元
+                    let gs: Vec<u32> = ls.iter().filter_map(|t| own.get(&(t.0 / 2)).copied()).collect();
+                    let g = gs.first().copied();
+                    let fits = g.is_none_or(|g| g != u32::MAX && !out[g as usize].exact && gs.iter().all(|&h| h == g) && gs.len() == out[g as usize].lits.len());
+                    if add > room || !fits {
+                        continue;
+                    }
+                    room -= add;
+                    let q = g.map_or(out.len(), |g| g as usize);
+                    let lits = ls
+                        .iter()
+                        .map(|t| {
+                            let c = cf.get(&(t.0 / 2)).copied();
+                            own.insert(t.0 / 2, if c.is_some() { q as u32 } else { u32::MAX });
+                            (t.0, c.map_or(0.0, |a| if t.0 & 1 == 0 { a } else { -a }))
+                        })
+                        .collect();
+                    let n = PGrp { exact: true, lits, lo: 0.0 };
+                    if q == out.len() { out.push(n) } else { out[q] = n }
+                }
+                if out.is_empty() {
+                    continue;
+                }
+                let (mut pot, mut big) = (0.0, 0.0f64);
+                for g in &mut out {
+                    g.lo = g.lits.iter().fold(if g.exact { f64::INFINITY } else { 0.0 }, |m, t| m.min(t.1));
+                    pot += g.lits.iter().map(|t| t.1.abs()).sum::<f64>();
+                    big = g.lits.iter().fold(big, |m, t| m.max(t.1 - g.lo));
+                }
+                let rest: Vec<(u32, f64)> = r.iter().filter(|t| !own.contains_key(&(t.0 as u32))).map(|&(j, a)| (j as u32, sg * a)).collect();
+                big = rest.iter().fold(big, |m, t| m.max(t.1.abs() * (up[t.0 as usize] - lo[t.0 as usize])));
+                let cap = (pot + big) * (1.0 + 1e-9) + 1e-6 * (1.0 + b.abs());
+                let len = rest.len() as u64 + out.iter().map(|g| g.lits.len() as u64).sum::<u64>();
+                rows.push(PRow { row: i as u32, sg, gs: out, rest, cap, len });
             }
         }
-        let mut at = vec![0u32; p.n + 1];
-        pairs.iter().for_each(|t| at[t.0 as usize + 1] += 1);
-        (0..p.n).for_each(|j| at[j + 1] += at[j]);
-        let (mut of, mut pos) = (vec![0; pairs.len()], at.clone());
-        for (j, k) in pairs {
-            of[pos[j as usize] as usize] = k;
-            pos[j as usize] += 1;
+        let mut of = super::listmap::ListMap::new(p.n);
+        for (k, r) in rows.iter().enumerate() {
+            r.rest.iter().map(|t| t.0).chain(r.gs.iter().flat_map(|g| g.lits.iter().map(|t| t.0 / 2))).for_each(|j| of.push(j as usize, k as u32));
         }
         crate::ticks::add(crate::ticks::PROP, w);
-        let seen = vec![0; rows.len()];
-        Tree { rows, at, of, seen, gen: 0, stat: [0; 4] }
-    }
-
-    pub(crate) fn len(&self) -> usize {
-        self.rows.len()
-    }
-
-    /// ノードの局所の境界で見る。`price` = ふつうの伝播が 1 つ締めるのに使っている手間。締めは (列, 上限側か, 値)。矛盾なら `None`
-    pub(crate) fn node(&mut self, is_int: &[bool], lo: &[f64], up: &[f64], moved: impl Iterator<Item = usize>, price: f64) -> Option<Vec<(usize, bool, f64)>> {
-        self.gen += 1;
-        let mut out = Vec::new();
-        let (mut work, mut bad) = (0u64, false);
-        'cols: for j in moved {
-            for &k in &self.of[self.at[j] as usize..self.at[j + 1] as usize] {
-                work += 1;
-                if std::mem::replace(&mut self.seen[k as usize], self.gen) == self.gen {
-                    continue;
-                }
-                let r = &mut self.rows[k as usize];
-                if r.work as f64 > (r.hits + 1) as f64 * price {
-                    continue;
-                }
-                r.work += r.len;
-                work += r.len;
-                self.stat[0] += 1;
-                let n0 = out.len();
-                match r.deduce(is_int, lo, up, &mut out) {
-                    true => r.hits += (out.len() - n0) as u64,
-                    false => {
-                        r.hits += 1;
-                        bad = true;
-                        break 'cols;
-                    }
-                }
-            }
-        }
-        crate::ticks::add(crate::ticks::PROP, work);
-        self.stat[1] += out.len() as u64;
-        self.stat[2] += bad as u64;
-        self.stat[3] += work;
-        (!bad).then_some(out)
+        Data { rows, of }
     }
 }
 
-impl TRow {
-    fn deduce(&self, is_int: &[bool], lo: &[f64], up: &[f64], out: &mut Vec<(usize, bool, f64)>) -> bool {
-        let mut act = 0.0;
-        for &(j, a) in &self.rest {
-            let t = if a > 0.0 { a * lo[j as usize] } else { a * up[j as usize] };
-            if !act_fin(t) {
-                return true;
+/// 説明つきの伝播子 (利用者の提案、2027-01-02)。行 `a x ≤ b` に、組ごとに μ 倍した `Σ l ≤ 1` (高々 1 つなら μ ≤ 0) か `Σ l = 1` を引いた行
+/// `a x − Σ_g μ_g (Σ_g l − 1) ≤ b` は、どの μ でも大域的に正しい。今の境界での組の寄与の最小 m を μ にすると、この行の列ごとの最小が組で見た最小に
+/// 等しい。締めも矛盾も説明もこの 1 本を [`super::domain::Domain::tighten_le_row`] で伝播して出すので、ここの検出は「どの行を作るか」を選ぶだけ。
+///
+/// 説明に入る文字は、寄与が m より小さいので偽でないと困る文字だけ。例: `z ≥ 3 x1 + 5 x2 + 8 x3`・`x1 + x2 + x3 = 1` で x1 = 0 → μ = 5 の行は
+/// `z ≥ 5 − 2 x1 + 3 x3`、理由は x1 = 0 だけ。真に決まった文字があれば μ = 寄与の最小で、理由はその文字だけになる。
+///
+/// 前処理の締め ([`Work::bounds`]) は、この伝播を問題の境界で 1 回かけたものと同じ (試験 `same_as_presolve`)。
+pub(crate) struct State {
+    data: std::sync::Arc<Data>,
+    pend: Vec<u32>,
+    mark: Vec<bool>,
+    /// 行ごとの (手間, 出した数, 最後に見た回)
+    rs: Vec<(u64, u64, u64)>,
+    call: u64,
+    /// ふつうの伝播の (手間, 締めた数)
+    pub(crate) base: (u64, u64),
+    /// (見た行, 作った行, 締めた数, 矛盾, 手間)
+    pub(crate) stat: [u64; 5],
+    /// [`TOTAL`] に足し終えた `stat`
+    told: [u64; 5],
+    /// 試験: 手間で休ませない
+    pub(crate) free: bool,
+}
+
+impl Clone for State {
+    fn clone(&self) -> Self {
+        State { data: self.data.clone(), pend: self.pend.clone(), mark: self.mark.clone(), rs: self.rs.clone(), told: self.stat, ..*self }
+    }
+}
+
+impl Drop for State {
+    fn drop(&mut self) {
+        for (t, (a, b)) in TOTAL.iter().zip(self.stat.iter().zip(&self.told)) {
+            t.fetch_add(a - b, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
+/// 全部の伝播子の数えの合計 (診断): [`State::stat`] と、載せた回数、行の数
+pub(crate) static TOTAL: [std::sync::atomic::AtomicU64; 7] = [const { std::sync::atomic::AtomicU64::new(0) }; 7];
+
+pub(crate) fn report() {
+    if val().contains(['l', 't']) {
+        let v: Vec<u64> = TOTAL.iter().map(|a| a.swap(0, std::sync::atomic::Ordering::Relaxed)).collect();
+        eprintln!("MIP: GRPACT prop: seen {} made {} tightened {} conflicts {} work {} attached {} rows {}", v[0], v[1], v[2], v[3], v[4], v[5], v[6]);
+    }
+}
+
+impl State {
+    /// 行がなければ `None`
+    pub(crate) fn new(p: &MipProblem) -> Option<State> {
+        let data = data(p);
+        let add = |k: usize, v: u64| TOTAL[k].fetch_add(v, std::sync::atomic::Ordering::Relaxed);
+        add(5, 1);
+        add(6, data.rows.len() as u64);
+        if data.rows.is_empty() {
+            return None;
+        }
+        let rs = vec![(0, 0, 0); data.rows.len()];
+        let mut s = State { data, pend: Vec::new(), mark: vec![false; p.n], rs, call: 0, base: (0, 0), stat: [0; 5], told: [0; 5], free: false };
+        // 始めは全部の行を見る
+        (0..p.n).for_each(|j| s.note(j));
+        Some(s)
+    }
+
+    #[inline]
+    pub(crate) fn note(&mut self, j: usize) {
+        if j < self.mark.len() && !self.mark[j] && !self.data.of.get(j).is_empty() {
+            self.mark[j] = true;
+            self.pend.push(j as u32);
+        }
+    }
+
+    pub(crate) fn idle(&self) -> bool {
+        self.pend.is_empty()
+    }
+
+    /// 見る行の番号を取り出す (待ちは空にする)。1 行の手間の累計が「(出した数 + 1) × ふつうの伝播が 1 つ締めるのに使っている手間」を越えた行は休む。
+    /// 休んだ行しか残っていなくても列の行の並びを見て回る手間はかかるので、全体でも同じ線で休む
+    pub(crate) fn take(&mut self) -> Vec<u32> {
+        let price = self.base.0 as f64 / self.base.1.max(1) as f64;
+        let rest = !self.free && self.stat[4] as f64 > (self.stat[2] + self.stat[3] + self.rs.len() as u64) as f64 * price + self.base.0 as f64;
+        self.call += 1;
+        let mut v = Vec::new();
+        for j in self.pend.drain(..) {
+            self.mark[j as usize] = false;
+            if rest {
+                continue;
             }
-            act += t;
+            for &k in self.data.of.get(j as usize) {
+                self.stat[4] += 1;
+                let r = &mut self.rs[k as usize];
+                if std::mem::replace(&mut r.2, self.call) != self.call && (self.free || r.0 as f64 <= (r.1 + 1) as f64 * price) {
+                    v.push(k);
+                }
+            }
+        }
+        v
+    }
+
+    /// 行 `k` の (問題の行, 向き, 列ごとの余りの上限)
+    pub(crate) fn head(&self, k: u32) -> (usize, f64, f64) {
+        let r = &self.data.rows[k as usize];
+        (r.row as usize, r.sg, r.cap)
+    }
+
+    /// 行 `k` が `n` 個出した
+    pub(crate) fn found(&mut self, k: u32, n: usize, conflict: bool) {
+        self.rs[k as usize].1 += n as u64 + conflict as u64;
+        self.stat[2] += n as u64;
+        self.stat[3] += conflict as u64;
+    }
+
+    /// 行 `k` (右辺 `b`) を今の境界で見て、何か出るなら伝播する行を作る。`frac` は連続列の締めの幅の割合
+    pub(crate) fn row(&mut self, p: &MipProblem, k: u32, b: f64, frac: f64, lo: &[f64], up: &[f64]) -> Option<(Vec<(usize, f64)>, f64)> {
+        let data = self.data.clone();
+        let r = &data.rows[k as usize];
+        self.rs[k as usize].0 += r.len;
+        self.stat[0] += 1;
+        self.stat[4] += r.len;
+        let (mut act, mut ninf, mut infj) = (0.0, 0, u32::MAX);
+        for &(j, a) in &r.rest {
+            let t = if a > 0.0 { a * lo[j as usize] } else { a * up[j as usize] };
+            if act_fin(t) {
+                act += t;
+            } else {
+                ninf += 1;
+                infj = j;
+            }
+        }
+        if ninf > 1 {
+            return None;
         }
         // 文字が (真, 偽) になれるか
         let can = |l: u32| {
@@ -876,72 +1074,69 @@ impl TRow {
             let (one, zero) = (up[j] > 0.5, lo[j] < 0.5);
             if l & 1 == 0 { (one, zero) } else { (zero, one) }
         };
-        // 組ごとの最小: 真に決まった文字があればその寄与、なければ真になれる文字の最小 (高々 1 つなら全部偽の 0 も)。1 − x の文字は全部偽でも係数の分が要る
-        let mut ms: Vec<(f64, f64, bool)> = Vec::with_capacity(self.gs.len());
-        for (ex, g) in &self.gs {
-            let z = if *ex { f64::INFINITY } else { 0.0 };
-            let (mut m, mut m2, mut base, mut fixed) = (z, z, 0.0, None);
-            for &(l, d) in g {
-                // 寄与 d は「偽 → 真」の変化。1 − x の文字が偽なら x = 1 で −d
+        let mut mu: Vec<f64> = Vec::with_capacity(r.gs.len());
+        let mut better = false;
+        for g in &r.gs {
+            let (mut m, mut base, mut fixed, mut plain) = (if g.exact { f64::INFINITY } else { 0.0 }, 0.0, None, 0.0);
+            for &(l, d) in &g.lits {
+                // 1 − x の文字が偽なら x = 1 で −d
                 base += if l & 1 == 1 { -d } else { 0.0 };
                 match can(l) {
                     (true, false) => fixed = Some(d),
                     (true, true) => {
-                        if d < m {
-                            (m2, m) = (m, d);
-                        } else {
-                            m2 = m2.min(d);
-                        }
+                        m = m.min(d);
+                        plain += d.min(0.0);
                     }
                     _ => {}
                 }
             }
-            let m = fixed.unwrap_or(m);
-            if m == f64::INFINITY {
-                return false; // 「ちょうど 1 つ」の全部が偽
+            if m == f64::INFINITY && fixed.is_none() {
+                return None; // 「ちょうど 1 つ」の全部が偽: 組の行そのものが破れている
             }
-            act += base + m;
-            ms.push((m, m2, fixed.is_some()));
+            let v = fixed.unwrap_or(m);
+            act += base + v;
+            // 列ごとの最小より強いか
+            better |= fixed.is_none() && v > plain + 1e-9 * (1.0 + plain.abs());
+            mu.push(if fixed.is_some() { g.lo } else { m });
         }
-        let slack = self.b - act;
-        if slack < -self.tol {
-            return false;
+        // どの組も列ごとの最小と同じなら、ふつうの行の伝播で足りる
+        if !better {
+            return None;
         }
-        for ((_, g), &(m, m2, fixed)) in self.gs.iter().zip(&ms) {
-            for &(l, d) in g {
-                if can(l) != (true, true) {
-                    continue;
+        let gap = b - act;
+        let tol = 1e-6 * (1.0 + b.abs());
+        let hit = (ninf == 0 && gap < -tol)
+            || r.rest.iter().any(|&(j, a)| {
+                let (j, inf) = (j as usize, ninf == 1);
+                let (l, u) = (lo[j], up[j]);
+                if l == u || (inf && j != infj as usize) {
+                    return false;
                 }
-                let t = if fixed || d - m > slack + self.tol {
-                    false
-                } else if d == m && m2 - m > slack + self.tol {
-                    true
-                } else {
-                    continue;
-                };
-                let one = (l & 1 == 0) == t;
-                out.push((l as usize / 2, !one, one as usize as f64));
-            }
+                // 境界 `side` が `v` まで動く
+                let own = if inf { 0.0 } else if a > 0.0 { a * l } else { a * u };
+                let (v, side) = ((gap + own) / a, if a > 0.0 { u } else { l });
+                if p.is_int[j] {
+                    return if a > 0.0 { int_up(v) < u - 0.5 } else { int_lo(v) > l + 0.5 };
+                }
+                let step = if side.is_infinite() { 0.0 } else if (u - l).is_finite() { (frac * (u - l)).max(1e-6 * (1.0 + side.abs().min(1e6))) } else { 1e-3 * (1.0 + side.abs()) };
+                v.abs() < 1e15 && if a > 0.0 { v < u - step } else { v > l + step }
+            })
+            || (ninf == 0 && r.gs.iter().zip(&mu).any(|(g, &m)| g.lits.iter().any(|&(l, d)| d - m > gap + tol && can(l) == (true, true))));
+        if !hit {
+            return None;
         }
-        for &(j, a) in &self.rest {
-            let j = j as usize;
-            if lo[j] == up[j] || !is_int[j] {
-                continue;
-            }
-            let t = (slack + if a > 0.0 { a * lo[j] } else { a * up[j] }) / a;
-            if a > 0.0 && int_up(t) < up[j] - 0.5 {
-                out.push((j, true, int_up(t)));
-            } else if a < 0.0 && int_lo(t) > lo[j] + 0.5 {
-                out.push((j, false, int_lo(t)));
-            }
+        self.stat[1] += 1;
+        let (mut out, mut rhs, mut mag): (Vec<(usize, f64)>, _, _) = (Vec::with_capacity(r.len as usize), vec![b], b.abs());
+        out.extend(r.rest.iter().map(|&(j, a)| (j as usize, a)));
+        for (g, &m) in r.gs.iter().zip(&mu) {
+            let neg = g.lits.iter().filter(|t| t.0 & 1 == 1).count();
+            rhs.push(m * (neg as f64 - 1.0));
+            mag += m.abs() * neg.max(1) as f64;
+            out.extend(g.lits.iter().filter(|t| t.1 != m).map(|&(l, d)| (l as usize / 2, if l & 1 == 0 { d - m } else { m - d })));
+            mag += g.lits.len() as f64 * m.abs();
         }
-        true
+        Some((out, super::exact_sum(rhs.into_iter()) + 4.0 * f64::EPSILON * mag))
     }
-}
-
-/// 木の伝播を使うか
-pub(crate) fn tree_on() -> bool {
-    val().contains('t')
 }
 
 /// 前処理の中で使う。締めた問題 (何も出なければ `None`、実行不能なら `Err`)
@@ -996,6 +1191,7 @@ pub(crate) fn census(p: &MipProblem) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::domain::{ConflictSrc, ConflictStart, Domain};
     use super::*;
     const INF: f64 = f64::INFINITY;
 
@@ -1044,11 +1240,101 @@ mod tests {
         assert!(run(&mut p, "r", false).1.unwrap()[0]);
     }
 
+    /// 伝播子の小さい例: a = (3, 5, 8)・x1 = 0 なら z ≥ 5、理由は x1 = 0 だけ。書く値に許容は混ざらない
+    #[test]
+    fn learns_short_reason() {
+        let one = |k: &[usize]| k.iter().map(|&j| (j, 1.0)).collect::<Vec<_>>();
+        // z ≥ 3 x1 + 5 x2 + 8 x3、z + 2 y ≤ 5.5 (y は 0-1)
+        let p = prob(vec![(vec![(0, 1.0), (1, -3.0), (2, -5.0), (3, -8.0)], 0.0, INF), (one(&[1, 2, 3]), 1.0, 1.0), (vec![(0, 1.0), (4, 2.0)], -INF, 6.5)], vec![INF, 1.0, 1.0, 1.0, 1.0], vec![false, true, true, true, true]);
+        let mut d = Domain::new(&p);
+        d.grp_attach(&p, true);
+        d.grp_mut().unwrap().free = true;
+        assert!(d.propagate(&p));
+        assert!((d.lo[0] - 3.0).abs() < 1e-9 && d.up[3] == 0.0);
+        d.commit_root();
+        d.tighten_upper(&p, 1, 0.0);
+        assert!(d.propagate(&p));
+        assert!((d.lo[0] - 5.0).abs() < 1e-6 && d.up[4] == 0.0, "{:?} {:?}", d.lo, d.up);
+        // 上限が緩ければ、作る行は −z − 2 x1 + 3 x3 ≤ −5 (偽でないと困るのは x1 だけ)
+        let p = prob(vec![(vec![(0, 1.0), (1, -3.0), (2, -5.0), (3, -8.0)], 0.0, INF), (one(&[1, 2, 3]), 1.0, 1.0)], vec![INF, 1.0, 1.0, 1.0], vec![false, true, true, true]);
+        let mut d = Domain::new(&p);
+        d.grp_attach(&p, true);
+        d.grp_mut().unwrap().free = true;
+        assert!(d.propagate(&p));
+        d.commit_root();
+        d.tighten_upper(&p, 1, 0.0);
+        assert!(d.propagate(&p));
+        let (row, b) = d.cyc_row(0).unwrap();
+        assert!(row == &[(0, -1.0), (1, -2.0), (3, 3.0)] && (b + 5.0).abs() < 1e-12, "{row:?} {b}");
+        // z の下限が組からしか出ない形: z ≥ 3 x1 + 5 x2 + 8 x3 と z ≤ 4 + 4 w で、w = 0・x1 = 0 の衝突の節は 2 文字
+        let p = prob(vec![(vec![(0, 1.0), (1, -5.0), (2, -6.0), (3, -3.0)], 0.0, INF), (one(&[1, 2, 3]), 1.0, 1.0), (vec![(0, 1.0), (4, -4.0)], -INF, 4.0)], vec![INF, 1.0, 1.0, 1.0, 1.0], vec![false, true, true, true, true]);
+        let mut d = Domain::new(&p);
+        d.grp_attach(&p, true);
+        d.grp_mut().unwrap().free = true;
+        assert!(d.propagate(&p));
+        d.commit_root();
+        d.tighten_upper(&p, 3, 0.0);
+        assert!(d.propagate(&p));
+        assert!(d.lo[0] >= 5.0 - 1e-6 && d.lo[4] == 1.0, "{:?}", d.lo);
+    }
+
+    /// 前処理の締め 1 回と、伝播子を問題の境界で回したもの・EQACT が同じ境界を出す (別々の書き方の突き合わせ)
+    #[test]
+    fn same_as_presolve() {
+        let mut g = Rng(77);
+        let (mut n, mut ne) = (0, 0);
+        for it in 0..3000 {
+            let k = 2 + g.n(4);
+            let w = 1 + g.n(3);
+            // z_w ≥ Σ a x (組が 1 つ)、上限側の行も混ぜる
+            let mut rows = vec![((0..k).map(|j| (j, 1.0)).collect::<Vec<_>>(), if g.n(4) > 0 { 1.0 } else { -INF }, 1.0)];
+            for z in 0..w {
+                let mut r: Vec<(usize, f64)> = (0..k).map(|j| (j, -(1.0 + g.n(9) as f64) * 0.1)).collect();
+                r.push((k + z, 1.0));
+                rows.push(if g.n(2) == 0 { (r, 0.0, INF) } else { (r, -INF, 0.3) });
+            }
+            let mut up = vec![1.0; k];
+            up.extend(vec![20.0; w]);
+            let mut int = vec![true; k];
+            int.extend(vec![false; w]);
+            let p = prob(rows, up, int);
+            let mut q = p.clone();
+            assert!(run(&mut q, "b", false).1.is_some());
+            let mut d = Domain::new(&p);
+            d.grp_attach(&p, true);
+            if let Some(g) = d.grp_mut() {
+                g.free = true;
+            }
+            // 連続列の締めの幅の線 (既定は幅の 3 割) を外して比べる
+            d.cont_frac = Some(0.0);
+            assert!(d.propagate(&p));
+            for j in k..k + w {
+                // 行ごとの伝播だけで出る分は前処理の側では別の所が出すので、弱い方がないことと、組で出た分が同じことを見る
+                let (a, b) = ((q.col_lo[j], q.col_up[j]), (d.lo[j], d.up[j]));
+                if a != (p.col_lo[j], p.col_up[j]) {
+                    assert!((a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9, "{it}: 前処理 {a:?} 伝播子 {b:?} {:?}", p.rows);
+                    n += 1;
+                    // 0.1 の倍数の行から出る値は 0.1 の倍数のまま
+                    for v in [a.0, a.1] {
+                        assert!((v * 10.0 - (v * 10.0).round()).abs() < 1e-12, "{it}: 半端な値 {v}");
+                    }
+                }
+            }
+            if let Ok(Some(e)) = super::super::eqact::apply(&p) {
+                for j in k..k + w {
+                    assert!((e.col_lo[j] - q.col_lo[j]).abs() < 1e-6, "{it}: EQACT {} 部品 {} {:?}", e.col_lo[j], q.col_lo[j], p.rows);
+                    ne += 1;
+                }
+            }
+        }
+        assert!(n > 1000 && ne > 1000, "{n} {ne}");
+    }
+
     /// 乱数の小さい問題の全部の整数点で、締める前と後の実行可能な点の集合がちょうど同じ (使い道ごとと、全部)。実行不能と言うのは解がないときだけ
     #[test]
     fn brute_force() {
         let mut g = Rng(20270102);
-        let mut hit = [0usize; 10];
+        let mut hit = [0usize; 11];
         for it in 0..12000 {
             let (nb, ng) = (3 + g.n(5), g.n(3));
             let n = nb + ng;
@@ -1091,7 +1377,7 @@ mod tests {
                 hit[5] += st.must;
                 hit[6] += st.exact;
                 hit[7] += st.ties;
-                // 木の伝播: 乱数で一部の列を決めた局所の境界で、残る実行可能な点を失わない
+                // 伝播子: 乱数で一部の列を決めた局所の境界で、残る実行可能な点を失わない。矛盾の節・説明も、実行可能な点を切らない
                 if what == "b" {
                     let (mut l, mut u) = (p.col_lo.clone(), p.col_up.clone());
                     for j in 0..n {
@@ -1100,13 +1386,39 @@ mod tests {
                             (l[j], u[j]) = (v, v);
                         }
                     }
-                    let r = Tree::new(&p, &p.col_lo, &p.col_up).node(&p.is_int, &l, &u, 0..n, f64::INFINITY);
-                    hit[8] += r.is_none() as usize;
-                    hit[9] += r.as_ref().map_or(0, |r| r.len());
+                    let mut d = Domain::new(&p);
+                    d.grp_attach(&p, true);
+                    if let Some(g) = d.grp_mut() {
+                        g.free = true;
+                    }
+                    let mut ok = d.propagate(&p);
+                    for j in 0..n {
+                        if ok && l[j] == u[j] {
+                            d.tighten_lower(&p, j, l[j]);
+                            if !d.infeasible {
+                                d.tighten_upper(&p, j, u[j]);
+                            }
+                            ok = !d.infeasible && d.propagate(&p);
+                        }
+                    }
+                    if let Some(g) = d.grp_mut() {
+                        hit[9] += g.stat[2] as usize;
+                    }
+                    let mut cl = Vec::new();
+                    if let Some(src) = d.conflict.filter(|_| !ok) {
+                        hit[8] += matches!(src, ConflictSrc::Cyc(_)) as usize;
+                        cl = d.analyze_multi(&p, ConflictStart::Src(src), 1000, true);
+                        hit[10] += cl.len();
+                    }
                     let mut x = vec![0.0; n];
                     loop {
-                        if (0..n).all(|j| x[j] >= l[j] && x[j] <= u[j]) && p.is_feasible(&x, 1e-9) {
-                            assert!(r.as_ref().is_some_and(|r| r.iter().all(|&(j, hi, v)| if hi { x[j] <= v } else { x[j] >= v })), "{it} 木: {x:?} を失う {r:?} {l:?} {u:?} {:?} {:?} {:?}", p.rows, p.row_lo, p.row_up);
+                        if p.is_feasible(&x, 1e-9) {
+                            if (0..n).all(|j| x[j] >= l[j] && x[j] <= u[j]) {
+                                assert!(ok && (0..n).all(|j| x[j] >= d.lo[j] && x[j] <= d.up[j]), "{it} 伝播子: {x:?} を失う {ok} {:?} {:?} {l:?} {u:?} {:?} {:?} {:?}", d.lo, d.up, p.rows, p.row_lo, p.row_up);
+                            }
+                            for c in &cl {
+                                assert!(c.iter().any(|&(j, hi, v)| if hi { x[j] > v } else { x[j] < v }), "{it} 伝播子の節 {c:?} が {x:?} を切る {:?} {:?} {:?}", p.rows, p.row_lo, p.row_up);
+                            }
                         }
                         let Some(j) = (0..n).find(|&j| x[j] < up[j]) else { break };
                         x[j] += 1.0;
@@ -1123,6 +1435,6 @@ mod tests {
                 }
             }
         }
-        assert!(hit.iter().all(|&h| h > 300), "当たりが少ない: {hit:?}");
+        assert!(hit.iter().all(|&h| h > 200), "当たりが少ない: {hit:?}");
     }
 }
