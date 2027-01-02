@@ -538,7 +538,7 @@ pub(super) fn cutvert_mode() -> Option<char> {
 }
 
 /// 試作 `ENOMOTO_MIP_CAPAGG` ([`Solver::cap_aggregation`]、既定では使わない) の札: `1` = 根のカットのループの中、`f` = ループの前の段、
-/// `a` = ループの後の段 (伸びたらループに戻る)、`c` = カットの行も足し合わせに使う、`m` = 段の手間を、伸び ÷ 手間 の平均と直前の LP の手間で抑える、`x` = 照合の負の対照
+/// `a` = ループの後の段 (伸びたらループに戻る)、`c` = カットの行も足し合わせに使う、`d` = 根の終わりで双対値が 0 の行を LP から外す ([`Solver::capagg_thin`])、`m` = 段の手間を、伸び ÷ 手間 の平均と直前の LP の手間で抑える、`x` = 照合の負の対照
 fn capagg(c: char) -> bool {
     env_str!("ENOMOTO_MIP_CAPAGG").is_some_and(|v| v.contains(c))
 }
@@ -1223,6 +1223,8 @@ pub(super) struct SepState {
     pub(super) bal_only: bool,
     /// 試作 `ENOMOTO_MIP_CAPAGG=f`: カットのループの前の、[`Solver::cap_aggregation`] だけの段の間
     pub(super) cap_only: bool,
+    /// 集約の段が足した行のカットの番号 (札 `d` と診断 `ENOMOTO_MIP_CAPAGG_DUMP` のときだけ。[`Solver::capagg_rows`])
+    pub(super) cap_ids: crate::fixhash::HashSet<u64>,
     /// 同、始点の行ごとの (カットの出た回, 試した回)。次の回の試す順に使う
     pub(super) cap_hits: Vec<(u32, u32)>,
     /// 同、段の直前の LP の手間
@@ -3574,7 +3576,60 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             last = r;
         }
+        if capagg('d') && ok {
+            ok = self.capagg_thin();
+        }
+        if let Some(f) = env_str!("ENOMOTO_MIP_CAPAGG_DUMP").filter(|_| ok && !self.params.submip && self.params.restarts == 0) {
+            self.capagg_dump(f);
+        }
         ok
+    }
+
+    /// 集約の段が足した行のうち、今の LP にあるものの行番号
+    fn capagg_rows(&self) -> Vec<usize> {
+        let m = self.p.m;
+        (m..self.lp.num_rows()).filter(|&i| self.sep.cap_ids.contains(&self.cut_ids[i - m])).collect()
+    }
+
+    /// 札 `d`: 集約の段が足した行のうち、根の終わりの LP で双対値が 0 のものを LP から外す。残る行の双対解はそのまま使えるので、下界は変わらない。
+    /// 外した行はカットのプールにあり、木で破れれば戻る。返り値は LP を解き直せたか
+    fn capagg_thin(&mut self) -> bool {
+        let rows = self.capagg_rows();
+        let y = self.lp.row_duals();
+        let mut remove = vec![false; self.lp.num_rows()];
+        let mut n = 0;
+        for &i in rows.iter().filter(|&&i| y[i] == 0.0) {
+            remove[i] = true;
+            n += 1;
+        }
+        if n == 0 {
+            return true;
+        }
+        let (o, it) = (self.lp.objective(), self.lp.total_iterations());
+        self.delete_lp_rows(&remove);
+        let ok = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() }) == LpStatus::Optimal;
+        if self.params.verbose {
+            eprintln!("MIP: CAPAGG d: {n} of {} rows have zero duals and leave the LP, obj {o:.10e} -> {:.10e}, LP iters {}", rows.len(), self.lp.objective(), self.lp.total_iterations() - it);
+        }
+        ok
+    }
+
+    /// 診断 `ENOMOTO_MIP_CAPAGG_DUMP=<頭>` (既定は切): 根の LP の問題を `<頭>.mps` に、集約の段が足した行のうち根の終わりの LP に残っているものを
+    /// `<頭>.rows` に書く (1 行 1 本、`右辺 列:係数 …`、Σ 係数·x ≤ 右辺)。行を足す場所 (カットとして・問題の行として) の比べ用
+    fn capagg_dump(&self, f: &str) {
+        use std::fmt::Write as _;
+        let rows = self.capagg_rows();
+        let mut t = String::new();
+        for &i in &rows {
+            let _ = write!(t, "{:e}", self.lp.row_bounds(i).1);
+            for (j, a) in self.lp.row(i) {
+                let _ = write!(t, " {j}:{a:e}");
+            }
+            t.push('\n');
+        }
+        super::dump_mps(self.p, &format!("{f}.mps"));
+        let w = std::fs::write(format!("{f}.rows"), t);
+        eprintln!("CAPAGG dump: {} rows, written {}", rows.len(), w.is_ok());
     }
 
     /// 試作 `ENOMOTO_MIP_FORMSTAGE` ([`super::formstage`]): 前の段 → ループ → (後の段が伸びたら) ループ …
@@ -3663,7 +3718,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let o_last = self.lp.objective();
             let m = self.lp.num_rows();
             let st0 = self.lp.save_state();
+            let id0 = self.next_cut_id;
             self.add_cut_rows(&rows);
+            if self.sep.cap_only && (capagg('d') || env_str!("ENOMOTO_MIP_CAPAGG_DUMP").is_some()) {
+                self.sep.cap_ids.extend(id0..self.next_cut_id);
+            }
             rounds += 1;
             // 1 回の LP は、そこまでの求解の手間まで
             // ([`Self::cap_aggregation`] の段だけは、双対単体法の途中の目的が伸びている間は続ける。cost266-UUE が 4 回で止まっていた)
