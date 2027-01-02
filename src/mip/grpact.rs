@@ -951,6 +951,20 @@ pub(crate) fn apply(p: &MipProblem, post: bool) -> Result<Option<MipProblem>, ()
     let (st, keep) = run(&mut q, val(), false);
     crate::ticks::pre_add(crate::ticks::PX_HNF, st.work);
     diag_log!("MIP: GRPACT {}: {st:?} infeasible {} ({:.4}s)", if post { "post" } else { "entry" }, keep.is_none(), t0.elapsed().as_secs_f64());
+    // 診断 `ENOMOTO_MIP_DIAG_GRPACT=sol:ファイル`: 列の順の値の点 (公開の解) を、締める前と後の問題が破る量。列の数が合うときだけ
+    if let Some(x) = env_str!("ENOMOTO_MIP_DIAG_GRPACT").and_then(|v| v.strip_prefix("sol:").map(str::to_string)).and_then(|f| std::fs::read_to_string(f).ok()) {
+        let x: Vec<f64> = x.lines().filter_map(|l| l.trim().parse().ok()).collect();
+        let viol = |p: &MipProblem| {
+            let b = (0..p.n).map(|j| (p.col_lo[j] - x[j]).max(x[j] - p.col_up[j])).fold(0.0, f64::max);
+            (0..p.m).fold(b, |v, i| {
+                let (a, m) = p.rows[i].iter().fold((0.0, 1.0f64), |t, &(j, a)| (t.0 + a * x[j], t.1.max((a * x[j]).abs())));
+                v.max((p.row_lo[i] - a).max(a - p.row_up[i]) / m)
+            })
+        };
+        if x.len() == p.n {
+            eprintln!("GRPACT-SOL {} before {:.3e} after {:.3e} infeasible {}", if post { "post" } else { "entry" }, viol(p), viol(&q), keep.is_none());
+        }
+    }
     let Some(keep) = keep else { return Err(()) };
     if !st.any() {
         return Ok(None);

@@ -6,7 +6,7 @@ from pathlib import Path
 H = Path(__file__).resolve().parent; W = H.parents[1]; out = Path(sys.argv[1]); s = json.load(open(W / "analysis/formgen_20270102/sets.json"))
 P = sys.argv[3].split(",") if len(sys.argv) > 3 else sorted(s["used"] + s["hold"], key=lambda p: (W / f".miplib_cache/{p}.mps").stat().st_size)
 done = {json.loads(l)["p"] for l in open(out)} if out.exists() else set()
-env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")} | dict(OPENBLAS_NUM_THREADS="1", ENOMOTO_MIP_LOG="1", ENOMOTO_MIP_DIAG_GRPACT="stop", ENOMOTO_T_MIP_SEED="1")
+env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")} | dict(OPENBLAS_NUM_THREADS="1", ENOMOTO_MIP_LOG="1", ENOMOTO_MIP_DIAG_GRPACT="stop", ENOMOTO_T_MIP_SEED="1", PYTHONPATH=os.environ.get("GRPV", "/home/user/grp/v") + "/python")
 def one(p):
     try: e = subprocess.run([sys.executable, str(W / "analysis/rel240g_20261228/worker.py"), "ours", str(W / f".miplib_cache/{p}.mps"), "300", "1", "1e-4"], env=env, capture_output=True, text=True, errors="replace", cwd="/", timeout=400)
     except subprocess.TimeoutExpired: r = dict(p=p, err="timeout")

@@ -6812,7 +6812,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 prob
             };
             // 診断 `ENOMOTO_MIP_DIAG_GRPACT` ([`grpact::census`]): 前処理の後の問題で、組ごとの活動量で新しく締まる分を数える。値が `stop` なら数えて終える
-            if let Some(v) = env_str!("ENOMOTO_MIP_DIAG_GRPACT").filter(|_| !params.submip && params.restarts == 0 && !compsplit::in_child()) {
+            if let Some(v) = env_str!("ENOMOTO_MIP_DIAG_GRPACT").filter(|v| !v.starts_with("sol:") && !params.submip && params.restarts == 0 && !compsplit::in_child()) {
                 grpact::census(&prob);
                 if v == "stop" {
                     std::process::exit(0);
