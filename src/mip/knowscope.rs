@@ -148,6 +148,24 @@ pub(crate) fn close_has(c: char) -> bool {
     V.get_or_init(|| env_str!("ENOMOTO_MIP_KNOWCLOSE").filter(|v| !matches!(*v, "" | "0" | "off")).map_or(String::new(), |v| v.replace('1', "oglb"))).contains(c)
 }
 
+/// `ENOMOTO_MIP_KNOWEND` (試作、既定は切。analysis/knowclose_20270102 の 7 節): LCG の専用スレッドの締め方は変えず、閉じた印を受け取る所だけを直す
+/// (閉じた印の出ない求解の道筋は変わらない)。`1` は `oltb` の全部。`o`・`l`・`b` は [`close_has`] と同じ意味で、閉じた印だけに使う (節には使わない):
+/// - `t`: 印 `u` と暫定解の差が、許容ギャップに「同じ値」とみなす幅を足した内 ([`end_within`]) なら、そこで終える。報告する下界は `u` で抑える
+pub(crate) fn end_has(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_KNOWEND").filter(|v| !matches!(*v, "" | "0" | "off")).map_or(String::new(), |v| v.replace('1', "oltb"))).contains(c)
+}
+
+/// 「`u` より良い解はない」の下で、値 `z` の暫定解を最適と言ってよいか: `z - u <= 許容ギャップ + 1e-9 max(1, |z|)`。
+///
+/// 真の最適値 `z*` は `u` 以上なので、真なら `z - z* <= 許容ギャップ + 1e-9 max(1, |z|)`。足した幅は、格子のない目的で「厳密に良い」とみなす
+/// 幅 ([`super::solver::prune_limit_of`]) と、返す値どうしを同じとみなす幅 (`closed_bound`・`shared_missed`) そのもので、値の計算の誤差
+/// (LCG の値と研磨した値の差) より細かい区別をしない所。許容ギャップの取り方は刈りの上限と同じ
+pub(crate) fn end_within(u: f64, z: f64, rel_gap: f64, abs_gap: f64) -> bool {
+    let a = z.abs().max(1.0);
+    u.is_finite() && z.is_finite() && z - u <= (rel_gap * a).max(abs_gap) + 1e-9 * a
+}
+
 /// 目的値の取りうる範囲 `base + k s + [m, mm]` (k は整数、[`super::solver::ObjLat`]) のどれも `[u, l)` に掛からないか。
 ///
 /// 掛からなければ「`u` より良い解だけで成り立つ」知識は「`l` より良い解だけで成り立つ」知識でもある: `l` より良い解があれば範囲に乗る値のものが
@@ -269,7 +287,21 @@ pub(crate) fn report() {
 
 #[cfg(test)]
 mod tests {
-    use super::same_lattice;
+    use super::{end_within, same_lattice};
+
+    /// istanbul・rd で捨てていた印 (差は丸めだけ) は通し、本当に差の残る印・解のない側は通さない
+    #[test]
+    fn end_within_cases() {
+        for (zl, zt) in [(204.08174920794153, 204.08174924146223), (165395.27529516275, 165395.2752951636)] {
+            let u = zl - 1e-4 * zl;
+            assert!(u < zt - 1e-4 * zt);
+            assert!(end_within(u, zt, 1e-4, 1e-9));
+            // 暫定解がギャップの 1/1000 でも余分に離れていれば通さない
+            assert!(!end_within(u, zt + 1e-7 * zt, 1e-4, 1e-9));
+        }
+        assert!(!end_within(f64::NEG_INFINITY, 1.0, 1e-4, 1e-9));
+        assert!(!end_within(1.0, f64::INFINITY, 1e-4, 1e-9));
+    }
 
     #[test]
     fn same_lattice_cases() {
