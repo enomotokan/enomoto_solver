@@ -188,6 +188,21 @@ fn exact_end(p: &MipProblem, dom: &Domain, pos: usize, j: usize, lower: bool) ->
     w.is_finite().then_some(s * w + 0.0)
 }
 
+/// 仮定 `x_j ≤ v` (`lower`。でなければ `x_j ≥ v`) が伝播だけで矛盾するとき、その証明から計算した端の値 ([`exact_end`])。
+/// 矛盾しない・行でない理由が混じるなら `None`。行の試し ([`super::rowprobe`]) が使う
+pub(super) fn end_from_rows(p: &MipProblem, dom: &mut Domain, j: usize, lower: bool, v: f64) -> Option<f64> {
+    let pos = dom.stack_len();
+    if lower {
+        dom.tighten_upper(p, j, v);
+    } else {
+        dom.tighten_lower(p, j, v);
+    }
+    let bad = dom.infeasible || !dom.propagate(p);
+    let w = if bad { exact_end(p, dom, pos, j, lower) } else { None };
+    dom.backtrack_to(p, pos);
+    w
+}
+
 /// 連続列の版: 矛盾する幅を二分で広げ、最も広い矛盾の証明から端の新しい値を計算する ([`exact_end`])。動かなければ `None`。
 /// 二分の値をそのまま (許容を引いて) 使うと −0.0000264 のような半端な境界になり、木が大きく鈍る (graphdraw-gemcutter、analysis/genaudit_20270102)
 fn climb_cont(p: &MipProblem, dom: &mut Domain, j: usize, lower: bool, probes: &mut usize) -> Option<f64> {
