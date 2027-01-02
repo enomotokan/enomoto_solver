@@ -1004,7 +1004,7 @@ const INC_CTX_SUB: u64 = u64::MAX;
 /// 記録しない。`submip` が偽のサブ MIP も入れ子の深さで外す)。試作が切なら今までどおり (既定の記録は変えない)
 fn in_submip() -> bool {
     // `ENOMOTO_MIP_SUMCUT`・`ENOMOTO_MIP_ZEROSIDE` の子の値も主の求解の値ではない
-    sumcut::lossless() || zeroside::child_on() || (heuristics::subouter_on() || formup::has('c')) && heuristics::SUBMIP_DEPTH.with(|d| d.get()) > 0
+    sumcut::lossless() || zeroside::child_on() || formup::relax::aside() || heuristics::subouter_on() && heuristics::SUBMIP_DEPTH.with(|d| d.get()) > 0
 }
 
 pub(crate) static INC_TRACE: std::sync::Mutex<IncTrace> = std::sync::Mutex::new(IncTrace { best: f64::INFINITY, comp: None });
