@@ -3465,9 +3465,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         // 試作 `ENOMOTO_MIP_FORMUP` の足すだけの手 ([`super::formup`])
-        if outer && super::formup::has('t') && !self.formup_trial() {
-            return false;
-        }
         let soft = outer && super::formup::soft_on();
         if soft && !super::formup::has('2') {
             if self.formup_front().is_none() {
@@ -3699,83 +3696,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         Some(gained(o0, o1))
     }
 
-    /// 試作 `ENOMOTO_MIP_FORMUP` の `t` (analysis/formsrc_20270102): 目的にある 0-1 列を 1 本ずつ、目的に良い側の値に置いて LP を解き、実行不能 (か打ち切り値
-    /// 以上) なら反対側に固定する。LP 解でちょうど良い側の列は必ず実行できるので試さない。
-    /// 固定で失わせる量 `|費用|・|x − 悪い側|` と、実行できなさの目安 `|良い側 − x|` の積の大きい順に試す。子の反復の上限は固定 1 本に今までかかった平均
-    /// ([`super::outcome_pre::Price`])、続けるのは手間の取り分が当たる見込みを越えない間 ([`super::outcome_pre::share_ok`])。固定はすぐ入れて伝播する。
-    /// 1 本も固定できなければ LP の状態も手間の数えも元に戻す。偽は LP が最適に戻らなかったとき
-    fn formup_trial(&mut self) -> bool {
-        let p = self.p;
-        let x = self.lp.col_values();
-        let bad = |j: usize| if p.cost[j] < 0.0 { 0.0 } else { 1.0 };
-        let mut c: Vec<(f64, usize)> = (0..p.n)
-            .filter(|&j| p.is_int[j] && p.cost[j] != 0.0 && self.dom.lo[j] == 0.0 && self.dom.up[j] == 1.0 && x[j] > FEASTOL && x[j] < 1.0 - FEASTOL)
-            .map(|j| (p.cost[j].abs() * x[j] * (1.0 - x[j]), j))
-            .collect();
-        if c.is_empty() {
-            return true;
-        }
-        c.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
-        let (t0, tk0, snap, st0) = (std::time::Instant::now(), crate::ticks::total(), crate::ticks::snap(), self.lp.clone());
-        let (o0, i0, other) = (self.lp.objective(), self.lp.total_iterations(), tk0 - self.ticks0);
-        let mut saved = self.lp.save_state();
-        let mut price = super::outcome_pre::Price::new(self.root_lp_iters);
-        let (mut n, mut hit) = (0usize, 0usize);
-        for &(_, j) in &c {
-            if self.time_up() || !super::outcome_pre::share_ok(n, hit, crate::ticks::total() - tk0, other) {
-                break;
-            }
-            if self.dom.lo[j] >= self.dom.up[j] {
-                continue;
-            }
-            let v = 1.0 - bad(j);
-            let it = self.lp.total_iterations();
-            self.lp.set_col_bounds(j, v, v);
-            let st = self.lp.solve(&self.limits_k(price.cap(), 1));
-            let no = !self.lpinf_untrusted(st) && (matches!(st, LpStatus::Infeasible | LpStatus::ObjectiveBound) || (st == LpStatus::Optimal && self.lp.objective() + p.offset >= self.prune_limit()));
-            price.note(self.lp.total_iterations() - it, no);
-            n += 1;
-            self.lp.restore_state(&saved);
-            if no {
-                hit += 1;
-                self.tighten_global_here(j, v == 1.0, 1.0 - v);
-                if !self.dom.propagate(p) {
-                    self.dom.infeasible = true;
-                    break;
-                }
-                self.sync_lp();
-                saved = self.lp.save_state();
-            }
-        }
-        // 状態だけを戻すと LU の中の形が変わり、後の手間の数えがずれる (mik-250-20-75-4 で道筋が変わった) ので、LP ごと戻す
-        if hit == 0 {
-            self.lp = st0;
-        } else {
-            self.lp.set_total_iterations(i0);
-        }
-        let ok = hit == 0 || self.dom.infeasible || self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() }) == LpStatus::Optimal;
-        let work = crate::ticks::total() - tk0;
-        if hit == 0 {
-            crate::ticks::restore(&snap);
-        }
-        if ok && hit > 0 && !self.dom.infeasible {
-            super::record_root_bound(self.lp.objective() + p.offset);
-        }
-        if self.params.verbose {
-            eprintln!(
-                "MIP: FORMUP trial: restarts {}, {n} of {} columns tried, {hit} fixed, obj {:.10e} -> {:.10e}, work {work:.3e} (before {other:.3e}), {:.4}s",
-                self.params.restarts, c.len(), o0 + p.offset, self.lp.objective() + p.offset, t0.elapsed().as_secs_f64()
-            );
-        }
-        ok
-    }
-
     /// 試作 `ENOMOTO_MIP_FORMUP` の足すだけの手 ([`super::formup::Soft`]): カットのループの前に、LP 解が破る行だけを足して解き直すのを、破れがなくなるまで回す。
     /// 1 回で下界が伸びなければ (停滞の判定はループと同じ相対 1e-4)、その回の行・LP の状態・手間の数えを足す前に戻して終える。
     /// 1 回の LP の手間はそこまでの求解の手間まで。返すのは伸びた回の数 (`None` は LP が最適に戻らなかったとき)
     fn formup_front(&mut self) -> Option<usize> {
         let p = self.p;
-        let (t0, tk0) = (std::time::Instant::now(), crate::ticks::total());
+        let (t0, tk0, snap0) = (std::time::Instant::now(), crate::ticks::total(), crate::ticks::snap());
         let Some(soft) = super::formup::Soft::new(p, self.root_lp_ticks) else { return Some(0) };
         let det = t0.elapsed().as_secs_f64();
         // 伸びは下界の大きさに対する比で見る (niemur は最適値が 0.0038 なので、1 を下限にした尺度では伸びが見えない)。1e-9 は目的値の計算の誤差
@@ -3787,10 +3713,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (mut rounds, mut added, mut why) = (0usize, 0usize, "time");
         while !self.time_up() {
             let x = self.lp.col_values();
-            let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = soft
-                .violated(&x)
+            let mut cands: Vec<Candidate> = soft.violated(&x).into_iter().filter_map(|r| conf_candidate(r.c.into_iter().map(|(j, a)| (j, -a)).collect(), -r.b, &x)).collect();
+            if soft.select() {
+                cands = select_cuts(cands, usize::MAX, p);
+            }
+            let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = cands
                 .into_iter()
-                .filter_map(|r| conf_candidate(r.c.into_iter().map(|(j, a)| (j, -a)).collect(), -r.b, &x))
                 .map(|c| (c.coefs.to_vec(), f64::NEG_INFINITY, c.rhs))
                 .collect();
             if rows.is_empty() {
@@ -3820,6 +3748,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.delete_lp_rows(&remove);
                 self.lp = st0;
                 crate::ticks::restore(&snap);
+                if why == "no gain" && soft.deepen() {
+                    continue;
+                }
                 break;
             }
             for (c, _, r) in &rows {
@@ -3830,6 +3761,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if rounds > 0 {
             super::record_root_bound(self.lp.objective() + p.offset);
+        } else {
+            // 何も足さなければ、探した手間の数えも戻す (道筋を変えない)
+            crate::ticks::restore(&snap0);
         }
         if self.params.verbose {
             eprintln!(
@@ -7169,7 +7103,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 (a, b) => a.or(b),
             };
             // `ENOMOTO_MIP_LPCAPTICK` の `c` ([`super::solver::lpcaptick`]): 上限を手間で数え、秒は番人だけにする (下の `CUTLPCAP` の `a` の解き直しも)
-            let lp_tick = cs_outer && cap.is_finite() && hard_dl.is_none() && super::solver::lpcaptick('c');
+            // (1 スレッドのサブ MIP も同じ ([`super::solver::det1t_nonet`]): 混んだ台で supportcase42・neos-2746589-doon・satellites2-40 が割れた)
+            let lp_tick = (cs_outer || (job.is_none() && super::solver::det1t_nonet())) && cap.is_finite() && hard_dl.is_none() && super::solver::lpcaptick('c');
             let lp_deadline = hd(if cap.is_finite() {
                 Some(self.deadline_in(cap))
             } else {
@@ -7252,7 +7187,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let tick = lp_tick;
                 let st = {
                     let _budget = tick.then(|| crate::ticks::budget_guard(cap * 1e9));
-                    let deadline = if tick { Some(self.deadline_in(10.0 * cap)) } else { lp_deadline };
+                    let deadline = if tick { Some(self.deadline_in(super::solver::net_secs(10.0 * cap))) } else { lp_deadline };
                     self.lp.solve(&SolveLimits { iteration_limit: solve_lim, cutoff: cut_cutoff, deadline })
                 };
                 pipe_sl.1 = t.elapsed().as_secs_f64();
@@ -7454,7 +7389,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 retry = 4.0;
             }
             if st == LpStatus::TimeLimit && retry > 0.0 && cap.is_finite() && !self.time_up() {
-                let d = hd(Some(self.deadline_in(retry * cap)));
+                let _budget = lp_tick.then(|| crate::ticks::budget_guard(retry * cap * 1e9));
+                let d = hd(Some(self.deadline_in(if lp_tick { super::solver::net_secs(10.0 * retry * cap) } else { retry * cap })));
                 st = self.lp.solve(&SolveLimits { iteration_limit: lim, cutoff: cut_cutoff, deadline: d });
                 if self.params.verbose {
                     eprintln!("MIP: cut round {round}: LP hit the time cap; continued for up to {:.2}s more: {st:?}", retry * cap);
@@ -7491,7 +7427,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     let _budget = lp_tick.then(|| crate::ticks::budget_guard(cap * 1e9));
                     let d = hd(if cap.is_finite() {
-                        Some(self.deadline_in(if lp_tick { 10.0 * cap } else { cap }))
+                        Some(self.deadline_in(if lp_tick { super::solver::net_secs(10.0 * cap) } else { cap }))
                     } else {
                         self.deadline
                     });
@@ -12217,7 +12153,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if super::solver::rr2_det() {
                     tk_budget = Some(safe * 1e9);
                 }
-                (if tk_budget.is_some() { 10.0 * safe } else { safe }, piv.min(k))
+                (if tk_budget.is_some() { super::solver::net_secs(10.0 * safe) } else { safe }, piv.min(k))
             } else {
                 (cap, piv)
             };
@@ -12443,7 +12379,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let mut f2 = face.clone();
             let cost2: Vec<f64> = (0..n).map(|j| p.cost[j] + eps * c2[j]).collect();
             f2.set_costs(&cost2);
-            let deadline = if cap.is_finite() {
+            // 1 スレッドでは上限を手間で数える ([`super::solver::det1t_nonet`]、カットを加えた LP の `LPCAPTICK` と同じ)
+            let face_tick = cap.is_finite() && super::solver::det1t_nonet();
+            let _budget = face_tick.then(|| crate::ticks::budget_guard(cap * 1e9));
+            let deadline = if cap.is_finite() && !face_tick {
                 Some(self.deadline_in(cap))
             } else {
                 self.deadline
