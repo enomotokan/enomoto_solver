@@ -1004,7 +1004,7 @@ const INC_CTX_SUB: u64 = u64::MAX;
 /// 記録しない。`submip` が偽のサブ MIP も入れ子の深さで外す)。試作が切なら今までどおり (既定の記録は変えない)
 fn in_submip() -> bool {
     // `ENOMOTO_MIP_SUMCUT`・`ENOMOTO_MIP_ZEROSIDE` の子の値も主の求解の値ではない
-    sumcut::lossless() || zeroside::child_on() || heuristics::subouter_on() && heuristics::SUBMIP_DEPTH.with(|d| d.get()) > 0
+    sumcut::lossless() || zeroside::child_on() || (heuristics::subouter_on() || formup::has('c')) && heuristics::SUBMIP_DEPTH.with(|d| d.get()) > 0
 }
 
 pub(crate) static INC_TRACE: std::sync::Mutex<IncTrace> = std::sync::Mutex::new(IncTrace { best: f64::INFINITY, comp: None });
@@ -1651,8 +1651,8 @@ fn solve_mip_inner(
         r = careful_np(pr, None, false);
         careful_done = true;
     }
-    if let (Some((_, paths)), Some(x)) = (&formed, r.x.as_mut()) {
-        paths.fill(x);
+    if let (Some((_, forms)), Some(x)) = (&formed, r.x.as_mut()) {
+        forms.back(x);
         x.truncate(formed_from.n);
         r.objective = Some(formed_from.objective(x));
     }
@@ -6938,6 +6938,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 sumfold::lp(&prob, "b");
             }
             let comp_r = if !early_sol && !diag_predump_on() { compsplit::try_solve(&prob, remaining(params)) } else { None };
+            // 試作 `ENOMOTO_MIP_FORMUP` の `c` (既定オフ、[`formup::relax`]): 費用 0 の整数列を外した芯を解いて 1 度だけ埋め直す。最適と示せた時だけ結果になる
+            let comp_r = if comp_r.is_none() && factor_ok && outer_first(&params) && !diag_predump_on() { formup::relax::try_solve(&prob, &remaining(params)) } else { comp_r };
             // 試作 `ENOMOTO_MIP_SUMCUT` ([`sumcut`]): 畳んだ問題の根のカットを戻して足す用意 (元の列への置き換えの記録が別にあるときは使わない)
             let _sumcut = if outer_first(&params) && !early_sol && comp_r.is_none() && hnf_subst_map.is_empty() { sumcut::start(p, &prob, &postsolve, &scaling.d, &remaining(params)) } else { None };
             let prob = if comp_r.is_none() && !early_sol && (!params.submip || subb::sub_tables()) && params.restarts == 0 && env_str!("ENOMOTO_MIP_NO_SYMMETRY").is_none() && !sumcut::lossless() && !sym_late {
@@ -17713,6 +17715,10 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
     let mut errs: Option<Vec<f64>> = (crate::presolve::rowerr::any() && tunable!("ENOMOTO_T_ROWERR_SPARSIFY", 1usize, usize) != 0)
         .then(|| rows.iter().map(|row| crate::presolve::rowerr::get(row.iter().copied())).collect::<Vec<f64>>())
         .filter(|v| v.iter().any(|&e| e > 0.0));
+    // 書き換えの足し引きで新しく積もる丸めの誤差 (`ENOMOTO_T_ROWERR_SPARSIFY_NEW`、`=0` で以前の動き)。見送るほどでない桁落ちでも、後の代入で行の係数が
+    // 縮むと広がる: 係数 8.67 を 0.875 に縮めた行の誤差 2.7e-15 が、係数の強化と代入で係数 1.25e-9 だけになった行で x <= 0.999998 になり、整数列の上限が 0 に
+    // 切り下がって最適解を切った (round_mip_10606、analysis/preswap_20270102 の 5 節)。右辺は動かさず、小さい誤差 ([`crate::presolve::rowerr::carry_small`]) として渡す
+    let mut fresh: Vec<f64> = if cancel && tunable!("ENOMOTO_T_ROWERR_SPARSIFY_NEW", 1usize, usize) != 0 { vec![0.0; rows.len()] } else { Vec::new() };
     let maxb = |j: usize| col_lo[j].abs().max(col_up[j].abs());
     let fin = |x: f64| if x.is_finite() { x } else { 0.0 };
     // 試作 `ENOMOTO_MIP_SPARSIFY_SIGN` (既定は切、analysis/bab6iter_20261226 の 9 節): 不等式の行の書き換えを係数の符号で見送る。
@@ -17902,6 +17908,9 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
                     }
                 }
                 rmin[row] = mn;
+                if !fresh.is_empty() {
+                    fresh[row] += err + scale.abs() * fresh[e];
+                }
             }
             if let Some(o) = ops.as_deref_mut() {
                 o.push((row, e, scale));
@@ -17954,6 +17963,18 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
                 let t = crate::presolve::rowerr::tag(&v, er[i]);
                 row_lo[i] -= t;
                 row_up[i] += t;
+            }
+            if let Some(&err) = fresh.get(i) {
+                // 今の行の大きさから見た見積もり (4 ε) で足りる行は覚えない ([`crate::presolve::rowerr::Rewrite::note`] と同じ)
+                let now = fin(row_lo[i].abs()).max(fin(row_up[i].abs())) + v.iter().map(|&(j, a)| fin(a.abs() * maxb(j))).sum::<f64>();
+                if err > 4.0 * f64::EPSILON * now {
+                    crate::presolve::rowerr::carry_small(&v, err);
+                    // 1 列だけになった不等式はすぐ境界になり、誤差を引き継ぐ先がないので、辺を緩める
+                    if v.len() == 1 && row_lo[i] < row_up[i] {
+                        row_lo[i] -= err;
+                        row_up[i] += err;
+                    }
+                }
             }
             rows[i] = v;
         }
