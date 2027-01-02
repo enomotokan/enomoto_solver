@@ -32,7 +32,7 @@ for mode in sys.argv[1:]:
         for i, l in enumerate(open(H / "lp60.txt")):
             for th in (1, 4): k = i + (th == 4); pair("lp", l.split()[0], V / f"lp/{l.split()[0]}.mps", th, 120, "lp")
     elif mode == "r60":
-        for i, p in enumerate((H / "r60.txt").read_text().split()):
+        for i, p in enumerate((H / os.environ.get("REL040_R60", "r60.txt")).read_text().split()):
             for th in (4, 1): k = i + (th == 1); pair("r60", p, C / f"{p}.mps", th, 300)
     elif mode == "redo":
         for l in open(H / "redo.txt"): p, th, q, tl = l.split(); pair("redo_q" + q, p, V / f"q{q}/{p}.mps", int(th), int(tl), "mip", {"ENOMOTO_MIP_REORDER": "0"})
