@@ -65,13 +65,33 @@ def gen3(s):
     for _ in range(int(r.integers(0,6))):
         a,b=r.choice(nj,2,False); t=int(r.integers(nt)); row(-INF,1,[(X[a][t],1),(X[b][t],1)])
     return h
-if len(sys.argv)>3: gen=gen3 if sys.argv[3]=='3' else gen2
-d=Path(tempfile.mkdtemp()); a,k=int(sys.argv[1]),int(sys.argv[2]); bad=[];hit=ran=inf=cols=0; err=os.open(str(d/'err'),os.O_RDWR|os.O_CREAT|os.O_TRUNC); keep=os.dup(2)
+def gen4(s):
+    # 本当の最適値は組の数え上げで出す (gen4.ex)。高い = 最適解を落とした、低い = 許容の使いすぎ。
+    # 帯を突く型: 最大の荷の連続列 z の本当の端が、整った値 t のごくわずか (相対 1e-9〜1e-4) 手前に来る。荷の大きさ K は 1〜1e9、費用は大きめ、z を大きな係数で受ける列も置く
+    r=np.random.default_rng(s); nj=int(r.integers(4,9)); nt=int(r.integers(2,4)); h=highspy.Highs(); K=10.**int(r.choice([0,0,1,4,6,9])); e=10.**r.uniform(-9,-4)
+    for k,v in dict(output_flag=False,threads=1,mip_rel_gap=0.,primal_feasibility_tolerance=1e-9,mip_feasibility_tolerance=1e-9).items(): h.setOptionValue(k,v)
+    def col(c,l,u,i): h.addCol(float(c),float(l),float(u),0,[],[]); h.changeColIntegrality(h.numVariables-1,highspy.HighsVarType.kInteger if i else highspy.HighsVarType.kContinuous); return h.numVariables-1
+    def row(l,u,T): h.addRow(float(l),float(u),len(T),np.array([j for j,_ in T],np.int32),np.array([float(a) for _,a in T]))
+    w=r.integers(5,30,nj)*1.; X=[[col(0,0,1,True) for t in range(nt)] for j in range(nj)]
+    for j in range(nj): row(1,1,[(k,1) for k in X[j]])
+    cz=float(r.integers(1,9)); z=col(cz/K,0,float(w.sum()*K) if r.random()<.7 else INF,False); d=w*K*(1-e*(r.random(nj)<.5))
+    for t in range(nt): row(-INF,0,[(X[j][t],d[j]) for j in range(nj)]+[(z,-1)])
+    import itertools
+    zz=min(max(sum(d[j] for j in range(nj) if g[j]==t) for t in range(nt)) for g in itertools.product(range(nt),repeat=nj)); gen4.ex=cz/K*zz
+    if r.random()<.6:   # v >= M (z - c): 帯の幅が M 倍で目的に出る
+        M=10.**int(r.integers(1,5)); c=float(np.ceil(w.sum()/nt)+r.integers(0,4)); cv=float(r.integers(1,5)); v=col(cv,0,INF,False); gen4.ex+=cv*max(0.,M/K*zz-M*c); row(-INF,M*c,[(z,M/K),(v,-1)])
+    return h
+if len(sys.argv)>3: gen={'3':gen3,'4':gen4}.get(sys.argv[3],gen2)
+d=Path(tempfile.mkdtemp()); a,k=int(sys.argv[1]),int(sys.argv[2]); over=[0]*4; under=[0]*4; bad=[];hit=ran=inf=cols=0; err=os.open(str(d/'err'),os.O_RDWR|os.O_CREAT|os.O_TRUNC); keep=os.dup(2)
 for s in range(a,a+k):
     h=gen(s); f=d/'p.mps'; h.writeModel(str(f)); h.run(); st=h.modelStatusToString(h.getModelStatus()); z=h.getInfo().objective_function_value
     m=bh._read_our_model(f)[0]; os.ftruncate(err,0); os.lseek(err,0,0); os.dup2(err,2); q=m.solve(None,False,20.,0.,None,1); os.dup2(keep,2)
     t=(d/'err').read_text(errors='replace'); g=re.search(r'ROWPROBE: .*?(\d+) tightened',t); ran+=bool(g); hit+=bool(g and int(g[1])); inf+=st=='Infeasible'
     gc=re.search(r'ROWPROBE: .*?(\d+) columns tightened',t); hit=hit+bool(gc and int(gc[1])) if not(g and int(g[1])) else hit; cols+=bool(gc and int(gc[1]))
     ok=q['status']=='infeasible' if st=='Infeasible' else q['status']=='optimal' and abs(q['objective']-z)<=1e-5*(1+abs(z)) if st=='Optimal' else True
+    if gen is gen4:
+        dz=(q['objective']-gen4.ex)/(1+abs(gen4.ex)) if q['objective'] is not None else 9.; ok=True
+        for i,c in enumerate((1e-7,1e-6,1e-5,1e-4)): over[i]+=int(dz>c); under[i]+=int(dz<-c)
+        if dz>1e-5: ok=False; z=gen4.ex
     if not ok: bad.append((s,st,z,q['status'],q['objective'],bool(g and int(g[1]))))
-print(json.dumps(dict(a=a,k=k,ran=ran,hit=hit,cols=cols,inf=inf,bad=bad)))
+print(json.dumps(dict(a=a,k=k,ran=ran,hit=hit,cols=cols,inf=inf,over=over,under=under,bad=bad),default=float))

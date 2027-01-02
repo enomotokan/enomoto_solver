@@ -1042,6 +1042,42 @@ fn spawn_resumable(comp: &Comp, child: MipParams, start: Option<Vec<f64>>) -> (s
     (h, parent)
 }
 
+/// 入れ子の求解 `f` を、今のスレッドの持ち物 (前処理の条件学習の記録・見つけた解・裏の探索など、スレッドごと・求解ごとの控え) に触れさせずに
+/// 実行して待つ: 新しいスレッドと新しい求解の番号で走らせる。引き継ぐのは [`spawn_resumable`] と同じもの (打ち切りのトークン・期限・止める合図・
+/// スレッド数・LP の設定)。手間はこのスレッドに足す
+pub(crate) fn apart<R: Send>(f: impl FnOnce() -> R + Send) -> R {
+    let (token, deadline, ih) = (crate::cancel::current(), crate::cancel::deadline(), crate::cancel::inherit());
+    let (threads, lp_tls, hard) = (rayon::current_num_threads().max(1), LpTls::current(), HARD_DL.with(|d| d.get()));
+    let run = move || {
+        crate::cancel::with_deadline(deadline, || {
+            crate::cancel::with_token(token, || {
+                ih.run(|| {
+                    let _id = crate::solve_id::enter();
+                    let _h = HardScope::enter(hard);
+                    lp_tls.install();
+                    let t0 = crate::ticks::raw();
+                    let r = f();
+                    let t1 = crate::ticks::raw();
+                    (r, std::array::from_fn(|k| t1[k].wrapping_sub(t0[k])))
+                })
+            })
+        })
+    };
+    let body = crate::mip::domain::own(move || {
+        crate::solvestack::enter(super::SOLVE_STACK);
+        match rayon::ThreadPoolBuilder::new().num_threads(threads).stack_size(super::SOLVE_STACK).start_handler(|_| crate::solvestack::enter(super::SOLVE_STACK)).thread_name(|j| format!("enomoto-apart-{j}")).build() {
+            Ok(pool) => pool.install(super::domain::own(run)),
+            Err(_) => run(),
+        }
+    });
+    let (r, d) = std::thread::scope(|sc| {
+        let h = std::thread::Builder::new().name("enomoto-apart".into()).stack_size(super::SOLVE_STACK).spawn_scoped(sc, body).expect("failed to spawn a thread for a nested solve");
+        h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))
+    });
+    crate::ticks::add_raw(&d);
+    r
+}
+
 /// 同じ成分を 2 回解いた結果を合わせる (下界は大きい方、暫定解は良い方。2 回目が最適・実行不能ならそれ)。
 fn merge(old: Option<MipResult>, new: MipResult) -> MipResult {
     let Some(old) = old else { return new };
