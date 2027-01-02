@@ -6,6 +6,20 @@
 対象 17 問: neos-3656078-kumeu・neos-4338804-snowy・cmflsp50-24-8-8・b1c1s1・cost266-UUE・dws008-01・uccase9・irish-electricity・roi5alpha10n8・snp-02-004-104・
 neos-5049753-cuanza・neos-5104907-jarama・neos-5114902-kasavu・germanrr・cvs16r128-89・radiationm40-10-02・supportcase22。
 
+## まとめ (結論)
+
+| 手 | 仕様 | 対象で (ア) | 対象のほかの当たり (カットの後) | 悪い問題 |
+|---|---|---|---|---|
+| 1. 箱の詰めの時刻の容量 | `SPEC_boxcap.md` | snowy: 4T 300 秒の下界 1447 → 1466 (3 種とも、最適 1471) | なし (murg はカットでほぼ取れている) | なし |
+| 2. 網の切り口の行 | `SPEC_netcut.md` | cost266: 下界が 3 種とも上がり、種 2 は 294.8 秒で解ける | mc11・p200x1188c・beasleyC3 が根で最適、nexp は 4T で 2 種とも時間切れ → 39.8・206.6 秒で最適 | tr12-30・n5-3・thor50dday |
+| 3. 手 k の丸め | `SPEC_kround.md` | germanrr: 4T 300 秒の隙間が 3 種とも 67〜69% 縮む | nexp・qiu・blp-ic98・50v-10 | n5-3・n3div36・blp-ar98 |
+
+- どの手も、足す行はどの整数解も満たす (証明は各仕様、照合は小さな乱数の問題の総当たりで、ずれ 0・負の対照でずれる)。
+- 線に届かなかった試作: dws008-01 の DCC 形 (悪い)、uccase9 の最小の入りを分ける (LP が動かない)、kumeu の大 M の割り算 (LP が動かない)、
+  roi5alpha10n8 の束ねた可変上限を分ける (根の終わりは上がるが、4T の下界の隙間は 2〜5%)。
+- 手がかりなし: b1c1s1・cmflsp50・cvs16r128-89・snp-02-004-104・cuanza・jarama・kasavu・irish-electricity・supportcase22・radiationm40-10-02 (10 節)。
+- 手 2・3 は悪い問題があるので、試作では足した後の根の LP の得で守る (手 h の守りと同じ形) のがよい (**推**)。
+
 ## 0. ファイル
 
 | ファイル | 中身 |
