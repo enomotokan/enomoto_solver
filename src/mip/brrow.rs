@@ -8,6 +8,8 @@
 //! `m` は両側の観測がない式を予測だけでは選ばない、`w` は D を全部の小数の列から作って深さの順に取る、`g` は予測と実測を書き出す (診断)、
 //! `r` は `b` を行だけに (列は既定の予測のまま)、`M` は `m` を行にも広げたもの、`N` は候補を作り LP にも足すが選ばない (切り分け用)、
 //! `v` は見込める木の減り分が手間に見合う節・候補だけで行・式を作って測る、
+//! `k` (`v` と組、1 スレッドだけ) は、式を使わない既定のままの走で、強分枝をした節の LP の写しの上でだけ式・行を測り、見込める木の減り分が手間に見合うと決まったときに初めて本体を式入りに切り替える (切り替えなければ道筋は既定と同じ)、
+//! `K` は強分枝をした全部の節で写しの測りをするだけで決して切り替えない (道筋が既定と一致することの確かめ用)、
 //! `s` はどの節でも列・行と式の上位を同じ本数だけ必ず強分枝する (切り分け用)。`b` は観測のない候補の初めの予測を罰金 (双対単体法 1 歩分の伸び) にする
 //!
 //! 値の文字: `1` (ほかの文字だけでもよい) で使う。`f` は候補があれば必ず行で分ける (fuzz 用)。`p` は節だけの行の上下限が LP にある間も、
@@ -30,8 +32,8 @@ pub(crate) fn has(c: char) -> bool {
     env_str!("ENOMOTO_MIP_BRROW").is_some_and(|v| v.contains(c))
 }
 
-/// 数え: [候補に行があった分枝の選び, 行で分けた節, 強分枝で片側が閉じて締めた行, 強分枝で測った行, 候補の行の延べ, 罰金を出した候補, その μ 秒, 種類ごとの (分けた節・強分枝した数) が 7〜9・10〜12, 作った式の延べ, 表に入れた式, LP に足した式の行, 分枝の後の伝播で締まった数 (列・行・式の順に 回数, 合計), `v` で候補を作らなかった・作った節、測らなかった・測った行と式]
-static STATS: [AtomicU64; 26] = [const { AtomicU64::new(0) }; 26];
+/// 数え: [候補に行があった分枝の選び, 行で分けた節, 強分枝で片側が閉じて締めた行, 強分枝で測った行, 候補の行の延べ, 罰金を出した候補, その μ 秒, 種類ごとの (分けた節・強分枝した数) が 7〜9・10〜12, 作った式の延べ, 表に入れた式, LP に足した式の行, 分枝の後の伝播で締まった数 (列・行・式の順に 回数, 合計), `v` で候補を作らなかった・作った節、測らなかった・測った行と式, `k` の写しで測った節・その μ 秒・切り替えた節の番号 (まだなら 0)]
+static STATS: [AtomicU64; 29] = [const { AtomicU64::new(0) }; 29];
 
 pub(crate) fn count(k: usize, v: u64) {
     if v != 0 {
@@ -41,7 +43,7 @@ pub(crate) fn count(k: usize, v: u64) {
 
 pub(crate) fn report(nodes: u64) {
     let g = |k: usize| STATS[k].load(Relaxed);
-    eprintln!("BRROW: nodes {nodes} selections_with_rows {} branched_on_rows {} row_sides_closed {} rows_strong_branched {} row_candidates {} penalties {} penalty_secs {:.2} expr_branched sum {} clique {} disj {} expr_sb sum {} clique {} disj {} exprs made {} kept {} rows_added {} infer col {} {} row {} {} expr {} {} gen_skip {} gen_go {} test_skip {} test_go {}", g(0), g(1), g(2), g(3), g(4), g(5), g(6) as f64 * 1e-6, g(7), g(8), g(9), g(10), g(11), g(12), g(13), g(14), g(15), g(16), g(17), g(18), g(19), g(20), g(21), g(22), g(23), g(24), g(25));
+    eprintln!("BRROW: nodes {nodes} selections_with_rows {} branched_on_rows {} row_sides_closed {} rows_strong_branched {} row_candidates {} penalties {} penalty_secs {:.2} expr_branched sum {} clique {} disj {} expr_sb sum {} clique {} disj {} exprs made {} kept {} rows_added {} infer col {} {} row {} {} expr {} {} gen_skip {} gen_go {} test_skip {} test_go {} shadow_nodes {} shadow_secs {:.3} switched_at {}", g(0), g(1), g(2), g(3), g(4), g(5), g(6) as f64 * 1e-6, g(7), g(8), g(9), g(10), g(11), g(12), g(13), g(14), g(15), g(16), g(17), g(18), g(19), g(20), g(21), g(22), g(23), g(24), g(25), g(26), g(27) as f64 * 1e-6, g(28));
 }
 
 /// 分けられる行の表
@@ -107,12 +109,22 @@ impl Units {
 }
 
 impl<L: MipLp> Solver<'_, L> {
-    /// 求解の始めに 1 回: 行の刻みの表を作り、LP・定義域・擬似費用に行の置き場を用意する。サブ MIP では使わない
+    /// 求解の始めに 1 回: 行の刻みの表を作り、LP・定義域・擬似費用に行の置き場を用意する。サブ MIP と、目的を 0 にして
+    /// 解だけを探す横の求解 (`ENOMOTO_MIP_ZEROSIDE` の子。下界の伸びがないので点数が付かない) では使わない
     pub(super) fn brrow_init(&mut self) {
-        if !on() || self.params.submip {
+        if !on() || self.params.submip || super::zeroside::child_on() {
             return;
         }
         let Some(u) = Units::new(self.p) else { return };
+        if has('k') || has('K') {
+            self.brx.pend = (self.params.threads <= 1).then(|| Arc::new(u));
+            return;
+        }
+        self.brrow_start(Arc::new(u));
+    }
+
+    /// 本体で行・式の分枝を使い始める (`k` では木の途中から)
+    fn brrow_start(&mut self, u: Arc<Units>) {
         self.dom.set_row_units(u.g.clone());
         self.lp.set_row_units(u.g.clone());
         self.pc.set_rows(self.p.m);
@@ -120,7 +132,7 @@ impl<L: MipLp> Solver<'_, L> {
             eprintln!("MIP: BRROW: {} of {} rows can be branched on", u.rows.len(), self.p.m);
         }
         self.brx.on = self.params.threads <= 1 && ['e', 'S', 'Q', 'D'].into_iter().any(has);
-        self.brrow = Some(Arc::new(u));
+        self.brrow = Some(u);
     }
 
     /// 今の LP 解で左辺が小数の行の (列 `n + i`, 左辺 ÷ 刻み)。両側の子が行の今の上下限の中に値を持つものだけ
@@ -246,9 +258,13 @@ impl<L: MipLp> Solver<'_, L> {
     /// 行・式 `j` を強分枝するか: 同じ種類の今までの「実測 ÷ 予測」の分布で見た、今の一番より減る木の大きさ (反復) の期待値が、
     /// 今までの 1 本あたりの反復を上回るか。その種類の記録が擬似費用の信頼の数 `thr` に届くまでは測る
     pub(super) fn brv_worth(&mut self, j: usize, v: f64, pens: &HashMap<usize, [f64; 2]>, node_obj: f64, thr: f64) -> bool {
-        let gap = self.prune_limit() - node_obj;
         let y = y_of(self.brv_pred(j, v, pens));
-        let k = self.brv_kind(j);
+        self.brv_worth_y(self.brv_kind(j), y, node_obj, thr)
+    }
+
+    /// [`Self::brv_worth`] の、種類 `k`・予測 `y` から決める所
+    fn brv_worth_y(&mut self, k: usize, y: f64, node_obj: f64, thr: f64) -> bool {
+        let gap = self.prune_limit() - node_obj;
         let w = &mut self.brx.v;
         w.pre = (y, gap);
         let h = &w.ratio[k][(y <= 0.0) as usize];
@@ -270,7 +286,10 @@ impl<L: MipLp> Solver<'_, L> {
         if j < self.p.n {
             return;
         }
-        let (k, y) = (self.brv_kind(j), y_of(g));
+        self.brv_ratio(self.brv_kind(j), y_of(g));
+    }
+
+    fn brv_ratio(&mut self, k: usize, y: f64) {
         let (p, gap) = self.brx.v.pre;
         if p > 0.0 && p.is_finite() {
             self.brx.v.ratio[k][0].add(y / p);
@@ -299,6 +318,162 @@ impl<L: MipLp> Solver<'_, L> {
         w.n += 1;
         w.shrink.add(if w.best > w.col { w.col / w.best } else { 1.0 });
         w.total += w.cost + (extra - w.extra0);
+    }
+
+    /// `k`: 列 `j` の両側の伸び (`g` は実測、なければ予測) の y
+    pub(super) fn brs_y(&self, j: usize, v: f64, g: Option<[f64; 2]>) -> f64 {
+        y_of(g.unwrap_or_else(|| self.brv_pred(j, v, &HashMap::default())))
+    }
+
+    /// `k`: 分枝する列が決まった後に呼ぶ (LP は節の LP、`y` はこの節の列の一番)。記録が足りなければ、この節の LP の写しの上で行・式を測る。
+    /// 足りていて、見込める減り分が手間を上回れば本体を切り替える (次の節から)。切り替えない限り、本体の状態は手間の数えも含めて変えない
+    pub(super) fn brs_step(&mut self, y: f64, tried: usize, cands: &[(usize, f64, f64)], node_obj: f64, thr: f64, lim: u64, look: usize) {
+        let Some(u) = self.brx.pend.clone() else { return };
+        let extra = self.brx.sb_extra;
+        let w = &mut self.brx.v;
+        (w.best, w.col, w.cost, w.extra0) = (y, y, 0, extra);
+        // `F` と組なら測らずに切り替える (fuzz 用: 木の途中から使い始める所の正しさ)
+        if ((w.n as f64) < thr.max(1.0) || has('K')) && !has('F') {
+            if tried > 0 {
+                let t0 = std::time::Instant::now();
+                // 式を作る所はこのスレッドで (手間の数えは戻す)、LP を解く所は別のスレッドで行う ([`Self::brs_measure`])。
+                // LU は写しと共有で、その演算量の数えを次の再分解の判断が読むので、これも戻す
+                let lu = self.lp.lu_ticks();
+                super::sblpp::no_ticks(|| {
+                    let lp = self.lp.clone();
+                    let (lp, pc) = (std::mem::replace(&mut self.lp, lp), self.pc.clone());
+                    self.lp.set_row_units(u.g.clone());
+                    self.pc.set_rows(self.p.m);
+                    self.brrow = Some(u.clone());
+                    self.brs_measure(lp, &u, cands, node_obj, thr, lim, look);
+                    (self.pc, self.brrow) = (pc, None);
+                });
+                self.lp.restore_lu_ticks(lu);
+                self.brv_end();
+                count(26, 1);
+                count(27, t0.elapsed().as_micros() as u64);
+            }
+            return;
+        }
+        if has('F') || (self.prune_limit() - node_obj).is_finite() && self.brv_gen(node_obj, thr) {
+            self.brx.pend = None;
+            STATS[28].store(self.nodes, Relaxed);
+            if self.params.verbose {
+                let w = &self.brx.v;
+                eprintln!("MIP: BRROW: switched on at node {} (shadow nodes {}, mean ln T ratio {:.4})", self.nodes, w.n, w.shrink.mean(|r| r));
+            }
+            self.brrow_start(u);
+        }
+    }
+
+    /// 写し (`self.lp`・`self.pc`・`self.brrow` は差し替え済み) の上で、行・式を点数の上から強分枝し、一番を `self.brx.v.best` に残す。
+    /// `self.lp` は本物 (`real`) に戻す。LP の求解はスレッドごとの控えを多く持つので、写しは別の 1 本のスレッドで解いて切り離す (`CUTPIPE` と同じ考え)
+    #[allow(clippy::too_many_arguments)]
+    fn brs_measure(&mut self, real: L, u: &Units, cands: &[(usize, f64, f64)], node_obj: f64, thr: f64, lim: u64, look: usize) {
+        let (p, n, m) = (self.p, self.p.n, self.p.m);
+        let x = self.lp.col_values();
+        let cols: Vec<(usize, f64, f64)> = cands.iter().filter(|c| c.0 < n && is_frac(x[c.0], 1.0)).map(|c| (c.0, x[c.0], c.2)).collect();
+        let frac: Vec<(usize, f64)> = cols.iter().map(|c| (c.0, c.1)).collect();
+        let act = self.lp.row_activities();
+        let mut rows: Vec<(usize, f64, f64)> = Vec::new();
+        for &(i, tol) in &u.rows {
+            let (g, t) = (u.g[i], act[i] / u.g[i]);
+            if (t - t.round()).abs() > tol && t.floor() * g >= p.row_lo[i] && t.ceil() * g <= p.row_up[i] && self.lp.row_bounds(i) == (p.row_lo[i], p.row_up[i]) {
+                rows.push((n + i, t, 0.0));
+            }
+        }
+        // (分枝の変数, 値, 点数, 罰金, 種類)
+        let pen = self.brrow_predict(&mut rows, node_obj);
+        let mut all: Vec<(usize, f64, f64, Option<[f64; 2]>, usize)> = rows.iter().map(|r| (r.0, r.1, r.2, pen.get(&r.0).copied(), 0)).collect();
+        let made = self.brx_make(&cols, &frac, node_obj);
+        let mut lp = std::mem::replace(&mut self.lp, real);
+        let Some(mut sc) = made else { return };
+        sc.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.4.cmp(&b.4)));
+        sc.truncate((2.0 * tunable!("ENOMOTO_T_MIP_SB_LOOKAHEAD", 9.0, f64)) as usize);
+        self.pc.grow_to(n + m + sc.len() + 1);
+        let r0 = lp.num_rows();
+        all.extend(sc.iter().enumerate().map(|(k, e)| (n + m + k, e.1, e.0, Some(e.2), 1 + e.5.kind as usize)));
+        all.sort_by(|a, b| b.2.total_cmp(&a.2));
+        let add: Vec<(Vec<(usize, f64)>, f64, f64)> = sc
+            .into_iter()
+            .map(|e| {
+                let (l, h) = Self::brx_range(&e.5.c, &self.dom.global_lo, &self.dom.global_up);
+                (e.5.c, l, h)
+            })
+            .collect();
+        let (lim0, lim1, off, cut) = (self.limits((10 * self.avg_node_iters()).max(20_000)), self.limits(lim), p.offset, self.prune_limit());
+        let halt = crate::cancel::inherit().flag();
+        let bg = crate::simplex::slope_intercept_dual::BFRT_GROUP_SCOPE.with(|c| c.get());
+        // 頼み: (分枝の変数, 値)。答え: (両側の伸び, 反復)。初めの答えは、式の行を足して解き直した反復 (最適でなければ閉じる)
+        let (ask, asked) = std::sync::mpsc::channel::<(usize, f64)>();
+        let (tell, told) = std::sync::mpsc::channel::<([f64; 2], u64)>();
+        let work = move || {
+            use super::lp::LpStatus as St;
+            crate::simplex::slope_intercept_dual::BFRT_GROUP_SCOPE.with(|c| c.set(bg));
+            let it0 = lp.total_iterations();
+            if !add.is_empty() {
+                lp.add_rows(&add);
+                lp.set_expr_rows((0..add.len()).map(|k| (k, r0 + k)).collect());
+                if lp.solve(&lim0) != St::Optimal {
+                    return;
+                }
+            }
+            let _ = tell.send(([0.0; 2], lp.total_iterations() - it0));
+            let saved = lp.save_state();
+            while let Ok((j, v)) = asked.recv() {
+                let (mut g, it0) = ([0.0; 2], lp.total_iterations());
+                for up in [false, true] {
+                    let (l, h) = if up { (v.ceil(), f64::INFINITY) } else { (f64::NEG_INFINITY, v.floor()) };
+                    lp.set_col_bounds(j, l, h);
+                    let st = lp.solve(&lim1);
+                    let o = lp.objective() + off;
+                    g[up as usize] = match st {
+                        St::Infeasible | St::ObjectiveBound => f64::INFINITY,
+                        St::Optimal | St::IterationLimit if o >= cut => f64::INFINITY,
+                        St::Optimal | St::IterationLimit => (o - node_obj).max(0.0),
+                        _ => 0.0,
+                    };
+                    lp.restore_state(&saved);
+                }
+                if tell.send((g, lp.total_iterations() - it0)).is_err() {
+                    return;
+                }
+            }
+        };
+        std::thread::scope(|sc| {
+            sc.spawn(crate::mip::domain::own(move || crate::cancel::with_halt(halt, work)));
+            let Ok((_, it)) = told.recv() else { return };
+            self.brx.v.cost += it;
+            let mut bad = 0;
+            for (j, v, _, pen, kind) in all {
+                if bad >= look || self.time_up() {
+                    break;
+                }
+                let f = self.bfr(j, v);
+                let (cd, cu) = pen.map_or_else(|| (self.pc.cost_down(j), self.pc.cost_up(j)), |q| self.brrow_unit(j, q));
+                if !self.brv_worth_y(kind, y_of([cd * f, cu * (1.0 - f)]), node_obj, thr) {
+                    continue;
+                }
+                if ask.send((j, v)).is_err() {
+                    break;
+                }
+                let Ok((g, it)) = told.recv() else { break };
+                self.brx.sb_extra += it;
+                self.brx.v.tests += 1;
+                if let Some(q) = pen {
+                    self.brrow_calibrate(f, q, g, node_obj);
+                }
+                let y = y_of(g);
+                self.brv_ratio(kind, y);
+                if y > self.brx.v.best {
+                    self.brx.v.best = y;
+                    bad = 0;
+                } else {
+                    bad += 1;
+                }
+            }
+            drop(ask);
+        });
     }
 
     /// 罰金で予測した候補の点数。観測のある側は擬似費用のまま、ない側は罰金 × (今までの実際の伸び ÷ 罰金)
@@ -353,6 +528,9 @@ impl<L: MipLp> Solver<'_, L> {
     }
 }
 
+/// 点数を付けた式: (点数, 値, 罰金, 表にあればその番号, 指紋, 式)
+type Scored = (f64, f64, [f64; 2], Option<usize>, u64, BranchExpr);
+
 /// 行を足して分ける式の表 (`e`)。番号 k の式は分枝の変数 `n + m + k`
 #[derive(Default)]
 pub(super) struct Exprs {
@@ -376,6 +554,8 @@ pub(super) struct Exprs {
     pub sb_extra: u64,
     cur: Option<(usize, u64)>,
     v: Worth,
+    /// `k`: まだ本体で使っていない行の刻みの表
+    pub pend: Option<Arc<Units>>,
 }
 
 /// `v` (手間を絞る) の控え。y = 1 / ln φ (φ^(−l) + φ^(−r) = 1 の φ、Le Bodic・Nemhauser 2017) で、隙間 G を閉じる木の大きさは e^(G / y)
@@ -863,6 +1043,63 @@ impl<L: MipLp> Solver<'_, L> {
             return true;
         }
         let t0 = std::time::Instant::now();
+        let (n, m) = (self.p.n, self.p.m);
+        let Some(mut sc) = self.brx_make(cands, frac, node_obj) else { return true };
+        let la = (2.0 * tunable!("ENOMOTO_T_MIP_SB_LOOKAHEAD", 9.0, f64)) as usize;
+        sc.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.4.cmp(&b.4)));
+        // 強分枝をしない節では、今の一番に勝つ 1 本だけ
+        let force = has('F') && !sc.is_empty();
+        let top = cands.iter().map(|c| c.2).fold(f64::NEG_INFINITY, f64::max);
+        if allow_sb {
+            sc.truncate(la);
+        } else {
+            sc.truncate(1);
+            if !force {
+                sc.retain(|e| e.0 > top);
+            }
+        }
+        if force {
+            cands.clear();
+        }
+        let mut ks = Vec::new();
+        for (score, v, u, old, key, e) in sc {
+            let k = old.unwrap_or_else(|| {
+                let k = self.brx.ex.len();
+                let e = Arc::new(e);
+                self.dom.add_branch_expr(e.clone());
+                self.brx.ex.push(e);
+                self.brx.by_key.entry(key).or_default().push(k);
+                count(14, 1);
+                k
+            });
+            ks.push(k);
+            pens.insert(n + m + k, u);
+            cands.push((n + m + k, v, score));
+        }
+        let need = n + m + self.brx.ex.len();
+        self.pc.grow_to(if need > self.pc.len() { need.next_power_of_two() } else { need });
+        cands.sort_by(|a, b| b.2.total_cmp(&a.2));
+        let inlp: HashSet<usize> = self.cut_ids.iter().filter_map(|id| self.brx.ids.get(id).copied()).collect();
+        ks.retain(|k| !inlp.contains(k));
+        count(6, t0.elapsed().as_micros() as u64);
+        if ks.is_empty() {
+            return true;
+        }
+        self.brx_add_rows(&ks);
+        self.brx_tag();
+        let it0 = self.lp.total_iterations();
+        let st = self.lp.solve(&self.limits_k((10 * self.avg_node_iters()).max(20_000), 0));
+        self.node_iters += self.lp.total_iterations() - it0;
+        self.brx.v.cost += self.lp.total_iterations() - it0;
+        if st != super::lp::LpStatus::Optimal {
+            self.brx.on = false;
+            return false;
+        }
+        true
+    }
+
+    /// 今の LP 解から式を作り、罰金 (観測があれば履歴) で点数を付ける: (点数, 値, 罰金, 表にあればその番号, 指紋, 式)。基底が使えなければ `None`
+    fn brx_make(&mut self, cands: &[(usize, f64, f64)], frac: &[(usize, f64)], node_obj: f64) -> Option<Vec<Scored>> {
         let (p, n, m) = (self.p, self.p.n, self.p.m);
         let x = self.lp.col_values();
         let all = has('e');
@@ -959,6 +1196,9 @@ impl<L: MipLp> Solver<'_, L> {
             made.extend(deep.into_iter().take(la).map(|e| e.1));
         }
         count(13, made.len() as u64);
+        if let Some(f) = env_str!("ENOMOTO_MIP_BRROW_DUMP").filter(|_| self.nodes == 0 || self.nodes.is_power_of_two()) {
+            self.brx_dump(f, &x, &made);
+        }
         // 点数
         let gap = self.prune_limit() - node_obj;
         let gap = if gap.is_finite() && gap > 0.0 { gap } else { 1e20 };
@@ -966,7 +1206,7 @@ impl<L: MipLp> Solver<'_, L> {
         self.pc.grow_to((none + 1).next_power_of_two().max(none + 1));
         let mut bs = None;
         let mut seen: HashSet<u64> = HashSet::default();
-        let mut sc: Vec<(f64, f64, [f64; 2], Option<usize>, u64, BranchExpr)> = Vec::new();
+        let mut sc: Vec<Scored> = Vec::new();
         for e in made {
             let key = fp(&e.c);
             // 同じ列の x と 1 − x を両方含むクリークは使わない
@@ -991,7 +1231,7 @@ impl<L: MipLp> Solver<'_, L> {
                     if bs.is_none() {
                         bs = self.lp.basis_solver();
                     }
-                    let Some(b) = bs.as_mut() else { return true };
+                    let b = bs.as_mut()?;
                     let mut c = vec![0.0; mr];
                     for &(j, a) in &e.c {
                         if let Some(&s) = pos.get(&j) {
@@ -1017,56 +1257,31 @@ impl<L: MipLp> Solver<'_, L> {
             o.sort_by(|a, b| b.0.total_cmp(&a.0));
             o.iter().enumerate().filter(|(i, e)| *i < 25 || e.1.contains("kind 2")).for_each(|(i, e)| eprintln!("{} rank {i}/{}", e.1, o.len()));
         }
-        sc.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.4.cmp(&b.4)));
-        // 強分枝をしない節では、今の一番に勝つ 1 本だけ
-        let force = has('F') && !sc.is_empty();
-        let top = cands.iter().map(|c| c.2).fold(f64::NEG_INFINITY, f64::max);
-        if allow_sb {
-            sc.truncate(la);
-        } else {
-            sc.truncate(1);
-            if !force {
-                sc.retain(|e| e.0 > top);
+        Some(sc)
+    }
+
+    /// 診断 `ENOMOTO_MIP_BRROW_DUMP=ファイル`: 刻みの数え上げ (analysis/brrow_20270101/tick.py) のため、整数列だけの行 (1 回目だけ) と、
+    /// 節 1・2・4・8… での大域で固定の列・LP 解・作った式を書き足す
+    fn brx_dump(&self, f: &str, x: &[f64], made: &[BranchExpr]) {
+        use std::io::Write;
+        let p = self.p;
+        let Ok(mut o) = std::fs::OpenOptions::new().create(true).append(true).open(f) else { return };
+        let terms = |c: &[(usize, f64)]| c.iter().map(|e| format!("{} {}", e.0, e.1)).collect::<Vec<_>>().join(" ");
+        let mut s = String::new();
+        if o.metadata().is_ok_and(|m| m.len() == 0) {
+            for (i, r) in p.rows.iter().enumerate().filter(|(_, r)| !r.is_empty() && r.iter().all(|e| p.is_int[e.0])) {
+                s += &format!("R {} {} {}\n", p.row_lo[i], p.row_up[i], terms(r));
             }
         }
-        if force {
-            cands.clear();
+        let (gl, gu) = (&self.dom.global_lo, &self.dom.global_up);
+        let fixed: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.is_int[j] && gl[j] == gu[j]).map(|j| (j, gl[j])).collect();
+        let pt: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.is_int[j] && x[j] != 0.0).map(|j| (j, x[j])).collect();
+        s += &format!("N {}\nF {}\nX {}\n", self.nodes, terms(&fixed), terms(&pt));
+        for e in made {
+            s += &format!("E {} {}\n", e.kind, terms(&e.c));
         }
-        let mut ks = Vec::new();
-        for (score, v, u, old, key, e) in sc {
-            let k = old.unwrap_or_else(|| {
-                let k = self.brx.ex.len();
-                let e = Arc::new(e);
-                self.dom.add_branch_expr(e.clone());
-                self.brx.ex.push(e);
-                self.brx.by_key.entry(key).or_default().push(k);
-                count(14, 1);
-                k
-            });
-            ks.push(k);
-            pens.insert(n + m + k, u);
-            cands.push((n + m + k, v, score));
-        }
-        let need = n + m + self.brx.ex.len();
-        self.pc.grow_to(if need > self.pc.len() { need.next_power_of_two() } else { need });
-        cands.sort_by(|a, b| b.2.total_cmp(&a.2));
-        let inlp: HashSet<usize> = self.cut_ids.iter().filter_map(|id| self.brx.ids.get(id).copied()).collect();
-        ks.retain(|k| !inlp.contains(k));
-        count(6, t0.elapsed().as_micros() as u64);
-        if ks.is_empty() {
-            return true;
-        }
-        self.brx_add_rows(&ks);
-        self.brx_tag();
-        let it0 = self.lp.total_iterations();
-        let st = self.lp.solve(&self.limits_k((10 * self.avg_node_iters()).max(20_000), 0));
-        self.node_iters += self.lp.total_iterations() - it0;
-        self.brx.v.cost += self.lp.total_iterations() - it0;
-        if st != super::lp::LpStatus::Optimal {
-            self.brx.on = false;
-            return false;
-        }
-        true
+        s += "END\n";
+        let _ = o.write_all(s.as_bytes());
     }
 }
 

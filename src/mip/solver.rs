@@ -26538,6 +26538,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if !self.params.submip {
                 super::fold::count_node(self.p, &self.dom.lo, &self.dom.up, node.depth as usize);
             }
+            if let Some(u) = self.brrow.as_ref() {
+                // 木の途中で使い始めたとき (`k`)、控えから戻した LP に行の刻みがないことがある
+                self.lp.set_row_units(u.g.clone());
+            }
             self.sync_lp();
             self.brx_sync();
             xp("m_sync");
@@ -35909,6 +35913,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let top = cands.iter().filter(|c| c.0 < self.p.n).max_by(|a, b| a.2.total_cmp(&b.2)).map(|c| (c.0, c.1));
             self.brv_begin(top, &brpen);
         }
+        // `k`: 本体は既定のまま、この節の列の一番の y だけを見ておく
+        let mut brs_y = (self.brx.pend.is_some() && hybrid && !self.params.submip).then_some(0.0f64);
         let brgen = self.brx.on && !brdeep && hybrid && !self.params.submip && (!brv || self.brv_gen(node_obj, reliable_thr));
         if brgen && !self.brx_add_cands(&mut cands, &mut brpen, frac, node_obj, allow_sb) {
             return BranchAction::Resolve;
@@ -36134,6 +36140,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 } else {
                     pscore
                 };
+                if let Some(y) = brs_y.as_mut() {
+                    *y = y.max(self.brs_y(j, v, None));
+                }
                 if brv {
                     self.brv_seen(j, self.brv_pred(j, v, &brpen), best.is_none_or(|(_, _, s)| pscore > s));
                 }
@@ -37224,6 +37233,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if let Some(pn) = plsb.as_mut() {
                 self.plsb_record(pn, gains[0], gains[1]);
             }
+            if let Some(y) = brs_y.as_mut() {
+                *y = y.max(self.brs_y(j, v, Some(gains)));
+            }
             if brv {
                 self.brv_measured(j, gains);
                 self.brv_seen(j, gains, best.is_none_or(|(_, _, s)| score > s));
@@ -37368,6 +37380,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 次の強分枝の始めか求解の終わりに「分枝せずに終わった」として数える)
         if sblpp {
             super::sblpp::finish(self.p, best.map(|b| b.0));
+        }
+        if let (Some(y), Some(_)) = (brs_y, best) {
+            self.brs_step(y, tried, &cands, node_obj, reliable_thr, sb_iter_limit, lookahead);
         }
         match best {
             Some((col, value, _)) => {
