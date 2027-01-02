@@ -26,10 +26,13 @@ def grow(seed,A,C,x,w,NR,NC):
         if c==ip[i+1]-ip[i]: R.add(i)
     return sorted(R),sorted(K)
 def solve(a):
-    R,K=a; out=np.ones(G['A'].shape[0],bool); out[R]=False; AK=G['A'][:,K]; g=G['c'][K]-AK.T@(G['pi']*out); sc=max(1e-9,float((abs(G['c'][K])+abs(AK.T)@abs(G['pi']*out)).max())); g[abs(g)<1e-7*sc]=0   # 目的の桁に比べて誤差の大きさの係数は、解く前に 0 にする (g は何でもよいので正しさは変わらない)
+    R,K=a
+    if not G['I'][K].any(): return K,np.zeros(len(K)),-1e30,0.,0.   # 整数列がない束は HiGHS の mip_dual_bound が 0 のままになるので使わない (式も出ない)
+    out=np.ones(G['A'].shape[0],bool); out[R]=False; AK=G['A'][:,K]; g=G['c'][K]-AK.T@(G['pi']*out); sc=max(1e-9,float((abs(G['c'][K])+abs(AK.T)@abs(G['pi']*out)).max())); g[abs(g)<1e-7*sc]=0   # 目的の桁に比べて誤差の大きさの係数は、解く前に 0 にする (g は何でもよいので正しさは変わらない)
     h=highspy.Highs(); h.setOptionValue('output_flag',False); h.setOptionValue('threads',1); h.setOptionValue('time_limit',3.)
     h.passModel(toh(dict(A=G['A'].tocsr()[R][:,K].tocsc(),c=g,lb=G['lb'][K],ub=G['ub'][K],rl=G['rl'][R],ru=G['ru'][R],I=G['I'][K]))); t=time.time(); h.run()
-    return K,g,h.getInfo().mip_dual_bound,float(g@G['x'][K]),time.time()-t
+    ok=h.getModelStatus() in (highspy.HighsModelStatus.kOptimal,highspy.HighsModelStatus.kTimeLimit)
+    return K,g,h.getInfo().mip_dual_bound if ok else -1e30,float(g@G['x'][K]),time.time()-t
 import os
 NCX=int(os.environ.get("NCX","600"))
 G={}
@@ -45,7 +48,7 @@ def best(p,m):
         if B is None or k<B[0]: B=(k,x)
     return B
 if __name__=='__main__':
-    p,opt=sys.argv[1],float(sys.argv[2]); NR,IT,NB=[int(v) for v in (sys.argv[3:6]+['30','3','60'][len(sys.argv[3:6]):])]; m=read(f'../mps/{p}.mps.gz'); XS=best(p,m); print('公開解 目的 %.10g 行の破れ %.1e'%XS[0][1:] if XS else '公開解なし'); LG=[]; WK=0.; BAD=0; v0=None; M0=m['A'].shape[0]; rng=np.random.default_rng(1)
+    p,opt=sys.argv[1],float(sys.argv[2]); NR,IT,NB=[int(v) for v in (sys.argv[3:6]+['30','3','60'][len(sys.argv[3:6]):])]; m=read(f'../mps/{p}.mps.gz'); XS=best(p,m); print('公開解 目的 %.10g 行の破れ %.1e'%XS[0][1:] if XS else '公開解なし'); LG=[]; WK=0.; BAD=0; v0=None; M0=m['A'].shape[0]; rng=np.random.default_rng(1); NR=min(NR,max(5,M0//4))   # 束が問題全体にならないように
     for it in range(IT+1):
         v,x,pi=lpx(m); v0=v if v0 is None else v0; fr=m['I']&(abs(x-np.round(x))>1e-6); print(f'回 {it} LP {v:.6g} ({G["st"]}) 閉じ {100*(v-v0)/(opt-v0):.1f}% 分数 {fr.sum()} 行 {m["A"].shape[0]}',flush=True)
         LG.append((round(100*(v-v0)/(opt-v0),2) if opt!=v0 else None,G['st']))
