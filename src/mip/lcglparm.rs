@@ -233,7 +233,9 @@ impl NodeLp {
         }
         let lp = slot.get_or_insert_with(|| {
             crate::ticks::add(crate::ticks::LP, (p.nnz + p.n + p.m) as u64);
-            TwoStageLp::new_arc(&p.col_lo, &p.col_up, &p.cost, p.rows.arc(), &p.row_lo, &p.row_up)
+            let mut lp = TwoStageLp::new_arc(&p.col_lo, &p.col_up, &p.cost, p.rows.arc(), &p.row_lo, &p.row_up);
+            lp.set_objective_offset(p.offset);
+            lp
         });
         self.st[0] += 1;
         let b = bucket(DEPTH.with(|c| c.get()));

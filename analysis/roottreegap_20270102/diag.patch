@@ -1,0 +1,62 @@
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index 71002426e..1db8a1734 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -9950,6 +9950,15 @@ fn careful_rst() -> usize {
+ /// 持ち越し (`RESTART_SOL` など) はスレッドごとの欄で、外側の求解の途中で使うと混ざる。hsfast.md の 12 節)
+ /// 残りのスタックが少なければ 0 (再スタートは入れ子の呼び出し。[`crate::solvestack`])
+ fn max_restarts(p: &MipProblem) -> u32 {
++    max_restarts0(p).saturating_add(RTG_FORCED.load(std::sync::atomic::Ordering::Relaxed))
++}
++
++/// 診断 `ENOMOTO_RTG_FORCE` で起こした再スタートの回数 (上限に数えない)
++static RTG_FORCED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
++/// 診断 `ENOMOTO_RTG_FORCE` の (前の求解までの節の累計, 今の求解の再スタートの番号, 今の求解の節の数, 次の節の番号)
++static RTG_STATE: std::sync::Mutex<(u64, u32, u64, usize)> = std::sync::Mutex::new((0, 0, 0, 0));
++
++fn max_restarts0(p: &MipProblem) -> u32 {
+     if !crate::solvestack::room() || careful_rst() == 1 {
+         return 0;
+     }
+@@ -25011,6 +25020,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             } else {
+                 tree_restart_on() && self.tree_restart_due(plunge.as_ref()) && (std::mem::take(&mut self.objub_due) || self.tree_restart_guard_ok(plunge.as_ref(), "due"))
+             };
++            let tr_due = tr_due || self.rtg_force_due();
+             if tr_due && tree_rent_on() {
+                 let s = self.newly_fixed_ints() as f64 / self.p.nint.saturating_sub(self.root_fixed0).max(1) as f64;
+                 TREE_RENT_PREV.with(|c| c.set(self.tree_rent_work() * (1.0 - s).max(0.0)));
+@@ -51520,6 +51530,33 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         self.deadline.is_none() || self.frac_left() >= tunable!("ENOMOTO_T_MIP_TREE_RESTART_MIN_LEFT", 0.1, f64) * self.params.frac_tl()
+     }
+ 
++    /// 診断 `ENOMOTO_RTG_FORCE=<節の数,…>` (analysis/roottreegap_20270102): 全部の求解を通した節の累計がそれぞれの数に届いたら、固定の数によらず
++    /// 木の再スタートを起こす。「木を捨ててやり直す」ことの効きを見るための実験用で、節の数に意味はない
++    fn rtg_force_due(&mut self) -> bool {
++        let Some(v) = env_str!("ENOMOTO_RTG_FORCE") else { return false };
++        if self.params.submip || self.params.sub_outer || self.snap.is_some() || self.watch.is_some() || self.pool_tid != 0 || (self.pool.is_some() && !self.race_done) || self.time_up() {
++            return false;
++        }
++        let now = self.nodes + self.pool.as_ref().map_or(0, |pool| pool.slots.iter().map(|sl| sl.nodes.load(std::sync::atomic::Ordering::Relaxed)).sum::<u64>());
++        let mut s = RTG_STATE.lock().unwrap();
++        if s.1 != self.params.restarts {
++            s.0 += s.2;
++            s.1 = self.params.restarts;
++        }
++        s.2 = now;
++        let done = s.0 + now;
++        let t: Vec<u64> = v.split(',').filter_map(|x| x.parse().ok()).collect();
++        if s.3 >= t.len() || done < t[s.3] {
++            return false;
++        }
++        while s.3 < t.len() && done >= t[s.3] {
++            s.3 += 1;
++        }
++        RTG_FORCED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++        eprintln!("RTGFORCE: restart {} at total nodes {done}, tree lb {:.10e}, newly fixed {} of {} free at the root ({:.2}s)", self.params.restarts, self.global_lower_bound(), self.newly_fixed_ints(), self.p.nint.saturating_sub(self.root_fixed0), super::outer_elapsed().unwrap_or(f64::NAN));
++        true
++    }
++
+     /// 木の中の再スタート (`ENOMOTO_MIP_TREE_RESTART` の判定を通った後、従を止める前) の時点の量を `TRSTAT:` の行に書き
+     /// (`ENOMOTO_MIP_LOG` か `ENOMOTO_MIP_TREE_RESTART_LOG`。ログだけ)、`ENOMOTO_MIP_TREE_RESTART_GUARD` (試作、既定では使わない) の
+     /// 文字の条件のどれかに当たれば再スタートを止める (false を返す)。
