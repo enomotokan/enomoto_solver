@@ -3632,7 +3632,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     fn formup_front(&mut self) -> Option<usize> {
         let p = self.p;
         let (t0, tk0, snap0) = (std::time::Instant::now(), crate::ticks::total(), crate::ticks::snap());
-        let Some(soft) = super::formup::Soft::new(p, self.root_lp_ticks) else { return Some(0) };
+        let Some(soft) = super::formup::Soft::new(p, self.root_lp_ticks, self.deadline) else { return Some(0) };
         let det = t0.elapsed().as_secs_f64();
         // 伸びは下界の大きさに対する比で見る (niemur は最適値が 0.0038 なので、1 を下限にした尺度では伸びが見えない)。1e-9 は目的値の計算の誤差
         let gained = |a: f64, b: f64| {
@@ -3641,6 +3641,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         let (o0, i0) = (self.lp.objective(), self.lp.total_iterations());
         let (mut rounds, mut added, mut why) = (0usize, 0usize, "time");
+        let mut tkr = tk0;
         while !self.time_up() {
             let x = self.lp.col_values();
             let mut cands: Vec<Candidate> = soft.violated(&x).into_iter().filter_map(|r| conf_candidate(r.c.into_iter().map(|(j, a)| (j, -a)).collect(), -r.b, &x)).collect();
@@ -3688,6 +3689,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             rounds += 1;
             added += rows.len();
+            // この段の手間がほかの仕事の手間を越えたら、この回の「伸び ÷ 手間」が段の初めからの平均以上の間だけ続ける
+            let (z, now) = (self.lp.objective(), crate::ticks::total());
+            if soft.select() && now - tk0 > tk0 - self.ticks0 && (z - o) * (now - tk0) < (z - o0) * (now - tkr) {
+                why = "slow";
+                break;
+            }
+            tkr = now;
         }
         if rounds > 0 {
             super::record_root_bound(self.lp.objective() + p.offset);
