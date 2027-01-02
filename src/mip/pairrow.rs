@@ -32,6 +32,8 @@ pub(crate) struct Iv {
 
 /// 同じ連続の部分を持つ行 (行番号, 倍率: 行 × 倍率 の連続の部分が C, 広げ幅)
 struct Group {
+    /// C に一般の整数列も入れたか
+    wide: bool,
     rows: Vec<(usize, f64, f64)>,
     ncont: usize,
 }
@@ -40,22 +42,23 @@ fn is_free(p: &MipProblem, j: usize) -> bool {
     p.col_lo[j] < p.col_up[j]
 }
 
-/// 固定されていない連続列か
-fn cont(p: &MipProblem, j: usize) -> bool {
-    !p.is_int[j] && is_free(p, j)
+/// 行どうしで同じとみる部分 C に入る列か: 固定されていない連続列。`g` (試作) では 0-1 でない固定されていない列の全部
+/// (C はどんな列の和でもよく、正しさは C の範囲だけから出るので、連続である必要はない)
+fn cont(p: &MipProblem, j: usize, g: bool) -> bool {
+    is_free(p, j) && (!p.is_int[j] || (g && !(p.col_lo[j] == 0.0 && p.col_up[j] == 1.0)))
 }
 
 /// 指紋の候補を実際の係数で確かめて、2 行以上の組を返す (行の番号の順なので結果は決まる)
-fn groups(p: &MipProblem) -> Vec<Group> {
+fn groups(p: &MipProblem, wide: bool) -> Vec<Group> {
     let mut ix: HashMap<u64, Vec<usize>> = HashMap::default();
     let mut gs: Vec<Group> = Vec::new();
     for (i, r) in p.rows.iter().enumerate() {
-        let Some(&(_, a0)) = r.iter().find(|t| cont(p, t.0) && t.1 != 0.0) else { continue };
+        let Some(&(_, a0)) = r.iter().find(|t| cont(p, t.0, wide) && t.1 != 0.0) else { continue };
         let mut nint = false;
         let mut h = 0u64;
         let mut nc = 0usize;
         for &(j, a) in r {
-            if cont(p, j) {
+            if cont(p, j, wide) {
                 // 比は単精度に丸めて引く (境目で分かれた行は見逃すだけで、誤りにはならない)
                 let mut x = (j as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ u64::from(((a / a0) as f32).to_bits());
                 x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -76,7 +79,7 @@ fn groups(p: &MipProblem) -> Vec<Group> {
             if gs[g].ncont != nc {
                 continue;
             }
-            if let Some(w) = same_part(p, i0, i, 1.0 / a0) {
+            if let Some(w) = same_part(p, i0, i, 1.0 / a0, wide) {
                 gs[g].rows.push((i, 1.0 / a0, w));
                 placed = true;
                 break;
@@ -84,7 +87,7 @@ fn groups(p: &MipProblem) -> Vec<Group> {
         }
         if !placed {
             cand.push(gs.len());
-            gs.push(Group { rows: vec![(i, 1.0 / a0, 0.0)], ncont: nc });
+            gs.push(Group { wide, rows: vec![(i, 1.0 / a0, 0.0)], ncont: nc });
         }
     }
     gs.retain(|g| g.rows.len() >= 2);
@@ -92,10 +95,10 @@ fn groups(p: &MipProblem) -> Vec<Group> {
 }
 
 /// 行 `i` × `s` の連続の部分が、行 `i0` のもの (先頭の係数を 1 にそろえた形) と丸めを除いて同じなら、ずれの大きさの上限を返す
-fn same_part(p: &MipProblem, i0: usize, i: usize, s: f64) -> Option<f64> {
-    let mut a = p.rows[i0].iter().filter(|t| cont(p, t.0));
-    let mut b = p.rows[i].iter().filter(|t| cont(p, t.0));
-    let s0 = 1.0 / p.rows[i0].iter().find(|t| cont(p, t.0) && t.1 != 0.0)?.1;
+fn same_part(p: &MipProblem, i0: usize, i: usize, s: f64, wide: bool) -> Option<f64> {
+    let mut a = p.rows[i0].iter().filter(|t| cont(p, t.0, wide));
+    let mut b = p.rows[i].iter().filter(|t| cont(p, t.0, wide));
+    let s0 = 1.0 / p.rows[i0].iter().find(|t| cont(p, t.0, wide) && t.1 != 0.0)?.1;
     let mut w = 0.0;
     loop {
         match (a.next(), b.next()) {
@@ -126,10 +129,10 @@ struct Side {
     up: f64,
 }
 
-fn side(p: &MipProblem, i: usize, s: f64, w: f64) -> Option<Side> {
+fn side(p: &MipProblem, i: usize, s: f64, w: f64, wide: bool) -> Option<Side> {
     let (mut mn, mut mx, mut mag) = (0.0f64, 0.0f64, 0.0f64);
     for &(j, a) in &p.rows[i] {
-        if cont(p, j) {
+        if cont(p, j, wide) {
             continue;
         }
         let (x, y) = (a * s * p.col_lo[j], a * s * p.col_up[j]);
@@ -161,7 +164,7 @@ fn intervals(p: &MipProblem, g: &Group) -> Vec<Iv> {
     let mut m: HashMap<u32, (f64, f64)> = HashMap::default();
     let mut order: Vec<u32> = Vec::new();
     for &(i, s, w) in &g.rows {
-        let Some(sd) = side(p, i, s, w) else { continue };
+        let Some(sd) = side(p, i, s, w, g.wide) else { continue };
         // C ∈ [lo − I の最大, up − I の最小]
         lo_all = lo_all.max(sd.lo - sd.act.1);
         up_all = up_all.min(sd.up - sd.act.0);
@@ -247,7 +250,11 @@ pub(crate) fn run(p: &mut MipProblem, verbose: bool) -> Out {
         return Out::Same;
     }
     let t0 = std::time::Instant::now();
-    let gs = groups(p);
+    let mut gs = groups(p, false);
+    // `g`: 一般の整数列も C に入れた組。整数列を含む組だけを足す (含まない組は上と同じ)
+    if env_str!("ENOMOTO_MIP_PAIRROW").is_some_and(|v| v.contains('g')) {
+        gs.extend(groups(p, true).into_iter().filter(|g| p.rows[g.rows[0].0].iter().any(|t| p.is_int[t.0] && cont(p, t.0, true))));
+    }
     let ivs: Vec<Vec<Iv>> = gs.iter().map(|g| intervals(p, g)).filter(|v| !v.is_empty()).collect();
     if ivs.is_empty() {
         return Out::Same;
@@ -307,7 +314,7 @@ pub(crate) fn diag(p: &MipProblem) {
         return;
     }
     let t0 = std::time::Instant::now();
-    let gs = groups(p);
+    let gs = groups(p, false);
     let tg = t0.elapsed().as_secs_f64();
     let cg = clique_graph(p);
     // 行と前からの組だけで出る同値・固定
@@ -333,7 +340,7 @@ pub(crate) fn diag(p: &MipProblem) {
         );
     }
     let nbin = (0..p.n).filter(|&j| p.is_int[j] && p.col_lo[j] == 0.0 && p.col_up[j] == 1.0).count();
-    let ncont = (0..p.n).filter(|&j| cont(p, j)).count();
+    let ncont = (0..p.n).filter(|&j| cont(p, j, false)).count();
     println!("PAIRROW_COUNT {{\"m\":{},\"n\":{},\"nnz\":{},\"nbin\":{nbin},\"ncont\":{ncont},\"base_equiv\":{},\"base_fix\":{},\"secs_group\":{tg:.4}{s}}}", p.m, p.n, p.nnz, base.0 as i64, base.1);
     std::process::exit(0);
 }
@@ -343,7 +350,7 @@ pub(crate) fn diag(p: &MipProblem) {
 fn strengthened(p: &MipProblem, gs: &[&Group]) -> (usize, usize, usize) {
     let (mut np, mut ns, mut nb) = (0, 0, 0);
     for g in gs {
-        let sd: Vec<Option<Side>> = g.rows.iter().map(|&(i, s, w)| side(p, i, s, w)).collect();
+        let sd: Vec<Option<Side>> = g.rows.iter().map(|&(i, s, w)| side(p, i, s, w, g.wide)).collect();
         // きつさ: 上側は up − I の最大 (小さいほど)、下側は lo − I の最小 (大きいほど)
         let best = |upper: bool, skip: usize| -> Option<usize> {
             (0..sd.len()).filter(|&k| k != skip).filter_map(|k| sd[k].as_ref().map(|d| (k, if upper { d.act.1 - d.up } else { d.lo - d.act.0 }))).filter(|t| t.1.is_finite()).max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0))).map(|t| t.0)
@@ -373,7 +380,7 @@ fn strengthened(p: &MipProblem, gs: &[&Group]) -> (usize, usize, usize) {
             for (k, sg) in [(u, 1.0), (l, -1.0)] {
                 let (i, s, _) = g.rows[k];
                 for &(j, a) in &p.rows[i] {
-                    if !cont(p, j) {
+                    if !cont(p, j, g.wide) {
                         *c.entry(j).or_insert(0.0) += sg * s * a;
                     }
                 }
@@ -406,7 +413,7 @@ mod tests {
     }
 
     fn ivs(p: &MipProblem) -> Vec<Vec<Iv>> {
-        groups(p).iter().map(|g| intervals(p, g)).filter(|v| !v.is_empty()).collect()
+        groups(p, false).iter().map(|g| intervals(p, g)).filter(|v| !v.is_empty()).collect()
     }
 
     #[test]
@@ -437,7 +444,7 @@ mod tests {
     fn pairrow_needs_the_same_continuous_part() {
         // 係数の比が違えば組にしない
         let p = prob(vec![vec![(0, 1.0), (1, -1.0), (2, 5.0)], vec![(0, 1.0), (1, -1.0 - 1e-9), (3, -5.0)]], vec![f64::NEG_INFINITY, 0.0], vec![5.0, f64::INFINITY], 2);
-        assert!(groups(&p).is_empty());
+        assert!(groups(&p, false).is_empty());
     }
 
     /// 乱数の小さい問題で、同値・固定・組が 0-1 の点の全列挙 (C の範囲が空でない点) に反しない
@@ -501,5 +508,53 @@ mod tests {
             }
         }
         assert!(found > 100, "{found}");
+    }
+
+    /// `g`: C に一般の整数列が入る組でも、文字の対の衝突が全列挙に反しない
+    #[test]
+    fn pairrow_wide_agrees_with_enumeration() {
+        let mut s = 777u64;
+        let mut r = |k: u64| {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (s >> 33) % k
+        };
+        let (mut nedge, mut nint) = (0usize, 0usize);
+        for _ in 0..3000 {
+            // 列 0・1 は整数 0〜4、列 2〜5 は 0-1
+            let (mut rows, mut lo, mut up) = (vec![], vec![], vec![]);
+            for _ in 0..3 {
+                let t = [1.0, -1.0, 2.0][r(3) as usize];
+                let mut row = vec![(0, t), (1, -t)];
+                let (a, b) = (r(4) as usize, r(4) as usize);
+                row.push((2 + a, t * (r(13) as f64 - 6.0)));
+                if b > a {
+                    row.push((2 + b, t * (r(13) as f64 - 6.0)));
+                }
+                row.retain(|x| x.1 != 0.0);
+                let l = r(9) as f64 - 5.0;
+                let u = l + r(4) as f64;
+                rows.push(row);
+                lo.push((l * t).min(u * t));
+                up.push((l * t).max(u * t));
+            }
+            let p = MipProblem::from_rows(vec![0.0; 6], vec![4.0, 4.0, 1.0, 1.0, 1.0, 1.0], vec![0.0; 6], 0.0, 1.0, vec![true; 6], rows, lo, up);
+            assert!(groups(&p, false).is_empty());
+            let iv: Vec<Vec<Iv>> = groups(&p, true).iter().map(|g| intervals(&p, g)).filter(|v| !v.is_empty()).collect();
+            let e = new_edges(&iv, &clique_graph(&p), usize::MAX).0;
+            nedge += e.len();
+            for m in 0..400usize {
+                let z: Vec<f64> = (0..6).map(|j| if j < 2 { [m % 5, m / 5 % 5][j] as f64 } else { (m / 25 >> (j - 2) & 1) as f64 }).collect();
+                let ok = p.rows.iter().enumerate().all(|(i, row)| {
+                    let v: f64 = row.iter().map(|&(j, a)| a * z[j]).sum();
+                    v >= p.row_lo[i] - 1e-9 && v <= p.row_up[i] + 1e-9
+                });
+                if ok {
+                    nint += 1;
+                    let val = |l: u32| (z[l as usize / 2] == 1.0) == (l % 2 == 0);
+                    assert!(e.iter().all(|&(a, b)| !(val(a) && val(b))), "{e:?} {z:?}");
+                }
+            }
+        }
+        assert!(nedge > 100 && nint > 1000, "{nedge} {nint}");
     }
 }
