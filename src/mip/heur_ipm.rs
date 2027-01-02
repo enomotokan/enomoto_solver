@@ -281,8 +281,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let det_a = super::solver::det1t('i');
             let wall = Instant::now() + Duration::from_secs_f64(budget);
             if det_a && super::solver::det1t_nonet() {
-                // 1 スレッドでは、予算の秒は大きな並べ替えの待ちだけに使う (混んだ台で satellites2-40 の手間が分かれた。analysis/det1t_20270102)
-                crate::interior_point::kkt::with_order_wall(Some(wall), || self.acfix_dual(super::solver::net_at(budget), Some(budget * 1e9)));
+                // 1 スレッドでは、秒で止めるのは見込みを大きく超えた並べ替えだけ (混んだ台で satellites2-40 の手間が分かれた。analysis/det1t_20270102)
+                crate::interior_point::kkt::with_order_wall(true, || self.acfix_dual(super::solver::net_at(budget), Some(budget * 1e9)));
             } else {
                 self.acfix_dual(wall, det_a.then_some(budget * 1e9));
             }
@@ -317,8 +317,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut vertex: Option<(Vec<usize>, Vec<f64>)> = None;
         let t0 = Instant::now();
         if mode != 1 {
-            // 1 スレッドでは秒の番人 (予算の 10 倍) を大きな並べ替えの待ちだけに残す (上の `deadline` は全体の期限)
-            let order_wall = (det_i && super::solver::det1t_nonet()).then(|| Instant::now() + crate::cancel::secs(10.0 * budget));
+            // 1 スレッドでは秒の番人を、見込みを大きく超えた並べ替えだけに残す (上の `deadline` は全体の期限)
+            let order_wall = det_i && super::solver::det1t_nonet();
             match crate::interior_point::kkt::with_order_wall(order_wall, || self.lp.interior_point(false, env_str!("ENOMOTO_MIP_IPM_NO_VERTEX").is_none(), deadline)) {
                 Some(mut ip) => {
                     // 試作 `ENOMOTO_MIP_FIXMORE` の `u` (src/mip/fixmore.rs): この点の双対のラグランジュ下界と被約費用で固定する
