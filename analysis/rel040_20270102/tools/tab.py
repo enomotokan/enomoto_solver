@@ -1,11 +1,13 @@
-"""runs.jsonl の集計: tab.py [x1 q1 r60 lp redo_q2 redo_q3 ...]。秒の比 (B+10)/(A+10) の幾何平均と 95% の幅、解けた数、解けない組の解と下界、答えの誤り、後退の候補。"""
+"""runs.jsonl の集計: tab.py [x1 q1 r60 lp redo_q2 redo_q3 ...]。秒の比 (B+10)/(A+10) の幾何平均と 95% の幅、解けた数、解けない組の解と下界、答えの誤り、後退の候補。
+表の B は、x1・q1・lp では aa3ebc942e、x1b・q1b・r60・redo では B2 (直し 5 つを足した版)。最後の「読んだ .so」で見分ける。"""
 import json, math, random, sys
 from collections import Counter
 from pathlib import Path
 H = Path(__file__).resolve().parents[1]; F = Path("/home/user/rel040/runs.jsonl"); F = F if F.exists() else H / "runs.jsonl"
 S = {p: ("optimal", v["value"]) if v["kind"] == "opt" else ("infeasible", None) for p, v in json.load(open(H.parent / "rel240g_20261228/solu.json")).items() if v["kind"] in ("opt", "inf")}
+S.update({p: ("optimal", v) for p, v in json.load(open(H / "ref_extra.json")).items()})  # solu.json にない P58 の 16 問 (HiGHS の最適値)
 LR = {p: (v[0], v[1]) for p, v in json.load(open(H.parent / "lp4t_20270101/ref.json")).items()}
-R = {(r["set"], r["th"], r["problem"], r["ver"]): r for r in map(json.loads, open(F))}; OK = ("optimal", "infeasible", "unbounded")
+R = {(r["set"], r["th"], r["problem"], r["ver"][0]): r for r in map(json.loads, open(F))}; OK = ("optimal", "infeasible", "unbounded")
 def boot(v):
     rnd = random.Random(0); B = sorted(math.exp(sum(rnd.choices(v, k=len(v))) / len(v)) for _ in range(4000)); return "%.3f [%.3f, %.3f]" % (math.exp(sum(v) / len(v)), B[100], B[3899])
 def wrong(s, p, r):
