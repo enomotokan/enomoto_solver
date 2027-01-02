@@ -6,7 +6,7 @@
 //! - クリークの入れ替え: クリーク K が `Σ_P x ≤ Σ_N x` の N を含むなら `(K ∖ N) ∪ P` もクリーク。重ならない N はまとめて入れ替える
 //!
 //! クリークを広げる手間は、広げたものが大 M の組の文字をこれまでより多く含む間だけ続ける。
-use super::super::problem::MipProblem;
+use super::super::problem::{int_lo, int_up, MipProblem};
 use super::{Budget, Edit};
 use crate::fixhash::HashMap;
 use crate::presolve::rowerr;
@@ -185,7 +185,7 @@ pub(super) fn run(p: &MipProblem) -> Option<Edit> {
     // 範囲の行は、両側とも使ったときだけ外す
     let dead = (0..p.m).map(|i| side[i] >= u8::from(p.row_lo[i].is_finite()) + u8::from(p.row_up[i].is_finite())).collect();
     thresholds(p, &cl, &gs, &bal, &mut add);
-    (!add.is_empty()).then_some(Edit { dead, add, cols: Vec::new() })
+    (!add.is_empty()).then_some(Edit { dead, add, ..Default::default() })
 }
 
 /// クリークを、側まるごとの写し (Σ_P = Σ_N の片側がクリークなら反対側も) と入れ替えで広げる
@@ -264,8 +264,8 @@ fn thresholds(p: &MipProblem, cl: &Cliques, gs: &[Group], bal: &[(Vec<u32>, Vec<
         }
         // f がいつも整数なら、境界を整数に丸めてから比べる。そうでなければ右辺に入れる組を広く取る
         let int = lo.f.iter().all(|&(j, a)| p.is_int[j] && a.fract() == 0.0);
-        let a: BTreeMap<u32, f64> = lo.lit.iter().map(|(&l, t)| (l, if int { (t.0 - 1e-6).ceil() } else { t.0 })).collect();
-        let b: BTreeMap<u32, f64> = up.lit.iter().map(|(&l, t)| (l, if int { (t.0 + 1e-6).floor() } else { t.0 })).collect();
+        let a: BTreeMap<u32, f64> = lo.lit.iter().map(|(&l, t)| (l, if int { int_lo(t.0) } else { t.0 })).collect();
+        let b: BTreeMap<u32, f64> = up.lit.iter().map(|(&l, t)| (l, if int { int_up(t.0) } else { t.0 })).collect();
         let eps = |t: f64| if int { 0.0 } else { 1e-6 * (1.0 + t.abs()) };
         let (hi, lw) = (a.values().fold(f64::MIN, |m, &v| m.max(v)), b.values().fold(f64::MAX, |m, &v| m.min(v)));
         if hi <= lw + eps(hi) {

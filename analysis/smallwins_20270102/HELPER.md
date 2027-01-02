@@ -28,7 +28,7 @@ python3 setup_check.py /home/user/v0_python
 ```
 
 - **版の確かめは `setup_check.py` の `CHECK OK` で行う。** `.so` の sha256 はビルドの場所で変わるので、一致を求めない (1 台目は `4650e11c1fc71b8b…`、`pip install -e .` で組んだもの)。
-  `setup_check.py` は 8 組を解いて、節の数・目的値・下界が 1 台目の記録と同じかを見る (2 分ほど)。この手順は 1 台目では試していない (計測中でビルドできないため)。
+  `setup_check.py` は 8 組を解いて、節の数・目的値・下界が 1 台目の記録と同じかを見る (2 分ほど)。この手順は 1 台目でも `/home/user/wt0` で通して、CHECK OK を確かめた (ビルドは 5 分半)。
 - `CHECK NG` のときは計測を始めず、`lscpu | grep 'Model name'` と出力を SMALLWINS へ送る。CPU の命令 (AVX-512 など) の違いでも数字がずれうる。
 - 並べ替えた問題は、計測の命令が初めに `/home/user/mps_perm/` に自分で作る。
 
