@@ -203,7 +203,19 @@ def gen_c(seed):
     return [0.] * len(up), up, c, it, rows, rl, ru
 
 
-GEN = {"c": gen_c, "t": gen_t, "l": gen_l, "k": gen_k, "K": gen_k, "p": gen_p, "n": gen_n, "m": gen_m, "h": gen_h}
+def gen_g(seed):
+    """手 c の網 (半分は、等式のつり合いの行の ±1 倍を容量の行に足して形を崩す) か、手 k の形"""
+    r = np.random.default_rng(seed + 7)
+    if r.random() < .3: return gen_k(seed)
+    c, up, k, it, rows, rl, ru = gen_c(seed); eq = [i for i in range(len(rows)) if rl[i] == ru[i]]; cap = [i for i in range(len(rows)) if any(it[j] for j, _ in rows[i]) and any(not it[j] for j, _ in rows[i])]
+    for _ in range(int(r.integers(0, 4)) if eq and cap else 0):
+        i, e, s = int(r.choice(cap)), int(r.choice(eq)), float(r.choice([1., -1.])); d = dict(rows[i])
+        for j, v in rows[e]: d[j] = d.get(j, 0.) + s * v
+        rows[i] = sorted((j, v) for j, v in d.items() if v); rl[i] += s * rl[e]; ru[i] += s * rl[e]
+    return c, up, k, it, rows, rl, ru
+
+
+GEN = {"c": gen_c, "g": gen_g, "t": gen_t, "l": gen_l, "k": gen_k, "K": gen_k, "p": gen_p, "n": gen_n, "m": gen_m, "h": gen_h}
 
 
 def highs(p):
@@ -221,7 +233,9 @@ if __name__ == "__main__":
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
         from mip_fuzz_bigm import ours, viol
         for s in range(int(sys.argv[3]), int(sys.argv[3]) + int(sys.argv[2])):
-            p = GEN[sys.argv[4][0]](s); st, z, x = ours(p); w = viol(p, x) if x else None; print("R " + json.dumps([s, st, z, w[0] if w else None]), flush=True)
+            p = GEN[sys.argv[4][0]](s)
+            if not p[0]: continue   # 列のない問題
+            st, z, x = ours(p); w = viol(p, x) if x else None; print("R " + json.dumps([s, st, z, w[0] if w else None]), flush=True)
         sys.exit()
     N, S0, arms = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3].split(",") if len(sys.argv) > 3 else ["k"]
     base = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")} | dict(ENOMOTO_MIP_THREADS=os.environ.get("T", "1"), OPENBLAS_NUM_THREADS="1", ENOMOTO_MIP_LOG="1") | ({} if os.environ.get("DEEP") == "0" else dict(ENOMOTO_MIP_PRELCG="0", ENOMOTO_MIP_ROOTLCG="0"))
@@ -231,6 +245,7 @@ if __name__ == "__main__":
         w0, err = [open(f"/tmp/fz_{os.getpid()}_{a}_{o}").read() for o in (0, 1)]; hit = sum("FORMUP" in l and " 0 rows" not in l and ("front" not in l or "no violated" in l) and " 0 fixed" not in l for l in err.splitlines())
         [os.unlink(f"/tmp/fz_{os.getpid()}_{a}_{o}") for o in (0, 1)]; bad = [0, 0]; inf = 0
         for s in range(S0, S0 + N):
+            if not GEN[a[0]](s)[0]: continue
             t, z = highs(GEN[a[0]](s)); inf += t != "optimal"
             for o in (0, 1):
                 r = R[o].get(s); ok = r is not None and (r[0] == "infeasible" if t == "infeasible" else r[0] == "optimal" and abs(r[1] - z) <= 1e-5 * (1 + abs(z)) and (r[2] or 0) <= 2e-6)

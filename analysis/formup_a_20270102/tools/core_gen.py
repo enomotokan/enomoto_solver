@@ -44,8 +44,9 @@ if __name__=='__main__':
         if a[1]=='Optimal' and len(a[4])!=r['m']: a=lp(g,solver='simplex',tl=60.,pre='off')
         if a[1]=='Optimal' and len(a[4])==r['m']:
             R,nb,nd=sets(g,a[4]); r.update(nb=nb,nd=nd)
+            done={}
             for k,S in R.items():
                 q,_,hit=drop(g,S) if S.any() else (None,None,np.zeros(1,bool)); D=dict(S=int(S.sum()),SI=int((S&g['I']).sum()),H=int(hit.sum()),nz=int(q['A'].nnz) if q else r['nnz'],left=int(q['I'].sum()) if q else r['nI'],cost=bool(q is not None and (q['c']!=0).any()))
-                if sys.argv[1]=='2' and k in sys.argv[4].split(',') and S.any() and D['left'] and D['cost'] and not hit.all(): D.update(loop(g,S,float(sys.argv[3])))
+                if sys.argv[1]=='2' and k in sys.argv[4].split(',') and S.any() and D['left'] and D['cost'] and not hit.all(): o=next((o for o in done if (done[o]==S).all()),None); D.update(dict(same=o) if o else loop(g,S,float(sys.argv[3]))); done.setdefault(k,S)
                 r[k]=D
     open(out,'a').write(json.dumps(r)+'\n'); print(json.dumps(r)[:600],flush=True)
