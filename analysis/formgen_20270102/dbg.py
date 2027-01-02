@@ -20,6 +20,7 @@ def one(p):
                 lp = h.getLp(); x = [float(round(v)) if i < len(lp.integrality_) and str(lp.integrality_[i]).endswith("kInteger") else v for i, v in enumerate(h.getSolution().col_value)]
                 Path(f"{t}/x").write_text("\n".join(map(repr, x)) + "\n")
                 q = ours(p, dict(ENOMOTO_MIP_DEBUG_SOL=f"{t}/x", ENOMOTO_MIP_CAPAGG=let, ENOMOTO_MIP_FORMSTAGE="x"), 60); L = q.stderr.splitlines() if q else []
+                k = next((i for i, l in enumerate(L) if "solving without presolve" in l), None); r["fallback"] = k is not None; L = L[:k]  # 前処理なしの解き直しは別の空間なので、解を当てても意味がない
                 m = [re.search(r"stage capagg.*added \[([^\]]*)\]", l) for l in L]; red = [l for l in L if "reduced objective" in l]
                 v = [l for l in L if "cut row" in l and "violated by the debug solution" in l]
                 r |= dict(st="照らした" if red and "feasible true" in red[0] else "解が合わない", red=red[:1], rows=sum(int(n) for a in m if a for n in re.findall(r" (\d+)", a[1])), viol=len(v), ex=v[:2])

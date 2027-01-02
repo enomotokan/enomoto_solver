@@ -1027,6 +1027,11 @@ impl Domain {
         out
     }
 
+    /// 記録の位置 `pos` から後の変更 (列, 上限か, 変更の前の値, 変更の後の値, 理由)
+    pub(super) fn trail(&self, pos: usize) -> impl Iterator<Item = (usize, bool, f64, f64, i32)> + '_ {
+        self.stack[pos..].iter().map(|c| (c.col, c.upper, c.old, c.new, c.reason))
+    }
+
     pub fn stack_len(&self) -> usize {
         self.stack.len()
     }
