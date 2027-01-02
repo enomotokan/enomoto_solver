@@ -351,8 +351,8 @@ fn same_rows(a: &MipProblem, b: &MipProblem, map: &[usize]) -> bool {
 pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> {
     // 手間の時計で切るサブ MIP の秒の番人 (`MipParams::wall_end`) は成分にそのまま渡さない (成分ごとの持ち分に付け直す。手間の期限は呼び手が
     // 置いたものがそのまま効く)
-    let wall_end0 = params.wall_end;
-    let params = MipParams { wall_end: None, ..params };
+    let (wall_end0, net0) = (params.wall_end, params.net);
+    let params = MipParams { wall_end: None, net: false, ..params };
     // `ENOMOTO_MIP_SUBCOMP` (2026-12-20 に利用者の判断で既定化、`=0`・`off` で切る。analysis/slow_coll_20261219/hsfast.md の 10・11 節):
     // サブ MIP でも成分に分けて解く (neos-555424 の根の RENS のサブ問題は固定で 7 成分に分かれ、外側の求解なら成分ごとに 7.6 秒で最適、
     // サブ MIP では 500 ノードで解なし)。既定化の根拠 (hsfast.md 10.2・10.4): neos-3118745-obra が 3 種とも解ける (既定は 600 秒で 261)、
@@ -370,7 +370,7 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
     let t0 = std::time::Instant::now();
     // 外側の期限 (成分の求解の中の `ENOMOTO_MIP_DLSTRICT` が見る、[`dl_override`])。呼び出し側の期限があれば早い方
     let tk_start = crate::ticks::total();
-    let hard = params.time_limit.is_finite().then(|| t0 + std::time::Duration::from_secs_f64(params.time_limit.max(0.0)));
+    let hard = MipParams { net: net0, ..params }.deadline_from(t0);
     let hard = if super::solver::rr2_det() { wall_end0.or(hard) } else { hard };
     let hard = match (hard, crate::cancel::deadline()) {
         (Some(a), Some(b)) => Some(a.min(b)),
@@ -477,7 +477,7 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
         } else if last && !params.submip {
             (wall_rem(), None, None)
         } else {
-            (share, Some(std::time::Instant::now() + crate::cancel::secs(wall_rem().min((10.0 * share).clamp(1.0, 1e6)))), Some(share * 1e9))
+            (share, Some(std::time::Instant::now() + crate::cancel::secs(wall_rem().min(super::solver::net_secs((10.0 * share).clamp(1.0, 1e6))))), Some(share * 1e9))
         }
     };
     // 案 1' の手間の予算: 残りの壁時計の秒 × 1e9 (手間の重みは合計がおよそ CPU のナノ秒になるように決めてある)。スレッド数を掛けない

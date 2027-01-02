@@ -6,6 +6,10 @@
 //! 文字:
 //! - `a` (前処理、[`pre`]): 目的に効く一般の整数列を、目的に良い側の端に置いて伝播する。矛盾なら端を 1 つ動かせる。矛盾が続く間は幅を
 //!   倍にし (x ≤ 下限 + 1、+ 3、+ 7、…)、二分で最も遠い矛盾する幅を求める。元の問題だけから出る締め (打ち切り値を使わない) なので大域的に正しい
+//! - `c` (試作、既定では使わない。analysis/genaudit_20270102): 目的に効く連続列も試す。端の幅 k を二分で広げ、矛盾した幅の分だけ端を動かす
+//!   (点 x = 下限 + k は残す)。二分は幅が許容まで縮むまで。整数列を全部済ませてから試し、整数列の試しは `a` と同じ
+//!   連続列の締めは非零を外さず目的の下界を上げるので、外した非零の効率では測れない。代わりに、手間がそれまでの求解の手間 × 当たる見込み
+//!   (Jeffreys の事後平均) を越えたらやめる (当たらない間は見込みが 1 / 本数 で下がるので、早くやめる)
 //! - `u`: 途中でやめない (数え用)、`d`: 締めた列を 1 本ずつ出す (数え用)
 //!
 //! 根の LP の後の形 (`b`) と、目的に効かない列も試す形 (`z`) は、効かなかったので消した (同 README)。
@@ -78,6 +82,36 @@ fn climb(p: &MipProblem, dom: &mut Domain, j: usize, lower: bool, probes: &mut u
     bad + 1.0
 }
 
+/// 連続列の版: `j` の端から矛盾する幅 (端を動かせる量)。矛盾は「幅 k の中に解がない」ことなので、端を k だけ動かしても解を失わない
+fn climb_cont(p: &MipProblem, dom: &mut Domain, j: usize, lower: bool, probes: &mut usize) -> f64 {
+    let (lo, up) = (dom.lo[j], dom.up[j]);
+    let width = up - lo;
+    let end = if lower { lo } else { up };
+    // 境界の許容より狭い動きは意味がない
+    let tol = super::domain::FEASTOL * (1.0 + end.abs());
+    let mut test = |dom: &mut Domain, k: f64| {
+        *probes += 1;
+        refuted(p, dom, j, lower, k)
+    };
+    if width <= tol || !test(dom, 0.0) {
+        return 0.0;
+    }
+    let (mut bad, mut good) = (0.0f64, width);
+    loop {
+        if super::presolve_stop() {
+            break;
+        }
+        // 幅に限りがなければ倍々に (はじめは端の大きさ、小さければ 1)
+        let k = if good.is_finite() { 0.5 * (bad + good) } else if bad > 0.0 { 2.0 * bad } else { end.abs().max(1.0) };
+        if k > MAX_ABS || good - bad <= tol {
+            break;
+        }
+        if test(dom, k) { bad = k } else { good = k }
+    }
+    // 伝播の矛盾は行の許容を越えた所で出るので、許容の分だけ控える
+    if bad > tol { bad - tol } else { 0.0 }
+}
+
 /// 試す順の点: |費用| × 動ける幅 (列が目的を動かせる量)。幅に限りがない列どうしは |費用| で比べる。同点は列の番号の順 (安定な並べ替え)
 fn score(cost: f64, width: f64) -> (f64, f64) {
     (if cost == 0.0 { 0.0 } else { cost.abs() * width }, cost.abs())
@@ -102,7 +136,8 @@ pub(crate) fn pre(prob: &mut MipProblem, verbose: bool) -> Option<usize> {
     if !has('a') || super::presolve_stop() {
         return Some(0);
     }
-    let general = |p: &MipProblem, lo: f64, up: f64, j: usize| p.is_int[j] && up - lo > 0.0 && !(lo >= 0.0 && up <= 1.0);
+    let with_cont = env_str!("ENOMOTO_MIP_INTPROBE").is_some_and(|v| v.contains('c'));
+    let general = |p: &MipProblem, lo: f64, up: f64, j: usize| if p.is_int[j] { up - lo > 0.0 && !(lo >= 0.0 && up <= 1.0) } else { with_cont && p.cost[j] != 0.0 && up - lo > 0.0 };
     if !(0..prob.n).any(|j| general(prob, prob.col_lo[j], prob.col_up[j], j)) {
         return Some(0);
     }
@@ -123,26 +158,42 @@ pub(crate) fn pre(prob: &mut MipProblem, verbose: bool) -> Option<usize> {
     }
     cand.retain(|&(j, l)| if l { dom.lo[j].abs() <= MAX_ABS } else { dom.up[j].abs() <= MAX_ABS });
     let sc = |j: usize| score(p.cost[j], dom.up[j] - dom.lo[j]);
-    cand.sort_by(|a, b| cmp_score(sc(b.0), sc(a.0)));
+    cand.sort_by(|a, b| (!p.is_int[a.0]).cmp(&!p.is_int[b.0]).then(cmp_score(sc(b.0), sc(a.0))));
     let ncol0 = cand.len();
     let limit = super::premarg::limit(p.nnz).filter(|_| !has('u'));
     let (base_lo, base_up) = (dom.lo.clone(), dom.up.clone());
     let nnz_mean = cand.iter().map(|&(j, _)| p.cols[j].len() as f64).sum::<f64>() / ncol0.max(1) as f64;
     let (mut n, mut hits, mut total, mut probes, mut units, mut stopped) = (0usize, 0usize, 0.0f64, 0usize, 0.0f64, "");
+    // `c`: 連続列の (試した数, 当たり) と始めの手間、整数列の試しを効率でやめたか
+    let (mut cont_st, mut cont_tk, mut int_done) = (None::<(f64, f64)>, None::<f64>, false);
+    let mut tried = vec![false; if with_cont { p.n } else { 0 }];
     let tk0 = crate::ticks::total();
     for &(j, lower) in &cand {
         if super::presolve_stop() {
             stopped = ", stopped (deadline)";
             break;
         }
-        if n > 0 {
+        if !p.is_int[j] {
+            let (nc, hc) = *cont_st.get_or_insert((0.0f64, 0.0f64));
+            let spent = crate::ticks::total() - *cont_tk.get_or_insert_with(crate::ticks::total);
+            if limit.is_some() && spent > (hc + 0.5) / (nc + 1.0) * (crate::ticks::total() - spent) {
+                stopped = ", stopped (continuous share)";
+                break;
+            }
+        } else if int_done {
+            continue;
+        } else if n > 0 {
             if let Some(l) = limit {
                 let h = hits as f64;
                 let per_hit = if h > 0.0 { total / h } else { nnz_mean };
                 let cost = (crate::ticks::total() - tk0) / n as f64;
                 if (h + 0.5) / (n as f64 + 1.0) * per_hit < l * cost {
                     stopped = ", stopped (efficiency)";
-                    break;
+                    if !with_cont {
+                        break;
+                    }
+                    int_done = true;
+                    continue;
                 }
             }
         }
@@ -150,7 +201,10 @@ pub(crate) fn pre(prob: &mut MipProblem, verbose: bool) -> Option<usize> {
             continue;
         }
         n += 1;
-        let step = climb(p, &mut dom, j, lower, &mut probes);
+        if let (Some(c), false) = (&mut cont_st, p.is_int[j]) {
+            c.0 += 1.0;
+        }
+        let step = if p.is_int[j] { climb(p, &mut dom, j, lower, &mut probes) } else { climb_cont(p, &mut dom, j, lower, &mut probes) };
         if step == 0.0 {
             continue;
         }
@@ -164,8 +218,14 @@ pub(crate) fn pre(prob: &mut MipProblem, verbose: bool) -> Option<usize> {
             return None;
         }
         hits += 1;
+        if with_cont {
+            tried[j] = true;
+        }
+        if let (Some(c), false) = (&mut cont_st, p.is_int[j]) {
+            c.1 += 1.0;
+        }
         units += step;
-        total += (0..p.n).filter(|&k| p.is_int[k]).map(|k| (k, (before.0[k], before.1[k]), (dom.lo[k], dom.up[k]))).filter(|e| e.1 != e.2).map(|(k, a, b)| gain(p, k, a, b)).sum::<f64>();
+        total += (0..p.n).filter(|&k| p.is_int[k] || k == j).map(|k| (k, (before.0[k], before.1[k]), (dom.lo[k], dom.up[k]))).filter(|e| e.1 != e.2).map(|(k, a, b)| gain(p, k, a, b)).sum::<f64>();
         if verbose && has('d') {
             eprintln!("MIP: INTPROBE a: column {j} (cost {}, {} nonzeros): [{}, {}] -> [{}, {}]", p.cost[j], p.cols[j].len(), before.0[j], before.1[j], dom.lo[j], dom.up[j]);
         }
@@ -193,6 +253,10 @@ pub(crate) fn pre(prob: &mut MipProblem, verbose: bool) -> Option<usize> {
     super::premarg::record("intprobe", work, removed);
     let (lo, up) = (std::mem::take(&mut dom.lo), std::mem::take(&mut dom.up));
     for k in 0..prob.n {
+        // `c`: 連続列は試した列 (費用のある列) だけ。ほかの連続列に伝播の境界を足すと LP の側に害が出うる
+        if with_cont && !prob.is_int[k] && !tried[k] {
+            continue;
+        }
         prob.col_lo[k] = prob.col_lo[k].max(lo[k]);
         prob.col_up[k] = prob.col_up[k].min(up[k]);
     }
@@ -225,6 +289,20 @@ mod tests {
         assert_eq!(climb(&p, &mut dom, 0, true, &mut 0), 40.0);
         dom.tighten_lower(&p, 0, 40.0);
         assert!(dom.infeasible || !dom.propagate(&p));
+    }
+
+    /// 連続列の版: 伝播では見えない下限を試しで見つけ、実行可能な最小の値を切らない (x ≥ 3 y1 + 2、x ≥ 7 − 4 y1 型の小さな例)
+    #[test]
+    fn climb_cont_keeps_the_optimum() {
+        // x + 5 y ≥ 5、x − 5 y ≥ −1 → y = 1 なら x ≥ 4、y = 0 なら x ≥ 5。真の下限は 4
+        let inf = f64::INFINITY;
+        for (up, want) in [(40.0, 4.0), (inf, 4.0)] {
+            let p = MipProblem::from_rows(vec![0.0; 2], vec![up, 1.0], vec![1.0, 0.0], 0.0, 1.0, vec![false, true], vec![vec![(0, 1.0), (1, 5.0)], vec![(0, 1.0), (1, -5.0)]], vec![5.0, -1.0], vec![inf, inf]);
+            let mut dom = Domain::new(&p);
+            assert!(dom.propagate(&p));
+            let s = climb_cont(&p, &mut dom, 0, true, &mut 0);
+            assert!(s > want - 1e-4 && s <= want, "{s}");
+        }
     }
 
     #[test]

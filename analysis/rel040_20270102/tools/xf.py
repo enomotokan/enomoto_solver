@@ -1,5 +1,6 @@
-"""合同式・「等式から整数と分かる連続の列」を多めにした乱数の小さい MIP。xf.py H|A|B|B2 <e|c|w> <種の始め> <数> <スレッド> <出力.jsonl>  1 問 1 行で状態・値・解を書く。
+"""合同式・「等式から整数と分かる連続の列」を多めにした乱数の小さい MIP。xf.py H|A|B|B2|B2C <e|c|w|n|m> <種の始め> <数> <スレッド> <出力.jsonl>  1 問 1 行で状態・値・解を書く。
 H は HiGHS (1T、ギャップ 0)。同じ種はどの版でも同じ MPS (値は repr で書くので丸めなし)。比べるのは xfdiff.py。
+型 n・m = c・w と同じ種・同じ式で、境界のずれだけを混ぜない物 (行の分母の丸めは残る)。
 型 e = preswap_20270102/fuzz_eqact.py と同じ作り (種 1513 が見つかった誤答)。c = 整数の等式で連続の列が整数と決まり、係数に公約数があって合同式が出る。境界と右辺には
 整数から丸めの分だけずれた値も混ぜる。w = c の値を 1e4〜1e9 に大きくした物。c・w は決めた点を必ず通す (1 割は等式の右辺をずらすので、解なしもある)。"""
 import json, math, os, sys, tempfile, time
@@ -18,11 +19,11 @@ def gen_e(sd):
     c = g.integers(-5, 9, n).astype(float); cont = slice(nb + ex, nb + ex + nc); ub = np.ones(n); lb = np.zeros(n); ub[cont] = np.where(g.random(nc) < .5, INF, g.integers(1, 30, nc)); lb[cont] = np.where(g.random(nc) < .3, -INF, 0); c[cont] = np.abs(c[cont]) + 1; lb[cont] = np.where(g.random(nc) < .5, lb[cont], -20); ub[nb + ex + nc:] = g.integers(1, 8, ni)
     I = np.ones(n, bool); I[cont] = False
     return R, c, lb, ub, I
-def gen_c(sd, big):
+def gen_c(sd, big, clean=False):
     g = np.random.default_rng([sd, 77 + big]); nb, ni, nc = int(g.integers(3, 12)), int(g.integers(1, 6)), int(g.integers(1, 5)); n = nb + ni + nc; I = np.ones(n, bool); I[nb + ni:] = False
     M = float(10 ** g.integers(4, 10)) if big else 1.0; off = np.round(g.uniform(-1, 1) * M) if big else 0.0
     lb = np.zeros(n); ub = np.ones(n); w = g.integers(1, 21, ni); lb[nb:nb + ni] = g.integers(-15, 6, ni); ub[nb:nb + ni] = lb[nb:nb + ni] + w; x = np.array([float(g.integers(int(a), int(b) + 1)) for a, b in zip(lb[:nb + ni], ub[:nb + ni])] + [0.0] * nc); R = []
-    cov = lambda v: v * (1 + g.choice([0, 0, 1, -1, 2, -2, 3]) * 2.0 ** -52) + g.choice([0, 0, 0, 1, -1]) * (2.3e-8 if not big else 0)  # noqa: E731
+    cov = lambda v: v if clean else v * (1 + g.choice([0, 0, 1, -1, 2, -2, 3]) * 2.0 ** -52) + g.choice([0, 0, 0, 1, -1]) * (2.3e-8 if not big else 0)  # noqa: E731
     for k in range(nc):  # s y = b − q Σ a x − (前の y の整数倍): y は整数と決まり、q で割った余りも決まる
         j = nb + ni + k; q = int(g.choice([1, 2, 3, 4, 5, 6, 8, 10, 11, 12])); r = np.zeros(n); S = g.random(nb + ni) < .6; r[:nb + ni] = np.where(S, q * g.integers(-4, 5, nb + ni), 0)
         if k and g.random() < .6: r[nb + ni + g.integers(k)] = q * g.integers(1, 4) * g.choice([-1, 1])
@@ -36,7 +37,7 @@ def gen_c(sd, big):
     if g.random() < .1: k = int(g.integers(nc)); R[k][1] = R[k][2] = R[k][1] + float(g.integers(1, 6))
     c = g.integers(-6, 9, n).astype(float); c[nb + ni:] = g.integers(1, 5, nc) * g.choice([-1, 1], nc)
     return [tuple(r) for r in R], c, lb, ub, I
-def gen(t, sd): return gen_e(sd) if t == "e" else gen_c(sd, t == "w")
+def gen(t, sd): return gen_e(sd) if t == "e" else gen_c(sd, t in "wm", t in "nm")
 def mps(P):
     R, c, lb, ub, I = P; n = len(c); o = ["NAME x", "ROWS", " N obj"]; f = lambda v: repr(float(v))  # noqa: E731
     o += [f" {'E' if a == b else 'L' if b < INF else 'G'} r{i}" for i, (_, a, b) in enumerate(R)] + ["COLUMNS"]
@@ -51,7 +52,8 @@ if __name__ == "__main__":
     ver, t, s0, N, th, out = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5]), sys.argv[6]; tmp = tempfile.mktemp(suffix=".mps")
     if ver == "H": import highspy
     else:
-        V = "/home/user/rel040/" + ver; sys.path.insert(0, V + "/python"); from enomoto_solver import _core; assert _core.__file__.startswith(V + "/")
+        if ver == "B2C": os.environ["ENOMOTO_MIP_CONGFIX"] = "0"  # B2 で合同式の前処理だけを切った形
+        V = "/home/user/rel040/" + ver.rstrip("C"); sys.path.insert(0, V + "/python"); from enomoto_solver import _core; assert _core.__file__.startswith(V + "/")
     with open(out + ".tmp", "w") as O:
         for sd in range(s0, s0 + N):
             s = mps(gen(t, sd)); a = time.time()

@@ -15,8 +15,8 @@ static GUARD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::n
 static STATE: Mutex<Option<(Instant, Vec<(String, f64)>)>> = Mutex::new(None);
 
 thread_local! {
-    /// 外側の求解の時間の上限の時刻 ([`begin`] が呼んだスレッドだけに置く。上限がなければ `None`)。スレッドごとにするのは、
-    /// 同じプロセスで同時に走る別の求解 (cargo test) の上限を見ないため。ほかのスレッド (FJ・木の従など) では常に `None`
+    /// 外側の求解の時間の上限の時刻 ([`begin`] が呼んだスレッドと、[`super::domain::own`] で包んだ仕事に置く。上限がなければ `None`)。スレッドごとにするのは、
+    /// 同じプロセスで同時に走る別の求解 (cargo test) の上限を見ないため
     static LIMIT: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
 }
 
@@ -45,6 +45,11 @@ pub(crate) fn past_limit_or_halted() -> bool {
 /// 外側の求解の時間の上限の時刻 (診断 [`super::dyncount_pre::wall`] 用)
 pub(crate) fn limit_at() -> Option<Instant> {
     LIMIT.with(|c| c.get())
+}
+
+/// 上限の時刻を別のスレッドへ写す (`ENOMOTO_MIP_ZEROSIDE` の子・[`super::domain::own`])。前の値を返す
+pub(crate) fn set_limit(d: Option<Instant>) -> Option<Instant> {
+    LIMIT.with(|c| c.replace(d))
 }
 
 /// 置いた上限を消す。上限は呼んだスレッドに残るので、求解の入口と出口で呼ぶ (同じスレッドで次に解く LP の前処理が見ないように)

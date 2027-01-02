@@ -75,6 +75,8 @@ fn proof_min_activity(coefs: &[(usize, f64)], lo: &[f64], up: &[f64]) -> (f64, u
 /// - `b`: 定義域を戻すとき、行を伝播の待ち行列に積まない (戻しの終わりで待ち行列は全部捨てる) ([`super::domain::Domain::backtrack_to`])
 /// - `w`: `p` の輪に入る前に、列の幅の配列だけで締まる列があるかを見て、なければ輪に入らない ([`proof_width_max`]。analysis/nodecost_20270102)
 /// - `z`: 毎ノードの ZI round の作業用の配列を使い回す
+/// - `a`: 境界を変えたときの行の活動量の足し引き (補償つき) を、両方の境界が有限なら軽い形で行う ([`super::domain::Domain::act_comp_fin`]。analysis/nodecost_20270102)
+/// - `u`: 変える前の活動量を控え、定義域を戻すときは足し引きせずに書き戻す ([`super::domain::Domain::backtrack_to`])
 pub(crate) fn treefast(c: char) -> bool {
     env_def!("ENOMOTO_MIP_TREEFAST", "pcrbzw").is_some_and(|v| v.contains(c))
 }
@@ -177,6 +179,9 @@ pub struct MipParams {
     /// 手間の秒 (手間 × 1e-9) と読み、呼び手が `time_limit` の手間を期限に置く ([`crate::ticks::budget_guard`])。求解の期限はこの時刻だけで、
     /// 残り時間 ([`Solver::secs_left`]) は手間の残りで数える (壁時計の揺れで打ち切る所・割合で決める量が変わらない)
     pub wall_end: Option<Instant>,
+    /// `time_limit` が手間の期限に添えた番人 (手間の 10 倍の秒) か。[`det1t_nonet`] では、時間の上限で決める量にだけ `time_limit` を使い、
+    /// 求解の期限は外側の時間の上限にする
+    pub net: bool,
     /// `ENOMOTO_MIP_FINALDROP` ([`super::finaldrop`]) がここまでに落とした固定列の数。列の数で決める線 ([`Solver::n_line`]) だけが足して使う。
     /// サブ MIP は 0 (入口の [`super::subcompact`] が、この試作によらず固定列を詰める)
     pub lost_cols: usize,
@@ -228,6 +233,7 @@ impl MipParams {
             chain_id: 0,
             sub_outer: false,
             wall_end: None,
+            net: false,
             lost_cols: 0,
             lost_nnz: 0,
             objub_in: false,
@@ -238,7 +244,20 @@ impl MipParams {
 
     /// 時計 `start` から始めた求解の期限 (`wall_end` があればその時刻、なければ `time_limit` 秒の後)
     pub fn deadline_from(&self, start: Instant) -> Option<Instant> {
+        if self.net && det1t_nonet() {
+            // (上限の時刻を持たないスレッドでは、下の今までの期限)
+            if let Some(g) = super::overrun::limit_at() {
+                return Some(g);
+            }
+        }
         self.wall_end.or_else(|| self.time_limit.is_finite().then(|| start + Duration::from_secs_f64(self.time_limit.max(0.0))))
+    }
+
+    /// 使った時間を `time_limit` から引いて次の段に渡すときの時計。1 スレッドのサブ MIP ([`det1t_nonet`]) では手間の秒で数える:
+    /// サブ MIP では `time_limit` が割合で決める量の基準 ([`Self::frac_tl`]) でもあるので、壁時計の秒を引くとカットの LP の上限などが揺れる
+    /// (supportcase42。analysis/det1t_20270102)
+    pub(crate) fn lap(&self) -> LapClock {
+        LapClock::start((self.wall_end.is_some() || self.net) && det1t_nonet())
     }
 
     /// 割合で決める量 (時間の上限の x 倍) の基準。`ENOMOTO_MIP_TIMEDEP` の `b` (既定、analysis/timedep_20261114.md・det1t_20261120) なら外側の求解では
@@ -600,7 +619,7 @@ fn light_root_heur(name: &str) -> bool {
 
 impl Default for MipParams {
     fn default() -> Self {
-        MipParams { zerocol_ran: None, time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0, sub_outer: false, wall_end: None, lost_cols: 0, lost_nnz: 0, objub_in: false, nest_off: true, nest_led: None }
+        MipParams { zerocol_ran: None, time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0, sub_outer: false, wall_end: None, net: false, lost_cols: 0, lost_nnz: 0, objub_in: false, nest_off: true, nest_led: None }
     }
 }
 
@@ -12034,6 +12053,24 @@ pub(super) fn det1t_rcrow() -> bool {
     det1t('Q') && rr2_det()
 }
 
+/// `ENOMOTO_MIP_DET1T` の `N` (analysis/det1t_20270102): 1 スレッドで、手間の上限の外に置いた壁時計の番人 (手間の 10 倍の秒) を使わず、
+/// 秒で止めるのを求解の時間の上限だけにする。混んだ台では、ZEROSIDE の子と本体の番の待ち (`zeroside::turn`) の間も壁時計が進み、待っていた側の
+/// 節の LP が 5 秒の番人に当たって、同じ種でも道筋が分かれた (csched008)
+pub(crate) fn det1t_nonet() -> bool {
+    det1t('N') && rr2_det()
+}
+
+/// 手間の上限に添える壁時計の番人の秒。[`det1t_nonet`] なら無いのと同じ長さ (呼ぶ側が求解の期限との早い方を取る)
+pub(crate) fn net_secs(secs: f64) -> f64 {
+    if det1t_nonet() { 1e6 } else { secs }
+}
+
+/// 今から `secs` 秒の番人の時刻。[`det1t_nonet`] なら求解の時間の上限だけ (求解の期限を別に見ない所で使う)
+pub(crate) fn net_at(secs: f64) -> Instant {
+    let d = Instant::now() + Duration::from_secs_f64(net_secs(secs).clamp(0.0, 1e9));
+    if det1t_nonet() { super::overrun::limit_at().map_or(d, |g| g.min(d)) } else { d }
+}
+
 /// 区間の時計 (共有の部品): 始めからの秒を、`det` なら手間の秒 ([`crate::ticks::total`] × 1e-9、このスレッドの手間)、そうでなければ壁時計の秒で返す。
 /// 判定に使う秒を 1 スレッドで決定的にするときに、[`std::time::Instant`] の代わりに置く ([`det1t_cutflat`] の CUTFLAT の速さ)
 pub(crate) struct LapClock {
@@ -13744,7 +13781,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 求解の期限までの残り秒 (期限がなければ無限)
     pub(super) fn secs_left(&self) -> f64 {
         let wall = self.deadline.map_or(f64::INFINITY, |d| d.saturating_duration_since(Instant::now()).as_secs_f64());
-        if self.params.wall_end.is_some() { wall.min(crate::ticks::left() * 1e-9) } else { wall }
+        if self.params.net && det1t_nonet() {
+            // 番人の残り (手間の残りの 10 倍) も手間で数える
+            wall.min(10.0 * crate::ticks::left() * 1e-9)
+        } else if self.params.wall_end.is_some() {
+            wall.min(crate::ticks::left() * 1e-9)
+        } else {
+            wall
+        }
     }
 
     /// 解探しの枠を残りの割合で決めるときの残り (秒)。外側の 1 スレッドの手間の時計 ([`det1t_rootcap`]) では手間の残り ([`det1t_left`])、
@@ -16311,7 +16355,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 10 倍が数ミリ秒になり、手間の予算より先に壁時計で止まって、同じ種でも LCG の 1 回の長さが回ごとに変わっていた
         // (RR2=me の timtab1 1T、再スタート後の木で LCG が出す候補の数が 1 つ違い、そこから道筋が分かれた。Local-MIP の CONTLP と同じ形)
         let wall_left = self.secs_left();
-        let net = move |s: f64| (10.0 * s).max(1.0_f64.min(wall_left));
+        let net = move |s: f64| net_secs((10.0 * s).max(1.0_f64.min(wall_left)));
         let lim = move |s: f64| if tk { (s * 1e9, net(s)) } else { (f64::INFINITY, s) };
         let p = self.p;
         // `tk`: LCG の 1 回ごとの用意 (目的の係数・好む値の組み立てなど、列 + 非零に比例) は手間に数えられていないので、1 回ごとに足す
@@ -17408,7 +17452,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let cap = (tunable!("ENOMOTO_T_MIP_INC_LP_TIME_FRAC", 0.02, f64) * self.params.frac_tl()).max(1.0);
             if lpcaptick('i') && (self.lp.has_warm_basis() || self.params.threads <= 1) {
                 lp_ticks = Some(cap * 1e9);
-                Some(self.deadline_in(10.0 * cap))
+                Some(self.deadline_in(net_secs(10.0 * cap)))
             } else {
                 Some(self.deadline_in(cap))
             }
@@ -23121,7 +23165,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let late_lo = tunable!("ENOMOTO_T_MIP_ROOTCAP_EACH_MIN", 1.0, f64);
                     self.rootcap_late = (tunable!("ENOMOTO_T_MIP_ROOTCAP_LATE", 1.0, f64) * t_lp / rc_w).clamp(late_lo, each.max(1.0).max(late_lo));
                     self.rootcap_each = each;
-                    self.rootcap_until = Some(Instant::now() + std::time::Duration::from_secs_f64((if det { 10.0 * tot } else { tot }).min(1e6)));
+                    self.rootcap_until = Some(Instant::now() + std::time::Duration::from_secs_f64((if det { net_secs(10.0 * tot) } else { tot }).min(1e6)));
                     self.rootcap_tk = det.then(|| crate::ticks::total() + tot.min(1e6) * 1e9);
                     if self.params.verbose {
                         eprintln!("MIP: ROOTCAP h: root heuristics budget {tot:.2}s, {each:.2}s each (root LP {t_lp:.2}s{}, remaining {rem:.2}s, {:.2}s)", if smooth { format!(" in ticks, weight {rc_w:.3}") } else { String::new() }, self.start.elapsed().as_secs_f64());
@@ -23284,7 +23328,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             if let Some(l) = self.rootcap_left().filter(|_| $name == "feasibility pump" || $name.ends_with("diving") || $name == "local search" || (rootcap('r') && $name == "RENS")) {
                                 // `DET1T` の `R` ([`det1t_rootcap`]): 1 本の上限は手間の期限で止め、壁時計の期限は 10 倍の安全網にする
                                 let det = self.rootcap_tk.is_some();
-                                let d = Instant::now() + std::time::Duration::from_secs_f64((if det { 10.0 * l } else { l }).min(1e6));
+                                let d = Instant::now() + std::time::Duration::from_secs_f64((if det { net_secs(10.0 * l) } else { l }).min(1e6));
                                 self.heur_stop = Some(self.heur_stop.map_or(d, |h| h.min(d)));
                                 if det {
                                     rc_budget = Some(crate::ticks::push_budget(l.min(1e6) * 1e9));
@@ -26715,7 +26759,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 } else {
                     (cap, cap_tk)
                 };
-                let cap = if det_l { cap * 10 } else { cap };
+                let cap = if det_l { Duration::from_secs_f64(net_secs(10.0 * cap.as_secs_f64()).min(1e6)) } else { cap };
                 let det_l_guard = || det_l.then(|| crate::ticks::budget_guard(cap_tk));
                 let capped = |s: &Self, it: u64| {
                     let mut l = s.limits_k(it, 0);
@@ -33140,7 +33184,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     break;
                 }
                 // `det_k`: 長さは手間 (× 1e9) で決め、壁時計は安全網 (10 倍) だけ ([`Self::hybrid_lcg_run`] の `tk` と同じ形)
-                let dl = Instant::now() + Duration::from_secs_f64((if det_k { 10.0 * left2 } else { left2 }).clamp(0.0, 1e9));
+                let dl = Instant::now() + Duration::from_secs_f64((if det_k { net_secs(10.0 * left2) } else { left2 }).clamp(0.0, 1e9));
                 let n0 = *n_sol;
                 let mut h = H { p: &pc, best, sol, n_sol, stop_unknown: None };
                 let _lx = crate::ticks::lcg_extra_guard(det_k);
@@ -34277,7 +34321,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let _lx = crate::ticks::lcg_extra_guard(true);
                 crate::ticks::lcg_count(5, (self.p.n + self.p.nnz) as u64);
                 let r0 = crate::ticks::raw_parts();
-                let r = self.lcg_node_run(10.0 * secs, secs * 1e9, node, plunge);
+                let r = self.lcg_node_run(net_secs(10.0 * secs), secs * 1e9, node, plunge);
                 let r1 = crate::ticks::raw_parts();
                 for (x, k) in [(6, crate::ticks::PROP), (8, crate::ticks::LP), (9, crate::ticks::LPIT), (10, crate::ticks::LU), (11, crate::ticks::LUM)] {
                     // `ENOMOTO_MIP_LCGTKX` (既定は入) のときは、伝播の上乗せ (数 6) は LCG の中で足す
@@ -42395,7 +42439,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (tmax, tk0) = (o.tmax, crate::ticks::total());
         let late = || {
             let w = t0.elapsed().as_secs_f64();
-            if rr2_det() { (crate::ticks::total() - tk0) * 1e-9 > tmax || w > 10.0 * tmax } else { w > tmax }
+            if rr2_det() { (crate::ticks::total() - tk0) * 1e-9 > tmax || w > net_secs(10.0 * tmax) } else { w > tmax }
         };
         let giveup = o.giveup;
         let x = match &o.redo {
@@ -54647,8 +54691,8 @@ pub(super) fn inf_all() -> bool {
 }
 
 /// `ENOMOTO_MIP_DET1T` の文字 (analysis/det1t_20261120): 1 スレッドで同じ種の結果を再現させるため、時間で決めている所を手間で決める。
-/// 既定 `onilkWPFGRJQ` (`Q` は 2026-12-28 に既定化 (決定性の直し、利用者の承認、analysis/crosssolve_20261227)、`R`・`J` は 2026-12-25 に既定化、`F`・`G` は 2026-12-22 に既定化 (利用者の承認、analysis/det1tfg_20261222)、`P` は 2026-12-13 に既定化 (決定性の直し、HEAD5 経由)、`onil` は 2026-11-21 に既定化、`k` は 2026-12-08 に既定化 (親の依頼・利用者の承認)、`W` は 2026-12-09 に既定化 (利用者の承認))。
-/// `=onil` で `k` の前の形、`=onilk` で `W` の前の形、`=onilkWP` で `F`・`G` の前の形、`=onilkWPFGRJ` で `Q` の前の形、`=0` で以前の形。
+/// 既定 `onilkWPFGRJQN` (`N` は 2027-01-01 に既定化 (決定性の直し、HEAD5 の依頼、analysis/det1t_20270102)、`Q` は 2026-12-28 に既定化 (決定性の直し、利用者の承認、analysis/crosssolve_20261227)、`R`・`J` は 2026-12-25 に既定化、`F`・`G` は 2026-12-22 に既定化 (利用者の承認、analysis/det1tfg_20261222)、`P` は 2026-12-13 に既定化 (決定性の直し、HEAD5 経由)、`onil` は 2026-11-21 に既定化、`k` は 2026-12-08 に既定化 (親の依頼・利用者の承認)、`W` は 2026-12-09 に既定化 (利用者の承認))。
+/// `=onil` で `k` の前の形、`=onilk` で `W` の前の形、`=onilkWP` で `F`・`G` の前の形、`=onilkWPFGRJ` で `Q` の前の形、`=onilkWPFGRJQ` で `N` の前の形、`=0` で以前の形。
 /// `w` は 2026-12-09 に既定に入れたが、既定の LINLEARN の門を止めてしまった (節の側の手間がほぼ 0 に数えられた) ので既定から外し、
 /// 区間ごとの重さを掛ける直しの後も 4T で約 3% 遅かった (線形の解析を絞りすぎる。重さが問題ごとにずれる。analysis/det1t_20261208 の 7 版目の追い調べ) ので、
 /// 1 スレッドのときだけ効かせる `W` を既定にした (`=onilkw` で全スレッド数に入る)。
@@ -54667,11 +54711,12 @@ pub(super) fn inf_all() -> bool {
 /// `R` (analysis/rootlp_20261224 の 14 節で既定化): 根のヒューリスティクスの枠 (`ENOMOTO_MIP_ROOTCAP` の `h`) を 1 スレッドで手間の秒で数える ([`det1t_rootcap`])。
 /// `J` (2026-12-25、決定性の直し、HEAD5 の依頼): 根の FJ の時間の上限を 1 スレッドで手間の秒で数える ([`det1t_fj`])。
 /// `Q` (2026-12-28 に既定化): 1 スレッドに残っていた壁時計の判断 4 か所を手間で数える ([`det1t_rcrow`])。
+/// `N` (2027-01-01 に既定化): 手間の上限に添えた壁時計の番人 (10 倍の秒) を 1 スレッドでは外す ([`det1t_nonet`])。ここまでの文字の説明の「10 倍の安全網」は 2 スレッド以上の話になる。
 /// `w` (試作、既定から外した。analysis/det1t_20261208 の 6 版目): `ENOMOTO_MIP_LINLEARN` の門と溜めの判定の時間 (`us[0..3]`) を、壁時計のマイクロ秒でなく
 /// 手間の時計 ([`crate::ticks::work_clock`]) で数える ([`super::linlearn::LinClock`])。これがないと graph20-20-1rand が 1 スレッドで分かれた。
 /// 今の形では節の解析の手間がほぼ 0 に数えられ、LINLEARN の線形の解析がほぼ止まる (misc07 4T で 1514 → 1 回、H7if の知らせ)
 pub(super) fn det1t(c: char) -> bool {
-    env_def!("ENOMOTO_MIP_DET1T", "onilkWPFGRJQ").is_some_and(|v| v.contains(c))
+    env_def!("ENOMOTO_MIP_DET1T", "onilkWPFGRJQN").is_some_and(|v| v.contains(c))
 }
 
 /// 試作 (`ENOMOTO_MIP_LCGBANK` の `H`・`K`・`3`、analysis/lcgbank1t_20261210。HEAD5 の依頼・利用者の案): ノード単位で、閉じたノードの重み 0.5^深さ を
