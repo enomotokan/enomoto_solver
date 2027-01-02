@@ -433,6 +433,10 @@ pub struct Domain {
     pub bimpl_stats: [u64; 2],
     /// 試作 `ENOMOTO_MIP_CYCRULE` ([`super::cycrule`]): 差分制約の輪の伝播の状態 (使わないか、輪がなければ `None`)
     cyc: Option<Box<super::cycrule::State>>,
+    /// 試作 `ENOMOTO_MIP_GRPACT` の `l`・`t` ([`super::grpact::State`]): 選びの組ごとの活動量の伝播の状態
+    grp: Option<Box<super::grpact::State>>,
+    /// 伝播の途中で作った行 (記録の長さ, (行, 右辺))。`cyc`・`grp` の変更の理由と矛盾の説明に使い、後戻りで捨てる
+    dyn_rows: Vec<(u32, std::sync::Arc<(Vec<(usize, f64)>, f64)>)>,
 }
 
 /// 0-1 列の値から列の境界への含意の表 ([`Domain::add_bound_implications`])。
@@ -568,12 +572,78 @@ impl Domain {
 
     /// 番号 `i` の輪の行 `Σ a x ≤ b` (試作 `ENOMOTO_MIP_CYCRULE`。後戻りで消えた番号は `None`)
     pub(crate) fn cyc_row(&self, i: usize) -> Option<&(Vec<(usize, f64)>, f64)> {
-        self.cyc.as_ref()?.rows.get(i).map(|r| &*r.1)
+        self.dyn_rows.get(i).map(|r| &*r.1)
     }
 
     /// 理由の値が輪の行なら、その行
     pub(crate) fn cyc_reason_row(&self, r: i32) -> Option<&(Vec<(usize, f64)>, f64)> {
         self.cyc_row(cyc_reason_id(r)?)
+    }
+
+    /// 伝播の途中で作った、大域的に正しい行 `row ≤ rhs` を、その行を理由にして伝播する。何も出なければ行は残さない。番号が足りなければ `None`
+    fn dyn_row_run(&mut self, p: &MipProblem, row: Vec<(usize, f64)>, rhs: f64, frac: f64) -> Option<LeRowTighten> {
+        let (pos, id, saved) = (self.stack.len(), self.dyn_rows.len(), self.cur_reason);
+        if id as i64 >= i64::from(CYC_REASON_BASE) - i64::from(i32::MIN) {
+            return None;
+        }
+        let row = std::sync::Arc::new((row, rhs));
+        self.dyn_rows.push((pos as u32, row.clone()));
+        self.cur_reason = CYC_REASON_BASE - id as i32;
+        let res = self.tighten_le_row(p, row.0.iter().copied(), rhs, frac, false, |_| {});
+        self.cur_reason = saved;
+        match res {
+            LeRowTighten::Infeasible => {
+                if self.conflict.is_none() {
+                    self.conflict = Some(ConflictSrc::Cyc(id));
+                }
+                self.infeasible = true;
+            }
+            LeRowTighten::Done(n) if n > 0 => {}
+            _ => {
+                self.dyn_rows.pop();
+            }
+        }
+        Some(res)
+    }
+
+    /// 試作 `ENOMOTO_MIP_GRPACT`: 伝播子を問題 `p` で載せる (`on` が偽なら外す)
+    pub(crate) fn grp_attach(&mut self, p: &MipProblem, on: bool) {
+        self.grp = if on { super::grpact::State::new(p).map(Box::new) } else { None };
+    }
+
+    #[cfg(test)]
+    pub(crate) fn grp_mut(&mut self) -> Option<&mut super::grpact::State> {
+        self.grp.as_deref_mut()
+    }
+
+    /// 試作 `ENOMOTO_MIP_GRPACT`: 行の待ちが空になった所で、動いた列の行を組で見る。行を 1 本でも締めたら真 (ふつうの伝播へ戻る)
+    fn grp_run(&mut self, p: &MipProblem, work: &mut usize) -> bool {
+        let Some(mut st) = self.grp.take() else { return false };
+        let (w0, s0) = (st.stat[4], self.stack.len());
+        let frac = self.cont_step();
+        for k in st.take() {
+            let (i, sg, cap) = st.head(k);
+            let (b, act, inf) = if sg > 0.0 { (p.row_up[i], self.min_act[i], self.min_inf[i]) } else { (-p.row_lo[i], -self.max_act[i], self.max_inf[i]) };
+            if inf > 1 || (inf == 0 && b - act > cap) {
+                continue;
+            }
+            let pos = self.stack.len();
+            let Some((row, rhs)) = st.row(p, k, b + self.row_err(i), frac, &self.lo, &self.up) else { continue };
+            // 締めるかは行を作る側が幅を見て決めた (幅が無限の連続列の下限も締めるので、ここでは割合の線を置かない)
+            let Some(res) = self.dyn_row_run(p, row, rhs, 0.0) else { continue };
+            let n = if let LeRowTighten::Done(n) = res { n } else { 0 };
+            st.found(k, n, self.infeasible);
+            // `grp` は手元にあるので、締めた列はここで待ちに積む
+            for c in pos..self.stack.len() {
+                st.note(self.stack[c].col);
+            }
+            if self.infeasible {
+                break;
+            }
+        }
+        *work += (st.stat[4] - w0) as usize;
+        self.grp = Some(st);
+        self.infeasible || self.stack.len() > s0
     }
 
     /// 試作 `ENOMOTO_MIP_CYCRULE`: 境界が変わった辺を調べ、輪の行で矛盾・固定を出す。止めたら偽 (矛盾は `infeasible`)
@@ -610,16 +680,10 @@ impl Domain {
                 self.cyc_shadow(p, st.sh.as_mut().unwrap(), &row, rhs, conf);
                 continue;
             }
-            let (pos, id) = (self.stack.len(), st.rows.len());
-            if id as i64 >= i64::from(CYC_REASON_BASE) - i64::from(i32::MIN) {
-                continue;
-            }
-            let row = std::sync::Arc::new((row, rhs));
-            st.rows.push((pos as u32, row.clone()));
-            self.cur_reason = CYC_REASON_BASE - id as i32;
+            let pos = self.stack.len();
             let frac = self.cont_step();
-            let res = self.tighten_le_row(p, row.0.iter().copied(), rhs, frac, false, |_| {});
-            self.cur_reason = saved;
+            let Some(res) = self.dyn_row_run(p, row, rhs, frac) else { continue };
+            debug_assert_eq!(self.cur_reason, saved);
             // `cyc` は手元にあるので、締めた列はここで待ちに積む
             for k in pos..self.stack.len() {
                 st.note(self.stack[k].col);
@@ -628,17 +692,12 @@ impl Domain {
                 LeRowTighten::Infeasible => {
                     add(self.conf_src, 8, 1);
                     st.found(1, 1);
-                    if self.conflict.is_none() {
-                        self.conflict = Some(ConflictSrc::Cyc(id));
-                    }
-                    self.infeasible = true;
                 }
                 LeRowTighten::Done(n) if n > 0 => {
                     add(self.conf_src, 10, n as u64);
                     st.found(1, n as u64);
                 }
                 _ => {
-                    st.rows.pop();
                     add(self.conf_src, 18, u64::from(conf));
                 }
             }
@@ -825,6 +884,8 @@ impl Domain {
             bimpl: None,
             bimpl_queue: Vec::new(),
             bimpl_stats: [0; 2],
+            grp: None,
+            dyn_rows: Vec::new(),
             cyc: if super::cycrule::mode() == 0 { None } else { super::cycrule::data(p).map(|d| Box::new(super::cycrule::State::new(p, d))) },
             cong: super::hnf::table_for(p),
             bigm: bigm_table(p),
@@ -1025,6 +1086,11 @@ impl Domain {
             }
         }
         out
+    }
+
+    /// 記録の位置 `pos` から後の変更 (列, 上限か, 変更の前の値, 変更の後の値, 理由)
+    pub(super) fn trail(&self, pos: usize) -> impl Iterator<Item = (usize, bool, f64, f64, i32)> + '_ {
+        self.stack[pos..].iter().map(|c| (c.col, c.upper, c.old, c.new, c.reason))
     }
 
     pub fn stack_len(&self) -> usize {
@@ -1534,6 +1600,9 @@ impl Domain {
         if let Some(c) = &mut self.cyc {
             c.note(j);
         }
+        if let Some(g) = &mut self.grp {
+            g.note(j);
+        }
         if !record {
             self.act_log_clear();
         }
@@ -1920,6 +1989,9 @@ impl Domain {
             self.dcap[i as usize] = old;
             self.dcap_log.pop();
         }
+        while self.dyn_rows.last().is_some_and(|r| r.0 as usize >= pos) {
+            self.dyn_rows.pop();
+        }
         if let Some(c) = &mut self.cyc {
             c.backtrack(pos);
             if let Some(sh) = &mut c.sh {
@@ -2107,6 +2179,7 @@ impl Domain {
         self.stack.clear();
         self.act_log_clear();
         self.dcap_log.clear();
+        self.dyn_rows.clear();
         if let Some(c) = &mut self.cyc {
             c.commit();
         }
@@ -2164,6 +2237,7 @@ impl Domain {
         super::dyncount::inc_main(super::dyncount::PROP_CALLS);
         let mut work = 0usize;
         let (cyc_s0, mut cyc_cut) = (self.stack.len(), false);
+        let mut grp_w = (self.n_set, 0usize);
         if let Some(c) = &mut self.cyc {
             c.mark = 0;
         }
@@ -2311,6 +2385,16 @@ impl Domain {
                 if self.bimpl.is_some() && (!self.bimpl_queue.is_empty() || (self.impl_adj.is_some() && !self.impl_queue.is_empty())) {
                     continue;
                 }
+                // 試作 `ENOMOTO_MIP_GRPACT`: ふつうの伝播が止まってから、組で見る
+                if self.grp.as_ref().is_some_and(|g| !g.idle()) {
+                    let (w, n) = (work, self.n_set);
+                    let more = self.grp_run(p, &mut work);
+                    grp_w.0 += self.n_set - n;
+                    grp_w.1 += work - w;
+                    if more && !self.infeasible {
+                        continue;
+                    }
+                }
                 break;
             };
             self.in_queue[i] = false;
@@ -2370,6 +2454,10 @@ impl Domain {
         }
         if let Some(c) = &mut self.cyc {
             c.earn((work - c.mark) as u64);
+        }
+        if let Some(g) = &mut self.grp {
+            g.base.0 += (work - grp_w.1) as u64;
+            g.base.1 += (self.n_set - grp_w.0) as u64;
         }
         // 走査した行の長さはまとめて足す (伝播の途中では読まないので、行ごとに足すのと同じ)
         DEBUG_WORK.with(|w| w.set(w.get() + work as u64));

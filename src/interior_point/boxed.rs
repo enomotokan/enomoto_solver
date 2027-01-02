@@ -599,7 +599,9 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
     for &j in lo.idx.iter().chain(up.idx.iter()) {
         top[j] += 1.0 / w0;
     }
-    if !factor_start(&mut kkt, a, &top, delta, &mut mid) {
+    // IPX の初期点を使うと決まっていれば、下の系は分解しない (点は捨てられる。大きな因子では分解 1 回が秒の単位)
+    let ipx_start = n_bnd > 0 && (tunable!("ENOMOTO_T_IPM_INIT_IPX", 0u8, u8) != 0 || warm.is_some_and(|w| w.init_ipx));
+    if !ipx_start && !factor_start(&mut kkt, a, &top, delta, &mut mid) {
         return not_solved(n, p);
     }
     for j in 0..n {
@@ -614,7 +616,9 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
     }
     rhs[n..].copy_from_slice(b);
     let mut refine_work: Vec<f64> = Vec::new();
-    kkt.solve_refined(a, &at, &top, delta, &mut rhs, REFINE_STEPS, &mut refine_work);
+    if !ipx_start {
+        kkt.solve_refined(a, &at, &top, delta, &mut rhs, REFINE_STEPS, &mut refine_work);
+    }
     let mut xi = rhs[..n].to_vec();
     let mut y = rhs[n..].to_vec();
     let mut x = xi.clone();
@@ -671,10 +675,12 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
         // 試験用 `ENOMOTO_T_IPM_INIT_IPX=1`: IPX (HiGHS) の初期点。主は境界に寄せた点からの最小ノルムの修正 (c によらない)、
         // 双対は `Aᵀ y ≈ c` の最小二乗解で別々に作り、それぞれを `1 + 1.5 × (最大の違反)` だけ持ち上げた後、相補積の
         // 平均で水準をそろえる。
-        if tunable!("ENOMOTO_T_IPM_INIT_IPX", 0u8, u8) != 0 || warm.is_some_and(|w| w.init_ipx) {
-            init_ipx(&mut kkt, a, &at, b, c, l, u, delta, &mut top, &mut mid, &mut rhs, &mut refine_work, &mut x, &mut y, &mut lo, &mut up);
+        if ipx_start {
+            if !init_ipx(&mut kkt, a, &at, b, c, l, u, delta, &mut top, &mut mid, &mut rhs, &mut refine_work, &mut x, &mut y, &mut lo, &mut up) {
+                return not_solved(n, p);
+            }
             xi.copy_from_slice(&x);
-        } else if env_def!("ENOMOTO_IPM_INIT_PICK", "0").is_some_and(|v| v == "1") && warm.is_none_or(|w| w.x.is_none() && w.y.is_none()) {
+        } else if ipm_switch!("ENOMOTO_IPM_INIT_PICK") && warm.is_none_or(|w| w.x.is_none() && w.y.is_none()) {
             // 試作 (既定オフ、analysis/lpcap_20270102): 上の初期点は費用と境界を 1 つの系に混ぜるので、大きな境界があると、その違反の分だけ全部の
             // s と z を持ち上げて μ が桁違いになる (Linf_520c 2e9、tpl-tub-ws1617 4e12。IPX の作り方なら 1e3、2e5)。そこから始めると、外れた
             // 列が戻れず収束しない。費用と右辺は大きさ 1 にそろえてあるので良い初期点の μ は 1 の桁で、反復 1 回で μ はおよそ 1 桁下がる。
@@ -683,9 +689,9 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
             let mu0 = mu(&lo, &up);
             if mu0 > 10.0 {
                 let keep = (x.clone(), y.clone(), [lo.s.clone(), lo.z.clone(), up.s.clone(), up.z.clone()]);
-                init_ipx(&mut kkt, a, &at, b, c, l, u, delta, &mut top, &mut mid, &mut rhs, &mut refine_work, &mut x, &mut y, &mut lo, &mut up);
+                let made = init_ipx(&mut kkt, a, &at, b, c, l, u, delta, &mut top, &mut mid, &mut rhs, &mut refine_work, &mut x, &mut y, &mut lo, &mut up);
                 let mu1 = mu(&lo, &up);
-                let better = mu1.is_finite() && mu1 * 10.0 < mu0;
+                let better = made && mu1.is_finite() && mu1 * 10.0 < mu0;
                 if debug {
                     eprintln!("IPM start: mu={mu0:.2e}, IPX start mu={mu1:.2e}: {}", if better { "using the IPX start" } else { "keeping the start" });
                 }
@@ -1661,7 +1667,7 @@ fn not_solved(n: usize, p: usize) -> BoxIpmResult {
     BoxIpmResult { status: Status::NotSolved, x: vec![0.0; n], y: vec![0.0; p], rc: vec![0.0; n], iters: 0, rel_res: (f64::INFINITY, f64::INFINITY, f64::INFINITY) }
 }
 
-/// IPX (HiGHS) の初期点 (`IPM::ComputeStartingPoint`) を作る ([`solve_box_lp_scaled`] の `ENOMOTO_T_IPM_INIT_IPX`)。
+/// IPX (HiGHS) の初期点 (`IPM::ComputeStartingPoint`) を作る ([`solve_box_lp_scaled`] の `ENOMOTO_T_IPM_INIT_IPX`)。系を分解できなければ偽
 #[allow(clippy::too_many_arguments)]
 fn init_ipx(
     kkt: &mut IpmKkt,
@@ -1680,14 +1686,13 @@ fn init_ipx(
     y: &mut [f64],
     lo: &mut Side,
     up: &mut Side,
-) {
+) -> bool {
     let n = x.len();
     let p = y.len();
     // 単位行列 (+ 小さな正則化) の KKT 系 [I Aᵀ; A -δI]。
     top.fill(1.0);
     if !factor_start(kkt, a, top, delta, mid) {
-        // 分解できない: 通常の初期点のまま始める
-        return;
+        return false;
     }
     // x0 = 0 を境界に寄せ、A dx = b - A x0 の最小ノルム解で直す。
     let x0: Vec<f64> = (0..n).map(|j| 0.0f64.max(l[j]).min(u[j])).collect();
@@ -1761,6 +1766,7 @@ fn init_ipx(
             side.z[k] += zs2;
         }
     }
+    true
 }
 
 /// 試験用 (課題 PDLG): 近似解から作った初期点を中心化するときの目標 μ。`ENOMOTO_T_PDLP_WARM_MU` (>0) ならその値、

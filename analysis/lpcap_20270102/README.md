@@ -62,6 +62,13 @@ ns1644855 (4T、拡大系 1.33 億): 更新行列の置き場 4,008 → 189 MB�
 
 早い切り替えの兆しとして挙がっていた「残差の下がり・解き直しの回数」は、storm・Linf・tpl では求解が終始正確なので兆しにならない。
 
+### なぜ元の初期点の μ が 1e9 になるか
+
+PIQP 型の初期点は、費用と境界を 1 つの系の右辺に入れて解き、境界の外れ s̃ とその乗数を `ν̃ = -s̃` と置く。つまり主の外れがそのまま双対の外れになる。負の成分を無くす
+ために、**いちばん外れた 1 本**の量 V の 1.5 倍の桁を、全部の s と全部の z に足す。だから平均の積 μ はおよそ V² になる。Linf_520c では全部の s が 4.7e4 になり
+(boxed.rs の前からの注)、その 2 乗 2.2e9 は測った μ 2.39e9 と合う。IPX 型は主の外れで s を、双対の外れで z を別々に持ち上げるので、主だけが大きく外れた問題では
+μ は V² でなく V の桁で済む (Linf_520c 9.6e2)。目盛りをそろえるのが効くのは V 自体を小さくするから、というのは推測で、V は測っていない。
+
 ### 拡大系 (LDLᵀ) の密な前線と、右辺 1 本の求解
 
 演算量の 9 割以上は根に近い密な前線の対角の分解。LLᵀ にはかたまりごとの分解 (`chol_blocked`) があるのに、LDLᵀ は faer の密な分解のままだった。
@@ -70,6 +77,10 @@ triptim1 1.22 → 1.06。
 
 `ENOMOTO_IPM_SOLVE_KERNEL=1` (既定オフ、`multifrontal::solve1`): 右辺 1 本の求解を 8 列ずつなぞる行列ベクトル積で行い、大きな前線を並列に分ける。1 回の求解:
 1T は physiciansched3-3 33.9 → 29.4 ms、triptim1 23.2 → 20.2、qap15 15.4 → 13.6、supportcase10 11.6 → 11.8。3 スレッドは physi 34.0 → 18.7、triptim1 13.5 → 9.3。
+元の道は木の枝どうしは並列だが、前線 1 つの中は逐次だった。核は 3 スレッドのとき大きな前線の中も分けるので、1T より 3T の得が大きいのはそのためと見ている
+(並列を切った 3 スレッドの比べはしていない)。取り消した「6〜8 倍」は確認用ビルドだけの差で、呼ぶ手間・詰め直し・命令の幅・読み直しへの内訳は測っていない。
+核の形: 前進は 8 列ずつの足し込み、後退は 1 列ずつの内積 (32 要素ずつ足す)、三角を含むかたまりは 64 列。
+s100 で外したのは核が悪いからではなく、並びでも割れる問題の当たり外れ。
 
 ### 初期点を替えるときは、行・列の目盛りもそろえて始める
 
@@ -89,3 +100,140 @@ triptim1 1.22 → 1.06。
 ### 系を手間の見込みで選ぶ (`KKT_WORK`)
 
 正式なビルドでは効く (4T、切 → 入、1 走): triptim1 元 11.7 → 9.5 秒・q1 31.5 → 9.7 秒、physiciansched3-3 43.8 → 31.8 秒、qap15 12.5 → 10.5 秒、rail01 9.4 → 9.7 秒。
+
+## 仕事 3 の結果
+
+腕: 切 = 既定、入 (`on3`) = `ENOMOTO_IPM_FACTOR_FIT`・`LDLT_BLOCK`・`AUG_LB`・`INIT_PICK`・`PROGRESS`・`KKT_WORK` を全部 1。正式なビルド、切・入を交互に直列。
+列は 切の秒・入の秒・(秒+10) の比・状態・最大 RSS。
+
+### 測った後に変えたこと (全部)
+
+1. 初めの束 (`on`、res.jsonl) は求解の核 `SOLVE_KERNEL` も入れていた。見張りの s100 が 22.6 → 109.6 秒で線を破り、切り替えを 1 つずつ入れて (s100.jsonl) 核だけが訳と
+   分かったので、**結果を見てから束から外した**。切の側も q2 の並びでは 60 秒で解けない (丸めの差で当たり外れが替わる問題)。核の得は全体の数 %。
+2. nug08-3rd が (秒+10) の比 1.21 (3 回ずつの中央値でも 1.18) で線を越えた。訳は 2 つ: 始め直しで使わない初期点の分解を 1 回余計にしていた (版 g4 で省いた。
+   これだけでは足りない)、`KKT_WORK` が LDLᵀ の演算を LLᵀ と同じ値段で数えていた。後者は `LDLT_FLOP_COST` = 1.19 (実測の中央値) を足した。直した版 g5 の 3 回ずつの中央値は 57.6 対 58.0 秒 (比 1.005)。1.19 は nug08-3rd 自身の値も含む 5 問から決めた数で、比べの結果が変わるのは手間の比が 1〜1.19 の間の問題だけ。
+
+### 解けなかったものが解けた (4T、上限 600 秒)
+
+| 問題 | 並び | 元 (LP4T の計測) | 入 | 答えの照合 |
+|---|---|---|---|---|
+| tpl-tub-ws1617 | 元 | 600 秒で未解決 | 175.5 秒 | HiGHS (HiPO、479 秒) の 120698.0342404723 と一致 |
+| tpl-tub-ws1617 | q1 | 600 秒で未解決 | 184.6 秒 | 同上 |
+| tpl-tub-ws1617 | q2 | (測っていない) | 188.5 秒 | 同上 |
+| neos-3025225 | 元 | 171.8 秒 | 166.8 秒 | HiGHS (IPX 128 秒・HiPO 268 秒) の 0.0525740520 と一致 |
+| neos-3025225 | q1 | 600 秒で未解決 | 269.1 秒 (RSS 6.3 GB) | 同上 |
+| neos-3025225 | q2 | (測っていない) | 273.2 秒 (RSS 5.8 GB) | 同上 |
+| Linf_520c | 元 | 600 秒で未解決 | 600 秒で未解決 | 内点法は 38 秒で終わる。下の注 |
+
+注 (Linf_520c): 終わったのは目盛り後の絶対の許容 (1e-8) に届いたからで、目的値 (目盛り後 3e-8) に対するギャップは約 22% 残る。点の質は良くない。その後の
+最初の基底作りが 560 秒たっても終わらない。正規方程式のままだと目盛りをそろえても 31 反復で進みが止まる (進み止めが働く)。
+
+### 4T、元の並び・q1・q2 (版 g3、res3.jsonl)
+
+```
+4T lp  supportcase10                    7.4     8.1  1.040 optimal/optimal MB 488/484
+4T lp  triptim1                        10.0     9.4  0.968 optimal/optimal MB 574/415
+4T lp  opm2-z10-s4                     10.8    10.5  0.985 optimal/optimal MB 827/753
+4T lp  physiciansched3-3               45.0    31.4  0.753 optimal/optimal MB 1051/886
+4T lp  scpm1                          104.6    53.2  0.552 optimal/optimal MB 2172/2073
+4T lp  supportcase22                    7.8     7.5  0.983 optimal/optimal MB 1234/1232
+4T lp  bab2                             9.5     9.2  0.986 optimal/optimal MB 606/606
+4T lp  qap15                           11.0    10.0  0.953 optimal/optimal MB 487/407
+4T lp  map10                           10.4    10.0  0.984 optimal/optimal MB 385/373
+4T lp  k1mushroom                      10.2    10.6  1.023 optimal/optimal MB 980/947
+4T lp  rail01                           9.8     9.7  0.993 optimal/optimal MB 368/370
+4T lp  cont1                           12.7    12.4  0.989 optimal/optimal MB 934/934
+4T lp  map16715-04                     11.7    12.2  1.022 optimal/optimal MB 374/372
+4T lp  snp-02-004-104                  13.0    12.6  0.983 optimal/optimal MB 457/458
+4T lp  gfd-schedulen180f7d50m30k18     15.0    15.0  0.999 optimal/optimal MB 1408/1582
+4T lp  s250r10                         17.1    17.6  1.018 optimal/optimal MB 623/625
+4T lp  buildingenergy                  21.3    20.7  0.982 optimal/optimal MB 1065/1058
+4T lp  neos-5052403-cygnet             17.8    17.1  0.977 optimal/optimal MB 1877/1960
+4T lp  ex9                             22.9    21.5  0.958 optimal/optimal MB 624/624
+4T lp  s100                            22.5    23.1  1.020 optimal/optimal MB 944/935
+4T lp  neos                            22.2    20.4  0.944 optimal/optimal MB 957/945
+4T lp  ex10                            28.4    24.9  0.911 optimal/optimal MB 1156/1112
+4T lp  square41                        30.2    19.3  0.730 optimal/optimal MB 1764/1823
+4T lp  rail02                          29.9    29.6  0.993 optimal/optimal MB 714/709
+4T lp  neos3                           34.3    33.1  0.974 optimal/optimal MB 2353/2170
+4T lp  nug08-3rd                       52.0    65.2  1.212 optimal/optimal MB 2524/2112
+4T lp  cont11                          55.9    58.4  1.038 optimal/optimal MB 1023/1069
+4T lp  stormG2_1000                   101.5   106.4  1.044 optimal/optimal MB 3028/2979
+4T q1  supportcase10                    7.9     7.9  1.004 optimal/optimal MB 490/489
+4T q1  triptim1                        28.2     7.8  0.467 optimal/optimal MB 576/418
+4T q1  opm2-z10-s4                     10.3    10.3  1.001 optimal/optimal MB 815/786
+4T q1  physiciansched3-3               43.4    29.5  0.740 optimal/optimal MB 1128/890
+4T q1  scpm1                          103.1    52.4  0.552 optimal/optimal MB 2052/2063
+4T q2  supportcase10                    8.2     8.1  0.991 optimal/optimal MB 510/501
+4T q2  triptim1                        10.2     8.5  0.918 optimal/optimal MB 561/412
+4T q2  opm2-z10-s4                     11.0    10.9  0.996 optimal/optimal MB 795/787
+4T q2  physiciansched3-3               45.7    34.2  0.795 optimal/optimal MB 1101/913
+4T q2  scpm1                          100.0    53.0  0.573 optimal/optimal MB 2141/2075
+('4', 'lp') 28 幾何平均 0.9564 最悪 1.212
+('4', 'q1') 5 幾何平均 0.7184 最悪 1.004
+('4', 'q2') 5 幾何平均 0.8376 最悪 0.996
+```
+
+### 足した 4T と、1T (版 g4、res4.jsonl)
+
+```
+4T lp  nug08-3rd                       51.5    62.7  1.181 optimal/optimal MB 2327/2104
+4T lp  rail01                           9.0     8.7  0.985 optimal/optimal MB 369/372
+4T lp  qap15                           10.2     9.4  0.957 optimal/optimal MB 491/410
+4T lp  snp-02-004-104                  13.9    13.9  1.000 optimal/optimal MB 463/479
+1T lp  supportcase10                   32.6    31.9  0.983 optimal/optimal MB 453/446
+1T lp  triptim1                        36.2    26.8  0.797 optimal/optimal MB 497/352
+1T lp  opm2-z10-s4                     38.8    38.5  0.994 optimal/optimal MB 764/716
+1T lp  physiciansched3-3              154.6   103.7  0.691 optimal/optimal MB 923/721
+1T lp  scpm1                          281.2   215.7  0.775 optimal/optimal MB 1853/1903
+1T q1  supportcase10                   33.0    33.7  1.016 optimal/optimal MB 441/441
+1T q1  triptim1                        60.8    27.8  0.533 optimal/optimal MB 492/352
+1T q1  opm2-z10-s4                     43.8    43.6  0.996 optimal/optimal MB 754/709
+1T q1  physiciansched3-3              173.8   109.3  0.649 optimal/optimal MB 981/712
+1T q1  scpm1                          264.2   208.4  0.797 optimal/optimal MB 1855/1905
+1T q2  supportcase10                   35.7    36.2  1.010 optimal/optimal MB 438/446
+1T q2  triptim1                        39.8    27.7  0.757 optimal/optimal MB 502/356
+1T q2  opm2-z10-s4                     40.8    42.3  1.029 optimal/optimal MB 797/754
+1T q2  physiciansched3-3              205.4   131.4  0.656 optimal/optimal MB 951/767
+('4', 'lp') 4 幾何平均 1.0273 最悪 1.181
+('1', 'lp') 5 幾何平均 0.8394 最悪 0.994
+('1', 'q1') 5 幾何平均 0.7747 最悪 1.016
+('1', 'q2') 4 幾何平均 0.8477 最悪 1.029
+```
+
+### 版 g5 (e9b9172ba、res5.jsonl)
+
+```
+4T lp  nug08-3rd                       57.6    58.0  1.005 optimal/optimal MB 2559/2371
+1T q2  scpm1                          300.9   234.5  0.786 optimal/optimal MB 2006/1903
+4T lp  ns1644855                      153.1   161.1  1.049 optimal/optimal MB 719/2381
+4T q1  ns1644855                      183.8   184.4  1.003 optimal/optimal MB 875/2394
+4T q2  ns1644855                      600.1   292.8  0.496 time_li/optimal MB 713/1983
+1T lp  ns1644855                      166.6   191.8  1.142 optimal/optimal MB 641/2055
+('4', 'lp') 2 幾何平均 1.0269 最悪 1.049
+('1', 'q2') 1 幾何平均 0.7864 最悪 0.786
+('4', 'q1') 1 幾何平均 1.0030 最悪 1.003
+('4', 'q2') 1 幾何平均 0.4963 最悪 0.496
+('1', 'lp') 1 幾何平均 1.1424 最悪 1.142
+```
+
+### 線との照らし合わせ
+
+- 誤答 0: 切・入の目的値は全走で相対 1e-6 以内。元で解けなかった問題は HiGHS の値と一致。
+- メモリ切れ 0。cgroup を 6 GB に絞った neos-3025225 の q1 (入、3 スレッド) も 366 秒で最適、最大 5.1 GB、上限への衝突 0 回。
+- 見張り 22 問 (4T、元の並び。計り直した rail01・qap15・snp は g4、nug08-3rd は g5 の 3 回の中央値、ほかは g3): (秒+10) の比の幾何平均 **0.974**
+(いちばん縮んだ square41 を除くと 0.988)、最悪 cont11 1.038・k1mushroom 1.023。
+- 当たる問題で線 (比 0.87 以下か、解けるようになった): tpl-tub-ws1617・neos-3025225 (q1)・ns1644855 (q2)・scpm1・physiciansched3-3・triptim1。
+  動かない: supportcase10・opm2-z10-s4・stormG2_1000。届かない: Linf_520c・L1_sixm250obs (因子が約 160 GB)。
+- 際どいもの: ns1644855 の 1T は 166.6 → 191.8 秒 (比 1.142、線は 1.15、1 走)。訳は分けていない (内点法は 1 反復もしていない)。
+- check_default は切・入とも 6 問一致。pytest 134 件、cargo test (push の検査) 合格。
+
+版が混じっている点: g3 → g4 → g5 の間の自分の変更が道筋を変えるのは、初期点を替えた問題 (Linf_520c・tpl-tub-ws1617・qap15・rail01・snp-02-004-104・nug08-3rd) と、
+系の手間の比が 1〜1.19 の間の問題だけと考えている。見張りの全部を g5 で測り直してはいない。1T の見張りも測っていない。
+
+### 仕事 1 の (ii) の形
+
+「分解の手間を単体法の進みと比べて見合うか」は、新しい判定を作っていない。4T は内点法と単体法が別のスレッドで並んで走るので、上限を外しても単体法はほぼ遅くならない
+(ns1644855 の比 1.05・1.00)。1T は、既定の交互 (`ENOMOTO_LP_ALT1T`) がもうこの比べをしている: 記号分解の後に「1 反復の手間 × 見込みの反復数」(`alt_ipm_work`) を
+申し出て、二段解法の手間がそこに届くまで内点法を始めない (`alt_reserve`)。ns1644855 の 1T では、上限を外しても内点法は 1 反復もせず (記録は `xo_ipm_iters` 0)、
+二段解法が勝った。それでも 25 秒遅い (1 走) 訳は分けていない。

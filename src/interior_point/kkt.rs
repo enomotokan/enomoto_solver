@@ -2166,6 +2166,11 @@ impl NormalKkt {
     }
 }
 
+/// 拡大系の分解 (LDLᵀ、`ENOMOTO_IPM_LDLT_BLOCK` あり) の演算 1 つの時間が、正規方程式の分解 (LLᵀ) の何倍か (`ENOMOTO_IPM_KKT_WORK` の比べで使う)。
+/// 初めの分解 5 回の秒を演算量で割った比 (1 スレッド) の中央値: qap15 0.82・triptim1 1.18・supportcase10 1.31・opm2-z10-s4 1.31。この重みで選びが替わる
+/// nug08-3rd の比 (1.19、4 スレッド) は決めるのに使っていない (analysis/lpcap_20270102)
+const LDLT_FLOP_COST: f64 = 1.245;
+
 /// 内点法の Newton 系 `[diag(top) A^T; A -δI]` の解法: 正規方程式 (既定) か拡大系。
 pub enum IpmKkt {
     Normal(NormalKkt),
@@ -2244,11 +2249,14 @@ impl IpmKkt {
             // 試作 `ENOMOTO_IPM_KKT_WORK` (既定オフ、analysis/lpcap_20270102): r 倍という固定の比の代わりに、反復 1 回の手間の見込み
             // ([`Self::iter_work`]、分解と求解の仕事の量に実測の重みを掛けたもの) を比べ、軽い方を使う。下限での打ち切りも、分解の演算量の下限だけで
             // 拡大系の 1 反復より重いときだけにする (選ばれる系は全部作って比べたときと同じ)
-            let by_work = env_def!("ENOMOTO_IPM_KKT_WORK", "0").is_some_and(|v| v == "1");
+            let by_work = ipm_switch!("ENOMOTO_IPM_KKT_WORK");
             let (nz, nc) = (a.compute_nnz(), a.ncols());
+            // LDLᵀ の演算 1 つは LLᵀ の [`LDLT_FLOP_COST`] 倍かかるので、その分を拡大系に足して比べる (手間の時計 `iter_work` の数え方は変えない)
+            let w_fl = crate::ticks::ic_weights()[crate::ticks::IC_FLOPS];
+            let aug_work = |ak: &IpmKkt| ak.iter_work(nz, nc) + (LDLT_FLOP_COST - 1.0) * w_fl * ak.factor_flops();
             let heavier = |fl_n: f64, ak: &IpmKkt| {
                 if by_work {
-                    crate::ticks::ic_weights()[crate::ticks::IC_FLOPS] * fl_n > ak.iter_work(nz, nc)
+                    w_fl * fl_n > aug_work(ak)
                 } else {
                     fl_n > r * ak.factor_flops()
                 }
@@ -2272,7 +2280,7 @@ impl IpmKkt {
             // 試作 `ENOMOTO_IPM_AUG_LB` (既定オフ、analysis/lpcap_20270102): 正規方程式を密に分解しても (`p³/3`) 拡大系の下限の目安の r 倍に届かないなら、
             // 比べる結果は決まっているので拡大系を組まない。scpm1 (5,000 行 × 50 万列、正規方程式はほぼ密) は、組んで捨てる拡大系の AMD が
             // 内点法の反復 35 回とほぼ同じ時間だった
-            let aug_lb_on = env_def!("ENOMOTO_IPM_AUG_LB", "0").is_some_and(|v| v == "1");
+            let aug_lb_on = ipm_switch!("ENOMOTO_IPM_AUG_LB");
             let mut skip_aug = false;
             let mut lost = false;
             let nk = NormalKkt::new_unless(a, &mut |lb, lb_aug| {
@@ -2304,9 +2312,9 @@ impl IpmKkt {
                     if let Some(ak) = aug.take().unwrap_or_else(|| Self::try_augmented(a)) {
                         let fl_a = ak.factor_flops();
                         if env_str!("ENOMOTO_DEBUG_IPM").is_some() {
-                            eprintln!("IpmKkt: normal flops {fl_n:.2e} vs augmented {fl_a:.2e} (ratio {r}), work per iteration {:.2e} vs {:.2e}", nk.iter_work(nz, nc), ak.iter_work(nz, nc));
+                            eprintln!("IpmKkt: normal flops {fl_n:.2e} vs augmented {fl_a:.2e} (ratio {r}), work per iteration {:.2e} vs {:.2e}", nk.iter_work(nz, nc), aug_work(&ak));
                         }
-                        if if by_work { nk.iter_work(nz, nc) > ak.iter_work(nz, nc) } else { heavier(fl_n, &ak) } {
+                        if if by_work { nk.iter_work(nz, nc) > aug_work(&ak) } else { heavier(fl_n, &ak) } {
                             return Some(ak);
                         }
                     }

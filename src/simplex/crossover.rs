@@ -1057,10 +1057,10 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
     let retry_unconv = retry_pc != 0 && tunable!("ENOMOTO_T_XO_IPM_RETRY_UNCONV", 0u8, u8) != 0;
     // 試作 `ENOMOTO_IPM_PROGRESS` (既定オフ、analysis/lpcap_20270102): 反復の上限の代わりに進みで止め ([`WarmStart::progress_stop`])、止まったら
     // 行・列をそろえ、初期点も IPX の作り方に替えてやり直す。やり直しも同じ規則で止まる
-    let progress = retry_pc != 0 && env_def!("ENOMOTO_IPM_PROGRESS", "0").is_some_and(|v| v == "1");
+    let progress = retry_pc != 0 && ipm_switch!("ENOMOTO_IPM_PROGRESS");
     let max_iters = if progress && env_str!("ENOMOTO_T_IPM_MAX_ITERS").is_none() { usize::MAX } else { max_iters };
     // 試作 `ENOMOTO_IPM_INIT_PICK` (既定オフ、同じ README): 初期点を IPX の作り方に替えるなら、行・列もそろえてから始める
-    let pick = retry_pc != 0 && env_def!("ENOMOTO_IPM_INIT_PICK", "0").is_some_and(|v| v == "1");
+    let pick = retry_pc != 0 && ipm_switch!("ENOMOTO_IPM_INIT_PICK");
     let _ = (crate::interior_point::boxed::take_no_progress(), crate::interior_point::boxed::take_rescale());
     let mut ipm = if let Some((gx, gy, _)) = xo.given_point {
         BoxIpmResult {
