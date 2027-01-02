@@ -2226,12 +2226,17 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
     // ピボットを選ぶ Markowitz 消去 ([`sparse_lu::MarkowitzColumnSelector`]) を別に始め、2 つを手間の予算を倍々に増やしながら
     // 交互に進めて、先に終わった方を使う。どちらが速いかを大きさで決め打ちせず、遅い方に払う手間は速い方の定数倍で済む。
     // 順を先に決める消去は、塊の中の並びが偶然よい (帯状など) ときだけ安く、並べ替えると急に密になる (cont1・cont11)。
-    let li_lu = env_def!("ENOMOTO_XO_LI_LU", "0").is_some() && int_hint.is_none() && matches!(li_order, 0 | 3);
+    let li_lu_on = env_def!("ENOMOTO_XO_LI_LU", "0").is_some_and(|v| matches!(v, "1" | "2"));
+    let li_lu = li_lu_on && int_hint.is_none() && matches!(li_order, 0 | 3);
     let cand_nnz = cand_b[..tier1].iter().map(|&j| col(std, j).len()).sum::<usize>() as f64;
     // Markowitz 消去の用意 (行への並べ替え・次数のバケット・列の写し) の手間の見積もり。これを超えるまでは始めない
     let mut lu_next = LI_LU_SETUP_WORK * (cand_nnz + m as f64);
     let mut lu: Option<sparse_lu::MarkowitzColumnSelector> = None;
     let mut lu_won = false;
+    // `=2`: マッチングの順 (上) は使わない。大きな塊ではマッチングを作るだけで数秒かかり (cont11 で 4.9 秒)、塊が大きくて結局使えない
+    if li_lu && env_def!("ENOMOTO_XO_LI_LU", "0").is_some_and(|v| v == "2") {
+        li_match_ok = false;
+    }
     let mut lu_tick = 0usize;
     for &j in &cand_b {
         if sel.full() {
