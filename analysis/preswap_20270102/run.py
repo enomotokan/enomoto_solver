@@ -1,5 +1,5 @@
 """腕を並べて解く: python3 run.py <出力.jsonl> <秒> <スレッド> <種,..> <並列> <腕,..> <問題の一覧のファイル | 問題,..> → 出力.jsonl と logs/
-腕: a = 元の MPS、b = HiGHS の前処理の後 (mkb.py)、q1・q2 = a の行と列を並べ替えたもの (../frac_20261226/permute_mps.py)、b1 = b の並べ替え。
+腕 (名=MPS とも書ける): a = 元の MPS、b = HiGHS の前処理の後 (mkb.py)、q1・q2 = a の行と列を並べ替えたもの (../frac_20261226/permute_mps.py)、b1 = b の並べ替え。
 REORDER=0 は環境変数 PSW_REORDER0=1 で全部の腕に付ける (段 2)。並列 1 のときは計測中の印を置く。済んだ組は飛ばす。組の順は 問題 → 種 → 腕 (腕は続けて交互)。"""
 import atexit, gzip, json, os, re, subprocess, sys, threading
 from concurrent.futures import ThreadPoolExecutor
@@ -12,7 +12,9 @@ if K == 1:
     MK.write_text(f"pid {os.getpid()}\nwhat preswap run\n"); atexit.register(lambda: MK.unlink(missing_ok=True))
 V = (Path("/home/user/psw/VERSION").read_text().strip())  # ビルドした版 (HEAD ではない)
 env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")} | dict(OPENBLAS_NUM_THREADS="1", PYTHONPATH="/home/user/psw/python", ENOMOTO_MIP_LOG="1") | (dict(ENOMOTO_MIP_REORDER="0") if R0 else {})
+XP = {a.split("=")[0]: Path(a.split("=")[1]) for a in arms if "=" in a}; arms = [a.split("=")[0] for a in arms]  # 腕は 名=MPS とも書ける (1 問だけの試し)
 def mps(p, a):
+    if a in XP: return XP[a]
     if a in "ab": return C / f"{p}.mps" if a == "a" else HP / f"{p}__hp.mps"
     s, k = mps(p, "b" if a[0] == "b" else "a"), a[-1]; f = PM / f"{s.stem}__q{k}.mps"
     if not f.exists(): subprocess.run([sys.executable, "-I", str(W / "analysis/frac_20261226/permute_mps.py"), str(s), str(f), k], check=True)
@@ -31,6 +33,7 @@ def parse(e):
     return g
 def one(j):
     p, s, a = j; f = mps(p, a)
+    if a[0] == "b" and a not in XP and not f.exists(): return print(p, a, "b の MPS なし", flush=True)
     q = subprocess.run([sys.executable, str(W / "analysis/rel240g_20261228/worker.py"), "ours", str(f), str(TL), T, "1e-4"], env=env | dict(ENOMOTO_T_MIP_SEED=s), capture_output=True, text=True, errors="replace", cwd="/")
     r = next((json.loads(l) for l in reversed(q.stdout.splitlines()) if l.startswith("{")), dict(status="crash", rc=q.returncode, err=q.stderr[-300:]))
     with gzip.open(D / "logs" / f"{out.stem}_{p}_{a}_s{s}.log.gz", "wt") as g: g.write(q.stdout + "\n".join(l[:400] for l in q.stderr.splitlines()))
