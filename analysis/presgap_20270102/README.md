@@ -283,11 +283,11 @@ h = HiGHS の前処理だけ (対照)、d = その上で 1 本化 + しきい値
 
 | 手 | 当たる問題 | 行の 5% 以上に当たる問題 | 根の LP が隙間の 5% 以上上がる問題 |
 |---|---|---|---|
-| (1) 何本もの係数をまとめて締める | 36 | mushroom-best 95%・lectsched-5-obj 69%・bnatt400 40%・bnatt500 40%・roll3000 10%・neos-2657525-crna 6%・neos-960392 6% | **3**: n5-3 2884→3801 (18%)・mushroom-best (11%)・lectsched-5-obj 8.69→10.42 (11%) |
+| (1) 何本もの係数をまとめて締める | 37 | mushroom-best 95%・lectsched-5-obj 69%・bnatt400 40%・bnatt500 40%・roll3000 10%・neos-2657525-crna 6%・neos-960392 6% | **3**: n5-3 2884→3801 (18%)・mushroom-best (11%)・lectsched-5-obj 8.69→10.42 (11%) |
 | (3) ちょうど 1 つの等式にする (gate) | 11 | 0 (最大 irish-electricity 2.5%) | 0 |
 | (3) and の形 (数えだけ) | 22 | widden 17%・piperout-27・triptim1・piperout-08・supportcase10・gfd-schedulen | 書き換えなし |
 | (4) 含意による短縮 | 20 | turama 64%・hypothyroid-k1 10% | 0 (turama の LP は 60 秒で終わらず) |
-| (4) ほかの行との自己包含 | 6 | bobin 70% | 0 (graph20-20-1rand が −37→−36 で 4%) |
+| (4) ほかの行との自己包含 | 7 | bobin 70% | 0 (graph20-20-1rand が −37→−36 で 4%) |
 | (5) y = a + (b − a) x | 9 | 列の 1% 未満 (istanbul 175 本が最大) | 代入なので不変 |
 
 - (5) は「1 本の行の伝播だけで両側とも決まる組」だけの数え (少なめに出る)。
