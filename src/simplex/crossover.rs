@@ -2165,9 +2165,16 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
     // 基底の候補 B の列と行の二部マッチングから、B をブロック上三角に並べる順 (各列の非零の行にマッチした列を先に。強連結成分は
     // 1 かたまり) と、優先するピボット行 (マッチした行) を作る。三角の部分では消去もフィルも起きない。従来の順 (非零の少ない順)
     // で消去の手間が予算を超えたときだけ、この順で選び直す (下の `ENOMOTO_T_XO_LI_ELIM_BUDGET`)。
-    let matching_order = || -> (Vec<(usize, Option<usize>)>, usize) {
-        let adj: Vec<Vec<usize>> = cand_b.iter().map(|&j| col(std, j).iter().filter(|&&(_, v)| v != 0.0).map(|&(i, _)| i).collect()).collect();
-        let mt = crate::graph::max_bipartite_matching(&adj, m);
+    // 探索 `mr` (候補ごとの非零の行の一覧と途中のマッチング) は呼び出しをまたいで続け、手間の累計が `limit` を超えたら `None`
+    let mut matcher: Option<(Vec<Vec<usize>>, crate::graph::BipartiteMatcher)> = None;
+    let matching_order = |mr: &mut Option<(Vec<Vec<usize>>, crate::graph::BipartiteMatcher)>, limit: u64| -> Option<(Vec<(usize, Option<usize>)>, usize)> {
+        let (adj, mt) = mr.get_or_insert_with(|| {
+            (cand_b.iter().map(|&j| col(std, j).iter().filter(|&&(_, v)| v != 0.0).map(|&(i, _)| i).collect()).collect(), crate::graph::BipartiteMatcher::new(m))
+        });
+        if !mt.run(adj, limit) {
+            return None;
+        }
+        let mt = mt.match_rows(adj.len());
         // 行 → その行にマッチした候補 (の位置)。
         let mut owner = vec![usize::MAX; m];
         for (c, r) in mt.iter().enumerate() {
@@ -2193,7 +2200,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         if debug {
             eprintln!("CROSSOVER basis order by matching: matched {} / {}, blocks {} (largest {big}) t={:.3}s", mt.iter().filter(|r| r.is_some()).count(), cand_b.len(), comps.len(), t0.elapsed().as_secs_f64());
         }
-        (ord, big)
+        Some((ord, big))
     };
     let mut sel = BasisSelector::new(m, n);
     // `ENOMOTO_IPM_G5CANCEL` (既定で使う、`=0` で使わない): 基底の選択の候補のループでも 16 列ごとに止めの合図を見る ([`g5cancel_tick`])。
@@ -2236,44 +2243,70 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
     // ピボットを選ぶ Markowitz 消去 ([`sparse_lu::MarkowitzColumnSelector`]) を別に始め、2 つを手間の予算を倍々に増やしながら
     // 交互に進めて、先に終わった方を使う。どちらが速いかを大きさで決め打ちせず、遅い方に払う手間は速い方の定数倍で済む。
     // 順を先に決める消去は、塊の中の並びが偶然よい (帯状など) ときだけ安く、並べ替えると急に密になる (cont1・cont11)。
-    let li_lu_on = env_def!("ENOMOTO_XO_LI_LU", "0").is_some_and(|v| matches!(v, "1" | "2"));
+    // 上のマッチングの順は 3 つ目の相手で、三角に近い問題ではいちばん速い (rmine15・opm2-z10-s4)。大きな塊では増加路の探索だけで
+    // 数秒かかる (cont11 で 4.9 秒) ので、これにも同じ手間の予算を掛ける。始める条件は今と同じで、Markowitz より先に試す。
+    let li_lu_on = env_def!("ENOMOTO_XO_LI_LU", "0").is_some_and(|v| v != "0");
     let li_lu = li_lu_on && int_hint.is_none() && matches!(li_order, 0 | 3);
     let cand_nnz = cand_b[..tier1].iter().map(|&j| col(std, j).len()).sum::<usize>() as f64;
     // Markowitz 消去の用意 (行への並べ替え・次数のバケット・列の写し) の手間の見積もり。これを超えるまでは始めない
-    let mut lu_next = LI_LU_SETUP_WORK * (cand_nnz + m as f64);
+    let lu_setup = LI_LU_SETUP_WORK * (cand_nnz + m as f64);
+    let mut lu_next = lu_setup;
+    // 今の消去の手間が倍になるごとの (手間, 試した列の数)。残りの手間の見積もりに使う (前の半分の手間より後の 1 列の平均 × 残りの列数)
+    let mut lu_marks = vec![(0.0f64, 0usize)];
     let mut lu: Option<sparse_lu::MarkowitzColumnSelector> = None;
     let mut lu_won = false;
-    // `=2`: マッチングの順 (上) は使わない。大きな塊ではマッチングを作るだけで数秒かかり (cont11 で 4.9 秒)、塊が大きくて結局使えない
-    if li_lu && env_def!("ENOMOTO_XO_LI_LU", "0").is_some_and(|v| v == "2") {
-        li_match_ok = false;
-    }
+    // マッチングの順の探索 (辺 1 本は離れた所を読むので、Markowitz の用意の非零 1 個と同じ重みで数える) に次に手間を掛ける、今の消去の手間 (試作だけ。既定では 1 回で最後まで探す)
+    let mut match_next = 0.0f64;
     let mut lu_tick = 0usize;
-    for &j in &cand_b {
+    for (tried, &j) in cand_b.iter().enumerate() {
         if sel.full() {
             break;
         }
         if g5cancel_tick(&mut g5k) {
             return None;
         }
-        if li_match_ok && sel.stat[1] as f64 > elim_budget {
-            let (ord, big) = matching_order();
-            if big <= match_max_block {
-                switched = Some(ord);
-                break;
+        let static_work = (sel.stat[0] + sel.stat[1] + sel.stat[3]) as f64;
+        if li_match_ok && sel.stat[1] as f64 > elim_budget && static_work > match_next {
+            match matching_order(&mut matcher, if li_lu { (static_work / LI_LU_SETUP_WORK) as u64 } else { u64::MAX }) {
+                Some((ord, big)) if big <= match_max_block => {
+                    switched = Some(ord);
+                    break;
+                }
+                Some(_) => li_match_ok = false,
+                None => {
+                    if match_next == 0.0 {
+                        crate::phase_timing::record("xo_li_lu_match_unfinished", static_work);
+                    }
+                    match_next = 2.0 * static_work;
+                    if debug {
+                        eprintln!("CROSSOVER basis order by matching: unfinished at work {static_work:.3e} t={:.3}s", t0.elapsed().as_secs_f64());
+                    }
+                }
             }
-            li_match_ok = false;
         }
-        if li_lu && (sel.stat[0] + sel.stat[1] + sel.stat[3]) as f64 > lu_next {
+        if li_lu && static_work > 2.0 * lu_marks[lu_marks.len() - 1].0 {
+            lu_marks.push((static_work, tried));
+        }
+        // マッチングの順をまだ試していない間は、その始める条件の分だけ待つ。もうすぐ終わる (残りの見積もりが用意の手間に届かない) なら任せる
+        let lu_due = li_lu && static_work > if li_match_ok && matcher.is_none() { elim_budget + lu_next } else { lu_next } && {
+            let &(w0, k0) = lu_marks.iter().rev().find(|q| q.0 <= 0.5 * static_work).unwrap_or(&lu_marks[0]);
+            (static_work - w0) / (tried - k0).max(1) as f64 * (cand_b.len() - tried) as f64 > lu_setup
+        };
+        if lu_due {
+            let first = lu.is_none();
             let lt0 = Instant::now();
             let l = lu.get_or_insert_with(|| {
                 let cols: Vec<&[(usize, f64)]> = cand_b[..tier1].iter().map(|&j| col(std, j)).collect();
                 sparse_lu::MarkowitzColumnSelector::new(m, &cols, sel.piv_rel, tunable!("ENOMOTO_T_XO_LI_TOL", prm::LI_TOL, f64))
             });
-            let fin = l.run(lu_next, &mut || g5cancel_tick(&mut lu_tick));
+            let fin = l.run(static_work, &mut || g5cancel_tick(&mut lu_tick));
+            if fin.is_none_or(|f| f) || first {
+                crate::phase_timing::record(if fin == Some(true) { "xo_li_lu_won" } else { "xo_li_lu_started" }, l.work() as f64);
+            }
             if debug {
                 eprintln!(
-                    "CROSSOVER basis markowitz: static work={} tried={g5k} | pivots={} rejected={} work={} done={fin:?} took={:.3}s t={:.3}s",
-                    sel.stat[0] + sel.stat[1] + sel.stat[3], l.pivots.len(), l.rejected, l.work(), lt0.elapsed().as_secs_f64(), t0.elapsed().as_secs_f64()
+                    "CROSSOVER basis markowitz: static work={static_work} tried={g5k} | pivots={} rejected={} work={} done={fin:?} took={:.3}s t={:.3}s",
+                    l.pivots.len(), l.rejected, l.work(), lt0.elapsed().as_secs_f64(), t0.elapsed().as_secs_f64()
                 );
             }
             match fin {
@@ -2282,7 +2315,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
                     lu_won = true;
                     break;
                 }
-                Some(false) => lu_next *= 2.0,
+                Some(false) => lu_next = 2.0 * static_work,
             }
         }
         if sel.try_add(j, col(std, j)) {
