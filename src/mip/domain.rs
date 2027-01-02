@@ -6,7 +6,7 @@
 //!   分枝のたびに積み、別のノードへ移るときは根まで戻して積み直す。
 //! - [`Domain::propagate`] は活動量から各変数の境界を締める (整数変数は丸める)。
 
-use super::problem::MipProblem;
+use super::problem::{int_lo, int_up, MipProblem};
 
 /// 実行可能性の許容誤差。
 pub const FEASTOL: f64 = 1e-6;
@@ -637,7 +637,7 @@ impl Domain {
                 continue;
             }
             let v = if c > 0.0 { lo + gap / c } else { up + gap / c };
-            let v = if p.is_int[j] { if c > 0.0 { (v + FEASTOL).floor() } else { (v - FEASTOL).ceil() } } else { v };
+            let v = if p.is_int[j] { if c > 0.0 { int_up(v) } else { int_lo(v) } } else { v };
             let gain = if c > 0.0 { up - v } else { v - lo };
             if gain > if p.is_int[j] { 0.5 } else { (self.cont_step() * (up - lo)).max(1e-6) } {
                 sh.fixes.push((j as u32, c > 0.0, v));
@@ -1665,7 +1665,7 @@ impl Domain {
         if j >= p.n {
             return self.tighten_row(p, j - p.n, false, v);
         }
-        let v = if p.is_int[j] { (v - FEASTOL).ceil() } else { v };
+        let v = if p.is_int[j] { int_lo(v) } else { v };
         let v = match &self.cong {
             Some(t) if p.is_int[j] => t.round_up(j, v),
             _ => v,
@@ -1683,7 +1683,7 @@ impl Domain {
         if j >= p.n {
             return self.tighten_row(p, j - p.n, true, v);
         }
-        let v = if p.is_int[j] { (v + FEASTOL).floor() } else { v };
+        let v = if p.is_int[j] { int_up(v) } else { v };
         let v = match &self.cong {
             Some(t) if p.is_int[j] => t.round_down(j, v),
             _ => v,
@@ -2010,9 +2010,9 @@ impl Domain {
     fn tighten_global_inner(&mut self, p: &MipProblem, j: usize, upper: bool, v: f64) {
         let v = if p.is_int[j] {
             if upper {
-                (v + FEASTOL).floor()
+                int_up(v)
             } else {
-                (v - FEASTOL).ceil()
+                int_lo(v)
             }
         } else {
             v
@@ -2528,7 +2528,7 @@ impl Domain {
                 fix = Some(1.0 - v_act);
                 // 今の伝播 (`propose_upper`・`propose_lower`) でも決まるか: y の候補 (up_r − rest) / a を 1e-6 の余裕で丸める
                 let v = (up_r - rest) / a;
-                extra = if a > 0.0 { (v + FEASTOL).floor() >= 1.0 } else { (v - FEASTOL).ceil() <= 0.0 };
+                extra = if a > 0.0 { int_up(v) >= 1.0 } else { int_lo(v) <= 0.0 };
             }
         }
         if fix.is_none() && use_lo && lo_r.is_finite() && self.max_inf[i] == 0 {
@@ -2538,7 +2538,7 @@ impl Domain {
             if rest < b_act - row_tol(b_act, rest) {
                 fix = Some(1.0 - v_act);
                 let v = (lo_r - rest) / a;
-                extra = if a > 0.0 { (v - FEASTOL).ceil() <= 0.0 } else { (v + FEASTOL).floor() >= 1.0 };
+                extra = if a > 0.0 { int_lo(v) <= 0.0 } else { int_up(v) >= 1.0 };
             }
         }
         if let Some(v) = fix {
@@ -2577,7 +2577,7 @@ impl Domain {
         }
         let (lo, cur) = self.strong_bounds(j);
         let nv = if p.is_int[j] {
-            (v + FEASTOL).floor()
+            int_up(v)
         } else {
             // 数値誤差で実行可能点を切らないよう少し緩める。
             let nv = v + 1e-9 * (1.0 + v.abs());
@@ -2608,7 +2608,7 @@ impl Domain {
         }
         let (cur, up) = self.strong_bounds(j);
         let nv = if p.is_int[j] {
-            (v - FEASTOL).ceil()
+            int_lo(v)
         } else {
             let nv = v - 1e-9 * (1.0 + v.abs());
             if cur.is_finite() {
@@ -3156,7 +3156,7 @@ impl Domain {
                     continue;
                 }
                 // 締めた値 (整数列は丸める。[`Self::tighten_upper`] と同じ)
-                let w = if p.is_int[y] { if upper { (val + FEASTOL).floor() } else { (val - FEASTOL).ceil() } } else { val };
+                let w = if p.is_int[y] { if upper { int_up(val) } else { int_lo(val) } } else { val };
                 if if upper { w > c.new + bound_tol(c.new) } else { w < c.new - bound_tol(c.new) } {
                     continue;
                 }
