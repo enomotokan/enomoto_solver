@@ -10913,6 +10913,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         bal_only: false,
         cap_only: false,
         cap_hits: Vec::new(),
+        cap_lp: 0.0,
         form_back: false,
         sep_act_override: None,
         path_collect: None,

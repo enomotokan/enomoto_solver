@@ -271,16 +271,37 @@ pub struct WarmStart<'a> {
     pub progress_stop: bool,
     /// 初期点を IPX (HiGHS) の作り方にする (`ENOMOTO_T_IPM_INIT_IPX` と同じ。進みが止まった後のやり直しで使う)
     pub init_ipx: bool,
+    /// 試作 `ENOMOTO_IPM_INIT_PICK` が IPX の初期点を選んだとき、そこで止めて呼び出し側に行・列をそろえさせてよいか ([`take_rescale`])
+    pub may_rescale: bool,
 }
 
 thread_local! {
     /// [`WarmStart::progress_stop`] で止めた印
     static NO_PROGRESS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// [`WarmStart::may_rescale`] で止めた印
+    static RESCALE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// [`WarmStart::progress_stop`] で止めた印を取り出して下ろす
 pub(crate) fn take_no_progress() -> bool {
     NO_PROGRESS.with(|c| c.replace(false))
+}
+
+/// [`WarmStart::may_rescale`] で止めた印を取り出して下ろす
+pub(crate) fn take_rescale() -> bool {
+    RESCALE.with(|c| c.replace(false))
+}
+
+/// [`WarmStart::may_rescale`] で止めたときに残した KKT 系を、行・列をそろえた行列 `a_s = diag(dr) A diag(dc)` のものに直し、次の内点法に使わせる
+pub(crate) fn rescale_prebuilt_kkt(a_s: &FaerCsr, dr: &[f64], dc: &[f64]) {
+    PREBUILT_KKT.with(|c| {
+        if let Some((ptr, nr, nc, k)) = c.borrow_mut().as_mut() {
+            if (*nr, *nc) == (dr.len(), dc.len()) {
+                k.rescale(dr, dc);
+                *ptr = a_s.values().as_ptr() as usize;
+            }
+        }
+    });
 }
 
 /// 双対実行可能と分かっているとき、乗数の大きさがこの倍数を超えたら発散とみなして証明を確かめる。
@@ -317,6 +338,7 @@ pub fn solve_box_lp_warm(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64]
         stale_stop: w.stale_stop,
         progress_stop: w.progress_stop,
         init_ipx: w.init_ipx,
+        may_rescale: w.may_rescale,
         obj_scale: beta * gamma,
     });
     let mut r = solve_box_lp_scaled(a, &bs, &cs, &ls, &us, max_iters, warm_s.as_ref());
@@ -462,6 +484,8 @@ struct WarmScaled<'a> {
     progress_stop: bool,
     /// [`WarmStart::init_ipx`]
     init_ipx: bool,
+    /// [`WarmStart::may_rescale`]
+    may_rescale: bool,
     /// 目的値の縮尺 `β γ` (内部の目的値 = 元の目的値 / (β γ))。
     obj_scale: f64,
 }
@@ -667,6 +691,12 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
                 }
                 if better {
                     crate::phase_timing::mark("ipm_init_ipx");
+                    // 元の初期点が桁違いなのは、境界・費用の大きさがそろっていない印でもある。行・列もそろえて始める (系は値だけ直して使い回す)
+                    if warm.is_some_and(|w| w.may_rescale) {
+                        RESCALE.with(|c| c.set(true));
+                        PREBUILT_KKT.with(|c| *c.borrow_mut() = Some((a.values().as_ptr() as usize, a.nrows(), a.ncols(), kkt)));
+                        return not_solved(n, p);
+                    }
                     xi.copy_from_slice(&x);
                 } else {
                     let [ls, lz, us, uz] = keep.2;
