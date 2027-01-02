@@ -117,8 +117,16 @@ pub(crate) fn guard_on() -> bool {
     *V.get_or_init(|| env_def!("ENOMOTO_MIP_KNOWGUARD", "1").is_some())
 }
 
+/// `ENOMOTO_MIP_KNOWROOT` (既定で使う、`0`・`off` で前の形。analysis/knowclose_20270102 の 5.1 節): 1 スレッドの根の LP の合間の LCG
+/// (`with_root_lp_lcg`) の節と閉じた印にも、段 0b の確かめ ([`keep`]) を通す
+pub(crate) fn root_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_def!("ENOMOTO_MIP_KNOWROOT", "1").is_some())
+}
+
 /// 試しの切り替え `ENOMOTO_MIP_KNOWTEST` (既定は切、fuzz 用。解き方を壊して、段 0b の確かめが誤答を防ぐかを見る):
 /// - `r`: 木が LCG の専用スレッドの解を受け取らない (LCG の打ち切り値が木より締まった状態を作る)。
+/// - `q`: 木が根の LP の合間の LCG (`with_root_lp_lcg`) の解を受け取らない (`r` と同じ形を 1 スレッドで作る)。
 /// - `d`: Dom-1 の備え ([`domsym_filter`]) で、全部の支配の固定を同点として扱う (備えが働く道を fuzz で通すため)。
 /// - `l`: 再スタートの後の求解に、打ち切り値として引き継ぐものだけで決まる上限 (段 0b の基準) を渡す (共有の最良値などで締まった上限を渡さない)。
 pub(crate) fn test(c: char) -> bool {

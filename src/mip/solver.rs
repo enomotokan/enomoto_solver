@@ -33205,13 +33205,26 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.logic = st.logic;
         let (n_sol, n_cl, calls, closed, lp_wall, lp_used) = (st.n_sol, st.learned.len(), st.calls, st.closed, st.lp_wall, st.lp_used);
         self.lcgb = Some(st.bank);
-        if let Some(x) = st.sol {
+        // 試し `ENOMOTO_MIP_KNOWTEST` の `q`: 合間の LCG の解を受け取らない
+        if let Some(x) = st.sol.filter(|_| !knowscope::test('q')) {
             self.heur_label = "ROOTLCG";
             let _ = self.try_incumbent(x);
             self.heur_label = "";
         }
+        // `ENOMOTO_MIP_KNOWROOT`: 合間の LCG の節と閉じた印は、自分の解で締めた打ち切り値 `best` より良い解だけで成り立つ。木がその解を受け取って
+        // いれば木の上限は `best` 以下。断っていれば (木の上限の方が緩い)、`best` と木の上限の間は調べていないので、節も閉じた印も使わず、
+        // それに頼りうる探索役も捨てる (次に要るときに根から作り直す)。`best` は定数項を除いた値なので、木の上限も同じ引き算をしてから比べる
+        let lim = self.prune_limit() - self.p.offset;
+        let keep = !knowscope::root_on() || knowscope::keep(knowscope::Store::LcgClosed, st.best, lim);
+        if !keep {
+            self.hy_lcg = None;
+            if self.params.verbose {
+                eprintln!("MIP: KNOWROOT: the LCG in the root LP relied on the cutoff {:.12e}, tighter than the tree's {lim:.12e}; dropped its {n_cl} clauses, closed {closed} and the search engine", st.best);
+            }
+        }
+        let closed = closed && keep;
         self.lit_conflicts.mark_lcg = true;
-        for cl in &st.learned {
+        for cl in st.learned.iter().filter(|_| keep) {
             self.add_lit_conflict(cl);
         }
         self.lit_conflicts.mark_lcg = false;
