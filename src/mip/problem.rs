@@ -467,30 +467,59 @@ impl MipProblem {
         mark
     }
 
+    /// 暗黙の整数の判定の 1 行分: 行 `i` を列 `j` の係数 `a` で割ると、ほかの列 (`mark` = (暗黙の) 整数) の係数と辺 `sides` が整数か。
+    /// 整数なら、行の式で決まる `x_j` が整数から離れうる幅を返す。係数の比の端数には列の値を掛ける: 比 1 + 1e-10 を 1 と見ると、値 1e6 の列で
+    /// 1e-4 離れ、整数とみなした `x_j` の境界や活動量の丸めが解を切る (analysis/preswap_20270102 の 6.3 節)。幅の線は、比の端数と同じ 1e-9。整数の許容 1e-6 では足りない:
+    /// カットの係数が離れを増幅し、離れ 5.8e-7 の列で正しい解を 0.05 破るカットができた。
+    /// 倍精度の丸めほどの端数 (4 ε) はデータの書き表し方の分なので数えない (列が無限でもよい)。`ENOMOTO_T_IMPLINT_RANGE=0` で以前の動き
+    fn implint_err(&self, i: usize, j: usize, a: f64, sides: [f64; 2], mark: &[bool], off: &[f64]) -> Option<f64> {
+        let frac = |v: f64| (v - v.round()).abs();
+        let integral = |v: f64| frac(v) <= (1e-9 * v.abs().max(1.0)).min(1e-6);
+        if sides.iter().any(|&v| v.is_finite() && !integral(v / a)) || self.rows[i].iter().any(|&(k, b)| k != j && !(mark[k] && integral(b / a))) {
+            return None;
+        }
+        if tunable!("ENOMOTO_T_IMPLINT_RANGE", 1usize, usize) == 0 {
+            return Some(0.0);
+        }
+        let part = |v: f64| if frac(v) > 4.0 * f64::EPSILON * v.abs() { frac(v) } else { 0.0 };
+        let mut e = sides.iter().filter(|v| v.is_finite()).fold(0.0f64, |m, &v| m.max(part(v / a)));
+        for &(k, b) in &self.rows[i] {
+            let q = b / a;
+            if k != j {
+                e += q.abs() * off[k];
+                if part(q) > 0.0 {
+                    e += part(q) * self.col_lo[k].abs().max(self.col_up[k].abs());
+                }
+            }
+        }
+        (e <= 1e-9).then_some(e)
+    }
+
     /// [`Self::implied_integers_opt`] の中身。`loose` なら、伝播がちょうど緩めた分だけずれた境界を整数とみなす ([`integral_bound`])
     fn implied_integers_tol(&self, dual: bool, loose: bool) -> Vec<bool> {
-        let integral = |v: f64| (v - v.round()).abs() <= (1e-9 * v.abs().max(1.0)).min(1e-6);
         let mut mark = self.is_int.clone();
+        // 印を付けた連続列の値が整数から離れうる幅 ([`Self::implint_err`])
+        let mut off = vec![0.0f64; self.n];
         loop {
             let mut changed = false;
             for j in 0..self.n {
                 if mark[j] {
                     continue;
                 }
-                let ok = self.cols[j].iter().any(|&(i, a)| {
-                    self.row_lo[i] == self.row_up[i]
-                        && integral(self.row_lo[i] / a)
-                        && self.rows[i].iter().all(|&(k, b)| k == j || (mark[k] && integral(b / a)))
-                }) || (dual && dual_implint_multi_h() && {
+                // どの規則でも、使った行での整数からの離れの最大
+                let mut e = 0.0f64;
+                let mut row_ok = |i: usize, a: f64, sides: [f64; 2]| {
+                    let r = self.implint_err(i, j, a, sides, &mark, &off);
+                    e = e.max(r.unwrap_or(0.0));
+                    r.is_some()
+                };
+                let ok = self.cols[j].iter().any(|&(i, a)| self.row_lo[i] == self.row_up[i] && row_ok(i, a, [self.row_lo[i]; 2])) || (dual && dual_implint_multi_h() && {
                     // 試作 `ENOMOTO_MIP_DUAL_IMPLINT_MULTI` の `h` (HiGHS の `HPresolve::isImpliedInteger` の双対側と同じ範囲): 費用を問わず、
                     // 列の入る全部の行の有限の両側の辺が side / a で整数、他の列が (暗黙の) 整数で係数の比も整数、列の境界も整数なら暗黙の整数
                     // (他の列を整数に決めると x_j のとれる範囲の両端は整数なので、x_j を整数に動かした解が必ずある。費用が 0 でもよい)
                     let ok = !self.cols[j].is_empty()
                         && [self.col_lo[j], self.col_up[j]].iter().all(|&v| !v.is_finite() || integral_bound(v, loose))
-                        && self.cols[j].iter().all(|&(i, a)| {
-                            [self.row_lo[i], self.row_up[i]].iter().all(|&side| !side.is_finite() || integral(side / a))
-                                && self.rows[i].iter().all(|&(k, b)| k == j || (mark[k] && integral(b / a)))
-                        });
+                        && self.cols[j].iter().all(|&(i, a)| row_ok(i, a, [self.row_lo[i], self.row_up[i]]));
                     if ok && env_str!("ENOMOTO_MIP_DUAL_IMPLINT_MULTI_LOG").is_some() {
                         eprintln!("IMPLINT_MULTI h: column {j} ({} rows)", self.cols[j].len());
                     }
@@ -503,7 +532,7 @@ impl MipProblem {
                     let ok = [self.col_lo[j], self.col_up[j]].iter().all(|&v| !v.is_finite() || integral_bound(v, loose))
                         && self.cols[j].iter().all(|&(i, a)| {
                             let side = if (self.cost[j] > 0.0) == (a > 0.0) { self.row_lo[i] } else { self.row_up[i] };
-                            (!side.is_finite() || integral(side / a)) && self.rows[i].iter().all(|&(k, b)| k == j || (mark[k] && integral(b / a)))
+                            row_ok(i, a, [side; 2])
                         });
                     // 診断 `ENOMOTO_MIP_DUAL_IMPLINT_MULTI_LOG`: 広げた判定で印がついた列を出す (fuzz で判定が働いたかを数える)
                     if ok && env_str!("ENOMOTO_MIP_DUAL_IMPLINT_MULTI_LOG").is_some() {
@@ -516,10 +545,10 @@ impl MipProblem {
                     // 減って下側、a < 0 なら上側で止まる (c < 0 なら逆)
                     let side = if (self.cost[j] > 0.0) == (a > 0.0) { self.row_lo[i] } else { self.row_up[i] };
                     [self.col_lo[j], self.col_up[j]].iter().all(|&v| !v.is_finite() || integral_bound(v, loose))
-                        && (!side.is_finite() || integral(side / a))
-                        && self.rows[i].iter().all(|&(k, b)| k == j || (mark[k] && integral(b / a)))
+                        && row_ok(i, a, [side; 2])
                 });
                 if ok {
+                    off[j] = e;
                     mark[j] = true;
                     changed = true;
                 }
@@ -537,9 +566,10 @@ impl MipProblem {
     /// だけ。csched008 の目的関数の列 (メイクスパン、8 行) は HiGHS では暗に整数 (「Objective function is integral with scale 1」)
     /// だが、こちらでは刻みが付かない。印を付けた列を前提に繰り返す (HiGHS と同じ)。
     pub fn implied_integers_ho2(&self) -> Vec<bool> {
-        let integral = |v: f64| (v - v.round()).abs() <= (1e-9 * v.abs().max(1.0)).min(1e-6);
         let loose = implbtol();
         let mut mark = self.implied_integers();
+        // 始めの印の列の離れは分からないので 0 とし、ここで足す列の分だけを数える
+        let mut off = vec![0.0f64; self.n];
         loop {
             let mut changed = false;
             for j in 0..self.n {
@@ -549,11 +579,14 @@ impl MipProblem {
                 if ![self.col_lo[j], self.col_up[j]].iter().all(|&v| !v.is_finite() || integral_bound(v, loose)) {
                     continue;
                 }
+                let mut e = 0.0f64;
                 let ok = self.cols[j].iter().all(|&(i, a)| {
-                    [self.row_lo[i], self.row_up[i]].iter().all(|&v| !v.is_finite() || integral(v / a))
-                        && self.rows[i].iter().all(|&(k, b)| k == j || (mark[k] && integral(b / a)))
+                    let r = self.implint_err(i, j, a, [self.row_lo[i], self.row_up[i]], &mark, &off);
+                    e = e.max(r.unwrap_or(0.0));
+                    r.is_some()
                 });
                 if ok {
+                    off[j] = e;
                     mark[j] = true;
                     changed = true;
                 }
@@ -1113,6 +1146,31 @@ mod tests {
             checked += 1;
         }
         assert!(checked >= 50, "checked {checked}");
+    }
+
+    #[test]
+    fn implied_integers_scale_ratio_error_by_the_column_range() {
+        // x1 = (1 + d) x0、x2 = 1000 x1。比の端数 d は 1e-9 の内でも、x0 の範囲を掛けた離れが 1e-6 を越えれば整数ではない。離れは鎖を通しても伝わる
+        let mask = |d: f64, up: f64| {
+            MipProblem::from_rows(
+                vec![0.0; 3],
+                vec![up, f64::INFINITY, f64::INFINITY],
+                vec![0.0; 3],
+                0.0,
+                1.0,
+                vec![true, false, false],
+                vec![vec![(0, 1.0 + d), (1, -1.0)], vec![(1, 1000.0), (2, -1.0)]],
+                vec![0.0; 2],
+                vec![0.0; 2],
+            )
+            .implied_integers_opt(false)
+        };
+        assert_eq!(mask(0.0, f64::INFINITY), vec![true; 3]);
+        assert_eq!(mask(2.0 * f64::EPSILON, f64::INFINITY), vec![true; 3]);
+        assert_eq!(mask(5e-10, 1e5), vec![true, false, false]);
+        assert_eq!(mask(5e-10, f64::INFINITY), vec![true, false, false]);
+        assert_eq!(mask(5e-10, 1.0), vec![true, true, false]);
+        assert_eq!(mask(5e-13, 1.0), vec![true; 3]);
     }
 
     #[test]
