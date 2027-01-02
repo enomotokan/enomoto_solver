@@ -1650,8 +1650,8 @@ fn solve_mip_inner(
         r = careful_np(pr, None, false);
         careful_done = true;
     }
-    if let (Some((_, paths)), Some(x)) = (&formed, r.x.as_mut()) {
-        paths.fill(x);
+    if let (Some((_, forms)), Some(x)) = (&formed, r.x.as_mut()) {
+        forms.back(x);
         x.truncate(formed_from.n);
         r.objective = Some(formed_from.objective(x));
     }
