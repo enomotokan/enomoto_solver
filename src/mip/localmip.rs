@@ -1065,7 +1065,7 @@ impl<'a> LocalMip<'a> {
                         Some(_) if lp_full => (t_end, None),
                         Some(e) => {
                             let left = (e - crate::ticks::total()).max(0.0);
-                            (Instant::now() + std::time::Duration::from_secs_f64((10.0 * left * 1e-9).clamp(1.0, 1e6)), Some(crate::ticks::budget_guard(left)))
+                            (super::solver::net_at((10.0 * left * 1e-9).clamp(1.0, 1e6)), Some(crate::ticks::budget_guard(left)))
                         }
                         // 探索の終わりと同じく、休んだ分だけ後ろにずらす
                         None => (t_end + super::fj::held_since(held0), None),

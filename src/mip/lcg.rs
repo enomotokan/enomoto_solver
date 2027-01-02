@@ -3170,7 +3170,7 @@ impl Engine {
         // 手間に数えない仕事 (`k` の外の衝突解析・説明・節の足し) が重い問題で、手間が壁時計より 1 桁以上軽く進む: bab2 の 4T で PRELCG の
         // 1 回目 (予算 1.89e9) が 200 秒で 1.27e9 しか進まず、前処理が時間の上限まで終わらなかった (analysis/worse_primal_20261211 の 6 節)。
         // 止まる点は手間で決まり、安全網に掛かるのは手間が壁時計の 10 分の 1 より軽い時だけ (localmip の LP の期限と同じ形)
-        let wall_net = std::cell::Cell::new(prm.deadline.is_none().then(|| std::time::Instant::now() + std::time::Duration::from_secs_f64((10.0 * prm.budget_ticks * 1e-9).clamp(1.0, 1e6))));
+        let wall_net = std::cell::Cell::new(prm.deadline.is_none().then(|| super::solver::net_at((10.0 * prm.budget_ticks * 1e-9).clamp(1.0, 1e6))));
         let mut d = self.d.take().expect("the engine domain");
         // 衝突解析の出どころは LCG の探索役 (試作 `ENOMOTO_MIP_LIFTEXPL` の `l` と数えの区別)
         d.conf_src = 1;
