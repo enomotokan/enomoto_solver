@@ -13,6 +13,6 @@ def go(p):
     try: r = subprocess.run([sys.executable, str(W / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(C / f"{p}.mps"), "--time-limit", str(T), "--threads", "1"], env=e, cwd="/", capture_output=True, text=True, timeout=T + 30); err, out = r.stderr, r.stdout
     except subprocess.TimeoutExpired as x: err, out = (x.stderr or b"").decode(errors="replace"), ""
     m = re.search(r"presolve finished in ([\d.]+)s \(before the dump, offset (\S+)\)", err); js = [l for l in out.splitlines() if l.startswith("{")]
-    keep = [l[:300] for l in err.splitlines() if re.search(r"(LIFTSPP|VBLIFT|PAIRROW|IBAGG|VUBAGG|INTPROBE|CONGFIX|HNFPRE|CLRSYM|VALLINK|MTZ|EQACT|DUALEQ|ROWDOM|FOLD|OBJUB|FMELIM|COMPSPLIT|enumerat)", l)][:60]
+    keep = [l[:300] for l in err.splitlines() if re.search(r"(LIFTSPP|DUALAGG|VBLIFT|PAIRROW|IBAGG|VUBAGG|INTPROBE|CONGFIX|HNFPRE|CLRSYM|VALLINK|MTZ|EQACT|DUALEQ|ROWDOM|FOLD|OBJUB|FMELIM|COMPSPLIT|enumerat)", l)][:60]
     open(O / "dump.jsonl", "a").write(json.dumps(dict(p=p, ok=f.exists() and m is not None, pre=float(m[1]) if m else None, off=float(m[2]) if m else None, res=json.loads(js[-1]) if js else None, sec=round(time.time() - t, 1), log=keep)) + "\n")
 with ThreadPoolExecutor(N) as ex: list(ex.map(go, ps))
