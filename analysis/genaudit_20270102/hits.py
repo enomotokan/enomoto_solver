@@ -8,4 +8,4 @@ K = {"VUBAGG (x = y にまとめた列)": r"VUBAGG ([1-9]\d*) columns", "DUALEQ 
      "ROWDOM (支配された側)": r"ROWDOM: [1-9]\d* dominated"}
 d = [json.loads(l) for l in open(sys.argv[1])]; d = [r for r in d if r["log"]]; n1 = sum(r["p"] in H for r in d); print(f"| 部品 | 256 問 ({len(d)-n1} 問を見た) | 新しい 100 問 ({n1} 問を見た) | 例 |\n|---|---|---|---|")
 for k, e in K.items():
-    h = [r["p"] for r in d if any(re.search(e, l) for l in r["log"])]; a = [p for p in h if p not in H]; print(f"| {k} | {len(h)-len(a)} | {len(a)} | {', '.join(h[:6])} |")
+    h = [r["p"] for r in d if any(re.search(e, l) for l in r["log"])]; a = [p for p in h if p not in H]; print(f"| {k} | {len(a)} | {len(h)-len(a)} | {', '.join(h[:6])} |")
