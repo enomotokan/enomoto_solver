@@ -170,3 +170,23 @@ python3 prep.py miplib <.miplib_cache> <LP> <並べ替え> 3 ; python3 prep.py m
 python3 run.py res.jsonl <版> <LP> o our,hi probs_a.txt probs_mitt.txt      # 元の並び
 python3 run.py res.jsonl <版> <並べ替え> q1 our,hi probs_a.txt probs_mitt.txt # 並べ替え
 ```
+
+### cont1・cont11 の並べ替えだけを作り直す
+
+`prep.py mitt` は 32 問を全部落とす。2 問だけなら、`https://plato.asu.edu/ftp/lptestset/misc/cont1.bz2` と `cont11.bz2` を落とし、
+bzcat → emps (`scripts/netlib_fetch.py` の `ensure_emps`) → `prep.py` の `REL` (HiGHS 1.16.1 で読んで書き直す) で元の並びを作る。並べ替えは種 1。
+元の並びから作り直すと、測ったファイルとバイト単位で同じになることを確かめた。
+
+```
+for p in cont1 cont11; do python3 -I analysis/frac_20261226/permute_mps.py <LP>/$p.mps <並べ替え>/$p.mps 1; done
+printf 'cont1 600\ncont11 600\n' > cont.txt
+python3 analysis/lp4t_20270101/run.py <出力.jsonl> <版> <並べ替え> q1 our cont.txt
+```
+
+基底作りの秒は、出力の `ev` の `dual_push_end` から `basis_end` まで (`basis_end` が無ければ、そこで終わっていない)。
+`<版>` は wheel を開いた置き場で、中に版のコミットを書いた `HEAD` のファイルが要る。
+
+| sha256 の頭 16 桁 | 元の並び | 並べ替え |
+|---|---|---|
+| cont1 | 7608651f13f3050f | ac5b04e2bedaa36f |
+| cont11 | f643cfccd98c8768 | d717ff92be047e76 |
