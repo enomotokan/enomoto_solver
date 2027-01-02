@@ -32,5 +32,5 @@ try:
                 if (p, s, a, TL, V) in done: continue
                 try: o = subprocess.run(["python3.13", str(R / "analysis/rel240g_20261228/worker.py"), "ours", f"{W}/mps/{p}.mps.gz", TL, "4", "1e-4"], env=env0 | ARM[a] | dict(ENOMOTO_T_MIP_SEED=str(s)), capture_output=True, text=True, errors="replace", timeout=float(TL) * 1.5 + 60, cwd="/"); r = next((json.loads(l) for l in reversed(o.stdout.splitlines()) if l.startswith("{")), dict(status="crash", err=o.stderr[-300:]))
                 except subprocess.TimeoutExpired: r = dict(status="killed")
-                q = dict(p=p, seed=s, arm=a, host=os.uname().nodename, tl=TL, ver=V, st=r.get("status"), obj=r.get("obj"), bound=r.get("bound"), sec=r.get("time"), nodes=r.get("nodes"), load=round(os.getloadavg()[0], 1), err=r.get("err")); open(F, "a").write(json.dumps(q, ensure_ascii=False) + "\n"); print(p, s, a, q["st"], q["obj"], q["bound"], q["sec"], flush=True)
+                q = dict(p=p, seed=s, arm=a, host=os.uname().nodename, tl=TL, ver=V, st=r.get("status"), obj=r.get("objective"), bound=r.get("bound"), sec=r.get("time"), nodes=r.get("nodes"), load=round(os.getloadavg()[0], 1), err=r.get("err")); open(F, "a").write(json.dumps(q, ensure_ascii=False) + "\n"); print(p, s, a, q["st"], q["obj"], q["bound"], q["sec"], flush=True)
 finally: M.unlink(missing_ok=True)
