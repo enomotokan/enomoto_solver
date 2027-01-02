@@ -148,6 +148,21 @@ fn symbolic_with_ordering(pat: &std::sync::Arc<SymbolicSparseColMat<usize>>, dbg
     Some(s)
 }
 
+thread_local! {
+    /// 大きな並べ替えを待つ間だけ見る壁時計の期限 ([`with_order_wall`])
+    static ORDER_WALL: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+}
+
+/// `f` の間、別スレッドで計算する大きな並べ替え (`ENOMOTO_IPM_ORDER_DETACH`) を待つのを `d` までにする。反復は手間で止める内点法
+/// (`ENOMOTO_MIP_DET1T` の `N`) で、手間に正しく数えられない並べ替え (neos-3402454-bohle の AMD は見積もり 4 秒に対し 140 秒以上) だけを秒で止める。
+/// 小さい並べ替えはもともと途中で止められないので、ここでも待つ
+pub(crate) fn with_order_wall<R>(d: Option<std::time::Instant>, f: impl FnOnce() -> R) -> R {
+    let prev = ORDER_WALL.with(|c| c.replace(d));
+    let r = f();
+    ORDER_WALL.with(|c| c.set(prev));
+    r
+}
+
 fn symbolic_with_ordering_inner(pat: &std::sync::Arc<SymbolicSparseColMat<usize>>, dbg: bool, limit: usize) -> Option<SymbolicCholesky<usize>> {
     let size = (pat.compute_nnz() + pat.nrows()) as f64;
     crate::cancel::alt_chunk(crate::ticks::IC_AMD, size);
@@ -195,7 +210,7 @@ fn symbolic_with_ordering_inner(pat: &std::sync::Arc<SymbolicSparseColMat<usize>
                     return r;
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                    if crate::cancel::is_cancelled() {
+                    if crate::cancel::is_cancelled() || ORDER_WALL.with(|c| c.get()).is_some_and(|d| std::time::Instant::now() >= d) {
                         if state.compare_exchange(0, 2, std::sync::atomic::Ordering::AcqRel, std::sync::atomic::Ordering::Acquire).is_ok() {
                             ORDER_ABANDONED.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                         }
