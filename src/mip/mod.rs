@@ -4732,6 +4732,7 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     let p_check = if tunable!("ENOMOTO_T_FINALCHECK_ORIG", 1usize, usize) != 0 { p } else { real_frac.as_ref().unwrap_or(p) };
     let p = real_frac.as_ref().unwrap_or(p);
     let t0 = std::time::Instant::now();
+    let lap = params.lap();
     let tk_all = outer.then(|| tkscan::span("rest"));
     let objub_o = objub::has('o') && objub::has('c') && objub::pre_on() && use_presolve && outer && !compsplit::in_child();
     if objub_o {
@@ -4843,7 +4844,7 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     // `ENOMOTO_T_MIP_ROOTFAIL_NOPRE` ([`rootfail_nopre`]): 前処理の後の根の LP が解けずに諦めたら、残りの時間で前処理なしで解き直す
     // (前処理が係数の比を広げた問題では、元の LP は解ける。scripts/lp_fuzz_wide.py の MIP の種 3682)
     if outer && ROOTFAIL_RETRY.with(|f| f.replace(0)) == 2 && r.status == MipStatus::NotSolved {
-        let left = params.time_limit - t0.elapsed().as_secs_f64();
+        let left = params.time_limit - lap.secs();
         if left > 0.0 && !crate::cancel::is_cancelled() {
             if params.verbose {
                 eprintln!("MIP: ROOTFAIL_NOPRE: the root LP of the presolved problem failed; solving again without presolve ({left:.2}s left)");
@@ -4873,7 +4874,7 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     // 14953) の根の LP の基底が特異になって 20 秒ほどで破綻し、34 秒で `not_solved` (下界なし) を返していた
     // (analysis/prr_harm_20261106.md)。かけ直す前の問題の根の LP は破綻しない (60 秒では解き終わらない)
     if prr && r.status == MipStatus::NotSolved && PRR_APPLIED.with(|f| f.get()) && ROOT_LP_FAILED.with(|f| f.get()) {
-        let left = params.time_limit - t0.elapsed().as_secs_f64();
+        let left = params.time_limit - lap.secs();
         if left > 1.0 && !crate::cancel::is_cancelled() {
             if params.verbose {
                 eprintln!("MIP: PROBE_REPRESOLVE: the root LP of the re-presolved problem failed; solving again without re-presolving ({left:.2}s left)");
@@ -4905,7 +4906,7 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     // 狭めた境界のもとで LP が正しく実行不能になっても、係数 1e9 の行の 1 単位の食い違いは証明の隙間が信用の線を下回るので閉じられず、木にも
     // 進まなかった (mip_fuzz_wideint の種 6044061)。葉まで分枝すれば、整数の値を決めた厳密な確かめで閉じられる
     if prr && r.status == MipStatus::NotSolved && ROOT_CUTS_FAILED.with(|f| f.get()) && tunable!("ENOMOTO_T_MIP_ROOTCUT_RETRY", 1usize, usize) != 0 {
-        let left = params.time_limit - t0.elapsed().as_secs_f64();
+        let left = params.time_limit - lap.secs();
         if left > 0.0 && !crate::cancel::is_cancelled() {
             if params.verbose {
                 eprintln!("MIP: ROOTCUT_RETRY: the LP after the root cuts failed; solving again without root cuts ({left:.2}s left)");
@@ -5837,7 +5838,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     // (手間の時計で切るサブ MIP (`wall_end`) では、使った手間の秒を引く)
     let tk_pre = crate::ticks::total();
     let remaining = |params: MipParams| {
-        let used = if params.wall_end.is_some() { (crate::ticks::total() - tk_pre) * 1e-9 } else { t_pre.elapsed().as_secs_f64() };
+        let used = if params.wall_end.is_some() || (params.net && solver::det1t_nonet()) { (crate::ticks::total() - tk_pre) * 1e-9 } else { t_pre.elapsed().as_secs_f64() };
         MipParams { time_limit: (params.time_limit - used).max(0.0), ..params }
     };
     // 前処理の LP による固定 ([`lp_probe`]) は最初の求解だけ (サブ MIP・再スタートの後は使わない)
@@ -7880,7 +7881,7 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
         }
     };
     let t_end = if tk_f {
-        let safe = t0 + Duration::from_secs_f64(10.0 * cap.max(0.0));
+        let safe = if solver::det1t_nonet() { solver::net_at(1e6) } else { t0 + Duration::from_secs_f64(10.0 * cap.max(0.0)) };
         match deadline {
             Some(d) if env_str!("ENOMOTO_MIP_FEAS_EARLY_NO_DEADLINE").is_none() => d.min(safe),
             _ => safe,

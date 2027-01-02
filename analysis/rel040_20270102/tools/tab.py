@@ -11,7 +11,7 @@ R = {(r["set"], r["th"], r["problem"], r["ver"][0]): r for r in map(json.loads, 
 def boot(v):
     rnd = random.Random(0); B = sorted(math.exp(sum(rnd.choices(v, k=len(v))) / len(v)) for _ in range(4000)); return "%.3f [%.3f, %.3f]" % (math.exp(sum(v) / len(v)), B[100], B[3899])
 def wrong(s, p, r):
-    k = (LR if s == "lp" else S).get(p); o, b, st = r.get("obj"), r.get("bound"), r["status"]; m = []
+    k = (LR if s == "lp" or p not in S and p in LR else S).get(p); o, b, st = r.get("obj"), r.get("bound"), r["status"]; m = []
     if st in ("crash", "killed"): return [st + str(r.get("err", ""))[-150:]]
     if k and k[0] == "optimal":
         z = k[1]; e = 1e-6 * max(1, abs(z))

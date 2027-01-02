@@ -4489,7 +4489,9 @@ pub(crate) fn own<R>(f: impl FnOnce() -> R) -> impl FnOnce() -> R {
     let nth = super::solver::MIP_THREADS_SOLVE.with(|c| c.get());
     let id = crate::solve_id::own();
     let zs = super::zeroside::stop_flag();
+    let lim = super::overrun::limit_at().filter(|_| super::solver::det1t_nonet());
     move || {
+        let lim = lim.map(|d| super::overrun::set_limit(Some(d)));
         let zs = super::zeroside::set_stop_flag(zs);
         let _c = Careful::set(v);
         let _t = crate::presolve::rowerr::Carried::enter(tab);
@@ -4497,6 +4499,9 @@ pub(crate) fn own<R>(f: impl FnOnce() -> R) -> impl FnOnce() -> R {
         let r = crate::solve_id::with(id, f);
         super::solver::MIP_THREADS_SOLVE.with(|c| c.set(prev));
         super::zeroside::set_stop_flag(zs);
+        if let Some(d) = lim {
+            super::overrun::set_limit(d);
+        }
         r
     }
 }
