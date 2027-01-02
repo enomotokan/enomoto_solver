@@ -12916,7 +12916,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 実行不能の判定を信用しないか: 確かめが有効 (`ENOMOTO_MIP_NO_LPINF_CHECK` でない) で、直前の LP が実行不能で、その証明が際どい。
-    pub(super) fn lpinf_untrusted(&self, st: LpStatus) -> bool {
+    fn lpinf_untrusted(&self, st: LpStatus) -> bool {
         st == LpStatus::Infeasible && lpinf_check_on() && self.lp_infeasible_marginal() || self.bound_untrusted(st)
     }
 
@@ -18653,7 +18653,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     #[inline]
     fn bfl(&self, j: usize, v: f64) -> f64 {
         match self.dom.cong.as_deref().filter(|t| hnfbr_on() && t.m.get(j).is_some_and(|&m| m > 1)) {
-            Some(t) => t.round_down(j, (v + FEASTOL).floor()),
+            Some(t) => t.round_down(j, super::problem::int_up(v)),
             None => v.floor(),
         }
     }
@@ -18662,7 +18662,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     #[inline]
     fn bce(&self, j: usize, v: f64) -> f64 {
         match self.dom.cong.as_deref().filter(|t| hnfbr_on() && t.m.get(j).is_some_and(|&m| m > 1)) {
-            Some(t) => t.round_up(j, (v - FEASTOL).ceil()),
+            Some(t) => t.round_up(j, super::problem::int_lo(v)),
             None => v.ceil(),
         }
     }
