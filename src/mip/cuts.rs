@@ -2433,6 +2433,59 @@ mod tests {
         assert!(made > 10000 && better > 1000, "{made} {better}");
     }
 
+    /// [`trunc_cut`]: 乱数の 1 行 (整数列 3 本と連続列 1 本、係数は両方の符号) で、行を満たす点を 1 つも切らず、LP の点を切ること
+    #[test]
+    fn trunc_cut_keeps_all_feasible_points() {
+        let mut s = 0x0f1e_2d3c_4b5a_6978u64;
+        let mut rnd = |n: u64| {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            s % n
+        };
+        let mut made = 0;
+        for _ in 0..60000 {
+            let lo: Vec<f64> = (0..4).map(|_| rnd(3) as f64 - 1.0).collect();
+            let up: Vec<f64> = lo.iter().map(|l| l + 1.0 + rnd(3) as f64).collect();
+            let is_int = [true, true, true, false];
+            let mut base: Vec<(usize, f64)> = (0..3).map(|k| (k, (rnd(41) as f64 - 20.0) / [1.0, 2.0, 7.0][rnd(3) as usize])).filter(|t| t.1 != 0.0).collect();
+            if rnd(2) == 0 {
+                base.push((3, rnd(9) as f64 - 4.5));
+            }
+            if base.is_empty() {
+                continue;
+            }
+            let mut x: Vec<f64> = (0..4).map(|k| lo[k] + rnd((up[k] - lo[k]) as u64 + 1) as f64).collect();
+            let k = base[rnd(base.len() as u64) as usize].0;
+            x[k] = lo[k] + (up[k] - lo[k]) * (1 + rnd(98)) as f64 / 99.0;
+            let val = |v: &[(usize, f64)], p: &[f64]| v.iter().map(|&(j, a)| a * p[j]).sum::<f64>();
+            let rhs = val(&base, &x);
+            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: None, imp: None, rc: None };
+            let Some(c) = trunc_cut(&vars, &base, rhs) else { continue };
+            made += 1;
+            assert!(val(&c.coefs, &x) > c.rhs);
+            for q in 0..64 {
+                let mut p: Vec<f64> = (0..3).map(|k| lo[k] + ((q >> (2 * k)) & 3) as f64).collect();
+                if (0..3).any(|k| p[k] > up[k]) {
+                    continue;
+                }
+                // 連続列は両端と、行を等号にする値
+                p.push(0.0);
+                let mut ends = vec![lo[3], up[3]];
+                if let Some(&(_, a)) = base.iter().find(|t| t.0 == 3) {
+                    ends.push(((rhs - val(&base, &p)) / a).clamp(lo[3], up[3]));
+                }
+                for e in ends {
+                    p[3] = e;
+                    if val(&base, &p) <= rhs + 1e-9 {
+                        assert!(val(&c.coefs, &p) <= c.rhs + 1e-6, "{base:?} <= {rhs}, cut {:?} <= {}, point {p:?}", c.coefs, c.rhs);
+                    }
+                }
+            }
+        }
+        assert!(made > 1000, "{made}");
+    }
+
     /// 係数 -9e-13 でも上限 1e12 なら値は -0.9。境界で右辺に移すので、CMIR は実行可能な整数点を切らない
     /// [`base_rhs_noise`] が、最小の |係数| を畳んで [`sum_noise`] に渡す元の形と、ビットまで同じ値を返すこと (乱数の行、係数と点の桁は広く取る)
     #[test]

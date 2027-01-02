@@ -1,10 +1,10 @@
 """根のカットの終わりの下界を腕ごとに比べる (1T・種 1、並列なので秒は目安): python3.13 rootcmp.py 作業所 秒 並列 腕[,腕..] @used|@hold|問題... → rootcmp.jsonl (済みは飛ばす)。
-腕: base = 既定、form = ENOMOTO_MIP_FORMUP=all (特別な手の和)、cap1・capf・cap1f = ENOMOTO_MIP_CAPAGG (ループの中・前・両方)。PYTHONPATH で版を選び、環境 VER で版の名前を書く。"""
+腕: base = 既定、form = ENOMOTO_MIP_FORMUP=all (特別な手の和)、cap1・capf・cap1f・capa = ENOMOTO_MIP_CAPAGG (ループの中・前・両方・後)。PYTHONPATH で版を選び、環境 VER で版の名前を書く。"""
 import json, os, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 D = Path(__file__).resolve().parent; R = D.parents[1]; W, TL, J, arms = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4].split(","); F = D / "rootcmp.jsonl"; V = os.environ.get("VER", "")
-ARM = dict(base={}, form=dict(ENOMOTO_MIP_FORMUP="all"), cap1=dict(ENOMOTO_MIP_CAPAGG="1"), capf=dict(ENOMOTO_MIP_CAPAGG="f"), cap1f=dict(ENOMOTO_MIP_CAPAGG="1f"))
+ARM = dict(base={}, form=dict(ENOMOTO_MIP_FORMUP="all"), cap1=dict(ENOMOTO_MIP_CAPAGG="1"), capf=dict(ENOMOTO_MIP_CAPAGG="f"), cap1f=dict(ENOMOTO_MIP_CAPAGG="1f"), capa=dict(ENOMOTO_MIP_CAPAGG="a"))
 sets = json.load(open(D / "sets.json")); P = [q for p in sys.argv[5:] for q in (sets[p[1:]] if p[0] == "@" else [p])]; lock = threading.Lock()
 done = {(r["p"], r["arm"], r["tl"], r["ver"]) for r in map(json.loads, open(F))} if F.exists() else set()
 env0 = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")} | dict(OPENBLAS_NUM_THREADS="1", ENOMOTO_MIP_LOG="1", ENOMOTO_MIP_CAPAGG_LOG="1", ENOMOTO_MIP_FORMSTAGE="x", ENOMOTO_T_MIP_SEED="1")
