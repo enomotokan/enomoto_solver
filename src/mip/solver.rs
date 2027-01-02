@@ -1638,10 +1638,10 @@ impl<L: MipLp> super::regprobe::Stage for RegStageI<'_, '_, L> {
             }
             let (glo, gup) = (self.s.dom.global_lo[j], self.s.dom.global_up[j]);
             let free = glo < gup;
-            if d.lo[j] > glo + 1e-9 * (1.0 + glo.abs()) {
+            if super::domain::tighter(false, d.lo[j], glo, 1e-9) {
                 self.s.tighten_global_here(j, false, d.lo[j]);
             }
-            if d.up[j] < gup - 1e-9 * (1.0 + gup.abs()) {
+            if super::domain::tighter(true, d.up[j], gup, 1e-9) {
                 self.s.tighten_global_here(j, true, d.up[j]);
             }
             self.k += usize::from(free && self.s.dom.global_lo[j] == self.s.dom.global_up[j]);
@@ -10911,6 +10911,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         tab_stage: None,
         tab_lift: false,
         bal_only: false,
+        cap_only: false,
+        cap_hits: Vec::new(),
         form_back: false,
         sep_act_override: None,
         path_collect: None,
@@ -30124,11 +30126,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             let (glo, gup) = (self.dom.global_lo[j], self.dom.global_up[j]);
             let mut ch = false;
-            if d.lo[j] > glo + 1e-9 * (1.0 + glo.abs()) {
+            if super::domain::tighter(false, d.lo[j], glo, 1e-9) {
                 self.tighten_global_here(j, false, d.lo[j]);
                 ch = true;
             }
-            if d.up[j] < gup - 1e-9 * (1.0 + gup.abs()) {
+            if super::domain::tighter(true, d.up[j], gup, 1e-9) {
                 self.tighten_global_here(j, true, d.up[j]);
                 ch = true;
             }
@@ -53403,6 +53405,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: GAP1 {}: child selection down {} up {}; branching selections {}, with ties {} (candidates in ties {}), changed by the queue counts {}; objective proofs not violated beyond the tolerance {}", super::pseudocost::gap1(), self.gap1_stats[0], self.gap1_stats[1], self.gap1_stats[2], self.gap1_stats[3], self.gap1_stats[4], self.gap1_stats[5], self.gap1_stats[6]);
             }
             eprintln!("MIP: objective propagation: pruned {} nodes, tightened {} bounds; strong branching children infeasible by propagation {}, propagated bounds passed to child LPs {}, node bounds from both children {} (ENOMOTO_MIP_SB_PROBEBD), chained by node propagation {}, nodes pruned {} (=2), child gains kept out of the pseudocosts {}, re-entered {} (same as with propagation {}), re-solves {:.3}s {} iters (ENOMOTO_MIP_SB_PROP_PSKIP)", self.obj_prop_stats[0], self.obj_prop_stats[1], self.sb_prop_stats[0], self.sb_prop_stats[1], self.sb_prop_stats[2], self.sb_prop_stats[3], self.sb_prop_stats[4], self.sb_prop_stats[5], self.sb_prop_stats[6], self.sb_prop_stats[7], self.sb_prop_stats[8] as f64 / 1e9, self.sb_prop_stats[9]);
+            let inft = super::domain::INFTIGHT.load(std::sync::atomic::Ordering::Relaxed);
+            if inft > 0 {
+                eprintln!("MIP: INFTIGHT: {inft} infinite bounds made finite (all solves and threads so far)");
+            }
             if objprop_redo('p') || objprop_redo('g') {
                 eprintln!("MIP: OBJPROP_REDO: p: probing runs {}, fixed {}, proved {} ({:.2}s incl. the root runs); g: calls {}, integer bounds tightened {}, fixed {}", self.objredo_stats[0], self.objredo_stats[1], self.objredo_stats[2], self.objredo_secs, self.objredo_g[0], self.objredo_g[1], self.objredo_g[2]);
             }

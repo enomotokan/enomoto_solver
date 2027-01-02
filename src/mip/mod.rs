@@ -14246,7 +14246,7 @@ pub(crate) fn clqact_census(prob: &MipProblem, tag: &str) {
                     // a x_j <= b - (min - a の端)
                     let cmin = if a > 0.0 { a * lo[j] } else { a * up[j] };
                     let (bo, bn) = ((b - (min_old - cmin)) / a, (b - (min_new - cmin)) / a);
-                    let improved = if a > 0.0 { bn < bo - 1e-9 * (1.0 + bo.abs()) && bn < up[j] - 1e-9 * (1.0 + up[j].abs()) } else { bn > bo + 1e-9 * (1.0 + bo.abs()) && bn > lo[j] + 1e-9 * (1.0 + lo[j].abs()) };
+                    let improved = if a > 0.0 { bn < bo - 1e-9 * (1.0 + bo.abs()) && domain::tighter(true, bn, up[j], 1e-9) } else { bn > bo + 1e-9 * (1.0 + bo.abs()) && domain::tighter(false, bn, lo[j], 1e-9) };
                     if improved {
                         if prob.is_int[j] { bnd_int += 1 } else { bnd_cont += 1 }
                     }
@@ -14513,7 +14513,7 @@ pub(crate) fn clqact_tighten(prob: &mut MipProblem, verbose: bool) -> (usize, us
                     if prob.is_int[j] {
                         nv = problem::int_up(v);
                     }
-                    if nv < prob.col_up[j] - 1e-7 * (1.0 + prob.col_up[j].abs()) && nv >= prob.col_lo[j] {
+                    if domain::tighter(true, nv, prob.col_up[j], 1e-7) && nv >= prob.col_lo[j] {
                         prob.col_up[j] = nv;
                         nbnd += 1;
                     }
@@ -14522,7 +14522,7 @@ pub(crate) fn clqact_tighten(prob: &mut MipProblem, verbose: bool) -> (usize, us
                     if prob.is_int[j] {
                         nv = problem::int_lo(v);
                     }
-                    if nv > prob.col_lo[j] + 1e-7 * (1.0 + prob.col_lo[j].abs()) && nv <= prob.col_up[j] {
+                    if domain::tighter(false, nv, prob.col_lo[j], 1e-7) && nv <= prob.col_up[j] {
                         prob.col_lo[j] = nv;
                         nbnd += 1;
                     }

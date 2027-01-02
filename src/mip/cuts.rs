@@ -2433,6 +2433,59 @@ mod tests {
         assert!(made > 10000 && better > 1000, "{made} {better}");
     }
 
+    /// [`trunc_cut`]: 乱数の 1 行 (整数列 3 本と連続列 1 本、係数は両方の符号) で、行を満たす点を 1 つも切らず、LP の点を切ること
+    #[test]
+    fn trunc_cut_keeps_all_feasible_points() {
+        let mut s = 0x0f1e_2d3c_4b5a_6978u64;
+        let mut rnd = |n: u64| {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            s % n
+        };
+        let mut made = 0;
+        for _ in 0..60000 {
+            let lo: Vec<f64> = (0..4).map(|_| rnd(3) as f64 - 1.0).collect();
+            let up: Vec<f64> = lo.iter().map(|l| l + 1.0 + rnd(3) as f64).collect();
+            let is_int = [true, true, true, false];
+            let mut base: Vec<(usize, f64)> = (0..3).map(|k| (k, (rnd(41) as f64 - 20.0) / [1.0, 2.0, 7.0][rnd(3) as usize])).filter(|t| t.1 != 0.0).collect();
+            if rnd(2) == 0 {
+                base.push((3, rnd(9) as f64 - 4.5));
+            }
+            if base.is_empty() {
+                continue;
+            }
+            let mut x: Vec<f64> = (0..4).map(|k| lo[k] + rnd((up[k] - lo[k]) as u64 + 1) as f64).collect();
+            let k = base[rnd(base.len() as u64) as usize].0;
+            x[k] = lo[k] + (up[k] - lo[k]) * (1 + rnd(98)) as f64 / 99.0;
+            let val = |v: &[(usize, f64)], p: &[f64]| v.iter().map(|&(j, a)| a * p[j]).sum::<f64>();
+            let rhs = val(&base, &x);
+            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: None, imp: None, rc: None };
+            let Some(c) = trunc_cut(&vars, &base, rhs) else { continue };
+            made += 1;
+            assert!(val(&c.coefs, &x) > c.rhs);
+            for q in 0..64 {
+                let mut p: Vec<f64> = (0..3).map(|k| lo[k] + ((q >> (2 * k)) & 3) as f64).collect();
+                if (0..3).any(|k| p[k] > up[k]) {
+                    continue;
+                }
+                // 連続列は両端と、行を等号にする値
+                p.push(0.0);
+                let mut ends = vec![lo[3], up[3]];
+                if let Some(&(_, a)) = base.iter().find(|t| t.0 == 3) {
+                    ends.push(((rhs - val(&base, &p)) / a).clamp(lo[3], up[3]));
+                }
+                for e in ends {
+                    p[3] = e;
+                    if val(&base, &p) <= rhs + 1e-9 {
+                        assert!(val(&c.coefs, &p) <= c.rhs + 1e-6, "{base:?} <= {rhs}, cut {:?} <= {}, point {p:?}", c.coefs, c.rhs);
+                    }
+                }
+            }
+        }
+        assert!(made > 1000, "{made}");
+    }
+
     /// 係数 -9e-13 でも上限 1e12 なら値は -0.9。境界で右辺に移すので、CMIR は実行可能な整数点を切らない
     /// [`base_rhs_noise`] が、最小の |係数| を畳んで [`sum_noise`] に渡す元の形と、ビットまで同じ値を返すこと (乱数の行、係数と点の桁は広く取る)
     #[test]
@@ -4284,6 +4337,34 @@ thread_local! {
     /// 診断 (`ENOMOTO_MIP_DEBUG_SEPPROF`): generate_cuts の呼び出し数・入力の非零の合計・置き換えに通った数・生のカットの数と、
     /// 段階ごとの時間 (置き換え, CMIR, extended cover, flow cover)
     pub static GEN_PROF: std::cell::RefCell<([usize; 4], [f64; 4])> = const { std::cell::RefCell::new(([0; 4], [0.0; 4])) };
+}
+
+/// 試作 `ENOMOTO_MIP_CAPAGG` の切り詰めの行: 置き換えた項が全部 `Σ w y + Σ c s ≥ b` (w, c ≥ 0、y は 0 以上の整数、b > 0) の形なら `Σ min(w, b) y + Σ c s ≥ b`。
+/// y のどれかで `w ≥ b` なら 1 以上で右辺を満たし、全部 0 なら元のままなので正しい。除数を最大の係数より大きく取った MIR と同じだが、そちらは
+/// f0 = 1 − b / δ が 1 に近くて捨てられる (容量 120960 の段に需要 12800 など)。切り詰めが起きない行は LP の行の和なので返さない
+pub fn trunc_cut(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Option<RawCut> {
+    let (mut terms, mut beta) = substitute(vars, base, rhs)?;
+    crate::ticks::add(crate::ticks::SEP, terms.len() as u64);
+    for t in terms.iter_mut().filter(|t| t.a > 0.0) {
+        // 整数の項は向きを返す (y' = yu − y)
+        if !t.int || !t.yu.is_finite() {
+            return None;
+        }
+        beta -= t.a * t.yu;
+        *t = Term { a: -t.a, comp: !t.comp, yv: (t.yu - t.yv).max(0.0), ..*t };
+    }
+    if beta >= -1e-6 || !terms.iter().any(|t| t.int && t.a < beta * (1.0 + 1e-9)) {
+        return None;
+    }
+    // b で割って大きさをそろえる
+    let (mut coefs, mut r, mut act) = (Vec::with_capacity(terms.len()), -1.0, 0.0);
+    for t in &terms {
+        let c = if t.int { (t.a / -beta).max(-1.0) } else { t.a / -beta };
+        act += c * t.yv;
+        r += unsubstitute(vars, t, c, &mut coefs);
+    }
+    terms_put(terms);
+    (act > -1.0 + 1e-6 && !coefs.is_empty()).then_some(RawCut { coefs, rhs: r, kind: 0 })
 }
 
 /// 試作 `ENOMOTO_MIP_MUSHAGG`: 変数上下限による「0-1 列の cover」。元になる不等式 `sum a_k v_k <= rhs` (`v_k` は構造変数と論理変数) の各項に
