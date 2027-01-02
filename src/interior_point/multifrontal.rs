@@ -46,6 +46,12 @@ pub struct Multifrontal {
     signs: Option<Vec<i8>>,
     /// 更新行列の配列の使い回し (確保と初めて触るときのページフォールトを減らす)。
     pool: std::sync::Mutex<Vec<Vec<f64>>>,
+    /// 大きな前線の対角ブロックの LDLᵀ もかたまりごとに行うか ([`ldlt_blocked`])
+    ldlt_block: bool,
+    /// 右辺 1 本の求解を専用の核で行うか ([`solve1`])
+    solve_kernel: bool,
+    /// 子を 1 本ずつ処理する節点 ([`Self::fit`]。空ならどこも並列)
+    serial: Vec<bool>,
     /// 計測用 (`ENOMOTO_DEBUG_MF_TRACE`): 直近の分解での supernode ごとの所要時間 (ナノ秒、前線の用意を含む)。
     trace: Option<Vec<std::sync::atomic::AtomicU64>>,
     /// 更新行列を台形で持つときのかたまりの幅 ([`Front`]、0 なら正方形)。既定で台形 (`ENOMOTO_T_MF_PACKED`、既定 1。0 で
@@ -389,6 +395,42 @@ fn chol_blocked(mut a: faer::MatMut<'_, f64>, reg: LltRegularization<f64>, bs: u
     Ok(dynreg)
 }
 
+/// [`chol_blocked`] の LDLᵀ 版 (準定値。`signs` は列ごとの期待する符号): かたまりの対角を逐次に `L11 D11 L11ᵀ` に分解し、`W = F21 L11^{-T}`、
+/// `L21 = W D11^{-1}`、残りの下三角から `W L21ᵀ` を引く。faer の密な LDLᵀ は同じ演算量の LLᵀ の 2 倍ほどかかる (qap15 の根の前線 (演算量の
+/// 9 割) は 1 スレッドで 146 億に 0.9 秒、LLᵀ は 247 億に 0.55 秒。analysis/lpcap_20270102)。置き換えたピボットの数を返す
+fn ldlt_blocked(mut a: faer::MatMut<'_, f64>, reg: faer::linalg::cholesky::ldlt_diagonal::compute::LdltRegularization<'_, f64>, bs: usize, par: Parallelism) -> usize {
+    use faer::linalg::cholesky::ldlt_diagonal::compute::{raw_cholesky_in_place, raw_cholesky_in_place_req, LdltRegularization};
+    let n = a.nrows();
+    let bs = bs.max(1);
+    let mut buf = GlobalPodBuffer::new(raw_cholesky_in_place_req::<f64>(bs.min(n), Parallelism::None, Default::default()).unwrap());
+    let mut w = vec![0.0f64; n.saturating_sub(bs) * bs.min(n)];
+    let mut dynreg = 0;
+    let mut k0 = 0;
+    while k0 < n {
+        let kb = bs.min(n - k0);
+        let m = n - k0 - kb;
+        let (mut a11, _, mut a21, a22) = a.rb_mut().submatrix_mut(k0, k0, n - k0, n - k0).split_at_mut(kb, kb);
+        let lreg = LdltRegularization {
+            dynamic_regularization_signs: reg.dynamic_regularization_signs.map(|s| &s[k0..k0 + kb]),
+            dynamic_regularization_delta: reg.dynamic_regularization_delta,
+            dynamic_regularization_epsilon: reg.dynamic_regularization_epsilon,
+        };
+        dynreg += raw_cholesky_in_place(a11.rb_mut(), lreg, Parallelism::None, PodStack::new(&mut buf), Default::default()).dynamic_regularization_count;
+        if m > 0 {
+            trsm_lower(a11.rb(), a21.rb_mut().transpose_mut(), true, par);
+            for (j, wj) in w[..m * kb].chunks_exact_mut(m).enumerate() {
+                let dinv = 1.0 / a11.read(j, j);
+                let col = a21.rb_mut().col_mut(j).try_as_slice_mut().expect("column-major");
+                wj.copy_from_slice(col);
+                col.iter_mut().for_each(|v| *v *= dinv);
+            }
+            gemm_sub(a22, BlockStructure::TriangularLower, from_column_major_slice::<f64, usize, usize>(&w[..m * kb], m, kb), a21.rb().transpose(), par);
+        }
+        k0 += kb;
+    }
+    dynreg
+}
+
 /// `L21 = F21 L11^{-T}` (`unit` なら単位下三角の `L11`) を、`L21` の行のかたまり (`rows` 行ずつ) ごとに並列に解く
 /// (行どうしは独立。faer の並列の三角行列の解法は 4 コアで 20〜50 GFLOPS しか出ない)。`w` (LDLᵀ: `W` の配列
 /// `r x nc` 列優先と、`D11` の逆数) があれば、解いた行を `W` に写してから `L21` を `D11` で割る。
@@ -417,6 +459,148 @@ fn trsm_rows(l11: MatRef<'_, f64>, mut l21: faer::MatMut<'_, f64>, unit: bool, w
             }
         }
     });
+}
+
+/// 右辺 1 本の三角の求解の核 (試作 `ENOMOTO_IPM_SOLVE_KERNEL`、analysis/lpcap_20270102)。前線の左の列 (`l`: `f x nc`、列優先) を 8 列ずつなぞる。
+/// faer の行列積・三角求解を右辺 1 本で呼ぶと、行列積の詰め直しなどで因子を読む速さの数分の 1 になる (physiciansched3-3: 因子 173 MB に 1 回 0.24 秒)。
+/// 行 (前進)・列 (後退) ごとの計算は区切り方によらないので、並列にしても結果は同じ
+mod solve1 {
+    use rayon::prelude::*;
+    /// 三角の部分を含むかたまりの幅。この下の長方形を並列に分ける
+    const NB: usize = 64;
+    /// 1 つの仕事の要素の数の目安 (rayon の受け渡し (数 µs) が見えない大きさ)
+    const GRAIN: usize = 1 << 16;
+
+    macro_rules! dispatch {
+        ($(#[$m:meta])* $name:ident, $imp:ident, ($($a:ident : $t:ty),*)) => {
+            $(#[$m])*
+            fn $name($($a: $t),*) {
+                #[cfg(target_arch = "x86_64")]
+                {
+                    #[target_feature(enable = "avx512f")]
+                    unsafe fn v4($($a: $t),*) { $imp($($a),*) }
+                    #[target_feature(enable = "avx2,fma")]
+                    unsafe fn v3($($a: $t),*) { $imp($($a),*) }
+                    if std::arch::is_x86_feature_detected!("avx512f") {
+                        // SAFETY: 命令があることを確かめた
+                        return unsafe { v4($($a),*) };
+                    }
+                    if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma") {
+                        // SAFETY: 同じ
+                        return unsafe { v3($($a),*) };
+                    }
+                }
+                $imp($($a),*)
+            }
+        };
+    }
+
+    /// `y -= L[r0.., j0..j0+w] x` (`y` は行 `r0` から)
+    #[inline(always)]
+    fn sub_mv_imp(l: &[f64], f: usize, r0: usize, j0: usize, x: &[f64], y: &mut [f64]) {
+        let m = y.len();
+        let mut j = 0;
+        while j + 8 <= x.len() {
+            let c: [&[f64]; 8] = std::array::from_fn(|k| &l[(j0 + j + k) * f + r0..][..m]);
+            let v: [f64; 8] = std::array::from_fn(|k| x[j + k]);
+            let [c0, c1, c2, c3, c4, c5, c6, c7] = c;
+            for i in 0..m {
+                y[i] -= c0[i] * v[0] + c1[i] * v[1] + c2[i] * v[2] + c3[i] * v[3] + c4[i] * v[4] + c5[i] * v[5] + c6[i] * v[6] + c7[i] * v[7];
+            }
+            j += 8;
+        }
+        while j < x.len() {
+            let c = &l[(j0 + j) * f + r0..][..m];
+            let v = x[j];
+            for i in 0..m {
+                y[i] -= c[i] * v;
+            }
+            j += 1;
+        }
+    }
+    dispatch!(sub_mv, sub_mv_imp, (l: &[f64], f: usize, r0: usize, j0: usize, x: &[f64], y: &mut [f64]));
+
+    /// `x -= L[r0.., j0..j0+w]ᵀ y`
+    #[inline(always)]
+    fn sub_mtv_imp(l: &[f64], f: usize, r0: usize, j0: usize, y: &[f64], x: &mut [f64]) {
+        let m = y.len();
+        for (j, xj) in x.iter_mut().enumerate() {
+            let c = &l[(j0 + j) * f + r0..][..m];
+            // 8 本ずつ 4 組に足し込む (順を決めておき、自動でベクトルにできる形)
+            let mut acc = [0.0f64; 32];
+            let (ch, cr) = c.split_at(m & !31);
+            let (yh, yr) = y.split_at(m & !31);
+            for (cc, yy) in ch.chunks_exact(32).zip(yh.chunks_exact(32)) {
+                for k in 0..32 {
+                    acc[k] += cc[k] * yy[k];
+                }
+            }
+            let mut t: f64 = acc.iter().sum();
+            for (a, b) in cr.iter().zip(yr) {
+                t += a * b;
+            }
+            *xj -= t;
+        }
+    }
+    dispatch!(sub_mtv, sub_mtv_imp, (l: &[f64], f: usize, r0: usize, j0: usize, y: &[f64], x: &mut [f64]));
+
+    /// 前進: `v = [x_s; u]` (長さ `f`) の上 `nc` を `L11` で解き、下から `L21 x_s` を引く
+    pub fn forward(l: &[f64], f: usize, nc: usize, unit: bool, v: &mut [f64], par: bool) {
+        let mut b = 0;
+        while b < nc {
+            let e = (b + NB).min(nc);
+            let (head, tail) = v.split_at_mut(e);
+            let x = &mut head[b..];
+            let mut j = 0;
+            while j < x.len() {
+                let w = 8.min(x.len() - j);
+                for p in j..j + w {
+                    if !unit {
+                        x[p] /= l[(b + p) * f + b + p];
+                    }
+                    for i in p + 1..j + w {
+                        x[i] -= l[(b + p) * f + b + i] * x[p];
+                    }
+                }
+                let (xa, xb) = x.split_at_mut(j + w);
+                sub_mv(l, f, b + j + w, b + j, &xa[j..], xb);
+                j += w;
+            }
+            let x = &head[b..];
+            if par && tail.len() * x.len() >= 2 * GRAIN {
+                let rows = (GRAIN / x.len()).max(64);
+                tail.par_chunks_mut(rows).enumerate().for_each(|(k, t)| sub_mv(l, f, e + k * rows, b, x, t));
+            } else {
+                sub_mv(l, f, e, b, x, tail);
+            }
+            b = e;
+        }
+    }
+
+    /// 後退: `v = [x_s; x[pat]]` (長さ `f`) の上 `nc` から `L21ᵀ x[pat]` を引き、`L11ᵀ` で解く
+    pub fn backward(l: &[f64], f: usize, nc: usize, unit: bool, v: &mut [f64], par: bool) {
+        let mut e = nc;
+        while e > 0 {
+            let b = (e - 1) / NB * NB;
+            let (head, tail) = v.split_at_mut(e);
+            let x = &mut head[b..];
+            let tail = &*tail;
+            if par && tail.len() * x.len() >= 2 * GRAIN {
+                let cols = (GRAIN / tail.len()).max(1);
+                x.par_chunks_mut(cols).enumerate().for_each(|(k, c)| sub_mtv(l, f, e, b + k * cols, tail, c));
+            } else {
+                sub_mtv(l, f, e, b, tail, x);
+            }
+            for p in (0..x.len()).rev() {
+                let (xa, xb) = x.split_at_mut(p + 1);
+                sub_mtv(l, f, b + p + 1, b + p, xb, &mut xa[p..]);
+                if !unit {
+                    xa[p] /= l[(b + p) * f + b + p];
+                }
+            }
+            e = b;
+        }
+    }
 }
 
 /// 行の写像 `map` (昇順) が連続な範囲の数。
@@ -591,6 +775,9 @@ impl Multifrontal {
             seq_flops: tunable!("ENOMOTO_T_MF_SEQ_FLOPS", 2e6f64, f64),
             ea_par: tunable!("ENOMOTO_T_MF_EA_PAR", 1e6f64, f64),
             pool: std::sync::Mutex::new(Vec::new()),
+            solve_kernel: env_def!("ENOMOTO_IPM_SOLVE_KERNEL", "0").is_some_and(|v| v == "1"),
+            ldlt_block: env_def!("ENOMOTO_IPM_LDLT_BLOCK", "0").is_some_and(|v| v == "1"),
+            serial: Vec::new(),
             trace: std::env::var("ENOMOTO_DEBUG_MF_TRACE").is_ok().then(|| (0..ns).map(|_| std::sync::atomic::AtomicU64::new(0)).collect()),
             signs: None,
             pack_bw: if tunable!("ENOMOTO_T_MF_PACKED", 1u8, u8) != 0 { tunable!("ENOMOTO_T_MF_PACK_BW", 128usize, usize).max(1) } else { 0 },
@@ -627,6 +814,10 @@ impl Multifrontal {
             // (古い領域は解放される)。新しく確保して小さいものを置き場に残すと、根に向かって大きくなる更新行列の大きさの数だけ
             // 置き場に配列がたまる (square41 の拡大系: 4889 本・1.8 GB。因子は 101 MB)。置き場の本数は同時に使う本数を超えない。
             // 中身は 0 で埋めてから渡すので、因子は変わらない
+            // 空きに合わせて処理の順を変えているとき ([`Self::fit`]) は、使っていない配列を全部返してから確保する
+            if !self.serial.is_empty() {
+                p.clear();
+            }
             if self.grow_now {
                 if let Some((i, _)) = p.iter().enumerate().max_by_key(|(_, b)| b.capacity()) {
                     let mut b = p.swap_remove(i);
@@ -690,6 +881,12 @@ impl Multifrontal {
         self.pool_grow = on;
     }
 
+    /// 試験用: 右辺 1 本の求解の核を替える ([`solve1`])。
+    #[cfg(test)]
+    pub fn set_solve_kernel(&mut self, on: bool) {
+        self.solve_kernel = on;
+    }
+
     /// 試験用: 因子の値 (直近の分解)。
     #[cfg(test)]
     pub fn factor_values(&self) -> &[f64] {
@@ -708,6 +905,7 @@ impl Multifrontal {
     pub fn set_bchol(&mut self, bs: usize, min: usize) {
         self.bchol_bs = bs;
         self.bchol_min = min;
+        self.ldlt_block = true;
     }
 
     /// 試験用: 下の行の数の最大・行の写像が飛び飛びの子の数・葉の数。
@@ -757,6 +955,76 @@ impl Multifrontal {
     /// 因子の値の数。
     pub fn len_values(&self) -> usize {
         self.l.len()
+    }
+
+    /// 更新行列と作業の配列の山の上からの押さえ (値の数)。部分木ごとに、逐次に処理するもの (`seq_flops` 以下) は後順の積み重なりの最大、
+    /// 並列に分ける節点 ([`Self::run`]) は、子を待つスレッドがほかの部分木を盗んで始めるので、並列に分ける子は全部が途中にあるとし、逐次の子は
+    /// 途中のものがスレッドの数まで、ほかは終わって足すのを待つもの (区切りの上限まで) とする。部分木の全部を同時に持ったときの和も押さえ。
+    ///
+    /// 押さえが `cap` を越える節点は、子を 1 本ずつ処理する (`serial` に印。子の中は並列のまま)
+    fn peak_with(&self, cap: usize, serial: &mut [bool]) -> usize {
+        let ns = self.begin.len();
+        let t = rayon::current_num_threads();
+        let u_of = |s: usize| u_len(self.pat_ptr[s + 1] - self.pat_ptr[s], self.pack_bw);
+        let split = |c: usize| self.subtree_flops[c] > self.seq_flops;
+        let (mut peak, mut all) = (vec![0usize; ns], vec![0usize; ns]);
+        for s in 0..ns {
+            let (nc, r) = (self.end[s] - self.begin[s], self.pat_ptr[s + 1] - self.pat_ptr[s]);
+            let u = u_of(s);
+            let w = if self.signs.is_some() { r * nc } else { 0 };
+            // 子は親より小さい番号
+            let kids = &self.children[s];
+            all[s] = u + w + kids.iter().map(|&c| all[c]).sum::<usize>();
+            let one = || u + kids.iter().map(|&c| peak[c]).max().unwrap_or(0).max(w);
+            serial[s] = false;
+            peak[s] = if !split(s) {
+                one()
+            } else if kids.len() == 1 && split(kids[0]) {
+                // 鎖: 子が終わってから親を用意する
+                peak[kids[0]].max(u_of(kids[0]) + u + w)
+            } else {
+                let wait_cap = (t * ((nc + r) * nc + u)).max(self.l.len());
+                let busy: usize = kids.iter().filter(|&&c| split(c)).map(|&c| peak[c]).sum();
+                let mut seq: Vec<usize> = kids.iter().filter(|&&c| !split(c)).map(|&c| peak[c] - u_of(c)).collect();
+                seq.sort_unstable_by(|a, b| b.cmp(a));
+                let wait: usize = kids.iter().filter(|&&c| !split(c)).map(|&c| u_of(c)).sum();
+                let par = (u + w.max(busy + seq.iter().take(t).sum::<usize>() + wait.min(wait_cap))).min(all[s]);
+                serial[s] = par > cap;
+                if serial[s] { one() } else { par }
+            };
+        }
+        self.roots.iter().map(|&r| peak[r]).sum()
+    }
+
+    /// 数値分解で持つ更新行列と作業の配列が `budget` (値の数) に収まるように処理の順を決め、山の押さえを返す。収まるなら前と同じ処理、
+    /// 越えるなら越える節点だけ子を 1 本ずつ処理する (並列にできる所は減るが、因子の値は変わらない)。それでも越えるなら `Err` (最小の山)
+    pub fn fit(&mut self, budget: usize) -> Result<usize, usize> {
+        // 試験用 `ENOMOTO_T_MF_FIT_MAX` (値の数): 空きがあってもここまでに抑える
+        let budget = budget.min(tunable!("ENOMOTO_T_MF_FIT_MAX", usize::MAX, usize));
+        let mut serial = vec![false; self.begin.len()];
+        let full = self.peak_with(usize::MAX, &mut serial);
+        if full <= budget {
+            self.serial = Vec::new();
+            return Ok(full);
+        }
+        // 節点ごとの上限を下げていき、全体が収まる一番大きい所を二分で探す (節点の上限が同じでも、上の節点が持つ分だけ全体は越える)
+        let (mut lo, mut hi) = (0usize, budget);
+        let least = self.peak_with(0, &mut serial);
+        if least > budget {
+            return Err(least);
+        }
+        let mut best = (least, serial.clone());
+        while hi - lo > budget / 64 + 1 {
+            let mid = lo + (hi - lo) / 2;
+            let p = self.peak_with(mid, &mut serial);
+            if p <= budget {
+                (lo, best) = (mid, (p, serial.clone()));
+            } else {
+                hi = mid;
+            }
+        }
+        self.serial = best.1;
+        Ok(best.0)
     }
 
     /// 診断用: 使い回しの置き場にある更新行列の配列の要素数の合計 (容量) と本数。
@@ -825,7 +1093,7 @@ impl Multifrontal {
             let mut b0 = 0;
             while b0 < kids.len() {
                 let (mut b1, mut acc) = (b0 + 1, size(kids[b0]));
-                while b1 < kids.len() && acc + size(kids[b1]) <= cap {
+                while b1 < kids.len() && !self.serial.get(bottom).is_some_and(|&x| x) && acc + size(kids[b1]) <= cap {
                     acc += size(kids[b1]);
                     b1 += 1;
                 }
@@ -1061,15 +1329,20 @@ impl Multifrontal {
             // LDLᵀ (準定値の拡大系): F11 = L11 D11 L11ᵀ (期待する符号と合わない・小さいピボットは置き換える)、
             // W = F21 L11^{-T} (= L21 D11)、L21 = W D11^{-1}、U = F22 - W L21ᵀ。
             use faer::linalg::cholesky::ldlt_diagonal::compute::{raw_cholesky_in_place, raw_cholesky_in_place_req, LdltRegularization};
-            let mut buf = GlobalPodBuffer::new(raw_cholesky_in_place_req::<f64>(nc, par, Default::default()).unwrap());
             let lreg = LdltRegularization {
                 dynamic_regularization_signs: Some(&signs[self.begin[s]..self.end[s]]),
                 dynamic_regularization_delta: reg.dynamic_regularization_delta,
                 dynamic_regularization_epsilon: reg.dynamic_regularization_epsilon,
             };
-            let info = raw_cholesky_in_place(l11.rb_mut(), lreg, par, PodStack::new(&mut buf), Default::default());
-            if info.dynamic_regularization_count > 0 {
-                DYNREG.fetch_add(info.dynamic_regularization_count, std::sync::atomic::Ordering::Relaxed);
+            // 試作 `ENOMOTO_IPM_LDLT_BLOCK` (既定オフ、[`ldlt_blocked`])。使う大きさは LLᵀ の [`chol_blocked`] と同じ
+            let cnt = if self.ldlt_block && self.bchol_bs > 0 && big && nc >= self.bchol_min {
+                ldlt_blocked(l11.rb_mut(), lreg, self.bchol_bs, par)
+            } else {
+                let mut buf = GlobalPodBuffer::new(raw_cholesky_in_place_req::<f64>(nc, par, Default::default()).unwrap());
+                raw_cholesky_in_place(l11.rb_mut(), lreg, par, PodStack::new(&mut buf), Default::default()).dynamic_regularization_count
+            };
+            if cnt > 0 {
+                DYNREG.fetch_add(cnt, std::sync::atomic::Ordering::Relaxed);
             }
             if !(0..nc).all(|j| l11.read(j, j).is_finite() && l11.read(j, j) != 0.0) {
                 ok.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -1194,6 +1467,23 @@ impl Multifrontal {
     pub fn solve_in_place(&self, rhs: &mut [f64]) {
         if tunable!("ENOMOTO_T_MF_PAR_SOLVE", 1u8, u8) != 0 && !super::kkt::inner_seq() {
             return self.solve_in_place_tree(rhs);
+        }
+        if self.solve_kernel {
+            // 並列にしない道も同じ核で (足す順は [`Self::solve_in_place_tree`] と同じなので、答えもビットまで同じ)
+            let mut x: Vec<f64> = self.perm_fwd.iter().map(|&i| rhs[i]).collect();
+            let xp = SyncPtr(x.as_mut_ptr());
+            for &r in &self.roots {
+                let _ = self.fwd_seq(r, xp);
+            }
+            let mut stack: Vec<usize> = self.roots.iter().rev().copied().collect();
+            while let Some(node) = stack.pop() {
+                self.bwd_node(node, xp);
+                stack.extend(self.children[node].iter().rev());
+            }
+            for (&i, v) in self.perm_fwd.iter().zip(&x) {
+                rhs[i] = *v;
+            }
+            return;
         }
         let n = self.n;
         let mut x: Vec<f64> = (0..n).map(|i| rhs[self.perm_fwd[i]]).collect();
@@ -1362,6 +1652,14 @@ impl Multifrontal {
             }
         }
         let ls = &self.l[self.l_ptr[s]..self.l_ptr[s + 1]];
+        if self.solve_kernel {
+            let mut v = Vec::with_capacity(f);
+            v.extend_from_slice(xs);
+            v.extend_from_slice(&u);
+            solve1::forward(ls, f, nc, self.signs.is_some(), &mut v, !super::kkt::inner_seq());
+            xs.copy_from_slice(&v[..nc]);
+            u.copy_from_slice(&v[nc..]);
+        } else {
         let lmat = from_column_major_slice::<f64, usize, usize>(ls, f, nc);
         let (l11, l21) = lmat.split_at_row(nc);
         {
@@ -1381,6 +1679,7 @@ impl Multifrontal {
                 -1.0,
                 Parallelism::None,
             );
+        }
         }
         if self.signs.is_some() {
             for j in 0..nc {
@@ -1410,6 +1709,16 @@ impl Multifrontal {
         let nc = e - b;
         let r = self.pat_ptr[s + 1] - self.pat_ptr[s];
         let f = nc + r;
+        if self.solve_kernel {
+            // SAFETY: 下と同じ
+            let xs: &mut [f64] = unsafe { std::slice::from_raw_parts_mut(xp.get().add(b), nc) };
+            let mut v = Vec::with_capacity(f);
+            v.extend_from_slice(xs);
+            v.extend(self.pat[self.pat_ptr[s]..self.pat_ptr[s + 1]].iter().map(|&i| unsafe { *xp.get().add(i) }));
+            solve1::backward(&self.l[self.l_ptr[s]..self.l_ptr[s + 1]], f, nc, self.signs.is_some(), &mut v, !super::kkt::inner_seq());
+            xs.copy_from_slice(&v[..nc]);
+            return;
+        }
         let lmat = from_column_major_slice::<f64, usize, usize>(&self.l[self.l_ptr[s]..self.l_ptr[s + 1]], f, nc);
         let (l11, l21) = lmat.split_at_row(nc);
         if r > 0 {

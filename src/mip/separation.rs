@@ -7041,7 +7041,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 (a, b) => a.or(b),
             };
             // `ENOMOTO_MIP_LPCAPTICK` の `c` ([`super::solver::lpcaptick`]): 上限を手間で数え、秒は番人だけにする (下の `CUTLPCAP` の `a` の解き直しも)
-            let lp_tick = cs_outer && cap.is_finite() && hard_dl.is_none() && super::solver::lpcaptick('c');
+            // (1 スレッドのサブ MIP も同じ ([`super::solver::det1t_nonet`]): 混んだ台で supportcase42・neos-2746589-doon・satellites2-40 が割れた)
+            let lp_tick = (cs_outer || (job.is_none() && super::solver::det1t_nonet())) && cap.is_finite() && hard_dl.is_none() && super::solver::lpcaptick('c');
             let lp_deadline = hd(if cap.is_finite() {
                 Some(self.deadline_in(cap))
             } else {
@@ -7124,7 +7125,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let tick = lp_tick;
                 let st = {
                     let _budget = tick.then(|| crate::ticks::budget_guard(cap * 1e9));
-                    let deadline = if tick { Some(self.deadline_in(10.0 * cap)) } else { lp_deadline };
+                    let deadline = if tick { Some(self.deadline_in(super::solver::net_secs(10.0 * cap))) } else { lp_deadline };
                     self.lp.solve(&SolveLimits { iteration_limit: solve_lim, cutoff: cut_cutoff, deadline })
                 };
                 pipe_sl.1 = t.elapsed().as_secs_f64();
@@ -7326,7 +7327,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 retry = 4.0;
             }
             if st == LpStatus::TimeLimit && retry > 0.0 && cap.is_finite() && !self.time_up() {
-                let d = hd(Some(self.deadline_in(retry * cap)));
+                let _budget = lp_tick.then(|| crate::ticks::budget_guard(retry * cap * 1e9));
+                let d = hd(Some(self.deadline_in(if lp_tick { super::solver::net_secs(10.0 * retry * cap) } else { retry * cap })));
                 st = self.lp.solve(&SolveLimits { iteration_limit: lim, cutoff: cut_cutoff, deadline: d });
                 if self.params.verbose {
                     eprintln!("MIP: cut round {round}: LP hit the time cap; continued for up to {:.2}s more: {st:?}", retry * cap);
@@ -7363,7 +7365,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     let _budget = lp_tick.then(|| crate::ticks::budget_guard(cap * 1e9));
                     let d = hd(if cap.is_finite() {
-                        Some(self.deadline_in(if lp_tick { 10.0 * cap } else { cap }))
+                        Some(self.deadline_in(if lp_tick { super::solver::net_secs(10.0 * cap) } else { cap }))
                     } else {
                         self.deadline
                     });
@@ -11809,7 +11811,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if super::solver::rr2_det() {
                     tk_budget = Some(safe * 1e9);
                 }
-                (if tk_budget.is_some() { 10.0 * safe } else { safe }, piv.min(k))
+                (if tk_budget.is_some() { super::solver::net_secs(10.0 * safe) } else { safe }, piv.min(k))
             } else {
                 (cap, piv)
             };
@@ -12035,7 +12037,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let mut f2 = face.clone();
             let cost2: Vec<f64> = (0..n).map(|j| p.cost[j] + eps * c2[j]).collect();
             f2.set_costs(&cost2);
-            let deadline = if cap.is_finite() {
+            // 1 スレッドでは上限を手間で数える ([`super::solver::det1t_nonet`]、カットを加えた LP の `LPCAPTICK` と同じ)
+            let face_tick = cap.is_finite() && super::solver::det1t_nonet();
+            let _budget = face_tick.then(|| crate::ticks::budget_guard(cap * 1e9));
+            let deadline = if cap.is_finite() && !face_tick {
                 Some(self.deadline_in(cap))
             } else {
                 self.deadline

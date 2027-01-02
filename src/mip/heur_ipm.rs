@@ -279,14 +279,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 300 秒 (600 秒の 1T) 回った。壁時計で止まるのは手間の進みが遅い下ごしらえの間だけになる
             // (壁時計の予算だけで止めると、予算の際で止まる問題 (satellites2-25 1T: 手間 84.9、24.7 秒で失敗) で走りごとに固定の有無が変わる)
             let det_a = super::solver::det1t('i');
-            self.acfix_dual(Instant::now() + Duration::from_secs_f64(budget), det_a.then_some(budget * 1e9));
+            let wall = Instant::now() + Duration::from_secs_f64(budget);
+            if det_a && super::solver::det1t_nonet() {
+                // 1 スレッドでは、秒で止めるのは見込みを大きく超えた並べ替えだけ (混んだ台で satellites2-40 の手間が分かれた。analysis/det1t_20270102)
+                crate::interior_point::kkt::with_order_wall(true, || self.acfix_dual(super::solver::net_at(budget), Some(budget * 1e9)));
+            } else {
+                self.acfix_dual(wall, det_a.then_some(budget * 1e9));
+            }
         }
         // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 内点法の KKT 系を持てなければ回さない (持った分はこの関数の終わりに返す)
         let Some(_mg_tok) = crate::memguard::acquire(crate::memguard::Kind::Ipm, crate::memguard::est_ipm(p.m, p.n, p.nnz)) else {
             return false;
         };
         let det_i = super::solver::det1t('i');
-        let deadline = Instant::now() + Duration::from_secs_f64(if det_i { 10.0 * budget } else { budget });
+        let deadline = if det_i { super::solver::net_at(10.0 * budget) } else { Instant::now() + Duration::from_secs_f64(budget) };
         // `ENOMOTO_MIP_IPM_HEUR_GDL` (既定オン、2026-11-29、`0` か `off` で前の形): 壁時計の安全網 (`DET1T` の `i` では予算の 10 倍) を全体の期限までにする
         // (neos-3402454-bohle の 1 スレッド 600 秒では、403 秒に始まった内点法の期限が 10 倍の 278 秒後で、全体の期限を越えていた。analysis/hang_20261129)
         let deadline = match self.deadline {
@@ -311,7 +317,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut vertex: Option<(Vec<usize>, Vec<f64>)> = None;
         let t0 = Instant::now();
         if mode != 1 {
-            match self.lp.interior_point(false, env_str!("ENOMOTO_MIP_IPM_NO_VERTEX").is_none(), deadline) {
+            // 1 スレッドでは秒の番人を、見込みを大きく超えた並べ替えだけに残す (上の `deadline` は全体の期限)
+            let order_wall = det_i && super::solver::det1t_nonet();
+            match crate::interior_point::kkt::with_order_wall(order_wall, || self.lp.interior_point(false, env_str!("ENOMOTO_MIP_IPM_NO_VERTEX").is_none(), deadline)) {
                 Some(mut ip) => {
                     // 試作 `ENOMOTO_MIP_FIXMORE` の `u` (src/mip/fixmore.rs): この点の双対のラグランジュ下界と被約費用で固定する
                     if let Some((l, d)) = ip.lag.take() {
