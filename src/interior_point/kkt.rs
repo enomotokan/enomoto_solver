@@ -28,7 +28,14 @@ pub use crate::sparse::{FaerCsr, csr_row_iter, csr_mat_t_vec, csr_mat_t_vec_into
 use crate::params::interior_point::{FACTOR_PAR_NNZ, KKT_PARALLELISM, MAX_FACTOR_NNZ};
 
 /// 因子の非零数の上限 ([`MAX_FACTOR_NNZ`]、試験用 `ENOMOTO_T_IPM_MAX_FACTOR_NNZ`)。
+/// 試作 `ENOMOTO_IPM_FACTOR_FIT` では、値 (8 バイト) だけで今の空きメモリを越える個数 (これを越えれば必ず入らない。入るかどうかは形が
+/// 決まってから [`factor_fits`] で見る)。空きが読めなければ固定の上限
 fn max_factor_nnz() -> usize {
+    if crate::memguard::factor_fit() && env_str!("ENOMOTO_T_IPM_MAX_FACTOR_NNZ").is_none() {
+        if let Some(f) = crate::memguard::free_now() {
+            return (f / 8) as usize;
+        }
+    }
     tunable!("ENOMOTO_T_IPM_MAX_FACTOR_NNZ", MAX_FACTOR_NNZ, usize)
 }
 
@@ -335,6 +342,45 @@ fn symbolic_with_ordering_core(pat: &SymbolicSparseColMat<usize>, dbg: bool, lim
         (Some(a), Some(nd)) => Some(if nd_flops < ratio * a_flops { nd } else { a }),
         (a, nd) => a.or(nd),
     }
+}
+
+/// 因子を持って内点法を回す余地があるか (analysis/lpcap_20270102)。`l`・`extra`: 因子と、それと一緒に持つ配列の値の数。多前線法 (`mf`) なら、
+/// 更新行列が空きに収まるように処理の順を決める ([`super::multifrontal::Multifrontal::fit`])。それでも越えるなら分解しない
+/// (内点法は失敗として戻り、二段解法だけで続く)。空きが読めなければ常に真。
+///
+/// 既定では因子と作業の配列だけを数える (これだけで越えるなら、始めれば必ずメモリが尽きる)。試作 `ENOMOTO_IPM_FACTOR_FIT` では、
+/// 内点法の配列 (転置した行列 16 B/非零、長さ 行 + 列 の配列 37 本) か、因子を返した後のクロスオーバー (LP の写し 1 つ分) の大きい方と、同じ間に
+/// 並んで走る二段解法が育つ分 (LP の写し 1 つ分) も足し、数値分解 1 回が残り時間に収まるかも見る
+fn factor_fits(what: &str, a: &FaerCsr, l: usize, extra: usize, mf: Option<&mut super::multifrontal::Multifrontal>, flops: f64) -> bool {
+    // 読む手間 (0.1 ms ほど) が分解に比べて見えない大きさだけ (多前線法を使う下限と同じ)
+    if flops < tunable!("ENOMOTO_T_MF_MIN_FLOPS", 2e7f64, f64) {
+        return true;
+    }
+    let Some(free) = crate::memguard::free_now() else { return true };
+    let mut other = 8 * (l + extra) as u64;
+    let (mut after, mut secs, mut left) = (0, 0.0, f64::INFINITY);
+    if crate::memguard::factor_fit() {
+        let (m, n, z) = (a.nrows(), a.ncols(), a.compute_nnz());
+        let lp = crate::memguard::est_lp(m, n, z);
+        other += 16 * z as u64 + 37 * 8 * (m + n) as u64 + lp;
+        after = 2 * lp;
+        secs = crate::ticks::ic_weights()[crate::ticks::IC_FLOPS] * flops * 1e-9 / rayon::current_num_threads() as f64;
+        left = crate::cancel::deadline().map_or(f64::INFINITY, |d| d.saturating_duration_since(std::time::Instant::now()).as_secs_f64());
+    }
+    let budget = free.checked_sub(other);
+    let work = match (mf, budget) {
+        (Some(mf), Some(b)) => mf.fit(b as usize / 8),
+        (_, b) => b.map(|_| 0).ok_or(0),
+    };
+    let ok = work.is_ok() && after <= free && secs < left;
+    if env_str!("ENOMOTO_DEBUG_IPM").is_some() {
+        let (Ok(w) | Err(w)) = work;
+        eprintln!("{what}: factor {:.2} GB + work {:.2} GB, {:.2} GB without the work of {:.2} GB free, {secs:.1}s per factorization: {}", l as f64 * 8e-9, w as f64 * 8e-9, other as f64 * 1e-9, free as f64 * 1e-9, if ok { "fits" } else { "giving up" });
+    }
+    if !ok {
+        crate::phase_timing::mark("ipm_factor_no_room");
+    }
+    ok
 }
 
 /// 記号分解から数値分解の演算量を見積もる (各列の非零の数の 2 乗の和)。
@@ -685,15 +731,16 @@ const PIVOT_DELTA: f64 = 1e-9;
 impl AugKkt {
     /// `A` の非零パターンから記号分解までを作る (数値はまだ分解しない)。
     pub fn new(a: &FaerCsr) -> Self {
-        Self::build(a, usize::MAX).expect("symbolic factorization failed")
+        Self::build(a, usize::MAX, false).expect("symbolic factorization failed")
     }
 
     /// [`AugKkt::new`] と同じだが、因子の非零数が `max_nnz` を超えたら `None`。
     pub fn try_new(a: &FaerCsr, max_nnz: usize) -> Option<Self> {
-        Self::build(a, max_nnz)
+        Self::build(a, max_nnz, true)
     }
 
-    fn build(a: &FaerCsr, max_nnz: usize) -> Option<Self> {
+    /// `check` なら、因子を持つ余地 ([`factor_fits`]) がなければ `None`
+    fn build(a: &FaerCsr, max_nnz: usize, check: bool) -> Option<Self> {
         crate::memguard::trace("AugKkt::build start");
         let p = a.nrows();
         let n = a.ncols();
@@ -734,13 +781,20 @@ impl AugKkt {
         }
         let signs: Vec<i8> = (0..dim).map(|i| if i < n { 1i8 } else { -1i8 }).collect();
         // `ENOMOTO_T_AUG_BACKEND=2` (既定): 自前のマルチフロンタル法 (LDLᵀ) で分解する。0 は faer。
-        let mf = if tunable!("ENOMOTO_T_AUG_BACKEND", 2u8, u8) == 2 && chol_flops(&chol_symbolic) >= tunable!("ENOMOTO_T_MF_MIN_FLOPS", 2e7f64, f64) {
+        let mut mf = if tunable!("ENOMOTO_T_AUG_BACKEND", 2u8, u8) == 2 && chol_flops(&chol_symbolic) >= tunable!("ENOMOTO_T_MF_MIN_FLOPS", 2e7f64, f64) {
             super::multifrontal::Multifrontal::new_ldlt(&symbolic_base, &chol_symbolic, &signs)
         } else {
             None
         };
         if env_str!("ENOMOTO_DEBUG_IPM").is_some() {
             eprintln!("AugKkt: backend={} nnz(L)={} flops={:.2e}", if mf.is_some() { "multifrontal" } else { "faer" }, chol_symbolic.len_values(), chol_flops(&chol_symbolic));
+        }
+        if check {
+            let l = mf.as_ref().map_or(chol_symbolic.len_values(), |m| m.len_values());
+            if !factor_fits("AugKkt", a, l, 0, mf.as_mut(), chol_flops(&chol_symbolic)) {
+                AUG_TOO_LARGE.with(|c| c.set(true));
+                return None;
+            }
         }
         let l_values = if mf.is_some() { Vec::new() } else { vec![0.0f64; chol_symbolic.len_values()] };
         let numeric_buf = if mf.is_some() {
@@ -1070,6 +1124,18 @@ thread_local! {
     /// 正規方程式・拡大系それぞれの同じ印 (拡大系を先に作ることもあるので分けて持ち、[`IpmKkt::new`] の終わりで合わせる)
     static NORMAL_TOO_LARGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static AUG_TOO_LARGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// [`note_no_room`]
+    static NO_ROOM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// 内点法の反復の途中で、メモリが尽きる前に止めた印 ([`TOO_LARGE`] と同じく、縮尺を変えてやり直さない) を立てる
+pub(crate) fn note_no_room() {
+    NO_ROOM.with(|c| c.set(true));
+}
+
+/// [`note_no_room`] の印を取り出して下ろす
+pub(crate) fn take_no_room() -> bool {
+    NO_ROOM.with(|c| c.replace(false))
 }
 
 /// [`TOO_LARGE`] を取り出して下ろす。同じパターンの行列 (値の縮尺だけが違う) でもう一度作っても、必ず同じ理由で作れない
@@ -1077,15 +1143,24 @@ pub(crate) fn take_too_large() -> bool {
     TOO_LARGE.with(|c| c.replace(false))
 }
 
+/// 次元 `p`、三角の非零 `z` 個のパターンを含む因子の演算量 (列の非零の 2 乗の和) の下限。列 `i` の非零は `p - i` 以下、和は `z` 以上なので、
+/// 2 乗の和が最小になるのは `min(t, p - i)` (和がちょうど `z`) のとき
+fn chordal_flops_lower_bound(p: usize, z: usize) -> f64 {
+    let (pf, full) = (p as f64, p as f64 * (p as f64 + 1.0) / 2.0);
+    let rest = (2.0 * (full - z as f64).max(0.0)).sqrt();
+    let t = (pf - rest).max(0.0);
+    (pf - t) * t * t + t * t * t / 3.0
+}
+
 impl NormalKkt {
     /// `A` (`p x n`) から作る。組の数が多すぎれば `None`。
     pub fn new(a: &FaerCsr) -> Option<Self> {
-        Self::new_unless(a, &mut |_| false)
+        Self::new_unless(a, &mut |_, _| false)
     }
 
     /// [`Self::new`] と同じ。ただし、パターンができたら並べ替えの前に、演算数の下限を `lost` に渡し、真なら `None` で返る
     /// (`ENOMOTO_IPM_NORMAL_LB2`、[`normal_lb2`])。下限: 因子の列ごとの非零の和はパターンの三角の非零の数 `z` 以上なので、2 乗の和は `z² / p` 以上
-    fn new_unless(a: &FaerCsr, lost: &mut dyn FnMut(f64) -> bool) -> Option<Self> {
+    fn new_unless(a: &FaerCsr, lost: &mut dyn FnMut(f64, f64) -> bool) -> Option<Self> {
         let p = a.nrows();
         let n = a.ncols();
         let mut cnt = vec![0usize; n + 1];
@@ -1175,7 +1250,13 @@ impl NormalKkt {
                 NORMAL_TOO_LARGE.with(|c| c.set(true));
                 return None;
             }
-            if lost(z as f64 * z as f64 / p.max(1) as f64) {
+            // 拡大系の側の下限の目安: 最長の (疎な) 列より短い行は列より先に消せるので除き、残りの行どうしのパターンの非零から同じ式で出す
+            // (残りの行は、次数の小さい順に消せば必ずどの列より後に来て、そのとき正規方程式のパターンになっている)
+            let longest = (0..n).filter(|&j| !is_dense[j]).map(|j| col_ptr[j + 1] - col_ptr[j]).max().unwrap_or(0);
+            let late: Vec<bool> = (0..p).map(|i| csr_row_iter(a, i).filter(|&(_, v)| v != 0.0).count() >= longest).collect();
+            let pl = late.iter().filter(|&&x| x).count();
+            let zl = (0..p).filter(|&c| late[c]).map(|c| symbolic_base.row_indices_of_col_raw(c).iter().filter(|&&r| late[r]).count()).sum::<usize>();
+            if lost(z as f64 * z as f64 / p.max(1) as f64, chordal_flops_lower_bound(pl, zl)) {
                 return None;
             }
         }
@@ -1261,7 +1342,7 @@ impl NormalKkt {
         drop(pos_table);
         // 2: faer が supernodal を選び、演算量の見積もりが `ENOMOTO_T_MF_MIN_FLOPS` 以上なら自前のマルチフロンタル法で
         // 分解する (小さな・simplicial 向きの因子は faer のまま: osa-60 は因子が 3.2 万で、supernodal にすると遅い)。
-        let mf = if backend == 2 && chol_flops(&chol_symbolic) >= tunable!("ENOMOTO_T_MF_MIN_FLOPS", 2e7f64, f64) {
+        let mut mf = if backend == 2 && chol_flops(&chol_symbolic) >= tunable!("ENOMOTO_T_MF_MIN_FLOPS", 2e7f64, f64) {
             super::multifrontal::Multifrontal::new(&symbolic_base, &chol_symbolic)
         } else {
             None
@@ -1274,6 +1355,14 @@ impl NormalKkt {
         };
         if dbg {
             eprintln!("NormalKkt: backend={} flops={:.2e}", if pardiso.is_some() { "pardiso" } else if mf.is_some() { "multifrontal" } else { "faer" }, chol_flops(&chol_symbolic));
+        }
+        {
+            let l = mf.as_ref().map_or(chol_symbolic.len_values(), |m| m.len_values());
+            // 密な列を Woodbury で扱うときの行列 (行 × 密な列)
+            if !factor_fits("NormalKkt", a, l, p * dense_cols.len(), mf.as_mut(), chol_flops(&chol_symbolic)) {
+                NORMAL_TOO_LARGE.with(|c| c.set(true));
+                return None;
+            }
         }
         let l_values = if pardiso.is_some() || mf.is_some() { Vec::new() } else { vec![0.0f64; chol_symbolic.len_values()] };
         let numeric_buf = if pardiso.is_some() || mf.is_some() {
@@ -2117,7 +2206,7 @@ impl IpmKkt {
         NORMAL_TOO_LARGE.with(|c| c.set(false));
         AUG_TOO_LARGE.with(|c| c.set(false));
         // 先に作った拡大系 (`Some(None)` は作れなかった)
-        let mut aug: Option<Option<AugKkt>> = None;
+        let mut aug: Option<Option<IpmKkt>> = None;
         if env_str!("ENOMOTO_IPM_AUGMENTED").is_none() {
             // `ENOMOTO_IPM_KKT_AUG_RATIO=r` (既定 4、2026-11-22 から。`=0` で比べない。analysis/rootlp_ipm_fail_20261105.md・analysis/shelved_20261122): 正規方程式の分解の演算量が
             // 1e9 以上なら拡大系の記号分解もして、正規方程式が拡大系の r 倍より重ければ拡大系を使う。sorrell3 の根の LP
@@ -2126,27 +2215,53 @@ impl IpmKkt {
             // `ENOMOTO_IPM_NORMAL_LB` (既定オン、`0` か `off` で前の順。analysis/rootheavy_20261228): 正規方程式の演算量の下限
             // ([`normal_flops_lower_bound`]) だけで下の比べに負けると分かれば、正規方程式を組み立てない (選ばれる系は前の順と同じ)。
             // supportcase42 の根の LP は最長の列が 8886 行で、組み立てと並べ替えに 28 秒かけて捨てていた (拡大系の分解は 3.2e7 flops)
+            //
+            // 試作 `ENOMOTO_IPM_KKT_WORK` (既定オフ、analysis/lpcap_20270102): r 倍という固定の比の代わりに、反復 1 回の手間の見込み
+            // ([`Self::iter_work`]、分解と求解の仕事の量に実測の重みを掛けたもの) を比べ、軽い方を使う。下限での打ち切りも、分解の演算量の下限だけで
+            // 拡大系の 1 反復より重いときだけにする (選ばれる系は全部作って比べたときと同じ)
+            let by_work = env_def!("ENOMOTO_IPM_KKT_WORK", "0").is_some_and(|v| v == "1");
+            let (nz, nc) = (a.compute_nnz(), a.ncols());
+            let heavier = |fl_n: f64, ak: &IpmKkt| {
+                if by_work {
+                    crate::ticks::ic_weights()[crate::ticks::IC_FLOPS] * fl_n > ak.iter_work(nz, nc)
+                } else {
+                    fl_n > r * ak.factor_flops()
+                }
+            };
             let lb = if r > 0.0 && env_def!("ENOMOTO_IPM_NORMAL_LB", "1").is_some() { normal_flops_lower_bound(a) } else { 0.0 };
             if lb >= 1e9 {
-                let ak = AugKkt::try_new(a, max_factor_nnz());
+                let ak = Self::try_augmented(a);
                 if let Some(k) = &ak {
-                    let fl_a = chol_flops(&k.chol_symbolic);
-                    if lb > r * fl_a {
+                    let fl_a = k.factor_flops();
+                    if heavier(lb, k) {
                         if env_str!("ENOMOTO_DEBUG_IPM").is_some() {
                             eprintln!("IpmKkt: normal flops >= {lb:.2e} (longest column) vs augmented {fl_a:.2e} (ratio {r}): normal equations not built");
                         }
-                        return ak.map(IpmKkt::Aug);
+                        return ak;
                     }
                 }
                 aug = Some(ak);
             }
             // `ENOMOTO_IPM_NORMAL_LB2`: パターンから出した演算数の下限だけで下の比べに負けると分かれば、並べ替えをしない (選ばれる系は同じ)
+            //
+            // 試作 `ENOMOTO_IPM_AUG_LB` (既定オフ、analysis/lpcap_20270102): 正規方程式を密に分解しても (`p³/3`) 拡大系の下限の目安の r 倍に届かないなら、
+            // 比べる結果は決まっているので拡大系を組まない。scpm1 (5,000 行 × 50 万列、正規方程式はほぼ密) は、組んで捨てる拡大系の AMD が
+            // 内点法の反復 35 回とほぼ同じ時間だった
+            let aug_lb_on = env_def!("ENOMOTO_IPM_AUG_LB", "0").is_some_and(|v| v == "1");
+            let mut skip_aug = false;
             let mut lost = false;
-            let nk = NormalKkt::new_unless(a, &mut |lb| {
+            let nk = NormalKkt::new_unless(a, &mut |lb, lb_aug| {
+                skip_aug = aug_lb_on && aug.is_none() && (a.nrows() as f64).powi(3) / 3.0 <= r * lb_aug;
+                if skip_aug {
+                    if env_str!("ENOMOTO_DEBUG_IPM").is_some() {
+                        eprintln!("IpmKkt: augmented flops >= {lb_aug:.2e} (rows no shorter than the longest column) vs dense normal {:.2e} (ratio {r}): augmented system not built", (a.nrows() as f64).powi(3) / 3.0);
+                    }
+                    return false;
+                }
                 if r > 0.0 && lb >= 1e9 {
-                    if let Some(k) = aug.get_or_insert_with(|| AugKkt::try_new(a, max_factor_nnz())) {
-                        let fl_a = chol_flops(&k.chol_symbolic);
-                        lost = lb > r * fl_a;
+                    if let Some(k) = aug.get_or_insert_with(|| Self::try_augmented(a)) {
+                        let fl_a = k.factor_flops();
+                        lost = heavier(lb, k);
                         if lost && env_str!("ENOMOTO_DEBUG_IPM").is_some() {
                             eprintln!("IpmKkt: normal flops >= {lb:.2e} (pattern) vs augmented {fl_a:.2e} (ratio {r}): normal equations not ordered");
                         }
@@ -2155,36 +2270,36 @@ impl IpmKkt {
                 lost
             });
             if lost {
-                return aug.flatten().map(IpmKkt::Aug);
+                return aug.flatten();
             }
             crate::memguard::trace(&format!("IpmKkt::new: NormalKkt::new returned {}", nk.is_some()));
-            if let Some(nk) = nk {
-                let fl_n = chol_flops(&nk.chol_symbolic);
-                if r > 0.0 && fl_n >= 1e9 {
-                    if let Some(ak) = aug.take().unwrap_or_else(|| AugKkt::try_new(a, max_factor_nnz())) {
-                        let fl_a = chol_flops(&ak.chol_symbolic);
+            if let Some(nk) = nk.map(IpmKkt::Normal) {
+                let fl_n = nk.factor_flops();
+                if r > 0.0 && fl_n >= 1e9 && !skip_aug {
+                    if let Some(ak) = aug.take().unwrap_or_else(|| Self::try_augmented(a)) {
+                        let fl_a = ak.factor_flops();
                         if env_str!("ENOMOTO_DEBUG_IPM").is_some() {
-                            eprintln!("IpmKkt: normal flops {fl_n:.2e} vs augmented {fl_a:.2e} (ratio {r})");
+                            eprintln!("IpmKkt: normal flops {fl_n:.2e} vs augmented {fl_a:.2e} (ratio {r}), work per iteration {:.2e} vs {:.2e}", nk.iter_work(nz, nc), ak.iter_work(nz, nc));
                         }
-                        if fl_n > r * fl_a {
-                            return Some(IpmKkt::Aug(ak));
+                        if if by_work { nk.iter_work(nz, nc) > ak.iter_work(nz, nc) } else { heavier(fl_n, &ak) } {
+                            return Some(ak);
                         }
                     }
                 }
-                return Some(IpmKkt::Normal(nk));
+                return Some(nk);
             }
         }
         if g5cancel() {
             return None;
         }
-        let r = aug.unwrap_or_else(|| AugKkt::try_new(a, max_factor_nnz())).map(IpmKkt::Aug);
+        let r = aug.unwrap_or_else(|| Self::try_augmented(a));
         TOO_LARGE.with(|c| c.set(r.is_none() && NORMAL_TOO_LARGE.with(|c| c.get()) && AUG_TOO_LARGE.with(|c| c.get())));
         r
     }
 
-    /// 拡大系 (`A` から新たに作る。正規方程式が停滞したときの切り替え用)。
-    pub fn augmented(a: &FaerCsr) -> Self {
-        IpmKkt::Aug(AugKkt::new(a))
+    /// 拡大系 (`A` から新たに作る。正規方程式が停滞したときの切り替え用)。因子の個数の上限は見ないが、空きメモリに入らなければ `None`
+    pub fn augmented(a: &FaerCsr) -> Option<Self> {
+        AugKkt::try_new(a, usize::MAX).map(IpmKkt::Aug)
     }
 
     /// [`Self::augmented`] と同じだが、因子の非零数が上限を超えたら `None`。
@@ -2245,6 +2360,18 @@ impl IpmKkt {
             IpmKkt::Aug(k) => k.dim() - n,
         };
         [(IC_FLOPS, fl), (IC_ASM, asm), (IC_BTRI, btri), (IC_WOOD, wood), (IC_FNZ, self.factor_nnz() as f64), (IC_DIM, dim as f64)]
+    }
+
+    /// 内点法の反復 1 回 (数値分解 1 回と求解 `LP_ALT_IPM_SOLVES` 回) の手間の見込み (ナノ秒。仕事の量に [`crate::ticks::ic_weights`] を掛けた和)。
+    /// `nnz`・`n`: 行列の非零と列の数
+    pub fn iter_work(&self, nnz: usize, n: usize) -> f64 {
+        let sol = tunable!("ENOMOTO_T_LP_ALT_SOLVES", crate::params::simplex::LP_ALT_IPM_SOLVES, f64);
+        let w = crate::ticks::ic_weights();
+        let p = match self {
+            IpmKkt::Normal(k) => k.p,
+            IpmKkt::Aug(k) => k.p,
+        };
+        self.factor_work(n).iter().map(|&(i, v)| w[i] * v).sum::<f64>() + sol * self.solve_work(nnz, n + p).iter().map(|&(i, v)| w[i] * v).sum::<f64>()
     }
 
     fn count_factor(&self, n: usize) {
@@ -2626,6 +2753,23 @@ mod mf_variants {
                 }
             }
         }
+        // 空きに合わせて子を 1 本ずつ処理する版 ([`Multifrontal::fit`]): 因子がビットまで同じで、置き場の配列が山の押さえに収まる
+        for (par_flops, seq_flops) in [(0.0, 0.0), (0.0, 1e4)] {
+            let mut a = make();
+            a.set_variant(64, false, 0, 128, par_flops, seq_flops);
+            let mut b = make();
+            b.set_variant(64, false, 0, 128, par_flops, seq_flops);
+            let full = b.fit(usize::MAX).unwrap();
+            let least = b.fit(0).unwrap_err();
+            assert!(least > 0 && least <= full, "least={least} full={full}");
+            assert_eq!(b.fit(least), Ok(least));
+            for _ in 0..2 {
+                let (xa, xb) = (solve(&mut a, false), solve(&mut b, false));
+                assert!(a.factor_values().iter().zip(b.factor_values()).all(|(u, v)| u.to_bits() == v.to_bits()), "fit: factor differs");
+                assert!(xa.iter().zip(&xb).all(|(u, v)| u.to_bits() == v.to_bits()), "fit: solution differs");
+                assert!(b.pool_values().0 <= least, "fit: pool {} > {least}", b.pool_values().0);
+            }
+        }
         // 大きな前線の三角行列の解法を行のかたまりごとに並列に・L のかたまりの 0 埋めを並列に。
         for pack_bw in [0usize, 64] {
             for seq in [false, true] {
@@ -2637,7 +2781,7 @@ mod mf_variants {
                 assert!(d <= 1e-9 * xmax, "par_trsm pack_bw={pack_bw} seq={seq}: diff {d:e}");
             }
         }
-        // 大きな前線の対角ブロックをかたまりごとに Cholesky する版 (LLᵀ のときだけ使う)。
+        // 大きな前線の対角ブロックをかたまりごとに分解する版 (LLᵀ・LDLᵀ)。
         for (bs, min) in [(7usize, 0usize), (64, 0), (16, 100)] {
             for pack_bw in [0usize, 64] {
                 let mut mf = make();

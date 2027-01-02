@@ -3445,6 +3445,24 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 return false;
             }
         }
+        // 試作 `ENOMOTO_MIP_FORMUP` の足すだけの手 ([`super::formup`])
+        let soft = outer && super::formup::soft_on();
+        if soft && !super::formup::has('2') {
+            if self.formup_front().is_none() {
+                return false;
+            }
+        } else if soft && !super::formstage::log() {
+            // 札 `2`: カットのループの後の LP でも破れる行だけを足し、下界が伸びたらループをもう一度回す
+            let ok = self.root_cut_loop_plain(root_iters);
+            if !ok || self.early_restart || self.time_up() {
+                return ok;
+            }
+            return match self.formup_front() {
+                None => false,
+                Some(0) => true,
+                Some(_) => self.time_up() || self.root_cut_loop_plain(root_iters),
+            };
+        }
         if outer && super::formstage::log() {
             return self.root_cut_loop_form(root_iters);
         }
@@ -3606,6 +3624,84 @@ impl<'a, L: MipLp> Solver<'a, L> {
             );
         }
         Some(gained(o0, o1))
+    }
+
+    /// 試作 `ENOMOTO_MIP_FORMUP` の足すだけの手 ([`super::formup::Soft`]): カットのループの前に、LP 解が破る行だけを足して解き直すのを、破れがなくなるまで回す。
+    /// 1 回で下界が伸びなければ (停滞の判定はループと同じ相対 1e-4)、その回の行・LP の状態・手間の数えを足す前に戻して終える。
+    /// 1 回の LP の手間はそこまでの求解の手間まで。返すのは伸びた回の数 (`None` は LP が最適に戻らなかったとき)
+    fn formup_front(&mut self) -> Option<usize> {
+        let p = self.p;
+        let (t0, tk0, snap0) = (std::time::Instant::now(), crate::ticks::total(), crate::ticks::snap());
+        let Some(soft) = super::formup::Soft::new(p, self.root_lp_ticks) else { return Some(0) };
+        let det = t0.elapsed().as_secs_f64();
+        // 伸びは下界の大きさに対する比で見る (niemur は最適値が 0.0038 なので、1 を下限にした尺度では伸びが見えない)。1e-9 は目的値の計算の誤差
+        let gained = |a: f64, b: f64| {
+            let m = (a + p.offset).abs().max((b + p.offset).abs());
+            b - a > (1e-4 * m).max(1e-9 * m.max(1.0))
+        };
+        let (o0, i0) = (self.lp.objective(), self.lp.total_iterations());
+        let (mut rounds, mut added, mut why) = (0usize, 0usize, "time");
+        while !self.time_up() {
+            let x = self.lp.col_values();
+            let mut cands: Vec<Candidate> = soft.violated(&x).into_iter().filter_map(|r| conf_candidate(r.c.into_iter().map(|(j, a)| (j, -a)).collect(), -r.b, &x)).collect();
+            if soft.select() {
+                cands = select_cuts(cands, usize::MAX, p);
+            }
+            let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = cands
+                .into_iter()
+                .map(|c| (c.coefs.to_vec(), f64::NEG_INFINITY, c.rhs))
+                .collect();
+            if rows.is_empty() {
+                why = "no violated row";
+                break;
+            }
+            let (m, st0, snap, o) = (self.lp.num_rows(), self.lp.clone(), crate::ticks::snap(), self.lp.objective());
+            self.add_cut_rows(&rows);
+            // ここまでの仕事と同じ手間ずつ解き、終わらなくても (双対単体法の途中の) 目的が伸びている間は続ける
+            let mut last = o;
+            let st = loop {
+                let guard = crate::ticks::budget_guard(crate::ticks::total() - self.ticks0);
+                let st = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
+                drop(guard);
+                let z = self.lp.objective();
+                if self.params.verbose {
+                    eprintln!("MIP: FORMUP front LP: {} rows added, {st:?}, obj {:.10e} -> {:.10e} ({:.3}s)", rows.len(), last + p.offset, z + p.offset, t0.elapsed().as_secs_f64());
+                }
+                if st == LpStatus::Optimal || self.time_up() || !gained(last, z) {
+                    break st;
+                }
+                last = z;
+            };
+            if st != LpStatus::Optimal || !gained(o, self.lp.objective()) {
+                why = if st != LpStatus::Optimal { "LP cap" } else { "no gain" };
+                let remove: Vec<bool> = (0..self.lp.num_rows()).map(|i| i >= m).collect();
+                self.delete_lp_rows(&remove);
+                self.lp = st0;
+                crate::ticks::restore(&snap);
+                if why == "no gain" && soft.deepen() {
+                    continue;
+                }
+                break;
+            }
+            for (c, _, r) in &rows {
+                self.add_to_pool(c, *r);
+            }
+            rounds += 1;
+            added += rows.len();
+        }
+        if rounds > 0 {
+            super::record_root_bound(self.lp.objective() + p.offset);
+        } else {
+            // 何も足さなければ、探した手間の数えも戻す (道筋を変えない)
+            crate::ticks::restore(&snap0);
+        }
+        if self.params.verbose {
+            eprintln!(
+                "MIP: FORMUP front: restarts {}, {rounds} rounds, {added} rows, stop ({why}), obj {:.10e} -> {:.10e}, work {:.3e} (root LP {:.3e}), LP iters {}, detect {det:.4}s, total {:.4}s",
+                self.params.restarts, o0 + p.offset, self.lp.objective() + p.offset, crate::ticks::total() - tk0, self.root_lp_ticks, self.lp.total_iterations() - i0, t0.elapsed().as_secs_f64()
+            );
+        }
+        Some(rounds)
     }
 
     fn psplit_init(&mut self) {

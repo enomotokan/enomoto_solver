@@ -7,6 +7,7 @@
 //!
 //! [`PostsolveStep::Sub`]: crate::presolve::PostsolveStep::Sub
 
+use super::problem::{int_lo, int_up};
 use super::MipProblem;
 
 /// `ENOMOTO_MIP_HNFSUBST` が立っているか。
@@ -64,13 +65,13 @@ pub(crate) fn substitute(prob: &mut MipProblem, info: &[(usize, i64, i64)], int_
             if lo.abs() >= EXACT {
                 continue;
             }
-            let l = lo.ceil() as i128;
+            let l = int_lo(lo) as i128;
             l + (r as i128 - l).rem_euclid(gi)
         } else if up.is_finite() {
             if up.abs() >= EXACT {
                 continue;
             }
-            let u = up.floor() as i128;
+            let u = int_up(up) as i128;
             u - (u - r as i128).rem_euclid(gi)
         } else {
             (r as i128).rem_euclid(gi)
@@ -79,8 +80,8 @@ pub(crate) fn substitute(prob: &mut MipProblem, info: &[(usize, i64, i64)], int_
             continue;
         }
         let (rf, gf) = (r0 as f64, g as f64);
-        let ylo = if lo.is_finite() { ((lo - rf) / gf - 1e-9).ceil() } else { f64::NEG_INFINITY };
-        let yup = if up.is_finite() { ((up - rf) / gf + 1e-9).floor() } else { f64::INFINITY };
+        let ylo = if lo.is_finite() { ((int_lo(lo) - rf) / gf - 1e-9).ceil() } else { f64::NEG_INFINITY };
+        let yup = if up.is_finite() { ((int_up(up) - rf) / gf + 1e-9).floor() } else { f64::INFINITY };
         if ylo > yup {
             // 合同式に合う値がない (apply_bounds が先に実行不能を出すはず)。置き換えない
             continue;
@@ -146,8 +147,7 @@ pub(crate) fn substitute(prob: &mut MipProblem, info: &[(usize, i64, i64)], int_
     // 含意 `x_j = v ⇒ x_k <= b` / `>= b` の k が置き換えた列なら y の値に直す
     for ib in prob.implied_bounds.iter_mut() {
         if let Some(&(r, g)) = sub.get(&(ib.2 as usize)) {
-            let v = (ib.4 - r) / g;
-            ib.4 = if ib.3 { (v + 1e-9).floor() } else { (v - 1e-9).ceil() };
+            ib.4 = if ib.3 { ((int_up(ib.4) - r) / g + 1e-9).floor() } else { ((int_lo(ib.4) - r) / g - 1e-9).ceil() };
         }
     }
     map
@@ -168,9 +168,8 @@ fn normalize_row(row: &mut [(usize, f64)], lo: &mut f64, up: &mut f64, is_int: &
         return false;
     }
     let g = g as f64;
-    let rt = 1e-9;
-    let nl = if lo.is_finite() { (*lo / g - rt).ceil() } else { *lo };
-    let nu = if up.is_finite() { (*up / g + rt).floor() } else { *up };
+    let nl = if lo.is_finite() { (int_lo(*lo) / g - 1e-9).ceil() } else { *lo };
+    let nu = if up.is_finite() { (int_up(*up) / g + 1e-9).floor() } else { *up };
     if nl > nu {
         return false;
     }

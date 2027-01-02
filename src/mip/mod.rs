@@ -39,9 +39,11 @@ pub(crate) mod pairrow;
 pub(crate) mod intbin;
 pub(crate) mod balcut;
 pub(crate) mod mtz;
+pub(crate) mod formup;
 pub(crate) mod vallink;
 mod zerocol;
 pub(crate) mod psplit;
+pub(crate) mod eqact;
 pub(crate) mod eqlit;
 pub(crate) mod symbrk;
 pub(crate) mod symkeep;
@@ -1561,6 +1563,10 @@ fn solve_mip_inner(
         None
     };
     let pr = bigmcyc.as_ref().unwrap_or(pr);
+    // 試作 `ENOMOTO_MIP_FORMUP` の `l` (既定オフ、[`formup::outer_step`]): 列を終わりに足した問題を解き、解の連続の列を直して初めの `pr.n` 列を返す
+    let formed = if params.submip { None } else { formup::outer_step(pr, params.verbose, |f| RESTART_SOL.with(|s| s.borrow_mut().as_mut().into_iter().for_each(f))) };
+    let formed_from = pr;
+    let pr = formed.as_ref().map_or(pr, |t| &t.0);
     if !params.submip {
         bigmcyc_eff_reset();
     }
@@ -1641,6 +1647,11 @@ fn solve_mip_inner(
         }
         r = careful_np(pr, None, false);
         careful_done = true;
+    }
+    if let (Some((_, paths)), Some(x)) = (&formed, r.x.as_mut()) {
+        paths.fill(x);
+        x.truncate(formed_from.n);
+        r.objective = Some(formed_from.objective(x));
     }
     if let (Some((_, pairs)), Some(x)) = (&vub, r.x.as_mut()) {
         for &(j, y, _) in pairs {
@@ -3810,6 +3821,7 @@ pub(crate) fn diag_predump_on() -> bool {
 /// - `ENOMOTO_MIP_DIAG_PREORDER=k` (`ENOMOTO_MIP_DIAG_PREDUMP` と一緒のときだけ): k ≥ 1 なら行・列を種 k の乱数で並べ替えた同値な問題
 ///   ([`permuted_problem`]) を前処理にかける。並べ替えは種から決まる。前処理の各段が行・列を見る順が変わる。0・未設定は並べ替えない
 /// どれも未設定なら問題をそのまま返す (道筋は変わらない)
+/// - `ENOMOTO_MIP_FORMUP_CHECK_INPUT=ファイル` (列の順の値): 読んだままの問題に `ENOMOTO_MIP_FORMUP` の手だけをかけ、足す行・置き換えた問題を点が破らないかを出して終える
 /// - `ENOMOTO_MIP_CONGFIX_CHECK_INPUT=ファイル` (列の順の値): 読んだままの問題に [`hnf::candidates`] だけをかけ、締めた境界・等式にした行・
 ///   「実行不能」を点が破らないかを出して、プロセスを終える (求解はしない)
 fn diag_pre_input(mut p: MipProblem) -> MipProblem {
@@ -3820,6 +3832,10 @@ fn diag_pre_input(mut p: MipProblem) -> MipProblem {
         let bad = (0..p.n).filter(|&j| same && (x[j] < c.lo[j] - 1e-6 || x[j] > c.up[j] + 1e-6)).count();
         let badrow = c.must.iter().filter(|&&i| same && p.rows[i].iter().all(|e| x[e.0].abs() < 0.5 || p.col_lo[e.0] == p.col_up[e.0])).count();
         eprintln!("CONGFIX_INPUT: 列 {} 同じ {same} 点が実行可能 {} 固定 {} 締め {} 等式 {} 実行不能 {} 破る {bad} {badrow} 手間 {}", p.n, same && p.is_feasible(&x, 1e-5), c.fixed, c.tightened, c.must.len(), c.infeasible, c.work);
+        std::process::exit(0);
+    }
+    if let Some(f) = env_str!("ENOMOTO_MIP_FORMUP_CHECK_INPUT") {
+        formup::check_input(&p, &std::fs::read_to_string(f).unwrap_or_default());
         std::process::exit(0);
     }
     if let Some(f) = env_str!("ENOMOTO_MIP_DIAG_PREBOUNDS") {
@@ -6788,6 +6804,12 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             let prob = match intbin::mode() {
                 Some(m) if factor_ok => intbin_step(prob, m, params.verbose),
                 _ => prob,
+            };
+            // 試作 `ENOMOTO_MIP_FORMUP` の置き換える手 (既定オフ、[`formup`]): FACTOR と同じ場所・同じ条件
+            let prob = if factor_ok {
+                formup::presolve_step(prob, params.verbose, |f| [&solver::START_SOL, &solver::REF_SOL, &solver::DEBUG_SOL].into_iter().for_each(|s| s.with(|t| t.borrow_mut().as_mut().into_iter().for_each(f))))
+            } else {
+                prob
             };
             // 診断用: クリーク行の拡張の後の問題 (`ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2=ファイル`)
             // 成分分解の子の問題 ([`compsplit::in_child`]) では書かない: 子が外側の問題の書き出しを上書きしていた (seymour1、analysis/lpstrong_20261218)
@@ -11235,6 +11257,33 @@ fn presolve_mip(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Opti
             });
         }
     }
+    // 試作 `ENOMOTO_MIP_FORMUP` の、前処理の始めに置く手 (既定オフ、[`formup::entry_step`]): 最初の求解の最初の呼び出しだけ
+    if at.0 && !submip && !restart_presolve_now() && !presolve_stop() {
+        if let Some(q) = formup::entry_step(p, verbose) {
+            return presolve_mip_body(&q, verbose, submip, lp_probe_secs).or_else(|| {
+                let scaling = crate::presolve::scaling::Scaling { d: vec![1.0; q.n], e_a: Vec::new(), e_g: Vec::new() };
+                Some(Presolved::Reduced { prob: q, postsolve: Vec::new(), scaling })
+            });
+        }
+    }
+    // 試作 `ENOMOTO_MIP_EQACT` (既定は切、[`eqact`]): 「ちょうど 1 つ」の等式を使う活動量で境界を締めてから、残りの前処理に渡す (かけ直しのたびに見直す)
+    thread_local!(static EQACT_IN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    if eqact::on() && !submip && !presolve_stop() && !EQACT_IN.with(|f| f.replace(false)) {
+        match eqact::apply(p) {
+            Err(()) => return Some(Presolved::Infeasible),
+            Ok(Some(q)) => {
+                // すぐ下の呼び出しの入口だけを飛ばす (その中のかけ直しでは、またここを通る)
+                EQACT_IN.with(|f| f.set(true));
+                let r = presolve_mip(&q, verbose, submip, lp_probe_secs);
+                EQACT_IN.with(|f| f.set(false));
+                return r.or_else(|| {
+                    let scaling = crate::presolve::scaling::Scaling { d: vec![1.0; q.n], e_a: Vec::new(), e_g: Vec::new() };
+                    Some(Presolved::Reduced { prob: q, postsolve: Vec::new(), scaling })
+                });
+            }
+            Ok(None) => {}
+        }
+    }
     // `ENOMOTO_MIP_CONGFIX` (既定オン、[`hnf::candidates`]): 等式の合同で候補を消してから本体に渡す。前処理のかけ直し (入れ子の呼び出し) の
     // たびに見直す。固定・境界は解を 1 つも失わないので、残りの前処理が何も変えなくても締めた問題を返す
     if hnf::congfix() && !submip && !presolve_stop() {
@@ -14411,7 +14460,7 @@ pub(crate) fn clqact_tighten(prob: &mut MipProblem, verbose: bool) -> (usize, us
                 if a > 0.0 {
                     let mut nv = v + 1e-9 * (1.0 + v.abs());
                     if prob.is_int[j] {
-                        nv = (v + 1e-6).floor();
+                        nv = problem::int_up(v);
                     }
                     if nv < prob.col_up[j] - 1e-7 * (1.0 + prob.col_up[j].abs()) && nv >= prob.col_lo[j] {
                         prob.col_up[j] = nv;
@@ -14420,7 +14469,7 @@ pub(crate) fn clqact_tighten(prob: &mut MipProblem, verbose: bool) -> (usize, us
                 } else {
                     let mut nv = v - 1e-9 * (1.0 + v.abs());
                     if prob.is_int[j] {
-                        nv = (v - 1e-6).ceil();
+                        nv = problem::int_lo(v);
                     }
                     if nv > prob.col_lo[j] + 1e-7 * (1.0 + prob.col_lo[j].abs()) && nv <= prob.col_up[j] {
                         prob.col_lo[j] = nv;

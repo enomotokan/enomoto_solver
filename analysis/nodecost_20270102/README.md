@@ -3,10 +3,21 @@
 20 問 (指定の 12 問と P58 のうち 1 万節以上開く 8 問)、種 1・2、1T 120 秒と 4T 60 秒、版 d8781a737。計装は `diag.patch` (区間の印と数え。道筋は pk1・mas76 の 2 万節で既定と一致、節の速い問題で約 12% 重い)。
 台本は `run.py` (走らせる)・`parts.py` (1 走ずつの表)・`tab2.py` (下の表)・`cnt.py` (件数)。
 
+## 0. 結論
+
+- 1 節の手間で一番大きいのは節の LP (20 問平均で木の 1T 37%・4T 33%)。同じ基底から始まる LP の「始まり」(重み・因子・値の用意) は木の 0.1〜13% で、20% の線に届く問題はない。
+- 「全部なくせたら」の上限は、計装で「結果なし」と出た分だけなら 1T 1.12〜1.45 倍・4T 1.07〜1.40 倍。1 つの段で平均 20% を超えるものはない (一番大きいのは大近傍の平均 7%)。
+- この集計に入らない空振りが 1 つあった。**双対証明の係数の輪**で、輪の約 9 割は締まる列を見つけない。gen-ip002・gen-ip054・mas74・mas76 では 20% の線を越えるか、その近くにある (4 節)。
+- 道筋を変えない直しを既定に入れた (`ENOMOTO_MIP_TREEFAST` の `w`)。1 節の CPU 秒は gen-ip002 0.942・gen-ip054 0.933 (1T、交互 4 回)。ほかの 5 問は 0.99〜1.02 で差は言えない。
+- ほかの段は 20% の線に届かないので、案は出さない。
+
 ## 1. 段ごとの割合 (%) と 1 節の µs
 
 「1 節 µs」は木の部分だけ (根・再スタートを除く)、4T はスレッド秒。HiGHS 1.16.1 は 1T 60 秒・種 1 で、根 (0 節の行) が済んでからの秒を節で割った。
 割合は木の時間に対するもの。「大近傍・役」は 4T で大近傍・改善の役に就いた従の時間を含む。4T の LCG は役の待ちを含む。
+
+注意 2 つ。(1) 計装中は衝突の節の近道 (`open2`) が切れていたので「衝突の節」は多めに出ている。近道を残した版 (`res_y.jsonl`、種 1) では gen-ip002 12 → 9%、gen-ip054 12 → 10%、traininstance2 17 → 14%。
+今の `diag.patch` はこれを直してある。(2) 「DW の下界の番」は 1T の時分けで回る Dantzig-Wolfe の下界 (`dw_tick`)。この表を採った版では milo の「待ち行列・復元」18% に入っている (別の走 `res_x.jsonl` で分けると 18% がこれで、復元ではない)。
 
 ### 1T
 
@@ -84,3 +95,143 @@
 | bppc4-08 | 21602 | 6.0 | 158 | 69% | 22.2 | - | 18% | 77% | 82% | 82 | 1% | 155 | 77% |
 | timtab1 | 26239 | 162.2 | 4 | 93% | 12.3 | 42% | 22% | 92% | 58% | 187 | 12% | 2547 | 80% |
 | supportcase26 | 4540 | 823.8 | 2 | 75% | 204.0 | 90% | 67% | 93% | 58% | 214 | 64% | 872 | 83% |
+
+「輪/節」は双対証明の係数の輪に入った回数。supportcase42 と rococo は並べて走らせたので節が少ない。衝突の節・証明の「未使用」は、伝播で締めも刈りもしなかったもの。
+
+## 3. 結果の出ない仕事の秒 (木の時間に対する %、種 1 / 種 2)
+
+計装の見分けは呼び出しの単位: 伝播は 1 本でも締めるか刈れば「結果あり」、大近傍・潜り・丸めは解が良くなれば「あり」、強分枝は選ばれた列が擬似費用の 1 位と違うか境界を締めれば「あり」、LCG は節を渡せば「あり」。
+強分枝の「なし」も擬似費用の更新には使われるので、捨ててよい仕事という意味ではない。
+
+### 1T
+
+| 段 | 20 問の平均 | 8% 以上の問題 |
+|---|---|---|
+| 解探し: 大近傍 | 7.3 | uct-subprob 13 / 15、leo1 9 / 19、rococoB10-011000 6 / 19、assign1-5-8 17 / 4、graphdraw-domain 8 / 12、mas76 8 / 8 |
+| 強分枝 | 2.6 | supportcase42 10 / 9 |
+| 伝播: 衝突の節 | 2.4 | gen-ip054 12 / 12、gen-ip002 12 / 11 |
+| 分離 | 1.6 | mas76 9 / 8 |
+| LCG | 1.5 | neos-5107597-kakapo 20 / 7 |
+| 解探し: 毎節の丸め | 1.2 |  |
+| 分枝の点数だけ | 1.2 |  |
+| 伝播: 双対証明 | 0.7 |  |
+| 伝播: カットの溜め | 0.6 |  |
+| 解探し: 潜り | 0.6 |  |
+| 伝播: 元の行・目的 | 0.3 |  |
+
+合計と全部なくせた時の倍率: gen-ip002 24% (1.32 倍)、pk1 19% (1.23 倍)、mas74 22% (1.28 倍)、mas76 24% (1.32 倍)、gen-ip054 24% (1.32 倍)、neos5 18% (1.21 倍)、graphdraw-domain 21% (1.27 倍)、traininstance2 18% (1.22 倍)、neos-5107597-kakapo 27% (1.37 倍)、50v-10 21% (1.26 倍)、milo-v12-6-r2-40-1 12% (1.13 倍)、leo1 31% (1.45 倍)、uct-subprob 22% (1.29 倍)、supportcase42 17% (1.21 倍)、csched008 15% (1.17 倍)、rococoB10-011000 18% (1.23 倍)、assign1-5-8 26% (1.35 倍)、bppc4-08 20% (1.25 倍)、supportcase26 14% (1.16 倍)、timtab1 11% (1.12 倍)
+
+### 4T
+
+| 段 | 20 問の平均 | 8% 以上の問題 |
+|---|---|---|
+| 強分枝 | 3.3 | csched008 14 / 9、rococoB10-011000 14 / 8、leo1 12 / 10 |
+| 解探し: 4T の役 (大近傍・改善) | 2.5 | neos5 6 / 12、mas74 1 / 15 |
+| 伝播: 衝突の節 | 1.9 |  |
+| 分離 | 1.4 |  |
+| 解探し: 大近傍 | 1.2 |  |
+| 分枝の点数だけ | 1.1 |  |
+| 解探し: 毎節の丸め | 1.0 |  |
+| 伝播: カットの溜め | 1.0 |  |
+| 伝播: 双対証明 | 0.9 |  |
+| 解探し: 潜り | 0.7 |  |
+| 伝播: 元の行・目的 | 0.3 |  |
+
+合計と全部なくせた時の倍率: gen-ip002 14% (1.17 倍)、pk1 14% (1.17 倍)、mas74 21% (1.27 倍)、mas76 20% (1.25 倍)、gen-ip054 15% (1.18 倍)、neos5 28% (1.40 倍)、graphdraw-domain 17% (1.21 倍)、traininstance2 13% (1.15 倍)、neos-5107597-kakapo 10% (1.11 倍)、50v-10 19% (1.24 倍)、milo-v12-6-r2-40-1 7% (1.07 倍)、leo1 23% (1.30 倍)、uct-subprob 16% (1.19 倍)、supportcase42 6% (1.07 倍)、csched008 19% (1.24 倍)、rococoB10-011000 15% (1.17 倍)、assign1-5-8 19% (1.24 倍)、bppc4-08 14% (1.16 倍)、supportcase26 10% (1.11 倍)、timtab1 7% (1.08 倍)
+
+ほかの見方:
+
+- 復元の無駄 (使われなかった戻し) は木の 0.1% 以下。
+- 足したカットのうち、次の LP で効いた (基底に入らない) ものは 53〜100%。
+- 値が変わらなかった LP の用意: 前の LP の終わりと同じ基底から始まった LP の「始まり」は、1T で木の 2.1〜12.7% (50v-10 12.7、graphdraw 7.6、uct 7.6)、4T で 0.1〜8.7%。この中には境界が変わって要る計算も入るので、省ける分はこれより小さい。
+
+## 4. 上位 3 つの判断
+
+| 段 | 結果なし | 計算の前に分かるか | 道筋 | 判断 |
+|---|---|---|---|---|
+| 双対証明の係数の輪 | 輪の 85〜96% (4 問を除く)。`p_scan` は 1T で gen-ip054 29・gen-ip002 22・mas74 22・mas76 18%、4T で 42・36・26・22% | 分かる (幅の最大だけ見ればよい) | 変わらない | 直して既定に |
+| 大近傍 | 1T 平均 7.3%、最大は 1 走で 19% (問題の平均では 20% 未満) | 分からない (解いてみるまで) | 変わる | 線に届かない |
+| 強分枝 | 1T 平均 2.6%・4T 3.3%、最大 14% | 分からない (結果で擬似費用も変わる) | 変わる | 線に届かない |
+
+次点の衝突の節の伝播は、プールの 97〜100% が使われないまま残る問題が多い (gen-ip 系・mas74・pk1)。ただし近道を残して測ると木の 10% 以下 (traininstance2 の 14% はほとんどが「結果あり」の呼び出し)。どの節が使われるかは前に分からず、捨て方を変えると道筋が変わる。
+LCG は kakapo の種 1 だけ 20% (種 2 は 7%)。
+
+### 直しの中身 (`w`)
+
+輪の費用は係数 1 本ごとに約 45 命令で、上下限・整数の印・反映済みの上下限を別々の配列から読んでいた。整数列の「反映済みの幅」を 1 本の配列 `proof_wid` に持ち、輪に入る前に打ち切りの所までの |a|・幅 の最大だけを求める。
+余裕以下なら入らない。今の幅は反映済みの幅以下なので、入っても何も締まらない。上界 `thr` も同じ値になる。
+
+- 道筋: check_default 6 問一致。P58 は 55 問が 4 千節で、時間切れの 3 問が 250 節で、節・目的値・下界とも一致 (`p58_w.txt` は 1 回目)。確かめの口の食い違い 0 件。cargo test は 1T・4T とも合格。
+- 命令数 (根を含む): gen-ip054 −5.5%、gen-ip002 −4.9%、mas74 −1.1%、mas76 −0.4%、pk1 −0.2% (1.5 万節)、timtab1 −0.01% (3 千節)。
+- 秒 (`ab_w.jsonl`、同じ .so で交互 4 回。1T は節の上限で止めて道筋も同じ、4T は 30 秒で道筋は揺れる):
+
+| 問題 | スレッド | 1 節の CPU µs の最小 (前 → 後) | 比の幾何平均 | 各回の比 | 節・値 |
+|---|---|---|---|---|---|
+| gen-ip002 | 1 | 208.7 → 196.9 | 0.942 | 0.944 0.933 0.942 0.948 | 一致 |
+| gen-ip054 | 1 | 192.5 → 178.5 | 0.933 | 0.969 0.907 0.925 0.932 | 一致 |
+| mas74 | 1 | 210.4 → 209.4 | 0.990 | 1.008 0.962 1.005 0.987 | 一致 |
+| mas76 | 1 | 214.4 → 214.4 | 1.010 | 0.983 1.051 1.007 1.000 | 一致 |
+| pk1 | 1 | 184.0 → 184.3 | 0.999 | 1.003 0.996 0.988 1.009 | 一致 |
+| traininstance2 | 1 | 1518.1 → 1526.0 | 1.016 | 1.057 0.996 1.001 1.011 | 一致 |
+| timtab1 | 1 | 1297.1 → 1297.2 | 1.000 | 1.007 1.013 0.999 0.982 | 一致 |
+| gen-ip002 | 4 | 245.1 → 226.4 | 0.909 | 0.931 0.978 0.842 0.892 | - |
+| gen-ip054 | 4 | 238.5 → 216.0 | 0.924 | 0.893 0.916 1.025 0.868 | - |
+| mas74 | 4 | 307.7 → 313.7 | 0.865 | 0.811 0.763 1.064 0.850 | - |
+| traininstance2 | 4 | 2222.9 → 2107.7 | 0.987 | 0.948 0.933 1.087 0.988 | - |
+
+4T は走ごとの揺れが大きく (0.76〜1.09)、道筋も違うので目安。
+
+試して入れなかった形: (a) 空振りの後も上界が正確になるまで先を見る (gen-ip002 −2.4%・mas74 +0.6%)、(b) 前の輪が止まった所から続きを見る (gen-ip002 −1.1%・mas74 +0.3%)。輪に入る回数は減らしにくく、1 回を安くするほうが効いた。
+
+残り: 直した後も `p_scan` は 1T で木の 16〜23%、4T で 24〜33% (gen-ip002・gen-ip054・mas74)。輪の数は変わらないので、縮めるなら見る証明の数を減らすことになり、道筋が変わる (溜めの上限と「省けた÷手間」は smallnode_20261228 で閉じた)。
+係数の並べ替えは datalayout_20261223 で得がなかったので試していない。
+
+## 5. 命令数 (木だけ、1T、種 1)
+
+valgrind (callgrind) で、節の上限を 2 つ変えて走らせた差。根の仕事は引かれて消える。版は `w` を入れた後の既定。上位 15 関数の全部は `ins_top15.txt`、表は上位 5 つ。
+採れなかった問題: rococoB10-011000 は 1 走 2400 秒で終わらず、supportcase42 は節がほとんど進まないので走らせていない。節の差が 150〜500 の問題 (csched008・uct-subprob・milo・leo1・kakapo) は、たまにしか走らない仕事 (再開・解探し) の当たり外れが大きいので目安。
+
+| 問題 | 節 | 百万命令/節 | 上位 15 の計 % | 上位 5 (木の命令数に対する %) |
+|---|---|---|---|---|
+| gen-ip002 | 5000→25000 | 1.94 | 65 | `Domain::update_activity_mark` 15.6、`Solver::apply_dual_proofs` 10.8、`LitConflictPool::propagate_inner` 9.4、`Domain::tighten_le_row` 6.2、`MirEval::efficacy` 4.2 |
+| gen-ip054 | 5000→25000 | 1.45 | 64 | `Solver::apply_dual_proofs` 17.6、`Domain::update_activity_mark` 13.0、`LitConflictPool::propagate_inner` 8.7、`Solver::proof_absorb` 4.4、`MirEval::efficacy` 4.2 |
+| mas74 | 5000→25000 | 1.39 | 58 | `Solver::proof_absorb` 14.7、`Solver::apply_dual_proofs` 12.3、`Domain::update_activity_mark` 10.1、`solve_slope_intercept_dual_impl` 3.1、`FtLu::pair_r_u_permute` 2.3 |
+| mas76 | 5000→20000 | 1.40 | 55 | `Solver::proof_absorb` 12.5、`Solver::apply_dual_proofs` 8.2、`Domain::update_activity_mark` 8.0、`Domain::propagate_rows` 4.5、`FtLu::pair_r_u_permute` 3.3 |
+| pk1 | 5000→20000 | 1.22 | 53 | `LitConflictPool::propagate_inner` 7.2、`Solver::proof_absorb` 6.5、`FtLu::pair_r_u_permute` 5.5、`Solver::apply_dual_proofs` 5.5、`Domain::update_activity_mark` 4.9 |
+| neos5 | 2000→8000 | 2.09 | 44 | `FtLu::pair_r_u_permute` 8.7、`solve_slope_intercept_dual_impl` 4.6、`Domain::update_activity_mark` 4.1、`MipProblem::is_feasible` 2.8、`LitConflictPool::propagate_inner` 2.7 |
+| graphdraw-domain | 1000→3000 | 8.07 | 47 | `__memset` 9.1、`FtLu::permute_out` 6.8、`FtLu::pair_r_u_permute_tracked` 6.0、`solve_slope_intercept_dual_impl` 3.6、`LitConflictPool::propagate_inner` 2.8 |
+| traininstance2 | 1000→3000 | 13.31 | 54 | `Domain::propagate_rows` 10.4、`LitConflictPool::propagate_inner` 7.7、`__memset` 6.0、`Domain::update_activity_mark` 5.5、`FtLu::permute_out` 5.0 |
+| supportcase26 | 1000→3000 | 4.63 | 47 | `__memset` 7.8、`Domain::tighten_le_row` 7.4、`Solver::apply_dual_proofs` 5.0、`LitConflictPool::propagate_inner` 3.2、`Domain::propagate_rows` 3.2 |
+| assign1-5-8 | 2000→6000 | 5.12 | 48 | `FtLu::pair_r_u_permute` 9.1、`LitConflictPool::propagate_inner` 7.1、`solve_slope_intercept_dual_impl` 4.7、`Domain::propagate_rows` 4.2、`Solver::proof_absorb` 2.7 |
+| timtab1 | 2000→5000 | 15.28 | 41 | `Engine::run_under_inner` 8.3、`Domain::propagate_rows` 3.8、`FtLu::pair_r_u_permute_tracked` 3.3、`LitConflictPool::propagate_tag` 3.2、`Domain::update_activity_mark` 2.8 |
+| bppc4-08 | 800→2400 | 13.92 | 60 | `solve_slope_intercept_dual_impl` 11.6、`FtLu::pair_r_u_permute` 8.9、`price_row_dense` 6.4、`chuzc1_filter` 5.0、`polish_with_true_bounds` 3.7 |
+| 50v-10 | 300→1200 | 13.11 | 48 | `FtLu::pair_r_u_permute_tracked` 5.3、`MipProblem::is_feasible` 5.2、`chuzc1_filter` 5.0、`solve_slope_intercept_dual_impl` 4.1、`__memset` 4.1 |
+| csched008 | 200→700 | 22.68 | 49 | `FtLu::pair_r_u_permute_tracked` 7.9、`solve_slope_intercept_dual_impl` 6.2、`chuzc1_filter` 3.7、`__memset` 3.6、`MarkowitzState::find_best_pivot` 3.4 |
+| uct-subprob | 200→700 | 65.28 | 53 | `FtLu::pair_r_u_permute_tracked` 12.8、`solve_slope_intercept_dual_impl` 6.4、`FtLu::permute_out` 6.2、`__memset` 4.8、`FtLu::solve_transpose_unit_work_sparse` 2.8 |
+| milo-v12-6-r2-40-1 | 100→400 | 264.12 | 56 | `FtLu::pair_r_u_permute_tracked` 9.6、`FtLu::permute_out` 6.5、`cuts::substitute_with` 4.8、`solve_slope_intercept_dual_impl` 4.6、`MirEval::efficacy` 4.3 |
+| leo1 | 50→300 | 115.13 | 55 | `price_row_dense` 7.3、`separation::finish_cut_impl` 7.1、`chuzc1_filter` 6.1、`polish_with_true_bounds` 5.6、`__memset` 3.5 |
+| neos-5107597-kakapo | 50→200 | 114.71 | 63 | `Domain::propagate_rows` 18.8、`Domain::update_activity_mark` 6.7、`FtLu::pair_r_u_permute_tracked` 5.1、`FtLu::permute_out` 5.1、`__memset` 4.3 |
+
+見えること (確かめたこと):
+
+- 一番大きい関数でも 19% (kakapo の `propagate_rows`) で、20% に届く関数は無い。多くの問題は LP の三角解・双対単体法の本体・価格付けに細かく散る。
+- `apply_dual_proofs` は `w` を入れた後も gen-ip054 18%・mas74 12%・gen-ip002 11%。3 節の残りと合う。溜めへの取り込み `proof_absorb` と足すと mas74 27%・gen-ip054 22%・mas76 21% になるが、これは証明を見る仕事の全体で、そのうち空振りと前に分かる分は `w` で除いてある。
+- `update_activity_mark` (境界が動いた列の行の活動量の足し引き) は gen-ip002 16%・gen-ip054 13%・mas74 10%。呼び元は gen-ip002・mas74・kakapo で「締めるとき」と「戻すとき」がほぼ半々 (`callers.py`)。戻す側は gen-ip002 で 7.5%・mas74 4.8%・kakapo 3.2%。
+- `memset` は表では graphdraw-domain 9%・supportcase26 8%・traininstance2 6% だが、これは**数え方の見かけ**で、減らしても速くならない (下の訂正)。
+
+### 訂正: 0 で埋めた配列の取り直しは 3〜5% ではない
+
+初めの版には「graphdraw-domain・traininstance2・uct-subprob で 0 埋めの配列の取り直しが木の 3〜5%」と書いたが、誤り。大きい `memset` は `rep stosb` という 1 つの命令で、valgrind はこれを 1 バイト 1 命令と数える。
+
+| 大きさ | valgrind の命令数/回 | 実際の時間/回 |
+|---|---|---|
+| 1000 B | 78 | 13 ns |
+| 2000 B | 134 | 14 ns |
+| 4000 B | 4024 | 25 ns |
+| 8600 B | 8625 | 68 ns |
+| 40000 B | 40025 | 295 ns |
+
+取り直しの 0 埋めは 1 節に graphdraw-domain 45 回 × 約 8.6 KB、traininstance2 46 回 × 約 8.4 KB、uct-subprob 137 回 × 約 13.5 KB。上の時間を掛けると約 3・3・14 µs で、1 節 (1380・2337・8387 µs) の 0.1〜0.2% (見積もり。キャッシュに乗らないときはもう少しかかる)。使い回しの作業領域にしても得は測れない大きさなので、作らずに閉じる。
+上の表の `__memset`・`__memcpy` の % も同じ理由で大きめに出ている。
+
+戻す側の活動量の足し引きは 6 節 (試作中)。
