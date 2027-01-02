@@ -44,7 +44,7 @@ clq=[tuple(sorted(set(rep[j]))) for i,(j,v) in enumerate(R) if m['ru'][i]==1 and
 print('cliques',len(clq),len(set(clq)))
 rows=[];rl=[];ru=[]
 def add(d,l,u): rows.append(d); rl.append(l); ru.append(u)
-mode=sys.argv[1]  # a: 和だけ / c: 和+クリーク積 / 's' 行を外して置き換え
+mode=sys.argv[1]  # a: 和だけ / c: 和+クリーク積 / 's' 行を外して置き換え。注意: 'as' は w<=z も外したまま足し直さないので正しい書き換えではない (README 1 節の訂正)。正しいのは 'cs' と prod.py の R
 dropset=set()
 if 's' in mode: dropset=set(drop)|{i for i,(j,v) in enumerate(R) if len(j)==2 and m['rl'][i]!=m['ru'][i] and any(rep[q] in prod for q in j)}
 L=collections.defaultdict(list)

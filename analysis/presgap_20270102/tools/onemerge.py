@@ -177,7 +177,7 @@ def xfer(m,new):
         R=[i for i,c in enumerate(L) for _ in c]; J=[f>>1 for c in L for f in c]; V=[-1. if f&1 else 1. for c in L for f in c]
         q['A']=sp.vstack([m['A'].tocsr(),sp.csr_matrix((V,(R,J)),shape=(k,len(m['c'])))]).tocsc(); q['rl']=np.r_[m['rl'],np.full(k,-INF)]; q['ru']=np.r_[m['ru'],[1.-sum(f&1 for f in c) for c in L]]; q['rn']=list(m['rn'])+[f'X{i}' for i in range(k)]
     return q,dict(new=len(new),new3=k,gone=0,rows=k,big=max(map(len,L),default=0))
-def nodes(m, C):
+def nodes(m, C, lpsafe=False):
     """「1 の数が 0 か 2」の点 → 入る和 = 出る和"""
     cl,eq,mem=C; A=m['A'].tocsr(); B=m['I']&(m['lb']==0)&(m['ub']==1); n=A.shape[1]; cf=lambda a,b: not mem[2*a].isdisjoint(mem[2*b]); two=[]; imp=collections.defaultdict(list); W=[]
     for i in range(A.shape[0]):
@@ -189,7 +189,7 @@ def nodes(m, C):
             if b==0:
                 K=J[u*sg>0].tolist(); T=J[u*sg<0].tolist(); W.append((i,sg,K,T))
                 for x in K: imp[x].append(T)
-    E=[];Ss=[];dead=set();good=0;byc=collections.defaultdict(list)
+    E=[];Ss=[];dead=set();good=0;miss=0;byc=collections.defaultdict(list)
     for i,L in two:
         col={};comps=[];ok=True
         for r in L:
@@ -210,10 +210,12 @@ def nodes(m, C):
         for x in L: byc[x].append(k)
     for i,sg,K,T in W:
         if (m['rl'][i]>-INF) and (m['ru'][i]<INF): continue
-        if K and all(cf(a,b) for p,a in enumerate(K) for b in K[:p]) and any(Ss[k].issuperset(K) and Ss[k].issuperset(T) for k in byc.get(K[0],())): dead.add(i)
+        # 捨ててよいのは、x in K と同時に 1 になれる相手 (点の中で衝突しない列) が全部 T に入っているときだけ
+        if K and all(cf(a,b) for p,a in enumerate(K) for b in K[:p]) and any(Ss[k].issuperset(K) and Ss[k].issuperset(T) and all(y==x or y in T or cf(x,y) for x in K for y in Ss[k]) for k in byc.get(K[0],()) if not lpsafe or any((set(K)<=set(a) and set(b)<=set(T)) or (set(K)<=set(b) and set(a)<=set(T)) for a,b in E[k])): dead.add(i)
+        elif K: miss+=1
     keep=np.array([i not in dead for i in range(A.shape[0])]); R=[];Cc=[];V=[];rl=[];ru=[];k=0
     for comps in E:
         for a,b in comps: R+=[k]*(len(a)+len(b));Cc+=a+b;V+=[1.]*len(a)+[-1.]*len(b);rl.append(0.);ru.append(0.);k+=1
         l=[x for a,_ in comps for x in a]; R+=[k]*len(l);Cc+=l;V+=[1.]*len(l);rl.append(-INF);ru.append(1.);k+=1
     M=sp.csr_matrix((V,(R,Cc)),shape=(k,n)); q=dict(m);q['A']=sp.vstack([A[keep],M]).tocsc();q['rl']=np.r_[m['rl'][keep],rl];q['ru']=np.r_[m['ru'][keep],ru];q['rn']=[x for x,w in zip(m['rn'],keep) if w]+[f'N{i}' for i in range(k)]
-    return q,dict(two=len(two),good=good,gone=len(dead),new=k)
+    return q,dict(two=len(two),good=good,gone=len(dead),new=k,miss=miss)
