@@ -43,6 +43,7 @@ pub(crate) mod formup;
 pub(crate) mod vallink;
 mod zerocol;
 pub(crate) mod psplit;
+pub(crate) mod eqact;
 pub(crate) mod eqlit;
 pub(crate) mod symbrk;
 pub(crate) mod symkeep;
@@ -1562,6 +1563,10 @@ fn solve_mip_inner(
         None
     };
     let pr = bigmcyc.as_ref().unwrap_or(pr);
+    // 試作 `ENOMOTO_MIP_FORMUP` の `l` (既定オフ、[`formup::outer_step`]): 列を終わりに足した問題を解き、解の連続の列を直して初めの `pr.n` 列を返す
+    let formed = if params.submip { None } else { formup::outer_step(pr, params.verbose, |f| RESTART_SOL.with(|s| s.borrow_mut().as_mut().into_iter().for_each(f))) };
+    let formed_from = pr;
+    let pr = formed.as_ref().map_or(pr, |t| &t.0);
     if !params.submip {
         bigmcyc_eff_reset();
     }
@@ -1642,6 +1647,11 @@ fn solve_mip_inner(
         }
         r = careful_np(pr, None, false);
         careful_done = true;
+    }
+    if let (Some((_, paths)), Some(x)) = (&formed, r.x.as_mut()) {
+        paths.fill(x);
+        x.truncate(formed_from.n);
+        r.objective = Some(formed_from.objective(x));
     }
     if let (Some((_, pairs)), Some(x)) = (&vub, r.x.as_mut()) {
         for &(j, y, _) in pairs {
@@ -11255,6 +11265,24 @@ fn presolve_mip(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Opti
             });
         }
     }
+    // 試作 `ENOMOTO_MIP_EQACT` (既定は切、[`eqact`]): 「ちょうど 1 つ」の等式を使う活動量で境界を締めてから、残りの前処理に渡す (かけ直しのたびに見直す)
+    thread_local!(static EQACT_IN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    if eqact::on() && !submip && !presolve_stop() && !EQACT_IN.with(|f| f.replace(false)) {
+        match eqact::apply(p) {
+            Err(()) => return Some(Presolved::Infeasible),
+            Ok(Some(q)) => {
+                // すぐ下の呼び出しの入口だけを飛ばす (その中のかけ直しでは、またここを通る)
+                EQACT_IN.with(|f| f.set(true));
+                let r = presolve_mip(&q, verbose, submip, lp_probe_secs);
+                EQACT_IN.with(|f| f.set(false));
+                return r.or_else(|| {
+                    let scaling = crate::presolve::scaling::Scaling { d: vec![1.0; q.n], e_a: Vec::new(), e_g: Vec::new() };
+                    Some(Presolved::Reduced { prob: q, postsolve: Vec::new(), scaling })
+                });
+            }
+            Ok(None) => {}
+        }
+    }
     // `ENOMOTO_MIP_CONGFIX` (既定オン、[`hnf::candidates`]): 等式の合同で候補を消してから本体に渡す。前処理のかけ直し (入れ子の呼び出し) の
     // たびに見直す。固定・境界は解を 1 つも失わないので、残りの前処理が何も変えなくても締めた問題を返す
     if hnf::congfix() && !submip && !presolve_stop() {
@@ -14431,7 +14459,7 @@ pub(crate) fn clqact_tighten(prob: &mut MipProblem, verbose: bool) -> (usize, us
                 if a > 0.0 {
                     let mut nv = v + 1e-9 * (1.0 + v.abs());
                     if prob.is_int[j] {
-                        nv = (v + 1e-6).floor();
+                        nv = problem::int_up(v);
                     }
                     if nv < prob.col_up[j] - 1e-7 * (1.0 + prob.col_up[j].abs()) && nv >= prob.col_lo[j] {
                         prob.col_up[j] = nv;
@@ -14440,7 +14468,7 @@ pub(crate) fn clqact_tighten(prob: &mut MipProblem, verbose: bool) -> (usize, us
                 } else {
                     let mut nv = v - 1e-9 * (1.0 + v.abs());
                     if prob.is_int[j] {
-                        nv = (v - 1e-6).ceil();
+                        nv = problem::int_lo(v);
                     }
                     if nv > prob.col_lo[j] + 1e-7 * (1.0 + prob.col_lo[j].abs()) && nv <= prob.col_up[j] {
                         prob.col_lo[j] = nv;
