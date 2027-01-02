@@ -9,9 +9,11 @@
 //! - **置き換える手** (行を外す・列を足すもの): 前処理の一番始め ([`entry_step`]) か終わり (縮約の後・構造と対称性の検出の前、[`presolve_step`])、または前処理より外側 ([`outer_step`]) で問題を作り直す。
 //!   足す列は終わりに置くので、後処理は元の列だけを読めばよい (FACTOR と同じ)
 //!
+//! 数字 `2` は、足すだけの手を根のカットのループの後に回す比べ用の札 (`k2`): ループの後の LP でも破れる行だけを足す。
 //! 大文字は、足すだけの手の行を前処理の終わりに全部の行として足す比べ用の形 (`K`)。
 use super::problem::MipProblem;
 
+mod cut;
 mod hull;
 mod knap;
 mod lot;
@@ -96,7 +98,7 @@ pub(crate) fn has(c: char) -> bool {
 
 /// 足すだけの手がどれか入っているか
 pub(crate) fn soft_on() -> bool {
-    has('k') || has('p')
+    has('k') || has('p') || has('c')
 }
 
 /// 足すだけの手の行の元 (問題ごとに 1 回作り、LP 解ごとに [`Soft::violated`] で破れた行を出す)
@@ -105,18 +107,22 @@ pub(crate) struct Soft<'a> {
     cap: usize,
     knap: Option<knap::Data>,
     prod: Option<prod::Data>,
+    cut: Option<cut::Data<'a>>,
 }
 
 impl<'a> Soft<'a> {
     /// どの手の形もなければ `None`。`lp` は根の LP の手間 (ns)
     pub(crate) fn new(p: &'a MipProblem, lp: f64) -> Option<Self> {
         let cap = ((lp / crate::ticks::weight(crate::ticks::LU)) as usize).max(p.nnz);
+        // 診断 `ENOMOTO_T_MIP_FORMUP_CAPX`: 探す手間の上限の倍率
+        let cap = cap.saturating_mul(tunable!("ENOMOTO_T_MIP_FORMUP_CAPX", 1usize, usize));
         let knap = if has('k') { knap::Data::new(p) } else { None };
         let prod = if has('p') { prod::Data::new(p, cap) } else { None };
-        (knap.is_some() || prod.is_some()).then_some(Soft { p, cap, knap, prod })
+        let cut = if has('c') { cut::Data::new(p) } else { None };
+        (knap.is_some() || prod.is_some() || cut.is_some()).then_some(Soft { p, cap, knap, prod, cut })
     }
 
-    /// 全部の行 (診断)
+    /// 全部の行 (診断。手 `c` は LP 解ごとに作るので入らない)
     fn all(&self) -> Vec<Row> {
         let mut r = self.knap.as_ref().map_or_else(Vec::new, |k| k.rows(self.p, None, usize::MAX));
         r.extend(self.prod.as_ref().into_iter().flat_map(|d| d.rows(None, usize::MAX)));
@@ -127,6 +133,7 @@ impl<'a> Soft<'a> {
     pub(crate) fn violated(&self, x: &[f64]) -> Vec<Row> {
         let mut r = self.knap.as_ref().map_or_else(Vec::new, |k| k.rows(self.p, Some(x), self.cap));
         r.extend(self.prod.as_ref().into_iter().flat_map(|d| d.rows(Some(x), self.cap)));
+        r.extend(self.cut.as_ref().into_iter().flat_map(|d| d.rows(x, self.cap)));
         r
     }
 }
@@ -146,9 +153,18 @@ fn all_knap(p: &MipProblem) -> Option<Edit> {
 /// 前処理の終わりの段。何も当たらなければ `prob` をそのまま返す。`extend` は足した列の値を、前処理の後の空間で持っている点に足す手続き
 pub(crate) fn presolve_step(mut prob: MipProblem, verbose: bool, mut extend: impl FnMut(&dyn Fn(&mut Vec<f64>))) -> MipProblem {
     for (c, f) in LATE {
-        if has(c) {
-            prob = edit(&prob, &format!("{c}"), f, verbose, &mut extend).unwrap_or(prob);
+        if !has(c) {
+            continue;
         }
+        if c == 'h' {
+            // 列と行が大きく増えうる手: 置き換えの前に根の LP で得を確かめる
+            prob = match f(&prob).map(|e| rebuild(&prob, e).0) {
+                Some(q) if worth(&prob, &q, verbose) => edit(&prob, "h", f, verbose, &mut extend).unwrap_or(prob),
+                _ => prob,
+            };
+            continue;
+        }
+        prob = edit(&prob, &format!("{c}"), f, verbose, &mut extend).unwrap_or(prob);
     }
     prob
 }
@@ -157,6 +173,47 @@ pub(crate) fn presolve_step(mut prob: MipProblem, verbose: bool, mut extend: imp
 /// `extend` は手持ちの開始解に足す手続き
 pub(crate) fn outer_step(p: &MipProblem, verbose: bool, mut extend: impl FnMut(&dyn Fn(&mut Vec<f64>))) -> Option<(MipProblem, lot::Paths)> {
     has('l').then(|| edit_with(p, "l outer", lot::run, verbose, &mut extend)).flatten()
+}
+
+/// 置き換えた問題 `q` の根の LP が、元の問題 `p` の根の LP の下界を相対 1e-4 (停滞の判定と同じ) より伸ばすか。`q` の LP は、ここまでの仕事と同じ手間ずつ
+/// 解き、終わらなくても目的が 1 区切りごとに伸びて元の下界を越えている間だけ続ける。得がなければ手間の数えを戻す
+/// (momentum1 の `h`: 行が 2 万増え、根の LP が 200 秒で終わらなかった。analysis/formup_d_20270102)
+fn worth(p: &MipProblem, q: &MipProblem, verbose: bool) -> bool {
+    use super::lp::{LpStatus, SolveLimits};
+    let (t0, snap, tk0) = (std::time::Instant::now(), crate::ticks::snap(), crate::ticks::total());
+    let new = |p: &MipProblem| crate::simplex::mip_lp::TwoStageLp::new(&p.col_lo, &p.col_up, &p.cost, &p.rows, &p.row_lo, &p.row_up);
+    let lim = SolveLimits { deadline: crate::cancel::deadline(), ..Default::default() };
+    let up = |a: f64, b: f64| b - a > (1e-4 * a.abs().max(b.abs())).max(1e-9 * a.abs().max(b.abs()).max(1.0));
+    let mut a = new(p);
+    let sa = a.solve(&lim);
+    let (z0, w0) = (a.objective() + p.offset, crate::ticks::total() - tk0);
+    let (mut z, mut keep) = (f64::NEG_INFINITY, false);
+    if sa == LpStatus::Optimal {
+        let mut b = new(q);
+        loop {
+            let guard = crate::ticks::budget_guard(crate::ticks::total());
+            let st = b.solve(&lim);
+            drop(guard);
+            let (last, now) = (z, b.objective() + q.offset);
+            z = now;
+            if st == LpStatus::Infeasible {
+                keep = true;
+            } else if st == LpStatus::Optimal {
+                keep = up(z0, z);
+            } else if !crate::cancel::is_cancelled() && up(z0, z) && (last == f64::NEG_INFINITY || up(last, z)) {
+                continue;
+            }
+            break;
+        }
+    }
+    let w = crate::ticks::total() - tk0 - w0;
+    if verbose {
+        eprintln!("MIP: FORMUP worth: {} (root LP {z0:.10e}, work {w0:.3e} -> {z:.10e}, work {w:.3e}, {:.3}s)", if keep { "keep" } else { "revert" }, t0.elapsed().as_secs_f64());
+    }
+    if !keep {
+        crate::ticks::restore(&snap);
+    }
+    keep
 }
 
 pub(crate) fn entry_step(p: &MipProblem, verbose: bool) -> Option<MipProblem> {

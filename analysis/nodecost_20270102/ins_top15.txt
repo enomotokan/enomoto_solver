@@ -1,0 +1,324 @@
+## gen-ip002 (5000→25000 節)
+計 1943340 命令/節
+ 15.6%    302934 <_core::mip::domain::Domain>::update_activity_mark
+ 10.8%    209095 <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::apply_dual_proofs
+  9.4%    182326 <_core::mip::conflict_pool::LitConflictPool>::propagate_inner
+  6.2%    119725 <_core::mip::domain::Domain>::tighten_le_row::<core::iter::adapters::map::Map<core::iter::adapters::zip::Zip<core::slice::iter::Iter<u32>, core::slice
+  4.2%     81380 <_core::mip::cuts::MirEval>::efficacy
+  4.1%     78985 <_core::mip::domain::Domain>::propagate_rows
+  3.3%     63720 <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::proof_absorb
+  3.1%     61215 floor
+  1.9%     37876 <_core::simplex::lu::FtLu>::pair_r_u_permute
+  1.8%     34181 _core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl::<false>
+  1.3%     24861 _core::mip::cuts::cmir_terms
+  1.1%     21145 <_core::simplex::lu::LuFactors>::l_transpose_gather_cols
+  0.9%     16577 <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::zi_round_with
+  0.8%     14944 __memcpy_avx_unaligned_erms
+  0.8%     14749 __tls_get_addr
+
+## gen-ip054 (5000→25000 節)
+計 1452373 命令/節
+ 17.6%    255214 <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::apply_dual_proofs
+ 13.0%    189228 <_core::mip::domain::Domain>::update_activity_mark
+  8.7%    126024 <_core::mip::conflict_pool::LitConflictPool>::propagate_inner
+  4.4%     64226 <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::proof_absorb
+  4.2%     61626 <_core::mip::cuts::MirEval>::efficacy
+  3.8%     54588 <_core::mip::domain::Domain>::propagate_rows
+  3.2%     46137 floor
+  2.0%     28762 _core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl::<false>
+  1.8%     25648 <_core::simplex::lu::FtLu>::pair_r_u_permute
+  1.5%     21403 _core::mip::cuts::cmir_terms
+  0.9%     13463 __tls_get_addr
+  0.9%     13408 __memcpy_avx_unaligned_erms
+  0.8%     11243 <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::zi_round_with
+  0.8%     10943 mi_free
+  0.7%     10588 _core::mip::separation::finish_cut_impl
+
+## mas74 (5000→25000 節)
+計 1385869 命令/節
+ 14.7%    204085 <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::proof_absorb
+ 12.3%    169878 <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::apply_dual_proofs
+ 10.1%    139449 <_core::mip::domain::Domain>::update_activity_mark
+  3.1%     42366 _core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl::<false>
+  2.3%     31856 <_core::simplex::lu::FtLu>::pair_r_u_permute
+  2.2%     30736 <_core::mip::conflict_pool::LitConflictPool>::propagate_inner
+  2.2%     30005 <_core::mip::cuts::MirEval>::efficacy
+  1.9%     25811 floor
+  1.8%     24890 <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::pool_violated
+  1.5%     20110 _core::simplex::slope_intercept_dual::warm_start_basis
+  1.4%     18948 <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::zi_round_with
+  1.3%     18606 <_core::simplex::lu::LuFactors>::l_transpose_gather_cols
+  1.3%     18141 <_core::simplex::slope_intercept_dual::PriceMat>::build
+  1.2%     17216 <alloc::vec::Vec<f64> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<f64, core::iter::adapters::map::Map<core::slice::iter::Iter<alloc::vec:
+  1.2%     16747 <_core::simplex::mip_lp::TwoStageLp>::reduced_costs_for
+
+## mas76 (5000→20000 節)
+計 1401486 命令/節
+ 12.5%    174983 <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::proof_absorb
+  8.2%    114873 <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::apply_dual_proofs
+  8.0%    111906 <_core::mip::domain::Domain>::update_activity_mark
+  4.5%     62643 <_core::mip::domain::Domain>::propagate_rows
+  3.3%     46561 <_core::simplex::lu::FtLu>::pair_r_u_permute
+  3.1%     43100 _core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl::<false>
+  2.9%     40847 <_core::mip::cuts::MirEval>::efficacy
+  2.4%     33950 floor
+  1.7%     24014 <_core::simplex::slope_intercept_dual::PriceMat>::build
+  1.7%     23509 <_core::simplex::lu::LuFactors>::l_transpose_gather_cols
+  1.5%     21434 <_core::mip::domain::Domain>::propose_lower
+  1.5%     20832 <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::pool_violated
+  1.2%     16824 _core::simplex::slope_intercept_dual::warm_start_basis
+  1.2%     16520 <alloc::vec::Vec<f64> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<f64, core::iter::adapters::map::Map<core::slice::iter::Iter<alloc::vec:
+  1.1%     16019 <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::zi_round_with
+
+## pk1 (5000→20000 節)
+計 1215026 命令/節
+  7.2%     87294 <_core::mip::conflict_pool::LitConflictPool>::propagate_inner
+  6.5%     78711 <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::proof_absorb
+  5.5%     66858 <_core::simplex::lu::FtLu>::pair_r_u_permute
+  5.5%     66409 <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::apply_dual_proofs
+  4.9%     59280 <_core::mip::domain::Domain>::update_activity_mark
+  4.3%     52423 <_core::mip::cuts::MirEval>::efficacy
+  4.2%     51619 _core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl::<false>
+  3.4%     40961 floor
+  2.6%     31953 <_core::mip::domain::Domain>::propagate_rows
+  2.0%     24600 <_core::simplex::lu::FtLu>::solve_transpose_unit_work
+  1.6%     19015 _core::mip::cuts::cmir_terms
+  1.5%     18643 _core::mip::cuts::substitute_with
+  1.4%     16424 _core::mip::cuts::substitute_noised
+  1.3%     16135 _core::mip::cuts::snf_relaxation_with
+  1.3%     15251 <_core::simplex::lu::LuFactors>::l_transpose_gather_cols
+
+## neos5 (2000→8000 節)
+計 2090630 命令/節
+  8.7%    180968 <_core::simplex::lu::FtLu>::pair_r_u_permute
+  4.6%     95937 _core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl::<false>
+  4.1%     86621 <_core::mip::domain::Domain>::update_activity_mark
+  2.8%     58775 <_core::mip::problem::MipProblem>::is_feasible
+  2.7%     57177 <_core::mip::conflict_pool::LitConflictPool>::propagate_inner
+  2.6%     54879 <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::cpp_apply_changes
+  2.4%     49371 _core::mip::cuts::substitute_with
+  2.3%     48450 <_core::simplex::lu::FtLu>::solve_transpose_unit_work
+  2.3%     47718 <_core::mip::cuts::MirEval>::efficacy
+  2.0%     41526 _core::mip::cuts::snf_relaxation_with
+  2.0%     40992 __memcpy_avx_unaligned_erms
+  1.9%     40464 _core::mip::cuts::substitute_noised
+  1.9%     39860 <_core::simplex::lu::LuFactors>::l_transpose_gather_cols
+  1.9%     38898 _core::mip::cuts::cmir_terms
+  1.8%     38110 <_core::simplex::lu::FtLu>::u_transpose_sweep_track
+
+## graphdraw-domain (1000→3000 節)
+計 8069907 命令/節
+  9.1%    738153 __memset_avx2_unaligned_erms
+  6.8%    549581 <_core::simplex::lu::FtLu>::permute_out
+  6.0%    487806 <_core::simplex::lu::FtLu>::pair_r_u_permute_tracked
+  3.6%    294013 _core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl::<true>
+  2.8%    225923 <_core::mip::conflict_pool::LitConflictPool>::propagate_inner
+  2.7%    214918 <_core::mip::domain::Domain>::update_activity_mark
+  2.2%    179820 __memcpy_avx_unaligned_erms
+  2.2%    178301 <_core::simplex::lu::FtLu>::solve_transpose_unit_work_sparse
+  2.1%    173460 <_core::mip::domain::Domain>::propagate_rows
+  2.1%    171939 <_core::mip::fj::Fj>::reset_moves
+  1.9%    151261 <_core::mip::fj::Fj>::do_move
+  1.7%    140961 <_core::simplex::lu::FtLu>::u_solve_hyper_heap
+  1.6%    127631 _core::simplex::lu::factorize_flat_markowitz_routed::<&[(usize, f64)]>
+  1.1%     86386 <_core::mip::cuts::MirEval>::efficacy
+  1.0%     78753 floor
+
+## traininstance2 (1000→3000 節)
+計 13314385 命令/節
+ 10.4%   1378687 <_core::mip::domain::Domain>::propagate_rows
+  7.7%   1030569 <_core::mip::conflict_pool::LitConflictPool>::propagate_inner
+  6.0%    793264 __memset_avx2_unaligned_erms
+  5.5%    738003 <_core::mip::domain::Domain>::update_activity_mark
+  5.0%    667972 <_core::simplex::lu::FtLu>::permute_out
+  4.7%    632120 <_core::simplex::lu::FtLu>::pair_r_u_permute_tracked
+  2.8%    367521 _core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl::<true>
+  2.4%    314606 <_core::mip::domain::Domain>::analyze_multi_bumps::{closure#14}
+  2.1%    275635 <_core::simplex::lu::FtLu>::solve_transpose_unit_work_sparse
+  1.8%    238663 <_core::mip::domain::Domain>::row_now
+  1.5%    202601 <_core::mip::domain::Domain>::analyze_multi_bumps::{closure#4}
+  1.4%    192734 __memcpy_avx_unaligned_erms
+  1.1%    143284 <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::apply_dual_proofs
+  1.1%    142057 <_core::simplex::DseState>::update_after_pivot
+  1.0%    133416 <_core::simplex::lu::FtLu>::u_solve_hyper_heap
+
+## supportcase26 (1000→3000 節)
+計 4632273 命令/節
+  7.8%    360001 __memset_avx2_unaligned_erms
+  7.4%    342924 <_core::mip::domain::Domain>::tighten_le_row::<core::iter::adapters::map::Map<core::iter::adapters::zip::Zip<core::slice::iter::Iter<u32>, core::slice
+  5.0%    232011 <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::apply_dual_proofs
+  3.2%    150419 <_core::mip::conflict_pool::LitConflictPool>::propagate_inner
+  3.2%    147946 <_core::mip::domain::Domain>::propagate_rows
+  2.6%    120574 <_core::simplex::lu::FtLu>::permute_out
+  2.5%    116753 <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::cpp_apply_changes
+  2.5%    116336 <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::propagate_cut_pool_timed
+  2.3%    108726 <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::proof_absorb
+  2.1%     97101 <_core::mip::cuts::MirEval>::efficacy
+  1.9%     88629 __memcpy_avx_unaligned_erms
+  1.7%     78038 floor
+  1.6%     74751 _core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl::<true>
+  1.6%     72109 _core::simplex::slope_intercept_dual::warm_start_basis
+  1.5%     69808 <_core::mip::domain::Domain>::update_activity_mark
+
+## assign1-5-8 (2000→6000 節)
+計 5122435 命令/節
+  9.1%    468162 <_core::simplex::lu::FtLu>::pair_r_u_permute
+  7.1%    364996 <_core::mip::conflict_pool::LitConflictPool>::propagate_inner
+  4.7%    241653 _core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl::<false>
+  4.2%    216583 <_core::mip::domain::Domain>::propagate_rows
+  2.7%    140759 <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::proof_absorb
+  2.7%    138988 <_core::mip::domain::Domain>::update_activity_mark
+  2.5%    129028 <_core::simplex::lu::FtLu>::permute_out
+  2.2%    111017 <_core::simplex::lu::LuFactors>::l_transpose_gather_cols
+  2.0%    104664 <_core::simplex::lu::FtLu>::solve_transpose_unit_work
+  2.0%    101888 <_core::simplex::lu::FtLu>::u_transpose_sweep_track
+  2.0%    101101 <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::apply_dual_proofs
+  1.9%     96530 __memcpy_avx_unaligned_erms
+  1.6%     83674 <_core::simplex::lu::EtaFile>::push_scaled_dense
+  1.6%     80464 <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::separate
+  1.4%     71896 _core::mip::separation::finish_cut_impl
+
+## timtab1 (2000→5000 節)
+計 15279431 命令/節
+  8.3%   1270413 <_core::mip::lcg::Engine>::run_under_inner
+  3.8%    579842 <_core::mip::domain::Domain>::propagate_rows
+  3.3%    499040 <_core::simplex::lu::FtLu>::pair_r_u_permute_tracked
+  3.2%    490060 <_core::mip::conflict_pool::LitConflictPool>::propagate_tag
+  2.8%    434574 <_core::mip::domain::Domain>::update_activity_mark
+  2.8%    431668 __memset_avx2_unaligned_erms
+  2.7%    419523 <_core::simplex::lu::FtLu>::permute_out
+  2.2%    334602 <_core::mip::cuts::MirEval>::efficacy
+  2.1%    325289 <_core::simplex::lu::FtLu>::pair_r_u_permute
+  1.7%    262420 _core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl::<true>
+  1.7%    258543 <_core::mip::conflict_pool::LitConflictPool>::propagate_inner
+  1.6%    239912 _core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl::<false>
+  1.5%    233170 floor
+  1.5%    231312 <_core::mip::domain::Domain>::tighten_le_row::<core::iter::adapters::map::Map<core::iter::adapters::zip::Zip<core::slice::iter::Iter<u32>, core::slice
+  1.5%    229303 _core::mip::linlearn::analyze_in
+
+## bppc4-08 (800→2400 節)
+計 13922813 命令/節
+ 11.6%   1615804 _core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl::<false>
+  8.9%   1241449 <_core::simplex::lu::FtLu>::pair_r_u_permute
+  6.4%    893620 _core::simplex::slope_intercept_dual::price_row_dense
+  5.0%    697482 _core::simplex::slope_intercept_dual::chuzc1_filter::<false>
+  3.7%    517178 _core::simplex::slope_intercept_dual::polish_with_true_bounds
+  3.2%    452013 __memset_avx2_unaligned_erms
+  3.1%    425242 __memcpy_avx_unaligned_erms
+  2.8%    396706 _core::simplex::slope_intercept_dual::warm_start_basis
+  2.7%    377490 <_core::mip::domain::Domain>::propagate_rows
+  2.6%    364633 _core::simplex::slope_intercept_dual::price_dense_collect
+  2.2%    307819 <_core::simplex::lu::LuFactors>::l_transpose_gather_cols
+  2.1%    295762 <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::zi_round_with
+  2.0%    273374 <_core::simplex::lu::FtLu>::solve_transpose_unit_work
+  1.9%    269052 <alloc::vec::Vec<f64> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<f64, core::iter::adapters::map::Map<core::slice::iter::Iter<alloc::vec:
+  1.6%    226203 <_core::simplex::lu::MarkowitzState>::eliminate
+
+## 50v-10 (300→1200 節)
+計 13110457 命令/節
+  5.3%    694620 <_core::simplex::lu::FtLu>::pair_r_u_permute_tracked
+  5.2%    679246 <_core::mip::problem::MipProblem>::is_feasible
+  5.0%    656344 _core::simplex::slope_intercept_dual::chuzc1_filter::<true>
+  4.1%    542528 _core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl::<true>
+  4.1%    536235 __memset_avx2_unaligned_erms
+  3.4%    451698 __memcpy_avx_unaligned_erms
+  3.1%    404812 round
+  2.6%    336991 <_core::simplex::lu::LuFactors>::l_transpose_gather_cols
+  2.5%    327261 <_core::mip::domain::Domain>::tighten_le_row::<core::iter::adapters::copied::Copied<core::slice::iter::Iter<(usize, f64)>>, <_core::mip::solver::Solve
+  2.4%    311387 _core::simplex::slope_intercept_dual::dual_update_prefetch
+  2.3%    302267 _core::simplex::slope_intercept_dual::warm_start_basis
+  2.1%    270787 _core::simplex::slope_intercept_dual::fast_finish
+  1.9%    247347 <_core::mip::domain::Domain>::tighten_le_row::<core::iter::adapters::map::Map<core::iter::adapters::zip::Zip<core::slice::iter::Iter<u32>, core::slice
+  1.9%    244019 <_core::mip::domain::Domain>::tagged_int_changes
+  1.8%    239618 _core::simplex::slope_intercept_dual::price_row_prefetch
+
+## csched008 (200→700 節)
+計 22684350 命令/節
+  7.9%   1781837 <_core::simplex::lu::FtLu>::pair_r_u_permute_tracked
+  6.2%   1408774 _core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl::<true>
+  3.7%    842688 _core::simplex::slope_intercept_dual::chuzc1_filter::<true>
+  3.6%    819716 __memset_avx2_unaligned_erms
+  3.4%    770447 <_core::simplex::lu::MarkowitzState>::find_best_pivot
+  3.1%    701958 <_core::simplex::lu::FtLu>::permute_out
+  2.9%    653029 <_core::simplex::lu::LuFactors>::l_transpose_gather_cols
+  2.8%    644836 <_core::mip::fj::Fj>::update_weights
+  2.8%    627367 <_core::mip::fj::Fj>::do_move
+  2.6%    580504 <_core::mip::localmip::St>::score2
+  2.4%    538037 _core::simplex::slope_intercept_dual::price_row_prefetch
+  1.9%    438440 <_core::mip::localmip::St>::score::{closure#1}
+  1.9%    421151 _core::simplex::slope_intercept_dual::dual_update_prefetch
+  1.8%    411591 __memcpy_avx_unaligned_erms
+  1.7%    395594 <_core::simplex::lu::LuFactors>::l_pair_active
+
+## uct-subprob (200→700 節)
+計 65283469 命令/節
+ 12.8%   8324016 <_core::simplex::lu::FtLu>::pair_r_u_permute_tracked
+  6.4%   4202049 _core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl::<true>
+  6.2%   4073791 <_core::simplex::lu::FtLu>::permute_out
+  4.8%   3127428 __memset_avx2_unaligned_erms
+  2.8%   1854089 <_core::simplex::lu::FtLu>::solve_transpose_unit_work_sparse
+  2.8%   1835709 __memcpy_avx_unaligned_erms
+  2.7%   1788075 <_core::simplex::lu::FtLu>::u_transpose_sweep_track_live
+  2.7%   1746504 <_core::simplex::lu::MarkowitzState>::find_best_pivot
+  2.6%   1698215 _core::mip::separation::finish_cut_impl
+  1.9%   1241896 _core::simplex::lu::permute_btran_out_capture::<true>
+  1.9%   1235221 <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::separate
+  1.7%   1088623 <_core::simplex::lu::LuFactors>::l_transpose_gather_cols
+  1.4%    940103 _core::mip::cuts::cmir_terms
+  1.4%    917213 <_core::simplex::DseState>::update_after_pivot
+  1.3%    874729 _core::simplex::slope_intercept_dual::refresh_row
+
+## milo-v12-6-r2-40-1 (100→400 節)
+計 264121943 命令/節
+  9.6%  25401418 <_core::simplex::lu::FtLu>::pair_r_u_permute_tracked
+  6.5%  17130511 <_core::simplex::lu::FtLu>::permute_out
+  4.8%  12627625 _core::mip::cuts::substitute_with
+  4.6%  12270252 _core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl::<true>
+  4.3%  11306697 <_core::mip::cuts::MirEval>::efficacy
+  4.1%  10922904 __memset_avx2_unaligned_erms
+  3.7%   9871622 <_core::simplex::lu::MarkowitzState>::find_best_pivot
+  3.1%   8221317 floor
+  2.6%   6994672 _core::mip::cuts::snf_relaxation_with
+  2.5%   6589063 __memcpy_avx_unaligned_erms
+  2.4%   6305055 <_core::simplex::lu::FtLu>::solve_transpose_unit_work_sparse
+  2.4%   6211561 <_core::simplex::lu::FtLu>::u_transpose_sweep_track_live
+  2.0%   5191518 _core::mip::cuts::cmir_terms
+  1.9%   4922874 _core::simplex::lu::permute_btran_out_capture::<true>
+  1.8%   4789846 _core::mip::cuts::substitute_noised
+
+## leo1 (50→300 節)
+計 115126000 命令/節
+  7.3%   8416245 _core::simplex::slope_intercept_dual::price_row_dense
+  7.1%   8217513 _core::mip::separation::finish_cut_impl
+  6.1%   7030500 _core::simplex::slope_intercept_dual::chuzc1_filter::<true>
+  5.6%   6479037 _core::simplex::slope_intercept_dual::polish_with_true_bounds
+  3.5%   4003758 __memset_avx2_unaligned_erms
+  3.2%   3631164 _core::mip::cuts::substitute_noised
+  2.9%   3320095 _core::simplex::slope_intercept_dual::dual_update_prefetch
+  2.8%   3270737 _core::simplex::slope_intercept_dual::warm_start_basis
+  2.7%   3070531 __memcpy_avx_unaligned_erms
+  2.6%   2940113 _core::simplex::slope_intercept_dual::price_row_prefetch
+  2.4%   2807381 floor
+  2.4%   2792676 <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::separate
+  2.4%   2784828 _core::mip::cuts::cmir_terms
+  2.3%   2598646 _core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl::<true>
+  2.0%   2254124 <_core::simplex::slope_intercept_dual::PriceMat>::build
+
+## neos-5107597-kakapo (50→200 節)
+計 114710948 命令/節
+ 18.8%  21570791 <_core::mip::domain::Domain>::propagate_rows
+  6.7%   7737459 <_core::mip::domain::Domain>::update_activity_mark
+  5.1%   5840258 <_core::simplex::lu::FtLu>::pair_r_u_permute_tracked
+  5.1%   5822240 <_core::simplex::lu::FtLu>::permute_out
+  4.3%   4973921 __memset_avx2_unaligned_erms
+  4.3%   4911351 <_core::mip::domain::Domain>::propose_lower
+  3.3%   3751876 <_core::mip::domain::Domain>::tighten_le_row::<core::iter::adapters::map::Map<core::iter::adapters::zip::Zip<core::slice::iter::Iter<u32>, core::slice
+  2.9%   3313528 _core::mip::cuts::substitute_with
+  2.2%   2466286 <_core::mip::domain::Domain>::row_now
+  2.1%   2362894 _core::mip::cuts::cmir_terms
+  1.9%   2212820 _core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl::<true>
+  1.9%   2179278 _core::mip::cuts::snf_relaxation_with
+  1.7%   1932466 <_core::simplex::lu::FtLu>::solve_transpose_unit_work_sparse
+  1.6%   1855571 <_core::mip::cuts::MirEval>::efficacy
+  1.5%   1739000 __memcpy_avx_unaligned_erms
+
