@@ -2150,6 +2150,31 @@ pub enum IpmKkt {
 }
 
 impl IpmKkt {
+    /// 行列 `A` を `diag(dr) A diag(dc)` に替える。非零の位置は同じなので、並べ替えと記号分解はそのまま使える (次に分解するまで求解はできない)
+    pub fn rescale(&mut self, dr: &[f64], dc: &[f64]) {
+        match self {
+            IpmKkt::Normal(k) => {
+                for j in 0..k.n {
+                    for e in &mut k.col_ent[k.col_ptr[j]..k.col_ptr[j + 1]] {
+                        e.1 *= dr[e.0] * dc[j];
+                    }
+                }
+                k.factored = false;
+            }
+            IpmKkt::Aug(k) => {
+                let sym = k.symbolic_base.clone();
+                for (i, r) in dr.iter().enumerate() {
+                    // 各列の最後は下段の対角
+                    let rg = sym.col_range(k.n + i);
+                    for e in rg.start..rg.end - 1 {
+                        k.values[e] *= r * dc[sym.row_indices()[e]];
+                    }
+                }
+                k.factored = false;
+            }
+        }
+    }
+
     /// 診断用 (`ENOMOTO_DEBUG_IPM`): 多前線法を使っていれば (因子の配列の要素数、使い回しの置き場の要素数の合計、その本数)。
     pub fn mf_stats(&self) -> Option<(usize, usize, usize)> {
         let mf = match self {
@@ -2882,5 +2907,25 @@ mod woodbury_tests {
             worst = worst.max((adx[i] - delta * dy[i] - b[n + i]).abs());
         }
         assert!(worst < 1e-7, "residual {worst:e}");
+        // 行・列をそろえた行列へ値だけ直した系 ([`IpmKkt::rescale`]) は、そろえた行列から作った系と同じ答えを出す (縮尺を 2 のべきにして、ビットまで同じ)
+        let dr: Vec<f64> = (0..p).map(|i| [0.25, 1.0, 8.0][i % 3]).collect();
+        let dc: Vec<f64> = (0..n).map(|j| [2.0, 0.5, 1.0, 4.0][j % 4]).collect();
+        let rows_s: Vec<Vec<(usize, f64)>> = rows.iter().enumerate().map(|(i, r)| r.iter().map(|&(j, v)| (j, v * dr[i] * dc[j])).collect()).collect();
+        let a_s = csr_from_rows(&rows_s, n);
+        let at_s = crate::sparse::csr_transpose(&a_s);
+        let make = |a: &FaerCsr| [IpmKkt::Normal(NormalKkt::new(a).unwrap()), IpmKkt::Aug(AugKkt::new(a))];
+        for (mut old, mut new) in make(&a).into_iter().zip(make(&a_s)) {
+            old.rescale(&dr, &dc);
+            let mut mid = vec![0.0; p];
+            let mut work = Vec::new();
+            let mut sol = |k: &mut IpmKkt| {
+                assert!(k.factor(&d, delta, &mut mid));
+                let mut x = b.clone();
+                k.solve_refined(&a_s, &at_s, &d, delta, &mut x, 1, &mut work);
+                x
+            };
+            let (x, y) = (sol(&mut old), sol(&mut new));
+            assert!(x.iter().zip(&y).all(|(u, v)| u.to_bits() == v.to_bits()), "rescaled KKT differs");
+        }
     }
 }
