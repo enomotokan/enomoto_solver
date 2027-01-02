@@ -3400,6 +3400,9 @@ impl TwoStageLp {
             dc::wall(dc::K::LP_WALL, t, lim.deadline, r == LpStatus::TimeLimit && !crate::ticks::over() && lim.deadline.is_some_and(|d| std::time::Instant::now() >= d));
         }
         self.start_basis = None;
+        if detlog_on() {
+            detlog(&format!("lp {r:?} it {} obj {:016x} n {} m {} tk {:.0} cut {:016x}", self.iters, self.objective().to_bits(), self.n, self.rows.len(), crate::ticks::total(), lim.cutoff.to_bits()));
+        }
         r
     }
 
@@ -7494,4 +7497,28 @@ pub(crate) fn lu_extend_on() -> bool {
 pub(crate) fn lu_extend_root() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_LU_EXTEND").is_some_and(|v| v.contains('r')))
+}
+
+/// 診断 `ENOMOTO_T_DETLOG=<ファイルの頭>` (analysis/det1t_20270102、振る舞いは変えない): LP を 1 回解くたびに、状態・通しの反復・目的値 (ビット)・
+/// 大きさ・手間を 1 行ずつ、スレッドごとのファイル `<頭>.<スレッド名>` に書く。同じ計算の 2 本を突き合わせて、初めて分かれる所を探すのに使う
+fn detlog_on() -> bool {
+    env_str!("ENOMOTO_T_DETLOG").is_some()
+}
+
+fn detlog(s: &str) {
+    use std::io::Write;
+    thread_local! {
+        static OUT: std::cell::RefCell<Option<std::fs::File>> = const { std::cell::RefCell::new(None) };
+    }
+    OUT.with(|o| {
+        let mut o = o.borrow_mut();
+        if o.is_none() {
+            let t = std::thread::current();
+            let f = format!("{}.{}", env_str!("ENOMOTO_T_DETLOG").unwrap_or(""), t.name().unwrap_or("noname").replace('/', "_"));
+            *o = std::fs::OpenOptions::new().create(true).append(true).open(f).ok();
+        }
+        if let Some(w) = o.as_mut() {
+            let _ = w.write_all(format!("{s}\n").as_bytes());
+        }
+    })
 }

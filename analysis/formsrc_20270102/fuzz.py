@@ -165,6 +165,58 @@ def gen_l(seed):
     return [0.] * len(up), up, c, it, rows, rl, ru
 
 
+def gen_f(seed):
+    """線につながった等式の行 (一般形): 容量つきの入り口・出口・両向きのつなぎ・決まった量の入り口・同じ符号で 2 行に出る列・2 本の線に出る列・線をまたぐ行 (formup_a の chain_chk.py を広げた形)"""
+    r = np.random.default_rng(seed); up, c, it, rows, rl, ru = [], [], [], [], [], []; old = []
+    def col(k, u, i): up.append(float(u)); c.append(float(k)); it.append(bool(i)); return len(up) - 1
+    def add(d, l, u):
+        s = float(r.choice([1., -1., 2.])); d = {j: v * s for j, v in d.items()}; l, u = (l * s, u * s) if s > 0 else (u * s, l * s); rows.append(sorted(d.items())); rl.append(float(l)); ru.append(float(u))
+    def sw(j, fix, big):
+        M = float(r.choice([big, r.integers(3, 12)])); add(*(({j: 1., col(fix, 1, True): -M}, -INF, 0.) if r.random() < .8 else ({j: 1., col(-fix, 1, True): M}, -INF, M)))
+    X = []
+    for line in range(1 + int(r.random() < .4)):
+        T = int(r.integers(2, 7)); d = r.integers(0, 8, T).astype(float); d[r.integers(T)] += 1; big = d.sum() + 5; eq = [{} for _ in range(T)]; mine = []
+        if r.random() < .3: d[r.integers(T)] = -float(r.integers(1, 4))
+        for t in range(T):
+            for _ in range(int(r.integers(0, 3)) if r.random() < .3 else 1):
+                z = col(r.integers(-1, 5), INF if r.random() < .7 else r.integers(2, 20), False); eq[t][z] = float(r.choice([1, 1, 2])); mine.append(z); X.append(z)
+                if r.random() < .85: sw(z, r.integers(0, 20), big)
+            if r.random() < .2: o = col(r.integers(-3, 3), r.integers(1, 6), False); eq[t][o] = -1.; mine.append(o)
+        bl = r.random() < .6
+        for t in range(T - 1):
+            for on, a, b in ((1, t, t + 1), (bl, t + 1, t)):
+                if on:
+                    s = col(r.integers(0, 4), INF if r.random() < .8 else r.integers(2, 12), False); eq[a][s] = -1.; eq[b][s] = 1.; mine.append(s)
+                    if r.random() < .3: sw(s, r.integers(0, 8), big)
+        if r.random() < .1: a, b = r.choice(T, 2, replace=False); z = col(r.integers(0, 5), 9, False); eq[a][z] = 1.; eq[b][z] = float(r.choice([1, -1]))
+        if old and r.random() < .6:
+            for z in r.choice(old, int(r.integers(1, 3)), replace=False): eq[int(r.integers(T))][int(z)] = float(r.choice([1, 1, -1]))
+        old = mine
+        for t in range(T):
+            if eq[t]: add(eq[t], d[t], d[t])
+    if len(X) > 1 and r.random() < .5: add({j: 1. for j in X if r.random() < .7} or {X[0]: 1.}, -INF, r.integers(5, 40))
+    return [0.] * len(up), up, c, it, rows, rl, ru
+
+
+def gen_r(seed):
+    """芯の緩和: 値段つきの 0-1・整数・連続の列の行と、費用 0 の 0-1 列 (切り替え) が出る行。切り替えはゆるい大 M から効く形まで"""
+    r = np.random.default_rng(seed); n, z, y = int(r.integers(4, 9)), int(r.integers(1, 5)), int(r.integers(0, 4)); N = n + z + y; rows, rl, ru = [], [], []
+    c = [float(r.integers(-9, 4)) for _ in range(n)] + [0.] * z + [float(r.integers(-3, 3)) for _ in range(y)]; up = [float(r.choice([1, 1, 1, 3])) for _ in range(n)] + [1.] * z + [float(r.integers(2, 9)) for _ in range(y)]; it = [True] * (n + z) + [False] * y; P = [*range(n), *range(n + z, N)]
+    def add(d, u):
+        if d: s = float(r.choice([1., -1.])); rows.append(sorted((j, s * v) for j, v in d.items())); rl.append(-INF if s > 0 else -u); ru.append(u if s > 0 else INF)
+    for _ in range(int(r.integers(1, 5))): d = {j: float(r.integers(1, 6)) for j in P if r.random() < .6}; add(d, float(int(sum(v * up[j] for j, v in d.items()) * r.uniform(.3, .8))) + .5)
+    for k in range(n, n + z):
+        for side in (0, 1):
+            for _ in range(int(r.integers(1, 3))):
+                d = {j: float(r.integers(1, 5)) for j in P if r.random() < .3}; t = sum(v * up[j] for j, v in d.items())
+                if d: u = float(int(t * r.uniform(.5, .9))); M = (t - u) * float(r.choice([1, 2, 2])); add(d | {k: M if side else -M}, u + (M if side else 0.))
+    for _ in range(int(r.integers(0, 2))):
+        d = {j: float(r.integers(1, 5)) for j in P if r.random() < .35}; t = sum(v * up[j] for j, v in d.items()); k = n + int(r.integers(z)); M = float(int(t * r.uniform(.3, 1.1)))
+        add(d | {k: M if r.random() < .5 else -M}, t if r.random() < .5 else float(int(t * .7)))
+    if z > 1 and r.random() < .5: add({n + j: 1. for j in range(z)}, float(r.integers(1, z)))
+    return [0.] * N, up, c, it, rows, rl, ru
+
+
 def gen_t(seed):
     """app1-2 の型: 重み w (和 1) の下で、組ごとに「本命の得点が最小」なら 1 の列 (目的に良い)、ほかの候補の印 (費用 0)、印どうしの行。両向き (1 − x) と費用の符号・列の倍率つき"""
     r = np.random.default_rng(seed); W = int(r.integers(2, 5)); up, c, it, rows, rl, ru = [1.] * W, [float(v) for v in r.integers(-1, 2, W)], [False] * W, [], [], []; X = []
@@ -215,7 +267,25 @@ def gen_g(seed):
     return c, up, k, it, rows, rl, ru
 
 
-GEN = {"c": gen_c, "g": gen_g, "t": gen_t, "l": gen_l, "k": gen_k, "K": gen_k, "p": gen_p, "n": gen_n, "m": gen_m, "h": gen_h}
+def gen_d(seed):
+    """重なった切り替え: 0-1 の文字 2〜4 本の組 1〜3 組、流れ 3〜8 本。組の文字ごとに同じ行を写す (列の反転・行の向きは乱数)。目的の符号はそろう組とそろわない組"""
+    r = np.random.default_rng(seed); G = [int(r.integers(2, 5)) for _ in range(int(r.integers(1, 4)))]; Z, F = sum(G), int(r.integers(3, 9)); n = Z + F
+    neg = r.random(Z) < .3; c = [0.] * Z + [float(-r.integers(1, 9)) for _ in range(F)]; up = [1.] * Z + [float(r.integers(2, 12)) for _ in range(F)]; it = [True] * Z + [bool(r.random() < .3) for _ in range(F)]; rows, rl, ru = [], [], []
+    def add(d, u):
+        t = float(r.choice([1., -1.])); rows.append(sorted((j, t * v) for j, v in d.items() if v)); rl.append(-INF if t > 0 else -u); ru.append(u if t > 0 else INF)
+    z = 0
+    for k in G:
+        s = r.choice([1., -1.]); mix = r.random() < .3
+        for j in range(z, z + k): c[j] = float(r.integers(0, 15)) * (r.choice([1., -1.]) if mix else s) * (-1 if neg[j] else 1)
+        for _ in range(int(r.integers(1, 4))):
+            f = {Z + int(q): 1. for q in r.choice(F, int(r.integers(1, F + 1)), replace=False)}; M = float(r.integers(3, 25)); v, u = ((-M, 0.) if r.random() < .5 else (M, M + float(r.integers(0, 6))))
+            for j in range(z, z + k): add({**f, j: -v if neg[j] else v}, u - v if neg[j] else u)
+        z += k
+    for _ in range(int(r.integers(1, 4))): add({Z + int(q): float(r.integers(1, 5)) for q in r.choice(F, int(r.integers(2, F + 1)), replace=False)}, float(r.integers(8, 50)))
+    return [0.] * n, up, c, it, rows, rl, ru
+
+
+GEN = {"r": gen_r, "f": gen_f, "d": gen_d, "c": gen_c, "g": gen_g, "t": gen_t, "l": gen_l, "k": gen_k, "K": gen_k, "p": gen_p, "n": gen_n, "m": gen_m, "h": gen_h}
 
 
 def highs(p):
@@ -238,7 +308,7 @@ if __name__ == "__main__":
             st, z, x = ours(p); w = viol(p, x) if x else None; print("R " + json.dumps([s, st, z, w[0] if w else None]), flush=True)
         sys.exit()
     N, S0, arms = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3].split(",") if len(sys.argv) > 3 else ["k"]
-    base = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")} | dict(ENOMOTO_MIP_THREADS=os.environ.get("T", "1"), OPENBLAS_NUM_THREADS="1", ENOMOTO_MIP_LOG="1") | ({} if os.environ.get("DEEP") == "0" else dict(ENOMOTO_MIP_PRELCG="0", ENOMOTO_MIP_ROOTLCG="0"))
+    base = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_") or k.startswith("ENOMOTO_T_FORMUP")} | dict(ENOMOTO_MIP_THREADS=os.environ.get("T", "1"), OPENBLAS_NUM_THREADS="1", ENOMOTO_MIP_LOG="1") | ({} if os.environ.get("DEEP") == "0" else dict(ENOMOTO_MIP_PRELCG="0", ENOMOTO_MIP_ROOTLCG="0"))
     for a in arms:
         P = [(o, subprocess.Popen([sys.executable, __file__, "child", str(N), str(S0), a], env=base | ({"ENOMOTO_MIP_FORMUP": a} if o else {}), stdout=subprocess.PIPE, stderr=open(f"/tmp/fz_{os.getpid()}_{a}_{o}", "w"), text=True)) for o in (0, 1)]
         R = {o: {r[0]: r[1:] for r in (json.loads(l[2:]) for l in q.communicate()[0].splitlines() if l.startswith("R "))} for o, q in P}

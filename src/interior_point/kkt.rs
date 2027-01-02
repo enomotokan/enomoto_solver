@@ -155,6 +155,22 @@ fn symbolic_with_ordering(pat: &std::sync::Arc<SymbolicSparseColMat<usize>>, dbg
     Some(s)
 }
 
+thread_local! {
+    /// 大きな並べ替えを待つのを、見込みの手間の 10 倍の秒までにするか ([`with_order_wall`])
+    static ORDER_WALL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `on` なら `f` の間、別スレッドで計算する大きな並べ替え (`ENOMOTO_IPM_ORDER_DETACH`) を待つのを、その並べ替えの見込みの手間
+/// ([`crate::ticks::ic_weights`]、METIS の分は METIS を始めてから足す) の 10 倍の秒までにする。反復を手間で止める内点法 (`ENOMOTO_MIP_DET1T` の `N`)
+/// で、手間に正しく数えられない並べ替え (neos-3402454-bohle の AMD は見込み 4 秒に対し 140 秒以上) だけを秒で止めるためのもの。予算の秒で
+/// 止めると、見込みどおりの並べ替えも混んだ台で切れる。小さい並べ替えはもともと途中で止められないので、ここでも待つ
+pub(crate) fn with_order_wall<R>(on: bool, f: impl FnOnce() -> R) -> R {
+    let prev = ORDER_WALL.with(|c| c.replace(on));
+    let r = f();
+    ORDER_WALL.with(|c| c.set(prev));
+    r
+}
+
 fn symbolic_with_ordering_inner(pat: &std::sync::Arc<SymbolicSparseColMat<usize>>, dbg: bool, limit: usize) -> Option<SymbolicCholesky<usize>> {
     let size = (pat.compute_nnz() + pat.nrows()) as f64;
     crate::cancel::alt_chunk(crate::ticks::IC_AMD, size);
@@ -187,9 +203,16 @@ fn symbolic_with_ordering_inner(pat: &std::sync::Arc<SymbolicSparseColMat<usize>
         // 0: 計算中、1: 終わった、2: 呼び手が待つのをやめた ([`ORDER_ABANDONED`] に数えてある)
         let state = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0));
         let st = state.clone();
+        let metis_on = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mo = metis_on.clone();
+        let (t0, w) = (std::time::Instant::now(), crate::ticks::ic_weights());
+        let over = || {
+            let k = w[crate::ticks::IC_AMD] + if metis_on.load(std::sync::atomic::Ordering::Acquire) { w[crate::ticks::IC_METIS] } else { 0.0 };
+            ORDER_WALL.with(|c| c.get()) && t0.elapsed().as_secs_f64() > 10.0 * 1e-9 * k * size
+        };
         std::thread::spawn(move || {
-            let mut metis = false;
-            let r = symbolic_with_ordering_core(&pat, dbg, limit, par, &mut metis);
+            let r = symbolic_with_ordering_core(&pat, dbg, limit, par, &mo);
+            let metis = mo.load(std::sync::atomic::Ordering::Acquire);
             if st.swap(1, std::sync::atomic::Ordering::AcqRel) == 2 {
                 ORDER_ABANDONED.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
             }
@@ -202,7 +225,7 @@ fn symbolic_with_ordering_inner(pat: &std::sync::Arc<SymbolicSparseColMat<usize>
                     return r;
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                    if crate::cancel::is_cancelled() {
+                    if crate::cancel::is_cancelled() || over() {
                         if state.compare_exchange(0, 2, std::sync::atomic::Ordering::AcqRel, std::sync::atomic::Ordering::Acquire).is_ok() {
                             ORDER_ABANDONED.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                         }
@@ -214,9 +237,9 @@ fn symbolic_with_ordering_inner(pat: &std::sync::Arc<SymbolicSparseColMat<usize>
             }
         }
     }
-    let mut metis = false;
-    let r = symbolic_with_ordering_core(pat, dbg, limit, rayon::current_num_threads() > 1, &mut metis);
-    count_metis(size, metis);
+    let metis = std::sync::atomic::AtomicBool::new(false);
+    let r = symbolic_with_ordering_core(pat, dbg, limit, rayon::current_num_threads() > 1, &metis);
+    count_metis(size, metis.into_inner());
     r
 }
 
@@ -243,7 +266,7 @@ fn order_busy(size: usize) -> bool {
         && size >= tunable!("ENOMOTO_T_CHOL_ORDER_DETACH_NNZ", 2_000_000usize, usize).max(1)
 }
 
-fn symbolic_with_ordering_core(pat: &SymbolicSparseColMat<usize>, dbg: bool, limit: usize, par: bool, metis: &mut bool) -> Option<SymbolicCholesky<usize>> {
+fn symbolic_with_ordering_core(pat: &SymbolicSparseColMat<usize>, dbg: bool, limit: usize, par: bool, metis: &std::sync::atomic::AtomicBool) -> Option<SymbolicCholesky<usize>> {
     let mode = tunable!("ENOMOTO_T_CHOL_ORDER", 2u8, u8);
     let min_n = tunable!("ENOMOTO_T_CHOL_ORDER_MIN_N", 1000usize, usize);
     let amd = || factorize_symbolic_cholesky::<usize>(pat.as_ref(), Side::Upper, SymmetricOrdering::Amd, chol_symbolic_params()).ok();
@@ -296,7 +319,7 @@ fn symbolic_with_ordering_core(pat: &SymbolicSparseColMat<usize>, dbg: bool, lim
         }
         return a;
     }
-    *metis = true;
+    metis.store(true, std::sync::atomic::Ordering::Release);
     let (nd, t_nd) = pre_nd.unwrap_or_else(metis_symbolic);
     if mode == 1 {
         if dbg {
@@ -2150,6 +2173,31 @@ pub enum IpmKkt {
 }
 
 impl IpmKkt {
+    /// 行列 `A` を `diag(dr) A diag(dc)` に替える。非零の位置は同じなので、並べ替えと記号分解はそのまま使える (次に分解するまで求解はできない)
+    pub fn rescale(&mut self, dr: &[f64], dc: &[f64]) {
+        match self {
+            IpmKkt::Normal(k) => {
+                for j in 0..k.n {
+                    for e in &mut k.col_ent[k.col_ptr[j]..k.col_ptr[j + 1]] {
+                        e.1 *= dr[e.0] * dc[j];
+                    }
+                }
+                k.factored = false;
+            }
+            IpmKkt::Aug(k) => {
+                let sym = k.symbolic_base.clone();
+                for (i, r) in dr.iter().enumerate() {
+                    // 各列の最後は下段の対角
+                    let rg = sym.col_range(k.n + i);
+                    for e in rg.start..rg.end - 1 {
+                        k.values[e] *= r * dc[sym.row_indices()[e]];
+                    }
+                }
+                k.factored = false;
+            }
+        }
+    }
+
     /// 診断用 (`ENOMOTO_DEBUG_IPM`): 多前線法を使っていれば (因子の配列の要素数、使い回しの置き場の要素数の合計、その本数)。
     pub fn mf_stats(&self) -> Option<(usize, usize, usize)> {
         let mf = match self {
@@ -2758,6 +2806,16 @@ mod mf_variants {
                 assert!(d <= 1e-9 * xmax, "par_trsm pack_bw={pack_bw} seq={seq}: diff {d:e}");
             }
         }
+        // 右辺 1 本の求解の核: 答えが丸めの範囲で同じで、並列にしない道ともビットまで同じ
+        {
+            let mut mf = make();
+            mf.set_solve_kernel(true);
+            let (x, mut xs) = (solve(&mut mf, false), b.clone());
+            super::with_inner_seq(true, || mf.solve_in_place(&mut xs));
+            let d = x.iter().zip(&x0).map(|(a, b)| (a - b).abs()).fold(0.0f64, f64::max);
+            assert!(d <= 1e-9 * xmax, "solve kernel: diff {d:e}");
+            assert!(x.iter().zip(&xs).all(|(u, v)| u.to_bits() == v.to_bits()), "solve kernel: sequential differs");
+        }
         // 大きな前線の対角ブロックをかたまりごとに分解する版 (LLᵀ・LDLᵀ)。
         for (bs, min) in [(7usize, 0usize), (64, 0), (16, 100)] {
             for pack_bw in [0usize, 64] {
@@ -2872,5 +2930,25 @@ mod woodbury_tests {
             worst = worst.max((adx[i] - delta * dy[i] - b[n + i]).abs());
         }
         assert!(worst < 1e-7, "residual {worst:e}");
+        // 行・列をそろえた行列へ値だけ直した系 ([`IpmKkt::rescale`]) は、そろえた行列から作った系と同じ答えを出す (縮尺を 2 のべきにして、ビットまで同じ)
+        let dr: Vec<f64> = (0..p).map(|i| [0.25, 1.0, 8.0][i % 3]).collect();
+        let dc: Vec<f64> = (0..n).map(|j| [2.0, 0.5, 1.0, 4.0][j % 4]).collect();
+        let rows_s: Vec<Vec<(usize, f64)>> = rows.iter().enumerate().map(|(i, r)| r.iter().map(|&(j, v)| (j, v * dr[i] * dc[j])).collect()).collect();
+        let a_s = csr_from_rows(&rows_s, n);
+        let at_s = crate::sparse::csr_transpose(&a_s);
+        let make = |a: &FaerCsr| [IpmKkt::Normal(NormalKkt::new(a).unwrap()), IpmKkt::Aug(AugKkt::new(a))];
+        for (mut old, mut new) in make(&a).into_iter().zip(make(&a_s)) {
+            old.rescale(&dr, &dc);
+            let mut mid = vec![0.0; p];
+            let mut work = Vec::new();
+            let mut sol = |k: &mut IpmKkt| {
+                assert!(k.factor(&d, delta, &mut mid));
+                let mut x = b.clone();
+                k.solve_refined(&a_s, &at_s, &d, delta, &mut x, 1, &mut work);
+                x
+            };
+            let (x, y) = (sol(&mut old), sol(&mut new));
+            assert!(x.iter().zip(&y).all(|(u, v)| u.to_bits() == v.to_bits()), "rescaled KKT differs");
+        }
     }
 }

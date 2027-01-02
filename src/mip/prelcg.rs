@@ -726,7 +726,7 @@ impl Host for PHost<'_> {
 /// (二段解法と内点法を並べて先に終わったほうを採る [`crate::simplex::mip_lp::TwoStageLp::solve`] の基底のない形) をせず 1 スレッドと
 /// 同じ順で解く。同時実行は勝つ側が壁時計で決まり、手間の数も実行ごとに変わる (sp150x300d 4T: 回 1 の葉の LP の LUM の手間が
 /// 125678 と 126336 の 2 通り、そこから回 2 の予算が分かれた)
-fn no_race<T>(f: impl FnOnce() -> T) -> T {
+pub(super) fn no_race<T>(f: impl FnOnce() -> T) -> T {
     if !super::solver::det1t('P') {
         return f();
     }

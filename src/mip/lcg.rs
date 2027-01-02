@@ -863,6 +863,9 @@ pub struct Engine {
     /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `c` (腕 3、[`Engine::set_assume_only`]): 仮定つきの呼び出しで、仮定を全部置いて伝播が固定点に着いたら
     /// (自由な決定の前で) 止める (伝播だけ。仮定の下の境界を [`Engine::take_under_bounds`] で取れる)
     assume_only: bool,
+    /// 連続列の仮定 `x ≤ v` は、下限が `v` に届いたら破れたとみなす ([`super::rowprobe`])。否定の文字 `x ≥ v` は点 `x = v` を残すので、
+    /// 立てないと同じ矛盾を予算いっぱい繰り返す。このときの核の意味は「仮定の内側 (`x < v`) に解がない」
+    cont_open: bool,
     /// 学ぶ節を、短くなるときは決定だけの切り口に替える (core2 の仮定つきの探索だけ、[`Engine::set_dec_cut`])
     dec_cut: bool,
     /// 替えた数と、その前後の長さの和、解析した節の数
@@ -1486,6 +1489,7 @@ impl Engine {
             leafq: false,
             primal: false,
             assume_only: false,
+            cont_open: false,
             dec_cut: false,
             dec_cut_n: [0; 4],
             track_frac: false,
@@ -2746,6 +2750,11 @@ impl Engine {
         self.dec_cut = on;
     }
 
+    /// 連続列の仮定を、反対の側の端が仮定の値に届いたら破れたとみなすか (行の試し)
+    pub fn set_cont_open(&mut self, on: bool) {
+        self.cont_open = on;
+    }
+
     /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `c`: 仮定つきの呼び出しを、仮定を全部置いて伝播したところで止める形にするか
     pub fn set_assume_only(&mut self, on: bool) {
         self.assume_only = on;
@@ -3170,7 +3179,7 @@ impl Engine {
         // 手間に数えない仕事 (`k` の外の衝突解析・説明・節の足し) が重い問題で、手間が壁時計より 1 桁以上軽く進む: bab2 の 4T で PRELCG の
         // 1 回目 (予算 1.89e9) が 200 秒で 1.27e9 しか進まず、前処理が時間の上限まで終わらなかった (analysis/worse_primal_20261211 の 6 節)。
         // 止まる点は手間で決まり、安全網に掛かるのは手間が壁時計の 10 分の 1 より軽い時だけ (localmip の LP の期限と同じ形)
-        let wall_net = std::cell::Cell::new(prm.deadline.is_none().then(|| std::time::Instant::now() + std::time::Duration::from_secs_f64((10.0 * prm.budget_ticks * 1e-9).clamp(1.0, 1e6))));
+        let wall_net = std::cell::Cell::new(prm.deadline.is_none().then(|| super::solver::net_at((10.0 * prm.budget_ticks * 1e-9).clamp(1.0, 1e6))));
         let mut d = self.d.take().expect("the engine domain");
         // 衝突解析の出どころは LCG の探索役 (試作 `ENOMOTO_MIP_LIFTEXPL` の `l` と数えの区別)
         d.conf_src = 1;
@@ -4252,7 +4261,7 @@ impl Engine {
                     }
                     all_held = false;
                     let (j, up, v) = *a;
-                    let falsified = if up { d.lo[j] > v } else { d.up[j] < v };
+                    let falsified = if up { d.lo[j] > v } else { d.up[j] < v } || (self.cont_open && !p.is_int[j] && if up { d.lo[j] >= v } else { d.up[j] <= v });
                     if !falsified {
                         next = Some(*a);
                         break;
@@ -4270,6 +4279,15 @@ impl Engine {
                     let fin = d.analyze_multi_bumps(p, ConflictStart::Lits(&[neg]), usize::MAX / 8, false, None, Some(&lookup));
                     d.final_mode = false;
                     let lits: Option<&Vec<Lit>> = fin.first().filter(|c| !c.is_empty());
+                    // 残った文字に、置いた仮定から出ないもの (理由の付かない伝播で決まった変更) があれば、どの仮定に頼ったかは分からない。
+                    // 仮定の全部を核とする (弱くなる向きだけ)。黙って落とすと、要る仮定の抜けた核になる (analysis/presgap_20270102 の 17 節)
+                    let sure = lits.is_none_or(|c| c.iter().all(|l| assum.iter().any(|b| b.0 == l.0 && b.1 == l.1 && if l.1 { b.2 <= l.2 + 1e-9 * (1.0 + l.2.abs()) } else { b.2 >= l.2 - 1e-9 * (1.0 + l.2.abs()) })));
+                    // 診断 `ENOMOTO_MIP_DEBUG_CORE`: 核を作るたびに 1 行 (仮定の数・置いた仮定の全部にしたか・自由な決定の数)
+                    if env_str!("ENOMOTO_MIP_DEBUG_CORE").is_some() {
+                        let free = decs.iter().filter(|&&(k, _)| { let (j, up, v, _) = d.trail_entry(k); !aset.contains(&(j, up, v.to_bits())) }).count();
+                        eprintln!("MIP: DEBUG_CORE assum {} all {} free {free} lits {:?}", assum.len(), !sure, lits.filter(|_| !sure).map(|c| c.iter().take(6).collect::<Vec<_>>()));
+                    }
+                    let lits = lits.filter(|_| sure);
                     // core: 組に決定として現れた仮定 (同じ列・側) と、成り立たなくなった仮定そのもの。解析できなければ、置いた仮定の全部
                     let mut core: Vec<Lit> = assum
                         .iter()
@@ -5147,6 +5165,28 @@ mod tests {
         match u {
             Under::Sat(x) => assert_eq!(x, vec![0.0, 1.0, 0.0]),
             other => panic!("expected a solution, got {other:?}"),
+        }
+    }
+
+    /// 理由の付かない伝播 (理由なしの含意の表: x0 = 1 なら x1 = 0) で仮定 x1 >= 1 が成り立たなくなったら、core に x0 を落とさない
+    #[test]
+    fn solve_under_core_without_reason() {
+        let n = 3;
+        let p = MipProblem::from_rows(vec![0.0; n], vec![1.0; n], vec![0.0; n], 0.0, 1.0, vec![true; n], vec![vec![(0, 1.0), (1, 1.0), (2, 1.0)]], vec![f64::NEG_INFINITY], vec![2.0]);
+        let mut dom = Domain::new(&p);
+        assert!(dom.propagate(&p));
+        let prm = Params { budget_ticks: 1e12, deadline: None, max_len: 100, obj: &[], phase: vec![0.0; n], stop: None, max_restarts: u64::MAX };
+        let mut h = TestHost { p: &p, best: f64::INFINITY, step: 0.0, sols: 0 };
+        let mut e = Engine::new(&p, &dom, vec![0.0; n], true);
+        e.add_conflict_pairs(&p, &[(0, 2)]);
+        e.d.as_mut().unwrap().bimpl_reason = false;
+        let (u, _) = e.solve_under(&p, None, &prm, &mut h, &[(0, false, 1.0), (1, false, 1.0)]);
+        match u {
+            Under::Unsat { mut core, .. } => {
+                core.sort_by_key(|l| l.0);
+                assert_eq!(core, vec![(0, false, 1.0), (1, false, 1.0)]);
+            }
+            other => panic!("expected a core, got {other:?}"),
         }
     }
 
