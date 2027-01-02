@@ -2288,6 +2288,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// [`subcap`] の `n`: 根のサブ MIP の木に入ったときの葉の数 (擬似コストを外側から受け継ぐと数も受け継ぐので差で数える)
     subcap_leaves0: Option<u64>,
     /// 改良 (11-08) の `B`: 根で待つのをやめ、木の中で受け取る並列のサブ MIP
+    /// 試作 `ENOMOTO_MIP_RENSCONT` の `y` ([`renscont`]): 既定の RENS を始めたときの暫定解の値と時刻、続きの秒の上限 (なければ無限)
+    pub(super) rens_launch: (Option<f64>, Option<Instant>),
+    pub(super) rens_cont_secs: f64,
     subcap_deferred: std::collections::VecDeque<(std::thread::JoinHandle<MipResult>, bool, &'static str, std::time::Instant, Option<f64>, Option<std::sync::Arc<SubmipCtl>>, u64, Option<ResumeParent>)>,
     /// 根のサブ MIP の成果連動の打ち切りの情報 ([`ROOT_SUBMIP_CTL`]、サブ MIP の側)
     root_submip: Option<std::sync::Arc<SubmipCtl>>,
@@ -8678,6 +8681,19 @@ pub(crate) fn rootpar2(c: char) -> bool {
     V.get_or_init(|| env_str!("ENOMOTO_MIP_ROOTPAR2").filter(|v| *v != "0" && *v != "off").map(|v| v.to_string()).unwrap_or_default()).contains(c)
 }
 
+/// 試作 `ENOMOTO_MIP_RENSCONT` (既定は切、analysis/renscont_20270102。HEAD5 の依頼): 外側の根の RENS を始めるか・続けるかの決め方。値の文字:
+/// - `g`: 既定の RENS ([`Solver::rens_old`]) の固定率の門 (整数列の半分以上が固定できるか) を、今の問題に残っている整数列だけで数える。
+///   既定は前処理で消えた整数列 ([`MipProblem::lost_int`]) も「固定できた列」に数えるので、前処理が整数列の半分を消した問題では、
+///   残りが 1 本も固定できなくても門を通り、元とほぼ同じ大きさの下の MIP を解く (neos-5093327-huahum に DFPROBE で 19217 / 19220 列が自由)
+/// - `y`: RENS の続き (`RENS (more nodes)`) を、1 回目の「ギャップの縮み ÷ 秒」が根のここまでの平均を下回るまでの秒に限る
+///   ([`Solver::renscont_secs`])。1 回目が解を出していなければ続けない。2 スレッド以上だけ (1 スレッドの道筋を壁時計で揺らさない)
+/// - `b`: 続きを主が待たず、後回しのサブ MIP の列 (`subcap_deferred`) に入れて木へ進む。2 スレッド以上だけ
+/// - `w`: 並列のサブ MIP を待つ間に主の仕事がなくなったら、残り (RENS も) を待たずに木へ持ち越す。2 スレッド以上だけ。
+///   [`rootpar2`] の `w` との違いは、待ちの間の仕事 (`PAR4ROLE` の `s`) を先に済ませることと、一時停止できる RENS も持ち越すこと
+pub(crate) fn renscont(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_RENSCONT").is_some_and(|v| v != "0" && v != "off" && v.contains(c))
+}
+
 /// 試作 `ENOMOTO_MIP_RINS_PAR` (analysis/rootpar_20261122、既定では使わない): 外側の根の RINS を並列のサブ MIP で出して待たずに木へ進む
 /// (2 スレッド以上のときだけ。1 スレッドの動きは変えない)
 pub(crate) fn rins_par_on() -> bool {
@@ -9416,6 +9432,11 @@ impl PausedSubmip {
         let r = self.handle.take()?.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
         sent.then_some(r)
     }
+}
+
+/// 試作 `ENOMOTO_MIP_RENSCONT` の `b`・`w` ([`renscont`]): 後回しのサブ MIP のスレッドが結果を持たずに終わったときの値
+fn no_result() -> MipResult {
+    MipResult { status: MipStatus::NotSolved, x: None, objective: None, best_bound: f64::NEG_INFINITY, nodes: 0, lp_iterations: 0 }
 }
 
 impl Drop for PausedSubmip {
@@ -10916,6 +10937,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         tab_lift: false,
         bal_only: false,
         cap_only: false,
+        cap_ids: Default::default(),
         cap_hits: Vec::new(),
         cap_lp: 0.0,
         form_back: false,
@@ -11262,6 +11284,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         submip_stall: 0,
         subcap_t1: None,
         subcap_leaves0: None,
+        rens_launch: (None, None),
+        rens_cont_secs: f64::INFINITY,
         subcap_deferred: std::collections::VecDeque::new(),
         root_submip: if params.submip || params.sub_outer { ROOT_SUBMIP_CTL.with(|c| c.borrow_mut().take()) } else { None },
         last_improve_node: None,
@@ -12752,6 +12776,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 let upper = x[j] > up + 1e-6;
                 let in_changes = changes.iter().any(|c| c.col == j && c.upper == upper);
+                if let Some(k) = self.dom.last_change_of(j, upper).and_then(|c| super::domain::cut_reason_id(c.1 as i32)) {
+                    if let Some((row, rhs)) = self.cut_arena.get(k) {
+                        let act: f64 = row.iter().map(|&(j, a)| a * x[j]).sum();
+                        eprintln!("MIP_DEBUG_SOL:   pool cut {k}: {row:?} <= {rhs:e}, debug activity {act:e}");
+                    }
+                }
                 match self.dom.last_change_of(j, upper) {
                     Some((pos, reason, old, new)) => eprintln!("MIP_DEBUG_SOL:   node {} thread {}: col {j} (x_dbg {}) {} bound {old} -> {new} set by stack entry {pos} of {} (reason {reason}; in this node's branches: {in_changes}); global [{}, {}]", self.nodes, self.pool_tid, x[j], if upper { "upper" } else { "lower" }, self.dom.stack_len(), self.dom.global_lo[j], self.dom.global_up[j]),
                     None => eprintln!("MIP_DEBUG_SOL:   node {} thread {}: col {j} (x_dbg {}) {} bound [{lo}, {up}] is in the root state (not on the stack); global [{}, {}]", self.nodes, self.pool_tid, x[j], if upper { "upper" } else { "lower" }, self.dom.global_lo[j], self.dom.global_up[j]),
@@ -13723,6 +13753,66 @@ impl<'a, L: MipLp> Solver<'a, L> {
         nint += self.p.lost_int;
         let phi = if nint == 0 { 1.0 } else { free.saturating_sub(extra_fixed) as f64 / nint as f64 };
         g * phi
+    }
+
+    /// 試作 `ENOMOTO_MIP_RENSCONT` の `y` ([`renscont`]): 一時停止している RENS の続きに使ってよい秒。
+    /// 根のここまでの平均 = −ln(W) ÷ 求解の始めからの秒 (W は [`Self::stage_w`]、始めを 1 とする)。RENS の 1 回目の成果 = −ln(RENS の解での W ÷
+    /// RENS を始めたときの W) (良くなっていなければ 0)。続けて何も出なくても RENS の平均が根の平均を下回らない秒 = 成果 ÷ 根の平均 − 1 回目の秒
+    fn renscont_secs(&self, root_obj: f64) -> f64 {
+        let Some(ps) = self.rens_paused.as_ref() else { return f64::INFINITY };
+        let lb = self.root_bound_now(root_obj);
+        let gap = |z: Option<f64>| z.map_or(1.0, |z| ((z - lb).max(0.0) / z.abs().max(lb.abs()).max(1.0)).min(1.0));
+        let (w0, w1) = (gap(self.rens_launch.0), gap(ps.objective));
+        let t1 = self.rens_launch.1.map_or(0.0, |t| ps.at.saturating_duration_since(t).as_secs_f64());
+        let gain = if ps.objective.is_some() && w1 < w0 { if w1 > 0.0 { (w0 / w1).ln() } else { f64::INFINITY } } else { 0.0 };
+        let w = self.stage_w(lb, 0);
+        let rate = if w > 0.0 { -w.ln() / self.start.elapsed().as_secs_f64().max(1e-9) } else { f64::INFINITY };
+        let secs = if gain <= 0.0 { 0.0 } else if rate <= 0.0 { f64::INFINITY } else { gain / rate - t1 };
+        if self.params.verbose {
+            eprintln!("MIP: RENSCONT y: RENS gain {gain:.4} in {t1:.2}s, root average {rate:.4e}/s -> {secs:.2}s more ({:.2}s)", self.start.elapsed().as_secs_f64());
+        }
+        secs
+    }
+
+    /// 試作 `ENOMOTO_MIP_RENSCONT` の `b` ([`renscont`]): 一時停止している RENS の続きを、待たずに後回しのサブ MIP の列へ入れる
+    fn renscont_defer(&mut self, max_secs: f64) {
+        let Some(ps) = self.rens_paused.take() else { return };
+        let node_limit = (ps.node_limit as f64 * self.submip_node_mult) as u64;
+        let secs = self.submip_time_limit().0.min(max_secs);
+        if secs <= 0.0 || node_limit <= ps.nodes {
+            return;
+        }
+        let cmd = ResumeCmd { node_limit, secs, cutoff: self.prune_limit(), iters: 0, tag: None };
+        let (ctl, nodes) = (ps.ctl.clone(), ps.nodes);
+        if self.params.verbose {
+            eprintln!("MIP: RENSCONT b: continuing the paused RENS ({nodes} -> {node_limit} nodes, {secs:.2}s) beside the tree ({:.2}s)", self.start.elapsed().as_secs_f64());
+        }
+        let h = std::thread::Builder::new().spawn(crate::mip::domain::own(move || ps.resume(cmd).unwrap_or_else(no_result))).expect("failed to spawn thread");
+        self.subcap_deferred.push_back((h, false, "RENS (more nodes)", Instant::now(), None, ctl, 0, None));
+    }
+
+    /// 試作 `ENOMOTO_MIP_RENSCONT` の `w` ([`renscont`]): 待っている並列のサブ MIP を全部、後回しの列へ移す。一時停止できる RENS は、
+    /// ノード上限で止まったらその結果を持って終わるスレッドに包む (続きはしない)
+    fn renscont_defer_pending(&mut self) {
+        while let Some((h, is_rens, label, t0, rate, ctl, id, link)) = self.pending_submips.pop_front() {
+            if self.params.verbose {
+                eprintln!("MIP: RENSCONT w: moving the parallel sub-MIP ({label}) beside the tree ({:.2}s after its start, {:.2}s)", t0.elapsed().as_secs_f64(), self.start.elapsed().as_secs_f64());
+            }
+            let h = match link {
+                None => h,
+                Some(l) => std::thread::Builder::new()
+                    .spawn(crate::mip::domain::own(move || match l.wait() {
+                        Some(r) => {
+                            drop(l);
+                            let _ = h.join();
+                            r
+                        }
+                        None => h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),
+                    }))
+                    .expect("failed to spawn thread"),
+            };
+            self.subcap_deferred.push_back((h, is_rens, label, t0, rate, ctl, id, None));
+        }
     }
 
     /// [`stageeff`]: 段を始める (外側の求解の根だけ。サブ MIP・写しでは `None`)
@@ -23849,8 +23939,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             let mult = tunable!("ENOMOTO_T_MIP_RENS_MORE_NODES_MULT", crate::noconst_pre::or(crate::noconst_pre::Np::RmMult, 1e12, 4.0), f64);
                             self.submip_node_mult = if self.params.submip { tunable!("ENOMOTO_T_MIP_RENS_MORE_NODES_SUB_MULT", mult, f64) } else { mult };
                             // `ENOMOTO_MIP_RENS_RESUME` ([`rens_resume_on`]): 一時停止している 1 回目のサブ MIP があれば、最初から解き直さずに続きから
-                            if rens_resume_on() && self.rens_paused.is_some() {
+                            let rc = !self.params.submip && self.snap.is_none() && mip_threads() > 1 && rens_resume_on() && self.rens_paused.is_some();
+                            let rc_secs = if rc && renscont('y') { self.renscont_secs(root_obj) } else { f64::INFINITY };
+                            if rc && renscont('y') && rc_secs <= 0.0 {
+                                self.drop_rens_paused("RENSCONT y");
+                            } else if rc && renscont('b') {
+                                self.renscont_defer(rc_secs);
+                            } else if rens_resume_on() && self.rens_paused.is_some() {
+                                self.rens_cont_secs = rc_secs;
                                 heur!("RENS (more nodes)", self.rens_resume());
+                                self.rens_cont_secs = f64::INFINITY;
                             } else {
                                 heur!("RENS (more nodes)", self.rens(&x));
                             }
@@ -47695,6 +47793,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             );
                         }
                     }
+                    // 試作 `ENOMOTO_MIP_RENSCONT` の `w`: 主の仕事がなくなったので、残りは木の横で続ける
+                    None if p4s && renscont('w') && !self.time_up() && !se_sent && !self.early_restart => self.renscont_defer_pending(),
                     None => std::thread::sleep(std::time::Duration::from_millis(1)),
                 }
             }

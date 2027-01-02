@@ -1,4 +1,5 @@
-"""OBJUB の 3 腕の表: python3 patab.py → patab.md (pa18.jsonl)。niemur・blp-ic98 は得の出所用で判断の数に入れない"""
+"""OBJUB の 3 腕の表: python3 patab.py → patab.md (pa18.jsonl)。pa・ctl は列の詰めが切れているので、def との差はかけ直しの差ではない (README)。
+niemur・blp-ic98 は得の出所用で判断の数に入れない"""
 import json, collections
 from common import *
 from shape import pct
