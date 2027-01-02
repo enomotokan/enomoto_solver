@@ -730,6 +730,15 @@ mod tests {
         }
     }
 
+    /// 疎化の足し引きで積もった丸め 2.7e-15 が誤差の表に入らず、代入の後に `1.25e-9 x <= 1.25e-9` だけになった行で x の上限 1 が 0 に切り下がって、
+    /// 43 の問題を 46 と返していた (`mip::sparsify_rows_highs`、analysis/preswap_20270102 の 5 節)
+    #[test]
+    fn sparsify_rounding_is_carried_to_later_substitutions() {
+        for threads in [1, 4] {
+            check_mips_t(&[("sparsify_round_10606", 43.0)], threads);
+        }
+    }
+
     /// 係数の最大公約数 g が 1e6 を越える行 `g a x <= g k - 1` を割るとき、割った後の右辺に足した余裕 1e-6 で k に切り上がり、1 単位の破れを許した
     /// 前処理の後の問題の「解」が元の問題で退けられて、実行可能な問題を実行不能と返していた (0.3.8 も同じ種類で誤る。
     /// `mip::normalize_integer_rows`、analysis/kumeu_cut_20261228/bigdiv.py の種)
