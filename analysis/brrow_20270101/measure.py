@@ -17,11 +17,11 @@ def mark(what):
     def un():
         if M.exists() and M.read_text().startswith(f"pid {os.getpid()}\n"): M.unlink()
     atexit.register(un); signal.signal(signal.SIGTERM, lambda *a: sys.exit(143))
-def one(p, seed, arm, tl, th, cut):
-    e = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")} | {"OPENBLAS_NUM_THREADS": "1", "ENOMOTO_MIP_LOG": "1", "ENOMOTO_MIP_REL_GAP": "1e-4", "ENOMOTO_MIP_THREADS": str(th), "PYTHONPATH": str(R / "python")}
+def one(p, seed, arm, tl, th, cut, more={}):
+    e = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")} | {"OPENBLAS_NUM_THREADS": "1", "ENOMOTO_MIP_LOG": "1", "ENOMOTO_MIP_REL_GAP": "1e-4", "ENOMOTO_MIP_THREADS": str(th), "PYTHONPATH": str(R / "python")} | more
     if seed[0] == "q": e |= {"ENOMOTO_T_MIP_SEED": "1", "ENOMOTO_MIP_REORDER": "0"}
     else: e["ENOMOTO_T_MIP_SEED"] = seed
-    if arm != "base": e["ENOMOTO_MIP_BRROW"] = arm.split("@")[0]
+    if not arm.startswith("base"): e["ENOMOTO_MIP_BRROW"] = arm.split("@")[0]
     if "@" in arm: e["ENOMOTO_MIP_BRROW_DMAX"] = arm.split("@")[1]  # `1e@6` = 深さ 6 まで
     mps = CACHE / f"{p}.mps"
     if seed[0] == "q": mps = permuted(p, int(seed[1:]))
@@ -31,7 +31,8 @@ def one(p, seed, arm, tl, th, cut):
     try: q = json.loads(r.stdout.strip().splitlines()[-1])
     except Exception: q = {"status": "crash", "err": r.stderr[-1500:]}
     m = ([None] + list(re.finditer(r"^BRROW: .*$", r.stderr, re.M)))[-1]  # 再スタートのたびに出る。数は通しなので最後の行を使う
-    return {"p": p, "seed": seed, "arm": arm, "th": th, "tl": tl, "cut": cut, "brrow": m and m.group(0)} | {k: q.get(k) for k in ("status", "objective", "bound", "nodes", "time", "warn", "err", "root_bound")}
+    it = ([None] + re.findall(r"lp_iters (\d+) sb_iters (\d+)", r.stderr))[-1]; tk = ([None] + re.findall(r"^MIP: TICKS cpu \S+ (total .*)$", r.stderr, re.M))[-1]  # 一致の確かめ用: 反復と手間の数え
+    return {"it": it, "tk": tk, "p": p, "seed": seed, "arm": arm, "th": th, "tl": tl, "cut": cut, "brrow": m and m.group(0)} | {k: q.get(k) for k in ("status", "objective", "bound", "nodes", "time", "warn", "err", "root_bound")}
 def permuted(p, k):
     d = CACHE / "perm_p58"; d.mkdir(exist_ok=True); q = d / f"{p}_q{k}.mps"  # ../rootrins_20261229/mk_p58.py と同じ作り方
     if not q.exists(): subprocess.run([sys.executable, "-I", str(R / "analysis/frac_20261226/permute_mps.py"), str(CACHE / f"{p}.mps"), str(q), str(k)], check=True)
