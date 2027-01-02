@@ -9,12 +9,15 @@
 use super::super::lp::{LpStatus, SolveLimits};
 use super::super::problem::MipProblem;
 use super::super::solver::{self, MipParams, MipResult, MipStatus};
+use crate::presolve::rowerr;
 use crate::ticks;
 
 /// 芯: 残す列
 struct Core {
     q: MipProblem,
     cols: Vec<usize>,
+    /// 桁落ちした行の誤差の表 (芯の列の番号に付け替えたもの)
+    err: Option<crate::fixhash::HashMap<u64, f64>>,
 }
 
 /// 芯を作る。外す列・行がない、残る整数列がない、残る行に費用のある列が出ない時は `None`
@@ -30,14 +33,20 @@ fn core(p: &MipProblem) -> Option<Core> {
     cols.iter().enumerate().for_each(|(k, &j)| at[j] = k);
     let of = |v: &[f64]| cols.iter().map(|&j| v[j]).collect::<Vec<f64>>();
     let rows: Vec<usize> = (0..p.m).filter(|&i| keep_row[i]).collect();
+    let sub: Vec<Vec<(usize, f64)>> = rows.iter().map(|&i| p.rows[i].iter().map(|&(j, a)| (at[j], a)).collect()).collect();
+    let (mut lo, mut up): (Vec<f64>, Vec<f64>) = rows.iter().map(|&i| (p.row_lo[i], p.row_up[i])).unzip();
+    let err = if rowerr::any() {
+        let e: Vec<f64> = rows.iter().map(|&i| rowerr::logic(&p.rows[i])).collect();
+        rowerr::renumbered(&sub, &e, &mut lo, &mut up, &of(&p.col_lo), &of(&p.col_up))
+    } else {
+        None
+    };
     let q = MipProblem::from_rows(
         of(&p.col_lo), of(&p.col_up), of(&p.cost), p.offset, p.sense_sign,
         cols.iter().map(|&j| p.is_int[j]).collect(),
-        rows.iter().map(|&i| p.rows[i].iter().map(|&(j, a)| (at[j], a)).collect::<Vec<_>>()).collect::<Vec<_>>(),
-        rows.iter().map(|&i| p.row_lo[i]).collect(),
-        rows.iter().map(|&i| p.row_up[i]).collect(),
+        sub, lo, up,
     );
-    Some(Core { q, cols })
+    Some(Core { q, cols, err })
 }
 
 /// 外しても根の LP の値が変わらないか。自明な下限 (境界だけの最小) と同じ値なら、芯は何も言わないので偽
@@ -63,23 +72,12 @@ fn same_lp(p: &MipProblem, end: Option<std::time::Instant>) -> Option<f64> {
     (st == LpStatus::Optimal && lp.objective() <= z + tol).then_some(z + p.offset)
 }
 
-/// 入れ子の求解の間、外側の開始解などを退避する
-struct Aside([Option<Vec<f64>>; 2]);
+/// 芯を解いている求解の番号に立てる印
+static ASIDE: crate::solve_id::PerSolve<bool> = crate::solve_id::PerSolve::new();
 
-impl Aside {
-    fn enter() -> Self {
-        super::super::heuristics::SUBMIP_DEPTH.with(|d| d.set(d.get() + 1));
-        Aside([&solver::START_SOL, &solver::REF_SOL].map(|s| s.with(|t| t.borrow_mut().take())))
-    }
-}
-
-impl Drop for Aside {
-    fn drop(&mut self) {
-        for (s, v) in [&solver::START_SOL, &solver::REF_SOL].into_iter().zip(&mut self.0) {
-            s.with(|t| *t.borrow_mut() = v.take());
-        }
-        super::super::heuristics::SUBMIP_DEPTH.with(|d| d.set(d.get() - 1));
-    }
+/// このスレッドが芯の求解で働いているか (値は元の問題の値ではないので、暫定解・下界の記録から外す)
+pub(crate) fn aside() -> bool {
+    super::has('c') && ASIDE.get() == Some(true)
 }
 
 /// 前処理の後の問題 `p` を芯から解く。最適と示せた時だけ結果を返す
@@ -104,8 +102,11 @@ pub(crate) fn try_solve(p: &MipProblem, params: &MipParams) -> Option<MipResult>
         return None;
     };
     let tk1 = ticks::total();
-    let (r, w, f) = {
-        let _a = Aside::enter();
+    // 外側の前処理の持ち物を消さないよう、別のスレッドと求解の番号で解く。その間は、裏で回っている探索 (FJ・Local-MIP) を休ませて CPU を借りる
+    super::super::prechain::lend(params.threads);
+    let (r, w, f) = super::super::compsplit::apart(|| {
+        ASIDE.update(|_| true);
+        super::super::heuristics::SUBMIP_DEPTH.with(|d| d.set(1));
         // 芯は外側と同じ形で (サブ MIP の形は、証明の前に打ち切る)、埋め直しはサブ MIP の形で解く
         let run = |q: &MipProblem, cap: f64, full: bool| {
             let left = end.map_or(f64::INFINITY, |e| e.saturating_duration_since(std::time::Instant::now()).as_secs_f64());
@@ -114,7 +115,7 @@ pub(crate) fn try_solve(p: &MipProblem, params: &MipParams) -> Option<MipResult>
             } else {
                 MipParams { rel_gap: params.rel_gap, abs_gap: params.abs_gap, ..MipParams::submip_base(left, u64::MAX, params.seed) }
             };
-            let _so = full.then(solver::SubOuterTls::enter);
+            let _e = full.then(|| rowerr::Carried::enter(c.err.clone()));
             let t = ticks::total();
             let r = ticks::with_budget(cap, || super::super::solve_problem(q, pr, true));
             (r, ticks::total() - t)
@@ -128,7 +129,8 @@ pub(crate) fn try_solve(p: &MipProblem, params: &MipParams) -> Option<MipResult>
             run(&q, w, false)
         });
         (r, w, f)
-    };
+    });
+    super::super::prechain::unlend();
     let x = f.as_ref().and_then(|f| f.0.x.as_ref()).filter(|x| p.is_feasible(x, 1e-6));
     let u = x.map_or(f64::INFINITY, |x| p.objective(x));
     let done = u.is_finite() && u - r.best_bound <= super::super::proof_tol((params.abs_gap, params.rel_gap), u);
