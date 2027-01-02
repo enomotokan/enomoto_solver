@@ -400,8 +400,6 @@ pub(crate) struct State {
     first: usize,
     /// 手間の内訳: 始めの一巡の長さの計算、差分の長さの計算、道の探索、輪の行作り
     pub(crate) split: [u64; 4],
-    /// 輪の行 (記録の長さ, 行, 右辺)。変更の理由と矛盾の説明に使い、後戻りで捨てる
-    pub(crate) rows: Vec<(u32, Arc<(Vec<(usize, f64)>, f64)>)>,
     pub(crate) sh: Option<Box<Shadow>>,
 }
 
@@ -445,7 +443,6 @@ impl State {
             seen: 0,
             first: data.groups.len(),
             split: [0; 4],
-            rows: Vec::new(),
             sh: (mode() == 2).then(|| Box::new(Shadow { row_at: vec![0; p.m], ..Default::default() })),
             data,
         }
@@ -502,9 +499,6 @@ impl State {
             self.act[e as usize] = a;
             self.log.pop();
         }
-        while self.rows.last().is_some_and(|r| r.0 as usize >= pos) {
-            self.rows.pop();
-        }
         // 待ちの列・組は残す (調べ直しは今の境界から計算し直すので、いつでも正しい)。途中の組は和が古いので始めから見直す
         if let Some((g, ..)) = self.grp.take() {
             self.todo.push(g);
@@ -514,7 +508,6 @@ impl State {
 
     pub(crate) fn commit(&mut self) {
         self.log.clear();
-        self.rows.clear();
     }
 
     /// 次に足す輪。`at` は記録の長さ

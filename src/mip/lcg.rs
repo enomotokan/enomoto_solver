@@ -1518,6 +1518,10 @@ impl Engine {
     /// (PRELCG の `reset_domain` など) 問題が替わり、前の問題の行は列の意味が変わりうるので、問題を替える所すべてで呼ぶ
     /// (blend2 の誤答: 前の回の行が残り、最適解を切り落とした。analysis/slow240e_20261219/deep2.md 11 節)
     fn propb_refresh(&mut self, p: &MipProblem) {
+        // 試作 `ENOMOTO_MIP_GRPACT` の `l`: 組ごとの活動量の伝播子も、同じ所でいまの問題から載せ直す
+        if let Some(d) = self.d.as_mut().filter(|_| !super::grpact::val().is_empty()) {
+            d.grp_attach(p, super::grpact::val().contains('l'));
+        }
         if !super::propb::has('l') {
             return;
         }
