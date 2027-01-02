@@ -22138,7 +22138,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if let Some(r) = r {
                 return r;
             }
-            self.params.zerocol_ran = Some(0);
+            self.params.zerocol_ran = Some(if super::zerocol::mode().is_some_and(|v| v.contains('s')) { 1 } else { 0 });
         }
         // 試作 `ENOMOTO_MIP_LPLCG` ([`super::lplcg`]): 根の LP の値が刈りの上限に届かなければ、カットの前に LCG を回す (閉じれば根を閉じる)
         if super::lplcg() && !self.params.submip && self.snap.is_none() && self.pool_tid == 0 && !self.lcgt_active() && self.incumbent.is_some() && self.obj_step.is_some() && !self.dom.root_dead && !self.dom.infeasible && root_obj < self.prune_limit() && !self.time_up() && self.hy_lcg_ensure() {
@@ -45252,7 +45252,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 根の再スタートの判定の次の段の手間: [`Self::rr2_tree_work`]。`ENOMOTO_MIP_LOOPCUT` で切り上げた根では、残した周の手間とのうち大きいほう
-    fn rr2_next_work(&self) -> f64 {
+    pub(super) fn rr2_next_work(&self) -> f64 {
         let w = self.rr2_tree_work();
         self.loopcut.left.map_or(w, |(r, _)| w.max(r))
     }
@@ -45845,7 +45845,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (c0, measured) = self.rr2_restart_cost();
         // 試作 `ENOMOTO_MIP_RR2COST` ([`rr2cost`]): 残る割合と、前の再スタートの実測の比を掛ける
         let (mut c, mut ratio, mut rest) = (c0, 1.0, 0.0);
-        if rr2cost('s') {
+        // 試作 `ENOMOTO_MIP_ZEROCOL` の `s`: 根の LP の直後に列を固定した最初の根では、`RR2COST` がなくても残る割合を掛ける
+        let zc = self.params.restarts == 0 && self.params.zerocol_ran == Some(1);
+        if rr2cost('s') || zc {
             // `a`・`u`: 今の根のほかの手間 (発見法と裏の待ち)
             if let (true, Some(now)) = (rr2cost('a') || rr2cost('u'), rr2_now()) {
                 rest = (now - RR2_ROOT0.with(|c| c.get()) - c0).max(0.0);
@@ -45863,7 +45865,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let sig = 1.0 / (1.0 + (-g).exp());
         if self.params.verbose {
             eprintln!("MIP: ROOTRESTART2 {tag}: next stage {w:.2}s x shrink {s:.4} vs restart cost {c:.2}s{} (cut loop {cut:.2}s): sigmoid {sig:.3} -> restart {}", if last.is_finite() { " (measured)" } else { " (estimated)" }, sig >= 0.5);
-            if rr2cost('s') {
+            if rr2cost('s') || zc {
                 eprintln!("MIP: RR2COST {tag}: cost {c0:.2}s (+ heuristics and waits {rest:.2}s) x remaining {:.4} x measured ratio {ratio:.3} = {c:.2}s (restart without it: {})", 1.0 - s, w * s >= c0);
             }
         }
