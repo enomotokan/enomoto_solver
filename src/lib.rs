@@ -83,6 +83,19 @@ macro_rules! env_def {
     }};
 }
 
+/// 試作 `ENOMOTO_IPM_ADAPT=1` (既定オフ、analysis/lpcap_20270102): 内点法の系・初期点・止め方・因子の上限を固定値でなく手間と空きメモリで決める
+/// 6 つの切り替え (`ENOMOTO_IPM_FACTOR_FIT`・`INIT_PICK`・`KKT_WORK`・`LDLT_BLOCK`・`AUG_LB`・`PROGRESS`) をまとめて入れる
+pub(crate) fn ipm_adapt() -> bool {
+    env_def!("ENOMOTO_IPM_ADAPT", "0").is_some_and(|v| v == "1")
+}
+
+/// [`ipm_adapt`] の中の 1 つを読む。個別の環境変数は診断用で、付ければそちらが勝つ (`1` で入、ほかは切)
+macro_rules! ipm_switch {
+    ($name:literal) => {
+        env_str!($name).map_or_else($crate::ipm_adapt, |v| v == "1")
+    };
+}
+
 /// 開発用の診断の行 (標準エラー) を出すか: `ENOMOTO_MIP_LOG` を付けたときだけ
 pub(crate) fn diag_on() -> bool {
     env_str!("ENOMOTO_MIP_LOG").is_some()
