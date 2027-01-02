@@ -721,6 +721,15 @@ mod tests {
         }
     }
 
+    /// 整数と証明した連続列の境界が計算の丸めで −13.999999999999998 になり、合同式の丸め (`mip::hnf::apply_bounds`) が許容なしで −13 に切り上げて、
+    /// −30 の問題を −9 と返していた (analysis/preswap_20270102 の 4 節)
+    #[test]
+    fn congruence_bounds_absorb_rounding() {
+        for threads in [1, 4] {
+            check_mips_t(&[("cong_round_1513", -30.0)], threads);
+        }
+    }
+
     /// 係数の最大公約数 g が 1e6 を越える行 `g a x <= g k - 1` を割るとき、割った後の右辺に足した余裕 1e-6 で k に切り上がり、1 単位の破れを許した
     /// 前処理の後の問題の「解」が元の問題で退けられて、実行可能な問題を実行不能と返していた (0.3.8 も同じ種類で誤る。
     /// `mip::normalize_integer_rows`、analysis/kumeu_cut_20261228/bigdiv.py の種)
