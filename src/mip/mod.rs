@@ -46,6 +46,7 @@ pub(crate) mod vallink;
 mod zerocol;
 pub(crate) mod psplit;
 pub(crate) mod eqact;
+pub(crate) mod grpact;
 pub(crate) mod eqlit;
 pub(crate) mod symbrk;
 pub(crate) mod symkeep;
@@ -1650,8 +1651,8 @@ fn solve_mip_inner(
         r = careful_np(pr, None, false);
         careful_done = true;
     }
-    if let (Some((_, paths)), Some(x)) = (&formed, r.x.as_mut()) {
-        paths.fill(x);
+    if let (Some((_, forms)), Some(x)) = (&formed, r.x.as_mut()) {
+        forms.back(x);
         x.truncate(formed_from.n);
         r.objective = Some(formed_from.objective(x));
     }
@@ -6813,6 +6814,13 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             } else {
                 prob
             };
+            // 診断 `ENOMOTO_MIP_DIAG_GRPACT` ([`grpact::census`]): 前処理の後の問題で、組ごとの活動量で新しく締まる分を数える。値が `stop` なら数えて終える
+            if let Some(v) = env_str!("ENOMOTO_MIP_DIAG_GRPACT").filter(|v| !v.starts_with("sol:") && !params.submip && params.restarts == 0 && !compsplit::in_child()) {
+                grpact::census(&prob);
+                if v == "stop" {
+                    std::process::exit(0);
+                }
+            }
             // 診断用: クリーク行の拡張の後の問題 (`ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2=ファイル`)
             // 成分分解の子の問題 ([`compsplit::in_child`]) では書かない: 子が外側の問題の書き出しを上書きしていた (seymour1、analysis/lpstrong_20261218)
             if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2").filter(|_| !params.submip && params.restarts == 0 && !compsplit::in_child()) {
@@ -11270,6 +11278,24 @@ fn presolve_mip(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Opti
             });
         }
     }
+    // 試作 `ENOMOTO_MIP_GRPACT` (既定は切、[`grpact`]): 選びの組 (ちょうど 1 つ・高々 1 つ) ごとの活動量で締めてから、残りの前処理に渡す (かけ直しのたびに見直す)
+    thread_local!(static GRPACT_IN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    if grpact::on(false) && !submip && !presolve_stop() && !GRPACT_IN.with(|f| f.replace(false)) {
+        match grpact::apply(p, false) {
+            Err(()) => return Some(Presolved::Infeasible),
+            Ok(Some(q)) => {
+                // すぐ下の呼び出しの入口だけを飛ばす (その中のかけ直しでは、またここを通る)
+                GRPACT_IN.with(|f| f.set(true));
+                let r = presolve_mip(&q, verbose, submip, lp_probe_secs);
+                GRPACT_IN.with(|f| f.set(false));
+                return r.or_else(|| {
+                    let scaling = crate::presolve::scaling::Scaling { d: vec![1.0; q.n], e_a: Vec::new(), e_g: Vec::new() };
+                    Some(Presolved::Reduced { prob: q, postsolve: Vec::new(), scaling })
+                });
+            }
+            Ok(None) => {}
+        }
+    }
     // 試作 `ENOMOTO_MIP_EQACT` (既定は切、[`eqact`]): 「ちょうど 1 つ」の等式を使う活動量で境界を締めてから、残りの前処理に渡す (かけ直しのたびに見直す)
     thread_local!(static EQACT_IN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
     if eqact::on() && !submip && !presolve_stop() && !EQACT_IN.with(|f| f.replace(false)) {
@@ -11910,6 +11936,14 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     // ([`clqact_tighten`])。LP による固定の後にかけると、その LP の基底を根で使えなくなる (uccase9 で根の LP が 130 → 16462 反復)
     if clqact_on() && lp_probe_secs.is_some() && !submip && depth == 0 && !RESTART_PRESOLVE.with(|f| f.get()) && !QUICK_PROBE_ACTIVE.with(|f| f.get()) {
         clqact_tighten(&mut prob, verbose);
+    }
+    // 試作 `ENOMOTO_MIP_GRPACT` ([`grpact`]): 同じ所で、列ごとの締めが済んだ後の問題に組ごとの活動量をかける (行の並びを変えるので、LP による固定の前)
+    if grpact::on(true) && lp_probe_secs.is_some() && !submip && depth == 0 && !RESTART_PRESOLVE.with(|f| f.get()) && !QUICK_PROBE_ACTIVE.with(|f| f.get()) {
+        match grpact::apply(&prob, true) {
+            Err(()) => return Some(Presolved::Infeasible),
+            Ok(Some(q)) => prob = q,
+            Ok(None) => {}
+        }
     }
     if env_str!("ENOMOTO_MIP_DEBUG_INTCENSUS").is_some() && lp_probe_secs.is_some() && !submip && depth == 0 && !RESTART_PRESOLVE.with(|f| f.get()) && !QUICK_PROBE_ACTIVE.with(|f| f.get()) {
         int_census(&prob, &prob.col_lo, &prob.col_up, None, "a_presolve");
@@ -14212,7 +14246,7 @@ pub(crate) fn clqact_census(prob: &MipProblem, tag: &str) {
                     // a x_j <= b - (min - a の端)
                     let cmin = if a > 0.0 { a * lo[j] } else { a * up[j] };
                     let (bo, bn) = ((b - (min_old - cmin)) / a, (b - (min_new - cmin)) / a);
-                    let improved = if a > 0.0 { bn < bo - 1e-9 * (1.0 + bo.abs()) && bn < up[j] - 1e-9 * (1.0 + up[j].abs()) } else { bn > bo + 1e-9 * (1.0 + bo.abs()) && bn > lo[j] + 1e-9 * (1.0 + lo[j].abs()) };
+                    let improved = if a > 0.0 { bn < bo - 1e-9 * (1.0 + bo.abs()) && domain::tighter(true, bn, up[j], 1e-9) } else { bn > bo + 1e-9 * (1.0 + bo.abs()) && domain::tighter(false, bn, lo[j], 1e-9) };
                     if improved {
                         if prob.is_int[j] { bnd_int += 1 } else { bnd_cont += 1 }
                     }
@@ -14479,7 +14513,7 @@ pub(crate) fn clqact_tighten(prob: &mut MipProblem, verbose: bool) -> (usize, us
                     if prob.is_int[j] {
                         nv = problem::int_up(v);
                     }
-                    if nv < prob.col_up[j] - 1e-7 * (1.0 + prob.col_up[j].abs()) && nv >= prob.col_lo[j] {
+                    if domain::tighter(true, nv, prob.col_up[j], 1e-7) && nv >= prob.col_lo[j] {
                         prob.col_up[j] = nv;
                         nbnd += 1;
                     }
@@ -14488,7 +14522,7 @@ pub(crate) fn clqact_tighten(prob: &mut MipProblem, verbose: bool) -> (usize, us
                     if prob.is_int[j] {
                         nv = problem::int_lo(v);
                     }
-                    if nv > prob.col_lo[j] + 1e-7 * (1.0 + prob.col_lo[j].abs()) && nv <= prob.col_up[j] {
+                    if domain::tighter(false, nv, prob.col_lo[j], 1e-7) && nv <= prob.col_up[j] {
                         prob.col_lo[j] = nv;
                         nbnd += 1;
                     }
@@ -17679,6 +17713,10 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
     let mut errs: Option<Vec<f64>> = (crate::presolve::rowerr::any() && tunable!("ENOMOTO_T_ROWERR_SPARSIFY", 1usize, usize) != 0)
         .then(|| rows.iter().map(|row| crate::presolve::rowerr::get(row.iter().copied())).collect::<Vec<f64>>())
         .filter(|v| v.iter().any(|&e| e > 0.0));
+    // 書き換えの足し引きで新しく積もる丸めの誤差 (`ENOMOTO_T_ROWERR_SPARSIFY_NEW`、`=0` で以前の動き)。見送るほどでない桁落ちでも、後の代入で行の係数が
+    // 縮むと広がる: 係数 8.67 を 0.875 に縮めた行の誤差 2.7e-15 が、係数の強化と代入で係数 1.25e-9 だけになった行で x <= 0.999998 になり、整数列の上限が 0 に
+    // 切り下がって最適解を切った (round_mip_10606、analysis/preswap_20270102 の 5 節)。右辺は動かさず、小さい誤差 ([`crate::presolve::rowerr::carry_small`]) として渡す
+    let mut fresh: Vec<f64> = if cancel && tunable!("ENOMOTO_T_ROWERR_SPARSIFY_NEW", 1usize, usize) != 0 { vec![0.0; rows.len()] } else { Vec::new() };
     let maxb = |j: usize| col_lo[j].abs().max(col_up[j].abs());
     let fin = |x: f64| if x.is_finite() { x } else { 0.0 };
     // 試作 `ENOMOTO_MIP_SPARSIFY_SIGN` (既定は切、analysis/bab6iter_20261226 の 9 節): 不等式の行の書き換えを係数の符号で見送る。
@@ -17868,6 +17906,9 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
                     }
                 }
                 rmin[row] = mn;
+                if !fresh.is_empty() {
+                    fresh[row] += err + scale.abs() * fresh[e];
+                }
             }
             if let Some(o) = ops.as_deref_mut() {
                 o.push((row, e, scale));
@@ -17920,6 +17961,18 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
                 let t = crate::presolve::rowerr::tag(&v, er[i]);
                 row_lo[i] -= t;
                 row_up[i] += t;
+            }
+            if let Some(&err) = fresh.get(i) {
+                // 今の行の大きさから見た見積もり (4 ε) で足りる行は覚えない ([`crate::presolve::rowerr::Rewrite::note`] と同じ)
+                let now = fin(row_lo[i].abs()).max(fin(row_up[i].abs())) + v.iter().map(|&(j, a)| fin(a.abs() * maxb(j))).sum::<f64>();
+                if err > 4.0 * f64::EPSILON * now {
+                    crate::presolve::rowerr::carry_small(&v, err);
+                    // 1 列だけになった不等式はすぐ境界になり、誤差を引き継ぐ先がないので、辺を緩める
+                    if v.len() == 1 && row_lo[i] < row_up[i] {
+                        row_lo[i] -= err;
+                        row_up[i] += err;
+                    }
+                }
             }
             rows[i] = v;
         }
