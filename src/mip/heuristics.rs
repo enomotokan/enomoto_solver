@@ -3056,7 +3056,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     pub(super) fn rens_resume(&mut self) -> bool {
         let Some(ps) = self.rens_paused.take() else { return false };
         let node_limit = ((ps.node_limit as f64) * self.submip_node_mult) as u64;
-        let (secs, _) = self.submip_time_limit();
+        let secs = self.submip_time_limit().0.min(self.rens_cont_secs);
         let cutoff = self.prune_limit();
         if secs <= 0.0 || node_limit <= ps.nodes {
             drop(ps);
@@ -4105,7 +4105,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let p = self.p;
         let mut lo = self.dom.lo.clone();
         let mut up = self.dom.up.clone();
-        let (mut nint, mut nfix) = (p.lost_int, p.lost_int);
+        // 試作 `ENOMOTO_MIP_RENSCONT` の `g` ([`super::solver::renscont`]): 前処理で消えた整数列を固定に数えない
+        let lost = if super::solver::renscont('g') && !self.params.submip { 0 } else { p.lost_int };
+        let (mut nint, mut nfix) = (lost, lost);
         for j in 0..p.n {
             if !p.is_int[j] {
                 continue;
@@ -4122,6 +4124,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::RENS_OLD_FILL, nfix as f64, 0.5 * nint as f64);
+        if self.params.verbose && !self.params.submip && self.nodes <= 1 {
+            eprintln!("MIP:   RENS gate: {} of {} integer columns integral in the LP, {} more removed by the presolve (counted {lost})", nfix - lost, nint - lost, p.lost_int);
+        }
+        self.rens_launch = (self.incumbent.as_ref().map(|(z, _)| *z), Some(Instant::now()));
         if nint == 0 || (!crate::noconst_pre::np(crate::noconst_pre::Np::RensF) && (nfix as f64) < 0.5 * nint as f64) {
             return false;
         }
