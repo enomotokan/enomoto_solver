@@ -1,10 +1,10 @@
-"""行を足す場所の比べ: python3.13 place.py 作業所 秒 種,.. 問題... → place.jsonl (4T・1 問ずつ。済みは飛ばす)
+"""行を足す場所の比べ: python3.13 place.py 作業所 秒 種,.. 問題... → place_<環境 HOST_TAG>.jsonl (4T・1 問ずつ。済みは飛ばす)
 入力はどの腕も同じ「当方の前処理の後の問題」(ENOMOTO_MIP_CAPAGG_DUMP の .mps)。だから違いは行の足し方だけ。
  base = 何も足さない / cut = ENOMOTO_MIP_CAPAGG=am (カットとして) / row = am の行のうち根の終わりの LP に残っていた行を、初めから問題の行として持つ。
  cutd・rowd = 札 d (双対値が 0 の行を根の終わりで外す) をつけた同じ物。行は 1T・種 1 で 1 度だけ作る (作る秒は row の秒に入れない。`make` に書く)。表は `python3.13 place.py sum`。"""
 import gzip, json, math, os, subprocess, sys, time
 from pathlib import Path
-D = Path(__file__).resolve().parent; R = D.parents[1]; F = D / "place.jsonl"; ARMS = ("base", "cut", "cutd", "row", "rowd"); rows = [json.loads(l) for l in open(F)] if F.exists() else []
+D = Path(__file__).resolve().parent; R = D.parents[1]; F = D / f"place_{os.environ.get('HOST_TAG', '1')}.jsonl"; ARMS = ("base", "cut", "cutd", "row", "rowd"); rows = [json.loads(l) for f in (sorted(D.glob("place_*.jsonl")) if sys.argv[1] == "sum" else [F] if F.exists() else []) for l in open(f)]
 if sys.argv[1] == "sum":
     X = {(r["p"], r["seed"], r["arm"]): r for r in rows}
     def t(r):
