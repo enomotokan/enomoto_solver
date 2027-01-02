@@ -4,7 +4,8 @@
 set -eu
 v=$1; H=$(cd "$(dirname "$0")/.." && pwd); R=$(git -C "$H" rev-parse --show-toplevel); D=/home/user/rel040/$v; mkdir -p /home/user/rel040
 M="$(git -C "$R" rev-parse --absolute-git-dir)/measuring"; if [ -f "$M" ] && kill -0 "$(sed -n 's/^pid //p' "$M")" 2>/dev/null; then echo "計測中なので作らない"; exit 1; fi
-mapfile -t P < <(grep -v '^#' "$H/picks.txt" | awk 'NF{print $1}')
+L="$H/picks_$v.txt"; [ -f "$L" ] || L="$H/picks.txt"  # 固定した版は picks_<名前>.txt
+mapfile -t P < <(grep -v '^#' "$L" | awk 'NF{print $1}')
 git -C "$R" cat-file -e "${P[0]}^{commit}" 2>/dev/null || git -C "$R" fetch -q --depth 1 origin "${P[0]}"
 [ -d "$D" ] || git -C "$R" worktree add -q --detach "$D" "${P[0]}"; cd "$D"; git checkout -q --detach "${P[0]}"
 for c in "${P[@]:1}"; do
