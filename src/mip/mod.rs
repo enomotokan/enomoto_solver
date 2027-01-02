@@ -17715,6 +17715,10 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
     let mut errs: Option<Vec<f64>> = (crate::presolve::rowerr::any() && tunable!("ENOMOTO_T_ROWERR_SPARSIFY", 1usize, usize) != 0)
         .then(|| rows.iter().map(|row| crate::presolve::rowerr::get(row.iter().copied())).collect::<Vec<f64>>())
         .filter(|v| v.iter().any(|&e| e > 0.0));
+    // 書き換えの足し引きで新しく積もる丸めの誤差 (`ENOMOTO_T_ROWERR_SPARSIFY_NEW`、`=0` で以前の動き)。見送るほどでない桁落ちでも、後の代入で行の係数が
+    // 縮むと広がる: 係数 8.67 を 0.875 に縮めた行の誤差 2.7e-15 が、係数の強化と代入で係数 1.25e-9 だけになった行で x <= 0.999998 になり、整数列の上限が 0 に
+    // 切り下がって最適解を切った (round_mip_10606、analysis/preswap_20270102 の 5 節)。右辺は動かさず、小さい誤差 ([`crate::presolve::rowerr::carry_small`]) として渡す
+    let mut fresh: Vec<f64> = if cancel && tunable!("ENOMOTO_T_ROWERR_SPARSIFY_NEW", 1usize, usize) != 0 { vec![0.0; rows.len()] } else { Vec::new() };
     let maxb = |j: usize| col_lo[j].abs().max(col_up[j].abs());
     let fin = |x: f64| if x.is_finite() { x } else { 0.0 };
     // 試作 `ENOMOTO_MIP_SPARSIFY_SIGN` (既定は切、analysis/bab6iter_20261226 の 9 節): 不等式の行の書き換えを係数の符号で見送る。
@@ -17904,6 +17908,9 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
                     }
                 }
                 rmin[row] = mn;
+                if !fresh.is_empty() {
+                    fresh[row] += err + scale.abs() * fresh[e];
+                }
             }
             if let Some(o) = ops.as_deref_mut() {
                 o.push((row, e, scale));
@@ -17956,6 +17963,18 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
                 let t = crate::presolve::rowerr::tag(&v, er[i]);
                 row_lo[i] -= t;
                 row_up[i] += t;
+            }
+            if let Some(&err) = fresh.get(i) {
+                // 今の行の大きさから見た見積もり (4 ε) で足りる行は覚えない ([`crate::presolve::rowerr::Rewrite::note`] と同じ)
+                let now = fin(row_lo[i].abs()).max(fin(row_up[i].abs())) + v.iter().map(|&(j, a)| fin(a.abs() * maxb(j))).sum::<f64>();
+                if err > 4.0 * f64::EPSILON * now {
+                    crate::presolve::rowerr::carry_small(&v, err);
+                    // 1 列だけになった不等式はすぐ境界になり、誤差を引き継ぐ先がないので、辺を緩める
+                    if v.len() == 1 && row_lo[i] < row_up[i] {
+                        row_lo[i] -= err;
+                        row_up[i] += err;
+                    }
+                }
             }
             rows[i] = v;
         }
