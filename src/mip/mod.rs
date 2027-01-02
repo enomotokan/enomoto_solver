@@ -17718,13 +17718,37 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
     let mut errs: Option<Vec<f64>> = (crate::presolve::rowerr::any() && tunable!("ENOMOTO_T_ROWERR_SPARSIFY", 1usize, usize) != 0)
         .then(|| rows.iter().map(|row| crate::presolve::rowerr::get(row.iter().copied())).collect::<Vec<f64>>())
         .filter(|v| v.iter().any(|&e| e > 0.0));
-    // 書き換えの足し引きで新しく積もる丸めの誤差 (`ENOMOTO_T_ROWERR_SPARSIFY_NEW`、`=0` で以前の動き)。見送るほどでない桁落ちでも、後の代入で行の係数が
+    // 書き換えの足し引きで新しく積もる丸め (`ENOMOTO_T_ROWERR_SPARSIFY_NEW`、`=0` で以前の動き)。見送るほどでない桁落ちでも、後の代入で
     // 縮むと広がる: 係数 8.67 を 0.875 に縮めた行の誤差 2.7e-15 が、係数の強化と代入で係数 1.25e-9 だけになった行で x <= 0.999998 になり、整数列の上限が 0 に
-    // 切り下がって最適解を切った (round_mip_10606、analysis/preswap_20270102 の 5 節)。右辺は動かさず、小さい誤差 ([`crate::presolve::rowerr::carry_small`]) として渡す
-    let mut fresh: Vec<f64> = if cancel && tunable!("ENOMOTO_T_ROWERR_SPARSIFY_NEW", 1usize, usize) != 0 { vec![0.0; rows.len()] } else { Vec::new() };
+    // 切り下がって最適解を切った (round_mip_10606、analysis/preswap_20270102 の 5 節)。右辺は動かさず、小さい誤差 ([`crate::presolve::rowerr::carry_small`]) として渡す。
+    // 大きさの見積もりを足していくと、書き換えた行で次の行を書き換える鎖で段ごとに倍になる (supportcase20 は 298 段で 5.9e77 になり、行が消えた)。
+    // そこで、正しい行との食い違いを列ごとに **符号つきで** 運ぶ: 行と同じ足し引きなので、行と同じように打ち消し合う。1 回の丸めの余りは厳密に出せる
+    // (整数の係数なら 0)。`dev[i]` = (列ごとの 正しい係数 − 今の係数、下限・上限の同じ差)
+    // もう 1 つの元は、疎化の前の行の係数と辺が 1/3 のように倍精度でちょうど表せない分 (1 つ ε 以内、`noise`。10606 はこちら)。向きは分からないが行ごとに
+    // 1 つなので、どの行を何倍足したか (`comb`、これも符号つき) を運べば、鎖で打ち消し合う分は数えずに済む
+    let mut dev: Vec<(HashMap<usize, f64>, f64, f64)> = if cancel && tunable!("ENOMOTO_T_ROWERR_SPARSIFY_NEW", 1usize, usize) != 0 { vec![Default::default(); rows.len()] } else { Vec::new() };
+    let mut comb: Vec<HashMap<usize, f64>> = vec![Default::default(); dev.len()];
+    // `old + s a` を `v` と計算したときの余り (正しい値 − v)
+    let lost = |old: f64, s: f64, a: f64, v: f64| -> f64 {
+        let p = s * a;
+        let t = old + p;
+        let b = t - old;
+        ((old - (t - b)) + (p - b)) + s.mul_add(a, -p) + (t - v)
+    };
     let term_range = tunable!("ENOMOTO_T_SPARSIFY_TERM_RANGE", 1usize, usize) != 0;
     let maxb = |j: usize| col_lo[j].abs().max(col_up[j].abs());
     let fin = |x: f64| if x.is_finite() { x } else { 0.0 };
+    // 疎化の前の行の、ちょうど表せない数 (単精度に直すと変わる数で見分ける) の丸めが活動量と辺を動かす量の上限
+    let noise: Vec<f64> = if dev.is_empty() {
+        Vec::new()
+    } else {
+        let e = |v: f64| if v.is_finite() && v as f32 as f64 != v && v != v.round() { f64::EPSILON * v.abs() } else { 0.0 };
+        (0..m).map(|i| e(row_lo[i]).max(e(row_up[i])) + rows[i].iter().map(|&(j, a)| fin(e(a) * maxb(j))).sum::<f64>()).collect()
+    };
+    // 食い違いが行の活動量と辺を動かす量の上限
+    let dev_err = |i: usize, d: &(HashMap<usize, f64>, f64, f64), c: &HashMap<usize, f64>| {
+        d.1.abs().max(d.2.abs()) + d.0.iter().map(|(&j, &v)| fin(v.abs() * maxb(j))).sum::<f64>() + noise[i] + c.iter().map(|(&k, &v)| v.abs() * noise[k]).sum::<f64>()
+    };
     // 試作 `ENOMOTO_MIP_SPARSIFY_SIGN` (既定は切、analysis/bab6iter_20261226 の 9 節): 不等式の行の書き換えを係数の符号で見送る。
     // `f` = 残る係数のどれかの符号が裏返る書き換えを見送る、`b` = 整数列の符号がそろった行を正負の混ざった行にする書き換えを見送る、
     // `u` = 整数列の符号がそろった行で、残る係数の符号が裏返る書き換えだけを見送る 、
@@ -17901,6 +17925,9 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
                     let added = re.iter().filter(|x| !r[row].contains_key(&x.0)).map(|x| (scale * x.1).abs());
                     let fine = kept.chain(added).filter(|&v| v > small).fold(1.0, f64::min);
                     if !(lost <= small * fine) {
+                        if env_str!("ENOMOTO_MIP_DEBUG_SPARSIFY").is_some() {
+                            eprintln!("MIP:   sparsify(highs) row {row} by equation {e} x {scale} skipped: dropped terms {lost:e} > {small:e} x {fine:e}");
+                        }
                         continue;
                     }
                 }
@@ -17934,10 +17961,51 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
                         continue;
                     }
                 }
-                rmin[row] = mn;
-                if !fresh.is_empty() {
-                    fresh[row] += err + scale.abs() * fresh[e];
+                if !dev.is_empty() {
+                    let mut d = dev[row].clone();
+                    let de = &dev[e];
+                    for (&j, &v) in &de.0 {
+                        *d.0.entry(j).or_insert(0.0) += scale * v;
+                    }
+                    d.1 += scale * de.1;
+                    d.2 += scale * de.2;
+                    for &(j, a) in &re {
+                        let old = r[row].get(&j).copied().unwrap_or(0.0);
+                        let v = old + scale * a;
+                        // 下で捨てる係数は 0 になる (両側を緩めて捨てる分は数えない)
+                        let residue = v.abs() > small && v.abs() <= crate::sparse::residue_top(old.abs() + (scale * a).abs());
+                        let l = lost(old, scale, a, if v.abs() <= small { 0.0 } else { v }) + if residue && row_lo[row] == row_up[row] { v } else { 0.0 };
+                        if l != 0.0 {
+                            *d.0.entry(j).or_insert(0.0) += l;
+                        }
+                    }
+                    for (side, t) in [(row_lo[row], &mut d.1), (row_up[row], &mut d.2)] {
+                        if side.is_finite() {
+                            *t += lost(side, scale, rhs, side + scale * rhs);
+                        }
+                    }
+                    d.0.retain(|_, v| *v != 0.0);
+                    let mut c = comb[row].clone();
+                    for (&k, &v) in comb[e].iter().chain((noise[e] > 0.0).then_some((&e, &1.0))) {
+                        *c.entry(k).or_insert(0.0) += scale * v;
+                    }
+                    c.retain(|_, v| *v != 0.0);
+                    // 食い違いが行の許容を越え、今の行の大きさから見た見積もり (4 ε) でも足りないなら、行を緩めて LP を弱くするより書き換えない方がよい
+                    let now = dev_err(row, &d, &c);
+                    if now > domain::FEASTOL {
+                        let coef: HashMap<usize, f64> = re.iter().copied().collect();
+                        let mag = side(row_lo[row] + scale * rhs).max(side(row_up[row] + scale * rhs))
+                            + r[row].iter().map(|(&j, &v)| fin((v + scale * coef.get(&j).copied().unwrap_or(0.0)).abs() * maxb(j))).sum::<f64>()
+                            + re.iter().filter(|x| !r[row].contains_key(&x.0)).map(|&(j, a)| fin((scale * a).abs() * maxb(j))).sum::<f64>();
+                        if now > 4.0 * f64::EPSILON * mag {
+                            crate::presolve::rowerr::count(7);
+                            continue;
+                        }
+                    }
+                    comb[row] = c;
+                    dev[row] = d;
                 }
+                rmin[row] = mn;
             }
             if let Some(o) = ops.as_deref_mut() {
                 o.push((row, e, scale));
@@ -17991,7 +18059,8 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
                 row_lo[i] -= t;
                 row_up[i] += t;
             }
-            if let Some(&err) = fresh.get(i) {
+            if let Some(d) = dev.get(i) {
+                let err = dev_err(i, d, &comb[i]);
                 // 今の行の大きさから見た見積もり (4 ε) で足りる行は覚えない ([`crate::presolve::rowerr::Rewrite::note`] と同じ)
                 let now = fin(row_lo[i].abs()).max(fin(row_up[i].abs())) + v.iter().map(|&(j, a)| fin(a.abs() * maxb(j))).sum::<f64>();
                 if err > 4.0 * f64::EPSILON * now {
@@ -18602,6 +18671,25 @@ mod tests {
             }
         }
         assert!(total > 100, "only {total} coefficients tightened");
+    }
+
+    /// 累積和の等式 `Σ_{j <= i} a x_j + y_i = b` (supportcase20 の形) は、隣の行との差へ鎖で疎化される。積もる丸めの見積もりが段ごとに倍になると
+    /// 行が緩んで消える (2^60 倍) ので、元の丸めの定数倍に収まることと、疎化が見送られずに進むことを見る
+    #[test]
+    fn sparsify_error_does_not_grow_along_a_chain() {
+        use crate::presolve::rowerr;
+        for a in [3.0, 1.0 / 3.0] {
+            let _scope = rowerr::Scope::enter();
+            let m = 60;
+            let mut rows: Vec<Vec<(usize, f64)>> = (0..m).map(|i| (0..=i).map(|j| (j, a)).chain([(m + i, 1.0)]).collect()).collect();
+            let (mut lo, mut up) = (vec![7.0; m], vec![7.0; m]);
+            let (n, nnz) = (2 * m, rows.iter().map(|r| r.len()).sum::<usize>());
+            sparsify_rows_highs(&mut rows, &mut lo, &mut up, &vec![false; n], &vec![0.0; n], &vec![10.0; n], n, None, None);
+            assert!(rows.iter().map(|r| r.len()).sum::<usize>() * 4 < nnz, "{rows:?}");
+            let worst = rows.iter().map(|r| rowerr::small(r)).fold(0.0, f64::max);
+            // 一番長い行の丸め (ε × 60 項 × 10 / 3 + 右辺) の数倍まで
+            assert!(worst <= if a == 3.0 { 0.0 } else { 4.0 * f64::EPSILON * 210.0 }, "{a}: {worst:e}");
+        }
     }
 
     #[test]

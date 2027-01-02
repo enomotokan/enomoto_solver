@@ -12775,6 +12775,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 let upper = x[j] > up + 1e-6;
                 let in_changes = changes.iter().any(|c| c.col == j && c.upper == upper);
+                if let Some(k) = self.dom.last_change_of(j, upper).and_then(|c| super::domain::cut_reason_id(c.1 as i32)) {
+                    if let Some((row, rhs)) = self.cut_arena.get(k) {
+                        let act: f64 = row.iter().map(|&(j, a)| a * x[j]).sum();
+                        eprintln!("MIP_DEBUG_SOL:   pool cut {k}: {row:?} <= {rhs:e}, debug activity {act:e}");
+                    }
+                }
                 match self.dom.last_change_of(j, upper) {
                     Some((pos, reason, old, new)) => eprintln!("MIP_DEBUG_SOL:   node {} thread {}: col {j} (x_dbg {}) {} bound {old} -> {new} set by stack entry {pos} of {} (reason {reason}; in this node's branches: {in_changes}); global [{}, {}]", self.nodes, self.pool_tid, x[j], if upper { "upper" } else { "lower" }, self.dom.stack_len(), self.dom.global_lo[j], self.dom.global_up[j]),
                     None => eprintln!("MIP_DEBUG_SOL:   node {} thread {}: col {j} (x_dbg {}) {} bound [{lo}, {up}] is in the root state (not on the stack); global [{}, {}]", self.nodes, self.pool_tid, x[j], if upper { "upper" } else { "lower" }, self.dom.global_lo[j], self.dom.global_up[j]),
