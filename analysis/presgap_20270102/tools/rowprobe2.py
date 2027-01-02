@@ -5,7 +5,7 @@ from lib import *
 def run(m,ex,t1,t2,mul,mode,x):
     A=m['A'].tocsr(); A.sort_indices(); cl=lambda v:np.clip(np.asarray(v,float),-1e30,1e30); f=tempfile.mktemp(dir=os.environ.get('TMPDIR'))
     with open(f,'wb') as g: np.array([*A.shape,A.nnz],np.int64).tofile(g); [np.asarray(v,t).tofile(g) for v,t in ((A.indptr,np.int32),(A.indices,np.int32),(A.data,float),(cl(m['rl']),float),(cl(m['ru']),float),(cl(m['lb']),float),(cl(m['ub']),float),(m['I'],np.int8),(x,float))]
-    r=subprocess.run([ex,f,str(t1),str(t2),str(mul),mode],capture_output=True,text=True,timeout=t1+t2+120); o=f+'.out'; q=dict(m,cn=None,rn=None); M,N=A.shape
+    r=subprocess.run([ex,f,str(t1),str(t2),str(mul),mode],capture_output=True,text=True,timeout=t1+t2+120); o=f+'.out'; sys.stderr.write(r.stderr); q=dict(m,cn=None,rn=None); M,N=A.shape
     if os.path.exists(o):
         v=np.fromfile(o); os.remove(o); v=np.where(v>=1e29,INF,np.where(v<=-1e29,-INF,v))
         if mode=='row': q['rl'],q['ru'],q['lb'],q['ub']=v[:M],v[M:2*M],v[2*M:2*M+N],v[2*M+N:]

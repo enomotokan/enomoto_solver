@@ -1,6 +1,7 @@
 // 行の試し: 行の活動 Σ a x を 1 本の列と見て「端の値」と仮定し、伝播 (段 1) とその下の 1 列ずつの試し (段 2) で矛盾すれば端を 1 段締める。
 // 使い方: rowprobe2 <入力 (rowprobe2.py が書く)> <段 1 の秒> <段 2 の秒> <段 2 の 1 行の手間の上限 (非零の何倍)> <mode>。mode = row: 行の試し、col: 0-1 の列の段 1 の試しを飽きるまで
 #include <cstdio>
+#include <string>
 #include <cstdlib>
 #include <cmath>
 #include <vector>
@@ -46,13 +47,13 @@ int main(int c,char**a){ FILE*f=fopen(a[1],"rb"); long h[3]; if(fread(h,8,3,f)!=
     if(!b||z<2||g==0)continue; for(int e=rp[i];e<rp[i+1];e++)if(0)act[i]+=0;
     D L=max(rl[i],nmn[i]?-INF:mn[i]),U=min(ru[i],nmx[i]?INF:mx[i]); if(L>-INF){L=g*ceil(L/g-1e-6);} if(U<INF)U=g*floor(U/g+1e-6); if(L>=U)continue;
     if(L>-INF){ncand++; if(act[i]<L+g-1e-6)C.push_back({(L+g-act[i])/g/sqrt((D)z),i,false,g});} if(U<INF){ncand++; if(act[i]>U-g+1e-6)C.push_back({(act[i]-U+g)/g/sqrt((D)z),i,true,g});} }
-  stable_sort(C.begin(),C.end(),[](const Z&p,const Z&q){return p.s>q.s;}); int s1=0,h1=0,s2=0,h2=0; long w1=0; double tt1=0; vector<pair<int,int>> H; vector<char> dn(C.size(),0); W=0;
+  stable_sort(C.begin(),C.end(),[](const Z&p,const Z&q){return p.s>q.s;}); int s1=0,h1=0,s2=0,h2=0; long w1=0; double tt1=0; vector<pair<int,int>> H; vector<char> dn(C.size(),0); W=0; if(getenv("ONLY2")){ vector<Z> K; for(char*q=strtok(getenv("ONLY2"),",");q;q=strtok(0,",")){int r,u; if(sscanf(q,"%d:%d",&r,&u)==2)for(auto&z:C)if(z.i==r&&z.up==(u==1))K.push_back(z);} C=K; dn.assign(C.size(),0); } if(getenv("ONLY")){ vector<Z> K; for(char*q=strtok(getenv("ONLY"),",");q;q=strtok(0,","))for(auto&z:C)if(z.i==atoi(q)&&!z.up)K.push_back(z); C=K; }
   // 1 つ試す: 戻り値 0 = 締まらない、1 = 段 1、2 = 段 2
   auto test=[&](Z&z,bool dp,double tend)->int{ int i=z.i; D L=max(rl[i],nmn[i]?-INF:mn[i]),U=min(ru[i],nmx[i]?INF:mx[i]); if(L>-INF)L=z.g*ceil(L/z.g-1e-6); if(U<INF)U=z.g*floor(U/z.g+1e-6); if(L>=U)return -1;
     size_t k=tr.size(); if(z.up){if(U>=INF)return -1;tr.push_back({2,i,rl[i]});rl[i]=U;}else{if(L<=-INF)return -1;tr.push_back({3,i,ru[i]});ru[i]=L;} if(!inq[i]){inq[i]=1;Q.push_back(i);} int r=!prop(one)?1:dp&&deep((long)(mul*nz),one,tend,k)?2:0; undo(k);
     if(r){ if(z.up)ru[i]=U-z.g; else rl[i]=L+z.g; if(!inq[i]){inq[i]=1;Q.push_back(i);} if(!prop(20*one)){return -9;} H.push_back({i,z.up}); } return r; };
   int bad=0; for(size_t k=0;k<C.size()&&now()<t1;k++){ int r=test(C[k],false,t1); if(r==-9){bad=1;break;} s1++; if(r==1){h1++;dn[k]=1;} if(r<0)dn[k]=1; } tt1=now(); w1=W; size_t H1=H.size(); double te=tt1+t2,ft=-1;
-  for(size_t k=0;k<C.size()&&now()<te&&!bad;k++){ if(dn[k])continue; int r=test(C[k],true,te); if(r==-9){bad=1;break;} s2++; if(r>0){h2++; if(ft<0)ft=now()-tt1;} }
+  for(size_t k=0;k<C.size()&&now()<te&&!bad;k++){ if(dn[k])continue; long wa=W; int r=test(C[k],true,te); if(getenv("ONLY"))fprintf(stderr,"row %d up %d len %d -> %d work/nz %.1f t %.2f\n",C[k].i,C[k].up,rp[C[k].i+1]-rp[C[k].i],r,(D)(W-wa)/nz,now()); if(r==-9){bad=1;break;} s2++; if(r>0){h2++; if(ft<0)ft=now()-tt1;} }
   int nf=0; for(int j=0;j<n;j++)if(in[j]&&lb[j]==ub[j])nf++;
   printf("{\"mode\": \"row\", \"ends\": %d, \"cand\": %zu, \"seen1\": %d, \"hit1\": %d, \"t1\": %.2f, \"work1\": %.3g, \"seen2\": %d, \"hit2\": %d, \"first2\": %.2f, \"t2\": %.2f, \"work2\": %.3g, \"bad\": %d}\n",ncand,C.size(),s1,h1,tt1,(D)w1,s2,h2,ft,now()-tt1,(D)(W-w1),bad);
   FILE*g=fopen((string(a[1])+".out").c_str(),"wb"); fwrite(rl.data(),8,m,g);fwrite(ru.data(),8,m,g);fwrite(lb.data(),8,n,g);fwrite(ub.data(),8,n,g); fclose(g); }
