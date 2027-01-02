@@ -1,0 +1,244 @@
+//! 試作 `ENOMOTO_MIP_ROWPROBE` (既定は切、analysis/presgap_20270102 の 16 節、利用者の提案 2027-01-02): 行の試し。
+//! 行の活動 `Σ a x` を 1 本の列と見て「端の値」と仮定し、LCG を手間の上限つきで回す ([`super::lcg::Engine::solve_under`])。矛盾したら行の端を締める。
+//! 列の試し固定 (`prelcg` の `P`) が見るのは列 1 本の仮定だけで、数えの列 `y = Σ x` は前処理が先に代入で消すので、「Σ x = 0」は試せない
+//! (neos-3216931-puriri: 行 5 本で根の LP 58940 → 60415)。
+//!
+//! - 仮定: 活動の端が行の活動の端 (全部の列が端の側) と一致する行だけ。文字の連言で置けるので補助の列は要らない。
+//! - 矛盾の核 `C` (使った仮定だけ) から: どの実行可能解でも `C` の列の 1 本以上が端から 1 段以上動く。よって活動は端から
+//!   `m = min_{j∈C} |a_j|` 以上離れる (整数列なので 1 段 = 1)。行の側を `端 + m` に締める。
+//! - 核の外の列 k は、`端 + m + |a_k|` が行の反対側を越えるなら端に固定できる (`Σ_{96} x ≤ 1` で核が 40 本なら残りの 56 本が 0)。
+//! - 打ち切り値・対称性を崩す行は使わない (実行可能性だけの推論)。置き場所は対称性の検出の後・崩す行を足す前で、実行可能な解の集合は変わらない。
+//! - 順: 「締まれば今の LP 解が切れる」行だけを、LP 解の近さ ÷ √長さ の順と、近さ × 仮定で決まる自由な列の数の順で交互に。
+//! - 手間: 1 行 `ENOMOTO_T_MIP_ROWPROBE_ROW`、全体 `ENOMOTO_T_MIP_ROWPROBE_TOTAL` (ticks、1e9 がおよそ 1 秒) まで。秒は期限だけに使う。
+use super::conflict_pool::Lit;
+use super::domain::Domain;
+use super::lcg::{Engine, Host, Leaf, Params, Under};
+use super::lp::{LpStatus, SolveLimits};
+use super::problem::MipProblem;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+pub(crate) fn on() -> bool {
+    env_str!("ENOMOTO_MIP_ROWPROBE").is_some_and(|v| !v.is_empty() && v != "0" && v != "off")
+}
+
+/// 葉・解に着いたら止める (仮定の下に矛盾がなさそうなので、その行は締まらない)
+struct H<'a> {
+    p: &'a MipProblem,
+    stop: &'a AtomicBool,
+    leaf: bool,
+    sol: Option<Vec<f64>>,
+}
+
+impl Host for H<'_> {
+    fn limit(&self) -> f64 {
+        if crate::cancel::halted() || super::presolve_secs_left().is_some_and(|t| t <= 0.0) {
+            self.stop.store(true, Ordering::Relaxed);
+        }
+        f64::INFINITY
+    }
+    fn on_solution(&mut self, x: &[f64]) {
+        self.sol = Some(x.to_vec());
+        self.stop.store(true, Ordering::Relaxed);
+    }
+    fn leaf(&mut self, d: &Domain) -> Leaf {
+        self.leaf = true;
+        self.stop.store(true, Ordering::Relaxed);
+        if (0..self.p.n).all(|j| d.lo[j] >= d.up[j]) {
+            let x: Vec<f64> = d.lo[..self.p.n].to_vec();
+            if self.p.is_feasible(&x, 1e-6) {
+                return Leaf::Feasible(x);
+            }
+        }
+        Leaf::Pending(1)
+    }
+}
+
+/// 候補: 行 `i` の下の端 (`up` = false) か上の端
+struct Cand {
+    i: usize,
+    up: bool,
+    /// 締まったときに LP 解が切れる量 (段の大きさで割った値、1 まで)
+    d: f64,
+    free: usize,
+    len: usize,
+}
+
+/// 行 `i` の端の値 (活動の端が行の側と一致するか、行の側がそれより緩いとき) と最小の段。使えなければ `None`
+fn end_of(p: &MipProblem, i: usize, up: bool) -> Option<(f64, f64, usize)> {
+    let (mut act, mut g, mut free) = (0.0f64, f64::INFINITY, 0usize);
+    for &(j, a) in &p.rows[i] {
+        if p.col_lo[j] >= p.col_up[j] {
+            act += a * p.col_lo[j];
+            continue;
+        }
+        let b = if (a > 0.0) != up { p.col_lo[j] } else { p.col_up[j] };
+        if !p.is_int[j] || !b.is_finite() {
+            return None;
+        }
+        act += a * b;
+        g = g.min(a.abs());
+        free += 1;
+    }
+    let tol = 1e-6 * (1.0 + act.abs());
+    let side = if up { p.row_up[i] } else { p.row_lo[i] };
+    // 行の側がもう活動の端より内にあれば、全部の列を端に置く仮定は初めから矛盾で、何も足さない
+    (free >= 2 && if up { side >= act - tol } else { side <= act + tol }).then_some((act, g, free))
+}
+
+/// 対称性の検出の後の問題に行の試しを当てる。行の側と列の境界だけを変える
+pub(crate) fn run(mut p: MipProblem, verbose: bool) -> MipProblem {
+    if p.m == 0 || p.n == 0 {
+        return p;
+    }
+    let t0 = std::time::Instant::now();
+    let tk0 = crate::ticks::total();
+    // 今の LP 解 (順と候補の絞りだけに使う)
+    let mut lp = super::presolve_lp(&p, &p.col_lo, &p.col_up, &p.cost);
+    let lim = SolveLimits { deadline: super::presolve_deadline(), ..Default::default() };
+    if super::prelcg::no_race(|| lp.solve(&lim)) != LpStatus::Optimal {
+        return p;
+    }
+    let (x, z0) = (lp.col_values(), lp.objective());
+    let tk1 = crate::ticks::total();
+    let mut c: Vec<Cand> = Vec::new();
+    for i in 0..p.m {
+        let act: f64 = p.rows[i].iter().map(|&(j, a)| a * x[j]).sum();
+        for up in [false, true] {
+            if let Some((e, g, free)) = end_of(&p, i, up) {
+                let d = (if up { act - e + g } else { e + g - act }) / g;
+                // 締めた先が行の反対側を越えるもの (端の値しか取れない行) も、矛盾すれば実行不能なので試さない
+                let room = if up { p.row_lo[i] <= e - g + 1e-6 } else { p.row_up[i] >= e + g - 1e-6 };
+                if d > 1e-6 && room {
+                    c.push(Cand { i, up, d: d.min(1.0), free, len: p.rows[i].len() });
+                }
+            }
+        }
+    }
+    let ncand = c.len();
+    if ncand == 0 {
+        return p;
+    }
+    let order = |key: &dyn Fn(&Cand) -> f64| {
+        let mut o: Vec<usize> = (0..c.len()).collect();
+        o.sort_by(|&a, &b| key(&c[b]).total_cmp(&key(&c[a])).then(a.cmp(&b)));
+        o
+    };
+    let (o1, o2) = (order(&|c| c.d / (c.len as f64).sqrt()), order(&|c| c.d * c.free as f64));
+    let mut used = vec![false; c.len()];
+    let seq: Vec<usize> = o2.iter().zip(&o1).flat_map(|(&a, &b)| [a, b]).filter(|&k| !std::mem::replace(&mut used[k], true)).collect();
+
+    let mut dom = Domain::new(&p);
+    if !dom.propagate(&p) {
+        return p;
+    }
+    let phase: Vec<f64> = x.clone();
+    let mut eng = Engine::new(&p, &dom, phase.clone(), true);
+    let row_cap = tunable!("ENOMOTO_T_MIP_ROWPROBE_ROW", 1e8, f64);
+    let total = tunable!("ENOMOTO_T_MIP_ROWPROBE_TOTAL", 3e9, f64);
+    let (mut seen, mut hit, mut fixed, mut sat, mut conf, mut core_len, mut first, mut weak) = (0usize, 0usize, 0usize, 0usize, 0u64, 0usize, -1.0f64, 0usize);
+    let stop = AtomicBool::new(false);
+    for k in seq {
+        let used = crate::ticks::total() - tk1;
+        if used >= total || crate::cancel::halted() || super::presolve_secs_left().is_some_and(|t| t <= 0.0) || eng.closed() || eng.is_tainted() {
+            break;
+        }
+        let (i, up) = (c[k].i, c[k].up);
+        // 前の締めで境界・側が変わっているかもしれないので、今の問題で端を取り直す
+        let Some((e, _, _)) = end_of(&p, i, up) else { continue };
+        let assum: Vec<Lit> = p.rows[i].iter().filter(|&&(j, _)| p.col_lo[j] < p.col_up[j]).map(|&(j, a)| if (a > 0.0) != up { (j, true, p.col_lo[j]) } else { (j, false, p.col_up[j]) }).collect();
+        seen += 1;
+        stop.store(false, Ordering::Relaxed);
+        let prm = Params { budget_ticks: row_cap.min(total - used), deadline: None, max_len: p.n, obj: &[], phase: Vec::new(), stop: Some(&stop), max_restarts: u64::MAX };
+        let mut h = H { p: &p, stop: &stop, leaf: false, sol: None };
+        let (u, o) = eng.solve_under(&p, None, &prm, &mut h, &assum);
+        conf += o.conflicts;
+        let (leaf, sol) = (h.leaf, h.sol.is_some());
+        sat += usize::from(leaf || sol || matches!(u, Under::Sat(_)));
+        let dirty = eng.is_tainted() || o.unknown_leaves > 0;
+        if let (Under::Unsat { mut core, cutoff: None }, false) = (u, dirty) {
+            if core.is_empty() {
+                break;
+            }
+            // 短い核は、それだけを仮定して矛盾を確かめ直す (学んだ節が残っているのでほぼ手間は要らない)。確かめられなければ仮定の全部を核とする。
+            // `solve_under` の核は、理由の付かない伝播 (`PRELCG=0` のときの含意の表) があると要る仮定を落とす (rpfuzz の種 100096)
+            if core.len() < assum.len() {
+                stop.store(false, Ordering::Relaxed);
+                let mut h = H { p: &p, stop: &stop, leaf: false, sol: None };
+                if !matches!(eng.solve_under(&p, None, &prm, &mut h, &core).0, Under::Unsat { cutoff: None, .. }) || eng.is_tainted() {
+                    weak += 1;
+                    core = assum.clone();
+                }
+            }
+            // 核の列の 1 本以上が端から 1 段以上動く
+            let inc: crate::fixhash::HashSet<usize> = core.iter().map(|l| l.0).collect();
+            let m = p.rows[i].iter().filter(|t| inc.contains(&t.0)).map(|t| t.1.abs()).fold(f64::INFINITY, f64::min);
+            if !m.is_finite() {
+                break;
+            }
+            let mut learn: Vec<Vec<Lit>> = vec![core.clone()];
+            let (s, other) = if up { (e - m, p.row_lo[i]) } else { (e + m, p.row_up[i]) };
+            let tol = 1e-6 * (1.0 + s.abs());
+            if if up { s < other - tol } else { s > other + tol } {
+                break; // 実行不能の証明になるが、試作では本体の求解に任せる
+            }
+            if up {
+                p.row_up[i] = p.row_up[i].min(s);
+            } else {
+                p.row_lo[i] = p.row_lo[i].max(s);
+            }
+            // 核の外の列が 1 段でも動けば行の反対側を越えるなら、端に固定
+            let out: Vec<(usize, f64)> = p.rows[i].iter().filter(|t| !inc.contains(&t.0) && p.col_lo[t.0] < p.col_up[t.0]).copied().collect();
+            for (j, a) in out {
+                let over = if up { s - a.abs() < other - tol } else { s + a.abs() > other + tol };
+                if over {
+                    if (a > 0.0) != up {
+                        let v = p.col_lo[j];
+                        p.col_up[j] = v;
+                        learn.push(vec![(j, false, v + 1.0)]);
+                    } else {
+                        let v = p.col_up[j];
+                        p.col_lo[j] = v;
+                        learn.push(vec![(j, true, v - 1.0)]);
+                    }
+                    fixed += 1;
+                }
+            }
+            eng.add_learned(&p, &learn);
+            hit += 1;
+            core_len += core.len();
+            if first < 0.0 {
+                first = t0.elapsed().as_secs_f64();
+            }
+            if verbose && hit <= 12 {
+                eprintln!("MIP: ROWPROBE row {i} ({} side, {} columns): core {} -> side {s}, conflicts {}", if up { "upper" } else { "lower" }, assum.len(), core.len(), o.conflicts);
+            }
+        }
+        // 確かめられない葉で汚れた探索役は捨てて作り直す (学んだ節も捨てる)
+        if eng.is_tainted() || dirty {
+            let mut d = Domain::new(&p);
+            if !d.propagate(&p) {
+                break;
+            }
+            eng = Engine::new(&p, &d, phase.clone(), true);
+        }
+    }
+    if verbose {
+        let (tk2, t2) = (crate::ticks::total(), t0.elapsed().as_secs_f64());
+        let z1 = if hit > 0 && env_str!("ENOMOTO_MIP_ROWPROBE_LP").is_some() {
+            let mut lp = super::presolve_lp(&p, &p.col_lo, &p.col_up, &p.cost);
+            if super::prelcg::no_race(|| lp.solve(&lim)) == LpStatus::Optimal { lp.objective() } else { f64::NAN }
+        } else {
+            f64::NAN
+        };
+        eprintln!(
+            "MIP: ROWPROBE: {ncand} candidate sides, {seen} tried, {hit} tightened (mean core {:.1}), {fixed} columns fixed, {sat} reached a leaf, {weak} cores not confirmed, {conf} conflicts; LP {:.6} -> {:.6}; ticks LP {:.2e} probe {:.2e} ({:.2}s, first {first:.2}s)",
+            core_len as f64 / hit.max(1) as f64,
+            z0 + p.offset,
+            z1 + p.offset,
+            tk1 - tk0,
+            tk2 - tk1,
+            t2
+        );
+    }
+    p
+}

@@ -52,7 +52,7 @@ if __name__ == "__main__":
     ver, t, s0, N, th, out = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5]), sys.argv[6]; tmp = tempfile.mktemp(suffix=".mps")
     if ver == "H": import highspy
     else:
-        if ver == "B2C": os.environ["ENOMOTO_MIP_CONGFIX"] = "0"  # B2 で合同式の前処理だけを切った形
+        if ver.endswith("C"): os.environ["ENOMOTO_MIP_CONGFIX"] = "0"  # その版で合同式の前処理だけを切った形
         V = "/home/user/rel040/" + ver.rstrip("C"); sys.path.insert(0, V + "/python"); from enomoto_solver import _core; assert _core.__file__.startswith(V + "/")
     with open(out + ".tmp", "w") as O:
         for sd in range(s0, s0 + N):
