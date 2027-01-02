@@ -46,6 +46,8 @@ pub struct Multifrontal {
     signs: Option<Vec<i8>>,
     /// 更新行列の配列の使い回し (確保と初めて触るときのページフォールトを減らす)。
     pool: std::sync::Mutex<Vec<Vec<f64>>>,
+    /// 子を 1 本ずつ処理する節点 ([`Self::fit`]。空ならどこも並列)
+    serial: Vec<bool>,
     /// 計測用 (`ENOMOTO_DEBUG_MF_TRACE`): 直近の分解での supernode ごとの所要時間 (ナノ秒、前線の用意を含む)。
     trace: Option<Vec<std::sync::atomic::AtomicU64>>,
     /// 更新行列を台形で持つときのかたまりの幅 ([`Front`]、0 なら正方形)。既定で台形 (`ENOMOTO_T_MF_PACKED`、既定 1。0 で
@@ -591,6 +593,7 @@ impl Multifrontal {
             seq_flops: tunable!("ENOMOTO_T_MF_SEQ_FLOPS", 2e6f64, f64),
             ea_par: tunable!("ENOMOTO_T_MF_EA_PAR", 1e6f64, f64),
             pool: std::sync::Mutex::new(Vec::new()),
+            serial: Vec::new(),
             trace: std::env::var("ENOMOTO_DEBUG_MF_TRACE").is_ok().then(|| (0..ns).map(|_| std::sync::atomic::AtomicU64::new(0)).collect()),
             signs: None,
             pack_bw: if tunable!("ENOMOTO_T_MF_PACKED", 1u8, u8) != 0 { tunable!("ENOMOTO_T_MF_PACK_BW", 128usize, usize).max(1) } else { 0 },
@@ -627,6 +630,10 @@ impl Multifrontal {
             // (古い領域は解放される)。新しく確保して小さいものを置き場に残すと、根に向かって大きくなる更新行列の大きさの数だけ
             // 置き場に配列がたまる (square41 の拡大系: 4889 本・1.8 GB。因子は 101 MB)。置き場の本数は同時に使う本数を超えない。
             // 中身は 0 で埋めてから渡すので、因子は変わらない
+            // 空きに合わせて処理の順を変えているとき ([`Self::fit`]) は、使っていない配列を全部返してから確保する
+            if !self.serial.is_empty() {
+                p.clear();
+            }
             if self.grow_now {
                 if let Some((i, _)) = p.iter().enumerate().max_by_key(|(_, b)| b.capacity()) {
                     let mut b = p.swap_remove(i);
@@ -759,6 +766,76 @@ impl Multifrontal {
         self.l.len()
     }
 
+    /// 更新行列と作業の配列の山の上からの押さえ (値の数)。部分木ごとに、逐次に処理するもの (`seq_flops` 以下) は後順の積み重なりの最大、
+    /// 並列に分ける節点 ([`Self::run`]) は、子を待つスレッドがほかの部分木を盗んで始めるので、並列に分ける子は全部が途中にあるとし、逐次の子は
+    /// 途中のものがスレッドの数まで、ほかは終わって足すのを待つもの (区切りの上限まで) とする。部分木の全部を同時に持ったときの和も押さえ。
+    ///
+    /// 押さえが `cap` を越える節点は、子を 1 本ずつ処理する (`serial` に印。子の中は並列のまま)
+    fn peak_with(&self, cap: usize, serial: &mut [bool]) -> usize {
+        let ns = self.begin.len();
+        let t = rayon::current_num_threads();
+        let u_of = |s: usize| u_len(self.pat_ptr[s + 1] - self.pat_ptr[s], self.pack_bw);
+        let split = |c: usize| self.subtree_flops[c] > self.seq_flops;
+        let (mut peak, mut all) = (vec![0usize; ns], vec![0usize; ns]);
+        for s in 0..ns {
+            let (nc, r) = (self.end[s] - self.begin[s], self.pat_ptr[s + 1] - self.pat_ptr[s]);
+            let u = u_of(s);
+            let w = if self.signs.is_some() { r * nc } else { 0 };
+            // 子は親より小さい番号
+            let kids = &self.children[s];
+            all[s] = u + w + kids.iter().map(|&c| all[c]).sum::<usize>();
+            let one = || u + kids.iter().map(|&c| peak[c]).max().unwrap_or(0).max(w);
+            serial[s] = false;
+            peak[s] = if !split(s) {
+                one()
+            } else if kids.len() == 1 && split(kids[0]) {
+                // 鎖: 子が終わってから親を用意する
+                peak[kids[0]].max(u_of(kids[0]) + u + w)
+            } else {
+                let wait_cap = (t * ((nc + r) * nc + u)).max(self.l.len());
+                let busy: usize = kids.iter().filter(|&&c| split(c)).map(|&c| peak[c]).sum();
+                let mut seq: Vec<usize> = kids.iter().filter(|&&c| !split(c)).map(|&c| peak[c] - u_of(c)).collect();
+                seq.sort_unstable_by(|a, b| b.cmp(a));
+                let wait: usize = kids.iter().filter(|&&c| !split(c)).map(|&c| u_of(c)).sum();
+                let par = (u + w.max(busy + seq.iter().take(t).sum::<usize>() + wait.min(wait_cap))).min(all[s]);
+                serial[s] = par > cap;
+                if serial[s] { one() } else { par }
+            };
+        }
+        self.roots.iter().map(|&r| peak[r]).sum()
+    }
+
+    /// 数値分解で持つ更新行列と作業の配列が `budget` (値の数) に収まるように処理の順を決め、山の押さえを返す。収まるなら前と同じ処理、
+    /// 越えるなら越える節点だけ子を 1 本ずつ処理する (並列にできる所は減るが、因子の値は変わらない)。それでも越えるなら `Err` (最小の山)
+    pub fn fit(&mut self, budget: usize) -> Result<usize, usize> {
+        // 試験用 `ENOMOTO_T_MF_FIT_MAX` (値の数): 空きがあってもここまでに抑える
+        let budget = budget.min(tunable!("ENOMOTO_T_MF_FIT_MAX", usize::MAX, usize));
+        let mut serial = vec![false; self.begin.len()];
+        let full = self.peak_with(usize::MAX, &mut serial);
+        if full <= budget {
+            self.serial = Vec::new();
+            return Ok(full);
+        }
+        // 節点ごとの上限を下げていき、全体が収まる一番大きい所を二分で探す (節点の上限が同じでも、上の節点が持つ分だけ全体は越える)
+        let (mut lo, mut hi) = (0usize, budget);
+        let least = self.peak_with(0, &mut serial);
+        if least > budget {
+            return Err(least);
+        }
+        let mut best = (least, serial.clone());
+        while hi - lo > budget / 64 + 1 {
+            let mid = lo + (hi - lo) / 2;
+            let p = self.peak_with(mid, &mut serial);
+            if p <= budget {
+                (lo, best) = (mid, (p, serial.clone()));
+            } else {
+                hi = mid;
+            }
+        }
+        self.serial = best.1;
+        Ok(best.0)
+    }
+
     /// 診断用: 使い回しの置き場にある更新行列の配列の要素数の合計 (容量) と本数。
     pub fn pool_values(&self) -> (usize, usize) {
         let p = self.pool.lock().unwrap();
@@ -825,7 +902,7 @@ impl Multifrontal {
             let mut b0 = 0;
             while b0 < kids.len() {
                 let (mut b1, mut acc) = (b0 + 1, size(kids[b0]));
-                while b1 < kids.len() && acc + size(kids[b1]) <= cap {
+                while b1 < kids.len() && !self.serial.get(bottom).is_some_and(|&x| x) && acc + size(kids[b1]) <= cap {
                     acc += size(kids[b1]);
                     b1 += 1;
                 }

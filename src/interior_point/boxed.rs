@@ -265,6 +265,22 @@ pub struct WarmStart<'a> {
     /// ギャップの、許容の倍率)。最良の点がまだ受理できない間は止めない (snp-02-004-104 は 26 反復目の一時の足踏みで止めると、
     /// 43 反復目に届く受理できる点を失った)。
     pub stale_stop: Option<(f64, f64)>,
+    /// 試作 (`ENOMOTO_IPM_PROGRESS`、analysis/lpcap_20270102): 反復の上限でなく進みで止める。まだ許容に届いていない残差 (主・双対・ギャップの
+    /// 絶対値) のどれも 1 割良くならない反復が、そこまでに使った反復より長く続いたら止める。割合 (許容の倍率) でなく絶対値で見るのは、
+    /// 許容が点の大きさにつれて動き、点が大きくなるだけで割合が下がるから
+    pub progress_stop: bool,
+    /// 初期点を IPX (HiGHS) の作り方にする (`ENOMOTO_T_IPM_INIT_IPX` と同じ。進みが止まった後のやり直しで使う)
+    pub init_ipx: bool,
+}
+
+thread_local! {
+    /// [`WarmStart::progress_stop`] で止めた印
+    static NO_PROGRESS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// [`WarmStart::progress_stop`] で止めた印を取り出して下ろす
+pub(crate) fn take_no_progress() -> bool {
+    NO_PROGRESS.with(|c| c.replace(false))
 }
 
 /// 双対実行可能と分かっているとき、乗数の大きさがこの倍数を超えたら発散とみなして証明を確かめる。
@@ -299,6 +315,8 @@ pub fn solve_box_lp_warm(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64]
         bound_gap: w.bound_gap,
         bound_pres: w.bound_pres,
         stale_stop: w.stale_stop,
+        progress_stop: w.progress_stop,
+        init_ipx: w.init_ipx,
         obj_scale: beta * gamma,
     });
     let mut r = solve_box_lp_scaled(a, &bs, &cs, &ls, &us, max_iters, warm_s.as_ref());
@@ -371,7 +389,7 @@ pub(crate) fn alt_ipm_work(kkt: Option<&IpmKkt>, nnz: usize, n: usize, p: usize)
     let w = crate::ticks::ic_weights();
     use crate::ticks::{IC_DIM, IC_NSOL, IC_VEC};
     let one = match kkt {
-        Some(k) => k.factor_work(n).iter().map(|&(i, v)| w[i] * v).sum::<f64>() + sol * k.solve_work(nnz, n + p).iter().map(|&(i, v)| w[i] * v).sum::<f64>(),
+        Some(k) => k.iter_work(nnz, n),
         None => w[IC_DIM] * (n + p) as f64 + sol * (w[IC_VEC] * (2 * nnz + n + p) as f64 + w[IC_NSOL]),
     };
     it * one
@@ -440,6 +458,10 @@ struct WarmScaled<'a> {
     bound_pres: f64,
     /// [`WarmStart::stale_stop`]
     stale_stop: Option<(f64, f64)>,
+    /// [`WarmStart::progress_stop`]
+    progress_stop: bool,
+    /// [`WarmStart::init_ipx`]
+    init_ipx: bool,
     /// 目的値の縮尺 `β γ` (内部の目的値 = 元の目的値 / (β γ))。
     obj_scale: f64,
 }
@@ -490,7 +512,7 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
     }
     if debug {
         eprintln!(
-            "IPM kkt={} nnz(A)={} nnz(L)={} flops={:.2e} setup={:.2}s",
+            "IPM kkt={} nnz(A)={} nnz(L)={} flops={:.2e} setup={:.2}s est_work={est_work:.2e}",
             if kkt.is_normal() { "normal" } else { "augmented" },
             a.compute_nnz(),
             kkt.factor_nnz(),
@@ -625,9 +647,32 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
         // 試験用 `ENOMOTO_T_IPM_INIT_IPX=1`: IPX (HiGHS) の初期点。主は境界に寄せた点からの最小ノルムの修正 (c によらない)、
         // 双対は `Aᵀ y ≈ c` の最小二乗解で別々に作り、それぞれを `1 + 1.5 × (最大の違反)` だけ持ち上げた後、相補積の
         // 平均で水準をそろえる。
-        if tunable!("ENOMOTO_T_IPM_INIT_IPX", 0u8, u8) != 0 {
+        if tunable!("ENOMOTO_T_IPM_INIT_IPX", 0u8, u8) != 0 || warm.is_some_and(|w| w.init_ipx) {
             init_ipx(&mut kkt, a, &at, b, c, l, u, delta, &mut top, &mut mid, &mut rhs, &mut refine_work, &mut x, &mut y, &mut lo, &mut up);
             xi.copy_from_slice(&x);
+        } else if env_def!("ENOMOTO_IPM_INIT_PICK", "0").is_some() && warm.is_none_or(|w| w.x.is_none() && w.y.is_none()) {
+            // 試作 (既定オフ、analysis/lpcap_20270102): 上の初期点は費用と境界を 1 つの系に混ぜるので、大きな境界があると、その違反の分だけ全部の
+            // s と z を持ち上げて μ が桁違いになる (Linf_520c 2e9、tpl-tub-ws1617 4e12。IPX の作り方なら 1e3、2e5)。そこから始めると、外れた
+            // 列が戻れず収束しない。費用と右辺は大きさ 1 にそろえてあるので良い初期点の μ は 1 の桁で、反復 1 回で μ はおよそ 1 桁下がる。
+            // IPX の作り方は分解 1 回 (反復 1 回分) かかるので、1 反復より多く得をしうるとき (μ > 10) だけ作り、1 桁より小さければそちらを使う
+            let mu = |lo: &Side, up: &Side| (dot(&lo.s, &lo.z) + dot(&up.s, &up.z)) / n_bnd as f64;
+            let mu0 = mu(&lo, &up);
+            if mu0 > 10.0 {
+                let keep = (x.clone(), y.clone(), [lo.s.clone(), lo.z.clone(), up.s.clone(), up.z.clone()]);
+                init_ipx(&mut kkt, a, &at, b, c, l, u, delta, &mut top, &mut mid, &mut rhs, &mut refine_work, &mut x, &mut y, &mut lo, &mut up);
+                let mu1 = mu(&lo, &up);
+                let better = mu1.is_finite() && mu1 * 10.0 < mu0;
+                if debug {
+                    eprintln!("IPM start: mu={mu0:.2e}, IPX start mu={mu1:.2e}: {}", if better { "using the IPX start" } else { "keeping the start" });
+                }
+                if better {
+                    crate::phase_timing::mark("ipm_init_ipx");
+                    xi.copy_from_slice(&x);
+                } else {
+                    let [ls, lz, us, uz] = keep.2;
+                    (x, y, lo.s, lo.z, up.s, up.z) = (keep.0, keep.1, ls, lz, us, uz);
+                }
+            }
         }
         lo.nu.copy_from_slice(&lo.z);
         up.nu.copy_from_slice(&up.z);
@@ -726,6 +771,9 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
     // `best` を取った反復 ([`WarmStart::stale_stop`])
     let mut best_it = 0usize;
     let stale_stop = warm.and_then(|w| w.stale_stop);
+    // [`WarmStart::progress_stop`]: 残差ごとの最良と、最後に進んだ反復
+    let progress_stop = warm.is_some_and(|w| w.progress_stop);
+    let (mut prog_best, mut prog_it) = ([f64::INFINITY; 3], 0usize);
 
     let mut prev_p = f64::INFINITY;
     let mut prev_d = f64::INFINITY;
@@ -799,6 +847,10 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
     let mut push_it = 0usize;
     let mut push_stall = 0usize;
     let mut push_prev = f64::NAN;
+    // 空きを読む手間が見えない大きさの分解だけ見張る (多前線法を使う下限と同じ)
+    let watch = |k: &IpmKkt| k.factor_flops() >= tunable!("ENOMOTO_T_MF_MIN_FLOPS", 2e7f64, f64);
+    let (mut mem_watch, mut mem_from) = (watch(&kkt), 2usize);
+    let (mut mem_prev, mut mem_drop) = (0u64, 0u64);
 
     for it in 0..max_iters {
         iters = it;
@@ -938,6 +990,24 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
             crate::phase_timing::mark("ipm_stale_stop");
             break;
         }
+        if progress_stop && !pushing {
+            for (b, (v, r)) in prog_best.iter_mut().zip([(res.primal, rel.0), (res.dual, rel.1), (gap, rel.2)]) {
+                if v < 0.9 * *b {
+                    *b = v;
+                    if r > 1.0 {
+                        prog_it = it;
+                    }
+                }
+            }
+            if it > 2 * (prog_it + 1) {
+                if debug {
+                    eprintln!("IPM it={it} no residual above its tolerance improved since it={prog_it}; stopping");
+                }
+                crate::phase_timing::mark("ipm_no_progress");
+                NO_PROGRESS.with(|c| c.set(true));
+                break;
+            }
+        }
         if best.as_ref().map_or(true, |b| worst < b.0) {
             best_it = it;
             let mut rc = vec![0.0; n];
@@ -963,7 +1033,9 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
                     if debug {
                         eprintln!("IPM it={it} normal equations stalled for {switch_aug_k} iterations; switching to the augmented system");
                     }
-                    kkt = IpmKkt::augmented(a);
+                    let Some(k) = IpmKkt::augmented(a) else { break };
+                    kkt = k;
+                    (mem_watch, mem_from, mem_drop) = (watch(&kkt), it + 2, 0);
                     crate::phase_timing::mark("ipm_switch_augmented");
                 }
             }
@@ -1109,6 +1181,24 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
                 *t = v;
             });
         }
+        // メモリの見張り (analysis/lpcap_20270102): 前の反復からの空きの減り (並んで走る二段解法が育つ分) の最大をもう一度引くと空きが尽きるなら、
+        // 落ちる前にやめて因子を返す。分解の作業の配列が出そろう 2 回目の分解の後から数える (系を替えたら数え直す)
+        if mem_watch {
+            if let Some(free) = crate::memguard::free_now() {
+                if it >= mem_from {
+                    mem_drop = mem_drop.max(mem_prev.saturating_sub(free));
+                    if free < mem_drop {
+                        if debug {
+                            eprintln!("IPM it={it} memory is running out ({:.2} GB free, {:.2} GB per iteration); stopping", free as f64 * 1e-9, mem_drop as f64 * 1e-9);
+                        }
+                        crate::phase_timing::mark("ipm_factor_no_room");
+                        crate::interior_point::kkt::note_no_room();
+                        break;
+                    }
+                }
+                mem_prev = free;
+            }
+        }
         let t_f = std::time::Instant::now();
         let fac_ok = kkt.factor(&top, delta, &mut mid);
         let last_tf = t_f.elapsed().as_secs_f64();
@@ -1190,7 +1280,10 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
             && (aug_on_inacc_any || kkt.has_dense_cols())
             && sol_aff.iter().all(|v| v.is_finite())
         {
-            kkt = IpmKkt::augmented(a);
+            // 拡大系が空きメモリに入らなければ、ここまでの最良の点で終わる
+            let Some(k) = IpmKkt::augmented(a) else { break };
+            kkt = k;
+            (mem_watch, mem_from, mem_drop) = (watch(&kkt), it + 2, 0);
             crate::phase_timing::mark("ipm_switch_augmented");
             if debug {
                 eprintln!("IPM it={it} inaccurate normal-equations solve ({solve_rel:.2e}); switching to the augmented system");
@@ -1217,7 +1310,9 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
         if !sol_aff.iter().all(|v| v.is_finite()) {
             // 正規方程式の破綻は、切り替えが有効なら拡大系に切り替える。
             if switch_aug_k > 0 && kkt.is_normal() {
-                kkt = IpmKkt::augmented(a);
+                let Some(k) = IpmKkt::augmented(a) else { break };
+                kkt = k;
+                (mem_watch, mem_from, mem_drop) = (watch(&kkt), it + 2, 0);
                 crate::phase_timing::mark("ipm_switch_augmented");
             }
             // 分解が破綻した: 正則化を強めて次の反復で分解し直す (試験用 `ENOMOTO_T_IPM_BREAK_REG`: 引き上げる下限、既定 1e-8)。

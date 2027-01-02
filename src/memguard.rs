@@ -372,6 +372,22 @@ pub fn fits(bytes: u64) -> bool {
     ok
 }
 
+/// 今から使える大きさ (バイト): 上限 ([`limit`]、cgroup も見る) − 今の使用量 ([`current`]) と、機械全体の空き (`MemAvailable`、ほかのプロセスの
+/// 分も引かれている) の小さい方。見張りが切・読めないときは `None`
+pub fn free_now() -> Option<u64> {
+    if !on() {
+        return None;
+    }
+    let own = limit()?.saturating_sub(current()?);
+    Some(stat_field("/proc/meminfo", "MemAvailable:").map_or(own, |k| own.min(k * 1024)))
+}
+
+/// 試作 `ENOMOTO_IPM_FACTOR_FIT` (既定オフ、analysis/lpcap_20270102): 内点法の因子の大きさの上限を、固定の個数
+/// ([`crate::params::interior_point::MAX_FACTOR_NNZ`]) でなく空きメモリで決めるか
+pub fn factor_fit() -> bool {
+    env_def!("ENOMOTO_IPM_FACTOR_FIT", "0").is_some()
+}
+
 /// 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `y`: 同時実行の内点法側の写しを持つ前に、待つのをやめた並べ替えがまだ回っているか
 /// ([`crate::interior_point::kkt::ordering_abandoned`])。回っていれば持たない
 pub fn race_blocked() -> bool {
