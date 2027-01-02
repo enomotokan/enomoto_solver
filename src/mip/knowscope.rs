@@ -119,7 +119,6 @@ pub(crate) fn guard_on() -> bool {
 
 /// 試しの切り替え `ENOMOTO_MIP_KNOWTEST` (既定は切、fuzz 用。解き方を壊して、段 0b の確かめが誤答を防ぐかを見る):
 /// - `r`: 木が LCG の専用スレッドの解を受け取らない (LCG の打ち切り値が木より締まった状態を作る)。
-/// - `q`: 木が根の LP の合間の LCG (`with_root_lp_lcg`) の解を受け取らない (`r` と同じ形を 1 スレッドで作る)。
 /// - `d`: Dom-1 の備え ([`domsym_filter`]) で、全部の支配の固定を同点として扱う (備えが働く道を fuzz で通すため)。
 /// - `l`: 再スタートの後の求解に、打ち切り値として引き継ぐものだけで決まる上限 (段 0b の基準) を渡す (共有の最良値などで締まった上限を渡さない)。
 pub(crate) fn test(c: char) -> bool {
@@ -128,19 +127,17 @@ pub(crate) fn test(c: char) -> bool {
 }
 
 /// `ENOMOTO_MIP_KNOWCLOSE` (試作、既定は切。analysis/knowclose_20270102): LCG の専用スレッドの節と閉じた印を、木が丸めの差で捨てないようにする。
-/// `1` は `oglbr` の全部。文字で一部だけ選べる (切り分け用):
+/// `1` は `oglb` の全部。文字で一部だけ選べる (切り分け用):
 /// - `o`: 印と木の刈りの上限を、どちらも定数項を除いた値で比べる (足し引きの丸めで `u` が 1 ulp 下がるのを避ける)。
 /// - `g`: LCG 自身の解の打ち切り値は、許容ギャップを引かない値にする ([`super::lcgthread::Rule::own`])。木がその解を受け取れば、ギャップを
 ///   引いた値は木の側から届く。LCG の打ち切り値の最小は木の値そのものになり、印が木の上限を下回らない。
 /// - `l`: 目的値の格子の上で同じ範囲を言う上限どうしは同じとみなす ([`same_lattice`])。
 /// - `b`: 閉じた印がそれでも木の上限に届かない (木が LCG の解を断った、研磨でギャップより大きく上がった) とき、「`u` より良い解はない」を大域の
 ///   下界 `u` として受け取る (終わりにはしない)。
-/// - `r`: 1 スレッドの根の LP の合間の LCG ([`super::solver::Solver`] の `with_root_lp_lcg`) の節と閉じた印にも、同じ確かめ ([`keep`]) を通す
-///   (前は通していなかった。木が解を断ると、`u` と木の上限の間を調べないまま閉じた)。
 /// - `d`: 診断。木が LCG の解・節・閉じた印を読むたびに、両方の打ち切り値と暫定解の値を `KNOWCLOSE ...` の行に出す (動きは変えない)
 pub(crate) fn close_has(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    V.get_or_init(|| env_str!("ENOMOTO_MIP_KNOWCLOSE").filter(|v| !matches!(*v, "" | "0" | "off")).map_or(String::new(), |v| v.replace('1', "oglbr"))).contains(c)
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_KNOWCLOSE").filter(|v| !matches!(*v, "" | "0" | "off")).map_or(String::new(), |v| v.replace('1', "oglb"))).contains(c)
 }
 
 /// 目的値の取りうる範囲 `base + k s + [m, mm]` (k は整数、[`super::solver::ObjLat`]) のどれも `[u, l)` に掛からないか。

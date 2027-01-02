@@ -33203,36 +33203,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let st = Rc::try_unwrap(st).ok().expect("ROOTLCG state still shared").into_inner();
         self.hy_lcg = Some(st.eng);
         self.logic = st.logic;
-        let (n_sol, n_cl, calls, mut closed, lp_wall, lp_used) = (st.n_sol, st.learned.len(), st.calls, st.closed, st.lp_wall, st.lp_used);
+        let (n_sol, n_cl, calls, closed, lp_wall, lp_used) = (st.n_sol, st.learned.len(), st.calls, st.closed, st.lp_wall, st.lp_used);
         self.lcgb = Some(st.bank);
-        // 試し `ENOMOTO_MIP_KNOWTEST` の `q`: 合間の LCG の解を受け取らない
-        if let Some(x) = st.sol.filter(|_| !knowscope::test('q')) {
+        if let Some(x) = st.sol {
             self.heur_label = "ROOTLCG";
             let _ = self.try_incumbent(x);
             self.heur_label = "";
         }
-        // `ENOMOTO_MIP_KNOWCLOSE` の `r`: 合間の LCG は自分の解の値 `best` より良い解だけを探した。木がその解を断っていれば (木の上限の方が緩い)、
-        // 節も閉じた印も使わず、それに頼りうる探索役も捨てる (次に要るときに根から作り直す)
-        let keep = if knowscope::close_has('r') {
-            let lim = self.prune_limit();
-            let u = self.lcg_mark(st.best, lim);
-            let k = knowscope::keep(knowscope::Store::LcgClosed, u, lim);
-            if !k {
-                if self.params.verbose {
-                    eprintln!("MIP: KNOWCLOSE: the LCG in the root LP relied on the cutoff {u:.17e}, tighter than the tree's {lim:.17e}; dropped its clauses and the search engine (closed {closed})");
-                }
-                if closed && knowscope::close_has('b') {
-                    self.alt_floor = self.alt_floor.max(u);
-                }
-                closed = false;
-                self.hy_lcg = None;
-            }
-            k
-        } else {
-            true
-        };
         self.lit_conflicts.mark_lcg = true;
-        for cl in st.learned.iter().filter(|_| keep) {
+        for cl in &st.learned {
             self.add_lit_conflict(cl);
         }
         self.lit_conflicts.mark_lcg = false;
