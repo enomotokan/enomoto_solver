@@ -29,7 +29,7 @@ for it in range(int(sys.argv[1])):
         for t in range(T): k=float(R.choice([1,1,1,2])); k=-k if neg else k; rows.append(([(j,a*k) for j,a in eq[t]],d[t]*k,d[t]*k))
     if X and R.random()<.5: P=[x for x,_ in X]; rows.append(([(x,1.) for x in P],-INF,float(R.integers(1,len(P)+1))))
     if X and R.random()<.4: rows.append(([(z,1.) for _,z in X if R.random()<.7] or [(X[0][1],1.)],-INF,float(R.integers(5,40))))
-    n=len(c); A=sp.lil_matrix((len(rows),n)); 
+    n=len(c); A=sp.lil_matrix((len(rows),n));
     for i,(r,_,_) in enumerate(rows):
         for j,a in r: A[i,j]+=a
     m=dict(A=A.tocsc(),c=np.array(c),off=0.,lb=np.zeros(n),ub=np.array(ub),I=np.array(I),rl=np.array([r[1] for r in rows]),ru=np.array([r[2] for r in rows]),sense=highspy.ObjSense.kMinimize,cn=[f'x{i}' for i in range(n)],rn=[f'r{i}' for i in range(len(rows))])

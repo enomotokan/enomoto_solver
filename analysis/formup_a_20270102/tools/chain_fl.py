@@ -49,7 +49,7 @@ def main(f,out,m=None,verbose=1,strong=1):
                 v=v*scale[t]*sgn; R=[a for a in co(j)[0] if a in pos]
                 if len(R)==1: (ins if v>0 else outs).append((j,t,abs(v)))
                 elif j not in done: done.add(j); o=[a for a in R if a!=i][0]; u=pos[o]; ln.append((j,t,u,abs(v)) if v<0 else (j,u,t,abs(v)))   # (列, 出る行, 入る行, 係数)
-        U=[u for u in range(len(L)) if d[u]>0]; F=collections.Counter((min(a,b),b>a) for _,a,b,_ in ln); 
+        U=[u for u in range(len(L)) if d[u]>0]; F=collections.Counter((min(a,b),b>a) for _,a,b,_ in ln);
         if any(c>1 for c in F.values()) : continue
         fw={min(a,b):(j,c) for j,a,b,c in ln if b>a}; bw={min(a,b):(j,c) for j,a,b,c in ln if b<a}
         def reach(t,u): return all(k in fw for k in range(t,u)) if u>=t else all(k in bw for k in range(u,t))
@@ -81,7 +81,7 @@ def main(f,out,m=None,verbose=1,strong=1):
             for (s,u),Z in cum.items():   # またぐ入り口の組は入れ子。小さい順に差だけを足す
                 Z.sort(key=lambda t:len(t[2])); prev=None; old=set()
                 for q,x,z in Z:
-                    T=[(g[a,u],1.,1) for a in z-old]; 
+                    T=[(g[a,u],1.,1) for a in z-old];
                     if prev is not None: T.append((prev,1.,1))
                     if len(T)>1: k=add(f'c{nd}_{s}_{q}_{u}',0.,1.); rows.append((T+[(k,-1.,1)],0.,0.))
                     else: k=T[0][0]
@@ -92,8 +92,8 @@ def main(f,out,m=None,verbose=1,strong=1):
             if j in sub: rows.append(([(k,a,1) for k,a in e]+[(k,-a,1) for k,a in sub[j]],0.,0.))
             else: sub[j]=e
         drop|=set(L); nd+=1; info.append((len(L),len(ins),len(outs),len(U)))
-    if not nd: 
-        if verbose: print('線',len(lines),'置き換え 0'); 
+    if not nd:
+        if verbose: print('線',len(lines),'置き換え 0');
         return m,m,{},info
     keep=[j for j in range(n) if j not in sub]; new={j:i for i,j in enumerate(keep)}; nk=len(keep); r,c,v=[],[],[]; rl,ru,rn=[],[],[]; cost=np.r_[m['c'][keep],np.zeros(len(newc))]
     for j,e in sub.items():
