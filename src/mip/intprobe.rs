@@ -7,7 +7,7 @@
 //! - `a` (前処理、[`pre`]): 目的に効く一般の整数列を、目的に良い側の端に置いて伝播する。矛盾なら端を 1 つ動かせる。矛盾が続く間は幅を
 //!   倍にし (x ≤ 下限 + 1、+ 3、+ 7、…)、二分で最も遠い矛盾する幅を求める。元の問題だけから出る締め (打ち切り値を使わない) なので大域的に正しい
 //! - `c` (試作、既定では使わない。analysis/genaudit_20270102): 目的に効く連続列も試す。端の幅 k を二分で広げ、矛盾した幅の分だけ端を動かす
-//!   (点 x = 下限 + k は残す)。二分は幅が許容まで縮むまで。整数列を全部済ませてから試し、整数列の試しは `a` と同じ
+//!   (二分は幅が許容まで縮むまで)。書き戻す値は二分の値でなく、矛盾の証明に使った行から計算し直した値 ([`exact_end`])。整数列を全部済ませてから試し、整数列の試しは `a` と同じ
 //!   連続列の締めは非零を外さず目的の下界を上げるので、外した非零の効率では測れない。代わりに、手間がそれまでの求解の手間 × 当たる見込み
 //!   (Jeffreys の事後平均) を越えたらやめる (当たらない間は見込みが 1 / 本数 で下がるので、早くやめる)
 //! - `u`: 途中でやめない (数え用)、`d`: 締めた列を 1 本ずつ出す (数え用)
@@ -21,6 +21,7 @@
 
 use super::domain::Domain;
 use super::problem::MipProblem;
+use crate::fixhash::HashMap;
 
 pub(crate) fn has(c: char) -> bool {
     env_def!("ENOMOTO_MIP_INTPROBE", "a").is_some_and(|v| v.contains(c))
@@ -82,22 +83,159 @@ fn climb(p: &MipProblem, dom: &mut Domain, j: usize, lower: bool, probes: &mut u
     bad + 1.0
 }
 
-/// 連続列の版: `j` の端から矛盾する幅 (端を動かせる量)。矛盾は「幅 k の中に解がない」ことなので、端を k だけ動かしても解を失わない
-fn climb_cont(p: &MipProblem, dom: &mut Domain, j: usize, lower: bool, probes: &mut usize) -> f64 {
+/// 試した幅 w (x_j の仮定の境界を s w と置く。`lower` なら s = 1、でなければ −1) の一次式 `c + g w`。`w < t` の間だけ正しい
+#[derive(Clone, Copy)]
+struct Aff {
+    c: f64,
+    g: f64,
+    t: f64,
+}
+
+/// 仮定の下の境界 (列, 上限か) → w の一次式
+type Ends = HashMap<(usize, bool), Aff>;
+
+/// `f > 0` が成り立つ範囲 (`w < 返り値`)。`scale` は足した項の大きさ。w が増えると成り立ちやすくなる式 (伝播の向きに反する) や、
+/// 丸めと見分けられない式では `None`
+fn holds_below(f: Aff, scale: f64) -> Option<f64> {
+    if f.g == 0.0 {
+        (f.c > 1e-9 * scale.max(1.0)).then_some(f.t)
+    } else if f.g < -1e-9 {
+        Some(f.t.min(f.c / -f.g))
+    } else {
+        None
+    }
+}
+
+/// 仮定 x_j ≤ w (`lower`。でなければ x_j ≥ −w の向き) からの伝播が矛盾した直後 (後戻りの前) の記録をたどり、矛盾が成り立つ w の上限を行の式から求める。
+///
+/// - 記録の境界を、理由の行からもう一度、w の一次式として計算する (行の残りの項の端の和は w の一次式)。連続列はそのまま、整数列は記録の整数 T に
+///   丸まる条件 (下限なら 式 > T − 1) を `t` に足して定数にする。どの式も、使った行がすべて成り立てば `w < t` の全部で正しい。
+/// - 最後の矛盾 (行の端の和 > 右辺、または 下限 > 上限) も `w < t` の条件にする。
+///
+/// 返り値を W とすると、w < W のどの仮定も矛盾するので、x_j ≥ W (`lower`) か x_j ≤ −W としてよい。許容は使わないので、行の係数と右辺が 0.5 の倍数なら
+/// W もその計算のままの値になる。行でない理由 (含意・カットなど) が記録にあれば `None`
+fn exact_end(p: &MipProblem, dom: &Domain, pos: usize, j: usize, lower: bool) -> Option<f64> {
+    let s = if lower { 1.0 } else { -1.0 };
+    let mut over: Ends = Default::default();
+    let mut base: HashMap<(usize, bool), f64> = Default::default();
+    for (k, u, old, _, _) in dom.trail(pos) {
+        base.entry((k, u)).or_insert(old);
+    }
+    let at = |over: &Ends, k: usize, u: bool| -> Aff {
+        over.get(&(k, u)).copied().unwrap_or_else(|| Aff { c: base.get(&(k, u)).copied().unwrap_or(if u { dom.up[k] } else { dom.lo[k] }), g: 0.0, t: f64::INFINITY })
+    };
+    // 行 i の端の和 − 右辺 (`over_up`: 最小の和 − 上限、でなければ 下限 − 最大の和)。列 `skip` は除く。正なら破れている
+    let excess = |over: &Ends, i: usize, over_up: bool, skip: usize| -> Option<(Aff, f64)> {
+        let (sg, rhs) = if over_up { (1.0, p.row_up[i]) } else { (-1.0, p.row_lo[i]) };
+        if !rhs.is_finite() {
+            return None;
+        }
+        let (mut f, mut scale, mut err) = (Aff { c: -sg * rhs, g: 0.0, t: f64::INFINITY }, rhs.abs(), 0.0);
+        for &(k, a) in p.rows[i].iter().filter(|e| e.0 != skip) {
+            let a = sg * a;
+            let b = at(over, k, a < 0.0);
+            if !b.c.is_finite() {
+                return None;
+            }
+            // 足し算の丸めを補う (Neumaier)
+            let (x, y) = (f.c, a * b.c);
+            let z = x + y;
+            err += if x.abs() >= y.abs() { (x - z) + y } else { (y - z) + x };
+            f = Aff { c: z, g: f.g + a * b.g, t: f.t.min(b.t) };
+            scale += y.abs();
+        }
+        f.c += err;
+        Some((f, scale))
+    };
+    let mut first = true;
+    for (k, u, _, new, r) in dom.trail(pos) {
+        if std::mem::take(&mut first) {
+            if (k, u) != (j, lower) {
+                return None;
+            }
+            over.insert((k, u), Aff { c: 0.0, g: s, t: f64::INFINITY });
+            continue;
+        }
+        let i = usize::try_from(r).ok().filter(|&i| i < p.m)?;
+        let a = p.rows[i].iter().find(|e| e.0 == k)?.1;
+        // 上限を下げるのは、係数が正なら行の上限、負なら行の下限
+        let over_up = u == (a > 0.0);
+        let (e, scale) = excess(&over, i, over_up, k)?;
+        // over_up なら a x ≤ −e、でなければ a x ≥ e
+        let q = if over_up { -a } else { a };
+        let mut f = Aff { c: e.c / q, g: e.g / q, t: e.t };
+        if p.is_int[k] {
+            let d = if u { Aff { c: new + 1.0 - f.c, g: -f.g, t: f.t } } else { Aff { c: f.c - (new - 1.0), g: f.g, t: f.t } };
+            f = Aff { c: new, g: 0.0, t: holds_below(d, scale / a.abs() + new.abs())? };
+        }
+        over.insert((k, u), f);
+    }
+    let w = match dom.conflict? {
+        super::domain::ConflictSrc::Row(i, over_up) => {
+            let (e, scale) = excess(&over, i, over_up, usize::MAX)?;
+            holds_below(e, scale)?
+        }
+        super::domain::ConflictSrc::Col(k) => {
+            let (l, u) = (at(&over, k, false), at(&over, k, true));
+            if !(l.c.is_finite() && u.c.is_finite()) {
+                return None;
+            }
+            holds_below(Aff { c: l.c - u.c, g: l.g - u.g, t: l.t.min(u.t) }, l.c.abs() + u.c.abs())?
+        }
+        _ => return None,
+    };
+    // −0 を 0 にそろえる
+    w.is_finite().then_some(s * w + 0.0)
+}
+
+/// 仮定 `x_j ≤ v` (`lower`。でなければ `x_j ≥ v`) が伝播だけで矛盾するとき、その証明から計算した端の値 ([`exact_end`])。
+/// 矛盾しない・行でない理由が混じるなら `None`。行の試し ([`super::rowprobe`]) が使う
+pub(super) fn end_from_rows(p: &MipProblem, dom: &mut Domain, j: usize, lower: bool, v: f64) -> Option<f64> {
+    let pos = dom.stack_len();
+    if lower {
+        dom.tighten_upper(p, j, v);
+    } else {
+        dom.tighten_lower(p, j, v);
+    }
+    let bad = dom.infeasible || !dom.propagate(p);
+    let w = if bad { exact_end(p, dom, pos, j, lower) } else { None };
+    dom.backtrack_to(p, pos);
+    w
+}
+
+/// 連続列の版: 矛盾する幅を二分で広げ、最も広い矛盾の証明から端の新しい値を計算する ([`exact_end`])。動かなければ `None`。
+/// 二分の値をそのまま (許容を引いて) 使うと −0.0000264 のような半端な境界になり、木が大きく鈍る (graphdraw-gemcutter、analysis/genaudit_20270102)
+fn climb_cont(p: &MipProblem, dom: &mut Domain, j: usize, lower: bool, probes: &mut usize) -> Option<f64> {
     let (lo, up) = (dom.lo[j], dom.up[j]);
     let width = up - lo;
     let end = if lower { lo } else { up };
     // 境界の許容より狭い動きは意味がない
     let tol = super::domain::FEASTOL * (1.0 + end.abs());
-    let mut test = |dom: &mut Domain, k: f64| {
+    // 矛盾しなければ `None`、矛盾すれば証明から出る端 (求まらなければ `Some(None)`)
+    let mut test = |dom: &mut Domain, k: f64| -> Option<Option<f64>> {
         *probes += 1;
-        refuted(p, dom, j, lower, k)
+        let pos = dom.stack_len();
+        dom.conflict = None;
+        if lower {
+            dom.tighten_upper(p, j, lo + k);
+        } else {
+            dom.tighten_lower(p, j, up - k);
+        }
+        let ok = !dom.infeasible && dom.propagate(p);
+        let w = (!ok).then(|| exact_end(p, dom, pos, j, lower));
+        dom.backtrack_to(p, pos);
+        w
     };
-    if width <= tol || !test(dom, 0.0) {
-        return 0.0;
+    if width <= tol {
+        return None;
     }
+    let mut best = test(dom, 0.0)?;
     let (mut bad, mut good) = (0.0f64, width);
     loop {
+        // 証明から出る端までは、試さなくても矛盾する
+        if let Some(w) = best {
+            bad = bad.max((w - end).abs());
+        }
         if super::presolve_stop() {
             break;
         }
@@ -106,10 +244,18 @@ fn climb_cont(p: &MipProblem, dom: &mut Domain, j: usize, lower: bool, probes: &
         if k > MAX_ABS || good - bad <= tol {
             break;
         }
-        if test(dom, k) { bad = k } else { good = k }
+        match test(dom, k) {
+            Some(w) => {
+                bad = k;
+                best = match (best, w) {
+                    (Some(a), Some(b)) => Some(if lower { a.max(b) } else { a.min(b) }),
+                    (a, b) => a.or(b),
+                };
+            }
+            None => good = k,
+        }
     }
-    // 伝播の矛盾は行の許容を越えた所で出るので、許容の分だけ控える
-    if bad > tol { bad - tol } else { 0.0 }
+    best.filter(|&w| if lower { w > lo + tol && w <= up } else { w < up - tol && w >= lo })
 }
 
 /// 試す順の点: |費用| × 動ける幅 (列が目的を動かせる量)。幅に限りがない列どうしは |費用| で比べる。同点は列の番号の順 (安定な並べ替え)
@@ -166,7 +312,8 @@ pub(crate) fn pre(prob: &mut MipProblem, verbose: bool) -> Option<usize> {
     let (mut n, mut hits, mut total, mut probes, mut units, mut stopped) = (0usize, 0usize, 0.0f64, 0usize, 0.0f64, "");
     // `c`: 連続列の (試した数, 当たり) と始めの手間、整数列の試しを効率でやめたか
     let (mut cont_st, mut cont_tk, mut int_done) = (None::<(f64, f64)>, None::<f64>, false);
-    let mut tried = vec![false; if with_cont { p.n } else { 0 }];
+    // `c`: 連続列の新しい端 (列, 下限か, 値)
+    let mut exact: Vec<(usize, bool, f64)> = Vec::new();
     let tk0 = crate::ticks::total();
     for &(j, lower) in &cand {
         if super::presolve_stop() {
@@ -204,22 +351,30 @@ pub(crate) fn pre(prob: &mut MipProblem, verbose: bool) -> Option<usize> {
         if let (Some(c), false) = (&mut cont_st, p.is_int[j]) {
             c.0 += 1.0;
         }
-        let step = if p.is_int[j] { climb(p, &mut dom, j, lower, &mut probes) } else { climb_cont(p, &mut dom, j, lower, &mut probes) };
+        // 新しい端の値と動いた量
+        let (to, step) = if p.is_int[j] {
+            let step = climb(p, &mut dom, j, lower, &mut probes);
+            (if lower { dom.lo[j] + step } else { dom.up[j] - step }, step)
+        } else if let Some(w) = climb_cont(p, &mut dom, j, lower, &mut probes) {
+            (w, if lower { w - dom.lo[j] } else { dom.up[j] - w })
+        } else {
+            continue;
+        };
         if step == 0.0 {
             continue;
         }
         let before = (dom.lo.clone(), dom.up.clone());
         if lower {
-            dom.tighten_lower(p, j, before.0[j] + step);
+            dom.tighten_lower(p, j, to);
         } else {
-            dom.tighten_upper(p, j, before.1[j] - step);
+            dom.tighten_upper(p, j, to);
         }
         if dom.infeasible || !dom.propagate(p) {
             return None;
         }
         hits += 1;
-        if with_cont {
-            tried[j] = true;
+        if !p.is_int[j] {
+            exact.push((j, lower, to));
         }
         if let (Some(c), false) = (&mut cont_st, p.is_int[j]) {
             c.1 += 1.0;
@@ -253,12 +408,19 @@ pub(crate) fn pre(prob: &mut MipProblem, verbose: bool) -> Option<usize> {
     super::premarg::record("intprobe", work, removed);
     let (lo, up) = (std::mem::take(&mut dom.lo), std::mem::take(&mut dom.up));
     for k in 0..prob.n {
-        // `c`: 連続列は試した列 (費用のある列) だけ。ほかの連続列に伝播の境界を足すと LP の側に害が出うる
-        if with_cont && !prob.is_int[k] && !tried[k] {
+        // `c`: 連続列は、証明から計算した値だけを下で書く。ほかの連続列の伝播の境界は写さない
+        if with_cont && !prob.is_int[k] {
             continue;
         }
         prob.col_lo[k] = prob.col_lo[k].max(lo[k]);
         prob.col_up[k] = prob.col_up[k].min(up[k]);
+    }
+    for (j, lower, to) in exact {
+        if lower {
+            prob.col_lo[j] = prob.col_lo[j].max(to);
+        } else {
+            prob.col_up[j] = prob.col_up[j].min(to);
+        }
     }
     Some(other)
 }
@@ -300,8 +462,8 @@ mod tests {
             let p = MipProblem::from_rows(vec![0.0; 2], vec![up, 1.0], vec![1.0, 0.0], 0.0, 1.0, vec![false, true], vec![vec![(0, 1.0), (1, 5.0)], vec![(0, 1.0), (1, -5.0)]], vec![5.0, -1.0], vec![inf, inf]);
             let mut dom = Domain::new(&p);
             assert!(dom.propagate(&p));
-            let s = climb_cont(&p, &mut dom, 0, true, &mut 0);
-            assert!(s > want - 1e-4 && s <= want, "{s}");
+            // 許容を引かない、行の計算のままの値
+            assert_eq!(climb_cont(&p, &mut dom, 0, true, &mut 0), Some(want));
         }
     }
 
