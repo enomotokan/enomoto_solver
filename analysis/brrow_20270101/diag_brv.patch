@@ -1,0 +1,18 @@
+diff --git a/src/mip/brrow.rs b/src/mip/brrow.rs
+index b7125338d..5c34c6557 100644
+--- a/src/mip/brrow.rs
++++ b/src/mip/brrow.rs
+@@ -313,8 +313,12 @@ impl<L: MipLp> Solver<'_, L> {
+     /// 候補を作った節の終わり: 縮み方と手間を足す
+     pub(super) fn brv_end(&mut self) {
+         self.brx_mark(None);
+-        let extra = self.brx.sb_extra;
++        let (extra, avg) = (self.brx.sb_extra, self.avg_node_iters());
+         let w = &mut self.brx.v;
++        if has('L') {
++            static T: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
++            eprintln!("BRV {} {} {:.6e} {:.6e} {:.6e} {} {} {}", self.nodes, self.brrow.is_some() as u8, w.best, w.col, w.pre.1, w.cost + (extra - w.extra0), avg, T.get_or_init(std::time::Instant::now).elapsed().as_millis());
++        }
+         w.n += 1;
+         w.shrink.add(if w.best > w.col { w.col / w.best } else { 1.0 });
+         w.total += w.cost + (extra - w.extra0);
