@@ -234,7 +234,7 @@ impl Drop for Restore {
 
 /// サブ MIP `p` を、固定された列を落として解く (落とせなければ `None` で、呼び出し側が今の道で解く)
 pub(crate) fn solve(p: &MipProblem, params: &MipParams, use_presolve: bool) -> Option<MipResult> {
-    let t0 = std::time::Instant::now();
+    let lap = params.lap();
     let (q, e, tab) = build(p)?;
     let n = p.n;
     solver::SUBMIP_BASIS.with(|s| {
@@ -269,7 +269,7 @@ pub(crate) fn solve(p: &MipProblem, params: &MipParams, use_presolve: bool) -> O
     let _restore = Restore { key: KEY_MAP.with(|k| k.replace(Some(key))), dom };
     let tagged = tab.as_ref().map_or(0, |t| t.len());
     let _rowerr = crate::presolve::rowerr::Carried::enter(tab);
-    let secs = t0.elapsed().as_secs_f64();
+    let secs = lap.secs();
     if env_str!("ENOMOTO_MIP_SUBCOMPACT_LOG").is_some() {
         eprintln!("SUBCOMPACT: columns {} -> {}, rows {} -> {}, nonzeros {} -> {}, {:.3} ms, {tagged} rows with rounding error", p.n, q.n, p.m, q.m, p.nnz, q.nnz, secs * 1e3);
     }

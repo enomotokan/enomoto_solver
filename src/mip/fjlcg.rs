@@ -428,7 +428,7 @@ impl PLcg {
     /// 戻す → 締めた境界
     pub(crate) fn under(&mut self, p: &MipProblem, assum: &[super::conflict_pool::Lit], work: f64, prop: bool, u: f64, t_end: Instant, stop: Option<&AtomicBool>) -> super::lcgprimal::UnderRes {
         self.eng.set_assume_only(prop);
-        let deadline = Some(t_end.min(Instant::now() + Duration::from_secs_f64((10.0 * work * 1e-9).clamp(0.0, 1e9))));
+        let deadline = Some(t_end.min(super::solver::net_at((10.0 * work * 1e-9).clamp(0.0, 1e9))));
         let mut h = PHost { p, best: u, sols: Vec::new(), lp: &mut self.lp, x0: &self.x0, deadline };
         let prm = super::lcg::Params { budget_ticks: work.clamp(1.0, 1e18), deadline, max_len: self.max_len, obj: &self.obj, phase: Vec::new(), stop, max_restarts: 1 };
         let (r, _) = self.eng.solve_under(p, Some(&mut self.logic), &prm, &mut h, assum);
@@ -446,7 +446,7 @@ impl PLcg {
         }
         let (z, x) = best;
         let mut cl = Vec::new();
-        ruin.wall_end = Some(t_end.min(Instant::now() + Duration::from_secs_f64((10.0 * secs).clamp(0.0, 1e9))));
+        ruin.wall_end = Some(t_end.min(super::solver::net_at((10.0 * secs).clamp(0.0, 1e9))));
         let (r, _) = {
             let mut lcg = |a: &[super::conflict_pool::Lit], w: f64, prop: bool| self.under(p, a, w, prop, z, t_end, stop);
             ruin.step(p, lo, up, x, z, secs.clamp(0.0, 1e9) * 1e9, stop, &mut lcg, &mut cl)
@@ -486,7 +486,7 @@ impl PLcg {
                 self.phase_z = z;
             }
         }
-        let deadline = Some(t_end.min(Instant::now() + Duration::from_secs_f64((10.0 * secs).clamp(0.0, 1e9))));
+        let deadline = Some(t_end.min(super::solver::net_at((10.0 * secs).clamp(0.0, 1e9))));
         let mut h = PHost { p, best: bz, sols: Vec::new(), lp: &mut self.lp, x0: &self.x0, deadline };
         let prm = super::lcg::Params { budget_ticks: secs.clamp(0.0, 1e9) * 1e9, deadline, max_len: self.max_len, obj: &self.obj, phase: Vec::new(), stop, max_restarts: 1 };
         let out = self.eng.run(p, Some(&mut self.logic), &prm, &mut h);
